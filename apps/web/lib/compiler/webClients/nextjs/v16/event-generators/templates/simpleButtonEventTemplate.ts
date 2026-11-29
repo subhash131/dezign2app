@@ -5,13 +5,10 @@ import {
   NavigationQueryParamBinding,
 } from "@workspace/canvas/types";
 import {
-  resolveStoreActionMethodName,
-  isValidStoreActionType,
-  isArrayTargetField,
-  isNumberTargetField,
-  isBooleanTargetField,
-  isObjectTargetField,
-} from "../../storeActionResolver";
+  buildFallbackResponseTypeDecl,
+  generateStoreUpdatesCode,
+  inferStoreBindingsFromActionSteps,
+} from "../storeBindingHelpers";
 import { resolveBaseUrlInfo } from "../paramUtils";
 import {
   partitionTransformerSteps,
@@ -86,70 +83,8 @@ export function generateSimpleButtonEventTemplate({
 
   // Fallback: If no storeActionBindings were passed, but actionSteps has state_mutation steps,
   // infer bindings from those steps so the store update is never omitted.
-  if (bindings.length === 0 && Array.isArray(actionSteps)) {
-    const mutationSteps = actionSteps.filter((s) => s.type === "state_mutation");
-    for (const step of mutationSteps) {
-      const targetFieldName = step.stateKey;
-      const cap = targetFieldName ? targetFieldName.charAt(0).toUpperCase() + targetFieldName.slice(1) : "";
-      const rawAction = step.stateActionName || step.stateUpdateType || "set";
-      const actionType = isValidStoreActionType(rawAction) ? rawAction : "set";
-      const defaultPrefix = actionType === "set" || actionType === "mutate" ? "set" : actionType;
-      const actionName = (step.stateActionName && step.stateActionName !== "set" && step.stateActionName !== "mutate")
-        ? step.stateActionName
-        : (cap ? `${defaultPrefix}${cap}` : "set");
-
-      let updateSource: StoreActionBinding["updateSource"] = "response";
-      let valuePath: string | undefined = undefined;
-      let customValue: string | undefined = undefined;
-
-      if (actionType === "reset") {
-        updateSource = "direct";
-      } else if (step.stateValueSource) {
-        const src = step.stateValueSource;
-        if (src.kind === "prev_response") {
-          updateSource = src.fieldPath && src.fieldPath.trim() ? "response_property" : "response";
-          valuePath = src.fieldPath?.trim();
-        } else if (src.kind === "literal") {
-          updateSource = "static";
-          customValue = src.value;
-        } else if (src.kind === "user_input") {
-          updateSource = "payload";
-          valuePath = src.fieldName;
-        } else if (src.kind === "route_param" || src.kind === "query_param") {
-          updateSource = "payload";
-          if ("paramName" in src && typeof src.paramName === "string") {
-            valuePath = src.paramName;
-          }
-        } else if (src.kind === "state_var") {
-          updateSource = "payload";
-          if ("stateKey" in src && typeof src.stateKey === "string") {
-            valuePath = src.stateKey;
-          } else if ("fieldPath" in src && typeof src.fieldPath === "string") {
-            valuePath = src.fieldPath;
-          }
-        }
-      }
-
-      const isArr = isArrayTargetField(undefined, targetFieldName, step.stateReducerName || step.stateActionName);
-      const isNum = !isArr && isNumberTargetField(undefined, targetFieldName);
-      const isBool = !isArr && !isNum && isBooleanTargetField(undefined, targetFieldName, actionName);
-      const inferredFieldType = isArr ? "array" : isNum ? "number" : isBool ? "boolean" : "string";
-
-      bindings.push({
-        id: `bnd-step-${step.id}`,
-        storeNodeId: step.stateStoreNodeId || "App",
-        storeName: "AppStore",
-        actionId: step.id || `field-${actionType}-${targetFieldName || "var"}`,
-        actionName,
-        actionType,
-        targetFieldId: step.stateTargetFieldId,
-        targetFieldName,
-        targetFieldType: inferredFieldType,
-        updateSource,
-        valuePath,
-        customValue,
-      });
-    }
+  if (bindings.length === 0) {
+    bindings = inferStoreBindingsFromActionSteps(actionSteps);
   }
 
   const navStep = Array.isArray(actionSteps)
@@ -172,12 +107,12 @@ export function generateSimpleButtonEventTemplate({
     hasTriggerResult: false,
   });
   const postAuthCode = renderAuthStepList(postAuthSteps, stepOutputMap, {
-    hasTriggerResult: true,
-    resDataVar: "resData",
+    hasTriggerResult: hasApiUrl,
+    resDataVar: hasApiUrl ? "resData" : undefined,
   });
   const postStepsCode = renderTransformerInvocationList(postSteps, stepOutputMap, {
-    hasTriggerResult: true,
-    resDataVar: "resData",
+    hasTriggerResult: hasApiUrl,
+    resDataVar: hasApiUrl ? "resData" : undefined,
   });
 
   const lastStep =
@@ -192,11 +127,11 @@ export function generateSimpleButtonEventTemplate({
     ? actionSteps.find((s) => s.type === "api_call")
     : undefined;
 
-  if (apiStep?.id) {
-    stepOutputMap.set(apiStep.id, "resData");
-    if (apiStep.name) stepOutputMap.set(apiStep.name, "resData");
-  }
   if (hasApiUrl) {
+    if (apiStep?.id) {
+      stepOutputMap.set(apiStep.id, "resData");
+      if (apiStep.name) stepOutputMap.set(apiStep.name, "resData");
+    }
     stepOutputMap.set("api_call", "resData");
     stepOutputMap.set("trigger", "resData");
     stepOutputMap.set("triggerResult", "resData");
@@ -207,7 +142,7 @@ export function generateSimpleButtonEventTemplate({
 
   const navResult = renderActionStepNavigation(navStep, targetRoute, stepOutputMap, {
     hasTriggerResult: hasApiUrl,
-    resDataVar: "resData",
+    resDataVar: hasApiUrl ? "resData" : undefined,
     lastTransformerOutputVar,
     apiStepId: apiStep?.id,
     pathParamBindings: navStep?.pathParamBindings || pathParamBindings,
@@ -250,135 +185,24 @@ export function generateSimpleButtonEventTemplate({
       ? `${transImports.importStatements.join("\n")}\n`
       : "";
 
-  // Helper to emit input mapping for store calls
-  const generateStoreUpdates = () => {
-    let preTrigger = "";
-    let postTrigger = "";
-
-    bindings.forEach((b) => {
-      const rawStoreName = b.storeName?.replace(/Store$/i, "");
-      if (!rawStoreName) return;
-      const storeHookName = `use${rawStoreName.charAt(0).toUpperCase() + rawStoreName.slice(1)}Store`;
-      const storeActionName = resolveStoreActionMethodName(b);
-
-      const src =
-        b.updateSource === "response_property" || (hasApiUrl || lastTransformerOutputVar)
-          ? b.updateSource || "response"
-          : b.updateSource === "static"
-          ? "static"
-          : b.updateSource === "payload"
-          ? "payload"
-          : "direct";
-      const vPath = b.valuePath?.trim();
-      const cVal = b.customValue?.trim();
-
-      if (src === "static") {
-        let parsed = "undefined";
-        if (cVal) {
-          try {
-            JSON.parse(cVal);
-            parsed = cVal;
-          } catch {
-            parsed = JSON.stringify(cVal);
-          }
-        }
-        preTrigger += `      ${storeHookName}.getState().${storeActionName}(${parsed});\n`;
-        return;
-      }
-
-      if (src === "direct") {
-        preTrigger += `      ${storeHookName}.getState().${storeActionName}();\n`;
-        return;
-      }
-
-      const resSourceExpr = lastTransformerOutputVar
-        ? `(typeof resData !== "undefined" ? resData : ${lastTransformerOutputVar})`
-        : `resData`;
-
-      if (src === "response_property" && vPath) {
-        const rawVPath = vPath.trim();
-        const chain = rawVPath.split(".").filter(Boolean).map((k) => `?.[${JSON.stringify(k)}]`).join("");
-        const extractionExpr = `resData${chain}`;
-
-        const isArrayTarget = isArrayTargetField(b.targetFieldType, b.targetFieldName, storeActionName);
-        const isNumberTarget = isNumberTargetField(b.targetFieldType, b.targetFieldName);
-        const isBooleanTarget = isBooleanTargetField(b.targetFieldType, b.targetFieldName, storeActionName);
-        const isObjectTarget = isObjectTargetField(b.targetFieldType, b.targetFieldName);
-
-        let passedExpr = "extracted";
-        if (isArrayTarget) {
-          passedExpr = `Array.isArray(extracted) ? extracted : (extracted !== null && extracted !== undefined ? [extracted] : [])`;
-        } else if (isNumberTarget) {
-          passedExpr = `typeof extracted === "number" ? extracted : (Number(extracted) || 0)`;
-        } else if (isBooleanTarget) {
-          passedExpr = `typeof extracted === "boolean" ? extracted : Boolean(extracted)`;
-        } else if (isObjectTarget) {
-          passedExpr = `typeof extracted === "object" && extracted !== null ? extracted : {}`;
-        }
-
-        postTrigger += `  if (${resSourceExpr}) {\n    const extracted = ${extractionExpr};\n    ${storeHookName}.getState().${storeActionName}(${passedExpr});\n  }\n`;
-        return;
-      }
-
-      // Response with explicit parameter mappings (e.g. for populate or multi-param custom action)
-      if (storeActionName === "populate" && b.parameterMappings && Object.keys(b.parameterMappings).length > 0) {
-        const mappedEntries = Object.entries(b.parameterMappings)
-          .filter(([_, path]) => path && path.trim())
-          .map(([fieldName, path]) => {
-            const chain = path.trim().split(".").map((p, i) => (i === 0 ? p : `?.${p}`)).join("");
-            return `${fieldName}: resData?.${chain}`;
-          });
-        if (mappedEntries.length > 0) {
-          postTrigger += `  if (${resSourceExpr}) {\n    ${storeHookName}.getState().populate({ ${mappedEntries.join(", ")} });\n  }\n`;
-          return;
-        }
-      }
-
-      if (b.actionType === "custom" && b.parameterMappings && Object.keys(b.parameterMappings).length > 0) {
-        const paramArgs = Object.values(b.parameterMappings).map((path) => {
-          if (!path || !path.trim()) return "undefined";
-          const chain = path.trim().split(".").map((p, i) => (i === 0 ? p : `?.${p}`)).join("");
-          return `resData?.${chain}`;
-        });
-        postTrigger += `  if (${resSourceExpr}) {\n    ${storeHookName}.getState().${storeActionName}(${paramArgs.join(", ")});\n  }\n`;
-        return;
-      }
-
-      // Default response:
-      const isArrayTarget = isArrayTargetField(b.targetFieldType, b.targetFieldName, storeActionName);
-      const isNumberTarget = isNumberTargetField(b.targetFieldType, b.targetFieldName);
-      const isBooleanTarget = isBooleanTargetField(b.targetFieldType, b.targetFieldName, storeActionName);
-      const isObjectTarget = isObjectTargetField(b.targetFieldType, b.targetFieldName);
-
-      let passedExpr = "resData";
-      if (isArrayTarget) {
-        passedExpr = `Array.isArray(resData) ? resData : []`;
-      } else if (isNumberTarget) {
-        passedExpr = `typeof resData === "number" ? resData : (Number(resData) || 0)`;
-      } else if (isBooleanTarget) {
-        passedExpr = `typeof resData === "boolean" ? resData : Boolean(resData)`;
-      } else if (isObjectTarget) {
-        passedExpr = `typeof resData === "object" && resData !== null ? resData : {}`;
-      } else {
-        passedExpr = `typeof resData === "string" ? resData : (resData !== null && resData !== undefined ? String(resData) : "")`;
-      }
-
-      postTrigger += `  if (${resSourceExpr}) {\n    ${storeHookName}.getState().${storeActionName}(${passedExpr});\n  }\n`;
-    });
-
-    return { preTrigger, postTrigger };
-  };
-
   const urlInfo = resolveBaseUrlInfo(url, serviceName);
-  const storeSnippet = generateStoreUpdates();
+  const storeSnippet = generateStoreUpdatesCode({
+    bindings,
+    hasApiUrl,
+    lastTransformerOutputVar,
+  });
+  const fallbackResponseTypeDecl =
+    hasApiUrl && !hasEndpointLink ? buildFallbackResponseTypeDecl(componentName) : "";
+  const apiResponseType = hasEndpointLink
+    ? `${componentName}Response`
+    : `${componentName}FallbackResponse`;
 
   return `"use client";
 
 import React, { useState } from "react";
 ${navImportLines}${storeImports}${transformerImportLines}${authImports.importStatement}${libImports}${hasApiUrl ? `import { executeApiAction } from "@/lib/api-client";\n` : ""}import { Button } from "@workspace/ui/components/button";
 ${typeDefs.join("\n\n")}
-
-export interface ${componentName}ActionContext {
+${fallbackResponseTypeDecl}export interface ${componentName}ActionContext {
   onTrigger?: ${componentName}Props["onTrigger"];
   router?: { push: (href: string) => void; replace?: (href: string) => void };
   routeParams?: Record<string, string | string[] | undefined>;
@@ -388,7 +212,7 @@ export interface ${componentName}ActionContext {
 export async function handle${componentName}(ctx: ${componentName}ActionContext = {}) {
   const onTrigger = ctx.onTrigger;
 ${navResult.needsUseRouter || authReqs.needsUseRouter ? `  const routerContext = ctx.router;\n  const router = { push: (url: string) => { if (routerContext) { routerContext.push(url); } else if (typeof window !== "undefined") { window.location.href = url; } }, replace: (url: string) => { if (routerContext?.replace) { routerContext.replace(url); } else if (typeof window !== "undefined") { window.location.replace(url); } } };\n` : ""}${transImports.needsUseParams || navResult.needsUseParams ? `  const routeParams = ctx.routeParams;\n` : ""}${transImports.needsUseSearchParams || navResult.needsUseSearchParams ? `  const routeSearchParams = ctx.routeSearchParams;\n` : ""}
-${urlInfo.baseUrlDeclaration ? `  ${urlInfo.baseUrlDeclaration}\n` : ""}${preAuthCode}${preStepsCode}${storeSnippet.preTrigger}${hasApiUrl ? `  const result = await executeApiAction<${hasEndpointLink ? `${componentName}Response` : "unknown"}>({\n    eventName: "${eventName}",\n    eventType: "${eventType}",\n    url: ${urlInfo.urlExpression},\n    method: "${upperMethod}",\n    requireAuth: ${Boolean(requireAuth)},\n  });\n  const resData = result.data;\n` : ""}
+${urlInfo.baseUrlDeclaration ? `  ${urlInfo.baseUrlDeclaration}\n` : ""}${preAuthCode}${preStepsCode}${storeSnippet.preTrigger}${hasApiUrl ? `  const result = await executeApiAction<${apiResponseType}>({\n    eventName: "${eventName}",\n    eventType: "${eventType}",\n    url: ${urlInfo.urlExpression},\n    method: "${upperMethod}",\n    requireAuth: ${Boolean(requireAuth)},\n  });\n  const resData = result.data;\n` : ""}
 ${postAuthCode}${postStepsCode}${storeSnippet.postTrigger}${navResult.navigationCode ? `${navResult.navigationCode}\n` : ""}${hasApiUrl ? "  return resData;\n" : ""}}
 
 export function ${componentName}({ onTrigger }: ${componentName}Props) {

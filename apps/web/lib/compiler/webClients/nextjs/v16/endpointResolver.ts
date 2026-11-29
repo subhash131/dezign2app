@@ -1,8 +1,93 @@
 import { BackendNode, BackendEdge } from "@/types/canvas";
-import { Endpoint } from "@workspace/canvas/types";
+import { Endpoint, FrontendActionStepDraft } from "@workspace/canvas/types";
 import { pageRouteToUrl } from "@workspace/canvas";
-import { toEnvVarName, toServiceBaseUrlEnvName } from "@/lib/compiler/utils";
+import { toServiceBaseUrlEnvName } from "@/lib/compiler/utils";
 import { LinkedEndpointInfo } from "./types";
+
+function buildServiceEndpointLink(
+  serviceNode: BackendNode,
+  ep: Endpoint | undefined,
+  allNodes: BackendNode[],
+  options: {
+    defaultMethod?: string;
+    defaultPath?: string;
+    defaultEndpointName?: string;
+    defaultRequireAuth?: boolean;
+  } = {},
+): LinkedEndpointInfo {
+  const targetPort = getServicePort(serviceNode);
+  const targetServiceName = serviceNode.data?.label || "Service";
+  const method = (ep?.type || options.defaultMethod || "GET").toUpperCase();
+  const rawPath = ep?.name || options.defaultPath || "data";
+  let path = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+  path = path.replace(/\s+/g, "-");
+
+  if (serviceNode.data?.techStack === "nextjs") {
+    if (!path.startsWith("/api/") && path !== "/api") {
+      path = `/api${path.startsWith("/") ? path : `/${path}`}`;
+    }
+  }
+
+  const isColocated =
+    serviceNode.data?.techStack === "nextjs" &&
+    allNodes.some((n) => n.type === "webApp");
+  const fullUrl = isColocated ? path : `http://localhost:${targetPort}${path}`;
+  const baseUrl = isColocated ? "" : `http://localhost:${targetPort}`;
+  const { envVarName, publicEnvVarName } = toServiceBaseUrlEnvName(targetServiceName);
+  const requireAuth = ep
+    ? ep.requireAuth !== false
+    : (options.defaultRequireAuth ?? true);
+
+  return {
+    targetNodeId: serviceNode.id,
+    targetNodeName: targetServiceName,
+    serviceName: targetServiceName,
+    targetNodePort: targetPort,
+    endpointId: ep?.id,
+    endpointName: ep?.name || options.defaultEndpointName || "Endpoint",
+    method,
+    path,
+    fullUrl,
+    baseUrl,
+    envVarName,
+    publicEnvVarName,
+    requireAuth,
+    endpoint: ep,
+  };
+}
+
+function findEndpointOnServiceNode(
+  serviceNode: BackendNode,
+  endpointId: string,
+  allEndpoints: (Endpoint & { nodeId: string })[],
+): Endpoint | undefined {
+  const fromAll = allEndpoints.find(
+    (e) =>
+      e.nodeId === serviceNode.id &&
+      (e.id === endpointId || e.name === endpointId),
+  );
+  if (fromAll) return fromAll;
+
+  if (Array.isArray(serviceNode.data?.endpoints)) {
+    const direct = serviceNode.data.endpoints.find(
+      (e) => e.id === endpointId || e.name === endpointId,
+    );
+    if (direct) return direct;
+  }
+
+  if (Array.isArray(serviceNode.data?.routeGroups)) {
+    for (const group of serviceNode.data.routeGroups) {
+      if (Array.isArray(group.endpoints)) {
+        const grouped = group.endpoints.find(
+          (e) => e.id === endpointId || e.name === endpointId,
+        );
+        if (grouped) return grouped;
+      }
+    }
+  }
+
+  return undefined;
+}
 
 export function getServicePort(targetNode: BackendNode): string {
   const data = targetNode.data;
@@ -64,9 +149,6 @@ export function resolveLinkedEndpoint(
   }
 
   if (targetNode.type === "service") {
-    const targetPort = getServicePort(targetNode);
-    const targetServiceName = targetNode.data?.label || "Service";
-
     let endpointId = targetHandle
       ? targetHandle.replace(
           /^(endpoint-in-|endpoint-out-|endpoints-in-|endpoints-out-|events-in-|events-out-)/,
@@ -79,32 +161,9 @@ export function resolveLinkedEndpoint(
       endpointId = parts[parts.length - 1];
     }
 
-    let ep: Endpoint | undefined;
-
-    if (endpointId) {
-      ep = allEndpoints.find(
-        (e) =>
-          e.nodeId === targetNode.id &&
-          (e.id === endpointId || e.name === endpointId),
-      );
-
-      if (!ep && targetNode.data?.endpoints) {
-        ep = (targetNode.data.endpoints as Endpoint[]).find(
-          (e) => e.id === endpointId || e.name === endpointId,
-        );
-      }
-
-      if (!ep && targetNode.data?.routeGroups) {
-        for (const group of targetNode.data.routeGroups) {
-          if (group.endpoints) {
-            ep = group.endpoints.find(
-              (e: Endpoint) => e.id === endpointId || e.name === endpointId,
-            );
-            if (ep) break;
-          }
-        }
-      }
-    }
+    let ep: Endpoint | undefined = endpointId
+      ? findEndpointOnServiceNode(targetNode, endpointId, allEndpoints)
+      : undefined;
 
     if (!ep && endpointId) {
       const consumed = targetNode.data?.consumedEvents?.find(
@@ -134,49 +193,14 @@ export function resolveLinkedEndpoint(
       if (srvEndpoints.length > 0) {
         ep = srvEndpoints[0];
       } else if (
-        targetNode.data?.endpoints &&
-        (targetNode.data.endpoints as Endpoint[]).length > 0
+        Array.isArray(targetNode.data?.endpoints) &&
+        targetNode.data.endpoints.length > 0
       ) {
-        ep = (targetNode.data.endpoints as Endpoint[])[0];
+        ep = targetNode.data.endpoints[0];
       }
     }
 
-    const method = (ep?.type || "GET").toUpperCase();
-    const rawPath = ep?.name || "data";
-    let path = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
-    path = path.replace(/\s+/g, "-");
-
-    if (targetNode.data?.techStack === "nextjs") {
-      if (!path.startsWith("/api/") && path !== "/api") {
-        path = `/api${path.startsWith("/") ? path : `/${path}`}`;
-      }
-    }
-
-    const isColocated =
-      targetNode.data?.techStack === "nextjs" &&
-      allNodes.some((n) => n.type === "webApp");
-    const fullUrl = isColocated ? path : `http://localhost:${targetPort}${path}`;
-    const baseUrl = isColocated ? "" : `http://localhost:${targetPort}`;
-    const { envVarName, publicEnvVarName } = toServiceBaseUrlEnvName(targetServiceName);
-
-    const requireAuth = ep ? ep.requireAuth !== false : true;
-
-    return {
-      targetNodeId: targetNode.id,
-      targetNodeName: targetServiceName,
-      serviceName: targetServiceName,
-      targetNodePort: targetPort,
-      endpointId: ep?.id,
-      endpointName: ep?.name || "Endpoint",
-      method,
-      path,
-      fullUrl,
-      baseUrl,
-      envVarName,
-      publicEnvVarName,
-      requireAuth,
-      endpoint: ep,
-    };
+    return buildServiceEndpointLink(targetNode, ep, allNodes);
   }
 
   if (
@@ -373,6 +397,63 @@ export function resolveLinkedEndpoint(
   }
 
   return null;
+}
+
+/**
+ * Resolves an endpoint link from an action's `api_call` pipeline step when no
+ * direct canvas edge matched the action handle.
+ */
+export function resolveActionStepEndpointLink(
+  actionSteps: FrontendActionStepDraft[] | undefined,
+  allNodes: BackendNode[],
+  allEndpoints: (Endpoint & { nodeId: string })[] = [],
+): LinkedEndpointInfo | null {
+  if (!Array.isArray(actionSteps)) return null;
+
+  const apiStep = actionSteps.find(
+    (s) => s.type === "api_call" && (Boolean(s.serviceNodeId) || Boolean(s.endpointId)),
+  );
+  if (!apiStep) return null;
+
+  let matchedEndpoint: (Endpoint & { nodeId: string }) | undefined;
+  if (apiStep.endpointId) {
+    matchedEndpoint = allEndpoints.find(
+      (e) =>
+        (!apiStep.serviceNodeId || e.nodeId === apiStep.serviceNodeId) &&
+        (e.id === apiStep.endpointId || e.name === apiStep.endpointId),
+    );
+  }
+
+  const targetServiceNodeId = apiStep.serviceNodeId || matchedEndpoint?.nodeId;
+  let serviceNode = targetServiceNodeId
+    ? allNodes.find((n) => n.id === targetServiceNodeId && n.type === "service")
+    : undefined;
+
+  let ep: Endpoint | undefined = matchedEndpoint;
+  if (!serviceNode && apiStep.endpointId) {
+    for (const candidate of allNodes) {
+      if (candidate.type !== "service") continue;
+      const found = findEndpointOnServiceNode(candidate, apiStep.endpointId, allEndpoints);
+      if (found) {
+        serviceNode = candidate;
+        ep = found;
+        break;
+      }
+    }
+  }
+
+  if (!serviceNode) return null;
+
+  if (!ep && apiStep.endpointId) {
+    ep = findEndpointOnServiceNode(serviceNode, apiStep.endpointId, allEndpoints);
+  }
+
+  if (!ep) return null;
+
+  return buildServiceEndpointLink(serviceNode, ep, allNodes, {
+    defaultMethod: "POST",
+    defaultPath: "action",
+  });
 }
 
 export interface LinkedPageRefInfo {
