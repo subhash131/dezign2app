@@ -6,13 +6,16 @@
 
 import {
   Endpoint,
+  EndpointLike,
   EndpointTraceResult,
+  PipelineStep,
   PipelineStepInputSource,
 } from "@workspace/canvas/types";
 import { AUTH_FRAMEWORK_BETTER_AUTH, DEFAULT_AUTH_FRAMEWORK } from "@workspace/canvas";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { AuthStrategy } from "../../auth-providers/better-auth/v1.6/generateRequireAuthMiddleware";
 import { compileRedisNodes } from "../../../compileRedisNodes";
+import { isRouteConnectedToAuthenticatedPage } from "../../../traceResolver";
 
 export interface AuthResolutionResult {
   /** Whether this endpoint requires authentication. */
@@ -195,4 +198,126 @@ export function resolveEndpointAuth(
     requiresAuth,
     authOptions,
   };
+}
+
+/**
+ * Recursively checks whether any enabled pipeline step is an `auth_verify` step.
+ */
+export function hasAuthVerifyStepRecursive(steps?: PipelineStep[]): boolean {
+  if (!steps || !Array.isArray(steps)) return false;
+  return steps.some(
+    (s) =>
+      s.enabled !== false &&
+      (s.type === "auth_verify" ||
+        hasAuthVerifyStepRecursive(s.thenSteps) ||
+        hasAuthVerifyStepRecursive(s.elseSteps) ||
+        hasAuthVerifyStepRecursive(s.trySteps) ||
+        hasAuthVerifyStepRecursive(s.catchSteps) ||
+        hasAuthVerifyStepRecursive(s.cacheMissSteps) ||
+        hasAuthVerifyStepRecursive(s.loopBody) ||
+        hasAuthVerifyStepRecursive(s.switchDefault) ||
+        s.switchCases?.some((c) => hasAuthVerifyStepRecursive(c.steps)) ||
+        s.parallelBranches?.some((b) => hasAuthVerifyStepRecursive(b.steps))),
+  );
+}
+
+function hasAuthSourceInSteps(steps?: PipelineStep[]): boolean {
+  if (!steps || !Array.isArray(steps)) return false;
+  const isAuthSource = (src?: PipelineStepInputSource): boolean => src?.kind === "auth";
+  return steps.some(
+    (s) =>
+      s.enabled !== false &&
+      (s.inputBindings?.some((b) => isAuthSource(b.source)) ||
+        isAuthSource(s.variableSource) ||
+        isAuthSource(s.switchSource) ||
+        isAuthSource(s.loopSource) ||
+        hasAuthSourceInSteps(s.thenSteps) ||
+        hasAuthSourceInSteps(s.elseSteps) ||
+        hasAuthSourceInSteps(s.trySteps) ||
+        hasAuthSourceInSteps(s.catchSteps) ||
+        hasAuthSourceInSteps(s.cacheMissSteps) ||
+        hasAuthSourceInSteps(s.loopBody) ||
+        hasAuthSourceInSteps(s.switchDefault) ||
+        s.switchCases?.some((c) => hasAuthSourceInSteps(c.steps)) ||
+        s.parallelBranches?.some((b) => hasAuthSourceInSteps(b.steps))),
+  );
+}
+
+export type AuthEnvEndpointInput = EndpointLike & {
+  name?: string;
+  type?: Endpoint["type"];
+  requireAuth?: boolean;
+  requiredRoles?: string[];
+  requiredScopes?: string[];
+  authRuleId?: string;
+};
+
+/**
+ * Determines whether a ServiceNode requires `BETTER_AUTH_SECRET` in its `.env`
+ * (true when the service uses auth verification or is linked to Better Auth and
+ * resolves to HS256/DB or FastAPI verification).
+ */
+export function serviceRequiresBetterAuthSecret(
+  serviceNode: BackendNode,
+  allNodes: BackendNode[] = [],
+  allEdges: BackendEdge[] = [],
+  serviceEndpoints: AuthEnvEndpointInput[] = [],
+  serviceEvents: Array<{ pipelineSteps?: PipelineStep[] }> = [],
+): boolean {
+  if (serviceNode.type !== "service") return false;
+
+  const hasDirectAuthConnection =
+    Boolean(serviceNode.data?.authNodeId) ||
+    allEdges.some((e) => {
+      if (e.source !== serviceNode.id && e.target !== serviceNode.id) return false;
+      const otherId = e.source === serviceNode.id ? e.target : e.source;
+      return allNodes.some((n) => n.id === otherId && n.type === "auth");
+    });
+
+  const hasProtectedDefaultRoute =
+    serviceEndpoints.length === 0 &&
+    isRouteConnectedToAuthenticatedPage(serviceNode, undefined, allNodes, allEdges);
+
+  const hasAuthEndpoint = serviceEndpoints.some((ep) => {
+    const steps = ep.pipelineSteps ?? ep.steps;
+    if (hasAuthVerifyStepRecursive(steps)) return true;
+    if (ep.requireAuth === true) return true;
+    if (ep.requireAuth === false) return false;
+    return (
+      (ep.requiredRoles?.length ?? 0) > 0 ||
+      (ep.requiredScopes?.length ?? 0) > 0 ||
+      Boolean(ep.authRuleId) ||
+      hasAuthSourceInSteps(steps) ||
+      isRouteConnectedToAuthenticatedPage(
+        serviceNode,
+        {
+          id: ep.id,
+          name: ep.name ?? "",
+          type: ep.type ?? "GET",
+          requireAuth: ep.requireAuth,
+        },
+        allNodes,
+        allEdges,
+      )
+    );
+  });
+
+  const consumedEvents = serviceEvents.length > 0
+    ? serviceEvents
+    : (serviceNode.data?.consumedEvents ?? []);
+  const hasAuthEvent = consumedEvents.some((ev) =>
+    hasAuthVerifyStepRecursive(ev.pipelineSteps),
+  );
+
+  if (!hasDirectAuthConnection && !hasProtectedDefaultRoute && !hasAuthEndpoint && !hasAuthEvent) {
+    return false;
+  }
+
+  const techStack = String(serviceNode.data?.techStack || "express").toLowerCase();
+  if (techStack === "fastapi" || techStack === "python") {
+    return true;
+  }
+
+  const authCtx = resolveServiceAuthContext(serviceNode, allNodes, allEdges);
+  return authCtx.strategy === "db";
 }

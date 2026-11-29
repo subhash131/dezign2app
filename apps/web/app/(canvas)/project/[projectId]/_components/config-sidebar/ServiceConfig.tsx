@@ -33,6 +33,7 @@ import {
   INTER_SERVICE_PROTOCOL_HTTP,
 } from "@workspace/canvas";
 import { resolveServiceRealtimeCapabilities } from "@/lib/compiler/generators/configGenerator";
+import { serviceRequiresBetterAuthSecret } from "@/lib/compiler/generators/routeGenerator/handlers/authResolver";
 
 interface ServiceConfigProps {
   id: string;
@@ -49,16 +50,31 @@ export const ServiceConfig: React.FC<ServiceConfigProps> = ({ id, nodeId }) => {
 
   const [activeTab, setActiveTab] = useState<string>("settings");
 
+  // Endpoints & events for this node
+  const nodeEndpoints = allEndpoints.filter((ep) => ep.nodeId === nodeId);
+  const nodeConsumedEvents = allEvents.filter((e) => e.nodeId === nodeId && e.variant === "consume");
+  const nodePublishedEvents = allEvents.filter((e) => e.nodeId === nodeId && e.variant === "publish");
+  const requiresBetterAuthSecret = node
+    ? serviceRequiresBetterAuthSecret(node, allNodes, allEdges, nodeEndpoints, nodeConsumedEvents)
+    : false;
+
   // Auto-seed default env vars if missing
   useEffect(() => {
     if (!node || node.data.envVars !== undefined) return;
-    const defaults = getDefaultNodeEnvVars("service", node.data);
+    const defaults = getDefaultNodeEnvVars("service", {
+      ...node.data,
+      requiresBetterAuthSecret,
+    });
     updateNode(nodeId, { data: { ...node.data, envVars: defaults } });
-  }, [nodeId, node?.data?.envVars, updateNode]);
+  }, [node, nodeId, requiresBetterAuthSecret, updateNode]);
 
   if (!node) return null;
 
   const data = node.data;
+  const serviceDefaultEnvVars = getDefaultNodeEnvVars("service", {
+    ...data,
+    requiresBetterAuthSecret,
+  });
 
   const updateData = (changes: Partial<typeof data>) => {
     updateNode(nodeId, { data: { ...data, ...changes } });
@@ -70,11 +86,6 @@ export const ServiceConfig: React.FC<ServiceConfigProps> = ({ id, nodeId }) => {
   const techStack = data.techStack || "express";
   const interServiceProtocol = data.interServiceProtocol || INTER_SERVICE_PROTOCOL_HTTP;
   const customDependencies: NodeDependencyItem[] = data.customDependencies || [];
-
-  // Endpoints & events for this node
-  const nodeEndpoints = allEndpoints.filter((ep) => ep.nodeId === nodeId);
-  const nodeConsumedEvents = allEvents.filter((e) => e.nodeId === nodeId && e.variant === "consume");
-  const nodePublishedEvents = allEvents.filter((e) => e.nodeId === nodeId && e.variant === "publish");
 
   // Determine auto-inferred dependencies based on canvas connections
   const connectedEdges = allEdges.filter((e) => e.source === nodeId || e.target === nodeId);
@@ -370,8 +381,8 @@ export const ServiceConfig: React.FC<ServiceConfigProps> = ({ id, nodeId }) => {
             nodeId={nodeId}
             projectId={id}
             envVars={data.envVars ?? []}
-            defaultEnvVars={getDefaultNodeEnvVars("service", data)}
-            onLoadDefaults={() => updateData({ envVars: getDefaultNodeEnvVars("service", data) })}
+            defaultEnvVars={serviceDefaultEnvVars}
+            onLoadDefaults={() => updateData({ envVars: serviceDefaultEnvVars })}
             onChange={(updated) => updateData({ envVars: updated })}
           />
         </TabsContent>

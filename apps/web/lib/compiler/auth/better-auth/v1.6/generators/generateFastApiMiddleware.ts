@@ -17,7 +17,9 @@ security = HTTPBearer()
 AUTH_SERVER_URL = os.getenv("AUTH_SERVER_URL", os.getenv("BETTER_AUTH_URL", ${JSON.stringify(defaultUrl)}))
 BETTER_AUTH_URL = os.getenv("BETTER_AUTH_URL", AUTH_SERVER_URL)
 JWKS_URL = os.getenv("JWKS_URL", f"{AUTH_SERVER_URL}/api/auth/jwks")
-BETTER_AUTH_SECRET = os.getenv("BETTER_AUTH_SECRET", "default_super_secret_key_change_in_production")
+BETTER_AUTH_SECRET = os.getenv("BETTER_AUTH_SECRET", "").strip()
+if not BETTER_AUTH_SECRET:
+    raise RuntimeError("BETTER_AUTH_SECRET environment variable is required")
 
 _jwks_client = None
 
@@ -50,7 +52,7 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Security(
                 token,
                 signing_key.key,
                 algorithms=["EdDSA", "RS256", "ES256"],
-                options={"verify_aud": False},
+                options={"verify_aud": False, "require": ["exp"]},
             )
             user_id = payload.get("sub") or payload.get("id") or payload.get("userId") or payload.get("user_id")
             if payload and user_id:
@@ -59,7 +61,8 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Security(
                     "email": payload.get("email"),
                     "name": payload.get("name"),
                     "role": payload.get("role", "user"),
-                    **payload,
+                    "activeOrganizationId": payload.get("activeOrganizationId"),
+                    "orgRole": payload.get("orgRole"),
                 }
         except Exception:
             pass
@@ -70,16 +73,17 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Security(
             token,
             BETTER_AUTH_SECRET,
             algorithms=["HS256"],
-            options={"verify_aud": False}
+            options={"verify_aud": False, "require": ["exp"]},
         )
-        if payload and (payload.get("sub") or payload.get("id") or payload.get("userId") or payload.get("user_id")):
-            user_id = payload.get("sub") or payload.get("id") or payload.get("userId") or payload.get("user_id")
+        user_id = payload.get("sub") or payload.get("id") or payload.get("userId") or payload.get("user_id")
+        if payload and user_id:
             return {
                 "id": user_id,
-                "email": payload.get("email", f"{user_id}@example.com"),
-                "name": payload.get("name", "Test User"),
+                "email": payload.get("email"),
+                "name": payload.get("name"),
                 "role": payload.get("role", "user"),
-                **payload
+                "activeOrganizationId": payload.get("activeOrganizationId"),
+                "orgRole": payload.get("orgRole"),
             }
     except Exception:
         pass

@@ -8,27 +8,8 @@ import {
   generateRequireAuthMiddleware,
   generateVerifyTokenHelper,
 } from "../auth-providers/better-auth/v1.6/generateRequireAuthMiddleware";
-import { resolveServiceAuthContext } from "./handlers/authResolver";
+import { resolveServiceAuthContext, hasAuthVerifyStepRecursive } from "./handlers/authResolver";
 import { classifyEndpointShape } from "./endpointTypeClassifier";
-import type { PipelineStep } from "@workspace/canvas/types";
-
-function hasAuthVerifyStepRecursive(steps?: PipelineStep[]): boolean {
-  if (!steps || !Array.isArray(steps)) return false;
-  return steps.some(
-    (s) =>
-      s.enabled !== false &&
-      (s.type === "auth_verify" ||
-        hasAuthVerifyStepRecursive(s.thenSteps) ||
-        hasAuthVerifyStepRecursive(s.elseSteps) ||
-        hasAuthVerifyStepRecursive(s.trySteps) ||
-        hasAuthVerifyStepRecursive(s.catchSteps) ||
-        hasAuthVerifyStepRecursive(s.cacheMissSteps) ||
-        hasAuthVerifyStepRecursive(s.loopBody) ||
-        hasAuthVerifyStepRecursive(s.switchDefault) ||
-        s.switchCases?.some((c) => hasAuthVerifyStepRecursive(c.steps)) ||
-        s.parallelBranches?.some((b) => hasAuthVerifyStepRecursive(b.steps))),
-  );
-}
 
 export * from "./dbResolver";
 export * from "./kafkaResolver";

@@ -55,14 +55,22 @@ const AUTH_SERVER_URL =
   process.env.AUTH_SERVER_URL ?? process.env.BETTER_AUTH_URL ?? ${JSON.stringify(defaultAuthUrl)};
 const JWKS = createRemoteJWKSet(new URL(\`\${AUTH_SERVER_URL}/api/auth/jwks\`));
 `
-      : "";
+      : strategy === "db"
+        ? `
+const BETTER_AUTH_SECRET = process.env.BETTER_AUTH_SECRET?.trim();
+if (!BETTER_AUTH_SECRET) {
+  throw new Error("BETTER_AUTH_SECRET environment variable is required");
+}
+const HS256_SECRET = new TextEncoder().encode(BETTER_AUTH_SECRET);
+`
+        : "";
 
-  const verifyBody =
+  const strategyHelpers =
     strategy === "jwks"
-      ? buildVerifyJwksBody(options)
+      ? buildJwksHelpers(options)
       : strategy === "http"
-        ? buildVerifyHttpBody(defaultAuthUrl)
-        : buildVerifyDbBody();
+        ? buildHttpHelpers(defaultAuthUrl)
+        : buildDbHelpers(options);
 
   const coreSource = `export class AuthVerificationError extends Error {
   constructor(
@@ -92,6 +100,75 @@ export interface VerifyTokenOptions {
   ignoreExpiration?: boolean;
 }
 
+interface BuildAuthUserParams {
+  id: string;
+  role: string;
+  sessionToken: string;
+  username?: string;
+  email?: string;
+  name?: string;
+  activeOrganizationId?: string;
+  orgRole?: string;
+  expiresAt?: number;
+  jti?: string;
+  iat?: number;
+}
+
+function buildAuthUser(params: BuildAuthUserParams): AuthUser {
+  return {
+    id: params.id,
+    userId: params.id,
+    username: params.username ?? params.name ?? params.id,
+    role: params.role,
+    ...(params.activeOrganizationId ? { activeOrganizationId: params.activeOrganizationId } : {}),
+    ...(params.orgRole ? { orgRole: params.orgRole } : {}),
+    ...(params.email ? { email: params.email } : {}),
+    ...(params.name ? { name: params.name } : {}),
+    ...(params.expiresAt !== undefined ? { expiresAt: params.expiresAt } : {}),
+    ...(params.jti ? { jti: params.jti } : {}),
+    ...(params.iat !== undefined ? { iat: params.iat } : {}),
+    sessionToken: params.sessionToken,
+  };
+}
+
+function checkRoles(resolvedUser: AuthUser, options: VerifyTokenOptions): void {
+  const requiredUserRoles = options.roles?.filter(Boolean) ?? [];
+  const requiredOrgRoles = options.orgRoles?.filter(Boolean) ?? [];
+  if (requiredUserRoles.length === 0 && requiredOrgRoles.length === 0) {
+    return;
+  }
+
+  const userRoleMatches =
+    requiredUserRoles.length > 0 && requiredUserRoles.includes(resolvedUser.role);
+  const orgRoleMatches =
+    requiredOrgRoles.length > 0 &&
+    typeof resolvedUser.orgRole === "string" &&
+    requiredOrgRoles.includes(resolvedUser.orgRole);
+
+  const matchMode = options.roleMatchMode ?? "all";
+  const hasBoth = requiredUserRoles.length > 0 && requiredOrgRoles.length > 0;
+  const authorized = hasBoth
+    ? matchMode === "any"
+      ? userRoleMatches || orgRoleMatches
+      : userRoleMatches && orgRoleMatches
+    : requiredUserRoles.length > 0
+      ? userRoleMatches
+      : orgRoleMatches;
+
+  if (!authorized) {
+    logger.warn("Auth failed: insufficient role", {
+      userRole: resolvedUser.role,
+      orgRole: resolvedUser.orgRole,
+      requiredUserRoles,
+      requiredOrgRoles,
+      roleMatchMode: matchMode,
+    });
+    throw new AuthVerificationError(403, "Forbidden: Insufficient role");
+  }
+}
+
+${strategyHelpers}
+
 /**
  * Verifies a raw Bearer token (or "Bearer <token>" header string) and returns AuthUser.
  */
@@ -104,41 +181,10 @@ export async function verifyAuthToken(
     throw new AuthVerificationError(401, "Unauthorized: Missing Bearer token");
   }
 
-  let resolvedUser: AuthUser;
-${verifyBody}
+  const resolvedUser = await resolveTokenIdentity(token, options);
 ${redisRevocationBlock}
 
-  const requiredUserRoles = options.roles?.filter(Boolean) ?? [];
-  const requiredOrgRoles = options.orgRoles?.filter(Boolean) ?? [];
-  if (requiredUserRoles.length > 0 || requiredOrgRoles.length > 0) {
-    const userRoleMatches =
-      requiredUserRoles.length > 0 && requiredUserRoles.includes(resolvedUser.role);
-    const orgRoleMatches =
-      requiredOrgRoles.length > 0 &&
-      typeof resolvedUser.orgRole === "string" &&
-      requiredOrgRoles.includes(resolvedUser.orgRole);
-
-    const matchMode = options.roleMatchMode ?? "all";
-    const hasBoth = requiredUserRoles.length > 0 && requiredOrgRoles.length > 0;
-    const authorized = hasBoth
-      ? matchMode === "any"
-        ? userRoleMatches || orgRoleMatches
-        : userRoleMatches && orgRoleMatches
-      : requiredUserRoles.length > 0
-      ? userRoleMatches
-      : orgRoleMatches;
-
-    if (!authorized) {
-      logger.warn("Auth failed: insufficient role", {
-        userRole: resolvedUser.role,
-        orgRole: resolvedUser.orgRole,
-        requiredUserRoles,
-        requiredOrgRoles,
-        roleMatchMode: matchMode,
-      });
-      throw new AuthVerificationError(403, "Forbidden: Insufficient role");
-    }
-  }
+  checkRoles(resolvedUser, options);
 
   return resolvedUser;
 }`;
@@ -263,7 +309,7 @@ export function requireAuth<
 function buildImports(strategy: AuthStrategy): string {
   if (strategy === "db") {
     return `import { findAuthSessionByToken, findAuthUserById, findAuthOrgMemberRole } from "@workspace/db";
-import crypto from "node:crypto";`;
+import { jwtVerify, type JWTPayload } from "jose";`;
   }
   if (strategy === "jwks") {
     return `import { jwtVerify, createRemoteJWKSet, type JWTPayload } from "jose";`;
@@ -271,112 +317,160 @@ import crypto from "node:crypto";`;
   return "";
 }
 
-function buildVerifyDbBody(): string {
-  return `  // Fast path: Stateless HS256 JWT Verification (instant for Postman & external test tokens)
-  const secret = process.env.BETTER_AUTH_SECRET ?? "default_super_secret_key_change_in_production";
-  const _toValidUuid = (str?: string | null): string => {
-    if (!str) return "a0000000-0000-4000-8000-000000000001";
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(str)) return str;
-    const hex = crypto.createHash("md5").update(str).digest("hex");
-    return \`\${hex.slice(0, 8)}-\${hex.slice(8, 12)}-4\${hex.slice(13, 16)}-8\${hex.slice(17, 20)}-\${hex.slice(20, 32)}\`;
-  };
-  let resolvedUserId: string | undefined;
-  let resolvedRole: string = "user";
-  let resolvedActiveOrgId: string | undefined;
-  let resolvedOrgRole: string | undefined;
-  let resolvedUserClaims: Record<string, string | number | boolean | null | undefined> = {};
-  let resolvedUserRecord: { role?: string; email?: string; name?: string; username?: string } | null | undefined;
-
-  try {
-    const parts = token.split(".");
-    if (parts.length === 3 && typeof parts[0] === "string" && typeof parts[1] === "string" && typeof parts[2] === "string") {
-      const headerB64: string = parts[0];
-      const payloadB64: string = parts[1];
-      const signatureB64: string = parts[2];
-      const data = \`\${headerB64}.\${payloadB64}\`;
-      const expectedSig = crypto
-        .createHmac("sha256", secret)
-        .update(data)
-        .digest("base64url");
-      const sigBuf = Buffer.from(signatureB64);
-      const expBuf = Buffer.from(expectedSig);
-      if (sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf)) {
-        const header = JSON.parse(Buffer.from(headerB64, "base64url").toString("utf-8"));
-        if (header.alg === "HS256") {
-          const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf-8"));
-          if (options.ignoreExpiration || !payload.exp || payload.exp * 1000 > Date.now()) {
-            const sub = payload.sub ?? payload.userId ?? payload.id;
-            if (sub) {
-              resolvedUserId = _toValidUuid(String(sub));
-              resolvedRole = String(payload.role ?? "user");
-              resolvedActiveOrgId =
-                typeof payload.activeOrganizationId === "string" ? payload.activeOrganizationId : undefined;
-              resolvedOrgRole = typeof payload.orgRole === "string" ? payload.orgRole : undefined;
-              resolvedUserClaims = { ...payload };
-              logger.info("Auth: token resolved via stateless HS256 JWT verification", { userId: resolvedUserId, role: resolvedRole });
-            }
-          }
-        }
-      }
-    }
-  } catch (_jwtErr) {
-    // Fall back to database session query
-  }
-
-  // Fallback path: direct session lookup via shared @workspace/db (better-auth v1.6 schema)
-  if (!resolvedUserId) {
-    const session = await findAuthSessionByToken(token);
-
-    resolvedUserId = session?.userId ? _toValidUuid(String(session.userId)) : undefined;
-    const resolvedExpiresAt = session?.expiresAt;
-    resolvedActiveOrgId =
-      typeof session?.activeOrganizationId === "string" ? session.activeOrganizationId : undefined;
-
-    if (!resolvedUserId) {
-      logger.warn("Auth failed: session not found and JWT invalid", {
-        tokenPrefix: token.substring(0, 8) + "...",
-      });
-      throw new AuthVerificationError(401, "Unauthorized: Invalid or expired token");
-    }
-
-    if (!options.ignoreExpiration && resolvedExpiresAt && new Date(resolvedExpiresAt).getTime() < Date.now()) {
-      logger.warn("Auth failed: session expired", { expiresAt: String(resolvedExpiresAt) });
-      throw new AuthVerificationError(401, "Unauthorized: Session has expired");
-    }
-
-    resolvedUserRecord = await findAuthUserById(resolvedUserId);
-    resolvedRole = String(resolvedUserRecord?.role ?? "user");
-    if (resolvedActiveOrgId) {
-      resolvedOrgRole = await findAuthOrgMemberRole(resolvedUserId, resolvedActiveOrgId);
-    }
-    logger.info("Auth: session resolved via shared DB", { userId: resolvedUserId, role: resolvedRole });
-  }
-
-  resolvedUser = {
-    ...resolvedUserClaims,
-    id: _toValidUuid(String(resolvedUserId)),
-    userId: _toValidUuid(String(resolvedUserId)),
-    username: String(resolvedUserClaims.username ?? resolvedUserRecord?.username ?? resolvedUserClaims.name ?? resolvedUserRecord?.name ?? resolvedUserId),
-    role: resolvedRole,
-    ...(resolvedActiveOrgId ? { activeOrganizationId: resolvedActiveOrgId } : {}),
-    ...(resolvedOrgRole ? { orgRole: resolvedOrgRole } : {}),
-    ...(resolvedUserClaims.email ? { email: String(resolvedUserClaims.email) } : resolvedUserRecord?.email ? { email: String(resolvedUserRecord.email) } : {}),
-    ...(resolvedUserClaims.name ? { name: String(resolvedUserClaims.name) } : resolvedUserRecord?.name ? { name: String(resolvedUserRecord.name) } : {}),
-    sessionToken: token,
-  };`;
+function buildJwtClaimHelpers(): string {
+  return `function getStringClaim(payload: JWTPayload, key: string): string | undefined {
+  const value = payload[key];
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-function buildVerifyJwksBody(options: RequireAuthMiddlewareOptions): string {
-  const jwtVerifyOpts: string[] = [];
-  if (options.issuer) jwtVerifyOpts.push(`issuer: ${JSON.stringify(options.issuer)}`);
-  if (options.audience) jwtVerifyOpts.push(`audience: ${JSON.stringify(options.audience)}`);
+function getNumberClaim(payload: JWTPayload, key: string): number | undefined {
+  const value = payload[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
 
-  return `  // Strategy: jwks — stateless asymmetric JWT verification via cached JWKS endpoint
+function extractJwtSubject(payload: JWTPayload): string | undefined {
+  return (
+    getStringClaim(payload, "sub") ??
+    getStringClaim(payload, "userId") ??
+    getStringClaim(payload, "id")
+  );
+}`;
+}
+
+function buildJwtVerifyOptionsExpr(options: RequireAuthMiddlewareOptions): string[] {
+  const opts: string[] = [];
+  if (options.issuer) opts.push(`issuer: ${JSON.stringify(options.issuer)}`);
+  if (options.audience) opts.push(`audience: ${JSON.stringify(options.audience)}`);
+  return opts;
+}
+
+function buildDbHelpers(options: RequireAuthMiddlewareOptions): string {
+  const extraVerifyOpts = buildJwtVerifyOptionsExpr(options);
+  const extraOptsStr = extraVerifyOpts.length > 0 ? `\n      ${extraVerifyOpts.join(",\n      ")},` : "";
+
+  return `${buildJwtClaimHelpers()}
+
+async function verifyJwt(token: string, options: VerifyTokenOptions): Promise<AuthUser | null> {
+  let payload: JWTPayload;
+  try {
+    const verifyResult = await jwtVerify(token, HS256_SECRET, {
+      algorithms: ["HS256"],
+      ...(options.ignoreExpiration ? { currentDate: new Date(0) } : { requiredClaims: ["exp"] }),${extraOptsStr}
+    });
+    payload = verifyResult.payload;
+  } catch (jwtErr) {
+    const errCode = jwtErr instanceof Error && "code" in jwtErr ? String(jwtErr.code) : undefined;
+    if (errCode === "ERR_JWT_EXPIRED" || errCode === "ERR_JWT_CLAIM_VALIDATION_FAILED") {
+      logger.warn("Auth failed: JWT claim validation failed", { code: errCode });
+      throw new AuthVerificationError(401, "Unauthorized: Invalid or expired token");
+    }
+    logger.debug("Auth: HS256 JWT verification skipped, falling back to DB session lookup", {
+      error: String(jwtErr),
+    });
+    return null;
+  }
+
+  const resolvedUserId = extractJwtSubject(payload);
+  if (!resolvedUserId) {
+    logger.warn("Auth failed: JWT payload has no subject");
+    throw new AuthVerificationError(401, "Unauthorized: Invalid token payload");
+  }
+
+  const userRecord = await findAuthUserById(resolvedUserId);
+  if (!userRecord) {
+    logger.warn("Auth failed: JWT user not found in database", { userId: resolvedUserId });
+    throw new AuthVerificationError(401, "Unauthorized: User not found");
+  }
+
+  const resolvedActiveOrgId = getStringClaim(payload, "activeOrganizationId");
+  const resolvedOrgRole = resolvedActiveOrgId
+    ? await findAuthOrgMemberRole(resolvedUserId, resolvedActiveOrgId)
+    : undefined;
+
+  logger.debug("Auth: token resolved via HS256 JWT + DB user check", { userId: resolvedUserId });
+  return buildAuthUser({
+    id: resolvedUserId,
+    role: userRecord.role ?? "user",
+    username: userRecord.username ?? getStringClaim(payload, "username"),
+    name: userRecord.name ?? getStringClaim(payload, "name"),
+    email: userRecord.email ?? getStringClaim(payload, "email"),
+    activeOrganizationId: resolvedActiveOrgId,
+    orgRole: resolvedOrgRole,
+    expiresAt: getNumberClaim(payload, "exp"),
+    jti: getStringClaim(payload, "jti"),
+    iat: getNumberClaim(payload, "iat"),
+    sessionToken: token,
+  });
+}
+
+async function lookupSession(token: string): Promise<AuthUser> {
+  const session = await findAuthSessionByToken(token);
+  const resolvedUserId =
+    typeof session?.userId === "string" && session.userId.trim().length > 0
+      ? session.userId.trim()
+      : undefined;
+
+  if (!resolvedUserId) {
+    logger.warn("Auth failed: session not found and JWT invalid", {
+      tokenPrefix: token.substring(0, 8) + "...",
+    });
+    throw new AuthVerificationError(401, "Unauthorized: Invalid or expired token");
+  }
+
+  if (session?.expiresAt && new Date(session.expiresAt).getTime() < Date.now()) {
+    logger.warn("Auth failed: session expired", { expiresAt: String(session.expiresAt) });
+    throw new AuthVerificationError(401, "Unauthorized: Session has expired");
+  }
+
+  const userRecord = await findAuthUserById(resolvedUserId);
+  if (!userRecord) {
+    logger.warn("Auth failed: session user not found in database", { userId: resolvedUserId });
+    throw new AuthVerificationError(401, "Unauthorized: User not found");
+  }
+
+  const resolvedActiveOrgId =
+    typeof session?.activeOrganizationId === "string" && session.activeOrganizationId.trim().length > 0
+      ? session.activeOrganizationId.trim()
+      : undefined;
+  const resolvedOrgRole = resolvedActiveOrgId
+    ? await findAuthOrgMemberRole(resolvedUserId, resolvedActiveOrgId)
+    : undefined;
+
+  const expiresAtMs = session?.expiresAt ? new Date(session.expiresAt).getTime() : NaN;
+  logger.debug("Auth: session resolved via shared DB", { userId: resolvedUserId });
+  return buildAuthUser({
+    id: resolvedUserId,
+    role: userRecord.role ?? "user",
+    username: userRecord.username,
+    name: userRecord.name,
+    email: userRecord.email,
+    activeOrganizationId: resolvedActiveOrgId,
+    orgRole: resolvedOrgRole,
+    expiresAt: Number.isFinite(expiresAtMs) ? Math.floor(expiresAtMs / 1000) : undefined,
+    sessionToken: token,
+  });
+}
+
+async function resolveTokenIdentity(token: string, options: VerifyTokenOptions): Promise<AuthUser> {
+  const jwtUser = await verifyJwt(token, options);
+  if (jwtUser) {
+    return jwtUser;
+  }
+  return lookupSession(token);
+}`;
+}
+
+function buildJwksHelpers(options: RequireAuthMiddlewareOptions): string {
+  const extraVerifyOpts = buildJwtVerifyOptionsExpr(options);
+  const extraOptsStr = extraVerifyOpts.length > 0 ? `\n      ${extraVerifyOpts.join(",\n      ")},` : "";
+
+  return `${buildJwtClaimHelpers()}
+
+async function resolveTokenIdentity(token: string, options: VerifyTokenOptions): Promise<AuthUser> {
   let payload: JWTPayload;
   try {
     const verifyResult = await jwtVerify(token, JWKS, {
-      ...(options.ignoreExpiration ? { currentDate: new Date(0) } : {}),
-      ${jwtVerifyOpts.join(",\n      ")}
+      ...(options.ignoreExpiration ? { currentDate: new Date(0) } : { requiredClaims: ["exp"] }),${extraOptsStr}
     });
     payload = verifyResult.payload;
   } catch (jwtErr) {
@@ -384,57 +478,43 @@ function buildVerifyJwksBody(options: RequireAuthMiddlewareOptions): string {
     throw new AuthVerificationError(401, "Unauthorized: Invalid or expired token");
   }
 
-  const sub = typeof payload.sub === "string" ? payload.sub : undefined;
-  const payloadId = "id" in payload && typeof payload.id === "string" ? payload.id : undefined;
-  const payloadUserId = "userId" in payload && typeof payload.userId === "string" ? payload.userId : undefined;
-  const resolvedSub = sub ?? payloadId ?? payloadUserId;
+  const resolvedSub = extractJwtSubject(payload);
   if (!resolvedSub) {
     logger.warn("Auth failed: JWT payload has no subject");
     throw new AuthVerificationError(401, "Unauthorized: Invalid token payload");
   }
 
-  const payloadUsername = "username" in payload && typeof payload.username === "string" ? payload.username : undefined;
-  const payloadName = "name" in payload && typeof payload.name === "string" ? payload.name : undefined;
-  const payloadRole = "role" in payload && typeof payload.role === "string" ? payload.role : "user";
-  const payloadActiveOrgId =
-    "activeOrganizationId" in payload && typeof payload.activeOrganizationId === "string"
-      ? payload.activeOrganizationId
-      : undefined;
-  const payloadOrgRole =
-    "orgRole" in payload && typeof payload.orgRole === "string" ? payload.orgRole : undefined;
-  const payloadEmail = "email" in payload && typeof payload.email === "string" ? payload.email : undefined;
+  const payloadUsername = getStringClaim(payload, "username");
+  const payloadName = getStringClaim(payload, "name");
+  const payloadRole = getStringClaim(payload, "role") ?? "user";
+  const payloadActiveOrgId = getStringClaim(payload, "activeOrganizationId");
+  const payloadOrgRole = getStringClaim(payload, "orgRole");
+  const payloadEmail = getStringClaim(payload, "email");
 
-  // Collect primitive JWT claims cleanly onto AuthUser without unsafe type casts
-  const extraClaims: Record<string, string | number | boolean | null | undefined> = {};
-  for (const [claimKey, claimValue] of Object.entries(payload)) {
-    if (
-      typeof claimValue === "string" ||
-      typeof claimValue === "number" ||
-      typeof claimValue === "boolean" ||
-      claimValue === null
-    ) {
-      extraClaims[claimKey] = claimValue;
-    }
-  }
-
-  resolvedUser = {
-    ...extraClaims,
+  logger.debug("Auth: session resolved via JWKS", { userId: resolvedSub });
+  return buildAuthUser({
     id: resolvedSub,
-    userId: resolvedSub,
-    username: payloadUsername ?? payloadName ?? resolvedSub,
-    role: payloadRole,
-    ...(payloadActiveOrgId ? { activeOrganizationId: payloadActiveOrgId } : {}),
-    ...(payloadOrgRole ? { orgRole: payloadOrgRole } : {}),
-    email: payloadEmail,
+    username: payloadUsername,
     name: payloadName,
+    role: payloadRole,
+    activeOrganizationId: payloadActiveOrgId,
+    orgRole: payloadOrgRole,
+    email: payloadEmail,
+    expiresAt: getNumberClaim(payload, "exp"),
+    jti: getStringClaim(payload, "jti"),
+    iat: getNumberClaim(payload, "iat"),
     sessionToken: token,
-  };
-
-  logger.info("Auth: session resolved via JWKS", { userId: resolvedUser.id, role: resolvedUser.role });`;
+  });
+}`;
 }
 
-function buildVerifyHttpBody(defaultAuthUrl: string): string {
-  return `  // Strategy: http — session lookup via Better Auth /api/auth/get-session
+function buildHttpHelpers(defaultAuthUrl: string): string {
+  return `interface BetterAuthSessionResponse {
+  user?: { id?: string; role?: string; email?: string; name?: string; username?: string };
+  session?: { userId?: string; activeOrganizationId?: string };
+}
+
+async function resolveTokenIdentity(token: string, _options: VerifyTokenOptions): Promise<AuthUser> {
   const authServerUrl =
     process.env.AUTH_SERVER_URL ?? process.env.BETTER_AUTH_URL ?? ${JSON.stringify(defaultAuthUrl)};
 
@@ -458,12 +538,7 @@ function buildVerifyHttpBody(defaultAuthUrl: string): string {
     throw new AuthVerificationError(401, "Unauthorized: Invalid auth server response");
   }
 
-  interface BetterAuthSessionResponse {
-    user?: { id?: string; role?: string; email?: string; name?: string; username?: string };
-    session?: { userId?: string; activeOrganizationId?: string };
-  }
   const data: BetterAuthSessionResponse = await authRes.json();
-
   const userId = data.user?.id ?? data.session?.userId;
   if (!userId) {
     logger.warn("Auth failed: no userId in auth server response");
@@ -488,18 +563,16 @@ function buildVerifyHttpBody(defaultAuthUrl: string): string {
     }
   }
 
-  resolvedUser = {
-    ...(data.user || {}),
+  logger.debug("Auth: session resolved via HTTP get-session", { userId: String(userId) });
+  return buildAuthUser({
     id: String(userId),
-    userId: String(userId),
-    username: String(data.user?.username ?? data.user?.name ?? userId),
-    role: String(data.user?.role ?? "user"),
-    ...(activeOrganizationId ? { activeOrganizationId } : {}),
-    ...(orgRole ? { orgRole } : {}),
-    email: data.user?.email,
+    username: data.user?.username,
     name: data.user?.name,
+    role: String(data.user?.role ?? "user"),
+    activeOrganizationId,
+    orgRole,
+    email: data.user?.email,
     sessionToken: token,
-  };
-
-  logger.info("Auth: session resolved via HTTP get-session", { userId: resolvedUser.id, role: resolvedUser.role });`;
+  });
+}`;
 }
