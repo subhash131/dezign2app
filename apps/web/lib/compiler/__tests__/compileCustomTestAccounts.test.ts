@@ -148,21 +148,33 @@ describe("Custom Test Accounts Seeding Integration", () => {
     expect(dbConn!.content).toContain("export async function findAuthUserById");
   });
 
-  it("generates type-safe requireAuth middleware with timingSafeEqual and valid variable scoping", async () => {
+  it("generates type-safe requireAuth middleware with jose HS256 verification and strict secret/claim checks", async () => {
     const { generateRequireAuthMiddleware } = await import(
       "../generators/auth-providers/better-auth/v1.6/generateRequireAuthMiddleware"
+    );
+    const { generateAuthConfig } = await import(
+      "../auth/better-auth/v1.6/generators/generateAuthConfig"
+    );
+    const { generateFastApiMiddleware } = await import(
+      "../auth/better-auth/v1.6/generators/generateFastApiMiddleware"
     );
 
     const middlewareCode = generateRequireAuthMiddleware("db");
 
-    // Verify string typing on base64 parts
-    expect(middlewareCode).toContain("const headerB64: string = parts[0];");
-    expect(middlewareCode).toContain("const payloadB64: string = parts[1];");
-    expect(middlewareCode).toContain("const signatureB64: string = parts[2];");
+    // Verify no hardcoded fallback secret and startup failure if BETTER_AUTH_SECRET is unset
+    expect(middlewareCode).not.toContain("default_super_secret_key_change_in_production");
+    expect(middlewareCode).toContain('throw new Error("BETTER_AUTH_SECRET environment variable is required")');
 
-    // Verify constant-time comparison & HS256 algorithm enforcement
-    expect(middlewareCode).toContain("crypto.timingSafeEqual(sigBuf, expBuf)");
-    expect(middlewareCode).toContain('header.alg === "HS256"');
+    // Verify jose HS256 verification and required exp claim enforcement
+    expect(middlewareCode).toContain('import { jwtVerify, type JWTPayload } from "jose";');
+    expect(middlewareCode).toContain('algorithms: ["HS256"]');
+    expect(middlewareCode).toContain('requiredClaims: ["exp"]');
+
+    // Verify no identity fabrication or raw claim spread
+    expect(middlewareCode).not.toContain("_toValidUuid");
+    expect(middlewareCode).not.toContain("a0000000-0000-4000-8000-000000000001");
+    expect(middlewareCode).not.toContain("...resolvedUserClaims");
+    expect(middlewareCode).not.toContain("...extraClaims");
 
     // Verify stateless fast-path does NOT execute write operations to "user" table
     expect(middlewareCode).not.toContain('INSERT INTO "user"');
@@ -172,8 +184,93 @@ describe("Custom Test Accounts Seeding Integration", () => {
       'import { findAuthSessionByToken, findAuthUserById, findAuthOrgMemberRole } from "@workspace/db";',
     );
     expect(middlewareCode).toContain("const session = await findAuthSessionByToken(token);");
-    expect(middlewareCode).toContain("resolvedUserRecord = await findAuthUserById(resolvedUserId);");
+    expect(middlewareCode).toContain("const userRecord = await findAuthUserById(resolvedUserId);");
     expect(middlewareCode).not.toContain("as any");
     expect(middlewareCode).not.toContain("dbAny");
+
+    // Verify Better Auth config and FastAPI middleware also throw when BETTER_AUTH_SECRET is unset
+    const authConfigCode = generateAuthConfig({ label: "Auth" });
+    expect(authConfigCode).not.toContain("default_super_secret_key_change_in_production");
+    expect(authConfigCode).toContain('throw new Error("BETTER_AUTH_SECRET environment variable is required")');
+
+    const fastApiMiddlewareCode = generateFastApiMiddleware({ label: "Auth" });
+    expect(fastApiMiddlewareCode).not.toContain("default_super_secret_key_change_in_production");
+    expect(fastApiMiddlewareCode).toContain('raise RuntimeError("BETTER_AUTH_SECRET environment variable is required")');
+  });
+
+  it("automatically includes BETTER_AUTH_SECRET in service env defaults and generated .env when auth is required", async () => {
+    const { getDefaultNodeEnvVars } = await import("@workspace/canvas");
+    const { serviceRequiresBetterAuthSecret } = await import(
+      "../generators/routeGenerator/handlers/authResolver"
+    );
+    const { generateEnvFilesForNode } = await import("../generators/generateEnvFile");
+
+    const serviceNode: BackendNode = {
+      id: "srv-1",
+      type: "service",
+      fractionalIndex: "a2",
+      position: { x: 400, y: 0 },
+      data: {
+        label: "OrdersService",
+        port: "8080",
+        grpcPort: "50051",
+        interServiceProtocol: "grpc",
+        envVars: [
+          { id: "srv-port", name: "PORT" },
+          { id: "srv-node-env", name: "NODE_ENV" },
+          { id: "srv-grpc-port", name: "GRPC_PORT" },
+        ],
+      },
+    };
+
+    const protectedEndpoint = {
+      id: "ep-1",
+      nodeId: "srv-1",
+      name: "/orders",
+      type: "GET" as const,
+      requireAuth: true,
+    };
+
+    const publicEndpoint = {
+      id: "ep-2",
+      nodeId: "srv-1",
+      name: "/health",
+      type: "GET" as const,
+      requireAuth: false,
+    };
+
+    // Public-only service does not require BETTER_AUTH_SECRET
+    expect(
+      serviceRequiresBetterAuthSecret(serviceNode, [authNode, serviceNode], [], [publicEndpoint]),
+    ).toBe(false);
+    const publicEnv = generateEnvFilesForNode(
+      serviceNode,
+      [authNode, serviceNode],
+      [],
+      undefined,
+      [publicEndpoint],
+    );
+    expect(publicEnv.env).not.toContain("BETTER_AUTH_SECRET");
+
+    // Service with requireAuth endpoint automatically requires & emits BETTER_AUTH_SECRET
+    expect(
+      serviceRequiresBetterAuthSecret(serviceNode, [authNode, serviceNode], [], [protectedEndpoint]),
+    ).toBe(true);
+    const defaultVars = getDefaultNodeEnvVars("service", {
+      ...serviceNode.data,
+      requiresBetterAuthSecret: true,
+    });
+    expect(defaultVars.some((v) => v.name === "BETTER_AUTH_SECRET")).toBe(true);
+
+    const authEnv = generateEnvFilesForNode(
+      serviceNode,
+      [authNode, serviceNode],
+      [],
+      undefined,
+      [protectedEndpoint],
+    );
+    expect(authEnv.env).toContain("BETTER_AUTH_SECRET=");
+    expect(authEnv.env).not.toContain("your_super_secret_key_change_in_production");
+    expect(authEnv.envExample).toContain("BETTER_AUTH_SECRET=");
   });
 });

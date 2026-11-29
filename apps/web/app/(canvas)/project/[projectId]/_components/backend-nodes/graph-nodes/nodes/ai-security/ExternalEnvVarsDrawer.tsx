@@ -20,6 +20,7 @@ import { generateId } from "../../common";
 import { toast } from "sonner";
 import { getDefaultNodeEnvVars } from "@workspace/canvas";
 import { toEnvVarName, toServiceBaseUrlEnvName } from "@/lib/compiler/utils";
+import { serviceRequiresBetterAuthSecret } from "@/lib/compiler/generators/routeGenerator/handlers/authResolver";
 
 export interface ExternalEnvVarsDrawerProps {
   nodeId: string;
@@ -337,8 +338,14 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const updateNodeInternals = useUpdateNodeInternals();
   const node = useBackendCanvasStore((s) => s.nodes.find((n) => n.id === nodeId));
+  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  const allEdges = useBackendCanvasStore((s) => s.edges);
+  const allEndpoints = useBackendCanvasStore((s) => s.endpoints);
+  const allEvents = useBackendCanvasStore((s) => s.events);
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const envVars = node?.data?.envVars || [];
+  const dismissedAutoVarsRef = React.useRef<Set<string>>(new Set());
+  const prevRequiresAuthSecretRef = React.useRef<boolean>(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
@@ -358,10 +365,33 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
   }, [isOpen, nodeId, updateNodeInternals, envVars.length]);
 
   // Auto-seed default env vars if this node has never had envVars defined,
-  // or merge missing default env vars for webApp nodes
+  // or merge missing default / auth env vars for service and webApp nodes
   useEffect(() => {
     if (node?.data) {
-      const defaults = getDefaultNodeEnvVars(node.type, node.data);
+      const serviceEndpoints =
+        node.type === "service"
+          ? allEndpoints.filter((ep) => ep.nodeId === nodeId)
+          : [];
+      const serviceEvents =
+        node.type === "service"
+          ? allEvents.filter((ev) => ev.nodeId === nodeId && ev.variant === "consume")
+          : [];
+      const requiresBetterAuthSecret =
+        node.type === "service"
+          ? serviceRequiresBetterAuthSecret(
+              node,
+              allNodes,
+              allEdges,
+              serviceEndpoints,
+              serviceEvents,
+            )
+          : false;
+
+      const defaults = getDefaultNodeEnvVars(node.type, {
+        ...node.data,
+        requiresBetterAuthSecret,
+      });
+
       if (node.data.envVars === undefined) {
         if (defaults.length > 0) {
           updateNode(nodeId, {
@@ -370,6 +400,50 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
               envVars: defaults,
             },
           });
+        }
+      } else if (node.type === "service") {
+        if (requiresBetterAuthSecret && !prevRequiresAuthSecretRef.current) {
+          dismissedAutoVarsRef.current.delete("BETTER_AUTH_SECRET");
+        }
+        prevRequiresAuthSecretRef.current = requiresBetterAuthSecret;
+
+        const currentVars = node.data.envVars;
+        const hasAuthSecret = currentVars.some(
+          (v: { name?: string }) => v.name === "BETTER_AUTH_SECRET",
+        );
+
+        if (
+          requiresBetterAuthSecret &&
+          !hasAuthSecret &&
+          !dismissedAutoVarsRef.current.has("BETTER_AUTH_SECRET")
+        ) {
+          updateNode(nodeId, {
+            data: {
+              ...node.data,
+              envVars: [
+                ...currentVars,
+                {
+                  id: "srv-better-auth-secret",
+                  name: "BETTER_AUTH_SECRET",
+                  description: "Better Auth secret key for HS256 JWT verification",
+                },
+              ],
+            },
+          });
+        } else if (!requiresBetterAuthSecret && hasAuthSecret) {
+          const filtered = currentVars.filter(
+            (v: { id?: string; name?: string }) =>
+              !(v.id === "srv-better-auth-secret" && v.name === "BETTER_AUTH_SECRET"),
+          );
+          if (filtered.length !== currentVars.length) {
+            dismissedAutoVarsRef.current.delete("BETTER_AUTH_SECRET");
+            updateNode(nodeId, {
+              data: {
+                ...node.data,
+                envVars: filtered,
+              },
+            });
+          }
         }
       } else if (node.type === "webApp") {
         const allCanvasNodes = useBackendCanvasStore.getState().nodes;
@@ -478,7 +552,7 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
         }
       }
     }
-  }, [nodeId, node?.type, node?.data, updateNode]);
+  }, [nodeId, node, allNodes, allEdges, allEndpoints, allEvents, updateNode]);
 
   const handleAddVariable = useCallback(() => {
     setIsOpen(true);
@@ -515,6 +589,9 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
     async (varId: string) => {
       const toDelete = envVars.find((v) => v.id === varId);
       if (toDelete?.name) {
+        if (toDelete.name === "BETTER_AUTH_SECRET") {
+          dismissedAutoVarsRef.current.add("BETTER_AUTH_SECRET");
+        }
         await deleteLocalEnvVariable(toDelete.name, projectId);
       }
       const updated = envVars.filter((v) => v.id !== varId);

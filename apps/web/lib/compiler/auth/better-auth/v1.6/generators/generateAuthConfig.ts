@@ -326,7 +326,7 @@ export function generateAuthConfig(data: BetterAuthV16NodeData): string {
   const trustedOriginsBlock = `\n  trustedOrigins: ${JSON.stringify(trustedOrigins)},`;
 
   // Secret Key & Base URL
-  const secretBlock = `\n  secret: process.env.BETTER_AUTH_SECRET || "default_super_secret_key_change_in_production",`;
+  const secretBlock = `\n  secret: betterAuthSecret,`;
   const baseUrlBlock = `\n  baseURL: process.env.BETTER_AUTH_URL || "http://localhost:3000",`;
 
   const customCallback = data.redirects?.callbackUrl;
@@ -402,7 +402,12 @@ export function generateAuthConfig(data: BetterAuthV16NodeData): string {
 import { betterAuth } from "better-auth";
 import { nextCookies } from "better-auth/next-js";
 ${adapterConfig.importStatement}
-${dbOrgMemberImportStr}${redisImportStr}${createMiddlewareImport}${pluginImportStr}${passkeyImportStr}${permissionsImportStr}export const auth = betterAuth({
+${dbOrgMemberImportStr}${redisImportStr}${createMiddlewareImport}${pluginImportStr}${passkeyImportStr}${permissionsImportStr}const betterAuthSecret = process.env.BETTER_AUTH_SECRET?.trim();
+if (!betterAuthSecret) {
+  throw new Error("BETTER_AUTH_SECRET environment variable is required");
+}
+
+export const auth = betterAuth({
   database: ${adapterConfig.adapterCall},${secretBlock}${baseUrlBlock}${basePathBlock}${userBlock}${emailPasswordBlock}${socialProvidersBlock}${accountLinkingBlock}${sessionBlock}${secondaryStorageBlock}${rateLimitBlock}${trustedOriginsBlock}${hooksBlock}${databaseHooksBlock}${advancedBlock}
   plugins: [
     ${pluginCalls.join(",\n    ")},

@@ -91,6 +91,7 @@ export interface NodeEnvDataConfig {
   serverConfig?: NodeServerConfig;
   apiKeyEnv?: string;
   webhookSecretEnv?: string;
+  requiresBetterAuthSecret?: boolean;
   customLlmNodes?: CustomLlmNodeConfig[];
   memoryConfig?: {
     enabled?: boolean;
@@ -184,6 +185,13 @@ export function getDefaultNodeEnvVars(
         id: "srv-grpc-port",
         name: "GRPC_PORT",
         description: `gRPC server port (default: ${rawGrpcPort})`,
+      });
+    }
+    if (nodeData?.requiresBetterAuthSecret) {
+      vars.push({
+        id: "srv-better-auth-secret",
+        name: "BETTER_AUTH_SECRET",
+        description: "Better Auth secret key for HS256 JWT verification",
       });
     }
     return vars;
