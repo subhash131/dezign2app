@@ -99,8 +99,15 @@ export function createDefaultStepDraft({
 
   if (type === "auth_verify") {
     const firstAuthNode = allNodes.find((n) => n.type === "auth");
+    const declaredAuthHeader = endpoint?.headers?.find(
+      (h) =>
+        (h.name || "").trim().toLowerCase() === "authorization" ||
+        (h.key || "").trim().toLowerCase() === "authorization",
+    );
+    const defaultHttpHeaderField =
+      declaredAuthHeader?.name?.trim() || declaredAuthHeader?.key?.trim() || "Authorization";
     // Default token binding to Kafka event_headers.authorization in consumers,
-    // or req.headers.authorization in HTTP endpoints.
+    // or req.headers.Authorization in HTTP endpoints.
     initialFields = {
       name: "Verify Auth Token",
       outputVariable: defaultVar,
@@ -112,7 +119,7 @@ export function createDefaultStepDraft({
           argName: "token",
           source: isConsumer
             ? { kind: "event_headers", field: "authorization" }
-            : { kind: "req_headers", field: "authorization" },
+            : { kind: "req_headers", field: defaultHttpHeaderField },
         },
       ],
     };

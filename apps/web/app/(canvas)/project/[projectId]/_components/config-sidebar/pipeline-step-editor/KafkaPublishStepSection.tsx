@@ -551,7 +551,7 @@ export const KafkaPublishStepSection = ({
                       ...bindings,
                       {
                         argName: "headers.authorization",
-                        source: { kind: "req_headers", field: "authorization" },
+                        source: { kind: "req_headers", field: "Authorization" },
                       },
                     ],
                   });

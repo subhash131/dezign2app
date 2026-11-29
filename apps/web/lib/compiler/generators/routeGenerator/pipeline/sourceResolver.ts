@@ -32,7 +32,8 @@ export function resolveSource(
       return field ? `req.query.${field}` : "req.query";
     }
     case "req_headers": {
-      const field = source.field ? source.field.trim() : "";
+      // Node/Express lowercases all incoming HTTP header keys on req.headers.
+      const field = source.field ? source.field.trim().toLowerCase() : "";
       // Optional-chain req.headers because Express handler union request types allow headers to be omitted in direct calls/tests.
       return field ? `req.headers?.["${field}"]` : "req.headers";
     }

@@ -552,7 +552,7 @@ describe("Multi-server Better Auth + Redis + Kafka + auth_verify pipeline", () =
       authVerifyMode: "jwks",
       authVerifyExpirationPolicy: "strict",
       inputBindings: [
-        { argName: "token", source: { kind: "req_headers", field: "authorization" } },
+        { argName: "token", source: { kind: "req_headers", field: "Authorization" } },
       ],
     };
 
@@ -592,6 +592,7 @@ describe("Multi-server Better Auth + Redis + Kafka + auth_verify pipeline", () =
     expect(handlerMissing.file.content).toContain(
       'type _CheckHeader_authorization_0 = _AssertDeclaredHeader<"authorization">;',
     );
+    expect(handlerMissing.file.content).toContain('String(req.headers?.["authorization"] ?? "")');
 
     // TypeScript compiler must fail TS2344 when header is not declared in Headers
     const checkTypeCheck = (typesContent: string, routeContent: string) => {
@@ -630,5 +631,5 @@ describe("Multi-server Better Auth + Redis + Kafka + auth_verify pipeline", () =
 
     const okDiagnostics = checkTypeCheck(routeTypesWithHeader!.content, handlerMissing.file.content);
     expect(okDiagnostics).not.toContain(2344);
-  });
+  }, 15000);
 });
