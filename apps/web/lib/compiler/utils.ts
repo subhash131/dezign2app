@@ -179,7 +179,7 @@ export function toVarName(str: string): string {
   const safe = toSqlIdentifier(str, "item");
   const hasLeadingUnderscore = safe.startsWith("_");
   const core = hasLeadingUnderscore ? safe.slice(1) : safe;
-  const camel = core.replace(/_([a-z0-9])/gi, (_, char) => char.toUpperCase());
+  const camel = core.replace(/_([a-z0-9])/gi, (_: string, char: string) => char.toUpperCase());
   if (!camel) return hasLeadingUnderscore ? "_item" : "item";
   const result = camel.charAt(0).toLowerCase() + camel.slice(1);
   return hasLeadingUnderscore ? `_${result}` : result;
@@ -191,7 +191,7 @@ export function toPascalCase(str: string): string {
   const safe = toSqlIdentifier(snake, "Item");
   const hasLeadingUnderscore = safe.startsWith("_");
   const core = hasLeadingUnderscore ? safe.slice(1) : safe;
-  const camel = core.replace(/_([a-z0-9])/gi, (_, char) => char.toUpperCase());
+  const camel = core.replace(/_([a-z0-9])/gi, (_: string, char: string) => char.toUpperCase());
   if (!camel) return hasLeadingUnderscore ? "_Item" : "Item";
   const result = camel.charAt(0).toUpperCase() + camel.slice(1);
   return hasLeadingUnderscore ? `_${result}` : result;
@@ -489,7 +489,7 @@ export function toPlural(str: string): string {
  */
 export function stripComments(code: string): string {
   if (!code) return "";
-  const noBlock = code.replace(/\/\*[\s\S]*?\*\//g, (m) => "\n".repeat(m.split("\n").length - 1));
+  const noBlock = code.replace(/\/\*[\s\S]*?\*\//g, (m: string) => "\n".repeat(m.split("\n").length - 1));
   return noBlock.replace(/\/\/.*$/gm, "");
 }
 
@@ -522,31 +522,33 @@ export function cleanUnusedImports(sourceCode: string): string {
     /(?:^|\n)([ \t]*import(?:\s+type)?\s+((?:(?!\bfrom\b|\bimport\b)[^;])+?)\s+from\s+['"][^'"]+['"]\s*;?)/g;
 
   return sourceCode
-    .replace(importStmtRegex, (fullMatch, fullImport, clause) => {
-      const fromIndex = fullImport.indexOf("from");
-      if (fromIndex === -1) return fullMatch;
-      const fromPart = fullImport.slice(fromIndex);
-      const importPrefix = fullImport.slice(0, fullImport.indexOf(clause));
+    .replace(
+      importStmtRegex,
+      (fullMatch: string, fullImport: string, clause: string): string => {
+        const fromIndex = fullImport.indexOf("from");
+        if (fromIndex === -1) return fullMatch;
+        const fromPart = fullImport.slice(fromIndex);
+        const importPrefix = fullImport.slice(0, fullImport.indexOf(clause));
 
-      let defaultSpecifier: string | null = null;
-      let namespaceSpecifier: string | null = null;
-      let namedSpecifiersStr: string | null = null;
+        let defaultSpecifier: string | null = null;
+        let namespaceSpecifier: string | null = null;
+        let namedSpecifiersStr: string | null = null;
 
-      let remainingClause = clause.trim();
+        let remainingClause = clause.trim();
 
-      // Check for namespace: "* as foo"
-      const nsMatch = remainingClause.match(/\*\s+as\s+([a-zA-Z0-9_$]+)/);
-      if (nsMatch) {
-        namespaceSpecifier = nsMatch[1];
-        remainingClause = remainingClause.replace(/\*\s+as\s+[a-zA-Z0-9_$]+/, "").trim();
-      }
+        // Check for namespace: "* as foo"
+        const nsMatch = remainingClause.match(/\*\s+as\s+([a-zA-Z0-9_$]+)/);
+        if (nsMatch) {
+          namespaceSpecifier = nsMatch[1] ?? null;
+          remainingClause = remainingClause.replace(/\*\s+as\s+[a-zA-Z0-9_$]+/, "").trim();
+        }
 
-      // Check for named: "{ ... }"
-      const namedMatch = remainingClause.match(/\{([^}]*)\}/);
-      if (namedMatch) {
-        namedSpecifiersStr = namedMatch[1];
-        remainingClause = remainingClause.replace(/\{[^}]*\}/, "").trim();
-      }
+        // Check for named: "{ ... }"
+        const namedMatch = remainingClause.match(/\{([^}]*)\}/);
+        if (namedMatch) {
+          namedSpecifiersStr = namedMatch[1] ?? null;
+          remainingClause = remainingClause.replace(/\{[^}]*\}/, "").trim();
+        }
 
       // Any remaining identifier before comma or alone is default:
       const defMatch = remainingClause.replace(/,/g, "").trim();
@@ -572,8 +574,9 @@ export function cleanUnusedImports(sourceCode: string): string {
           .filter(Boolean);
 
         for (const spec of specifiers) {
-          const asMatch = spec.match(/^[a-zA-Z0-9_$]+\s+as\s+([a-zA-Z0-9_$]+)$/);
-          const localName = asMatch && asMatch[1] ? asMatch[1] : spec;
+          const withoutTypePrefix = spec.replace(/^type\s+/, "").trim();
+          const asMatch = withoutTypePrefix.match(/^[a-zA-Z0-9_$]+\s+as\s+([a-zA-Z0-9_$]+)$/);
+          const localName = asMatch && asMatch[1] ? asMatch[1] : withoutTypePrefix;
           if (localName && isUsed(localName)) {
             remainingNamed.push(spec);
           }

@@ -152,6 +152,7 @@ describe("Custom Test Accounts Seeding Integration", () => {
     const { generateRequireAuthMiddleware } = await import(
       "../generators/auth-providers/better-auth/v1.6/generateRequireAuthMiddleware"
     );
+    const { cleanUnusedImports } = await import("../utils");
     const { generateAuthConfig } = await import(
       "../auth/better-auth/v1.6/generators/generateAuthConfig"
     );
@@ -159,7 +160,13 @@ describe("Custom Test Accounts Seeding Integration", () => {
       "../auth/better-auth/v1.6/generators/generateFastApiMiddleware"
     );
 
-    const middlewareCode = generateRequireAuthMiddleware("db");
+    const middlewareCode = cleanUnusedImports(generateRequireAuthMiddleware("db"));
+    const jwksMiddlewareCode = cleanUnusedImports(
+      generateRequireAuthMiddleware("jwks", { authServerUrl: "http://localhost:3000" }),
+    );
+    expect(jwksMiddlewareCode).toContain(
+      'import { jwtVerify, createRemoteJWKSet, type JWTPayload } from "jose";',
+    );
 
     // Verify no hardcoded fallback secret and startup failure if BETTER_AUTH_SECRET is unset
     expect(middlewareCode).not.toContain("default_super_secret_key_change_in_production");

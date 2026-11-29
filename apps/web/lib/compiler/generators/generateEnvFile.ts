@@ -209,6 +209,23 @@ export function resolveRedisNodeFromRef(
   return undefined;
 }
 
+/**
+ * Resolves a runtime env variable value from browser localStorage cache or process.env
+ * without ever falling back to hardcoded secrets.
+ */
+export function resolveRuntimeEnvValue(name: string): string {
+  if (typeof window !== "undefined") {
+    try {
+      const cached = localStorage.getItem(`dezign2app_env_${name}`);
+      if (cached) return cached;
+    } catch {}
+  }
+  if (typeof process !== "undefined" && process.env?.[name]) {
+    return process.env[name]!;
+  }
+  return "";
+}
+
 function resolveEnvValue(name: string, packageNode?: BackendNode): string {
   // Service node explicit ports / configs (takes priority over host process.env)
   if (packageNode?.type === "service") {
@@ -237,14 +254,9 @@ function resolveEnvValue(name: string, packageNode?: BackendNode): string {
     }
   }
 
-  if (typeof window !== "undefined") {
-    try {
-      const cached = localStorage.getItem(`dezign2app_env_${name}`);
-      if (cached) return cached;
-    } catch {}
-  }
-  if (typeof process !== "undefined" && process.env?.[name]) {
-    return process.env[name]!;
+  const runtimeVal = resolveRuntimeEnvValue(name);
+  if (runtimeVal) {
+    return runtimeVal;
   }
 
   if (packageNode?.type === "storage") {

@@ -259,36 +259,54 @@ export const { POST, GET } = toNextJsHandler(auth);
 
     const envFile = compiledAuth.files.find((f) => f.filename.endsWith(".env"));
     if (envFile) {
-      const mergeEnvContent = (existingContent: string, newContent: string) => {
-        const existingKeys = new Set(
-          existingContent
-            .split(/\r?\n/)
-            .map((l) => l.trim())
-            .filter((l) => l && !l.startsWith("#") && l.includes("="))
-            .map((l) => l.split("=")[0]!.trim()),
-        );
+      const mergeEnvContent = (
+        existingContent: string,
+        newContent: string,
+        allowPopulateEmpty: boolean,
+      ) => {
+        const existingValues = new Map<string, string>();
+        for (const line of existingContent.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.startsWith("#") || !trimmed.includes("=")) continue;
+          const eqIdx = trimmed.indexOf("=");
+          const k = trimmed.slice(0, eqIdx).trim();
+          const v = trimmed.slice(eqIdx + 1).trim();
+          if (k && !existingValues.has(k)) {
+            existingValues.set(k, v);
+          }
+        }
 
+        let updatedContent = existingContent;
         const linesToAdd: string[] = [];
         for (const line of newContent.split(/\r?\n/)) {
           const trimmed = line.trim();
           if (!trimmed || trimmed.startsWith("#")) continue;
-          const key = trimmed.split("=")[0]?.trim();
+          const eqIdx = trimmed.indexOf("=");
+          if (eqIdx === -1) continue;
+          const key = trimmed.slice(0, eqIdx).trim();
+          const val = trimmed.slice(eqIdx + 1).trim();
           if (!key) continue;
 
           // Never overwrite an existing DATABASE_URL or DATABASE_PATH
-          if ((key === "DATABASE_URL" || key === "DATABASE_PATH") && existingKeys.has(key)) {
+          if ((key === "DATABASE_URL" || key === "DATABASE_PATH") && existingValues.has(key)) {
             continue;
           }
 
-          if (!existingKeys.has(key)) {
+          if (!existingValues.has(key)) {
             linesToAdd.push(trimmed);
-            existingKeys.add(key);
+            existingValues.set(key, val);
+          } else if (allowPopulateEmpty && existingValues.get(key) === "" && val !== "") {
+            updatedContent = updatedContent.replace(
+              new RegExp(`^(${key}=)[ \\t]*$`, "m"),
+              `$1${val}`,
+            );
+            existingValues.set(key, val);
           }
         }
 
-        if (linesToAdd.length === 0) return existingContent;
+        if (linesToAdd.length === 0) return updatedContent;
         return (
-          existingContent.trimEnd() +
+          updatedContent.trimEnd() +
           "\n\n# Better Auth Configuration\n" +
           linesToAdd.join("\n") +
           "\n"
@@ -300,6 +318,7 @@ export const { POST, GET } = toNextJsHandler(auth);
         files[existingEnvIdx]!.content = mergeEnvContent(
           files[existingEnvIdx]!.content,
           envFile.content,
+          true,
         );
       } else {
         files.push({
@@ -309,17 +328,20 @@ export const { POST, GET } = toNextJsHandler(auth);
         });
       }
 
+      const envExampleFile =
+        compiledAuth.files.find((f) => f.filename.endsWith(".env.example")) ?? envFile;
       const existingEnvExIdx = files.findIndex((f) => f.filename === ".env.example");
       if (existingEnvExIdx !== -1) {
         files[existingEnvExIdx]!.content = mergeEnvContent(
           files[existingEnvExIdx]!.content,
-          envFile.content,
+          envExampleFile.content,
+          false,
         );
       } else {
         files.push({
           filename: ".env.example",
           language: "dotenv",
-          content: envFile.content,
+          content: envExampleFile.content,
         });
       }
     }
