@@ -4,6 +4,7 @@ import { Endpoint } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { resolveEventParameters } from "@/lib/compiler/webClients/nextjs/v16/event-generators/resolveEventParameters";
 import { useWebPageApiParameters } from "../web-page-config/hooks/useWebPageApiParameters";
+import { endpointReferencesHeader } from "@/lib/utils/pipelineValidation";
 import { renderHook } from "@testing-library/react";
 
 describe("Unauthenticated API Route and WebPage Auth Cleanup", () => {
@@ -307,5 +308,39 @@ describe("Unauthenticated API Route and WebPage Auth Cleanup", () => {
     const updatedAction = updated?.data?.sections?.[0]?.actions?.[0];
     expect(updatedAction?.headers?.some((h) => h.name?.toLowerCase() === "authorization")).toBe(false);
     expect(updatedAction?.headers?.length).toBe(0);
+  });
+
+  it("preserves user-added Authorization header when auth_verify pipeline step references req_headers.authorization", () => {
+    const usesPipelineAuthHeader = endpointReferencesHeader(
+      [
+        {
+          id: "step-verify",
+          name: "Verify Auth Token",
+          type: "auth_verify",
+          enabled: true,
+          inputBindings: [
+            { argName: "token", source: { kind: "req_headers", field: "authorization" } },
+          ],
+        },
+      ],
+      "authorization",
+    );
+
+    expect(usesPipelineAuthHeader).toBe(true);
+
+    const isStaleAuthHeader = (x: Parameter) =>
+      x.id === "auth-bearer-header" ||
+      x.id === "auth-header-external" ||
+      Boolean(x.id?.startsWith("auth-")) ||
+      (!usesPipelineAuthHeader && x.name?.toLowerCase() === "authorization");
+
+    const headers: Parameter[] = [
+      { id: "auth-bearer-header", name: "Authorization", type: "string", required: true },
+      { id: "user-hdr-1", name: "Authorization", type: "string", required: true },
+    ];
+
+    const kept = headers.filter((h) => !isStaleAuthHeader(h));
+    expect(kept).toHaveLength(1);
+    expect(kept[0]?.id).toBe("user-hdr-1");
   });
 });

@@ -525,4 +525,111 @@ describe("Multi-server Better Auth + Redis + Kafka + auth_verify pipeline", () =
     expect(httpRouteLines.join("\n")).toContain('String(req.headers?.["authorization"] ?? "")');
     expect(httpRouteLines.join("\n")).not.toContain('req.headers["authorization"]');
   });
+
+  it("emits strict Headers interface and compile-time key check catching undeclared req_headers bindings", async () => {
+    const ts = await import("typescript");
+    const { generateServiceRouteTypes } = await import(
+      "../generators/typesGenerator/serviceRoutesGenerator"
+    );
+    const { generateEndpointRouteHandler } = await import(
+      "../generators/routeGenerator/endpointHandlerGenerator"
+    );
+
+    const svcNode: BackendNode = {
+      id: "srv-chat",
+      type: "service",
+      position: { x: 200, y: 0 },
+      fractionalIndex: "a1",
+      data: { label: "ChatApi", port: "8081", techStack: "express" },
+    };
+
+    const verifyStep: PipelineStep = {
+      id: "step-http-auth-verify",
+      type: "auth_verify",
+      name: "Verify Auth Token",
+      outputVariable: "verifiedAuth2",
+      authVerifyAuthNodeId: authNode.id,
+      authVerifyMode: "jwks",
+      authVerifyExpirationPolicy: "strict",
+      inputBindings: [
+        { argName: "token", source: { kind: "req_headers", field: "Authorization" } },
+      ],
+    };
+
+    const epMissingHeader: Endpoint & { nodeId: string } = {
+      id: "ep-chat-missing",
+      nodeId: svcNode.id,
+      name: "/chat",
+      type: "POST",
+      requireAuth: false,
+      headers: [],
+      pipelineSteps: [verifyStep],
+    };
+
+    const typesMissing = generateServiceRouteTypes(
+      [authNode, svcNode],
+      [epMissingHeader],
+      [{ id: svcNode.id, name: "ChatApi", folderName: "chat-api" }],
+    );
+    const routeTypesMissing = typesMissing.files.find((f) => f.filename.includes("postChat.ts"));
+    expect(routeTypesMissing?.content).toContain("export interface ChatApiPostChatHeaders {}");
+
+    const handlerMissing = generateEndpointRouteHandler({
+      ep: epMissingHeader,
+      index: 0,
+      serviceName: "chat-api",
+      pascalServiceName: "ChatApi",
+      serviceFolderName: "chatApi",
+      serviceNode: svcNode,
+      allNodes: [authNode, svcNode],
+      allEdges: [],
+      allEndpoints: [epMissingHeader],
+      dbFunctions: [],
+      kafkaFunctions: [],
+      nodePublishedEvents: [],
+      usedFileNames: new Set(),
+    });
+    expect(handlerMissing.file.content).toContain(
+      'type _CheckHeader_authorization_0 = _AssertDeclaredHeader<"authorization">;',
+    );
+    expect(handlerMissing.file.content).toContain('String(req.headers?.["authorization"] ?? "")');
+
+    // TypeScript compiler must fail TS2344 when header is not declared in Headers
+    const checkTypeCheck = (typesContent: string, routeContent: string) => {
+      const combined = `${typesContent.replace(/^import .*$/gm, "")}\n${routeContent
+        .replace(/^import .*$/gm, "")
+        .replace(/export type ChatApiPostChatRequest[\s\S]*?export type ChatApiPostChatResponseContext/, "type ChatApiPostChatRequest = { headers?: Record<string, string | string[] | undefined>; params: Record<string, string>; query: Record<string, string>; body?: Record<string, unknown> };\ntype ChatApiPostChatResponseContext")
+        .replace(/Response<[^>]+>/g, "never")}\ndeclare const logger: { info: (...a: unknown[]) => void; debug: (...a: unknown[]) => void; error: (...a: unknown[]) => void };\ndeclare function verifyAuthToken(t: string): Promise<unknown>;`;
+
+      const host = ts.createCompilerHost({ strict: true, noEmit: true, target: ts.ScriptTarget.ES2022 });
+      const origGetSourceFile = host.getSourceFile.bind(host);
+      host.getSourceFile = (fileName, langVersion) => {
+        if (fileName === "check.ts") {
+          return ts.createSourceFile(fileName, combined, langVersion);
+        }
+        return origGetSourceFile(fileName, langVersion);
+      };
+      const program = ts.createProgram(["check.ts"], { strict: true, noEmit: true, target: ts.ScriptTarget.ES2022 }, host);
+      return program.getSemanticDiagnostics(program.getSourceFile("check.ts")!).map((d) => d.code);
+    };
+
+    const missingDiagnostics = checkTypeCheck(routeTypesMissing!.content, handlerMissing.file.content);
+    expect(missingDiagnostics).toContain(2344);
+
+    // When Authorization IS declared in HEADERS, the TypeScript check passes (no TS2344)
+    const epWithHeader: Endpoint & { nodeId: string } = {
+      ...epMissingHeader,
+      headers: [{ id: "h1", name: "Authorization", type: "string", required: true }],
+    };
+    const typesWithHeader = generateServiceRouteTypes(
+      [authNode, svcNode],
+      [epWithHeader],
+      [{ id: svcNode.id, name: "ChatApi", folderName: "chat-api" }],
+    );
+    const routeTypesWithHeader = typesWithHeader.files.find((f) => f.filename.includes("postChat.ts"));
+    expect(routeTypesWithHeader?.content).toContain("authorization: string;");
+
+    const okDiagnostics = checkTypeCheck(routeTypesWithHeader!.content, handlerMissing.file.content);
+    expect(okDiagnostics).not.toContain(2344);
+  }, 15000);
 });

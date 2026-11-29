@@ -1,7 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { isBindingSourceConfigured, isStepInputUnconfigured } from "../stepValidation";
+import {
+  endpointReferencesHeader,
+  getMissingEndpointHeaderFields,
+  isBindingSourceConfigured,
+  isStepInputUnconfigured,
+} from "../stepValidation";
+import { isEndpointPipelineUnconfigured } from "../endpointValidation";
 import { isNodePipelineUnconfigured } from "../nodeValidation";
 import { PipelineStepDraft } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/types";
+import { Endpoint } from "@/types/canvas";
 
 describe("pipeline-validation: isBindingSourceConfigured", () => {
   it("treats whole payload (field: '') as configured for req_body", () => {
@@ -620,6 +627,104 @@ describe("pipeline-validation: isStepInputUnconfigured for langgraph_invoke", ()
     };
     // Note: mockAgentNode has required inputChannel "query", but in history mode it should NOT be required!
     expect(isStepInputUnconfigured(step, [mockAgentNode])).toBe(false);
+  });
+});
+
+describe("pipeline-validation: auth_verify and req_headers validation", () => {
+  const authVerifyStep: PipelineStepDraft = {
+    id: "step-auth-1",
+    name: "Verify Auth Token",
+    type: "auth_verify",
+    enabled: true,
+    outputVariable: "verifiedAuth2",
+    inputBindings: [
+      { argName: "token", source: { kind: "req_headers", field: "authorization" } },
+    ],
+  };
+
+  it("flags auth_verify as unconfigured when req_headers.authorization is missing from endpoint.headers", () => {
+    const endpointWithoutHeader: Endpoint = {
+      id: "ep-1",
+      name: "/chat",
+      type: "POST",
+      requireAuth: false,
+      headers: [],
+      pipelineSteps: [authVerifyStep],
+    };
+
+    expect(getMissingEndpointHeaderFields(authVerifyStep, endpointWithoutHeader)).toEqual([
+      "authorization",
+    ]);
+    expect(isStepInputUnconfigured(authVerifyStep, [], endpointWithoutHeader)).toBe(true);
+    expect(isEndpointPipelineUnconfigured(endpointWithoutHeader, "srv-1", [], [])).toBe(true);
+  });
+
+  it("passes validation once Authorization header is declared on the endpoint (case-insensitive)", () => {
+    const endpointWithHeader: Endpoint = {
+      id: "ep-1",
+      name: "/chat",
+      type: "POST",
+      requireAuth: false,
+      headers: [
+        {
+          id: "hdr-1",
+          name: "Authorization",
+          type: "string",
+          required: true,
+        },
+      ],
+      pipelineSteps: [authVerifyStep],
+    };
+
+    expect(getMissingEndpointHeaderFields(authVerifyStep, endpointWithHeader)).toEqual([]);
+    expect(isStepInputUnconfigured(authVerifyStep, [], endpointWithHeader)).toBe(false);
+    expect(isEndpointPipelineUnconfigured(endpointWithHeader, "srv-1", [], [])).toBe(false);
+  });
+
+  it("passes validation when endpoint.requireAuth is true", () => {
+    const protectedEndpoint: Endpoint = {
+      id: "ep-1",
+      name: "/chat",
+      type: "POST",
+      requireAuth: true,
+      headers: [],
+      pipelineSteps: [authVerifyStep],
+    };
+
+    expect(isStepInputUnconfigured(authVerifyStep, [], protectedEndpoint)).toBe(false);
+    expect(isEndpointPipelineUnconfigured(protectedEndpoint, "srv-1", [], [])).toBe(false);
+  });
+
+  it("flags undeclared req_headers fields in other step types too", () => {
+    const varStep: PipelineStepDraft = {
+      id: "step-var-1",
+      name: "Read API Key",
+      type: "variable",
+      enabled: true,
+      outputVariable: "apiKey",
+      variableOperation: "declare",
+      variableSource: { kind: "req_headers", field: "x-api-key" },
+    };
+
+    const epMissing: Endpoint = {
+      id: "ep-2",
+      name: "/items",
+      type: "GET",
+      headers: [],
+      pipelineSteps: [varStep],
+    };
+    const epWithKey: Endpoint = {
+      ...epMissing,
+      headers: [{ id: "h-key", name: "X-Api-Key", type: "string", required: true }],
+    };
+
+    expect(isStepInputUnconfigured(varStep, [], epMissing)).toBe(true);
+    expect(isStepInputUnconfigured(varStep, [], epWithKey)).toBe(false);
+  });
+
+  it("detects authorization header references recursively via endpointReferencesHeader", () => {
+    expect(endpointReferencesHeader([authVerifyStep], "authorization")).toBe(true);
+    expect(endpointReferencesHeader([authVerifyStep], "x-other")).toBe(false);
   });
 });
 
