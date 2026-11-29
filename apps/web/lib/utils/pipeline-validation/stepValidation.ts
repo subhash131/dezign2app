@@ -771,6 +771,19 @@ function collectStepBindingSources(step: PipelineStepDraft): BindingCheckSource[
 
 /**
  * Returns true if any enabled pipeline step (including nested control-flow steps)
+ * is an `auth_verify` step.
+ */
+export function hasEnabledAuthVerifyStep(
+  steps: PipelineStepDraft[] | undefined,
+): boolean {
+  if (!Array.isArray(steps) || steps.length === 0) return false;
+  return flattenAllPipelineSteps(steps).some(
+    (step) => step.enabled !== false && step.type === "auth_verify",
+  );
+}
+
+/**
+ * Returns true if any enabled pipeline step (including nested control-flow steps)
  * references the given `req_headers` field name (case-insensitive).
  */
 export function endpointReferencesHeader(
