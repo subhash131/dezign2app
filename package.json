@@ -28,6 +28,7 @@
     "build:desktop:all": "pnpm --filter web run build:prod && pnpm --filter desktop run build:electron:prod:all",
     "build:electron": "pnpm --filter desktop run build:electron",
     "build:electron:win": "pnpm --filter desktop run build:electron:win",
+    "build:electron:win:appx": "pnpm --filter desktop run build:electron:win:appx",
     "build:electron:win:x64": "pnpm --filter desktop run build:electron:win:x64",
     "build:electron:win:x32": "pnpm --filter desktop run build:electron:win:x32",
     "build:electron:dir": "pnpm --filter desktop run build:electron:dir",
