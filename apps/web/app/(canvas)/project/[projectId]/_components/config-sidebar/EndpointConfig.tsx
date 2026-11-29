@@ -27,7 +27,10 @@ import {
   type PipelineStepDraft,
 } from "./PipelineStepEditor";
 import { ChevronDown, ChevronRight, Globe, AlertCircle } from "lucide-react";
-import { isEndpointPipelineUnconfigured } from "@/lib/utils/pipelineValidation";
+import {
+  endpointReferencesHeader,
+  isEndpointPipelineUnconfigured,
+} from "@/lib/utils/pipelineValidation";
 import { useBufferedInput } from "@/lib/hooks/useBufferedInput";
 import { cn } from "@workspace/ui/lib/utils";
 import {
@@ -78,6 +81,17 @@ export const EndpointConfig = ({ id, nodeId }: EndpointConfigProps) => {
   const isAuthEnabled =
     !isExternal &&
     (item?.requireAuth !== undefined ? item.requireAuth : isProtected);
+  const usesPipelineAuthHeader =
+    !isExternal && endpointReferencesHeader(item?.pipelineSteps, "authorization");
+
+  const isStaleAuthHeader = React.useCallback(
+    (x: Parameter) =>
+      x.id === "auth-bearer-header" ||
+      x.id === "auth-header-external" ||
+      Boolean(x.id?.startsWith("auth-")) ||
+      (!usesPipelineAuthHeader && x.name?.toLowerCase() === "authorization"),
+    [usesPipelineAuthHeader],
+  );
 
   // Clean stale auth headers from any WebPage nodes or action events calling this endpoint
   const cleanConnectedWebPageNodes = React.useCallback(() => {
@@ -235,26 +249,14 @@ export const EndpointConfig = ({ id, nodeId }: EndpointConfigProps) => {
       }
     } else if (!isAuthEnabled && item) {
       cleanConnectedWebPageNodes();
-      const hasStaleAuthHeaders = item.headers?.some(
-        (x: Parameter) =>
-          x.id === "auth-bearer-header" ||
-          x.id === "auth-header-external" ||
-          x.id?.startsWith("auth-") ||
-          x.name?.toLowerCase() === "authorization",
-      );
+      const hasStaleAuthHeaders = item.headers?.some(isStaleAuthHeader);
       if (hasStaleAuthHeaders) {
         updateEndpoint(item.id, {
-          headers: (item.headers || []).filter(
-            (x: Parameter) =>
-              x.id !== "auth-bearer-header" &&
-              x.id !== "auth-header-external" &&
-              !x.id?.startsWith("auth-") &&
-              x.name?.toLowerCase() !== "authorization",
-          ),
+          headers: (item.headers || []).filter((x: Parameter) => !isStaleAuthHeader(x)),
         });
       }
     }
-  }, [isExternal, isAuthEnabled, item?.id, item?.headers, item?.queryParams, updateEndpoint, cleanConnectedWebPageNodes]);
+  }, [isExternal, isAuthEnabled, item?.id, item?.headers, item?.queryParams, updateEndpoint, cleanConnectedWebPageNodes, isStaleAuthHeader]);
 
   // Auto-initialize health check endpoints with standard contract if blank
   React.useEffect(() => {
@@ -678,24 +680,14 @@ export const EndpointConfig = ({ id, nodeId }: EndpointConfigProps) => {
               ];
             }
           } else {
-            h = h.filter(
-              (x: Parameter) =>
-                x.name?.toLowerCase() !== "authorization" &&
-                x.id !== "auth-bearer-header" &&
-                !x.id?.startsWith("auth-"),
-            );
+            h = h.filter((x: Parameter) => !isStaleAuthHeader(x));
           }
           return h;
         })()}
         onChange={(headers) => {
           const sanitized = isAuthEnabled
             ? headers
-            : headers.filter(
-                (x: Parameter) =>
-                  x.name?.toLowerCase() !== "authorization" &&
-                  x.id !== "auth-bearer-header" &&
-                  !x.id?.startsWith("auth-"),
-              );
+            : headers.filter((x: Parameter) => !isStaleAuthHeader(x));
           updateEndpoint(item.id, { headers: sanitized });
           if (!isAuthEnabled) {
             cleanConnectedWebPageNodes();

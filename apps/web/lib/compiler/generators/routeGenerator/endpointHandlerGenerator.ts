@@ -7,13 +7,14 @@
 import { Endpoint, AnyMessagingResource, CompiledFile, ReusableFunction } from "@workspace/canvas/types";
 import { syncEndpointRouteWithPathParams, parseEndpointRouteWithParams } from "@workspace/canvas";
 import { BackendNode, BackendEdge } from "@/types/canvas";
-import { parseSchemaJson, deriveRouteFileName, cleanUnusedImports, normalizeEndpointRequestBody } from "../../utils";
+import { parseSchemaJson, deriveRouteFileName, cleanUnusedImports, normalizeEndpointRequestBody, toVarName } from "../../utils";
 import { parametersToTsInterface, schemaToTsInterface } from "../schemaToTypeScript";
 import { resolveEndpointTrace, isRouteConnectedToAuthenticatedPage } from "../../traceResolver";
 import { pickDbFunctionsForEndpoint } from "./dbResolver";
 import { pickKafkaPublishFunction } from "./kafkaResolver";
 import { buildResponsePayloadCode } from "./responseBuilder";
 import { renderPipeline } from "./pipelineRenderer";
+import { collectReferencedRequestHeaders } from "./pipeline";
 import { classifyEndpointShape } from "./endpointTypeClassifier";
 import {
   resolveEndpointAuth,
@@ -208,6 +209,9 @@ export function generateEndpointRouteHandler(
 
   const codeBlockText = (ep.body || ep.code || "").trim();
   const pipelineStepsEarly = ep.pipelineSteps;
+  const referencedHeaders = Array.isArray(pipelineStepsEarly) && pipelineStepsEarly.length > 0
+    ? collectReferencedRequestHeaders(pipelineStepsEarly)
+    : [];
   const hasStreamingStep = Array.isArray(pipelineStepsEarly) && pipelineStepsEarly.some(
     (s) => s.type === "langgraph_invoke" && s.langGraphStreamingEnabled && (!s.langGraphStreamingProtocol || s.langGraphStreamingProtocol === "sse" || s.langGraphStreamingProtocol === "raw") && s.enabled !== false,
   );
@@ -242,6 +246,7 @@ export function generateEndpointRouteHandler(
     pipelineSteps: pipelineStepsEarly,
     requiresAuth,
     allNodes,
+    referencedHeaders,
   });
 
   let routeHandlerCode = preambleCode;
@@ -265,6 +270,14 @@ export function generateEndpointRouteHandler(
 
   // 5. Business Logic Section
   routeHandlerCode += `    // --- Business Logic ---\n`;
+  if (referencedHeaders.length > 0) {
+    routeHandlerCode += `    // Compile-time check: every req.headers binding must be declared in endpoint Headers\n`;
+    routeHandlerCode += `    type _AssertDeclaredHeader<K extends keyof ${pascalName}Headers> = K;\n`;
+    referencedHeaders.forEach((hdr, idx) => {
+      const safeSuffix = toVarName(hdr) || `header${idx + 1}`;
+      routeHandlerCode += `    type _CheckHeader_${safeSuffix}_${idx} = _AssertDeclaredHeader<${JSON.stringify(hdr)}>;\n`;
+    });
+  }
   const payloadVar = (hasValidatedBody || isBodyMethod) ? "body" : "req.body";
 
   // -----------------------------------------------------------------------

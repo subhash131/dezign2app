@@ -649,6 +649,8 @@ const StepRowComponent = ({
                       allNodes={allNodes}
                       availableSources={availableSources}
                       serviceNodeId={serviceNodeId}
+                      endpoint={endpoint}
+                      onEndpointChange={onEndpointChange}
                       onChange={onChange}
                     />
                   );

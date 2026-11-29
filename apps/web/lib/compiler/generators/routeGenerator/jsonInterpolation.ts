@@ -129,11 +129,11 @@ export function resolveTemplateToken(
     return "req.headers";
   }
   if (token.startsWith("req.headers.")) {
-    const field = token.slice("req.headers.".length);
+    const field = token.slice("req.headers.".length).trim().toLowerCase();
     return `(req.headers["${field}"] as string)`;
   }
   if (token.startsWith("headers.")) {
-    const field = token.slice("headers.".length);
+    const field = token.slice("headers.".length).trim().toLowerCase();
     return `(req.headers["${field}"] as string)`;
   }
 

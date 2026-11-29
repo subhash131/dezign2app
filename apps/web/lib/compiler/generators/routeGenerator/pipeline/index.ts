@@ -26,6 +26,7 @@ export * from "./stepRenderers";
 export * from "./stepDecorators";
 export * from "./importCollector";
 export * from "./envCollector";
+export * from "./headerCollector";
 
 /**
  * Renders a single pipeline step into one or more lines of TypeScript.

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { BackendNode } from "@workspace/canvas/types";
+import { BackendNode, Endpoint } from "@workspace/canvas/types";
 import {
   AUTH_FRAMEWORK_BETTER_AUTH,
   DEFAULT_AUTH_FRAMEWORK,
@@ -16,18 +16,54 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { ShieldCheck } from "lucide-react";
+import { AlertTriangle, Info, Plus, ShieldCheck } from "lucide-react";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@workspace/ui/components/tooltip";
 import { BindingSourceEditor } from "./BindingSourceEditor";
 import { RoleMultiSelectDropdown } from "../RoleMultiSelectDropdown";
 import { AvailableSource, PipelineStepDraft, StepBinding } from "./types";
+import { getMissingEndpointHeaderFields } from "@/lib/utils/pipelineValidation";
+import { generateId } from "./utils";
 
 export interface AuthVerifyStepSectionProps {
   step: PipelineStepDraft;
   allNodes: BackendNode[];
   availableSources: AvailableSource[];
   serviceNodeId?: string;
+  endpoint?: Endpoint;
+  onEndpointChange?: (changes: Partial<Endpoint>) => void;
   onChange: (updated: PipelineStepDraft) => void;
 }
+
+const VERIFICATION_MODES: Array<{
+  value: "jwks" | "auto" | "better_auth_session";
+  label: string;
+  description: string;
+  betterAuthOnly?: boolean;
+}> = [
+  {
+    value: "jwks",
+    label: "JWKS (Stateless Public Key)",
+    description:
+      "Verifies JWT signatures locally using cached public keys from /api/auth/jwks. Zero DB coupling; best for microservices and Kafka consumers.",
+  },
+  {
+    value: "auto",
+    label: "Auto (Service Strategy)",
+    description:
+      "Follows the Auth Server's configured strategy (automatically chooses JWKS for multi-service or decoupled DBs, and direct DB for single-DB monoliths).",
+  },
+  {
+    value: "better_auth_session",
+    label: "Better Auth Session (DB/HTTP)",
+    description:
+      "Validates Better Auth session tokens directly via the Auth DB or /get-session HTTP check. Supports instant revocation without JWTs.",
+    betterAuthOnly: true,
+  },
+];
 
 /**
  * Step editor UI for `auth_verify` in Service B (supports both HTTP endpoints and Kafka consumers).
@@ -43,6 +79,8 @@ export const AuthVerifyStepSection: React.FC<AuthVerifyStepSectionProps> = ({
   allNodes,
   availableSources,
   serviceNodeId,
+  endpoint,
+  onEndpointChange,
   onChange,
 }) => {
   const authNodes = allNodes.filter((n) => n.type === "auth");
@@ -61,7 +99,9 @@ export const AuthVerifyStepSection: React.FC<AuthVerifyStepSectionProps> = ({
 
   const tokenBinding: StepBinding = step.inputBindings?.[0] || {
     argName: "token",
-    source: { kind: "event_headers", field: "authorization" },
+    source: endpoint
+      ? { kind: "req_headers", field: "Authorization" }
+      : { kind: "event_headers", field: "authorization" },
   };
 
   const handleTokenBindingChange = (updatedBinding: StepBinding) => {
@@ -69,6 +109,46 @@ export const AuthVerifyStepSection: React.FC<AuthVerifyStepSectionProps> = ({
     onChange({
       ...step,
       inputBindings: [{ ...updatedBinding, argName: "token" }, ...rest],
+    });
+  };
+
+  const missingHeaders = React.useMemo(
+    () => getMissingEndpointHeaderFields({ ...step, inputBindings: [tokenBinding] }, endpoint),
+    [step, tokenBinding, endpoint],
+  );
+
+  const handleAddMissingHeader = (headerField: string) => {
+    if (!endpoint || !onEndpointChange) return;
+    const lower = headerField.trim().toLowerCase();
+    const displayName = lower === "authorization" ? "Authorization" : headerField.trim();
+    const existing = endpoint.headers || [];
+    if (
+      existing.some(
+        (h) =>
+          (h.name || "").trim().toLowerCase() === lower ||
+          (h.key || "").trim().toLowerCase() === lower,
+      )
+    ) {
+      return;
+    }
+    onEndpointChange({
+      headers: [
+        ...existing,
+        {
+          id: generateId(),
+          name: displayName,
+          type: "string",
+          required: true,
+          ...(lower === "authorization"
+            ? {
+                description: "Bearer <token>",
+                defaultValue: "Bearer <token>",
+                key: "Authorization",
+                value: "Bearer <token>",
+              }
+            : { key: displayName, value: "" }),
+        },
+      ],
     });
   };
 
@@ -95,6 +175,26 @@ export const AuthVerifyStepSection: React.FC<AuthVerifyStepSectionProps> = ({
           serviceNodeId={serviceNodeId}
           placeholder="Bearer token or expression..."
         />
+        {missingHeaders.length > 0 && (
+          <div className="flex items-center justify-between gap-2 px-2 py-1.5 mt-0.5 rounded-md border border-destructive/40 bg-destructive/10 text-destructive text-[10px]">
+            <span className="flex items-center gap-1.5 leading-tight">
+              <AlertTriangle size={11} className="shrink-0" />
+              <span>
+                Header <code className="font-mono font-semibold">{missingHeaders[0]}</code> is not defined in this endpoint&apos;s Headers.
+              </span>
+            </span>
+            {onEndpointChange && (
+              <button
+                type="button"
+                onClick={() => handleAddMissingHeader(missingHeaders[0]!)}
+                className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-destructive/15 hover:bg-destructive/25 border border-destructive/30 font-medium transition-colors cursor-pointer"
+              >
+                <Plus size={10} />
+                Add Header
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 2. Target Auth Provider & Verification Mode */}
@@ -123,7 +223,35 @@ export const AuthVerifyStepSection: React.FC<AuthVerifyStepSectionProps> = ({
         )}
 
         <div className="flex flex-col gap-1">
-          <Label className="text-[10px] text-muted-foreground">Verification Mode</Label>
+          <div className="flex items-center gap-1">
+            <Label className="text-[10px] text-muted-foreground">Verification Mode</Label>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Verification mode strategy details"
+                  className="text-muted-foreground/70 hover:text-foreground transition-colors rounded-full p-0.5 cursor-help"
+                >
+                  <Info size={11} />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent
+                side="top"
+                align="end"
+                className="max-w-[290px] p-2.5 text-[11px] leading-snug z-[110] bg-popover text-popover-foreground border border-border shadow-xl"
+                arrowClassName="bg-popover fill-popover"
+              >
+                <div className="flex flex-col gap-2">
+                  {VERIFICATION_MODES.filter((m) => !m.betterAuthOnly || isBetterAuth).map((mode) => (
+                    <div key={mode.value} className="flex flex-col gap-0.5">
+                      <span className="font-semibold text-foreground">{mode.label}</span>
+                      <span className="text-[10px] text-muted-foreground">{mode.description}</span>
+                    </div>
+                  ))}
+                </div>
+              </TooltipContent>
+            </Tooltip>
+          </div>
           <Select
             value={
               !isBetterAuth && step.authVerifyMode === "better_auth_session"
@@ -138,17 +266,11 @@ export const AuthVerifyStepSection: React.FC<AuthVerifyStepSectionProps> = ({
               <SelectValue />
             </SelectTrigger>
             <SelectContent className="font-mono">
-              <SelectItem value="jwks" className="text-xs font-mono">
-                JWKS (Stateless Public Key)
-              </SelectItem>
-              <SelectItem value="auto" className="text-xs font-mono">
-                Auto (Service Strategy)
-              </SelectItem>
-              {isBetterAuth && (
-                <SelectItem value="better_auth_session" className="text-xs font-mono">
-                  Better Auth Session (DB/HTTP)
+              {VERIFICATION_MODES.filter((m) => !m.betterAuthOnly || isBetterAuth).map((mode) => (
+                <SelectItem key={mode.value} value={mode.value} className="text-xs font-mono">
+                  {mode.label}
                 </SelectItem>
-              )}
+              ))}
             </SelectContent>
           </Select>
         </div>
