@@ -8,4 +8,5 @@ export * from "./templates/interactiveFormEventTemplate";
 export * from "./templates/storageUploadEventTemplate";
 export * from "./transformerStepResolver";
 export * from "./authStepResolver";
+export * from "./storeBindingHelpers";
 

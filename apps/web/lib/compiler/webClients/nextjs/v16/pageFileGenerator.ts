@@ -1,7 +1,7 @@
 import { BackendNode, BackendEdge, Parameter } from "@/types/canvas";
 import { Endpoint, UIEventItem, PageSection, CompiledFile, JSONValue } from "@workspace/canvas/types";
 import { PageInfo } from "./types";
-import { resolveLinkedEndpoint, resolvePageRefLink, getServicePort } from "./endpointResolver";
+import { resolveLinkedEndpoint, resolveActionStepEndpointLink, resolvePageRefLink } from "./endpointResolver";
 import { labelToSlug, slugToComponentName } from "./slugUtils";
 import {
   generateEventComponent,
@@ -727,53 +727,7 @@ export function generatePageAndComponentFiles({
           );
 
           if (!link && Array.isArray(evt.actionSteps)) {
-            const apiStep = evt.actionSteps.find(
-              (s) => s.type === "api_call" && s.serviceNodeId,
-            );
-            if (apiStep?.serviceNodeId) {
-              const sNode = allNodes.find((n) => n.id === apiStep.serviceNodeId);
-              if (sNode) {
-                const ep =
-                  endpoints.find(
-                    (e) =>
-                      e.nodeId === sNode.id &&
-                      (e.id === apiStep.endpointId || e.name === apiStep.endpointId),
-                  ) ||
-                  (sNode.data?.endpoints as Endpoint[] | undefined)?.find(
-                    (e) => e.id === apiStep.endpointId || e.name === apiStep.endpointId,
-                  );
-                if (ep) {
-                  const targetPort = getServicePort(sNode);
-                  const sName = sNode.data?.label || "Service";
-                  const epMethod = (ep.type || "POST").toUpperCase();
-                  const epRaw = ep.name || "action";
-                  const epPath = epRaw.startsWith("/") ? epRaw : `/${epRaw}`;
-                  const isColocated =
-                    sNode.data?.techStack === "nextjs" &&
-                    allNodes.some((n) => n.type === "webApp");
-                  const fullUrl = isColocated
-                    ? epPath
-                    : `http://localhost:${targetPort}${epPath}`;
-                  const baseUrl = isColocated ? "" : `http://localhost:${targetPort}`;
-                  link = {
-                    targetNodeId: sNode.id,
-                    targetNodeName: sName,
-                    serviceName: sName,
-                    targetNodePort: targetPort,
-                    endpointId: ep.id,
-                    endpointName: ep.name,
-                    method: epMethod,
-                    path: epPath,
-                    fullUrl,
-                    baseUrl,
-                    envVarName: `NEXT_PUBLIC_${sName.toUpperCase()}_SERVICE_URL`,
-                    publicEnvVarName: `NEXT_PUBLIC_${sName.toUpperCase()}_SERVICE_URL`,
-                    requireAuth: ep.requireAuth !== false,
-                    endpoint: ep,
-                  };
-                }
-              }
-            }
+            link = resolveActionStepEndpointLink(evt.actionSteps, allNodes, endpoints);
           }
 
           url = link ? link.fullUrl : (evt.url || "");
