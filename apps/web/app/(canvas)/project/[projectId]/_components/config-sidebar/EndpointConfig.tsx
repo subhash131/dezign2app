@@ -29,6 +29,7 @@ import {
 import { ChevronDown, ChevronRight, Globe, AlertCircle } from "lucide-react";
 import {
   endpointReferencesHeader,
+  hasEnabledAuthVerifyStep,
   isEndpointPipelineUnconfigured,
 } from "@/lib/utils/pipelineValidation";
 import { useBufferedInput } from "@/lib/hooks/useBufferedInput";
@@ -47,6 +48,7 @@ import {
   getHealthCheckPipelineSteps,
   getHealthCheckResponseBody,
 } from "@/lib/utils/healthCheckEndpoint";
+import { deriveRouteFileName } from "@/lib/compiler/utils";
 
 interface EndpointConfigProps {
   id: string;
@@ -83,6 +85,24 @@ export const EndpointConfig = ({ id, nodeId }: EndpointConfigProps) => {
     (item?.requireAuth !== undefined ? item.requireAuth : isProtected);
   const usesPipelineAuthHeader =
     !isExternal && endpointReferencesHeader(item?.pipelineSteps, "authorization");
+  const hasAuthVerifyStep =
+    !isExternal && hasEnabledAuthVerifyStep(item?.pipelineSteps);
+  const routeCodePreview = React.useMemo(() => {
+    if (!item) return { method: "get", path: "/", handlerName: "routeHandler" };
+    const nodeEps = endpoints.filter((e) => e.nodeId === targetNodeId);
+    const epIndex = Math.max(0, nodeEps.findIndex((e) => e.id === item.id));
+    const fileName = deriveRouteFileName(
+      item,
+      epIndex,
+      node?.data?.label || "service",
+    );
+    const rawPath = item.name?.startsWith("/") ? item.name : `/${item.name || ""}`;
+    return {
+      method: (item.type || "GET").toLowerCase(),
+      path: rawPath.replace(/\s+/g, "-"),
+      handlerName: `${fileName}Handler`,
+    };
+  }, [item, endpoints, targetNodeId, node?.data?.label]);
 
   const isStaleAuthHeader = React.useCallback(
     (x: Parameter) =>
@@ -497,6 +517,11 @@ export const EndpointConfig = ({ id, nodeId }: EndpointConfigProps) => {
           zoneName={zoneName}
           isProtected={isProtected}
           requireAuth={isAuthEnabled}
+          hasAuthVerifyStep={hasAuthVerifyStep}
+          routeMethod={routeCodePreview.method}
+          routePath={routeCodePreview.path}
+          routeHandlerName={routeCodePreview.handlerName}
+          requiredRoles={item.requiredRoles}
           onRequireAuthChange={(requireAuth) => {
             let updatedHeaders = [...(item.headers || [])];
             if (requireAuth) {
@@ -522,12 +547,7 @@ export const EndpointConfig = ({ id, nodeId }: EndpointConfigProps) => {
                 ];
               }
             } else {
-              updatedHeaders = updatedHeaders.filter(
-                (h) =>
-                  h.name?.toLowerCase() !== "authorization" &&
-                  h.id !== "auth-bearer-header" &&
-                  !h.id?.startsWith("auth-"),
-              );
+              updatedHeaders = updatedHeaders.filter((h) => !isStaleAuthHeader(h));
             }
             if (!requireAuth) {
               cleanConnectedWebPageNodes();
