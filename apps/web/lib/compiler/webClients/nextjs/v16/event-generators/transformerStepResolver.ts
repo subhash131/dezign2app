@@ -313,6 +313,46 @@ function formatFieldAccess(varName: string, fieldPath?: string): string {
   return `String(${varName}?.${chain} ?? "")`;
 }
 
+function resolvePrevResponseNavExpr(
+  src: Extract<FrontendFieldSource, { kind: "prev_response" }>,
+  fallbackField: string,
+  stepOutputMap: Map<string, string>,
+  ctx: {
+    hasTriggerResult?: boolean;
+    resDataVar?: string;
+    lastTransformerOutputVar?: string;
+    apiStepId?: string;
+  },
+): string {
+  const field = src.fieldPath || fallbackField;
+  if (src.stepId && stepOutputMap.has(src.stepId)) {
+    const varName = stepOutputMap.get(src.stepId)!;
+    return formatFieldAccess(varName, field);
+  }
+  const isApiStepRef =
+    (ctx.apiStepId && src.stepId === ctx.apiStepId) ||
+    src.stepId === "api_call" ||
+    src.stepId === "trigger" ||
+    src.stepId === "endpoint" ||
+    src.stepId === "api";
+  if (isApiStepRef) {
+    if (ctx.resDataVar) return formatFieldAccess(ctx.resDataVar, field);
+    if (ctx.hasTriggerResult) return formatFieldAccess("resData", field);
+    if (ctx.lastTransformerOutputVar) return formatFieldAccess(ctx.lastTransformerOutputVar, field);
+    return `""`;
+  }
+  if (ctx.lastTransformerOutputVar) {
+    return formatFieldAccess(ctx.lastTransformerOutputVar, field);
+  }
+  if (ctx.resDataVar) {
+    return formatFieldAccess(ctx.resDataVar, field);
+  }
+  if (ctx.hasTriggerResult) {
+    return formatFieldAccess("resData", field);
+  }
+  return `""`;
+}
+
 /**
  * Renders navigation router.push(...) invocation with resolved path parameters and query parameters.
  */
@@ -381,31 +421,7 @@ export function renderActionStepNavigation(
         expr = `(typeof routeParams?.["${param}"] === "string" ? routeParams["${param}"] : "")`;
       }
     } else if (src.kind === "prev_response") {
-      const field = src.fieldPath || param;
-      if (src.stepId && stepOutputMap.has(src.stepId)) {
-        const varName = stepOutputMap.get(src.stepId)!;
-        expr = formatFieldAccess(varName, field);
-      } else if (
-        (ctx.apiStepId && src.stepId === ctx.apiStepId) ||
-        src.stepId === "api_call" ||
-        src.stepId === "trigger" ||
-        src.stepId === "endpoint" ||
-        src.stepId === "api"
-      ) {
-        const target = ctx.resDataVar || "resData";
-        expr = formatFieldAccess(target, field);
-      } else if (ctx.lastTransformerOutputVar) {
-        const varName = ctx.lastTransformerOutputVar;
-        expr = formatFieldAccess(varName, field);
-      } else if (ctx.resDataVar) {
-        const target = ctx.resDataVar;
-        expr = formatFieldAccess(target, field);
-      } else if (ctx.hasTriggerResult) {
-        const target = "resData";
-        expr = formatFieldAccess(target, field);
-      } else {
-        expr = `""`;
-      }
+      expr = resolvePrevResponseNavExpr(src, param, stepOutputMap, ctx);
     } else if (src.kind === "state_var") {
       if (src.storeName) {
         const cleanStore = src.storeName.replace(/Store$/i, "");
@@ -443,29 +459,7 @@ export function renderActionStepNavigation(
     if (src.kind === "literal") {
       valExpr = JSON.stringify(src.value);
     } else if (src.kind === "prev_response") {
-      const field = src.fieldPath || q.key;
-      if (src.stepId && stepOutputMap.has(src.stepId)) {
-        const varName = stepOutputMap.get(src.stepId)!;
-        valExpr = formatFieldAccess(varName, field);
-      } else if (
-        (ctx.apiStepId && src.stepId === ctx.apiStepId) ||
-        src.stepId === "api_call" ||
-        src.stepId === "trigger" ||
-        src.stepId === "endpoint" ||
-        src.stepId === "api"
-      ) {
-        const target = ctx.resDataVar || "resData";
-        valExpr = formatFieldAccess(target, field);
-      } else if (ctx.lastTransformerOutputVar) {
-        const varName = ctx.lastTransformerOutputVar;
-        valExpr = formatFieldAccess(varName, field);
-      } else if (ctx.resDataVar) {
-        const target = ctx.resDataVar;
-        valExpr = formatFieldAccess(target, field);
-      } else if (ctx.hasTriggerResult) {
-        const target = "resData";
-        valExpr = formatFieldAccess(target, field);
-      }
+      valExpr = resolvePrevResponseNavExpr(src, q.key, stepOutputMap, ctx);
     } else if (src.kind === "state_var" && src.storeName) {
       const cleanStore = src.storeName.replace(/Store$/i, "");
       const hook = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;

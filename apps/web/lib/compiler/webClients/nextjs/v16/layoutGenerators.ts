@@ -14,7 +14,7 @@ import {
 import { labelToSlug, slugToComponentName } from "./slugUtils";
 import { generateLayoutEventsDrawer } from "./page-generators";
 import { generateEventComponent } from "./eventGenerators";
-import { resolveLinkedEndpoint } from "./endpointResolver";
+import { resolveLinkedEndpoint, resolveActionStepEndpointLink } from "./endpointResolver";
 
 export function generateRootLayout(
   projectName: string,
@@ -793,9 +793,12 @@ export function generateRouteGroupLayouts(
       const compName = slugToComponentName(labelToSlug(evtName, evtIdx)).replace(/Page$/, "Action");
       layoutActions.push({ evt, compName });
 
-      const link = connectedLayoutNode
+      let link = connectedLayoutNode
         ? resolveLinkedEndpoint(connectedLayoutNode.id, evt.id, allNodes, allEdges, endpoints)
         : null;
+      if (!link && Array.isArray(evt.actionSteps)) {
+        link = resolveActionStepEndpointLink(evt.actionSteps, allNodes, endpoints);
+      }
 
       const actionCode = generateEventComponent(
         evtName,
@@ -805,7 +808,7 @@ export function generateRouteGroupLayouts(
         compName,
         evt.targetRoute,
         undefined,
-        Boolean(authNode),
+        link ? (Boolean(authNode) && link.requireAuth !== false) : Boolean(authNode),
         undefined,
         undefined,
         undefined,
