@@ -17,6 +17,8 @@ import {
 } from "../schemaToTypeScript";
 import { generateResponseInterface } from "./responseInference";
 import { classifyEndpointShape } from "../routeGenerator/endpointTypeClassifier";
+import { isRouteConnectedToAuthenticatedPage } from "../../traceResolver";
+import { resolveEndpointAuth } from "../routeGenerator/handlers/authResolver";
 
 export function generateServiceRouteTypes(
   nodes: BackendNode[],
@@ -114,6 +116,37 @@ export function generateServiceRouteTypes(
           ep.queryParams,
           false,
         );
+        const isConnectedToAuthPage = isRouteConnectedToAuthenticatedPage(
+          serviceNode,
+          ep,
+          nodes,
+          edges,
+        );
+        const { requiresAuth: baseRequiresAuth } = resolveEndpointAuth(ep, {
+          incoming: [],
+          outgoing: [],
+        });
+        const headerNames = new Set<string>();
+        const headerParams: Array<{ name: string; type?: string; required?: boolean }> = [];
+        for (const h of ep.headers || []) {
+          const rawHeaderName = (h.name || h.key || "").trim();
+          if (!rawHeaderName) continue;
+          const lowerHeader = rawHeaderName.toLowerCase();
+          if (headerNames.has(lowerHeader)) continue;
+          headerNames.add(lowerHeader);
+          headerParams.push({ name: lowerHeader, type: h.type || "string", required: h.required });
+        }
+        if ((baseRequiresAuth || (ep.requireAuth !== false && isConnectedToAuthPage)) && !headerNames.has("authorization")) {
+          headerNames.add("authorization");
+          headerParams.push({ name: "authorization", type: "string", required: false });
+        }
+        const headersTypeRes =
+          headerParams.length > 0
+            ? parametersToTsInterface(`${pascalName}Headers`, headerParams, false)
+            : {
+                code: `export interface ${pascalName}Headers {}\n`,
+                hasContent: false,
+              };
         const bodyTypeRes = schemaToTsInterface(
           `${pascalName}Body`,
           ep.requestBody,
@@ -152,6 +185,7 @@ export function generateServiceRouteTypes(
         let singleRouteCode = `import { z } from "zod";\n${entityImportStatement}\n`;
         singleRouteCode += `/**\n * ${ep.type || "GET"} ${ep.name || "/"}\n * Service: ${rawServiceName}\n * ${ep.summary || "Route Schema"}\n */\n`;
         singleRouteCode += `// --- Input Schemas ---\n`;
+        singleRouteCode += headersTypeRes.code + "\n";
         singleRouteCode += paramsTypeRes.code + "\n";
         singleRouteCode += queryTypeRes.code + "\n";
         if (bodyTypeRes.hasContent) {
@@ -197,6 +231,7 @@ export function generateServiceRouteTypes(
 
         // --- Collect explicit export names (types vs Zod value schemas) ---
         const routeTypeNames: string[] = [
+          `${pascalName}Headers`,
           `${pascalName}Params`,
           `${pascalName}Query`,
           `${pascalName}Body`,

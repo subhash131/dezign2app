@@ -964,8 +964,8 @@ export function useStepRowState({
   const displayVarName = step.outputVariable || step.name || `step${index + 1}Result`;
 
   const isUnconfigured = useMemo(
-    () => isStepInputUnconfigured(step, allNodes),
-    [step, allNodes],
+    () => isStepInputUnconfigured(step, allNodes, endpoint),
+    [step, allNodes, endpoint],
   );
 
   return {

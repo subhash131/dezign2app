@@ -1,13 +1,16 @@
 import {
   BackendNode,
+  BindingCheckItem,
+  BindingCheckSource,
+  ConditionExpr,
   Endpoint,
+  EndpointLike,
   EntityColumn,
   KafkaTopic,
   StepBinding,
 } from "@/types/canvas";
 import { PipelineStepDraft } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/types";
 import { toVarName } from "@/lib/compiler/utils";
-import { BindingCheckItem } from "@/types/canvas";
 
 /**
  * Validates if an argument binding has a properly configured, non-empty source.
@@ -697,6 +700,137 @@ function isPushToClientStepUnconfigured(
   return false;
 }
 
+function isHttpEndpointTarget(endpoint?: Endpoint | EndpointLike): endpoint is Endpoint {
+  if (!endpoint) return false;
+  if ("variant" in endpoint && (endpoint as { variant?: string }).variant === "consume") {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Checks whether a header field name is declared on an HTTP endpoint
+ * (case-insensitive match against `endpoint.headers`, or implicit `Authorization`
+ * when `endpoint.requireAuth === true`).
+ */
+export function hasDeclaredEndpointHeader(
+  endpoint: Endpoint | EndpointLike,
+  fieldName: string,
+): boolean {
+  const normalized = fieldName.trim().toLowerCase();
+  if (!normalized) return true;
+  const ep = endpoint as Endpoint;
+  if (ep.requireAuth === true && normalized === "authorization") {
+    return true;
+  }
+  const headers = Array.isArray(ep.headers) ? ep.headers : [];
+  return headers.some((h) => {
+    const nameMatch = (h.name || "").trim().toLowerCase() === normalized;
+    const keyMatch = (h.key || "").trim().toLowerCase() === normalized;
+    return nameMatch || keyMatch;
+  });
+}
+
+function collectSourcesFromConditionExpr(
+  expr: ConditionExpr | undefined,
+  out: BindingCheckSource[],
+): void {
+  if (!expr) return;
+  if ("left" in expr) {
+    if (expr.left) out.push(expr.left);
+    if (expr.right) out.push(expr.right);
+  } else if ("and" in expr && Array.isArray(expr.and)) {
+    expr.and.forEach((child) => collectSourcesFromConditionExpr(child, out));
+  } else if ("or" in expr && Array.isArray(expr.or)) {
+    expr.or.forEach((child) => collectSourcesFromConditionExpr(child, out));
+  } else if ("not" in expr && expr.not) {
+    collectSourcesFromConditionExpr(expr.not, out);
+  }
+}
+
+function collectStepBindingSources(step: PipelineStepDraft): BindingCheckSource[] {
+  const sources: BindingCheckSource[] = [];
+  if (Array.isArray(step.inputBindings)) {
+    for (const b of step.inputBindings) {
+      if (b?.source) sources.push(b.source);
+    }
+  }
+  if (step.variableSource) sources.push(step.variableSource);
+  if (step.switchSource) sources.push(step.switchSource);
+  if (step.loopSource) sources.push(step.loopSource);
+  if (step.conditionExpr) collectSourcesFromConditionExpr(step.conditionExpr, sources);
+  if (step.runIf) collectSourcesFromConditionExpr(step.runIf, sources);
+  if (step.loopConditionExpr) collectSourcesFromConditionExpr(step.loopConditionExpr, sources);
+  if (Array.isArray(step.cacheMiss?.inputBindings)) {
+    for (const b of step.cacheMiss.inputBindings) {
+      if (b?.source) sources.push(b.source);
+    }
+  }
+  return sources;
+}
+
+/**
+ * Returns true if any enabled pipeline step (including nested control-flow steps)
+ * references the given `req_headers` field name (case-insensitive).
+ */
+export function endpointReferencesHeader(
+  steps: PipelineStepDraft[] | undefined,
+  headerName: string,
+): boolean {
+  if (!Array.isArray(steps) || steps.length === 0) return false;
+  const target = headerName.trim().toLowerCase();
+  if (!target) return false;
+
+  for (const step of flattenAllPipelineSteps(steps)) {
+    if (step.enabled === false) continue;
+    for (const src of collectStepBindingSources(step)) {
+      if (src.kind === "req_headers" && (src.field || "").trim().toLowerCase() === target) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns any `req_headers` field names referenced by a step that are missing
+ * from the HTTP endpoint's declared `headers`.
+ */
+export function getMissingEndpointHeaderFields(
+  step: PipelineStepDraft,
+  endpoint?: Endpoint | EndpointLike,
+): string[] {
+  if (!isHttpEndpointTarget(endpoint)) return [];
+  const missing: string[] = [];
+  const seen = new Set<string>();
+  for (const src of collectStepBindingSources(step)) {
+    if (src.kind === "req_headers" && src.field && src.field.trim().length > 0) {
+      const trimmed = src.field.trim();
+      const lower = trimmed.toLowerCase();
+      if (!hasDeclaredEndpointHeader(endpoint, trimmed) && !seen.has(lower)) {
+        seen.add(lower);
+        missing.push(trimmed);
+      }
+    }
+  }
+  return missing;
+}
+
+function isAuthVerifyStepUnconfigured(step: PipelineStepDraft): boolean {
+  const bindings = step.inputBindings || [];
+  const tokenBinding =
+    bindings.find(
+      (b) =>
+        b.argName === "token" ||
+        b.argName === "authToken" ||
+        b.argName === "authorization",
+    ) || bindings[0];
+  if (!tokenBinding || !isBindingSourceConfigured(tokenBinding)) {
+    return true;
+  }
+  return false;
+}
+
 function isStorageOperationStepUnconfigured(
   step: PipelineStepDraft,
   bindings: StepBinding[],
@@ -717,17 +851,28 @@ function isStorageOperationStepUnconfigured(
 export function isStepInputUnconfigured(
   step: PipelineStepDraft,
   allNodes: BackendNode[] = [],
+  endpoint?: Endpoint | EndpointLike,
 ): boolean {
   if (step.enabled === false) return false;
-  if (step.type === "return_response") return false;
+  if (step.type === "return_response") {
+    return getMissingEndpointHeaderFields(step, endpoint).length > 0;
+  }
 
   // Recursively check nested steps in control flow branches
   const nested = collectNestedSteps(step);
-  if (nested.some((child) => isStepInputUnconfigured(child, allNodes))) {
+  if (nested.some((child) => isStepInputUnconfigured(child, allNodes, endpoint))) {
+    return true;
+  }
+
+  if (getMissingEndpointHeaderFields(step, endpoint).length > 0) {
     return true;
   }
 
   const bindings = step.inputBindings || [];
+
+  if (step.type === "auth_verify") {
+    return isAuthVerifyStepUnconfigured(step);
+  }
 
   if (step.type === "transform") {
     return isTransformerStepUnconfigured(step, allNodes, bindings);

@@ -78,8 +78,8 @@ export function usePipelineSteps({
   }, [executableSteps]);
 
   const hasUnconfiguredInputs = useMemo(
-    () => executableSteps.some((s) => isStepInputUnconfigured(s, allNodes)),
-    [executableSteps, allNodes],
+    () => executableSteps.some((s) => isStepInputUnconfigured(s, allNodes, endpoint)),
+    [executableSteps, allNodes, endpoint],
   );
 
   const returnStep: PipelineStepDraft = useMemo(() => {

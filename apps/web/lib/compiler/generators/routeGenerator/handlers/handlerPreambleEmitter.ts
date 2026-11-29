@@ -29,6 +29,7 @@ export interface HandlerPreambleParams {
   pipelineSteps?: Endpoint["pipelineSteps"];
   requiresAuth?: boolean;
   allNodes?: BackendNode[];
+  referencedHeaders?: string[];
 }
 
 export interface HandlerPreambleResult {
@@ -62,6 +63,7 @@ export function emitHandlerPreamble(params: HandlerPreambleParams): HandlerPream
     pipelineSteps,
     requiresAuth = false,
     allNodes,
+    referencedHeaders = [],
   } = params;
 
   // Build the extra import lines (de-duped by importPath)
@@ -126,6 +128,7 @@ export function emitHandlerPreamble(params: HandlerPreambleParams): HandlerPream
 
   // Build imports from @workspace/types (merging any custom TypesNode imports from pipeline steps)
   const typeImportsList = [
+    ...(referencedHeaders.length > 0 ? [`${pascalName}Headers`] : []),
     `${pascalName}Params`,
     `${pascalName}Query`,
     `${pascalName}Body`,

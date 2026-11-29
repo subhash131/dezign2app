@@ -34,9 +34,9 @@ export function isEndpointPipelineUnconfigured(
   const steps = flattenAllPipelineSteps(rootSteps);
 
   // Check 1: Are there any existing steps in the pipeline with unconfigured inputs?
-  const hasUnconfiguredStep = steps
-    .filter((s) => s.type !== "return_response")
-    .some((s) => isStepInputUnconfigured(s, allNodes));
+  const hasUnconfiguredStep = steps.some((s) =>
+    isStepInputUnconfigured(s, allNodes, endpointOrConsumer),
+  );
 
   if (hasUnconfiguredStep) return true;
 
@@ -80,7 +80,7 @@ export function isEndpointPipelineUnconfigured(
             s.transformerNodeId === ct.id),
       );
 
-      if (!matchingStep || isStepInputUnconfigured(matchingStep, allNodes)) {
+      if (!matchingStep || isStepInputUnconfigured(matchingStep, allNodes, endpointOrConsumer)) {
         return true;
       }
     }
@@ -105,7 +105,7 @@ export function isEndpointPipelineUnconfigured(
             s.messagingResourceId === ck.topicId),
       );
 
-      if (!matchingStep || isStepInputUnconfigured(matchingStep, allNodes)) {
+      if (!matchingStep || isStepInputUnconfigured(matchingStep, allNodes, endpointOrConsumer)) {
         return true;
       }
     }
@@ -127,7 +127,7 @@ export function isEndpointPipelineUnconfigured(
           (s.langGraphTargetNodeId === clg.id || s.name === clg.label),
       );
 
-      if (!matchingStep || isStepInputUnconfigured(matchingStep, allNodes)) {
+      if (!matchingStep || isStepInputUnconfigured(matchingStep, allNodes, endpointOrConsumer)) {
         return true;
       }
     }

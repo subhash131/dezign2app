@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { BackendNode } from "@workspace/canvas/types";
+import { BackendNode, Endpoint } from "@workspace/canvas/types";
 import {
   AUTH_FRAMEWORK_BETTER_AUTH,
   DEFAULT_AUTH_FRAMEWORK,
@@ -16,16 +16,20 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { ShieldCheck } from "lucide-react";
+import { AlertTriangle, Plus, ShieldCheck } from "lucide-react";
 import { BindingSourceEditor } from "./BindingSourceEditor";
 import { RoleMultiSelectDropdown } from "../RoleMultiSelectDropdown";
 import { AvailableSource, PipelineStepDraft, StepBinding } from "./types";
+import { getMissingEndpointHeaderFields } from "@/lib/utils/pipelineValidation";
+import { generateId } from "./utils";
 
 export interface AuthVerifyStepSectionProps {
   step: PipelineStepDraft;
   allNodes: BackendNode[];
   availableSources: AvailableSource[];
   serviceNodeId?: string;
+  endpoint?: Endpoint;
+  onEndpointChange?: (changes: Partial<Endpoint>) => void;
   onChange: (updated: PipelineStepDraft) => void;
 }
 
@@ -43,6 +47,8 @@ export const AuthVerifyStepSection: React.FC<AuthVerifyStepSectionProps> = ({
   allNodes,
   availableSources,
   serviceNodeId,
+  endpoint,
+  onEndpointChange,
   onChange,
 }) => {
   const authNodes = allNodes.filter((n) => n.type === "auth");
@@ -72,6 +78,46 @@ export const AuthVerifyStepSection: React.FC<AuthVerifyStepSectionProps> = ({
     });
   };
 
+  const missingHeaders = React.useMemo(
+    () => getMissingEndpointHeaderFields({ ...step, inputBindings: [tokenBinding] }, endpoint),
+    [step, tokenBinding, endpoint],
+  );
+
+  const handleAddMissingHeader = (headerField: string) => {
+    if (!endpoint || !onEndpointChange) return;
+    const lower = headerField.trim().toLowerCase();
+    const displayName = lower === "authorization" ? "Authorization" : headerField.trim();
+    const existing = endpoint.headers || [];
+    if (
+      existing.some(
+        (h) =>
+          (h.name || "").trim().toLowerCase() === lower ||
+          (h.key || "").trim().toLowerCase() === lower,
+      )
+    ) {
+      return;
+    }
+    onEndpointChange({
+      headers: [
+        ...existing,
+        {
+          id: generateId(),
+          name: displayName,
+          type: "string",
+          required: true,
+          ...(lower === "authorization"
+            ? {
+                description: "Bearer <token>",
+                defaultValue: "Bearer <token>",
+                key: "Authorization",
+                value: "Bearer <token>",
+              }
+            : { key: displayName, value: "" }),
+        },
+      ],
+    });
+  };
+
   return (
     <div className="flex flex-col gap-2.5 p-2.5 rounded-lg bg-indigo-500/[0.04] border border-indigo-500/20">
       <div className="flex items-center justify-between">
@@ -95,6 +141,26 @@ export const AuthVerifyStepSection: React.FC<AuthVerifyStepSectionProps> = ({
           serviceNodeId={serviceNodeId}
           placeholder="Bearer token or expression..."
         />
+        {missingHeaders.length > 0 && (
+          <div className="flex items-center justify-between gap-2 px-2 py-1.5 mt-0.5 rounded-md border border-destructive/40 bg-destructive/10 text-destructive text-[10px]">
+            <span className="flex items-center gap-1.5 leading-tight">
+              <AlertTriangle size={11} className="shrink-0" />
+              <span>
+                Header <code className="font-mono font-semibold">{missingHeaders[0]}</code> is not defined in this endpoint&apos;s Headers.
+              </span>
+            </span>
+            {onEndpointChange && (
+              <button
+                type="button"
+                onClick={() => handleAddMissingHeader(missingHeaders[0]!)}
+                className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-destructive/15 hover:bg-destructive/25 border border-destructive/30 font-medium transition-colors cursor-pointer"
+              >
+                <Plus size={10} />
+                Add Header
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 2. Target Auth Provider & Verification Mode */}
