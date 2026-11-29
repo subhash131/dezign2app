@@ -1,11 +1,20 @@
 import { BetterAuthV16NodeData } from "../types";
 import { resolveOAuthProviders } from "../providers";
+import { resolveRuntimeEnvValue } from "../../../../generators/generateEnvFile";
 
 /**
- * Generates `.env` and `.env.example` file contents for Better Auth
+ * Generates `.env` and `.env.example` file contents for Better Auth.
+ * Only populates `BETTER_AUTH_SECRET` from user-configured runtime storage when
+ * `includeSecrets` is true (used for `.env`, never `.env.example`).
  */
-export function generateEnvExample(data: BetterAuthV16NodeData): string {
+export function generateEnvExample(
+  data: BetterAuthV16NodeData,
+  options: { includeSecrets?: boolean } = {},
+): string {
   const oauthProviders = resolveOAuthProviders(data);
+  const betterAuthSecretValue = options.includeSecrets
+    ? resolveRuntimeEnvValue("BETTER_AUTH_SECRET").trim()
+    : "";
 
   let oauthEnvs = "";
   if (oauthProviders.length > 0) {
@@ -52,7 +61,7 @@ PORT=${port}
 
 # Secret key used to sign & encrypt cookies, session tokens, JWTs, and CSRF protection
 # REQUIRED: Set this to a cryptographically random 32+ character string before starting!
-BETTER_AUTH_SECRET=
+BETTER_AUTH_SECRET=${betterAuthSecretValue}
 
 # Server Base URL — Used by Better Auth to construct OAuth redirect callback URLs
 BETTER_AUTH_URL=${baseUrl}

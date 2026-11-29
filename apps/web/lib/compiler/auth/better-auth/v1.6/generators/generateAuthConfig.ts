@@ -402,8 +402,9 @@ export function generateAuthConfig(data: BetterAuthV16NodeData): string {
 import { betterAuth } from "better-auth";
 import { nextCookies } from "better-auth/next-js";
 ${adapterConfig.importStatement}
-${dbOrgMemberImportStr}${redisImportStr}${createMiddlewareImport}${pluginImportStr}${passkeyImportStr}${permissionsImportStr}const betterAuthSecret = process.env.BETTER_AUTH_SECRET?.trim();
-if (!betterAuthSecret) {
+${dbOrgMemberImportStr}${redisImportStr}${createMiddlewareImport}${pluginImportStr}${passkeyImportStr}${permissionsImportStr}const isNextBuildPhase = process.env.NEXT_PHASE === "phase-production-build";
+const betterAuthSecret = process.env.BETTER_AUTH_SECRET?.trim();
+if (!betterAuthSecret && !isNextBuildPhase) {
   throw new Error("BETTER_AUTH_SECRET environment variable is required");
 }
 
