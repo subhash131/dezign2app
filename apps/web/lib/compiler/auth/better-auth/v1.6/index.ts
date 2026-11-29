@@ -154,12 +154,12 @@ export function compileBetterAuthV16(
     {
       filename: ".env",
       language: "env",
-      content: generateEnvExample(data),
+      content: generateEnvExample(data, { includeSecrets: true }),
     },
     {
       filename: ".env.example",
       language: "env",
-      content: generateEnvExample(data),
+      content: generateEnvExample(data, { includeSecrets: false }),
     },
     {
       filename: "auth_middleware.py",
