@@ -454,8 +454,11 @@ async function run() {
       builderArgs.push("--publish", "always");
     }
 
-    if (targetEnv === "development") {
+    if (args.includes("--appx") || args.includes("--store")) {
+      builderArgs.push("--config.win.target=appx");
+    } else if (targetEnv === "development") {
       builderArgs.push(
+        "--config.win.target=nsis",
         '--config.productName="D2A Dev"',
         '--config.appId="com.dezign2app.desktop.dev"',
         '--config.nsis.shortcutName="D2A Dev"',
