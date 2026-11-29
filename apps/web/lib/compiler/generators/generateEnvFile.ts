@@ -25,6 +25,7 @@ import {
   INTER_SERVICE_PROTOCOL_GRPC,
 } from "@workspace/canvas";
 import { toEnvVarName, toServiceBaseUrlEnvName } from "../utils";
+import { serviceRequiresBetterAuthSecret } from "./routeGenerator/handlers/authResolver";
 
 export interface EnvVarEntry {
   name: string;
@@ -399,7 +400,7 @@ export function inferExampleValue(name: string, nodeType?: string): string {
   if (n === "S3_ENDPOINT_URL") return "https://your-custom-endpoint.com";
 
   // Auth
-  if (n === "BETTER_AUTH_SECRET") return "your_super_secret_key_change_in_production";
+  if (n === "BETTER_AUTH_SECRET") return "";
   if (n === "BETTER_AUTH_URL" || n === "NEXT_PUBLIC_BETTER_AUTH_URL") return "http://localhost:3001";
   if (n === "AUTH_BASE_URL") return "http://localhost:3001";
 
@@ -843,6 +844,24 @@ export function collectEnvSections(
           name: "GRPC_PORT",
           description: `gRPC server port (default: ${grpcPortVal})`,
           exampleValue: grpcPortVal,
+        });
+      }
+
+      const serviceEndpoints = allEndpoints
+        ? allEndpoints.filter((ep) => ep.nodeId === appNode.id)
+        : (rawData?.endpoints ?? []);
+      const hasBetterAuthFromPackage = Array.from(packageSectionsMap.values()).some((sec) =>
+        sec.vars.some((v) => v.name === "BETTER_AUTH_SECRET"),
+      );
+      if (
+        !ownVarNames.has("BETTER_AUTH_SECRET") &&
+        !hasBetterAuthFromPackage &&
+        serviceRequiresBetterAuthSecret(appNode, allNodes, allEdges, serviceEndpoints)
+      ) {
+        appVars.push({
+          name: "BETTER_AUTH_SECRET",
+          description: "Better Auth secret key for HS256 JWT verification",
+          exampleValue: resolveEnvValue("BETTER_AUTH_SECRET", appNode),
         });
       }
     }

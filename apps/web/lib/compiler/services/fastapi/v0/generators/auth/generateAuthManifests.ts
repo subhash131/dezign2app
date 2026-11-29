@@ -63,7 +63,8 @@ export function generateEnvExample(data: AuthNodeData): string {
 
   return `# Better Auth Server Configuration
 PORT=3001
-BETTER_AUTH_SECRET=your_super_secret_key_change_in_production
+# REQUIRED: Set this to a cryptographically random 32+ character string before starting
+BETTER_AUTH_SECRET=
 BETTER_AUTH_URL=http://localhost:3001
 DATABASE_PATH=../../packages/db/sqlite.db
 DATABASE_URL=../../packages/db/sqlite.db

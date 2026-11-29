@@ -290,7 +290,7 @@ export function generateAuthConfig(data: AuthNodeData): string {
   const trustedOriginsBlock = `\n  trustedOrigins: ${JSON.stringify(trustedOrigins)},`;
 
   // Secret Key
-  const secretBlock = `\n  secret: process.env.BETTER_AUTH_SECRET || "default_super_secret_key_change_in_production",`;
+  const secretBlock = `\n  secret: betterAuthSecret,`;
   const baseUrlBlock = `\n  baseURL: process.env.BETTER_AUTH_URL || "http://localhost:3001",`;
   const basePathBlock = `\n  basePath: "/api/auth",`;
 
@@ -336,9 +336,15 @@ export function generateAuthConfig(data: AuthNodeData): string {
     advancedBlock = `\n  advanced: {\n    database: {\n      ${dbConfigLines.join("\n      ")}\n    },\n  },`;
   }
 
-  return `import { betterAuth } from "better-auth";
+  return `import "dotenv/config";
+import { betterAuth } from "better-auth";
 ${adapterConfig.importStatement}
-${createMiddlewareImport}${pluginImportStr}${passkeyImportStr}export const auth = betterAuth({
+${createMiddlewareImport}${pluginImportStr}${passkeyImportStr}const betterAuthSecret = process.env.BETTER_AUTH_SECRET?.trim();
+if (!betterAuthSecret) {
+  throw new Error("BETTER_AUTH_SECRET environment variable is required");
+}
+
+export const auth = betterAuth({
   database: ${adapterConfig.adapterCall},${secretBlock}${baseUrlBlock}${basePathBlock}${emailPasswordBlock}${socialProvidersBlock}${accountLinkingBlock}${sessionBlock}${trustedOriginsBlock}${hooksBlock}${databaseHooksBlock}${advancedBlock}
   plugins: [
     ${pluginCalls.join(",\n    ")}

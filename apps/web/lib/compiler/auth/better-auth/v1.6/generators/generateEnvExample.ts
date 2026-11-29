@@ -51,8 +51,8 @@ export function generateEnvExample(data: BetterAuthV16NodeData): string {
 PORT=${port}
 
 # Secret key used to sign & encrypt cookies, session tokens, JWTs, and CSRF protection
-# WARNING: Change this to a random 32+ character string in production!
-BETTER_AUTH_SECRET=your_super_secret_key_change_in_production
+# REQUIRED: Set this to a cryptographically random 32+ character string before starting!
+BETTER_AUTH_SECRET=
 
 # Server Base URL — Used by Better Auth to construct OAuth redirect callback URLs
 BETTER_AUTH_URL=${baseUrl}
