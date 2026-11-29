@@ -40,8 +40,8 @@ export function simulateUpdaterStatus(mock: Partial<UpdaterState>): void {
  * Connects to GitHub Releases (via electron-builder configuration in package.json).
  */
 export function initAutoUpdater(): void {
-  // Never check for updates in unpacked local dev mode
-  if (!app.isPackaged || isInitialized) {
+  // Never check for updates in unpacked local dev mode or Microsoft Store builds (Store handles updates)
+  if (!app.isPackaged || process.windowsStore || isInitialized) {
     return;
   }
 
@@ -105,6 +105,9 @@ export function initAutoUpdater(): void {
 export async function checkForUpdatesManual(): Promise<{ success: boolean; message?: string }> {
   if (!app.isPackaged) {
     return { success: false, message: "Updates cannot be checked in development mode." };
+  }
+  if (process.windowsStore) {
+    return { success: false, message: "Updates are managed by the Microsoft Store." };
   }
 
   try {

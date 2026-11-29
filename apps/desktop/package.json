@@ -22,6 +22,7 @@
     "build:electron:dev:win:x64": "node scripts/build.js --dev --win --x64",
     "build:electron:dev:dir": "node scripts/build.js --dev --dir",
     "build:electron:win": "node scripts/build.js --prod --win",
+    "build:electron:win:appx": "node scripts/build.js --prod --win --appx",
     "build:electron:win:x64": "node scripts/build.js --prod --win --x64",
     "build:electron:win:ia32": "node scripts/build.js --prod --win --ia32",
     "build:electron:win:x32": "node scripts/build.js --prod --win --ia32",
@@ -98,9 +99,24 @@
           "arch": [
             "x64"
           ]
+        },
+        {
+          "target": "appx",
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "build/icon.ico"
+    },
+    "appx": {
+      "identityName": "Dezign2App.d2a",
+      "publisher": "CN=2999E4FF-CED5-4C47-BCAF-AF85C838875F",
+      "publisherDisplayName": "Dezign2App",
+      "displayName": "d2a",
+      "applicationId": "Dezign2App.d2a",
+      "backgroundColor": "#09090b",
+      "artifactName": "${productName}.${ext}"
     },
     "nsis": {
       "oneClick": false,
