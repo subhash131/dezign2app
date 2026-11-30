@@ -138,14 +138,18 @@ export function createAgentNodes(llm: SupportedChatModel) {
 questions. Determine "readyForRequirementsSync": true if the user's latest message
 sufficiently answers those questions, or explicitly says to proceed / use assumptions.
 Otherwise false.`
-        : plan.status === "proposed" ||
-            plan.status === "schema_built" ||
-            plan.status === "nodes_built"
-          ? `The assistant just proposed an architecture stage (plan, schema, or nodes) and is awaiting approval.
+        : plan.status === "none"
+          ? `Requirements are already confirmed, and no architecture design plan exists yet.
+If the user asks to generate, propose, or create the design plan / architecture from confirmed requirements, set "intent": "CREATE_SYSTEM", "affectsRequirements": false, "planDecision": "not_applicable".`
+          : plan.status === "proposed" ||
+              plan.status === "schema_built" ||
+              plan.status === "nodes_built"
+            ? `The assistant just proposed an architecture stage (plan, schema, or nodes) and is awaiting approval.
 Determine "planDecision": "approve" if the user accepts it (e.g. "looks good", "proceed",
 "build it"), "revise" if they want changes to the plan, or "not_applicable" if their message
 doesn't address the approval at all.`
-          : "";
+            : `The architecture plan is approved and in stage execution (${plan.status}).
+If the user asks to execute the current build stage (Schema, Nodes, or Wiring) based on the approved plan, set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "planDecision": "not_applicable".`;
 
     const intentPrompt = new SystemMessage(
       `Analyze the user's latest message in the context of the recent conversation and determine the intent.

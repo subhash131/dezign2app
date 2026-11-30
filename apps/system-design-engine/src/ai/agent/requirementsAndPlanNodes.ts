@@ -44,6 +44,9 @@ ${conversation}
 
 Return the FULL updated requirements as JSON only:
 { "functional": string[], "nonFunctional": string[], "assumptions": string[] }
+Keep "functional" focused on user-facing pages/screens and user behavior (NOT backend servers, databases, or caches):
+- Format each entry as: "[Page /route | Page Name | public|private|role-gated: role1, role2|org-gated: owner, member|payment-gated: pro] Should be able to <what users do on this page>"
+Put scale, user count, latency, concurrency, realtime targets, and whether multi-tenant organizations / RBAC / paid subscriptions apply in "nonFunctional".
 Keep everything from the existing requirements that is still valid — do not drop items the
 user didn't contradict. Add whatever new functional/non-functional needs or assumptions the
 user just confirmed. Only remove or modify an item if the user explicitly contradicted it.
@@ -97,11 +100,10 @@ Ask 3-4 focused clarifying questions about ONLY the new addition — its scale, 
 interacts with the existing system, and any constraints. Do not re-ask about anything
 already confirmed above. Do not propose an implementation plan yet; that happens after
 this. Be concise.`
-        : `The user wants to design a new system. Ask 2-3 short clarifying questions about ONLY:
-- What core features/actions users can perform
-- Approximate number of users or expected traffic scale
-- Any hard constraints (e.g. must use a specific database, real-time updates needed)
-Do NOT ask about read/write ratio, ops, deployment, or infrastructure. Do not propose an implementation plan yet; that happens after this. Be concise.`,
+        : `The user wants to design a new system. Ask 2-3 short clarifying questions focused strictly on:
+- What pages/screens the app needs, who can access them (public, signed-in, specific roles, organizations/teams, or paid plans), and what users do on each page
+- Expected user scale, traffic volume, or latency/realtime needs
+Do NOT ask about specific backend servers, microservices, databases, or deployment infrastructure (those belong in Design). Do not propose an implementation plan yet. Be concise.`,
     );
 
     console.log("[DEBUG] Node: requirementsAgent invoking LLM");
