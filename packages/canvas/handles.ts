@@ -1,0 +1,191 @@
+/**
+ * Canonical handle ID formatters matching every ReactFlow <Handle id="..." />
+ * rendered across GraphView and SchemaView nodes.
+ */
+
+// ─── WebApp, WebPage, PageRef & Auth ──────────────────────────────────────────
+
+export const WEB_APP_AUTH_IN_HANDLE = "auth-in" as const;
+export const WEB_APP_TYPES_IN_HANDLE = "types-in" as const;
+export const WEB_PAGE_IN_HANDLE = "page-in" as const;
+
+export function getWebAppZoneHandleId(zoneId: string): string {
+  const clean = (zoneId || "public").trim();
+  if (clean === "public" || clean === "public-in") return "public-in";
+  if (clean === "private" || clean === "private-in") return "private-in";
+  return clean.endsWith("-in") ? clean : `${clean}-in`;
+}
+
+export function getSectionStateInHandle(sectionId: string, stateId: string): string {
+  return `section-state-in-${sectionId}-${stateId}`;
+}
+
+export function getWebPageActionOutHandle(actionId: string): string {
+  return `events-${actionId}`;
+}
+
+export function getWebPageActionInHandle(
+  actionId: string,
+  eventType?: string,
+): string {
+  const evt = (eventType || "").trim().toLowerCase();
+  if (evt === "onmount" || evt === "mount" || evt === "pageload" || actionId === "pageLoad") {
+    return `pageload-in-${actionId}`;
+  }
+  if (evt === "unmount") {
+    return `unmount-in-${actionId}`;
+  }
+  if (evt === "interval") {
+    return `interval-in-${actionId}`;
+  }
+  if (
+    evt === "effect" ||
+    evt === "paramchange" ||
+    evt === "visibilitychange" ||
+    evt === "beforeunload"
+  ) {
+    return `effect-in-${actionId}`;
+  }
+  if (evt === "sse" || evt === "ssemessage") {
+    return `sse-in-${actionId}`;
+  }
+  if (evt === "websocket" || evt === "ws" || evt === "websocketmessage") {
+    return `websocket-in-${actionId}`;
+  }
+  if (evt === "webrtc") {
+    return `webrtc-in-${actionId}`;
+  }
+  return `event-in-${actionId}`;
+}
+
+export function getWebPageRtcInHandle(connectionId: string): string {
+  return `rtc-in-${connectionId}`;
+}
+
+export function getWebPageRtcRightInHandle(connectionId: string): string {
+  return `rtc-right-in-${connectionId}`;
+}
+
+export function getWebPageRtcOutHandle(connectionId: string): string {
+  return `rtc-out-${connectionId}`;
+}
+
+export const AUTH_OUT_HANDLE = "auth-out" as const;
+export const AUTH_IN_HANDLE = "auth-in" as const;
+export const PAYMENTS_PLUGIN_IN_HANDLE = "payments-plugin-in" as const;
+export const PAYMENTS_PLUGIN_OUT_HANDLE = "injects-plugin-out" as const;
+
+export const PAGE_REF_IN_HANDLE = "page-ref-in" as const;
+export const PAGE_REF_OUT_HANDLE = "ref-out" as const;
+
+// ─── Client State, Storage & Hooks ────────────────────────────────────────────
+
+export const HOOK_IN_HANDLE = "hook-in" as const;
+export const HOOK_OUT_HANDLE = "hook-out" as const;
+
+export const STATE_STORE_IN_HANDLE = "store-in" as const;
+export const STATE_STORE_OUT_HANDLE = "store-out" as const;
+
+export function getStateStoreFieldInHandle(fieldId: string): string {
+  return `store-field-in-${fieldId}`;
+}
+
+export function getStateStoreFieldOutHandle(fieldId: string): string {
+  return `store-field-out-${fieldId}`;
+}
+
+export const BROWSER_STORAGE_IN_HANDLE = "storage-in" as const;
+export const BROWSER_STORAGE_OUT_HANDLE = "storage-out" as const;
+
+export function getBrowserStorageKeyInHandle(keyId: string): string {
+  return `storage-key-in-${keyId}`;
+}
+
+export function getBrowserStorageKeyOutHandle(keyId: string): string {
+  return `storage-key-out-${keyId}`;
+}
+
+// ─── Compute, Transformers & Types ────────────────────────────────────────────
+
+export function getEndpointInHandle(endpointId: string): string {
+  return `endpoint-in-${endpointId}`;
+}
+
+export function getEndpointOutHandle(endpointId: string): string {
+  return `endpoint-out-${endpointId}`;
+}
+
+export function getPublishedEventOutHandle(eventId: string): string {
+  return `publishedEvents-out-${eventId}`;
+}
+
+export function getConsumedEventInHandle(eventId: string): string {
+  return `consumedEvents-in-${eventId}`;
+}
+
+export function getConsumedEventOutHandle(eventId: string): string {
+  return `consumedEvents-out-${eventId}`;
+}
+
+export const TYPES_IN_HANDLE = "types-in" as const;
+export const TYPES_OUT_HANDLE = "types-out" as const;
+
+export function getTypeItemInHandle(typeId: string): string {
+  return `type-in-${typeId}`;
+}
+
+export function getTypeItemOutHandle(typeId: string): string {
+  return `type-out-${typeId}`;
+}
+
+export const TRANSFORMER_IN_HANDLE = "transformer-in" as const;
+export const TRANSFORMER_OUT_HANDLE = "transformer-out" as const;
+
+// ─── Storage, Cache, Database Refs & Vector Refs ──────────────────────────────
+
+export function getDbRefOpInHandle(opNameOrId: string): string {
+  return `func-${opNameOrId}`;
+}
+
+export function getDbRefOpOutHandle(opNameOrId: string): string {
+  return `func-out-${opNameOrId}`;
+}
+
+export const REDIS_CACHE_TARGET_HANDLE = "database-target" as const;
+export const VECTOR_DB_TARGET_HANDLE = "database-target" as const;
+
+export const STORAGE_REF_HEADER_HANDLE = "storage-ref-header" as const;
+
+export function getStorageBucketInHandle(bucketId: string): string {
+  return `buckets:in:${bucketId}`;
+}
+
+export function getStorageBucketOutHandle(bucketId: string): string {
+  return `buckets:out:${bucketId}`;
+}
+
+// ─── Messaging, External & LangGraph ──────────────────────────────────────────
+
+export function getMessagingResourceInHandle(
+  resourceType: "topics" | "queues" | "streams" | "channels" | "caches" | "buckets",
+  resourceId: string,
+): string {
+  return `${resourceType}:in:${resourceId}`;
+}
+
+export function getMessagingResourceOutHandle(
+  resourceType: "topics" | "queues" | "streams" | "channels" | "caches" | "buckets",
+  resourceId: string,
+): string {
+  return `${resourceType}:out:${resourceId}`;
+}
+
+export const EXTERNAL_INPUT_VARS_IN_HANDLE = "input-vars-in" as const;
+export const EXTERNAL_IN_HANDLE = "external-in" as const;
+export const EXTERNAL_OUT_HANDLE = "external-out" as const;
+
+export const LANGGRAPH_OUT_HANDLE = "langgraph-out" as const;
+
+export function getLangGraphChannelOutHandle(channelId: string): string {
+  return `channel-out-${channelId}`;
+}

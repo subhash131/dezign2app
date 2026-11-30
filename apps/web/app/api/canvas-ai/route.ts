@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { projectId, chatId, canvasStateContext, token, viewportCenter } =
+    const { projectId, chatId, phase, canvasStateContext, token, viewportCenter } =
       body;
 
     if (!projectId || !chatId) {
@@ -30,6 +30,7 @@ export async function POST(req: NextRequest) {
       body: JSON.stringify({
         projectId,
         chatId,
+        phase,
         canvasStateContext,
         convexUrl: process.env.NEXT_PUBLIC_CONVEX_URL,
         token,

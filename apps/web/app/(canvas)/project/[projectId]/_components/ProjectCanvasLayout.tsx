@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@workspace/backend/_generated/api";
 import { Id } from "@workspace/backend/_generated/dataModel";
 import { usePathname } from "next/navigation";
+import { BackendCanvasView } from "@/types/canvas";
 import { toast } from "sonner";
 import {
   useTerminalWorkspace,
@@ -74,6 +75,16 @@ export function ProjectCanvasLayout({
 
   // Read the current canvas view from the store (set by each page via setStoreView)
   const canvasView = useBackendCanvasStore((s) => s.canvasView);
+  const setStoreView = useBackendCanvasStore((s) => s.setView);
+  const handleAiSetView = useCallback(
+    (nextView: BackendCanvasView) => {
+      setStoreView(nextView);
+      window.dispatchEvent(
+        new CustomEvent("canvas:ai-set-view", { detail: { view: nextView } }),
+      );
+    },
+    [setStoreView],
+  );
 
   const hasCheckedSwitchRef = useRef<string | null>(null);
 
@@ -200,6 +211,7 @@ export function ProjectCanvasLayout({
                   projectId={projectId}
                   isOpen={aiPanelOpen && !isConfigSidebarOpen}
                   onClose={() => setAiPanelOpen(false)}
+                  setView={handleAiSetView}
                 />
               </>
             ) : (

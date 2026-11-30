@@ -6,11 +6,19 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Id, Doc } from "@workspace/backend/_generated/dataModel";
 import { toast } from "sonner";
 import { BackendCanvasView } from "@/types/canvas";
-import { Message, SerializedNodeData } from "./types";
+import { Message, SerializedEndpoint, SerializedEvent, SerializedNodeData } from "./types";
+import {
+  GRAPH_TOOL_NAMES,
+  SCHEMA_TOOL_NAMES,
+  serializeBackendCanvasForAI,
+} from "./serializeCanvasForAI";
 import { log } from "@/lib/logger";
+
+export { serializeBackendCanvasForAI };
 
 interface UseCanvasAiAssistantOptions {
   projectId: string;
+  activePhase?: number;
   activeChatId: Id<"project_chats"> | null;
   setActiveChatId: (id: Id<"project_chats"> | null) => void;
   convexMessages: Doc<"project_chat_messages">[] | undefined;
@@ -21,63 +29,9 @@ interface UseCanvasAiAssistantOptions {
   setView?: (view: BackendCanvasView) => void;
 }
 
-export function serializeBackendCanvasForAI(
-  nodes: Array<{ id: string; type: string; data?: SerializedNodeData }>,
-  edges: Array<{
-    source: string;
-    target: string;
-    type?: string;
-    sourceHandle?: string | null;
-    targetHandle?: string | null;
-  }>,
-) {
-  if (nodes.length === 0) return "Backend Canvas is empty.";
-
-  let output = "Backend Canvas Nodes:\n";
-  for (const node of nodes) {
-    const data = node.data ?? {};
-    output += `- [${node.type}] id: ${node.id}, label: "${data.label ?? ""}"`;
-
-    if (node.type === "service" && Array.isArray(data.endpoints)) {
-      output += "\n  Endpoints:\n";
-      output += data.endpoints
-        .map((endpoint) => {
-          const dbIds: string[] = [
-            ...(Array.isArray(endpoint.databaseNodeIds)
-              ? endpoint.databaseNodeIds
-              : []),
-            ...(endpoint.databaseNodeId ? [endpoint.databaseNodeId] : []),
-          ];
-          const uniqueDbIds = [...new Set(dbIds)];
-          const db =
-            uniqueDbIds.length > 0
-              ? ` databaseNodeIds=[${uniqueDbIds.join(", ")}]`
-              : "";
-          const epType = endpoint.type ?? "endpoint";
-          const epName = endpoint.name ?? "unnamed";
-          const epId = endpoint.id ?? "";
-          return `    - ${epType} ${epName} id=${epId} sourceHandle="endpoint-out-${epId}" targetHandle="endpoint-in-${epId}"${db}`;
-        })
-        .join("\n");
-    }
-
-    if (node.type === "db_ref") {
-      output += `\n  DB reference: tableRef=${data.tableRef ?? "unknown"} targetHandle="database-target"`;
-    }
-    output += "\n";
-  }
-
-  if (edges.length > 0) {
-    output += "\nConnections (use these to avoid duplicates):\n";
-    for (const edge of edges) {
-      output += `- ${edge.source} -> ${edge.target} [${edge.type ?? "connection"}] sourceHandle="${edge.sourceHandle ?? ""}" targetHandle="${edge.targetHandle ?? ""}"\n`;
-    }
-  }
-  return output;
-}
-
 export function useCanvasAiAssistant({
   projectId,
+  activePhase = 1,
   activeChatId,
   setActiveChatId,
   convexMessages,
@@ -94,6 +48,8 @@ export function useCanvasAiAssistant({
   const abortControllerRef = useRef<AbortController | null>(null);
   const backendNodes = useBackendCanvasStore((state) => state.nodes);
   const backendEdges = useBackendCanvasStore((state) => state.edges);
+  const backendEndpoints = useBackendCanvasStore((state) => state.endpoints);
+  const backendEvents = useBackendCanvasStore((state) => state.events);
   const reactFlow = useReactFlow();
 
   const handleStop = useCallback(() => {
@@ -168,8 +124,12 @@ export function useCanvasAiAssistant({
 
       try {
         const canvasStateContext = serializeBackendCanvasForAI(
-          backendNodes,
+          backendNodes as Array<{ id: string; type: string; data?: SerializedNodeData }>,
           backendEdges,
+          {
+            endpoints: backendEndpoints as SerializedEndpoint[],
+            events: backendEvents as SerializedEvent[],
+          },
         );
 
         const viewportCenter = reactFlow.screenToFlowPosition({
@@ -184,6 +144,7 @@ export function useCanvasAiAssistant({
           body: JSON.stringify({
             projectId,
             chatId: currentChatId,
+            phase: activePhase,
             canvasStateContext,
             viewportCenter,
           }),
@@ -196,6 +157,8 @@ export function useCanvasAiAssistant({
 
         const decoder = new TextDecoder();
         let assistantContent = "";
+        let ndjsonBuffer = "";
+        let shouldRunAutoLayout = false;
 
         setMessages((prev) => [
           ...prev,
@@ -207,58 +170,77 @@ export function useCanvasAiAssistant({
           },
         ]);
 
+        const processStreamLine = (line: string) => {
+          const trimmed = line.trim();
+          if (!trimmed) return;
+          try {
+            const data = JSON.parse(trimmed);
+            if (data.type === "text") {
+              assistantContent += data.content;
+              setMessages((prev) => {
+                const newMsgs = [...prev];
+                const lastIdx = newMsgs.length - 1;
+                const lastMsg = newMsgs[lastIdx];
+                if (lastMsg && lastMsg.role === "assistant") {
+                  newMsgs[lastIdx] = { ...lastMsg, content: assistantContent };
+                }
+                return newMsgs;
+              });
+            } else if (data.type === "tool_call") {
+              const argsStr = data.message || "";
+              assistantContent += `\n*🔧 Tool used: \`${data.name}\`*${argsStr}\n`;
+              setStreamingStatus(`Applying: ${data.name}...`);
+
+              if (setView) {
+                if (SCHEMA_TOOL_NAMES.has(data.name)) {
+                  setView("schema");
+                } else if (GRAPH_TOOL_NAMES.has(data.name)) {
+                  setView("graph");
+                }
+              }
+
+              setMessages((prev) => {
+                const newMsgs = [...prev];
+                const lastIdx = newMsgs.length - 1;
+                const lastMsg = newMsgs[lastIdx];
+                if (lastMsg && lastMsg.role === "assistant") {
+                  newMsgs[lastIdx] = { ...lastMsg, content: assistantContent };
+                }
+                return newMsgs;
+              });
+            } else if (data.type === "canvas_action" && data.action === "run_auto_layout") {
+              shouldRunAutoLayout = true;
+            }
+          } catch {
+            console.error("[useCanvasAiAssistant] Failed to parse chunk line", trimmed);
+          }
+        };
+
         while (true) {
           if (abortController.signal.aborted) break;
 
           const { done, value } = await reader.read();
-          if (done) break;
-
-          const chunk = decoder.decode(value, { stream: true });
-          const lines = chunk.split("\n").filter((l) => l.trim() !== "");
-
-          for (const line of lines) {
-            try {
-              const data = JSON.parse(line);
-              if (data.type === "text") {
-                assistantContent += data.content;
-                setMessages((prev) => {
-                  const newMsgs = [...prev];
-                  const lastMsg = newMsgs[newMsgs.length - 1];
-                  if (lastMsg && lastMsg.role === "assistant") {
-                    lastMsg.content = assistantContent;
-                  }
-                  return newMsgs;
-                });
-              } else if (data.type === "tool_call") {
-                const argsStr = data.message || "";
-                assistantContent += `\n*🔧 Tool used: \`${data.name}\`*${argsStr}\n`;
-                setStreamingStatus(`Applying: ${data.name}...`);
-
-                if (setView) {
-                  if (
-                    data.name === "add_schema_group" ||
-                    data.name === "add_single_schema" ||
-                    data.name === "add_schema_edge"
-                  ) {
-                    setView("schema");
-                  } else {
-                    setView("graph");
-                  }
-                }
-
-                setMessages((prev) => {
-                  const newMsgs = [...prev];
-                  const lastMsg = newMsgs[newMsgs.length - 1];
-                  if (lastMsg && lastMsg.role === "assistant") {
-                    lastMsg.content = assistantContent;
-                  }
-                  return newMsgs;
-                });
-              }
-            } catch (e) {
-              console.error("[useCanvasAiAssistant] Failed to parse chunk line", line);
+          if (done) {
+            ndjsonBuffer += decoder.decode();
+            if (ndjsonBuffer.trim()) {
+              processStreamLine(ndjsonBuffer);
+              ndjsonBuffer = "";
             }
+            break;
           }
+
+          ndjsonBuffer += decoder.decode(value, { stream: true });
+          const lines = ndjsonBuffer.split("\n");
+          ndjsonBuffer = lines.pop() ?? "";
+          for (const line of lines) {
+            processStreamLine(line);
+          }
+        }
+
+        if (shouldRunAutoLayout && !abortController.signal.aborted) {
+          window.dispatchEvent(
+            new CustomEvent("canvas:ai-run-auto-layout", { detail: { projectId } }),
+          );
         }
 
         setMessages((prev) => {
@@ -305,12 +287,15 @@ export function useCanvasAiAssistant({
       convexMessages,
       createChat,
       projectId,
+      activePhase,
       setActiveChatId,
       updateChatTitleMutation,
       setMessages,
       addMessage,
       backendNodes,
       backendEdges,
+      backendEndpoints,
+      backendEvents,
       reactFlow,
       setView,
     ],

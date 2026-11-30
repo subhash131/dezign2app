@@ -495,6 +495,28 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     edges: graphEdges,
   });
 
+  const handleLayoutRef = useRef(handleLayout);
+  handleLayoutRef.current = handleLayout;
+
+  useEffect(() => {
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const onAiAutoLayout = (event: Event) => {
+      const customEvent = event as CustomEvent<{ projectId?: string }>;
+      if (customEvent.detail?.projectId && customEvent.detail.projectId !== projectId) {
+        return;
+      }
+      if (timerId) clearTimeout(timerId);
+      timerId = setTimeout(() => {
+        handleLayoutRef.current("LR");
+      }, 350);
+    };
+    window.addEventListener("canvas:ai-run-auto-layout", onAiAutoLayout);
+    return () => {
+      window.removeEventListener("canvas:ai-run-auto-layout", onAiAutoLayout);
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [projectId]);
+
   useAutoLayoutShortcut(
     React.useCallback(() => handleLayout("LR"), [handleLayout]),
   );

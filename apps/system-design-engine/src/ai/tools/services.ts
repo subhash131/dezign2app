@@ -1,381 +1,366 @@
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
-import { GraphAnnotation } from "../state";
-import { api } from "@workspace/backend/_generated/api";
-import { Id } from "@workspace/backend/_generated/dataModel";
-import { getConvexClient } from "../utils";
-import { EDGE_TYPE_MAP } from "@workspace/canvas";
 import {
-  EndpointInputType,
-  ConsumedEventInputType,
-  PublishedEventInputType,
-} from "@workspace/canvas/types";
-import { serviceDataInputSchema, serviceDataSchema } from "../schemas";
+  buildDefaultHealthEndpoint,
+  buildServiceData,
+  buildTransformerData,
+  buildTypesNodeData,
+  generateCanvasId,
+  getEndpointInHandle,
+  getEndpointOutHandle,
+  getTypeItemOutHandle,
+} from "@workspace/canvas";
+import { computeNextTierPosition } from "../layout/tierLayout";
+import {
+  convexPatchNodeData,
+  convexUpsertEndpoint,
+  convexUpsertNode,
+  fetchCanvasElements,
+} from "../utils";
+import {
+  applyConnectionWithEffects,
+  resolveToolContext,
+  snapshotToCanvasRecords,
+} from "./shared";
 
-export type AddServiceNodeInput = z.infer<typeof serviceDataInputSchema>;
+// ─── 1. Service Node & Normalized Endpoints ───────────────────────────────────
 
-export const addServiceNodeTool = tool(
+export const upsertServiceTool = tool(
   async (input, config) => {
-    console.log(
-      "[DEBUG] addServiceNodeTool called with:",
-      JSON.stringify(input, null, 2),
-    );
-    const {
-      label,
-      description,
-      techStack,
-      port,
-      cors,
-      baseUrl,
-      endpoints,
-      consumedEvents,
-      publishedEvents,
-      inputs,
-      outputs,
-      logic,
-    } = input;
-    const state = config.configurable?.state as typeof GraphAnnotation.State;
-    if (!state?.projectId) {
-      console.error("[DEBUG] addServiceNodeTool error: projectId missing");
-      return "Error: projectId missing";
-    }
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
 
-    console.log(`[DEBUG] Adding service node for project ${state.projectId}`);
-    const convex = getConvexClient(state);
+    const existing = input.nodeId
+      ? nodes.find((n) => n.id === input.nodeId && n.type === "service")
+      : undefined;
+    const nodeId = existing?.id || generateCanvasId("service");
 
-    const elements = await convex.query(api.canvas.getBackendElements, {
-      projectId: state.projectId as Id<"projects">,
+    const built = buildServiceData({
+      label: input.label,
+      description: input.description,
+      techStack: input.techStack,
+      techVersion: input.techVersion,
+      port: input.port ?? (existing?.data?.port as string | undefined),
+      interServiceProtocol: input.interServiceProtocol,
+      cors: input.cors,
+      enableWebSocket: input.enableWebSocket,
+      enableSse: input.enableSse,
+      existingNodes: nodes.filter((n) => n.id !== nodeId),
     });
 
-    // Upsert logic: Check if a service node with this label already exists (case-insensitive)
-    const existingNode = elements.nodes.find(
-      (n) =>
-        n.type === "service" &&
-        n.data?.label &&
-        label &&
-        n.data.label.toLowerCase() === label.toLowerCase(),
-    );
-
-    const isUpdate = !!existingNode;
-    const nodeId =
-      existingNode?.nodeId ||
-      `node-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-
-    let position = existingNode?.position;
-    if (!position) {
-      const offsetX = Math.floor(Math.random() * 600) - 300;
-      const offsetY = Math.floor(Math.random() * 600) - 300;
-      position = state.viewportCenter
-        ? {
-            x: state.viewportCenter.x + offsetX,
-            y: state.viewportCenter.y + offsetY,
-          }
-        : { x: 100 + offsetX, y: 100 + offsetY };
-    }
-
-    const fractionalIndex =
-      existingNode?.fractionalIndex ||
-      "a0" + Date.now() + Math.random().toString(36).slice(2, 6);
-
-    const makeId = () => Math.random().toString(36).slice(2, 9);
-    const processedEndpoints = (endpoints || []).map(
-      (ep: EndpointInputType) => ({
-        ...ep,
-        id: (ep as { id?: string }).id || makeId(),
-        headers: (ep.headers ?? []).map((item) => ({
-          ...item,
-          id: item.id || makeId(),
-        })),
-        pathParams: (ep.pathParams ?? []).map((item) => ({
-          ...item,
-          id: item.id || makeId(),
-        })),
-        queryParams: (ep.queryParams ?? []).map((item) => ({
-          ...item,
-          id: item.id || makeId(),
-        })),
-        requestBody: {
-          id:
-            ep.requestBody &&
-            "id" in ep.requestBody &&
-            typeof ep.requestBody.id === "string"
-              ? ep.requestBody.id
-              : makeId(),
-          fields: (ep.requestBody?.fields ?? []).map((item) => ({
-            ...item,
-            id: item.id || makeId(),
-          })),
-        },
-        responseBody: {
-          id:
-            ep.responseBody &&
-            "id" in ep.responseBody &&
-            typeof ep.responseBody.id === "string"
-              ? ep.responseBody.id
-              : makeId(),
-          fields: (
-            ep.responseBody?.fields ?? [
-              {
-                name: "response",
-                type: "object",
-                required: true,
-                description: ep.output || "Endpoint response",
-              },
-            ]
-          ).map((item) => ({ ...item, id: item.id || makeId() })),
-        },
-        processingSteps: (ep.processingSteps ?? []).map((step) => ({
-          ...step,
-          id: step.id || makeId(),
-          // zodToConvex doesn't support ZodCatch, so we manually sanitize enums here
-          operation:
-            typeof step.operation === "string" &&
-            [
-              "passthrough",
-              "validate",
-              "pick",
-              "omit",
-              "rename",
-              "set",
-              "filter",
-              "map",
-              "db_get",
-              "db_get_many",
-              "db_insert",
-              "db_update",
-              "db_delete",
-              "return",
-            ].includes(step.operation)
-              ? step.operation
-              : "passthrough",
-        })),
-        publishedEvents: ep.publishedEvents?.map((pe) => ({
-          ...pe,
-          id: pe.id || makeId(),
-        })),
-      }),
-    );
-
-    const processedConsumedEvents = (consumedEvents || []).map(
-      (ce: ConsumedEventInputType) => ({
-        ...ce,
-        id: ce.id || makeId(),
-        retryPolicy:
-          "retryPolicy" in ce &&
-          typeof ce.retryPolicy === "string" &&
-          ["NONE", "IMMEDIATE", "EXPONENTIAL"].includes(ce.retryPolicy)
-            ? ce.retryPolicy
-            : "NONE",
-        isIdempotent:
-          "isIdempotent" in ce && typeof ce.isIdempotent === "boolean"
-            ? ce.isIdempotent
-            : false,
-      }),
-    );
-
-    const processedPublishedEvents = (publishedEvents || []).map(
-      (pe: PublishedEventInputType) => ({
-        ...pe,
-        id: pe.id || makeId(),
-        version:
-          "version" in pe &&
-          typeof pe.version === "string" &&
-          ["v1", "v2", "v3"].includes(pe.version)
-            ? pe.version
-            : "v1",
-        category:
-          "category" in pe &&
-          typeof pe.category === "string" &&
-          [
-            "DOMAIN",
-            "INTEGRATION",
-            "INTERNAL",
-            "NOTIFICATION",
-          ].includes(pe.category)
-            ? pe.category
-            : "DOMAIN",
-        delivery:
-          "delivery" in pe &&
-          typeof pe.delivery === "string" &&
-          [
-            "EXACTLY_ONCE",
-            "AT_LEAST_ONCE",
-            "AT_MOST_ONCE",
-            "FIRE_AND_FORGET",
-          ].includes(pe.delivery)
-            ? pe.delivery
-            : "AT_LEAST_ONCE",
-        ordering:
-          "ordering" in pe &&
-          typeof pe.ordering === "string" &&
-          ["NONE", "GLOBAL", "PER_ENTITY", "PER_AGGREGATE"].includes(pe.ordering)
-            ? pe.ordering
-            : "NONE",
-        deprecated:
-          "deprecated" in pe && typeof pe.deprecated === "boolean"
-            ? pe.deprecated
-            : false,
-      }),
-    );
-
-    // Reuse the DB schema to parse, sanitize, and inject all defaults!
-    const validatedData = serviceDataSchema.parse({
-      label,
-      description,
-      techStack,
-      port,
-      cors,
-      baseUrl,
-      endpoints: processedEndpoints,
-      consumedEvents: processedConsumedEvents,
-      publishedEvents: processedPublishedEvents,
-      inputs: inputs || [],
-      outputs: outputs || [],
-      logic: logic || [],
+    const position = existing?.position || computeNextTierPosition(nodes, "service");
+    await convexUpsertNode(convex, projectId, nodeId, "service", position, {
+      ...(existing?.data || {}),
+      ...built,
     });
 
-    try {
-      await convex.mutation(api.canvas.upsertBackendNode, {
-        projectId: state.projectId as Id<"projects">,
-        nodeId,
-        type: "service",
-        position,
-        data: validatedData,
-        fractionalIndex,
-      });
-
-      const edgesToCreate = [];
-      for (const ep of processedEndpoints) {
-        if (ep.publishedEvents) {
-          for (const pe of ep.publishedEvents) {
-            if (pe.targetNodeId) {
-              edgesToCreate.push({
-                source: nodeId,
-                target: pe.targetNodeId,
-                sourceHandle: `publishedEvents-out-${pe.id}`,
-                targetHandle: pe.targetResourceId
-                  ? `topics:in:${pe.targetResourceId}`
-                  : undefined,
-                type:
-                  EDGE_TYPE_MAP["published-event-out→resource-def-in"] ||
-                  "message",
-              });
-            }
-          }
-        }
-      }
-
-      for (const ce of processedConsumedEvents) {
-        if (ce.targetNodeId) {
-          edgesToCreate.push({
-            source: ce.targetNodeId,
-            target: nodeId,
-            sourceHandle: ce.targetResourceId
-              ? `topics:out:${ce.targetResourceId}`
-              : undefined,
-            targetHandle: `consumedEvents-in-${ce.id}`,
-            type:
-              EDGE_TYPE_MAP["resource-def-out→consumed-event-in"] || "message",
-          });
-        }
-      }
-
-      for (const pe of processedPublishedEvents) {
-        if (pe.targetNodeId) {
-          edgesToCreate.push({
-            source: nodeId,
-            target: pe.targetNodeId,
-            sourceHandle: `publishedEvents-out-${pe.id}`,
-            targetHandle: pe.targetResourceId
-              ? `topics:in:${pe.targetResourceId}`
-              : undefined,
-            type:
-              EDGE_TYPE_MAP["published-event-out→resource-def-in"] || "message",
-          });
-        }
-      }
-
-      // Database usage is endpoint-scoped.  Keep this automatic so a model
-      // cannot accidentally leave a declared endpoint disconnected from its
-      // table reference while building the service node.
-      for (const ep of processedEndpoints) {
-        const databaseNodeIds = [
-          ...(Array.isArray(ep.databaseNodeIds) ? ep.databaseNodeIds : []),
-          ...(ep.databaseNodeId ? [ep.databaseNodeId] : []),
-        ];
-        for (const databaseNodeId of [...new Set(databaseNodeIds)]) {
-          edgesToCreate.push({
-            source: nodeId,
-            target: databaseNodeId,
-            sourceHandle: `endpoints-out-${ep.id}`,
-            targetHandle: "database-target",
-            type: "connection",
-          });
-        }
-      }
-
-      for (const edge of edgesToCreate) {
-        const edgeId = `edge-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        const edgeFractionalIndex =
-          "a0" + Date.now() + Math.random().toString(36).slice(2, 6);
-        await convex.mutation(api.canvas.upsertBackendEdge, {
-          projectId: state.projectId as Id<"projects">,
-          edgeId,
-          source: edge.source,
-          target: edge.target,
-          type: edge.type,
-          sourceHandle: edge.sourceHandle,
-          targetHandle: edge.targetHandle,
-          fractionalIndex: edgeFractionalIndex,
-        });
-      }
-
-      let resultStr = `${isUpdate ? "Updated" : "Added"} service node ${label} with ID ${nodeId} and ${edgesToCreate.length} edges.`;
-      if (processedEndpoints.length > 0) {
-        resultStr +=
-          `\nEndpoints:\n` +
-          processedEndpoints
-            .map(
-              (ep) =>
-                `- ${ep.type} ${ep.name}: targetHandle="endpoints-in-${ep.id}", sourceHandle="endpoints-out-${ep.id}"`,
-            )
-            .join("\n");
-      }
-      if (processedConsumedEvents.length > 0) {
-        resultStr +=
-          `\nConsumed Events:\n` +
-          processedConsumedEvents
-            .map(
-              (ce) => `- ${ce.name}: targetHandle="consumedEvents-in-${ce.id}"`,
-            )
-            .join("\n");
-      }
-      if (processedPublishedEvents.length > 0) {
-        resultStr +=
-          `\nPublished Events:\n` +
-          processedPublishedEvents
-            .map(
-              (pe) =>
-                `- ${pe.name}: sourceHandle="publishedEvents-out-${pe.id}"`,
-            )
-            .join("\n");
-      }
-      console.log(
-        `[DEBUG] ${isUpdate ? "Updated" : "Created"} service node ${nodeId} successfully.`,
-      );
-      return resultStr;
-    } catch (error: unknown) {
-      const e = error as Error;
-      console.error("[DEBUG] Failed to add/update service node:", e);
-      return `Failed to add/update service node: ${e.message || String(error)}`;
+    let healthEpId: string | undefined;
+    if (!existing && input.includeHealthEndpoint !== false) {
+      const health = buildDefaultHealthEndpoint(nodeId);
+      await convexUpsertEndpoint(convex, projectId, nodeId, health.id, health.data);
+      healthEpId = health.id;
     }
+
+    return JSON.stringify({
+      ok: true,
+      nodeId,
+      port: built.port,
+      techStack: built.techStack,
+      healthEndpointId: healthEpId,
+    });
   },
   {
-    name: "add_service_node",
+    name: "upsert_service",
     description:
-      "Add or update a complete microservice node on the backend canvas, including its REST endpoints, business logic, inputs, outputs, and message broker event publications/subscriptions. Automatically creates edges to connected message brokers (targetNodeId). If a service with the same label already exists, this tool will safely UPDATE it instead of creating duplicates.",
-    schema: serviceDataInputSchema.extend({
-      label: z.string().describe("Name of the service (e.g., 'User Service')"),
+      "Create or update a backend Service node (Express, FastAPI, Next.js API, Go) with automatic unique port allocation and optional default `/health` endpoint.",
+    schema: z.object({
+      nodeId: z.string().optional(),
+      label: z.string(),
+      description: z.string().optional(),
+      techStack: z.enum(["express", "fastapi", "nextjs", "go"]).optional(),
+      techVersion: z.enum(["4.x", "0.110.x", "16.x", "1.23"]).optional(),
+      port: z.number().optional(),
+      interServiceProtocol: z.enum(["http", "grpc"]).optional(),
+      cors: z.boolean().optional(),
+      enableWebSocket: z.boolean().optional(),
+      enableSse: z.boolean().optional(),
+      includeHealthEndpoint: z.boolean().optional(),
+    }),
+  },
+);
+
+export const upsertServiceEndpointTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
+
+    const serviceNode = nodes.find((n) => n.id === input.serviceNodeId && n.type === "service");
+    if (!serviceNode) {
+      return `Error: service node "${input.serviceNodeId}" not found.`;
+    }
+
+    const endpointId = input.endpointId || generateCanvasId("ep");
+    const existingEp = snapshot.endpoints.find(
+      (e) => e.id === endpointId && e.nodeId === input.serviceNodeId,
+    );
+
+    const mapParams = (
+      arr?: Array<{ id?: string; name: string; type?: string; required?: boolean; defaultValue?: string; description?: string }>,
+    ) =>
+      (arr || []).map((p) => ({
+        id: p.id || generateCanvasId("param"),
+        name: p.name,
+        type: p.type || "string",
+        required: p.required ?? true,
+        ...(p.defaultValue !== undefined ? { defaultValue: p.defaultValue } : {}),
+        ...(p.description ? { description: p.description } : {}),
+      }));
+
+    const pipelineSteps = (input.pipelineSteps || []).map((s) => ({
+      id: s.id || generateCanvasId("step"),
+      enabled: s.enabled ?? true,
+      inputBindings: s.inputBindings || [],
+      ...s,
+    }));
+
+    const endpointData = {
+      ...(existingEp ? (() => { const { nodeId: _drop, ...rest } = existingEp; return rest; })() : {}),
+      id: endpointId,
+      name: input.route,
+      type: input.method,
+      ...(input.summary ? { summary: input.summary } : {}),
+      requireAuth: input.requireAuth ?? false,
+      ...(input.requiredRoles ? { requiredRoles: input.requiredRoles } : {}),
+      headers: mapParams(input.headers),
+      pathParams: mapParams(input.pathParams),
+      queryParams: mapParams(input.queryParams),
+      requestBody: {
+        id: generateCanvasId("req"),
+        fields: mapParams(input.requestBodyFields),
+      },
+      responseBody: {
+        id: generateCanvasId("res"),
+        fields: mapParams(input.responseBodyFields),
+      },
+      pipelineSteps,
+    };
+
+    await convexUpsertEndpoint(convex, projectId, serviceNode.id, endpointId, endpointData);
+
+    return JSON.stringify({
+      ok: true,
+      serviceNodeId: serviceNode.id,
+      endpointId,
+      method: input.method,
+      route: input.route,
+      inHandle: getEndpointInHandle(endpointId),
+      outHandle: getEndpointOutHandle(endpointId),
+    });
+  },
+  {
+    name: "upsert_service_endpoint",
+    description:
+      "Create or update a normalized backend Endpoint on a ServiceNode (`endpoint-in-<epId>`, `endpoint-out-<epId>`), including request/response schemas and ordered `pipelineSteps[]` (`auth_verify`, `db_operation`, `redis_operation`, `storage_operation`, `transform`, `external_call`, `kafka_publish`, `langgraph_invoke`, `push_to_client`, `return_response`).",
+    schema: z.object({
+      serviceNodeId: z.string(),
+      endpointId: z.string().optional(),
+      method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("GET"),
+      route: z.string().describe("Route path e.g. '/api/orders/:id'"),
+      summary: z.string().optional(),
+      requireAuth: z.boolean().optional(),
+      requiredRoles: z.array(z.string()).optional(),
+      headers: z
+        .array(z.object({ name: z.string(), type: z.string().optional(), required: z.boolean().optional() }))
+        .optional(),
+      pathParams: z
+        .array(z.object({ name: z.string(), type: z.string().optional(), required: z.boolean().optional() }))
+        .optional(),
+      queryParams: z
+        .array(z.object({ name: z.string(), type: z.string().optional(), required: z.boolean().optional() }))
+        .optional(),
+      requestBodyFields: z
+        .array(z.object({ name: z.string(), type: z.string().optional(), required: z.boolean().optional(), description: z.string().optional() }))
+        .optional(),
+      responseBodyFields: z
+        .array(z.object({ name: z.string(), type: z.string().optional(), required: z.boolean().optional(), description: z.string().optional() }))
+        .optional(),
+      pipelineSteps: z
+        .array(
+          z
+            .object({
+              id: z.string().optional(),
+              name: z.string(),
+              type: z.string(),
+              enabled: z.boolean().optional(),
+              outputVariable: z.string().optional(),
+              inputBindings: z.array(z.any()).optional(),
+            })
+            .passthrough(),
+        )
+        .optional(),
+    }),
+  },
+);
+
+// ─── 2. Transformer & Types Tools ─────────────────────────────────────────────
+
+export const upsertTransformerTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
+
+    const existing = input.nodeId
+      ? nodes.find((n) => n.id === input.nodeId && n.type === "transformer")
+      : undefined;
+    const nodeId = existing?.id || generateCanvasId("transformer");
+
+    const built = buildTransformerData({
+      label: input.label,
+      functionName: input.functionName,
+      description: input.description,
+      scope: input.scope || "global",
+      targetServiceId: input.targetServiceId,
+      targetWebPageId: input.targetWebPageId,
+      inputSchema: input.inputSchema,
+      returnSchema: input.returnSchema,
+      logicMode: input.logicMode,
+      prompt: input.prompt,
+      code: input.code,
+      isAsync: input.isAsync,
+    });
+
+    const position = existing?.position || computeNextTierPosition(nodes, "transformer");
+    await convexUpsertNode(convex, projectId, nodeId, "transformer", position, {
+      ...(existing?.data || {}),
+      ...built,
+    });
+
+    let wireNote = "";
+    if (input.attachToTargetNodeId && input.attachToTargetHandle) {
+      const res = await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: nodeId,
+        targetNodeId: input.attachToTargetNodeId,
+        sourceHandle: "transformer-out",
+        targetHandle: input.attachToTargetHandle,
+      });
+      wireNote = res.message;
+    }
+
+    return JSON.stringify({
+      ok: true,
+      nodeId,
+      functionName: built.functionName,
+      scope: built.scope,
+      outHandle: "transformer-out",
+      wireNote,
+    });
+  },
+  {
+    name: "upsert_transformer",
+    description:
+      "Create or update a TransformerNode (`functionName`, `inputSchema`, `returnSchema`, `code` or `prompt`). If `scope='global'` and `attachToTargetNodeId`/`attachToTargetHandle` are provided, automatically bridges through a `transformer_ref` node.",
+    schema: z.object({
+      nodeId: z.string().optional(),
+      label: z.string().optional(),
+      functionName: z.string(),
+      description: z.string().optional(),
+      scope: z.enum(["global", "local"]).default("global"),
+      targetServiceId: z.string().optional(),
+      targetWebPageId: z.string().optional(),
+      inputSchema: z
+        .array(z.object({ name: z.string(), type: z.string(), required: z.boolean().optional(), isArray: z.boolean().optional() }))
+        .optional(),
+      returnSchema: z
+        .array(z.object({ name: z.string(), type: z.string(), required: z.boolean().optional(), isArray: z.boolean().optional() }))
+        .optional(),
+      logicMode: z.enum(["natural_language", "code"]).optional(),
+      prompt: z.string().optional(),
+      code: z.string().optional(),
+      isAsync: z.boolean().optional(),
+      attachToTargetNodeId: z.string().optional(),
+      attachToTargetHandle: z.string().optional(),
+    }),
+  },
+);
+
+export const upsertTypesNodeTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
+
+    const existing = input.nodeId
+      ? nodes.find((n) => n.id === input.nodeId && n.type === "types")
+      : undefined;
+    const nodeId = existing?.id || generateCanvasId("types");
+
+    const built = buildTypesNodeData({
+      label: input.label,
+      description: input.description,
+      scope: input.scope || "global",
+      targetServiceId: input.targetServiceId,
+      targetWebAppId: input.targetWebAppId,
+      definitionMode: input.definitionMode,
+      rawTypeScript: input.rawTypeScript,
+      types: input.types,
+    });
+
+    if (existing) {
+      await convexPatchNodeData(convex, projectId, nodeId, built);
+    } else {
+      const position = computeNextTierPosition(nodes, "types");
+      await convexUpsertNode(convex, projectId, nodeId, "types", position, built);
+    }
+
+    return JSON.stringify({
+      ok: true,
+      nodeId,
+      types: (built.types || []).map((t) => ({
+        id: t.id,
+        name: t.name,
+        outHandle: getTypeItemOutHandle(t.id),
+      })),
+    });
+  },
+  {
+    name: "upsert_types_node",
+    description:
+      "Create or update a TypesNode (`types[]` interfaces, type aliases, or enums) returning `type-out-<typeId>` handles to link to WebApp, Service, StateStore, Transformer, or LangGraph nodes.",
+    schema: z.object({
+      nodeId: z.string().optional(),
+      label: z.string(),
+      description: z.string().optional(),
+      scope: z.enum(["global", "local"]).default("global"),
+      targetServiceId: z.string().optional(),
+      targetWebAppId: z.string().optional(),
+      definitionMode: z.enum(["visual", "raw"]).optional(),
+      rawTypeScript: z.string().optional(),
+      types: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            name: z.string(),
+            kind: z.enum(["interface", "type", "enum"]).default("interface"),
+            fields: z
+              .array(
+                z.object({
+                  name: z.string(),
+                  type: z.string(),
+                  required: z.boolean().optional(),
+                  isArray: z.boolean().optional(),
+                }),
+              )
+              .optional(),
+            rawDefinition: z.string().optional(),
+            enumValues: z.array(z.string()).optional(),
+          }),
+        )
+        .optional(),
     }),
   },
 );

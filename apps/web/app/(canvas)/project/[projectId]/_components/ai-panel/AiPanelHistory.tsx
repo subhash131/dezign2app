@@ -129,7 +129,7 @@ export function AiPanelHistory({
                       size="icon"
                       disabled={isDeleting}
                       onClick={(e) => onDeleteChat(e, conv._id)}
-                      className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded"
+                      className="h-6 w-6 opacity-50 group-hover:opacity-100 focus:opacity-100 transition-opacity text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded"
                       title="Delete conversation"
                     >
                       {isDeleting ? (
