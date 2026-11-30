@@ -18,7 +18,11 @@ import {
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import type { BackendNode } from "@/types/canvas";
-import { ProjectRequirementsData, ProjectRequirementsStatus } from "./types";
+import {
+  ProjectPhaseSummary,
+  ProjectRequirementsData,
+  ProjectRequirementsStatus,
+} from "./types";
 import {
   ACCESS_MODEL_CHIPS,
   accessLevelNeedsTargets,
@@ -33,6 +37,8 @@ import {
 
 interface AiPanelRequirementsViewProps {
   requirements: ProjectRequirementsData;
+  activePhase?: number;
+  priorPhases?: ProjectPhaseSummary[];
   nodes?: readonly BackendNode[];
   isSaving: boolean;
   isLoadingChat: boolean;
@@ -436,6 +442,8 @@ function ScaleListEditor({
 
 export function AiPanelRequirementsView({
   requirements,
+  activePhase = 1,
+  priorPhases = [],
   nodes = [],
   isSaving,
   isLoadingChat,
@@ -452,6 +460,7 @@ export function AiPanelRequirementsView({
   const [nonFunctional, setNonFunctional] = useState<string[]>(
     initialModel.nonFunctional,
   );
+  const [showPriorPhases, setShowPriorPhases] = useState(false);
 
   const [goalBrief, setGoalBrief] = useState("");
   const [newRoute, setNewRoute] = useState("");
@@ -464,6 +473,15 @@ export function AiPanelRequirementsView({
     setPages(parsed.pages);
     setNonFunctional(parsed.nonFunctional);
   }, [requirements]);
+
+  useEffect(() => {
+    setGoalBrief("");
+    setNewRoute("");
+    setNewPageName("");
+    setNewPageAccess("public");
+    setNewPageTargets([]);
+    setShowPriorPhases(false);
+  }, [activePhase]);
 
   const canvasPages = useMemo(() => extractPageSpecsFromCanvasNodes(nodes), [nodes]);
 
@@ -605,13 +623,27 @@ export function AiPanelRequirementsView({
       status: "confirmed",
     });
     if (ok) {
+      const priorSummaryLines =
+        activePhase > 1 && priorPhases.length > 0
+          ? priorPhases
+              .map(
+                (p) =>
+                  `Phase ${p.phase}${p.phaseLabel ? ` (${p.phaseLabel})` : ""}: ${
+                    [...p.functional, ...p.nonFunctional].join("; ") || "baseline built"
+                  }`,
+              )
+              .join("\n- ")
+          : "";
       const promptLines = [
-        "Requirements are confirmed. Propose the complete system architecture design in 2. Design (Databases & Schemas, Auth/Organizations & Billing, WebApp & WebPages, Backend Services, Caching, Storage, Brokers, AI Agents) scaled to the Non-Functional scale targets.",
+        activePhase > 1
+          ? `Phase ${activePhase} requirements are confirmed. Propose the incremental system architecture design updates in 2. Design on top of the existing canvas & prior phases (add/update Databases & Schemas, Auth/Organizations & Billing, WebPages/Sections, Services, Caching, Storage, Brokers, AI Agents).`
+          : "Requirements are confirmed. Propose the complete system architecture design in 2. Design (Databases & Schemas, Auth/Organizations & Billing, WebApp & WebPages, Backend Services, Caching, Storage, Brokers, AI Agents) scaled to the Non-Functional scale targets.",
+        priorSummaryLines ? `Earlier Phases Baseline:\n- ${priorSummaryLines}` : "",
         serializedDraft.functional.length > 0
-          ? `Page Functionalities:\n- ${serializedDraft.functional.join("\n- ")}`
+          ? `Phase ${activePhase} Page Functionalities:\n- ${serializedDraft.functional.join("\n- ")}`
           : "",
         serializedDraft.nonFunctional.length > 0
-          ? `Scale & Access Model Requirements:\n- ${serializedDraft.nonFunctional.join("\n- ")}`
+          ? `Phase ${activePhase} Scale & Access Model Requirements:\n- ${serializedDraft.nonFunctional.join("\n- ")}`
           : "",
       ].filter(Boolean);
       onConfirmAndGenerateDesign(promptLines.join("\n\n"));
@@ -629,7 +661,11 @@ export function AiPanelRequirementsView({
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
               )}
               <span className="text-xs font-semibold text-sidebar-foreground truncate">
-                Step 1 · App Specifications
+                {activePhase > 1
+                  ? `Step 1 · Phase ${activePhase}${requirements.phaseLabel ? ` · ${requirements.phaseLabel}` : " Specs"}`
+                  : requirements.phaseLabel
+                    ? `Step 1 · ${requirements.phaseLabel} Specs`
+                    : "Step 1 · App Specifications"}
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -657,9 +693,60 @@ export function AiPanelRequirementsView({
             </div>
           </div>
           <p className="text-[11px] text-muted-foreground">
-            Define what your app should do, who can access it, and target scale.
+            {activePhase > 1
+              ? `Add new or updated capabilities & scale for Phase ${activePhase} (builds on earlier phases).`
+              : "Define what your app should do, who can access it, and target scale."}
           </p>
         </div>
+
+        {/* Collapsible Inherited Baseline for Phase 2+ */}
+        {activePhase > 1 && priorPhases.length > 0 && (
+          <div className="rounded-lg border border-sidebar-border/80 bg-sidebar-accent/25 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowPriorPhases((prev) => !prev)}
+              className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground hover:text-sidebar-foreground transition-colors"
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                {showPriorPhases ? (
+                  <ChevronDown className="w-3 h-3 shrink-0" />
+                ) : (
+                  <ChevronRight className="w-3 h-3 shrink-0" />
+                )}
+                <span>
+                  Inherited from Phase 1
+                  {priorPhases.length > 1 ? `–${priorPhases[priorPhases.length - 1]!.phase}` : ""}
+                </span>
+              </span>
+              <span className="text-[10px] shrink-0">
+                {priorPhases.reduce((acc, p) => acc + p.functional.length, 0)} specs
+              </span>
+            </button>
+            {showPriorPhases && (
+              <div className="px-2.5 pb-2 pt-1 border-t border-sidebar-border/60 space-y-1.5 text-[10px] text-muted-foreground">
+                {priorPhases.map((p) => (
+                  <div key={p.phase} className="space-y-0.5">
+                    <div className="font-semibold text-sidebar-foreground/85">
+                      Phase {p.phase}
+                      {p.phase === 1 && !p.phaseLabel ? " · MVP" : ""}
+                      {p.phaseLabel ? ` · ${p.phaseLabel}` : ""}
+                    </div>
+                    {p.functional.map((item, i) => (
+                      <div key={i} className="pl-2 truncate">
+                        • {item}
+                      </div>
+                    ))}
+                    {p.nonFunctional.length > 0 && (
+                      <div className="pl-2 text-muted-foreground/80">
+                        Access/Scale: {p.nonFunctional.join(", ")}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Section 1: Accounts, Orgs & Access (pinned at TOP before Pages) */}
         <div className="space-y-2">

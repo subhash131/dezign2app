@@ -28,6 +28,7 @@ import { DESIGN_STACK_CHIPS } from "./requirementsUtils";
 interface AiPanelDesignViewProps {
   requirements: ProjectRequirementsData;
   plan: ProjectPlanData;
+  activePhase?: number;
   isSaving: boolean;
   isLoadingChat: boolean;
   onSavePlan: (input: {
@@ -44,6 +45,7 @@ interface AiPanelDesignViewProps {
 export function AiPanelDesignView({
   requirements,
   plan,
+  activePhase = 1,
   isSaving,
   isLoadingChat,
   onSavePlan,
@@ -60,6 +62,12 @@ export function AiPanelDesignView({
   useEffect(() => {
     setDraftContent(plan.content);
   }, [plan.content]);
+
+  useEffect(() => {
+    setIsEditing(false);
+    setSelectedStack([]);
+    setDesignNotes("");
+  }, [activePhase]);
 
   const hasPlan = draftContent.trim().length > 0;
   const hasConfirmedReq = requirements.status === "confirmed";
@@ -100,18 +108,26 @@ export function AiPanelDesignView({
   } | null => {
     if (!hasPlan && !hasConfirmedReq && selectedStack.length === 0 && !designNotes.trim()) {
       return {
-        label: "Define Page & Scale Specs First",
+        label:
+          activePhase > 1
+            ? `Define Phase ${activePhase} Specs First`
+            : "Define Page & Scale Specs First",
         disabled: false,
         onClick: onGoToRequirements,
       };
     }
     if (!hasPlan) {
       return {
-        label: "Generate System Design (DB + APIs + UI)",
+        label:
+          activePhase > 1
+            ? `Generate Phase ${activePhase} Design Delta`
+            : "Generate System Design (DB + APIs + UI)",
         disabled: isLoadingChat,
         onClick: () =>
           onTriggerChatAction(
-            `Propose the complete architecture design plan (Databases & Schemas, Auth & Billing, WebApp/WebPages/State, Backend Services/Pipelines, Caching, Storage, Brokers, and AI Agents) based on our specs.${buildStackDirective()}`,
+            activePhase > 1
+              ? `Propose the incremental Phase ${activePhase} architecture design plan (updating/extending Databases & Schemas, Auth & Billing, WebApp/WebPages/State, Services, Caching, Storage, Brokers, and AI Agents on top of earlier phases and the live canvas).${buildStackDirective()}`
+              : `Propose the complete architecture design plan (Databases & Schemas, Auth & Billing, WebApp/WebPages/State, Backend Services/Pipelines, Caching, Storage, Brokers, and AI Agents) based on our specs.${buildStackDirective()}`,
           ),
       };
     }
@@ -212,10 +228,18 @@ export function AiPanelDesignView({
           <div className="space-y-0.5 min-w-0">
             <div className="flex items-center gap-1.5 text-sidebar-foreground font-semibold text-xs">
               <Compass className="w-3.5 h-3.5 text-primary shrink-0" />
-              <span>Step 2 · System &amp; DB Architecture</span>
+              <span>
+                {activePhase > 1
+                  ? `Step 2 · Phase ${activePhase}${requirements.phaseLabel ? ` · ${requirements.phaseLabel}` : " Design"}`
+                  : requirements.phaseLabel
+                    ? `Step 2 · ${requirements.phaseLabel} Design`
+                    : "Step 2 · System & DB Architecture"}
+              </span>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Choose databases, services, caching &amp; infra topology before staged build.
+              {activePhase > 1
+                ? `Incremental DB, service & UI architecture updates on top of earlier phases.`
+                : "Choose databases, services, caching & infra topology before staged build."}
             </p>
           </div>
           <Button

@@ -18,6 +18,7 @@ export { serializeBackendCanvasForAI };
 
 interface UseCanvasAiAssistantOptions {
   projectId: string;
+  activePhase?: number;
   activeChatId: Id<"project_chats"> | null;
   setActiveChatId: (id: Id<"project_chats"> | null) => void;
   convexMessages: Doc<"project_chat_messages">[] | undefined;
@@ -30,6 +31,7 @@ interface UseCanvasAiAssistantOptions {
 
 export function useCanvasAiAssistant({
   projectId,
+  activePhase = 1,
   activeChatId,
   setActiveChatId,
   convexMessages,
@@ -142,6 +144,7 @@ export function useCanvasAiAssistant({
           body: JSON.stringify({
             projectId,
             chatId: currentChatId,
+            phase: activePhase,
             canvasStateContext,
             viewportCenter,
           }),
@@ -284,6 +287,7 @@ export function useCanvasAiAssistant({
       convexMessages,
       createChat,
       projectId,
+      activePhase,
       setActiveChatId,
       updateChatTitleMutation,
       setMessages,

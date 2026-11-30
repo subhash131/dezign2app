@@ -56,10 +56,17 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     updateChatTitleMutation,
   } = useProjectChats({ projectId });
 
-  // 2. Hook: Manage Convex project Requirements & Design Plan stages
+  // 2. Hook: Manage Convex project Requirements & Design Plan phases & stages
   const {
     activeTab,
     setActiveTab,
+    activePhase,
+    setActivePhase,
+    phases,
+    priorPhases,
+    createNewPhase,
+    renamePhase,
+    isCreatingPhase,
     requirements,
     plan,
     isSavingSpecs,
@@ -77,6 +84,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     handleStop,
   } = useCanvasAiAssistant({
     projectId,
+    activePhase,
     activeChatId,
     setActiveChatId,
     convexMessages,
@@ -158,7 +166,16 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
           isLoading={isLoading}
           nodeCount={nodes.length}
           canvasView={canvasView}
-          onAutoLayout={handleAutoLayout}
+          activePhase={activePhase}
+          phases={phases}
+          isCreatingPhase={isCreatingPhase}
+          onSelectPhase={setActivePhase}
+          onCreatePhase={(phaseLabel) => {
+            void createNewPhase(phaseLabel);
+          }}
+          onRenamePhase={(phase, phaseLabel) => {
+            void renamePhase(phase, phaseLabel);
+          }}
           onBackToChat={() => setShowHistory(false)}
           onOpenHistory={() => setShowHistory(true)}
           onNewChat={() => {
@@ -201,6 +218,8 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
         ) : activeTab === "requirements" ? (
           <AiPanelRequirementsView
             requirements={requirements}
+            activePhase={activePhase}
+            priorPhases={priorPhases}
             nodes={nodes}
             isSaving={isSavingSpecs}
             isLoadingChat={isLoading}
@@ -212,6 +231,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
           <AiPanelDesignView
             requirements={requirements}
             plan={plan}
+            activePhase={activePhase}
             isSaving={isSavingSpecs}
             isLoadingChat={isLoading}
             onSavePlan={savePlan}

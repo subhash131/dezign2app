@@ -112,6 +112,8 @@ export type ProjectPlanStatus =
 export type PersistedPlanStatus = Exclude<ProjectPlanStatus, "none">;
 
 export interface ProjectRequirementsData {
+  phase?: number;
+  phaseLabel?: string;
   functional: string[];
   nonFunctional: string[];
   assumptions: string[];
@@ -120,7 +122,20 @@ export interface ProjectRequirementsData {
 }
 
 export interface ProjectPlanData {
+  phase?: number;
   content: string;
   status: ProjectPlanStatus;
+  updatedAt?: number;
+}
+
+export interface ProjectPhaseSummary {
+  phase: number;
+  phaseLabel?: string;
+  reqStatus: ProjectRequirementsStatus;
+  functional: string[];
+  nonFunctional: string[];
+  assumptions: string[];
+  planStatus: ProjectPlanStatus;
+  planContent: string;
   updatedAt?: number;
 }

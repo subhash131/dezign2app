@@ -122,15 +122,19 @@ export function AiPanelWorkflowBar({
             className={`px-2 py-1 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 transition-colors border ${
               selected
                 ? "bg-sidebar-accent text-sidebar-foreground border-sidebar-border shadow-xs"
-                : step.activeState
-                  ? "bg-primary/10 text-sidebar-foreground border-primary/30 hover:bg-primary/15"
-                  : "bg-transparent text-muted-foreground border-transparent hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
+                : "bg-transparent text-muted-foreground border-transparent hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
             }`}
           >
             {step.icon}
             <span className="truncate">
               {step.num}. {step.label}
             </span>
+            {!selected && !step.done && step.activeState && (
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-amber-400/90 shrink-0"
+                title="Draft in progress"
+              />
+            )}
             {step.meta && (
               <span className="text-[9px] px-1 py-0 rounded bg-sidebar border border-sidebar-border/80 text-muted-foreground tabular-nums shrink-0">
                 {step.meta}
