@@ -1,0 +1,304 @@
+import { describe, expect, it } from "vitest";
+import {
+  authDataSchema,
+  browserStorageNodeDataSchema,
+  buildAuthData,
+  buildBrowserStorageData,
+  buildDatabaseData,
+  buildDbRefData,
+  buildDefaultHealthEndpoint,
+  buildEntityData,
+  buildExternalApiData,
+  buildHookData,
+  buildHookRefData,
+  buildKafkaData,
+  buildLangGraphData,
+  buildPageRefData,
+  buildPaymentsData,
+  buildRedisCacheData,
+  buildServiceData,
+  buildStateStoreData,
+  buildStorageData,
+  buildStorageOperationRefData,
+  buildTransformerData,
+  buildTransformerRefData,
+  buildTypesNodeData,
+  buildVectorDbRefData,
+  buildWebAppData,
+  buildWebPageData,
+  databaseDataSchema,
+  dbRefDataSchema,
+  entityDataSchema,
+  externalDataSchema,
+  findAndRemoveOrphanedGraphEdges,
+  getSectionStateInHandle,
+  getStateStoreFieldOutHandle,
+  getWebPageActionOutHandle,
+  hookNodeDataSchema,
+  hookRefDataSchema,
+  kafkaDataSchema,
+  langgraphDataSchema,
+  pageRefDataSchema,
+  paymentsDataSchema,
+  redisCacheDataSchema,
+  resolveConnectionSideEffects,
+  serviceDataSchema,
+  stateStoreNodeDataSchema,
+  storageDataSchema,
+  storageOperationRefDataSchema,
+  transformerNodeDataSchema,
+  transformerRefDataSchema,
+  typesNodeDataSchema,
+  vectorDbRefDataSchema,
+  webAppDataSchema,
+  webPageDataSchema,
+} from "../index";
+
+describe("@workspace/canvas builders & effects", () => {
+  it("validates all Cluster 1 builders against canonical Zod schemas", () => {
+    const authData = buildAuthData({ label: "BetterAuth" });
+    expect(() => authDataSchema.parse(authData)).not.toThrow();
+
+    const paymentsData = buildPaymentsData({ label: "Creem Billing" });
+    expect(() => paymentsDataSchema.parse(paymentsData)).not.toThrow();
+
+    const webAppData = buildWebAppData({
+      label: "SaaS Portal",
+      authNodeId: "auth-1",
+      existingNodes: [],
+    });
+    expect(() => webAppDataSchema.parse(webAppData)).not.toThrow();
+    expect(webAppData.port).toBe("3000");
+
+    const pageData = buildWebPageData({
+      label: "Orders",
+      route: "/orders/[orderId]?tab=summary",
+      zoneId: "private",
+      accessType: "private",
+    });
+    expect(() => webPageDataSchema.parse(pageData)).not.toThrow();
+    expect(pageData.route).toBe("/orders/[orderId]");
+    expect(pageData.pathParams?.some((p) => p.name === "orderId")).toBe(true);
+
+    const layoutData = buildWebPageData({
+      label: "layout",
+      isLayout: true,
+      layoutSidebarInitialized: true,
+      zoneId: "private",
+      accessType: "private",
+    });
+    expect(() => webPageDataSchema.parse(layoutData)).not.toThrow();
+    expect(layoutData.isLayout).toBe(true);
+
+    const pageRefData = buildPageRefData({ targetPageId: "page-1", targetPageLabel: "Orders" });
+    expect(() => pageRefDataSchema.parse(pageRefData)).not.toThrow();
+
+    const storeData = buildStateStoreData({
+      storeName: "useCartStore",
+      fields: [{ id: "f-items", name: "items", type: "string[]", isArray: true }],
+      actions: [{ id: "a-add", name: "addItem", targetFieldId: "f-items", actionType: "append" }],
+    });
+    expect(() => stateStoreNodeDataSchema.parse(storeData)).not.toThrow();
+
+    const browserStorage = buildBrowserStorageData({
+      storageName: "prefs",
+      keys: [{ id: "k-theme", name: "theme", type: "string", defaultValue: "dark" }],
+    });
+    expect(() => browserStorageNodeDataSchema.parse(browserStorage)).not.toThrow();
+
+    const hookData = buildHookData({
+      hookName: "useOrders",
+      inputParams: [{ name: "userId", type: "string" }],
+      returnSchema: [{ name: "orders", type: "Order[]" }],
+    });
+    expect(() => hookNodeDataSchema.parse(hookData)).not.toThrow();
+
+    const hookRefData = buildHookRefData({ hookRef: "hook-1" });
+    expect(() => hookRefDataSchema.parse(hookRefData)).not.toThrow();
+  });
+
+  it("validates all Cluster 2-5 builders against strict & canonical Zod schemas", () => {
+    const serviceData = buildServiceData({
+      label: "Orders Service",
+      existingNodes: [{ id: "web-1", type: "webApp", data: { port: "3000" } }],
+    });
+    expect(() => serviceDataSchema.parse(serviceData)).not.toThrow();
+    expect(serviceData.port).toBe("3001");
+    expect(buildDefaultHealthEndpoint("srv-1").name).toBe("/health");
+
+    const transformerData = buildTransformerData({
+      functionName: "normalizeOrder",
+      scope: "global",
+      inputSchema: [{ name: "raw", type: "object" }],
+      returnSchema: [{ name: "order", type: "Order" }],
+      prompt: "Convert raw payload to normalized Order",
+    });
+    expect(() => transformerNodeDataSchema.parse(transformerData)).not.toThrow();
+
+    const transformerRefData = buildTransformerRefData({
+      transformerRef: "tr-1",
+      targetServiceId: "srv-1",
+    });
+    expect(() => transformerRefDataSchema.parse(transformerRefData)).not.toThrow();
+
+    const typesData = buildTypesNodeData({
+      label: "Shared Types",
+      types: [{ name: "Order", fields: [{ name: "id", type: "string" }] }],
+    });
+    expect(() => typesNodeDataSchema.parse(typesData)).not.toThrow();
+
+    const dbData = buildDatabaseData({ label: "Postgres", dbEngine: "postgres" });
+    expect(() => databaseDataSchema.parse(dbData)).not.toThrow();
+
+    const entityData = buildEntityData({ label: "orders", databaseId: "db-1" });
+    expect(() => entityDataSchema.parse(entityData)).not.toThrow();
+
+    const dbRefData = buildDbRefData({ tableRef: "ent-1", databaseId: "db-1" });
+    expect(() => dbRefDataSchema.parse(dbRefData)).not.toThrow();
+
+    const redisCacheData = buildRedisCacheData({ schemaRef: "rschema-1", databaseId: "redis-1" });
+    expect(() => redisCacheDataSchema.parse(redisCacheData)).not.toThrow();
+
+    const vectorRef = buildVectorDbRefData({ collectionRef: "vec-ent-1", dbRef: "vec-db-1" });
+    expect(() => vectorDbRefDataSchema.parse(vectorRef)).not.toThrow();
+
+    const storageData = buildStorageData({ label: "Assets", buckets: [{ name: "avatars", public: true }] });
+    expect(() => storageDataSchema.parse(storageData)).not.toThrow();
+
+    const storageRef = buildStorageOperationRefData({
+      storageNodeId: "stor-1",
+      bucketId: storageData.buckets[0]!.id,
+      bucketName: "avatars",
+    });
+    expect(() => storageOperationRefDataSchema.parse(storageRef)).not.toThrow();
+
+    const kafkaData = buildKafkaData({ topics: [{ name: "order.created" }] });
+    expect(() => kafkaDataSchema.parse(kafkaData)).not.toThrow();
+
+    const externalData = buildExternalApiData({
+      label: "Stripe Checkout",
+      url: "https://api.stripe.com/v1/checkout/sessions",
+      authType: "bearer",
+    });
+    expect(() => externalDataSchema.parse(externalData)).not.toThrow();
+
+    const lgData = buildLangGraphData({ label: "Support Copilot" });
+    expect(() => langgraphDataSchema.parse(lgData)).not.toThrow();
+  });
+
+  it("derives Cluster 1 state binding & action side-effects that survive orphan healing", () => {
+    const webApp = { id: "app-1", type: "webApp", data: buildWebAppData({ label: "App" }) };
+    const auth = { id: "auth-1", type: "auth", data: buildAuthData() };
+    const authToApp = resolveConnectionSideEffects({
+      nodes: [auth, webApp],
+      edges: [],
+      sourceNode: auth,
+      targetNode: webApp,
+    });
+    expect(authToApp.valid).toBe(true);
+    expect(authToApp.edgeType).toBe("identity-connection");
+    expect(authToApp.nodePatches[0]?.dataPatch.authNodeId).toBe("auth-1");
+
+    const store = {
+      id: "store-1",
+      type: "state_store",
+      data: buildStateStoreData({
+        storeName: "useOrdersStore",
+        fields: [{ id: "f-orders", name: "orders", type: "string[]", isArray: true }],
+      }),
+    };
+    const page = {
+      id: "page-1",
+      type: "webPage",
+      data: {
+        ...buildWebPageData({ label: "Dashboard", route: "/dashboard", zoneId: "private" }),
+        sections: [
+          {
+            id: "sec-1",
+            name: "Orders",
+            actions: [{ id: "act-load", name: "fetchOrders", event: "onMount", actionSteps: [] }],
+            stateObjects: [],
+            componentBindings: [],
+          },
+        ],
+      },
+    };
+    const service = {
+      id: "srv-1",
+      type: "service",
+      data: buildServiceData({ label: "Orders API" }),
+    };
+
+    const storeToPage = resolveConnectionSideEffects({
+      nodes: [store, page],
+      edges: [],
+      sourceNode: store,
+      targetNode: page,
+      sourceHandle: getStateStoreFieldOutHandle("f-orders"),
+      targetHandle: getSectionStateInHandle("sec-1", "st-orders"),
+    });
+    expect(storeToPage.valid).toBe(true);
+    expect(storeToPage.nodePatches).toHaveLength(1);
+    const patchedSections = storeToPage.nodePatches[0]!.dataPatch.sections as Array<{
+      id: string;
+      stateObjects: Array<{ id: string }>;
+    }>;
+    expect(patchedSections[0]!.stateObjects[0]!.id).toBe("st-orders");
+
+    const healed = findAndRemoveOrphanedGraphEdges({
+      nodes: [store, { ...page, data: { ...page.data, sections: patchedSections } }],
+      edges: [
+        {
+          id: "e-store-page",
+          source: "store-1",
+          target: "page-1",
+          sourceHandle: getStateStoreFieldOutHandle("f-orders"),
+          targetHandle: getSectionStateInHandle("sec-1", "st-orders"),
+          type: "connection",
+        },
+      ],
+    });
+    expect(healed.changed).toBe(false);
+    expect(healed.orphanedEdgeIds).toHaveLength(0);
+
+    const actionToService = resolveConnectionSideEffects({
+      nodes: [webApp, page, service],
+      edges: [{ id: "e-zone", source: "app-1", target: "page-1", sourceHandle: "private-in", targetHandle: "page-in" }],
+      endpoints: [{ id: "ep-1", nodeId: "srv-1", name: "/api/orders", type: "GET" }],
+      sourceNode: page,
+      targetNode: service,
+      sourceHandle: getWebPageActionOutHandle("act-load"),
+      targetHandle: "endpoint-in-ep-1",
+    });
+    expect(actionToService.valid).toBe(true);
+    expect(actionToService.nodePatches.some((p) => p.nodeId === "app-1")).toBe(true);
+  });
+
+  it("auto-bridges global transformer -> service via transformer_ref", () => {
+    const tr = {
+      id: "tr-1",
+      type: "transformer",
+      position: { x: 60, y: 100 },
+      data: buildTransformerData({ functionName: "formatOrder", scope: "global" }),
+    };
+    const srv = {
+      id: "srv-1",
+      type: "service",
+      position: { x: 600, y: 100 },
+      data: buildServiceData({ label: "Orders" }),
+    };
+    const res = resolveConnectionSideEffects({
+      nodes: [tr, srv],
+      edges: [],
+      sourceNode: tr,
+      targetNode: srv,
+      sourceHandle: "transformer-out",
+      targetHandle: "endpoint-in-ep-1",
+    });
+    expect(res.valid).toBe(true);
+    expect(res.skipOriginalEdge).toBe(true);
+    expect(res.createdNodes).toHaveLength(1);
+    expect(res.createdNodes[0]?.type).toBe("transformer_ref");
+    expect(res.createdEdges).toHaveLength(2);
+  });
+});

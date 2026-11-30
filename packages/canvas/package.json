@@ -12,6 +12,10 @@
     "./constants": "./constants.ts",
     "./graph-rules": "./graph-rules.ts",
     "./types": "./types.ts",
+    "./naming": "./naming.ts",
+    "./handles": "./handles.ts",
+    "./builders": "./builders/index.ts",
+    "./effects": "./effects/index.ts",
     "./schemas": "./schemas/index.ts",
     "./schemas/*": "./schemas/*.ts"
   },
