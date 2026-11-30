@@ -115,6 +115,33 @@ describe("serializeBackendCanvasForAI", () => {
     expect(output).toContain(`POST /api/orders id=ep_1 sourceHandle="endpoint-out-ep_1" targetHandle="endpoint-in-ep_1"`);
     expect(output).toContain(`in="topics:in:t_1", out="topics:out:t_1"`);
   });
+
+  it("serializes auth node providers when stored as CanvasAuthNodeData object", () => {
+    const output = serializeBackendCanvasForAI(
+      [
+        {
+          id: "auth_1",
+          type: "auth",
+          data: {
+            label: "Auth Service",
+            providers: {
+              emailPassword: { enabled: true },
+              magicLink: true,
+              passkey: false,
+              oauth: [
+                { provider: "google", enabled: true },
+                { provider: "github", enabled: false },
+              ],
+            },
+          },
+        },
+      ],
+      [],
+    );
+
+    expect(output).toContain("providers=[emailPassword, magicLink, google]");
+    expect(output).not.toContain("github");
+  });
 });
 
 describe("aiMessageUtils", () => {

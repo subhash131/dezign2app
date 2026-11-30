@@ -48,6 +48,28 @@ export const GRAPH_TOOL_NAMES = new Set([
   "connect_graph_nodes",
 ]);
 
+function formatAuthProviders(providers: SerializedNodeData["providers"]): string {
+  if (!providers) return "";
+  if (Array.isArray(providers)) {
+    return providers
+      .map((p) => p.name ?? p.id)
+      .filter((v): v is string => Boolean(v))
+      .join(", ");
+  }
+  const enabled: string[] = [];
+  if (providers.emailPassword?.enabled) enabled.push("emailPassword");
+  if (providers.magicLink) enabled.push("magicLink");
+  if (providers.passkey) enabled.push("passkey");
+  if (Array.isArray(providers.oauth)) {
+    for (const oauth of providers.oauth) {
+      if (oauth.enabled === false) continue;
+      const name = oauth.provider ?? oauth.name ?? oauth.id;
+      if (name) enabled.push(name);
+    }
+  }
+  return enabled.join(", ");
+}
+
 function formatNodeDetailsForAI(
   node: { id: string; type: string; data?: SerializedNodeData },
   endpoints: SerializedEndpoint[],
@@ -89,7 +111,7 @@ function formatNodeDetailsForAI(
       );
     }
   } else if (node.type === "auth") {
-    const providers = (data.providers ?? []).map((p) => p.name ?? p.id).join(", ");
+    const providers = formatAuthProviders(data.providers);
     lines.push(
       `  handles=\`auth-in\`, \`auth-out\`, \`${PAYMENTS_PLUGIN_IN_HANDLE}\`${providers ? `; providers=[${providers}]` : ""}`,
     );
