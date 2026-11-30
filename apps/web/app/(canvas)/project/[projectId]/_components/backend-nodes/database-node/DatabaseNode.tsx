@@ -38,7 +38,6 @@ export const DatabaseNode = React.memo(({ id, data, selected }: NodeProps<Backen
   const requestDeleteNode = useBackendCanvasStore(
     (s) => s.requestDeleteNode,
   );
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
   const validateDatabase = useDbSyncStore((s) => s.validateDatabase);
   const cancelDatabaseValidation = useDbSyncStore((s) => s.cancelDatabaseValidation);
   const isValidatingThisDb = useDbSyncStore(
@@ -49,10 +48,17 @@ export const DatabaseNode = React.memo(({ id, data, selected }: NodeProps<Backen
   const color = data.color || "#f59e0b"; // Default to Amber
   const label = data.label || "";
 
-  // Find all SQL / document table entity nodes hanging off this DB
-  const attachedTables = allNodes.filter(
-    (n) => n.type === "entity" && n.data?.databaseId === id,
-  );
+  // Select only the count of attached tables with a primitive return value to avoid re-renders on node drag
+  const attachedTablesCount = useBackendCanvasStore((s) => {
+    let count = 0;
+    for (let i = 0; i < s.nodes.length; i++) {
+      const n = s.nodes[i]!;
+      if (n.type === "entity" && n.data?.databaseId === id) {
+        count++;
+      }
+    }
+    return count;
+  });
 
   const connStringEnv = data.connectionStringEnv || "DATABASE_URL";
   const dbFilePathEnv = data.dbFilePathEnv || "DB_FILE_PATH";
@@ -69,7 +75,7 @@ export const DatabaseNode = React.memo(({ id, data, selected }: NodeProps<Backen
         });
       }}
       className={cn(
-        "shadow-lg rounded-xl bg-card border-2 min-w-[270px] max-w-[350px] focus:outline-none transition-all group",
+        "shadow-lg rounded-xl bg-card border-2 min-w-[270px] max-w-[350px] focus:outline-none transition-shadow group",
       )}
       style={{
         borderColor: color,
@@ -241,14 +247,14 @@ export const DatabaseNode = React.memo(({ id, data, selected }: NodeProps<Backen
             <Table2 size={12} style={{ color }} />
             <span>Hanging Tables</span>
             <span className="font-semibold text-foreground bg-secondary px-1.5 py-0.2 rounded-full text-[10px]">
-              {attachedTables.length}
+              {attachedTablesCount}
             </span>
           </div>
 
           <Button
             variant="ghost"
             size="sm"
-            disabled={attachedTables.length === 0}
+            disabled={attachedTablesCount === 0}
             onClick={(e) => {
               e.stopPropagation();
               if (isValidatingThisDb) {
@@ -262,7 +268,7 @@ export const DatabaseNode = React.memo(({ id, data, selected }: NodeProps<Backen
               isValidatingThisDb && "border-amber-500/40 text-amber-500 hover:text-destructive hover:border-destructive/40",
             )}
             title={
-              attachedTables.length === 0
+              attachedTablesCount === 0
                 ? "No tables connected to this database"
                 : isValidatingThisDb
                   ? "Validating database... Click to cancel"

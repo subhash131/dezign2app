@@ -17,6 +17,7 @@ import {
 } from "@workspace/ui/components/select";
 import { Textarea } from "@workspace/ui/components/textarea";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useShallow } from "zustand/react/shallow";
 import { ColumnList } from "./ColumnList";
 import { IndexList } from "./IndexList";
 import { VectorConfig } from "./VectorConfig";
@@ -219,14 +220,20 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
     newName: string;
   } | null>(null);
 
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
-  const edges = useBackendCanvasStore((s) => s.edges);
+  const parentDbData = useBackendCanvasStore((s) =>
+    data.databaseId
+      ? s.nodes.find((n) => n.id === data.databaseId)?.data
+      : undefined,
+  );
+  const parentDbNode = React.useMemo(
+    () =>
+      data.databaseId && parentDbData
+        ? ({ id: data.databaseId, type: "database", data: parentDbData } as BackendNode)
+        : undefined,
+    [data.databaseId, parentDbData],
+  );
 
-  const parentDbNode = React.useMemo(() => {
-    return allNodes.find((n) => n.id === data.databaseId);
-  }, [allNodes, data.databaseId]);
-
-  const dbData = (parentDbNode?.data || {}) as NonNullable<BackendNode["data"]>;
+  const dbData = (parentDbData || {}) as NonNullable<BackendNode["data"]>;
   const engine = (dbData.dbEngine || "postgres").toLowerCase();
   const hasLiveConnection = Boolean(
     dbData.connectionString ||
@@ -313,29 +320,28 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
     }
   };
 
-  // Derived TypesNodes generated from or linked to this entity
-  const derivedTypesNodes = React.useMemo(() => {
-    return allNodes.filter(
-      (n) =>
-        n.type === "types" &&
-        (n.data?.sourceEntityId === id ||
-          n.data?.types?.some((t) => t.id === `type-entity-${id}`) ||
-          edges.some(
-            (e) =>
-              e.source === id &&
-              e.target === n.id &&
-              (e.type === "type-reference" || e.data?.label === "generates"),
-          )),
-    );
-  }, [allNodes, id, edges]);
+  // Derived TypesNodes generated from or linked to this entity (shallow-compared so SchemaView drags never re-render)
+  const derivedTypesNodes = useBackendCanvasStore(
+    useShallow((s) =>
+      s.nodes.filter(
+        (n) =>
+          n.type === "types" &&
+          (n.data?.sourceEntityId === id ||
+            n.data?.types?.some((t) => t.id === `type-entity-${id}`) ||
+            s.edges.some(
+              (e) =>
+                e.source === id &&
+                e.target === n.id &&
+                (e.type === "type-reference" || e.data?.label === "generates"),
+            )),
+      ),
+    ),
+  );
 
-
-  const currentNode = React.useMemo(() => {
-    return (
-      allNodes.find((n) => n.id === id) ||
-      ({ id, type: "entity", data } as BackendNode)
-    );
-  }, [allNodes, id, data]);
+  const currentNode = React.useMemo(
+    () => ({ id, type: "entity", data }) as BackendNode,
+    [id, data],
+  );
 
   // Derived TypesNodes that have changes not yet synced with this entity
   const outOfSyncTypesNodes = React.useMemo(() => {
@@ -343,17 +349,19 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
   }, [currentNode, derivedTypesNodes]);
 
   // Downstream consumers of those derived TypesNodes
-  const affectedDownstreamNodes = React.useMemo(() => {
-    if (derivedTypesNodes.length === 0) return [];
-    const typesIds = new Set(derivedTypesNodes.map((n) => n.id));
-    const downstreamIds = new Set<string>();
-    for (const edge of edges) {
-      if (typesIds.has(edge.source) && !typesIds.has(edge.target) && edge.target !== id) {
-        downstreamIds.add(edge.target);
+  const affectedDownstreamNodes = useBackendCanvasStore(
+    useShallow((s) => {
+      if (derivedTypesNodes.length === 0) return [];
+      const typesIds = new Set(derivedTypesNodes.map((n) => n.id));
+      const downstreamIds = new Set<string>();
+      for (const edge of s.edges) {
+        if (typesIds.has(edge.source) && !typesIds.has(edge.target) && edge.target !== id) {
+          downstreamIds.add(edge.target);
+        }
       }
-    }
-    return allNodes.filter((n) => downstreamIds.has(n.id));
-  }, [derivedTypesNodes, edges, allNodes, id]);
+      return s.nodes.filter((n) => downstreamIds.has(n.id));
+    }),
+  );
 
   const handleViewTypesNode = (nodeId: string) => {
     setActiveConfigItem({
@@ -363,11 +371,21 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
     });
   };
 
-  // List only SQL/relational/document database nodes
-  const dbNodes = allNodes.filter(
-    (n) => n.type === "database" && n.data?.dbEngine !== "redis",
+  // List only SQL/relational/document database nodes via primitive key so dragging never re-renders
+  const dbOptionsKey = useBackendCanvasStore((s) =>
+    s.nodes
+      .filter((n) => n.type === "database" && n.data?.dbEngine !== "redis")
+      .map((n) => `${n.id}\x01${n.data?.label || "Database"}\x01${n.data?.dbEngine || "postgres"}`)
+      .join("\x02"),
   );
-  const dbThemeColor = parentDbNode?.data?.color || (isVector ? "#8b5cf6" : undefined);
+  const dbNodes = React.useMemo(() => {
+    if (!dbOptionsKey) return [];
+    return dbOptionsKey.split("\x02").map((entry) => {
+      const [dbId = "", label = "Database", dbEngine = "postgres"] = entry.split("\x01");
+      return { id: dbId, label, dbEngine };
+    });
+  }, [dbOptionsKey]);
+  const dbThemeColor = parentDbData?.color || (isVector ? "#8b5cf6" : undefined);
 
   const openSettings = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -383,7 +401,7 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
       ref={nodeRef}
       tabIndex={-1}
       className={cn(
-        "shadow-md rounded-xl bg-card border-2 min-w-[260px] max-w-[360px] focus:outline-none transition-all relative z-10",
+        "shadow-md rounded-xl bg-card border-2 min-w-[260px] max-w-[360px] focus:outline-none transition-shadow relative z-10",
         !dbThemeColor && (selected ? "border-primary" : "border-border"),
       )}
       style={{
@@ -533,7 +551,7 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
                 </SelectItem>
                 {dbNodes.map((db) => (
                   <SelectItem key={db.id} value={db.id} className="text-xs">
-                    {db.data.label || "Database"} ({db.data.dbEngine || "postgres"})
+                    {db.label} ({db.dbEngine})
                   </SelectItem>
                 ))}
               </SelectContent>

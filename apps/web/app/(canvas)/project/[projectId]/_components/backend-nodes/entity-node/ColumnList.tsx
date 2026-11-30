@@ -22,7 +22,7 @@ export interface ColumnListProps {
   badge?: string;
 }
 
-export const ColumnList = ({
+export const ColumnList = React.memo(({
   nodeId,
   items = [],
   updateNode,
@@ -32,7 +32,11 @@ export const ColumnList = ({
   title,
   badge,
 }: ColumnListProps) => {
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  const parentDbData = useBackendCanvasStore((s) =>
+    data.databaseId
+      ? s.nodes.find((n) => n.id === data.databaseId)?.data
+      : undefined,
+  );
   const [isCollapsed, setIsCollapsed] = useState(defaultCollapsed);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editingName, setEditingName] = useState("");
@@ -45,8 +49,7 @@ export const ColumnList = ({
     changes: Partial<ColumnItem>;
   } | null>(null);
 
-  const parentDb = allNodes.find((n) => n.id === data.databaseId);
-  const dbData = (parentDb?.data || {}) as NonNullable<BackendNode["data"]>;
+  const dbData = (parentDbData || {}) as NonNullable<BackendNode["data"]>;
   const engine = (dbData.dbEngine || "postgres").toLowerCase();
   const hasLiveConnection = Boolean(
     dbData.connectionString ||
@@ -65,9 +68,10 @@ export const ColumnList = ({
       ...(newIndexes !== undefined ? { indexes: newIndexes } : {}),
     };
     if (data.dbOperations && data.dbOperations.length > 0) {
-      const parentDb = allNodes.find((n) => n.id === data.databaseId);
-      const engine = parentDb?.data?.dbEngine || parentDb?.data?.dbType || "postgres";
-      nextData.dbOperations = getEntityDbOperations({ data: nextData }, allNodes, engine);
+      const storeNodes = useBackendCanvasStore.getState().nodes;
+      const parentDb = storeNodes.find((n) => n.id === data.databaseId);
+      const dbEngine = parentDb?.data?.dbEngine || parentDb?.data?.dbType || "postgres";
+      nextData.dbOperations = getEntityDbOperations({ data: nextData }, storeNodes, dbEngine);
     }
     return nextData;
   };
@@ -179,7 +183,7 @@ export const ColumnList = ({
     if (!pendingColRename) return;
     const { oldName, newName, index, changes } = pendingColRename;
 
-    if (renameLive && parentDb) {
+    if (renameLive && parentDbData) {
       const renameRes = await renameDbColumn({
         engine,
         connection: {
@@ -198,7 +202,7 @@ export const ColumnList = ({
           dbFilePathEnv: dbData.dbFilePathEnv,
         },
         tableName: data.tableName || data.label || "table",
-        schema: data.schema || parentDb?.data?.schema || "public",
+        schema: data.schema || parentDbData?.schema || "public",
         oldColumnName: oldName,
         newColumnName: newName,
       });
@@ -312,7 +316,7 @@ export const ColumnList = ({
           }}
           mode="column"
           tableName={data.tableName || data.label || "table"}
-          schema={data.schema || parentDb?.data?.schema || "public"}
+          schema={data.schema || parentDbData?.schema || "public"}
           oldName={pendingColRename.oldName}
           newName={pendingColRename.newName}
           dbEngine={engine}
@@ -325,4 +329,6 @@ export const ColumnList = ({
       )}
     </div>
   );
-};
+});
+
+ColumnList.displayName = "ColumnList";
