@@ -6,7 +6,7 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 
-export const LangGraphReferenceEdge: React.FC<EdgeProps> = ({
+export const LangGraphReferenceEdge: React.FC<EdgeProps> = React.memo(({
   id,
   source,
   target,
@@ -77,4 +77,6 @@ export const LangGraphReferenceEdge: React.FC<EdgeProps> = ({
       />
     </g>
   );
-};
+});
+
+LangGraphReferenceEdge.displayName = "LangGraphReferenceEdge";
