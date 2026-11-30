@@ -2,9 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
-  CheckCircle2,
   ChevronRight,
-  Circle,
   Compass,
   Database,
   Edit3,
@@ -34,7 +32,6 @@ import {
   ProjectPlanData,
   ProjectRequirementsData,
 } from "./types";
-import { DESIGN_STACK_CHIPS } from "./requirementsUtils";
 
 interface AiPanelDesignViewProps {
   requirements: ProjectRequirementsData;
@@ -73,8 +70,6 @@ export function AiPanelDesignView({
 }: AiPanelDesignViewProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [draftContent, setDraftContent] = useState(plan.content);
-  const [selectedStack, setSelectedStack] = useState<string[]>([]);
-  const [designNotes, setDesignNotes] = useState("");
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingFlushRef = useRef<(() => void) | null>(null);
@@ -128,8 +123,6 @@ export function AiPanelDesignView({
 
   useEffect(() => {
     setIsEditing(false);
-    setSelectedStack([]);
-    setDesignNotes("");
   }, [activePhase]);
 
   const handleDraftContentChange = (nextContent: string) => {
@@ -242,41 +235,14 @@ export function AiPanelDesignView({
     return [];
   };
 
-  const schemaDone =
-    plan.status === "schema_built" ||
-    plan.status === "schema_approved" ||
-    plan.status === "nodes_built" ||
-    plan.status === "nodes_approved" ||
-    plan.status === "edges_built";
-  const nodesDone =
-    plan.status === "nodes_built" ||
-    plan.status === "nodes_approved" ||
-    plan.status === "edges_built";
   const wiringDone = plan.status === "edges_built";
-
-  const toggleStackChip = (chip: string) => {
-    setSelectedStack((prev) =>
-      prev.includes(chip) ? prev.filter((c) => c !== chip) : [...prev, chip],
-    );
-  };
-
-  const buildStackDirective = () => {
-    const parts: string[] = [];
-    if (selectedStack.length > 0) {
-      parts.push(`Preferred DB & Infra Stack: ${selectedStack.join(", ")}.`);
-    }
-    if (designNotes.trim()) {
-      parts.push(`Architecture Notes: ${designNotes.trim()}.`);
-    }
-    return parts.length > 0 ? `\n${parts.join(" ")}` : "";
-  };
 
   const getPrimaryAction = (): {
     label: string;
     disabled: boolean;
     onClick: () => void;
   } | null => {
-    if (!hasPlan && !hasConfirmedReq && selectedStack.length === 0 && !designNotes.trim()) {
+    if (!hasPlan && !hasConfirmedReq) {
       return {
         label:
           activePhase > 1
@@ -296,8 +262,8 @@ export function AiPanelDesignView({
         onClick: () =>
           onTriggerChatAction(
             activePhase > 1
-              ? `Propose the incremental Phase ${activePhase} architecture design plan (updating/extending Databases & Schemas, Auth & Billing, WebApp/WebPages/State, Services, Caching, Storage, Brokers, and AI Agents on top of earlier phases and the live canvas).${buildStackDirective()}`
-              : `Propose the complete architecture design plan (Databases & Schemas, Auth & Billing, WebApp/WebPages/State, Backend Services/Pipelines, Caching, Storage, Brokers, and AI Agents) based on our specs.${buildStackDirective()}`,
+              ? `Propose the incremental Phase ${activePhase} architecture design plan (updating/extending Databases & Schemas, Auth & Billing, WebApp/WebPages/State, Services, Caching, Storage, Brokers, and AI Agents on top of earlier phases and the live canvas).`
+              : `Propose the complete architecture design plan (Databases & Schemas, Auth & Billing, WebApp/WebPages/State, Backend Services/Pipelines, Caching, Storage, Brokers, and AI Agents) based on our specs.`,
           ),
       };
     }
@@ -447,100 +413,6 @@ export function AiPanelDesignView({
             </Button>
           </div>
         </div>
-
-        {/* DB, Auth & Infra Stack Preferences (lives in Design, not Specs) */}
-        <div className="rounded-lg border border-sidebar-border/80 bg-sidebar-accent/25 p-2.5 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
-              <Database className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span>DB &amp; Infrastructure Stack</span>
-            </div>
-            <span className="text-[10px] text-muted-foreground">
-              {selectedStack.length > 0 ? `${selectedStack.length} selected` : "Auto from scale"}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap gap-1">
-            {DESIGN_STACK_CHIPS.map((chip) => {
-              const active = selectedStack.includes(chip);
-              return (
-                <button
-                  key={chip}
-                  type="button"
-                  onClick={() => toggleStackChip(chip)}
-                  className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${
-                    active
-                      ? "border-primary/60 bg-primary/15 text-sidebar-foreground"
-                      : "border-sidebar-border/80 bg-sidebar-accent/35 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent"
-                  }`}
-                >
-                  {active ? `✓ ${chip}` : `+ ${chip}`}
-                </button>
-              );
-            })}
-          </div>
-
-          <input
-            type="text"
-            value={designNotes}
-            onChange={(e) => setDesignNotes(e.target.value)}
-            placeholder="Optional DB / server notes (e.g. separate Orders microservice, S3 presigned uploads)..."
-            className="w-full text-[11px] bg-sidebar border border-sidebar-border/80 rounded px-2 py-1 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
-          />
-
-          {hasPlan && (selectedStack.length > 0 || designNotes.trim()) && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={isLoadingChat}
-              onClick={() =>
-                onTriggerChatAction(
-                  `Revise the system architecture design to incorporate these stack choices.${buildStackDirective()}`,
-                )
-              }
-              className="w-full h-6 text-[10px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1"
-            >
-              <Sparkles className="w-3 h-3 text-primary" />
-              Update Design with Stack Choices
-            </Button>
-          )}
-        </div>
-
-        {/* Implementation Stage Progress */}
-        {hasPlan && (
-          <div className="rounded-lg border border-sidebar-border/80 bg-sidebar-accent/25 p-2.5 space-y-1.5">
-            <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              Implementation Roadmap
-            </div>
-            <div className="grid grid-cols-3 gap-1.5 text-[10px]">
-              <div className="flex items-center gap-1 text-sidebar-foreground">
-                {schemaDone ? (
-                  <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
-                ) : (
-                  <Circle className="w-3 h-3 text-muted-foreground shrink-0" />
-                )}
-                <span className="truncate">1. Schema &amp; DB</span>
-              </div>
-              <div className="flex items-center gap-1 text-sidebar-foreground">
-                {nodesDone ? (
-                  <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
-                ) : (
-                  <Circle className="w-3 h-3 text-muted-foreground shrink-0" />
-                )}
-                <span className="truncate">2. Nodes</span>
-              </div>
-              <div className="flex items-center gap-1 text-sidebar-foreground">
-                {wiringDone ? (
-                  <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
-                ) : (
-                  <Circle className="w-3 h-3 text-muted-foreground shrink-0" />
-                )}
-                <span className="truncate">3. Wiring</span>
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* Live Structured Architecture Overview (DB + FKs + Indexes, WebPages + Endpoints, Services + Pseudo Code) */}
         {!isEditing && hasStructuredCanvas && (
@@ -878,7 +750,7 @@ export function AiPanelDesignView({
             </p>
             <p className="text-[11px] leading-relaxed">
               {hasConfirmedReq
-                ? "Specs are confirmed. Optionally select DB/Infra stack chips above, then generate the architecture blueprint."
+                ? "Specs are confirmed. Generate the architecture blueprint below or refine it in chat."
                 : "Start in 1. Specs with page functionalities & scale targets, then generate the DB + Services + Frontend design here."}
             </p>
           </div>
