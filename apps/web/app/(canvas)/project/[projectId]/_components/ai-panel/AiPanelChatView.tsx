@@ -32,6 +32,7 @@ import remarkGfm from "remark-gfm";
 import {
   AiWorkflowTab,
   Message,
+  PersistedPlanStatus,
   ProjectPlanData,
   ProjectRequirementsData,
 } from "./types";
@@ -52,6 +53,11 @@ interface AiPanelChatViewProps {
   edgeCount?: number;
   requirements?: ProjectRequirementsData;
   plan?: ProjectPlanData;
+  onSavePlan?: (input: {
+    content: string;
+    status: PersistedPlanStatus;
+    ensureRequirementsConfirmed?: boolean;
+  }) => Promise<boolean>;
   onSelectWorkflowTab?: (tab: AiWorkflowTab) => void;
   onAutoLayout?: () => void;
   onSubmit: (e?: React.FormEvent | React.KeyboardEvent, promptOverride?: string) => void;
@@ -184,6 +190,7 @@ export function AiPanelChatView({
   edgeCount = 0,
   requirements,
   plan,
+  onSavePlan,
   onSelectWorkflowTab,
   onAutoLayout,
   onSubmit,
@@ -207,6 +214,34 @@ export function AiPanelChatView({
 
   const isReqConfirmed = requirements?.status === "confirmed";
   const planStatus = plan?.status ?? "none";
+
+  const handleApproveStage = async (fallbackPlanContent?: string) => {
+    const nextStatus: PersistedPlanStatus =
+      planStatus === "schema_built"
+        ? "schema_approved"
+        : planStatus === "nodes_built"
+          ? "nodes_approved"
+          : "approved";
+    const prompt =
+      planStatus === "schema_built"
+        ? "Approve Schema and build Stage 2 GraphView nodes"
+        : planStatus === "nodes_built"
+          ? "Approve Nodes and complete Stage 3 wiring"
+          : "Approve design and execute Stage 1: build SchemaView databases, entity tables, Redis structures, and shared Types nodes.";
+
+    const contentToPersist =
+      plan?.content?.trim() || fallbackPlanContent?.trim() || "";
+    if (onSavePlan && contentToPersist) {
+      const ok = await onSavePlan({
+        content: contentToPersist,
+        status: nextStatus,
+        ensureRequirementsConfirmed: true,
+      });
+      if (!ok) return;
+    }
+
+    onSubmit(undefined, prompt);
+  };
 
   const composerPlaceholder = !isReqConfirmed
     ? "Describe what you want to build (features, users, scale) to start Requirements..."
@@ -387,7 +422,7 @@ export function AiPanelChatView({
                   type="button"
                   size="sm"
                   className="h-6 text-[10px] px-2 bg-primary hover:bg-primary/90 text-primary-foreground"
-                  onClick={() => onSubmit(undefined, "Approve design and proceed to build")}
+                  onClick={() => void handleApproveStage()}
                 >
                   Approve Design &amp; Start Build
                 </Button>
@@ -397,14 +432,7 @@ export function AiPanelChatView({
                   type="button"
                   size="sm"
                   className="h-6 text-[10px] px-2 bg-primary hover:bg-primary/90 text-primary-foreground"
-                  onClick={() =>
-                    onSubmit(
-                      undefined,
-                      planStatus === "schema_built"
-                        ? "Approve Schema and build Stage 2 GraphView nodes"
-                        : "Approve Nodes and complete Stage 3 wiring",
-                    )
-                  }
+                  onClick={() => void handleApproveStage()}
                 >
                   {planStatus === "schema_built"
                     ? "Approve Schema & Build Nodes"
@@ -522,7 +550,7 @@ export function AiPanelChatView({
                         type="button"
                         size="sm"
                         className="h-6 text-[11px] px-2.5 bg-primary hover:bg-primary/90 text-primary-foreground"
-                        onClick={() => onSubmit(undefined, "Approve and proceed")}
+                        onClick={() => void handleApproveStage(msg.content)}
                       >
                         {approveLabel}
                       </Button>

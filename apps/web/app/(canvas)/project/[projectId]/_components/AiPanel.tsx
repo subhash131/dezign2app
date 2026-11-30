@@ -24,6 +24,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
   const setAiPanelOpen = useSidebarStore((s) => s.setAiPanelOpen);
   const nodes = useBackendCanvasStore((s) => s.nodes);
   const edges = useBackendCanvasStore((s) => s.edges);
+  const endpoints = useBackendCanvasStore((s) => s.endpoints);
   const canvasView = useBackendCanvasStore((s) => s.canvasView);
   const [isResizing, setIsResizing] = useState(false);
 
@@ -233,6 +234,9 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             requirements={requirements}
             plan={plan}
             activePhase={activePhase}
+            nodes={nodes}
+            edges={edges}
+            endpoints={endpoints}
             isSaving={isSavingSpecs}
             isLoadingChat={isLoading}
             onSavePlan={savePlan}
@@ -252,6 +256,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             edgeCount={edges.length}
             requirements={requirements}
             plan={plan}
+            onSavePlan={savePlan}
             onSelectWorkflowTab={handleSelectWorkflowTab}
             onAutoLayout={handleAutoLayout}
             onSubmit={handleSubmit}

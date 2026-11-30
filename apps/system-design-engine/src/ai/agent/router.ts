@@ -69,7 +69,17 @@ export const shouldContinue = (state: typeof GraphAnnotation.State) => {
     "tool_calls" in lastMessage &&
     Array.isArray((lastMessage as AIMessage).tool_calls) &&
     (lastMessage as AIMessage).tool_calls!.length > 0;
-  return hasToolCalls ? "tools" : "__end__";
+  if (hasToolCalls) return "tools";
+
+  const status = state.implementationPlan?.status;
+  if (
+    status === "approved" ||
+    status === "schema_approved" ||
+    status === "nodes_approved"
+  ) {
+    return "reflectAgent";
+  }
+  return "__end__";
 };
 
 export const afterTools = (state: typeof GraphAnnotation.State) => {

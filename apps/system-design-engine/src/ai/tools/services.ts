@@ -131,6 +131,12 @@ export const upsertServiceEndpointTool = tool(
       name: input.route,
       type: input.method,
       ...(input.summary ? { summary: input.summary } : {}),
+      ...(input.businessLogic
+        ? {
+            businessLogic: input.businessLogic,
+            logicMode: "natural_language" as const,
+          }
+        : {}),
       requireAuth: input.requireAuth ?? false,
       ...(input.requiredRoles ? { requiredRoles: input.requiredRoles } : {}),
       headers: mapParams(input.headers),
@@ -162,13 +168,19 @@ export const upsertServiceEndpointTool = tool(
   {
     name: "upsert_service_endpoint",
     description:
-      "Create or update a normalized backend Endpoint on a ServiceNode (`endpoint-in-<epId>`, `endpoint-out-<epId>`), including request/response schemas and ordered `pipelineSteps[]` (`auth_verify`, `db_operation`, `redis_operation`, `storage_operation`, `transform`, `external_call`, `kafka_publish`, `langgraph_invoke`, `push_to_client`, `return_response`).",
+      "Create or update a normalized backend Endpoint on a ServiceNode (`endpoint-in-<epId>`, `endpoint-out-<epId>`), including request/response schemas, `businessLogic` pseudo-code, and ordered `pipelineSteps[]` (`auth_verify`, `db_operation`, `redis_operation`, `storage_operation`, `transform`, `external_call`, `kafka_publish`, `langgraph_invoke`, `push_to_client`, `return_response`).",
     schema: z.object({
       serviceNodeId: z.string(),
       endpointId: z.string().optional(),
       method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("GET"),
       route: z.string().describe("Route path e.g. '/api/orders/:id'"),
       summary: z.string().optional(),
+      businessLogic: z
+        .string()
+        .optional()
+        .describe(
+          "Concise step-by-step pseudo-code for this endpoint (e.g. '1. Verify JWT & org membership\\n2. Validate body\\n3. Insert row into orders\\n4. Return 201')",
+        ),
       requireAuth: z.boolean().optional(),
       requiredRoles: z.array(z.string()).optional(),
       headers: z

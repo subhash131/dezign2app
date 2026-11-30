@@ -75,7 +75,9 @@ These are ops concerns, not architecture requirements.`;
           ...requirements,
         });
       } catch (error) {
-        console.error("[DEBUG] Error upserting requirements:", error);
+        const reason = error instanceof Error ? error.message : String(error);
+        console.error("[DEBUG] Error upserting requirements:", reason);
+        throw new Error(`Failed to persist requirements to Convex: ${reason}`);
       }
     }
 
@@ -212,94 +214,65 @@ restate the requirements back to them.`,
       status: "proposed",
     };
 
-    if (state.projectId && state.convexUrl) {
-      try {
-        const convex = getConvexClient(state);
-        await convex.mutation(api.requirements.upsertPlan, {
-          projectId: state.projectId,
-          phase: activePhase,
-          content,
-          status: "proposed",
-        });
-      } catch (error) {
-        console.error("[DEBUG] Error upserting plan (proposed):", error);
-      }
-    }
+    await persistPlanStatus(state, "proposed", content);
 
     return { messages: [response], implementationPlan };
   };
 
-  const approvePlan = async (state: typeof GraphAnnotation.State) => {
-    const activePhase = state.phase ?? 1;
-    const plan = state.implementationPlan ?? DEFAULT_PLAN;
-    const approved: ImplementationPlanState = { ...plan, status: "approved" };
-
-    if (state.projectId && state.convexUrl) {
-      try {
-        const convex = getConvexClient(state);
-        await convex.mutation(api.requirements.upsertPlan, {
-          projectId: state.projectId,
-          phase: activePhase,
-          content: approved.content,
-          status: "approved",
-        });
-      } catch (error) {
-        console.error("[DEBUG] Error upserting plan (approved):", error);
-      }
+  async function persistPlanStatus(
+    state: typeof GraphAnnotation.State,
+    status: Exclude<ImplementationPlanState["status"], "none">,
+    content: string,
+  ) {
+    if (!state.projectId || !state.convexUrl) return;
+    try {
+      const convex = getConvexClient(state);
+      await convex.mutation(api.requirements.upsertPlan, {
+        projectId: state.projectId,
+        phase: state.phase ?? 1,
+        content,
+        status,
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      console.error(`[DEBUG] Error upserting plan (${status}):`, reason);
+      throw new Error(`Failed to save design plan (${status}) to Convex: ${reason}`);
     }
+  }
 
-    return { implementationPlan: approved };
-  };
+  function resolveApprovedPlanContent(state: typeof GraphAnnotation.State): string {
+    const existingContent = state.implementationPlan?.content?.trim();
+    if (existingContent) return existingContent;
 
-  const approveSchema = async (state: typeof GraphAnnotation.State) => {
-    const activePhase = state.phase ?? 1;
-    const plan = state.implementationPlan ?? DEFAULT_PLAN;
-    const approved: ImplementationPlanState = {
-      ...plan,
-      status: "schema_approved",
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+      const msg = state.messages[i];
+      if (msg?.type !== "ai") continue;
+      const text =
+        typeof msg.content === "string"
+          ? msg.content.trim()
+          : JSON.stringify(msg.content);
+      if (text.length > 40) return text;
+    }
+    return "";
+  }
+
+  function createStageApprover(
+    status: "approved" | "schema_approved" | "nodes_approved",
+  ) {
+    return async (state: typeof GraphAnnotation.State) => {
+      const content =
+        status === "approved"
+          ? resolveApprovedPlanContent(state)
+          : (state.implementationPlan ?? DEFAULT_PLAN).content;
+      const approved: ImplementationPlanState = { content, status };
+      await persistPlanStatus(state, status, content);
+      return { implementationPlan: approved };
     };
+  }
 
-    if (state.projectId && state.convexUrl) {
-      try {
-        const convex = getConvexClient(state);
-        await convex.mutation(api.requirements.upsertPlan, {
-          projectId: state.projectId,
-          phase: activePhase,
-          content: approved.content,
-          status: "schema_approved",
-        });
-      } catch (error) {
-        console.error("[DEBUG] Error upserting plan (schema_approved):", error);
-      }
-    }
-
-    return { implementationPlan: approved };
-  };
-
-  const approveNodes = async (state: typeof GraphAnnotation.State) => {
-    const activePhase = state.phase ?? 1;
-    const plan = state.implementationPlan ?? DEFAULT_PLAN;
-    const approved: ImplementationPlanState = {
-      ...plan,
-      status: "nodes_approved",
-    };
-
-    if (state.projectId && state.convexUrl) {
-      try {
-        const convex = getConvexClient(state);
-        await convex.mutation(api.requirements.upsertPlan, {
-          projectId: state.projectId,
-          phase: activePhase,
-          content: approved.content,
-          status: "nodes_approved",
-        });
-      } catch (error) {
-        console.error("[DEBUG] Error upserting plan (nodes_approved):", error);
-      }
-    }
-
-    return { implementationPlan: approved };
-  };
+  const approvePlan = createStageApprover("approved");
+  const approveSchema = createStageApprover("schema_approved");
+  const approveNodes = createStageApprover("nodes_approved");
 
   return {
     syncRequirements,

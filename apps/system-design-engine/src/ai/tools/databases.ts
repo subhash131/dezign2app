@@ -48,19 +48,77 @@ export const upsertDatabaseAndEntityTool = tool(
       nodes.push(dbNode);
     }
 
-    const createdEntities: Array<{ id: string; label: string; dbType: string }> = [];
+    const createdEntities: Array<{
+      id: string;
+      label: string;
+      tableName: string;
+      dbType: string;
+      indexesCount: number;
+    }> = [];
+    const dbConnectionsCreated: string[] = [];
+    const foreignKeysCreated: Array<{
+      fromTable: string;
+      fromColumn: string;
+      toTable: string;
+      toColumn: string;
+    }> = [];
+
+    const ensureEntityIndexes = (
+      tableName: string,
+      columns: Array<{
+        name: string;
+        isPrimaryKey?: boolean;
+        isForeignKey?: boolean;
+        isUnique?: boolean;
+        references?: { table: string; column: string };
+      }> = [],
+      explicitIndexes: Array<{ name: string; columns: string; isUnique?: boolean }> = [],
+    ) => {
+      const merged = [...explicitIndexes];
+      const coveredCols = new Set(
+        merged.flatMap((idx) =>
+          idx.columns
+            .split(",")
+            .map((c) => c.trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      );
+      for (const col of columns) {
+        const colName = col.name.trim();
+        if (!colName || col.isPrimaryKey) continue;
+        const isFk = Boolean(col.isForeignKey || col.references?.table);
+        if ((isFk || col.isUnique) && !coveredCols.has(colName.toLowerCase())) {
+          merged.push({
+            name: `${col.isUnique ? "uidx" : "idx"}_${tableName}_${colName}`,
+            columns: colName,
+            ...(col.isUnique ? { isUnique: true } : {}),
+          });
+          coveredCols.add(colName.toLowerCase());
+        }
+      }
+      return merged;
+    };
+
     for (const ent of input.entities || []) {
       const existingEnt = ent.nodeId
         ? nodes.find((n) => n.id === ent.nodeId && n.type === "entity")
         : nodes.find(
             (n) =>
               n.type === "entity" &&
-              (n.data?.tableName === ent.label || n.data?.label === ent.label),
+              (n.data?.tableName === ent.label ||
+                n.data?.tableName === ent.tableName ||
+                n.data?.label === ent.label),
           );
       const entId = existingEnt?.id || generateCanvasId("entity");
       const entPos =
         existingEnt?.position ||
         computeNextTierPosition(nodes, "entity", { isSchemaView: true });
+      const resolvedTableName = ent.tableName || ent.label;
+      const resolvedIndexes = ensureEntityIndexes(
+        resolvedTableName,
+        ent.columns || [],
+        ent.indexes || [],
+      );
       const entData = buildEntityData({
         label: ent.label,
         tableName: ent.tableName,
@@ -72,7 +130,7 @@ export const upsertDatabaseAndEntityTool = tool(
             ? "vector"
             : "relational"),
         columns: ent.columns,
-        indexes: ent.indexes,
+        indexes: resolvedIndexes,
         embeddingModel: ent.embeddingModel,
         dimensions: ent.dimensions,
         metric: ent.metric,
@@ -82,14 +140,109 @@ export const upsertDatabaseAndEntityTool = tool(
         ...(existingEnt?.data || {}),
         ...entData,
       });
-      nodes.push({ id: entId, type: "entity", position: entPos, data: entData });
-      createdEntities.push({ id: entId, label: ent.label, dbType: entData.dbType });
+
+      const existingIdx = nodes.findIndex((n) => n.id === entId);
+      const updatedNode = {
+        id: entId,
+        type: "entity",
+        position: entPos,
+        data: entData,
+      };
+      if (existingIdx >= 0) {
+        nodes[existingIdx] = updatedNode;
+      } else {
+        nodes.push(updatedNode);
+      }
+
+      const dbConnRes = await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: dbId,
+        targetNodeId: entId,
+        sourceHandle: "database-source",
+        targetHandle: "database-entity-target",
+      });
+      if (dbConnRes.ok && dbConnRes.edgeId) {
+        dbConnectionsCreated.push(dbConnRes.edgeId);
+      }
+
+      createdEntities.push({
+        id: entId,
+        label: ent.label,
+        tableName: entData.tableName,
+        dbType: entData.dbType,
+        indexesCount: resolvedIndexes.length,
+      });
+    }
+
+    // Resolve and wire Foreign-Key edges across SchemaView entity tables
+    const normalizeTableKey = (s?: string) =>
+      (s || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+    const allEntityNodes = nodes.filter((n) => n.type === "entity");
+
+    for (const childMeta of createdEntities) {
+      const childNode = allEntityNodes.find((n) => n.id === childMeta.id);
+      const childCols =
+        (childNode?.data?.columns as Array<{
+          name: string;
+          isPrimaryKey?: boolean;
+          isForeignKey?: boolean;
+          references?: { table: string; column: string };
+        }> | undefined) || [];
+
+      for (let fkColIdx = 0; fkColIdx < childCols.length; fkColIdx++) {
+        const col = childCols[fkColIdx];
+        if (!col || (!col.isForeignKey && !col.references?.table) || !col.references?.table) {
+          continue;
+        }
+        const targetKey = normalizeTableKey(col.references.table);
+        const parentNode = allEntityNodes.find(
+          (n) =>
+            n.id !== childMeta.id &&
+            (normalizeTableKey(n.data?.tableName as string | undefined) === targetKey ||
+              normalizeTableKey(n.data?.label as string | undefined) === targetKey),
+        );
+        if (!parentNode) continue;
+
+        const parentCols =
+          (parentNode.data?.columns as Array<{
+            name: string;
+            isPrimaryKey?: boolean;
+          }> | undefined) || [];
+        let pkColIdx = parentCols.findIndex(
+          (c) =>
+            normalizeTableKey(c.name) === normalizeTableKey(col.references?.column),
+        );
+        if (pkColIdx < 0) {
+          pkColIdx = parentCols.findIndex((c) => Boolean(c.isPrimaryKey));
+        }
+        if (pkColIdx < 0) pkColIdx = 0;
+
+        const fkRes = await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: parentNode.id,
+          targetNodeId: childMeta.id,
+          sourceHandle: `source-${pkColIdx}`,
+          targetHandle: `target-${fkColIdx}`,
+        });
+        if (fkRes.ok) {
+          foreignKeysCreated.push({
+            fromTable: (parentNode.data?.tableName as string | undefined) || col.references.table,
+            fromColumn: parentCols[pkColIdx]?.name || col.references.column || "id",
+            toTable: childMeta.tableName,
+            toColumn: col.name,
+          });
+        }
+      }
     }
 
     return JSON.stringify({
       ok: true,
       databaseId: dbId,
       entities: createdEntities,
+      databaseConnectionsCreated: dbConnectionsCreated.length,
+      foreignKeysCreated,
     });
   },
   {
