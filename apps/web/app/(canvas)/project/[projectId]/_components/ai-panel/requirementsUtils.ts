@@ -122,18 +122,6 @@ export const SCALE_NFR_CHIPS = [
   "File / Media Heavy",
 ] as const;
 
-export const DESIGN_STACK_CHIPS = [
-  "PostgreSQL",
-  "MongoDB",
-  "Redis Cache",
-  "Vector DB",
-  "Object Storage (S3/R2)",
-  "BetterAuth",
-  "Creem Billing",
-  "Kafka",
-  "LangGraph AI",
-] as const;
-
 const PAGE_ENTRY_REGEX =
   /^\[Page\s+([^|\]]+?)(?:\s*\|\s*([^|\]]+?))?(?:\s*\|\s*([^\]]+?))?\]\s*(.*)$/i;
 const SYSTEM_ENTRY_REGEX = /^\[System\]\s*(.*)$/i;
