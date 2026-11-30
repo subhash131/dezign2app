@@ -876,6 +876,12 @@ export const upsertPaymentsNodeTool = tool(
     const built = buildPaymentsData({
       label: input.label,
       description: input.description,
+      integrationMode: input.integrationMode,
+      successUrl: input.successUrl,
+      gracePeriodDays: input.gracePeriodDays,
+      capabilities: input.capabilities,
+      creditsConfig: input.creditsConfig,
+      meters: input.meters,
       plans: input.plans,
     });
     const position =
@@ -924,13 +930,50 @@ export const upsertPaymentsNodeTool = tool(
       label: z.string().optional(),
       description: z.string().optional(),
       authNodeId: z.string().optional(),
+      integrationMode: z.enum(["better_auth_plugin", "standalone_sdk"]).optional(),
+      successUrl: z.string().optional(),
+      gracePeriodDays: z.number().optional(),
+      capabilities: z
+        .object({
+          portal: z.boolean().optional(),
+          subscriptionManagement: z.boolean().optional(),
+          discounts: z.boolean().optional(),
+          transactions: z.boolean().optional(),
+          licenses: z.boolean().optional(),
+          credits: z.boolean().optional(),
+          meters: z.boolean().optional(),
+        })
+        .optional(),
+      creditsConfig: z
+        .object({
+          unitLabel: z.string().optional(),
+          autoGrantOnRenewal: z.boolean().optional(),
+        })
+        .optional(),
+      meters: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            name: z.string(),
+            eventName: z.string(),
+            aggregation: z.enum(["count", "sum", "max"]).default("count"),
+            unitLabel: z.string().optional(),
+          }),
+        )
+        .optional(),
       plans: z
         .array(
           z.object({
             id: z.string().optional(),
             name: z.string(),
             price: z.string(),
-            interval: z.enum(["monthly", "yearly"]).default("monthly"),
+            billingType: z.enum(["recurring", "onetime"]).optional(),
+            interval: z.enum(["monthly", "quarterly", "semiannual", "yearly", "once"]).default("monthly"),
+            creemProductId: z.string().optional(),
+            trialDays: z.number().optional(),
+            creditsGranted: z.number().optional(),
+            seatBased: z.boolean().optional(),
+            features: z.array(z.string()).optional(),
           }),
         )
         .optional(),

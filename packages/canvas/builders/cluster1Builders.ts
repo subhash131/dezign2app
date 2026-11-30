@@ -292,26 +292,92 @@ export function buildAuthData(input: BuildAuthInput = {}) {
 export function buildPaymentsData(input: {
   label?: string;
   description?: string;
-  plans?: Array<{ id?: string; name: string; price: string; interval?: "monthly" | "yearly" }>;
+  integrationMode?: "better_auth_plugin" | "standalone_sdk";
+  successUrl?: string;
+  gracePeriodDays?: number;
+  capabilities?: {
+    portal?: boolean;
+    subscriptionManagement?: boolean;
+    discounts?: boolean;
+    transactions?: boolean;
+    licenses?: boolean;
+    credits?: boolean;
+    meters?: boolean;
+  };
+  creditsConfig?: {
+    unitLabel?: string;
+    autoGrantOnRenewal?: boolean;
+  };
+  meters?: Array<{
+    id?: string;
+    name: string;
+    eventName: string;
+    aggregation?: "count" | "sum" | "max";
+    unitLabel?: string;
+  }>;
+  plans?: Array<{
+    id?: string;
+    name: string;
+    price: string;
+    billingType?: "recurring" | "onetime";
+    interval?: "monthly" | "quarterly" | "semiannual" | "yearly" | "once";
+    creemProductId?: string;
+    trialDays?: number;
+    creditsGranted?: number;
+    seatBased?: boolean;
+    features?: string[];
+  }>;
 } = {}) {
   return {
     label: input.label || "Payments Service",
     description: input.description || "Creem.io subscription billing & checkout plugin",
     provider: "creem",
+    integrationMode: input.integrationMode || ("better_auth_plugin" as const),
+    successUrl: input.successUrl || "/billing/success",
+    gracePeriodDays: input.gracePeriodDays ?? 3,
+    capabilities: {
+      portal: true,
+      subscriptionManagement: true,
+      transactions: true,
+      discounts: false,
+      licenses: false,
+      credits: false,
+      meters: false,
+      ...(input.capabilities || {}),
+    },
+    ...(input.creditsConfig ? { creditsConfig: input.creditsConfig } : {}),
+    ...(input.meters && input.meters.length > 0
+      ? {
+          meters: input.meters.map((m, i) => ({
+            id: m.id || `meter-${i + 1}`,
+            name: m.name,
+            eventName: m.eventName,
+            aggregation: m.aggregation || ("count" as const),
+            unitLabel: m.unitLabel || "units",
+          })),
+        }
+      : {}),
     plans:
       input.plans && input.plans.length > 0
         ? input.plans.map((p, i) => ({
             id: p.id || `plan-${i + 1}`,
             name: p.name,
             price: p.price,
-            interval: p.interval || ("monthly" as const),
+            billingType: p.billingType || (p.interval === "once" ? ("onetime" as const) : ("recurring" as const)),
+            interval: p.interval || (p.billingType === "onetime" ? ("once" as const) : ("monthly" as const)),
+            ...(p.creemProductId ? { creemProductId: p.creemProductId } : {}),
+            ...(p.trialDays !== undefined ? { trialDays: p.trialDays } : {}),
+            ...(p.creditsGranted !== undefined ? { creditsGranted: p.creditsGranted } : {}),
+            ...(p.seatBased !== undefined ? { seatBased: p.seatBased } : {}),
+            ...(p.features ? { features: p.features } : {}),
           }))
         : [
-            { id: "plan-free", name: "Free Tier", price: "$0", interval: "monthly" as const },
-            { id: "plan-pro", name: "Pro Plan", price: "$29", interval: "monthly" as const },
+            { id: "plan-free", name: "Free Tier", price: "$0", billingType: "recurring" as const, interval: "monthly" as const },
+            { id: "plan-pro", name: "Pro Plan", price: "$29", billingType: "recurring" as const, interval: "monthly" as const },
           ],
     apiKeyEnv: "CREEM_API_KEY",
     webhookSecretEnv: "CREEM_WEBHOOK_SECRET",
+    testModeEnv: "CREEM_TEST_MODE",
     envVars: getDefaultNodeEnvVars("payments"),
   };
 }

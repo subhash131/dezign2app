@@ -92,6 +92,20 @@ export function compileBetterAuthV16(
     }
   }
 
+  const resolvedPaymentsPlugin =
+    rawData.paymentsPlugin ||
+    (connectedPaymentsNode
+      ? {
+          provider: "creem" as const,
+          apiKeyEnv: connectedPaymentsNode.data?.apiKeyEnv || "CREEM_API_KEY",
+          webhookSecretEnv: connectedPaymentsNode.data?.webhookSecretEnv || "CREEM_WEBHOOK_SECRET",
+          integrationMode: connectedPaymentsNode.data?.integrationMode || "better_auth_plugin",
+          gracePeriodDays: connectedPaymentsNode.data?.gracePeriodDays ?? 3,
+          enablePortal: connectedPaymentsNode.data?.capabilities?.portal !== false,
+          defaultSuccessUrl: connectedPaymentsNode.data?.successUrl || "/billing/success",
+        }
+      : undefined);
+
   const data: BetterAuthV16NodeData = {
     ...rawData,
     dbAdapter: resolvedDbAdapter,
@@ -99,13 +113,7 @@ export function compileBetterAuthV16(
     connectionString: resolvedConnectionString,
     validateSchema: rawData.validateSchema ?? false,
     ...(resolvedRedisPackageName ? { redisPackageName: resolvedRedisPackageName } : {}),
-    paymentsPlugin: rawData.paymentsPlugin || (connectedPaymentsNode
-      ? {
-          provider: "creem",
-          apiKeyEnv: connectedPaymentsNode.data?.apiKeyEnv || "CREEM_API_KEY",
-          webhookSecretEnv: connectedPaymentsNode.data?.webhookSecretEnv || "CREEM_WEBHOOK_SECRET",
-        }
-      : undefined),
+    paymentsPlugin: resolvedPaymentsPlugin,
   };
 
   const enabledPlugins = data.plugins || ["bearer", "admin", "organization", "jwt"];
@@ -115,6 +123,12 @@ export function compileBetterAuthV16(
   // Register jwtClient whenever jwt() is active so the frontend can call authClient.token()
   // and issue JWKS-verifiable JWTs to decoupled microservices.
   if (enabledPlugins.includes("jwt")) clientPlugins.push("jwtClient");
+  if (
+    resolvedPaymentsPlugin &&
+    resolvedPaymentsPlugin.integrationMode !== "standalone_sdk"
+  ) {
+    clientPlugins.push("creemClient");
+  }
   if (clientPlugins.length === 0) {
     clientPlugins.push("adminClient", "organizationClient");
   }

@@ -51,6 +51,7 @@ export const DEFAULT_AUTH_ENV_VARS: EnvVarTemplate[] = [
 export const DEFAULT_PAYMENTS_ENV_VARS: EnvVarTemplate[] = [
   { id: "pay-api-key", name: "CREEM_API_KEY", description: "Creem Payments API key" },
   { id: "pay-webhook-secret", name: "CREEM_WEBHOOK_SECRET", description: "Creem webhook secret" },
+  { id: "pay-test-mode", name: "CREEM_TEST_MODE", description: "Use Creem test sandbox API (true/false)" },
 ];
 
 export interface CustomLlmNodeConfig {
@@ -217,6 +218,7 @@ export function getDefaultNodeEnvVars(
     return [
       { id: "pay-api-key", name: nodeData?.apiKeyEnv || "CREEM_API_KEY", description: "Creem Payments API key" },
       { id: "pay-webhook-secret", name: nodeData?.webhookSecretEnv || "CREEM_WEBHOOK_SECRET", description: "Creem webhook secret" },
+      { id: "pay-test-mode", name: "CREEM_TEST_MODE", description: "Use Creem test sandbox API (true/false)" },
     ];
   }
 

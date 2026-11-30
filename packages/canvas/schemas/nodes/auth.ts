@@ -272,6 +272,10 @@ export const authDataSchema = baseNodeDataSchema
         provider: z.literal("creem"),
         apiKeyEnv: z.string(),
         webhookSecretEnv: z.string(),
+        integrationMode: z.enum(["better_auth_plugin", "standalone_sdk"]).optional(),
+        gracePeriodDays: z.number().optional(),
+        enablePortal: z.boolean().optional(),
+        defaultSuccessUrl: z.string().optional(),
       })
       .optional(),
   })

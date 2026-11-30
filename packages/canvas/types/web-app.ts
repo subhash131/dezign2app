@@ -286,13 +286,54 @@ export interface CanvasWebPageNodeData {
   presignEndpointId?: string;
 }
 
+export interface PaymentsCapabilitiesConfig {
+  portal?: boolean;
+  subscriptionManagement?: boolean;
+  discounts?: boolean;
+  transactions?: boolean;
+  licenses?: boolean;
+  credits?: boolean;
+  meters?: boolean;
+}
+
+export interface PaymentsMeterConfig {
+  id: string;
+  name: string;
+  eventName: string;
+  aggregation: "count" | "sum" | "max";
+  unitLabel: string;
+}
+
+export interface PaymentsCustomFieldConfig {
+  key: string;
+  label: string;
+  type: "text" | "checkbox";
+  optional?: boolean;
+}
+
+export interface PaymentsCreditsConfig {
+  unitLabel?: string;
+  autoGrantOnRenewal?: boolean;
+}
+
 /** Payments node fields (canvas type). */
 export interface CanvasPaymentsNodeData {
   provider?: "creem" | string;
+  integrationMode?: "better_auth_plugin" | "standalone_sdk";
   plans?: PaymentsPlanConfig[];
-  eventMapping?: Record<string, "active" | "trialing" | "past_due" | "canceled" | "expired">;
+  eventMapping?: Record<
+    string,
+    "active" | "trialing" | "past_due" | "scheduled_cancel" | "canceled" | "expired" | "unpaid" | "paused"
+  >;
   apiKeyEnv?: string;
   webhookSecretEnv?: string;
+  testModeEnv?: string;
+  successUrl?: string;
+  gracePeriodDays?: number;
+  capabilities?: PaymentsCapabilitiesConfig;
+  creditsConfig?: PaymentsCreditsConfig;
+  meters?: PaymentsMeterConfig[];
+  customFields?: PaymentsCustomFieldConfig[];
 }
 
 /** Page Reference node fields (canvas type). */

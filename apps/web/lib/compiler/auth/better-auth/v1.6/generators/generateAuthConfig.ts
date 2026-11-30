@@ -151,6 +151,34 @@ export function generateAuthConfig(data: BetterAuthV16NodeData): string {
     (c: SessionClaimConfig) => c.deliveryMode === "session" || c.destination === "session"
   );
   const hasPayments = Boolean(data.paymentsPlugin);
+  const useBetterAuthCreemPlugin =
+    hasPayments && data.paymentsPlugin?.integrationMode !== "standalone_sdk";
+  const gracePeriodDays = data.paymentsPlugin?.gracePeriodDays ?? 3;
+
+  let creemImportStr = "";
+  if (useBetterAuthCreemPlugin) {
+    const apiKeyEnv = data.paymentsPlugin?.apiKeyEnv || "CREEM_API_KEY";
+    const webhookSecretEnv = data.paymentsPlugin?.webhookSecretEnv || "CREEM_WEBHOOK_SECRET";
+    const defaultSuccessUrl = data.paymentsPlugin?.defaultSuccessUrl || "/billing/success";
+    creemImportStr = `import { creem } from "@creem_io/better-auth";\n`;
+    pluginCalls.push(
+      `creem({
+    apiKey: process.env.${apiKeyEnv} || "",
+    webhookSecret: process.env.${webhookSecretEnv} || "",
+    testMode: process.env.CREEM_TEST_MODE === "true" || process.env.NODE_ENV !== "production",
+    defaultSuccessUrl: "${defaultSuccessUrl}",
+    persistSubscriptions: true,
+    onGrantAccess: async ({ reason, customer, product, metadata }) => {
+      const userId = (metadata?.referenceId || metadata?.userId) as string | undefined;
+      console.log("[Creem BetterAuth] Grant access:", { reason, userId, email: customer?.email, product: product?.name });
+    },
+    onRevokeAccess: async ({ reason, customer, product, metadata }) => {
+      const userId = (metadata?.referenceId || metadata?.userId) as string | undefined;
+      console.log("[Creem BetterAuth] Revoke access:", { reason, userId, email: customer?.email, product: product?.name });
+    },
+  })`
+    );
+  }
 
   if (customSessionClaims.length > 0 || hasPayments) {
     pluginImports.add("customSession");
@@ -165,15 +193,53 @@ export function generateAuthConfig(data: BetterAuthV16NodeData): string {
       return `        ${key}: "${claim.targetValue || "default_value"}", // Resolved from ${claim.source}`;
     });
 
+    let paymentResolutionBlock = "";
     if (hasPayments) {
+      paymentResolutionBlock = `    const userPlan = "plan" in user && typeof user.plan === "string" ? user.plan : "free";
+    const creemCustomerId = "creemCustomerId" in user && typeof user.creemCustomerId === "string" ? user.creemCustomerId : undefined;
+    let subscriptionStatus = userPlan !== "free" ? "active" : "free";
+    let accessExpiresAt: string | undefined = undefined;
+    let inGracePeriod = false;
+    let hasAccess = userPlan !== "free";
+    try {
+      const dbMod = await import("@workspace/db").catch(() => null);
+      if (dbMod && "findSubscriptionsByUserId" in dbMod && typeof dbMod.findSubscriptionsByUserId === "function") {
+        const subs = await Promise.resolve(dbMod.findSubscriptionsByUserId(user.id));
+        const latestSub = Array.isArray(subs) && subs.length > 0 ? subs[0] : undefined;
+        if (latestSub) {
+          subscriptionStatus = String(latestSub.status || subscriptionStatus);
+          accessExpiresAt = latestSub.currentPeriodEnd ? String(latestSub.currentPeriodEnd) : undefined;
+          const periodEndMs = accessExpiresAt ? Date.parse(accessExpiresAt) : NaN;
+          const nowMs = Date.now();
+          const graceEndsMs = latestSub.gracePeriodEndsAt
+            ? Date.parse(String(latestSub.gracePeriodEndsAt))
+            : Number.isFinite(periodEndMs)
+            ? periodEndMs + ${gracePeriodDays} * 24 * 60 * 60 * 1000
+            : NaN;
+          inGracePeriod = subscriptionStatus === "past_due" && Number.isFinite(graceEndsMs) && nowMs <= graceEndsMs;
+          hasAccess =
+            subscriptionStatus === "active" ||
+            subscriptionStatus === "trialing" ||
+            (subscriptionStatus === "scheduled_cancel" && (!Number.isFinite(periodEndMs) || nowMs <= periodEndMs)) ||
+            inGracePeriod;
+        }
+      }
+    } catch {
+      // Fallback to user.plan when subscription table lookup is unavailable
+    }\n`;
       claimLines.push(
-        `        plan: "plan" in user && typeof user.plan === "string" ? user.plan : "free",`,
-        `        creemCustomerId: "creemCustomerId" in user && typeof user.creemCustomerId === "string" ? user.creemCustomerId : undefined,`,
+        `        plan: userPlan,`,
+        `        planId: userPlan,`,
+        `        creemCustomerId,`,
+        `        subscriptionStatus,`,
+        `        hasAccess,`,
+        `        accessExpiresAt,`,
+        `        inGracePeriod,`,
       );
     }
 
     pluginCalls.push(
-      `customSession(async ({ user, session }) => {\n    return {\n      user,\n      session: {\n        ...session,\n${claimLines.join("\n")}\n      },\n    };\n  })`
+      `customSession(async ({ user, session }) => {\n${paymentResolutionBlock}    return {\n      user,\n      session: {\n        ...session,\n${claimLines.join("\n")}\n      },\n    };\n  })`
     );
   }
 
@@ -402,7 +468,7 @@ export function generateAuthConfig(data: BetterAuthV16NodeData): string {
 import { betterAuth } from "better-auth";
 import { nextCookies } from "better-auth/next-js";
 ${adapterConfig.importStatement}
-${dbOrgMemberImportStr}${redisImportStr}${createMiddlewareImport}${pluginImportStr}${passkeyImportStr}${permissionsImportStr}const isNextBuildPhase = process.env.NEXT_PHASE === "phase-production-build";
+${dbOrgMemberImportStr}${redisImportStr}${createMiddlewareImport}${pluginImportStr}${passkeyImportStr}${creemImportStr}${permissionsImportStr}const isNextBuildPhase = process.env.NEXT_PHASE === "phase-production-build";
 const betterAuthSecret = process.env.BETTER_AUTH_SECRET?.trim();
 if (!betterAuthSecret && !isNextBuildPhase) {
   throw new Error("BETTER_AUTH_SECRET environment variable is required");

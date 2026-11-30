@@ -214,6 +214,7 @@ export function resolveConnectionSideEffects({
   if ((sType === "payments" && tType === "auth") || (sType === "auth" && tType === "payments")) {
     const paymentsNode = sType === "payments" ? sourceNode : targetNode;
     const authNode = sType === "auth" ? sourceNode : targetNode;
+    const capabilities = (paymentsNode.data?.capabilities as { portal?: boolean } | undefined) || {};
     nodePatches.push({
       nodeId: authNode.id,
       dataPatch: {
@@ -222,6 +223,16 @@ export function resolveConnectionSideEffects({
           apiKeyEnv: (paymentsNode.data?.apiKeyEnv as string | undefined) || "CREEM_API_KEY",
           webhookSecretEnv:
             (paymentsNode.data?.webhookSecretEnv as string | undefined) || "CREEM_WEBHOOK_SECRET",
+          integrationMode:
+            (paymentsNode.data?.integrationMode as "better_auth_plugin" | "standalone_sdk" | undefined) ||
+            "better_auth_plugin",
+          gracePeriodDays:
+            typeof paymentsNode.data?.gracePeriodDays === "number"
+              ? paymentsNode.data.gracePeriodDays
+              : 3,
+          enablePortal: capabilities.portal !== false,
+          defaultSuccessUrl:
+            (paymentsNode.data?.successUrl as string | undefined) || "/billing/success",
         },
       },
     });

@@ -202,8 +202,13 @@ export function resolveAuthSessionPaths(allNodes: BackendNode[] = []): Available
 
   if (authData?.paymentsPlugin) {
     addPath("plan", "string", "Active payment subscription plan");
+    addPath("planId", "string", "Active payment subscription plan ID");
     addPath("creemCustomerId", "string", "Payment processor customer ID");
     addPath("subscriptionStatus", "string", "Active subscription status");
+    addPath("hasAccess", "boolean", "Whether user currently has paid access");
+    addPath("accessExpiresAt", "string", "ISO timestamp when current billing access expires");
+    addPath("inGracePeriod", "boolean", "Whether user is inside past-due grace period");
+    addPath("creditsBalance", "number", "Current prepaid Creem customer credits balance");
   }
 
   return Array.from(pathMap.values());

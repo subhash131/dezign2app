@@ -33,6 +33,12 @@ export function generateAuthPackageJson(data: BetterAuthV16NodeData): string {
         ...(data.plugins?.includes("passkey")
           ? { "@better-auth/passkey": `^${semverVersion}` }
           : {}),
+        ...(data.paymentsPlugin
+          ? {
+              "@creem_io/better-auth": "^1.0.0",
+              "creem_io": "^1.0.0",
+            }
+          : {}),
         hono: "^4.0.0",
         "@hono/node-server": "^1.11.0",
         "better-sqlite3": "^12.0.0",
