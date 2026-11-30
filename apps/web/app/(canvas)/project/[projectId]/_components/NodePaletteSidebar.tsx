@@ -90,11 +90,10 @@ export function NodePaletteSidebar({
       <button
         type="button"
         onClick={onToggle}
-        className={`pointer-events-auto absolute top-3 left-3 z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sidebar/95 backdrop-blur-md border border-sidebar-border shadow-lg text-xs font-semibold text-sidebar-foreground hover:bg-sidebar-accent select-none group transition-all duration-300 ease-in-out ${
-          isOpen
-            ? "opacity-0 -translate-x-4 pointer-events-none scale-95"
-            : "opacity-100 translate-x-0 pointer-events-auto scale-100"
-        }`}
+        className={`pointer-events-auto absolute top-3 left-3 z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sidebar/95 backdrop-blur-md border border-sidebar-border shadow-lg text-xs font-semibold text-sidebar-foreground hover:bg-sidebar-accent select-none group transition-all duration-300 ease-in-out ${isOpen
+          ? "opacity-0 -translate-x-4 pointer-events-none scale-95"
+          : "opacity-100 translate-x-0 pointer-events-auto scale-100"
+          }`}
         title="Open Tools Palette"
       >
         <PanelLeft className="w-4 h-4 text-primary group-hover:scale-110 transition-transform" />
@@ -117,224 +116,223 @@ export function NodePaletteSidebar({
           right:
             "w-1.5 bg-sidebar-border hover:bg-primary cursor-col-resize transition-colors z-30 hover:w-2",
         }}
-        className={`h-full pointer-events-auto shrink-0 flex flex-col bg-sidebar border-r border-sidebar-border shadow-xl z-20 select-none font-sans overflow-hidden ${
-          isResizing
-            ? ""
-            : "transition-[width,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
-        } ${
-          isOpen ? "opacity-100" : "opacity-0 pointer-events-none border-r-0"
-        }`}
+        className={`h-full pointer-events-auto shrink-0 flex flex-col bg-sidebar border-r border-sidebar-border shadow-xl z-20 select-none font-sans overflow-hidden ${isResizing
+          ? ""
+          : "transition-[width,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+          } ${isOpen ? "opacity-100" : "opacity-0 pointer-events-none border-r-0"
+          }`}
       >
-          {/* Header */}
-          <div className="h-10 px-3 border-b border-sidebar-border flex items-center justify-between shrink-0 bg-sidebar-accent/20">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-semibold tracking-wide uppercase text-sidebar-foreground">
-                {view === "schema" ? "Schema Tools" : "Node Palette"}
-              </span>
-              <Badge variant="secondary" className="text-[9px] px-1.5 py-0">
-                BETA
-              </Badge>
-            </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-6 w-6 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded"
-              onClick={onToggle}
-              title="Collapse Sidebar"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </Button>
+        {/* Header */}
+        <div className="h-10 px-3 border-b border-sidebar-border flex items-center justify-between shrink-0 bg-sidebar-accent/20">
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs font-semibold tracking-wide uppercase text-sidebar-foreground">
+              {view === "schema" ? "Schema Tools" : "Node Palette"}
+            </span>
+            <Badge variant="secondary" className="text-[9px] px-1.5 py-0">
+              BETA
+            </Badge>
           </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded"
+            onClick={onToggle}
+            title="Collapse Sidebar"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </Button>
+        </div>
 
-          {/* Body */}
-          {view === "schema" ? (
-            <SchemaViewBody
-              nodes={nodes}
-              addNode={addNode}
-              getCenterPosition={getCenterPosition}
-            />
-          ) : (
-            <div className="flex-1 p-2.5 space-y-1.5 overflow-y-auto hide-scrollbar">
-              {/* COMPUTING */}
-              <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-1">
-                Computing
+        {/* Body */}
+        {view === "schema" ? (
+          <SchemaViewBody
+            nodes={nodes}
+            addNode={addNode}
+            getCenterPosition={getCenterPosition}
+          />
+        ) : (
+          <div className="flex-1 p-2.5 space-y-1.5 overflow-y-auto hide-scrollbar">
+            {/* COMPUTING */}
+            <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-1">
+              Computing
+            </div>
+            {/* WEB APP / CLIENT GROUP */}
+            <div className="flex flex-col gap-1.5 p-1.5 rounded-lg bg-sidebar-accent/20 border border-sidebar-border/60">
+              <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <Globe className="w-3 h-3 text-muted-foreground" />
+                Web App
               </div>
-              {/* WEB APP / CLIENT GROUP */}
-              <div className="flex flex-col gap-1.5 p-1.5 rounded-lg bg-sidebar-accent/20 border border-sidebar-border/60">
-                <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                  <Globe className="w-3 h-3 text-muted-foreground" />
-                  Web App
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                  onClick={() => handleAddGraphNode("webApp", "")}
-                >
-                  <Globe className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                  Web App
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                  onClick={() => handleAddGraphNode("webPage", "")}
-                >
-                  <Globe className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                  Web Page
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                  onClick={() => handleAddGraphNode("page_ref", "")}
-                >
-                  <Compass className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                  Page Ref
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                  onClick={() => handleAddGraphNode("auth", "")}
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                  Auth Node
-                </Button>
-                {/* Temporarily hidden: Creem Payments
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                  onClick={() => handleAddGraphNode("payments", "")}
-                >
-                  <CreditCard className="w-3.5 h-3.5 mr-2 text-emerald-500 shrink-0" />
-                  Creem Payments
-                </Button>
-                */}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                  onClick={() =>
-                    handleAddGraphNode("hook", "")
-                  }
-                >
-                  <Anchor className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                  React Hook
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                  onClick={() =>
-                    handleAddGraphNode("hook_ref", "")
-                  }
-                >
-                  <Anchor className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                  Hook Ref
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                  onClick={() =>
-                    handleAddGraphNode("state_store", "")
-                  }
-                >
-                  <Database className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                  State Store
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                  onClick={() =>
-                    handleAddGraphNode("browser_storage", "")
-                  }
-                >
-                  <HardDrive className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                  Browser Storage
-                </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+                onClick={() => handleAddGraphNode("webApp", "")}
+              >
+                <Globe className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+                Web App
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+                onClick={() => handleAddGraphNode("webPage", "")}
+              >
+                <Globe className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+                Web Page
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+                onClick={() => handleAddGraphNode("page_ref", "")}
+              >
+                <Compass className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+                Page Ref
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+                onClick={() => handleAddGraphNode("auth", "")}
+              >
+                <ShieldCheck className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+                Auth Node
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+                onClick={() => handleAddGraphNode("payments", "")}
+              >
+                <CreditCard className="w-3.5 h-3.5 mr-2 shrink-0" />
+                Creem Payments
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+                onClick={() =>
+                  handleAddGraphNode("hook", "")
+                }
+              >
+                <Anchor className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+                React Hook
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+                onClick={() =>
+                  handleAddGraphNode("hook_ref", "")
+                }
+              >
+                <Anchor className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+                Hook Ref
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+                onClick={() =>
+                  handleAddGraphNode("state_store", "")
+                }
+              >
+                <Database className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+                State Store
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+                onClick={() =>
+                  handleAddGraphNode("browser_storage", "")
+                }
+              >
+                <HardDrive className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+                Browser Storage
+              </Button>
+            </div>
+
+            {/* SERVICE & BACKEND GROUP */}
+            <div className="flex flex-col gap-1.5 p-1.5 rounded-lg bg-sidebar-accent/20 border border-sidebar-border/60">
+              <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <Server className="w-3 h-3 text-muted-foreground" />
+                Service & Backend
               </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+                onClick={() => handleAddGraphNode("service", "")}
+              >
+                <Server className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+                Service
+              </Button>
+            </div>
 
-              {/* SERVICE & BACKEND GROUP */}
-              <div className="flex flex-col gap-1.5 p-1.5 rounded-lg bg-sidebar-accent/20 border border-sidebar-border/60">
-                <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                  <Server className="w-3 h-3 text-muted-foreground" />
-                  Service & Backend
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                  onClick={() => handleAddGraphNode("service", "")}
-                >
-                  <Server className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                  Service
-                </Button>
-
-                {/* Clubbed Transformers */}
-                <div className="flex flex-col gap-1 p-1 rounded-md bg-sidebar-accent/30 border border-sidebar-border/40">
-                  <div className="px-1 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground/80 flex items-center gap-1.5">
-                    <Shuffle className="w-2.5 h-2.5 text-muted-foreground/80" />
-                    Transformers
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-7 shrink-0 w-full"
-                    onClick={() =>
-                      handleAddGraphNode("transformer", "")
-                    }
-                  >
-                    <Shuffle className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                    Transformer
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-7 shrink-0 w-full"
-                    onClick={() =>
-                      handleAddGraphNode("transformer_ref", "")
-                    }
-                  >
-                    <Shuffle className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                    Global Ref
-                  </Button>
-                </div>
-              </div>
-
-              {/* TYPES */}
-              <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-2 pb-0.5 border-t border-sidebar-border mt-1">
-                Types
+            {/* TRANSFORMERS (INDEPENDENT CUSTOM CODEBLOCK) */}
+            <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-2 pb-0.5 border-t border-sidebar-border mt-1">
+              Transformers
+            </div>
+            <div className="flex flex-col gap-1.5 p-1.5 rounded-lg bg-sidebar-accent/20 border border-sidebar-border/60">
+              <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <Shuffle className="w-3 h-3 text-muted-foreground" />
+                Custom Codeblock
               </div>
               <Button
                 variant="outline"
                 size="sm"
                 className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
                 onClick={() =>
-                  handleAddGraphNode("types", "")
+                  handleAddGraphNode("transformer", "")
                 }
               >
-                <Braces className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                Custom Types
+                <Shuffle className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+                Transformer
               </Button>
-
-              {/* MESSAGING */}
-              <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-2 pb-0.5 border-t border-sidebar-border mt-1">
-                Messaging
-              </div>
               <Button
                 variant="outline"
                 size="sm"
                 className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                onClick={() => handleAddGraphNode("kafka", "")}
+                onClick={() =>
+                  handleAddGraphNode("transformer_ref", "")
+                }
               >
-                <Waves className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                Kafka
+                <Shuffle className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+                Global Ref
               </Button>
-              {/* Temporarily hidden: Redis Streams
+            </div>
+
+            {/* TYPES */}
+            <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-2 pb-0.5 border-t border-sidebar-border mt-1">
+              Types
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+              onClick={() =>
+                handleAddGraphNode("types", "")
+              }
+            >
+              <Braces className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+              Custom Types
+            </Button>
+
+            {/* MESSAGING */}
+            <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-2 pb-0.5 border-t border-sidebar-border mt-1">
+              Messaging
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+              onClick={() => handleAddGraphNode("kafka", "")}
+            >
+              <Waves className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+              Kafka
+            </Button>
+            {/* Temporarily hidden: Redis Streams
               <Button
                 variant="outline"
                 size="sm"
@@ -348,94 +346,94 @@ export function NodePaletteSidebar({
               </Button>
               */}
 
-              {/* STORAGE */}
-              <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-2 pb-0.5 border-t border-sidebar-border mt-1">
-                Storage
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                onClick={() => handleAddGraphNode("db_ref", "")}
-              >
-                <Database className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                Database
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                onClick={() => handleAddGraphNode("redis-cache", "")}
-              >
-                <Database className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                Redis Cache
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                onClick={() =>
-                  handleAddGraphNode("storage", "")
-                }
-              >
-                <HardDrive className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                Storage Bucket
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                onClick={() =>
-                  handleAddGraphNode("storage_operation_ref", "")
-                }
-              >
-                <HardDrive className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                Storage Ref
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                onClick={() =>
-                  handleAddGraphNode("vector_db_ref", "")
-                }
-              >
-                <Database className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                Vector DB
-              </Button>
-
-              {/* EXTERNAL */}
-              <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-2 pb-0.5 border-t border-sidebar-border mt-1">
-                External
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                onClick={() => handleAddGraphNode("external", "")}
-              >
-                <Globe className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                External API
-              </Button>
-
-              {/* AI */}
-              <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-2 pb-0.5 border-t border-sidebar-border mt-1">
-                AI
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                onClick={() =>
-                  handleAddGraphNode("langgraph", "")
-                }
-              >
-                <Network className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-                LangGraph Agent
-              </Button>
+            {/* STORAGE */}
+            <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-2 pb-0.5 border-t border-sidebar-border mt-1">
+              Storage
             </div>
-          )}
-        </Resizable>
+            <Button
+              variant="outline"
+              size="sm"
+              className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+              onClick={() => handleAddGraphNode("db_ref", "")}
+            >
+              <Database className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+              Database
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+              onClick={() => handleAddGraphNode("redis-cache", "")}
+            >
+              <Database className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+              Redis Cache
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+              onClick={() =>
+                handleAddGraphNode("storage", "")
+              }
+            >
+              <HardDrive className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+              Storage Bucket
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+              onClick={() =>
+                handleAddGraphNode("storage_operation_ref", "")
+              }
+            >
+              <HardDrive className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+              Storage Ref
+            </Button>
+            {/* <Button
+              variant="outline"
+              size="sm"
+              className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+              onClick={() =>
+                handleAddGraphNode("vector_db_ref", "")
+              }
+            >
+              <Database className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+              Vector DB
+            </Button> */}
+
+            {/* EXTERNAL */}
+            <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-2 pb-0.5 border-t border-sidebar-border mt-1">
+              External
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+              onClick={() => handleAddGraphNode("external", "")}
+            >
+              <Globe className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+              External API
+            </Button>
+
+            {/* AI */}
+            <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-2 pb-0.5 border-t border-sidebar-border mt-1">
+              AI
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+              onClick={() =>
+                handleAddGraphNode("langgraph", "")
+              }
+            >
+              <Network className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+              LangGraph Agent
+            </Button>
+          </div>
+        )}
+      </Resizable>
     </>
   );
 }

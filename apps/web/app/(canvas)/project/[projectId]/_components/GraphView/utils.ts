@@ -341,12 +341,25 @@ function getRawGraphNodeData(
       ...baseData,
       label: label || "Creem Payments",
       provider: "creem",
+      integrationMode: "better_auth_plugin",
       apiKeyEnv: "CREEM_API_KEY",
       webhookSecretEnv: "CREEM_WEBHOOK_SECRET",
+      testModeEnv: "CREEM_TEST_MODE",
+      successUrl: "/billing/success",
+      gracePeriodDays: 3,
+      capabilities: {
+        portal: true,
+        subscriptionManagement: true,
+        transactions: true,
+        discounts: false,
+        licenses: false,
+        credits: false,
+        meters: false,
+      },
       plans: [
-        { id: "plan-free", name: "Free Tier", price: "$0", interval: "monthly" },
-        { id: "plan-pro", name: "Pro Plan", price: "$29", interval: "monthly" },
-        { id: "plan-enterprise", name: "Enterprise", price: "$199", interval: "monthly" },
+        { id: "plan-free", name: "Free Tier", price: "$0", billingType: "recurring", interval: "monthly" },
+        { id: "plan-pro", name: "Pro Plan", price: "$29", billingType: "recurring", interval: "monthly" },
+        { id: "plan-enterprise", name: "Enterprise", price: "$199", billingType: "recurring", interval: "monthly" },
       ],
     };
   }

@@ -998,11 +998,20 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
     if (paymentsNodes.length > 0) {
       for (const pay of paymentsNodes) {
         const payIdStr = includeNodeIds ? ` [Node ID: ${pay.id}]` : "";
-        lines.push(`### Payments: \`${pay.data.label}\`${payIdStr} (Provider: ${pay.data.provider || "Creem"})`);
+        const mode = pay.data.integrationMode || "better_auth_plugin";
+        lines.push(`### Payments: \`${pay.data.label}\`${payIdStr} (Provider: ${pay.data.provider || "Creem"}, Mode: ${mode})`);
+        const caps = pay.data.capabilities || {};
+        const enabledCaps = Object.entries(caps)
+          .filter(([, v]) => Boolean(v))
+          .map(([k]) => k);
+        if (enabledCaps.length > 0) {
+          lines.push(`- **Capabilities**: ${enabledCaps.join(", ")}`);
+        }
+        lines.push(`- **Published Claims**: hasAccess, accessExpiresAt, subscriptionStatus, planId, inGracePeriod${caps.credits ? ", creditsBalance" : ""}`);
         if (pay.data.plans && pay.data.plans.length > 0) {
           lines.push("- **Plans**:");
           for (const plan of pay.data.plans) {
-            lines.push(`  - \`${plan.name}\`: $${plan.price}/${plan.interval || "month"}`);
+            lines.push(`  - \`${plan.name}\` (\`${plan.id}\`): ${plan.price}/${plan.interval || "monthly"}${plan.creemProductId ? ` [${plan.creemProductId}]` : ""}`);
           }
         }
         lines.push("");

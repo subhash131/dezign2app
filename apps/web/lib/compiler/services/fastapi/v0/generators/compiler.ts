@@ -6,6 +6,7 @@ import { generateEventConsumersAndProducers } from "./eventGenerators";
 import { generateServerAndTestFiles } from "./serverAndTestGenerators";
 import { generateManifestFiles } from "./manifestGenerators";
 import { compileAuthNode } from "./authGenerator";
+import { injectFastApiPaymentsFiles } from "../../../../generators/servicePaymentsGenerator";
 
 export { compileAuthNode };
 
@@ -127,6 +128,9 @@ export function compileFastAPIService(
       endpoints,
     }),
   );
+
+  // 8. Creem.io payments integration (when wired directly to this service)
+  injectFastApiPaymentsFiles(files, node, allNodes, allEdges);
 
   return {
     serviceId: node.id,

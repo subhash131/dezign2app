@@ -16,8 +16,13 @@ export function generateAuthClient(options: BetterAuthClientOptions = {}): strin
       : ["adminClient", "organizationClient"];
 
   const hasPasskey = plugins.some((p) => p === "passkey" || p === "passkeyClient");
+  const hasCreem = plugins.some((p) => p === "creem" || p === "creemClient");
   const standardPlugins = plugins.filter(
-    (p) => p !== "passkey" && p !== "passkeyClient"
+    (p) =>
+      p !== "passkey" &&
+      p !== "passkeyClient" &&
+      p !== "creem" &&
+      p !== "creemClient"
   );
 
   const standardPluginImports =
@@ -26,6 +31,9 @@ export function generateAuthClient(options: BetterAuthClientOptions = {}): strin
       : "";
   const passkeyImport = hasPasskey
     ? `\nimport { passkeyClient } from "@better-auth/passkey/client";`
+    : "";
+  const creemImport = hasCreem
+    ? `\nimport { creemClient } from "@creem_io/better-auth/client";`
     : "";
 
   const permissionImports: string[] = [];
@@ -42,6 +50,7 @@ export function generateAuthClient(options: BetterAuthClientOptions = {}): strin
       return `    ${p}(),`;
     }),
     ...(hasPasskey ? ["    passkeyClient(),"] : []),
+    ...(hasCreem ? ["    creemClient(),"] : []),
   ];
 
   const permissionsImport =
@@ -54,7 +63,7 @@ export function generateAuthClient(options: BetterAuthClientOptions = {}): strin
       ? `\n  plugins: [\n${allPluginCalls.join("\n")}\n  ],`
       : "";
 
-  return `import { createAuthClient } from "better-auth/react";${standardPluginImports}${passkeyImport}${permissionsImport}
+  return `import { createAuthClient } from "better-auth/react";${standardPluginImports}${passkeyImport}${creemImport}${permissionsImport}
 
 const appUrl =
   typeof window !== "undefined"

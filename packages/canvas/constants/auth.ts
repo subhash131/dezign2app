@@ -295,6 +295,7 @@ export const SUBSCRIPTION_STATUSES = [
   "active",
   "trialing",
   "past_due",
+  "scheduled_cancel",
   "canceled",
   "expired",
   "unpaid",
@@ -305,6 +306,11 @@ export type SubscriptionStatusType = (typeof SUBSCRIPTION_STATUSES)[number];
 
 export const PAYMENTS_TABLE_NAMES = {
   SUBSCRIPTION: "subscription",
+  WEBHOOK_EVENT: "webhook_event",
+  ORDER: "payment_order",
+  LICENSE: "license",
+  CREDIT_ACCOUNT: "credit_account",
+  CREDIT_LEDGER: "credit_ledger",
 } as const;
 
 export const PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION: PaymentsTableDefinition = {
@@ -317,11 +323,17 @@ export const PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION: PaymentsTableDefinition = {
     { name: "userId", type: DB_COLUMN_TYPES.UUID, isForeignKey: true, references: { table: "user", column: "id" }, isNotNull: true },
     { name: "creemSubscriptionId", type: DB_COLUMN_TYPES.TEXT, isUnique: true, isNotNull: true },
     { name: "creemCustomerId", type: DB_COLUMN_TYPES.TEXT },
-    { name: "plan", type: DB_COLUMN_TYPES.TEXT, isNotNull: true, },
+    { name: "productId", type: DB_COLUMN_TYPES.TEXT },
+    { name: "plan", type: DB_COLUMN_TYPES.TEXT, isNotNull: true },
     { name: "status", type: DB_COLUMN_TYPES.TEXT, isNotNull: true },
+    { name: "units", type: DB_COLUMN_TYPES.INTEGER },
     { name: "currentPeriodStart", type: DB_COLUMN_TYPES.TIMESTAMPTZ },
     { name: "currentPeriodEnd", type: DB_COLUMN_TYPES.TIMESTAMPTZ },
+    { name: "trialEnd", type: DB_COLUMN_TYPES.TIMESTAMPTZ },
+    { name: "gracePeriodEndsAt", type: DB_COLUMN_TYPES.TIMESTAMPTZ },
     { name: "cancelAtPeriodEnd", type: DB_COLUMN_TYPES.BOOLEAN },
+    { name: "createdAt", type: DB_COLUMN_TYPES.TIMESTAMPTZ },
+    { name: "updatedAt", type: DB_COLUMN_TYPES.TIMESTAMPTZ },
   ],
   defaultIndexes: [
     { name: "idx_subscription_userId", columns: "userId" },
@@ -330,8 +342,115 @@ export const PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION: PaymentsTableDefinition = {
   ],
 };
 
-export const PAYMENTS_INTERVALS = ["monthly", "yearly"] as const;
+export const PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION: PaymentsTableDefinition = {
+  key: "webhookEventEntityId",
+  name: "webhook_event",
+  category: "payments",
+  description: "Idempotent Creem webhook delivery log keyed by event.id to prevent duplicate processing.",
+  defaultColumns: [
+    { name: "id", type: DB_COLUMN_TYPES.UUID, isPrimaryKey: true, isNotNull: true },
+    { name: "creemEventId", type: DB_COLUMN_TYPES.TEXT, isUnique: true, isNotNull: true },
+    { name: "eventType", type: DB_COLUMN_TYPES.TEXT, isNotNull: true },
+    { name: "status", type: DB_COLUMN_TYPES.TEXT, isNotNull: true },
+    { name: "processedAt", type: DB_COLUMN_TYPES.TIMESTAMPTZ },
+  ],
+  defaultIndexes: [
+    { name: "idx_webhook_event_creemEventId", columns: "creemEventId", isUnique: true },
+  ],
+};
+
+export const PAYMENTS_ORDER_TABLE_DEFINITION: PaymentsTableDefinition = {
+  key: "paymentOrderEntityId",
+  name: "payment_order",
+  category: "payments",
+  description: "Creem one-time orders, subscription invoices, refunds, and disputes.",
+  defaultColumns: [
+    { name: "id", type: DB_COLUMN_TYPES.UUID, isPrimaryKey: true, isNotNull: true },
+    { name: "userId", type: DB_COLUMN_TYPES.UUID, isForeignKey: true, references: { table: "user", column: "id" } },
+    { name: "creemOrderId", type: DB_COLUMN_TYPES.TEXT, isUnique: true, isNotNull: true },
+    { name: "creemTransactionId", type: DB_COLUMN_TYPES.TEXT },
+    { name: "creemCustomerId", type: DB_COLUMN_TYPES.TEXT },
+    { name: "productId", type: DB_COLUMN_TYPES.TEXT },
+    { name: "amount", type: DB_COLUMN_TYPES.INTEGER },
+    { name: "currency", type: DB_COLUMN_TYPES.TEXT },
+    { name: "type", type: DB_COLUMN_TYPES.TEXT },
+    { name: "status", type: DB_COLUMN_TYPES.TEXT, isNotNull: true },
+    { name: "createdAt", type: DB_COLUMN_TYPES.TIMESTAMPTZ },
+  ],
+  defaultIndexes: [
+    { name: "idx_payment_order_userId", columns: "userId" },
+    { name: "idx_payment_order_creemOrderId", columns: "creemOrderId", isUnique: true },
+  ],
+};
+
+export const PAYMENTS_LICENSE_TABLE_DEFINITION: PaymentsTableDefinition = {
+  key: "licenseEntityId",
+  name: "license",
+  category: "payments",
+  description: "Creem software license keys, activation counts, instance bindings, and expiry.",
+  defaultColumns: [
+    { name: "id", type: DB_COLUMN_TYPES.UUID, isPrimaryKey: true, isNotNull: true },
+    { name: "userId", type: DB_COLUMN_TYPES.UUID, isForeignKey: true, references: { table: "user", column: "id" } },
+    { name: "orderId", type: DB_COLUMN_TYPES.TEXT },
+    { name: "creemLicenseKey", type: DB_COLUMN_TYPES.TEXT, isUnique: true, isNotNull: true },
+    { name: "instanceId", type: DB_COLUMN_TYPES.TEXT },
+    { name: "instanceName", type: DB_COLUMN_TYPES.TEXT },
+    { name: "status", type: DB_COLUMN_TYPES.TEXT, isNotNull: true },
+    { name: "activationCount", type: DB_COLUMN_TYPES.INTEGER },
+    { name: "activationLimit", type: DB_COLUMN_TYPES.INTEGER },
+    { name: "expiresAt", type: DB_COLUMN_TYPES.TIMESTAMPTZ },
+    { name: "createdAt", type: DB_COLUMN_TYPES.TIMESTAMPTZ },
+  ],
+  defaultIndexes: [
+    { name: "idx_license_userId", columns: "userId" },
+    { name: "idx_license_creemLicenseKey", columns: "creemLicenseKey", isUnique: true },
+  ],
+};
+
+export const PAYMENTS_CREDIT_ACCOUNT_TABLE_DEFINITION: PaymentsTableDefinition = {
+  key: "creditAccountEntityId",
+  name: "credit_account",
+  category: "payments",
+  description: "Prepaid customer credit balances synchronized with Creem Customer Credits.",
+  defaultColumns: [
+    { name: "id", type: DB_COLUMN_TYPES.UUID, isPrimaryKey: true, isNotNull: true },
+    { name: "userId", type: DB_COLUMN_TYPES.UUID, isForeignKey: true, references: { table: "user", column: "id" }, isUnique: true, isNotNull: true },
+    { name: "creemCreditAccountId", type: DB_COLUMN_TYPES.TEXT },
+    { name: "balance", type: DB_COLUMN_TYPES.INTEGER, isNotNull: true },
+    { name: "unitLabel", type: DB_COLUMN_TYPES.TEXT },
+    { name: "updatedAt", type: DB_COLUMN_TYPES.TIMESTAMPTZ },
+  ],
+  defaultIndexes: [
+    { name: "idx_credit_account_userId", columns: "userId", isUnique: true },
+  ],
+};
+
+export const PAYMENTS_CREDIT_LEDGER_TABLE_DEFINITION: PaymentsTableDefinition = {
+  key: "creditLedgerEntityId",
+  name: "credit_ledger",
+  category: "payments",
+  description: "Immutable credit grant and consumption audit ledger.",
+  defaultColumns: [
+    { name: "id", type: DB_COLUMN_TYPES.UUID, isPrimaryKey: true, isNotNull: true },
+    { name: "userId", type: DB_COLUMN_TYPES.UUID, isForeignKey: true, references: { table: "user", column: "id" }, isNotNull: true },
+    { name: "amount", type: DB_COLUMN_TYPES.INTEGER, isNotNull: true },
+    { name: "type", type: DB_COLUMN_TYPES.TEXT, isNotNull: true },
+    { name: "reference", type: DB_COLUMN_TYPES.TEXT },
+    { name: "createdAt", type: DB_COLUMN_TYPES.TIMESTAMPTZ },
+  ],
+  defaultIndexes: [
+    { name: "idx_credit_ledger_userId", columns: "userId" },
+  ],
+};
+
+export const PAYMENTS_INTERVALS = ["monthly", "quarterly", "semiannual", "yearly", "once"] as const;
 export type PaymentsIntervalType = (typeof PAYMENTS_INTERVALS)[number];
+
+export const PAYMENTS_BILLING_TYPES = ["recurring", "onetime"] as const;
+export type PaymentsBillingType = (typeof PAYMENTS_BILLING_TYPES)[number];
+
+export const PAYMENTS_INTEGRATION_MODES = ["better_auth_plugin", "standalone_sdk"] as const;
+export type PaymentsIntegrationMode = (typeof PAYMENTS_INTEGRATION_MODES)[number];
 
 export const PAYMENT_PROVIDER_OPTIONS = [
   { value: "creem", label: "Creem" },
