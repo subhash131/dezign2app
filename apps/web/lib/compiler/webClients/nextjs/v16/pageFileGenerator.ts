@@ -1,4 +1,9 @@
+import {
+  AUTH_FRAMEWORK_BETTER_AUTH,
+  DEFAULT_AUTH_FRAMEWORK,
+} from "@workspace/canvas";
 import { BackendNode, BackendEdge, Parameter } from "@/types/canvas";
+import { buildNextjsServerGuardBlock } from "./layoutGenerators";
 import { Endpoint, UIEventItem, PageSection, CompiledFile, JSONValue } from "@workspace/canvas/types";
 import { PageInfo } from "./types";
 import { resolveLinkedEndpoint, resolveActionStepEndpointLink, resolvePageRefLink } from "./endpointResolver";
@@ -1105,6 +1110,33 @@ export function generatePageAndComponentFiles({
     const ssrMountEvent = pageLoadEvents.find((e) => e.mountConfig?.strategy === "ssr");
     const isSsrMount = Boolean(ssrMountEvent);
 
+    const isBetterAuthConnected =
+      Boolean(effectiveAuthNode) &&
+      (effectiveAuthNode?.data?.framework || DEFAULT_AUTH_FRAMEWORK) === AUTH_FRAMEWORK_BETTER_AUTH;
+    const isProtectedServerGuardedPage =
+      isBetterAuthConnected &&
+      !isAuthPage(pageMeta, effectiveAuthNode?.data) &&
+      Boolean(pageMeta.accessType && pageMeta.accessType !== "public");
+
+    const authRedirects = effectiveAuthNode?.data?.redirects;
+    const pageFailRedirect =
+      pageMeta.redirectTo || authRedirects?.signInPageUrl || "/login";
+    const pageRoleRedirect =
+      pageMeta.redirectTo || authRedirects?.unauthorizedUrl || "/unauthorized";
+    const pagePlanRedirect =
+      pageMeta.redirectTo || authRedirects?.pricingUrl || "/pricing";
+
+    const pageGuardBlock = isProtectedServerGuardedPage
+      ? buildNextjsServerGuardBlock({
+          allowedUserRoles: pageMeta.allowedRoles || [],
+          allowedOrgRoles: pageMeta.allowedOrgRoles || [],
+          requiredPlans: pageMeta.requiredPlans || [],
+          failRedirect: pageFailRedirect,
+          roleRedirect: pageRoleRedirect,
+          planRedirect: pagePlanRedirect,
+        })
+      : "";
+
     let pageCode = "";
     if (isSsrMount) {
       const clientComponentName = `${pageMeta.componentName}Client`;
@@ -1165,7 +1197,7 @@ export function generatePageAndComponentFiles({
         pageCode = `import React from "react";
 import ${clientComponentName} from "./_components/${clientComponentName}";
 ${pageLoadDataTypeDecl ? `${pageLoadDataTypeDecl}\n` : ""}${serverJsonValueDecl}export default async function ${pageMeta.componentName}() {
-  let initialData: ${pageLoadDataType} = null;
+${pageGuardBlock ? `${pageGuardBlock}\n\n` : ""}  let initialData: ${pageLoadDataType} = null;
   let initialError: string | null = null;
 
   try {
@@ -1195,12 +1227,56 @@ ${pageLoadDataTypeDecl ? `${pageLoadDataTypeDecl}\n` : ""}${serverJsonValueDecl}
 import ${clientComponentName} from "./_components/${clientComponentName}";
 
 export default async function ${pageMeta.componentName}() {
-  return (
+${pageGuardBlock ? `${pageGuardBlock}\n\n` : ""}  return (
     <${clientComponentName} initialData={null} initialError={null} />
   );
 }
 `;
       }
+    } else if (isProtectedServerGuardedPage) {
+      // Split protected non-SSR pages into a Server Component guard wrapper + Client Component view
+      // so Tier 2 auth/role checks run directly at the page boundary per Next.js 16 guidance.
+      const clientComponentName = `${pageMeta.componentName}Client`;
+      const clientComponentFilePath = pageMeta.isRoot
+        ? `app/${groupFolder}/_components/${clientComponentName}.tsx`
+        : `app/${groupFolder}/${pageMeta.slug}/_components/${clientComponentName}.tsx`;
+
+      const clientViewCode = generatePageCode(
+        pageMeta,
+        pageLoadFetchStatements,
+        sectionsMeta,
+        effectiveAuthNode?.data,
+        pageLoadDataType,
+        pageLoadDataTypeDecl,
+        unmountCleanupsList.join("\n      "),
+        pageStoreImports,
+        lifecycleEffectsJsx,
+        hasParamWatcher,
+        false,
+        clientComponentName,
+      );
+
+      pageFiles.push({
+        filename: clientComponentFilePath,
+        language: "typescript",
+        content: clientViewCode,
+      });
+
+      pageCode = `import React from "react";
+import ${clientComponentName} from "./_components/${clientComponentName}";
+
+/**
+ * Next.js Protected Page (Server Component Boundary)
+ * Tier 2 Validation: enforces session and role/orgRole/plan per navigation.
+ */
+export default async function ${pageMeta.componentName}() {
+${pageGuardBlock}
+
+  return (
+    <${clientComponentName} />
+  );
+}
+`;
     } else {
       pageCode = generatePageCode(
         pageMeta,

@@ -1342,6 +1342,15 @@ describe("compileNextjsV16WebClient - Configuration-Driven Output", () => {
     expect(adminLayout).toBeDefined();
     expect(adminLayout?.content).toContain("AdminLayout");
     expect(adminLayout?.content).toContain('await requireSession("/unauthorized")');
+    expect(adminLayout?.content).toContain('await requireOrgRole(["admin"], "/unauthorized")');
+
+    // Verify lib/auth/require-org-role.ts resolves active member org role without unsafe casts
+    const orgRoleHelper = result.files.find(
+      (f: CompiledFile) => f.filename === "lib/auth/require-org-role.ts",
+    );
+    expect(orgRoleHelper?.content).toContain("auth.api.getActiveMember");
+    expect(orgRoleHelper?.content).not.toMatch(/\bas\s+[A-Za-z_]/);
+    expect(orgRoleHelper?.content).not.toMatch(/:\s*(any|unknown)\b/);
 
     // 2. Verify Page placement inside nested route group folders
     const dashboardPageFile = result.files.find(
@@ -1368,6 +1377,170 @@ describe("compileNextjsV16WebClient - Configuration-Driven Output", () => {
     expect(proxyFile?.content).toContain('path: "/team"');
     expect(proxyFile?.content).toContain('requiredPlans: ["active"]');
     expect(proxyFile?.content).toContain('allowedOrgRoles: ["admin"]');
+  });
+
+  it("enforces both Global User Role (role) and Organization Role (orgRole) in zone layout and proxy rules", () => {
+    const dualRoleWebApp: BackendNode = {
+      id: "web-app-dual-roles",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "DualRoleApp",
+        appSlug: "dual-role-app",
+        zones: [
+          {
+            id: "zone-billing-ops",
+            name: "Billing Ops",
+            handleId: "billing-ops-in",
+            accessType: "protected",
+            rule: {
+              id: "rule-billing-ops",
+              scope: "zone",
+              conditions: {
+                kind: "group",
+                op: "AND",
+                children: [
+                  { kind: "leaf", condition: { type: "auth", op: "signedIn" } },
+                  {
+                    kind: "leaf",
+                    condition: {
+                      type: "customClaim",
+                      key: "role",
+                      op: "in",
+                      values: ["editor", "admin"],
+                    },
+                  },
+                  {
+                    kind: "leaf",
+                    condition: {
+                      type: "orgRole",
+                      op: "in",
+                      values: ["owner", "billing_manager"],
+                    },
+                  },
+                ],
+              },
+              redirects: { "wrong-role": "/unauthorized", default: "/unauthorized" },
+            },
+          },
+        ],
+      },
+      fractionalIndex: "a0",
+    };
+
+    const billingPage: BackendNode = {
+      id: "page-billing",
+      type: "webPage",
+      position: { x: 100, y: 0 },
+      data: { label: "billing" },
+      fractionalIndex: "a1",
+    };
+
+    const authNode: BackendNode = {
+      id: "node-auth-dual",
+      type: "auth",
+      position: { x: -200, y: 0 },
+      data: { label: "Auth Server", framework: "better_auth" },
+      fractionalIndex: "a00",
+    };
+
+    const result = compileNextjsV16WebClient(
+      [billingPage],
+      [],
+      [],
+      [authNode, dualRoleWebApp, billingPage],
+      [
+        {
+          id: "e-auth",
+          source: "node-auth-dual",
+          target: "web-app-dual-roles",
+          type: "connection",
+          fractionalIndex: "e0",
+        },
+        {
+          id: "e-zone-billing",
+          source: "web-app-dual-roles",
+          sourceHandle: "billing-ops-in",
+          target: "page-billing",
+          targetHandle: "page-in",
+          type: "connection",
+          fractionalIndex: "e1",
+        },
+      ],
+      "DualRoleApp",
+      [],
+      "dual-role-app",
+      dualRoleWebApp,
+    );
+
+    const layoutFile = result.files.find(
+      (f: CompiledFile) => f.filename === "app/(billing-ops)/layout.tsx",
+    );
+    expect(layoutFile).toBeDefined();
+    expect(layoutFile?.content).toContain('await requireRole(["editor","admin"], "/unauthorized")');
+    expect(layoutFile?.content).toContain('await requireOrgRole(["owner","billing_manager"], "/unauthorized")');
+
+    // Protected page.tsx enforces Tier 2 checks at the page boundary per Next.js 16 guidance
+    const billingPageFile = result.files.find(
+      (f: CompiledFile) => f.filename === "app/(billing-ops)/billing/page.tsx",
+    );
+    const billingClientFile = result.files.find(
+      (f: CompiledFile) => f.filename === "app/(billing-ops)/billing/_components/BillingPageClient.tsx",
+    );
+    expect(billingPageFile).toBeDefined();
+    expect(billingPageFile?.content).not.toContain('"use client"');
+    expect(billingPageFile?.content).toContain('await requireSession("/unauthorized")');
+    expect(billingPageFile?.content).toContain('await requireRole(["editor","admin"], "/unauthorized")');
+    expect(billingPageFile?.content).toContain('await requireOrgRole(["owner","billing_manager"], "/unauthorized")');
+    expect(billingClientFile).toBeDefined();
+
+    const proxyFile = result.files.find(
+      (f: CompiledFile) => f.filename === "proxy.ts" || f.filename === "middleware.ts",
+    );
+    expect(proxyFile?.content).toContain('allowedRoles: ["editor","admin"]');
+    expect(proxyFile?.content).toContain('allowedOrgRoles: ["owner","billing_manager"]');
+
+    // Non-Better-Auth providers must NOT emit Better Auth cookies/session helpers
+    const externalIdpAuthNode: BackendNode = {
+      ...authNode,
+      data: {
+        ...authNode.data,
+        framework: "oidc" as BackendNode["data"]["framework"],
+      },
+    };
+    const extResult = compileNextjsV16WebClient(
+      [billingPage],
+      [],
+      [],
+      [externalIdpAuthNode, dualRoleWebApp, billingPage],
+      [
+        {
+          id: "e-auth",
+          source: "node-auth-dual",
+          target: "web-app-dual-roles",
+          type: "connection",
+          fractionalIndex: "e0",
+        },
+        {
+          id: "e-zone-billing",
+          source: "web-app-dual-roles",
+          sourceHandle: "billing-ops-in",
+          target: "page-billing",
+          targetHandle: "page-in",
+          type: "connection",
+          fractionalIndex: "e1",
+        },
+      ],
+      "DualRoleApp",
+      [],
+      "dual-role-app",
+      dualRoleWebApp,
+    );
+    const extProxy = extResult.files.find(
+      (f: CompiledFile) => f.filename === "proxy.ts" || f.filename === "middleware.ts",
+    );
+    expect(extProxy?.content).not.toContain("better-auth/cookies");
+    expect(extResult.files.some((f: CompiledFile) => f.filename === "lib/auth/require-session.ts")).toBe(false);
   });
 
   it("renders red asterisk and HTML5 required attribute for required headers in interactive form", () => {

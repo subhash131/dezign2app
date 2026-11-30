@@ -7,7 +7,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { ConditionPrimitive, SessionClaimConfig } from "@workspace/canvas";
+import {
+  AUTH_FRAMEWORK_BETTER_AUTH,
+  ConditionPrimitive,
+  DEFAULT_AUTH_FRAMEWORK,
+  SessionClaimConfig,
+  resolveAuthRoles,
+} from "@workspace/canvas";
 import { BackendNode } from "@/types/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import {
@@ -24,6 +30,7 @@ interface ConditionCardProps {
   idx: number;
   leaf: ConditionPrimitive;
   authClaims: SessionClaimConfig[];
+  authNode?: BackendNode | null;
   allNodes: BackendNode[];
   onRemoveCondition: (index: number) => void;
   onUpdateCondition?: (index: number, condition: ConditionPrimitive) => void;
@@ -37,6 +44,7 @@ export const ConditionCard: React.FC<ConditionCardProps> = ({
   idx,
   leaf,
   authClaims,
+  authNode,
   allNodes,
   onRemoveCondition,
   onUpdateCondition,
@@ -52,7 +60,16 @@ export const ConditionCard: React.FC<ConditionCardProps> = ({
   const values = getLeafValues(leaf);
   const singleVal = getLeafSingleVal(leaf);
 
+  const isRoleCondition = currentClaimKey === "orgRole" || currentClaimKey === "role";
   const colInfo = getClaimColumnInfo(currentClaimKey, authClaims, allNodes);
+  const { userRoles, orgRoles } = resolveAuthRoles(authNode?.data);
+  const isBetterAuth =
+    (authNode?.data?.framework || DEFAULT_AUTH_FRAMEWORK) === AUTH_FRAMEWORK_BETTER_AUTH;
+  const authPlugins = authNode?.data?.plugins || ["bearer", "admin", "organization", "jwt"];
+  const hasOrgPlugin =
+    isBetterAuth &&
+    authNode?.data?.organization?.enabled !== false &&
+    (authPlugins.includes("organization") || Boolean(authNode?.data?.organization?.enabled));
 
   const isListOp = normalizedOp === "in" || normalizedOp === "notIn";
   const isSingleValOp = normalizedOp === "eq" || normalizedOp === "neq";
@@ -61,6 +78,7 @@ export const ConditionCard: React.FC<ConditionCardProps> = ({
     !isAuth &&
     currentClaimKey !== "org" &&
     currentClaimKey !== "access" &&
+    !isRoleCondition &&
     authClaims.length > 0 &&
     !authClaims.some((c) => c.key === currentClaimKey);
 
@@ -106,17 +124,33 @@ export const ConditionCard: React.FC<ConditionCardProps> = ({
         </button>
       </div>
 
-      {/* Schema Info Badge if mapped to Database Table Column */}
+      {/* Schema Info Badge if mapped to Auth RBAC or Database Table Column */}
       {!isAuth && (
         <div className="flex items-center gap-1.5 text-[10px] font-mono text-muted-foreground">
-          <Database className="w-3 h-3 text-amber-500 shrink-0" />
-          <span>
-            DB Column:{" "}
-            <strong className="text-foreground">
-              {colInfo.entityName ? `${colInfo.entityName}.${colInfo.columnName}` : colInfo.columnName}
-            </strong>{" "}
-            ({colInfo.dataType.toUpperCase()})
-          </span>
+          {isRoleCondition ? (
+            <>
+              <Key className="w-3 h-3 text-indigo-400 shrink-0" />
+              <span>
+                AuthNode RBAC:{" "}
+                <strong className="text-foreground">
+                  {currentClaimKey === "orgRole"
+                    ? `${orgRoles.length} org roles`
+                    : `${userRoles.length} user roles`}
+                </strong>
+              </span>
+            </>
+          ) : (
+            <>
+              <Database className="w-3 h-3 text-amber-500 shrink-0" />
+              <span>
+                DB Column:{" "}
+                <strong className="text-foreground">
+                  {colInfo.entityName ? `${colInfo.entityName}.${colInfo.columnName}` : colInfo.columnName}
+                </strong>{" "}
+                ({colInfo.dataType.toUpperCase()})
+              </span>
+            </>
+          )}
         </div>
       )}
 
@@ -168,20 +202,34 @@ export const ConditionCard: React.FC<ConditionCardProps> = ({
                   <SelectValue placeholder="Select claim..." />
                 </SelectTrigger>
                 <SelectContent className="font-mono">
-                  {authClaims.length > 0 && (
+                  <div className="px-2 py-1 text-[10px] font-semibold text-indigo-400 uppercase border-b border-border">
+                    Built-in Auth Roles
+                  </div>
+                  <SelectItem value="role" className="text-xs font-mono">
+                    role (Global User Role)
+                  </SelectItem>
+                  {(hasOrgPlugin || currentClaimKey === "orgRole") && (
+                    <SelectItem value="orgRole" className="text-xs font-mono">
+                      orgRole (Organization Role)
+                    </SelectItem>
+                  )}
+
+                  {authClaims.some((c) => c.key !== "role" && c.key !== "orgRole") && (
                     <>
-                      <div className="px-2 py-1 text-[10px] font-semibold text-indigo-400 uppercase border-b border-border">
+                      <div className="px-2 py-1 text-[10px] font-semibold text-indigo-400 uppercase border-b border-border mt-1">
                         Configured Auth Claims
                       </div>
-                      {authClaims.map((claim) => (
-                        <SelectItem
-                          key={`claim-sel-${claim.key}`}
-                          value={claim.key}
-                          className="text-xs font-mono"
-                        >
-                          {claim.key || claim.targetValue}
-                        </SelectItem>
-                      ))}
+                      {authClaims
+                        .filter((c) => c.key !== "role" && c.key !== "orgRole")
+                        .map((claim) => (
+                          <SelectItem
+                            key={`claim-sel-${claim.key}`}
+                            value={claim.key}
+                            className="text-xs font-mono"
+                          >
+                            {claim.key || claim.targetValue}
+                          </SelectItem>
+                        ))}
                     </>
                   )}
 
@@ -236,6 +284,8 @@ export const ConditionCard: React.FC<ConditionCardProps> = ({
           <ConditionValuesControl
             idx={idx}
             leaf={leaf}
+            claimKey={currentClaimKey}
+            authNode={authNode}
             colInfo={colInfo}
             isListOp={isListOp}
             isSingleValOp={isSingleValOp}

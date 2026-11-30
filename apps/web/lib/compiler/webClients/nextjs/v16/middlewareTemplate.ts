@@ -1,5 +1,10 @@
 import { PageInfo } from "./types";
-import { BackendNodeData, arePageRoutesEqual } from "@workspace/canvas";
+import {
+  AUTH_FRAMEWORK_BETTER_AUTH,
+  BackendNodeData,
+  DEFAULT_AUTH_FRAMEWORK,
+  arePageRoutesEqual,
+} from "@workspace/canvas";
 
 /**
  * Generates Next.js 16 proxy.ts for route protection (replaces deprecated middleware.ts)
@@ -53,6 +58,9 @@ export const config = {
 `;
   }
 
+  const isBetterAuth =
+    (authNodeData.framework || DEFAULT_AUTH_FRAMEWORK) === AUTH_FRAMEWORK_BETTER_AUTH;
+
   const routeRules = protectedPages.map((p) => {
     const route = p.routePath;
     const accessType = p.accessType;
@@ -79,8 +87,17 @@ export const config = {
   }`;
   });
 
-  return `import { getSessionCookie } from "better-auth/cookies";
-import { NextRequest, NextResponse } from "next/server";
+  const sessionCookieImport = isBetterAuth
+    ? `import { getSessionCookie } from "better-auth/cookies";\n`
+    : "";
+  const sessionCookieCheck = isBetterAuth
+    ? `  const sessionCookie = getSessionCookie(request);`
+    : `  // Provider-agnostic session cookie check for non-Better-Auth IdPs\n  const sessionCookie = request.cookies.get("session")?.value || request.cookies.get("access_token")?.value;`;
+  const proxyTierComment = isBetterAuth
+    ? "  // Tier 1 Optimistic Check using Better Auth cookie helper"
+    : "  // Tier 1 Optimistic Check for generic auth session cookie";
+
+  return `${sessionCookieImport}import { NextRequest, NextResponse } from "next/server";
 
 interface RouteRule {
   path: string;
@@ -104,7 +121,7 @@ const DEFAULT_AUTH_REDIRECT = ${JSON.stringify(signInRedirectUrl)};
  */
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const sessionCookie = getSessionCookie(request);
+${sessionCookieCheck}
 
   // Note: Session DB record verification is handled dynamically by page components and requireSession helper
   // to avoid redirect loops when a session cookie exists but the user record in the DB has been deleted/invalidated.
@@ -117,7 +134,7 @@ export function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // Tier 1 Optimistic Check using Better Auth cookie helper
+${proxyTierComment}
   if (!sessionCookie) {
     const loginUrl = new URL(${JSON.stringify(signInPageUrl)}, request.url);
     loginUrl.searchParams.set("redirect", pathname);
