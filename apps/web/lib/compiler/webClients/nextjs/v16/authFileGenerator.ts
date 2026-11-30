@@ -1,5 +1,10 @@
 import { BackendNode, BackendEdge, SimulationTestCase } from "@/types/canvas";
-import { DEFAULT_BETTER_AUTH_VERSION, arePageRoutesEqual } from "@workspace/canvas";
+import {
+  AUTH_FRAMEWORK_BETTER_AUTH,
+  DEFAULT_AUTH_FRAMEWORK,
+  DEFAULT_BETTER_AUTH_VERSION,
+  arePageRoutesEqual,
+} from "@workspace/canvas";
 import { Endpoint, AnyMessagingResource, CompiledFile } from "@workspace/canvas/types";
 import { PageInfo } from "./types";
 import { compileAuth } from "../../../compileAuth";
@@ -219,8 +224,11 @@ export function generateAuthFilesAndDependencies({
   allEdges = [],
   testCases = [],
 }: GenerateAuthFilesParams): void {
-  // Generate Better Auth server files and SDK ONLY when an AuthNode is connected
-  if (authNode) {
+  // Generate Better Auth server files and SDK ONLY when an AuthNode uses Better Auth
+  const isBetterAuth =
+    Boolean(authNode) &&
+    (authNode?.data?.framework || DEFAULT_AUTH_FRAMEWORK) === AUTH_FRAMEWORK_BETTER_AUTH;
+  if (authNode && isBetterAuth) {
     const authPort = String(authNode.data?.port || "3000");
     const authBaseUrl = authNode.data?.baseUrl || `http://localhost:${authPort}`;
     const compiledAuth = compileAuth(authNode, endpoints, events, allNodes, allEdges, testCases);
@@ -450,13 +458,43 @@ export async function requireRole(allowedRoles: string[], redirectTo: string = "
 `,
     });
 
+    const hasOrgPlugin =
+      authNode.data?.organization?.enabled !== false &&
+      (enabledPlugins.includes("organization") || Boolean(authNode.data?.organization?.enabled));
+    const orgRoleActiveMemberImports = hasOrgPlugin
+      ? `import { headers } from "next/headers";\nimport { auth } from "@/lib/auth";\n`
+      : "";
+    const orgRoleActiveMemberLookup = hasOrgPlugin
+      ? `
+  const activeOrgId =
+    "activeOrganizationId" in session.session && typeof session.session.activeOrganizationId === "string"
+      ? session.session.activeOrganizationId
+      : undefined;
+  if (activeOrgId) {
+    try {
+      const activeMember = await auth.api.getActiveMember({
+        headers: await headers(),
+      });
+      if (activeMember && typeof activeMember.role === "string") {
+        return activeMember.role;
+      }
+    } catch {
+      // Active member lookup may fail when no active organization is set
+    }
+  }`
+      : "";
+
     files.push({
       filename: "lib/auth/require-org-role.ts",
       language: "typescript",
-      content: `import { requireSession } from "./require-session";
+      content: `${orgRoleActiveMemberImports}import { requireSession } from "./require-session";
 import { redirect } from "next/navigation";
 
-export async function requireOrgRole(allowedOrgRoles: string[], redirectTo: string = "${defaultUnauthorized}") {
+/**
+ * Resolves the signed-in user's active organization role from session claims
+ * or Better Auth's active member API.
+ */
+export async function getActiveOrgRole(): Promise<string | undefined> {
   const session = await requireSession();
   const sessionRole = "activeOrgRole" in session.session && typeof session.session.activeOrgRole === "string"
     ? session.session.activeOrgRole
@@ -464,7 +502,16 @@ export async function requireOrgRole(allowedOrgRoles: string[], redirectTo: stri
   const userRole = "orgRole" in session.user && typeof session.user.orgRole === "string"
     ? session.user.orgRole
     : undefined;
-  const activeOrgRole = sessionRole || userRole;
+  if (sessionRole || userRole) {
+    return sessionRole || userRole;
+  }
+${orgRoleActiveMemberLookup}
+  return undefined;
+}
+
+export async function requireOrgRole(allowedOrgRoles: string[], redirectTo: string = "${defaultUnauthorized}") {
+  const session = await requireSession();
+  const activeOrgRole = await getActiveOrgRole();
 
   if (allowedOrgRoles.length > 0 && (!activeOrgRole || !allowedOrgRoles.includes(activeOrgRole))) {
     redirect(redirectTo);

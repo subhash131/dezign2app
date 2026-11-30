@@ -9,6 +9,7 @@ export interface AccessConditionsSectionProps {
   parentZone?: WebAppZone;
   authClaims?: SessionClaimConfig[];
   authNodeLabel?: string;
+  authNode?: BackendNode | null;
   isAuthConnected?: boolean;
   allNodes?: BackendNode[];
   onAddCondition: (type: ConditionPrimitive["type"], customKey?: string) => void;

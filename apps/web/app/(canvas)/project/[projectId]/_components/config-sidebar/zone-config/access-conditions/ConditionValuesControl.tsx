@@ -7,13 +7,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { ConditionPrimitive } from "@workspace/canvas";
+import { ConditionPrimitive, resolveAuthRoles } from "@workspace/canvas";
+import { BackendNode } from "@/types/canvas";
+import { RoleMultiSelectDropdown } from "../../RoleMultiSelectDropdown";
 import { ClaimColumnInfo } from "./types";
 import { cn } from "@workspace/ui/lib/utils";
 
 interface ConditionValuesControlProps {
   idx: number;
   leaf: ConditionPrimitive;
+  claimKey: string;
+  authNode?: BackendNode | null;
   colInfo: ClaimColumnInfo;
   isListOp: boolean;
   isSingleValOp: boolean;
@@ -26,6 +30,8 @@ interface ConditionValuesControlProps {
 export const ConditionValuesControl: React.FC<ConditionValuesControlProps> = ({
   idx,
   leaf,
+  claimKey,
+  authNode,
   colInfo,
   isListOp,
   isSingleValOp,
@@ -36,6 +42,10 @@ export const ConditionValuesControl: React.FC<ConditionValuesControlProps> = ({
 }) => {
   const [customInput, setCustomInput] = useState("");
   const [rawText, setRawText] = useState<string | null>(null);
+
+  const isRoleCondition = claimKey === "orgRole" || claimKey === "role";
+  const { userRoles, orgRoles } = resolveAuthRoles(authNode?.data);
+  const roleOptions = claimKey === "orgRole" ? orgRoles : userRoles;
 
   const isEnumOrBool = colInfo.dataType === "enum" || colInfo.dataType === "boolean";
   const schemaEnumValues = colInfo.enumValues || [];
@@ -59,22 +69,64 @@ export const ConditionValuesControl: React.FC<ConditionValuesControlProps> = ({
       <span className="text-[10px] text-muted-foreground font-medium flex items-center justify-between">
         <span>
           {isListOp
-            ? isEnumOrBool
+            ? isRoleCondition
+              ? claimKey === "orgRole"
+                ? "Select Organization Roles"
+                : "Select Global User Roles"
+              : isEnumOrBool
               ? `Select DB ${colInfo.dataType.toUpperCase()} Values`
               : "Allowed Values (comma-separated)"
             : isSingleValOp
-            ? `Target DB ${colInfo.dataType.toUpperCase()} Value`
+            ? isRoleCondition
+              ? claimKey === "orgRole"
+                ? "Target Organization Role"
+                : "Target Global User Role"
+              : `Target DB ${colInfo.dataType.toUpperCase()} Value`
             : "Condition Evaluation"}
         </span>
-        {isEnumOrBool && (
+        {!isRoleCondition && isEnumOrBool && (
           <span className="text-[9px] font-mono text-indigo-400">
             DB Schema Fields ({schemaEnumValues.length})
           </span>
         )}
       </span>
 
+      {/* RBAC Role Multi-Select Dropdown for orgRole and role conditions */}
+      {isListOp && isRoleCondition && (
+        <RoleMultiSelectDropdown
+          scope={claimKey === "orgRole" ? "org" : "user"}
+          selectedRoles={values}
+          onChange={(nextRoles) => onValuesChange(idx, leaf, nextRoles.join(", "))}
+          authNode={authNode ?? undefined}
+          placeholder={
+            claimKey === "orgRole"
+              ? "Select org roles..."
+              : "Select user roles..."
+          }
+        />
+      )}
+
+      {/* RBAC Role Single-Value Select for eq / neq */}
+      {isSingleValOp && isRoleCondition && (
+        <Select
+          value={singleVal || roleOptions[0] || ""}
+          onValueChange={(val) => onSingleValChange(idx, leaf, val)}
+        >
+          <SelectTrigger className="h-7 text-xs font-mono bg-background">
+            <SelectValue placeholder="Select role..." />
+          </SelectTrigger>
+          <SelectContent className="font-mono">
+            {roleOptions.map((roleOpt) => (
+              <SelectItem key={roleOpt} value={roleOpt} className="text-xs font-mono">
+                {roleOpt}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+
       {/* ENUM / BOOL List Operator Badges */}
-      {isListOp && isEnumOrBool && (
+      {isListOp && !isRoleCondition && isEnumOrBool && (
         <div className="flex flex-wrap gap-1.5 p-2 rounded-lg bg-muted/40 border border-border/40">
           {schemaEnumValues.length === 0 ? (
             <span className="text-xs text-muted-foreground italic font-mono">
@@ -135,7 +187,7 @@ export const ConditionValuesControl: React.FC<ConditionValuesControlProps> = ({
       )}
 
       {/* ENUM / BOOL Single Value Select */}
-      {isSingleValOp && isEnumOrBool && (
+      {isSingleValOp && !isRoleCondition && isEnumOrBool && (
         <Select
           value={singleVal || schemaEnumValues[0] || ""}
           onValueChange={(val) => onSingleValChange(idx, leaf, val)}
@@ -154,7 +206,7 @@ export const ConditionValuesControl: React.FC<ConditionValuesControlProps> = ({
       )}
 
       {/* Generic Non-Enum Text Input for List */}
-      {isListOp && !isEnumOrBool && (
+      {isListOp && !isRoleCondition && !isEnumOrBool && (
         <Input
           className="h-7 text-xs font-mono bg-background"
           value={rawText ?? values.join(", ")}
@@ -165,7 +217,7 @@ export const ConditionValuesControl: React.FC<ConditionValuesControlProps> = ({
       )}
 
       {/* Generic Non-Enum Text Input for Single Value */}
-      {isSingleValOp && !isEnumOrBool && (
+      {isSingleValOp && !isRoleCondition && !isEnumOrBool && (
         <Input
           className="h-7 text-xs font-mono bg-background"
           value={singleVal}

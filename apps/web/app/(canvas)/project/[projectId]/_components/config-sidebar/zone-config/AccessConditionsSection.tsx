@@ -8,7 +8,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { ConditionPrimitive, SubscriptionStatus } from "@workspace/canvas";
+import {
+  AUTH_FRAMEWORK_BETTER_AUTH,
+  ConditionPrimitive,
+  DEFAULT_AUTH_FRAMEWORK,
+  SubscriptionStatus,
+} from "@workspace/canvas";
 import { AccessConditionsSectionProps } from "./access-conditions/types";
 import {
   getClaimColumnInfo,
@@ -49,12 +54,22 @@ export const AccessConditionsSection = ({
   parentZone,
   authClaims = [],
   authNodeLabel,
+  authNode,
   isAuthConnected = false,
   allNodes = [],
   onAddCondition,
   onRemoveCondition,
   onUpdateCondition,
 }: AccessConditionsSectionProps) => {
+  // Only expose Better Auth organization presets when the connected AuthNode uses Better Auth with organization() enabled.
+  const isBetterAuth =
+    (authNode?.data?.framework || DEFAULT_AUTH_FRAMEWORK) === AUTH_FRAMEWORK_BETTER_AUTH;
+  const authPlugins = authNode?.data?.plugins || ["bearer", "admin", "organization", "jwt"];
+  const hasOrgPlugin =
+    isBetterAuth &&
+    authNode?.data?.organization?.enabled !== false &&
+    (authPlugins.includes("organization") || Boolean(authNode?.data?.organization?.enabled));
+
   // Handle changing claim selection on a leaf condition
   const handleClaimChange = (idx: number, newClaimKey: string) => {
     if (!onUpdateCondition) return;
@@ -94,6 +109,13 @@ export const AccessConditionsSection = ({
       onUpdateCondition(idx, { type: "org", op: "required" });
     } else if (newClaimKey === "access") {
       onUpdateCondition(idx, { type: "access", op: "granted" });
+    } else if (newClaimKey === "role") {
+      onUpdateCondition(idx, {
+        type: "customClaim",
+        key: "role",
+        op: "in",
+        values: defaultVals.length > 0 ? defaultVals : ["admin"],
+      });
     } else {
       onUpdateCondition(idx, {
         type: "customClaim",
@@ -269,9 +291,12 @@ export const AccessConditionsSection = ({
 
             <Select
               onValueChange={(val) => {
-                if (val.startsWith("claim:")) {
+                if (val === "userRole") {
+                  onAddCondition("customClaim", "role");
+                } else if (val.startsWith("claim:")) {
                   const claimKey = val.replace("claim:", "");
                   if (claimKey === "orgRole") onAddCondition("orgRole");
+                  else if (claimKey === "role") onAddCondition("customClaim", "role");
                   else if (claimKey === "subscriptionStatus") onAddCondition("subscriptionStatus");
                   else if (claimKey === "planId" || claimKey === "plan") onAddCondition("plan");
                   else onAddCondition("customClaim", claimKey);
@@ -302,8 +327,13 @@ export const AccessConditionsSection = ({
                 <div className="px-2 py-1 text-[10px] font-semibold text-muted-foreground uppercase border-t border-border mt-1">
                   Preset Rules
                 </div>
-                <SelectItem value="org" className="text-xs">Org Required</SelectItem>
-                <SelectItem value="orgRole" className="text-xs">Org Role (Owner/Admin)</SelectItem>
+                <SelectItem value="userRole" className="text-xs">Global User Role (role)</SelectItem>
+                {hasOrgPlugin && (
+                  <>
+                    <SelectItem value="org" className="text-xs">Org Required</SelectItem>
+                    <SelectItem value="orgRole" className="text-xs">Org Role (Owner/Admin)</SelectItem>
+                  </>
+                )}
                 <SelectItem value="access" className="text-xs">Creem Payments Access</SelectItem>
                 <SelectItem value="subscriptionStatus" className="text-xs">Subscription Status</SelectItem>
                 <SelectItem value="plan" className="text-xs">Plan Tier</SelectItem>
@@ -319,6 +349,7 @@ export const AccessConditionsSection = ({
                 idx={idx}
                 leaf={leaf}
                 authClaims={authClaims}
+                authNode={authNode}
                 allNodes={allNodes}
                 onRemoveCondition={onRemoveCondition}
                 onUpdateCondition={onUpdateCondition}

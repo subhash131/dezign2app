@@ -1,5 +1,9 @@
 import { PageInfo, LinkedRealtimeConnectionInfo } from "./types";
 import {
+  AUTH_FRAMEWORK_BETTER_AUTH,
+  DEFAULT_AUTH_FRAMEWORK,
+} from "@workspace/canvas";
+import {
   CompiledFile,
   BackendNode,
   BackendEdge,
@@ -66,6 +70,96 @@ export default function RootLayout({
   );
 }
 `;
+}
+
+export interface NextjsServerGuardOptions {
+  allowedUserRoles?: string[];
+  excludedUserRoles?: string[];
+  allowedOrgRoles?: string[];
+  excludedOrgRoles?: string[];
+  requiredPlans?: string[];
+  failRedirect: string;
+  roleRedirect?: string;
+  planRedirect?: string;
+}
+
+/**
+ * Shared Tier 2 server-side authorization block used in both protected section layouts
+ * and individual protected Server Component pages so soft client navigations and direct RSC
+ * requests cannot bypass authorization.
+ */
+export function buildNextjsServerGuardBlock({
+  allowedUserRoles = [],
+  excludedUserRoles = [],
+  allowedOrgRoles = [],
+  excludedOrgRoles = [],
+  requiredPlans = [],
+  failRedirect,
+  roleRedirect = failRedirect,
+  planRedirect = failRedirect,
+}: NextjsServerGuardOptions): string {
+  const uniqueAllowedUserRoles = Array.from(new Set(allowedUserRoles));
+  const uniqueExcludedUserRoles = Array.from(new Set(excludedUserRoles));
+  const uniqueAllowedOrgRoles = Array.from(new Set(allowedOrgRoles));
+  const uniqueExcludedOrgRoles = Array.from(new Set(excludedOrgRoles));
+  const uniqueRequiredPlans = Array.from(new Set(requiredPlans));
+
+  const guardStatements: string[] = [
+    `    const { requireSession } = await import("@/lib/auth/require-session");`,
+    uniqueExcludedUserRoles.length > 0
+      ? `    const session = await requireSession("${failRedirect}");`
+      : `    await requireSession("${failRedirect}");`,
+  ];
+
+  if (uniqueAllowedUserRoles.length > 0) {
+    guardStatements.push(
+      `    const { requireRole } = await import("@/lib/auth/require-role");`,
+      `    await requireRole(${JSON.stringify(uniqueAllowedUserRoles)}, "${roleRedirect}");`,
+    );
+  }
+  if (uniqueExcludedUserRoles.length > 0) {
+    guardStatements.push(
+      `    const { redirect } = await import("next/navigation");`,
+      `    const currentUserRole = "role" in session.user && typeof session.user.role === "string" ? session.user.role : "user";`,
+      `    if (${JSON.stringify(uniqueExcludedUserRoles)}.includes(currentUserRole)) redirect("${roleRedirect}");`,
+    );
+  }
+  if (uniqueAllowedOrgRoles.length > 0) {
+    guardStatements.push(
+      `    const { requireOrgRole } = await import("@/lib/auth/require-org-role");`,
+      `    await requireOrgRole(${JSON.stringify(uniqueAllowedOrgRoles)}, "${roleRedirect}");`,
+    );
+  }
+  if (uniqueExcludedOrgRoles.length > 0) {
+    guardStatements.push(
+      `    const { getActiveOrgRole } = await import("@/lib/auth/require-org-role");`,
+      `    const { redirect } = await import("next/navigation");`,
+      `    const currentOrgRole = await getActiveOrgRole();`,
+      `    if (currentOrgRole && ${JSON.stringify(uniqueExcludedOrgRoles)}.includes(currentOrgRole)) redirect("${roleRedirect}");`,
+    );
+  }
+  if (uniqueRequiredPlans.length > 0) {
+    guardStatements.push(
+      `    const { requirePlan } = await import("@/lib/auth/require-plan");`,
+      `    await requirePlan(${JSON.stringify(uniqueRequiredPlans)}, "${planRedirect}");`,
+    );
+  }
+
+  return `  try {
+${guardStatements.join("\n")}
+  } catch (err) {
+    if (
+      Boolean(err) &&
+      typeof err === "object" &&
+      err !== null &&
+      "digest" in err &&
+      String(err.digest).startsWith("NEXT_REDIRECT")
+    ) {
+      throw err;
+    }
+    const { redirect } = await import("next/navigation");
+    redirect("${failRedirect}");
+  }`;
 }
 
 /**
@@ -489,7 +583,10 @@ ${authButtonsJsx}
 ${sectionsJsx ? `${sectionsJsx}\n` : ""}      <div className="flex-1">{children}</div>${hasEventsDrawer ? `\n      <LayoutEventsDrawer />` : ""}
     </div>`;
 
-  if (isPublic || !isAuthConnected) {
+  const isBetterAuth =
+    (authNode?.data?.framework || DEFAULT_AUTH_FRAMEWORK) === AUTH_FRAMEWORK_BETTER_AUTH;
+
+  if (isPublic || !isAuthConnected || !isBetterAuth) {
     return `import React from "react";
 ${headerImports}${descriptionDoc}
 export default function ${componentName}({
@@ -509,26 +606,58 @@ ${layoutBodyJsx}
   const defaultUnauthorized = authRedirects?.unauthorizedUrl || "/unauthorized";
   const defaultPricing = authRedirects?.pricingUrl || "/pricing";
 
-  // Check conditions on zone to choose appropriate redirect category
+  // Collect role, orgRole, and plan conditions from zone rules for Tier 2 layout enforcement
   const condNode = zone?.rule?.conditions;
+  const allowedUserRoles: string[] = [];
+  const excludedUserRoles: string[] = [];
+  const allowedOrgRoles: string[] = [];
+  const excludedOrgRoles: string[] = [];
   let hasRoleCond = false;
   let hasPlanCond = false;
   const checkCond = (c?: ConditionNode) => {
     if (!c) return;
     if (c.kind === "leaf" && c.condition) {
-      if (c.condition.type === "orgRole") hasRoleCond = true;
-      if (c.condition.type === "plan" || c.condition.type === "subscriptionStatus") hasPlanCond = true;
+      const cond = c.condition;
+      if (cond.type === "orgRole") {
+        hasRoleCond = true;
+        if (Array.isArray(cond.values) && cond.values.length > 0) {
+          if (cond.op === "notIn") {
+            excludedOrgRoles.push(...cond.values);
+          } else {
+            allowedOrgRoles.push(...cond.values);
+          }
+        }
+      } else if (cond.type === "customClaim" && cond.key === "role") {
+        hasRoleCond = true;
+        const vals =
+          Array.isArray(cond.values) && cond.values.length > 0
+            ? cond.values
+            : typeof cond.value === "string" && cond.value.trim()
+            ? [cond.value.trim()]
+            : [];
+        if (vals.length > 0) {
+          if (cond.op === "notIn" || cond.op === "neq") {
+            excludedUserRoles.push(...vals);
+          } else if (cond.op === "in" || cond.op === "eq") {
+            allowedUserRoles.push(...vals);
+          }
+        }
+      }
+      if (cond.type === "plan" || cond.type === "subscriptionStatus") hasPlanCond = true;
     } else if (c.kind === "group" && Array.isArray(c.children)) {
       c.children.forEach(checkCond);
     }
   };
   checkCond(condNode);
 
+  const roleRedirect =
+    zone?.rule?.redirects?.["wrong-role"] ||
+    zone?.rule?.redirects?.["no-access"] ||
+    zone?.rule?.redirects?.["default"] ||
+    defaultUnauthorized;
+
   const failRedirect = hasRoleCond
-    ? zone?.rule?.redirects?.["wrong-role"] ||
-      zone?.rule?.redirects?.["no-access"] ||
-      zone?.rule?.redirects?.["default"] ||
-      defaultUnauthorized
+    ? roleRedirect
     : hasPlanCond
     ? zone?.rule?.redirects?.["wrong-plan"] ||
       zone?.rule?.redirects?.["no-access"] ||
@@ -538,33 +667,27 @@ ${layoutBodyJsx}
       zone?.rule?.redirects?.["default"] ||
       defaultSignIn;
 
+  const guardBlock = buildNextjsServerGuardBlock({
+    allowedUserRoles,
+    excludedUserRoles,
+    allowedOrgRoles,
+    excludedOrgRoles,
+    failRedirect,
+    roleRedirect,
+  });
+
   return `import React from "react";
 ${headerImports}${descriptionDoc}
 /**
  * Next.js Protected Section Layout
- * Tier 2 Validation: Deep session verification via requireSession() helper
+ * Tier 2 Validation: Deep session & role verification via requireSession() / role guards
  */
 export default async function ${componentName}({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  try {
-    const { requireSession } = await import("@/lib/auth/require-session");
-    await requireSession("${failRedirect}");
-  } catch (err) {
-    if (
-      Boolean(err) &&
-      typeof err === "object" &&
-      err !== null &&
-      "digest" in err &&
-      String(err.digest).startsWith("NEXT_REDIRECT")
-    ) {
-      throw err;
-    }
-    const { redirect } = await import("next/navigation");
-    redirect("${failRedirect}");
-  }
+${guardBlock}
 
   return (
 ${layoutBodyJsx}

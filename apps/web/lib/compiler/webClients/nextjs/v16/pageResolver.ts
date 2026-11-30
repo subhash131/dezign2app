@@ -141,6 +141,7 @@ export function resolvePagesInfo(
 
     let accessType: "public" | "private" | "role-gated" | "payment-gated" | "org-gated" = "public";
     let redirectTo = node.data.redirectTo || defaultSignInPage;
+    let allowedRoles: string[] = node.data.allowedRoles || [];
     let allowedOrgRoles: string[] = node.data.allowedOrgRoles || [];
     let requiredPlans: string[] = node.data.requiredPlans || [];
 
@@ -166,7 +167,7 @@ export function resolvePagesInfo(
               if (!condNode) return;
               if (condNode.kind === "leaf" && condNode.condition) {
                 const cond = condNode.condition;
-                if (cond.type === "orgRole" && Array.isArray(cond.values)) {
+                if (cond.type === "orgRole" && Array.isArray(cond.values) && cond.op !== "notIn") {
                   allowedOrgRoles = [...allowedOrgRoles, ...cond.values];
                   accessType = "org-gated";
                   redirectTo =
@@ -175,13 +176,22 @@ export function resolvePagesInfo(
                     ancestor.rule?.redirects?.["default"] ||
                     defaultUnauthorizedPage;
                 }
-                if (cond.type === "orgRole" && Array.isArray(cond.values)) {
-                  accessType = "role-gated";
-                  redirectTo =
-                    ancestor.rule?.redirects?.["wrong-role"] ||
-                    ancestor.rule?.redirects?.["no-access"] ||
-                    ancestor.rule?.redirects?.["default"] ||
-                    defaultUnauthorizedPage;
+                if (cond.type === "customClaim" && cond.key === "role") {
+                  const roleValues =
+                    cond.op === "in" && Array.isArray(cond.values)
+                      ? cond.values
+                      : cond.op === "eq" && typeof cond.value === "string" && cond.value.trim()
+                      ? [cond.value.trim()]
+                      : [];
+                  if (roleValues.length > 0) {
+                    allowedRoles = [...allowedRoles, ...roleValues];
+                    accessType = "role-gated";
+                    redirectTo =
+                      ancestor.rule?.redirects?.["wrong-role"] ||
+                      ancestor.rule?.redirects?.["no-access"] ||
+                      ancestor.rule?.redirects?.["default"] ||
+                      defaultUnauthorizedPage;
+                  }
                 }
                 if ((cond.type === "plan" || cond.type === "subscriptionStatus") && Array.isArray(cond.values)) {
                   requiredPlans = [...requiredPlans, ...cond.values];
@@ -593,7 +603,7 @@ export function resolvePagesInfo(
       routeGroupHierarchy,
       routeGroupPath,
       accessType,
-      allowedRoles: node.data.allowedRoles,
+      allowedRoles: allowedRoles.length > 0 ? Array.from(new Set(allowedRoles)) : undefined,
       requiredPlans: requiredPlans.length > 0 ? Array.from(new Set(requiredPlans)) : undefined,
       allowedOrgRoles: allowedOrgRoles.length > 0 ? Array.from(new Set(allowedOrgRoles)) : undefined,
       redirectTo,

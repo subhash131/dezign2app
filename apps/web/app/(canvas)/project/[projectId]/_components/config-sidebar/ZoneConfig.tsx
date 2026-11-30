@@ -1,9 +1,11 @@
 import React, { useState } from "react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
+  AUTH_FRAMEWORK_BETTER_AUTH,
   BackendNode,
   ConditionNode,
   ConditionPrimitive,
+  DEFAULT_AUTH_FRAMEWORK,
   ProtectionRule,
   WebAppZone,
   SessionClaimConfig,
@@ -129,9 +131,25 @@ export const ZoneConfig = ({
 
   const isAuthConnected = Boolean(connectedAuthNode);
   const authNodeLabel = connectedAuthNode?.data?.label || "Auth Server";
+  const isBetterAuth =
+    (connectedAuthNode?.data?.framework || DEFAULT_AUTH_FRAMEWORK) ===
+    AUTH_FRAMEWORK_BETTER_AUTH;
+  const authPlugins = connectedAuthNode?.data?.plugins || [
+    "bearer",
+    "admin",
+    "organization",
+    "jwt",
+  ];
+  const hasOrgPlugin =
+    isBetterAuth &&
+    connectedAuthNode?.data?.organization?.enabled !== false &&
+    (authPlugins.includes("organization") ||
+      Boolean(connectedAuthNode?.data?.organization?.enabled));
 
   const authClaims: SessionClaimConfig[] = connectedAuthNode?.data?.session?.claims || [
-    { key: "orgRole", source: "orgRole", deliveryMode: "jwt", destination: "jwt" },
+    ...(hasOrgPlugin
+      ? [{ key: "orgRole", source: "orgRole", deliveryMode: "jwt", destination: "jwt" } as SessionClaimConfig]
+      : []),
     { key: "subscriptionStatus", source: "entityColumn", targetValue: "status", deliveryMode: "session", destination: "session" },
     { key: "planId", source: "entityColumn", targetValue: "plan_id", deliveryMode: "jwt", destination: "jwt" },
   ];
@@ -367,6 +385,8 @@ export const ZoneConfig = ({
       };
     else if (primitiveType === "plan")
       newPrim = { type: "plan", op: "in", values: ["pro", "enterprise"] };
+    else if (primitiveType === "customClaim" && customKey === "role")
+      newPrim = { type: "customClaim", key: "role", op: "in", values: ["admin"] };
     else newPrim = { type: "customClaim", key: customKey || "isVip", op: "truthy" };
 
     const initialChildren: ConditionNode[] =
@@ -569,6 +589,7 @@ export const ZoneConfig = ({
                   parentZone={parentZone}
                   authClaims={authClaims}
                   authNodeLabel={authNodeLabel}
+                  authNode={connectedAuthNode}
                   isAuthConnected={isAuthConnected}
                   allNodes={nodes}
                   onAddCondition={handleAddCondition}

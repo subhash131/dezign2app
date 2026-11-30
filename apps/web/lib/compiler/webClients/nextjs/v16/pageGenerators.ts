@@ -59,10 +59,14 @@ export function generatePageCode(
   const dynamicNextImport =
     dynamicSections.length > 0 ? 'import dynamic from "next/dynamic";' : "";
 
+  // Any view rendered inside `_components/` (SSR client view or protected page client view)
+  // imports sibling section folders relative to `_components/`.
+  const isNestedClientView = isSsr || Boolean(clientComponentName);
+
   const staticSectionImports = eagerSections
     .map(
       (s) =>
-        isSsr
+        isNestedClientView
           ? `import { ${s.componentName} } from "./${s.folderName}";`
           : `import { ${s.componentName} } from "./_components/${s.folderName}";`,
     )
@@ -70,7 +74,7 @@ export function generatePageCode(
 
   const dynamicSectionDecls = dynamicSections
     .map((s) => {
-      const relPath = isSsr ? `./${s.folderName}` : `./_components/${s.folderName}`;
+      const relPath = isNestedClientView ? `./${s.folderName}` : `./_components/${s.folderName}`;
       if (s.loadStrategy === "dynamic-no-ssr") {
         return `const ${s.componentName} = dynamic(\n  () => import("${relPath}").then((mod) => mod.${s.componentName}),\n  { ssr: false }\n);`;
       }
