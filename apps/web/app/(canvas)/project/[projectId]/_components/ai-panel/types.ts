@@ -94,3 +94,33 @@ export interface ProjectChat {
   title: string;
   createdAt?: number;
 }
+
+export type AiWorkflowTab = "requirements" | "design" | "implement";
+
+export type ProjectRequirementsStatus = "pending" | "confirmed";
+
+export type ProjectPlanStatus =
+  | "none"
+  | "proposed"
+  | "approved"
+  | "schema_built"
+  | "schema_approved"
+  | "nodes_built"
+  | "nodes_approved"
+  | "edges_built";
+
+export type PersistedPlanStatus = Exclude<ProjectPlanStatus, "none">;
+
+export interface ProjectRequirementsData {
+  functional: string[];
+  nonFunctional: string[];
+  assumptions: string[];
+  status: ProjectRequirementsStatus;
+  updatedAt?: number;
+}
+
+export interface ProjectPlanData {
+  content: string;
+  status: ProjectPlanStatus;
+  updatedAt?: number;
+}

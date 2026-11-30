@@ -6,7 +6,6 @@ import {
   Loader2,
   Square,
   Sparkles,
-  Layers,
   Bot,
   Database,
   Server,
@@ -21,13 +20,21 @@ import {
   Copy,
   Check,
   LayoutGrid,
-  Wand2,
+  ClipboardList,
+  Compass,
+  Hammer,
+  ArrowRight,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Textarea } from "@workspace/ui/components/textarea";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Message } from "./types";
+import {
+  AiWorkflowTab,
+  Message,
+  ProjectPlanData,
+  ProjectRequirementsData,
+} from "./types";
 import {
   isPlanApprovalPrompt,
   parseAssistantMessageSegments,
@@ -43,101 +50,12 @@ interface AiPanelChatViewProps {
   streamingStatus: string;
   nodeCount?: number;
   edgeCount?: number;
+  requirements?: ProjectRequirementsData;
+  plan?: ProjectPlanData;
+  onSelectWorkflowTab?: (tab: AiWorkflowTab) => void;
   onAutoLayout?: () => void;
   onSubmit: (e?: React.FormEvent | React.KeyboardEvent, promptOverride?: string) => void;
   onStop: () => void;
-}
-
-interface StarterCard {
-  badge: string;
-  title: string;
-  prompt: string;
-  icon: "layers" | "bot" | "server" | "database";
-}
-
-const BLANK_CANVAS_STARTERS: StarterCard[] = [
-  {
-    badge: "Full-Stack SaaS",
-    title: "Next.js WebApp + BetterAuth + Creem",
-    prompt:
-      "Design a SaaS app with Next.js WebApp (public & private zones with layout), BetterAuth Google/Email login, Creem billing plans, Zustand store, Orders API service, and PostgreSQL schema",
-    icon: "layers",
-  },
-  {
-    badge: "AI Workflow",
-    title: "LangGraph Agent + SSE Chat Page",
-    prompt:
-      "Build a LangGraph AI assistant wired to a streaming SSE service endpoint, Vector DB collection, Redis session cache, and a live Chat WebPage",
-    icon: "bot",
-  },
-  {
-    badge: "CRUD & UI",
-    title: "Protected Dashboard + StateStore",
-    prompt:
-      "Create a protected /dashboard WebPage with Orders table & sidebar sections, bound Zustand state store, REST endpoints, and PostgreSQL db_ref",
-    icon: "server",
-  },
-  {
-    badge: "Events & Storage",
-    title: "Kafka Pipeline + S3 Bucket Refs",
-    prompt:
-      "Build an event-driven order pipeline with an Orders Service publishing to Kafka, notification consumer service, Redis cache, and S3 upload storage refs",
-    icon: "database",
-  },
-];
-
-const EXISTING_CANVAS_STARTERS: StarterCard[] = [
-  {
-    badge: "Frontend UI",
-    title: "Add a WebPage with Sections & Actions",
-    prompt:
-      "Add a new protected WebPage with a data table section, Zustand StateStore binding, and action wired to our backend service",
-    icon: "layers",
-  },
-  {
-    badge: "Auth & Billing",
-    title: "Wire BetterAuth & Creem Payments",
-    prompt:
-      "Add BetterAuth (Email + Google) with PostgreSQL auth tables and Creem subscription plans wired into our WebApp",
-    icon: "server",
-  },
-  {
-    badge: "AI Feature",
-    title: "Connect a LangGraph Agent",
-    prompt:
-      "Add a LangGraph AI agent with structured state channels wired into a streaming service endpoint",
-    icon: "bot",
-  },
-  {
-    badge: "Data & Cache",
-    title: "Add Redis Cache or Kafka Events",
-    prompt:
-      "Add a Redis cache ref and Kafka async event topic for our primary service endpoints",
-    icon: "database",
-  },
-];
-
-const CAPABILITY_PILLS = [
-  "WebApp & Zones",
-  "WebPage & Actions",
-  "BetterAuth & Creem",
-  "Zustand Stores",
-  "Services & Pipeline",
-  "DB / Redis / S3",
-  "Kafka & LangGraph",
-];
-
-function StarterIcon({ icon }: { icon: StarterCard["icon"] }) {
-  switch (icon) {
-    case "layers":
-      return <Layers className="w-3.5 h-3.5 text-primary shrink-0" />;
-    case "bot":
-      return <Bot className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
-    case "server":
-      return <Server className="w-3.5 h-3.5 text-sky-400 shrink-0" />;
-    case "database":
-      return <Database className="w-3.5 h-3.5 text-amber-400 shrink-0" />;
-  }
 }
 
 function ToolCategoryIcon({ category }: { category: ToolCategory }) {
@@ -173,11 +91,7 @@ function ToolActivityGroup({
   const [expanded, setExpanded] = useState(Boolean(isStreaming));
 
   useEffect(() => {
-    if (!isStreaming) {
-      setExpanded(false);
-    } else {
-      setExpanded(true);
-    }
+    setExpanded(Boolean(isStreaming));
   }, [isStreaming]);
 
   const latest = items[items.length - 1];
@@ -254,9 +168,7 @@ function CopyMessageButton({ text }: { text: string }) {
           <span>Copied</span>
         </>
       ) : (
-        <>
-          <Copy className="w-3 h-3" />
-        </>
+        <Copy className="w-3 h-3" />
       )}
     </button>
   );
@@ -270,6 +182,9 @@ export function AiPanelChatView({
   streamingStatus,
   nodeCount = 0,
   edgeCount = 0,
+  requirements,
+  plan,
+  onSelectWorkflowTab,
   onAutoLayout,
   onSubmit,
   onStop,
@@ -290,7 +205,18 @@ export function AiPanelChatView({
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [input]);
 
-  const starters = nodeCount > 0 ? EXISTING_CANVAS_STARTERS : BLANK_CANVAS_STARTERS;
+  const isReqConfirmed = requirements?.status === "confirmed";
+  const planStatus = plan?.status ?? "none";
+
+  const composerPlaceholder = !isReqConfirmed
+    ? "Describe what you want to build (features, users, scale) to start Requirements..."
+    : planStatus === "none"
+      ? "Ask AI to propose a Design Plan or type requirements updates..."
+      : planStatus === "proposed"
+        ? "Request design changes, or approve to begin Stage 1 (Schema)..."
+        : planStatus === "schema_built" || planStatus === "nodes_built"
+          ? "Approve to advance to the next build stage, or ask for adjustments..."
+          : "Ask AI to add or update WebPages, Auth, Stores, Services, DBs, or wiring...";
 
   return (
     <>
@@ -300,70 +226,191 @@ export function AiPanelChatView({
         ref={scrollRef}
       >
         {messages.length === 0 && !isLoading && (
-          <div className="flex flex-col gap-3.5 py-1">
-            {/* Compact Hero */}
-            <div className="rounded-xl border border-sidebar-border bg-sidebar-accent/40 p-3 space-y-2">
+          <div className="flex flex-col gap-3 py-1">
+            <div className="rounded-xl border border-sidebar-border bg-sidebar-accent/40 p-3 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-sidebar-foreground font-semibold text-xs">
-                  <Wand2 className="w-3.5 h-3.5 text-primary" />
-                  <span>Full-Stack Canvas Architect</span>
-                </div>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-sidebar border border-sidebar-border text-muted-foreground">
-                  {nodeCount > 0
-                    ? `${nodeCount} nodes · ${edgeCount} edges`
-                    : "Blank canvas"}
+                <span className="text-xs font-semibold text-sidebar-foreground">
+                  Structured Build Workflow
                 </span>
+                {nodeCount > 0 && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-sidebar border border-sidebar-border text-muted-foreground tabular-nums">
+                    {nodeCount} nodes · {edgeCount} edges
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-muted-foreground leading-relaxed">
-                Generate or update Next.js WebApps, WebPage sections &amp; actions,
-                BetterAuth, Zustand stores, backend services, databases, Kafka,
-                and LangGraph agents with valid edge wiring.
+                Start with project requirements, review the architecture design blueprint,
+                then build the canvas in verified stages.
               </p>
             </div>
 
-            {/* Structured Starter Prompts */}
-            <div className="space-y-1.5">
-              <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground px-0.5">
-                {nodeCount > 0 ? "Extend your canvas" : "Start from an architecture"}
+            {/* Phase 1: Requirements */}
+            <div
+              className={`rounded-lg border p-2.5 space-y-1.5 transition-colors ${
+                !isReqConfirmed
+                  ? "border-primary/40 bg-primary/5"
+                  : "border-sidebar-border/80 bg-sidebar-accent/25"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
+                  {isReqConfirmed ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  ) : (
+                    <ClipboardList className="w-3.5 h-3.5 text-primary shrink-0" />
+                  )}
+                  <span>1. Requirements</span>
+                </div>
+                <span className="text-[10px] text-muted-foreground">
+                  {isReqConfirmed
+                    ? `${requirements?.functional.length ?? 0} functional`
+                    : "Pending"}
+                </span>
               </div>
-              {starters.map((card) => (
-                <button
-                  key={card.title}
-                  type="button"
-                  onClick={() => {
-                    setInput(card.prompt);
-                    onSubmit(undefined, card.prompt);
-                  }}
-                  className="w-full text-left p-2.5 rounded-lg border border-sidebar-border/80 bg-sidebar-accent/35 hover:bg-sidebar-accent hover:border-sidebar-border transition-colors group"
-                >
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <StarterIcon icon={card.icon} />
-                      <span className="text-[11px] font-medium text-sidebar-foreground truncate">
-                        {card.title}
-                      </span>
-                    </div>
-                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-sidebar border border-sidebar-border/70 text-muted-foreground shrink-0">
-                      {card.badge}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground leading-snug line-clamp-2 pl-5">
-                    {card.prompt}
-                  </p>
-                </button>
-              ))}
+              <p className="text-[11px] text-muted-foreground leading-snug">
+                {isReqConfirmed
+                  ? "Scope & constraints are confirmed and saved to project specs."
+                  : "Describe your product goal in the box below for AI-guided Q&A, or enter requirements directly."}
+              </p>
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {onSelectWorkflowTab && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => onSelectWorkflowTab("requirements")}
+                    className="h-6 text-[10px] px-2 border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1"
+                  >
+                    {isReqConfirmed ? "Edit Specs" : "Define Requirements"}
+                    <ArrowRight className="w-2.5 h-2.5" />
+                  </Button>
+                )}
+                {!isReqConfirmed && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => textareaRef.current?.focus()}
+                    className="h-6 text-[10px] px-2 text-muted-foreground hover:text-sidebar-foreground"
+                  >
+                    Gather via Chat ↓
+                  </Button>
+                )}
+              </div>
             </div>
 
-            {/* Supported Stack Chips */}
-            <div className="flex flex-wrap gap-1 pt-0.5">
-              {CAPABILITY_PILLS.map((pill) => (
-                <span
-                  key={pill}
-                  className="text-[10px] px-2 py-0.5 rounded-full border border-sidebar-border/70 bg-sidebar-accent/30 text-muted-foreground"
-                >
-                  {pill}
+            {/* Phase 2: Design */}
+            <div
+              className={`rounded-lg border p-2.5 space-y-1.5 transition-colors ${
+                isReqConfirmed && (planStatus === "none" || planStatus === "proposed")
+                  ? "border-primary/40 bg-primary/5"
+                  : "border-sidebar-border/80 bg-sidebar-accent/25"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
+                  {planStatus !== "none" && planStatus !== "proposed" ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  ) : (
+                    <Compass className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  )}
+                  <span>2. System Design</span>
+                </div>
+                <span className="text-[10px] text-muted-foreground capitalize">
+                  {planStatus === "none" ? "Not drafted" : planStatus.replace("_", " ")}
                 </span>
-              ))}
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-snug">
+                Review or edit the database schema, GraphView nodes, auth/state plan,
+                and service boundaries before generation.
+              </p>
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {onSelectWorkflowTab && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => onSelectWorkflowTab("design")}
+                    className="h-6 text-[10px] px-2 border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1"
+                  >
+                    Open Design View
+                    <ArrowRight className="w-2.5 h-2.5" />
+                  </Button>
+                )}
+                {isReqConfirmed && planStatus === "none" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-6 text-[10px] px-2 bg-primary hover:bg-primary/90 text-primary-foreground"
+                    onClick={() =>
+                      onSubmit(
+                        undefined,
+                        "Propose the complete architecture design plan from our confirmed requirements.",
+                      )
+                    }
+                  >
+                    Generate Design Plan
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* Phase 3: Implementation */}
+            <div
+              className={`rounded-lg border p-2.5 space-y-1.5 transition-colors ${
+                planStatus === "approved" ||
+                planStatus === "schema_approved" ||
+                planStatus === "nodes_approved"
+                  ? "border-primary/40 bg-primary/5"
+                  : "border-sidebar-border/80 bg-sidebar-accent/25"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
+                  {planStatus === "edges_built" ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  ) : (
+                    <Hammer className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  )}
+                  <span>3. Staged Implementation</span>
+                </div>
+                <span className="text-[10px] text-muted-foreground">
+                  Schema → Nodes → Wiring
+                </span>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-snug">
+                Executes verified SchemaView foundations, GraphView nodes/sub-configs,
+                and handle-validated connections step by step.
+              </p>
+              {planStatus === "proposed" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-6 text-[10px] px-2 bg-primary hover:bg-primary/90 text-primary-foreground"
+                  onClick={() => onSubmit(undefined, "Approve design and proceed to build")}
+                >
+                  Approve Design &amp; Start Build
+                </Button>
+              )}
+              {(planStatus === "schema_built" || planStatus === "nodes_built") && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-6 text-[10px] px-2 bg-primary hover:bg-primary/90 text-primary-foreground"
+                  onClick={() =>
+                    onSubmit(
+                      undefined,
+                      planStatus === "schema_built"
+                        ? "Approve Schema and build Stage 2 GraphView nodes"
+                        : "Approve Nodes and complete Stage 3 wiring",
+                    )
+                  }
+                >
+                  {planStatus === "schema_built"
+                    ? "Approve Schema & Build Nodes"
+                    : "Approve Nodes & Wire Canvas"}
+                </Button>
+              )}
             </div>
           </div>
         )}
@@ -379,13 +426,23 @@ export function AiPanelChatView({
             msg.role === "assistant" &&
             isLast &&
             !isLoading &&
-            isPlanApprovalPrompt(msg.content);
+            (planStatus === "proposed" ||
+              planStatus === "schema_built" ||
+              planStatus === "nodes_built" ||
+              isPlanApprovalPrompt(msg.content));
           const showLayoutChip =
             msg.role === "assistant" &&
             isLast &&
             !isLoading &&
             hasTools &&
             Boolean(onAutoLayout);
+
+          const approveLabel =
+            planStatus === "schema_built"
+              ? "Approve Schema & Build Nodes"
+              : planStatus === "nodes_built"
+                ? "Approve Nodes & Wire Canvas"
+                : "Approve Design & Build";
 
           return (
             <div
@@ -467,7 +524,7 @@ export function AiPanelChatView({
                         className="h-6 text-[11px] px-2.5 bg-primary hover:bg-primary/90 text-primary-foreground"
                         onClick={() => onSubmit(undefined, "Approve and proceed")}
                       >
-                        Approve &amp; Proceed
+                        {approveLabel}
                       </Button>
                       <Button
                         type="button"
@@ -475,7 +532,7 @@ export function AiPanelChatView({
                         variant="outline"
                         className="h-6 text-[11px] px-2 border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground"
                         onClick={() => {
-                          setInput("Revise the plan: ");
+                          setInput("Revise: ");
                           textareaRef.current?.focus();
                         }}
                       >
@@ -522,7 +579,7 @@ export function AiPanelChatView({
           <div className="flex items-center gap-2 text-muted-foreground min-w-0">
             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-primary" />
             <span className="truncate text-sidebar-foreground/90">
-              {streamingStatus || "AI is designing your architecture..."}
+              {streamingStatus || "AI is working on the architecture..."}
             </span>
           </div>
           <Button
@@ -553,7 +610,7 @@ export function AiPanelChatView({
                 onSubmit(e);
               }
             }}
-            placeholder="Describe WebPages, Auth, Stores, Services, DBs, or changes..."
+            placeholder={composerPlaceholder}
             className="w-full text-xs bg-transparent border-0 rounded-none px-3 pt-2.5 pb-1.5 resize-none focus:outline-none focus-visible:ring-0 text-sidebar-foreground placeholder:text-muted-foreground min-h-[44px] max-h-[160px]"
             rows={2}
             disabled={isLoading}

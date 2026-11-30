@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
+import type { BackendNode } from "@/types/canvas";
 import { serializeBackendCanvasForAI } from "../serializeCanvasForAI";
 import {
   isPlanApprovalPrompt,
   parseAssistantMessageSegments,
 } from "../aiMessageUtils";
+import {
+  extractPageSpecsFromCanvasNodes,
+  parseRequirementsModel,
+  serializeRequirementsModel,
+} from "../requirementsUtils";
 
 describe("serializeBackendCanvasForAI", () => {
   it("serializes modern Cluster 1-5 GraphView nodes, handles, and normalized endpoints", () => {
@@ -138,5 +144,89 @@ describe("aiMessageUtils", () => {
     });
     expect(isPlanApprovalPrompt(content)).toBe(true);
     expect(isPlanApprovalPrompt("Added PostgreSQL orders table.")).toBe(false);
+  });
+});
+
+describe("requirementsUtils", () => {
+  it("parses and serializes developer Page cards with role/org/payment gates and Scale NFRs cleanly", () => {
+    const model = parseRequirementsModel({
+      functional: [
+        "[Page / | Landing | public] Hero banner and pricing preview",
+        "[Page /admin | Admin Panel | role-gated: admin, support] Review audit logs",
+        "[Page /team | Team Workspace | org-gated: owner, admin] Manage org members",
+        "[Page /pro | Pro Reports | payment-gated: pro, enterprise] Export analytics",
+        "Legacy behavior bullet",
+      ],
+      nonFunctional: ["Organizations / Multi-Tenant", "10k–100k DAU"],
+    });
+
+    expect(model.pages).toHaveLength(5);
+    expect(model.pages[0]?.route).toBe("/");
+    expect(model.pages[1]?.access).toBe("role-gated");
+    expect(model.pages[1]?.accessTargets).toEqual(["admin", "support"]);
+    expect(model.pages[2]?.access).toBe("org-gated");
+    expect(model.pages[2]?.accessTargets).toEqual(["owner", "admin"]);
+    expect(model.pages[3]?.access).toBe("payment-gated");
+    expect(model.pages[3]?.accessTargets).toEqual(["pro", "enterprise"]);
+    expect(model.pages[4]?.route).toBe("/app");
+
+    const serialized = serializeRequirementsModel(model);
+    expect(serialized.functional).toEqual([
+      "[Page / | Landing | public] Hero banner and pricing preview",
+      "[Page /admin | Admin Panel | role-gated: admin, support] Review audit logs",
+      "[Page /team | Team Workspace | org-gated: owner, admin] Manage org members",
+      "[Page /pro | Pro Reports | payment-gated: pro, enterprise] Export analytics",
+      "[Page /app | Core App | private] Legacy behavior bullet",
+    ]);
+    expect(serialized.nonFunctional).toEqual(["Organizations / Multi-Tenant", "10k–100k DAU"]);
+  });
+
+  it("extracts page specs including roles, org roles, and plans from GraphView webPage nodes", () => {
+    const nodes: BackendNode[] = [
+      {
+        id: "layout_1",
+        type: "webPage",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a0",
+        data: { label: "layout", isLayout: true, route: "/dashboard" },
+      },
+      {
+        id: "page_1",
+        type: "webPage",
+        position: { x: 100, y: 0 },
+        fractionalIndex: "a1",
+        data: {
+          label: "Orders",
+          route: "/orders",
+          accessType: "role-gated",
+          allowedRoles: ["admin", "ops"],
+          sections: [
+            {
+              id: "sec_1",
+              name: "Orders Table",
+              renderMode: "client",
+              loadStrategy: "eager",
+              stateObjects: [],
+              componentBindings: [],
+              actions: [
+                {
+                  id: "act_1",
+                  name: "loadOrders",
+                  event: "onMount",
+                  actionSteps: [],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ];
+
+    const specs = extractPageSpecsFromCanvasNodes(nodes);
+    expect(specs).toHaveLength(1);
+    expect(specs[0]?.route).toBe("/orders");
+    expect(specs[0]?.access).toBe("role-gated");
+    expect(specs[0]?.accessTargets).toEqual(["admin", "ops"]);
+    expect(specs[0]?.features).toEqual(["Orders Table: loadOrders"]);
   });
 });

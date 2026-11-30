@@ -8,8 +8,12 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
   AiPanelProps,
   useProjectChats,
+  useProjectWorkflow,
   useCanvasAiAssistant,
   AiPanelHeader,
+  AiPanelWorkflowBar,
+  AiPanelRequirementsView,
+  AiPanelDesignView,
   AiPanelHistory,
   AiPanelChatView,
 } from "./ai-panel";
@@ -52,7 +56,18 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     updateChatTitleMutation,
   } = useProjectChats({ projectId });
 
-  // 2. Hook: Manage canvas AI streaming, tool calls & submission
+  // 2. Hook: Manage Convex project Requirements & Design Plan stages
+  const {
+    activeTab,
+    setActiveTab,
+    requirements,
+    plan,
+    isSavingSpecs,
+    saveRequirements,
+    savePlan,
+  } = useProjectWorkflow({ projectId });
+
+  // 3. Hook: Manage canvas AI streaming, tool calls & submission
   const {
     input,
     setInput,
@@ -72,6 +87,29 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     setView,
   });
 
+  const handleSelectWorkflowTab = useCallback(
+    (tab: typeof activeTab) => {
+      setShowHistory(false);
+      setActiveTab(tab);
+    },
+    [setShowHistory, setActiveTab],
+  );
+
+  const handleTriggerInBuildChat = useCallback(
+    (prompt: string) => {
+      setShowHistory(false);
+      setActiveTab("implement");
+      handleSubmit(undefined, prompt);
+    },
+    [setShowHistory, setActiveTab, handleSubmit],
+  );
+
+  const handleRequestRevision = useCallback(() => {
+    setShowHistory(false);
+    setActiveTab("implement");
+    setInput("Revise the design plan: ");
+  }, [setShowHistory, setActiveTab, setInput]);
+
   return (
     <>
       {/* Floating Trigger Button on Canvas when AI panel is collapsed */}
@@ -87,13 +125,13 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
       >
         <ChevronLeft className="w-3.5 h-3.5 text-muted-foreground group-hover:-translate-x-0.5 transition-transform" />
         <Sparkles className="w-4 h-4 text-muted-foreground group-hover:text-sidebar-foreground transition-colors" />
-        <span className="font-semibold text-[11px]">AI Assistant</span>
+        <span className="font-semibold text-[11px]">AI Architect</span>
       </button>
 
       {/* Resizable Sidebar Panel */}
       <Resizable
         size={{ width: isOpen ? aiPanelWidth : 0, height: "100%" }}
-        minWidth={isOpen ? 280 : 0}
+        minWidth={isOpen ? 300 : 0}
         maxWidth={800}
         enable={{ left: isOpen }}
         onResizeStart={() => setIsResizing(true)}
@@ -123,12 +161,25 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
           onAutoLayout={handleAutoLayout}
           onBackToChat={() => setShowHistory(false)}
           onOpenHistory={() => setShowHistory(true)}
-          onNewChat={handleNewChat}
+          onNewChat={() => {
+            handleNewChat();
+            setActiveTab("implement");
+          }}
           onClearHistory={activeChatId ? handleClearHistory : undefined}
           onClose={onClose}
         />
 
-        {/* Body: Conversation History View OR Active Chat View */}
+        {!showHistory && (
+          <AiPanelWorkflowBar
+            activeTab={activeTab}
+            onSelectTab={handleSelectWorkflowTab}
+            requirements={requirements}
+            plan={plan}
+            nodeCount={nodes.length}
+          />
+        )}
+
+        {/* Body */}
         {showHistory ? (
           <AiPanelHistory
             searchQuery={searchQuery}
@@ -137,9 +188,37 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             filteredChats={filteredChats}
             activeChatId={activeChatId}
             deletingChatId={deletingChatId}
-            onSelectChat={handleSelectChat}
+            onSelectChat={(chatId) => {
+              handleSelectChat(chatId);
+              setActiveTab("implement");
+            }}
             onDeleteChat={handleDeleteChat}
-            onNewChat={handleNewChat}
+            onNewChat={() => {
+              handleNewChat();
+              setActiveTab("implement");
+            }}
+          />
+        ) : activeTab === "requirements" ? (
+          <AiPanelRequirementsView
+            requirements={requirements}
+            nodes={nodes}
+            isSaving={isSavingSpecs}
+            isLoadingChat={isLoading}
+            onSaveRequirements={saveRequirements}
+            onAskAiForRequirements={handleTriggerInBuildChat}
+            onConfirmAndGenerateDesign={handleTriggerInBuildChat}
+          />
+        ) : activeTab === "design" ? (
+          <AiPanelDesignView
+            requirements={requirements}
+            plan={plan}
+            isSaving={isSavingSpecs}
+            isLoadingChat={isLoading}
+            onSavePlan={savePlan}
+            onGoToRequirements={() => setActiveTab("requirements")}
+            onTriggerChatAction={handleTriggerInBuildChat}
+            onRequestRevision={handleRequestRevision}
+            onAutoLayout={handleAutoLayout}
           />
         ) : (
           <AiPanelChatView
@@ -150,6 +229,9 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             streamingStatus={streamingStatus}
             nodeCount={nodes.length}
             edgeCount={edges.length}
+            requirements={requirements}
+            plan={plan}
+            onSelectWorkflowTab={handleSelectWorkflowTab}
             onAutoLayout={handleAutoLayout}
             onSubmit={handleSubmit}
             onStop={handleStop}
