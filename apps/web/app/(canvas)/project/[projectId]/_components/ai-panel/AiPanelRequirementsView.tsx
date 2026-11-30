@@ -140,11 +140,10 @@ function AccessTargetEditor({
               key={preset}
               type="button"
               onClick={() => togglePreset(preset)}
-              className={`text-[9px] px-1.5 py-0.5 rounded border transition-colors ${
-                active
-                  ? "border-primary/60 bg-primary/15 text-sidebar-foreground"
-                  : "border-sidebar-border/70 bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
-              }`}
+              className={`text-[9px] px-1.5 py-0.5 rounded border transition-colors ${active
+                ? "border-primary/60 bg-primary/15 text-sidebar-foreground"
+                : "border-sidebar-border/70 bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                }`}
             >
               {active ? `✓ ${preset}` : `+ ${preset}`}
             </button>
@@ -479,9 +478,9 @@ export function AiPanelRequirementsView({
 
   const hasChanges =
     JSON.stringify(serializedDraft.functional) !==
-      JSON.stringify(requirements.functional) ||
+    JSON.stringify(requirements.functional) ||
     JSON.stringify(serializedDraft.nonFunctional) !==
-      JSON.stringify(requirements.nonFunctional);
+    JSON.stringify(requirements.nonFunctional);
 
   const hasAnySpec =
     serializedDraft.functional.length > 0 ||
@@ -503,11 +502,11 @@ export function AiPanelRequirementsView({
       (normalizedRoute === "/"
         ? "Landing"
         : normalizedRoute
-            .split("/")
-            .filter(Boolean)
-            .pop()
-            ?.replace(/^\[(.+)\]$/, "$1")
-            .replace(/[-_]/g, " ") || "Page");
+          .split("/")
+          .filter(Boolean)
+          .pop()
+          ?.replace(/^\[(.+)\]$/, "$1")
+          .replace(/[-_]/g, " ") || "Page");
 
     const nextPage: PageRequirementSpec = {
       id: `req-page-${Date.now()}`,
@@ -623,39 +622,43 @@ export function AiPanelRequirementsView({
     <div className="flex-1 flex flex-col min-h-0 bg-sidebar">
       <div className="flex-1 overflow-y-auto p-3 space-y-4 text-xs select-text">
         {/* Compact Status Strip */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            {requirements.status === "confirmed" && (
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-            )}
-            <span className="text-xs font-semibold text-sidebar-foreground truncate">
-              Step 1 · App Specifications
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {canvasPages.length > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={handleSyncFromCanvas}
-                className="h-6 px-2 text-[10px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1"
-                title="Import routes & UI capabilities from existing WebPage nodes"
-              >
-                <RefreshCw className="w-2.5 h-2.5" />
-                Sync Canvas ({canvasPages.length})
-              </Button>
-            )}
-            <span
-              className={`text-[10px] px-1.5 py-0.5 rounded border ${
-                requirements.status === "confirmed"
+        <div className="space-y-0.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {requirements.status === "confirmed" && (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+              )}
+              <span className="text-xs font-semibold text-sidebar-foreground truncate">
+                Step 1 · App Specifications
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {canvasPages.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleSyncFromCanvas}
+                  className="h-6 px-2 text-[10px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1"
+                  title="Import routes & UI capabilities from existing WebPage nodes"
+                >
+                  <RefreshCw className="w-2.5 h-2.5" />
+                  Sync Canvas ({canvasPages.length})
+                </Button>
+              )}
+              <span
+                className={`text-[10px] px-1.5 py-0.5 rounded border ${requirements.status === "confirmed"
                   ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
                   : "border-sidebar-border bg-sidebar-accent/60 text-muted-foreground"
-              }`}
-            >
-              {requirements.status === "confirmed" ? "Confirmed" : "Draft"}
-            </span>
+                  }`}
+              >
+                {requirements.status === "confirmed" ? "Confirmed" : "Draft"}
+              </span>
+            </div>
           </div>
+          <p className="text-[11px] text-muted-foreground">
+            Define what your app should do, who can access it, and target scale.
+          </p>
         </div>
 
         {/* Section 1: Accounts, Orgs & Access (pinned at TOP before Pages) */}
@@ -680,11 +683,10 @@ export function AiPanelRequirementsView({
                   key={chip}
                   type="button"
                   onClick={() => toggleNfrChip(chip)}
-                  className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${
-                    active
-                      ? "border-primary/60 bg-primary/15 text-sidebar-foreground"
-                      : "border-sidebar-border/80 bg-sidebar-accent/35 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent"
-                  }`}
+                  className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${active
+                    ? "border-primary/60 bg-primary/15 text-sidebar-foreground"
+                    : "border-sidebar-border/80 bg-sidebar-accent/35 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent"
+                    }`}
                 >
                   {active ? `✓ ${chip}` : `+ ${chip}`}
                 </button>
@@ -828,11 +830,10 @@ export function AiPanelRequirementsView({
                   key={chip}
                   type="button"
                   onClick={() => toggleNfrChip(chip)}
-                  className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${
-                    active
-                      ? "border-primary/60 bg-primary/15 text-sidebar-foreground"
-                      : "border-sidebar-border/80 bg-sidebar-accent/35 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent"
-                  }`}
+                  className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${active
+                    ? "border-primary/60 bg-primary/15 text-sidebar-foreground"
+                    : "border-sidebar-border/80 bg-sidebar-accent/35 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent"
+                    }`}
                 >
                   {active ? `✓ ${chip}` : `+ ${chip}`}
                 </button>
