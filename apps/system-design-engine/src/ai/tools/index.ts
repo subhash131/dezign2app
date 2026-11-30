@@ -1,27 +1,148 @@
+import { inspectCanvasGraphTool, patchNodeDataTool, removeGraphElementTool } from "./nodes";
+import { connectGraphNodesTool, deleteEdgeTool } from "./edges";
+import {
+  manageWebAppZoneTool,
+  upsertAuthNodeTool,
+  upsertPageRefTool,
+  upsertPaymentsNodeTool,
+  upsertWebAppTool,
+  upsertWebPageSectionTool,
+  upsertWebPageTool,
+} from "./gatewayAndAuth";
+import {
+  upsertBrowserStorageTool,
+  upsertCustomHookTool,
+  upsertStateStoreTool,
+} from "./frontendState";
+import {
+  upsertServiceEndpointTool,
+  upsertServiceTool,
+  upsertTransformerTool,
+  upsertTypesNodeTool,
+} from "./services";
+import {
+  upsertDatabaseAndEntityTool,
+  upsertDbRefTool,
+  upsertRedisCacheRefTool,
+  upsertRedisInstanceAndSchemaTool,
+  upsertStorageAndOpRefTool,
+  upsertVectorDbRefTool,
+} from "./databases";
+import { upsertExternalApiTool, upsertKafkaAndEventsTool } from "./brokers";
+import { upsertLangGraphAgentTool } from "./langgraph";
+
+export * from "./shared";
 export * from "./nodes";
 export * from "./edges";
+export * from "./gatewayAndAuth";
+export * from "./frontendState";
 export * from "./services";
-export * from "./brokers";
-export * from "./clients";
 export * from "./databases";
+export * from "./brokers";
+export * from "./langgraph";
 
-import { addNodeTool, updateNodeTool, deleteNodeTool } from "./nodes";
-import { addEdgeTool, deleteEdgeTool, addSchemaEdgeTool } from "./edges";
-import { addServiceNodeTool } from "./services";
-import { addKafkaNodeTool } from "./brokers";
-import { addClientNodeTool } from "./clients";
-import { addSchemaTool, addDbRefNodeTool } from "./databases";
-
-export const tools = [
-  addNodeTool,
-  updateNodeTool,
-  deleteNodeTool,
-  addEdgeTool,
-  deleteEdgeTool,
-  addSchemaEdgeTool,
-  addServiceNodeTool,
-  addKafkaNodeTool,
-  addClientNodeTool,
-  addSchemaTool,
-  addDbRefNodeTool,
+export const SCHEMA_FOUNDATION_TOOLS = [
+  inspectCanvasGraphTool,
+  upsertDatabaseAndEntityTool,
+  upsertRedisInstanceAndSchemaTool,
+  upsertTypesNodeTool,
 ];
+
+export const CLUSTER1_FRONTEND_AND_AUTH_TOOLS = [
+  upsertAuthNodeTool,
+  upsertPaymentsNodeTool,
+  upsertWebAppTool,
+  manageWebAppZoneTool,
+  upsertWebPageTool,
+  upsertWebPageSectionTool,
+  upsertPageRefTool,
+  upsertStateStoreTool,
+  upsertBrowserStorageTool,
+  upsertCustomHookTool,
+];
+
+export const CLUSTER2_TO_5_BACKEND_TOOLS = [
+  upsertServiceTool,
+  upsertServiceEndpointTool,
+  upsertTransformerTool,
+  upsertDbRefTool,
+  upsertRedisCacheRefTool,
+  upsertVectorDbRefTool,
+  upsertStorageAndOpRefTool,
+  upsertKafkaAndEventsTool,
+  upsertExternalApiTool,
+  upsertLangGraphAgentTool,
+];
+
+export const UNIVERSAL_WIRING_AND_EDIT_TOOLS = [
+  inspectCanvasGraphTool,
+  connectGraphNodesTool,
+  deleteEdgeTool,
+  patchNodeDataTool,
+  removeGraphElementTool,
+];
+
+/**
+ * Complete toolset across SchemaView, Cluster 1 (`webApp`, `webPage`, `auth`, allies),
+ * and Clusters 2-5 (`service`, `transformer`, `types`, `db_ref`, `redis-cache`,
+ * `storage`, `storage_operation_ref`, `vector_db_ref`, `kafka`, `external`, `langgraph`).
+ */
+export const allTools = [
+  inspectCanvasGraphTool,
+  upsertDatabaseAndEntityTool,
+  upsertRedisInstanceAndSchemaTool,
+  upsertTypesNodeTool,
+  upsertAuthNodeTool,
+  upsertPaymentsNodeTool,
+  upsertServiceTool,
+  upsertServiceEndpointTool,
+  upsertTransformerTool,
+  upsertDbRefTool,
+  upsertRedisCacheRefTool,
+  upsertVectorDbRefTool,
+  upsertStorageAndOpRefTool,
+  upsertKafkaAndEventsTool,
+  upsertExternalApiTool,
+  upsertLangGraphAgentTool,
+  upsertWebAppTool,
+  manageWebAppZoneTool,
+  upsertWebPageTool,
+  upsertWebPageSectionTool,
+  upsertPageRefTool,
+  upsertStateStoreTool,
+  upsertBrowserStorageTool,
+  upsertCustomHookTool,
+  connectGraphNodesTool,
+  deleteEdgeTool,
+  patchNodeDataTool,
+  removeGraphElementTool,
+];
+
+export const tools = allTools;
+
+export function selectToolsForPlanStatus(planStatus?: string) {
+  if (planStatus === "approved") {
+    return [
+      ...SCHEMA_FOUNDATION_TOOLS,
+      connectGraphNodesTool,
+      patchNodeDataTool,
+      removeGraphElementTool,
+    ];
+  }
+  if (planStatus === "nodes_approved" || planStatus === "edges_built") {
+    return [
+      ...UNIVERSAL_WIRING_AND_EDIT_TOOLS,
+      upsertWebPageSectionTool,
+      upsertServiceEndpointTool,
+      upsertStateStoreTool,
+      upsertAuthNodeTool,
+      upsertPaymentsNodeTool,
+      upsertPageRefTool,
+      upsertDbRefTool,
+      upsertRedisCacheRefTool,
+      upsertKafkaAndEventsTool,
+      upsertLangGraphAgentTool,
+    ];
+  }
+  return allTools;
+}

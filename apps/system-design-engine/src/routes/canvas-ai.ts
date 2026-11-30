@@ -88,6 +88,7 @@ canvasAiRouter.post("/", async (req, res) => {
     res.setHeader("Cache-Control", "no-cache");
     res.setHeader("Connection", "keep-alive");
 
+    let emittedCanvasMutation = false;
     for await (const event of graphStream) {
       if (event.event === "on_chat_model_stream") {
         const nodeName = event.metadata?.langgraph_node;
@@ -113,6 +114,9 @@ canvasAiRouter.post("/", async (req, res) => {
         if (chunk.tool_calls && chunk.tool_calls.length > 0) {
           for (const call of chunk.tool_calls) {
             const name = call.name;
+            if (name !== "inspect_canvas_graph") {
+              emittedCanvasMutation = true;
+            }
             const message = formatToolCallLog(name, call.args);
             res.write(
               JSON.stringify({ type: "tool_call", name, message }) + "\n",
@@ -120,6 +124,12 @@ canvasAiRouter.post("/", async (req, res) => {
           }
         }
       }
+    }
+    if (emittedCanvasMutation) {
+      res.write(
+        JSON.stringify({ type: "canvas_action", action: "run_auto_layout" }) +
+          "\n",
+      );
     }
     res.end();
   } catch (error) {

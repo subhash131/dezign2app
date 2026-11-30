@@ -1,31 +1,98 @@
-import { ChatGroq } from "@langchain/groq";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
 import {
-  SystemMessage,
   AIMessage,
   BaseMessage,
   HumanMessage,
+  SystemMessage,
 } from "@langchain/core/messages";
+import { findAndRemoveOrphanedGraphEdges } from "@workspace/canvas";
+import { api } from "@workspace/backend/_generated/api";
 import {
-  GraphAnnotation,
-  DEFAULT_REQUIREMENTS,
   DEFAULT_PLAN,
+  DEFAULT_REQUIREMENTS,
+  GraphAnnotation,
   ImplementationPlanState,
 } from "../state";
-import { tools } from "../tools";
+import {
+  allTools,
+  selectToolsForPlanStatus,
+  snapshotToCanvasRecords,
+} from "../tools";
 import { systemPromptTemplate } from "../prompts";
-import { getConvexClient, formatCanvasState } from "../utils";
-import { api } from "@workspace/backend/_generated/api";
-import { Id } from "@workspace/backend/_generated/dataModel";
+import {
+  convexRemoveEdge,
+  fetchCanvasElements,
+  formatCanvasState,
+  getConvexClient,
+} from "../utils";
 import { sanitizeMessages } from "./utils";
 import { SupportedChatModel } from "../llmFactory";
+
+function auditCanvasInvariants(
+  snapshot: Awaited<ReturnType<typeof fetchCanvasElements>>,
+): string[] {
+  const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+  const warnings: string[] = [];
+
+  // 1. Check orphaned global transformers connected directly without transformer_ref
+  for (const e of edges) {
+    const src = nodes.find((n) => n.id === e.source);
+    const tgt = nodes.find((n) => n.id === e.target);
+    if (
+      src?.type === "transformer" &&
+      src.data?.scope !== "local" &&
+      (tgt?.type === "service" || tgt?.type === "webPage")
+    ) {
+      warnings.push(
+        `Global transformer "${src.id}" is wired directly to "${tgt.id}" (${e.id}); must bridge via a \`transformer_ref\` node.`,
+      );
+    }
+  }
+
+  // 2. Check WebApp protected zones without AuthNode
+  for (const app of nodes.filter((n) => n.type === "webApp")) {
+    const zones =
+      (app.data?.zones as Array<{ id: string; accessType: string }> | undefined) || [];
+    const hasProtectedZone = zones.some((z) => z.accessType === "protected");
+    const hasAuthEdge = edges.some(
+      (e) =>
+        (e.target === app.id && nodes.find((n) => n.id === e.source)?.type === "auth") ||
+        (e.source === app.id && nodes.find((n) => n.id === e.target)?.type === "auth"),
+    );
+    if (hasProtectedZone && !app.data?.authNodeId && !hasAuthEdge) {
+      warnings.push(
+        `WebApp "${app.id}" has protected zones but no connected \`auth\` node (\`auth-out\` -> \`auth-in\`).`,
+      );
+    }
+  }
+
+  // 3. Check disconnected WebPages (not connected to any WebApp)
+  for (const page of nodes.filter((n) => n.type === "webPage")) {
+    const connected = edges.some(
+      (e) =>
+        (e.target === page.id && nodes.find((n) => n.id === e.source)?.type === "webApp") ||
+        (e.source === page.id && nodes.find((n) => n.id === e.target)?.type === "webApp"),
+    );
+    if (!connected) {
+      warnings.push(
+        `WebPage "${page.id}" (${page.data?.label || page.data?.route || ""}) is not connected to any WebApp zone handle.`,
+      );
+    }
+  }
+
+  return warnings;
+}
 
 export function createAgentNodes(llm: SupportedChatModel) {
   if (!llm.bindTools) {
     throw new Error("Configured LLM model does not support tool calling.");
   }
-  const modelWithTools = llm.bindTools(tools);
+
+  const bindStageModel = (planStatus?: string) => {
+    const stageTools = selectToolsForPlanStatus(planStatus);
+    return llm.bindTools!(stageTools);
+  };
 
   const customToolNode = async (state: typeof GraphAnnotation.State) => {
     const lastMessage = state.messages[state.messages.length - 1];
@@ -39,7 +106,7 @@ export function createAgentNodes(llm: SupportedChatModel) {
     }
 
     const numCalls = (lastMessage as AIMessage).tool_calls!.length;
-    const toolNode = new ToolNode(tools);
+    const toolNode = new ToolNode(allTools);
     const result = await toolNode.invoke(
       { messages: [lastMessage] },
       { configurable: { state } },
@@ -84,13 +151,13 @@ doesn't address the approval at all.`
       `Analyze the user's latest message in the context of the recent conversation and determine the intent.
 Available Intents:
 - CREATE_SYSTEM: The user wants to build a new system architecture from scratch.
-- EDIT_SYSTEM: The user wants to modify the existing system (add nodes, delete nodes, connect nodes, update schema, add services, add Kafka topics, add edges, or describes any system changes in any format including diagrams, tables, or specs).
-- CHAT: The user is ONLY asking a pure question or making a trivial comment that does NOT involve any system change whatsoever.
+- EDIT_SYSTEM: The user wants to modify the existing system (add/edit/delete/connect nodes, webApp zones, pages, layouts, auth, state stores, services, endpoints, DBs, Kafka, external APIs, or LangGraph agents).
+- CHAT: The user is ONLY asking a pure question or making a trivial comment that does NOT involve any canvas change whatsoever.
 
 Also determine "affectsRequirements": true only if the message introduces a NEW capability,
 feature, scale target, or constraint that is NOT already covered by the confirmed requirements
-below. Cosmetic/structural canvas edits (renames, repositioning, styling) are always false.
-Answers to clarifying questions or plan-approval replies are also false (handled separately).
+below. Cosmetic/structural canvas edits are always false.
+Answers to clarifying questions or plan-approval replies are also false.
 
 ${gateContext}
 
@@ -110,14 +177,12 @@ Recent Conversation Context:
 ${conversationContext}`,
     );
 
-    console.log("[DEBUG] Node: intentIdentifier invoking LLM");
     const response = await llm.invoke([intentPrompt], config);
 
     let intent = "CHAT";
     let affectsRequirements = false;
     let readyForRequirementsSync = false;
-    let planDecision: "approve" | "revise" | "not_applicable" =
-      "not_applicable";
+    let planDecision: "approve" | "revise" | "not_applicable" = "not_applicable";
     try {
       const cleaned = response.content
         .toString()
@@ -127,10 +192,7 @@ ${conversationContext}`,
       intent = parsed.intent ?? "CHAT";
       affectsRequirements = Boolean(parsed.affectsRequirements);
       readyForRequirementsSync = Boolean(parsed.readyForRequirementsSync);
-      if (
-        parsed.planDecision === "approve" ||
-        parsed.planDecision === "revise"
-      ) {
+      if (parsed.planDecision === "approve" || parsed.planDecision === "revise") {
         planDecision = parsed.planDecision;
       }
     } catch {
@@ -156,9 +218,8 @@ ${conversationContext}`,
     config: RunnableConfig,
   ) => {
     const systemMsg = new SystemMessage(
-      `You are a concise system architecture assistant. The user is asking a quick question — answer in 1-3 sentences max. Do NOT write essays, lists, bullet points, code snippets, or long explanations. Do NOT use tools. Base your answers on the current canvas state: ${state.canvasStateContext ?? "Canvas is empty."}`,
+      `You are a concise system architecture assistant. Answer in 1-3 sentences max without calling tools. Base your answer on the live canvas state: ${state.canvasStateContext ?? "Canvas is empty."}`,
     );
-    console.log("[DEBUG] Node: chatAgent invoking LLM");
     const response = await llm.invoke(
       [systemMsg, ...sanitizeMessages(state.messages)],
       config,
@@ -170,18 +231,45 @@ ${conversationContext}`,
     state: typeof GraphAnnotation.State,
     config: RunnableConfig,
   ) => {
+    const plan = state.implementationPlan ?? DEFAULT_PLAN;
+    const model = bindStageModel(plan.status);
+
+    // Refresh canvas state directly from Convex so sequential stages see latest IDs
+    let liveCanvasContext = state.canvasStateContext ?? "";
+    if (state.projectId && state.convexUrl) {
+      try {
+        const convex = getConvexClient(state);
+        const snapshot = await fetchCanvasElements(convex, state.projectId);
+        liveCanvasContext = formatCanvasState({
+          nodes: snapshot.rawNodes.map((n) => ({
+            id: n.nodeId,
+            nodeId: n.nodeId,
+            type: n.type,
+            data: n.data,
+            position: n.position,
+          })),
+          edges: snapshot.rawEdges.map((e) => ({
+            id: e.edgeId,
+            edgeId: e.edgeId,
+            source: e.source,
+            target: e.target,
+            type: e.type,
+            sourceHandle: e.sourceHandle,
+            targetHandle: e.targetHandle,
+          })),
+          endpoints: snapshot.endpoints,
+          events: snapshot.events,
+          identityProviders: snapshot.identityProviders,
+        });
+      } catch {
+        // Fallback to initial context
+      }
+    }
+
     const systemMsg = new SystemMessage(
-      systemPromptTemplate(
-        state.canvasStateContext ?? "",
-        state.requirements,
-        state.implementationPlan,
-      ),
+      systemPromptTemplate(liveCanvasContext, state.requirements, plan),
     );
-    console.log("[DEBUG] Node: canvasAgent invoking modelWithTools");
-    const response = await modelWithTools.invoke(
-      [systemMsg, ...state.messages],
-      config,
-    );
+    const response = await model.invoke([systemMsg, ...state.messages], config);
     return { messages: [response] };
   };
 
@@ -189,52 +277,77 @@ ${conversationContext}`,
     state: typeof GraphAnnotation.State,
     config: RunnableConfig,
   ) => {
-    const recentToolMsgs = state.messages
-      .slice(-10)
-      .filter((m) => m.type === "tool");
+    const recentToolMsgs = state.messages.slice(-12).filter((m) => m.type === "tool");
     const hasFailure = recentToolMsgs.some(
-      (m) => typeof m.content === "string" && m.content.startsWith("Failed to"),
+      (m) =>
+        typeof m.content === "string" &&
+        (m.content.startsWith("Failed") ||
+          m.content.startsWith("Error:") ||
+          m.content.includes('"ok":false')),
     );
 
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     const convex = getConvexClient(state);
-    const currentElements = await convex.query(api.canvas.getBackendElements, {
-      projectId: state.projectId as Id<"projects">,
+    let snapshot = await fetchCanvasElements(convex, state.projectId);
+
+    // Deterministic pre-LLM orphan pruning so stale handles never linger
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+    const healed = findAndRemoveOrphanedGraphEdges({ nodes, edges });
+    if (healed.changed && healed.orphanedEdgeIds.length > 0) {
+      for (const orphanId of healed.orphanedEdgeIds) {
+        await convexRemoveEdge(convex, state.projectId, orphanId);
+      }
+      snapshot = await fetchCanvasElements(convex, state.projectId);
+    }
+
+    const auditWarnings = auditCanvasInvariants(snapshot);
+    const currentCanvasState = formatCanvasState({
+      nodes: snapshot.rawNodes.map((n) => ({
+        id: n.nodeId,
+        nodeId: n.nodeId,
+        type: n.type,
+        data: n.data,
+        position: n.position,
+      })),
+      edges: snapshot.rawEdges.map((e) => ({
+        id: e.edgeId,
+        edgeId: e.edgeId,
+        source: e.source,
+        target: e.target,
+        type: e.type,
+        sourceHandle: e.sourceHandle,
+        targetHandle: e.targetHandle,
+      })),
+      endpoints: snapshot.endpoints,
+      events: snapshot.events,
+      identityProviders: snapshot.identityProviders,
     });
-    const currentCanvasState = formatCanvasState(currentElements);
 
     const stageClosingInstruction =
       plan.status === "approved"
-        ? `\n\nSTAGE CLOSING: If everything for the schema stage is complete (no more tool calls needed), end your response with a short, friendly question asking the user to approve the schema or request any changes before you proceed to building the service nodes and graph. Example: "Does the schema look good to you, or would you like any changes before I proceed to building the service nodes?"`
+        ? `\n\nSTAGE CLOSING: If all SchemaView & shared Types items for Stage 1 are complete (no more tool calls needed), ask the user to confirm before proceeding to build the GraphView nodes (Auth, WebApp, Pages, State Stores, Services, Refs, Brokers, AI).`
         : plan.status === "schema_approved"
-          ? `\n\nSTAGE CLOSING: If everything for the nodes stage is complete (no more tool calls needed), end your response with a short, friendly question asking the user to approve the nodes or request any changes before you proceed to connecting them. Example: "Do the service nodes look correct, or would you like any adjustments before I proceed to wiring up the connections?"`
+          ? `\n\nSTAGE CLOSING: If all GraphView nodes & sub-configs for Stage 2 are complete (no more tool calls needed), ask the user to review before final wiring/verification.`
           : plan.status === "nodes_approved"
-            ? `\n\nSTAGE CLOSING: If all edges have been added and everything looks connected, end your response with a short summary confirming the architecture is complete and ask if there is anything the user would like to adjust.`
+            ? `\n\nSTAGE CLOSING: If all connections, side-effects, and audit checks are complete, give a concise summary of the finished architecture.`
             : "";
+
+    const auditBlock =
+      auditWarnings.length > 0
+        ? `\n\nDETECTED STRUCTURAL WARNINGS (fix using modern tools if applicable to current stage):\n- ${auditWarnings.join("\n- ")}`
+        : "\n\nStructural Audit: 0 invariant violations.";
 
     const reflectionPrompt = new HumanMessage(
       hasFailure
-        ? `Some of your last tool calls failed. Review the tool error messages below, correct the parameters, and retry ONLY the failed operations using your tools. If the error is DUPLICATE_EDGE, it means the connection already exists and you can ignore it and stop. If a database connection is missing, NEVER use update_node to create it: use add_edge with the existing service node ID, db_ref node ID, sourceHandle="endpoints-out-{endpointId}", targetHandle="database-target", and type="connection". If you cannot fix an error, explain briefly and stop. DO NOT hallucinate tools like 'add_entity' - use 'add_single_schema' instead. DO NOT hallucinate tools like 'add_external', 'add_sqs', or 'add_redis' - use the general 'add_node' tool for those.\n\nRecent tool results:\n${recentToolMsgs
+        ? `Some tool calls returned errors or validation rejections. Inspect the messages below, fix ONLY the failing calls with accurate node IDs and modern handles via \`connect_graph_nodes\` / cluster upsert tools, and do not re-create already succeeded nodes.\n\nRecent tool results:\n${recentToolMsgs
             .map((m) => m.content)
-            .join("\n")}`
-        : `Review the tool results below against the user's original request AND the approved
-implementation plan (technology choices, services, endpoints, messaging infra it called for).
-Ensure you only evaluate what is required for the CURRENT STAGE (as defined in the system prompt).
-If everything required for the current stage has been built or already exists on the canvas, respond with a brief confirmation summary and do NOT call any tools. 
-If something required for the current stage is still missing from BOTH the recent tool results AND the current canvas state, call the appropriate tool(s) to add it.
-
-CRITICAL: DO NOT hallucinate tools like 'add_entity'. If you need to add a schema/entity, use the 'add_single_schema' tool. For 'external', 'sqs', 'redis', nodes, you MUST use the general 'add_node' tool. DO NOT hallucinate 'add_external', 'add_sqs', etc.
-
-CRITICAL: Make sure nodes are actually connected! If you just created nodes, you must now use their IDs from the tool results below to call the 'add_edge' tool and connect them together. 
-- You MUST connect WebClient events to Service endpoints.
-- You MUST connect Service endpoints to Database references (db_ref) if the service reads/writes data (use sourceHandle="endpoints-out-{id}" and targetHandle="database-target").
-- You MUST connect database entities to establish foreign keys using the 'add_schema_edge' tool. Do NOT use 'add_edge' for foreign keys.
-- When the user reports disconnected tables, treat that as a repair operation: inspect every service endpoint and existing connection, then issue one add_edge call for each missing endpoint→db_ref relationship. Do not call update_node just to create an edge.
-Pay close attention to the generated IDs for endpoints and events to properly set sourceHandle and targetHandle.
-When adding a database reference using 'add_db_ref_node', you MUST provide the 'tableRef' parameter containing the node ID of the target schema/entity it references.
+            .join("\n")}\n\nCurrent Canvas State:\n${currentCanvasState}${auditBlock}`
+        : `Verify the live Canvas State against the approved plan for the CURRENT STAGE ONLY.
+If everything required for this stage is created and properly wired (no missing entities, zones, layouts, sections, state stores, endpoints, or connections), respond concisely WITHOUT calling tools.
+If anything is still missing or disconnected for the current stage, call the exact modern tools now.${auditBlock}
 
 Current Canvas State:
-        ${currentCanvasState}
+${currentCanvasState}
 
 Approved Implementation Plan:
 ${plan.content || "none"}
@@ -243,27 +356,21 @@ Recent tool results:
 ${recentToolMsgs.map((m) => m.content).join("\n")}${stageClosingInstruction}`,
     );
 
+    const model = bindStageModel(plan.status);
     const systemMsg = new SystemMessage(
-      systemPromptTemplate(
-        state.canvasStateContext ?? "",
-        state.requirements,
-        state.implementationPlan,
-      ),
+      systemPromptTemplate(currentCanvasState, state.requirements, plan),
     );
-
-    console.log("[DEBUG] Node: reflectAgent invoking modelWithTools");
-    const response = await modelWithTools.invoke(
+    const response = await model.invoke(
       [systemMsg, ...state.messages, reflectionPrompt],
       config,
     );
-    type AgentUpdate = {
+
+    const update: {
       messages: BaseMessage[];
       implementationPlan?: ImplementationPlanState;
-    };
-    const update: AgentUpdate = { messages: [response] };
+    } = { messages: [response] };
 
-    const hasNewToolCalls =
-      response.tool_calls && response.tool_calls.length > 0;
+    const hasNewToolCalls = response.tool_calls && response.tool_calls.length > 0;
     if (!hasNewToolCalls) {
       type ValidStatus =
         | "proposed"
@@ -275,34 +382,22 @@ ${recentToolMsgs.map((m) => m.content).join("\n")}${stageClosingInstruction}`,
         | "edges_built";
       let nextStatus: ValidStatus | "none" = plan.status;
 
-      if (plan.status === "approved") {
-        nextStatus = "schema_built";
-      } else if (plan.status === "schema_approved") {
-        nextStatus = "nodes_built";
-      } else if (plan.status === "nodes_approved") {
-        nextStatus = "edges_built";
-      }
+      if (plan.status === "approved") nextStatus = "schema_built";
+      else if (plan.status === "schema_approved") nextStatus = "nodes_built";
+      else if (plan.status === "nodes_approved") nextStatus = "edges_built";
 
       if (nextStatus !== plan.status && nextStatus !== "none") {
-        const nextPlan: ImplementationPlanState = {
-          ...plan,
-          status: nextStatus,
-        };
+        const nextPlan: ImplementationPlanState = { ...plan, status: nextStatus };
         update.implementationPlan = nextPlan;
-
         if (state.projectId && state.convexUrl) {
           try {
-            const convex = getConvexClient(state);
             await convex.mutation(api.requirements.upsertPlan, {
               projectId: state.projectId,
               content: nextPlan.content,
               status: nextStatus,
             });
           } catch (error) {
-            console.error(
-              `[DEBUG] Error upserting plan (${nextStatus}):`,
-              error,
-            );
+            console.error(`[DEBUG] Error upserting plan (${nextStatus}):`, error);
           }
         }
       }

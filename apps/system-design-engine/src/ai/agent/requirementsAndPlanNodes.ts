@@ -166,14 +166,14 @@ FORMAT — this is as important as the content:
 - Name real, specific technologies (e.g. "PostgreSQL", "Kafka"), never vague terms like
   "a suitable database".
 
-CONTENT — cover only what applies, each as terse bullets:
-- **Architecture**: one line naming the pattern (monolith/microservices/serverless/event-driven).
-- **Services**: one line per service — name, tech stack, one-clause responsibility, 2-4
-  representative endpoints as "METHOD /path".
-- **Data storage & Schemas**: one line per store — engine + what it holds. CRITICAL: Include sub-bullets detailing the specific schemas (tables/entities/collections) and their key fields needed to satisfy the functional requirements. These will be modeled as Entity nodes.
-- **Messaging** (only if needed): one line — which broker + what flows through it. Mention key event schemas/payloads.
-- **Caching** (only if needed): one line — what's cached.
-- **Client**: one line — framework + how it talks to the backend.
+CONTENT — cover only what applies, each as terse bullets covering ALL GraphView & SchemaView layers:
+- **Architecture**: one line naming the pattern (monolith/microservices/event-driven/agentic).
+- **Data storage & Schemas** (SchemaView): one line per database/redis store — engine + sub-bullets detailing entity tables & key columns (including BetterAuth core tables if authentication is used, and Vector DB collections if AI RAG is used).
+- **Auth & Billing** (GraphView Cluster 1, when auth/payments apply): BetterAuth providers (email/password, OAuth), RBAC/org roles, and Creem.io subscription plans if paid.
+- **WebApp & Client Pages** (GraphView Cluster 1, when UI applies): WebApp zones (public vs protected + zone layouts/sidebars), page routes, Zustand \`state_store\` stores, \`browser_storage\`, custom hooks, and key interactive page actions.
+- **Services, Pipelines & Transforms** (GraphView Cluster 2-3): each Service node, tech stack, 2-4 representative "METHOD /path" endpoints, DB/Redis/Storage refs, and reusable data Transformers.
+- **Messaging & External APIs** (only if needed): Kafka topics + event payloads; external 3rd-party HTTP API calls.
+- **AI Agents** (only if needed): LangGraph workflows, state channels, checkpointer, streaming mode (SSE/WS).
 
 CRITICAL: Do NOT include a deployment plan, hosting details, or infrastructure operations in the architecture plan. Focus strictly on software architecture (services, schemas, APIs, brokers).
 

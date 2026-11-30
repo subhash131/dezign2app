@@ -1,9 +1,31 @@
 import { ConvexHttpClient } from "convex/browser";
+import { api } from "@workspace/backend/_generated/api";
+import type { Id } from "@workspace/backend/_generated/dataModel";
+import {
+  getSectionStateInHandle,
+  getStateStoreFieldInHandle,
+  getStateStoreFieldOutHandle,
+  getWebPageActionInHandle,
+  getWebPageActionOutHandle,
+  type CanvasElements,
+  type RawEdgeRecord,
+  type RawNodeRecord,
+} from "@workspace/canvas";
+import { buildGraph } from "../graph/engine/builder";
+import { resolveHandleLabel } from "../graph/engine/formatters";
 import { GraphAnnotation } from "./state";
-import type { BackendNodeData } from "@workspace/canvas";
 
-export function getConvexClient(state: typeof GraphAnnotation.State) {
-  if (!state.convexUrl) throw new Error("Missing convexUrl in state");
+let fractionalSeq = 0;
+
+export function nextFractionalIndex(): string {
+  fractionalSeq += 1;
+  return `a0${Date.now().toString(36)}${fractionalSeq.toString(36).padStart(4, "0")}`;
+}
+
+export function getConvexClient(state: { convexUrl?: string; token?: string }) {
+  if (!state?.convexUrl) {
+    throw new Error("Convex URL is missing from agent state.");
+  }
   const client = new ConvexHttpClient(state.convexUrl);
   if (state.token) {
     client.setAuth(state.token);
@@ -11,203 +33,516 @@ export function getConvexClient(state: typeof GraphAnnotation.State) {
   return client;
 }
 
+export async function fetchCanvasElements(
+  convex: ConvexHttpClient,
+  projectId: string,
+): Promise<{
+  rawNodes: Array<Record<string, unknown> & { nodeId: string; type: string; position: { x: number; y: number }; data?: Record<string, unknown> }>;
+  rawEdges: Array<Record<string, unknown> & { edgeId: string; source: string; target: string; type: string; sourceHandle?: string; targetHandle?: string; data?: Record<string, unknown> }>;
+  endpoints: Array<Record<string, unknown> & { id: string; nodeId: string; name: string; type: string }>;
+  events: Array<Record<string, unknown> & { id: string; nodeId: string; variant?: "publish" | "consume"; name: string }>;
+  identityProviders: Array<Record<string, unknown> & { id: string; nodeId: string; name: string }>;
+  testCases: Array<Record<string, unknown> & { id: string }>;
+}> {
+  const elements = await convex.query(api.canvas.getBackendElements, {
+    projectId: projectId as Id<"projects">,
+    view: "all",
+  });
+  return {
+    rawNodes: (elements.nodes || []) as Array<Record<string, unknown> & { nodeId: string; type: string; position: { x: number; y: number }; data?: Record<string, unknown> }>,
+    rawEdges: (elements.edges || []) as Array<Record<string, unknown> & { edgeId: string; source: string; target: string; type: string; sourceHandle?: string; targetHandle?: string; data?: Record<string, unknown> }>,
+    endpoints: (elements.endpoints || []) as Array<Record<string, unknown> & { id: string; nodeId: string; name: string; type: string }>,
+    events: (elements.events || []) as Array<Record<string, unknown> & { id: string; nodeId: string; variant?: "publish" | "consume"; name: string }>,
+    identityProviders: (elements.identityProviders || []) as Array<Record<string, unknown> & { id: string; nodeId: string; name: string }>,
+    testCases: (elements.testCases || []) as Array<Record<string, unknown> & { id: string }>,
+  };
+}
+
+export async function convexUpsertNode(
+  convex: ConvexHttpClient,
+  projectId: string,
+  nodeId: string,
+  type: string,
+  position: { x: number; y: number },
+  data: Record<string, unknown>,
+  fractionalIndex?: string,
+) {
+  await convex.mutation(api.canvas.upsertBackendNode, {
+    projectId: projectId as Id<"projects">,
+    nodeId,
+    type,
+    position,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    data: data as any,
+    fractionalIndex: fractionalIndex || nextFractionalIndex(),
+  });
+}
+
+export async function convexPatchNodeData(
+  convex: ConvexHttpClient,
+  projectId: string,
+  nodeId: string,
+  dataPatch: Record<string, unknown>,
+) {
+  await convex.mutation(api.canvas.patchNodeData, {
+    projectId: projectId as Id<"projects">,
+    nodeId,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    patch: dataPatch as any,
+  });
+}
+
+export async function convexRemoveNode(
+  convex: ConvexHttpClient,
+  projectId: string,
+  nodeId: string,
+) {
+  await convex.mutation(api.canvas.removeBackendNode, {
+    projectId: projectId as Id<"projects">,
+    nodeId,
+  });
+}
+
+export async function convexUpsertEdge(
+  convex: ConvexHttpClient,
+  projectId: string,
+  edge: {
+    edgeId: string;
+    source: string;
+    target: string;
+    type: string;
+    sourceHandle?: string;
+    targetHandle?: string;
+    data?: Record<string, unknown>;
+    label?: string;
+    fractionalIndex?: string;
+  },
+) {
+  const mergedData =
+    edge.label && (!edge.data || edge.data.label === undefined)
+      ? { ...(edge.data || {}), label: edge.label }
+      : edge.data;
+  await convex.mutation(api.canvas.upsertBackendEdge, {
+    projectId: projectId as Id<"projects">,
+    edgeId: edge.edgeId,
+    source: edge.source,
+    target: edge.target,
+    type: edge.type,
+    sourceHandle: edge.sourceHandle,
+    targetHandle: edge.targetHandle,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    data: mergedData as any,
+    fractionalIndex: edge.fractionalIndex || nextFractionalIndex(),
+  });
+}
+
+export async function convexRemoveEdge(
+  convex: ConvexHttpClient,
+  projectId: string,
+  edgeId: string,
+) {
+  await convex.mutation(api.canvas.removeBackendEdge, {
+    projectId: projectId as Id<"projects">,
+    edgeId,
+  });
+}
+
+export async function convexUpsertEndpoint(
+  convex: ConvexHttpClient,
+  projectId: string,
+  nodeId: string,
+  endpointId: string,
+  data: Record<string, unknown>,
+) {
+  await convex.mutation(api.canvas.upsertBackendEndpoint, {
+    projectId: projectId as Id<"projects">,
+    nodeId,
+    endpointId,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    data: data as any,
+  });
+}
+
+export async function convexUpsertEvent(
+  convex: ConvexHttpClient,
+  projectId: string,
+  nodeId: string,
+  eventId: string,
+  variant: "publish" | "consume",
+  data: Record<string, unknown>,
+) {
+  await convex.mutation(api.canvas.upsertBackendEvent, {
+    projectId: projectId as Id<"projects">,
+    nodeId,
+    eventId,
+    variant,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    data: data as any,
+  });
+}
+
 export interface ToolCallLogArgs {
   label?: string;
   type?: string;
-  groupLabel?: string;
   source?: string;
   target?: string;
-  id?: string;
-  data?: { label?: string };
-  [key: string]: unknown;
+  sourceNodeId?: string;
+  targetNodeId?: string;
+  storeName?: string;
+  route?: string;
+  name?: string;
+  edgeId?: string;
+  nodeId?: string;
+  functionName?: string;
 }
 
 export function formatToolCallLog(
-  name: string,
-  args: ToolCallLogArgs | null | undefined,
+  toolName: string,
+  args: ToolCallLogArgs | undefined,
 ): string {
-  if (!args || Object.keys(args).length === 0) return "";
-
-  const argsObj = args;
-
-  if (name === "add_node") {
-    const label = argsObj.label || argsObj.data?.label || "Unknown Node";
-    return `\nAdded **${label}** (${argsObj.type})`;
-  } else if (name === "add_service_node") {
-    const label = argsObj.label || "Unknown Service";
-    return `\nAdded **${label}** (service)`;
-  } else if (name === "add_client_node") {
-    const label = argsObj.label || "Unknown Client";
-    return `\nAdded **${label}** (client)`;
-  } else if (name === "add_schema_group") {
-    const label = argsObj.groupLabel || "Unknown Schema Group";
-    return `\nAdded **${label}** (schema group)`;
-  } else if (name === "add_schema" || name === "add_single_schema") {
-    const label = argsObj.label || "Unknown Schema";
-    return `\nAdded **${label}** (schema)`;
-  } else if (name === "add_kafka_node") {
-    const label = argsObj.label || "Unknown Kafka Broker";
-    return `\nAdded **${label}** (kafka)`;
-  } else if (name === "add_edge") {
-    return `\nConnected **${argsObj.source}** → **${argsObj.target}** (${argsObj.type || "edge"})`;
-  } else if (name === "update_node") {
-    return `\nUpdated node **${argsObj.id}**`;
-  } else if (name === "delete_node") {
-    return `\nDeleted node **${argsObj.id}**`;
-  } else if (name === "delete_edge") {
-    return `\nDeleted edge **${argsObj.id}**`;
-  } else if (name === "add_db_ref_node") {
-    return `\nAdded **${argsObj.label}** (database ref)`;
-  } else if (name === "add_schema_edge") {
-    return `\nLinked relationships between tables.`;
+  const safeArgs = args ?? {};
+  switch (toolName) {
+    case "inspect_canvas_graph":
+      return "Inspecting live canvas architecture";
+    case "upsert_database_and_entity":
+      return `Schema DB/Entity: ${safeArgs.label || safeArgs.name || ""}`.trim();
+    case "upsert_redis_instance_and_schema":
+      return `Schema Redis: ${safeArgs.label || ""}`.trim();
+    case "upsert_web_app":
+      return `WebApp: ${safeArgs.label || ""}`.trim();
+    case "manage_web_app_zone":
+      return `WebApp Zone: ${safeArgs.name || safeArgs.label || ""}`.trim();
+    case "upsert_web_page":
+      return `WebPage: ${safeArgs.label || ""} (${safeArgs.route || ""})`.trim();
+    case "upsert_web_page_section":
+      return `Page Section: ${safeArgs.name || safeArgs.label || ""}`.trim();
+    case "upsert_auth_node":
+      return `Auth Server: ${safeArgs.label || "BetterAuth"}`.trim();
+    case "upsert_payments_node":
+      return `Payments Plugin: ${safeArgs.label || "Creem"}`.trim();
+    case "upsert_state_store":
+      return `State Store: ${safeArgs.storeName || safeArgs.label || ""}`.trim();
+    case "upsert_browser_storage":
+      return `Browser Storage: ${safeArgs.label || ""}`.trim();
+    case "upsert_custom_hook":
+      return `Hook: ${safeArgs.label || safeArgs.name || ""}`.trim();
+    case "upsert_page_ref":
+      return `Page Ref: ${safeArgs.label || ""}`.trim();
+    case "upsert_service":
+      return `Service: ${safeArgs.label || ""}`.trim();
+    case "upsert_service_endpoint":
+      return `Endpoint: ${safeArgs.name || ""}`.trim();
+    case "upsert_transformer":
+      return `Transformer: ${safeArgs.functionName || safeArgs.label || ""}`.trim();
+    case "upsert_types_node":
+      return `Types: ${safeArgs.label || ""}`.trim();
+    case "upsert_db_ref":
+      return `DB Table Ref: ${safeArgs.label || ""}`.trim();
+    case "upsert_redis_cache_ref":
+      return `Redis Cache Ref: ${safeArgs.label || ""}`.trim();
+    case "upsert_vector_db_ref":
+      return `Vector DB Ref: ${safeArgs.label || ""}`.trim();
+    case "upsert_storage_and_op_ref":
+      return `Object Storage: ${safeArgs.label || ""}`.trim();
+    case "upsert_kafka_and_events":
+      return `Kafka / Events: ${safeArgs.label || ""}`.trim();
+    case "upsert_external_api":
+      return `External API: ${safeArgs.label || ""}`.trim();
+    case "upsert_langgraph_agent":
+      return `LangGraph Agent: ${safeArgs.label || ""}`.trim();
+    case "connect_graph_nodes":
+      return `Wiring ${safeArgs.sourceNodeId || safeArgs.source || ""} -> ${safeArgs.targetNodeId || safeArgs.target || ""}`.trim();
+    case "patch_node_data":
+      return `Patching node ${safeArgs.nodeId || ""}`.trim();
+    case "remove_graph_element":
+      return `Removing element ${safeArgs.nodeId || safeArgs.edgeId || ""}`.trim();
+    case "addNode":
+      return `Adding node [${safeArgs.type || ""}] ${safeArgs.label || ""}`.trim();
+    case "addEdge":
+      return `Connecting ${safeArgs.source || ""} -> ${safeArgs.target || ""}`.trim();
+    default:
+      return `${toolName}`;
   }
-  return `\n\`\`\`json\n${JSON.stringify(args, null, 2)}\n\`\`\`\n`;
 }
 
 export interface CanvasSnapshotNodeData {
   label?: string;
-  tableRef?: string;
-  columns?: Array<{ name: string }>;
-  endpoints?: Array<{
-    id?: string;
-    name?: string;
-    type?: string;
-    databaseNodeId?: string;
-    databaseNodeIds?: string[];
-  }>;
-  events?: Array<{ id?: string; name?: string }>;
-  topics?: Array<{ id?: string; name?: string }>;
+  description?: string;
+  [key: string]: unknown;
 }
 
 export interface CanvasSnapshotElements {
   nodes?: Array<{
-    nodeId: string;
-    type: string;
+    id?: string;
+    nodeId?: string;
+    type?: string;
     data?: CanvasSnapshotNodeData;
+    position?: { x: number; y: number };
   }>;
   edges?: Array<{
-    source: string;
-    target: string;
+    id?: string;
+    edgeId?: string;
+    source?: string;
+    target?: string;
     type?: string;
-    sourceHandle?: string | null;
-    targetHandle?: string | null;
-    data?: { label?: string };
+    sourceHandle?: string;
+    targetHandle?: string;
+    label?: string;
+  }>;
+  endpoints?: Array<{
+    id?: string;
+    nodeId?: string;
+    name?: string;
+    type?: string;
+    [key: string]: unknown;
+  }>;
+  events?: Array<{
+    id?: string;
+    nodeId?: string;
+    variant?: "publish" | "consume";
+    name?: string;
+    [key: string]: unknown;
+  }>;
+  identityProviders?: Array<{
+    id?: string;
+    nodeId?: string;
+    name?: string;
+    [key: string]: unknown;
   }>;
 }
 
-export function formatCanvasState(elements: CanvasSnapshotElements | null | undefined): string {
-  let output = "Canvas is empty.";
-  if (elements && elements.nodes && elements.nodes.length > 0) {
-    output = "Backend Canvas Nodes:\n";
-    elements.nodes.forEach((n) => {
-      let extra = "";
-      if (n.type === "entity" && n.data?.columns) {
-        extra +=
-          `\n  Columns (use for 'sourceHandle'/'targetHandle'): ` +
-          n.data.columns
-            .map((c) => `${c.name} (ID: ${c.name})`)
-            .join(", ");
-      }
-      if (n.type === "service" && n.data?.endpoints) {
-        extra +=
-          `\n  Endpoints: ` +
-          n.data.endpoints
-            .map((ep) => {
-              const dbTargets = [
-                ...(Array.isArray(ep.databaseNodeIds)
-                  ? ep.databaseNodeIds
-                  : []),
-                ...(ep.databaseNodeId ? [ep.databaseNodeId] : []),
-              ];
-              const db =
-                [...new Set(dbTargets)].length > 0
-                  ? `, databaseNodeIds=[${[...new Set(dbTargets)].join(", ")}]`
-                  : "";
-              return `${ep.type} ${ep.name} (targetHandle="endpoints-in-${ep.id}", sourceHandle="endpoints-out-${ep.id}"${db})`;
-            })
-            .join("\n    ");
-      }
-      if (n.type === "db_ref") {
-        extra += `\n  Database target handle: targetHandle="database-target"${n.data?.tableRef ? ` (tableRef=${n.data.tableRef})` : ""}`;
-      }
-      if (n.type === "webPage" && n.data?.events) {
-        extra +=
-          `\n  Events: ` +
-          n.data.events
-            .map((ev) => `${ev.name} (sourceHandle="events-${ev.id}")`)
-            .join("\n    ");
-      }
-      if (n.type === "kafka" && n.data?.topics) {
-        extra +=
-          `\n  Topics: ` +
-          n.data.topics
+/**
+ * Rich lossless GraphView + SchemaView snapshot serializer for LangGraph planning,
+ * surgical multi-turn edits, and reflection verification.
+ */
+export function formatCanvasState(
+  elements: CanvasSnapshotElements | null | undefined,
+): string {
+  if (!elements?.nodes?.length) {
+    return "The canvas is currently EMPTY (0 nodes, 0 edges).";
+  }
+
+  const lines: string[] = [];
+  const rawNodes = elements.nodes;
+  const rawEdges = elements.edges || [];
+  const endpoints = elements.endpoints || [];
+  const events = elements.events || [];
+
+  const graphElements: CanvasElements = {
+    nodes: rawNodes as unknown as RawNodeRecord[],
+    edges: rawEdges as unknown as RawEdgeRecord[],
+    endpoints: endpoints as unknown as CanvasElements["endpoints"],
+    events: events as unknown as CanvasElements["events"],
+    testCases: [],
+  };
+  const graph = buildGraph(graphElements);
+
+  lines.push(`### EXISTING CANVAS NODES (${rawNodes.length})`);
+  for (const rawNode of rawNodes) {
+    const nid = rawNode.nodeId || rawNode.id || "unknown";
+    const type = rawNode.type || "unknown";
+    const data = rawNode.data || {};
+    const label = data.label || nid;
+    const pos = rawNode.position
+      ? `(${Math.round(rawNode.position.x)}, ${Math.round(rawNode.position.y)})`
+      : "";
+
+    lines.push(`\n- **${label}** [id: \`${nid}\`, type: \`${type}\`] ${pos}`);
+    if (data.description) lines.push(`  desc: ${data.description}`);
+
+    if (type === "webApp") {
+      lines.push(
+        `  port=${data.port ?? "3000"}, slug=${data.appSlug ?? ""}, authNodeId=${data.authNodeId ?? "none"}, authMode=${data.authMode ?? "none"}`,
+      );
+      const zones =
+        (data.zones as Array<{
+          id: string;
+          name: string;
+          handleId: string;
+          accessType: string;
+          protectionMode?: string;
+          hasLayout?: boolean;
+          rule?: { redirects?: Record<string, string> };
+        }> | undefined) || [];
+      if (zones.length > 0) {
+        lines.push(
+          `  zones: ${zones
             .map(
-              (t) =>
-                `${t.name} (targetHandle="topics:in:${t.id}", sourceHandle="topics:out:${t.id}")`,
+              (z) =>
+                `${z.id}(handle="${z.handleId}", access=${z.accessType}${z.protectionMode ? `, mode=${z.protectionMode}` : ""}${z.hasLayout ? ", hasLayout" : ""})`,
             )
-            .join("\n    ");
-      }
-      output += `- [${n.type}] id: ${n.nodeId}, label: "${n.data?.label || n.nodeId}"${extra}\n`;
-    });
-
-    if (elements.edges && elements.edges.length > 0) {
-      output += "\nConnections:\n";
-      elements.edges.forEach((e) => {
-        const sourceNode =
-          elements.nodes?.find((n) => n.nodeId === e.source)?.data?.label ||
-          e.source;
-        const targetNode =
-          elements.nodes?.find((n) => n.nodeId === e.target)?.data?.label ||
-          e.target;
-        const label = e.data?.label ? ` (label: ${e.data.label})` : "";
-        output += `- ${sourceNode} (${e.source}) -> ${targetNode} (${e.target}) [${e.type}]${label} sourceHandle="${e.sourceHandle ?? ""}" targetHandle="${e.targetHandle ?? ""}"\n`;
-      });
-    }
-
-    // Give the reflection model an explicit, machine-derived audit instead
-    // of making it infer completeness from the total edge count. A canvas can
-    // have many client/service edges while every database reference remains
-    // disconnected.
-    const databaseRefs = (elements.nodes ?? []).filter((n) => n.type === "db_ref");
-    const databaseEdges = (elements.edges ?? []).filter(
-      (e) =>
-        e.sourceHandle?.startsWith("endpoints-out-") &&
-        e.targetHandle === "database-target" &&
-        databaseRefs.some((db) => db.nodeId === e.target),
-    );
-    const auditLines: string[] = [];
-
-    for (const service of (elements.nodes ?? []).filter(
-      (n) => n.type === "service",
-    )) {
-      for (const endpoint of service.data?.endpoints ?? []) {
-        const endpointEdges = databaseEdges.filter(
-          (e) =>
-            e.source === service.nodeId &&
-            e.sourceHandle === `endpoints-out-${endpoint.id}`,
+            .join("; ")}`,
         );
-        if (endpointEdges.length === 0) {
-          auditLines.push(
-            `- MISSING endpoint-to-database edge: service=${service.nodeId}, endpoint=${endpoint.id} (${endpoint.type} ${endpoint.name})`,
+      }
+    } else if (type === "webPage") {
+      lines.push(
+        `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, renderMode=${data.renderMode ?? "client"}`,
+      );
+      lines.push(`  handles: target=\`page-in\``);
+      const sections =
+        (data.sections as Array<{
+          id: string;
+          name: string;
+          renderMode?: string;
+          stateObjects?: Array<{ id: string; name: string; type?: string; storeNodeId?: string }>;
+          actions?: Array<{ id: string; name: string; event?: string; actionSteps?: unknown[] }>;
+          componentBindings?: Array<{ id: string; component?: string; valueStateName?: string; actionId?: string }>;
+        }> | undefined) || [];
+      for (const sec of sections) {
+        lines.push(`  section "${sec.name}" [secId: \`${sec.id}\`]`);
+        if (sec.stateObjects?.length) {
+          lines.push(
+            `    stateObjects: ${sec.stateObjects
+              .map(
+                (st) =>
+                  `${st.name}:${st.type || "any"}(id="${st.id}", inHandle="${getSectionStateInHandle(sec.id, st.id)}")`,
+              )
+              .join(", ")}`,
+          );
+        }
+        if (sec.actions?.length) {
+          lines.push(
+            `    actions: ${sec.actions
+              .map(
+                (a) =>
+                  `${a.name}[event=${a.event || "click"}](outHandle="${getWebPageActionOutHandle(a.id)}", inHandle="${getWebPageActionInHandle(a.id, a.event)}", steps=${a.actionSteps?.length ?? 0})`,
+              )
+              .join(", ")}`,
+          );
+        }
+        if (sec.componentBindings?.length) {
+          lines.push(
+            `    components: ${sec.componentBindings
+              .map(
+                (c) =>
+                  `${c.component}(id="${c.id}"${c.valueStateName ? `, value=${c.valueStateName}` : ""}${c.actionId ? `, action=${c.actionId}` : ""})`,
+              )
+              .join(", ")}`,
           );
         }
       }
-    }
-
-    for (const db of databaseRefs) {
-      if (!databaseEdges.some((e) => e.target === db.nodeId)) {
-        auditLines.push(
-          `- UNCONNECTED db_ref: ${db.nodeId} (label="${db.data?.label ?? ""}")`,
+      const rtcs =
+        (data.realtimeConnections as Array<{ id: string; protocol: string; eventName?: string }> | undefined) ||
+        [];
+      if (rtcs.length > 0) {
+        lines.push(
+          `  realtimeConnections: ${rtcs.map((r) => `${r.protocol}:${r.eventName || r.id}(rtcId="${r.id}")`).join(", ")}`,
         );
       }
+    } else if (type === "auth") {
+      lines.push(
+        `  framework=${data.framework || "better_auth"}, version=${data.version || "v1.6"}, plugins=[${((data.plugins as string[]) || []).join(",")}], dbId=${data.databaseId ?? "none"}`,
+      );
+      if (data.tableMappings) {
+        lines.push(`  tableMappings=${JSON.stringify(data.tableMappings)}`);
+      }
+      if (data.redirects) {
+        lines.push(`  redirects=${JSON.stringify(data.redirects)}`);
+      }
+      lines.push(`  handles: targets=\`payments-plugin-in\`, \`auth-in\`; source=\`auth-out\``);
+    } else if (type === "payments") {
+      const plans = (data.plans as Array<{ id: string; name: string; price: string }> | undefined) || [];
+      lines.push(`  plans: ${plans.map((p) => `${p.name}(${p.price})`).join(", ")}; source=\`injects-plugin-out\``);
+    } else if (type === "page_ref") {
+      lines.push(`  targetPageId=${data.targetPageId ?? "none"}; handles: target=\`page-ref-in\`, source=\`ref-out\``);
+    } else if (type === "state_store") {
+      const fields = (data.fields as Array<{ id: string; name: string; type: string }> | undefined) || [];
+      lines.push(
+        `  storeName=${data.storeName || label}, fields=[${fields
+          .map(
+            (f) =>
+              `${f.name}:${f.type}(in="${getStateStoreFieldInHandle(f.id)}", out="${getStateStoreFieldOutHandle(f.id)}")`,
+          )
+          .join(", ")}]`,
+      );
+    } else if (type === "browser_storage") {
+      const keys = (data.keys as Array<{ id: string; name: string; type: string }> | undefined) || [];
+      lines.push(
+        `  engine=${data.storageEngine || "localStorage"}, keys=[${keys.map((k) => `${k.name}:${k.type}(id="${k.id}")`).join(", ")}]`,
+      );
+    } else if (type === "hook" || type === "hook_ref") {
+      lines.push(
+        `  hookName=${data.hookName ?? ""}, scope=${data.scope ?? "global"}, hookRef=${data.hookRef ?? ""}; handles=\`hook-in\`, \`hook-out\``,
+      );
+    } else if (type === "service") {
+      lines.push(`  port=${data.port ?? ""}, tech=${data.techStack ?? "express"}; target=\`types-in\``);
+      const nodeEps = endpoints.filter((e) => e.nodeId === nid);
+      if (nodeEps.length > 0) {
+        lines.push(
+          `  endpoints: ${nodeEps
+            .map(
+              (ep) =>
+                `${ep.type} ${ep.name}(in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${Array.isArray(ep.pipelineSteps) ? ep.pipelineSteps.length : 0})`,
+            )
+            .join("; ")}`,
+        );
+      }
+      const nodeEvs = events.filter((ev) => ev.nodeId === nid);
+      if (nodeEvs.length > 0) {
+        lines.push(
+          `  events: ${nodeEvs
+            .map((ev) => `${ev.variant || "event"}:${ev.name}(id="${ev.id}")`)
+            .join(", ")}`,
+        );
+      }
+    } else if (type === "transformer" || type === "transformer_ref") {
+      lines.push(
+        `  fn=${data.functionName ?? label}, scope=${data.scope ?? "global"}, ref=${data.transformerRef ?? ""}; handles=\`transformer-in\`, \`transformer-out\``,
+      );
+    } else if (type === "types") {
+      const typesList = (data.types as Array<{ id: string; name: string }> | undefined) || [];
+      lines.push(
+        `  scope=${data.scope ?? "global"}, types=[${typesList.map((t) => `${t.name}(out="type-out-${t.id}")`).join(", ")}]`,
+      );
+    } else if (type === "database" || type === "redis_instance") {
+      lines.push(`  [SchemaView] engine=${data.dbEngine || "postgres"}, type=${data.dbType || "relational"}`);
+    } else if (type === "entity" || type === "redis_schema") {
+      const cols = (data.columns as Array<{ name: string; type: string; isPrimaryKey?: boolean }> | undefined) || [];
+      lines.push(
+        `  [SchemaView] dbId=${data.databaseId ?? "none"}, dbType=${data.dbType ?? "relational"}, cols=[${cols.map((c) => `${c.name}:${c.type}${c.isPrimaryKey ? "(PK)" : ""}`).join(", ")}]`,
+      );
+    } else if (type === "db_ref") {
+      lines.push(`  tableRef=${data.tableRef ?? "none"}, dbId=${data.databaseId ?? "none"}`);
+    } else if (type === "redis-cache") {
+      lines.push(`  schemaRef=${data.schemaRef ?? "none"}, dbId=${data.databaseId ?? "none"}; target=\`database-target\``);
+    } else if (type === "vector_db_ref") {
+      lines.push(`  collectionRef=${data.collectionRef ?? "none"}, dbRef=${data.dbRef ?? "none"}; target=\`database-target\``);
+    } else if (type === "storage") {
+      const buckets = (data.buckets as Array<{ id: string; name: string }> | undefined) || [];
+      lines.push(
+        `  provider=${data.storageProvider || "s3"}, buckets=[${buckets.map((b) => `${b.name}(out="buckets:out:${b.id}")`).join(", ")}]`,
+      );
+    } else if (type === "storage_operation_ref") {
+      lines.push(`  storageNodeId=${data.storageNodeId ?? ""}, bucket=${data.bucketName ?? ""}; target=\`storage-ref-header\``);
+    } else if (type === "kafka") {
+      const topics = (data.topics as Array<{ id: string; name: string }> | undefined) || [];
+      lines.push(
+        `  topics=[${topics.map((t) => `${t.name}(in="topics:in:${t.id}", out="topics:out:${t.id}")`).join(", ")}]`,
+      );
+    } else if (type === "external") {
+      lines.push(
+        `  fn=${data.functionName ?? label}, ${data.method || "POST"} ${data.url || ""}; targets=\`input-vars-in\`, \`external-in\`; source=\`external-out\``,
+      );
+    } else if (type === "langgraph") {
+      const steps = (data.graphSteps as Array<{ id: string; name: string; type: string }> | undefined) || [];
+      const outChs = (data.outputChannels as Array<{ id: string; name: string }> | undefined) || [];
+      lines.push(
+        `  steps=[${steps.map((s) => `${s.name}:${s.type}`).join(", ")}], outputChannels=[${outChs.map((c) => `${c.name}(out="channel-out-${c.id}")`).join(", ")}]; source=\`langgraph-out\``,
+      );
     }
-
-    output +=
-      "\nConnection Audit:\n" +
-      (auditLines.length > 0
-        ? auditLines.join("\n")
-        : "- No missing endpoint/database-reference connections detected.") +
-      "\n";
   }
-  return output;
+
+  lines.push(`\n### EXISTING CONNECTIONS (${rawEdges.length})`);
+  for (const e of rawEdges) {
+    const eid = e.edgeId || e.id || "";
+    const srcNode = graph.nodes.get(e.source || "");
+    const tgtNode = graph.nodes.get(e.target || "");
+    const srcLbl = resolveHandleLabel(srcNode, e.sourceHandle, graphElements) || e.sourceHandle || "default";
+    const tgtLbl = resolveHandleLabel(tgtNode, e.targetHandle, graphElements) || e.targetHandle || "default";
+    lines.push(
+      `- [${eid}] \`${e.source}\` (${srcLbl}) --[\`${e.type || "connection"}\`]--> \`${e.target}\` (${tgtLbl})`,
+    );
+  }
+
+  return lines.join("\n");
 }
