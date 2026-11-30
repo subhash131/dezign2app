@@ -141,5 +141,13 @@ export interface CanvasAuthNodeData {
     entityId?: string;
   };
   hooks?: AuthHookConfig[];
-  paymentsPlugin?: { provider: "creem"; apiKeyEnv?: string; webhookSecretEnv?: string };
+  paymentsPlugin?: {
+    provider: "creem";
+    apiKeyEnv?: string;
+    webhookSecretEnv?: string;
+    integrationMode?: "better_auth_plugin" | "standalone_sdk";
+    gracePeriodDays?: number;
+    enablePortal?: boolean;
+    defaultSuccessUrl?: string;
+  };
 }

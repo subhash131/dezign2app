@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { compileMonorepo } from "../compileMonorepo";
 import { compileDatabaseNodes } from "../compileDatabaseNodes";
+import { compileExpressV4Service } from "../services/express/v4";
+import { compileFastAPIService } from "../services/fastapi/v0";
+import { compileGoV1Service } from "../services/go/v1";
 import { prepareNodeForAddition } from "../../stores/backendCanvas/node/nodeCreation";
 import { NodeCreationCanvasState } from "../../stores/backendCanvas/node/types";
 import { createGraphNodeData } from "@/app/(canvas)/project/[projectId]/_components/GraphView/utils";
@@ -147,40 +150,69 @@ describe("Creem Payments Node & Next.js 16 Compiler Integration", () => {
     expect(checkoutRoute?.content).toContain("creem.checkouts.create");
     expect(checkoutRoute?.content).toContain("auth.api.getSession");
 
-    // 3. Verify Webhook route with HMAC signature verification
+    // 3. Verify Webhook route with timing-safe HMAC verification and idempotency
     const webhookRoute = result.files.find((f) => f.filename === "apps/saas-app/app/api/webhooks/creem/route.ts");
     expect(webhookRoute).toBeDefined();
     expect(webhookRoute?.content).toContain('request.headers.get("creem-signature")');
-    expect(webhookRoute?.content).toContain('crypto.subtle.importKey');
+    expect(webhookRoute?.content).toContain("crypto.subtle.importKey");
+    expect(webhookRoute?.content).toContain("crypto.timingSafeEqual");
+    expect(webhookRoute?.content).toContain("claimWebhookEvent");
     expect(webhookRoute?.content).toContain("checkout.completed");
+    expect(webhookRoute?.content).toContain("subscription.scheduled_cancel");
+    expect(webhookRoute?.content).toContain("refund.created");
+    expect(webhookRoute?.content).toContain("dispute.created");
 
-    // 4. Verify package.json dependency
+    // 4. Verify package.json dependencies (creem_io + @creem_io/better-auth)
     const pkgFile = result.files.find((f) => f.filename === "apps/saas-app/package.json");
     expect(pkgFile).toBeDefined();
     const pkgJson = JSON.parse(pkgFile!.content);
     expect(pkgJson.dependencies["creem_io"]).toBe("^1.0.0");
+    expect(pkgJson.dependencies["@creem_io/better-auth"]).toBe("^1.0.0");
 
     // 5. Verify .env and .env.example
     const envFile = result.files.find((f) => f.filename === "apps/saas-app/.env");
     expect(envFile).toBeDefined();
     expect(envFile?.content).toContain("CREEM_API_KEY=creem_test_your_api_key_here");
     expect(envFile?.content).toContain("CREEM_WEBHOOK_SECRET=your_creem_webhook_secret_here");
+    expect(envFile?.content).toContain("CREEM_TEST_MODE=true");
     expect(envFile?.content).toContain("CREEM_PRODUCT_ID_STARTER=prod_starter");
     expect(envFile?.content).toContain("CREEM_PRODUCT_ID_PRO=prod_pro");
 
-    // 6. Verify lib/auth.ts includes customSession claims for plan and creemCustomerId
+    // 6. Verify lib/auth.ts includes @creem_io/better-auth plugin & Published Claims Contract
     const authFile = result.files.find((f) => f.filename === "apps/saas-app/lib/auth.ts");
     expect(authFile).toBeDefined();
+    expect(authFile?.content).toContain('@creem_io/better-auth');
     expect(authFile?.content).toContain("customSession");
     expect(authFile?.content).toContain('"plan" in user');
     expect(authFile?.content).toContain('"creemCustomerId" in user');
+    expect(authFile?.content).toContain("hasAccess");
+    expect(authFile?.content).toContain("inGracePeriod");
 
-    // 7. Verify sync-subscription helper
+    const authClientFile = result.files.find((f) => f.filename === "apps/saas-app/lib/auth-client.ts");
+    expect(authClientFile).toBeDefined();
+    expect(authClientFile?.content).toContain('@creem_io/better-auth/client');
+    expect(authClientFile?.content).toContain("creemClient()");
+
+    // 7. Verify async-safe sync-subscription helper, redirect verification, portal & lifecycle routes
     const syncSubFile = result.files.find((f) => f.filename === "apps/saas-app/lib/billing/sync-subscription.ts");
     expect(syncSubFile).toBeDefined();
     expect(syncSubFile?.content).toContain("syncSubscriptionToDatabase");
     expect(syncSubFile?.content).toContain("createSubscription");
     expect(syncSubFile?.content).toContain("findSubscriptionsByUserId");
+    expect(syncSubFile?.content).toContain("Promise.resolve");
+
+    const verifyRedirectFile = result.files.find((f) => f.filename === "apps/saas-app/lib/creem/verify-redirect.ts");
+    expect(verifyRedirectFile).toBeDefined();
+    expect(verifyRedirectFile?.content).toContain("verifyCreemRedirectSignature");
+
+    expect(result.files.find((f) => f.filename === "apps/saas-app/app/api/billing/verify-redirect/route.ts")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/saas-app/app/billing/success/page.tsx")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/saas-app/app/api/billing/portal/route.ts")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/saas-app/app/api/billing/subscription/upgrade/route.ts")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/saas-app/app/api/billing/subscription/cancel/route.ts")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/saas-app/app/api/billing/subscription/pause/route.ts")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/saas-app/app/api/billing/subscription/resume/route.ts")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/saas-app/app/api/billing/transactions/route.ts")).toBeDefined();
 
     // 8. Verify products API route and pricing UI component
     const productsRoute = result.files.find((f) => f.filename === "apps/saas-app/app/api/billing/products/route.ts");
@@ -366,6 +398,112 @@ describe("Creem Payments Node & Next.js 16 Compiler Integration", () => {
     const pkgJson = JSON.parse(pkgFile!.content);
     expect(pkgJson.dependencies["creem_io"]).toBe("^1.0.0");
     expect(pkgJson.dependencies["@workspace/db"]).toBe("workspace:*");
+  });
+
+  it("compiles optional Creem features (discounts, licenses, credits, meters) and DB tables when enabled", () => {
+    const webAppNode: BackendNode = {
+      id: "node-webapp-full",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "AI SaaS", appSlug: "ai-saas" },
+    };
+    const paymentsNode: BackendNode = {
+      id: "node-payments-full",
+      type: "payments",
+      position: { x: 200, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "Creem Full",
+        provider: "creem",
+        capabilities: {
+          portal: true,
+          subscriptionManagement: true,
+          transactions: true,
+          discounts: true,
+          licenses: true,
+          credits: true,
+          meters: true,
+        },
+        creditsConfig: { unitLabel: "tokens", autoGrantOnRenewal: true },
+        meters: [
+          { id: "m1", name: "Tokens", eventName: "tokens_used", aggregation: "sum", unitLabel: "tokens" },
+        ],
+        plans: [
+          { id: "pro", name: "Pro", price: "$29", billingType: "recurring", interval: "monthly", creditsGranted: 5000 },
+        ],
+      },
+    };
+    const edges: BackendEdge[] = [
+      { id: "e-full", source: "node-payments-full", target: "node-webapp-full", type: "connection", fractionalIndex: "e0" },
+    ];
+
+    const result = compileMonorepo([webAppNode, paymentsNode], [], [], edges);
+
+    expect(result.files.find((f) => f.filename === "apps/ai-saas/lib/creem/rest.ts")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/ai-saas/app/api/billing/discounts/validate/route.ts")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/ai-saas/app/api/licenses/activate/route.ts")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/ai-saas/app/api/licenses/deactivate/route.ts")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/ai-saas/app/api/licenses/validate/route.ts")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/ai-saas/app/api/billing/credits/route.ts")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/ai-saas/app/api/billing/meters/route.ts")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/ai-saas/components/billing/credits-widget.tsx")).toBeDefined();
+    expect(result.files.find((f) => f.filename === "apps/ai-saas/components/billing/license-activator.tsx")).toBeDefined();
+
+    const dbResult = compileDatabaseNodes([paymentsNode], []);
+    expect(dbResult.files.find((f) => f.filename === "helpers/webhookEvent.ts")).toBeDefined();
+    expect(dbResult.files.find((f) => f.filename === "helpers/paymentOrder.ts")).toBeDefined();
+    expect(dbResult.files.find((f) => f.filename === "helpers/license.ts")).toBeDefined();
+    expect(dbResult.files.find((f) => f.filename === "helpers/creditAccount.ts")).toBeDefined();
+    expect(dbResult.files.find((f) => f.filename === "helpers/creditLedger.ts")).toBeDefined();
+  });
+
+  it("compiles Creem payments for Express, FastAPI, and Go standalone services", () => {
+    const paymentsNode: BackendNode = {
+      id: "node-pay-svc",
+      type: "payments",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "Creem", provider: "creem" },
+    };
+    const expressNode: BackendNode = {
+      id: "svc-express",
+      type: "service",
+      position: { x: 200, y: 0 },
+      fractionalIndex: "a1",
+      data: { label: "Billing Express", techStack: "express" },
+    };
+    const fastapiNode: BackendNode = {
+      id: "svc-fastapi",
+      type: "service",
+      position: { x: 200, y: 100 },
+      fractionalIndex: "a2",
+      data: { label: "Billing FastAPI", techStack: "fastapi" },
+    };
+    const goNode: BackendNode = {
+      id: "svc-go",
+      type: "service",
+      position: { x: 200, y: 200 },
+      fractionalIndex: "a3",
+      data: { label: "Billing Go", techStack: "go" },
+    };
+    const edges: BackendEdge[] = [
+      { id: "e1", source: "node-pay-svc", target: "svc-express", type: "connection", fractionalIndex: "e0" },
+      { id: "e2", source: "node-pay-svc", target: "svc-fastapi", type: "connection", fractionalIndex: "e1" },
+      { id: "e3", source: "node-pay-svc", target: "svc-go", type: "connection", fractionalIndex: "e2" },
+    ];
+    const allNodes = [paymentsNode, expressNode, fastapiNode, goNode];
+
+    const expRes = compileExpressV4Service(expressNode, [], [], allNodes, edges);
+    expect(expRes.files.find((f) => f.filename === "src/lib/creem.ts")).toBeDefined();
+    expect(expRes.files.find((f) => f.filename === "src/routes/billing.ts")).toBeDefined();
+
+    const pyRes = compileFastAPIService(fastapiNode, [], [], allNodes, edges);
+    expect(pyRes.files.find((f) => f.filename === "app/services/creem.py")).toBeDefined();
+    expect(pyRes.files.find((f) => f.filename === "app/routers/billing.py")?.content).toContain("verify_webhook_signature");
+
+    const goRes = compileGoV1Service(goNode, [], [], allNodes, edges);
+    expect(goRes.files.find((f) => f.filename === "internal/billing/creem.go")?.content).toContain("VerifyRedirectSignature");
   });
 });
 

@@ -356,10 +356,26 @@ export const { POST, GET } = toNextJsHandler(auth);
 
     const enabledPlugins = authNode.data?.plugins || ["bearer", "admin", "organization", "jwt"];
     const hasJwtPlugin = enabledPlugins.includes("jwt");
+    const connectedPaymentsNode = allNodes.find(
+      (n) =>
+        n.type === "payments" &&
+        (allEdges.some(
+          (e) =>
+            (e.source === n.id && e.target === authNode.id) ||
+            (e.target === n.id && e.source === authNode.id),
+        ) ||
+          allNodes.filter((x) => x.type === "auth").length <= 1),
+    );
+    const hasBetterAuthCreemPlugin =
+      (Boolean(authNode.data?.paymentsPlugin) || Boolean(connectedPaymentsNode)) &&
+      (authNode.data?.paymentsPlugin?.integrationMode ||
+        connectedPaymentsNode?.data?.integrationMode) !== "standalone_sdk";
+
     const clientPlugins: string[] = [];
     if (enabledPlugins.includes("admin")) clientPlugins.push("adminClient");
     if (enabledPlugins.includes("organization")) clientPlugins.push("organizationClient");
     if (hasJwtPlugin) clientPlugins.push("jwtClient");
+    if (hasBetterAuthCreemPlugin) clientPlugins.push("creemClient");
     if (clientPlugins.length === 0) {
       clientPlugins.push("adminClient", "organizationClient");
     }
@@ -530,13 +546,25 @@ import { redirect } from "next/navigation";
 
 export async function requirePlan(requiredPlans: string[], redirectTo: string = "${defaultPricing}") {
   const session = await requireSession();
-  const sessionPlan = "plan" in session.session && typeof session.session.plan === "string"
-    ? session.session.plan
+  const sessObj = session.session as Record<string, unknown>;
+  const userObj = session.user as Record<string, unknown>;
+
+  const sessionPlan = typeof sessObj.planId === "string"
+    ? sessObj.planId
+    : typeof sessObj.plan === "string"
+    ? sessObj.plan
     : undefined;
-  const userPlan = "plan" in session.user && typeof session.user.plan === "string"
-    ? session.user.plan
-    : undefined;
+  const userPlan = typeof userObj.plan === "string" ? userObj.plan : undefined;
   const plan = sessionPlan || userPlan || "free";
+
+  const hasAccess =
+    typeof sessObj.hasAccess === "boolean"
+      ? sessObj.hasAccess || Boolean(sessObj.inGracePeriod)
+      : plan !== "free";
+
+  if (!hasAccess) {
+    redirect(redirectTo);
+  }
 
   if (requiredPlans.length > 0 && !requiredPlans.includes(plan)) {
     redirect(redirectTo);
@@ -577,6 +605,9 @@ export async function requirePlan(requiredPlans: string[], redirectTo: string = 
         pkgObj.dependencies["better-auth"] = `^${semverVersion}`;
         if (authNode.data?.plugins?.includes("passkey")) {
           pkgObj.dependencies["@better-auth/passkey"] = `^${semverVersion}`;
+        }
+        if (authNode.data?.paymentsPlugin || allNodes.some((n) => n.type === "payments")) {
+          pkgObj.dependencies["@creem_io/better-auth"] = "^1.0.0";
         }
         pkgObj.devDependencies["@better-auth/cli"] = `^${semverVersion}`;
         pkgObj.dependencies["dotenv"] = "^16.4.5";

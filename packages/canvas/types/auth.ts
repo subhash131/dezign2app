@@ -477,7 +477,14 @@ export interface PaymentsPlanConfig {
   id: string;
   name: string;
   price: string;
-  interval: "monthly" | "yearly";
+  billingType?: "recurring" | "onetime";
+  interval: "monthly" | "quarterly" | "semiannual" | "yearly" | "once";
+  creemProductId?: string;
+  creemProductIdEnv?: string;
+  trialDays?: number;
+  creditsGranted?: number;
+  seatBased?: boolean;
+  features?: string[];
 }
 
 export interface AuthOrganizationConfig {

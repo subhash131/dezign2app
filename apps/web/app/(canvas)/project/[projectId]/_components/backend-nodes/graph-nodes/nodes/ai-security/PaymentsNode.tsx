@@ -49,6 +49,16 @@ export const PaymentsNode = ({
     : null;
 
   const isPluginInjected = Boolean(connectedAuthNode);
+  const integrationMode = data.integrationMode || "better_auth_plugin";
+  const caps = data.capabilities || {};
+  const enabledBadges = [
+    caps.portal !== false ? "Portal" : null,
+    caps.subscriptionManagement !== false ? "Subs" : null,
+    caps.discounts ? "Discounts" : null,
+    caps.licenses ? "Licenses" : null,
+    caps.credits ? "Credits" : null,
+    caps.meters ? "Meters" : null,
+  ].filter(Boolean) as string[];
 
   return (
     <div
@@ -119,10 +129,26 @@ export const PaymentsNode = ({
         </span>
       </div>
 
+      {/* Capabilities Pills */}
+      {enabledBadges.length > 0 && (
+        <div className="px-3 py-1.5 border-t border-border/50 flex flex-wrap gap-1 bg-muted/10 nodrag">
+          {enabledBadges.map((badge) => (
+            <span
+              key={badge}
+              className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+            >
+              {badge}
+            </span>
+          ))}
+        </div>
+      )}
+
       {/* Footer Controls */}
       <div className="p-2 border-t border-border/50 flex items-center justify-between gap-2 bg-muted/20 nodrag">
         <span className="text-[10px] text-muted-foreground font-mono px-2">
-          @creem_io/better-auth
+          {isPluginInjected && integrationMode === "better_auth_plugin"
+            ? "@creem_io/better-auth"
+            : "creem_io"}
         </span>
 
         <button

@@ -10,6 +10,12 @@ import {
   BETTER_AUTH_TABLE_DEFINITIONS,
   isBetterAuthTableRequired,
   PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION,
+  PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION,
+  PAYMENTS_ORDER_TABLE_DEFINITION,
+  PAYMENTS_LICENSE_TABLE_DEFINITION,
+  PAYMENTS_CREDIT_ACCOUNT_TABLE_DEFINITION,
+  PAYMENTS_CREDIT_LEDGER_TABLE_DEFINITION,
+  PaymentsTableDefinition,
   CanvasEntityColumn,
 } from "@workspace/canvas";
 import {
@@ -341,57 +347,98 @@ export function compileDatabaseNodes(
       }
     }
 
-    const userSubEntity = effectiveNodes.find((n) => {
-      if (n.type !== "entity" && n.type !== "db_ref") return false;
-      const lbl = (n.data?.label || "").toLowerCase();
-      return lbl === "subscription" || lbl === "subscriptions";
-    });
+    const ensurePaymentsTable = (
+      def: PaymentsTableDefinition,
+      aliases: string[],
+      allowSynthesize: boolean,
+    ) => {
+      const aliasSet = new Set(aliases.map((a) => a.toLowerCase()));
+      const existingEntity = effectiveNodes.find((n) => {
+        if (n.type !== "entity" && n.type !== "db_ref") return false;
+        const lbl = (n.data?.label || "").toLowerCase();
+        return aliasSet.has(lbl);
+      });
 
-    if (userSubEntity) {
-      // User placed the entity on canvas: ensure required payment columns and indexes exist while preserving user's custom columns
-      const existingCols = userSubEntity.data?.columns || [];
-      const existingColNames = new Set(existingCols.map((c: { name?: string }) => (c.name || "").toLowerCase()));
-      const missingRequiredCols = PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION.defaultColumns.filter(
-        (dc) => !existingColNames.has((dc.name || "").toLowerCase())
-      );
-      const existingIdxs = userSubEntity.data?.indexes || [];
-      const missingIdxs = (PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION.defaultIndexes || []).filter(
-        (reqIdx) => !existingIdxs.some((idx: { name?: string; columns?: string }) =>
-          (idx.name || "").toLowerCase() === reqIdx.name.toLowerCase() ||
-          (idx.columns || "").replace(/\s+/g, "").toLowerCase() === reqIdx.columns.replace(/\s+/g, "").toLowerCase()
-        )
-      );
-      if (missingRequiredCols.length > 0 || missingIdxs.length > 0) {
-        userSubEntity.data = {
-          ...userSubEntity.data,
-          columns: missingRequiredCols.length > 0 ? [...existingCols, ...missingRequiredCols] : existingCols,
-          indexes: missingIdxs.length > 0 ? [...existingIdxs, ...missingIdxs] : existingIdxs,
-        };
+      if (existingEntity) {
+        const existingCols = existingEntity.data?.columns || [];
+        const existingColNames = new Set(
+          existingCols.map((c: { name?: string }) => (c.name || "").toLowerCase()),
+        );
+        const missingRequiredCols = def.defaultColumns.filter(
+          (dc) => !existingColNames.has((dc.name || "").toLowerCase()),
+        );
+        const existingIdxs = existingEntity.data?.indexes || [];
+        const missingIdxs = (def.defaultIndexes || []).filter(
+          (reqIdx) =>
+            !existingIdxs.some(
+              (idx: { name?: string; columns?: string }) =>
+                (idx.name || "").toLowerCase() === reqIdx.name.toLowerCase() ||
+                (idx.columns || "").replace(/\s+/g, "").toLowerCase() ===
+                  reqIdx.columns.replace(/\s+/g, "").toLowerCase(),
+            ),
+        );
+        if (missingRequiredCols.length > 0 || missingIdxs.length > 0) {
+          existingEntity.data = {
+            ...existingEntity.data,
+            columns:
+              missingRequiredCols.length > 0
+                ? [...existingCols, ...missingRequiredCols]
+                : existingCols,
+            indexes:
+              missingIdxs.length > 0
+                ? [...existingIdxs, ...missingIdxs]
+                : existingIdxs,
+          };
+        }
+      } else if (allowSynthesize) {
+        const targetDbId = dbNodes[0]?.id || dbNodes[0]?.nodeId;
+        const targetDbNode = dbNodes.find((d) => (d.id || d.nodeId) === targetDbId);
+        const targetEngine = targetDbNode?.data?.dbEngine || "postgres";
+        const resolvedCols =
+          targetEngine.toLowerCase() === "sqlite"
+            ? def.defaultColumns.map((c) =>
+                c.type === "UUID" ? { ...c, type: "TEXT" } : c,
+              )
+            : def.defaultColumns;
+        effectiveNodes = [
+          ...effectiveNodes,
+          {
+            id: `synthetic-payments-${def.name}`,
+            type: "entity",
+            fractionalIndex: "a0",
+            position: { x: 0, y: 0 },
+            data: {
+              label: def.name,
+              description: def.description,
+              columns: resolvedCols,
+              indexes: def.defaultIndexes ? [...def.defaultIndexes] : [],
+              databaseId: targetDbId,
+            },
+          },
+        ];
       }
-    } else if (paymentsNodes.length > 0) {
-      // Synthesize default subscription entity
-      const targetDbId = dbNodes[0]?.id || dbNodes[0]?.nodeId;
-      const targetDbNode = dbNodes.find((d) => (d.id || d.nodeId) === targetDbId);
-      const targetEngine = targetDbNode?.data?.dbEngine || "postgres";
-      const resolvedCols = targetEngine.toLowerCase() === "sqlite"
-        ? PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION.defaultColumns.map((c) => c.type === "UUID" ? { ...c, type: "TEXT" } : c)
-        : PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION.defaultColumns;
-      const syntheticSubEntity: BackendNode = {
-        id: "synthetic-payments-subscription",
-        type: "entity",
-        fractionalIndex: "a0",
-        position: { x: 0, y: 0 },
-        data: {
-          label: "subscription",
-          description: PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION.description,
-          columns: resolvedCols,
-          indexes: PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION.defaultIndexes
-            ? [...PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION.defaultIndexes]
-            : [],
-          databaseId: targetDbId,
-        },
-      };
-      effectiveNodes = [...effectiveNodes, syntheticSubEntity];
+    };
+
+    const hasPaymentsNodes = paymentsNodes.length > 0;
+    const anyTransactions = paymentsNodes.some(
+      (p) =>
+        p.data?.capabilities?.transactions !== false ||
+        (p.data?.plans || []).some((pl) => pl.billingType === "onetime" || pl.interval === "once"),
+    );
+    const anyLicenses = paymentsNodes.some((p) => Boolean(p.data?.capabilities?.licenses));
+    const anyCredits = paymentsNodes.some((p) => Boolean(p.data?.capabilities?.credits));
+
+    ensurePaymentsTable(PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION, ["subscription", "subscriptions"], hasPaymentsNodes);
+    ensurePaymentsTable(PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION, ["webhook_event", "webhook_events"], hasPaymentsNodes);
+    if (anyTransactions) {
+      ensurePaymentsTable(PAYMENTS_ORDER_TABLE_DEFINITION, ["payment_order", "payment_orders"], hasPaymentsNodes);
+    }
+    if (anyLicenses) {
+      ensurePaymentsTable(PAYMENTS_LICENSE_TABLE_DEFINITION, ["license", "licenses"], hasPaymentsNodes);
+    }
+    if (anyCredits) {
+      ensurePaymentsTable(PAYMENTS_CREDIT_ACCOUNT_TABLE_DEFINITION, ["credit_account", "credit_accounts"], hasPaymentsNodes);
+      ensurePaymentsTable(PAYMENTS_CREDIT_LEDGER_TABLE_DEFINITION, ["credit_ledger", "credit_ledgers"], hasPaymentsNodes);
     }
   }
 

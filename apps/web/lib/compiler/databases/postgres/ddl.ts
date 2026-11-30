@@ -247,13 +247,21 @@ export const PAYMENTS_PG_DDL: string[] = [
   "plan" TEXT,
   "status" TEXT,
   "creemCustomerId" TEXT,
-  "creemSubscriptionId" TEXT,
+  "creemSubscriptionId" TEXT UNIQUE,
+  "productId" TEXT,
+  "units" INTEGER DEFAULT 1,
   "currentPeriodStart" TIMESTAMPTZ,
   "currentPeriodEnd" TIMESTAMPTZ,
-  "cancelAtPeriodEnd" BOOLEAN DEFAULT FALSE
+  "trialEnd" TIMESTAMPTZ,
+  "gracePeriodEndsAt" TIMESTAMPTZ,
+  "cancelAtPeriodEnd" BOOLEAN DEFAULT FALSE,
+  "createdAt" TIMESTAMPTZ,
+  "updatedAt" TIMESTAMPTZ
 );`,
   `CREATE INDEX IF NOT EXISTS "idx_subscription_userId" ON "subscription" ("userId");`,
   `CREATE INDEX IF NOT EXISTS "idx_subscription_status" ON "subscription" ("status");`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "idx_subscription_creemSubscriptionId" ON "subscription" ("creemSubscriptionId");`,
+  `CREATE INDEX IF NOT EXISTS "idx_subscription_creemCustomerId" ON "subscription" ("creemCustomerId");`,
 ];
 
 export function buildPgSeedSql(

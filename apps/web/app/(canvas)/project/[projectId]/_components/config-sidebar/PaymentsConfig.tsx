@@ -22,7 +22,14 @@ import {
 } from "lucide-react";
 import {
   PaymentsPlanConfig,
+  PaymentsCapabilitiesConfig,
+  PaymentsMeterConfig,
   PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION,
+  PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION,
+  PAYMENTS_ORDER_TABLE_DEFINITION,
+  PAYMENTS_LICENSE_TABLE_DEFINITION,
+  PAYMENTS_CREDIT_ACCOUNT_TABLE_DEFINITION,
+  PAYMENTS_CREDIT_LEDGER_TABLE_DEFINITION,
   SUBSCRIPTION_STATUSES,
   DEFAULT_DATABASE_NODE_LABEL,
   DEFAULT_DATABASE_ENGINE,
@@ -30,6 +37,7 @@ import {
   getUniqueNodeLabel,
   resolveBetterAuthTableColumns,
 } from "@workspace/canvas";
+import { Switch } from "@workspace/ui/components/switch";
 
 export const PaymentsConfig = ({
   id,
@@ -56,10 +64,32 @@ export const PaymentsConfig = ({
   };
 
   const plans: PaymentsPlanConfig[] = data.plans || [
-    { id: "plan-free", name: "Free Tier", price: "$0", interval: "monthly" },
-    { id: "plan-pro", name: "Pro Plan", price: "$29", interval: "monthly" },
-    { id: "plan-enterprise", name: "Enterprise", price: "$199", interval: "monthly" },
+    { id: "plan-free", name: "Free Tier", price: "$0", billingType: "recurring", interval: "monthly" },
+    { id: "plan-pro", name: "Pro Plan", price: "$29", billingType: "recurring", interval: "monthly" },
+    { id: "plan-enterprise", name: "Enterprise", price: "$199", billingType: "recurring", interval: "monthly" },
   ];
+
+  const capabilities: PaymentsCapabilitiesConfig = {
+    portal: true,
+    subscriptionManagement: true,
+    transactions: true,
+    discounts: false,
+    licenses: false,
+    credits: false,
+    meters: false,
+    ...(data.capabilities || {}),
+  };
+
+  const meters: PaymentsMeterConfig[] = data.meters || [];
+
+  const updateCapability = (key: keyof PaymentsCapabilitiesConfig, value: boolean) => {
+    updateData({
+      capabilities: {
+        ...capabilities,
+        [key]: value,
+      },
+    });
+  };
 
   // Connected Auth Server node via injects-plugin edge
   const connectedAuthEdge = edges.find(
@@ -84,7 +114,7 @@ export const PaymentsConfig = ({
         n.data?.label?.toLowerCase() === "subscriptions"),
   );
 
-  const handleAddSubscriptionTable = () => {
+  const handleAddBillingTables = () => {
     let dbNode = nodes.find((n) => n.type === "database" && n.data?.dbEngine !== "redis");
     let dbId = dbNode?.id;
 
@@ -111,37 +141,51 @@ export const PaymentsConfig = ({
 
     const targetDb = dbId ? nodes.find((n) => n.id === dbId) : nodes.find((n) => n.type === "database");
     const targetEngine = targetDb?.data?.dbEngine || DEFAULT_DATABASE_ENGINE;
-    const resolvedColumns = resolveBetterAuthTableColumns(
-      PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION.defaultColumns,
-      targetEngine,
-    );
 
-    const tableId = `entity-${Date.now()}-subscription`;
-    addNode({
-      id: tableId,
-      type: "entity",
-      position: { x: node.position?.x ?? 0, y: (node.position?.y ?? 0) + 250 },
-      data: {
-        label: "subscription",
-        description: PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION.description,
-        columns: resolvedColumns,
-        indexes: PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION.defaultIndexes
-          ? [...PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION.defaultIndexes]
-          : [],
-        databaseId: dbId,
-      },
-    });
+    const defsToEnsure = [
+      PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION,
+      PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION,
+      ...(capabilities.transactions !== false ? [PAYMENTS_ORDER_TABLE_DEFINITION] : []),
+      ...(capabilities.licenses ? [PAYMENTS_LICENSE_TABLE_DEFINITION] : []),
+      ...(capabilities.credits
+        ? [PAYMENTS_CREDIT_ACCOUNT_TABLE_DEFINITION, PAYMENTS_CREDIT_LEDGER_TABLE_DEFINITION]
+        : []),
+    ];
 
-    if (dbId) {
-      addEdge({
-        id: `edge-${dbId}-${tableId}`,
-        source: dbId,
-        target: tableId,
-        sourceHandle: "database-source",
-        targetHandle: "database-entity-target",
-        type: "database-connection",
+    defsToEnsure.forEach((def, index) => {
+      const exists = nodes.some(
+        (n) =>
+          (n.type === "entity" || n.type === "db_ref") &&
+          n.data?.label?.toLowerCase() === def.name.toLowerCase(),
+      );
+      if (exists) return;
+
+      const resolvedColumns = resolveBetterAuthTableColumns(def.defaultColumns, targetEngine);
+      const tableId = `entity-${Date.now()}-${def.name}`;
+      addNode({
+        id: tableId,
+        type: "entity",
+        position: { x: (node.position?.x ?? 0) + index * 240, y: (node.position?.y ?? 0) + 250 },
+        data: {
+          label: def.name,
+          description: def.description,
+          columns: resolvedColumns,
+          indexes: def.defaultIndexes ? [...def.defaultIndexes] : [],
+          databaseId: dbId,
+        },
       });
-    }
+
+      if (dbId) {
+        addEdge({
+          id: `edge-${dbId}-${tableId}`,
+          source: dbId,
+          target: tableId,
+          sourceHandle: "database-source",
+          targetHandle: "database-entity-target",
+          type: "database-connection",
+        });
+      }
+    });
   };
 
   return (
@@ -182,7 +226,7 @@ export const PaymentsConfig = ({
         </p>
       </div>
 
-      {/* Environment Secret Config */}
+      {/* Environment Secret & Runtime Config */}
       <div className="grid grid-cols-2 gap-3 p-3.5 bg-muted/20 rounded-lg border border-border/40">
         <div className="flex flex-col gap-1.5">
           <Label className="text-xs font-semibold">API Key Env Reference</Label>
@@ -200,6 +244,190 @@ export const PaymentsConfig = ({
             onChange={(e) => updateData({ webhookSecretEnv: e.target.value })}
           />
         </div>
+        <div className="flex flex-col gap-1.5">
+          <Label className="text-xs font-semibold">Integration Mode</Label>
+          <Select
+            value={data.integrationMode || "better_auth_plugin"}
+            onValueChange={(val: "better_auth_plugin" | "standalone_sdk") =>
+              updateData({ integrationMode: val })
+            }
+          >
+            <SelectTrigger className="h-8 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="better_auth_plugin" className="text-xs">
+                @creem_io/better-auth Plugin
+              </SelectItem>
+              <SelectItem value="standalone_sdk" className="text-xs">
+                Standalone creem_io SDK
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label className="text-xs font-semibold">Checkout Success Path</Label>
+          <Input
+            className="h-8 text-xs font-mono"
+            value={data.successUrl || "/billing/success"}
+            onChange={(e) => updateData({ successUrl: e.target.value })}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label className="text-xs font-semibold">Past-Due Grace Period (Days)</Label>
+          <Input
+            type="number"
+            min={0}
+            max={30}
+            className="h-8 text-xs font-mono"
+            value={data.gracePeriodDays ?? 3}
+            onChange={(e) => updateData({ gracePeriodDays: Math.max(0, Number(e.target.value) || 0) })}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label className="text-xs font-semibold">Test Mode Env Ref</Label>
+          <Input
+            className="h-8 text-xs font-mono"
+            value={data.testModeEnv || "CREEM_TEST_MODE"}
+            onChange={(e) => updateData({ testModeEnv: e.target.value })}
+          />
+        </div>
+      </div>
+
+      {/* Creem.io Capabilities */}
+      <div className="flex flex-col gap-2.5 p-3.5 bg-muted/20 rounded-lg border border-border/40">
+        <Label className="text-xs font-semibold">Creem.io Features to Compile</Label>
+        <div className="grid grid-cols-2 gap-2.5">
+          {([
+            ["portal", "Customer Portal"],
+            ["subscriptionManagement", "Sub Upgrade / Cancel / Pause"],
+            ["transactions", "Transactions & Orders"],
+            ["discounts", "Promo & Discount Codes"],
+            ["licenses", "Software License Keys"],
+            ["credits", "Customer Credit Wallets"],
+            ["meters", "Usage-Based Meters"],
+          ] as const).map(([key, label]) => (
+            <div
+              key={key}
+              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-background border border-border/50"
+            >
+              <span className="text-[11px] font-medium">{label}</span>
+              <Switch
+                checked={Boolean(capabilities[key])}
+                onCheckedChange={(checked) => updateCapability(key, checked)}
+              />
+            </div>
+          ))}
+        </div>
+
+        {capabilities.credits && (
+          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border/40">
+            <div className="flex flex-col gap-1">
+              <Label className="text-[11px]">Credit Unit Label</Label>
+              <Input
+                className="h-7 text-xs font-mono"
+                value={data.creditsConfig?.unitLabel || "credits"}
+                onChange={(e) =>
+                  updateData({
+                    creditsConfig: {
+                      ...data.creditsConfig,
+                      unitLabel: e.target.value,
+                    },
+                  })
+                }
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-4">
+              <Label className="text-[11px]">Auto-Grant on Renewal</Label>
+              <Switch
+                checked={data.creditsConfig?.autoGrantOnRenewal !== false}
+                onCheckedChange={(checked) =>
+                  updateData({
+                    creditsConfig: {
+                      ...data.creditsConfig,
+                      autoGrantOnRenewal: checked,
+                    },
+                  })
+                }
+              />
+            </div>
+          </div>
+        )}
+
+        {capabilities.meters && (
+          <div className="flex flex-col gap-2 pt-2 border-t border-border/40">
+            <div className="flex items-center justify-between">
+              <Label className="text-[11px] font-semibold">Usage Meters</Label>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-6 text-[11px]"
+                onClick={() =>
+                  updateData({
+                    meters: [
+                      ...meters,
+                      {
+                        id: `meter-${Date.now()}`,
+                        name: "API Calls",
+                        eventName: "api_call",
+                        aggregation: "count",
+                        unitLabel: "calls",
+                      },
+                    ],
+                  })
+                }
+              >
+                <Plus className="w-3 h-3 mr-1" /> Add Meter
+              </Button>
+            </div>
+            {meters.map((m, idx) => (
+              <div key={m.id} className="grid grid-cols-12 gap-1.5 items-center">
+                <Input
+                  className="col-span-4 h-7 text-xs"
+                  value={m.name}
+                  placeholder="Meter Name"
+                  onChange={(e) => {
+                    const next = [...meters];
+                    if (next[idx]) {
+                      next[idx] = { ...next[idx], name: e.target.value };
+                      updateData({ meters: next });
+                    }
+                  }}
+                />
+                <Input
+                  className="col-span-4 h-7 text-xs font-mono"
+                  value={m.eventName}
+                  placeholder="event_name"
+                  onChange={(e) => {
+                    const next = [...meters];
+                    if (next[idx]) {
+                      next[idx] = { ...next[idx], eventName: e.target.value };
+                      updateData({ meters: next });
+                    }
+                  }}
+                />
+                <Input
+                  className="col-span-3 h-7 text-xs font-mono"
+                  value={m.unitLabel}
+                  placeholder="units"
+                  onChange={(e) => {
+                    const next = [...meters];
+                    if (next[idx]) {
+                      next[idx] = { ...next[idx], unitLabel: e.target.value };
+                      updateData({ meters: next });
+                    }
+                  }}
+                />
+                <button
+                  onClick={() => updateData({ meters: meters.filter((_, i) => i !== idx) })}
+                  className="col-span-1 p-1 text-muted-foreground hover:text-destructive flex justify-end"
+                >
+                  <Trash className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Subscription Plans Table */}
@@ -286,7 +514,10 @@ export const PaymentsConfig = ({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="monthly" className="text-xs">Monthly</SelectItem>
+                    <SelectItem value="quarterly" className="text-xs">Quarterly</SelectItem>
+                    <SelectItem value="semiannual" className="text-xs">6 Months</SelectItem>
                     <SelectItem value="yearly" className="text-xs">Yearly</SelectItem>
+                    <SelectItem value="once" className="text-xs">One-Time</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -321,9 +552,9 @@ export const PaymentsConfig = ({
               variant="outline"
               size="sm"
               className="h-7 text-xs bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
-              onClick={handleAddSubscriptionTable}
+              onClick={handleAddBillingTables}
             >
-              <TableIcon className="w-3.5 h-3.5 mr-1" /> Add Table to Canvas
+              <TableIcon className="w-3.5 h-3.5 mr-1" /> Add Tables to Canvas
             </Button>
           )}
         </div>
@@ -361,7 +592,14 @@ export const PaymentsConfig = ({
           Claims exposed to Auth Server and downstream WebApp Access Conditions:
         </p>
         <div className="flex flex-wrap gap-1.5 pt-1">
-          {["hasAccess", "accessExpiresAt", "subscriptionStatus", "planId", "inGracePeriod"].map((claim) => (
+          {[
+            "hasAccess",
+            "accessExpiresAt",
+            "subscriptionStatus",
+            "planId",
+            "inGracePeriod",
+            ...(capabilities.credits ? ["creditsBalance"] : []),
+          ].map((claim) => (
             <span key={claim} className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-mono text-[11px] border border-emerald-500/20">
               {claim}
             </span>

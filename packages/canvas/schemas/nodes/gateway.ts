@@ -16,7 +16,44 @@ export const paymentsPlanConfigSchema = z.object({
   id: z.string(),
   name: z.string(),
   price: z.string(),
-  interval: z.enum(["monthly", "yearly"]),
+  billingType: z.enum(["recurring", "onetime"]).optional(),
+  interval: z.enum(["monthly", "quarterly", "semiannual", "yearly", "once"]),
+  creemProductId: z.string().optional(),
+  creemProductIdEnv: z.string().optional(),
+  trialDays: z.number().optional(),
+  creditsGranted: z.number().optional(),
+  seatBased: z.boolean().optional(),
+  features: z.array(z.string()).optional(),
+});
+
+export const paymentsCapabilitiesSchema = z.object({
+  portal: z.boolean().optional(),
+  subscriptionManagement: z.boolean().optional(),
+  discounts: z.boolean().optional(),
+  transactions: z.boolean().optional(),
+  licenses: z.boolean().optional(),
+  credits: z.boolean().optional(),
+  meters: z.boolean().optional(),
+});
+
+export const paymentsMeterConfigSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  eventName: z.string(),
+  aggregation: z.enum(["count", "sum", "max"]),
+  unitLabel: z.string(),
+});
+
+export const paymentsCustomFieldConfigSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  type: z.enum(["text", "checkbox"]),
+  optional: z.boolean().optional(),
+});
+
+export const paymentsCreditsConfigSchema = z.object({
+  unitLabel: z.string().optional(),
+  autoGrantOnRenewal: z.boolean().optional(),
 });
 
 // --- Payments Node ---
@@ -24,10 +61,18 @@ export const paymentsDataSchema = baseNodeDataSchema
   .extend({
     description: z.string().optional(),
     provider: z.string().optional(),
+    integrationMode: z.enum(["better_auth_plugin", "standalone_sdk"]).optional(),
     plans: z.array(paymentsPlanConfigSchema).optional(),
     eventMapping: z.record(z.string(), z.string()).optional(),
     apiKeyEnv: z.string().optional(),
     webhookSecretEnv: z.string().optional(),
+    testModeEnv: z.string().optional(),
+    successUrl: z.string().optional(),
+    gracePeriodDays: z.number().optional(),
+    capabilities: paymentsCapabilitiesSchema.optional(),
+    creditsConfig: paymentsCreditsConfigSchema.optional(),
+    meters: z.array(paymentsMeterConfigSchema).optional(),
+    customFields: z.array(paymentsCustomFieldConfigSchema).max(3).optional(),
   })
   .passthrough();
 export type PaymentsNodeData = z.infer<typeof paymentsDataSchema>;

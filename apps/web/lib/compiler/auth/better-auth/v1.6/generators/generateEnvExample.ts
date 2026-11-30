@@ -52,6 +52,13 @@ export function generateEnvExample(
     dbEnvLines = `\n# Centralized Database Connection (points to packages/db/sqlite.db)\nDATABASE_PATH=../../packages/db/sqlite.db\nDATABASE_URL=../../packages/db/sqlite.db\n`;
   }
 
+  let paymentsEnvs = "";
+  if (data.paymentsPlugin) {
+    const apiKeyEnv = data.paymentsPlugin.apiKeyEnv || "CREEM_API_KEY";
+    const webhookSecretEnv = data.paymentsPlugin.webhookSecretEnv || "CREEM_WEBHOOK_SECRET";
+    paymentsEnvs = `\n# Creem Payments\n${apiKeyEnv}=creem_test_your_api_key_here\n${webhookSecretEnv}=your_creem_webhook_secret_here\nCREEM_TEST_MODE=true\n`;
+  }
+
   return `# =====================================================================
 # Better Auth Core Environment Configuration
 # =====================================================================
@@ -69,6 +76,6 @@ BETTER_AUTH_URL=${baseUrl}
 # Public Server URL — Exposed to Next.js browser client for authClient API calls
 NEXT_PUBLIC_BETTER_AUTH_URL=${baseUrl}
 NEXT_PUBLIC_AUTH_BASE_URL=${baseUrl}
-${dbEnvLines}${oauthEnvs}
+${dbEnvLines}${oauthEnvs}${paymentsEnvs}
 `;
 }
