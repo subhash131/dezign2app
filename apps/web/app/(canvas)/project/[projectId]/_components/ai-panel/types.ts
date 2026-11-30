@@ -35,6 +35,15 @@ export interface SerializedEvent {
   name?: string;
 }
 
+export interface SerializedAuthProvidersObject {
+  emailPassword?: { enabled?: boolean };
+  socialEnabled?: boolean;
+  oauthEnabled?: boolean;
+  oauth?: Array<{ provider?: string; id?: string; name?: string; enabled?: boolean }>;
+  magicLink?: boolean;
+  passkey?: boolean;
+}
+
 export interface SerializedNodeData {
   label?: string;
   route?: string;
@@ -77,7 +86,9 @@ export interface SerializedNodeData {
     fields?: Array<{ id?: string; name?: string }>;
   }>;
   keys?: Array<{ id?: string; name?: string; key?: string; type?: string }>;
-  providers?: Array<{ id?: string; name?: string }>;
+  providers?:
+    | Array<{ id?: string; name?: string }>
+    | SerializedAuthProvidersObject;
   plans?: Array<{ id?: string; name?: string }>;
   buckets?: Array<{ id?: string; name?: string }>;
   topics?: Array<{ id?: string; name?: string }>;

@@ -14,9 +14,17 @@ import {
   FileCode2,
   Gauge,
   Building2,
+  Cable,
+  Webhook,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
-import type { BackendNode } from "@/types/canvas";
+import { Checkbox } from "@workspace/ui/components/checkbox";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@workspace/ui/components/popover";
+import type { BackendEdge, BackendNode } from "@/types/canvas";
 import {
   ProjectPhaseSummary,
   ProjectRequirementsData,
@@ -24,14 +32,23 @@ import {
 } from "./types";
 import {
   ACCESS_MODEL_CHIPS,
-  accessLevelNeedsTargets,
+  defaultPageNameFromRoute,
   extractPageSpecsFromCanvasNodes,
+  normalizeAccessLevels,
+  normalizeRouteInput,
   PAGE_ACCESS_OPTIONS,
   PageAccessLevel,
   PageRequirementSpec,
   parseRequirementsModel,
   SCALE_NFR_CHIPS,
   serializeRequirementsModel,
+  togglePageAccessLevel,
+  ExternalClientSpec,
+  ExternalClientType,
+  EXTERNAL_CLIENT_OPTIONS,
+  WebhookConsumerSpec,
+  WebhookPlatform,
+  WEBHOOK_PLATFORM_OPTIONS,
 } from "./requirementsUtils";
 
 interface AiPanelRequirementsViewProps {
@@ -39,6 +56,7 @@ interface AiPanelRequirementsViewProps {
   activePhase?: number;
   priorPhases?: ProjectPhaseSummary[];
   nodes?: readonly BackendNode[];
+  edges?: readonly BackendEdge[];
   isSaving: boolean;
   isLoadingChat: boolean;
   onSaveRequirements: (input: {
@@ -49,6 +67,141 @@ interface AiPanelRequirementsViewProps {
   }) => Promise<boolean>;
   onAskAiForRequirements: (goalText: string) => void;
   onConfirmAndGenerateDesign: (confirmedSummary: string) => void;
+}
+
+function getPrimaryAccessStyle(levels: readonly PageAccessLevel[]): string {
+  const normalized = normalizeAccessLevels(levels);
+  if (normalized.includes("payment-gated")) return accessBadgeStyle("payment-gated");
+  if (normalized.includes("org-gated")) return accessBadgeStyle("org-gated");
+  if (normalized.includes("role-gated")) return accessBadgeStyle("role-gated");
+  if (normalized.includes("private")) return accessBadgeStyle("private");
+  return accessBadgeStyle("public");
+}
+
+function formatAccessTriggerSummary(
+  levels: readonly PageAccessLevel[],
+  compactLabels: boolean,
+): string {
+  const normalized = normalizeAccessLevels(levels);
+  if (normalized.length === 1) {
+    const only = normalized[0]!;
+    if (compactLabels) return only;
+    return PAGE_ACCESS_OPTIONS.find((o) => o.value === only)?.label ?? only;
+  }
+  const primary = normalized[0]!;
+  return `${primary} +${normalized.length - 1}`;
+}
+
+function PageAccessMultiSelect({
+  value,
+  onChange,
+  compactLabels = false,
+  className = "",
+}: {
+  value: PageAccessLevel[];
+  onChange: (next: PageAccessLevel[]) => void;
+  compactLabels?: boolean;
+  className?: string;
+}) {
+  const normalized = normalizeAccessLevels(value);
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={`h-6 px-1.5 text-[10px] rounded border shrink-0 bg-sidebar hover:bg-sidebar-accent/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring cursor-pointer inline-flex items-center gap-1 font-medium ${getPrimaryAccessStyle(
+            normalized,
+          )} ${className}`}
+          title={`Gates: ${normalized.join(" + ")}`}
+        >
+          <span className="truncate max-w-[104px]">
+            {formatAccessTriggerSummary(normalized, compactLabels)}
+          </span>
+          <ChevronDown className="w-2.5 h-2.5 opacity-75 shrink-0" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        className="w-52 p-1.5 bg-sidebar border-sidebar-border text-sidebar-foreground gap-0.5"
+      >
+        <div className="px-1.5 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+          Page Access Gates
+        </div>
+        {PAGE_ACCESS_OPTIONS.map((opt) => {
+          const checked = normalized.includes(opt.value);
+          return (
+            <React.Fragment key={opt.value}>
+              <button
+                type="button"
+                onClick={() => onChange(togglePageAccessLevel(normalized, opt.value))}
+                className="w-full flex items-center gap-2 rounded px-1.5 py-1.5 text-left text-[11px] hover:bg-sidebar-accent transition-colors cursor-pointer"
+              >
+                <Checkbox
+                  checked={checked}
+                  className="pointer-events-none size-3.5"
+                />
+                <span
+                  className={`flex-1 truncate ${
+                    checked ? "font-medium text-sidebar-foreground" : "text-muted-foreground"
+                  }`}
+                >
+                  {opt.label}
+                </span>
+              </button>
+              {opt.value === "public" && (
+                <div className="my-1 border-t border-sidebar-border/70" />
+              )}
+            </React.Fragment>
+          );
+        })}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function PageTargetsGroup({
+  access,
+  roleTargets,
+  orgRoleTargets,
+  planTargets,
+  onChangeRoleTargets,
+  onChangeOrgRoleTargets,
+  onChangePlanTargets,
+}: {
+  access: readonly PageAccessLevel[];
+  roleTargets: string[];
+  orgRoleTargets: string[];
+  planTargets: string[];
+  onChangeRoleTargets: (next: string[], immediate?: boolean) => void;
+  onChangeOrgRoleTargets: (next: string[], immediate?: boolean) => void;
+  onChangePlanTargets: (next: string[], immediate?: boolean) => void;
+}) {
+  return (
+    <>
+      {access.includes("role-gated") && (
+        <AccessTargetEditor
+          access="role-gated"
+          targets={roleTargets}
+          onChange={onChangeRoleTargets}
+        />
+      )}
+      {access.includes("org-gated") && (
+        <AccessTargetEditor
+          access="org-gated"
+          targets={orgRoleTargets}
+          onChange={onChangeOrgRoleTargets}
+        />
+      )}
+      {access.includes("payment-gated") && (
+        <AccessTargetEditor
+          access="payment-gated"
+          targets={planTargets}
+          onChange={onChangePlanTargets}
+        />
+      )}
+    </>
+  );
 }
 
 function accessBadgeStyle(access: PageAccessLevel): string {
@@ -97,11 +250,10 @@ function AccessTargetEditor({
   targets,
   onChange,
 }: {
-  access: PageAccessLevel;
+  access: "role-gated" | "org-gated" | "payment-gated";
   targets: string[];
   onChange: (next: string[], immediate?: boolean) => void;
 }) {
-  if (!accessLevelNeedsTargets(access)) return null;
   const meta = getAccessTargetMeta(access);
   const valueStr = targets.join(", ");
 
@@ -164,27 +316,43 @@ function AccessTargetEditor({
 }
 
 function getActorShouldBeAbleLabel(
-  access: PageAccessLevel,
-  targets: string[],
+  page: Pick<
+    PageRequirementSpec,
+    "access" | "roleTargets" | "orgRoleTargets" | "planTargets"
+  >,
 ): string {
-  switch (access) {
-    case "private":
-      return "Signed-in users should be able to:";
-    case "role-gated":
-      return targets.length > 0
-        ? `Users with role (${targets.join(", ")}) should be able to:`
-        : "Allowed roles should be able to:";
-    case "org-gated":
-      return targets.length > 0
-        ? `Org members (${targets.join(", ")}) should be able to:`
-        : "Organization members should be able to:";
-    case "payment-gated":
-      return targets.length > 0
-        ? `Subscribers (${targets.join(", ")}) should be able to:`
-        : "Paid subscribers should be able to:";
-    default:
-      return "Visitors should be able to:";
+  const levels = normalizeAccessLevels(page.access);
+  if (levels.length === 1 && levels[0] === "public") {
+    return "Visitors should be able to:";
   }
+
+  const qualifiers: string[] = [];
+  if (levels.includes("private")) qualifiers.push("signed-in");
+  if (levels.includes("role-gated")) {
+    qualifiers.push(
+      page.roleTargets.length > 0
+        ? `role (${page.roleTargets.join(", ")})`
+        : "allowed roles",
+    );
+  }
+  if (levels.includes("org-gated")) {
+    qualifiers.push(
+      page.orgRoleTargets.length > 0
+        ? `org (${page.orgRoleTargets.join(", ")})`
+        : "org members",
+    );
+  }
+  if (levels.includes("payment-gated")) {
+    qualifiers.push(
+      page.planTargets.length > 0
+        ? `plan (${page.planTargets.join(", ")})`
+        : "paid plan",
+    );
+  }
+
+  return qualifiers.length === 1 && qualifiers[0] === "signed-in"
+    ? "Signed-in users should be able to:"
+    : `Users (${qualifiers.join(" + ")}) should be able to:`;
 }
 
 function PageSpecCard({
@@ -212,12 +380,14 @@ function PageSpecCard({
     setFeatureDraft("");
   };
 
-  const handleAccessChange = (nextAccess: PageAccessLevel) => {
+  const handleAccessChange = (nextAccess: PageAccessLevel[]) => {
     onUpdate(
       {
         ...page,
         access: nextAccess,
-        accessTargets: accessLevelNeedsTargets(nextAccess) ? page.accessTargets : [],
+        roleTargets: nextAccess.includes("role-gated") ? page.roleTargets : [],
+        orgRoleTargets: nextAccess.includes("org-gated") ? page.orgRoleTargets : [],
+        planTargets: nextAccess.includes("payment-gated") ? page.planTargets : [],
       },
       true,
     );
@@ -252,35 +422,11 @@ function PageSpecCard({
           placeholder="Page title"
         />
 
-        <select
+        <PageAccessMultiSelect
           value={page.access}
-          onChange={(e) => {
-            const val = e.target.value;
-            if (
-              val === "public" ||
-              val === "private" ||
-              val === "role-gated" ||
-              val === "org-gated" ||
-              val === "payment-gated"
-            ) {
-              handleAccessChange(val);
-            }
-          }}
-          className={`text-[10px] px-1.5 py-0.5 rounded border shrink-0 bg-sidebar focus:outline-none cursor-pointer ${accessBadgeStyle(
-            page.access,
-          )}`}
-          title="Page access policy"
-        >
-          {PAGE_ACCESS_OPTIONS.map((opt) => (
-            <option
-              key={opt.value}
-              value={opt.value}
-              className="bg-sidebar text-sidebar-foreground"
-            >
-              {opt.value}
-            </option>
-          ))}
-        </select>
+          onChange={handleAccessChange}
+          compactLabels
+        />
 
         <button
           type="button"
@@ -292,13 +438,21 @@ function PageSpecCard({
         </button>
       </div>
 
-      {/* Role / Org / Plan Target Specifier when gated */}
+      {/* Role / Org / Plan Target Specifiers for active gates */}
       {expanded && (
-        <AccessTargetEditor
+        <PageTargetsGroup
           access={page.access}
-          targets={page.accessTargets}
-          onChange={(nextTargets, immediate) =>
-            onUpdate({ ...page, accessTargets: nextTargets }, immediate)
+          roleTargets={page.roleTargets}
+          orgRoleTargets={page.orgRoleTargets}
+          planTargets={page.planTargets}
+          onChangeRoleTargets={(next, immediate) =>
+            onUpdate({ ...page, roleTargets: next }, immediate)
+          }
+          onChangeOrgRoleTargets={(next, immediate) =>
+            onUpdate({ ...page, orgRoleTargets: next }, immediate)
+          }
+          onChangePlanTargets={(next, immediate) =>
+            onUpdate({ ...page, planTargets: next }, immediate)
           }
         />
       )}
@@ -307,7 +461,7 @@ function PageSpecCard({
       {expanded && (
         <div className="p-2 space-y-1.5 border-t border-sidebar-border/70">
           <div className="text-[10px] font-medium text-muted-foreground px-0.5">
-            {getActorShouldBeAbleLabel(page.access, page.accessTargets)}
+            {getActorShouldBeAbleLabel(page)}
           </div>
           {page.features.map((feat, idx) => (
             <div
@@ -366,6 +520,260 @@ function PageSpecCard({
               onClick={handleAddFeature}
               className="h-6 px-2 border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground shrink-0"
               title="Add user capability to page"
+            >
+              <Plus className="w-3 h-3" />
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── External Client Card ────────────────────────────────────────────────────
+
+function ExternalClientCard({
+  client,
+  onUpdate,
+  onRemove,
+}: {
+  client: ExternalClientSpec;
+  onUpdate: (next: ExternalClientSpec, immediate?: boolean) => void;
+  onRemove: () => void;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const [capDraft, setCapDraft] = useState("");
+
+  const meta = EXTERNAL_CLIENT_OPTIONS.find((o) => o.value === client.clientType);
+
+  const handleAddCapability = () => {
+    const trimmed = capDraft.trim();
+    if (!trimmed) return;
+    onUpdate({ ...client, capabilities: [...client.capabilities, trimmed] }, true);
+    setCapDraft("");
+  };
+
+  return (
+    <div className="rounded-lg border border-sidebar-border bg-sidebar-accent/35 overflow-hidden">
+      <div className="px-2.5 py-2 flex items-center justify-between gap-1.5 bg-sidebar-accent/55">
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="text-muted-foreground hover:text-sidebar-foreground shrink-0"
+        >
+          {expanded ? (
+            <ChevronDown className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5" />
+          )}
+        </button>
+
+        <span className="text-[10px] shrink-0 px-1.5 py-0.5 rounded border border-sidebar-border bg-sidebar text-muted-foreground font-mono">
+          {meta?.icon} {meta?.label ?? client.clientType}
+        </span>
+
+        <input
+          type="text"
+          value={client.name}
+          onChange={(e) => onUpdate({ ...client, name: e.target.value }, false)}
+          className="flex-1 min-w-0 bg-transparent text-[11px] font-medium text-sidebar-foreground focus:outline-none truncate"
+          placeholder="Client name"
+        />
+
+        <button
+          type="button"
+          onClick={onRemove}
+          className="text-muted-foreground hover:text-destructive p-0.5 shrink-0"
+          title="Remove client"
+        >
+          <Trash2 className="w-3 h-3" />
+        </button>
+      </div>
+
+      {expanded && (
+        <div className="p-2 space-y-1.5 border-t border-sidebar-border/70">
+          <div className="text-[10px] font-medium text-muted-foreground px-0.5">
+            Capabilities
+          </div>
+          {client.capabilities.map((cap, idx) => (
+            <div
+              key={`${client.id}-c-${idx}`}
+              className="group flex items-center gap-1.5 rounded bg-sidebar/70 border border-sidebar-border/60 px-2 py-1 text-[11px]"
+            >
+              <span className="text-muted-foreground shrink-0">•</span>
+              <input
+                type="text"
+                value={cap}
+                onChange={(e) => {
+                  const next = [...client.capabilities];
+                  next[idx] = e.target.value;
+                  onUpdate({ ...client, capabilities: next }, false);
+                }}
+                className="flex-1 min-w-0 bg-transparent text-[11px] text-sidebar-foreground focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdate(
+                    { ...client, capabilities: client.capabilities.filter((_, i) => i !== idx) },
+                    true,
+                  )
+                }
+                className="opacity-40 group-hover:opacity-100 text-muted-foreground hover:text-destructive p-0.5 shrink-0"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
+          ))}
+
+          <div className="flex items-center gap-1.5 pt-0.5">
+            <input
+              type="text"
+              value={capDraft}
+              onChange={(e) => setCapDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleAddCapability();
+                }
+              }}
+              placeholder="e.g. authenticate with API key, run batch export..."
+              className="flex-1 min-w-0 text-[11px] bg-sidebar border border-sidebar-border/80 rounded px-2 py-1 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!capDraft.trim()}
+              onClick={handleAddCapability}
+              className="h-6 px-2 border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground shrink-0"
+            >
+              <Plus className="w-3 h-3" />
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Webhook Consumer Card ───────────────────────────────────────────────────
+
+function WebhookConsumerCard({
+  webhook,
+  onUpdate,
+  onRemove,
+}: {
+  webhook: WebhookConsumerSpec;
+  onUpdate: (next: WebhookConsumerSpec, immediate?: boolean) => void;
+  onRemove: () => void;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const [eventDraft, setEventDraft] = useState("");
+
+  const meta = WEBHOOK_PLATFORM_OPTIONS.find((o) => o.value === webhook.platform);
+
+  const handleAddEvent = () => {
+    const trimmed = eventDraft.trim();
+    if (!trimmed) return;
+    const newEvents = trimmed
+      .split(",")
+      .map((e) => e.trim())
+      .filter(Boolean);
+    const merged = [...webhook.events];
+    for (const ev of newEvents) {
+      if (!merged.includes(ev)) merged.push(ev);
+    }
+    onUpdate({ ...webhook, events: merged }, true);
+    setEventDraft("");
+  };
+
+  return (
+    <div className="rounded-lg border border-sidebar-border bg-sidebar-accent/35 overflow-hidden">
+      <div className="px-2.5 py-2 flex items-center justify-between gap-1.5 bg-sidebar-accent/55">
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="text-muted-foreground hover:text-sidebar-foreground shrink-0"
+        >
+          {expanded ? (
+            <ChevronDown className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5" />
+          )}
+        </button>
+
+        <span className="text-[10px] shrink-0 px-1.5 py-0.5 rounded border border-sidebar-border bg-sidebar text-muted-foreground font-mono">
+          {meta?.icon} {meta?.label ?? webhook.platform}
+        </span>
+
+        <input
+          type="text"
+          value={webhook.name}
+          onChange={(e) => onUpdate({ ...webhook, name: e.target.value }, false)}
+          className="flex-1 min-w-0 bg-transparent text-[11px] font-medium text-sidebar-foreground focus:outline-none truncate"
+          placeholder="e.g. Payment Events"
+        />
+
+        <button
+          type="button"
+          onClick={onRemove}
+          className="text-muted-foreground hover:text-destructive p-0.5 shrink-0"
+          title="Remove webhook"
+        >
+          <Trash2 className="w-3 h-3" />
+        </button>
+      </div>
+
+      {expanded && (
+        <div className="p-2 space-y-1.5 border-t border-sidebar-border/70">
+          <div className="text-[10px] font-medium text-muted-foreground px-0.5">
+            Events handled
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {webhook.events.map((ev, idx) => (
+              <span
+                key={`${webhook.id}-e-${idx}`}
+                className="group flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border border-sidebar-border bg-sidebar text-sidebar-foreground"
+              >
+                {ev}
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdate(
+                      { ...webhook, events: webhook.events.filter((_, i) => i !== idx) },
+                      true,
+                    )
+                  }
+                  className="opacity-40 group-hover:opacity-100 hover:text-destructive"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5 pt-0.5">
+            <input
+              type="text"
+              value={eventDraft}
+              onChange={(e) => setEventDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleAddEvent();
+                }
+              }}
+              placeholder="e.g. payment.succeeded, subscription.cancelled"
+              className="flex-1 min-w-0 text-[11px] bg-sidebar border border-sidebar-border/80 rounded px-2 py-1 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!eventDraft.trim()}
+              onClick={handleAddEvent}
+              className="h-6 px-2 border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground shrink-0"
             >
               <Plus className="w-3 h-3" />
             </Button>
@@ -457,6 +865,7 @@ export function AiPanelRequirementsView({
   activePhase = 1,
   priorPhases = [],
   nodes = [],
+  edges = [],
   isSaving,
   isLoadingChat,
   onSaveRequirements,
@@ -469,6 +878,8 @@ export function AiPanelRequirementsView({
   );
 
   const [pages, setPages] = useState<PageRequirementSpec[]>(initialModel.pages);
+  const [clients, setClients] = useState<ExternalClientSpec[]>(initialModel.clients);
+  const [webhooks, setWebhooks] = useState<WebhookConsumerSpec[]>(initialModel.webhooks);
   const [nonFunctional, setNonFunctional] = useState<string[]>(
     initialModel.nonFunctional,
   );
@@ -477,8 +888,14 @@ export function AiPanelRequirementsView({
   const [goalBrief, setGoalBrief] = useState("");
   const [newRoute, setNewRoute] = useState("");
   const [newPageName, setNewPageName] = useState("");
-  const [newPageAccess, setNewPageAccess] = useState<PageAccessLevel>("public");
-  const [newPageTargets, setNewPageTargets] = useState<string[]>([]);
+  const [newPageAccess, setNewPageAccess] = useState<PageAccessLevel[]>(["public"]);
+  const [newPageRoleTargets, setNewPageRoleTargets] = useState<string[]>([]);
+  const [newPageOrgRoleTargets, setNewPageOrgRoleTargets] = useState<string[]>([]);
+  const [newPagePlanTargets, setNewPagePlanTargets] = useState<string[]>([]);
+  const [newClientType, setNewClientType] = useState<ExternalClientType>("cli");
+  const [newClientName, setNewClientName] = useState("");
+  const [newWebhookPlatform, setNewWebhookPlatform] = useState<WebhookPlatform>("stripe");
+  const [newWebhookName, setNewWebhookName] = useState("");
 
   const serverKey = useMemo(
     () =>
@@ -499,6 +916,8 @@ export function AiPanelRequirementsView({
   const persistDraftNow = useCallback(
     (
       nextPages: PageRequirementSpec[],
+      nextClients: ExternalClientSpec[],
+      nextWebhooks: WebhookConsumerSpec[],
       nextNonFunctional: string[],
       overrideStatus?: ProjectRequirementsStatus,
     ) => {
@@ -509,7 +928,7 @@ export function AiPanelRequirementsView({
       pendingFlushRef.current = null;
 
       const serialized = serializeRequirementsModel(
-        { pages: nextPages, nonFunctional: nextNonFunctional },
+        { pages: nextPages, clients: nextClients, webhooks: nextWebhooks, nonFunctional: nextNonFunctional },
         requirements.assumptions,
       );
       const nextKey = JSON.stringify({
@@ -541,11 +960,16 @@ export function AiPanelRequirementsView({
   );
 
   const scheduleDebouncedSave = useCallback(
-    (nextPages: PageRequirementSpec[], nextNonFunctional: string[]) => {
+    (
+      nextPages: PageRequirementSpec[],
+      nextClients: ExternalClientSpec[],
+      nextWebhooks: WebhookConsumerSpec[],
+      nextNonFunctional: string[],
+    ) => {
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
-      const flush = () => persistDraftNow(nextPages, nextNonFunctional);
+      const flush = () => persistDraftNow(nextPages, nextClients, nextWebhooks, nextNonFunctional);
       pendingFlushRef.current = flush;
       debounceTimerRef.current = setTimeout(() => {
         debounceTimerRef.current = null;
@@ -558,15 +982,19 @@ export function AiPanelRequirementsView({
   const applyDraftUpdate = useCallback(
     (
       nextPages: PageRequirementSpec[],
+      nextClients: ExternalClientSpec[],
+      nextWebhooks: WebhookConsumerSpec[],
       nextNonFunctional: string[],
       immediate = false,
     ) => {
       setPages(nextPages);
+      setClients(nextClients);
+      setWebhooks(nextWebhooks);
       setNonFunctional(nextNonFunctional);
       if (immediate) {
-        persistDraftNow(nextPages, nextNonFunctional);
+        persistDraftNow(nextPages, nextClients, nextWebhooks, nextNonFunctional);
       } else {
-        scheduleDebouncedSave(nextPages, nextNonFunctional);
+        scheduleDebouncedSave(nextPages, nextClients, nextWebhooks, nextNonFunctional);
       }
     },
     [persistDraftNow, scheduleDebouncedSave],
@@ -580,6 +1008,8 @@ export function AiPanelRequirementsView({
       lastSyncedServerKeyRef.current = serverKey;
       lastSubmittedKeyRef.current = null;
       setPages(parsed.pages);
+      setClients(parsed.clients);
+      setWebhooks(parsed.webhooks);
       setNonFunctional(parsed.nonFunctional);
       return;
     }
@@ -592,7 +1022,7 @@ export function AiPanelRequirementsView({
     }
 
     const currentDraft = serializeRequirementsModel(
-      { pages, nonFunctional },
+      { pages, clients, webhooks, nonFunctional },
       requirements.assumptions,
     );
     const currentDraftKey = JSON.stringify({
@@ -603,15 +1033,19 @@ export function AiPanelRequirementsView({
 
     if (currentDraftKey === lastSyncedServerKeyRef.current) {
       setPages(parsed.pages);
+      setClients(parsed.clients);
+      setWebhooks(parsed.webhooks);
       setNonFunctional(parsed.nonFunctional);
     }
     lastSyncedServerKeyRef.current = serverKey;
   }, [
     activePhase,
+    clients,
     nonFunctional,
     pages,
     requirements,
     serverKey,
+    webhooks,
   ]);
 
   // Flush pending debounced edits on phase switch or tab unmount so changes never vanish
@@ -630,98 +1064,136 @@ export function AiPanelRequirementsView({
     setGoalBrief("");
     setNewRoute("");
     setNewPageName("");
-    setNewPageAccess("public");
-    setNewPageTargets([]);
+    setNewPageAccess(["public"]);
+    setNewPageRoleTargets([]);
+    setNewPageOrgRoleTargets([]);
+    setNewPagePlanTargets([]);
+    setNewClientType("cli");
+    setNewClientName("");
+    setNewWebhookPlatform("stripe");
+    setNewWebhookName("");
     setShowPriorPhases(false);
   }, [activePhase]);
 
-  const canvasPages = useMemo(() => extractPageSpecsFromCanvasNodes(nodes), [nodes]);
+  const canvasPages = useMemo(
+    () => extractPageSpecsFromCanvasNodes(nodes, edges),
+    [nodes, edges],
+  );
 
   const serializedDraft = useMemo(
     () =>
       serializeRequirementsModel(
-        { pages, nonFunctional },
+        { pages, clients, webhooks, nonFunctional },
         requirements.assumptions,
       ),
-    [pages, nonFunctional, requirements.assumptions],
+    [pages, clients, webhooks, nonFunctional, requirements.assumptions],
   );
 
   const hasAnySpec =
     serializedDraft.functional.length > 0 ||
     serializedDraft.nonFunctional.length > 0;
 
-  const withAccessChipForPolicy = (
+  const withAccessChipsForPolicies = (
     currentNfr: string[],
-    access: PageAccessLevel,
+    levels: readonly PageAccessLevel[],
   ): string[] => {
-    const chip =
-      access === "org-gated"
-        ? "Organizations / Multi-Tenant"
-        : access === "role-gated"
-          ? "Role-Based Access (RBAC)"
-          : access === "payment-gated"
-            ? "Paid Subscriptions"
-            : null;
-    if (!chip) return currentNfr;
-    return currentNfr.some((item) => item.toLowerCase() === chip.toLowerCase())
-      ? currentNfr
-      : [...currentNfr, chip];
+    let next = currentNfr;
+    for (const access of levels) {
+      const chip =
+        access === "org-gated"
+          ? "Organizations / Multi-Tenant"
+          : access === "role-gated"
+            ? "Role-Based Access (RBAC)"
+            : access === "payment-gated"
+              ? "Paid Subscriptions"
+              : null;
+      if (chip && !next.some((item) => item.toLowerCase() === chip.toLowerCase())) {
+        next = [...next, chip];
+      }
+    }
+    return next;
   };
 
   const handleAddPage = () => {
     const trimmedRoute = newRoute.trim();
     if (!trimmedRoute) return;
-    const normalizedRoute =
-      trimmedRoute === "/"
-        ? "/"
-        : trimmedRoute.startsWith("/")
-          ? trimmedRoute
-          : `/${trimmedRoute}`;
+    const normalizedRoute = normalizeRouteInput(trimmedRoute);
     if (pages.some((p) => p.route === normalizedRoute)) return;
 
-    const derivedName =
-      newPageName.trim() ||
-      (normalizedRoute === "/"
-        ? "Landing"
-        : normalizedRoute
-          .split("/")
-          .filter(Boolean)
-          .pop()
-          ?.replace(/^\[(.+)\]$/, "$1")
-          .replace(/[-_]/g, " ") || "Page");
+    const derivedName = newPageName.trim() || defaultPageNameFromRoute(normalizedRoute);
 
     const nextPage: PageRequirementSpec = {
       id: `req-page-${Date.now()}`,
       route: normalizedRoute,
       name: derivedName.charAt(0).toUpperCase() + derivedName.slice(1),
       access: newPageAccess,
-      accessTargets: accessLevelNeedsTargets(newPageAccess)
-        ? [...newPageTargets]
+      roleTargets: newPageAccess.includes("role-gated") ? [...newPageRoleTargets] : [],
+      orgRoleTargets: newPageAccess.includes("org-gated")
+        ? [...newPageOrgRoleTargets]
+        : [],
+      planTargets: newPageAccess.includes("payment-gated")
+        ? [...newPagePlanTargets]
         : [],
       features: [],
     };
 
     const nextPages = [nextPage, ...pages];
-    const nextNfr = withAccessChipForPolicy(nonFunctional, newPageAccess);
-    applyDraftUpdate(nextPages, nextNfr, true);
+    const nextNfr = withAccessChipsForPolicies(nonFunctional, newPageAccess);
+    applyDraftUpdate(nextPages, clients, webhooks, nextNfr, true);
 
     setNewRoute("");
     setNewPageName("");
-    setNewPageTargets([]);
+    setNewPageRoleTargets([]);
+    setNewPageOrgRoleTargets([]);
+    setNewPagePlanTargets([]);
   };
 
   const handleSyncFromCanvas = () => {
     if (canvasPages.length === 0) return;
     const existingByRoute = new Map(pages.map((p) => [p.route, p]));
-    let added = false;
+    let changed = false;
+    let nextNfr = nonFunctional;
+
     for (const cp of canvasPages) {
-      if (!existingByRoute.has(cp.route)) {
+      nextNfr = withAccessChipsForPolicies(nextNfr, cp.access);
+      const existing = existingByRoute.get(cp.route);
+      if (!existing) {
         existingByRoute.set(cp.route, cp);
-        added = true;
+        changed = true;
+      } else {
+        const mergedFeatures = [...existing.features];
+        for (const f of cp.features) {
+          if (!mergedFeatures.includes(f)) mergedFeatures.push(f);
+        }
+        const accessChanged =
+          JSON.stringify(existing.access) !== JSON.stringify(cp.access);
+        const targetsChanged =
+          JSON.stringify(existing.roleTargets) !== JSON.stringify(cp.roleTargets) ||
+          JSON.stringify(existing.orgRoleTargets) !== JSON.stringify(cp.orgRoleTargets) ||
+          JSON.stringify(existing.planTargets) !== JSON.stringify(cp.planTargets);
+        const featuresChanged = mergedFeatures.length !== existing.features.length;
+        if (
+          accessChanged ||
+          targetsChanged ||
+          featuresChanged ||
+          (existing.name === existing.route && cp.name !== cp.route)
+        ) {
+          existingByRoute.set(cp.route, {
+            ...existing,
+            name: existing.name === existing.route ? cp.name : existing.name,
+            access: cp.access,
+            roleTargets: cp.roleTargets,
+            orgRoleTargets: cp.orgRoleTargets,
+            planTargets: cp.planTargets,
+            features: mergedFeatures,
+          });
+          changed = true;
+        }
       }
     }
-    if (!added) return;
-    applyDraftUpdate(Array.from(existingByRoute.values()), nonFunctional, true);
+
+    if (!changed && nextNfr === nonFunctional) return;
+    applyDraftUpdate(Array.from(existingByRoute.values()), clients, webhooks, nextNfr, true);
   };
 
   const accessChipKeys = useMemo(
@@ -741,6 +1213,34 @@ export function AiPanelRequirementsView({
     [nonFunctional, accessChipKeys],
   );
 
+  const handleAddClient = () => {
+    const trimmed = newClientName.trim();
+    if (!trimmed) return;
+    const nextClient: ExternalClientSpec = {
+      id: `req-client-${Date.now()}`,
+      clientType: newClientType,
+      name: trimmed,
+      capabilities: [],
+    };
+    const nextClients = [nextClient, ...clients];
+    applyDraftUpdate(pages, nextClients, webhooks, nonFunctional, true);
+    setNewClientName("");
+  };
+
+  const handleAddWebhook = () => {
+    const trimmed = newWebhookName.trim();
+    if (!trimmed) return;
+    const nextWebhook: WebhookConsumerSpec = {
+      id: `req-webhook-${Date.now()}`,
+      platform: newWebhookPlatform,
+      name: trimmed,
+      events: [],
+    };
+    const nextWebhooks = [nextWebhook, ...webhooks];
+    applyDraftUpdate(pages, clients, nextWebhooks, nonFunctional, true);
+    setNewWebhookName("");
+  };
+
   const handleScaleItemsChange = (nextScaleItems: string[], immediate = false) => {
     const activeAccessKeys = new Set(
       accessScopeItems.map((item) => item.toLowerCase()),
@@ -749,7 +1249,7 @@ export function AiPanelRequirementsView({
       const key = item.trim().toLowerCase();
       return !key || !activeAccessKeys.has(key);
     });
-    applyDraftUpdate(pages, [...accessScopeItems, ...filteredScale], immediate);
+    applyDraftUpdate(pages, clients, webhooks, [...accessScopeItems, ...filteredScale], immediate);
   };
 
   const toggleNfrChip = (chip: string) => {
@@ -759,7 +1259,7 @@ export function AiPanelRequirementsView({
     const nextNfr = exists
       ? nonFunctional.filter((item) => item.toLowerCase() !== chip.toLowerCase())
       : [...nonFunctional, chip];
-    applyDraftUpdate(pages, nextNfr, true);
+    applyDraftUpdate(pages, clients, webhooks, nextNfr, true);
   };
 
   const handleConfirm = async () => {
@@ -798,7 +1298,7 @@ export function AiPanelRequirementsView({
           : "Requirements are confirmed. Propose the complete system architecture design in 2. Design (Databases & Schemas, Auth/Organizations & Billing, WebApp & WebPages, Backend Services, Caching, Storage, Brokers, AI Agents) scaled to the Non-Functional scale targets.",
         priorSummaryLines ? `Earlier Phases Baseline:\n- ${priorSummaryLines}` : "",
         serializedDraft.functional.length > 0
-          ? `Phase ${activePhase} Page Functionalities:\n- ${serializedDraft.functional.join("\n- ")}`
+          ? `Phase ${activePhase} Functionalities (Pages, External Clients & Webhooks):\n- ${serializedDraft.functional.join("\n- ")}`
           : "",
         serializedDraft.nonFunctional.length > 0
           ? `Phase ${activePhase} Scale & Access Model Requirements:\n- ${serializedDraft.nonFunctional.join("\n- ")}`
@@ -964,7 +1464,12 @@ export function AiPanelRequirementsView({
               <input
                 type="text"
                 value={newRoute}
-                onChange={(e) => setNewRoute(e.target.value)}
+                onChange={(e) => setNewRoute(e.target.value.replace(/\s+/g, "-"))}
+                onBlur={() => {
+                  if (newRoute.trim()) {
+                    setNewRoute(normalizeRouteInput(newRoute));
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
@@ -987,38 +1492,16 @@ export function AiPanelRequirementsView({
                 placeholder="Page name"
                 className="flex-1 min-w-0 text-[11px] bg-sidebar border border-sidebar-border rounded px-2 py-1 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
               />
-              <select
+              <PageAccessMultiSelect
                 value={newPageAccess}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (
-                    val === "public" ||
-                    val === "private" ||
-                    val === "role-gated" ||
-                    val === "org-gated" ||
-                    val === "payment-gated"
-                  ) {
-                    setNewPageAccess(val);
-                    if (!accessLevelNeedsTargets(val)) {
-                      setNewPageTargets([]);
-                    }
-                  }
+                onChange={(val) => {
+                  setNewPageAccess(val);
+                  if (!val.includes("role-gated")) setNewPageRoleTargets([]);
+                  if (!val.includes("org-gated")) setNewPageOrgRoleTargets([]);
+                  if (!val.includes("payment-gated")) setNewPagePlanTargets([]);
                 }}
-                className={`text-[10px] px-1.5 py-1 rounded border shrink-0 bg-sidebar focus:outline-none cursor-pointer ${accessBadgeStyle(
-                  newPageAccess,
-                )}`}
-                title="Select page access policy"
-              >
-                {PAGE_ACCESS_OPTIONS.map((opt) => (
-                  <option
-                    key={opt.value}
-                    value={opt.value}
-                    className="bg-sidebar text-sidebar-foreground"
-                  >
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                className="h-[26px]"
+              />
               <Button
                 type="button"
                 size="sm"
@@ -1031,10 +1514,14 @@ export function AiPanelRequirementsView({
               </Button>
             </div>
 
-            <AccessTargetEditor
+            <PageTargetsGroup
               access={newPageAccess}
-              targets={newPageTargets}
-              onChange={setNewPageTargets}
+              roleTargets={newPageRoleTargets}
+              orgRoleTargets={newPageOrgRoleTargets}
+              planTargets={newPagePlanTargets}
+              onChangeRoleTargets={(next) => setNewPageRoleTargets(next)}
+              onChangeOrgRoleTargets={(next) => setNewPageOrgRoleTargets(next)}
+              onChangePlanTargets={(next) => setNewPagePlanTargets(next)}
             />
           </div>
 
@@ -1049,15 +1536,15 @@ export function AiPanelRequirementsView({
                     const nextPages = pages.map((p, i) =>
                       i === idx ? nextPage : p,
                     );
-                    const nextNfr =
-                      nextPage.access !== page.access
-                        ? withAccessChipForPolicy(nonFunctional, nextPage.access)
-                        : nonFunctional;
-                    applyDraftUpdate(nextPages, nextNfr, immediate);
+                    const nextNfr = withAccessChipsForPolicies(
+                      nonFunctional,
+                      nextPage.access,
+                    );
+                    applyDraftUpdate(nextPages, clients, webhooks, nextNfr, immediate);
                   }}
                   onRemove={() => {
                     const nextPages = pages.filter((_, i) => i !== idx);
-                    applyDraftUpdate(nextPages, nonFunctional, true);
+                    applyDraftUpdate(nextPages, clients, webhooks, nonFunctional, true);
                   }}
                 />
               ))}
@@ -1065,7 +1552,164 @@ export function AiPanelRequirementsView({
           )}
         </div>
 
-        {/* Section 3: Non-Functional & Scale Requirements */}
+        {/* Section 3: Other Clients — External Clients & Webhook Consumers */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
+              <Cable className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+              <span>Other Clients</span>
+            </div>
+            <span className="text-[10px] text-muted-foreground tabular-nums">
+              {clients.length + webhooks.length}
+            </span>
+          </div>
+
+          {/* Add External Client */}
+          <div className="rounded-lg border border-sidebar-border bg-sidebar-accent/35 p-2">
+            <div className="text-[10px] font-medium text-muted-foreground mb-1.5 flex items-center gap-1">
+              <Cable className="w-3 h-3" /> External Client
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    className="h-[26px] px-1.5 text-[10px] rounded border border-sidebar-border bg-sidebar hover:bg-sidebar-accent/70 text-sidebar-foreground inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    {EXTERNAL_CLIENT_OPTIONS.find((o) => o.value === newClientType)?.icon}{" "}
+                    {EXTERNAL_CLIENT_OPTIONS.find((o) => o.value === newClientType)?.label}
+                    <ChevronDown className="w-2.5 h-2.5 opacity-75" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="w-44 p-1 bg-sidebar border-sidebar-border text-sidebar-foreground">
+                  {EXTERNAL_CLIENT_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setNewClientType(opt.value)}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 text-[11px] rounded hover:bg-sidebar-accent text-left cursor-pointer"
+                    >
+                      <span>{opt.icon}</span>
+                      <span className={newClientType === opt.value ? "font-medium" : "text-muted-foreground"}>{opt.label}</span>
+                    </button>
+                  ))}
+                </PopoverContent>
+              </Popover>
+              <input
+                type="text"
+                value={newClientName}
+                onChange={(e) => setNewClientName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleAddClient(); } }}
+                placeholder="e.g. Admin CLI, Public SDK"
+                className="flex-1 min-w-0 text-[11px] bg-sidebar border border-sidebar-border rounded px-2 py-1 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!newClientName.trim()}
+                onClick={handleAddClient}
+                className="h-6 px-2 text-[10px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground shrink-0 gap-1"
+              >
+                <Plus className="w-3 h-3" /> Add
+              </Button>
+            </div>
+          </div>
+
+          {/* Add Webhook Consumer */}
+          <div className="rounded-lg border border-sidebar-border bg-sidebar-accent/35 p-2">
+            <div className="text-[10px] font-medium text-muted-foreground mb-1.5 flex items-center gap-1">
+              <Webhook className="w-3 h-3" /> Webhook Consumer
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    className="h-[26px] px-1.5 text-[10px] rounded border border-sidebar-border bg-sidebar hover:bg-sidebar-accent/70 text-sidebar-foreground inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    {WEBHOOK_PLATFORM_OPTIONS.find((o) => o.value === newWebhookPlatform)?.icon}{" "}
+                    {WEBHOOK_PLATFORM_OPTIONS.find((o) => o.value === newWebhookPlatform)?.label}
+                    <ChevronDown className="w-2.5 h-2.5 opacity-75" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="w-44 p-1 bg-sidebar border-sidebar-border text-sidebar-foreground">
+                  {WEBHOOK_PLATFORM_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setNewWebhookPlatform(opt.value)}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 text-[11px] rounded hover:bg-sidebar-accent text-left cursor-pointer"
+                    >
+                      <span>{opt.icon}</span>
+                      <span className={newWebhookPlatform === opt.value ? "font-medium" : "text-muted-foreground"}>{opt.label}</span>
+                    </button>
+                  ))}
+                </PopoverContent>
+              </Popover>
+              <input
+                type="text"
+                value={newWebhookName}
+                onChange={(e) => setNewWebhookName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleAddWebhook(); } }}
+                placeholder="e.g. Payment Events"
+                className="flex-1 min-w-0 text-[11px] bg-sidebar border border-sidebar-border rounded px-2 py-1 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!newWebhookName.trim()}
+                onClick={handleAddWebhook}
+                className="h-6 px-2 text-[10px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground shrink-0 gap-1"
+              >
+                <Plus className="w-3 h-3" /> Add
+              </Button>
+            </div>
+          </div>
+
+          {/* Client Cards */}
+          {clients.length > 0 && (
+            <div className="space-y-2">
+              {clients.map((client, idx) => (
+                <ExternalClientCard
+                  key={client.id}
+                  client={client}
+                  onUpdate={(next, immediate) => {
+                    const next_ = clients.map((c, i) => i === idx ? next : c);
+                    applyDraftUpdate(pages, next_, webhooks, nonFunctional, immediate);
+                  }}
+                  onRemove={() => {
+                    const next_ = clients.filter((_, i) => i !== idx);
+                    applyDraftUpdate(pages, next_, webhooks, nonFunctional, true);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Webhook Cards */}
+          {webhooks.length > 0 && (
+            <div className="space-y-2">
+              {webhooks.map((wh, idx) => (
+                <WebhookConsumerCard
+                  key={wh.id}
+                  webhook={wh}
+                  onUpdate={(next, immediate) => {
+                    const next_ = webhooks.map((w, i) => i === idx ? next : w);
+                    applyDraftUpdate(pages, clients, next_, nonFunctional, immediate);
+                  }}
+                  onRemove={() => {
+                    const next_ = webhooks.filter((_, i) => i !== idx);
+                    applyDraftUpdate(pages, clients, next_, nonFunctional, true);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Section 4: Non-Functional & Scale Requirements */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
@@ -1116,7 +1760,7 @@ export function AiPanelRequirementsView({
             onKeyDown={(e) => {
               if (e.key === "Enter" && goalBrief.trim() && !isLoadingChat) {
                 e.preventDefault();
-                persistDraftNow(pages, nonFunctional);
+                persistDraftNow(pages, clients, webhooks, nonFunctional);
                 onAskAiForRequirements(goalBrief.trim());
                 setGoalBrief("");
               }
@@ -1131,7 +1775,7 @@ export function AiPanelRequirementsView({
             variant="outline"
             disabled={!goalBrief.trim() || isLoadingChat}
             onClick={() => {
-              persistDraftNow(pages, nonFunctional);
+              persistDraftNow(pages, clients, webhooks, nonFunctional);
               onAskAiForRequirements(goalBrief.trim());
               setGoalBrief("");
             }}
