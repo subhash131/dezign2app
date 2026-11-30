@@ -211,6 +211,22 @@ export const AuthNode = ({
         title="Auth Server"
         colorClass="bg-indigo-500/10 text-indigo-700 dark:text-indigo-400"
         selected={selected}
+        rightElement={
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setActiveConfigItem({
+                type: "auth",
+                id,
+                nodeId: id,
+              });
+            }}
+            className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 text-muted-foreground hover:text-foreground transition-all cursor-pointer flex items-center justify-center nodrag"
+            title="Configure Auth Details"
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
+        }
       />
 
       {/* Info bar: Connected Apps & Configured Roles Count */}
@@ -481,7 +497,7 @@ export const AuthNode = ({
         </div>
       </div>
 
-      <div className="p-2.5 border-t border-border/50 flex items-center justify-between gap-2 bg-muted/20 nodrag">
+      <div className="p-2.5 border-t border-border/50 flex items-center justify-between gap-2 bg-muted/20 rounded-b-xl nodrag">
         <div className="flex items-center gap-1.5 flex-1 min-w-0">
           <Select
             value={framework}
@@ -525,20 +541,6 @@ export const AuthNode = ({
             </Select>
           )}
         </div>
-
-        <button
-          onClick={() =>
-            setActiveConfigItem({
-              type: "auth",
-              id,
-              nodeId: id,
-            })
-          }
-          className="p-1.5 hover:bg-secondary rounded-md text-muted-foreground hover:text-foreground transition-colors nodrag shrink-0"
-          title="Configure Auth Details"
-        >
-          <Settings className="w-4 h-4" />
-        </button>
       </div>
     </div>
   );

@@ -43,7 +43,7 @@ export const EmailNode = ({
   return (
     <div
       className={cn(
-        "shadow-xl rounded-xl bg-card border-2 min-w-[295px] max-w-[365px] flex flex-col relative overflow-hidden transition-all duration-200",
+        "shadow-xl rounded-xl bg-card border-2 min-w-[295px] max-w-[365px] flex flex-col relative transition-all duration-200",
         selected ? "border-sky-500" : "border-border",
       )}
     >
@@ -96,6 +96,22 @@ export const EmailNode = ({
         title="Email & Mailbox"
         colorClass="bg-sky-500/10 text-sky-700 dark:text-sky-400"
         selected={selected}
+        rightElement={
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setActiveConfigItem({
+                type: "email",
+                id,
+                nodeId: id,
+              });
+            }}
+            className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 text-muted-foreground hover:text-foreground transition-all cursor-pointer flex items-center justify-center nodrag"
+            title="Configure Resend Email & Mailbox"
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
+        }
       />
 
       {/* Info Bar */}
@@ -145,24 +161,10 @@ export const EmailNode = ({
       )}
 
       {/* Footer Controls */}
-      <div className="p-2 border-t border-border/50 flex items-center justify-between gap-2 bg-muted/20 nodrag">
+      <div className="p-2 border-t border-border/50 flex items-center justify-between gap-2 bg-muted/20 rounded-b-xl nodrag">
         <span className="text-[10px] text-muted-foreground font-mono px-2 truncate">
           {data.defaultFromEmail || "onboarding@resend.dev"}
         </span>
-
-        <button
-          onClick={() =>
-            setActiveConfigItem({
-              type: "email",
-              id,
-              nodeId: id,
-            })
-          }
-          className="p-1.5 hover:bg-secondary rounded-md text-muted-foreground hover:text-foreground transition-colors nodrag shrink-0"
-          title="Configure Resend Email & Mailbox"
-        >
-          <Settings className="w-4 h-4" />
-        </button>
       </div>
     </div>
   );
