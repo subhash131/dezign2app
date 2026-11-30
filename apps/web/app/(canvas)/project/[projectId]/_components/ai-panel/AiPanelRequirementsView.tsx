@@ -558,6 +558,34 @@ export function AiPanelRequirementsView({
     });
   };
 
+  const accessChipKeys = useMemo(
+    () => new Set(ACCESS_MODEL_CHIPS.map((chip) => chip.toLowerCase())),
+    [],
+  );
+
+  const accessScopeItems = useMemo(
+    () =>
+      nonFunctional.filter((item) => accessChipKeys.has(item.toLowerCase())),
+    [nonFunctional, accessChipKeys],
+  );
+
+  const scaleNfrItems = useMemo(
+    () =>
+      nonFunctional.filter((item) => !accessChipKeys.has(item.toLowerCase())),
+    [nonFunctional, accessChipKeys],
+  );
+
+  const handleScaleItemsChange = (nextScaleItems: string[]) => {
+    const activeAccessKeys = new Set(
+      accessScopeItems.map((item) => item.toLowerCase()),
+    );
+    const filteredScale = nextScaleItems.filter((item) => {
+      const key = item.trim().toLowerCase();
+      return !key || !activeAccessKeys.has(key);
+    });
+    setNonFunctional([...accessScopeItems, ...filteredScale]);
+  };
+
   const toggleNfrChip = (chip: string) => {
     const exists = nonFunctional.some(
       (item) => item.toLowerCase() === chip.toLowerCase(),
@@ -594,79 +622,78 @@ export function AiPanelRequirementsView({
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-sidebar">
       <div className="flex-1 overflow-y-auto p-3 space-y-4 text-xs select-text">
-        {/* Compact Status & AI Draft Strip */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              {requirements.status === "confirmed" && (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-              )}
-              <span className="text-xs font-semibold text-sidebar-foreground truncate">
-                Step 1 · Pages &amp; Scale Specs
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {canvasPages.length > 0 && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={handleSyncFromCanvas}
-                  className="h-6 px-2 text-[10px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1"
-                  title="Import routes & UI capabilities from existing WebPage nodes"
-                >
-                  <RefreshCw className="w-2.5 h-2.5" />
-                  Sync Canvas ({canvasPages.length})
-                </Button>
-              )}
-              <span
-                className={`text-[10px] px-1.5 py-0.5 rounded border ${
-                  requirements.status === "confirmed"
-                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
-                    : "border-sidebar-border bg-sidebar-accent/60 text-muted-foreground"
-                }`}
-              >
-                {requirements.status === "confirmed" ? "Confirmed" : "Draft"}
-              </span>
-            </div>
+        {/* Compact Status Strip */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {requirements.status === "confirmed" && (
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+            )}
+            <span className="text-xs font-semibold text-sidebar-foreground truncate">
+              Step 1 · App Specifications
+            </span>
           </div>
-
-          {/* 1-Line AI Elicitation Bar */}
-          <div className="flex items-center gap-1.5">
-            <input
-              type="text"
-              value={goalBrief}
-              onChange={(e) => setGoalBrief(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && goalBrief.trim() && !isLoadingChat) {
-                  e.preventDefault();
-                  onAskAiForRequirements(goalBrief.trim());
-                  setGoalBrief("");
-                }
-              }}
-              placeholder="Or describe app goal to draft page & scale specs with AI..."
-              disabled={isLoadingChat}
-              className="flex-1 min-w-0 text-[11px] bg-sidebar-accent/60 border border-sidebar-border rounded-md px-2.5 py-1.5 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
-            />
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={!goalBrief.trim() || isLoadingChat}
-              onClick={() => {
-                onAskAiForRequirements(goalBrief.trim());
-                setGoalBrief("");
-              }}
-              className="h-7 px-2.5 text-[11px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1 shrink-0"
-              title="Start AI Requirements Q&A"
+          <div className="flex items-center gap-1.5 shrink-0">
+            {canvasPages.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleSyncFromCanvas}
+                className="h-6 px-2 text-[10px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1"
+                title="Import routes & UI capabilities from existing WebPage nodes"
+              >
+                <RefreshCw className="w-2.5 h-2.5" />
+                Sync Canvas ({canvasPages.length})
+              </Button>
+            )}
+            <span
+              className={`text-[10px] px-1.5 py-0.5 rounded border ${
+                requirements.status === "confirmed"
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                  : "border-sidebar-border bg-sidebar-accent/60 text-muted-foreground"
+              }`}
             >
-              <Sparkles className="w-3 h-3 text-primary" />
-              Draft
-            </Button>
+              {requirements.status === "confirmed" ? "Confirmed" : "Draft"}
+            </span>
           </div>
         </div>
 
-        {/* Section 1: Pages & Screen Functionality (Add input on TOP, new pages BELOW) */}
+        {/* Section 1: Accounts, Orgs & Access (pinned at TOP before Pages) */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
+              <Building2 className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+              <span>Accounts, Orgs &amp; Access</span>
+            </div>
+            <span className="text-[10px] text-muted-foreground tabular-nums">
+              {accessScopeItems.length}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-1">
+            {ACCESS_MODEL_CHIPS.map((chip) => {
+              const active = nonFunctional.some(
+                (item) => item.toLowerCase() === chip.toLowerCase(),
+              );
+              return (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => toggleNfrChip(chip)}
+                  className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${
+                    active
+                      ? "border-primary/60 bg-primary/15 text-sidebar-foreground"
+                      : "border-sidebar-border/80 bg-sidebar-accent/35 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent"
+                  }`}
+                >
+                  {active ? `✓ ${chip}` : `+ ${chip}`}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Section 2: Pages & Screen Functionality (Add input on TOP, new pages BELOW) */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
@@ -779,44 +806,15 @@ export function AiPanelRequirementsView({
           )}
         </div>
 
-        {/* Section 2: Organizations / Access Model & Scale Non-Functional Requirements */}
-        <div className="space-y-2.5">
+        {/* Section 3: Non-Functional & Scale Requirements */}
+        <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
-              <Building2 className="w-3.5 h-3.5 text-violet-400 shrink-0" />
-              <span>Tenancy &amp; Access Scope</span>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-1">
-            {ACCESS_MODEL_CHIPS.map((chip) => {
-              const active = nonFunctional.some(
-                (item) => item.toLowerCase() === chip.toLowerCase(),
-              );
-              return (
-                <button
-                  key={chip}
-                  type="button"
-                  onClick={() => toggleNfrChip(chip)}
-                  className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${
-                    active
-                      ? "border-primary/60 bg-primary/15 text-sidebar-foreground"
-                      : "border-sidebar-border/80 bg-sidebar-accent/35 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent"
-                  }`}
-                >
-                  {active ? `✓ ${chip}` : `+ ${chip}`}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center justify-between pt-1">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
               <Gauge className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span>Non-Functional &amp; Scale</span>
             </div>
             <span className="text-[10px] text-muted-foreground tabular-nums">
-              {nonFunctional.length}
+              {scaleNfrItems.length}
             </span>
           </div>
 
@@ -844,50 +842,85 @@ export function AiPanelRequirementsView({
 
           <ScaleListEditor
             placeholder="e.g. Peak 500 concurrent users, org team invitations, GDPR..."
-            items={nonFunctional}
-            onChange={setNonFunctional}
+            items={scaleNfrItems}
+            onChange={handleScaleItemsChange}
           />
         </div>
       </div>
 
-      {/* Footer Actions */}
-      <div className="p-2.5 border-t border-sidebar-border bg-sidebar shrink-0 flex items-center gap-2">
-        {hasChanges && (
+      {/* Footer Actions (AI Draft Bar + Generate Design) */}
+      <div className="p-2.5 border-t border-sidebar-border bg-sidebar shrink-0 space-y-2">
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={goalBrief}
+            onChange={(e) => setGoalBrief(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && goalBrief.trim() && !isLoadingChat) {
+                e.preventDefault();
+                onAskAiForRequirements(goalBrief.trim());
+                setGoalBrief("");
+              }
+            }}
+            placeholder="Describe your app idea to auto-draft with AI..."
+            disabled={isLoadingChat}
+            className="flex-1 min-w-0 text-[11px] bg-sidebar-accent/60 border border-sidebar-border rounded-md px-2.5 py-1.5 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
+          />
           <Button
             type="button"
             size="sm"
             variant="outline"
-            disabled={isSaving}
-            onClick={() =>
-              onSaveRequirements({
-                ...serializedDraft,
-                status: requirements.status,
-              })
-            }
-            className="h-7 px-2.5 text-[11px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1"
+            disabled={!goalBrief.trim() || isLoadingChat}
+            onClick={() => {
+              onAskAiForRequirements(goalBrief.trim());
+              setGoalBrief("");
+            }}
+            className="h-7 px-2.5 text-[11px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1 shrink-0"
+            title="Start AI Requirements Q&A"
+          >
+            <Sparkles className="w-3 h-3 text-primary" />
+            Draft
+          </Button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {hasChanges && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={isSaving}
+              onClick={() =>
+                onSaveRequirements({
+                  ...serializedDraft,
+                  status: requirements.status,
+                })
+              }
+              className="h-7 px-2.5 text-[11px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1"
+            >
+              {isSaving ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Save className="w-3 h-3" />
+              )}
+              Save
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            disabled={!hasAnySpec || isSaving || isLoadingChat}
+            onClick={handleConfirm}
+            className="flex-1 h-7 text-[11px] bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5"
           >
             {isSaving ? (
               <Loader2 className="w-3 h-3 animate-spin" />
             ) : (
-              <Save className="w-3 h-3" />
+              <ArrowRight className="w-3 h-3" />
             )}
-            Save
+            Confirm &amp; Generate Design
           </Button>
-        )}
-        <Button
-          type="button"
-          size="sm"
-          disabled={!hasAnySpec || isSaving || isLoadingChat}
-          onClick={handleConfirm}
-          className="flex-1 h-7 text-[11px] bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5"
-        >
-          {isSaving ? (
-            <Loader2 className="w-3 h-3 animate-spin" />
-          ) : (
-            <ArrowRight className="w-3 h-3" />
-          )}
-          Confirm &amp; Generate Design
-        </Button>
+        </div>
       </div>
     </div>
   );
