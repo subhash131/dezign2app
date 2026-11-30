@@ -1,0 +1,511 @@
+import { getDefaultNodeEnvVars } from "../constants/envVars";
+import { getWebAppZoneHandleId } from "../handles";
+import { generateCanvasId, toFolderName } from "../naming";
+import { parseRouteWithQueryParams } from "../utils";
+import type { AuthNodeData } from "../schemas/nodes/auth";
+import type { ConditionNode } from "../types/auth";
+import type { NodeLike } from "./types";
+import { allocateNextPort } from "./ports";
+
+export interface BuildWebAppZoneInput {
+  id: string;
+  name: string;
+  parentId?: string;
+  handleId?: string;
+  accessType?: "public" | "protected";
+  protectionMode?: "middleware" | "server-guard";
+  hasLayout?: boolean;
+  rule?: {
+    id?: string;
+    scope?: "zone" | "page";
+    conditions?: ConditionNode;
+    redirects?: Record<string, string>;
+    customLogic?: {
+      mode: "naturalLanguage" | "code";
+      prompt?: string;
+      code?: string;
+    };
+  };
+}
+
+export interface BuildWebAppInput {
+  label: string;
+  description?: string;
+  appSlug?: string;
+  port?: number | string;
+  techStack?: "nextjs";
+  techVersion?: "16.x";
+  framework?: string;
+  authNodeId?: string;
+  authMode?: "none" | "connected_auth_node" | "custom_jwt" | "better_auth";
+  defaultLoginRoute?: string;
+  skipDefaultPages?: boolean;
+  zones?: BuildWebAppZoneInput[];
+  existingNodes?: readonly NodeLike[];
+}
+
+export function buildWebAppZones(zones?: BuildWebAppZoneInput[]) {
+  if (!zones || zones.length === 0) {
+    return [
+      {
+        id: "public",
+        name: "Public Routes",
+        handleId: "public-in",
+        accessType: "public" as const,
+      },
+      {
+        id: "private",
+        name: "Protected Routes",
+        handleId: "private-in",
+        accessType: "protected" as const,
+        protectionMode: "middleware" as const,
+        rule: {
+          id: "rule-private",
+          scope: "zone" as const,
+          redirects: { unauthenticated: "/login" },
+        },
+      },
+    ];
+  }
+
+  return zones.map((z) => {
+    const accessType = z.accessType || (z.id === "public" ? "public" : "protected");
+    const zoneRule =
+      z.rule
+        ? {
+            id: z.rule.id || `rule-${z.id}`,
+            scope: z.rule.scope || ("zone" as const),
+            ...(z.rule.conditions ? { conditions: z.rule.conditions } : {}),
+            ...(z.rule.redirects ? { redirects: z.rule.redirects } : {}),
+            ...(z.rule.customLogic ? { customLogic: z.rule.customLogic } : {}),
+          }
+        : accessType === "protected"
+          ? {
+              id: `rule-${z.id}`,
+              scope: "zone" as const,
+              redirects: { unauthenticated: "/login" },
+            }
+          : undefined;
+
+    return {
+      id: z.id,
+      name: z.name,
+      ...(z.parentId ? { parentId: z.parentId } : {}),
+      handleId: z.handleId || getWebAppZoneHandleId(z.id),
+      accessType,
+      ...(z.protectionMode ?? (accessType === "protected" ? "middleware" : undefined)
+        ? { protectionMode: z.protectionMode ?? ("middleware" as const) }
+        : {}),
+      ...(z.hasLayout !== undefined ? { hasLayout: z.hasLayout } : {}),
+      ...(zoneRule ? { rule: zoneRule } : {}),
+    };
+  });
+}
+
+export function buildWebAppData(input: BuildWebAppInput) {
+  const port = allocateNextPort(input.existingNodes ?? [], "webApp", input.port);
+  const zones = buildWebAppZones(input.zones);
+  const expandedZones = zones.map((z) => z.id);
+
+  const envVars = getDefaultNodeEnvVars("webApp", { port });
+  if (input.authNodeId) {
+    envVars.push(
+      { id: "app-better-auth-url", name: "BETTER_AUTH_URL", description: "Better Auth server URL" },
+      { id: "app-auth-srv-url", name: "AUTH_SERVICE_URL", description: "Auth backend service URL" },
+    );
+  }
+
+  return {
+    label: input.label || "Web App",
+    description: input.description || "Next.js v16 web application",
+    appSlug: input.appSlug || toFolderName(input.label || "web-app"),
+    techStack: input.techStack || "nextjs",
+    techVersion: input.techVersion || "16.x",
+    framework: input.framework || "nextjs",
+    port,
+    zones,
+    expandedZones,
+    ...(input.authNodeId ? { authNodeId: input.authNodeId } : {}),
+    authMode: input.authMode ?? (input.authNodeId ? ("better_auth" as const) : ("none" as const)),
+    defaultLoginRoute: input.defaultLoginRoute || "/login",
+    skipDefaultPages: input.skipDefaultPages ?? true,
+    envVars,
+  };
+}
+
+export interface BuildWebPageInput {
+  label: string;
+  route?: string;
+  description?: string;
+  summary?: string;
+  zoneId?: string;
+  accessType?: "public" | "private" | "role-gated" | "payment-gated" | "org-gated";
+  requireAuth?: boolean;
+  allowedRoles?: string[];
+  requiredPlans?: string[];
+  allowedOrgRoles?: string[];
+  redirectTo?: string;
+  authNodeId?: string;
+  appSlug?: string;
+  isLayout?: boolean;
+  layoutSidebarInitialized?: boolean;
+  layoutTopbarInitialized?: boolean;
+  renderMode?: "server" | "client";
+  uiPrompt?: string;
+  stackOrder?: number;
+  sections?: Array<Record<string, unknown>>;
+}
+
+export function buildWebPageData(input: BuildWebPageInput) {
+  const isLayout = Boolean(input.isLayout) || input.label.trim().toLowerCase() === "layout";
+  const rawRoute = isLayout ? "layout" : input.route || "/";
+  const parsed = isLayout
+    ? { route: "layout", extractedPathParams: [], extractedQueryParams: [] }
+    : parseRouteWithQueryParams(rawRoute);
+
+  const normalizedSections =
+    input.sections && input.sections.length > 0
+      ? input.sections
+      : [
+          {
+            id: generateCanvasId("sec"),
+            name: isLayout ? "Shell Navigation" : "Main Content",
+            renderMode: input.renderMode || "client",
+            loadStrategy: "eager",
+            actions: [],
+            stateObjects: [],
+            componentBindings: [],
+          },
+        ];
+
+  return {
+    label: isLayout ? "layout" : input.label,
+    ...(input.description ? { description: input.description } : {}),
+    ...(input.summary ? { summary: input.summary } : {}),
+    ...(isLayout ? {} : { route: parsed.route || "/", path: parsed.route || "/" }),
+    pageSlug: isLayout ? "layout" : toFolderName(input.label || "page"),
+    isRoot: !isLayout && (parsed.route === "/" || parsed.route === ""),
+    isLayout,
+    ...(isLayout && input.layoutSidebarInitialized !== undefined
+      ? { layoutSidebarInitialized: input.layoutSidebarInitialized }
+      : {}),
+    ...(isLayout && input.layoutTopbarInitialized !== undefined
+      ? { layoutTopbarInitialized: input.layoutTopbarInitialized }
+      : {}),
+    ...(input.zoneId ? { zoneId: input.zoneId, useZoneDefault: true } : {}),
+    accessType: input.accessType || "public",
+    requireAuth: input.requireAuth ?? (input.accessType !== undefined && input.accessType !== "public"),
+    ...(input.allowedRoles ? { allowedRoles: input.allowedRoles } : {}),
+    ...(input.requiredPlans ? { requiredPlans: input.requiredPlans } : {}),
+    ...(input.allowedOrgRoles ? { allowedOrgRoles: input.allowedOrgRoles } : {}),
+    ...(input.redirectTo ? { redirectTo: input.redirectTo } : {}),
+    ...(input.authNodeId ? { authNodeId: input.authNodeId } : {}),
+    ...(input.appSlug ? { appSlug: input.appSlug } : {}),
+    renderMode: input.renderMode || "client",
+    ...(input.uiPrompt ? { uiPrompt: input.uiPrompt } : {}),
+    ...(isLayout ? { stackOrder: input.stackOrder ?? 0 } : input.stackOrder !== undefined ? { stackOrder: input.stackOrder } : {}),
+    isWebClient: true,
+    ...(parsed.extractedPathParams.length > 0 ? { pathParams: parsed.extractedPathParams } : {}),
+    ...(parsed.extractedQueryParams.length > 0 ? { queryParams: parsed.extractedQueryParams } : {}),
+    sections: normalizedSections,
+    realtimeConnections: [],
+  };
+}
+
+export interface BuildAuthInput {
+  label?: string;
+  description?: string;
+  framework?: AuthNodeData["framework"];
+  version?: AuthNodeData["version"];
+  plugins?: string[];
+  databaseId?: string;
+  dbEngine?: string;
+  dbAdapter?: AuthNodeData["dbAdapter"];
+  tableMappings?: AuthNodeData["tableMappings"];
+  providers?: AuthNodeData["providers"];
+  redirects?: AuthNodeData["redirects"];
+  organization?: AuthNodeData["organization"];
+  rbac?: AuthNodeData["rbac"];
+  serviceAuthStrategy?: AuthNodeData["serviceAuthStrategy"];
+  trustedOrigins?: string[];
+}
+
+export function buildAuthData(input: BuildAuthInput = {}) {
+  return {
+    label: input.label || "Auth Service",
+    description: input.description || "BetterAuth authentication & authorization server",
+    framework: input.framework || "better_auth",
+    version: input.version || "v1.6",
+    plugins: input.plugins || ["bearer", "jwt"],
+    ...(input.databaseId ? { databaseId: input.databaseId } : {}),
+    ...(input.dbEngine ? { dbEngine: input.dbEngine } : {}),
+    dbAdapter: input.dbAdapter || "drizzle",
+    tableMappings: input.tableMappings || {},
+    providers: input.providers || {
+      emailPassword: {
+        enabled: true,
+        requireVerification: false,
+        minLength: 8,
+      },
+      socialEnabled: false,
+      oauth: [],
+      magicLink: false,
+      passkey: false,
+      accountLinking: {
+        enabled: true,
+        policy: "merge" as const,
+      },
+    },
+    session: {
+      expiresInSeconds: 60 * 60 * 24 * 7,
+      updateAgeSeconds: 60 * 60 * 24,
+      cookieCache: {
+        enabled: true,
+        maxAgeSeconds: 300,
+      },
+      claims: [],
+    },
+    redirects: input.redirects || {
+      signInPageUrl: "/login",
+      signUpPageUrl: "/signup",
+      signInRedirectUrl: "/dashboard",
+      signOutRedirectUrl: "/",
+    },
+    trustedOrigins: input.trustedOrigins || ["http://localhost:3000"],
+    organization: input.organization || {
+      enabled: false,
+      roles: ["owner", "admin", "member"],
+      teams: false,
+      multiOrg: true,
+      invitations: true,
+    },
+    rbac: input.rbac || {
+      roles: ["user", "admin"],
+      defaultRole: "user",
+      adminRoles: ["admin"],
+    },
+    serviceAuthStrategy: input.serviceAuthStrategy || "auto",
+    envVars: getDefaultNodeEnvVars("auth"),
+  };
+}
+
+export function buildPaymentsData(input: {
+  label?: string;
+  description?: string;
+  plans?: Array<{ id?: string; name: string; price: string; interval?: "monthly" | "yearly" }>;
+} = {}) {
+  return {
+    label: input.label || "Payments Service",
+    description: input.description || "Creem.io subscription billing & checkout plugin",
+    provider: "creem",
+    plans:
+      input.plans && input.plans.length > 0
+        ? input.plans.map((p, i) => ({
+            id: p.id || `plan-${i + 1}`,
+            name: p.name,
+            price: p.price,
+            interval: p.interval || ("monthly" as const),
+          }))
+        : [
+            { id: "plan-free", name: "Free Tier", price: "$0", interval: "monthly" as const },
+            { id: "plan-pro", name: "Pro Plan", price: "$29", interval: "monthly" as const },
+          ],
+    apiKeyEnv: "CREEM_API_KEY",
+    webhookSecretEnv: "CREEM_WEBHOOK_SECRET",
+    envVars: getDefaultNodeEnvVars("payments"),
+  };
+}
+
+export function buildPageRefData(input: {
+  label?: string;
+  targetPageId: string;
+  targetPageLabel?: string;
+  targetPageSlug?: string;
+  targetPageType?: string;
+  description?: string;
+}) {
+  return {
+    label: input.label || input.targetPageLabel || "Page Ref",
+    ...(input.description ? { description: input.description } : {}),
+    pageRefId: input.targetPageId,
+    targetPageId: input.targetPageId,
+    ...(input.targetPageLabel ? { targetPageLabel: input.targetPageLabel } : {}),
+    ...(input.targetPageSlug ? { targetPageSlug: input.targetPageSlug } : {}),
+    ...(input.targetPageType ? { targetPageType: input.targetPageType } : {}),
+  };
+}
+
+export function buildStateStoreData(input: {
+  label?: string;
+  storeName: string;
+  targetWebAppId?: string;
+  targetPageId?: string;
+  description?: string;
+  fields?: Array<{
+    id?: string;
+    name: string;
+    type: string;
+    isArray?: boolean;
+    required?: boolean;
+    defaultValue?: unknown;
+    description?: string;
+    customTypeId?: string;
+    customTypeGroupId?: string;
+  }>;
+  actions?: Array<{
+    id?: string;
+    name: string;
+    targetFieldId?: string;
+    targetFieldName?: string;
+    actionType:
+      | "set"
+      | "append"
+      | "prepend"
+      | "pop"
+      | "remove"
+      | "toggle"
+      | "increment"
+      | "decrement"
+      | "update"
+      | "reset"
+      | "populate"
+      | "custom"
+      | "mutate";
+    code?: string;
+    description?: string;
+  }>;
+}) {
+  const fields = (input.fields || []).map((f) => ({
+    id: f.id || generateCanvasId("field"),
+    name: f.name,
+    type: f.type || "string",
+    isArray: f.isArray ?? f.type.endsWith("[]"),
+    required: f.required,
+    defaultValue: f.defaultValue,
+    description: f.description,
+    reducer: `${f.name}_reducer`,
+    actions: f.isArray || f.type.endsWith("[]") ? ["set", "append", "remove", "reset"] : ["set", "reset"],
+    ...(f.customTypeId ? { customTypeId: f.customTypeId } : {}),
+    ...(f.customTypeGroupId ? { customTypeGroupId: f.customTypeGroupId } : {}),
+  }));
+
+  const actions = (input.actions || []).map((a) => {
+    const matchedField =
+      fields.find((f) => f.id === a.targetFieldId) ||
+      fields.find((f) => f.name === a.targetFieldName);
+    return {
+      id: a.id || generateCanvasId("sact"),
+      name: a.name,
+      ...(matchedField?.id || a.targetFieldId ? { targetFieldId: matchedField?.id || a.targetFieldId } : {}),
+      ...(matchedField?.name || a.targetFieldName ? { targetFieldName: matchedField?.name || a.targetFieldName } : {}),
+      actionType: a.actionType,
+      ...(a.code ? { code: a.code } : {}),
+      ...(a.description ? { description: a.description } : {}),
+    };
+  });
+
+  return {
+    label: input.label || input.storeName || "State Store",
+    storeName: input.storeName,
+    ...(input.description ? { description: input.description } : {}),
+    ...(input.targetWebAppId ? { targetWebAppId: input.targetWebAppId } : {}),
+    ...(input.targetPageId ? { targetPageId: input.targetPageId } : {}),
+    fields,
+    actions,
+  };
+}
+
+export function buildBrowserStorageData(input: {
+  label?: string;
+  storageName?: string;
+  storageEngine?: "localStorage" | "sessionStorage";
+  namespace?: string;
+  description?: string;
+  targetWebAppId?: string;
+  targetPageId?: string;
+  targetPageIds?: string[];
+  keys?: Array<{
+    id?: string;
+    name: string;
+    type: "string" | "number" | "boolean" | "object" | "array";
+    defaultValue?: string | number | boolean;
+    description?: string;
+  }>;
+}) {
+  return {
+    label: input.label || input.storageName || "Browser Storage",
+    storageName: input.storageName || input.label || "appStorage",
+    ...(input.description ? { description: input.description } : {}),
+    storageEngine: input.storageEngine || ("localStorage" as const),
+    ...(input.namespace ? { namespace: input.namespace } : {}),
+    ...(input.targetWebAppId ? { targetWebAppId: input.targetWebAppId } : {}),
+    ...(input.targetPageId ? { targetPageId: input.targetPageId } : {}),
+    ...(input.targetPageIds ? { targetPageIds: input.targetPageIds } : {}),
+    keys: (input.keys || []).map((k) => ({
+      id: k.id || generateCanvasId("bkey"),
+      name: k.name,
+      type: k.type || ("string" as const),
+      ...(k.defaultValue !== undefined ? { defaultValue: k.defaultValue } : {}),
+      ...(k.description ? { description: k.description } : {}),
+    })),
+  };
+}
+
+export function buildHookData(input: {
+  label?: string;
+  hookName: string;
+  scope?: "global" | "local";
+  hookType?: "query" | "mutation" | "subscription" | "custom";
+  targetWebAppId?: string;
+  targetPageId?: string;
+  description?: string;
+  inputParams?: Array<{ id?: string; name: string; type: string; required?: boolean; defaultValue?: string; description?: string }>;
+  returnSchema?: Array<{ id?: string; name: string; type: string; required?: boolean; description?: string }>;
+  logicMode?: "natural_language" | "code";
+  prompt?: string;
+  code?: string;
+}) {
+  return {
+    label: input.label || input.hookName,
+    hookName: input.hookName,
+    ...(input.description ? { description: input.description } : {}),
+    scope: input.scope || ("global" as const),
+    hookType: input.hookType || ("custom" as const),
+    ...(input.targetWebAppId ? { targetWebAppId: input.targetWebAppId } : {}),
+    ...(input.targetPageId ? { targetPageId: input.targetPageId } : {}),
+    inputParams: (input.inputParams || []).map((p) => ({
+      id: p.id || generateCanvasId("hparam"),
+      name: p.name,
+      type: p.type,
+      required: p.required ?? true,
+      ...(p.defaultValue !== undefined ? { defaultValue: p.defaultValue } : {}),
+      ...(p.description ? { description: p.description } : {}),
+    })),
+    returnSchema: (input.returnSchema || []).map((r) => ({
+      id: r.id || generateCanvasId("hret"),
+      name: r.name,
+      type: r.type,
+      required: r.required ?? true,
+      ...(r.description ? { description: r.description } : {}),
+    })),
+    logicMode: input.logicMode || ("natural_language" as const),
+    ...(input.prompt ? { prompt: input.prompt } : {}),
+    ...(input.code ? { code: input.code } : {}),
+  };
+}
+
+export function buildHookRefData(input: {
+  label?: string;
+  hookRef: string;
+  targetWebAppId?: string;
+  targetPageId?: string;
+  targetPageIds?: string[];
+}) {
+  return {
+    label: input.label || "Hook (Ref)",
+    hookRef: input.hookRef,
+    ...(input.targetWebAppId ? { targetWebAppId: input.targetWebAppId } : {}),
+    ...(input.targetPageId ? { targetPageId: input.targetPageId } : {}),
+    ...(input.targetPageIds ? { targetPageIds: input.targetPageIds } : {}),
+  };
+}

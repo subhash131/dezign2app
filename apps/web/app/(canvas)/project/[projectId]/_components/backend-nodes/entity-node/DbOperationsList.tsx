@@ -11,23 +11,28 @@ interface DbOperationsListProps {
   updateNode: (id: string, changes: Partial<{ data: BackendNodeData }>) => void;
 }
 
-export const DbOperationsList: React.FC<DbOperationsListProps> = ({
+export const DbOperationsList: React.FC<DbOperationsListProps> = React.memo(({
   nodeId,
   data,
 }) => {
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  // Select only the primitive engine string to avoid re-rendering on node drags
+  const engine = useBackendCanvasStore((s) => {
+    if (!data.databaseId) return "postgres";
+    const parentDb = s.nodes.find((n) => n.id === data.databaseId);
+    return parentDb?.data?.dbEngine || "postgres";
+  });
   const [isExpanded, setIsExpanded] = React.useState(false);
 
-  const columns = data.columns || [];
-  const indexes = data.indexes || [];
+  const dbOps: DbOperationFunction[] = React.useMemo(() => {
+    const storeNodes = useBackendCanvasStore.getState().nodes;
+    return getEntityDbOperations({ data }, storeNodes, engine);
+  }, [data, engine]);
 
-  // Fallback to auto-generated operations if not explicitly initialized
-  const parentDb = allNodes.find((n) => n.id === data.databaseId);
-  const engine = parentDb?.data?.dbEngine || "postgres";
-  const dbOps: DbOperationFunction[] = getEntityDbOperations({ data }, allNodes, engine);
-
-  const activeOps = dbOps.filter((op) => op.enabled !== false);
+  const activeOps = React.useMemo(
+    () => dbOps.filter((op) => op.enabled !== false),
+    [dbOps],
+  );
 
   const openConfig = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -105,4 +110,6 @@ export const DbOperationsList: React.FC<DbOperationsListProps> = ({
       )}
     </div>
   );
-};
+});
+
+DbOperationsList.displayName = "DbOperationsList";

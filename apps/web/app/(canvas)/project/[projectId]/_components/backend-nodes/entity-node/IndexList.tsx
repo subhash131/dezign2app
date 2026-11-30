@@ -327,14 +327,21 @@ const IndexViewRow = ({
   );
 };
 
-export const IndexList = ({
+export const IndexList = React.memo(({
   id,
   indexes = [],
   columns = [],
   data,
   updateNode,
 }: IndexListProps) => {
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  // Select a primitive key of entity table names so node dragging never re-renders IndexList
+  const entityNamesKey = useBackendCanvasStore((s) =>
+    s.nodes
+      .filter((n) => n.type === "entity")
+      .map((n) => (n.data?.label || n.data?.tableName || "").toLowerCase())
+      .filter(Boolean)
+      .join("\0"),
+  );
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [indexToDelete, setIndexToDelete] = useState<{
     index: number;
@@ -342,11 +349,9 @@ export const IndexList = ({
   } | null>(null);
 
   const currentTable = (data.tableName || data.label || "table").toLowerCase();
-  const entityNodes = allNodes.filter((n) => n.type === "entity");
-  const tableNames = new Set(
-    entityNodes
-      .map((n) => (n.data?.label || n.data?.tableName || "").toLowerCase())
-      .filter(Boolean),
+  const tableNames = React.useMemo(
+    () => new Set(entityNamesKey ? entityNamesKey.split("\0") : []),
+    [entityNamesKey],
   );
 
   const syncNodeDataWithIndexes = (
@@ -476,4 +481,6 @@ export const IndexList = ({
       )}
     </>
   );
-};
+});
+
+IndexList.displayName = "IndexList";

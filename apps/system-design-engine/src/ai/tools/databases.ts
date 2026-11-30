@@ -1,123 +1,621 @@
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
-import { GraphAnnotation } from "../state";
-import { api } from "@workspace/backend/_generated/api";
-import { Id } from "@workspace/backend/_generated/dataModel";
-import { getConvexClient } from "../utils";
-import { entityDataInputSchema, dbRefDataInputSchema } from "../schemas";
+import {
+  buildDatabaseData,
+  buildDbRefData,
+  buildEntityData,
+  buildRedisCacheData,
+  buildStorageData,
+  buildStorageOperationRefData,
+  buildVectorDbRefData,
+  generateCanvasId,
+  getStorageBucketOutHandle,
+  STORAGE_REF_HEADER_HANDLE,
+} from "@workspace/canvas";
+import { computeNextTierPosition } from "../layout/tierLayout";
+import { convexUpsertNode, fetchCanvasElements } from "../utils";
+import {
+  applyConnectionWithEffects,
+  resolveToolContext,
+  snapshotToCanvasRecords,
+} from "./shared";
 
-export const addSchemaTool = tool(
+// ─── 1. SchemaView: Database & Entity / Redis Instance & Schema ───────────────
+
+export const upsertDatabaseAndEntityTool = tool(
   async (input, config) => {
-    const { label, description, columns, groupId } = input;
-    const state = config.configurable?.state as typeof GraphAnnotation.State;
-    if (!state?.projectId) return "Error: projectId missing";
-    const convex = getConvexClient(state);
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
 
-    const entityId = `node-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const fractionalIndex =
-      "a0" + Date.now() + Math.random().toString(36).slice(2, 6);
+    let dbNode = input.databaseNodeId
+      ? nodes.find((n) => n.id === input.databaseNodeId && n.type === "database")
+      : nodes.find(
+          (n) =>
+            n.type === "database" &&
+            (!input.dbEngine || n.data?.dbEngine === input.dbEngine),
+        );
 
-    const offsetX = Math.floor(Math.random() * 600) - 300;
-    const offsetY = Math.floor(Math.random() * 600) - 300;
-    const position = state.viewportCenter
-      ? {
-          x: state.viewportCenter.x + offsetX,
-          y: state.viewportCenter.y + offsetY,
+    const dbId = dbNode?.id || generateCanvasId("db");
+    if (!dbNode) {
+      const dbPos = computeNextTierPosition(nodes, "database", { isSchemaView: true });
+      const dbData = buildDatabaseData({
+        label: input.databaseLabel || `${(input.dbEngine || "postgres").toUpperCase()} Database`,
+        dbEngine: input.dbEngine || "postgres",
+      });
+      await convexUpsertNode(convex, projectId, dbId, "database", dbPos, dbData);
+      dbNode = { id: dbId, type: "database", position: dbPos, data: dbData };
+      nodes.push(dbNode);
+    }
+
+    const createdEntities: Array<{
+      id: string;
+      label: string;
+      tableName: string;
+      dbType: string;
+      indexesCount: number;
+    }> = [];
+    const dbConnectionsCreated: string[] = [];
+    const foreignKeysCreated: Array<{
+      fromTable: string;
+      fromColumn: string;
+      toTable: string;
+      toColumn: string;
+    }> = [];
+
+    const ensureEntityIndexes = (
+      tableName: string,
+      columns: Array<{
+        name: string;
+        isPrimaryKey?: boolean;
+        isForeignKey?: boolean;
+        isUnique?: boolean;
+        references?: { table: string; column: string };
+      }> = [],
+      explicitIndexes: Array<{ name: string; columns: string; isUnique?: boolean }> = [],
+    ) => {
+      const merged = [...explicitIndexes];
+      const coveredCols = new Set(
+        merged.flatMap((idx) =>
+          idx.columns
+            .split(",")
+            .map((c) => c.trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      );
+      for (const col of columns) {
+        const colName = col.name.trim();
+        if (!colName || col.isPrimaryKey) continue;
+        const isFk = Boolean(col.isForeignKey || col.references?.table);
+        if ((isFk || col.isUnique) && !coveredCols.has(colName.toLowerCase())) {
+          merged.push({
+            name: `${col.isUnique ? "uidx" : "idx"}_${tableName}_${colName}`,
+            columns: colName,
+            ...(col.isUnique ? { isUnique: true } : {}),
+          });
+          coveredCols.add(colName.toLowerCase());
         }
-      : { x: 100 + offsetX, y: 100 + offsetY };
+      }
+      return merged;
+    };
 
-    try {
-      await convex.mutation(api.canvas.upsertBackendNode, {
-        projectId: state.projectId as Id<"projects">,
-        nodeId: entityId,
-        type: "entity",
-        position,
-        data: { label, description, columns, parentId: groupId },
-        fractionalIndex,
+    for (const ent of input.entities || []) {
+      const existingEnt = ent.nodeId
+        ? nodes.find((n) => n.id === ent.nodeId && n.type === "entity")
+        : nodes.find(
+            (n) =>
+              n.type === "entity" &&
+              (n.data?.tableName === ent.label ||
+                n.data?.tableName === ent.tableName ||
+                n.data?.label === ent.label),
+          );
+      const entId = existingEnt?.id || generateCanvasId("entity");
+      const entPos =
+        existingEnt?.position ||
+        computeNextTierPosition(nodes, "entity", { isSchemaView: true });
+      const resolvedTableName = ent.tableName || ent.label;
+      const resolvedIndexes = ensureEntityIndexes(
+        resolvedTableName,
+        ent.columns || [],
+        ent.indexes || [],
+      );
+      const entData = buildEntityData({
+        label: ent.label,
+        tableName: ent.tableName,
+        description: ent.description,
+        databaseId: dbId,
+        dbType:
+          ent.dbType ||
+          (input.dbEngine === "pinecone" || input.dbEngine === "qdrant"
+            ? "vector"
+            : "relational"),
+        columns: ent.columns,
+        indexes: resolvedIndexes,
+        embeddingModel: ent.embeddingModel,
+        dimensions: ent.dimensions,
+        metric: ent.metric,
       });
 
-      return `Added schema '${label}' with ID ${entityId}${groupId ? ` inside group ${groupId}` : ""}`;
-    } catch (error: unknown) {
-      const e = error as Error;
-      return `Failed to add schema: ${e.message || String(error)}`;
+      await convexUpsertNode(convex, projectId, entId, "entity", entPos, {
+        ...(existingEnt?.data || {}),
+        ...entData,
+      });
+
+      const existingIdx = nodes.findIndex((n) => n.id === entId);
+      const updatedNode = {
+        id: entId,
+        type: "entity",
+        position: entPos,
+        data: entData,
+      };
+      if (existingIdx >= 0) {
+        nodes[existingIdx] = updatedNode;
+      } else {
+        nodes.push(updatedNode);
+      }
+
+      const dbConnRes = await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: dbId,
+        targetNodeId: entId,
+        sourceHandle: "database-source",
+        targetHandle: "database-entity-target",
+      });
+      if (dbConnRes.ok && dbConnRes.edgeId) {
+        dbConnectionsCreated.push(dbConnRes.edgeId);
+      }
+
+      createdEntities.push({
+        id: entId,
+        label: ent.label,
+        tableName: entData.tableName,
+        dbType: entData.dbType,
+        indexesCount: resolvedIndexes.length,
+      });
     }
+
+    // Resolve and wire Foreign-Key edges across SchemaView entity tables
+    const normalizeTableKey = (s?: string) =>
+      (s || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+    const allEntityNodes = nodes.filter((n) => n.type === "entity");
+
+    for (const childMeta of createdEntities) {
+      const childNode = allEntityNodes.find((n) => n.id === childMeta.id);
+      const childCols =
+        (childNode?.data?.columns as Array<{
+          name: string;
+          isPrimaryKey?: boolean;
+          isForeignKey?: boolean;
+          references?: { table: string; column: string };
+        }> | undefined) || [];
+
+      for (let fkColIdx = 0; fkColIdx < childCols.length; fkColIdx++) {
+        const col = childCols[fkColIdx];
+        if (!col || (!col.isForeignKey && !col.references?.table) || !col.references?.table) {
+          continue;
+        }
+        const targetKey = normalizeTableKey(col.references.table);
+        const parentNode = allEntityNodes.find(
+          (n) =>
+            n.id !== childMeta.id &&
+            (normalizeTableKey(n.data?.tableName as string | undefined) === targetKey ||
+              normalizeTableKey(n.data?.label as string | undefined) === targetKey),
+        );
+        if (!parentNode) continue;
+
+        const parentCols =
+          (parentNode.data?.columns as Array<{
+            name: string;
+            isPrimaryKey?: boolean;
+          }> | undefined) || [];
+        let pkColIdx = parentCols.findIndex(
+          (c) =>
+            normalizeTableKey(c.name) === normalizeTableKey(col.references?.column),
+        );
+        if (pkColIdx < 0) {
+          pkColIdx = parentCols.findIndex((c) => Boolean(c.isPrimaryKey));
+        }
+        if (pkColIdx < 0) pkColIdx = 0;
+
+        const fkRes = await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: parentNode.id,
+          targetNodeId: childMeta.id,
+          sourceHandle: `source-${pkColIdx}`,
+          targetHandle: `target-${fkColIdx}`,
+        });
+        if (fkRes.ok) {
+          foreignKeysCreated.push({
+            fromTable: (parentNode.data?.tableName as string | undefined) || col.references.table,
+            fromColumn: parentCols[pkColIdx]?.name || col.references.column || "id",
+            toTable: childMeta.tableName,
+            toColumn: col.name,
+          });
+        }
+      }
+    }
+
+    return JSON.stringify({
+      ok: true,
+      databaseId: dbId,
+      entities: createdEntities,
+      databaseConnectionsCreated: dbConnectionsCreated.length,
+      foreignKeysCreated,
+    });
   },
   {
-    name: "add_single_schema",
-    description: "Add a single database schema (table/entity) to the canvas.",
-    schema: entityDataInputSchema.extend({
-      label: z.string().describe("Name of the table/entity (e.g. 'Users')"),
-      groupId: z
-        .string()
-        .optional()
-        .describe(
-          "Optional ID of the schema group to place this schema inside",
-        ),
+    name: "upsert_database_and_entity",
+    description:
+      "Create or update SchemaView `database` + `entity` tables (SQL/NoSQL tables with columns/PK/FK/unique/indexes OR Vector DB collections). Required before projecting `db_ref` or `vector_db_ref` nodes onto GraphView.",
+    schema: z.object({
+      databaseNodeId: z.string().optional(),
+      databaseLabel: z.string().optional(),
+      dbEngine: z
+        .enum(["sqlite", "postgres", "mysql", "mongodb", "pinecone", "qdrant", "convex"])
+        .optional(),
+      entities: z
+        .array(
+          z.object({
+            nodeId: z.string().optional(),
+            label: z.string(),
+            tableName: z.string().optional(),
+            description: z.string().optional(),
+            dbType: z.enum(["relational", "vector", "document", "key-value"]).optional(),
+            columns: z
+              .array(
+                z.object({
+                  name: z.string(),
+                  type: z.string(),
+                  isPrimaryKey: z.boolean().optional(),
+                  isForeignKey: z.boolean().optional(),
+                  isNotNull: z.boolean().optional(),
+                  isUnique: z.boolean().optional(),
+                  references: z.object({ table: z.string(), column: z.string() }).optional(),
+                }),
+              )
+              .optional(),
+            indexes: z
+              .array(z.object({ name: z.string(), columns: z.string(), isUnique: z.boolean().optional() }))
+              .optional(),
+            embeddingModel: z.string().optional(),
+            dimensions: z.number().optional(),
+            metric: z.enum(["Cosine", "Dot Product", "Euclidean"]).optional(),
+          }),
+        )
+        .default([]),
     }),
   },
 );
 
-export const addDbRefNodeTool = tool(
+export const upsertRedisInstanceAndSchemaTool = tool(
   async (input, config) => {
-    const { label, type, data } = input;
-    const description =
-      typeof input.description === "string"
-        ? input.description
-        : typeof data?.description === "string"
-          ? data.description
-          : undefined;
-    const tableRef =
-      typeof input.tableRef === "string"
-        ? input.tableRef
-        : typeof data?.tableRef === "string"
-          ? data.tableRef
-          : undefined;
-    const state = config.configurable?.state as typeof GraphAnnotation.State;
-    if (!state?.projectId) return "Error: projectId missing";
-    const convex = getConvexClient(state);
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
 
-    const nodeId = `node-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const offsetX = Math.floor(Math.random() * 600) - 300;
-    const offsetY = Math.floor(Math.random() * 600) - 300;
-    const position = state.viewportCenter
-      ? {
-          x: state.viewportCenter.x + offsetX,
-          y: state.viewportCenter.y + offsetY,
-        }
-      : { x: 100 + offsetX, y: 100 + offsetY };
-    const fractionalIndex =
-      "a0" + Date.now() + Math.random().toString(36).slice(2, 6);
-
-    try {
-      await convex.mutation(api.canvas.upsertBackendNode, {
-        projectId: state.projectId as Id<"projects">,
-        nodeId,
-        type: "db_ref",
-        position,
-        data: { label, description, tableRef, graphPosition: position },
-        fractionalIndex,
+    let inst = input.redisInstanceNodeId
+      ? nodes.find((n) => n.id === input.redisInstanceNodeId)
+      : nodes.find(
+          (n) =>
+            n.type === "redis_instance" ||
+            (n.type === "database" && n.data?.dbEngine === "redis"),
+        );
+    const instId = inst?.id || generateCanvasId("redisinst");
+    if (!inst) {
+      const pos = computeNextTierPosition(nodes, "redis_instance", { isSchemaView: true });
+      const data = buildDatabaseData({
+        label: input.instanceLabel || "Redis Cache Instance",
+        dbEngine: "redis",
       });
-
-      return `Added table reference node '${label}' with ID ${nodeId}`;
-    } catch (error: unknown) {
-      const e = error as Error;
-      return `Failed to add table reference node: ${e.message || String(error)}`;
+      await convexUpsertNode(convex, projectId, instId, "redis_instance", pos, data);
+      inst = { id: instId, type: "redis_instance", position: pos, data };
+      nodes.push(inst);
     }
+
+    const schemaId = input.schemaNodeId || generateCanvasId("rschema");
+    const pos = computeNextTierPosition(nodes, "redis_schema", { isSchemaView: true });
+    const schemaData = buildEntityData({
+      label: input.schemaLabel,
+      databaseId: instId,
+      dbType: "redis",
+      redisDataStructure: input.redisDataStructure || "hash",
+      keyTemplate: input.keyTemplate || `${input.schemaLabel.toLowerCase()}:{id}`,
+      columns: input.columns || [{ name: "value", type: "string" }],
+    });
+    await convexUpsertNode(convex, projectId, schemaId, "redis_schema", pos, schemaData);
+
+    return JSON.stringify({
+      ok: true,
+      redisInstanceId: instId,
+      redisSchemaId: schemaId,
+      redisDataStructure: schemaData.redisDataStructure,
+    });
   },
   {
-    name: "add_db_ref_node",
+    name: "upsert_redis_instance_and_schema",
     description:
-      "Add a database table reference node to the canvas. Use this to represent a reference to an existing database table (entity) so services can connect to it.",
-    schema: dbRefDataInputSchema.extend({
-      label: z
-        .string()
-        .describe("Name of the table reference (e.g. 'Users Table')"),
-      tableRef: z
-        .string()
-        .optional()
-        .describe("The ID of the target entity node this references, if known"),
-      type: z.string().optional(),
-      data: z.record(z.unknown()).optional(),
+      "Create or update SchemaView `redis_instance` and `redis_schema` data structures (`hash`, `string`, `json`, `list`, `set`, `zset`, `stream`) so GraphView `redis-cache` nodes can reference them.",
+    schema: z.object({
+      redisInstanceNodeId: z.string().optional(),
+      instanceLabel: z.string().optional(),
+      schemaNodeId: z.string().optional(),
+      schemaLabel: z.string(),
+      redisDataStructure: z
+        .enum(["hash", "string", "json", "set", "list", "zset", "geo", "stream"])
+        .optional(),
+      keyTemplate: z.string().optional(),
+      columns: z.array(z.object({ name: z.string(), type: z.string() })).optional(),
+    }),
+  },
+);
+
+// ─── 2. GraphView Ref Nodes (`db_ref`, `redis-cache`, `vector_db_ref`) ──────────
+
+export const upsertDbRefTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
+
+    const entity = nodes.find((n) => n.id === input.entityNodeId && n.type === "entity");
+    if (!entity) {
+      return `Error: SchemaView entity "${input.entityNodeId}" not found.`;
+    }
+
+    const existing = input.nodeId
+      ? nodes.find((n) => n.id === input.nodeId && n.type === "db_ref")
+      : undefined;
+    const nodeId = existing?.id || generateCanvasId("dbref");
+
+    const built = buildDbRefData({
+      label: input.label || (entity.data?.label as string | undefined) || "Table Ref",
+      tableRef: entity.id,
+      databaseId: input.databaseId || (entity.data?.databaseId as string | undefined),
+      targetServiceId: input.wireToService?.serviceNodeId,
+      endpointId: input.wireToService?.endpointId,
+    });
+
+    const position =
+      existing?.position ||
+      computeNextTierPosition(nodes, "db_ref", {
+        anchorNodeId: input.wireToService?.serviceNodeId,
+        offsetX: 430,
+      });
+
+    await convexUpsertNode(convex, projectId, nodeId, "db_ref", position, built);
+
+    let wireNote = "";
+    if (input.wireToService) {
+      const opName = input.wireToService.operationName || `findAll${built.label}`;
+      const res = await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: nodeId,
+        targetNodeId: input.wireToService.serviceNodeId,
+        sourceHandle: `func-out-${opName}`,
+        targetHandle: `endpoint-in-${input.wireToService.endpointId}`,
+      });
+      wireNote = res.message;
+    }
+
+    return JSON.stringify({
+      ok: true,
+      nodeId,
+      tableRef: entity.id,
+      databaseId: built.databaseId,
+      wireNote,
+    });
+  },
+  {
+    name: "upsert_db_ref",
+    description:
+      "Create or update a GraphView Database Table Ref (`db_ref`) pointing to a SchemaView `entity`, and optionally wire an operation (`func-out-<opName>`) to a Service endpoint (`endpoint-in-<epId>`), adding the `db_operation` pipeline step.",
+    schema: z.object({
+      nodeId: z.string().optional(),
+      label: z.string().optional(),
+      entityNodeId: z.string().describe("SchemaView entity ID"),
+      databaseId: z.string().optional(),
+      wireToService: z
+        .object({
+          serviceNodeId: z.string(),
+          endpointId: z.string(),
+          operationName: z.string().optional(),
+        })
+        .optional(),
+    }),
+  },
+);
+
+export const upsertRedisCacheRefTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
+
+    const existing = input.nodeId
+      ? nodes.find((n) => n.id === input.nodeId && n.type === "redis-cache")
+      : undefined;
+    const nodeId = existing?.id || generateCanvasId("rcache");
+
+    const built = buildRedisCacheData({
+      label: input.label,
+      schemaRef: input.redisSchemaNodeId,
+      databaseId: input.redisInstanceNodeId,
+      description: input.description,
+    });
+    const position =
+      existing?.position ||
+      computeNextTierPosition(nodes, "redis-cache", {
+        anchorNodeId: input.wireToService?.serviceNodeId,
+        offsetX: 430,
+      });
+
+    await convexUpsertNode(convex, projectId, nodeId, "redis-cache", position, built);
+
+    let wireNote = "";
+    if (input.wireToService) {
+      const res = await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: input.wireToService.serviceNodeId,
+        targetNodeId: nodeId,
+        sourceHandle: `endpoint-out-${input.wireToService.endpointId}`,
+        targetHandle: "database-target",
+      });
+      wireNote = res.message;
+    }
+
+    return JSON.stringify({
+      ok: true,
+      nodeId,
+      targetHandle: "database-target",
+      wireNote,
+    });
+  },
+  {
+    name: "upsert_redis_cache_ref",
+    description:
+      "Create or update a GraphView Redis Cache Ref (`redis-cache`) linked to a SchemaView `redis_schema`, and optionally wire a Service endpoint (`endpoint-out-<epId>`) -> `database-target`.",
+    schema: z.object({
+      nodeId: z.string().optional(),
+      label: z.string().optional(),
+      redisSchemaNodeId: z.string(),
+      redisInstanceNodeId: z.string().optional(),
+      description: z.string().optional(),
+      wireToService: z
+        .object({
+          serviceNodeId: z.string(),
+          endpointId: z.string(),
+        })
+        .optional(),
+    }),
+  },
+);
+
+export const upsertVectorDbRefTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
+
+    const existing = input.nodeId
+      ? nodes.find((n) => n.id === input.nodeId && n.type === "vector_db_ref")
+      : undefined;
+    const nodeId = existing?.id || generateCanvasId("vecref");
+    const built = buildVectorDbRefData({
+      label: input.label,
+      collectionRef: input.collectionEntityId,
+      dbRef: input.vectorDbNodeId,
+      description: input.description,
+    });
+    const position = existing?.position || computeNextTierPosition(nodes, "vector_db_ref");
+    await convexUpsertNode(convex, projectId, nodeId, "vector_db_ref", position, built);
+
+    return JSON.stringify({
+      ok: true,
+      nodeId,
+      targetHandle: "database-target",
+    });
+  },
+  {
+    name: "upsert_vector_db_ref",
+    description:
+      "Create or update a GraphView Vector DB Ref (`vector_db_ref`) pointing to a vector collection entity.",
+    schema: z.object({
+      nodeId: z.string().optional(),
+      label: z.string().optional(),
+      collectionEntityId: z.string(),
+      vectorDbNodeId: z.string().optional(),
+      description: z.string().optional(),
+    }),
+  },
+);
+
+// ─── 3. Object Storage & StorageOperationRef ──────────────────────────────────
+
+export const upsertStorageAndOpRefTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
+
+    const storageId = input.storageNodeId || generateCanvasId("storage");
+    const storageData = buildStorageData({
+      label: input.label,
+      description: input.description,
+      storageProvider: input.storageProvider,
+      defaultRegion: input.defaultRegion,
+      endpointUrl: input.endpointUrl,
+      cdnUrl: input.cdnUrl,
+      buckets: input.buckets,
+    });
+    const storagePos = computeNextTierPosition(nodes, "storage");
+    await convexUpsertNode(convex, projectId, storageId, "storage", storagePos, storageData);
+
+    const refIds: Array<{ refNodeId: string; bucketId: string; bucketName: string }> = [];
+    if (input.createBucketRefs !== false) {
+      for (const b of storageData.buckets) {
+        const refId = generateCanvasId("stref");
+        const refPos = computeNextTierPosition(nodes, "storage_operation_ref", {
+          anchorNodeId: storageId,
+          offsetX: -360,
+        });
+        const refData = buildStorageOperationRefData({
+          label: `${b.name} Ops`,
+          storageNodeId: storageId,
+          storageProvider: storageData.storageProvider,
+          bucketId: b.id,
+          bucketName: b.name,
+        });
+        await convexUpsertNode(convex, projectId, refId, "storage_operation_ref", refPos, refData);
+        await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: storageId,
+          targetNodeId: refId,
+          sourceHandle: getStorageBucketOutHandle(b.id),
+          targetHandle: STORAGE_REF_HEADER_HANDLE,
+        });
+        refIds.push({ refNodeId: refId, bucketId: b.id, bucketName: b.name });
+      }
+    }
+
+    return JSON.stringify({
+      ok: true,
+      storageNodeId: storageId,
+      buckets: storageData.buckets.map((b) => ({
+        id: b.id,
+        name: b.name,
+        outHandle: getStorageBucketOutHandle(b.id),
+      })),
+      operationRefs: refIds,
+    });
+  },
+  {
+    name: "upsert_storage_and_op_ref",
+    description:
+      "Create or update an Object Storage node (`s3`, `r2`, `gcs`, `minio`) with buckets AND linked `storage_operation_ref` cards (`storage-reference` via `buckets:out:<bucketId>` -> `storage-ref-header`).",
+    schema: z.object({
+      storageNodeId: z.string().optional(),
+      label: z.string(),
+      description: z.string().optional(),
+      storageProvider: z.string().default("s3"),
+      defaultRegion: z.string().optional(),
+      endpointUrl: z.string().optional(),
+      cdnUrl: z.string().optional(),
+      buckets: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            name: z.string(),
+            public: z.boolean().optional(),
+            description: z.string().optional(),
+          }),
+        )
+        .optional(),
+      createBucketRefs: z.boolean().optional(),
     }),
   },
 );

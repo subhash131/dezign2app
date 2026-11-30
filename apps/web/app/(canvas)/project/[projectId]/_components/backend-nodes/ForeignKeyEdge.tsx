@@ -19,7 +19,78 @@ export type ForeignKeyEdgeProps = EdgeProps<BackendEdge> & {
   targetHandleId?: string | null;
 };
 
-export const ForeignKeyEdge = (props: ForeignKeyEdgeProps) => {
+/**
+ * Shared SVG marker definitions for ForeignKeyEdge crow's foot endpoints.
+ * Rendered once at the canvas level to avoid duplicating <defs> per edge.
+ */
+export const ForeignKeyEdgeMarkers = React.memo(() => (
+  <svg
+    style={{
+      position: "absolute",
+      top: 0,
+      left: 0,
+      width: 0,
+      height: 0,
+      overflow: "visible",
+      pointerEvents: "none",
+    }}
+  >
+    <defs>
+      {/* One (1) / PK Marker: Solid Dot + Vertical Bar */}
+      <marker
+        id="crows-foot-one"
+        markerWidth="12"
+        markerHeight="12"
+        refX="10"
+        refY="6"
+        orient="auto-start-reverse"
+      >
+        <circle cx="4" cy="6" r="2.2" fill="currentColor" />
+        <line
+          x1="9"
+          y1="2"
+          x2="9"
+          y2="10"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </marker>
+
+      {/* Many (N) / FK Marker: Crow's Foot Fork + Vertical Bar */}
+      <marker
+        id="crows-foot-many"
+        markerWidth="12"
+        markerHeight="12"
+        refX="10"
+        refY="6"
+        orient="auto-start-reverse"
+      >
+        <path
+          d="M 2 2 L 10 6 L 2 10"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <line
+          x1="10"
+          y1="2"
+          x2="10"
+          y2="10"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </marker>
+    </defs>
+  </svg>
+));
+
+ForeignKeyEdgeMarkers.displayName = "ForeignKeyEdgeMarkers";
+
+export const ForeignKeyEdge = React.memo((props: ForeignKeyEdgeProps) => {
   const {
     id,
     sourceX,
@@ -32,8 +103,6 @@ export const ForeignKeyEdge = (props: ForeignKeyEdgeProps) => {
   } = props;
 
   const reactFlow = useReactFlow();
-  const deleteEdge = useBackendCanvasStore((s) => s.deleteEdge);
-  const updateEdge = useBackendCanvasStore((s) => s.updateEdge);
   const [isHovered, setIsHovered] = useState(false);
 
   // Column handles in ColumnRow.tsx are ALWAYS Position.Right (source) and
@@ -104,7 +173,7 @@ export const ForeignKeyEdge = (props: ForeignKeyEdgeProps) => {
     const nextIdx = (currentIdx + 1) % CARDINALITY_OPTIONS.length;
     const [nextSource, nextTarget] = CARDINALITY_OPTIONS[nextIdx]!;
 
-    updateEdge(id, {
+    useBackendCanvasStore.getState().updateEdge(id, {
       data: {
         ...data,
         sourceCardinality: nextSource,
@@ -115,12 +184,10 @@ export const ForeignKeyEdge = (props: ForeignKeyEdgeProps) => {
 
   const handleMouseEnter = () => {
     setIsHovered(true);
-    updateEdge(id, { zIndex: 1000 });
   };
 
   const handleMouseLeave = () => {
     setIsHovered(false);
-    updateEdge(id, { zIndex: 0 });
   };
 
   const sourceMarkerId =
@@ -132,70 +199,6 @@ export const ForeignKeyEdge = (props: ForeignKeyEdgeProps) => {
 
   return (
     <>
-      {/* SVG Definitions for Crow's Foot & Arrow markers */}
-      <svg
-        style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          width: 0,
-          height: 0,
-          overflow: "visible",
-          zIndex: isHighlighted ? 9999 : undefined,
-        }}
-      >
-        <defs>
-          {/* One (1) / PK Marker: Solid Dot + Vertical Bar */}
-          <marker
-            id="crows-foot-one"
-            markerWidth="12"
-            markerHeight="12"
-            refX="10"
-            refY="6"
-            orient="auto-start-reverse"
-          >
-            <circle cx="4" cy="6" r="2.2" fill="currentColor" />
-            <line
-              x1="9"
-              y1="2"
-              x2="9"
-              y2="10"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-          </marker>
-
-          {/* Many (N) / FK Marker: Crow's Foot Fork + Vertical Bar */}
-          <marker
-            id="crows-foot-many"
-            markerWidth="12"
-            markerHeight="12"
-            refX="10"
-            refY="6"
-            orient="auto-start-reverse"
-          >
-            <path
-              d="M 2 2 L 10 6 L 2 10"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <line
-              x1="10"
-              y1="2"
-              x2="10"
-              y2="10"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-          </marker>
-        </defs>
-      </svg>
-
       {/* Invisible thick interaction path for easy hovering */}
       <path
         d={edgePath}
@@ -218,7 +221,6 @@ export const ForeignKeyEdge = (props: ForeignKeyEdgeProps) => {
             : isHovered
             ? "rgba(56, 189, 248, 0.25)"
             : "rgba(226, 232, 240, 0.12)",
-          transition: "all 0.15s ease-in-out",
         }}
       />
 
@@ -232,7 +234,6 @@ export const ForeignKeyEdge = (props: ForeignKeyEdgeProps) => {
           strokeWidth: isHighlighted ? 2.5 : 2,
           stroke: isHighlighted ? "#38bdf8" : "#cbd5e1",
           color: isHighlighted ? "#38bdf8" : "#e2e8f0",
-          transition: "all 0.15s ease-in-out",
           filter: isHighlighted
             ? "drop-shadow(0 0 6px rgba(56, 189, 248, 0.6))"
             : undefined,
@@ -266,7 +267,7 @@ export const ForeignKeyEdge = (props: ForeignKeyEdgeProps) => {
                     if (reactFlow?.deleteElements) {
                       reactFlow.deleteElements({ edges: [{ id }] });
                     } else {
-                      deleteEdge(id);
+                      useBackendCanvasStore.getState().deleteEdge(id);
                     }
                   }}
                   className="ml-0.5 rounded-full p-0.5 hover:bg-destructive/30 hover:text-destructive text-primary-foreground/80 transition-colors"
@@ -281,5 +282,7 @@ export const ForeignKeyEdge = (props: ForeignKeyEdgeProps) => {
       )}
     </>
   );
-};
+});
+
+ForeignKeyEdge.displayName = "ForeignKeyEdge";
 

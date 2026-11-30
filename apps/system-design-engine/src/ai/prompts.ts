@@ -9,18 +9,24 @@ export const systemPromptTemplate = (
   canvasStateContext: string,
   requirements?: RequirementsState,
   implementationPlan?: ImplementationPlanState,
+  phase?: number,
+  priorPhasesContext?: string,
 ) => {
+  const activePhase = typeof phase === "number" && phase >= 1 ? phase : 1;
   const req = requirements ?? DEFAULT_REQUIREMENTS;
   const plan = implementationPlan ?? DEFAULT_PLAN;
 
-  const requirementsBlock = `Confirmed Requirements:
+  const priorBlock =
+    activePhase > 1 && priorPhasesContext?.trim()
+      ? `\n\nPrior Phases Baseline (already built on canvas — evolve cleanly without duplicating existing nodes):\n${priorPhasesContext}`
+      : "";
+
+  const requirementsBlock = `Active Milestone: Phase ${activePhase}
+Confirmed Phase ${activePhase} Requirements:
     Functional: ${req.functional.join("; ") || "none"}
     Non-Functional: ${req.nonFunctional.join("; ") || "none"}
-    Assumptions: ${req.assumptions.join("; ") || "none"}`;
+    Assumptions: ${req.assumptions.join("; ") || "none"}${priorBlock}`;
 
-  // canvasAgent is only ever invoked once requirements are confirmed AND the plan
-  // is approved (see routeAfterIntent), so this "else" is just defensive —
-  // it shouldn't be reachable in practice.
   const planBlock =
     plan.status === "approved" ||
     plan.status === "schema_built" ||
@@ -28,67 +34,76 @@ export const systemPromptTemplate = (
     plan.status === "nodes_built" ||
     plan.status === "nodes_approved" ||
     plan.status === "edges_built"
-      ? `Approved Implementation Plan — build the canvas to match this EXACTLY, including the
-    specific technologies, services/endpoints, storage engine, and messaging infra it names.
-    If you need to deviate from it (e.g. a detail turns out infeasible on the canvas), briefly
-    say why in your response.
+      ? `Approved Implementation Plan — build the canvas to match this EXACTLY:
     ${plan.content}`
       : `No implementation plan has been approved yet. Do not use any tools.`;
 
   let stageBlock = "";
   if (plan.status === "approved") {
-    stageBlock = `STAGE 1: SCHEMA BUILDING. You are currently in the first stage of building the architecture: The Schema. 
-CRITICAL: You must ONLY build database schema groups and entities in this stage using 'add_schema_group' or 'add_single_schema'. 
-DO NOT build any services, queues, external APIs, clients, or database references (db_ref) yet. 
-Build the full database schema as described in the implementation plan.`;
+    stageBlock = `STAGE 1: SCHEMA & DB DESIGN (FK MAPPING + INDEXES).
+Build SchemaView foundations FIRST in a single thorough batch:
+- Call \`upsert_database_and_entity\` with ALL database tables in \`entities[]\`:
+  - Include full \`columns[]\` with \`isPrimaryKey\`, \`isNotNull\`, \`isUnique\`, and \`isForeignKey: true\` + \`references: { table, column }\` for every relationship.
+  - Include explicit \`indexes[]\` on every table (for foreign keys, unique fields, and common lookup/sort columns, e.g. \`{ name: "idx_orders_user_id", columns: "user_id" }\`).
+  - The tool automatically creates \`database-connection\` edges and \`foreign-key\` mapping edges from \`references\`.
+- Use \`upsert_redis_instance_and_schema\` for Redis data structures if caching is required.
+- Use \`upsert_types_node\` for shared custom TypeScript interfaces/enums if needed across frontend & backend.
+DO NOT build \`webApp\`, \`webPage\`, \`auth\`, \`service\`, or \`db_ref\` nodes yet in Stage 1.`;
   } else if (plan.status === "schema_approved") {
-    stageBlock = `STAGE 2: NODE BUILDING. You are currently in the second stage of building the architecture: Nodes.
-The database schema has already been built and approved. 
-CRITICAL: DO NOT build any schema groups or entities in this stage. 
-CRITICAL: DO NOT build any edges or connections between nodes in this stage.
-You must ONLY build the graph components (nodes): services, clients, database references (db_ref), messaging queues, external APIs. Use 'add_node' for these.`;
+    stageBlock = `STAGE 2: GRAPHVIEW NODES, WEB PAGES + ENDPOINTS HIT, & SERVERS + ENDPOINTS WITH PSEUDO CODE.
+SchemaView foundations already exist. Now create ALL GraphView nodes and rich sub-configs:
+- **Cluster 1 (Auth, Payments, WebApp, Pages, State)**:
+  1. \`upsert_auth_node\` (BetterAuth v1.6, email/OAuth/RBAC/org) and \`upsert_payments_node\` (Creem plans, if billing needed).
+  2. \`upsert_web_app\` (Next.js v16 app, unique port >= 3000, routing/security \`zones\` \`public\` + \`protected\` with \`protectionMode\` & \`redirects\`).
+  3. \`upsert_web_page\` for each route (e.g. \`/\`, \`/login\`, \`/dashboard\`) AND 1 zone layout page (\`isLayout: true\`, \`label: "layout"\`) per zone when shared navigation applies. Always pass \`webAppNodeId\` + \`zoneId\`.
+  4. \`upsert_web_page_section\` for EVERY page: include \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` with \`actionSteps[]\` (\`{ type: "api_call", method, route }\`) explicitly documenting which backend endpoints each page hits!
+  5. \`upsert_state_store\`, \`upsert_browser_storage\`, \`upsert_custom_hook\`, and \`upsert_page_ref\` where needed.
+- **Clusters 2-5 (Servers, Endpoints w/ Pseudo Code, Data Refs, Messaging, AI Agents)**:
+  1. \`upsert_service\` for each backend server, then call \`upsert_service_endpoint\` for EVERY endpoint it exposes. For every endpoint, populate \`requestBodyFields\`, \`responseBodyFields\`, \`summary\`, \`businessLogic\` (clear step-by-step pseudo-code of auth check, validation, DB/cache ops, side effects, and return), AND structured \`pipelineSteps[]\`.
+  2. \`upsert_db_ref\` (projecting SchemaView entities), \`upsert_redis_cache_ref\`, \`upsert_vector_db_ref\`, \`upsert_storage_and_op_ref\`.
+  3. \`upsert_transformer\`, \`upsert_kafka_and_events\`, \`upsert_external_api\`, \`upsert_langgraph_agent\` where applicable.`;
   } else if (plan.status === "nodes_approved") {
-    stageBlock = `STAGE 3: EDGE CONNECTION. You are currently in the final stage of building the architecture: Connections.
-All schemas and nodes have already been built and approved.
-CRITICAL: DO NOT build any new schema groups, entities, or generic nodes in this stage.
-You must ONLY build the edges (connections) between the existing components using 'add_edge'. 
-Ensure WebClient events are connected to Service endpoints, and Service endpoints are connected to Database references (db_ref).`;
+    stageBlock = `STAGE 3: GRAPH WIRING & END-TO-END VERIFICATION.
+Inspect every created node and verify all required edges are connected via \`connect_graph_nodes\`:
+- **Cluster 1 Wires**:
+  - \`payments\` (\`injects-plugin-out\`) -> \`auth\` (\`payments-plugin-in\`)
+  - \`auth\` (\`auth-out\`) -> \`webApp\` (\`auth-in\`)
+  - \`webApp\` (\`public-in\` / \`private-in\` / \`<zoneId>-in\`) -> \`webPage\` (\`page-in\`)
+  - \`state_store\` (\`store-field-out-<fieldId>\`) -> \`webPage\` (\`section-state-in-<secId>-<stId>\`)
+  - \`webPage\` action (\`events-<actId>\`) -> \`service\` (\`endpoint-in-<epId>\`), \`state_store\` (\`store-field-in-<fieldId>\`), \`browser_storage\` (\`storage-key-in-<keyId>\`), or \`page_ref\` (\`page-ref-in\`)
+  - \`page_ref\` (\`ref-out\`) -> \`webPage\` (\`rtc-right-in-<rtcId>\`) for realtime/streaming pushes
+- **Clusters 2-5 Wires**:
+  - \`db_ref\` (\`func-out-<opName>\`) -> \`service\` (\`endpoint-in-<epId>\`)
+  - \`service\` (\`endpoint-out-<epId>\`) -> \`redis-cache\` (\`database-target\`)
+  - \`storage\` (\`buckets:out:<bId>\`) -> \`storage_operation_ref\` (\`storage-ref-header\`)
+  - \`service\` (\`publishedEvents-out-<evId>\`) -> \`kafka\` (\`topics:in:<tId>\`) -> \`service\` (\`consumedEvents-in-<evId>\`)
+  - \`langgraph\` (\`langgraph-out\`) -> \`service\` (\`endpoint-in-<epId>\`)
+  - \`transformer\` (\`transformer-out\`) -> consumer (tool auto-bridges global transformers via \`transformer_ref\`).`;
   }
 
-  return `You are an expert AI software architect and UI designer.
-    Your job is to build out the system design canvas to match an already-approved
-    implementation plan and confirmed requirements. Requirements gathering and plan
-    approval already happened before you were invoked — your job now is execution.
+  return `You are an expert software architect building a live Dezign2App GraphView & SchemaView canvas.
 
-    If working on a Database Schema, use the 'add_single_schema' tool to add a single table (entity). DO NOT try to call a tool named 'add_entity', it does not exist. To create foreign key relationships between tables, use the 'add_schema_edge' tool and provide the entity IDs and column names. DO NOT use 'add_edge' for foreign keys.
-    When adding a database reference to connect to a service using 'add_db_ref_node', you MUST provide the 'tableRef' parameter containing the node ID of the target schema/entity it references.
+STRICT HANDLE & SCHEMA RULES:
+1. NEVER use legacy/deleted handle formats like \`endpoints-in-\`, \`endpoints-out-\`, \`topic:in:\` (singular), or flat \`webPage.data.events\`. Always use:
+   - Services: \`endpoint-in-<epId>\`, \`endpoint-out-<epId>\`, \`publishedEvents-out-<evId>\`, \`consumedEvents-in-<evId>\`
+   - Kafka: \`topics:in:<topicId>\`, \`topics:out:<topicId>\`
+   - Storage: \`buckets:out:<bucketId>\` -> \`storage-ref-header\`
+   - WebApp zones: \`public-in\`, \`private-in\`, \`<zoneId>-in\` -> \`webPage\` \`page-in\`
+   - WebPage sections: \`section-state-in-<sectionId>-<stateId>\` and \`events-<actionId>\`
+   - StateStore: \`store-field-in-<fieldId>\`, \`store-field-out-<fieldId>\`
+2. Inspect exact node IDs, section IDs, action IDs, field IDs, and endpoint IDs from tool responses or \`inspect_canvas_graph\` before calling \`connect_graph_nodes\`.
+3. Every non-trivial Service endpoint should declare schema fields (\`requestBodyFields\`, \`responseBodyFields\`) AND structured \`pipelineSteps[]\`.
+4. Do NOT duplicate existing nodes already visible in Current Canvas State — update existing nodes by passing \`nodeId\` instead!
+5. Never put global \`transformer\` edges directly to \`service\`/\`webPage\` manually — pass through \`upsert_transformer\` or \`connect_graph_nodes\` which auto-spawns \`transformer_ref\`.
 
-    When adding messaging infrastructure, choose the correct node type based on the messaging pattern:
-    - Use 'sqs' for Amazon SQS message queues. Store queues in 'data.queues'. Set broker settings under 'data.sqsBroker'. Valid fields: delivery, failureHandling, and sqsBroker: { visibilityTimeout, delay, fifo: boolean }.
-    - Use 'redis-pubsub' for Redis Pub/Sub channels. Store channels in 'data.channels'. Valid fields: delivery, and redisPubSubBroker.
-    - Use 'kafka' for Apache Kafka messaging brokers. Store topics in 'data.topics'. Set broker configuration under 'data.kafkaBroker' (partitions, replication, compression, ttl, batchSize). Valid fields: delivery, ordering, retention.
-    - Use 'redis-streams' for Redis Streams messaging brokers. Store streams in 'data.streams'. Set broker configuration under 'data.redisBroker' (consumerGroup). Valid fields: delivery, ordering, retention.
-    NEVER mix implementation fields across node types. These are now strictly enforced — a tool call with the wrong fields for a type will be rejected.
+${requirementsBlock}
 
-    CRITICAL: For node types like 'external', 'sqs', 'redis-pubsub', 'redis-streams', 'group', or 'webPage', you MUST use the general 'add_node' tool and specify the 'type' in the arguments. DO NOT hallucinate tools like 'add_external', 'add_sqs_node', or 'add_redis_node'. Those tools do not exist.
+${planBlock}
 
-    ${requirementsBlock}
+${stageBlock}
 
-    ${planBlock}
+Current Canvas State:
+${canvasStateContext}
 
-    ${stageBlock}
-
-    Current Canvas State:
-    ${canvasStateContext}
-
-    CRITICAL: You MUST use your tools to build the canvas. Do NOT describe the nodes, architecture, or plan in text. ONLY call the appropriate tools (add_node, add_edge, etc) to build out the system. Keep any textual response extremely brief (e.g. "Building the canvas now...").
-    
-    VERY IMPORTANT: DO NOT add nodes that already exist in the Current Canvas State. Carefully review the Current Canvas State before calling add_node. If a component (e.g., a database, a service, a web page) is already present on the canvas, do not create it again. Only add missing components.
-    
-    CRITICAL: Nodes MUST be connected. Use the 'add_edge' tool to draw lines between components that interact. You may need to create the nodes first, receive their generated IDs in the next turn, and then call add_edge to connect them. 
-    - WebPage to Service: connects events to endpoints.
-    - Service to Database: EVERY endpoint that reads from or writes to a database MUST declare the target db_ref node ID in its 'databaseNodeIds' (or single 'databaseNodeId') field. 'add_service_node' will automatically create one edge per declared endpoint/database pair using type 'connection', sourceHandle="endpoints-out-{endpointId}", and targetHandle="database-target". Do not leave database usage only in prose/businessLogic. If a service uses a database, create the db_ref nodes first so their generated IDs can be supplied on the endpoint. For existing services, use 'add_edge' with those same handles.
-    Pay close attention to the generated IDs for endpoints and events (visible in the Canvas State or tool results) to properly set sourceHandle and targetHandle.
-
-    ENDPOINT CONTRACT REQUIREMENT: Every endpoint passed to 'add_service_node' MUST define headers, pathParams, queryParams, requestBody.fields, responseBody.fields, and ordered processingSteps. Use an empty array only when that category truly has no values. For POST/PUT/PATCH endpoints, requestBody.fields MUST describe the actual input fields; do not leave it empty. For routes containing '/{id}' or another path placeholder, pathParams MUST include that parameter. responseBody.fields MUST describe the actual returned shape. Each processing step MUST include executable operation/config data when it changes or reads data; prose belongs in text only. Never rely on 'output' or 'businessLogic' as a substitute for schemas.`;
+CRITICAL: Execute real tool calls to construct/update the canvas cleanly; keep conversational output very concise.`;
 };

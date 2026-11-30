@@ -1,25 +1,52 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useCallback, useMemo } from "react";
 import {
   ReactFlow,
-  Controls,
   MiniMap,
   Panel,
   Connection,
   useReactFlow,
 } from "@xyflow/react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { BackendNode, BackendEdge } from "@/types/canvas";
 import { nodeTypes } from "./backend-nodes/Nodes";
 import { canvasEdgeTypes } from "./backend-nodes/CustomEdges";
+import { ForeignKeyEdgeMarkers } from "./backend-nodes/ForeignKeyEdge";
 import {
   isValidConnection,
 } from "@workspace/canvas";
 import { useCanvasHandlers } from "./hooks/useCanvasHandlers";
 import { useSchemaAutoLayout } from "./hooks/useAutoLayout";
 import { useAutoLayoutShortcut } from "./hooks/useAutoLayoutShortcut";
+import { useCanvasKeyboardZoom } from "./hooks/useCanvasKeyboardZoom";
+import { GraphControls } from "./GraphView/GraphControls";
+import { useSmoothWheelZoom } from "./GraphView/useSmoothWheelZoom";
+import { useSmoothPan } from "./GraphView/useSmoothPan";
 import { LayoutTemplate, AlertTriangle } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { useSidebarStore, getEffectiveConfigSidebarWidth } from "@/lib/stores/sidebarStore";
 import { useDbSyncStore } from "@/lib/stores/dbSyncStore";
+
+const SCHEMA_FIT_VIEW_OPTIONS = { padding: 0.35, maxZoom: 0.65 };
+
+const isSchemaNode = (n: BackendNode) =>
+  n.type === "entity" ||
+  n.type === "database" ||
+  n.type === "redis_instance" ||
+  n.type === "redis_schema" ||
+  n.type === "group";
+
+const isSchemaEdge = (e: BackendEdge) =>
+  e.type === "foreign-key" ||
+  e.type === "database-connection" ||
+  e.type === "connection";
+
+function areSameElementsByRef<T>(a: T[], b: T[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 // canvasEdgeTypes is imported from CustomEdges
 
@@ -33,15 +60,34 @@ export function SchemaView({ projectId }: SchemaViewProps) {
   const onEdgesChange = useBackendCanvasStore((s) => s.onEdgesChange);
   const onConnect = useBackendCanvasStore((s) => s.onConnect);
 
+  const containerRef = useRef<HTMLDivElement>(null);
   const {
     handleNodesChange,
     handleNodeDragStart,
     handleSelectionDragStart,
     handleMoveEnd,
   } = useCanvasHandlers(projectId, "schema");
-  const { fitView, setViewport } = useReactFlow();
+  const { fitView, setViewport, zoomIn } = useReactFlow();
+
+  useSmoothWheelZoom({
+    containerRef,
+    minZoom: 0.01,
+    maxZoom: 3,
+    onMoveEnd: handleMoveEnd,
+  });
+
+  useSmoothPan({
+    containerRef,
+    onMoveEnd: handleMoveEnd,
+  });
+
+  useCanvasKeyboardZoom({
+    padding: 0.35,
+    maxZoom: 0.65,
+  });
+
   const { handleLayout } = useSchemaAutoLayout();
-  useAutoLayoutShortcut(React.useCallback(() => handleLayout("LR"), [handleLayout]));
+  useAutoLayoutShortcut(useCallback(() => handleLayout("LR"), [handleLayout]));
   const aiPanelOpen = useSidebarStore((s) => s.aiPanelOpen);
   const aiPanelWidth = useSidebarStore((s) => s.aiPanelWidth);
   const terminalOpen = useSidebarStore((s) => s.terminalOpen);
@@ -53,26 +99,31 @@ export function SchemaView({ projectId }: SchemaViewProps) {
   const activeConfigItem = useBackendCanvasStore((s) => s.activeConfigItem);
   const isConfigOpen = Boolean(activeConfigItem) || configSidebarOpen;
   const effectiveConfigWidth = getEffectiveConfigSidebarWidth(configSidebarWidth);
-  const schemaNodes = React.useMemo(() => {
-    const filtered = nodes.filter(
-      (n) =>
-        n.type === "entity" ||
-        n.type === "database" ||
-        n.type === "redis_instance" ||
-        n.type === "redis_schema" ||
-        n.type === "group",
-    );
-    // Sort group nodes to the beginning so they render behind entity nodes,
-    // and ensure their dimensions are explicitly preserved on the node style
-    return filtered
+  const nodeTransformCacheRef = useRef(new WeakMap<BackendNode, BackendNode>());
+  const prevRawSchemaNodesRef = useRef<BackendNode[]>([]);
+  const prevSchemaNodesRef = useRef<BackendNode[]>([]);
+
+  const schemaNodes = useMemo(() => {
+    const filtered = nodes.filter(isSchemaNode);
+    if (areSameElementsByRef(filtered, prevRawSchemaNodesRef.current)) {
+      return prevSchemaNodesRef.current;
+    }
+    prevRawSchemaNodesRef.current = filtered;
+
+    const cache = nodeTransformCacheRef.current;
+    const mapped = filtered
       .map((n) => {
+        const cached = cache.get(n);
+        if (cached) return cached;
+
+        let transformed: BackendNode;
         if (n.type === "group") {
           const styleW = typeof n.style?.width === "number" ? n.style.width : undefined;
           const styleH = typeof n.style?.height === "number" ? n.style.height : undefined;
           const w = typeof n.width === "number" && n.width > 0 ? n.width : (styleW ?? 450);
           const h = typeof n.height === "number" && n.height > 0 ? n.height : (styleH ?? 280);
 
-          return {
+          transformed = {
             ...n,
             parentId: undefined,
             zIndex: -1,
@@ -85,39 +136,49 @@ export function SchemaView({ projectId }: SchemaViewProps) {
               zIndex: -1,
             },
           };
-        }
-        return {
-          ...n,
-          parentId: undefined,
-          zIndex: 1,
-          style: {
-            ...n.style,
+        } else {
+          transformed = {
+            ...n,
+            parentId: undefined,
             zIndex: 1,
-          },
-        };
+            style: {
+              ...n.style,
+              zIndex: 1,
+            },
+          };
+        }
+        cache.set(n, transformed);
+        return transformed;
       })
       .sort((a, b) => {
         if (a.type === "group" && b.type !== "group") return -1;
         if (a.type !== "group" && b.type === "group") return 1;
         return 0;
       });
+
+    prevSchemaNodesRef.current = mapped;
+    return mapped;
   }, [nodes]);
-  const schemaNodeIds = React.useMemo(
+
+  const schemaNodeIds = useMemo(
     () => new Set(schemaNodes.map((n) => n.id)),
     [schemaNodes],
   );
-  const schemaEdges = React.useMemo(
-    () =>
-      edges.filter(
-        (e) =>
-          (e.type === "foreign-key" ||
-            e.type === "database-connection" ||
-            e.type === "connection") &&
-          schemaNodeIds.has(e.source) &&
-          schemaNodeIds.has(e.target),
-      ),
-    [edges, schemaNodeIds],
-  );
+
+  const prevSchemaEdgesRef = useRef<BackendEdge[]>([]);
+  const schemaEdges = useMemo(() => {
+    const filtered = edges.filter(
+      (e) =>
+        isSchemaEdge(e) &&
+        schemaNodeIds.has(e.source) &&
+        schemaNodeIds.has(e.target),
+    );
+    if (areSameElementsByRef(filtered, prevSchemaEdgesRef.current)) {
+      return prevSchemaEdgesRef.current;
+    }
+    prevSchemaEdgesRef.current = filtered;
+    return filtered;
+  }, [edges, schemaNodeIds]);
 
   const duplicateDbNames = React.useMemo(() => {
     const counts = new Map<string, number>();
@@ -170,87 +231,120 @@ export function SchemaView({ projectId }: SchemaViewProps) {
   }, []);
 
 
+  const handleBeforeDelete = useCallback(async () => {
+    const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+    if (
+      activeEl instanceof HTMLElement &&
+      (activeEl.tagName === "INPUT" ||
+        activeEl.tagName === "TEXTAREA" ||
+        activeEl.tagName === "SELECT" ||
+        activeEl.isContentEditable ||
+        Boolean(
+          activeEl.closest(
+            "input, textarea, select, [contenteditable='true'], [role='textbox'], [role='combobox'], [data-inspector], .inspector-sidebar, .nodrag"
+          )
+        ))
+    ) {
+      return false;
+    }
+    return true;
+  }, []);
+
+  const handleIsValidConnection = useCallback((connection: Connection) => {
+    const currentNodes = useBackendCanvasStore.getState().nodes;
+    const src = currentNodes.find((n) => n.id === connection.source);
+    const tgt = currentNodes.find((n) => n.id === connection.target);
+    if (!src || !tgt) return false;
+
+    if (src.type === "redis_instance" && tgt.type !== "redis_schema" && tgt.data?.dbType !== "redis") {
+      return false;
+    }
+    if (src.type === "database" && (tgt.type === "redis_schema" || tgt.data?.dbType === "redis")) {
+      return false;
+    }
+    if (tgt.type === "redis_schema" && src.type !== "redis_instance" && src.data?.dbEngine !== "redis") {
+      return false;
+    }
+
+    return isValidConnection(
+      src.type,
+      connection.sourceHandle,
+      tgt.type,
+      connection.targetHandle,
+    ).valid;
+  }, []);
+
+  const handleDoubleClick = useCallback(
+    (event: React.MouseEvent) => {
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.classList.contains("react-flow__pane")
+      ) {
+        zoomIn({ duration: 300 });
+      }
+    },
+    [zoomIn],
+  );
+
+  const controlsStyle = useMemo(
+    () => ({
+      bottom: terminalOpen ? `${terminalHeight + 14}px` : "16px",
+      left: paletteOpen ? `${paletteWidth + 14}px` : "16px",
+      transition: "all 0.2s cubic-bezier(0.16,1,0.3,1)",
+    }),
+    [terminalOpen, terminalHeight, paletteOpen, paletteWidth],
+  );
+
+  const miniMapStyle = useMemo(
+    () => ({
+      bottom: terminalOpen ? `${terminalHeight + 14}px` : "16px",
+      right: isConfigOpen
+        ? `${effectiveConfigWidth + 16}px`
+        : aiPanelOpen
+          ? `${aiPanelWidth + 16}px`
+          : "16px",
+      transition: "all 0.2s cubic-bezier(0.16,1,0.3,1)",
+    }),
+    [terminalOpen, terminalHeight, isConfigOpen, effectiveConfigWidth, aiPanelOpen, aiPanelWidth],
+  );
+
   return (
-    <div className="w-full h-full bg-muted/20">
+    <div ref={containerRef} className="w-full h-full bg-muted/20">
+      <ForeignKeyEdgeMarkers />
       <ReactFlow
         nodes={schemaNodes}
         edges={schemaEdges}
         fitView
-        fitViewOptions={{ padding: 0.35, maxZoom: 0.65 }}
+        fitViewOptions={SCHEMA_FIT_VIEW_OPTIONS}
         elevateEdgesOnSelect={true}
         onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeDragStart={handleNodeDragStart}
         onSelectionDragStart={handleSelectionDragStart}
         deleteKeyCode={["Delete"]}
-        onBeforeDelete={async () => {
-          const activeEl = typeof document !== "undefined" ? document.activeElement : null;
-          if (
-            activeEl instanceof HTMLElement &&
-            (activeEl.tagName === "INPUT" ||
-              activeEl.tagName === "TEXTAREA" ||
-              activeEl.tagName === "SELECT" ||
-              activeEl.isContentEditable ||
-              Boolean(
-                activeEl.closest(
-                  "input, textarea, select, [contenteditable='true'], [role='textbox'], [role='combobox'], [data-inspector], .inspector-sidebar, .nodrag"
-                )
-              ))
-          ) {
-            return false;
-          }
-          return true;
-        }}
+        onBeforeDelete={handleBeforeDelete}
         onConnect={onConnect}
-        isValidConnection={(connection: Connection) => {
-          const src = nodes.find((n) => n.id === connection.source);
-          const tgt = nodes.find((n) => n.id === connection.target);
-          if (!src || !tgt) return false;
-
-          if (src.type === "redis_instance" && tgt.type !== "redis_schema" && tgt.data?.dbType !== "redis") {
-            return false;
-          }
-          if (src.type === "database" && (tgt.type === "redis_schema" || tgt.data?.dbType === "redis")) {
-            return false;
-          }
-          if (tgt.type === "redis_schema" && src.type !== "redis_instance" && src.data?.dbEngine !== "redis") {
-            return false;
-          }
-
-          return isValidConnection(
-            src.type,
-            connection.sourceHandle,
-            tgt.type,
-            connection.targetHandle,
-          ).valid;
-        }}
+        isValidConnection={handleIsValidConnection}
         nodeTypes={nodeTypes}
         edgeTypes={canvasEdgeTypes}
         onMoveEnd={handleMoveEnd}
         attributionPosition="bottom-right"
         minZoom={0.01}
         maxZoom={3}
+        panOnDrag={false}
+        zoomOnScroll={false}
+        zoomOnPinch={false}
+        zoomOnDoubleClick={false}
+        onDoubleClick={handleDoubleClick}
       >
-        <Controls
-          position="bottom-left"
-          fitViewOptions={{ padding: 0.35, maxZoom: 0.65 }}
-          style={{
-            bottom: terminalOpen ? `${terminalHeight + 14}px` : "16px",
-            left: paletteOpen ? `${paletteWidth + 14}px` : "16px",
-            transition: "all 0.2s cubic-bezier(0.16,1,0.3,1)",
-          }}
+        <GraphControls
+          minZoom={0.01}
+          maxZoom={3}
+          style={controlsStyle}
         />
         <MiniMap
           position="bottom-right"
-          style={{
-            bottom: terminalOpen ? `${terminalHeight + 14}px` : "16px",
-            right: isConfigOpen
-              ? `${effectiveConfigWidth + 16}px`
-              : aiPanelOpen
-                ? `${aiPanelWidth + 16}px`
-                : "16px",
-            transition: "all 0.2s cubic-bezier(0.16,1,0.3,1)",
-          }}
+          style={miniMapStyle}
         />
 
         {/* Floating Top-Left Auto Layout Panel */}

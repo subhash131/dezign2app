@@ -38,7 +38,146 @@ export interface ColumnRowProps {
   setNameError: (err: boolean) => void;
 }
 
-export const ColumnRow = ({
+interface ForeignKeyTargetSelectsProps {
+  col: ColumnItem;
+  index: number;
+  handleUpdate: (index: number, changes: Partial<ColumnItem>) => void;
+}
+
+const ForeignKeyTargetSelects = ({
+  col,
+  index,
+  handleUpdate,
+}: ForeignKeyTargetSelectsProps) => {
+  // Only subscribed while this specific column's FK dropdown is expanded
+  const entitySchemaKey = useBackendCanvasStore((s) =>
+    s.nodes
+      .filter((n) => n.type === "entity")
+      .map(
+        (n) =>
+          `${n.data?.label || ""}\x01${(n.data?.columns || [])
+            .map((c) => `${c.name || ""}\x02${c.isPrimaryKey ? "1" : "0"}`)
+            .join("\x03")}`,
+      )
+      .join("\x04"),
+  );
+
+  const entitySummaries = React.useMemo(() => {
+    if (!entitySchemaKey) return [];
+    return entitySchemaKey.split("\x04").map((entry) => {
+      const [label = "", colsRaw = ""] = entry.split("\x01");
+      const columns = colsRaw
+        ? colsRaw.split("\x03").map((c) => {
+            const [name = "", pk = "0"] = c.split("\x02");
+            return { name, isPrimaryKey: pk === "1" };
+          })
+        : [];
+      return { label, columns };
+    });
+  }, [entitySchemaKey]);
+
+  const availableTables = React.useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...entitySummaries
+            .map((e) => e.label)
+            .filter((label) => Boolean(label && label.trim() !== "")),
+          ...(col.references?.table ? [col.references.table] : []),
+        ]),
+      ),
+    [entitySummaries, col.references?.table],
+  );
+
+  const availableColumns = React.useMemo(() => {
+    const selectedTable = entitySummaries.find(
+      (e) => e.label === col.references?.table,
+    );
+    return Array.from(
+      new Set([
+        ...(selectedTable?.columns
+          .map((c) => c.name)
+          .filter((name) => Boolean(name && name.trim() !== "")) || []),
+        ...(col.references?.column ? [col.references.column] : []),
+      ]),
+    );
+  }, [entitySummaries, col.references?.table, col.references?.column]);
+
+  return (
+    <div className="flex items-center gap-1 mt-1">
+      <Select
+        value={col.references?.table || ""}
+        onValueChange={(newTable) => {
+          const targetSummary = entitySummaries.find((e) => e.label === newTable);
+          const targetCols = targetSummary?.columns || [];
+          const defaultCol =
+            targetCols.find((c) => c.isPrimaryKey)?.name ||
+            targetCols.find((c) => c.name === "_id")?.name ||
+            targetCols[0]?.name ||
+            "";
+          handleUpdate(index, {
+            references: {
+              table: newTable,
+              column:
+                col.references?.table === newTable && col.references?.column
+                  ? col.references.column
+                  : defaultCol,
+            },
+          });
+        }}
+      >
+        <SelectTrigger className="h-6 text-[10px] px-1.5 flex-1 py-0 nodrag truncate">
+          <SelectValue placeholder="Ref Table" />
+        </SelectTrigger>
+        <SelectContent className="nodrag">
+          {availableTables.length === 0 ? (
+            <div className="px-2 py-1 text-[10px] text-muted-foreground">
+              No tables available
+            </div>
+          ) : (
+            availableTables.map((tbl) => (
+              <SelectItem key={tbl} value={tbl} className="text-xs">
+                {tbl}
+              </SelectItem>
+            ))
+          )}
+        </SelectContent>
+      </Select>
+
+      <Select
+        value={col.references?.column || ""}
+        disabled={!col.references?.table || availableColumns.length === 0}
+        onValueChange={(newCol) => {
+          handleUpdate(index, {
+            references: {
+              table: col.references?.table || "",
+              column: newCol,
+            },
+          });
+        }}
+      >
+        <SelectTrigger className="h-6 text-[10px] px-1.5 flex-1 py-0 nodrag truncate">
+          <SelectValue placeholder="Ref Column" />
+        </SelectTrigger>
+        <SelectContent className="nodrag">
+          {availableColumns.length === 0 ? (
+            <div className="px-2 py-1 text-[10px] text-muted-foreground">
+              No columns available
+            </div>
+          ) : (
+            availableColumns.map((colName) => (
+              <SelectItem key={colName} value={colName} className="text-xs">
+                {colName}
+              </SelectItem>
+            ))
+          )}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+};
+
+export const ColumnRow = React.memo(({
   nodeId,
   col,
   index,
@@ -57,36 +196,17 @@ export const ColumnRow = ({
   const [expanded, setExpanded] = useState(false);
   const [isSelectOpen, setIsSelectOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const nodes = useBackendCanvasStore((s) => s.nodes);
 
-  const currentNode = nodes.find((n) => n.id === nodeId);
-  const parentDb = nodes.find((n) => n.id === currentNode?.data?.databaseId);
-  const engine = (parentDb?.data?.dbEngine || "postgres").toLowerCase();
+  // Select only the primitive engine string so node dragging never re-renders column rows
+  const engine = useBackendCanvasStore((s) => {
+    if (!nodeId) return "postgres";
+    const currentNode = s.nodes.find((n) => n.id === nodeId);
+    const dbId = currentNode?.data?.databaseId;
+    if (!dbId) return "postgres";
+    const parentDb = s.nodes.find((n) => n.id === dbId);
+    return (parentDb?.data?.dbEngine || "postgres").toLowerCase();
+  });
   const availableColumnTypes = getColumnTypesForEngine(engine);
-
-  const entityNodes = nodes.filter((n) => n.type === "entity");
-
-  const availableTables = Array.from(
-    new Set([
-      ...entityNodes
-        .map((n) => n.data.label)
-        .filter((label): label is string => Boolean(label && label.trim() !== "")),
-      ...(col.references?.table ? [col.references.table] : []),
-    ]),
-  );
-
-  const selectedTableNode = entityNodes.find(
-    (n) => n.data.label === col.references?.table,
-  );
-
-  const availableColumns = Array.from(
-    new Set([
-      ...(selectedTableNode?.data.columns
-        ?.map((c) => c.name)
-        .filter((name): name is string => Boolean(name && name.trim() !== "")) || []),
-      ...(col.references?.column ? [col.references.column] : []),
-    ]),
-  );
 
   const saveInlineEdit = () => {
     if (!editingName.trim()) {
@@ -311,6 +431,9 @@ export const ColumnRow = ({
                     let refCol = col.references?.column || "";
 
                     if (!refTable) {
+                      const entityNodes = useBackendCanvasStore
+                        .getState()
+                        .nodes.filter((n) => n.type === "entity");
                       const otherTable =
                         entityNodes.find((n) => n.id !== nodeId) ||
                         entityNodes[0];
@@ -342,81 +465,11 @@ export const ColumnRow = ({
               />
             </div>
             {col.isForeignKey && (
-              <div className="flex items-center gap-1 mt-1">
-                <Select
-                  value={col.references?.table || ""}
-                  onValueChange={(newTable) => {
-                    const targetNode = entityNodes.find(
-                      (n) => n.data.label === newTable,
-                    );
-                    const targetCols = targetNode?.data.columns || [];
-                    const defaultCol =
-                      targetCols.find((c) => c.isPrimaryKey)?.name ||
-                      targetCols.find((c) => c.name === "_id")?.name ||
-                      targetCols[0]?.name ||
-                      "";
-                    handleUpdate(index, {
-                      references: {
-                        table: newTable,
-                        column:
-                          col.references?.table === newTable &&
-                          col.references?.column
-                            ? col.references.column
-                            : defaultCol,
-                      },
-                    });
-                  }}
-                >
-                  <SelectTrigger className="h-6 text-[10px] px-1.5 flex-1 py-0 nodrag truncate">
-                    <SelectValue placeholder="Ref Table" />
-                  </SelectTrigger>
-                  <SelectContent className="nodrag">
-                    {availableTables.length === 0 ? (
-                      <div className="px-2 py-1 text-[10px] text-muted-foreground">
-                        No tables available
-                      </div>
-                    ) : (
-                      availableTables.map((tbl) => (
-                        <SelectItem key={tbl} value={tbl} className="text-xs">
-                          {tbl}
-                        </SelectItem>
-                      ))
-                    )}
-                  </SelectContent>
-                </Select>
-
-                <Select
-                  value={col.references?.column || ""}
-                  disabled={
-                    !col.references?.table || availableColumns.length === 0
-                  }
-                  onValueChange={(newCol) => {
-                    handleUpdate(index, {
-                      references: {
-                        table: col.references?.table || "",
-                        column: newCol,
-                      },
-                    });
-                  }}
-                >
-                  <SelectTrigger className="h-6 text-[10px] px-1.5 flex-1 py-0 nodrag truncate">
-                    <SelectValue placeholder="Ref Column" />
-                  </SelectTrigger>
-                  <SelectContent className="nodrag">
-                    {availableColumns.length === 0 ? (
-                      <div className="px-2 py-1 text-[10px] text-muted-foreground">
-                        No columns available
-                      </div>
-                    ) : (
-                      availableColumns.map((colName) => (
-                        <SelectItem key={colName} value={colName} className="text-xs">
-                          {colName}
-                        </SelectItem>
-                      ))
-                    )}
-                  </SelectContent>
-                </Select>
-              </div>
+              <ForeignKeyTargetSelects
+                col={col}
+                index={index}
+                handleUpdate={handleUpdate}
+              />
             )}
           </div>
         </div>
@@ -436,4 +489,6 @@ export const ColumnRow = ({
       )}
     </div>
   );
-};
+});
+
+ColumnRow.displayName = "ColumnRow";

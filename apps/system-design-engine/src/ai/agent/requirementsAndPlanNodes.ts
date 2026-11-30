@@ -44,6 +44,11 @@ ${conversation}
 
 Return the FULL updated requirements as JSON only:
 { "functional": string[], "nonFunctional": string[], "assumptions": string[] }
+Keep "functional" focused on user-facing pages/screens, external clients, and inbound webhook consumers (NOT backend servers, databases, or caches):
+- Page format: "[Page /route | Page Name | public OR one or more '+'-joined gates: private + role-gated: role1, role2 + org-gated: owner, member + payment-gated: pro] Should be able to <what users do on this page>"
+- External client format (CLI, SDK, desktop, browser extension, IoT, etc.): "[Client cli|sdk|desktop|extension|iot|other | Client Name] <capability>"
+- Webhook consumer format (inbound events from Stripe, GitHub, Slack, etc.): "[Webhook stripe|github|slack|sendgrid|twilio|shopify|linear|custom | Consumer Name] event1, event2"
+Put scale, user count, latency, concurrency, realtime targets, and whether multi-tenant organizations / RBAC / paid subscriptions apply in "nonFunctional".
 Keep everything from the existing requirements that is still valid — do not drop items the
 user didn't contradict. Add whatever new functional/non-functional needs or assumptions the
 user just confirmed. Only remove or modify an item if the user explicitly contradicted it.
@@ -59,15 +64,20 @@ These are ops concerns, not architecture requirements.`;
       ? { ...parsed, status: "confirmed" as const }
       : { ...existing, status: "confirmed" as const };
 
+    const activePhase = state.phase ?? 1;
+
     if (state.projectId && state.convexUrl) {
       try {
         const convex = getConvexClient(state);
         await convex.mutation(api.requirements.upsert, {
           projectId: state.projectId,
+          phase: activePhase,
           ...requirements,
         });
       } catch (error) {
-        console.error("[DEBUG] Error upserting requirements:", error);
+        const reason = error instanceof Error ? error.message : String(error);
+        console.error("[DEBUG] Error upserting requirements:", reason);
+        throw new Error(`Failed to persist requirements to Convex: ${reason}`);
       }
     }
 
@@ -78,30 +88,30 @@ These are ops concerns, not architecture requirements.`;
     state: typeof GraphAnnotation.State,
     config: RunnableConfig,
   ) => {
+    const activePhase = state.phase ?? 1;
     const req = state.requirements ?? DEFAULT_REQUIREMENTS;
     const hasBaseline =
       req.functional.length > 0 ||
       req.nonFunctional.length > 0 ||
       req.assumptions.length > 0;
+    const priorBlock = state.priorPhasesContext?.trim()
+      ? `\n\nAlready Completed in Prior Phases (baseline — keep intact, do NOT re-ask about these):\n${state.priorPhasesContext}`
+      : "";
 
     const prompt = new SystemMessage(
-      hasBaseline
-        ? `The user just asked for something new on top of an already-built system.
+      hasBaseline || (activePhase > 1 && Boolean(state.priorPhasesContext))
+        ? `The user is defining requirements for Phase ${activePhase} on top of an existing system.${priorBlock}
 
-Existing Confirmed Requirements (baseline — do not lose or contradict these):
-Functional: ${req.functional.join("; ")}
+Current Phase ${activePhase} Requirements So Far:
+Functional: ${req.functional.join("; ") || "none yet"}
 Non-Functional: ${req.nonFunctional.join("; ") || "none"}
 Assumptions: ${req.assumptions.join("; ") || "none"}
 
-Ask 3-4 focused clarifying questions about ONLY the new addition — its scale, how it
-interacts with the existing system, and any constraints. Do not re-ask about anything
-already confirmed above. Do not propose an implementation plan yet; that happens after
-this. Be concise.`
-        : `The user wants to design a new system. Ask 2-3 short clarifying questions about ONLY:
-- What core features/actions users can perform
-- Approximate number of users or expected traffic scale
-- Any hard constraints (e.g. must use a specific database, real-time updates needed)
-Do NOT ask about read/write ratio, ops, deployment, or infrastructure. Do not propose an implementation plan yet; that happens after this. Be concise.`,
+Ask 2-4 focused clarifying questions about ONLY the new Phase ${activePhase} additions — page functionality, access gating (public, private, role-gated, org-gated, payment-gated), scale jump, and how it interacts with the existing system. Do not re-ask about anything already covered above. Do not propose an implementation plan yet; that happens after this. Be concise.`
+        : `The user wants to design a new system (Phase ${activePhase}). Ask 2-3 short clarifying questions focused strictly on:
+- What pages/screens the app needs, who can access them (public, signed-in, specific roles, organizations/teams, or paid plans), and what users do on each page
+- Expected user scale, traffic volume, or latency/realtime needs
+Do NOT ask about specific backend servers, microservices, databases, or deployment infrastructure (those belong in Design). Do not propose an implementation plan yet. Be concise.`,
     );
 
     console.log("[DEBUG] Node: requirementsAgent invoking LLM");
@@ -116,23 +126,35 @@ Do NOT ask about read/write ratio, ops, deployment, or infrastructure. Do not pr
     state: typeof GraphAnnotation.State,
     config: RunnableConfig,
   ) => {
+    const activePhase = state.phase ?? 1;
     const req = state.requirements ?? DEFAULT_REQUIREMENTS;
     const priorPlan = state.implementationPlan ?? DEFAULT_PLAN;
     const isRevision =
       priorPlan.status === "proposed" && priorPlan.content.length > 0;
+    const priorContextBlock = state.priorPhasesContext?.trim()
+      ? `\nPrior Phases Baseline (already designed/built — build Phase ${activePhase} incrementally on top of this):\n${state.priorPhasesContext}`
+      : "";
+    const liveCanvasSnippet =
+      activePhase > 1 && state.canvasStateContext?.trim()
+        ? `\nExisting Live Canvas Topology (reuse existing DBs/services/webApp/auth IDs cleanly without recreating from scratch):\n${state.canvasStateContext.slice(0, 2200)}`
+        : "";
+    const incrementalDirective =
+      activePhase > 1
+        ? `This is **Phase ${activePhase}** (an iterative milestone on an existing project). Design ONLY the **incremental changes and additions** (new tables/columns, new routes/zones, Auth/Billing updates, Redis/Kafka/AI extensions, service endpoints, and rewiring) needed on top of the existing canvas and earlier phases.\n`
+        : "";
 
     const prompt = new SystemMessage(
       `You are a senior software architect. ${
         isRevision
-          ? "Revise the previously proposed implementation plan based on the user's latest feedback, keeping everything they did not object to."
-          : "Propose an implementation plan for review."
-      } This is a chat message a user will skim on their phone before approving — do NOT
+          ? `Revise the previously proposed Phase ${activePhase} implementation plan based on the user's latest feedback, keeping everything they did not object to.`
+          : `Propose an implementation plan for Phase ${activePhase} review.`
+      } ${incrementalDirective}This is a chat message a user will skim on their phone before approving — do NOT
 call any tools, just describe it.
 
-Confirmed Requirements:
+Phase ${activePhase} Confirmed Requirements:
 Functional: ${req.functional.join("; ") || "none"}
 Non-Functional: ${req.nonFunctional.join("; ") || "none"}
-Assumptions: ${req.assumptions.join("; ") || "none"}
+Assumptions: ${req.assumptions.join("; ") || "none"}${priorContextBlock}${liveCanvasSnippet}
 
 ${isRevision ? `Previously Proposed Plan:\n${priorPlan.content}` : ""}
 
@@ -166,14 +188,14 @@ FORMAT — this is as important as the content:
 - Name real, specific technologies (e.g. "PostgreSQL", "Kafka"), never vague terms like
   "a suitable database".
 
-CONTENT — cover only what applies, each as terse bullets:
-- **Architecture**: one line naming the pattern (monolith/microservices/serverless/event-driven).
-- **Services**: one line per service — name, tech stack, one-clause responsibility, 2-4
-  representative endpoints as "METHOD /path".
-- **Data storage & Schemas**: one line per store — engine + what it holds. CRITICAL: Include sub-bullets detailing the specific schemas (tables/entities/collections) and their key fields needed to satisfy the functional requirements. These will be modeled as Entity nodes.
-- **Messaging** (only if needed): one line — which broker + what flows through it. Mention key event schemas/payloads.
-- **Caching** (only if needed): one line — what's cached.
-- **Client**: one line — framework + how it talks to the backend.
+CONTENT — cover only what applies, each as terse bullets covering ALL GraphView & SchemaView layers:
+- **Architecture**: one line naming the pattern (monolith/microservices/event-driven/agentic).
+- **Data storage & Schemas** (SchemaView): one line per database/redis store — engine + sub-bullets detailing entity tables & key columns (including BetterAuth core tables if authentication is used, and Vector DB collections if AI RAG is used).
+- **Auth & Billing** (GraphView Cluster 1, when auth/payments apply): BetterAuth providers (email/password, OAuth), RBAC/org roles, and Creem.io subscription plans if paid.
+- **WebApp & Client Pages** (GraphView Cluster 1, when UI applies): WebApp zones (public vs protected + zone layouts/sidebars), page routes, Zustand \`state_store\` stores, \`browser_storage\`, custom hooks, and key interactive page actions.
+- **Services, Pipelines & Transforms** (GraphView Cluster 2-3): each Service node, tech stack, 2-4 representative "METHOD /path" endpoints, DB/Redis/Storage refs, and reusable data Transformers.
+- **Messaging & External APIs** (only if needed): Kafka topics + event payloads; external 3rd-party HTTP API calls; inbound webhook verification/handlers (e.g. Stripe/GitHub/Slack) and API-key/token endpoints for external clients (CLI/SDK/extension).
+- **AI Agents** (only if needed): LangGraph workflows, state channels, checkpointer, streaming mode (SSE/WS).
 
 CRITICAL: Do NOT include a deployment plan, hosting details, or infrastructure operations in the architecture plan. Focus strictly on software architecture (services, schemas, APIs, brokers).
 
@@ -192,87 +214,65 @@ restate the requirements back to them.`,
       status: "proposed",
     };
 
-    if (state.projectId && state.convexUrl) {
-      try {
-        const convex = getConvexClient(state);
-        await convex.mutation(api.requirements.upsertPlan, {
-          projectId: state.projectId,
-          content,
-          status: "proposed",
-        });
-      } catch (error) {
-        console.error("[DEBUG] Error upserting plan (proposed):", error);
-      }
-    }
+    await persistPlanStatus(state, "proposed", content);
 
     return { messages: [response], implementationPlan };
   };
 
-  const approvePlan = async (state: typeof GraphAnnotation.State) => {
-    const plan = state.implementationPlan ?? DEFAULT_PLAN;
-    const approved: ImplementationPlanState = { ...plan, status: "approved" };
-
-    if (state.projectId && state.convexUrl) {
-      try {
-        const convex = getConvexClient(state);
-        await convex.mutation(api.requirements.upsertPlan, {
-          projectId: state.projectId,
-          content: approved.content,
-          status: "approved",
-        });
-      } catch (error) {
-        console.error("[DEBUG] Error upserting plan (approved):", error);
-      }
+  async function persistPlanStatus(
+    state: typeof GraphAnnotation.State,
+    status: Exclude<ImplementationPlanState["status"], "none">,
+    content: string,
+  ) {
+    if (!state.projectId || !state.convexUrl) return;
+    try {
+      const convex = getConvexClient(state);
+      await convex.mutation(api.requirements.upsertPlan, {
+        projectId: state.projectId,
+        phase: state.phase ?? 1,
+        content,
+        status,
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      console.error(`[DEBUG] Error upserting plan (${status}):`, reason);
+      throw new Error(`Failed to save design plan (${status}) to Convex: ${reason}`);
     }
+  }
 
-    return { implementationPlan: approved };
-  };
+  function resolveApprovedPlanContent(state: typeof GraphAnnotation.State): string {
+    const existingContent = state.implementationPlan?.content?.trim();
+    if (existingContent) return existingContent;
 
-  const approveSchema = async (state: typeof GraphAnnotation.State) => {
-    const plan = state.implementationPlan ?? DEFAULT_PLAN;
-    const approved: ImplementationPlanState = {
-      ...plan,
-      status: "schema_approved",
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+      const msg = state.messages[i];
+      if (msg?.type !== "ai") continue;
+      const text =
+        typeof msg.content === "string"
+          ? msg.content.trim()
+          : JSON.stringify(msg.content);
+      if (text.length > 40) return text;
+    }
+    return "";
+  }
+
+  function createStageApprover(
+    status: "approved" | "schema_approved" | "nodes_approved",
+  ) {
+    return async (state: typeof GraphAnnotation.State) => {
+      const content =
+        status === "approved"
+          ? resolveApprovedPlanContent(state)
+          : (state.implementationPlan ?? DEFAULT_PLAN).content;
+      const approved: ImplementationPlanState = { content, status };
+      await persistPlanStatus(state, status, content);
+      return { implementationPlan: approved };
     };
+  }
 
-    if (state.projectId && state.convexUrl) {
-      try {
-        const convex = getConvexClient(state);
-        await convex.mutation(api.requirements.upsertPlan, {
-          projectId: state.projectId,
-          content: approved.content,
-          status: "schema_approved",
-        });
-      } catch (error) {
-        console.error("[DEBUG] Error upserting plan (schema_approved):", error);
-      }
-    }
-
-    return { implementationPlan: approved };
-  };
-
-  const approveNodes = async (state: typeof GraphAnnotation.State) => {
-    const plan = state.implementationPlan ?? DEFAULT_PLAN;
-    const approved: ImplementationPlanState = {
-      ...plan,
-      status: "nodes_approved",
-    };
-
-    if (state.projectId && state.convexUrl) {
-      try {
-        const convex = getConvexClient(state);
-        await convex.mutation(api.requirements.upsertPlan, {
-          projectId: state.projectId,
-          content: approved.content,
-          status: "nodes_approved",
-        });
-      } catch (error) {
-        console.error("[DEBUG] Error upserting plan (nodes_approved):", error);
-      }
-    }
-
-    return { implementationPlan: approved };
-  };
+  const approvePlan = createStageApprover("approved");
+  const approveSchema = createStageApprover("schema_approved");
+  const approveNodes = createStageApprover("nodes_approved");
 
   return {
     syncRequirements,

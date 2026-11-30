@@ -1,11 +1,11 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   ReactFlow,
-  Controls,
   MiniMap,
   Panel,
   MarkerType,
+  useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Layout, AlertTriangle, ExternalLink, Plus } from "lucide-react";
@@ -13,6 +13,7 @@ import { Button } from "@workspace/ui/components/button";
 import { toast } from "sonner";
 import type { BackendNode } from "@/types/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useShallow } from "zustand/react/shallow";
 import { useSidebarStore } from "@/lib/stores/sidebarStore";
 import {
   checkCheckpointerTablesStatus,
@@ -24,6 +25,10 @@ import {
   getLangGraphFlowNodes,
 } from "../../../hooks/useAutoLayout";
 import { useAutoLayoutShortcut } from "../../../hooks/useAutoLayoutShortcut";
+import { useCanvasKeyboardZoom } from "../../../hooks/useCanvasKeyboardZoom";
+import { GraphControls } from "../../../GraphView/GraphControls";
+import { useSmoothWheelZoom } from "../../../GraphView/useSmoothWheelZoom";
+import { useSmoothPan } from "../../../GraphView/useSmoothPan";
 import { langGraphCanvasNodeTypes } from "./langgraph-canvas/nodes";
 import { useLangGraphCanvasState } from "./langgraph-canvas/hooks/useLangGraphCanvasState";
 import { LangGraphCanvasHeader } from "./langgraph-canvas/components/LangGraphCanvasHeader";
@@ -51,6 +56,33 @@ import { detectInfiniteLoops, type LoopWarning } from "./langgraph-canvas/utils/
 const langGraphCanvasEdgeTypes = {
   "langgraph-reference": LangGraphReferenceEdge,
 };
+
+const DEFAULT_EDGE_OPTIONS = {
+  animated: true,
+  style: { stroke: "#a1a1aa", strokeWidth: 2 },
+  markerEnd: {
+    type: MarkerType.ArrowClosed,
+    width: 14,
+    height: 14,
+    color: "#a1a1aa",
+  },
+  interactionWidth: 20,
+};
+
+function haveNodeContentRefsChanged(
+  prev: LangGraphCanvasNode[],
+  next: LangGraphCanvasNode[],
+): boolean {
+  if (prev.length !== next.length) return true;
+  for (let i = 0; i < prev.length; i++) {
+    const a = prev[i]!;
+    const b = next[i]!;
+    if (a.id !== b.id || a.type !== b.type || a.data !== b.data) {
+      return true;
+    }
+  }
+  return false;
+}
 
 interface LangGraphStudioViewProps {
   node: BackendNode;
@@ -189,7 +221,20 @@ export function LangGraphStudioView({
     [setSelectedNodeId],
   );
 
-  const { handleLayout, panToFlow } = useLangGraphAutoLayout({
+  const { zoomIn } = useReactFlow();
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useSmoothWheelZoom({
+    containerRef,
+    minZoom: 0.01,
+    maxZoom: 3,
+  });
+
+  useSmoothPan({
+    containerRef,
+  });
+
+  const { handleLayout } = useLangGraphAutoLayout({
     nodes,
     edges,
     onNodesChange,
@@ -199,9 +244,39 @@ export function LangGraphStudioView({
     useCallback(() => handleLayout("LR"), [handleLayout]),
   );
 
+  // Preserve topology/data-derived outputs across pure node-drag/selection updates
+  const prevTopologyNodesRef = useRef<LangGraphCanvasNode[]>([]);
+  const stableTopologyNodes = useMemo(() => {
+    if (!haveNodeContentRefsChanged(prevTopologyNodesRef.current, nodes)) {
+      return prevTopologyNodesRef.current;
+    }
+    prevTopologyNodesRef.current = nodes;
+    return nodes;
+  }, [nodes]);
+
+  const prevFlowNodesIdsKeyRef = useRef<string>("");
+  const prevFlowNodesToFitRef = useRef<{ id: string }[]>([]);
+  const flowNodesToFit = useMemo(() => {
+    const flowNodes = getLangGraphFlowNodes(stableTopologyNodes, edges);
+    const idsKey = flowNodes.map((n) => n.id).join("\0");
+    if (idsKey === prevFlowNodesIdsKeyRef.current) {
+      return prevFlowNodesToFitRef.current;
+    }
+    prevFlowNodesIdsKeyRef.current = idsKey;
+    const next = flowNodes.map((n) => ({ id: n.id }));
+    prevFlowNodesToFitRef.current = next;
+    return next;
+  }, [stableTopologyNodes, edges]);
+
+  useCanvasKeyboardZoom({
+    fitViewNodes: flowNodesToFit,
+    padding: 0.2,
+    maxZoom: 0.85,
+  });
+
   const graphSteps = useMemo<LangGraphStepConfig[]>(
     () =>
-      nodes
+      stableTopologyNodes
         .filter(
           (canvasNode) =>
             canvasNode.type === "step" ||
@@ -229,7 +304,7 @@ export function LangGraphStudioView({
             customCode: data.customCode,
           };
         }),
-    [nodes],
+    [stableTopologyNodes],
   );
   const graphPathEdges = useMemo(
     () =>
@@ -243,28 +318,38 @@ export function LangGraphStudioView({
   const graphNodeLabels = useMemo(
     () =>
       Object.fromEntries(
-        nodes.map((canvasNode) => [
+        stableTopologyNodes.map((canvasNode) => [
           canvasNode.id,
           (canvasNode.data as { label?: string }).label || canvasNode.id,
         ]),
       ),
-    [nodes],
+    [stableTopologyNodes],
   );
-  const allCanvasNodes = useBackendCanvasStore((s) => s.nodes);
-  const allCanvasEdges = useBackendCanvasStore((s) => s.edges);
-  const addCanvasNode = useBackendCanvasStore((s) => s.addNode);
-  const updateCanvasNode = useBackendCanvasStore((s) => s.updateNode);
-  const addCanvasEdge = useBackendCanvasStore((s) => s.addEdge);
+  // Subscribe only to schema storage/entity nodes & DB edges so unrelated GraphView edits don't re-render studio
+  const schemaCanvasNodes = useBackendCanvasStore(
+    useShallow((s) =>
+      s.nodes.filter(
+        (n) =>
+          n.type === "database" ||
+          n.type === "redis_instance" ||
+          n.type === "entity" ||
+          n.type === "redis_schema",
+      ),
+    ),
+  );
+  const schemaCanvasEdges = useBackendCanvasStore(
+    useShallow((s) => s.edges.filter((e) => e.type === "database-connection")),
+  );
 
   const checkpointerTablesStatus = useMemo(() => {
     return checkCheckpointerTablesStatus(
-      allCanvasNodes,
-      allCanvasEdges,
+      schemaCanvasNodes,
+      schemaCanvasEdges,
       memoryConfig?.enabled !== false,
       memoryConfig?.checkpointer || "memory",
       memoryConfig?.checkpointerNodeId,
     );
-  }, [allCanvasNodes, allCanvasEdges, memoryConfig]);
+  }, [schemaCanvasNodes, schemaCanvasEdges, memoryConfig]);
 
   const hasStorageNodes = useMemo(() => {
     return !checkpointerTablesStatus.isMissingStorage;
@@ -292,14 +377,15 @@ export function LangGraphStudioView({
   }, [memoryConfig, checkpointerTablesStatus]);
 
   const handleCreateStudioCheckpointerTables = () => {
+    const store = useBackendCanvasStore.getState();
     const currentEngine = memoryConfig?.checkpointer || "postgres";
     if (checkpointerTablesStatus.isMissingStorage || !checkpointerTablesStatus.configuredNodeId) {
       const result = provisionDatabaseAndCheckpointerTables({
-        nodes: allCanvasNodes,
-        edges: allCanvasEdges,
-        addNode: addCanvasNode,
-        updateNode: updateCanvasNode,
-        addEdge: addCanvasEdge,
+        nodes: store.nodes,
+        edges: store.edges,
+        addNode: store.addNode,
+        updateNode: store.updateNode,
+        addEdge: store.addEdge,
         checkpointerType: currentEngine,
       });
 
@@ -315,11 +401,11 @@ export function LangGraphStudioView({
     const created = provisionCheckpointerTables({
       linkedNodeId: checkpointerTablesStatus.configuredNodeId,
       checkpointerType: currentEngine,
-      nodes: allCanvasNodes,
-      edges: allCanvasEdges,
-      addNode: addCanvasNode,
-      updateNode: updateCanvasNode,
-      addEdge: addCanvasEdge,
+      nodes: store.nodes,
+      edges: store.edges,
+      addNode: store.addNode,
+      updateNode: store.updateNode,
+      addEdge: store.addEdge,
     });
 
     if (created > 0) {
@@ -332,28 +418,40 @@ export function LangGraphStudioView({
   };
 
   const loopWarnings = useMemo(() => {
-    return detectInfiniteLoops({ nodes, edges });
-  }, [nodes, edges]);
+    return detectInfiniteLoops({ nodes: stableTopologyNodes, edges });
+  }, [stableTopologyNodes, edges]);
 
   const activeNodeIds = useSimulationStore((s) => s.activeNodeIds);
   const activeEdgeIds = useSimulationStore((s) => s.activeEdgeIds);
   const currentNodeId = useSimulationStore((s) => s.currentNodeId);
   const currentEdgeId = useSimulationStore((s) => s.currentEdgeId);
 
+  const selectedNodeIdsKey = useMemo(
+    () =>
+      nodes
+        .filter((n) => n.selected)
+        .map((n) => n.id)
+        .join("\0"),
+    [nodes],
+  );
+
   const displayEdges = useMemo(() => {
+    const selectedSet = new Set(
+      selectedNodeIdsKey ? selectedNodeIdsKey.split("\0") : [],
+    );
+    const activeEdgeSet = new Set(activeEdgeIds);
+
     return edges.map((edge) => {
       if (edge.type === "langgraph-reference") {
         const isConnectedToSelected = Boolean(
           selectedNodeId &&
-            (edge.source === selectedNodeId || edge.target === selectedNodeId),
+          (edge.source === selectedNodeId || edge.target === selectedNodeId),
         );
-        const sourceNode = nodes.find((n) => n.id === edge.source);
-        const targetNode = nodes.find((n) => n.id === edge.target);
         const isNodeSelected = Boolean(
-          sourceNode?.selected ||
-            targetNode?.selected ||
-            isConnectedToSelected ||
-            edge.selected,
+          selectedSet.has(edge.source) ||
+          selectedSet.has(edge.target) ||
+          isConnectedToSelected ||
+          edge.selected,
         );
 
         return {
@@ -367,7 +465,7 @@ export function LangGraphStudioView({
       }
 
       const isCurrent = currentEdgeId === edge.id;
-      const isActive = activeEdgeIds.includes(edge.id);
+      const isActive = activeEdgeSet.has(edge.id);
       const isSelected = Boolean(edge.selected);
       const strokeColor = isCurrent
         ? "#38bdf8"
@@ -399,7 +497,20 @@ export function LangGraphStudioView({
         },
       };
     });
-  }, [edges, nodes, selectedNodeId, activeEdgeIds, currentEdgeId]);
+  }, [edges, selectedNodeId, selectedNodeIdsKey, activeEdgeIds, currentEdgeId]);
+
+  const displayNodeCacheRef = useRef(
+    new WeakMap<
+      LangGraphCanvasNode,
+      {
+        isSelected: boolean;
+        isCurrent: boolean;
+        isActive: boolean;
+        loopWarning: LoopWarning | undefined;
+        result: LangGraphCanvasNode;
+      }
+    >(),
+  );
 
   const displayNodes = useMemo(() => {
     // Build a map of nodeId -> loopWarning
@@ -426,48 +537,65 @@ export function LangGraphStudioView({
       }
     }
 
+    const activeNodeSet = new Set(activeNodeIds);
+    const cache = displayNodeCacheRef.current;
+
     return nodes.map((n) => {
       const isSelected = Boolean(
         n.selected || (selectedNodeId && n.id === selectedNodeId),
       );
       const isCurrent = currentNodeId === n.id;
-      const isActive = activeNodeIds.includes(n.id);
+      const isActive = activeNodeSet.has(n.id);
       const loopWarning = loopWarningMap.get(n.id);
+
+      const cached = cache.get(n);
+      if (
+        cached &&
+        cached.isSelected === isSelected &&
+        cached.isCurrent === isCurrent &&
+        cached.isActive === isActive &&
+        cached.loopWarning === loopWarning
+      ) {
+        return cached.result;
+      }
+
       const isLoopNode = Boolean(loopWarning);
       const isPill =
         n.id === "START" || n.type === "end" || n.id.startsWith("end_");
       const baseRounded = isPill ? "rounded-full" : "rounded-2xl";
 
-      // Pass loopWarning directly into node data so AgentRef node can render it
-      const nextData = {
-        ...n.data,
-        loopWarning,
-      };
+      const existingLoopWarning = (n.data as Record<string, unknown> | undefined)?.loopWarning;
+      const nextData =
+        loopWarning === undefined && existingLoopWarning === undefined
+          ? n.data
+          : {
+            ...n.data,
+            loopWarning,
+          };
 
-      if (!isCurrent && !isActive) {
-        return {
+      const existingClass = n.className || "";
+      const result = (!isCurrent && !isActive
+        ? {
           ...n,
           selected: isSelected,
           data: nextData,
-          className: `${n.className || ""} ${baseRounded} ${
-            isLoopNode && (n.type === "langgraph_agent_ref" || n.type === "langgraph_node_ref")
-              ? "ring-2 ring-amber-500/80 shadow-[0_0_15px_rgba(245,158,11,0.25)]"
-              : ""
-          }`,
-        };
-      }
-
-      const existingClass = n.className || "";
-      return {
-        ...n,
-        selected: isSelected,
-        data: nextData,
-        className: `${existingClass} ${baseRounded} ${
-          isCurrent
+          className: `${existingClass} ${baseRounded} ${isLoopNode && (n.type === "langgraph_agent_ref" || n.type === "langgraph_node_ref")
+            ? "ring-2 ring-amber-500/80 shadow-[0_0_15px_rgba(245,158,11,0.25)]"
+            : ""
+            }`,
+        }
+        : {
+          ...n,
+          selected: isSelected,
+          data: nextData,
+          className: `${existingClass} ${baseRounded} ${isCurrent
             ? "ring-4 ring-sky-400 ring-offset-2 ring-offset-background transition-all duration-300"
             : "ring-2 ring-sky-500/60 transition-all duration-300"
-        }`,
-      };
+            }`,
+        }) as LangGraphCanvasNode;
+
+      cache.set(n, { isSelected, isCurrent, isActive, loopWarning, result });
+      return result;
     });
   }, [nodes, activeNodeIds, currentNodeId, loopWarnings, selectedNodeId]);
 
@@ -543,7 +671,7 @@ export function LangGraphStudioView({
           passed:
             testCase.expectedPath === undefined ||
             JSON.stringify(testCase.expectedPath) ===
-              JSON.stringify(execResult.visitedNodes),
+            JSON.stringify(execResult.visitedNodes),
           detail:
             testCase.expectedPath === undefined
               ? undefined
@@ -590,6 +718,71 @@ export function LangGraphStudioView({
     useSimulationStore.getState().start(result.trace);
     return result;
   };
+
+  const fitViewOptions = useMemo(
+    () => ({
+      padding: 0.2,
+      maxZoom: 0.85,
+      nodes: flowNodesToFit.length > 0 ? flowNodesToFit : undefined,
+    }),
+    [flowNodesToFit],
+  );
+
+  const handleBeforeDelete = useCallback(async () => {
+    // ReactFlow should not delete any nodes or edges via uncontrolled keypress.
+    // Intentional deletion is handled cleanly by handleDeleteSelected on explicit Delete key.
+    return false;
+  }, []);
+
+  const handleEdgeClick = useCallback(
+    (_: React.MouseEvent, edge: LangGraphCanvasEdge) => {
+      setEdges((eds) =>
+        eds.map((e) => ({ ...e, selected: e.id === edge.id })),
+      );
+    },
+    [setEdges],
+  );
+
+  const handleNodeClick = useCallback(
+    (_: React.MouseEvent, n: LangGraphCanvasNode) => {
+      setSelectedNodeId(n.id);
+      setEdges((eds) =>
+        eds.map((e) => (e.selected ? { ...e, selected: false } : e)),
+      );
+      if (n.id === "START") setActiveSideTab("inputs");
+      else if (n.id === "STATE_GLOBAL") setActiveSideTab("state");
+      else setActiveSideTab("inspector");
+    },
+    [setSelectedNodeId, setEdges, setActiveSideTab],
+  );
+
+  const handlePaneClick = useCallback(() => {
+    setEdges((eds) =>
+      eds.some((e) => e.selected)
+        ? eds.map((e) => (e.selected ? { ...e, selected: false } : e))
+        : eds,
+    );
+  }, [setEdges]);
+
+  const handlePaneDoubleClick = useCallback(
+    (event: React.MouseEvent) => {
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.classList.contains("react-flow__pane")
+      ) {
+        zoomIn({ duration: 300 });
+      }
+    },
+    [zoomIn],
+  );
+
+  const controlsAndMinimapStyle = useMemo(
+    () => ({
+      bottom: terminalOpen ? `${terminalHeight + 14}px` : "16px",
+      transition: "bottom 0.2s cubic-bezier(0.16,1,0.3,1)",
+    }),
+    [terminalOpen, terminalHeight],
+  );
 
   return (
     <div
@@ -717,7 +910,7 @@ export function LangGraphStudioView({
         <ToolsSidebar onAddStep={handleAddStep} />
 
         {/* Center Canvas */}
-        <div className="flex-1 min-w-0 relative">
+        <div ref={containerRef} className="flex-1 min-w-0 relative">
           <style>{`
             .react-flow__node {
               border-radius: 1rem !important;
@@ -740,76 +933,35 @@ export function LangGraphStudioView({
             nodeTypes={langGraphCanvasNodeTypes}
             edgeTypes={langGraphCanvasEdgeTypes}
             deleteKeyCode={null}
-            onBeforeDelete={async () => {
-              // ReactFlow should not delete any nodes or edges via uncontrolled keypress.
-              // Intentional deletion is handled cleanly by handleDeleteSelected on explicit Delete key.
-              return false;
-            }}
+            onBeforeDelete={handleBeforeDelete}
             edgesReconnectable={true}
             edgesFocusable={true}
             elementsSelectable={true}
             minZoom={0.01}
             maxZoom={3}
-            onEdgeClick={(_: React.MouseEvent, edge: LangGraphCanvasEdge) => {
-              setEdges((eds) =>
-                eds.map((e) => ({ ...e, selected: e.id === edge.id })),
-              );
-            }}
-            onNodeClick={(_: React.MouseEvent, n: LangGraphCanvasNode) => {
-              setSelectedNodeId(n.id);
-              setEdges((eds) =>
-                eds.map((e) => (e.selected ? { ...e, selected: false } : e)),
-              );
-              if (n.id === "START") setActiveSideTab("inputs");
-              else if (n.id === "STATE_GLOBAL") setActiveSideTab("state");
-              else setActiveSideTab("inspector");
-            }}
-            onPaneClick={() => {
-              setEdges((eds) =>
-                eds.some((e) => e.selected)
-                  ? eds.map((e) => (e.selected ? { ...e, selected: false } : e))
-                  : eds,
-              );
-            }}
+            panOnDrag={false}
+            zoomOnScroll={false}
+            zoomOnPinch={false}
+            zoomOnDoubleClick={false}
+            onDoubleClick={handlePaneDoubleClick}
+            onEdgeClick={handleEdgeClick}
+            onNodeClick={handleNodeClick}
+            onPaneClick={handlePaneClick}
             onSelectionChange={handleSelectionChange}
             fitView
-            fitViewOptions={useMemo(() => {
-              const flowNodes = getLangGraphFlowNodes(nodes, edges);
-              return {
-                padding: 0.2,
-                maxZoom: 0.85,
-                nodes:
-                  flowNodes.length > 0
-                    ? flowNodes.map((n) => ({ id: n.id }))
-                    : undefined,
-              };
-            }, [nodes, edges])}
-            defaultEdgeOptions={{
-              animated: true,
-              style: { stroke: "#a1a1aa", strokeWidth: 2 },
-              markerEnd: {
-                type: MarkerType.ArrowClosed,
-                width: 14,
-                height: 14,
-                color: "#a1a1aa",
-              },
-              interactionWidth: 20,
-            }}
+            fitViewOptions={fitViewOptions}
+            defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
           >
-            <Controls
-              className="!bg-background !border-border !text-foreground"
-              style={{
-                bottom: terminalOpen ? `${terminalHeight + 14}px` : "16px",
-                transition: "bottom 0.2s cubic-bezier(0.16,1,0.3,1)",
-              }}
+            <GraphControls
+              minZoom={0.01}
+              maxZoom={3}
+              flowNodesToFit={flowNodesToFit}
+              style={controlsAndMinimapStyle}
             />
             <MiniMap
               className="!bg-background/90 !border-border"
               nodeColor="#71717a"
-              style={{
-                bottom: terminalOpen ? `${terminalHeight + 14}px` : "16px",
-                transition: "bottom 0.2s cubic-bezier(0.16,1,0.3,1)",
-              }}
+              style={controlsAndMinimapStyle}
             />
             <Panel
               position="top-left"

@@ -1,0 +1,511 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getFunctionName } from "convex/server";
+import {
+  findAndRemoveOrphanedGraphEdges,
+  getConsumedEventInHandle,
+  getEndpointInHandle,
+  getMessagingResourceInHandle,
+  getMessagingResourceOutHandle,
+  getPublishedEventOutHandle,
+  getSectionStateInHandle,
+  getStateStoreFieldOutHandle,
+  getWebAppZoneHandleId,
+  getWebPageActionOutHandle,
+  LANGGRAPH_OUT_HANDLE,
+  WEB_APP_AUTH_IN_HANDLE,
+  WEB_PAGE_IN_HANDLE,
+  AUTH_OUT_HANDLE,
+} from "@workspace/canvas";
+
+// In-memory Convex canvas store for integration testing AI tools end-to-end
+const mockStore = {
+  nodes: new Map<string, Record<string, unknown>>(),
+  edges: new Map<string, Record<string, unknown>>(),
+  endpoints: new Map<string, Record<string, unknown>>(),
+  events: new Map<string, Record<string, unknown>>(),
+  identityProviders: new Map<string, Record<string, unknown>>(),
+};
+
+vi.mock("convex/browser", () => {
+  class MockConvexHttpClient {
+    setAuth(_token: string) {}
+    async query(ref: unknown) {
+      const name = getFunctionName(ref as Parameters<typeof getFunctionName>[0]);
+      if (name === "canvas:getBackendElements") {
+        return {
+          nodes: Array.from(mockStore.nodes.values()),
+          edges: Array.from(mockStore.edges.values()),
+          endpoints: Array.from(mockStore.endpoints.values()),
+          events: Array.from(mockStore.events.values()),
+          identityProviders: Array.from(mockStore.identityProviders.values()),
+          testCases: [],
+        };
+      }
+      throw new Error(`Unexpected query in mock: ${name}`);
+    }
+    async mutation(ref: unknown, args: Record<string, unknown>) {
+      const name = getFunctionName(ref as Parameters<typeof getFunctionName>[0]);
+      switch (name) {
+        case "canvas:upsertBackendNode": {
+          mockStore.nodes.set(String(args.nodeId), {
+            nodeId: args.nodeId,
+            type: args.type,
+            position: args.position,
+            data: args.data,
+          });
+          return null;
+        }
+        case "canvas:patchNodeData": {
+          const existing = mockStore.nodes.get(String(args.nodeId));
+          if (existing) {
+            existing.data = {
+              ...((existing.data as Record<string, unknown>) || {}),
+              ...((args.patch as Record<string, unknown>) || {}),
+            };
+          }
+          return null;
+        }
+        case "canvas:removeBackendNode": {
+          mockStore.nodes.delete(String(args.nodeId));
+          return null;
+        }
+        case "canvas:upsertBackendEdge": {
+          mockStore.edges.set(String(args.edgeId), {
+            edgeId: args.edgeId,
+            source: args.source,
+            target: args.target,
+            type: args.type,
+            sourceHandle: args.sourceHandle,
+            targetHandle: args.targetHandle,
+            data: args.data,
+          });
+          return null;
+        }
+        case "canvas:removeBackendEdge": {
+          mockStore.edges.delete(String(args.edgeId));
+          return null;
+        }
+        case "canvas:upsertBackendEndpoint": {
+          const key = `${args.nodeId}::${args.endpointId}`;
+          const epData = (args.data as Record<string, unknown>) || {};
+          mockStore.endpoints.set(key, {
+            ...epData,
+            id: args.endpointId,
+            nodeId: args.nodeId,
+          });
+          return null;
+        }
+        case "canvas:upsertBackendEvent": {
+          const key = `${args.nodeId}::${args.variant}::${args.eventId}`;
+          const evData = (args.data as Record<string, unknown>) || {};
+          mockStore.events.set(key, {
+            ...evData,
+            id: args.eventId,
+            nodeId: args.nodeId,
+            variant: args.variant,
+          });
+          return null;
+        }
+        default:
+          throw new Error(`Unexpected mutation in mock: ${name}`);
+      }
+    }
+  }
+  return { ConvexHttpClient: MockConvexHttpClient };
+});
+
+import {
+  allTools,
+  connectGraphNodesTool,
+  inspectCanvasGraphTool,
+  manageWebAppZoneTool,
+  selectToolsForPlanStatus,
+  upsertAuthNodeTool,
+  upsertDatabaseAndEntityTool,
+  upsertDbRefTool,
+  upsertKafkaAndEventsTool,
+  upsertLangGraphAgentTool,
+  upsertPaymentsNodeTool,
+  upsertServiceEndpointTool,
+  upsertServiceTool,
+  upsertStateStoreTool,
+  upsertTransformerTool,
+  upsertWebAppTool,
+  upsertWebPageSectionTool,
+  upsertWebPageTool,
+} from "../tools";
+
+const RUN_CONFIG = {
+  configurable: {
+    state: {
+      projectId: "proj_test_1",
+      convexUrl: "https://mock.convex.cloud",
+      token: "tok_test",
+    },
+  },
+};
+
+function parseToolResult(raw: unknown): Record<string, unknown> {
+  return JSON.parse(String(raw)) as Record<string, unknown>;
+}
+
+describe("system-design-engine modern canvas AI tools", () => {
+  beforeEach(() => {
+    mockStore.nodes.clear();
+    mockStore.edges.clear();
+    mockStore.endpoints.clear();
+    mockStore.events.clear();
+    mockStore.identityProviders.clear();
+  });
+
+  it("registers unique tools and scopes stage-specific toolsets", () => {
+    const names = allTools.map((t) => t.name);
+    expect(new Set(names).size).toBe(allTools.length);
+    expect(allTools.length).toBeGreaterThanOrEqual(27);
+
+    const schemaPhaseNames = selectToolsForPlanStatus("approved").map((t) => t.name);
+    expect(schemaPhaseNames).toContain("upsert_database_and_entity");
+    expect(schemaPhaseNames).toContain("upsert_redis_instance_and_schema");
+    expect(schemaPhaseNames).not.toContain("upsert_web_page");
+
+    const buildPhaseNames = selectToolsForPlanStatus("schema_approved").map((t) => t.name);
+    expect(buildPhaseNames).toEqual(names);
+
+    const wirePhaseNames = selectToolsForPlanStatus("nodes_approved").map((t) => t.name);
+    expect(wirePhaseNames).toContain("connect_graph_nodes");
+    expect(wirePhaseNames).toContain("upsert_web_page_section");
+  });
+
+  it("constructs Cluster 1 (Auth, Payments, WebApp Zones, WebPages, Section Actions, StateStore) without orphans or route collisions", async () => {
+    // 1. Auth with BetterAuth auto-provisioned PostgreSQL tables + Creem payments plugin
+    const authRes = parseToolResult(
+      await upsertAuthNodeTool.invoke(
+        {
+          label: "App Auth",
+          oauthProviders: ["google", "github"],
+          organization: { enabled: true },
+          autoProvisionAuthTables: true,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(authRes.ok).toBe(true);
+    const authId = String(authRes.nodeId);
+    const createdEntities = Array.from(mockStore.nodes.values()).filter((n) => n.type === "entity");
+    expect(createdEntities.map((e) => (e.data as { tableName?: string }).tableName)).toEqual(
+      expect.arrayContaining(["user", "session", "account", "verification", "organization", "member"]),
+    );
+
+    const payRes = parseToolResult(
+      await upsertPaymentsNodeTool.invoke(
+        {
+          authNodeId: authId,
+          plans: [{ name: "Pro", price: "$29", interval: "monthly" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(payRes.ok).toBe(true);
+    expect((mockStore.nodes.get(authId)?.data as { paymentsPlugin?: { provider?: string } }).paymentsPlugin?.provider).toBe("creem");
+
+    // 2. WebApp + admin zone + Auth wiring (auth-out -> auth-in)
+    const appRes = parseToolResult(
+      await upsertWebAppTool.invoke(
+        {
+          label: "SaaS Portal",
+          defaultLoginRoute: "/login",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(appRes.ok).toBe(true);
+    const webAppId = String(appRes.nodeId);
+
+    const zoneRes = parseToolResult(
+      await manageWebAppZoneTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          zoneId: "admin",
+          name: "Admin",
+          accessType: "protected",
+          protectionMode: "middleware",
+          redirects: { unauthenticated: "/login", forbidden: "/403" },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(zoneRes.ok).toBe(true);
+    expect(zoneRes.handleId).toBe(getWebAppZoneHandleId("admin"));
+
+    const authWire = parseToolResult(
+      await connectGraphNodesTool.invoke(
+        {
+          sourceNodeId: authId,
+          targetNodeId: webAppId,
+          sourceHandle: AUTH_OUT_HANDLE,
+          targetHandle: WEB_APP_AUTH_IN_HANDLE,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(authWire.ok).toBe(true);
+    const webAppData = mockStore.nodes.get(webAppId)?.data as {
+      authNodeId?: string;
+      authMode?: string;
+      envVars?: Array<{ name: string }>;
+    };
+    expect(webAppData.authNodeId).toBe(authId);
+    expect(webAppData.authMode).toBe("better_auth");
+    expect(webAppData.envVars?.some((e) => e.name === "BETTER_AUTH_URL")).toBe(true);
+
+    // 3. Layout + Dashboard page in private zone, plus duplicate guards
+    const layoutRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          zoneId: "private",
+          label: "layout",
+          isLayout: true,
+          layoutSidebarInitialized: true,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(layoutRes.ok).toBe(true);
+
+    const dupLayoutRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          zoneId: "private",
+          label: "layout",
+          isLayout: true,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dupLayoutRes.ok).toBe(false);
+
+    const dashRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          zoneId: "private",
+          label: "Dashboard",
+          route: "/dashboard",
+          accessType: "private",
+          requireAuth: true,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dashRes.ok).toBe(true);
+    const dashId = String(dashRes.nodeId);
+
+    const dupRouteRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          zoneId: "private",
+          label: "Duplicate Dashboard",
+          route: "/dashboard",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dupRouteRes.ok).toBe(false);
+
+    // 4. WebPage Section + componentBindings (sidebar creates global NavItem type) + StateStore binding
+    const secRes = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: dashId,
+          name: "Orders Table",
+          stateObjects: [{ name: "orders", type: "Order[]" }],
+          actions: [{ name: "loadOrders", event: "onMount" }],
+          componentBindings: [{ component: "sidebar" }, { component: "table", stateName: "orders", actionName: "loadOrders" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(secRes.ok).toBe(true);
+    const secId = String(secRes.sectionId);
+    const globalTypes = Array.from(mockStore.nodes.values()).find((n) => n.type === "types");
+    expect((globalTypes?.data as { types?: Array<{ name: string }> })?.types?.some((t) => t.name === "NavItem")).toBe(true);
+
+    const storeRes = parseToolResult(
+      await upsertStateStoreTool.invoke(
+        {
+          storeName: "useOrdersStore",
+          targetWebAppId: webAppId,
+          fields: [{ name: "selectedOrderId", type: "string" }],
+          actions: [{ name: "selectOrder", targetFieldName: "selectedOrderId", actionType: "set" }],
+          bindToSection: {
+            webPageNodeId: dashId,
+            sectionId: secId,
+          },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(storeRes.ok).toBe(true);
+    const fieldId = String((storeRes.fields as Array<{ id: string }>)[0]!.id);
+    const storeWireEdge = Array.from(mockStore.edges.values()).find(
+      (e) => e.source === storeRes.nodeId && e.target === dashId,
+    );
+    expect(storeWireEdge?.sourceHandle).toBe(getStateStoreFieldOutHandle(fieldId));
+    expect(String(storeWireEdge?.targetHandle)).toContain(`section-state-in-${secId}-`);
+
+    // 5. Verify zero orphaned handles across entire Cluster 1 graph
+    const orphaned = findAndRemoveOrphanedGraphEdges({
+      nodes: Array.from(mockStore.nodes.values()).map((n) => ({
+        id: String(n.nodeId),
+        type: String(n.type),
+        data: (n.data as Record<string, unknown>) || {},
+      })),
+      edges: Array.from(mockStore.edges.values()).map((e) => ({
+        id: String(e.edgeId),
+        source: String(e.source),
+        target: String(e.target),
+        sourceHandle: e.sourceHandle as string | undefined,
+        targetHandle: e.targetHandle as string | undefined,
+        type: String(e.type),
+      })),
+    });
+    expect(orphaned.orphanedEdgeIds).toHaveLength(0);
+  });
+
+  it("constructs Clusters 2-5 (Service, Endpoint, db_ref, Transformer bridge, Kafka, LangGraph) and inspects cleanly", async () => {
+    const dbRes = parseToolResult(
+      await upsertDatabaseAndEntityTool.invoke(
+        {
+          dbEngine: "postgres",
+          entities: [
+            {
+              label: "Order",
+              tableName: "orders",
+              columns: [
+                { name: "id", type: "uuid", isPrimaryKey: true, isNotNull: true },
+                { name: "total", type: "number", isNotNull: true },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const entityId = String((dbRes.entities as Array<{ id: string }>)[0]!.id);
+
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke({ label: "Orders Service", techStack: "express" }, RUN_CONFIG),
+    );
+    const serviceId = String(svcRes.nodeId);
+
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "POST",
+          route: "/api/orders",
+          requestBodyFields: [{ name: "total", type: "number", required: true }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const endpointId = String(epRes.endpointId);
+
+    const dbRefRes = parseToolResult(
+      await upsertDbRefTool.invoke(
+        {
+          entityNodeId: entityId,
+          databaseId: String(dbRes.databaseId),
+          wireToService: {
+            serviceNodeId: serviceId,
+            endpointId,
+            operationName: "createOrder",
+          },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dbRefRes.ok).toBe(true);
+
+    // Global transformer attached to endpoint automatically creates a transformer_ref bridge node
+    const txRes = parseToolResult(
+      await upsertTransformerTool.invoke(
+        {
+          functionName: "normalizeOrderInput",
+          scope: "global",
+          inputSchema: [{ name: "raw", type: "object" }],
+          returnSchema: [{ name: "normalized", type: "object" }],
+          attachToTargetNodeId: serviceId,
+          attachToTargetHandle: getEndpointInHandle(endpointId),
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(txRes.ok).toBe(true);
+    const refNodes = Array.from(mockStore.nodes.values()).filter((n) => n.type === "transformer_ref");
+    expect(refNodes).toHaveLength(1);
+
+    // Kafka topic + producer + consumer
+    const kafkaRes = parseToolResult(
+      await upsertKafkaAndEventsTool.invoke(
+        {
+          label: "Order Events",
+          topics: [{ name: "order.created", fields: [{ name: "orderId", type: "string" }] }],
+          producers: [{ serviceNodeId: serviceId, endpointId, topicName: "order.created" }],
+          consumers: [{ serviceNodeId: serviceId, topicName: "order.created" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(kafkaRes.ok).toBe(true);
+    expect((kafkaRes.producerEventIds as string[]).length).toBe(1);
+    expect((kafkaRes.consumerEventIds as string[]).length).toBe(1);
+
+    const kafkaEdges = Array.from(mockStore.edges.values()).filter((e) => e.type === "message");
+    expect(kafkaEdges).toHaveLength(2);
+    expect(kafkaEdges.some((e) => String(e.targetHandle).startsWith("topics:in:"))).toBe(true);
+    expect(kafkaEdges.some((e) => String(e.sourceHandle).startsWith("topics:out:"))).toBe(true);
+
+    // LangGraph agent wired into endpoint
+    const lgRes = parseToolResult(
+      await upsertLangGraphAgentTool.invoke(
+        {
+          label: "FraudReviewer",
+          provider: "groq",
+          outputChannels: [{ name: "verdict", type: "sse" }],
+          wireToService: { serviceNodeId: serviceId, endpointId },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(lgRes.ok).toBe(true);
+    expect(
+      Array.from(mockStore.edges.values()).some(
+        (e) =>
+          e.source === lgRes.nodeId &&
+          e.sourceHandle === LANGGRAPH_OUT_HANDLE &&
+          e.target === serviceId &&
+          e.targetHandle === getEndpointInHandle(endpointId),
+      ),
+    ).toBe(true);
+
+    const summary = String(await inspectCanvasGraphTool.invoke({}, RUN_CONFIG));
+    expect(summary).toContain("Orders Service");
+    expect(summary).toContain("POST /api/orders");
+    expect(summary).toContain("Order Events");
+    expect(summary).toContain("FraudReviewer");
+    expect(summary).toContain("transformer_ref");
+
+    // Verify helper exports remain clean
+    expect(getPublishedEventOutHandle("ev_1")).toBe("publishedEvents-out-ev_1");
+    expect(getConsumedEventInHandle("ev_2")).toBe("consumedEvents-in-ev_2");
+    expect(getMessagingResourceInHandle("topics", "t1")).toBe("topics:in:t1");
+    expect(getMessagingResourceOutHandle("topics", "t1")).toBe("topics:out:t1");
+    expect(getWebPageActionOutHandle("act_1")).toBe("events-act_1");
+    expect(getSectionStateInHandle("sec_1", "st_1")).toBe("section-state-in-sec_1-st_1");
+    expect(WEB_PAGE_IN_HANDLE).toBe("page-in");
+  });
+});

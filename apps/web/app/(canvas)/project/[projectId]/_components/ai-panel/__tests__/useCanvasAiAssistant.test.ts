@@ -1,0 +1,520 @@
+import { describe, expect, it } from "vitest";
+import type { BackendEdge, BackendNode } from "@/types/canvas";
+import { serializeBackendCanvasForAI } from "../serializeCanvasForAI";
+import {
+  isPlanApprovalPrompt,
+  parseAssistantMessageSegments,
+} from "../aiMessageUtils";
+import {
+  extractPageSpecsFromCanvasNodes,
+  normalizeRouteInput,
+  parseRequirementsModel,
+  serializeRequirementsModel,
+  togglePageAccessLevel,
+} from "../requirementsUtils";
+
+describe("serializeBackendCanvasForAI", () => {
+  it("serializes modern Cluster 1-5 GraphView nodes, handles, and normalized endpoints", () => {
+    const output = serializeBackendCanvasForAI(
+      [
+        {
+          id: "webapp_1",
+          type: "webApp",
+          data: {
+            label: "Portal",
+            authMode: "better_auth",
+            authNodeId: "auth_1",
+            zones: [
+              { id: "public", name: "Public", accessType: "public" },
+              { id: "private", name: "Private", handleId: "private-in", accessType: "protected" },
+            ],
+          },
+        },
+        {
+          id: "page_1",
+          type: "webPage",
+          data: {
+            label: "Dashboard",
+            compiledRoute: "/dashboard",
+            zoneId: "private",
+            isLayout: false,
+            sections: [
+              {
+                id: "sec_1",
+                name: "Orders",
+                stateObjects: [{ id: "st_1", name: "orders", type: "Order[]" }],
+                actions: [{ id: "act_1", name: "loadOrders", event: "onMount" }],
+              },
+            ],
+          },
+        },
+        {
+          id: "pay_1",
+          type: "payments",
+          data: { label: "Creem", provider: "creem" },
+        },
+        {
+          id: "store_1",
+          type: "state_store",
+          data: {
+            label: "Cart",
+            storeName: "useCartStore",
+            fields: [{ id: "f_1", name: "items", type: "string[]" }],
+          },
+        },
+        {
+          id: "svc_1",
+          type: "service",
+          data: { label: "Orders API" },
+        },
+        {
+          id: "kafka_1",
+          type: "kafka",
+          data: {
+            label: "Events",
+            topics: [{ id: "t_1", name: "order.created" }],
+          },
+        },
+      ],
+      [
+        {
+          source: "webapp_1",
+          target: "page_1",
+          type: "connection",
+          sourceHandle: "private-in",
+          targetHandle: "page-in",
+        },
+      ],
+      {
+        endpoints: [
+          {
+            id: "ep_1",
+            nodeId: "svc_1",
+            type: "POST",
+            name: "/api/orders",
+          },
+        ],
+        events: [
+          {
+            id: "ev_1",
+            nodeId: "svc_1",
+            variant: "publish",
+            name: "order.created",
+          },
+        ],
+      },
+    );
+
+    expect(output).toContain(`handle="public-in"`);
+    expect(output).toContain(`handle="private-in"`);
+    expect(output).toContain(`in="section-state-in-sec_1-st_1"`);
+    expect(output).toContain(`out="events-act_1"`);
+    expect(output).toContain(`in="pageload-in-act_1"`);
+    expect(output).toContain("injects-plugin-out");
+    expect(output).toContain(`in="store-field-in-f_1", out="store-field-out-f_1"`);
+    expect(output).toContain(`POST /api/orders id=ep_1 sourceHandle="endpoint-out-ep_1" targetHandle="endpoint-in-ep_1"`);
+    expect(output).toContain(`in="topics:in:t_1", out="topics:out:t_1"`);
+  });
+
+  it("serializes auth node providers when stored as CanvasAuthNodeData object", () => {
+    const output = serializeBackendCanvasForAI(
+      [
+        {
+          id: "auth_1",
+          type: "auth",
+          data: {
+            label: "Auth Service",
+            providers: {
+              emailPassword: { enabled: true },
+              magicLink: true,
+              passkey: false,
+              oauth: [
+                { provider: "google", enabled: true },
+                { provider: "github", enabled: false },
+              ],
+            },
+          },
+        },
+      ],
+      [],
+    );
+
+    expect(output).toContain("providers=[emailPassword, magicLink, google]");
+    expect(output).not.toContain("github");
+  });
+});
+
+describe("aiMessageUtils", () => {
+  it("groups consecutive tool-call markdown lines into structured tool blocks without altering prose", () => {
+    const content = [
+      "Building your architecture now.",
+      "",
+      "*🔧 Tool used: `upsert_auth_node`*Auth Server: BetterAuth",
+      "*🔧 Tool used: `upsert_web_app`*WebApp: SaaS Portal",
+      "*🔧 Tool used: `upsert_web_page`*WebPage: Dashboard (/dashboard)",
+      "",
+      "Ready! Let me know if you want to approve and proceed to stage 2.",
+    ].join("\n");
+
+    const segments = parseAssistantMessageSegments(content);
+    expect(segments).toHaveLength(3);
+    expect(segments[0]).toEqual({ kind: "text", content: "Building your architecture now." });
+    expect(segments[1]).toEqual({
+      kind: "tools",
+      items: [
+        { name: "upsert_auth_node", summary: "Auth Server: BetterAuth", category: "auth" },
+        { name: "upsert_web_app", summary: "WebApp: SaaS Portal", category: "gateway" },
+        { name: "upsert_web_page", summary: "WebPage: Dashboard (/dashboard)", category: "gateway" },
+      ],
+    });
+    expect(segments[2]).toEqual({
+      kind: "text",
+      content: "Ready! Let me know if you want to approve and proceed to stage 2.",
+    });
+    expect(isPlanApprovalPrompt(content)).toBe(true);
+    expect(isPlanApprovalPrompt("Added PostgreSQL orders table.")).toBe(false);
+  });
+});
+
+describe("requirementsUtils", () => {
+  it("parses and serializes developer Page cards with role/org/payment gates and Scale NFRs cleanly", () => {
+    const model = parseRequirementsModel({
+      functional: [
+        "[Page / | Landing | public] Hero banner and pricing preview",
+        "[Page /admin | Admin Panel | role-gated: admin, support] Review audit logs",
+        "[Page /team | Team Workspace | org-gated: owner, admin] Manage org members",
+        "[Page /pro | Pro Reports | payment-gated: pro, enterprise] Export analytics",
+        "[Page /enterprise | Enterprise Console | private + role-gated: admin + org-gated: owner + payment-gated: enterprise] Manage enterprise org billing",
+        "Legacy behavior bullet",
+      ],
+      nonFunctional: ["Organizations / Multi-Tenant", "10k–100k DAU"],
+    });
+
+    expect(model.pages).toHaveLength(6);
+    expect(model.pages[0]?.route).toBe("/");
+    expect(model.pages[0]?.access).toEqual(["public"]);
+    expect(model.pages[1]?.access).toEqual(["role-gated"]);
+    expect(model.pages[1]?.roleTargets).toEqual(["admin", "support"]);
+    expect(model.pages[2]?.access).toEqual(["org-gated"]);
+    expect(model.pages[2]?.orgRoleTargets).toEqual(["owner", "admin"]);
+    expect(model.pages[3]?.access).toEqual(["payment-gated"]);
+    expect(model.pages[3]?.planTargets).toEqual(["pro", "enterprise"]);
+    expect(model.pages[4]?.access).toEqual([
+      "private",
+      "role-gated",
+      "org-gated",
+      "payment-gated",
+    ]);
+    expect(model.pages[4]?.roleTargets).toEqual(["admin"]);
+    expect(model.pages[4]?.orgRoleTargets).toEqual(["owner"]);
+    expect(model.pages[4]?.planTargets).toEqual(["enterprise"]);
+    expect(model.pages[5]?.route).toBe("/app");
+
+    const serialized = serializeRequirementsModel(model);
+    expect(serialized.functional).toEqual([
+      "[Page / | Landing | public] Hero banner and pricing preview",
+      "[Page /admin | Admin Panel | role-gated: admin, support] Review audit logs",
+      "[Page /team | Team Workspace | org-gated: owner, admin] Manage org members",
+      "[Page /pro | Pro Reports | payment-gated: pro, enterprise] Export analytics",
+      "[Page /enterprise | Enterprise Console | private + role-gated: admin + org-gated: owner + payment-gated: enterprise] Manage enterprise org billing",
+      "[Page /app | Core App | private] Legacy behavior bullet",
+    ]);
+    expect(serialized.nonFunctional).toEqual(["Organizations / Multi-Tenant", "10k–100k DAU"]);
+
+    expect(togglePageAccessLevel(["public"], "private")).toEqual(["private"]);
+    expect(togglePageAccessLevel(["private"], "payment-gated")).toEqual([
+      "private",
+      "payment-gated",
+    ]);
+    expect(togglePageAccessLevel(["private", "payment-gated"], "public")).toEqual([
+      "public",
+    ]);
+    expect(togglePageAccessLevel(["private"], "private")).toEqual(["public"]);
+  });
+
+  it("extracts page specs including roles, org roles, and plans from GraphView webPage nodes", () => {
+    const nodes: BackendNode[] = [
+      {
+        id: "layout_1",
+        type: "webPage",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a0",
+        data: { label: "layout", isLayout: true, route: "/dashboard" },
+      },
+      {
+        id: "page_1",
+        type: "webPage",
+        position: { x: 100, y: 0 },
+        fractionalIndex: "a1",
+        data: {
+          label: "Orders",
+          route: "/orders",
+          accessType: "role-gated",
+          allowedRoles: ["admin", "ops"],
+          sections: [
+            {
+              id: "sec_1",
+              name: "Orders Table",
+              renderMode: "client",
+              loadStrategy: "eager",
+              stateObjects: [],
+              componentBindings: [],
+              actions: [
+                {
+                  id: "act_1",
+                  name: "loadOrders",
+                  event: "onMount",
+                  actionSteps: [],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ];
+
+    const specs = extractPageSpecsFromCanvasNodes(nodes);
+    expect(specs).toHaveLength(1);
+    expect(specs[0]?.route).toBe("/orders");
+    expect(specs[0]?.access).toEqual(["role-gated"]);
+    expect(specs[0]?.roleTargets).toEqual(["admin", "ops"]);
+    expect(specs[0]?.features).toEqual(["Orders Table: loadOrders"]);
+  });
+
+  it("normalizes page routes with spaces into kebab-case slugs", () => {
+    expect(normalizeRouteInput("demo page")).toBe("/demo-page");
+    expect(normalizeRouteInput("/Demo   Page")).toBe("/demo-page");
+    expect(normalizeRouteInput("admin / user roles")).toBe("/admin/user-roles");
+    expect(normalizeRouteInput("/orders/[orderId]")).toBe("/orders/[orderId]");
+    expect(normalizeRouteInput("/")).toBe("/");
+
+    const parsed = parseRequirementsModel({
+      functional: ["[Page /demo page | Demo Page | public] Shows product preview"],
+      nonFunctional: [],
+    });
+    expect(parsed.pages[0]?.route).toBe("/demo-page");
+  });
+
+  it("extracts legacy label-based routes, skips layout nodes, and infers private access from zone edges", () => {
+    const nodes: BackendNode[] = [
+      {
+        id: "webapp_1",
+        type: "webApp",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a0",
+        data: { label: "web" },
+      },
+      {
+        id: "layout_legacy",
+        type: "webPage",
+        position: { x: 100, y: 0 },
+        fractionalIndex: "a1",
+        data: { label: "layout" },
+      },
+      {
+        id: "login_page",
+        type: "webPage",
+        position: { x: 100, y: 100 },
+        fractionalIndex: "a2",
+        data: { label: "/login" },
+      },
+      {
+        id: "new_page",
+        type: "webPage",
+        position: { x: 100, y: 200 },
+        fractionalIndex: "a3",
+        data: { label: "/new", route: "/new" },
+      },
+    ];
+    const edges: BackendEdge[] = [
+      {
+        id: "e_pub",
+        type: "connection",
+        fractionalIndex: "a0",
+        source: "webapp_1",
+        target: "login_page",
+        sourceHandle: "public-in",
+        targetHandle: "page-in",
+      },
+      {
+        id: "e_priv",
+        type: "connection",
+        fractionalIndex: "a1",
+        source: "webapp_1",
+        target: "new_page",
+        sourceHandle: "private-in",
+        targetHandle: "page-in",
+      },
+    ];
+
+    const specs = extractPageSpecsFromCanvasNodes(nodes, edges);
+    expect(specs.map((s) => ({ route: s.route, name: s.name, access: s.access }))).toEqual([
+      { route: "/login", name: "Login", access: ["public"] },
+      { route: "/new", name: "New", access: ["private"] },
+    ]);
+  });
+
+  it("extracts access policies and role/org/plan targets from WebApp zone rule conditions & nested zones", () => {
+    const nodes: BackendNode[] = [
+      {
+        id: "webapp_zones",
+        type: "webApp",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a0",
+        data: {
+          label: "web",
+          zones: [
+            {
+              id: "zone-public",
+              name: "Public Section",
+              handleId: "public-in",
+              accessType: "public",
+            },
+            {
+              id: "zone-org",
+              name: "Org Workspace",
+              handleId: "zone-org-in",
+              accessType: "protected",
+              rule: {
+                id: "r1",
+                scope: "zone",
+                conditions: {
+                  kind: "leaf",
+                  condition: { type: "orgRole", op: "in", values: ["owner", "admin"] },
+                },
+                redirects: { default: "/login" },
+              },
+            },
+            {
+              id: "zone-pro",
+              parentId: "zone-org",
+              name: "Billing Tier",
+              handleId: "zone-pro-in",
+              accessType: "protected",
+              rule: {
+                id: "r2",
+                scope: "zone",
+                conditions: {
+                  kind: "leaf",
+                  condition: { type: "plan", op: "in", values: ["pro", "enterprise"] },
+                },
+                redirects: { default: "/pricing" },
+              },
+            },
+            {
+              id: "zone-admin",
+              name: "Admin Section",
+              handleId: "zone-admin-in",
+              accessType: "protected",
+              rule: {
+                id: "r3",
+                scope: "zone",
+                conditions: {
+                  kind: "leaf",
+                  condition: {
+                    type: "customClaim",
+                    key: "role",
+                    op: "in",
+                    values: ["admin", "moderator"],
+                  },
+                },
+                redirects: { default: "/unauthorized" },
+              },
+            },
+          ],
+        },
+      },
+      {
+        id: "org_page",
+        type: "webPage",
+        position: { x: 200, y: 0 },
+        fractionalIndex: "a1",
+        data: { label: "/members", accessType: "public" },
+      },
+      {
+        id: "pro_page",
+        type: "webPage",
+        position: { x: 200, y: 100 },
+        fractionalIndex: "a2",
+        data: { label: "/analytics", zoneId: "zone-pro" },
+      },
+      {
+        id: "admin_page",
+        type: "webPage",
+        position: { x: 200, y: 200 },
+        fractionalIndex: "a3",
+        data: { label: "/moderation", zoneId: "zone-admin" },
+      },
+    ];
+    const edges: BackendEdge[] = [
+      {
+        id: "e_org",
+        type: "connection",
+        fractionalIndex: "a0",
+        source: "webapp_zones",
+        target: "org_page",
+        sourceHandle: "zone-org-in",
+        targetHandle: "page-in",
+      },
+    ];
+
+    const specs = extractPageSpecsFromCanvasNodes(nodes, edges);
+    expect(specs).toHaveLength(3);
+    expect(specs[0]?.route).toBe("/members");
+    expect(specs[0]?.access).toEqual(["org-gated"]);
+    expect(specs[0]?.orgRoleTargets).toEqual(["owner", "admin"]);
+    expect(specs[1]?.route).toBe("/analytics");
+    expect(specs[1]?.access).toEqual(["org-gated", "payment-gated"]);
+    expect(specs[1]?.orgRoleTargets).toEqual(["owner", "admin"]);
+    expect(specs[1]?.planTargets).toEqual(["pro", "enterprise"]);
+    expect(specs[2]?.route).toBe("/moderation");
+    expect(specs[2]?.access).toEqual(["role-gated"]);
+    expect(specs[2]?.roleTargets).toEqual(["admin", "moderator"]);
+  });
+
+  it("parses and serializes external clients and webhook consumers", () => {
+    const parsed = parseRequirementsModel({
+      functional: [
+        "[Page / | Landing | public] View product overview",
+        "[Client cli | Admin CLI] Authenticate with API key",
+        "[Client cli | Admin CLI] Export audit logs",
+        "[Webhook stripe | Billing Events] payment.succeeded, subscription.cancelled",
+        "[Webhook github | Repo Sync] push, pull_request",
+      ],
+      nonFunctional: ["~1k DAU (MVP)"],
+    });
+
+    expect(parsed.pages).toHaveLength(1);
+    expect(parsed.clients).toEqual([
+      {
+        id: "req-client-cli::admin cli",
+        clientType: "cli",
+        name: "Admin CLI",
+        capabilities: ["Authenticate with API key", "Export audit logs"],
+      },
+    ]);
+    expect(parsed.webhooks).toEqual([
+      {
+        id: "req-webhook-stripe::billing events",
+        platform: "stripe",
+        name: "Billing Events",
+        events: ["payment.succeeded", "subscription.cancelled"],
+      },
+      {
+        id: "req-webhook-github::repo sync",
+        platform: "github",
+        name: "Repo Sync",
+        events: ["push", "pull_request"],
+      },
+    ]);
+
+    const serialized = serializeRequirementsModel(parsed);
+    expect(serialized.functional).toEqual([
+      "[Page / | Landing | public] View product overview",
+      "[Client cli | Admin CLI] Authenticate with API key",
+      "[Client cli | Admin CLI] Export audit logs",
+      "[Webhook stripe | Billing Events] payment.succeeded, subscription.cancelled",
+      "[Webhook github | Repo Sync] push, pull_request",
+    ]);
+  });
+});
