@@ -101,7 +101,7 @@ export function WebPageHeaderSection({
             className="h-8 text-sm font-semibold tracking-tight text-foreground bg-background font-mono flex-1"
             placeholder={isLayout ? "layout" : "/c/[id]"}
             value={routeBuffer.value}
-            onChange={(e) => routeBuffer.onChange(e.target.value)}
+            onChange={(e) => routeBuffer.onChange(e.target.value.replace(/\s+/g, "-"))}
             onBlur={routeBuffer.flush}
             disabled={isLayout}
           />

@@ -45,7 +45,7 @@ ${conversation}
 Return the FULL updated requirements as JSON only:
 { "functional": string[], "nonFunctional": string[], "assumptions": string[] }
 Keep "functional" focused on user-facing pages/screens and user behavior (NOT backend servers, databases, or caches):
-- Format each entry as: "[Page /route | Page Name | public|private|role-gated: role1, role2|org-gated: owner, member|payment-gated: pro] Should be able to <what users do on this page>"
+- Format each entry as: "[Page /route | Page Name | public OR one or more '+'-joined gates: private + role-gated: role1, role2 + org-gated: owner, member + payment-gated: pro] Should be able to <what users do on this page>"
 Put scale, user count, latency, concurrency, realtime targets, and whether multi-tenant organizations / RBAC / paid subscriptions apply in "nonFunctional".
 Keep everything from the existing requirements that is still valid — do not drop items the
 user didn't contradict. Add whatever new functional/non-functional needs or assumptions the

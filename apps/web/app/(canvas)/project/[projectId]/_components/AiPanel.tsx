@@ -221,6 +221,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             activePhase={activePhase}
             priorPhases={priorPhases}
             nodes={nodes}
+            edges={edges}
             isSaving={isSavingSpecs}
             isLoadingChat={isLoading}
             onSaveRequirements={saveRequirements}

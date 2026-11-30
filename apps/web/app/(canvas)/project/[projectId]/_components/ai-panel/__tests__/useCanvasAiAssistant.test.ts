@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { BackendNode } from "@/types/canvas";
+import type { BackendEdge, BackendNode } from "@/types/canvas";
 import { serializeBackendCanvasForAI } from "../serializeCanvasForAI";
 import {
   isPlanApprovalPrompt,
@@ -7,8 +7,10 @@ import {
 } from "../aiMessageUtils";
 import {
   extractPageSpecsFromCanvasNodes,
+  normalizeRouteInput,
   parseRequirementsModel,
   serializeRequirementsModel,
+  togglePageAccessLevel,
 } from "../requirementsUtils";
 
 describe("serializeBackendCanvasForAI", () => {
@@ -155,20 +157,31 @@ describe("requirementsUtils", () => {
         "[Page /admin | Admin Panel | role-gated: admin, support] Review audit logs",
         "[Page /team | Team Workspace | org-gated: owner, admin] Manage org members",
         "[Page /pro | Pro Reports | payment-gated: pro, enterprise] Export analytics",
+        "[Page /enterprise | Enterprise Console | private + role-gated: admin + org-gated: owner + payment-gated: enterprise] Manage enterprise org billing",
         "Legacy behavior bullet",
       ],
       nonFunctional: ["Organizations / Multi-Tenant", "10k–100k DAU"],
     });
 
-    expect(model.pages).toHaveLength(5);
+    expect(model.pages).toHaveLength(6);
     expect(model.pages[0]?.route).toBe("/");
-    expect(model.pages[1]?.access).toBe("role-gated");
-    expect(model.pages[1]?.accessTargets).toEqual(["admin", "support"]);
-    expect(model.pages[2]?.access).toBe("org-gated");
-    expect(model.pages[2]?.accessTargets).toEqual(["owner", "admin"]);
-    expect(model.pages[3]?.access).toBe("payment-gated");
-    expect(model.pages[3]?.accessTargets).toEqual(["pro", "enterprise"]);
-    expect(model.pages[4]?.route).toBe("/app");
+    expect(model.pages[0]?.access).toEqual(["public"]);
+    expect(model.pages[1]?.access).toEqual(["role-gated"]);
+    expect(model.pages[1]?.roleTargets).toEqual(["admin", "support"]);
+    expect(model.pages[2]?.access).toEqual(["org-gated"]);
+    expect(model.pages[2]?.orgRoleTargets).toEqual(["owner", "admin"]);
+    expect(model.pages[3]?.access).toEqual(["payment-gated"]);
+    expect(model.pages[3]?.planTargets).toEqual(["pro", "enterprise"]);
+    expect(model.pages[4]?.access).toEqual([
+      "private",
+      "role-gated",
+      "org-gated",
+      "payment-gated",
+    ]);
+    expect(model.pages[4]?.roleTargets).toEqual(["admin"]);
+    expect(model.pages[4]?.orgRoleTargets).toEqual(["owner"]);
+    expect(model.pages[4]?.planTargets).toEqual(["enterprise"]);
+    expect(model.pages[5]?.route).toBe("/app");
 
     const serialized = serializeRequirementsModel(model);
     expect(serialized.functional).toEqual([
@@ -176,9 +189,20 @@ describe("requirementsUtils", () => {
       "[Page /admin | Admin Panel | role-gated: admin, support] Review audit logs",
       "[Page /team | Team Workspace | org-gated: owner, admin] Manage org members",
       "[Page /pro | Pro Reports | payment-gated: pro, enterprise] Export analytics",
+      "[Page /enterprise | Enterprise Console | private + role-gated: admin + org-gated: owner + payment-gated: enterprise] Manage enterprise org billing",
       "[Page /app | Core App | private] Legacy behavior bullet",
     ]);
     expect(serialized.nonFunctional).toEqual(["Organizations / Multi-Tenant", "10k–100k DAU"]);
+
+    expect(togglePageAccessLevel(["public"], "private")).toEqual(["private"]);
+    expect(togglePageAccessLevel(["private"], "payment-gated")).toEqual([
+      "private",
+      "payment-gated",
+    ]);
+    expect(togglePageAccessLevel(["private", "payment-gated"], "public")).toEqual([
+      "public",
+    ]);
+    expect(togglePageAccessLevel(["private"], "private")).toEqual(["public"]);
   });
 
   it("extracts page specs including roles, org roles, and plans from GraphView webPage nodes", () => {
@@ -225,8 +249,199 @@ describe("requirementsUtils", () => {
     const specs = extractPageSpecsFromCanvasNodes(nodes);
     expect(specs).toHaveLength(1);
     expect(specs[0]?.route).toBe("/orders");
-    expect(specs[0]?.access).toBe("role-gated");
-    expect(specs[0]?.accessTargets).toEqual(["admin", "ops"]);
+    expect(specs[0]?.access).toEqual(["role-gated"]);
+    expect(specs[0]?.roleTargets).toEqual(["admin", "ops"]);
     expect(specs[0]?.features).toEqual(["Orders Table: loadOrders"]);
+  });
+
+  it("normalizes page routes with spaces into kebab-case slugs", () => {
+    expect(normalizeRouteInput("demo page")).toBe("/demo-page");
+    expect(normalizeRouteInput("/Demo   Page")).toBe("/demo-page");
+    expect(normalizeRouteInput("admin / user roles")).toBe("/admin/user-roles");
+    expect(normalizeRouteInput("/orders/[orderId]")).toBe("/orders/[orderId]");
+    expect(normalizeRouteInput("/")).toBe("/");
+
+    const parsed = parseRequirementsModel({
+      functional: ["[Page /demo page | Demo Page | public] Shows product preview"],
+      nonFunctional: [],
+    });
+    expect(parsed.pages[0]?.route).toBe("/demo-page");
+  });
+
+  it("extracts legacy label-based routes, skips layout nodes, and infers private access from zone edges", () => {
+    const nodes: BackendNode[] = [
+      {
+        id: "webapp_1",
+        type: "webApp",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a0",
+        data: { label: "web" },
+      },
+      {
+        id: "layout_legacy",
+        type: "webPage",
+        position: { x: 100, y: 0 },
+        fractionalIndex: "a1",
+        data: { label: "layout" },
+      },
+      {
+        id: "login_page",
+        type: "webPage",
+        position: { x: 100, y: 100 },
+        fractionalIndex: "a2",
+        data: { label: "/login" },
+      },
+      {
+        id: "new_page",
+        type: "webPage",
+        position: { x: 100, y: 200 },
+        fractionalIndex: "a3",
+        data: { label: "/new", route: "/new" },
+      },
+    ];
+    const edges: BackendEdge[] = [
+      {
+        id: "e_pub",
+        type: "connection",
+        fractionalIndex: "a0",
+        source: "webapp_1",
+        target: "login_page",
+        sourceHandle: "public-in",
+        targetHandle: "page-in",
+      },
+      {
+        id: "e_priv",
+        type: "connection",
+        fractionalIndex: "a1",
+        source: "webapp_1",
+        target: "new_page",
+        sourceHandle: "private-in",
+        targetHandle: "page-in",
+      },
+    ];
+
+    const specs = extractPageSpecsFromCanvasNodes(nodes, edges);
+    expect(specs.map((s) => ({ route: s.route, name: s.name, access: s.access }))).toEqual([
+      { route: "/login", name: "Login", access: ["public"] },
+      { route: "/new", name: "New", access: ["private"] },
+    ]);
+  });
+
+  it("extracts access policies and role/org/plan targets from WebApp zone rule conditions & nested zones", () => {
+    const nodes: BackendNode[] = [
+      {
+        id: "webapp_zones",
+        type: "webApp",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a0",
+        data: {
+          label: "web",
+          zones: [
+            {
+              id: "zone-public",
+              name: "Public Section",
+              handleId: "public-in",
+              accessType: "public",
+            },
+            {
+              id: "zone-org",
+              name: "Org Workspace",
+              handleId: "zone-org-in",
+              accessType: "protected",
+              rule: {
+                id: "r1",
+                scope: "zone",
+                conditions: {
+                  kind: "leaf",
+                  condition: { type: "orgRole", op: "in", values: ["owner", "admin"] },
+                },
+                redirects: { default: "/login" },
+              },
+            },
+            {
+              id: "zone-pro",
+              parentId: "zone-org",
+              name: "Billing Tier",
+              handleId: "zone-pro-in",
+              accessType: "protected",
+              rule: {
+                id: "r2",
+                scope: "zone",
+                conditions: {
+                  kind: "leaf",
+                  condition: { type: "plan", op: "in", values: ["pro", "enterprise"] },
+                },
+                redirects: { default: "/pricing" },
+              },
+            },
+            {
+              id: "zone-admin",
+              name: "Admin Section",
+              handleId: "zone-admin-in",
+              accessType: "protected",
+              rule: {
+                id: "r3",
+                scope: "zone",
+                conditions: {
+                  kind: "leaf",
+                  condition: {
+                    type: "customClaim",
+                    key: "role",
+                    op: "in",
+                    values: ["admin", "moderator"],
+                  },
+                },
+                redirects: { default: "/unauthorized" },
+              },
+            },
+          ],
+        },
+      },
+      {
+        id: "org_page",
+        type: "webPage",
+        position: { x: 200, y: 0 },
+        fractionalIndex: "a1",
+        data: { label: "/members", accessType: "public" },
+      },
+      {
+        id: "pro_page",
+        type: "webPage",
+        position: { x: 200, y: 100 },
+        fractionalIndex: "a2",
+        data: { label: "/analytics", zoneId: "zone-pro" },
+      },
+      {
+        id: "admin_page",
+        type: "webPage",
+        position: { x: 200, y: 200 },
+        fractionalIndex: "a3",
+        data: { label: "/moderation", zoneId: "zone-admin" },
+      },
+    ];
+    const edges: BackendEdge[] = [
+      {
+        id: "e_org",
+        type: "connection",
+        fractionalIndex: "a0",
+        source: "webapp_zones",
+        target: "org_page",
+        sourceHandle: "zone-org-in",
+        targetHandle: "page-in",
+      },
+    ];
+
+    const specs = extractPageSpecsFromCanvasNodes(nodes, edges);
+    expect(specs).toHaveLength(3);
+    expect(specs[0]?.route).toBe("/members");
+    expect(specs[0]?.access).toEqual(["org-gated"]);
+    expect(specs[0]?.orgRoleTargets).toEqual(["owner", "admin"]);
+    expect(specs[1]?.route).toBe("/analytics");
+    expect(specs[1]?.access).toEqual(["org-gated", "payment-gated"]);
+    expect(specs[1]?.orgRoleTargets).toEqual(["owner", "admin"]);
+    expect(specs[1]?.planTargets).toEqual(["pro", "enterprise"]);
+    expect(specs[2]?.route).toBe("/moderation");
+    expect(specs[2]?.access).toEqual(["role-gated"]);
+    expect(specs[2]?.roleTargets).toEqual(["admin", "moderator"]);
   });
 });
