@@ -33,6 +33,7 @@ export const BACKEND_NODE_VECTOR_DB_REF = "vector_db_ref" as const;
 export const BACKEND_NODE_IDENTITY_PROVIDER = "identity_provider" as const;
 export const BACKEND_NODE_AUTH = "auth" as const;
 export const BACKEND_NODE_PAYMENTS = "payments" as const;
+export const BACKEND_NODE_EMAIL = "email" as const;
 export const BACKEND_NODE_LANGGRAPH = "langgraph" as const;
 export const BACKEND_NODE_LANGGRAPH_STEP = "langgraph_step" as const;
 export const BACKEND_NODE_PAGE_REF = "page_ref" as const;
@@ -110,6 +111,7 @@ export const BACKEND_NODE_TYPES = {
   IDENTITY_PROVIDER: BACKEND_NODE_IDENTITY_PROVIDER,
   AUTH: BACKEND_NODE_AUTH,
   PAYMENTS: BACKEND_NODE_PAYMENTS,
+  EMAIL: BACKEND_NODE_EMAIL,
   LANGGRAPH: BACKEND_NODE_LANGGRAPH,
   LANGGRAPH_STEP: BACKEND_NODE_LANGGRAPH_STEP,
   PAGE_REF: BACKEND_NODE_PAGE_REF,

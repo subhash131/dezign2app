@@ -19,6 +19,7 @@ import {
   HardDrive,
   Variable,
   ShieldCheck,
+  Mail,
 } from "lucide-react";
 import {
   StepType,
@@ -76,6 +77,11 @@ export const STEP_TYPE_META: Record<StepType, StepTypeMeta> = {
     label: "External API Call",
     icon: React.createElement(Globe, { size: 13 }),
     color: "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+  },
+  email_send: {
+    label: "Send Email (Resend)",
+    icon: React.createElement(Mail, { size: 13 }),
+    color: "text-sky-400 bg-sky-500/10 border-sky-500/30",
   },
   custom_code: {
     label: "Custom Code",
@@ -144,6 +150,7 @@ export const ADDABLE_STEP_TYPES: readonly StepType[] = [
   "kafka_publish",
   "service_call",
   "external_call",
+  "email_send",
   "condition",
   "try_catch",
   "switch",

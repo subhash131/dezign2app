@@ -21,6 +21,12 @@ export const AuthPluginsSection: React.FC<AuthConfigSectionProps> = ({
   const isPaymentsInjected = edges.some(
     (e) => e.target === nodeId && e.targetHandle === "payments-plugin-in",
   );
+  // Resend Email plugin injection check
+  const isEmailInjected =
+    Boolean(data.emailPlugin) ||
+    edges.some(
+      (e) => e.target === nodeId && e.targetHandle === "email-plugin-in",
+    );
 
   const togglePlugin = (plugin: string) => {
     const next = enabledPlugins.includes(plugin)
@@ -49,11 +55,18 @@ export const AuthPluginsSection: React.FC<AuthConfigSectionProps> = ({
         <div className="flex flex-col gap-4 pt-2">
           <div className="flex items-center justify-between">
             <Label className="text-xs font-semibold">Enabled Plugins List</Label>
-            {isPaymentsInjected && (
-              <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-medium">
-                + Creem Plugin Injected
-              </span>
-            )}
+            <div className="flex items-center gap-1.5">
+              {isPaymentsInjected && (
+                <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-medium">
+                  + Creem Plugin Injected
+                </span>
+              )}
+              {isEmailInjected && (
+                <span className="text-[10px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30 font-medium">
+                  + Resend Email Wired
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2 bg-background/50 p-3 rounded-lg border border-border/40">

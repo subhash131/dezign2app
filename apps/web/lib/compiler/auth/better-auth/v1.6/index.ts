@@ -42,6 +42,26 @@ export function compileBetterAuthV16(
       )
     : _allNodes.find((n) => n.type === "payments" && _allNodes.filter((x) => x.type === "auth").length <= 1);
 
+  // Check if Email (Resend) node is wired to this AuthNode
+  const emailEdge = _allEdges.find(
+    (e) =>
+      (e.target === node.id && (e.targetHandle === "email-plugin-in" || e.targetHandle === "auth-in")) ||
+      (e.source === node.id && e.sourceHandle === "email-plugin-in")
+  );
+  const connectedEmailNode = emailEdge
+    ? _allNodes.find(
+        (n) => n.id === (emailEdge.target === node.id ? emailEdge.source : emailEdge.target) && n.type === "email"
+      )
+    : _allNodes.find(
+        (n) =>
+          n.type === "email" &&
+          _allEdges.some(
+            (e) =>
+              (e.source === n.id && e.target === node.id) ||
+              (e.target === n.id && e.source === node.id)
+          )
+      );
+
   // Resolve connected DB node if any to infer dbAdapter
   const connectedDbEdge = _allEdges.find(
     (e) =>
@@ -106,6 +126,24 @@ export function compileBetterAuthV16(
         }
       : undefined);
 
+  const resolvedEmailPlugin =
+    rawData.emailPlugin ||
+    (connectedEmailNode
+      ? {
+          provider: "resend" as const,
+          apiKeyEnv: connectedEmailNode.data?.apiKeyEnv || "RESEND_API_KEY",
+          fromEmailEnv: connectedEmailNode.data?.fromEmailEnv || "EMAIL_FROM",
+          defaultFromEmail:
+            connectedEmailNode.data?.defaultFromEmail || "Acme <onboarding@resend.dev>",
+          flows: {
+            verification: connectedEmailNode.data?.authFlows?.verification !== false,
+            passwordReset: connectedEmailNode.data?.authFlows?.passwordReset !== false,
+            magicLink: connectedEmailNode.data?.authFlows?.magicLink !== false,
+            orgInvitation: connectedEmailNode.data?.authFlows?.orgInvitation !== false,
+          },
+        }
+      : undefined);
+
   const data: BetterAuthV16NodeData = {
     ...rawData,
     dbAdapter: resolvedDbAdapter,
@@ -114,6 +152,7 @@ export function compileBetterAuthV16(
     validateSchema: rawData.validateSchema ?? false,
     ...(resolvedRedisPackageName ? { redisPackageName: resolvedRedisPackageName } : {}),
     paymentsPlugin: resolvedPaymentsPlugin,
+    emailPlugin: resolvedEmailPlugin,
   };
 
   const enabledPlugins = data.plugins || ["bearer", "admin", "organization", "jwt"];

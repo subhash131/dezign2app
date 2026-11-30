@@ -22,6 +22,8 @@ import {
   apiGatewayDataSchema,
   loadBalancerDataSchema,
   webhookDataSchema,
+  paymentsDataSchema,
+  emailDataSchema,
 } from "./gateway";
 import { authDataSchema } from "./auth";
 import {
@@ -81,6 +83,8 @@ export const nodeDataSchemas: Record<string, z.ZodSchema> = {
   vector_db_ref: vectorDbRefDataSchema,
   identity_provider: identityProviderDataSchema,
   auth: authDataSchema,
+  payments: paymentsDataSchema,
+  email: emailDataSchema,
   langgraph: langgraphDataSchema,
   langgraph_step: langgraphStepDataSchema,
   transformer: transformerNodeDataSchema,

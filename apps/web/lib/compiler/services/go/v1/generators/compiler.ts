@@ -11,6 +11,7 @@ import { generateRoutes } from "./routeGenerator";
 import { generateCoreFiles } from "./coreGenerator";
 import { generateManifestFiles } from "./manifestGenerators";
 import { injectGoPaymentsFiles } from "../../../../generators/servicePaymentsGenerator";
+import { injectGoEmailFiles } from "../../../../generators/serviceEmailGenerator";
 
 /**
  * Compiles a Service Node into a high-performance Go (Gin) microservice application
@@ -125,6 +126,9 @@ export function compileGoV1Service(
 
   // 5. Creem.io payments integration (when wired directly to this service)
   injectGoPaymentsFiles(files, node, allNodes, allEdges);
+
+  // 6. Resend email & inbound webhook integration (when wired directly to this service)
+  injectGoEmailFiles(files, node, allNodes, allEdges);
 
   return {
     serviceId: node.id,

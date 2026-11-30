@@ -68,6 +68,14 @@ export const AuthNode = ({
   const isPaymentsPluginInjected = edges.some(
     (e) => e.target === id && e.targetHandle === "payments-plugin-in",
   );
+  // Check if Email (Resend) node is connected via email-plugin-in handle
+  const isEmailPluginInjected =
+    Boolean(data.emailPlugin) ||
+    edges.some(
+      (e) =>
+        (e.target === id && e.targetHandle === "email-plugin-in") ||
+        (e.source === id && e.sourceHandle === "email-plugin-in"),
+    );
 
   const enabledPlugins = data.plugins || ["bearer", "admin", "organization", "jwt"];
   const isJwksEnabled = enabledPlugins.includes("jwt");
@@ -152,6 +160,20 @@ export const AuthNode = ({
         )}
         style={{ top: "18px" }}
         title="Connect Creem Payments node to inject plugin"
+      />
+
+      {/* Target input handle from Email (Resend) node */}
+      <Handle
+        type="target"
+        position={Position.Left}
+        id="email-plugin-in"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+          "!bg-sky-500 rounded-full border-2 border-background",
+        )}
+        style={{ top: "36px" }}
+        title="Connect Resend Email node to wire verification, reset password, magic link & invite emails"
       />
 
       {/* Target input handle for standard request input */}
@@ -245,6 +267,11 @@ export const AuthNode = ({
             {isPaymentsPluginInjected && (
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-medium">
                 + Creem Plugin
+              </span>
+            )}
+            {isEmailPluginInjected && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30 font-medium">
+                + Resend Email
               </span>
             )}
           </div>

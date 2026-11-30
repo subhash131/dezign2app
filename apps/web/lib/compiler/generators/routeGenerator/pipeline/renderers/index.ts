@@ -8,6 +8,7 @@ export * from "./compileRedisBindingSorter";
 export * from "./compileTransformStep";
 export * from "./compileAsyncOperationStep";
 export * from "./compileExternalCallStep";
+export * from "./compileEmailSendStep";
 export * from "./compileKafkaPublishStep";
 export * from "./compileCustomCodeStep";
 export * from "./compileControlFlowStep";

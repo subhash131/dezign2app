@@ -7,6 +7,7 @@ import { generateServerAndTestFiles } from "./serverAndTestGenerators";
 import { generateManifestFiles } from "./manifestGenerators";
 import { compileAuthNode } from "./authGenerator";
 import { injectFastApiPaymentsFiles } from "../../../../generators/servicePaymentsGenerator";
+import { injectFastApiEmailFiles } from "../../../../generators/serviceEmailGenerator";
 
 export { compileAuthNode };
 
@@ -131,6 +132,9 @@ export function compileFastAPIService(
 
   // 8. Creem.io payments integration (when wired directly to this service)
   injectFastApiPaymentsFiles(files, node, allNodes, allEdges);
+
+  // 9. Resend email & inbound webhook integration (when wired directly to this service)
+  injectFastApiEmailFiles(files, node, allNodes, allEdges);
 
   return {
     serviceId: node.id,

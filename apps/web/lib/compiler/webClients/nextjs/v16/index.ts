@@ -39,6 +39,9 @@ import {
   generatePaymentsFilesAndDependencies,
 } from "./paymentsFileGenerator";
 import {
+  generateEmailFilesAndDependencies,
+} from "./emailFileGenerator";
+import {
   generatePageAndComponentFiles,
   ensureTransformerDependencies,
 } from "./pageFileGenerator";
@@ -722,6 +725,15 @@ export function compileNextjsV16WebClient(
     allNodes,
     allEdges,
     effectiveAppSlug,
+  });
+
+  // 4.6 Email & Mailbox (Resend) Client, Incoming Webhook & Mailbox Routes
+  generateEmailFilesAndDependencies({
+    files,
+    webAppNode,
+    authNode,
+    allNodes,
+    allEdges,
   });
 
   // 5. Database Dependencies (if database nodes exist on canvas)

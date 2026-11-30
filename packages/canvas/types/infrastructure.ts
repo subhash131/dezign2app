@@ -150,4 +150,16 @@ export interface CanvasAuthNodeData {
     enablePortal?: boolean;
     defaultSuccessUrl?: string;
   };
+  emailPlugin?: {
+    provider: "resend";
+    apiKeyEnv?: string;
+    fromEmailEnv?: string;
+    defaultFromEmail?: string;
+    flows?: {
+      verification?: boolean;
+      passwordReset?: boolean;
+      magicLink?: boolean;
+      orgInvitation?: boolean;
+    };
+  };
 }

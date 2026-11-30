@@ -77,6 +77,72 @@ export const paymentsDataSchema = baseNodeDataSchema
   .passthrough();
 export type PaymentsNodeData = z.infer<typeof paymentsDataSchema>;
 
+export const emailTemplateVariableSchema = z.object({
+  name: z.string(),
+  type: z.enum(["string", "number", "boolean"]),
+  required: z.boolean().optional(),
+  defaultValue: z.string().optional(),
+});
+
+export const emailTemplateConfigSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  subject: z.string(),
+  mode: z.enum(["html", "react"]).optional(),
+  html: z.string().optional(),
+  text: z.string().optional(),
+  variables: z.array(emailTemplateVariableSchema).optional(),
+});
+
+export const emailCapabilitiesSchema = z.object({
+  transactional: z.boolean().optional(),
+  batch: z.boolean().optional(),
+  reactEmail: z.boolean().optional(),
+  webhooks: z.boolean().optional(),
+  receiving: z.boolean().optional(),
+  mailbox: z.boolean().optional(),
+  attachments: z.boolean().optional(),
+  domains: z.boolean().optional(),
+});
+
+export const emailAuthFlowsSchema = z.object({
+  verification: z.boolean().optional(),
+  passwordReset: z.boolean().optional(),
+  magicLink: z.boolean().optional(),
+  orgInvitation: z.boolean().optional(),
+});
+
+export const emailMailboxConfigSchema = z.object({
+  receivingDomain: z.string().optional(),
+  receivingDomainEnv: z.string().optional(),
+  addresses: z.array(z.string()).optional(),
+  allowCatchAll: z.boolean().optional(),
+  autoSyncOnList: z.boolean().optional(),
+  archiveAttachmentsToStorage: z.boolean().optional(),
+  threadingMode: z.enum(["message_id", "subject"]).optional(),
+  generateInboxUi: z.boolean().optional(),
+});
+
+// --- Email (Resend) Node ---
+export const emailDataSchema = baseNodeDataSchema
+  .extend({
+    description: z.string().optional(),
+    provider: z.string().optional(),
+    apiKeyEnv: z.string().optional(),
+    fromEmailEnv: z.string().optional(),
+    defaultFromEmail: z.string().optional(),
+    replyTo: z.string().optional(),
+    webhookSecretEnv: z.string().optional(),
+    receivingDomainEnv: z.string().optional(),
+    capabilities: emailCapabilitiesSchema.optional(),
+    authFlows: emailAuthFlowsSchema.optional(),
+    mailboxConfig: emailMailboxConfigSchema.optional(),
+    templates: z.array(emailTemplateConfigSchema).optional(),
+    webhookEvents: z.array(z.string()).optional(),
+  })
+  .passthrough();
+export type EmailNodeData = z.infer<typeof emailDataSchema>;
+
 export const authRuleSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("jwt"),

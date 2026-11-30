@@ -13,6 +13,7 @@ import { generateServiceUnitTests } from "../../../generators/testGenerator";
 import { generateVerifyTokenHelper } from "../../../generators/auth-providers/better-auth/v1.6/generateRequireAuthMiddleware";
 import { resolveServiceAuthContext } from "../../../generators/routeGenerator/handlers/authResolver";
 import { injectExpressPaymentsFiles } from "../../../generators/servicePaymentsGenerator";
+import { injectExpressEmailFiles } from "../../../generators/serviceEmailGenerator";
 import type { PipelineStep } from "@workspace/canvas/types";
 
 function hasAuthVerifyInSteps(steps?: PipelineStep[]): boolean {
@@ -227,6 +228,9 @@ export function compileExpressV4Service(
 
   // Inject Creem.io billing files if a Payments node is wired directly to this Express service
   injectExpressPaymentsFiles(files, node, allNodes, allEdges);
+
+  // Inject Resend email & inbound webhook files if an Email node is wired or used by email_send
+  injectExpressEmailFiles(files, node, allNodes, allEdges);
 
   return {
     serviceId: node.id,

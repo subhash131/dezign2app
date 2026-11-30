@@ -15,6 +15,7 @@ import { StorageOperationStepSection } from "./StorageOperationStepSection";
 import { KafkaPublishStepSection } from "./KafkaPublishStepSection";
 import { ServiceCallStepSection } from "./ServiceCallStepSection";
 import { ExternalCallStepSection } from "./ExternalCallStepSection";
+import { EmailSendStepSection } from "./EmailSendStepSection";
 import { GenericFunctionRefSection } from "./GenericFunctionRefSection";
 import { CustomCodeSection } from "./CustomCodeSection";
 import { ArgumentBindingsSection } from "./ArgumentBindingsSection";
@@ -45,6 +46,7 @@ const HAS_OUTPUT_VAR_TYPES = new Set<StepType>([
   "kafka_publish",
   "service_call",
   "external_call",
+  "email_send",
   "custom_code",
   "langgraph_invoke",
 ]);
@@ -210,6 +212,8 @@ const StepRowComponent = ({
                           ? `serviceResponse${index + 1}`
                           : v === "external_call"
                           ? `externalResult${index + 1}`
+                          : v === "email_send"
+                          ? `emailResult${index + 1}`
                           : v === "condition"
                           ? `condition${index + 1}Result`
                           : v === "try_catch"
@@ -588,6 +592,21 @@ const StepRowComponent = ({
                     >
                       {argumentBindingsSection}
                     </ExternalCallStepSection>
+                  );
+                }
+
+                if (step.type === "email_send") {
+                  return (
+                    <EmailSendStepSection
+                      step={step}
+                      allNodes={allNodes}
+                      allEdges={allEdges}
+                      expectedArgs={expectedArgs}
+                      onChange={onChange}
+                      onAutoMapArguments={handleAutoMapArguments}
+                    >
+                      {argumentBindingsSection}
+                    </EmailSendStepSection>
                   );
                 }
 

@@ -191,6 +191,7 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
   const networkingNodes: BackendNode[] = [];
   const aiNodes: BackendNode[] = [];
   const paymentsNodes: BackendNode[] = [];
+  const emailNodes: BackendNode[] = [];
   const stateStoreNodes: BackendNode[] = [];
   const referenceNodes: BackendNode[] = [];
   const externalNodes: BackendNode[] = [];
@@ -249,6 +250,8 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
       aiNodes.push(node);
     } else if (node.type === "payments") {
       paymentsNodes.push(node);
+    } else if (node.type === "email") {
+      emailNodes.push(node);
     } else if (node.type === "state_store" || node.type === "hook" || node.type === "hook_ref") {
       stateStoreNodes.push(node);
     } else if (
@@ -283,6 +286,7 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
   if (storageNodes.length > 0) lines.push(`- **Storage & Bucket Nodes**: ${storageNodes.length}`);
   if (workerNodes.length > 0) lines.push(`- **Workers & Serverless**: ${workerNodes.length}`);
   if (paymentsNodes.length > 0) lines.push(`- **Payments Integrations**: ${paymentsNodes.length}`);
+  if (emailNodes.length > 0) lines.push(`- **Email & Mailbox Integrations (Resend)**: ${emailNodes.length}`);
   if (stateStoreNodes.length > 0) lines.push(`- **Client State Stores**: ${stateStoreNodes.length}`);
   if (typesNodes.length > 0) lines.push(`- **Custom TypeScript Types Nodes**: ${typesNodes.length}`);
   if (externalNodes.length > 0) lines.push(`- **External APIs**: ${externalNodes.length}`);
@@ -915,6 +919,7 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
     storageNodes.length > 0 ||
     workerNodes.length > 0 ||
     paymentsNodes.length > 0 ||
+    emailNodes.length > 0 ||
     externalNodes.length > 0 ||
     aiNodes.length > 0 ||
     referenceNodes.length > 0 ||
@@ -1013,6 +1018,27 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
           for (const plan of pay.data.plans) {
             lines.push(`  - \`${plan.name}\` (\`${plan.id}\`): ${plan.price}/${plan.interval || "monthly"}${plan.creemProductId ? ` [${plan.creemProductId}]` : ""}`);
           }
+        }
+        lines.push("");
+      }
+    }
+
+    if (emailNodes.length > 0) {
+      for (const em of emailNodes) {
+        const emIdStr = includeNodeIds ? ` [Node ID: ${em.id}]` : "";
+        lines.push(`### Email & Mailbox: \`${em.data.label}\`${emIdStr} (Provider: ${em.data.provider || "Resend"})`);
+        const caps = em.data.capabilities || {};
+        const enabledCaps = Object.entries(caps)
+          .filter(([, v]) => Boolean(v))
+          .map(([k]) => k);
+        if (enabledCaps.length > 0) {
+          lines.push(`- **Capabilities**: ${enabledCaps.join(", ")}`);
+        }
+        if (em.data.mailboxConfig?.receivingDomain) {
+          lines.push(`- **Receiving Domain**: \`${em.data.mailboxConfig.receivingDomain}\``);
+        }
+        if (em.data.templates && em.data.templates.length > 0) {
+          lines.push(`- **Templates**: ${em.data.templates.map((t) => `\`${t.name}\``).join(", ")}`);
         }
         lines.push("");
       }

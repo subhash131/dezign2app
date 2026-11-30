@@ -54,6 +54,13 @@ export const DEFAULT_PAYMENTS_ENV_VARS: EnvVarTemplate[] = [
   { id: "pay-test-mode", name: "CREEM_TEST_MODE", description: "Use Creem test sandbox API (true/false)" },
 ];
 
+export const DEFAULT_EMAIL_ENV_VARS: EnvVarTemplate[] = [
+  { id: "email-api-key", name: "RESEND_API_KEY", description: "Resend API key for outbound & inbound emails" },
+  { id: "email-from", name: "EMAIL_FROM", description: "Default verified sender email address (e.g. Acme <onboarding@resend.dev>)" },
+  { id: "email-webhook-secret", name: "RESEND_WEBHOOK_SECRET", description: "Resend Svix webhook signing secret (whsec_...)" },
+  { id: "email-receiving-domain", name: "RESEND_RECEIVING_DOMAIN", description: "Resend inbound receiving domain (e.g. inbox.resend.app or custom MX domain)" },
+];
+
 export interface CustomLlmNodeConfig {
   id?: string;
   label?: string;
@@ -92,6 +99,8 @@ export interface NodeEnvDataConfig {
   serverConfig?: NodeServerConfig;
   apiKeyEnv?: string;
   webhookSecretEnv?: string;
+  fromEmailEnv?: string;
+  receivingDomainEnv?: string;
   requiresBetterAuthSecret?: boolean;
   customLlmNodes?: CustomLlmNodeConfig[];
   memoryConfig?: {
@@ -219,6 +228,15 @@ export function getDefaultNodeEnvVars(
       { id: "pay-api-key", name: nodeData?.apiKeyEnv || "CREEM_API_KEY", description: "Creem Payments API key" },
       { id: "pay-webhook-secret", name: nodeData?.webhookSecretEnv || "CREEM_WEBHOOK_SECRET", description: "Creem webhook secret" },
       { id: "pay-test-mode", name: "CREEM_TEST_MODE", description: "Use Creem test sandbox API (true/false)" },
+    ];
+  }
+
+  if (nodeType === "email") {
+    return [
+      { id: "email-api-key", name: nodeData?.apiKeyEnv || "RESEND_API_KEY", description: "Resend API key for outbound & inbound emails" },
+      { id: "email-from", name: nodeData?.fromEmailEnv || "EMAIL_FROM", description: "Default verified sender email address" },
+      { id: "email-webhook-secret", name: nodeData?.webhookSecretEnv || "RESEND_WEBHOOK_SECRET", description: "Resend Svix webhook signing secret (whsec_...)" },
+      { id: "email-receiving-domain", name: nodeData?.receivingDomainEnv || "RESEND_RECEIVING_DOMAIN", description: "Resend inbound receiving domain" },
     ];
   }
 

@@ -10,6 +10,8 @@ import type {
 import { buildTransformerRefData } from "../builders/cluster2345Builders";
 import {
   AUTH_OUT_HANDLE,
+  EMAIL_PLUGIN_IN_HANDLE,
+  EMAIL_PLUGIN_OUT_HANDLE,
   LANGGRAPH_OUT_HANDLE,
   PAGE_REF_IN_HANDLE,
   PAGE_REF_OUT_HANDLE,
@@ -131,6 +133,9 @@ export function resolveConnectionSideEffects({
     } else if (sType === "payments" && tType === "auth") {
       effSourceHandle = PAYMENTS_PLUGIN_OUT_HANDLE;
       effTargetHandle = PAYMENTS_PLUGIN_IN_HANDLE;
+    } else if (sType === "email" && tType === "auth") {
+      effSourceHandle = EMAIL_PLUGIN_OUT_HANDLE;
+      effTargetHandle = EMAIL_PLUGIN_IN_HANDLE;
     } else if (sType === "hook" && tType === "hook_ref") {
       effSourceHandle = "hook-out";
       effTargetHandle = "hook-in";
@@ -233,6 +238,40 @@ export function resolveConnectionSideEffects({
           enablePortal: capabilities.portal !== false,
           defaultSuccessUrl:
             (paymentsNode.data?.successUrl as string | undefined) || "/billing/success",
+        },
+      },
+    });
+  }
+
+  // 2b. Email (Resend) <-> Auth
+  if ((sType === "email" && tType === "auth") || (sType === "auth" && tType === "email")) {
+    const emailNode = sType === "email" ? sourceNode : targetNode;
+    const authNode = sType === "auth" ? sourceNode : targetNode;
+    const authFlows =
+      (emailNode.data?.authFlows as
+        | {
+            verification?: boolean;
+            passwordReset?: boolean;
+            magicLink?: boolean;
+            orgInvitation?: boolean;
+          }
+        | undefined) || {};
+    nodePatches.push({
+      nodeId: authNode.id,
+      dataPatch: {
+        emailPlugin: {
+          provider: "resend",
+          apiKeyEnv: (emailNode.data?.apiKeyEnv as string | undefined) || "RESEND_API_KEY",
+          fromEmailEnv: (emailNode.data?.fromEmailEnv as string | undefined) || "EMAIL_FROM",
+          defaultFromEmail:
+            (emailNode.data?.defaultFromEmail as string | undefined) ||
+            "Acme <onboarding@resend.dev>",
+          flows: {
+            verification: authFlows.verification !== false,
+            passwordReset: authFlows.passwordReset !== false,
+            magicLink: authFlows.magicLink !== false,
+            orgInvitation: authFlows.orgInvitation !== false,
+          },
         },
       },
     });

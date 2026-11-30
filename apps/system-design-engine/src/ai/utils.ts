@@ -220,6 +220,8 @@ export function formatToolCallLog(
       return `Auth Server: ${safeArgs.label || "BetterAuth"}`.trim();
     case "upsert_payments_node":
       return `Payments Plugin: ${safeArgs.label || "Creem"}`.trim();
+    case "upsert_email_node":
+      return `Email & Mailbox: ${safeArgs.label || "Resend"}`.trim();
     case "upsert_state_store":
       return `State Store: ${safeArgs.storeName || safeArgs.label || ""}`.trim();
     case "upsert_browser_storage":

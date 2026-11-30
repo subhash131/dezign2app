@@ -31,7 +31,11 @@ function classifyToolCategory(toolName: string): ToolCategory {
   ) {
     return "gateway";
   }
-  if (toolName === "upsert_auth_node" || toolName === "upsert_payments_node") {
+  if (
+    toolName === "upsert_auth_node" ||
+    toolName === "upsert_payments_node" ||
+    toolName === "upsert_email_node"
+  ) {
     return "auth";
   }
   if (
