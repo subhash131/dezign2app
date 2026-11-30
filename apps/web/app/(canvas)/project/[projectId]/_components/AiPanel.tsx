@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import { Resizable } from "re-resizable";
 import { ChevronLeft, Sparkles } from "lucide-react";
 import { useSidebarStore } from "@/lib/stores/sidebarStore";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
   AiPanelProps,
   useProjectChats,
@@ -17,7 +18,16 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
   const aiPanelWidth = useSidebarStore((s) => s.aiPanelWidth);
   const setAiPanelWidth = useSidebarStore((s) => s.setAiPanelWidth);
   const setAiPanelOpen = useSidebarStore((s) => s.setAiPanelOpen);
+  const nodes = useBackendCanvasStore((s) => s.nodes);
+  const edges = useBackendCanvasStore((s) => s.edges);
+  const canvasView = useBackendCanvasStore((s) => s.canvasView);
   const [isResizing, setIsResizing] = useState(false);
+
+  const handleAutoLayout = useCallback(() => {
+    window.dispatchEvent(
+      new CustomEvent("canvas:ai-run-auto-layout", { detail: { projectId } }),
+    );
+  }, [projectId]);
 
   // 1. Hook: Manage conversation threads, messages & Convex persistence
   const {
@@ -94,7 +104,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
         handleClasses={{
           left: "w-1.5 bg-sidebar-border hover:bg-muted-foreground/40 cursor-col-resize transition-colors z-30 hover:w-2",
         }}
-        className={`h-full pointer-events-auto shrink-0 flex flex-col bg-sidebar border-l border-sidebar-border shadow-lg z-20 select-none font-sans overflow-hidden ${
+        className={`h-full pointer-events-auto shrink-0 flex flex-col bg-sidebar border-l border-sidebar-border shadow-lg z-20 font-sans overflow-hidden ${
           isResizing
             ? ""
             : "transition-[width,opacity] duration-200 ease-in-out"
@@ -108,6 +118,9 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
           chatsCount={chats?.length}
           hasMessages={messages.length > 0}
           isLoading={isLoading}
+          nodeCount={nodes.length}
+          canvasView={canvasView}
+          onAutoLayout={handleAutoLayout}
           onBackToChat={() => setShowHistory(false)}
           onOpenHistory={() => setShowHistory(true)}
           onNewChat={handleNewChat}
@@ -135,6 +148,9 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             setInput={setInput}
             isLoading={isLoading}
             streamingStatus={streamingStatus}
+            nodeCount={nodes.length}
+            edgeCount={edges.length}
+            onAutoLayout={handleAutoLayout}
             onSubmit={handleSubmit}
             onStop={handleStop}
           />

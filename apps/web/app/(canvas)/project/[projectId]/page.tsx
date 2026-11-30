@@ -69,6 +69,23 @@ export default function ProjectCanvasPage({
     setStoreView(view);
   }, [view, setStoreView]);
 
+  React.useEffect(() => {
+    const onAiSetView = (event: Event) => {
+      if (!(event instanceof CustomEvent) || typeof event.detail !== "object" || !event.detail) {
+        return;
+      }
+      const nextView = event.detail.view;
+      if (
+        (nextView === "graph" || nextView === "schema" || nextView === "sequence") &&
+        nextView !== view
+      ) {
+        setView(nextView);
+      }
+    };
+    window.addEventListener("canvas:ai-set-view", onAiSetView);
+    return () => window.removeEventListener("canvas:ai-set-view", onAiSetView);
+  }, [view, setView]);
+
   // Enable global keyboard shortcuts (Ctrl+Z / Ctrl+Y) with input isolation
   useCanvasKeyboardShortcuts(true, view);
 

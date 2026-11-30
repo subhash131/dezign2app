@@ -18,16 +18,73 @@ export interface Message {
 
 export interface SerializedEndpoint {
   id?: string;
+  nodeId?: string;
   type?: string;
   name?: string;
+  method?: string;
+  path?: string;
   databaseNodeIds?: string[];
   databaseNodeId?: string;
+  pipelineSteps?: Array<{ id?: string; name?: string; type?: string }>;
+}
+
+export interface SerializedEvent {
+  id?: string;
+  nodeId?: string;
+  variant?: "publish" | "consume";
+  name?: string;
 }
 
 export interface SerializedNodeData {
   label?: string;
-  endpoints?: SerializedEndpoint[];
+  route?: string;
+  compiledRoute?: string;
+  zoneId?: string;
+  isLayout?: boolean;
+  layoutPageId?: string;
+  authMode?: string;
+  authNodeId?: string;
+  framework?: string;
+  provider?: string;
+  storeName?: string;
+  storageEngine?: string;
+  storageType?: string;
+  hookName?: string;
+  functionName?: string;
+  scope?: string;
+  targetPageId?: string;
+  targetWebAppId?: string;
+  targetServiceId?: string;
+  storageNodeId?: string;
+  bucketName?: string;
   tableRef?: string;
+  schemaRef?: string;
+  collectionRef?: string;
+  zones?: Array<{ id?: string; name?: string; handleId?: string; basePath?: string; accessType?: string }>;
+  sections?: Array<{
+    id?: string;
+    name?: string;
+    layoutId?: string;
+    itemCount?: number;
+    stateObjects?: Array<{ id?: string; name?: string; type?: string }>;
+    actions?: Array<{ id?: string; name?: string; event?: string; type?: string }>;
+  }>;
+  fields?: Array<{ id?: string; name?: string; type?: string }>;
+  stateObjects?: Array<{
+    id?: string;
+    name?: string;
+    scope?: string;
+    fields?: Array<{ id?: string; name?: string }>;
+  }>;
+  keys?: Array<{ id?: string; name?: string; key?: string; type?: string }>;
+  providers?: Array<{ id?: string; name?: string }>;
+  plans?: Array<{ id?: string; name?: string }>;
+  buckets?: Array<{ id?: string; name?: string }>;
+  topics?: Array<{ id?: string; name?: string }>;
+  types?: Array<{ id?: string; name?: string }>;
+  graphSteps?: Array<{ id?: string; name?: string; type?: string }>;
+  outputChannels?: Array<{ id?: string; name?: string }>;
+  endpoints?: SerializedEndpoint[];
 }
 
 export interface ProjectChat {

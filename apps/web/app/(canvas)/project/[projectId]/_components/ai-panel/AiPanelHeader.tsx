@@ -8,6 +8,7 @@ import {
   Plus,
   ArrowLeft,
   X,
+  LayoutGrid,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
@@ -22,6 +23,9 @@ interface AiPanelHeaderProps {
   chatsCount?: number;
   hasMessages: boolean;
   isLoading: boolean;
+  nodeCount?: number;
+  canvasView?: string;
+  onAutoLayout?: () => void;
   onBackToChat: () => void;
   onOpenHistory: () => void;
   onNewChat: () => void;
@@ -34,14 +38,19 @@ export function AiPanelHeader({
   chatsCount,
   hasMessages,
   isLoading,
+  nodeCount = 0,
+  canvasView = "graph",
+  onAutoLayout,
   onBackToChat,
   onOpenHistory,
   onNewChat,
   onClearHistory,
   onClose,
 }: AiPanelHeaderProps) {
+  const viewLabel = canvasView === "schema" ? "Schema" : "Graph";
+
   return (
-    <div className="h-10 px-3 border-b border-sidebar-border flex items-center justify-between shrink-0 bg-sidebar-accent/50">
+    <div className="h-10 px-3 border-b border-sidebar-border flex items-center justify-between shrink-0 bg-sidebar-accent/50 select-none">
       {showHistory ? (
         /* History Header */
         <>
@@ -104,19 +113,49 @@ export function AiPanelHeader({
         /* Active Chat Header */
         <>
           <div className="flex items-center gap-2 min-w-0">
-            <Sparkles className="w-4 h-4 text-muted-foreground shrink-0" />
+            <div className="relative flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4 text-primary" />
+              {isLoading && (
+                <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-primary animate-ping" />
+              )}
+            </div>
             <span className="text-xs font-semibold tracking-wide uppercase text-sidebar-foreground truncate">
-              AI Assistant
+              AI Architect
             </span>
             <Badge
               variant="outline"
-              className="text-[9px] px-1.5 py-0 bg-sidebar-accent text-muted-foreground border-sidebar-border shrink-0 font-normal"
+              className="text-[10px] px-1.5 py-0 h-4 bg-sidebar-accent/80 text-muted-foreground border-sidebar-border shrink-0 font-normal gap-1 flex items-center"
             >
-              Architecture
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isLoading
+                    ? "bg-primary animate-pulse"
+                    : nodeCount > 0
+                      ? "bg-emerald-500"
+                      : "bg-muted-foreground/50"
+                }`}
+              />
+              {nodeCount > 0 ? `${viewLabel} · ${nodeCount}` : viewLabel}
             </Badge>
           </div>
-          <div className="flex items-center gap-1">
-            {/* Conversation History Toggle */}
+          <div className="flex items-center gap-0.5">
+            {onAutoLayout && nodeCount > 0 && canvasView !== "schema" && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-6 w-6 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded"
+                    onClick={onAutoLayout}
+                    disabled={isLoading}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Auto-Layout Graph</TooltipContent>
+              </Tooltip>
+            )}
+
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -131,7 +170,6 @@ export function AiPanelHeader({
               <TooltipContent>Conversation History</TooltipContent>
             </Tooltip>
 
-            {/* New Chat Button */}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -146,7 +184,6 @@ export function AiPanelHeader({
               <TooltipContent>New Conversation</TooltipContent>
             </Tooltip>
 
-            {/* Clear Current Chat History */}
             {hasMessages && onClearHistory && !isLoading && (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -163,7 +200,6 @@ export function AiPanelHeader({
               </Tooltip>
             )}
 
-            {/* Collapse Panel Button */}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
