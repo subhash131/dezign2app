@@ -1,13 +1,12 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   CheckCircle2,
   Plus,
   Trash2,
   Sparkles,
   ArrowRight,
-  Save,
   Loader2,
   ChevronDown,
   ChevronRight,
@@ -100,7 +99,7 @@ function AccessTargetEditor({
 }: {
   access: PageAccessLevel;
   targets: string[];
-  onChange: (next: string[]) => void;
+  onChange: (next: string[], immediate?: boolean) => void;
 }) {
   if (!accessLevelNeedsTargets(access)) return null;
   const meta = getAccessTargetMeta(access);
@@ -109,9 +108,12 @@ function AccessTargetEditor({
   const togglePreset = (preset: string) => {
     const exists = targets.some((t) => t.toLowerCase() === preset.toLowerCase());
     if (exists) {
-      onChange(targets.filter((t) => t.toLowerCase() !== preset.toLowerCase()));
+      onChange(
+        targets.filter((t) => t.toLowerCase() !== preset.toLowerCase()),
+        true,
+      );
     } else {
-      onChange([...targets, preset]);
+      onChange([...targets, preset], true);
     }
   };
 
@@ -130,6 +132,7 @@ function AccessTargetEditor({
                 .split(",")
                 .map((s) => s.trim())
                 .filter(Boolean),
+              false,
             )
           }
           placeholder={meta.placeholder}
@@ -190,7 +193,7 @@ function PageSpecCard({
   onRemove,
 }: {
   page: PageRequirementSpec;
-  onUpdate: (next: PageRequirementSpec) => void;
+  onUpdate: (next: PageRequirementSpec, immediate?: boolean) => void;
   onRemove: () => void;
 }) {
   const [expanded, setExpanded] = useState(true);
@@ -199,19 +202,25 @@ function PageSpecCard({
   const handleAddFeature = () => {
     const trimmed = featureDraft.trim();
     if (!trimmed) return;
-    onUpdate({
-      ...page,
-      features: [...page.features, trimmed],
-    });
+    onUpdate(
+      {
+        ...page,
+        features: [...page.features, trimmed],
+      },
+      true,
+    );
     setFeatureDraft("");
   };
 
   const handleAccessChange = (nextAccess: PageAccessLevel) => {
-    onUpdate({
-      ...page,
-      access: nextAccess,
-      accessTargets: accessLevelNeedsTargets(nextAccess) ? page.accessTargets : [],
-    });
+    onUpdate(
+      {
+        ...page,
+        access: nextAccess,
+        accessTargets: accessLevelNeedsTargets(nextAccess) ? page.accessTargets : [],
+      },
+      true,
+    );
   };
 
   return (
@@ -238,7 +247,7 @@ function PageSpecCard({
         <input
           type="text"
           value={page.name}
-          onChange={(e) => onUpdate({ ...page, name: e.target.value })}
+          onChange={(e) => onUpdate({ ...page, name: e.target.value }, false)}
           className="flex-1 min-w-0 bg-transparent text-[11px] font-medium text-sidebar-foreground focus:outline-none truncate"
           placeholder="Page title"
         />
@@ -288,8 +297,8 @@ function PageSpecCard({
         <AccessTargetEditor
           access={page.access}
           targets={page.accessTargets}
-          onChange={(nextTargets) =>
-            onUpdate({ ...page, accessTargets: nextTargets })
+          onChange={(nextTargets, immediate) =>
+            onUpdate({ ...page, accessTargets: nextTargets }, immediate)
           }
         />
       )}
@@ -312,17 +321,20 @@ function PageSpecCard({
                 onChange={(e) => {
                   const nextFeatures = [...page.features];
                   nextFeatures[idx] = e.target.value;
-                  onUpdate({ ...page, features: nextFeatures });
+                  onUpdate({ ...page, features: nextFeatures }, false);
                 }}
                 className="flex-1 min-w-0 bg-transparent text-[11px] text-sidebar-foreground focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() =>
-                  onUpdate({
-                    ...page,
-                    features: page.features.filter((_, i) => i !== idx),
-                  })
+                  onUpdate(
+                    {
+                      ...page,
+                      features: page.features.filter((_, i) => i !== idx),
+                    },
+                    true,
+                  )
                 }
                 className="opacity-40 group-hover:opacity-100 text-muted-foreground hover:text-destructive p-0.5 shrink-0"
                 title="Remove capability"
@@ -371,14 +383,14 @@ function ScaleListEditor({
 }: {
   placeholder: string;
   items: string[];
-  onChange: (next: string[]) => void;
+  onChange: (next: string[], immediate?: boolean) => void;
 }) {
   const [draft, setDraft] = useState("");
 
   const handleAdd = () => {
     const trimmed = draft.trim();
     if (!trimmed) return;
-    onChange([...items, trimmed]);
+    onChange([...items, trimmed], true);
     setDraft("");
   };
 
@@ -396,13 +408,13 @@ function ScaleListEditor({
             onChange={(e) => {
               const next = [...items];
               next[idx] = e.target.value;
-              onChange(next);
+              onChange(next, false);
             }}
             className="flex-1 min-w-0 bg-transparent text-[11px] text-sidebar-foreground focus:outline-none"
           />
           <button
             type="button"
-            onClick={() => onChange(items.filter((_, i) => i !== idx))}
+            onClick={() => onChange(items.filter((_, i) => i !== idx), true)}
             className="opacity-40 group-hover:opacity-100 text-muted-foreground hover:text-destructive shrink-0 p-0.5"
             title="Remove item"
           >
@@ -468,11 +480,151 @@ export function AiPanelRequirementsView({
   const [newPageAccess, setNewPageAccess] = useState<PageAccessLevel>("public");
   const [newPageTargets, setNewPageTargets] = useState<string[]>([]);
 
+  const serverKey = useMemo(
+    () =>
+      JSON.stringify({
+        phase: activePhase,
+        functional: requirements.functional,
+        nonFunctional: requirements.nonFunctional,
+      }),
+    [activePhase, requirements.functional, requirements.nonFunctional],
+  );
+
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingFlushRef = useRef<(() => void) | null>(null);
+  const lastPhaseRef = useRef<number>(activePhase);
+  const lastSyncedServerKeyRef = useRef<string>(serverKey);
+  const lastSubmittedKeyRef = useRef<string | null>(null);
+
+  const persistDraftNow = useCallback(
+    (
+      nextPages: PageRequirementSpec[],
+      nextNonFunctional: string[],
+      overrideStatus?: ProjectRequirementsStatus,
+    ) => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      pendingFlushRef.current = null;
+
+      const serialized = serializeRequirementsModel(
+        { pages: nextPages, nonFunctional: nextNonFunctional },
+        requirements.assumptions,
+      );
+      const nextKey = JSON.stringify({
+        phase: activePhase,
+        functional: serialized.functional,
+        nonFunctional: serialized.nonFunctional,
+      });
+      const isEmpty =
+        serialized.functional.length === 0 &&
+        serialized.nonFunctional.length === 0;
+      const targetStatus: ProjectRequirementsStatus = isEmpty
+        ? "pending"
+        : (overrideStatus ?? requirements.status);
+
+      if (
+        nextKey === lastSyncedServerKeyRef.current &&
+        targetStatus === requirements.status
+      ) {
+        return;
+      }
+
+      lastSubmittedKeyRef.current = nextKey;
+      void onSaveRequirements({
+        ...serialized,
+        status: targetStatus,
+      });
+    },
+    [activePhase, onSaveRequirements, requirements.assumptions, requirements.status],
+  );
+
+  const scheduleDebouncedSave = useCallback(
+    (nextPages: PageRequirementSpec[], nextNonFunctional: string[]) => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+      const flush = () => persistDraftNow(nextPages, nextNonFunctional);
+      pendingFlushRef.current = flush;
+      debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null;
+        flush();
+      }, 400);
+    },
+    [persistDraftNow],
+  );
+
+  const applyDraftUpdate = useCallback(
+    (
+      nextPages: PageRequirementSpec[],
+      nextNonFunctional: string[],
+      immediate = false,
+    ) => {
+      setPages(nextPages);
+      setNonFunctional(nextNonFunctional);
+      if (immediate) {
+        persistDraftNow(nextPages, nextNonFunctional);
+      } else {
+        scheduleDebouncedSave(nextPages, nextNonFunctional);
+      }
+    },
+    [persistDraftNow, scheduleDebouncedSave],
+  );
+
   useEffect(() => {
     const parsed = parseRequirementsModel(requirements);
-    setPages(parsed.pages);
-    setNonFunctional(parsed.nonFunctional);
-  }, [requirements]);
+
+    if (lastPhaseRef.current !== activePhase) {
+      lastPhaseRef.current = activePhase;
+      lastSyncedServerKeyRef.current = serverKey;
+      lastSubmittedKeyRef.current = null;
+      setPages(parsed.pages);
+      setNonFunctional(parsed.nonFunctional);
+      return;
+    }
+
+    if (serverKey === lastSyncedServerKeyRef.current) return;
+
+    if (serverKey === lastSubmittedKeyRef.current) {
+      lastSyncedServerKeyRef.current = serverKey;
+      return;
+    }
+
+    const currentDraft = serializeRequirementsModel(
+      { pages, nonFunctional },
+      requirements.assumptions,
+    );
+    const currentDraftKey = JSON.stringify({
+      phase: activePhase,
+      functional: currentDraft.functional,
+      nonFunctional: currentDraft.nonFunctional,
+    });
+
+    if (currentDraftKey === lastSyncedServerKeyRef.current) {
+      setPages(parsed.pages);
+      setNonFunctional(parsed.nonFunctional);
+    }
+    lastSyncedServerKeyRef.current = serverKey;
+  }, [
+    activePhase,
+    nonFunctional,
+    pages,
+    requirements,
+    serverKey,
+  ]);
+
+  // Flush pending debounced edits on phase switch or tab unmount so changes never vanish
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      pendingFlushRef.current?.();
+      pendingFlushRef.current = null;
+    };
+  }, [activePhase]);
 
   useEffect(() => {
     setGoalBrief("");
@@ -494,15 +646,27 @@ export function AiPanelRequirementsView({
     [pages, nonFunctional, requirements.assumptions],
   );
 
-  const hasChanges =
-    JSON.stringify(serializedDraft.functional) !==
-    JSON.stringify(requirements.functional) ||
-    JSON.stringify(serializedDraft.nonFunctional) !==
-    JSON.stringify(requirements.nonFunctional);
-
   const hasAnySpec =
     serializedDraft.functional.length > 0 ||
     serializedDraft.nonFunctional.length > 0;
+
+  const withAccessChipForPolicy = (
+    currentNfr: string[],
+    access: PageAccessLevel,
+  ): string[] => {
+    const chip =
+      access === "org-gated"
+        ? "Organizations / Multi-Tenant"
+        : access === "role-gated"
+          ? "Role-Based Access (RBAC)"
+          : access === "payment-gated"
+            ? "Paid Subscriptions"
+            : null;
+    if (!chip) return currentNfr;
+    return currentNfr.some((item) => item.toLowerCase() === chip.toLowerCase())
+      ? currentNfr
+      : [...currentNfr, chip];
+  };
 
   const handleAddPage = () => {
     const trimmedRoute = newRoute.trim();
@@ -537,42 +701,27 @@ export function AiPanelRequirementsView({
       features: [],
     };
 
-    // Prepend newest page right below the Add Page input
-    setPages((prev) => [nextPage, ...prev]);
-
-    // Auto-enable matching App Access chip cleanly if user creates an org/role/paid page
-    if (newPageAccess === "org-gated") {
-      ensureChipEnabled("Organizations / Multi-Tenant");
-    } else if (newPageAccess === "role-gated") {
-      ensureChipEnabled("Role-Based Access (RBAC)");
-    } else if (newPageAccess === "payment-gated") {
-      ensureChipEnabled("Paid Subscriptions");
-    }
+    const nextPages = [nextPage, ...pages];
+    const nextNfr = withAccessChipForPolicy(nonFunctional, newPageAccess);
+    applyDraftUpdate(nextPages, nextNfr, true);
 
     setNewRoute("");
     setNewPageName("");
     setNewPageTargets([]);
   };
 
-  const ensureChipEnabled = (chip: string) => {
-    setNonFunctional((prev) =>
-      prev.some((item) => item.toLowerCase() === chip.toLowerCase())
-        ? prev
-        : [...prev, chip],
-    );
-  };
-
   const handleSyncFromCanvas = () => {
     if (canvasPages.length === 0) return;
-    setPages((prev) => {
-      const existingByRoute = new Map(prev.map((p) => [p.route, p]));
-      for (const cp of canvasPages) {
-        if (!existingByRoute.has(cp.route)) {
-          existingByRoute.set(cp.route, cp);
-        }
+    const existingByRoute = new Map(pages.map((p) => [p.route, p]));
+    let added = false;
+    for (const cp of canvasPages) {
+      if (!existingByRoute.has(cp.route)) {
+        existingByRoute.set(cp.route, cp);
+        added = true;
       }
-      return Array.from(existingByRoute.values());
-    });
+    }
+    if (!added) return;
+    applyDraftUpdate(Array.from(existingByRoute.values()), nonFunctional, true);
   };
 
   const accessChipKeys = useMemo(
@@ -592,7 +741,7 @@ export function AiPanelRequirementsView({
     [nonFunctional, accessChipKeys],
   );
 
-  const handleScaleItemsChange = (nextScaleItems: string[]) => {
+  const handleScaleItemsChange = (nextScaleItems: string[], immediate = false) => {
     const activeAccessKeys = new Set(
       accessScopeItems.map((item) => item.toLowerCase()),
     );
@@ -600,24 +749,33 @@ export function AiPanelRequirementsView({
       const key = item.trim().toLowerCase();
       return !key || !activeAccessKeys.has(key);
     });
-    setNonFunctional([...accessScopeItems, ...filteredScale]);
+    applyDraftUpdate(pages, [...accessScopeItems, ...filteredScale], immediate);
   };
 
   const toggleNfrChip = (chip: string) => {
     const exists = nonFunctional.some(
       (item) => item.toLowerCase() === chip.toLowerCase(),
     );
-    if (exists) {
-      setNonFunctional((prev) =>
-        prev.filter((item) => item.toLowerCase() !== chip.toLowerCase()),
-      );
-    } else {
-      setNonFunctional((prev) => [...prev, chip]);
-    }
+    const nextNfr = exists
+      ? nonFunctional.filter((item) => item.toLowerCase() !== chip.toLowerCase())
+      : [...nonFunctional, chip];
+    applyDraftUpdate(pages, nextNfr, true);
   };
 
   const handleConfirm = async () => {
     if (!hasAnySpec) return;
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    pendingFlushRef.current = null;
+    const confirmKey = JSON.stringify({
+      phase: activePhase,
+      functional: serializedDraft.functional,
+      nonFunctional: serializedDraft.nonFunctional,
+    });
+    lastSubmittedKeyRef.current = confirmKey;
+
     const ok = await onSaveRequirements({
       ...serializedDraft,
       status: "confirmed",
@@ -669,6 +827,12 @@ export function AiPanelRequirementsView({
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              {isSaving && (
+                <span className="text-[10px] text-muted-foreground flex items-center gap-1">
+                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                  Saving
+                </span>
+              )}
               {canvasPages.length > 0 && (
                 <Button
                   type="button"
@@ -881,14 +1045,20 @@ export function AiPanelRequirementsView({
                 <PageSpecCard
                   key={page.id}
                   page={page}
-                  onUpdate={(nextPage) =>
-                    setPages((prev) =>
-                      prev.map((p, i) => (i === idx ? nextPage : p)),
-                    )
-                  }
-                  onRemove={() =>
-                    setPages((prev) => prev.filter((_, i) => i !== idx))
-                  }
+                  onUpdate={(nextPage, immediate) => {
+                    const nextPages = pages.map((p, i) =>
+                      i === idx ? nextPage : p,
+                    );
+                    const nextNfr =
+                      nextPage.access !== page.access
+                        ? withAccessChipForPolicy(nonFunctional, nextPage.access)
+                        : nonFunctional;
+                    applyDraftUpdate(nextPages, nextNfr, immediate);
+                  }}
+                  onRemove={() => {
+                    const nextPages = pages.filter((_, i) => i !== idx);
+                    applyDraftUpdate(nextPages, nonFunctional, true);
+                  }}
                 />
               ))}
             </div>
@@ -946,6 +1116,7 @@ export function AiPanelRequirementsView({
             onKeyDown={(e) => {
               if (e.key === "Enter" && goalBrief.trim() && !isLoadingChat) {
                 e.preventDefault();
+                persistDraftNow(pages, nonFunctional);
                 onAskAiForRequirements(goalBrief.trim());
                 setGoalBrief("");
               }
@@ -960,6 +1131,7 @@ export function AiPanelRequirementsView({
             variant="outline"
             disabled={!goalBrief.trim() || isLoadingChat}
             onClick={() => {
+              persistDraftNow(pages, nonFunctional);
               onAskAiForRequirements(goalBrief.trim());
               setGoalBrief("");
             }}
@@ -971,44 +1143,20 @@ export function AiPanelRequirementsView({
           </Button>
         </div>
 
-        <div className="flex items-center gap-2">
-          {hasChanges && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={isSaving}
-              onClick={() =>
-                onSaveRequirements({
-                  ...serializedDraft,
-                  status: requirements.status,
-                })
-              }
-              className="h-7 px-2.5 text-[11px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1"
-            >
-              {isSaving ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : (
-                <Save className="w-3 h-3" />
-              )}
-              Save
-            </Button>
+        <Button
+          type="button"
+          size="sm"
+          disabled={!hasAnySpec || isLoadingChat}
+          onClick={handleConfirm}
+          className="w-full h-7 text-[11px] bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5"
+        >
+          {isSaving ? (
+            <Loader2 className="w-3 h-3 animate-spin" />
+          ) : (
+            <ArrowRight className="w-3 h-3" />
           )}
-          <Button
-            type="button"
-            size="sm"
-            disabled={!hasAnySpec || isSaving || isLoadingChat}
-            onClick={handleConfirm}
-            className="flex-1 h-7 text-[11px] bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5"
-          >
-            {isSaving ? (
-              <Loader2 className="w-3 h-3 animate-spin" />
-            ) : (
-              <ArrowRight className="w-3 h-3" />
-            )}
-            Confirm &amp; Generate Design
-          </Button>
-        </div>
+          Confirm &amp; Generate Design
+        </Button>
       </div>
     </div>
   );

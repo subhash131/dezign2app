@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   CheckCircle2,
   Circle,
@@ -11,7 +11,6 @@ import {
   Hammer,
   LayoutGrid,
   Loader2,
-  Save,
   Sparkles,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -59,15 +58,75 @@ export function AiPanelDesignView({
   const [selectedStack, setSelectedStack] = useState<string[]>([]);
   const [designNotes, setDesignNotes] = useState("");
 
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingFlushRef = useRef<(() => void) | null>(null);
+  const lastPhaseRef = useRef<number>(activePhase);
+  const lastSubmittedRef = useRef<string | null>(null);
+  const lastSyncedRef = useRef<string>(plan.content);
+
+  const persistPlanContent = useCallback(
+    (contentValue: string) => {
+      const trimmed = contentValue.trim();
+      if (!trimmed || contentValue === lastSyncedRef.current) return;
+      lastSubmittedRef.current = contentValue;
+      void onSavePlan({
+        content: trimmed,
+        status: plan.status === "none" ? "proposed" : plan.status,
+        ensureRequirementsConfirmed: true,
+      });
+    },
+    [onSavePlan, plan.status],
+  );
+
   useEffect(() => {
+    if (lastPhaseRef.current !== activePhase) {
+      lastPhaseRef.current = activePhase;
+      lastSubmittedRef.current = null;
+      lastSyncedRef.current = plan.content;
+      setDraftContent(plan.content);
+      return;
+    }
+
+    if (plan.content === lastSyncedRef.current) return;
+    if (plan.content === lastSubmittedRef.current) {
+      lastSyncedRef.current = plan.content;
+      return;
+    }
+
+    lastSyncedRef.current = plan.content;
     setDraftContent(plan.content);
-  }, [plan.content]);
+  }, [plan.content, activePhase]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+      pendingFlushRef.current?.();
+      pendingFlushRef.current = null;
+    };
+  }, [activePhase]);
 
   useEffect(() => {
     setIsEditing(false);
     setSelectedStack([]);
     setDesignNotes("");
   }, [activePhase]);
+
+  const handleDraftContentChange = (nextContent: string) => {
+    setDraftContent(nextContent);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    const flush = () => {
+      pendingFlushRef.current = null;
+      persistPlanContent(nextContent);
+    };
+    pendingFlushRef.current = flush;
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = null;
+      flush();
+    }, 450);
+  };
 
   const hasPlan = draftContent.trim().length > 0;
   const hasConfirmedReq = requirements.status === "confirmed";
@@ -242,23 +301,40 @@ export function AiPanelDesignView({
                 : "Choose databases, services, caching & infra topology before staged build."}
             </p>
           </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={() => setIsEditing((prev) => !prev)}
-            className="h-6 px-2 text-[10px] text-muted-foreground hover:text-sidebar-foreground gap-1 shrink-0"
-          >
-            {isEditing ? (
-              <>
-                <Eye className="w-3 h-3" /> Preview
-              </>
-            ) : (
-              <>
-                <Edit3 className="w-3 h-3" /> Edit
-              </>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isSaving && (
+              <span className="text-[10px] text-muted-foreground flex items-center gap-1">
+                <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                Saving
+              </span>
             )}
-          </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                if (isEditing && pendingFlushRef.current) {
+                  if (debounceRef.current) {
+                    clearTimeout(debounceRef.current);
+                    debounceRef.current = null;
+                  }
+                  pendingFlushRef.current();
+                }
+                setIsEditing((prev) => !prev);
+              }}
+              className="h-6 px-2 text-[10px] text-muted-foreground hover:text-sidebar-foreground gap-1 shrink-0"
+            >
+              {isEditing ? (
+                <>
+                  <Eye className="w-3 h-3" /> Preview
+                </>
+              ) : (
+                <>
+                  <Edit3 className="w-3 h-3" /> Edit
+                </>
+              )}
+            </Button>
+          </div>
         </div>
 
         {/* DB, Auth & Infra Stack Preferences (lives in Design, not Specs) */}
@@ -359,7 +435,7 @@ export function AiPanelDesignView({
         {isEditing ? (
           <Textarea
             value={draftContent}
-            onChange={(e) => setDraftContent(e.target.value)}
+            onChange={(e) => handleDraftContentChange(e.target.value)}
             placeholder="Write or paste your system design blueprint (Databases & entities, Services & endpoints, Auth, WebApp/WebPages, StateStores, Kafka, LangGraph)..."
             rows={12}
             className="w-full text-xs bg-sidebar-accent/50 border border-sidebar-border rounded-lg p-2.5 resize-y text-sidebar-foreground placeholder:text-muted-foreground min-h-[200px]"
@@ -388,31 +464,6 @@ export function AiPanelDesignView({
       {/* Footer Actions */}
       <div className="p-2.5 border-t border-sidebar-border bg-sidebar shrink-0 flex flex-col gap-1.5">
         <div className="flex items-center gap-1.5">
-          {isEditing && draftContent !== plan.content && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={isSaving || !draftContent.trim()}
-              onClick={async () => {
-                const ok = await onSavePlan({
-                  content: draftContent.trim(),
-                  status: plan.status === "none" ? "proposed" : plan.status,
-                  ensureRequirementsConfirmed: true,
-                });
-                if (ok) setIsEditing(false);
-              }}
-              className="h-7 px-2.5 text-[11px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1"
-            >
-              {isSaving ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : (
-                <Save className="w-3 h-3" />
-              )}
-              Save Design
-            </Button>
-          )}
-
           {primaryAction && (
             <Button
               type="button"
