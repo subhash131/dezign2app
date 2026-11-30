@@ -13,10 +13,15 @@ canvasAiRouter.post("/", async (req, res) => {
     const {
       projectId,
       chatId,
+      phase: rawPhase,
       convexUrl: bodyConvexUrl,
       token,
       viewportCenter,
     } = body;
+    const activePhase =
+      typeof rawPhase === "number" && Number.isFinite(rawPhase) && rawPhase >= 1
+        ? Math.floor(rawPhase)
+        : 1;
 
     if (!chatId || !projectId) {
       res.status(400).send("Missing required fields");
@@ -45,12 +50,50 @@ canvasAiRouter.post("/", async (req, res) => {
 
     const agent = createGraph();
 
-    const existingRequirements = await client.query(api.requirements.get, {
-      projectId,
-    });
-    const existingPlan = await client.query(api.requirements.getPlan, {
-      projectId,
-    });
+    const [existingRequirements, existingPlan, allPhases] = await Promise.all([
+      client.query(api.requirements.get, {
+        projectId,
+        phase: activePhase,
+      }),
+      client.query(api.requirements.getPlan, {
+        projectId,
+        phase: activePhase,
+      }),
+      activePhase > 1
+        ? client.query(api.requirements.listPhases, { projectId })
+        : Promise.resolve([]),
+    ]);
+
+    const priorPhasesContext =
+      activePhase > 1
+        ? allPhases
+            .filter(
+              (p) =>
+                p.phase < activePhase &&
+                (p.functional.length > 0 ||
+                  p.nonFunctional.length > 0 ||
+                  p.planContent.trim().length > 0),
+            )
+            .map((p) => {
+              const title = p.phaseLabel
+                ? `Phase ${p.phase} (${p.phaseLabel})`
+                : `Phase ${p.phase}`;
+              const lines = [
+                `${title} [Req: ${p.reqStatus}, Design: ${p.planStatus}]:`,
+                p.functional.length > 0
+                  ? `  Pages/Features: ${p.functional.join("; ")}`
+                  : "",
+                p.nonFunctional.length > 0
+                  ? `  Access/Scale: ${p.nonFunctional.join("; ")}`
+                  : "",
+                p.planContent.trim()
+                  ? `  Design Summary:\n${p.planContent.trim().slice(0, 800)}`
+                  : "",
+              ].filter(Boolean);
+              return lines.join("\n");
+            })
+            .join("\n\n")
+        : "";
 
     // Fetch canvas state directly from backend
     const elements = await client.query(api.canvas.getBackendElements, {
@@ -72,6 +115,8 @@ canvasAiRouter.post("/", async (req, res) => {
         convexUrl,
         token,
         viewportCenter,
+        phase: activePhase,
+        priorPhasesContext,
         canvasStateContext: backendCanvasState,
         requirements: existingRequirements ?? {
           functional: [],

@@ -271,7 +271,13 @@ ${conversationContext}`,
     }
 
     const systemMsg = new SystemMessage(
-      systemPromptTemplate(liveCanvasContext, state.requirements, plan),
+      systemPromptTemplate(
+        liveCanvasContext,
+        state.requirements,
+        plan,
+        state.phase,
+        state.priorPhasesContext,
+      ),
     );
     const response = await model.invoke([systemMsg, ...state.messages], config);
     return { messages: [response] };
@@ -362,7 +368,13 @@ ${recentToolMsgs.map((m) => m.content).join("\n")}${stageClosingInstruction}`,
 
     const model = bindStageModel(plan.status);
     const systemMsg = new SystemMessage(
-      systemPromptTemplate(currentCanvasState, state.requirements, plan),
+      systemPromptTemplate(
+        currentCanvasState,
+        state.requirements,
+        plan,
+        state.phase,
+        state.priorPhasesContext,
+      ),
     );
     const response = await model.invoke(
       [systemMsg, ...state.messages, reflectionPrompt],
@@ -397,6 +409,7 @@ ${recentToolMsgs.map((m) => m.content).join("\n")}${stageClosingInstruction}`,
           try {
             await convex.mutation(api.requirements.upsertPlan, {
               projectId: state.projectId,
+              phase: state.phase ?? 1,
               content: nextPlan.content,
               status: nextStatus,
             });

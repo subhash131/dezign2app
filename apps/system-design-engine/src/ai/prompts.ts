@@ -9,14 +9,23 @@ export const systemPromptTemplate = (
   canvasStateContext: string,
   requirements?: RequirementsState,
   implementationPlan?: ImplementationPlanState,
+  phase?: number,
+  priorPhasesContext?: string,
 ) => {
+  const activePhase = typeof phase === "number" && phase >= 1 ? phase : 1;
   const req = requirements ?? DEFAULT_REQUIREMENTS;
   const plan = implementationPlan ?? DEFAULT_PLAN;
 
-  const requirementsBlock = `Confirmed Requirements:
+  const priorBlock =
+    activePhase > 1 && priorPhasesContext?.trim()
+      ? `\n\nPrior Phases Baseline (already built on canvas — evolve cleanly without duplicating existing nodes):\n${priorPhasesContext}`
+      : "";
+
+  const requirementsBlock = `Active Milestone: Phase ${activePhase}
+Confirmed Phase ${activePhase} Requirements:
     Functional: ${req.functional.join("; ") || "none"}
     Non-Functional: ${req.nonFunctional.join("; ") || "none"}
-    Assumptions: ${req.assumptions.join("; ") || "none"}`;
+    Assumptions: ${req.assumptions.join("; ") || "none"}${priorBlock}`;
 
   const planBlock =
     plan.status === "approved" ||

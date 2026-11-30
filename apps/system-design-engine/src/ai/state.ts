@@ -9,6 +9,14 @@ export const GraphAnnotation = Annotation.Root({
   viewportCenter: Annotation<{ x: number; y: number }>(),
   intent: Annotation<string>(),
   canvasStateContext: Annotation<string>(),
+  phase: Annotation<number>({
+    reducer: (_, y) => y,
+    default: () => 1,
+  }),
+  priorPhasesContext: Annotation<string>({
+    reducer: (_, y) => y,
+    default: () => "",
+  }),
   toolCallCount: Annotation<number>({
     reducer: (x, y) => x + y,
     default: () => 0,
