@@ -27,7 +27,7 @@ export const LangGraphCanvasNode = (props: NodeProps<CanvasNode>) => {
 
   return (
     <div
-      className={`rounded-xl bg-card border-2 min-w-[340px] max-w-[440px] flex flex-col transition-all duration-200 shadow-md relative group ${
+      className={`rounded-xl bg-card border-2 min-w-[340px] max-w-[440px] flex flex-col transition-colors duration-200 shadow-md relative group ${
         selected
           ? "border-sky-500 ring-2 ring-sky-500/20 shadow-sky-500/10"
           : "border-border hover:border-sky-500/40 hover:shadow-sky-500/5"
