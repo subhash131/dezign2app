@@ -44,8 +44,10 @@ ${conversation}
 
 Return the FULL updated requirements as JSON only:
 { "functional": string[], "nonFunctional": string[], "assumptions": string[] }
-Keep "functional" focused on user-facing pages/screens and user behavior (NOT backend servers, databases, or caches):
-- Format each entry as: "[Page /route | Page Name | public OR one or more '+'-joined gates: private + role-gated: role1, role2 + org-gated: owner, member + payment-gated: pro] Should be able to <what users do on this page>"
+Keep "functional" focused on user-facing pages/screens, external clients, and inbound webhook consumers (NOT backend servers, databases, or caches):
+- Page format: "[Page /route | Page Name | public OR one or more '+'-joined gates: private + role-gated: role1, role2 + org-gated: owner, member + payment-gated: pro] Should be able to <what users do on this page>"
+- External client format (CLI, SDK, desktop, browser extension, IoT, etc.): "[Client cli|sdk|desktop|extension|iot|other | Client Name] <capability>"
+- Webhook consumer format (inbound events from Stripe, GitHub, Slack, etc.): "[Webhook stripe|github|slack|sendgrid|twilio|shopify|linear|custom | Consumer Name] event1, event2"
 Put scale, user count, latency, concurrency, realtime targets, and whether multi-tenant organizations / RBAC / paid subscriptions apply in "nonFunctional".
 Keep everything from the existing requirements that is still valid — do not drop items the
 user didn't contradict. Add whatever new functional/non-functional needs or assumptions the
@@ -190,7 +192,7 @@ CONTENT — cover only what applies, each as terse bullets covering ALL GraphVie
 - **Auth & Billing** (GraphView Cluster 1, when auth/payments apply): BetterAuth providers (email/password, OAuth), RBAC/org roles, and Creem.io subscription plans if paid.
 - **WebApp & Client Pages** (GraphView Cluster 1, when UI applies): WebApp zones (public vs protected + zone layouts/sidebars), page routes, Zustand \`state_store\` stores, \`browser_storage\`, custom hooks, and key interactive page actions.
 - **Services, Pipelines & Transforms** (GraphView Cluster 2-3): each Service node, tech stack, 2-4 representative "METHOD /path" endpoints, DB/Redis/Storage refs, and reusable data Transformers.
-- **Messaging & External APIs** (only if needed): Kafka topics + event payloads; external 3rd-party HTTP API calls.
+- **Messaging & External APIs** (only if needed): Kafka topics + event payloads; external 3rd-party HTTP API calls; inbound webhook verification/handlers (e.g. Stripe/GitHub/Slack) and API-key/token endpoints for external clients (CLI/SDK/extension).
 - **AI Agents** (only if needed): LangGraph workflows, state channels, checkpointer, streaming mode (SSE/WS).
 
 CRITICAL: Do NOT include a deployment plan, hosting details, or infrastructure operations in the architecture plan. Focus strictly on software architecture (services, schemas, APIs, brokers).

@@ -444,4 +444,50 @@ describe("requirementsUtils", () => {
     expect(specs[2]?.access).toEqual(["role-gated"]);
     expect(specs[2]?.roleTargets).toEqual(["admin", "moderator"]);
   });
+
+  it("parses and serializes external clients and webhook consumers", () => {
+    const parsed = parseRequirementsModel({
+      functional: [
+        "[Page / | Landing | public] View product overview",
+        "[Client cli | Admin CLI] Authenticate with API key",
+        "[Client cli | Admin CLI] Export audit logs",
+        "[Webhook stripe | Billing Events] payment.succeeded, subscription.cancelled",
+        "[Webhook github | Repo Sync] push, pull_request",
+      ],
+      nonFunctional: ["~1k DAU (MVP)"],
+    });
+
+    expect(parsed.pages).toHaveLength(1);
+    expect(parsed.clients).toEqual([
+      {
+        id: "req-client-cli::admin cli",
+        clientType: "cli",
+        name: "Admin CLI",
+        capabilities: ["Authenticate with API key", "Export audit logs"],
+      },
+    ]);
+    expect(parsed.webhooks).toEqual([
+      {
+        id: "req-webhook-stripe::billing events",
+        platform: "stripe",
+        name: "Billing Events",
+        events: ["payment.succeeded", "subscription.cancelled"],
+      },
+      {
+        id: "req-webhook-github::repo sync",
+        platform: "github",
+        name: "Repo Sync",
+        events: ["push", "pull_request"],
+      },
+    ]);
+
+    const serialized = serializeRequirementsModel(parsed);
+    expect(serialized.functional).toEqual([
+      "[Page / | Landing | public] View product overview",
+      "[Client cli | Admin CLI] Authenticate with API key",
+      "[Client cli | Admin CLI] Export audit logs",
+      "[Webhook stripe | Billing Events] payment.succeeded, subscription.cancelled",
+      "[Webhook github | Repo Sync] push, pull_request",
+    ]);
+  });
 });

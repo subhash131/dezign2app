@@ -14,6 +14,8 @@ import {
   FileCode2,
   Gauge,
   Building2,
+  Cable,
+  Webhook,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Checkbox } from "@workspace/ui/components/checkbox";
@@ -41,6 +43,12 @@ import {
   SCALE_NFR_CHIPS,
   serializeRequirementsModel,
   togglePageAccessLevel,
+  ExternalClientSpec,
+  ExternalClientType,
+  EXTERNAL_CLIENT_OPTIONS,
+  WebhookConsumerSpec,
+  WebhookPlatform,
+  WEBHOOK_PLATFORM_OPTIONS,
 } from "./requirementsUtils";
 
 interface AiPanelRequirementsViewProps {
@@ -522,6 +530,260 @@ function PageSpecCard({
   );
 }
 
+// ─── External Client Card ────────────────────────────────────────────────────
+
+function ExternalClientCard({
+  client,
+  onUpdate,
+  onRemove,
+}: {
+  client: ExternalClientSpec;
+  onUpdate: (next: ExternalClientSpec, immediate?: boolean) => void;
+  onRemove: () => void;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const [capDraft, setCapDraft] = useState("");
+
+  const meta = EXTERNAL_CLIENT_OPTIONS.find((o) => o.value === client.clientType);
+
+  const handleAddCapability = () => {
+    const trimmed = capDraft.trim();
+    if (!trimmed) return;
+    onUpdate({ ...client, capabilities: [...client.capabilities, trimmed] }, true);
+    setCapDraft("");
+  };
+
+  return (
+    <div className="rounded-lg border border-sidebar-border bg-sidebar-accent/35 overflow-hidden">
+      <div className="px-2.5 py-2 flex items-center justify-between gap-1.5 bg-sidebar-accent/55">
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="text-muted-foreground hover:text-sidebar-foreground shrink-0"
+        >
+          {expanded ? (
+            <ChevronDown className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5" />
+          )}
+        </button>
+
+        <span className="text-[10px] shrink-0 px-1.5 py-0.5 rounded border border-sidebar-border bg-sidebar text-muted-foreground font-mono">
+          {meta?.icon} {meta?.label ?? client.clientType}
+        </span>
+
+        <input
+          type="text"
+          value={client.name}
+          onChange={(e) => onUpdate({ ...client, name: e.target.value }, false)}
+          className="flex-1 min-w-0 bg-transparent text-[11px] font-medium text-sidebar-foreground focus:outline-none truncate"
+          placeholder="Client name"
+        />
+
+        <button
+          type="button"
+          onClick={onRemove}
+          className="text-muted-foreground hover:text-destructive p-0.5 shrink-0"
+          title="Remove client"
+        >
+          <Trash2 className="w-3 h-3" />
+        </button>
+      </div>
+
+      {expanded && (
+        <div className="p-2 space-y-1.5 border-t border-sidebar-border/70">
+          <div className="text-[10px] font-medium text-muted-foreground px-0.5">
+            Capabilities
+          </div>
+          {client.capabilities.map((cap, idx) => (
+            <div
+              key={`${client.id}-c-${idx}`}
+              className="group flex items-center gap-1.5 rounded bg-sidebar/70 border border-sidebar-border/60 px-2 py-1 text-[11px]"
+            >
+              <span className="text-muted-foreground shrink-0">•</span>
+              <input
+                type="text"
+                value={cap}
+                onChange={(e) => {
+                  const next = [...client.capabilities];
+                  next[idx] = e.target.value;
+                  onUpdate({ ...client, capabilities: next }, false);
+                }}
+                className="flex-1 min-w-0 bg-transparent text-[11px] text-sidebar-foreground focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdate(
+                    { ...client, capabilities: client.capabilities.filter((_, i) => i !== idx) },
+                    true,
+                  )
+                }
+                className="opacity-40 group-hover:opacity-100 text-muted-foreground hover:text-destructive p-0.5 shrink-0"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
+          ))}
+
+          <div className="flex items-center gap-1.5 pt-0.5">
+            <input
+              type="text"
+              value={capDraft}
+              onChange={(e) => setCapDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleAddCapability();
+                }
+              }}
+              placeholder="e.g. authenticate with API key, run batch export..."
+              className="flex-1 min-w-0 text-[11px] bg-sidebar border border-sidebar-border/80 rounded px-2 py-1 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!capDraft.trim()}
+              onClick={handleAddCapability}
+              className="h-6 px-2 border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground shrink-0"
+            >
+              <Plus className="w-3 h-3" />
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Webhook Consumer Card ───────────────────────────────────────────────────
+
+function WebhookConsumerCard({
+  webhook,
+  onUpdate,
+  onRemove,
+}: {
+  webhook: WebhookConsumerSpec;
+  onUpdate: (next: WebhookConsumerSpec, immediate?: boolean) => void;
+  onRemove: () => void;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const [eventDraft, setEventDraft] = useState("");
+
+  const meta = WEBHOOK_PLATFORM_OPTIONS.find((o) => o.value === webhook.platform);
+
+  const handleAddEvent = () => {
+    const trimmed = eventDraft.trim();
+    if (!trimmed) return;
+    const newEvents = trimmed
+      .split(",")
+      .map((e) => e.trim())
+      .filter(Boolean);
+    const merged = [...webhook.events];
+    for (const ev of newEvents) {
+      if (!merged.includes(ev)) merged.push(ev);
+    }
+    onUpdate({ ...webhook, events: merged }, true);
+    setEventDraft("");
+  };
+
+  return (
+    <div className="rounded-lg border border-sidebar-border bg-sidebar-accent/35 overflow-hidden">
+      <div className="px-2.5 py-2 flex items-center justify-between gap-1.5 bg-sidebar-accent/55">
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="text-muted-foreground hover:text-sidebar-foreground shrink-0"
+        >
+          {expanded ? (
+            <ChevronDown className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5" />
+          )}
+        </button>
+
+        <span className="text-[10px] shrink-0 px-1.5 py-0.5 rounded border border-sidebar-border bg-sidebar text-muted-foreground font-mono">
+          {meta?.icon} {meta?.label ?? webhook.platform}
+        </span>
+
+        <input
+          type="text"
+          value={webhook.name}
+          onChange={(e) => onUpdate({ ...webhook, name: e.target.value }, false)}
+          className="flex-1 min-w-0 bg-transparent text-[11px] font-medium text-sidebar-foreground focus:outline-none truncate"
+          placeholder="e.g. Payment Events"
+        />
+
+        <button
+          type="button"
+          onClick={onRemove}
+          className="text-muted-foreground hover:text-destructive p-0.5 shrink-0"
+          title="Remove webhook"
+        >
+          <Trash2 className="w-3 h-3" />
+        </button>
+      </div>
+
+      {expanded && (
+        <div className="p-2 space-y-1.5 border-t border-sidebar-border/70">
+          <div className="text-[10px] font-medium text-muted-foreground px-0.5">
+            Events handled
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {webhook.events.map((ev, idx) => (
+              <span
+                key={`${webhook.id}-e-${idx}`}
+                className="group flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border border-sidebar-border bg-sidebar text-sidebar-foreground"
+              >
+                {ev}
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdate(
+                      { ...webhook, events: webhook.events.filter((_, i) => i !== idx) },
+                      true,
+                    )
+                  }
+                  className="opacity-40 group-hover:opacity-100 hover:text-destructive"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5 pt-0.5">
+            <input
+              type="text"
+              value={eventDraft}
+              onChange={(e) => setEventDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleAddEvent();
+                }
+              }}
+              placeholder="e.g. payment.succeeded, subscription.cancelled"
+              className="flex-1 min-w-0 text-[11px] bg-sidebar border border-sidebar-border/80 rounded px-2 py-1 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!eventDraft.trim()}
+              onClick={handleAddEvent}
+              className="h-6 px-2 border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground shrink-0"
+            >
+              <Plus className="w-3 h-3" />
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ScaleListEditor({
   placeholder,
   items,
@@ -616,6 +878,8 @@ export function AiPanelRequirementsView({
   );
 
   const [pages, setPages] = useState<PageRequirementSpec[]>(initialModel.pages);
+  const [clients, setClients] = useState<ExternalClientSpec[]>(initialModel.clients);
+  const [webhooks, setWebhooks] = useState<WebhookConsumerSpec[]>(initialModel.webhooks);
   const [nonFunctional, setNonFunctional] = useState<string[]>(
     initialModel.nonFunctional,
   );
@@ -628,6 +892,10 @@ export function AiPanelRequirementsView({
   const [newPageRoleTargets, setNewPageRoleTargets] = useState<string[]>([]);
   const [newPageOrgRoleTargets, setNewPageOrgRoleTargets] = useState<string[]>([]);
   const [newPagePlanTargets, setNewPagePlanTargets] = useState<string[]>([]);
+  const [newClientType, setNewClientType] = useState<ExternalClientType>("cli");
+  const [newClientName, setNewClientName] = useState("");
+  const [newWebhookPlatform, setNewWebhookPlatform] = useState<WebhookPlatform>("stripe");
+  const [newWebhookName, setNewWebhookName] = useState("");
 
   const serverKey = useMemo(
     () =>
@@ -648,6 +916,8 @@ export function AiPanelRequirementsView({
   const persistDraftNow = useCallback(
     (
       nextPages: PageRequirementSpec[],
+      nextClients: ExternalClientSpec[],
+      nextWebhooks: WebhookConsumerSpec[],
       nextNonFunctional: string[],
       overrideStatus?: ProjectRequirementsStatus,
     ) => {
@@ -658,7 +928,7 @@ export function AiPanelRequirementsView({
       pendingFlushRef.current = null;
 
       const serialized = serializeRequirementsModel(
-        { pages: nextPages, nonFunctional: nextNonFunctional },
+        { pages: nextPages, clients: nextClients, webhooks: nextWebhooks, nonFunctional: nextNonFunctional },
         requirements.assumptions,
       );
       const nextKey = JSON.stringify({
@@ -690,11 +960,16 @@ export function AiPanelRequirementsView({
   );
 
   const scheduleDebouncedSave = useCallback(
-    (nextPages: PageRequirementSpec[], nextNonFunctional: string[]) => {
+    (
+      nextPages: PageRequirementSpec[],
+      nextClients: ExternalClientSpec[],
+      nextWebhooks: WebhookConsumerSpec[],
+      nextNonFunctional: string[],
+    ) => {
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
-      const flush = () => persistDraftNow(nextPages, nextNonFunctional);
+      const flush = () => persistDraftNow(nextPages, nextClients, nextWebhooks, nextNonFunctional);
       pendingFlushRef.current = flush;
       debounceTimerRef.current = setTimeout(() => {
         debounceTimerRef.current = null;
@@ -707,15 +982,19 @@ export function AiPanelRequirementsView({
   const applyDraftUpdate = useCallback(
     (
       nextPages: PageRequirementSpec[],
+      nextClients: ExternalClientSpec[],
+      nextWebhooks: WebhookConsumerSpec[],
       nextNonFunctional: string[],
       immediate = false,
     ) => {
       setPages(nextPages);
+      setClients(nextClients);
+      setWebhooks(nextWebhooks);
       setNonFunctional(nextNonFunctional);
       if (immediate) {
-        persistDraftNow(nextPages, nextNonFunctional);
+        persistDraftNow(nextPages, nextClients, nextWebhooks, nextNonFunctional);
       } else {
-        scheduleDebouncedSave(nextPages, nextNonFunctional);
+        scheduleDebouncedSave(nextPages, nextClients, nextWebhooks, nextNonFunctional);
       }
     },
     [persistDraftNow, scheduleDebouncedSave],
@@ -729,6 +1008,8 @@ export function AiPanelRequirementsView({
       lastSyncedServerKeyRef.current = serverKey;
       lastSubmittedKeyRef.current = null;
       setPages(parsed.pages);
+      setClients(parsed.clients);
+      setWebhooks(parsed.webhooks);
       setNonFunctional(parsed.nonFunctional);
       return;
     }
@@ -741,7 +1022,7 @@ export function AiPanelRequirementsView({
     }
 
     const currentDraft = serializeRequirementsModel(
-      { pages, nonFunctional },
+      { pages, clients, webhooks, nonFunctional },
       requirements.assumptions,
     );
     const currentDraftKey = JSON.stringify({
@@ -752,15 +1033,19 @@ export function AiPanelRequirementsView({
 
     if (currentDraftKey === lastSyncedServerKeyRef.current) {
       setPages(parsed.pages);
+      setClients(parsed.clients);
+      setWebhooks(parsed.webhooks);
       setNonFunctional(parsed.nonFunctional);
     }
     lastSyncedServerKeyRef.current = serverKey;
   }, [
     activePhase,
+    clients,
     nonFunctional,
     pages,
     requirements,
     serverKey,
+    webhooks,
   ]);
 
   // Flush pending debounced edits on phase switch or tab unmount so changes never vanish
@@ -783,6 +1068,10 @@ export function AiPanelRequirementsView({
     setNewPageRoleTargets([]);
     setNewPageOrgRoleTargets([]);
     setNewPagePlanTargets([]);
+    setNewClientType("cli");
+    setNewClientName("");
+    setNewWebhookPlatform("stripe");
+    setNewWebhookName("");
     setShowPriorPhases(false);
   }, [activePhase]);
 
@@ -794,10 +1083,10 @@ export function AiPanelRequirementsView({
   const serializedDraft = useMemo(
     () =>
       serializeRequirementsModel(
-        { pages, nonFunctional },
+        { pages, clients, webhooks, nonFunctional },
         requirements.assumptions,
       ),
-    [pages, nonFunctional, requirements.assumptions],
+    [pages, clients, webhooks, nonFunctional, requirements.assumptions],
   );
 
   const hasAnySpec =
@@ -850,7 +1139,7 @@ export function AiPanelRequirementsView({
 
     const nextPages = [nextPage, ...pages];
     const nextNfr = withAccessChipsForPolicies(nonFunctional, newPageAccess);
-    applyDraftUpdate(nextPages, nextNfr, true);
+    applyDraftUpdate(nextPages, clients, webhooks, nextNfr, true);
 
     setNewRoute("");
     setNewPageName("");
@@ -904,7 +1193,7 @@ export function AiPanelRequirementsView({
     }
 
     if (!changed && nextNfr === nonFunctional) return;
-    applyDraftUpdate(Array.from(existingByRoute.values()), nextNfr, true);
+    applyDraftUpdate(Array.from(existingByRoute.values()), clients, webhooks, nextNfr, true);
   };
 
   const accessChipKeys = useMemo(
@@ -924,6 +1213,34 @@ export function AiPanelRequirementsView({
     [nonFunctional, accessChipKeys],
   );
 
+  const handleAddClient = () => {
+    const trimmed = newClientName.trim();
+    if (!trimmed) return;
+    const nextClient: ExternalClientSpec = {
+      id: `req-client-${Date.now()}`,
+      clientType: newClientType,
+      name: trimmed,
+      capabilities: [],
+    };
+    const nextClients = [nextClient, ...clients];
+    applyDraftUpdate(pages, nextClients, webhooks, nonFunctional, true);
+    setNewClientName("");
+  };
+
+  const handleAddWebhook = () => {
+    const trimmed = newWebhookName.trim();
+    if (!trimmed) return;
+    const nextWebhook: WebhookConsumerSpec = {
+      id: `req-webhook-${Date.now()}`,
+      platform: newWebhookPlatform,
+      name: trimmed,
+      events: [],
+    };
+    const nextWebhooks = [nextWebhook, ...webhooks];
+    applyDraftUpdate(pages, clients, nextWebhooks, nonFunctional, true);
+    setNewWebhookName("");
+  };
+
   const handleScaleItemsChange = (nextScaleItems: string[], immediate = false) => {
     const activeAccessKeys = new Set(
       accessScopeItems.map((item) => item.toLowerCase()),
@@ -932,7 +1249,7 @@ export function AiPanelRequirementsView({
       const key = item.trim().toLowerCase();
       return !key || !activeAccessKeys.has(key);
     });
-    applyDraftUpdate(pages, [...accessScopeItems, ...filteredScale], immediate);
+    applyDraftUpdate(pages, clients, webhooks, [...accessScopeItems, ...filteredScale], immediate);
   };
 
   const toggleNfrChip = (chip: string) => {
@@ -942,7 +1259,7 @@ export function AiPanelRequirementsView({
     const nextNfr = exists
       ? nonFunctional.filter((item) => item.toLowerCase() !== chip.toLowerCase())
       : [...nonFunctional, chip];
-    applyDraftUpdate(pages, nextNfr, true);
+    applyDraftUpdate(pages, clients, webhooks, nextNfr, true);
   };
 
   const handleConfirm = async () => {
@@ -981,7 +1298,7 @@ export function AiPanelRequirementsView({
           : "Requirements are confirmed. Propose the complete system architecture design in 2. Design (Databases & Schemas, Auth/Organizations & Billing, WebApp & WebPages, Backend Services, Caching, Storage, Brokers, AI Agents) scaled to the Non-Functional scale targets.",
         priorSummaryLines ? `Earlier Phases Baseline:\n- ${priorSummaryLines}` : "",
         serializedDraft.functional.length > 0
-          ? `Phase ${activePhase} Page Functionalities:\n- ${serializedDraft.functional.join("\n- ")}`
+          ? `Phase ${activePhase} Functionalities (Pages, External Clients & Webhooks):\n- ${serializedDraft.functional.join("\n- ")}`
           : "",
         serializedDraft.nonFunctional.length > 0
           ? `Phase ${activePhase} Scale & Access Model Requirements:\n- ${serializedDraft.nonFunctional.join("\n- ")}`
@@ -1223,11 +1540,11 @@ export function AiPanelRequirementsView({
                       nonFunctional,
                       nextPage.access,
                     );
-                    applyDraftUpdate(nextPages, nextNfr, immediate);
+                    applyDraftUpdate(nextPages, clients, webhooks, nextNfr, immediate);
                   }}
                   onRemove={() => {
                     const nextPages = pages.filter((_, i) => i !== idx);
-                    applyDraftUpdate(nextPages, nonFunctional, true);
+                    applyDraftUpdate(nextPages, clients, webhooks, nonFunctional, true);
                   }}
                 />
               ))}
@@ -1235,7 +1552,164 @@ export function AiPanelRequirementsView({
           )}
         </div>
 
-        {/* Section 3: Non-Functional & Scale Requirements */}
+        {/* Section 3: Other Clients — External Clients & Webhook Consumers */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
+              <Cable className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+              <span>Other Clients</span>
+            </div>
+            <span className="text-[10px] text-muted-foreground tabular-nums">
+              {clients.length + webhooks.length}
+            </span>
+          </div>
+
+          {/* Add External Client */}
+          <div className="rounded-lg border border-sidebar-border bg-sidebar-accent/35 p-2">
+            <div className="text-[10px] font-medium text-muted-foreground mb-1.5 flex items-center gap-1">
+              <Cable className="w-3 h-3" /> External Client
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    className="h-[26px] px-1.5 text-[10px] rounded border border-sidebar-border bg-sidebar hover:bg-sidebar-accent/70 text-sidebar-foreground inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    {EXTERNAL_CLIENT_OPTIONS.find((o) => o.value === newClientType)?.icon}{" "}
+                    {EXTERNAL_CLIENT_OPTIONS.find((o) => o.value === newClientType)?.label}
+                    <ChevronDown className="w-2.5 h-2.5 opacity-75" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="w-44 p-1 bg-sidebar border-sidebar-border text-sidebar-foreground">
+                  {EXTERNAL_CLIENT_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setNewClientType(opt.value)}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 text-[11px] rounded hover:bg-sidebar-accent text-left cursor-pointer"
+                    >
+                      <span>{opt.icon}</span>
+                      <span className={newClientType === opt.value ? "font-medium" : "text-muted-foreground"}>{opt.label}</span>
+                    </button>
+                  ))}
+                </PopoverContent>
+              </Popover>
+              <input
+                type="text"
+                value={newClientName}
+                onChange={(e) => setNewClientName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleAddClient(); } }}
+                placeholder="e.g. Admin CLI, Public SDK"
+                className="flex-1 min-w-0 text-[11px] bg-sidebar border border-sidebar-border rounded px-2 py-1 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!newClientName.trim()}
+                onClick={handleAddClient}
+                className="h-6 px-2 text-[10px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground shrink-0 gap-1"
+              >
+                <Plus className="w-3 h-3" /> Add
+              </Button>
+            </div>
+          </div>
+
+          {/* Add Webhook Consumer */}
+          <div className="rounded-lg border border-sidebar-border bg-sidebar-accent/35 p-2">
+            <div className="text-[10px] font-medium text-muted-foreground mb-1.5 flex items-center gap-1">
+              <Webhook className="w-3 h-3" /> Webhook Consumer
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    className="h-[26px] px-1.5 text-[10px] rounded border border-sidebar-border bg-sidebar hover:bg-sidebar-accent/70 text-sidebar-foreground inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    {WEBHOOK_PLATFORM_OPTIONS.find((o) => o.value === newWebhookPlatform)?.icon}{" "}
+                    {WEBHOOK_PLATFORM_OPTIONS.find((o) => o.value === newWebhookPlatform)?.label}
+                    <ChevronDown className="w-2.5 h-2.5 opacity-75" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="w-44 p-1 bg-sidebar border-sidebar-border text-sidebar-foreground">
+                  {WEBHOOK_PLATFORM_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setNewWebhookPlatform(opt.value)}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 text-[11px] rounded hover:bg-sidebar-accent text-left cursor-pointer"
+                    >
+                      <span>{opt.icon}</span>
+                      <span className={newWebhookPlatform === opt.value ? "font-medium" : "text-muted-foreground"}>{opt.label}</span>
+                    </button>
+                  ))}
+                </PopoverContent>
+              </Popover>
+              <input
+                type="text"
+                value={newWebhookName}
+                onChange={(e) => setNewWebhookName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleAddWebhook(); } }}
+                placeholder="e.g. Payment Events"
+                className="flex-1 min-w-0 text-[11px] bg-sidebar border border-sidebar-border rounded px-2 py-1 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!newWebhookName.trim()}
+                onClick={handleAddWebhook}
+                className="h-6 px-2 text-[10px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground shrink-0 gap-1"
+              >
+                <Plus className="w-3 h-3" /> Add
+              </Button>
+            </div>
+          </div>
+
+          {/* Client Cards */}
+          {clients.length > 0 && (
+            <div className="space-y-2">
+              {clients.map((client, idx) => (
+                <ExternalClientCard
+                  key={client.id}
+                  client={client}
+                  onUpdate={(next, immediate) => {
+                    const next_ = clients.map((c, i) => i === idx ? next : c);
+                    applyDraftUpdate(pages, next_, webhooks, nonFunctional, immediate);
+                  }}
+                  onRemove={() => {
+                    const next_ = clients.filter((_, i) => i !== idx);
+                    applyDraftUpdate(pages, next_, webhooks, nonFunctional, true);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Webhook Cards */}
+          {webhooks.length > 0 && (
+            <div className="space-y-2">
+              {webhooks.map((wh, idx) => (
+                <WebhookConsumerCard
+                  key={wh.id}
+                  webhook={wh}
+                  onUpdate={(next, immediate) => {
+                    const next_ = webhooks.map((w, i) => i === idx ? next : w);
+                    applyDraftUpdate(pages, clients, next_, nonFunctional, immediate);
+                  }}
+                  onRemove={() => {
+                    const next_ = webhooks.filter((_, i) => i !== idx);
+                    applyDraftUpdate(pages, clients, next_, nonFunctional, true);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Section 4: Non-Functional & Scale Requirements */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
@@ -1286,7 +1760,7 @@ export function AiPanelRequirementsView({
             onKeyDown={(e) => {
               if (e.key === "Enter" && goalBrief.trim() && !isLoadingChat) {
                 e.preventDefault();
-                persistDraftNow(pages, nonFunctional);
+                persistDraftNow(pages, clients, webhooks, nonFunctional);
                 onAskAiForRequirements(goalBrief.trim());
                 setGoalBrief("");
               }
@@ -1301,7 +1775,7 @@ export function AiPanelRequirementsView({
             variant="outline"
             disabled={!goalBrief.trim() || isLoadingChat}
             onClick={() => {
-              persistDraftNow(pages, nonFunctional);
+              persistDraftNow(pages, clients, webhooks, nonFunctional);
               onAskAiForRequirements(goalBrief.trim());
               setGoalBrief("");
             }}

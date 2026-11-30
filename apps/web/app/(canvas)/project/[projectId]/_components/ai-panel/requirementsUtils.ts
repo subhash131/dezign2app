@@ -37,7 +37,73 @@ export interface PageRequirementSpec {
 
 export interface ParsedRequirementsModel {
   pages: PageRequirementSpec[];
+  clients: ExternalClientSpec[];
+  webhooks: WebhookConsumerSpec[];
   nonFunctional: string[];
+}
+
+// ─── External Clients ────────────────────────────────────────────────────────
+
+export type ExternalClientType =
+  | "cli"
+  | "sdk"
+  | "desktop"
+  | "extension"
+  | "iot"
+  | "other";
+
+export const EXTERNAL_CLIENT_OPTIONS: ReadonlyArray<{
+  value: ExternalClientType;
+  label: string;
+  icon: string;
+}> = [
+  { value: "cli", label: "CLI Tool", icon: "⌨️" },
+  { value: "sdk", label: "SDK / Library", icon: "📦" },
+  { value: "desktop", label: "Desktop App", icon: "🖥️" },
+  { value: "extension", label: "Browser Extension", icon: "🧩" },
+  { value: "iot", label: "IoT / Device", icon: "📡" },
+  { value: "other", label: "Other", icon: "🔌" },
+];
+
+export interface ExternalClientSpec {
+  id: string;
+  clientType: ExternalClientType;
+  name: string;
+  capabilities: string[];
+}
+
+// ─── Webhook Consumers ───────────────────────────────────────────────────────
+
+export type WebhookPlatform =
+  | "stripe"
+  | "github"
+  | "slack"
+  | "sendgrid"
+  | "twilio"
+  | "shopify"
+  | "linear"
+  | "custom";
+
+export const WEBHOOK_PLATFORM_OPTIONS: ReadonlyArray<{
+  value: WebhookPlatform;
+  label: string;
+  icon: string;
+}> = [
+  { value: "stripe", label: "Stripe", icon: "💳" },
+  { value: "github", label: "GitHub", icon: "🐙" },
+  { value: "slack", label: "Slack", icon: "💬" },
+  { value: "sendgrid", label: "SendGrid", icon: "📧" },
+  { value: "twilio", label: "Twilio", icon: "📱" },
+  { value: "shopify", label: "Shopify", icon: "🛒" },
+  { value: "linear", label: "Linear", icon: "📋" },
+  { value: "custom", label: "Custom", icon: "🔗" },
+];
+
+export interface WebhookConsumerSpec {
+  id: string;
+  platform: WebhookPlatform;
+  name: string;
+  events: string[];
 }
 
 export const ACCESS_MODEL_CHIPS = [
@@ -71,6 +137,24 @@ export const DESIGN_STACK_CHIPS = [
 const PAGE_ENTRY_REGEX =
   /^\[Page\s+([^|\]]+?)(?:\s*\|\s*([^|\]]+?))?(?:\s*\|\s*([^\]]+?))?\]\s*(.*)$/i;
 const SYSTEM_ENTRY_REGEX = /^\[System\]\s*(.*)$/i;
+// [Client cli | Admin CLI] capability line
+const CLIENT_ENTRY_REGEX =
+  /^\[Client\s+([^|\]]+?)(?:\s*\|\s*([^\]]+?))?\]\s*(.*)$/i;
+// [Webhook stripe | Payment Events] event1, event2
+const WEBHOOK_ENTRY_REGEX =
+  /^\[Webhook\s+([^|\]]+?)(?:\s*\|\s*([^\]]+?))?\]\s*(.*)$/i;
+
+function normalizeClientType(raw: string): ExternalClientType {
+  const lower = raw.trim().toLowerCase();
+  const match = EXTERNAL_CLIENT_OPTIONS.find((opt) => opt.value === lower);
+  return match ? match.value : "other";
+}
+
+function normalizeWebhookPlatform(raw: string): WebhookPlatform {
+  const lower = raw.trim().toLowerCase();
+  const match = WEBHOOK_PLATFORM_OPTIONS.find((opt) => opt.value === lower);
+  return match ? match.value : "custom";
+}
 
 const GATE_ORDER: readonly PageAccessLevel[] = [
   "private",
@@ -241,14 +325,21 @@ export function accessLevelNeedsTargets(access: PageAccessLevel): boolean {
 }
 
 /**
- * Parses flat Convex `projectRequirements` arrays strictly into Page functionality cards
- * (`[Page /route | Title | access(: targets)] ...`) and Scale/Non-Functional items.
+ * Parses flat Convex `projectRequirements` arrays into Page cards, External Client entries,
+ * Webhook Consumer entries, and Scale/Non-Functional items.
+ *
+ * Supported prefixes:
+ *   [Page /route | Title | access] capability
+ *   [Client cli | Admin CLI] capability
+ *   [Webhook stripe | Payment Events] event1, event2
  */
 export function parseRequirementsModel(input: {
   functional: string[];
   nonFunctional: string[];
 }): ParsedRequirementsModel {
   const pageMap = new Map<string, PageRequirementSpec>();
+  const clientMap = new Map<string, ExternalClientSpec>();
+  const webhookMap = new Map<string, WebhookConsumerSpec>();
 
   const upsertPageFeature = (
     route: string,
@@ -307,6 +398,56 @@ export function parseRequirementsModel(input: {
       continue;
     }
 
+    const clientMatch = item.match(CLIENT_ENTRY_REGEX);
+    if (clientMatch) {
+      const clientType = normalizeClientType(clientMatch[1] ?? "other");
+      const name = (clientMatch[2] ?? "").trim() || "Client";
+      const capability = (clientMatch[3] ?? "").trim();
+      const mapKey = `${clientType}::${name.toLowerCase()}`;
+      const existing = clientMap.get(mapKey);
+      if (existing) {
+        if (capability && !existing.capabilities.includes(capability)) {
+          existing.capabilities.push(capability);
+        }
+      } else {
+        clientMap.set(mapKey, {
+          id: `req-client-${mapKey}`,
+          clientType,
+          name,
+          capabilities: capability ? [capability] : [],
+        });
+      }
+      continue;
+    }
+
+    const webhookMatch = item.match(WEBHOOK_ENTRY_REGEX);
+    if (webhookMatch) {
+      const platform = normalizeWebhookPlatform(webhookMatch[1] ?? "custom");
+      const name = (webhookMatch[2] ?? "").trim() || "Webhook";
+      const eventsRaw = (webhookMatch[3] ?? "").trim();
+      const mapKey = `${platform}::${name.toLowerCase()}`;
+      const existing = webhookMap.get(mapKey);
+      const newEvents = eventsRaw
+        ? eventsRaw
+            .split(",")
+            .map((e) => e.trim())
+            .filter(Boolean)
+        : [];
+      if (existing) {
+        for (const ev of newEvents) {
+          if (!existing.events.includes(ev)) existing.events.push(ev);
+        }
+      } else {
+        webhookMap.set(mapKey, {
+          id: `req-webhook-${mapKey}`,
+          platform,
+          name,
+          events: newEvents,
+        });
+      }
+      continue;
+    }
+
     const sysMatch = item.match(SYSTEM_ENTRY_REGEX);
     const fallbackFeature = (sysMatch ? (sysMatch[1] ?? "") : item).trim();
     if (fallbackFeature) {
@@ -326,12 +467,15 @@ export function parseRequirementsModel(input: {
 
   return {
     pages: Array.from(pageMap.values()),
+    clients: Array.from(clientMap.values()),
+    webhooks: Array.from(webhookMap.values()),
     nonFunctional: input.nonFunctional.map((s) => s.trim()).filter(Boolean),
   };
 }
 
 /**
- * Serializes Page cards & Scale NFRs into Convex `projectRequirements` fields.
+ * Serializes Page cards, External Client entries, Webhook Consumer entries, and Scale NFRs
+ * into Convex `projectRequirements` fields.
  */
 export function serializeRequirementsModel(
   model: ParsedRequirementsModel,
@@ -355,6 +499,28 @@ export function serializeRequirementsModel(
       for (const feat of cleanFeatures) {
         functional.push(`${prefix} ${feat}`);
       }
+    }
+  }
+
+  for (const client of model.clients) {
+    const prefix = `[Client ${client.clientType} | ${client.name.trim() || "Client"}]`;
+    const cleanCaps = client.capabilities.map((c) => c.trim()).filter(Boolean);
+    if (cleanCaps.length === 0) {
+      functional.push(prefix);
+    } else {
+      for (const cap of cleanCaps) {
+        functional.push(`${prefix} ${cap}`);
+      }
+    }
+  }
+
+  for (const webhook of model.webhooks) {
+    const prefix = `[Webhook ${webhook.platform} | ${webhook.name.trim() || "Webhook"}]`;
+    const cleanEvents = webhook.events.map((e) => e.trim()).filter(Boolean);
+    if (cleanEvents.length === 0) {
+      functional.push(prefix);
+    } else {
+      functional.push(`${prefix} ${cleanEvents.join(", ")}`);
     }
   }
 
