@@ -40,29 +40,28 @@ Confirmed Phase ${activePhase} Requirements:
 
   let stageBlock = "";
   if (plan.status === "approved") {
-    stageBlock = `STAGE 1: SCHEMA & SHARED CONTRACTS BUILDING.
-Build SchemaView foundations FIRST:
-- Use \`upsert_database_and_entity\` for SQL/NoSQL/Vector databases & entity tables (columns, PK/FK/unique/indexes).
+    stageBlock = `STAGE 1: SCHEMA & DB DESIGN (FK MAPPING + INDEXES).
+Build SchemaView foundations FIRST in a single thorough batch:
+- Call \`upsert_database_and_entity\` with ALL database tables in \`entities[]\`:
+  - Include full \`columns[]\` with \`isPrimaryKey\`, \`isNotNull\`, \`isUnique\`, and \`isForeignKey: true\` + \`references: { table, column }\` for every relationship.
+  - Include explicit \`indexes[]\` on every table (for foreign keys, unique fields, and common lookup/sort columns, e.g. \`{ name: "idx_orders_user_id", columns: "user_id" }\`).
+  - The tool automatically creates \`database-connection\` edges and \`foreign-key\` mapping edges from \`references\`.
 - Use \`upsert_redis_instance_and_schema\` for Redis data structures if caching is required.
 - Use \`upsert_types_node\` for shared custom TypeScript interfaces/enums if needed across frontend & backend.
-- Use \`connect_graph_nodes\` for foreign-key schema edges if modeling relations explicitly.
-DO NOT build \`webApp\`, \`webPage\`, \`auth\`, \`service\`, or \`db_ref\` nodes yet unless explicitly editing existing ones.`;
+DO NOT build \`webApp\`, \`webPage\`, \`auth\`, \`service\`, or \`db_ref\` nodes yet in Stage 1.`;
   } else if (plan.status === "schema_approved") {
-    stageBlock = `STAGE 2: GRAPHVIEW NODES & SUB-CONFIGS BUILDING.
-SchemaView foundations already exist. Now create the modernized GraphView nodes and rich sub-configs:
+    stageBlock = `STAGE 2: GRAPHVIEW NODES, WEB PAGES + ENDPOINTS HIT, & SERVERS + ENDPOINTS WITH PSEUDO CODE.
+SchemaView foundations already exist. Now create ALL GraphView nodes and rich sub-configs:
 - **Cluster 1 (Auth, Payments, WebApp, Pages, State)**:
-  1. \`upsert_auth_node\` (BetterAuth v1.6, email/OAuth/RBAC/org, links/auto-provisions core DB tables) and \`upsert_payments_node\` (Creem plans, if billing needed).
+  1. \`upsert_auth_node\` (BetterAuth v1.6, email/OAuth/RBAC/org) and \`upsert_payments_node\` (Creem plans, if billing needed).
   2. \`upsert_web_app\` (Next.js v16 app, unique port >= 3000, routing/security \`zones\` \`public\` + \`protected\` with \`protectionMode\` & \`redirects\`).
-  3. \`upsert_web_page\` for each route (e.g. \`/\`, \`/login\`, \`/dashboard\`) AND 1 zone layout page (\`isLayout: true\`, \`label: "layout"\`) per zone when shared navigation/sidebar/topbar applies. Always pass \`webAppNodeId\` + \`zoneId\` to auto-attach into the zone.
-  4. \`upsert_web_page_section\` for EVERY page section: populate rich \`actions[]\` (with \`actionSteps[]\`), \`stateObjects[]\`, and Shadcn \`componentBindings[]\` (\`sidebar\`, \`topbar\`, \`chat\`, \`table\`, \`card\`, \`input\`, \`button\`, etc.).
-  5. \`upsert_state_store\` (Zustand stores with \`fields[]\` + \`actions[]\`; can set \`bindToSection\` to attach to page sections safely without orphan pruning).
-  6. \`upsert_browser_storage\`, \`upsert_custom_hook\` (+\`hook_ref\`), and \`upsert_page_ref\` where needed.
-- **Clusters 2-5 (Backend Compute, Data Refs, Messaging, AI Agents)**:
-  1. \`upsert_service\` + \`upsert_service_endpoint\` (full headers/pathParams/queryParams/requestBodyFields/responseBodyFields + ordered \`pipelineSteps[]\`).
+  3. \`upsert_web_page\` for each route (e.g. \`/\`, \`/login\`, \`/dashboard\`) AND 1 zone layout page (\`isLayout: true\`, \`label: "layout"\`) per zone when shared navigation applies. Always pass \`webAppNodeId\` + \`zoneId\`.
+  4. \`upsert_web_page_section\` for EVERY page: include \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` with \`actionSteps[]\` (\`{ type: "api_call", method, route }\`) explicitly documenting which backend endpoints each page hits!
+  5. \`upsert_state_store\`, \`upsert_browser_storage\`, \`upsert_custom_hook\`, and \`upsert_page_ref\` where needed.
+- **Clusters 2-5 (Servers, Endpoints w/ Pseudo Code, Data Refs, Messaging, AI Agents)**:
+  1. \`upsert_service\` for each backend server, then call \`upsert_service_endpoint\` for EVERY endpoint it exposes. For every endpoint, populate \`requestBodyFields\`, \`responseBodyFields\`, \`summary\`, \`businessLogic\` (clear step-by-step pseudo-code of auth check, validation, DB/cache ops, side effects, and return), AND structured \`pipelineSteps[]\`.
   2. \`upsert_db_ref\` (projecting SchemaView entities), \`upsert_redis_cache_ref\`, \`upsert_vector_db_ref\`, \`upsert_storage_and_op_ref\`.
-  3. \`upsert_transformer\` (data formatters/adapters; global scope auto-bridges via \`transformer_ref\`).
-  4. \`upsert_kafka_and_events\` (topics + producer/consumer events) & \`upsert_external_api\` (dynamic HTTP API card).
-  5. \`upsert_langgraph_agent\` (AI agent state channels, graph steps, valid \`START\`->step->\`END\` graphEdges).`;
+  3. \`upsert_transformer\`, \`upsert_kafka_and_events\`, \`upsert_external_api\`, \`upsert_langgraph_agent\` where applicable.`;
   } else if (plan.status === "nodes_approved") {
     stageBlock = `STAGE 3: GRAPH WIRING & END-TO-END VERIFICATION.
 Inspect every created node and verify all required edges are connected via \`connect_graph_nodes\`:

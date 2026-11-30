@@ -15,6 +15,7 @@ import { isValidConnection, WebAppZone, PageSection, type BackendEdge } from "@w
 import { useCanvasHandlers } from "../hooks/useCanvasHandlers";
 import { useGraphAutoLayout, getGraphFlowNodes } from "../hooks/useAutoLayout";
 import { useAutoLayoutShortcut } from "../hooks/useAutoLayoutShortcut";
+import { useCanvasKeyboardZoom } from "../hooks/useCanvasKeyboardZoom";
 import { TopToolbarPanel } from "./TopToolbarPanel";
 import { TestCaseDialogs } from "./TestCaseDialogs";
 import { GraphControls } from "./GraphControls";
@@ -142,7 +143,7 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     handleSelectionDragStart,
     handleMoveEnd,
   } = useCanvasHandlers(projectId, "graph");
-  const { fitView, setViewport, zoomIn, zoomOut } = useReactFlow();
+  const { fitView, setViewport, zoomIn } = useReactFlow();
 
   useSmoothWheelZoom({
     containerRef,
@@ -824,44 +825,11 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
   );
 
   // Keyboard shortcuts for smooth zoom
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const activeEl = typeof document !== "undefined" ? document.activeElement : null;
-      if (
-        activeEl instanceof HTMLElement &&
-        (activeEl.tagName === "INPUT" ||
-          activeEl.tagName === "TEXTAREA" ||
-          activeEl.tagName === "SELECT" ||
-          activeEl.isContentEditable ||
-          Boolean(
-            activeEl.closest(
-              "input, textarea, select, [contenteditable='true'], [role='textbox'], [role='combobox'], [data-inspector], .inspector-sidebar, .nodrag"
-            )
-          ))
-      ) {
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && (e.key === "=" || e.key === "+")) {
-        e.preventDefault();
-        zoomIn({ duration: 250 });
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === "-" || e.key === "_")) {
-        e.preventDefault();
-        zoomOut({ duration: 250 });
-      } else if ((e.ctrlKey || e.metaKey) && e.key === "0") {
-        e.preventDefault();
-        fitView({
-          nodes: flowNodesToFit.length > 0 ? flowNodesToFit : undefined,
-          duration: 350,
-          padding: 0.35,
-          maxZoom: 0.65,
-        });
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [zoomIn, zoomOut, fitView, flowNodesToFit]);
+  useCanvasKeyboardZoom({
+    fitViewNodes: flowNodesToFit,
+    padding: 0.35,
+    maxZoom: 0.65,
+  });
 
   return (
     <div ref={containerRef} className="w-full h-full bg-muted/20">

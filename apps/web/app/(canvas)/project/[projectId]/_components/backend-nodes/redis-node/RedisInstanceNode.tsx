@@ -74,7 +74,7 @@ export const RedisInstanceNode = React.memo(({ id, data, selected }: NodeProps<B
         });
       }}
       className={cn(
-        "shadow-lg rounded-xl bg-card border-2 min-w-[270px] max-w-[350px] focus:outline-none transition-all group",
+        "shadow-lg rounded-xl bg-card border-2 min-w-[270px] max-w-[350px] focus:outline-none transition-shadow group",
       )}
       style={{
         borderColor: color,

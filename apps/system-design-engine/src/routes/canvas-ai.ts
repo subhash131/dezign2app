@@ -108,69 +108,148 @@ canvasAiRouter.post("/", async (req, res) => {
         : new HumanMessage(m.content),
     );
 
-    const graphStream = await agent.streamEvents(
-      {
-        messages: formattedMessages,
-        projectId,
-        convexUrl,
-        token,
-        viewportCenter,
-        phase: activePhase,
-        priorPhasesContext,
-        canvasStateContext: backendCanvasState,
-        requirements: existingRequirements ?? {
-          functional: [],
-          nonFunctional: [],
-          assumptions: [],
-          status: "pending",
-        },
-        implementationPlan: existingPlan ?? { content: "", status: "none" },
-      },
-      { version: "v2" },
-    );
+    const baseRequirements = existingRequirements ?? {
+      functional: [],
+      nonFunctional: [],
+      assumptions: [],
+      status: "pending" as const,
+    };
 
     res.setHeader("Content-Type", "application/x-ndjson");
     res.setHeader("Cache-Control", "no-cache");
     res.setHeader("Connection", "keep-alive");
 
-    let emittedCanvasMutation = false;
-    for await (const event of graphStream) {
-      if (event.event === "on_chat_model_stream") {
-        const nodeName = event.metadata?.langgraph_node;
-        if (
-          nodeName &&
-          ![
-            "chatAgent",
-            "canvasAgent",
-            "reflectAgent",
-            "requirementsAgent",
-            "planAgent",
-          ].includes(nodeName)
-        ) {
-          continue;
-        }
+    let clientDisconnected = false;
+    req.on("close", () => {
+      clientDisconnected = true;
+    });
 
-        const chunk = event.data.chunk;
-        if (chunk.content) {
-          res.write(
-            JSON.stringify({ type: "text", content: chunk.content }) + "\n",
-          );
-        }
-        if (chunk.tool_calls && chunk.tool_calls.length > 0) {
-          for (const call of chunk.tool_calls) {
-            const name = call.name;
-            if (name !== "inspect_canvas_graph") {
-              emittedCanvasMutation = true;
-            }
-            const message = formatToolCallLog(name, call.args);
+    let emittedCanvasMutation = false;
+
+    const runGraphPass = async (
+      passMessages: Array<AIMessage | HumanMessage>,
+      passCanvasState: string,
+      passPlan: { content: string; status: "none" | "proposed" | "approved" | "schema_built" | "schema_approved" | "nodes_built" | "nodes_approved" | "edges_built" },
+    ) => {
+      const graphStream = await agent.streamEvents(
+        {
+          messages: passMessages,
+          projectId,
+          convexUrl,
+          token,
+          viewportCenter,
+          phase: activePhase,
+          priorPhasesContext,
+          canvasStateContext: passCanvasState,
+          requirements: baseRequirements,
+          implementationPlan: passPlan,
+        },
+        { version: "v2" },
+      );
+
+      for await (const event of graphStream) {
+        if (clientDisconnected) break;
+        if (event.event === "on_chat_model_stream") {
+          const nodeName = event.metadata?.langgraph_node;
+          if (
+            nodeName &&
+            ![
+              "chatAgent",
+              "canvasAgent",
+              "reflectAgent",
+              "requirementsAgent",
+              "planAgent",
+            ].includes(nodeName)
+          ) {
+            continue;
+          }
+
+          const chunk = event.data.chunk;
+          if (chunk.content) {
             res.write(
-              JSON.stringify({ type: "tool_call", name, message }) + "\n",
+              JSON.stringify({ type: "text", content: chunk.content }) + "\n",
             );
+          }
+          if (chunk.tool_calls && chunk.tool_calls.length > 0) {
+            for (const call of chunk.tool_calls) {
+              const name = call.name;
+              if (name !== "inspect_canvas_graph") {
+                emittedCanvasMutation = true;
+              }
+              const message = formatToolCallLog(name, call.args);
+              res.write(
+                JSON.stringify({ type: "tool_call", name, message }) + "\n",
+              );
+            }
           }
         }
       }
+    };
+
+    const initialPlan = existingPlan ?? { content: "", status: "none" as const };
+    const shouldAutoChainStages =
+      initialPlan.status === "proposed" || initialPlan.status === "approved";
+
+    await runGraphPass(formattedMessages, backendCanvasState, initialPlan);
+
+    if (shouldAutoChainStages && !clientDisconnected) {
+      const followUpStages: Array<{
+        builtStatus: "schema_built" | "nodes_built";
+        approvedStatus: "schema_approved" | "nodes_approved";
+        banner: string;
+        prompt: string;
+      }> = [
+        {
+          builtStatus: "schema_built",
+          approvedStatus: "schema_approved",
+          banner:
+            "\n\n---\n**Stage 2:** Building WebPages (and endpoints they hit) and Backend Services (with endpoints & pseudo-code)...\n\n",
+          prompt:
+            "Execute Stage 2: build all GraphView nodes (Auth, Payments, WebApp, WebPages with sections/actions & endpoints hit, StateStores, Backend Services with every endpoint + pseudo-code businessLogic + pipelineSteps, DB/Redis refs) according to the approved plan.",
+        },
+        {
+          builtStatus: "nodes_built",
+          approvedStatus: "nodes_approved",
+          banner:
+            "\n\n---\n**Stage 3:** Wiring WebPages to Service endpoints, Auth, DB refs, and verifying canvas...\n\n",
+          prompt:
+            "Execute Stage 3: connect all edges (`auth -> webApp -> webPage`, `webPage action -> service endpoint`, `service -> db_ref / redis / kafka`) and verify structural invariants.",
+        },
+      ];
+
+      for (const stage of followUpStages) {
+        if (clientDisconnected) break;
+        const latestPlan = await client.query(api.requirements.getPlan, {
+          projectId,
+          phase: activePhase,
+        });
+        if (!latestPlan || latestPlan.status !== stage.builtStatus) {
+          break;
+        }
+
+        await client.mutation(api.requirements.upsertPlan, {
+          projectId,
+          phase: activePhase,
+          content: latestPlan.content,
+          status: stage.approvedStatus,
+        });
+
+        res.write(JSON.stringify({ type: "text", content: stage.banner }) + "\n");
+
+        const freshElements = await client.query(api.canvas.getBackendElements, {
+          projectId,
+        });
+        const freshCanvasState = formatCanvasState(freshElements);
+
+        await runGraphPass(
+          [new HumanMessage(stage.prompt)],
+          freshCanvasState,
+          { content: latestPlan.content, status: stage.approvedStatus },
+        );
+      }
     }
-    if (emittedCanvasMutation) {
+
+    if (emittedCanvasMutation && !clientDisconnected) {
       res.write(
         JSON.stringify({ type: "canvas_action", action: "run_auto_layout" }) +
           "\n",
@@ -186,9 +265,12 @@ canvasAiRouter.post("/", async (req, res) => {
         .send(`Internal Server Error: ${message}`);
     } else {
       res.write(
-        JSON.stringify({ type: "error", message: "Internal Server Error" }) +
-          "\n",
+        JSON.stringify({
+          type: "error",
+          message: `Internal Server Error: ${message}`,
+        }) + "\n",
       );
+      res.end();
     }
   }
 });

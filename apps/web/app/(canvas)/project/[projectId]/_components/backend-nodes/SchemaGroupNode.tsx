@@ -7,7 +7,7 @@ import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 
-export const SchemaGroupNode = ({
+export const SchemaGroupNode = React.memo(({
   id,
   data,
   selected,
@@ -20,7 +20,6 @@ export const SchemaGroupNode = ({
   const setNodesPendingDeletion = useBackendCanvasStore(
     (s) => s.setNodesPendingDeletion,
   );
-  const nodes = useBackendCanvasStore((s) => s.nodes);
 
   const [isEditing, setIsEditing] = useState(!data.label);
   const [editValue, setEditValue] = useState(data.label || "");
@@ -65,7 +64,8 @@ export const SchemaGroupNode = ({
       trimmedValue !== data.label ||
       editDescription !== (data.description || "")
     ) {
-      const isDuplicate = nodes.some(
+      const storeNodes = useBackendCanvasStore.getState().nodes;
+      const isDuplicate = storeNodes.some(
         (n) =>
           n.type === "group" && n.id !== id && n.data.label === trimmedValue,
       );
@@ -102,39 +102,35 @@ export const SchemaGroupNode = ({
 
   const handleDelete = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const node = nodes.find((n) => n.id === id);
+    const node = useBackendCanvasStore.getState().nodes.find((n) => n.id === id);
     if (node) setNodesPendingDeletion([node]);
   };
 
-  const node = nodes.find((n) => n.id === id);
-  const nodeStyleWidth =
-    typeof node?.style?.width === "number" && node.style.width > 0
-      ? node.style.width
-      : undefined;
-  const nodeStyleHeight =
-    typeof node?.style?.height === "number" && node.style.height > 0
-      ? node.style.height
-      : undefined;
+  const resolvedWidth = useBackendCanvasStore((s) => {
+    if (typeof width === "number" && width > 0) return width;
+    const node = s.nodes.find((n) => n.id === id);
+    if (typeof node?.width === "number" && node.width > 0) return node.width;
+    if (typeof node?.style?.width === "number" && node.style.width > 0) {
+      return node.style.width;
+    }
+    return 450;
+  });
 
-  const resolvedWidth =
-    typeof width === "number" && width > 0
-      ? width
-      : typeof node?.width === "number" && node.width > 0
-        ? node.width
-        : (nodeStyleWidth ?? 450);
-
-  const resolvedHeight =
-    typeof height === "number" && height > 0
-      ? height
-      : typeof node?.height === "number" && node.height > 0
-        ? node.height
-        : (nodeStyleHeight ?? 280);
+  const resolvedHeight = useBackendCanvasStore((s) => {
+    if (typeof height === "number" && height > 0) return height;
+    const node = s.nodes.find((n) => n.id === id);
+    if (typeof node?.height === "number" && node.height > 0) return node.height;
+    if (typeof node?.style?.height === "number" && node.style.height > 0) {
+      return node.style.height;
+    }
+    return 280;
+  });
 
   return (
     <>
       <div
         className={cn(
-          "bg-secondary/10 border-2 rounded-xl backdrop-blur-sm relative pointer-events-auto group",
+          "bg-secondary/15 border-2 rounded-xl relative pointer-events-auto group",
           selected
             ? "border-primary border-dashed"
             : "border-border border-dashed",
@@ -146,7 +142,7 @@ export const SchemaGroupNode = ({
       >
         <div
           ref={containerRef}
-          className="absolute top-0 left-0 bg-secondary/90 backdrop-blur-md px-3.5 py-1.5 rounded-br-xl rounded-tl-lg border-r-2 border-b-2 border-border flex flex-col gap-0.5 cursor-text min-w-[160px] shadow-sm"
+          className="absolute top-0 left-0 bg-secondary/95 px-3.5 py-1.5 rounded-br-xl rounded-tl-lg border-r-2 border-b-2 border-border flex flex-col gap-0.5 cursor-text min-w-[160px] shadow-sm"
           onDoubleClick={(e) => {
             e.stopPropagation();
             setIsEditing(true);
@@ -194,7 +190,7 @@ export const SchemaGroupNode = ({
                     handleRename();
                     if (
                       data.label === "" &&
-                      !nodes.some(
+                      !useBackendCanvasStore.getState().nodes.some(
                         (n) =>
                           n.parentId === id ||
                           n.data?.groupId === id,
@@ -272,4 +268,6 @@ export const SchemaGroupNode = ({
       />
     </>
   );
-};
+});
+
+SchemaGroupNode.displayName = "SchemaGroupNode";

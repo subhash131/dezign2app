@@ -13,6 +13,7 @@ import {
   serializeBackendCanvasForAI,
 } from "./serializeCanvasForAI";
 import { log } from "@/lib/logger";
+import { authClient } from "@/lib/auth-client";
 
 export { serializeBackendCanvasForAI };
 
@@ -137,6 +138,16 @@ export function useCanvasAiAssistant({
           y: window.innerHeight / 2,
         });
 
+        let token: string | undefined;
+        try {
+          const tokenRes = await authClient.convex.token({
+            fetchOptions: { throw: false },
+          });
+          token = tokenRes?.data?.token || undefined;
+        } catch {
+          // Server route will attempt cookie-based fallback if available
+        }
+
         const res = await fetch(`${window.location.origin}/api/canvas-ai`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -146,11 +157,19 @@ export function useCanvasAiAssistant({
             chatId: currentChatId,
             phase: activePhase,
             canvasStateContext,
+            token,
             viewportCenter,
           }),
         });
 
-        if (!res.ok) throw new Error("API request failed");
+        if (!res.ok) {
+          const errorText = await res.text().catch(() => "");
+          throw new Error(
+            errorText
+              ? `API request failed (${res.status}): ${errorText}`
+              : `API request failed (${res.status})`,
+          );
+        }
 
         const reader = res.body?.getReader();
         if (!reader) throw new Error("No stream response available");
@@ -173,46 +192,51 @@ export function useCanvasAiAssistant({
         const processStreamLine = (line: string) => {
           const trimmed = line.trim();
           if (!trimmed) return;
+          let data: Record<string, any>;
           try {
-            const data = JSON.parse(trimmed);
-            if (data.type === "text") {
-              assistantContent += data.content;
-              setMessages((prev) => {
-                const newMsgs = [...prev];
-                const lastIdx = newMsgs.length - 1;
-                const lastMsg = newMsgs[lastIdx];
-                if (lastMsg && lastMsg.role === "assistant") {
-                  newMsgs[lastIdx] = { ...lastMsg, content: assistantContent };
-                }
-                return newMsgs;
-              });
-            } else if (data.type === "tool_call") {
-              const argsStr = data.message || "";
-              assistantContent += `\n*🔧 Tool used: \`${data.name}\`*${argsStr}\n`;
-              setStreamingStatus(`Applying: ${data.name}...`);
-
-              if (setView) {
-                if (SCHEMA_TOOL_NAMES.has(data.name)) {
-                  setView("schema");
-                } else if (GRAPH_TOOL_NAMES.has(data.name)) {
-                  setView("graph");
-                }
-              }
-
-              setMessages((prev) => {
-                const newMsgs = [...prev];
-                const lastIdx = newMsgs.length - 1;
-                const lastMsg = newMsgs[lastIdx];
-                if (lastMsg && lastMsg.role === "assistant") {
-                  newMsgs[lastIdx] = { ...lastMsg, content: assistantContent };
-                }
-                return newMsgs;
-              });
-            } else if (data.type === "canvas_action" && data.action === "run_auto_layout") {
-              shouldRunAutoLayout = true;
-            }
+            data = JSON.parse(trimmed);
           } catch {
             console.error("[useCanvasAiAssistant] Failed to parse chunk line", trimmed);
+            return;
+          }
+
+          if (data.type === "text") {
+            assistantContent += data.content;
+            setMessages((prev) => {
+              const newMsgs = [...prev];
+              const lastIdx = newMsgs.length - 1;
+              const lastMsg = newMsgs[lastIdx];
+              if (lastMsg && lastMsg.role === "assistant") {
+                newMsgs[lastIdx] = { ...lastMsg, content: assistantContent };
+              }
+              return newMsgs;
+            });
+          } else if (data.type === "tool_call") {
+            const argsStr = data.message || "";
+            assistantContent += `\n*🔧 Tool used: \`${data.name}\`*${argsStr}\n`;
+            setStreamingStatus(`Applying: ${data.name}...`);
+
+            if (setView) {
+              if (SCHEMA_TOOL_NAMES.has(data.name)) {
+                setView("schema");
+              } else if (GRAPH_TOOL_NAMES.has(data.name)) {
+                setView("graph");
+              }
+            }
+
+            setMessages((prev) => {
+              const newMsgs = [...prev];
+              const lastIdx = newMsgs.length - 1;
+              const lastMsg = newMsgs[lastIdx];
+              if (lastMsg && lastMsg.role === "assistant") {
+                newMsgs[lastIdx] = { ...lastMsg, content: assistantContent };
+              }
+              return newMsgs;
+            });
+          } else if (data.type === "canvas_action" && data.action === "run_auto_layout") {
+            shouldRunAutoLayout = true;
+          } else if (data.type === "error") {
+            throw new Error(data.message || "AI stream error");
           }
         };
 
@@ -265,12 +289,13 @@ export function useCanvasAiAssistant({
           return;
         }
         console.error("[useCanvasAiAssistant] Submission error:", error);
+        const errorMessage =
+          error instanceof Error ? error.message : "Unknown error";
         setMessages((prev) => [
           ...prev,
           {
             role: "assistant",
-            content:
-              "Sorry, I encountered an error while designing the architecture. Please try again.",
+            content: `Sorry, I encountered an error while designing the architecture: ${errorMessage}`,
             timestamp: new Date(),
           },
         ]);

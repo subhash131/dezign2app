@@ -44,11 +44,7 @@ import {
   serializeRequirementsModel,
   togglePageAccessLevel,
   ExternalClientSpec,
-  ExternalClientType,
-  EXTERNAL_CLIENT_OPTIONS,
   WebhookConsumerSpec,
-  WebhookPlatform,
-  WEBHOOK_PLATFORM_OPTIONS,
 } from "./requirementsUtils";
 
 interface AiPanelRequirementsViewProps {
@@ -142,9 +138,8 @@ function PageAccessMultiSelect({
                   className="pointer-events-none size-3.5"
                 />
                 <span
-                  className={`flex-1 truncate ${
-                    checked ? "font-medium text-sidebar-foreground" : "text-muted-foreground"
-                  }`}
+                  className={`flex-1 truncate ${checked ? "font-medium text-sidebar-foreground" : "text-muted-foreground"
+                    }`}
                 >
                   {opt.label}
                 </span>
@@ -544,8 +539,6 @@ function ExternalClientCard({
   const [expanded, setExpanded] = useState(true);
   const [capDraft, setCapDraft] = useState("");
 
-  const meta = EXTERNAL_CLIENT_OPTIONS.find((o) => o.value === client.clientType);
-
   const handleAddCapability = () => {
     const trimmed = capDraft.trim();
     if (!trimmed) return;
@@ -567,10 +560,6 @@ function ExternalClientCard({
             <ChevronRight className="w-3.5 h-3.5" />
           )}
         </button>
-
-        <span className="text-[10px] shrink-0 px-1.5 py-0.5 rounded border border-sidebar-border bg-sidebar text-muted-foreground font-mono">
-          {meta?.icon} {meta?.label ?? client.clientType}
-        </span>
 
         <input
           type="text"
@@ -671,8 +660,6 @@ function WebhookConsumerCard({
   const [expanded, setExpanded] = useState(true);
   const [eventDraft, setEventDraft] = useState("");
 
-  const meta = WEBHOOK_PLATFORM_OPTIONS.find((o) => o.value === webhook.platform);
-
   const handleAddEvent = () => {
     const trimmed = eventDraft.trim();
     if (!trimmed) return;
@@ -702,10 +689,6 @@ function WebhookConsumerCard({
             <ChevronRight className="w-3.5 h-3.5" />
           )}
         </button>
-
-        <span className="text-[10px] shrink-0 px-1.5 py-0.5 rounded border border-sidebar-border bg-sidebar text-muted-foreground font-mono">
-          {meta?.icon} {meta?.label ?? webhook.platform}
-        </span>
 
         <input
           type="text"
@@ -892,9 +875,7 @@ export function AiPanelRequirementsView({
   const [newPageRoleTargets, setNewPageRoleTargets] = useState<string[]>([]);
   const [newPageOrgRoleTargets, setNewPageOrgRoleTargets] = useState<string[]>([]);
   const [newPagePlanTargets, setNewPagePlanTargets] = useState<string[]>([]);
-  const [newClientType, setNewClientType] = useState<ExternalClientType>("cli");
   const [newClientName, setNewClientName] = useState("");
-  const [newWebhookPlatform, setNewWebhookPlatform] = useState<WebhookPlatform>("stripe");
   const [newWebhookName, setNewWebhookName] = useState("");
 
   const serverKey = useMemo(
@@ -1068,9 +1049,7 @@ export function AiPanelRequirementsView({
     setNewPageRoleTargets([]);
     setNewPageOrgRoleTargets([]);
     setNewPagePlanTargets([]);
-    setNewClientType("cli");
     setNewClientName("");
-    setNewWebhookPlatform("stripe");
     setNewWebhookName("");
     setShowPriorPhases(false);
   }, [activePhase]);
@@ -1218,7 +1197,7 @@ export function AiPanelRequirementsView({
     if (!trimmed) return;
     const nextClient: ExternalClientSpec = {
       id: `req-client-${Date.now()}`,
-      clientType: newClientType,
+      clientType: "other",
       name: trimmed,
       capabilities: [],
     };
@@ -1232,7 +1211,7 @@ export function AiPanelRequirementsView({
     if (!trimmed) return;
     const nextWebhook: WebhookConsumerSpec = {
       id: `req-webhook-${Date.now()}`,
-      platform: newWebhookPlatform,
+      platform: "custom",
       name: trimmed,
       events: [],
     };
@@ -1284,13 +1263,12 @@ export function AiPanelRequirementsView({
       const priorSummaryLines =
         activePhase > 1 && priorPhases.length > 0
           ? priorPhases
-              .map(
-                (p) =>
-                  `Phase ${p.phase}${p.phaseLabel ? ` (${p.phaseLabel})` : ""}: ${
-                    [...p.functional, ...p.nonFunctional].join("; ") || "baseline built"
-                  }`,
-              )
-              .join("\n- ")
+            .map(
+              (p) =>
+                `Phase ${p.phase}${p.phaseLabel ? ` (${p.phaseLabel})` : ""}: ${[...p.functional, ...p.nonFunctional].join("; ") || "baseline built"
+                }`,
+            )
+            .join("\n- ")
           : "";
       const promptLines = [
         activePhase > 1
@@ -1570,31 +1548,6 @@ export function AiPanelRequirementsView({
               <Cable className="w-3 h-3" /> External Client
             </div>
             <div className="flex items-center gap-1.5">
-              <Popover>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    className="h-[26px] px-1.5 text-[10px] rounded border border-sidebar-border bg-sidebar hover:bg-sidebar-accent/70 text-sidebar-foreground inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                  >
-                    {EXTERNAL_CLIENT_OPTIONS.find((o) => o.value === newClientType)?.icon}{" "}
-                    {EXTERNAL_CLIENT_OPTIONS.find((o) => o.value === newClientType)?.label}
-                    <ChevronDown className="w-2.5 h-2.5 opacity-75" />
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent align="start" className="w-44 p-1 bg-sidebar border-sidebar-border text-sidebar-foreground">
-                  {EXTERNAL_CLIENT_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setNewClientType(opt.value)}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 text-[11px] rounded hover:bg-sidebar-accent text-left cursor-pointer"
-                    >
-                      <span>{opt.icon}</span>
-                      <span className={newClientType === opt.value ? "font-medium" : "text-muted-foreground"}>{opt.label}</span>
-                    </button>
-                  ))}
-                </PopoverContent>
-              </Popover>
               <input
                 type="text"
                 value={newClientName}
@@ -1622,31 +1575,6 @@ export function AiPanelRequirementsView({
               <Webhook className="w-3 h-3" /> Webhook Consumer
             </div>
             <div className="flex items-center gap-1.5">
-              <Popover>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    className="h-[26px] px-1.5 text-[10px] rounded border border-sidebar-border bg-sidebar hover:bg-sidebar-accent/70 text-sidebar-foreground inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                  >
-                    {WEBHOOK_PLATFORM_OPTIONS.find((o) => o.value === newWebhookPlatform)?.icon}{" "}
-                    {WEBHOOK_PLATFORM_OPTIONS.find((o) => o.value === newWebhookPlatform)?.label}
-                    <ChevronDown className="w-2.5 h-2.5 opacity-75" />
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent align="start" className="w-44 p-1 bg-sidebar border-sidebar-border text-sidebar-foreground">
-                  {WEBHOOK_PLATFORM_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setNewWebhookPlatform(opt.value)}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 text-[11px] rounded hover:bg-sidebar-accent text-left cursor-pointer"
-                    >
-                      <span>{opt.icon}</span>
-                      <span className={newWebhookPlatform === opt.value ? "font-medium" : "text-muted-foreground"}>{opt.label}</span>
-                    </button>
-                  ))}
-                </PopoverContent>
-              </Popover>
               <input
                 type="text"
                 value={newWebhookName}

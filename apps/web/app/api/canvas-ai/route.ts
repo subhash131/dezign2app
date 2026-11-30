@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { getAuthToken } from "@/lib/auth-server";
 
 export async function POST(req: NextRequest) {
   try {
@@ -9,6 +10,8 @@ export async function POST(req: NextRequest) {
     if (!projectId || !chatId) {
       return new Response("Missing required fields", { status: 400 });
     }
+
+    const resolvedToken = token || (await getAuthToken());
 
     // Proxy the request to the system-design-engine
     const systemDesignEngineUrl =
@@ -33,14 +36,15 @@ export async function POST(req: NextRequest) {
         phase,
         canvasStateContext,
         convexUrl: process.env.NEXT_PUBLIC_CONVEX_URL,
-        token,
+        token: resolvedToken,
         viewportCenter,
       }),
     });
 
     if (!response.ok) {
-      console.error("System Design Engine error:", await response.text());
-      return new Response("Error from backend AI service", {
+      const errorText = await response.text();
+      console.error("System Design Engine error:", response.status, errorText);
+      return new Response(errorText || "Error from backend AI service", {
         status: response.status,
       });
     }
@@ -54,6 +58,8 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error("API error:", error);
-    return new Response("Internal Server Error", { status: 500 });
+    const message =
+      error instanceof Error ? error.message : "Internal Server Error";
+    return new Response(message, { status: 500 });
   }
 }

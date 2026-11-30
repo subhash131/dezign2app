@@ -31,24 +31,26 @@ interface GroupOption {
   memberCount?: number;
 }
 
-const EntityGroupSelectContent: React.FC<
-  EntityGroupSelectProps & { node: BackendNode }
-> = ({
-  node,
+interface EntityGroupPopoverProps {
+  nodeId: string;
+  selectedGroupId?: string;
+  isAssigned: boolean;
+  onClearGroup: () => void;
+  onClose: () => void;
+}
+
+const EntityGroupPopoverBody: React.FC<EntityGroupPopoverProps> = ({
   nodeId,
-  variant = "button",
-  size = "default",
-  className,
-  readOnly = false,
+  selectedGroupId,
+  isAssigned,
+  onClearGroup,
+  onClose,
 }) => {
   const allNodes = useBackendCanvasStore((s) => s.nodes);
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const addNode = useBackendCanvasStore((s) => s.addNode);
-
-  const [isOpen, setIsOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
 
-  // Existing group nodes on canvas
   const canvasGroups = useMemo((): GroupOption[] => {
     return allNodes
       .filter((n) => n.type === "group")
@@ -56,7 +58,6 @@ const EntityGroupSelectContent: React.FC<
         const title = g.data?.label || "Untitled Group";
         const count = allNodes.filter((n) => {
           if (n.type !== "entity" && n.type !== "redis_schema") return false;
-          // Priority: 1. data.groupId, 2. data.group matching label, 3. legacy parentId
           if (n.data?.groupId) {
             return n.data.groupId === g.id;
           }
@@ -79,51 +80,12 @@ const EntityGroupSelectContent: React.FC<
       });
   }, [allNodes]);
 
-  // Resolve the single selected group for this entity
-  const selectedGroup = useMemo((): GroupOption | null => {
-    // 1. Primary: data.groupId matching an existing canvas group
-    if (node.data?.groupId) {
-      const matchById = canvasGroups.find((g) => g.id === node.data.groupId);
-      if (matchById) return matchById;
-    }
-
-    // 2. Secondary: data.group (group title) matching an existing canvas group
-    if (node.data?.group) {
-      const matchByTitle = canvasGroups.find(
-        (g) =>
-          g.title.toLowerCase().trim() ===
-          (node.data.group || "").toLowerCase().trim(),
-      );
-      if (matchByTitle) return matchByTitle;
-    }
-
-    // 3. Fallback: legacy parentId / data.parentId
-    const legacyParent = node.parentId || node.data?.parentId;
-    if (legacyParent) {
-      const matchByParent = canvasGroups.find((g) => g.id === legacyParent);
-      if (matchByParent) return matchByParent;
-    }
-
-    // 4. If assigned via title but group node doesn't exist on canvas yet
-    if (node.data?.group) {
-      return {
-        id: node.data?.groupId,
-        title: node.data.group,
-      };
-    }
-
-    return null;
-  }, [
-    node.data?.groupId,
-    node.data?.group,
-    node.parentId,
-    node.data?.parentId,
-    canvasGroups,
-  ]);
-
   const handleSelectGroup = (option: { id?: string; title: string }) => {
-    // Check if group node with matching label already exists on canvas
-    let targetGroupNode = allNodes.find(
+    const storeNodes = useBackendCanvasStore.getState().nodes;
+    const node = storeNodes.find((n) => n.id === nodeId);
+    if (!node) return;
+
+    let targetGroupNode = storeNodes.find(
       (n) =>
         n.type === "group" &&
         (n.id === option.id ||
@@ -144,7 +106,6 @@ const EntityGroupSelectContent: React.FC<
       const entityPos = node.position || { x: 150, y: 150 };
 
       const dimensions = getNodeDimensions(node);
-      // Enclose entity with 36px side padding and 130px top padding (clearing group header tab) + 80px bottom padding
       const groupX = Math.max(0, entityPos.x - 36);
       const groupY = Math.max(0, entityPos.y - 130);
       const groupWidth = Math.max(520, dimensions.width + 72);
@@ -168,16 +129,15 @@ const EntityGroupSelectContent: React.FC<
 
       addNode(newGroupNode);
       finalGroupId = newId;
-      // Entity table stays at its exact canvas coordinates which are now cleanly inside the group container
       nextEntityPos = { x: entityPos.x, y: entityPos.y };
     } else {
       const groupPos = targetGroupNode.position || { x: 100, y: 100 };
       const groupW =
-        (typeof targetGroupNode.width === "number" && targetGroupNode.width > 0)
+        typeof targetGroupNode.width === "number" && targetGroupNode.width > 0
           ? targetGroupNode.width
           : 520;
       const groupH =
-        (typeof targetGroupNode.height === "number" && targetGroupNode.height > 0)
+        typeof targetGroupNode.height === "number" && targetGroupNode.height > 0
           ? targetGroupNode.height
           : 380;
 
@@ -185,7 +145,6 @@ const EntityGroupSelectContent: React.FC<
       const measuredH = dimensions.height;
       const measuredW = dimensions.width;
 
-      // Check if table is currently located within this group's bounding box
       const isAlreadyInside =
         node.position &&
         node.position.x >= groupPos.x &&
@@ -194,8 +153,7 @@ const EntityGroupSelectContent: React.FC<
         node.position.y + 100 <= groupPos.y + groupH;
 
       if (!isAlreadyInside) {
-        // Place table inside the target group container
-        const otherMembers = allNodes.filter(
+        const otherMembers = storeNodes.filter(
           (n) =>
             n.id !== nodeId &&
             (n.type === "entity" || n.type === "redis_schema") &&
@@ -214,7 +172,6 @@ const EntityGroupSelectContent: React.FC<
           targetY = rightMost.position?.y || targetY;
         }
 
-        // Expand group container width and height if needed so table never overflows
         const neededWidth = targetX - groupPos.x + measuredW + 36;
         const neededHeight = targetY - groupPos.y + measuredH + 80;
         const nextW = Math.max(groupW, neededWidth);
@@ -231,8 +188,6 @@ const EntityGroupSelectContent: React.FC<
       }
     }
 
-    // In SchemaView, nodes use pure absolute canvas coordinates and data.groupId for container association.
-    // Clean up all legacy parentId fields so there is no stale reference to any other group.
     const nextData = {
       ...node.data,
       groupId: finalGroupId,
@@ -249,26 +204,7 @@ const EntityGroupSelectContent: React.FC<
     toast.success(
       `Assigned table "${node.data?.label || "Entity"}" to group "${option.title}"`,
     );
-    setIsOpen(false);
-  };
-
-  const handleClearGroup = () => {
-    const nextData = {
-      ...node.data,
-      parentId: undefined,
-      groupId: undefined,
-      group: undefined,
-    };
-
-    updateNode(nodeId, {
-      parentId: undefined,
-      data: nextData,
-    });
-
-    toast.success(
-      `Removed table "${node.data?.label || "Entity"}" from group`,
-    );
-    setIsOpen(false);
+    onClose();
   };
 
   const handleCreateCustom = (e: React.FormEvent) => {
@@ -282,13 +218,7 @@ const EntityGroupSelectContent: React.FC<
     setNewGroupName("");
   };
 
-  const isAssigned = Boolean(
-    selectedGroup || node.data?.groupId || node.data?.group,
-  );
-  const displayLabel =
-    selectedGroup?.title || node.data?.group || "Select Group";
-
-  const popoverContent = (
+  return (
     <PopoverContent
       align="end"
       sideOffset={6}
@@ -303,7 +233,7 @@ const EntityGroupSelectContent: React.FC<
           </PopoverTitle>
           {isAssigned && (
             <button
-              onClick={handleClearGroup}
+              onClick={onClearGroup}
               type="button"
               className="text-[10px] text-muted-foreground hover:text-destructive flex items-center gap-1 transition-colors px-1 py-0.5 rounded hover:bg-muted/50 cursor-pointer"
               title="Remove from group"
@@ -324,7 +254,7 @@ const EntityGroupSelectContent: React.FC<
           <div className="space-y-1">
             {canvasGroups.map((group) => {
               const isSelected = Boolean(
-                selectedGroup && selectedGroup.id === group.id,
+                selectedGroupId && selectedGroupId === group.id,
               );
 
               return (
@@ -389,6 +319,98 @@ const EntityGroupSelectContent: React.FC<
       </div>
     </PopoverContent>
   );
+};
+
+export const EntityGroupSelect: React.FC<EntityGroupSelectProps> = React.memo(({
+  nodeId,
+  variant = "button",
+  className,
+  readOnly = false,
+}) => {
+  const updateNode = useBackendCanvasStore((s) => s.updateNode);
+  const [isOpen, setIsOpen] = useState(false);
+
+  // Select only primitive group metadata so dragging nodes never triggers a re-render
+  const groupSummaryKey = useBackendCanvasStore((s) => {
+    const node = s.nodes.find((n) => n.id === nodeId);
+    if (!node) return "";
+
+    const rawGroupId = node.data?.groupId;
+    const rawGroup = node.data?.group;
+    const rawLegacyParent = node.parentId || node.data?.parentId;
+
+    let matchedId = "";
+    let matchedTitle = "";
+
+    if (rawGroupId) {
+      const match = s.nodes.find((g) => g.type === "group" && g.id === rawGroupId);
+      if (match) {
+        matchedId = match.id;
+        matchedTitle = match.data?.label || "Untitled Group";
+      }
+    }
+    if (!matchedTitle && rawGroup) {
+      const normalized = rawGroup.toLowerCase().trim();
+      const match = s.nodes.find(
+        (g) => g.type === "group" && (g.data?.label || "Untitled Group").toLowerCase().trim() === normalized,
+      );
+      if (match) {
+        matchedId = match.id;
+        matchedTitle = match.data?.label || "Untitled Group";
+      }
+    }
+    if (!matchedTitle && rawLegacyParent) {
+      const match = s.nodes.find((g) => g.type === "group" && g.id === rawLegacyParent);
+      if (match) {
+        matchedId = match.id;
+        matchedTitle = match.data?.label || "Untitled Group";
+      }
+    }
+
+    const isAssigned = Boolean(matchedTitle || rawGroupId || rawGroup);
+    const displayLabel = matchedTitle || rawGroup || "Select Group";
+    return `1\x01${matchedId}\x01${isAssigned ? "1" : "0"}\x01${displayLabel}`;
+  });
+
+  if (!groupSummaryKey) return null;
+
+  const [, selectedGroupId, isAssignedFlag, displayLabel = "Select Group"] =
+    groupSummaryKey.split("\x01");
+  const isAssigned = isAssignedFlag === "1";
+
+  const handleClearGroup = () => {
+    const node = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === nodeId);
+    if (!node) return;
+
+    const nextData = {
+      ...node.data,
+      parentId: undefined,
+      groupId: undefined,
+      group: undefined,
+    };
+
+    updateNode(nodeId, {
+      parentId: undefined,
+      data: nextData,
+    });
+
+    toast.success(
+      `Removed table "${node.data?.label || "Entity"}" from group`,
+    );
+    setIsOpen(false);
+  };
+
+  const popoverContent = isOpen ? (
+    <EntityGroupPopoverBody
+      nodeId={nodeId}
+      selectedGroupId={selectedGroupId || undefined}
+      isAssigned={isAssigned}
+      onClearGroup={handleClearGroup}
+      onClose={() => setIsOpen(false)}
+    />
+  ) : null;
 
   // Variant: Sidebar display in ConfigSidebar (EntityFunctionsConfig)
   if (variant === "sidebar") {
@@ -462,7 +484,7 @@ const EntityGroupSelectContent: React.FC<
             e.stopPropagation();
           }}
           className={cn(
-            "h-5 px-1.5 py-0 text-[10px] font-semibold rounded flex items-center gap-1 transition-all cursor-pointer border max-w-[140px] truncate",
+            "h-5 px-1.5 py-0 text-[10px] font-semibold rounded flex items-center gap-1 transition-colors cursor-pointer border max-w-[140px] truncate",
             isAssigned
               ? "bg-secondary/40 hover:bg-secondary/70 border-border/50 text-foreground"
               : "bg-background/60 hover:bg-background border-dashed border-border/70 text-muted-foreground hover:text-foreground",
@@ -485,13 +507,6 @@ const EntityGroupSelectContent: React.FC<
       {popoverContent}
     </Popover>
   );
-};
+});
 
-export const EntityGroupSelect: React.FC<EntityGroupSelectProps> = (props) => {
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
-  const node = allNodes.find((n) => n.id === props.nodeId);
-
-  if (!node) return null;
-
-  return <EntityGroupSelectContent {...props} node={node} />;
-};
+EntityGroupSelect.displayName = "EntityGroupSelect";

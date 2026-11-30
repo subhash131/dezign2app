@@ -192,7 +192,8 @@ ${conversationContext}`,
         .toString()
         .replace(/```json|```/g, "")
         .trim();
-      const parsed = JSON.parse(cleaned);
+      const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
+      const parsed = JSON.parse(jsonText);
       intent = parsed.intent ?? "CHAT";
       affectsRequirements = Boolean(parsed.affectsRequirements);
       readyForRequirementsSync = Boolean(parsed.readyForRequirementsSync);
@@ -203,13 +204,42 @@ ${conversationContext}`,
       intent = response.content.toString().trim();
     }
 
+    const userText = (
+      typeof lastMessage.content === "string"
+        ? lastMessage.content
+        : JSON.stringify(lastMessage.content)
+    ).trim();
+    const isAwaitingApproval =
+      plan.status === "proposed" ||
+      plan.status === "schema_built" ||
+      plan.status === "nodes_built";
+    const isExplicitApproval =
+      /^(approve|approved|looks good|lgtm|proceed|go ahead|yes|ok|okay|start build|build it)\b/i.test(
+        userText,
+      ) &&
+      !/\b(revise|change|instead|except|but|remove|delete|don't)\b/i.test(
+        userText,
+      );
+
+    if (isAwaitingApproval && isExplicitApproval) {
+      planDecision = "approve";
+      affectsRequirements = false;
+      if (intent === "CHAT") {
+        intent = "EDIT_SYSTEM";
+      }
+    }
+
     const update: Partial<typeof GraphAnnotation.State> = {
       intent,
       readyForRequirementsSync,
       planDecision,
     };
 
-    if (affectsRequirements && existing.status === "confirmed") {
+    if (
+      affectsRequirements &&
+      planDecision !== "approve" &&
+      existing.status === "confirmed"
+    ) {
       update.requirements = { ...existing, status: "pending" };
       update.implementationPlan = { ...plan, status: "none" };
     }
@@ -310,7 +340,8 @@ ${conversationContext}`,
       snapshot = await fetchCanvasElements(convex, state.projectId);
     }
 
-    const auditWarnings = auditCanvasInvariants(snapshot);
+    const auditWarnings =
+      plan.status === "approved" ? [] : auditCanvasInvariants(snapshot);
     const currentCanvasState = formatCanvasState({
       nodes: snapshot.rawNodes.map((n) => ({
         id: n.nodeId,
@@ -366,7 +397,16 @@ Recent tool results:
 ${recentToolMsgs.map((m) => m.content).join("\n")}${stageClosingInstruction}`,
     );
 
-    const model = bindStageModel(plan.status);
+    const aiMessagesWithToolsCount = state.messages.filter(
+      (m) =>
+        m.type === "ai" &&
+        "tool_calls" in m &&
+        Array.isArray((m as AIMessage).tool_calls) &&
+        (m as AIMessage).tool_calls!.length > 0,
+    ).length;
+    const allowMoreToolCalls = aiMessagesWithToolsCount < 3;
+
+    const model = allowMoreToolCalls ? bindStageModel(plan.status) : llm;
     const systemMsg = new SystemMessage(
       systemPromptTemplate(
         currentCanvasState,
@@ -376,17 +416,21 @@ ${recentToolMsgs.map((m) => m.content).join("\n")}${stageClosingInstruction}`,
         state.priorPhasesContext,
       ),
     );
-    const response = await model.invoke(
+    const response = (await model.invoke(
       [systemMsg, ...state.messages, reflectionPrompt],
       config,
-    );
+    )) as AIMessage;
 
     const update: {
       messages: BaseMessage[];
       implementationPlan?: ImplementationPlanState;
     } = { messages: [response] };
 
-    const hasNewToolCalls = response.tool_calls && response.tool_calls.length > 0;
+    const hasNewToolCalls =
+      allowMoreToolCalls &&
+      "tool_calls" in response &&
+      Array.isArray(response.tool_calls) &&
+      response.tool_calls.length > 0;
     if (!hasNewToolCalls) {
       type ValidStatus =
         | "proposed"
@@ -414,7 +458,9 @@ ${recentToolMsgs.map((m) => m.content).join("\n")}${stageClosingInstruction}`,
               status: nextStatus,
             });
           } catch (error) {
-            console.error(`[DEBUG] Error upserting plan (${nextStatus}):`, error);
+            const reason = error instanceof Error ? error.message : String(error);
+            console.error(`[DEBUG] Error upserting plan (${nextStatus}):`, reason);
+            throw new Error(`Failed to advance design stage (${nextStatus}): ${reason}`);
           }
         }
       }
