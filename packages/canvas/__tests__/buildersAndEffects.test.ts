@@ -33,6 +33,7 @@ import {
   entityDataSchema,
   externalDataSchema,
   findAndRemoveOrphanedGraphEdges,
+  getCreemWebhookInputFields,
   getEmailTemplateOutHandle,
   getEmailWebhookOutHandle,
   getPaymentsProductOutHandle,
@@ -457,5 +458,21 @@ describe("@workspace/canvas builders & effects", () => {
       "subscription.active",
       "subscription.canceled",
     ]);
+
+    const refundFields = getCreemWebhookInputFields(["refund.created"]).map((f) => f.name);
+    expect(refundFields).toContain("object.refund_amount");
+    expect(refundFields).toContain("object.refund_currency");
+    expect(refundFields).toContain("object.reason");
+    expect(refundFields).not.toContain("object.product.id");
+
+    const disputeFields = getCreemWebhookInputFields(["dispute.created"]).map((f) => f.name);
+    expect(disputeFields).toContain("object.amount");
+    expect(disputeFields).toContain("object.currency");
+    expect(disputeFields).toContain("object.transaction.id");
+
+    const checkoutFields = getCreemWebhookInputFields(["checkout.completed"]).map((f) => f.name);
+    expect(checkoutFields).toContain("object.product.id");
+    expect(checkoutFields).toContain("object.order.amount_paid");
+    expect(checkoutFields).toContain("object.feature");
   });
 });

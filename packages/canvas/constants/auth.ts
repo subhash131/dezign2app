@@ -509,43 +509,75 @@ export interface PaymentsWebhookInputField {
 export function getCreemWebhookInputFields(
   events: string[],
 ): PaymentsWebhookInputField[] {
-  const fields: PaymentsWebhookInputField[] = [
-    { name: "id", type: "string", required: true, description: "Unique Creem webhook event ID" },
-    { name: "eventType", type: "string", required: true, description: "Triggered Creem event type (e.g. checkout.completed)" },
-    { name: "created_at", type: "number", required: false, description: "Unix timestamp when the event occurred" },
-    { name: "object.id", type: "string", required: true, description: "Creem resource ID (checkout, subscription, refund, or dispute)" },
-    { name: "object.customer.id", type: "string", required: false, description: "Creem customer ID" },
-    { name: "object.customer.email", type: "string", required: false, description: "Customer email address" },
-    { name: "object.product.id", type: "string", required: false, description: "Creem product ID" },
-    { name: "object.product.name", type: "string", required: false, description: "Product / plan name" },
-    { name: "object.metadata", type: "object", required: false, description: "Checkout / subscription metadata (e.g. userId, planId)" },
-  ];
+  const fields: PaymentsWebhookInputField[] = [];
+  const seen = new Set<string>();
+  const addField = (field: PaymentsWebhookInputField) => {
+    if (seen.has(field.name)) return;
+    seen.add(field.name);
+    fields.push(field);
+  };
+
+  addField({ name: "id", type: "string", required: true, description: "Unique Creem webhook event ID" });
+  addField({ name: "eventType", type: "string", required: true, description: "Triggered Creem event type (e.g. checkout.completed)" });
+  addField({ name: "created_at", type: "number", required: true, description: "Unix timestamp (ms) when the event occurred" });
+  addField({ name: "object.id", type: "string", required: true, description: "Creem resource ID (checkout, subscription, refund, or dispute)" });
+  addField({ name: "object.mode", type: "string", required: true, description: "Environment mode (test, prod, or sandbox)" });
 
   const eventSet = new Set(events);
-  if (eventSet.has("checkout.completed")) {
-    fields.push(
-      { name: "object.order.id", type: "string", required: false, description: "Creem order ID" },
-      { name: "object.order.amount", type: "number", required: false, description: "Order amount in cents" },
-      { name: "object.order.currency", type: "string", required: false, description: "Order ISO currency code" },
-      { name: "object.order.status", type: "string", required: false, description: "Order payment status" },
-      { name: "object.subscription.id", type: "string", required: false, description: "Associated subscription ID if recurring" },
-      { name: "object.feature", type: "object[]", required: false, description: "Provisioned features & software license keys" },
-    );
+  const hasCheckout = eventSet.has("checkout.completed");
+  const hasSubscription = events.some((e) => e.startsWith("subscription."));
+  const hasRefund = eventSet.has("refund.created");
+  const hasDispute = eventSet.has("dispute.created");
+
+  if (hasCheckout || hasSubscription) {
+    addField({ name: "object.customer.id", type: "string", required: false, description: "Creem customer ID" });
+    addField({ name: "object.customer.email", type: "string", required: false, description: "Customer email address" });
+    addField({ name: "object.customer.name", type: "string", required: false, description: "Customer display name" });
+    addField({ name: "object.product.id", type: "string", required: false, description: "Creem product ID" });
+    addField({ name: "object.product.name", type: "string", required: false, description: "Product / plan name" });
+    addField({ name: "object.metadata", type: "object", required: false, description: "Checkout / subscription metadata (e.g. userId, planId)" });
   }
-  if (
-    events.some((e) => e.startsWith("subscription."))
-  ) {
-    fields.push(
-      { name: "object.status", type: "string", required: false, description: "Subscription lifecycle status" },
-      { name: "object.current_period_start_date", type: "string", required: false, description: "Current billing period start timestamp" },
-      { name: "object.current_period_end_date", type: "string", required: false, description: "Current billing period end timestamp" },
-    );
+
+  if (hasCheckout) {
+    addField({ name: "object.status", type: "string", required: false, description: "Checkout status (pending, processing, completed, expired)" });
+    addField({ name: "object.units", type: "number", required: false, description: "Purchased quantity / units" });
+    addField({ name: "object.order.id", type: "string", required: false, description: "Creem order ID" });
+    addField({ name: "object.order.amount", type: "number", required: false, description: "Order total amount in cents" });
+    addField({ name: "object.order.amount_paid", type: "number", required: false, description: "Amount paid in cents" });
+    addField({ name: "object.order.currency", type: "string", required: false, description: "Order ISO currency code" });
+    addField({ name: "object.order.status", type: "string", required: false, description: "Order payment status (pending or paid)" });
+    addField({ name: "object.order.type", type: "string", required: false, description: "Order type (recurring or onetime)" });
+    addField({ name: "object.order.transaction", type: "string", required: false, description: "Order transaction ID" });
+    addField({ name: "object.subscription.id", type: "string", required: false, description: "Associated subscription ID if recurring" });
+    addField({ name: "object.feature", type: "object[]", required: false, description: "Provisioned features & software license keys" });
   }
-  if (eventSet.has("refund.created") || eventSet.has("dispute.created")) {
-    fields.push(
-      { name: "object.order", type: "string", required: false, description: "Affected order ID" },
-      { name: "object.transaction.id", type: "string", required: false, description: "Associated transaction ID" },
-    );
+
+  if (hasSubscription) {
+    addField({ name: "object.status", type: "string", required: false, description: "Subscription lifecycle status" });
+    addField({ name: "object.current_period_start_date", type: "string", required: false, description: "Current billing period start timestamp" });
+    addField({ name: "object.current_period_end_date", type: "string", required: false, description: "Current billing period end timestamp" });
+    addField({ name: "object.last_transaction_id", type: "string", required: false, description: "Most recent paid transaction ID" });
+    addField({ name: "object.canceled_at", type: "string", required: false, description: "Cancellation timestamp if canceled" });
+  }
+
+  if (hasRefund) {
+    addField({ name: "object.status", type: "string", required: false, description: "Refund status (pending, succeeded, canceled, failed)" });
+    addField({ name: "object.refund_amount", type: "number", required: false, description: "Refunded amount in cents" });
+    addField({ name: "object.refund_currency", type: "string", required: false, description: "Refund ISO currency code" });
+    addField({ name: "object.reason", type: "string", required: false, description: "Refund reason (duplicate, fraudulent, requested_by_customer, other)" });
+  }
+
+  if (hasDispute) {
+    addField({ name: "object.amount", type: "number", required: false, description: "Disputed amount in cents" });
+    addField({ name: "object.currency", type: "string", required: false, description: "Dispute ISO currency code" });
+  }
+
+  if (hasRefund || hasDispute) {
+    addField({ name: "object.order", type: "string", required: false, description: "Affected order ID" });
+    addField({ name: "object.transaction.id", type: "string", required: false, description: "Associated transaction ID" });
+    addField({ name: "object.checkout", type: "object", required: false, description: "Associated checkout object or ID" });
+    addField({ name: "object.subscription", type: "object", required: false, description: "Associated subscription object or ID" });
+    addField({ name: "object.customer", type: "object", required: false, description: "Associated customer object or ID" });
   }
 
   return fields;
