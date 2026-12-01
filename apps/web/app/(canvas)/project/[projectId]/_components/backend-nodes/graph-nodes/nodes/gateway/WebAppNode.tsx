@@ -16,7 +16,11 @@ import {
 import { BackendNode } from "@/types/canvas";
 import { toast } from "sonner";
 import { WebAppZone } from "@workspace/canvas/types";
-import { normalizePageRoute, parseRouteWithQueryParams } from "@workspace/canvas";
+import {
+  findPaymentsNodesForWebApp,
+  normalizePageRoute,
+  parseRouteWithQueryParams,
+} from "@workspace/canvas";
 import {
   CANVAS_HANDLE_CLASS,
   CANVAS_HANDLE_LEFT_OFFSET_CLASS,
@@ -114,8 +118,14 @@ export const WebAppNode = React.memo(({
     (data.label || "web-app").toLowerCase().replace(/[^a-z0-9]+/g, "-");
   const port = data.port || "3000";
 
-  // Narrow subscription: Find connected Auth Node info without subscribing to nodes/edges array mutations
-  const { isAuthConnected, authNodeLabel, connectedAuthNodeId } = useBackendCanvasStore(
+  // Narrow subscription: Find connected Auth & Payments Node info without subscribing to nodes/edges array mutations
+  const {
+    isAuthConnected,
+    authNodeLabel,
+    connectedAuthNodeId,
+    connectedPaymentsNodeId,
+    connectedPaymentsLabel,
+  } = useBackendCanvasStore(
     useShallow((s) => {
       const authNode =
         (data.authNodeId
@@ -147,10 +157,18 @@ export const WebAppNode = React.memo(({
         })() ||
         null;
 
+      const thisNode = s.nodes.find((n) => n.id === id) || { id, type: "webApp", data };
+      const connectedPayments = findPaymentsNodesForWebApp(thisNode, s.nodes, s.edges);
+      const firstPayments = connectedPayments[0] || null;
+
       return {
         isAuthConnected: Boolean(authNode),
         authNodeLabel: authNode?.data?.label || "Auth",
         connectedAuthNodeId: authNode?.id || null,
+        connectedPaymentsNodeId: firstPayments?.id || null,
+        connectedPaymentsLabel:
+          (typeof firstPayments?.data?.label === "string" && firstPayments.data.label) ||
+          "Creem",
       };
     }),
   );
@@ -618,6 +636,20 @@ export const WebAppNode = React.memo(({
         title="Package Types / Custom Types Reference"
       />
 
+      {/* Creem Payments Target Handle (Left) */}
+      <Handle
+        type="target"
+        position={Position.Left}
+        id="payments-plugin-in"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+          "!bg-emerald-500 rounded-full !border-2 !border-background hover:scale-125 transition-all",
+        )}
+        style={{ top: "54px" }}
+        title="Connect PaymentsNode to bind Creem billing & sync .env"
+      />
+
       {/* Node Header */}
       <NodeHeader
         id={id}
@@ -710,6 +742,23 @@ export const WebAppNode = React.memo(({
               {isAuthConnected ? `🔒 ${authNodeLabel}` : "⚠️ No Auth connected"}
             </span>
           </button>
+
+          {connectedPaymentsNodeId && (
+            <button
+              onClick={() =>
+                setActiveConfigItem({
+                  type: "payments",
+                  id: connectedPaymentsNodeId,
+                  nodeId: connectedPaymentsNodeId,
+                })
+              }
+              className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-medium border bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20 cursor-pointer transition-colors"
+              title={`Payments wired: ${connectedPaymentsLabel}`}
+            >
+              <CreditCard className="w-3 h-3" />
+              <span className="truncate max-w-[70px]">{connectedPaymentsLabel}</span>
+            </button>
+          )}
 
           <button
             onClick={() =>

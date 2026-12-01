@@ -23,6 +23,7 @@ import { WebPageConfig } from "./config-sidebar/WebPageConfig";
 import { WebPageSectionConfig } from "./config-sidebar/WebPageSectionConfig";
 import { PaymentsConfig } from "./config-sidebar/PaymentsConfig";
 import { PaymentsProductConfig } from "./config-sidebar/PaymentsProductConfig";
+import { PaymentsDiscountConfig } from "./config-sidebar/PaymentsDiscountConfig";
 import { PaymentsWebhookConfig } from "./config-sidebar/PaymentsWebhookConfig";
 import { EmailConfig } from "./config-sidebar/EmailConfig";
 import { EmailTemplateConfig } from "./config-sidebar/EmailTemplateConfig";
@@ -289,6 +290,8 @@ export const ConfigSidebar = () => {
             <PaymentsConfig id={id} nodeId={nodeId} />
           ) : type === "paymentsProduct" ? (
             <PaymentsProductConfig id={id} nodeId={nodeId} />
+          ) : type === "paymentsDiscount" ? (
+            <PaymentsDiscountConfig id={id} nodeId={nodeId} />
           ) : type === "paymentsWebhook" ? (
             <PaymentsWebhookConfig id={id} nodeId={nodeId} />
           ) : type === "email" ? (

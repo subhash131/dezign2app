@@ -8,6 +8,7 @@
 import {
   CompiledFile,
   PaymentsCustomFieldConfig,
+  PaymentsDiscountConfig,
   PaymentsMeterConfig,
   PaymentsPlanConfig,
 } from "@workspace/canvas/types";
@@ -872,23 +873,58 @@ ${resolveSession}
 /**
  * Generates Discount validation route (app/api/billing/discounts/validate/route.ts)
  */
-export function generateCreemDiscountsRoute(): CompiledFile {
+export function generateCreemDiscountsRoute(
+  discounts: PaymentsDiscountConfig[] = [],
+  plans: PaymentsPlanConfig[] = [],
+): CompiledFile {
+  const planById = new Map(plans.map((p) => [p.id, p]));
+  const discountScopeMap = Object.fromEntries(
+    discounts
+      .filter((d) => d.code)
+      .map((d) => {
+        const expanded = Array.from(
+          new Set(
+            (d.appliesToProducts || []).flatMap((pid) => {
+              const plan = planById.get(pid);
+              return plan?.creemProductId ? [pid, plan.creemProductId] : [pid];
+            }),
+          ),
+        );
+        return [d.code.trim().toUpperCase(), expanded];
+      }),
+  );
+
   return {
     filename: "app/api/billing/discounts/validate/route.ts",
     language: "typescript",
     content: `import { NextRequest, NextResponse } from "next/server";
 import { creem } from "@/lib/creem";
 
+const CONFIGURED_DISCOUNT_PRODUCTS: Record<string, string[]> = ${JSON.stringify(discountScopeMap, null, 2)};
+
 export async function POST(request: NextRequest) {
   try {
-    const { code } = await request.json();
+    const { code, productId } = await request.json();
     if (!code) {
       return NextResponse.json({ error: "Missing discount code" }, { status: 400 });
     }
-    const discount = await creem.discounts.get({ discountCode: String(code).trim() });
-    const isValid = discount.status === "active";
+    const normalizedCode = String(code).trim();
+    const discount = await creem.discounts.get({ discountCode: normalizedCode });
+    const configuredProducts = CONFIGURED_DISCOUNT_PRODUCTS[normalizedCode.toUpperCase()];
+    const appliesToProducts =
+      Array.isArray(discount.appliesToProducts) && discount.appliesToProducts.length > 0
+        ? discount.appliesToProducts
+        : configuredProducts || [];
+    const productEligible =
+      !productId ||
+      appliesToProducts.length === 0 ||
+      appliesToProducts.includes(String(productId));
+    const isValid = discount.status === "active" && productEligible;
     return NextResponse.json({
       valid: isValid,
+      ...(productId && !productEligible
+        ? { error: "Discount code does not apply to this product" }
+        : {}),
       discount: {
         id: discount.id,
         code: discount.code,
@@ -898,6 +934,7 @@ export async function POST(request: NextRequest) {
         currency: discount.currency,
         duration: discount.duration,
         status: discount.status,
+        appliesToProducts,
       },
     });
   } catch {

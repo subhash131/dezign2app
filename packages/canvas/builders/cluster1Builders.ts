@@ -338,6 +338,20 @@ export function buildPaymentsData(input: {
     seatBased?: boolean;
     features?: string[];
   }>;
+  discounts?: Array<{
+    id?: string;
+    name: string;
+    code: string;
+    type: "percentage" | "fixed";
+    percentage?: number;
+    amount?: number;
+    currency?: string;
+    duration?: "forever" | "once" | "repeating";
+    durationInMonths?: number;
+    maxRedemptions?: number;
+    expiryDate?: string;
+    appliesToProducts?: string[];
+  }>;
 } = {}) {
   return {
     label: input.label || "Payments Service",
@@ -387,6 +401,24 @@ export function buildPaymentsData(input: {
             { id: "plan-free", name: "Free Tier", price: "$0", billingType: "recurring" as const, interval: "monthly" as const },
             { id: "plan-pro", name: "Pro Plan", price: "$29", billingType: "recurring" as const, interval: "monthly" as const },
           ],
+    ...(input.discounts && input.discounts.length > 0
+      ? {
+          discounts: input.discounts.map((d, i) => ({
+            id: d.id || `disc-${i + 1}`,
+            name: d.name,
+            code: d.code,
+            type: d.type,
+            ...(d.percentage !== undefined ? { percentage: d.percentage } : {}),
+            ...(d.amount !== undefined ? { amount: d.amount } : {}),
+            ...(d.currency ? { currency: d.currency } : {}),
+            duration: d.duration || ("once" as const),
+            ...(d.durationInMonths !== undefined ? { durationInMonths: d.durationInMonths } : {}),
+            ...(d.maxRedemptions !== undefined ? { maxRedemptions: d.maxRedemptions } : {}),
+            ...(d.expiryDate ? { expiryDate: d.expiryDate } : {}),
+            ...(d.appliesToProducts ? { appliesToProducts: d.appliesToProducts } : {}),
+          })),
+        }
+      : {}),
     apiKeyEnv: "CREEM_API_KEY",
     webhookSecretEnv: "CREEM_WEBHOOK_SECRET",
     testModeEnv: "CREEM_TEST_MODE",

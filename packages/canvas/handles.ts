@@ -75,6 +75,7 @@ export const AUTH_IN_HANDLE = "auth-in" as const;
 export const PAYMENTS_PLUGIN_IN_HANDLE = "payments-plugin-in" as const;
 export const PAYMENTS_PLUGIN_OUT_HANDLE = "injects-plugin-out" as const;
 export const PAYMENTS_PRODUCT_OUT_PREFIX = "payments-out-product-" as const;
+export const PAYMENTS_DISCOUNT_OUT_PREFIX = "payments-out-discount-" as const;
 export const PAYMENTS_WEBHOOK_OUT_PREFIX = "payments-out-webhook-" as const;
 
 export function getPaymentsProductOutHandle(planId: string): string {
@@ -88,6 +89,19 @@ export function parsePaymentsProductOutHandle(
     return null;
   }
   return handleId.slice(PAYMENTS_PRODUCT_OUT_PREFIX.length) || null;
+}
+
+export function getPaymentsDiscountOutHandle(discountId: string): string {
+  return `${PAYMENTS_DISCOUNT_OUT_PREFIX}${discountId}`;
+}
+
+export function parsePaymentsDiscountOutHandle(
+  handleId?: string | null,
+): string | null {
+  if (!handleId || !handleId.startsWith(PAYMENTS_DISCOUNT_OUT_PREFIX)) {
+    return null;
+  }
+  return handleId.slice(PAYMENTS_DISCOUNT_OUT_PREFIX.length) || null;
 }
 
 export function getPaymentsWebhookOutHandle(event: string): string {

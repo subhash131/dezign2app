@@ -324,12 +324,28 @@ export interface PaymentsWebhookHandlerConfig {
   pipelineSteps?: PipelineStep[];
 }
 
+export interface PaymentsDiscountConfig {
+  id: string;
+  name: string;
+  code: string;
+  type: "percentage" | "fixed";
+  percentage?: number;
+  amount?: number;
+  currency?: string;
+  duration?: "forever" | "once" | "repeating";
+  durationInMonths?: number;
+  maxRedemptions?: number;
+  expiryDate?: string;
+  appliesToProducts?: string[];
+}
+
 /** Payments node fields (canvas type). */
 export interface CanvasPaymentsNodeData {
   provider?: "creem" | string;
   version?: string;
   integrationMode?: "better_auth_plugin" | "standalone_sdk";
   plans?: PaymentsPlanConfig[];
+  discounts?: PaymentsDiscountConfig[];
   eventMapping?: Record<
     string,
     "active" | "trialing" | "past_due" | "scheduled_cancel" | "canceled" | "expired" | "unpaid" | "paused"

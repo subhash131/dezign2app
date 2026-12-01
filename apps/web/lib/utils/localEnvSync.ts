@@ -96,9 +96,20 @@ export async function saveLocalEnvVariable(
   key: string,
   value: string,
   projectId?: string,
+  targetApps?: string[],
 ): Promise<{ success: boolean; path?: string }> {
   const cleanKey = cleanEnvVarName(key);
   if (!cleanKey) return { success: false };
+
+  const sanitizedTargetApps = Array.isArray(targetApps)
+    ? Array.from(
+        new Set(
+          targetApps
+            .map((s) => String(s || "").trim().replace(/[^a-zA-Z0-9_-]/g, ""))
+            .filter(Boolean),
+        ),
+      )
+    : undefined;
 
   // 1. Cache in browser localStorage so the user can see their local secret across page refreshes
   if (typeof window !== "undefined") {
@@ -113,6 +124,7 @@ export async function saveLocalEnvVariable(
   const api = getElectronAPI();
   if (api?.fs?.readFile && api?.fs?.writeProject && outputDir) {
     try {
+      const filesToWrite: { filename: string; content: string }[] = [];
       let existingContent = "";
       try {
         const fileRes = await api.fs.readFile(outputDir, ".env");
@@ -120,10 +132,29 @@ export async function saveLocalEnvVariable(
       } catch {
         // File may not exist yet
       }
-      const updatedContent = updateEnvString(existingContent, cleanKey, value);
-      await api.fs.writeProject(outputDir, [
-        { filename: ".env", content: updatedContent },
-      ]);
+      filesToWrite.push({
+        filename: ".env",
+        content: updateEnvString(existingContent, cleanKey, value),
+      });
+
+      if (sanitizedTargetApps && sanitizedTargetApps.length > 0) {
+        for (const appSlug of sanitizedTargetApps) {
+          const pkgCheck = await api.fs
+            .readFile(outputDir, `apps/${appSlug}/package.json`)
+            .catch(() => null);
+          const envCheck = await api.fs
+            .readFile(outputDir, `apps/${appSlug}/.env`)
+            .catch(() => null);
+          if (pkgCheck?.success || envCheck?.success) {
+            filesToWrite.push({
+              filename: `apps/${appSlug}/.env`,
+              content: updateEnvString(envCheck?.content || "", cleanKey, value),
+            });
+          }
+        }
+      }
+
+      await api.fs.writeProject(outputDir, filesToWrite);
     } catch (err) {
       console.warn("Could not save to .env via Electron FS:", err);
     }
@@ -139,6 +170,9 @@ export async function saveLocalEnvVariable(
           key: cleanKey,
           value,
           outputDir,
+          ...(sanitizedTargetApps !== undefined
+            ? { targetApps: sanitizedTargetApps }
+            : {}),
         }),
       });
       if (res.ok) {
