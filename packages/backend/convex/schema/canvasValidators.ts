@@ -284,6 +284,11 @@ export const safePipelineStepSchema = z.object({
   authVerifyRequiredOrgRoles: z.array(z.string()).optional(),
   authVerifyRoleMatchMode: z.enum(["all", "any"]).optional(),
   authVerifyCheckRedisRevocation: z.boolean().optional(),
+
+  // email_send fields (kept in sync with packages/canvas/schemas/shared.ts)
+  emailNodeId: z.string().optional(),
+  emailTemplateId: z.string().optional(),
+  emailMode: z.enum(["send", "batch", "reply"]).optional(),
 });
 
 /**
@@ -448,6 +453,9 @@ export const backendEdgeDataValidator = v.object({
   targetServiceId: v.optional(v.string()),
   targetEndpointId: v.optional(v.string()),
   sourceEndpointId: v.optional(v.string()),
+  // --- Email Template Invocation Fields ---
+  emailTemplateId: v.optional(v.string()),
+  emailTemplateName: v.optional(v.string()),
   // --- LangGraph Route Invocation ---
   payloadMapping: v.optional(v.record(v.string(), v.string())),
   preInvokeLogicMode: v.optional(

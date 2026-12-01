@@ -3,6 +3,7 @@ import {
   BackendNode,
   AnyMessagingResource,
 } from "@workspace/canvas/types";
+import { buildEmailTemplateSendStep } from "@workspace/canvas";
 import {
   StepType,
   PipelineStepDraft,
@@ -11,6 +12,7 @@ import {
 import {
   generateId,
   ensureDatabaseRefConnection,
+  ensureEmailTemplateConnection,
   ensurePageRefConnection,
   ensureStorageOperationRefConnection,
   ensureLangGraphConnection,
@@ -423,21 +425,41 @@ export function createDefaultStepDraft({
     const emailNodes = allNodes.filter((n) => n.type === "email");
     const firstEmail = emailNodes[0];
     const firstTemplate = firstEmail?.data?.templates?.[0];
-    initialFields = {
-      databaseId: firstEmail?.id,
-      emailNodeId: firstEmail?.id,
-      emailTemplateId: firstTemplate?.id,
-      emailMode: "send",
-      functionRef: {
-        name: "sendEmail",
-        importPath: "@/lib/resend",
-      },
-      inputBindings: [
-        { argName: "to", source: { kind: "req_body", field: "email" } },
-        { argName: "subject", source: { kind: "req_body", field: "subject" } },
-        { argName: "html", source: { kind: "req_body", field: "html" } },
-      ],
-    };
+    if (firstEmail) {
+      const built = buildEmailTemplateSendStep({
+        stepId: id,
+        emailNodeId: firstEmail.id,
+        template: firstTemplate,
+        existingOutputVariables: (existingSteps || [])
+          .map((s) => s.outputVariable)
+          .filter((v): v is string => Boolean(v)),
+      });
+      initialFields = {
+        ...built,
+      };
+      if (serviceNodeId) {
+        ensureEmailTemplateConnection({
+          emailNodeId: firstEmail.id,
+          emailTemplateId: firstTemplate?.id,
+          serviceNodeId,
+          endpointId: endpoint?.id,
+          consumedEventId: consumedEvent?.id,
+        });
+      }
+    } else {
+      initialFields = {
+        emailMode: "send",
+        functionRef: {
+          name: "sendEmail",
+          importPath: "@/lib/resend",
+        },
+        inputBindings: [
+          { argName: "to", source: { kind: "req_body", field: "email" } },
+          { argName: "subject", source: { kind: "req_body", field: "subject" } },
+          { argName: "html", source: { kind: "req_body", field: "html" } },
+        ],
+      };
+    }
   } else if (type === "condition") {
     initialFields = {
       conditionExpr: {

@@ -5,3 +5,4 @@ export * from "./storageConnection";
 export * from "./langGraphConnection";
 export * from "./transformerConnection";
 export * from "./serviceCallConnection";
+export * from "./emailConnection";

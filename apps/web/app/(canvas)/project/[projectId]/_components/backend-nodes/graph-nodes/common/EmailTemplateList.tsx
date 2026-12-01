@@ -333,11 +333,15 @@ export const EmailTemplateList = ({
     const newTemplate: EmailTemplateConfig = {
       id: newId,
       name: "",
+      to: "{{email}}",
       subject: "Subject line",
       mode: defaultMode,
       html: "<p>Hello {{name}},</p>",
       text: "Hello {{name}},",
-      variables: [{ name: "name", type: "string", required: true }],
+      variables: [
+        { name: "email", type: "string", required: true },
+        { name: "name", type: "string", required: true },
+      ],
     };
     updateTemplates([...items, newTemplate]);
     setEditingId(newId);

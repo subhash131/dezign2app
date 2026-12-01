@@ -345,22 +345,6 @@ export function useStepRowState({
       }
 
       if (step.type === "email_send") {
-        const baseArgs: ExpectedArg[] =
-          step.emailMode === "reply"
-            ? [
-                { name: "to", type: "string", required: true },
-                { name: "subject", type: "string", required: true },
-                { name: "inReplyTo", type: "string", required: false },
-                { name: "html", type: "string", required: false },
-                { name: "text", type: "string", required: false },
-              ]
-            : [
-                { name: "to", type: "string", required: true },
-                { name: "subject", type: "string", required: true },
-                { name: "html", type: "string", required: false },
-                { name: "text", type: "string", required: false },
-                { name: "replyTo", type: "string", required: false },
-              ];
         const targetEmailId = step.emailNodeId || step.databaseId;
         const emailNode = targetEmailId
           ? allNodes.find((n) => n.id === targetEmailId && n.type === "email")
@@ -368,6 +352,23 @@ export function useStepRowState({
         const matchedTpl = emailNode?.data?.templates?.find(
           (t) => t.id === step.emailTemplateId,
         );
+        const hasTemplate = Boolean(matchedTpl);
+        const baseArgs: ExpectedArg[] = hasTemplate
+          ? step.emailMode === "reply"
+            ? [{ name: "inReplyTo", type: "string", required: false }]
+            : []
+          : [
+              { name: "to", type: "string", required: true },
+              { name: "cc", type: "string", required: false },
+              { name: "bcc", type: "string", required: false },
+              { name: "replyTo", type: "string", required: false },
+              ...(step.emailMode === "reply"
+                ? [{ name: "inReplyTo", type: "string", required: false }]
+                : []),
+              { name: "subject", type: "string", required: true },
+              { name: "html", type: "string", required: false },
+              { name: "text", type: "string", required: false },
+            ];
         if (matchedTpl) {
           const tplVars = extractEmailTemplateVariables(matchedTpl);
           for (const v of tplVars) {
@@ -838,6 +839,14 @@ export function useStepRowState({
             normP === "expiresin" ||
             normP === "ttl" ||
             normP === "expiry"
+          );
+        }
+        if (normArg === "to") {
+          return (
+            normP === "email" ||
+            normP === "toemail" ||
+            normP === "recipient" ||
+            normP === "recipientemail"
           );
         }
         return false;

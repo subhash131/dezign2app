@@ -413,6 +413,11 @@ export function buildEmailData(input: {
   templates?: Array<{
     id?: string;
     name: string;
+    to?: string;
+    cc?: string;
+    bcc?: string;
+    replyTo?: string;
+    from?: string;
     subject: string;
     mode?: "html" | "react";
     html?: string;
@@ -465,6 +470,11 @@ export function buildEmailData(input: {
         ? input.templates.map((t, i) => ({
             id: t.id || `tpl-${i + 1}`,
             name: t.name,
+            ...(t.to ? { to: t.to } : {}),
+            ...(t.cc ? { cc: t.cc } : {}),
+            ...(t.bcc ? { bcc: t.bcc } : {}),
+            ...(t.replyTo ? { replyTo: t.replyTo } : {}),
+            ...(t.from ? { from: t.from } : {}),
             subject: t.subject,
             mode: t.mode || ("html" as const),
             ...(t.html ? { html: t.html } : {}),
@@ -475,11 +485,13 @@ export function buildEmailData(input: {
             {
               id: "tpl-welcome",
               name: "welcome",
+              to: "{{email}}",
               subject: "Welcome to {{appName}}",
               mode: "html" as const,
               html: "<h1>Welcome, {{name}}!</h1><p>Thanks for joining us.</p>",
               text: "Welcome, {{name}}! Thanks for joining us.",
               variables: [
+                { name: "email", type: "string" as const, required: true },
                 { name: "appName", type: "string" as const, required: true, defaultValue: "Acme" },
                 { name: "name", type: "string" as const, required: true },
               ],
@@ -487,11 +499,13 @@ export function buildEmailData(input: {
             {
               id: "tpl-notification",
               name: "notification",
+              to: "{{email}}",
               subject: "{{title}}",
               mode: "html" as const,
               html: "<p>{{message}}</p>",
               text: "{{message}}",
               variables: [
+                { name: "email", type: "string" as const, required: true },
                 { name: "title", type: "string" as const, required: true },
                 { name: "message", type: "string" as const, required: true },
               ],

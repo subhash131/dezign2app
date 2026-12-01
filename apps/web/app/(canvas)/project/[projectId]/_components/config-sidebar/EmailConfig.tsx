@@ -231,10 +231,15 @@ export const EmailConfig = ({
     const newTemplate: EmailTemplateConfig = {
       id: `tpl-${Date.now()}`,
       name: `template${nextIndex}`,
+      to: "{{email}}",
       subject: "Subject line",
       mode: capabilities.reactEmail ? "react" : "html",
       html: "<p>Hello {{name}},</p>",
       text: "Hello {{name}},",
+      variables: [
+        { name: "email", type: "string", required: true },
+        { name: "name", type: "string", required: true },
+      ],
     };
     updateData({ templates: [...templates, newTemplate] });
   };

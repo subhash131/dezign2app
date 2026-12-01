@@ -338,7 +338,7 @@ export interface CanvasPaymentsNodeData {
 
 export interface EmailTemplateVariable {
   name: string;
-  type: "string" | "number" | "boolean";
+  type: "string" | "string[]" | "number" | "boolean";
   required?: boolean;
   defaultValue?: string;
 }
@@ -346,6 +346,11 @@ export interface EmailTemplateVariable {
 export interface EmailTemplateConfig {
   id: string;
   name: string;
+  to?: string;
+  cc?: string;
+  bcc?: string;
+  replyTo?: string;
+  from?: string;
   subject: string;
   mode?: "html" | "react";
   html?: string;

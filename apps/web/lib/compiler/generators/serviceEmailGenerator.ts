@@ -112,6 +112,8 @@ export const DEFAULT_FROM_EMAIL =
 
 export async function sendEmail(input: {
   to: string | string[];
+  cc?: string | string[];
+  bcc?: string | string[];
   subject: string;
   html?: string;
   text?: string;
@@ -123,6 +125,8 @@ export async function sendEmail(input: {
   const { data, error } = await resend.emails.send({
     from: input.from || DEFAULT_FROM_EMAIL,
     to: input.to,
+    ...(input.cc ? { cc: input.cc } : {}),
+    ...(input.bcc ? { bcc: input.bcc } : {}),
     subject: input.subject,
     ...(input.html ? { html: input.html } : {}),
     ...(input.text ? { text: input.text } : {}),
@@ -158,11 +162,14 @@ export async function sendBatchEmails(
 
 export async function replyToEmail(input: {
   to: string | string[];
+  cc?: string | string[];
+  bcc?: string | string[];
   subject: string;
   inReplyTo?: string;
   html?: string;
   text?: string;
   from?: string;
+  replyTo?: string | string[];
 }) {
   const headers: Record<string, string> | undefined = input.inReplyTo
     ? { "In-Reply-To": input.inReplyTo, References: input.inReplyTo }
@@ -170,6 +177,9 @@ export async function replyToEmail(input: {
   return sendEmail({
     from: input.from,
     to: input.to,
+    cc: input.cc,
+    bcc: input.bcc,
+    replyTo: input.replyTo,
     subject: /^re:/i.test(input.subject) ? input.subject : \`Re: \${input.subject}\`,
     html: input.html,
     text: input.text,

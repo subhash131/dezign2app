@@ -356,7 +356,11 @@ describe("@workspace/canvas builders & effects", () => {
     expect(steps[0]?.emailNodeId).toBe("email-1");
     expect(steps[0]?.emailTemplateId).toBe("tpl-welcome");
     const bindings = steps[0]?.inputBindings as Array<{ argName: string }>;
+    expect(bindings.some((b) => b.argName === "email")).toBe(true);
     expect(bindings.some((b) => b.argName === "appName")).toBe(true);
     expect(bindings.some((b) => b.argName === "name")).toBe(true);
+    expect(bindings.some((b) => b.argName === "to")).toBe(false);
+    expect(bindings.some((b) => b.argName === "subject")).toBe(false);
+    expect(bindings.some((b) => b.argName === "html")).toBe(false);
   });
 });

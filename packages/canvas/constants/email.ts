@@ -15,6 +15,11 @@ export const DEFAULT_EMAIL_PROVIDER: EmailProvider = EMAIL_PROVIDER_RESEND;
 export interface EmailTemplateStepSource {
   id: string;
   name: string;
+  to?: string;
+  cc?: string;
+  bcc?: string;
+  replyTo?: string;
+  from?: string;
   subject?: string;
   html?: string;
   text?: string;
@@ -23,10 +28,15 @@ export interface EmailTemplateStepSource {
 
 /**
  * Extracts unique `{{varName}}` placeholder names from an email template's
- * subject, HTML, and text fields, preserving existing variable definitions.
+ * recipients, headers, subject, HTML, and text fields, preserving existing variable definitions.
  */
 export function extractEmailTemplateVariables(
   template: {
+    to?: string;
+    cc?: string;
+    bcc?: string;
+    replyTo?: string;
+    from?: string;
     subject?: string;
     html?: string;
     text?: string;
@@ -35,7 +45,16 @@ export function extractEmailTemplateVariables(
 ): EmailTemplateVariable[] {
   const existing = template.variables || [];
   const existingMap = new Map(existing.map((v) => [v.name, v]));
-  const combined = `${template.subject || ""}\n${template.html || ""}\n${template.text || ""}`;
+  const combined = [
+    template.to || "",
+    template.cc || "",
+    template.bcc || "",
+    template.replyTo || "",
+    template.from || "",
+    template.subject || "",
+    template.html || "",
+    template.text || "",
+  ].join("\n");
   const regex = /\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g;
   const discovered: string[] = [];
   let match: RegExpExecArray | null;
@@ -85,41 +104,27 @@ export function buildEmailTemplateSendStep(params: {
     source:
       | { kind: "req_body"; field: string }
       | { kind: "inline"; value: string };
-  }> = [
-    { argName: "to", source: { kind: "req_body", field: "email" } },
-    template?.subject
-      ? { argName: "subject", source: { kind: "inline", value: template.subject } }
-      : { argName: "subject", source: { kind: "req_body", field: "subject" } },
-  ];
+  }> = [];
 
-  if (template?.html) {
-    inputBindings.push({
-      argName: "html",
-      source: { kind: "inline", value: template.html },
-    });
-  } else if (template?.text) {
-    inputBindings.push({
-      argName: "text",
-      source: { kind: "inline", value: template.text },
-    });
-  } else {
-    inputBindings.push({
-      argName: "html",
-      source: { kind: "req_body", field: "html" },
-    });
-  }
-
-  const templateVars = template ? extractEmailTemplateVariables(template) : [];
-  for (const v of templateVars) {
-    if (!inputBindings.some((b) => b.argName === v.name)) {
-      inputBindings.push({
-        argName: v.name,
-        source:
-          v.defaultValue !== undefined && v.defaultValue !== ""
-            ? { kind: "inline", value: v.defaultValue }
-            : { kind: "req_body", field: v.name },
-      });
+  if (template) {
+    const templateVars = extractEmailTemplateVariables(template);
+    for (const v of templateVars) {
+      if (!inputBindings.some((b) => b.argName === v.name)) {
+        inputBindings.push({
+          argName: v.name,
+          source:
+            v.defaultValue !== undefined && v.defaultValue !== ""
+              ? { kind: "inline", value: v.defaultValue }
+              : { kind: "req_body", field: v.name },
+        });
+      }
     }
+  } else {
+    inputBindings.push(
+      { argName: "to", source: { kind: "req_body", field: "email" } },
+      { argName: "subject", source: { kind: "req_body", field: "subject" } },
+      { argName: "html", source: { kind: "req_body", field: "html" } },
+    );
   }
 
   return {

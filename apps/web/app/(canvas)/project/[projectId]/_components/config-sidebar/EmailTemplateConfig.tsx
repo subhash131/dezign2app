@@ -101,6 +101,17 @@ function sanitizeEmailPreviewHtml(htmlBody: string): string {
   return doc.body.innerHTML;
 }
 
+type EmailHeaderFieldKey = "to" | "cc" | "bcc" | "replyTo" | "from";
+type HeaderMappingMode = "inline" | "input";
+
+const SINGLE_VAR_PATTERN = /^\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}$/;
+
+function extractSingleTemplateVar(value?: string): string | null {
+  if (!value) return null;
+  const match = SINGLE_VAR_PATTERN.exec(value.trim());
+  return match?.[1] || null;
+}
+
 export const EmailTemplateConfig = ({
   id,
   nodeId,
@@ -118,14 +129,25 @@ export const EmailTemplateConfig = ({
   );
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
 
-  const [activeField, setActiveField] = useState<"subject" | "html" | "text">("html");
+  const [activeField, setActiveField] = useState<
+    EmailHeaderFieldKey | "subject" | "html" | "text"
+  >("html");
+  const [headerModes, setHeaderModes] = useState<
+    Partial<Record<EmailHeaderFieldKey, HeaderMappingMode>>
+  >({});
   const [previewValues, setPreviewValues] = useState<Record<string, string>>({});
+  const toRef = useRef<HTMLInputElement>(null);
+  const ccRef = useRef<HTMLInputElement>(null);
+  const bccRef = useRef<HTMLInputElement>(null);
+  const replyToRef = useRef<HTMLInputElement>(null);
+  const fromRef = useRef<HTMLInputElement>(null);
   const subjectRef = useRef<HTMLInputElement>(null);
   const htmlRef = useRef<HTMLTextAreaElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     setPreviewValues({});
+    setHeaderModes({});
   }, [id]);
 
   const variables = useMemo(
@@ -201,18 +223,28 @@ export const EmailTemplateConfig = ({
 
   const insertPlaceholder = (varName: string) => {
     const token = `{{${varName}}}`;
-    const el =
-      activeField === "subject"
-        ? subjectRef.current
-        : activeField === "text"
-          ? textRef.current
-          : htmlRef.current;
-    const currentValue =
-      activeField === "subject"
-        ? template.subject || ""
-        : activeField === "text"
-          ? template.text || ""
-          : template.html || "";
+    const refMap = {
+      to: toRef.current,
+      cc: ccRef.current,
+      bcc: bccRef.current,
+      replyTo: replyToRef.current,
+      from: fromRef.current,
+      subject: subjectRef.current,
+      html: htmlRef.current,
+      text: textRef.current,
+    } as const;
+    const valueMap = {
+      to: template.to || "",
+      cc: template.cc || "",
+      bcc: template.bcc || "",
+      replyTo: template.replyTo || "",
+      from: template.from || "",
+      subject: template.subject || "",
+      html: template.html || "",
+      text: template.text || "",
+    } as const;
+    const el = refMap[activeField];
+    const currentValue = valueMap[activeField];
 
     const baseValue = el?.value ?? currentValue;
 
@@ -296,7 +328,7 @@ export const EmailTemplateConfig = ({
               variant="ghost"
               className="h-7 text-[11px] gap-1 text-muted-foreground hover:text-foreground"
               onClick={handleSyncFromPlaceholders}
-              title="Detect {{variable}} placeholders from Subject, HTML, and Text"
+              title="Detect {{variable}} placeholders from Recipients, Headers, Subject, HTML, and Text"
             >
               <RefreshCw className="w-3 h-3" /> Sync &#123;&#123;vars&#125;&#125;
             </Button>
@@ -337,7 +369,7 @@ export const EmailTemplateConfig = ({
                   />
                   <Select
                     value={v.type}
-                    onValueChange={(val: "string" | "number" | "boolean") =>
+                    onValueChange={(val: "string" | "string[]" | "number" | "boolean") =>
                       handleUpdateVariable(idx, { type: val })
                     }
                   >
@@ -346,6 +378,7 @@ export const EmailTemplateConfig = ({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="string">string</SelectItem>
+                      <SelectItem value="string[]">string[]</SelectItem>
                       <SelectItem value="number">number</SelectItem>
                       <SelectItem value="boolean">boolean</SelectItem>
                     </SelectContent>
@@ -414,6 +447,224 @@ export const EmailTemplateConfig = ({
           </div>
         </div>
       )}
+
+      {/* Recipients & Email Headers */}
+      {(() => {
+        const headerFields: Array<{
+          key: EmailHeaderFieldKey;
+          label: string;
+          inlinePlaceholder: string;
+          suggestedVar: string;
+          ref: React.RefObject<HTMLInputElement | null>;
+        }> = [
+          {
+            key: "to",
+            label: "Send To (To)",
+            inlinePlaceholder: "user@example.com; team@example.com",
+            suggestedVar: "email",
+            ref: toRef,
+          },
+          {
+            key: "cc",
+            label: "CC",
+            inlinePlaceholder: "ops@acme.com; lead@acme.com",
+            suggestedVar: "cc",
+            ref: ccRef,
+          },
+          {
+            key: "bcc",
+            label: "BCC",
+            inlinePlaceholder: "archive@acme.com; audit@acme.com",
+            suggestedVar: "bcc",
+            ref: bccRef,
+          },
+          {
+            key: "replyTo",
+            label: "Reply-To",
+            inlinePlaceholder: "support@acme.com",
+            suggestedVar: "replyTo",
+            ref: replyToRef,
+          },
+          {
+            key: "from",
+            label: "From Override",
+            inlinePlaceholder: defaultFromEmail || "Uses Email node default",
+            suggestedVar: "fromEmail",
+            ref: fromRef,
+          },
+        ];
+
+        const getFieldMode = (key: EmailHeaderFieldKey): HeaderMappingMode => {
+          const explicit = headerModes[key];
+          if (explicit) return explicit;
+          return extractSingleTemplateVar(template[key]) ? "input" : "inline";
+        };
+
+        const switchFieldMode = (
+          key: EmailHeaderFieldKey,
+          suggestedVar: string,
+          nextMode: HeaderMappingMode,
+        ) => {
+          setHeaderModes((prev) => ({ ...prev, [key]: nextMode }));
+          const currentVal = template[key] || "";
+          if (nextMode === "inline") {
+            if (extractSingleTemplateVar(currentVal)) {
+              updateTemplate({ [key]: "" });
+            }
+            return;
+          }
+          // Switching to input mapping mode
+          if (extractSingleTemplateVar(currentVal)) return;
+          const matchingVar = variables.find((v) => v.name === suggestedVar);
+          if (matchingVar) {
+            updateTemplate({ [key]: `{{${matchingVar.name}}}` });
+          }
+        };
+
+        const bindHeaderInputVar = (key: EmailHeaderFieldKey, val: string) => {
+          if (val === "__clear__") {
+            updateTemplate({ [key]: "" });
+            return;
+          }
+          if (val.startsWith("__create__:")) {
+            const newVarName = val.slice("__create__:".length);
+            const exists = variables.some((v) => v.name === newVarName);
+            const nextVariables = exists
+              ? variables
+              : [
+                  ...variables,
+                  { name: newVarName, type: "string" as const, required: true, defaultValue: "" },
+                ];
+            updateTemplate({
+              [key]: `{{${newVarName}}}`,
+              variables: nextVariables,
+            });
+            return;
+          }
+          updateTemplate({ [key]: `{{${val}}}` });
+        };
+
+        const renderHeaderField = (field: (typeof headerFields)[number]) => {
+          const mode = getFieldMode(field.key);
+          const currentVal = template[field.key] || "";
+          const boundVar = extractSingleTemplateVar(currentVal);
+          const selectableVars = variables.filter((v) => v.name);
+          const hasSuggested = selectableVars.some(
+            (v) => v.name === field.suggestedVar,
+          );
+
+          return (
+            <div key={field.key} className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-1">
+                <Label className="text-xs font-semibold truncate">
+                  {field.label}
+                </Label>
+                <div className="inline-flex items-center rounded border border-border/60 bg-background/60 p-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      switchFieldMode(field.key, field.suggestedVar, "inline")
+                    }
+                    className={`px-1.5 py-0.5 rounded-[3px] text-[9.5px] font-medium transition-colors cursor-pointer ${
+                      mode === "inline"
+                        ? "bg-sky-500/20 text-sky-600 dark:text-sky-400"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                    title="Enter a static email address or text"
+                  >
+                    Inline
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      switchFieldMode(field.key, field.suggestedVar, "input")
+                    }
+                    className={`px-1.5 py-0.5 rounded-[3px] text-[9.5px] font-medium transition-colors cursor-pointer ${
+                      mode === "input"
+                        ? "bg-sky-500/20 text-sky-600 dark:text-sky-400"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                    title="Map from a template input variable"
+                  >
+                    Input
+                  </button>
+                </div>
+              </div>
+
+              {mode === "input" ? (
+                <Select
+                  value={boundVar || "__clear__"}
+                  onValueChange={(val) => bindHeaderInputVar(field.key, val)}
+                >
+                  <SelectTrigger className="h-8 text-xs font-mono">
+                    <SelectValue placeholder="Select input variable..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__clear__" className="text-xs text-muted-foreground">
+                      Not set
+                    </SelectItem>
+                    {selectableVars.map((v) => (
+                      <SelectItem
+                        key={v.name}
+                        value={v.name}
+                        className="text-xs font-mono"
+                      >
+                        {`{{${v.name}}}`} ({v.type})
+                      </SelectItem>
+                    ))}
+                    {boundVar &&
+                      !selectableVars.some((v) => v.name === boundVar) && (
+                        <SelectItem value={boundVar} className="text-xs font-mono">
+                          {`{{${boundVar}}}`}
+                        </SelectItem>
+                      )}
+                    {!hasSuggested && (
+                      <SelectItem
+                        value={`__create__:${field.suggestedVar}`}
+                        className="text-xs font-mono text-sky-600 dark:text-sky-400"
+                      >
+                        + Create {`{{${field.suggestedVar}}}`}
+                      </SelectItem>
+                    )}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <LocalInput
+                  ref={field.ref}
+                  debounceMs={600}
+                  className="h-8 text-xs font-mono"
+                  placeholder={field.inlinePlaceholder}
+                  value={currentVal}
+                  onFocus={() => setActiveField(field.key)}
+                  onChange={(e) => updateTemplate({ [field.key]: e.target.value })}
+                />
+              )}
+            </div>
+          );
+        };
+
+        return (
+          <div className="flex flex-col gap-2.5 p-3 rounded-lg border border-border/50 bg-muted/10">
+            <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+              Recipients &amp; Headers
+            </Label>
+            <div className="grid grid-cols-1 gap-2.5">
+              {renderHeaderField(headerFields[0]!)}
+              <div className="grid grid-cols-2 gap-2">
+                {renderHeaderField(headerFields[1]!)}
+                {renderHeaderField(headerFields[2]!)}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {renderHeaderField(headerFields[3]!)}
+                {renderHeaderField(headerFields[4]!)}
+              </div>
+            </div>
+            <div className="px-2.5 py-1.5 rounded-md bg-background/60 border border-border/50 text-[10.5px] text-muted-foreground leading-relaxed">
+              <strong className="text-foreground font-medium">Note:</strong> Add <code className="font-mono text-foreground px-1 py-0.2 rounded bg-muted">;</code> after an email to include multiple addresses in <strong>Inline</strong> mode (e.g. <code className="font-mono">ops@acme.com; lead@acme.com</code>), or switch to <strong>Input</strong> to map <code className="font-mono">string</code> / <code className="font-mono">string[]</code> variables.
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Template Body */}
       <div className="flex flex-col gap-3">
@@ -541,17 +792,38 @@ export const EmailTemplateConfig = ({
             <div className="text-[13px] font-semibold text-zinc-900 leading-snug break-words">
               {interpolatePreview(template.subject || "", variables, previewValues) || "(No subject)"}
             </div>
-            <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-zinc-500">
               <span className="truncate">
                 From:{" "}
                 <span className="text-zinc-700 font-medium">
-                  {defaultFromEmail || "Acme <onboarding@resend.dev>"}
+                  {template.from
+                    ? interpolatePreview(template.from, variables, previewValues)
+                    : defaultFromEmail || "Acme <onboarding@resend.dev>"}
                 </span>
               </span>
-              <span className="text-[10px] font-mono text-zinc-400 shrink-0">
-                To: user@example.com
+              <span className="text-[10px] font-mono text-zinc-600 truncate">
+                To: {template.to ? interpolatePreview(template.to, variables, previewValues) : "user@example.com"}
               </span>
             </div>
+            {(template.cc || template.bcc || template.replyTo) && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] font-mono text-zinc-500">
+                {template.cc && (
+                  <span className="truncate">
+                    CC: {interpolatePreview(template.cc, variables, previewValues)}
+                  </span>
+                )}
+                {template.bcc && (
+                  <span className="truncate">
+                    BCC: {interpolatePreview(template.bcc, variables, previewValues)}
+                  </span>
+                )}
+                {template.replyTo && (
+                  <span className="truncate">
+                    Reply-To: {interpolatePreview(template.replyTo, variables, previewValues)}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Email Body */}

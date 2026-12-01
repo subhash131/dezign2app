@@ -79,7 +79,7 @@ export const STEP_TYPE_META: Record<StepType, StepTypeMeta> = {
     color: "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
   },
   email_send: {
-    label: "Send Email (Resend)",
+    label: "Send Email",
     icon: React.createElement(Mail, { size: 13 }),
     color: "text-sky-400 bg-sky-500/10 border-sky-500/30",
   },

@@ -79,7 +79,7 @@ export type PaymentsNodeData = z.infer<typeof paymentsDataSchema>;
 
 export const emailTemplateVariableSchema = z.object({
   name: z.string(),
-  type: z.enum(["string", "number", "boolean"]),
+  type: z.enum(["string", "string[]", "number", "boolean"]),
   required: z.boolean().optional(),
   defaultValue: z.string().optional(),
 });
@@ -87,6 +87,11 @@ export const emailTemplateVariableSchema = z.object({
 export const emailTemplateConfigSchema = z.object({
   id: z.string(),
   name: z.string(),
+  to: z.string().optional(),
+  cc: z.string().optional(),
+  bcc: z.string().optional(),
+  replyTo: z.string().optional(),
+  from: z.string().optional(),
   subject: z.string(),
   mode: z.enum(["html", "react"]).optional(),
   html: z.string().optional(),
