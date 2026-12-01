@@ -16,6 +16,7 @@ import { KafkaPublishStepSection } from "./KafkaPublishStepSection";
 import { ServiceCallStepSection } from "./ServiceCallStepSection";
 import { ExternalCallStepSection } from "./ExternalCallStepSection";
 import { EmailSendStepSection } from "./EmailSendStepSection";
+import { PaymentsOperationStepSection } from "./PaymentsOperationStepSection";
 import { GenericFunctionRefSection } from "./GenericFunctionRefSection";
 import { CustomCodeSection } from "./CustomCodeSection";
 import { ArgumentBindingsSection } from "./ArgumentBindingsSection";
@@ -47,6 +48,7 @@ const HAS_OUTPUT_VAR_TYPES = new Set<StepType>([
   "service_call",
   "external_call",
   "email_send",
+  "payments_operation",
   "custom_code",
   "langgraph_invoke",
 ]);
@@ -223,6 +225,8 @@ const StepRowComponent = ({
                           ? `externalResult${index + 1}`
                           : v === "email_send"
                           ? `emailResult${index + 1}`
+                          : v === "payments_operation"
+                          ? `paymentResult${index + 1}`
                           : v === "condition"
                           ? `condition${index + 1}Result`
                           : v === "try_catch"
@@ -619,6 +623,21 @@ const StepRowComponent = ({
                     >
                       {argumentBindingsSection}
                     </EmailSendStepSection>
+                  );
+                }
+
+                if (step.type === "payments_operation") {
+                  return (
+                    <PaymentsOperationStepSection
+                      step={step}
+                      allNodes={allNodes}
+                      allEdges={allEdges}
+                      expectedArgs={expectedArgs}
+                      onChange={onChange}
+                      onAutoMapArguments={handleAutoMapArguments}
+                    >
+                      {argumentBindingsSection}
+                    </PaymentsOperationStepSection>
                   );
                 }
 

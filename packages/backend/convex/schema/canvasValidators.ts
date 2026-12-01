@@ -48,6 +48,7 @@ import {
   publishedEventSchema,
   consumedEventSchema,
   pipelineStepTypeEnum,
+  paymentsActionEnum,
   pipelineStepInputSourceSchema,
   pipelineStepInputBindingSchema,
   pipelineStepOnErrorSchema,
@@ -289,6 +290,13 @@ export const safePipelineStepSchema = z.object({
   emailNodeId: z.string().optional(),
   emailTemplateId: z.string().optional(),
   emailMode: z.enum(["send", "batch", "reply"]).optional(),
+
+  // payments_operation fields (kept in sync with packages/canvas/schemas/shared.ts)
+  paymentsNodeId: z.string().optional(),
+  paymentsAction: paymentsActionEnum.optional(),
+  paymentsProductId: z.string().optional(),
+  paymentsDiscountId: z.string().optional(),
+  paymentsMeterId: z.string().optional(),
 });
 
 /**

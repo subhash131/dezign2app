@@ -7,6 +7,7 @@ import {
   renderAsyncOperationStep,
   renderExternalCallStep,
   renderEmailSendStep,
+  renderPaymentsOperationStep,
   renderKafkaPublishStep,
   renderCustomCodeStep,
   renderControlFlowStep,
@@ -73,6 +74,10 @@ export function renderPipelineStep(
 
     case "email_send":
       rawLines = renderEmailSendStep(step, ctx);
+      break;
+
+    case "payments_operation":
+      rawLines = renderPaymentsOperationStep(step, ctx);
       break;
 
     case "kafka_publish":

@@ -2,7 +2,10 @@
 
 import { useMemo, useCallback, useEffect } from "react";
 import { Endpoint, BackendNode, BackendEdge, AnyMessagingResource, AvailableSource } from "@workspace/canvas/types";
-import { extractEmailTemplateVariables } from "@workspace/canvas";
+import {
+  extractEmailTemplateVariables,
+  getPaymentsActionDefinition,
+} from "@workspace/canvas";
 import {
   PipelineStepDraft,
   StepBinding,
@@ -18,6 +21,7 @@ import {
 import { toVarName, toPascalCase, parseSchemaJson } from "@/lib/compiler/utils";
 import {
   getEmailSendStepValidationIssues,
+  getPaymentsOperationStepValidationIssues,
   isStepInputUnconfigured,
 } from "@/lib/utils/pipelineValidation";
 import {
@@ -385,6 +389,19 @@ export function useStepRowState({
           }
         }
         return baseArgs;
+      }
+
+      if (step.type === "payments_operation") {
+        const def = getPaymentsActionDefinition(
+          step.paymentsAction || "create_checkout",
+        );
+        if (!def) return [];
+        return def.args.map((a) => ({
+          name: a.name,
+          type: a.type,
+          required: a.required,
+          description: a.description,
+        }));
       }
 
       if (step.type === "external_call" || step.type === "service_call") {
@@ -1021,7 +1038,9 @@ export function useStepRowState({
     const issues =
       step.type === "email_send"
         ? getEmailSendStepValidationIssues(step, allNodes, targetForValidation)
-        : [];
+        : step.type === "payments_operation"
+          ? getPaymentsOperationStepValidationIssues(step, allNodes)
+          : [];
     const priorStepIds = new Set(priorSteps.map((s) => s.id).filter(Boolean));
     for (const b of step.inputBindings || []) {
       if (

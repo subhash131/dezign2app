@@ -124,8 +124,8 @@ export function compileGoV1Service(
     }),
   );
 
-  // 5. Creem.io payments integration (when wired directly to this service)
-  injectGoPaymentsFiles(files, node, allNodes, allEdges);
+  // 5. Creem.io payments integration (when wired directly or used by payments_operation)
+  injectGoPaymentsFiles(files, node, allNodes, allEdges, nodeEndpoints);
 
   // 6. Resend email & inbound webhook integration (when wired directly to this service)
   injectGoEmailFiles(files, node, allNodes, allEdges);

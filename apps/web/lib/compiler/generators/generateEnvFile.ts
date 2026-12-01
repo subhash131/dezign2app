@@ -748,6 +748,7 @@ export function getDetectedPackageEnvVars(
       appNode.data?.endpoints ||
       [];
     const emailNodes = allNodes.filter((n) => n.type === "email");
+    const paymentsNodes = allNodes.filter((n) => n.type === "payments");
     for (const ep of serviceEndpoints) {
       for (const step of ep.pipelineSteps || []) {
         if (step.type === "email_send" && step.enabled !== false) {
@@ -757,6 +758,14 @@ export function getDetectedPackageEnvVars(
             : emailNodes[0];
           if (matchedEmail && !seenPackageNodeIds.has(matchedEmail.id)) {
             collectFromPackageNode(matchedEmail);
+          }
+        } else if (step.type === "payments_operation" && step.enabled !== false) {
+          const targetId = step.paymentsNodeId || step.databaseId;
+          const matchedPayments = targetId
+            ? paymentsNodes.find((pn) => pn.id === targetId)
+            : paymentsNodes[0];
+          if (matchedPayments && !seenPackageNodeIds.has(matchedPayments.id)) {
+            collectFromPackageNode(matchedPayments);
           }
         }
       }

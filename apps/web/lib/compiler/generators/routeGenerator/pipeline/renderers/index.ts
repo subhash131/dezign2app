@@ -9,6 +9,7 @@ export * from "./compileTransformStep";
 export * from "./compileAsyncOperationStep";
 export * from "./compileExternalCallStep";
 export * from "./compileEmailSendStep";
+export * from "./compilePaymentsOperationStep";
 export * from "./compileKafkaPublishStep";
 export * from "./compileCustomCodeStep";
 export * from "./compileControlFlowStep";

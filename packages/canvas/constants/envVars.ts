@@ -177,6 +177,7 @@ export interface EnvGraphNodeDataLike {
     pipelineSteps?: ReadonlyArray<{
       type?: string;
       emailNodeId?: string;
+      paymentsNodeId?: string;
       databaseId?: string;
       enabled?: boolean;
     }>;
@@ -462,6 +463,103 @@ export function findEmailNodesForService<T extends EnvGraphNodeLike>(
   }
 
   return emailNodes.filter((em) => matchedIds.has(em.id));
+}
+
+/**
+ * Finds all Service, Serverless, Worker, or LangGraph nodes connected to a PaymentsNode
+ * via a canvas edge or a `payments_operation` pipeline step.
+ */
+export function findServicesForPaymentsNode<T extends EnvGraphNodeLike>(
+  paymentsNodeId: string | undefined,
+  allNodes: readonly T[],
+  allEdges: readonly EnvGraphEdgeLike[],
+  allEndpoints?: ReadonlyArray<{
+    nodeId?: string;
+    pipelineSteps?: ReadonlyArray<{
+      type?: string;
+      paymentsNodeId?: string;
+      databaseId?: string;
+      enabled?: boolean;
+    }>;
+  }>,
+): T[] {
+  if (!paymentsNodeId) return [];
+  const stepServiceIds = new Set<string>();
+  if (allEndpoints) {
+    for (const ep of allEndpoints) {
+      if (!ep.nodeId) continue;
+      const usesPayments = (ep.pipelineSteps || []).some(
+        (s) =>
+          s.type === "payments_operation" &&
+          s.enabled !== false &&
+          (s.paymentsNodeId === paymentsNodeId || s.databaseId === paymentsNodeId),
+      );
+      if (usesPayments) stepServiceIds.add(ep.nodeId);
+    }
+  }
+
+  return allNodes.filter((n) => {
+    if (!n.type || !EMAIL_CONSUMER_SERVICE_TYPES.has(n.type)) return false;
+    if (hasEdgeBetween(paymentsNodeId, n.id, allEdges)) return true;
+    if (stepServiceIds.has(n.id)) return true;
+    const inlineEps = n.data?.endpoints || [];
+    return inlineEps.some((ep) =>
+      (ep.pipelineSteps || []).some(
+        (s) =>
+          s.type === "payments_operation" &&
+          s.enabled !== false &&
+          (s.paymentsNodeId === paymentsNodeId || s.databaseId === paymentsNodeId),
+      ),
+    );
+  });
+}
+
+/**
+ * Finds all PaymentsNodes connected to a Service, Serverless, Worker, or LangGraph node
+ * via a canvas edge or a `payments_operation` pipeline step.
+ */
+export function findPaymentsNodesForService<T extends EnvGraphNodeLike>(
+  serviceNode: T | undefined | null,
+  allNodes: readonly T[],
+  allEdges: readonly EnvGraphEdgeLike[],
+  allEndpoints?: ReadonlyArray<{
+    nodeId?: string;
+    pipelineSteps?: ReadonlyArray<{
+      type?: string;
+      paymentsNodeId?: string;
+      databaseId?: string;
+      enabled?: boolean;
+    }>;
+  }>,
+): T[] {
+  if (!serviceNode) return [];
+  const paymentsNodes = allNodes.filter((n) => n.type === "payments");
+  if (paymentsNodes.length === 0) return [];
+
+  const matchedIds = new Set<string>();
+  for (const pn of paymentsNodes) {
+    if (hasEdgeBetween(serviceNode.id, pn.id, allEdges)) {
+      matchedIds.add(pn.id);
+    }
+  }
+
+  const serviceEndpoints =
+    allEndpoints?.filter((ep) => ep.nodeId === serviceNode.id) ||
+    serviceNode.data?.endpoints ||
+    [];
+  for (const ep of serviceEndpoints) {
+    for (const step of ep.pipelineSteps || []) {
+      if (step.type === "payments_operation" && step.enabled !== false) {
+        const targetId = step.paymentsNodeId || step.databaseId;
+        const matched = targetId
+          ? paymentsNodes.find((pn) => pn.id === targetId)
+          : paymentsNodes[0];
+        if (matched) matchedIds.add(matched.id);
+      }
+    }
+  }
+
+  return paymentsNodes.filter((pn) => matchedIds.has(pn.id));
 }
 
 /**

@@ -17,6 +17,7 @@ export * from "./KafkaPublishStepSection";
 export * from "./ServiceCallStepSection";
 export * from "./ExternalCallStepSection";
 export * from "./EmailSendStepSection";
+export * from "./PaymentsOperationStepSection";
 export * from "./ConditionStepSection";
 export * from "./TryCatchStepSection";
 export * from "./SwitchStepSection";

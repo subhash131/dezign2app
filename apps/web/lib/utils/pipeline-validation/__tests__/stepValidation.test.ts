@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   endpointReferencesHeader,
   getEmailSendStepValidationIssues,
+  getPaymentsOperationStepValidationIssues,
   getMissingEndpointHeaderFields,
   isBindingSourceConfigured,
   isStepInputUnconfigured,
@@ -893,6 +894,82 @@ describe("pipeline-validation: isStepInputUnconfigured for email_send", () => {
       ],
     };
     expect(getEmailSendStepValidationIssues(stepValidSemicolon, [emailNode], signupEndpoint)).toEqual([]);
+  });
+});
+
+describe("pipeline-validation: payments_operation step validation", () => {
+  const paymentsNode = {
+    id: "pay-1",
+    type: "payments",
+    position: { x: 0, y: 0 },
+    data: { label: "Creem", provider: "creem" },
+  } as never;
+
+  it("flags missing Payments node or missing required action arguments", () => {
+    const stepNoNode: PipelineStepDraft = {
+      id: "step-pay-1",
+      name: "Create Checkout",
+      type: "payments_operation",
+      enabled: true,
+      paymentsNodeId: "pay-missing",
+      paymentsAction: "create_checkout",
+      inputBindings: [
+        { argName: "productId", source: { kind: "inline", value: "prod_123" } },
+      ],
+    };
+
+    expect(getPaymentsOperationStepValidationIssues(stepNoNode, [paymentsNode])).toEqual([
+      "Payments (Creem) node is missing or disconnected.",
+    ]);
+    expect(isStepInputUnconfigured(stepNoNode, [paymentsNode])).toBe(true);
+
+    const stepMissingArgs: PipelineStepDraft = {
+      id: "step-pay-2",
+      name: "Debit Credits",
+      type: "payments_operation",
+      enabled: true,
+      paymentsNodeId: "pay-1",
+      paymentsAction: "debit_account",
+      inputBindings: [
+        { argName: "accountId", source: { kind: "req_body", field: "accountId" } },
+      ],
+    };
+    const issues = getPaymentsOperationStepValidationIssues(stepMissingArgs, [paymentsNode]);
+    expect(issues.some((i) => i.includes('"amount"'))).toBe(true);
+    expect(isStepInputUnconfigured(stepMissingArgs, [paymentsNode])).toBe(true);
+  });
+
+  it("validates either-or fields for get_customer / get_discount and accepts complete configs", () => {
+    const getCustomerMissing: PipelineStepDraft = {
+      id: "step-pay-cust",
+      name: "Get Customer",
+      type: "payments_operation",
+      enabled: true,
+      paymentsNodeId: "pay-1",
+      paymentsAction: "get_customer",
+      inputBindings: [],
+    };
+    expect(
+      getPaymentsOperationStepValidationIssues(getCustomerMissing, [paymentsNode]).some((i) =>
+        i.includes("customerId"),
+      ),
+    ).toBe(true);
+
+    const validCheckout: PipelineStepDraft = {
+      id: "step-pay-ok",
+      name: "Create Checkout",
+      type: "payments_operation",
+      enabled: true,
+      paymentsNodeId: "pay-1",
+      paymentsAction: "create_checkout",
+      inputBindings: [
+        { argName: "productId", source: { kind: "inline", value: "prod_pro" } },
+        { argName: "email", source: { kind: "req_body", field: "email" } },
+        { argName: "units", source: { kind: "inline", value: "2" } },
+      ],
+    };
+    expect(getPaymentsOperationStepValidationIssues(validCheckout, [paymentsNode])).toEqual([]);
+    expect(isStepInputUnconfigured(validCheckout, [paymentsNode])).toBe(false);
   });
 });
 
