@@ -294,7 +294,9 @@ export function getNodeDimensions(node: LayoutNodeLike): {
       return { width: 300, height: 190 };
     }
     case "email": {
-      return { width: 305, height: 220 };
+      const data = getLayoutNodeData(node);
+      const templateCount = Array.isArray(data?.templates) ? data.templates.length : 0;
+      return { width: 310, height: Math.max(240, 210 + templateCount * 32) };
     }
     case "app": {
       return { width: 280, height: 180 };
@@ -465,6 +467,17 @@ export function getHandleYRatio(
   if (handleId === "email-received-out") {
     const { height } = getNodeDimensions(node);
     return Math.min(0.95, Math.max(0.05, 54 / height));
+  }
+  if (node.type === "email" && handleId.startsWith("email-out-template-")) {
+    const { height } = getNodeDimensions(node);
+    const data = getLayoutNodeData(node);
+    const templates = Array.isArray(data?.templates) ? data.templates : [];
+    const tplId = handleId.replace("email-out-template-", "");
+    const idx = templates.findIndex((t) => t && t.id === tplId);
+    if (idx !== -1) {
+      const targetY = 165 + idx * 32 + 15;
+      return Math.min(0.95, Math.max(0.05, targetY / height));
+    }
   }
   if (handleId === "auth-in") {
     const { height } = getNodeDimensions(node);

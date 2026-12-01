@@ -1,6 +1,7 @@
 import {
   getBrowserStorageKeyInHandle,
   getBrowserStorageKeyOutHandle,
+  getEmailTemplateOutHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
@@ -119,8 +120,11 @@ function formatNodeDetailsForAI(
   } else if (node.type === "payments") {
     lines.push(`  provider=${data.provider ?? "creem"}, handle=\`${PAYMENTS_PLUGIN_OUT_HANDLE}\``);
   } else if (node.type === "email") {
+    const templates = (data.templates ?? [])
+      .map((t) => `${t.name ?? t.id}(out="${getEmailTemplateOutHandle(t.id ?? "")}")`)
+      .join(", ");
     lines.push(
-      `  provider=${data.provider ?? "resend"}, handles=\`email-in\`, \`${PAYMENTS_PLUGIN_OUT_HANDLE}\`, \`email-received-out\``,
+      `  provider=${data.provider ?? "resend"}, handles=\`email-in\`, \`${PAYMENTS_PLUGIN_OUT_HANDLE}\`, \`email-received-out\`${templates ? `, templates=[${templates}]` : ""}`,
     );
   } else if (node.type === "page_ref") {
     lines.push(`  targetPageId=${data.targetPageId ?? "none"}, targetHandle=\`page-ref-in\``);

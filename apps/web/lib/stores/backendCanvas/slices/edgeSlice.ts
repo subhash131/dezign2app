@@ -16,6 +16,7 @@ import {
   autoDeriveForeignKeyHandles,
   handleDatabaseConnect,
   handleDatabaseRefConnect,
+  handleEmailTemplateConnect,
   handleEventBrokerConnect,
   handleTransformerConnect,
   handleFrontendConnect,
@@ -307,6 +308,9 @@ export const createEdgeSlice = (
 
     // 6. Handle DatabaseTableRefNode (db_ref) -> ServiceNode connections
     handleDatabaseRefConnect(context);
+
+    // 6.5. Handle Email Template -> Endpoint / Event / Invoker connections
+    handleEmailTemplateConnect(context);
 
     // 7. Handle LangGraph connections
     handleLangGraphConnect(context);

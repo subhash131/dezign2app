@@ -90,6 +90,7 @@ export interface SerializedNodeData {
     | Array<{ id?: string; name?: string }>
     | SerializedAuthProvidersObject;
   plans?: Array<{ id?: string; name?: string }>;
+  templates?: Array<{ id?: string; name?: string; subject?: string }>;
   buckets?: Array<{ id?: string; name?: string }>;
   topics?: Array<{ id?: string; name?: string }>;
   types?: Array<{ id?: string; name?: string }>;

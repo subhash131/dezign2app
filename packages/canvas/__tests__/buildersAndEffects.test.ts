@@ -33,6 +33,7 @@ import {
   entityDataSchema,
   externalDataSchema,
   findAndRemoveOrphanedGraphEdges,
+  getEmailTemplateOutHandle,
   getSectionStateInHandle,
   getStateStoreFieldOutHandle,
   getWebPageActionOutHandle,
@@ -321,5 +322,41 @@ describe("@workspace/canvas builders & effects", () => {
     expect(res.createdNodes).toHaveLength(1);
     expect(res.createdNodes[0]?.type).toBe("transformer_ref");
     expect(res.createdEdges).toHaveLength(2);
+  });
+
+  it("connects Email template right handle to invoking Service endpoint and provisions email_send step", () => {
+    const emailNode = {
+      id: "email-1",
+      type: "email",
+      position: { x: 0, y: 0 },
+      data: buildEmailData({ label: "Email" }),
+    };
+    const srvNode = {
+      id: "srv-1",
+      type: "service",
+      position: { x: 400, y: 0 },
+      data: buildServiceData({ label: "Users" }),
+    };
+    const res = resolveConnectionSideEffects({
+      nodes: [emailNode, srvNode],
+      edges: [],
+      endpoints: [{ id: "ep-signup", nodeId: "srv-1", name: "/signup", type: "POST" }],
+      sourceNode: emailNode,
+      targetNode: srvNode,
+      sourceHandle: getEmailTemplateOutHandle("tpl-welcome"),
+      targetHandle: "endpoint-in-ep-signup",
+    });
+    expect(res.valid).toBe(true);
+    expect(res.edgeData?.emailTemplateId).toBe("tpl-welcome");
+    expect(res.edgeData?.emailTemplateName).toBe("welcome");
+    expect(res.endpointPatches).toHaveLength(1);
+    const steps = res.endpointPatches[0]?.patch.pipelineSteps as Array<Record<string, unknown>>;
+    expect(steps).toHaveLength(1);
+    expect(steps[0]?.type).toBe("email_send");
+    expect(steps[0]?.emailNodeId).toBe("email-1");
+    expect(steps[0]?.emailTemplateId).toBe("tpl-welcome");
+    const bindings = steps[0]?.inputBindings as Array<{ argName: string }>;
+    expect(bindings.some((b) => b.argName === "appName")).toBe(true);
+    expect(bindings.some((b) => b.argName === "name")).toBe(true);
   });
 });

@@ -3,6 +3,7 @@ export * from "./utils";
 export * from "./autoDeriveHandles";
 export * from "./handlers/databaseConnect";
 export * from "./handlers/databaseRefConnect";
+export * from "./handlers/emailConnect";
 export * from "./handlers/eventBrokerConnect";
 export * from "./handlers/transformerConnect";
 export * from "./handlers/frontendConnect";

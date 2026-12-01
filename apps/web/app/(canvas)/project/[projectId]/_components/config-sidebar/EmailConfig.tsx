@@ -1,9 +1,12 @@
 import React from "react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  LocalInput,
+  LocalTextarea,
+} from "../backend-nodes/graph-nodes/common/LocalInput";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import { Button } from "@workspace/ui/components/button";
-import { Textarea } from "@workspace/ui/components/textarea";
 import { Switch } from "@workspace/ui/components/switch";
 import {
   Select,
@@ -21,6 +24,7 @@ import {
   CheckCircle2,
   Inbox,
   Webhook,
+  Settings,
 } from "lucide-react";
 import {
   EmailCapabilitiesConfig,
@@ -32,6 +36,7 @@ import {
   EMAIL_PROVIDER_OPTIONS,
   DEFAULT_EMAIL_PROVIDER,
   RESEND_WEBHOOK_EVENT_OPTIONS,
+  extractEmailTemplateVariables,
   DEFAULT_DATABASE_NODE_LABEL,
   DEFAULT_DATABASE_ENGINE,
   DEFAULT_DATABASE_ENV_VARS,
@@ -54,6 +59,9 @@ export const EmailConfig = ({
   const nodes = useBackendCanvasStore((s) => s.nodes);
   const addNode = useBackendCanvasStore((s) => s.addNode);
   const addEdge = useBackendCanvasStore((s) => s.addEdge);
+  const setActiveConfigItem = useBackendCanvasStore(
+    (s) => s.setActiveConfigItem,
+  );
 
   if (!node) return null;
 
@@ -526,13 +534,15 @@ export const EmailConfig = ({
         </div>
 
         <div className="flex flex-col gap-2.5">
-          {templates.map((tpl, idx) => (
+          {templates.map((tpl, idx) => {
+            const tplVars = extractEmailTemplateVariables(tpl);
+            return (
             <div
               key={tpl.id}
               className="p-3 rounded-lg border border-border/50 bg-muted/15 flex flex-col gap-2"
             >
               <div className="flex items-center gap-2">
-                <Input
+                <LocalInput
                   className="h-7 text-xs font-mono flex-1"
                   placeholder="templateName"
                   value={tpl.name}
@@ -557,6 +567,21 @@ export const EmailConfig = ({
                 <Button
                   size="icon"
                   variant="ghost"
+                  className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                  onClick={() =>
+                    setActiveConfigItem({
+                      type: "emailTemplate",
+                      id: tpl.id,
+                      nodeId,
+                    })
+                  }
+                  title="Configure Template & Input Variables"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
                   className="h-7 w-7 text-muted-foreground hover:text-destructive"
                   onClick={() => handleDeleteTemplate(idx)}
                   title="Delete Template"
@@ -564,7 +589,20 @@ export const EmailConfig = ({
                   <Trash className="w-3.5 h-3.5" />
                 </Button>
               </div>
-              <Input
+              {tplVars.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                  <span className="text-muted-foreground">Inputs:</span>
+                  {tplVars.map((v) => (
+                    <span
+                      key={v.name}
+                      className="px-1.5 py-0.2 rounded font-mono bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20"
+                    >
+                      {v.name}: {v.type}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <LocalInput
                 className="h-7 text-xs"
                 placeholder="Subject line (supports {{variable}})"
                 value={tpl.subject}
@@ -572,7 +610,7 @@ export const EmailConfig = ({
                   handleUpdateTemplate(idx, { subject: e.target.value })
                 }
               />
-              <Textarea
+              <LocalTextarea
                 className="min-h-[60px] text-[11px] font-mono"
                 placeholder="<p>Hello {{name}},</p>"
                 value={tpl.html || ""}
@@ -581,7 +619,8 @@ export const EmailConfig = ({
                 }
               />
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

@@ -15,6 +15,7 @@ import {
   LANGGRAPH_OUT_HANDLE,
   PAGE_REF_IN_HANDLE,
   PAGE_REF_OUT_HANDLE,
+  parseEmailTemplateOutHandle,
   PAYMENTS_PLUGIN_IN_HANDLE,
   PAYMENTS_PLUGIN_OUT_HANDLE,
   STORAGE_REF_HEADER_HANDLE,
@@ -23,6 +24,7 @@ import {
   WEB_APP_AUTH_IN_HANDLE,
   WEB_PAGE_IN_HANDLE,
 } from "../handles";
+import { buildEmailTemplateSendStep, type EmailTemplateStepSource } from "../constants/email";
 
 export interface DerivedNodePatch {
   nodeId: string;
@@ -870,6 +872,85 @@ export function resolveConnectionSideEffects({
           ],
         },
       });
+    }
+  }
+
+  // 13. Email Template (`email-out-template-<id>`) -> Invoking Endpoint / Consumed Event / Agent / Action
+  if (sType === "email" && effSourceHandle?.startsWith("email-out")) {
+    const templateId = parseEmailTemplateOutHandle(effSourceHandle);
+    const templates =
+      (sourceNode.data?.templates as EmailTemplateStepSource[] | undefined) || [];
+    const matchedTemplate = templateId
+      ? templates.find((t) => t.id === templateId) || templates[0]
+      : templates[0];
+
+    if (matchedTemplate) {
+      edgeData.emailTemplateId = matchedTemplate.id;
+      edgeData.emailTemplateName = matchedTemplate.name;
+      edgeData.label = matchedTemplate.name;
+      edgeLabel = matchedTemplate.name;
+    }
+
+    if (tType === "service" || tType === "serverless" || tType === "worker") {
+      const epId = effTargetHandle?.startsWith("endpoint-in-")
+        ? effTargetHandle.replace("endpoint-in-", "")
+        : undefined;
+      const evId = effTargetHandle?.startsWith("consumedEvents-in-")
+        ? effTargetHandle.replace("consumedEvents-in-", "")
+        : undefined;
+
+      const buildNextSteps = (existingSteps: Array<Record<string, unknown>>) => {
+        const alreadyHas = existingSteps.some(
+          (s) =>
+            s.type === "email_send" &&
+            s.emailNodeId === sourceNode.id &&
+            (!matchedTemplate || s.emailTemplateId === matchedTemplate.id),
+        );
+        if (alreadyHas) return null;
+        const step = buildEmailTemplateSendStep({
+          stepId: generateCanvasId("step-email"),
+          emailNodeId: sourceNode.id,
+          template: matchedTemplate,
+          existingOutputVariables: existingSteps
+            .map((s) => s.outputVariable as string | undefined)
+            .filter((v): v is string => Boolean(v)),
+        });
+        const returnIdx = existingSteps.findIndex((s) => s.type === "return_response");
+        return returnIdx !== -1
+          ? [...existingSteps.slice(0, returnIdx), step, ...existingSteps.slice(returnIdx)]
+          : [...existingSteps, step];
+      };
+
+      if (epId) {
+        const ep = endpoints.find((e) => e.id === epId && e.nodeId === targetNode.id);
+        if (ep) {
+          const existingSteps =
+            (ep.pipelineSteps as Array<Record<string, unknown>> | undefined) || [];
+          const nextSteps = buildNextSteps(existingSteps);
+          if (nextSteps) {
+            endpointPatches.push({
+              endpointId: ep.id,
+              nodeId: targetNode.id,
+              patch: { pipelineSteps: nextSteps },
+            });
+          }
+        }
+      } else if (evId) {
+        const ev = events.find((e) => e.id === evId && e.nodeId === targetNode.id);
+        if (ev) {
+          const existingSteps =
+            (ev.pipelineSteps as Array<Record<string, unknown>> | undefined) || [];
+          const nextSteps = buildNextSteps(existingSteps);
+          if (nextSteps) {
+            eventPatches.push({
+              eventId: ev.id,
+              nodeId: targetNode.id,
+              variant: "consume",
+              patch: { pipelineSteps: nextSteps },
+            });
+          }
+        }
+      }
     }
   }
 

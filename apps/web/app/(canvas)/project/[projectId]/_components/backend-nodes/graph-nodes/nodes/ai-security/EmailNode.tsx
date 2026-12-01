@@ -7,10 +7,10 @@ import {
   CANVAS_HANDLE_CLASS,
   CANVAS_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
-} from "@workspace/canvas/constants";
+  type EmailTemplateConfig,
+} from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { NodeHeader } from "../../common";
-import { Textarea } from "@workspace/ui/components/textarea";
+import { NodeHeader, EmailTemplateList, LocalTextarea } from "../../common";
 
 export const EmailNode = ({
   id,
@@ -25,7 +25,7 @@ export const EmailNode = ({
   const updateData = (changes: Partial<BackendNode["data"]>) =>
     updateNode(id, { data: { ...data, ...changes } });
 
-  const templates = data.templates || [];
+  const templates: EmailTemplateConfig[] = data.templates || [];
   const caps = data.capabilities || {};
   const mailboxConfig = data.mailboxConfig || {};
 
@@ -127,13 +127,16 @@ export const EmailNode = ({
 
       {/* Description */}
       <div className="px-3 py-2 bg-secondary/5 nodrag">
-        <Textarea
+        <LocalTextarea
           className="min-h-[20px] text-xs bg-transparent border-none shadow-none p-1 resize-none focus-visible:ring-0 placeholder:text-muted-foreground/50"
           placeholder="Transactional email, incoming mails & mailbox service..."
           value={data.description || ""}
           onChange={(e) => updateData({ description: e.target.value })}
         />
       </div>
+
+      {/* Section 1: Email Templates (ServiceNode EndpointList style) */}
+      <EmailTemplateList nodeId={id} title="Email Templates" />
 
       {/* Inbound Mailbox Indicator */}
       {caps.receiving !== false && (

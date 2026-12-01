@@ -1,5 +1,6 @@
 import { DB_COLUMN_TYPES } from "./database";
 import type { CanvasEntityColumn } from "../types/database";
+import type { EmailTemplateVariable } from "../types/web-app";
 
 // ─── Email Provider Options ───────────────────────────────────────────────────
 export const EMAIL_PROVIDER_RESEND = "resend" as const;
@@ -10,6 +11,134 @@ export const EMAIL_PROVIDER_OPTIONS = [
 
 export type EmailProvider = (typeof EMAIL_PROVIDER_OPTIONS)[number]["value"];
 export const DEFAULT_EMAIL_PROVIDER: EmailProvider = EMAIL_PROVIDER_RESEND;
+
+export interface EmailTemplateStepSource {
+  id: string;
+  name: string;
+  subject?: string;
+  html?: string;
+  text?: string;
+  variables?: EmailTemplateVariable[];
+}
+
+/**
+ * Extracts unique `{{varName}}` placeholder names from an email template's
+ * subject, HTML, and text fields, preserving existing variable definitions.
+ */
+export function extractEmailTemplateVariables(
+  template: {
+    subject?: string;
+    html?: string;
+    text?: string;
+    variables?: EmailTemplateVariable[];
+  },
+): EmailTemplateVariable[] {
+  const existing = template.variables || [];
+  const existingMap = new Map(existing.map((v) => [v.name, v]));
+  const combined = `${template.subject || ""}\n${template.html || ""}\n${template.text || ""}`;
+  const regex = /\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g;
+  const discovered: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(combined)) !== null) {
+    const varName = match[1];
+    if (varName && !discovered.includes(varName)) {
+      discovered.push(varName);
+    }
+  }
+  const merged: EmailTemplateVariable[] = [...existing];
+  for (const name of discovered) {
+    if (!existingMap.has(name)) {
+      merged.push({ name, type: "string", required: true });
+    }
+  }
+  return merged;
+}
+
+/**
+ * Builds a pre-wired `email_send` pipeline step when an Email template handle
+ * is connected to an invoking endpoint or event consumer.
+ */
+export function buildEmailTemplateSendStep(params: {
+  stepId: string;
+  emailNodeId: string;
+  template?: EmailTemplateStepSource;
+  existingOutputVariables?: string[];
+}) {
+  const { stepId, emailNodeId, template, existingOutputVariables = [] } = params;
+  const rawName = (template?.name || "email")
+    .replace(/[^a-zA-Z0-9]+(.)/g, (_, c: string) => c.toUpperCase())
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .replace(/^[0-9]+/, "");
+  const camel = rawName
+    ? rawName.charAt(0).toLowerCase() + rawName.slice(1)
+    : "email";
+  const baseVar = camel === "email" ? "emailResult" : `${camel}EmailResult`;
+  const used = new Set(existingOutputVariables);
+  let outputVariable = baseVar;
+  let suffix = 2;
+  while (used.has(outputVariable)) {
+    outputVariable = `${baseVar}${suffix++}`;
+  }
+
+  const inputBindings: Array<{
+    argName: string;
+    source:
+      | { kind: "req_body"; field: string }
+      | { kind: "inline"; value: string };
+  }> = [
+    { argName: "to", source: { kind: "req_body", field: "email" } },
+    template?.subject
+      ? { argName: "subject", source: { kind: "inline", value: template.subject } }
+      : { argName: "subject", source: { kind: "req_body", field: "subject" } },
+  ];
+
+  if (template?.html) {
+    inputBindings.push({
+      argName: "html",
+      source: { kind: "inline", value: template.html },
+    });
+  } else if (template?.text) {
+    inputBindings.push({
+      argName: "text",
+      source: { kind: "inline", value: template.text },
+    });
+  } else {
+    inputBindings.push({
+      argName: "html",
+      source: { kind: "req_body", field: "html" },
+    });
+  }
+
+  const templateVars = template ? extractEmailTemplateVariables(template) : [];
+  for (const v of templateVars) {
+    if (!inputBindings.some((b) => b.argName === v.name)) {
+      inputBindings.push({
+        argName: v.name,
+        source:
+          v.defaultValue !== undefined && v.defaultValue !== ""
+            ? { kind: "inline", value: v.defaultValue }
+            : { kind: "req_body", field: v.name },
+      });
+    }
+  }
+
+  return {
+    id: stepId,
+    name: template ? `Send ${template.name}` : "Send Email",
+    type: "email_send" as const,
+    enabled: true,
+    outputVariable,
+    databaseId: emailNodeId,
+    emailNodeId,
+    ...(template?.id ? { emailTemplateId: template.id } : {}),
+    emailMode: "send" as const,
+    functionRef: {
+      name: "sendEmail",
+      importPath: "@/lib/resend",
+    },
+    inputBindings,
+  };
+}
 
 export interface EmailTableDefinition {
   key: string;

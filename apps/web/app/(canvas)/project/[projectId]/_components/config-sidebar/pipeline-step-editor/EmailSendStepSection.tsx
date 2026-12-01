@@ -2,6 +2,7 @@
 
 import React, { useMemo } from "react";
 import { BackendNode, BackendEdge } from "@workspace/canvas/types";
+import { extractEmailTemplateVariables } from "@workspace/canvas";
 import { Label } from "@workspace/ui/components/label";
 import {
   Select,
@@ -127,7 +128,7 @@ export const EmailSendStepSection: React.FC<EmailSendStepSectionProps> = ({
       </div>
 
       {templates.length > 0 && (
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <Label className="text-[10px] text-muted-foreground">
             Template (Optional)
           </Label>
@@ -152,6 +153,24 @@ export const EmailSendStepSection: React.FC<EmailSendStepSectionProps> = ({
               ))}
             </SelectContent>
           </Select>
+          {(() => {
+            const activeTpl = templates.find((t) => t.id === step.emailTemplateId);
+            const tplVars = activeTpl ? extractEmailTemplateVariables(activeTpl) : [];
+            if (tplVars.length === 0) return null;
+            return (
+              <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                <span className="text-muted-foreground">Template inputs:</span>
+                {tplVars.map((v) => (
+                  <span
+                    key={v.name}
+                    className="px-1.5 py-0.2 rounded font-mono bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20"
+                  >
+                    {v.name}: {v.type}
+                  </span>
+                ))}
+              </div>
+            );
+          })()}
         </div>
       )}
 

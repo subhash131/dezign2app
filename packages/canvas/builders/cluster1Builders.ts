@@ -1,5 +1,8 @@
 import { getDefaultNodeEnvVars } from "../constants/envVars";
-import { DEFAULT_EMAIL_PROVIDER } from "../constants/email";
+import {
+  DEFAULT_EMAIL_PROVIDER,
+  extractEmailTemplateVariables,
+} from "../constants/email";
 import { getWebAppZoneHandleId } from "../handles";
 import { generateCanvasId, toFolderName } from "../naming";
 import { parseRouteWithQueryParams } from "../utils";
@@ -466,6 +469,7 @@ export function buildEmailData(input: {
             mode: t.mode || ("html" as const),
             ...(t.html ? { html: t.html } : {}),
             ...(t.text ? { text: t.text } : {}),
+            variables: extractEmailTemplateVariables(t),
           }))
         : [
             {
@@ -475,6 +479,10 @@ export function buildEmailData(input: {
               mode: "html" as const,
               html: "<h1>Welcome, {{name}}!</h1><p>Thanks for joining us.</p>",
               text: "Welcome, {{name}}! Thanks for joining us.",
+              variables: [
+                { name: "appName", type: "string" as const, required: true, defaultValue: "Acme" },
+                { name: "name", type: "string" as const, required: true },
+              ],
             },
             {
               id: "tpl-notification",
@@ -483,6 +491,10 @@ export function buildEmailData(input: {
               mode: "html" as const,
               html: "<p>{{message}}</p>",
               text: "{{message}}",
+              variables: [
+                { name: "title", type: "string" as const, required: true },
+                { name: "message", type: "string" as const, required: true },
+              ],
             },
           ],
     webhookEvents: [
