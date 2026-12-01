@@ -399,7 +399,8 @@ describe("@workspace/canvas builders & effects", () => {
     expect(res.edgeType).toBe("message");
     expect(res.edgeData?.emailWebhookHandlerId).toBe("wh-failures");
     expect(res.edgeData?.emailWebhookEvents).toEqual(["email.bounced", "email.complained"]);
-    expect(res.edgeLabel).toBe("email.bounced, email.complained");
+    expect(res.edgeLabel).toBeUndefined();
+    expect(res.edgeData?.label).toBeUndefined();
     expect(res.endpointPatches).toHaveLength(0);
   });
 });

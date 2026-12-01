@@ -23,10 +23,83 @@ export interface ArgumentBindingsSectionProps {
   expectedArgs?: Array<ExpectedArgInput | null | undefined>;
   availableSources: AvailableSource[];
   serviceNodeId?: string;
+  strictExpectedArgs?: boolean;
   onAddBinding: () => void;
   onUpdateBinding: (index: number, updated: StepBinding) => void;
   onRemoveBinding: (index: number) => void;
   onAutoMapArguments: () => void;
+}
+
+function getBindingSourceValidationError(
+  binding: StepBinding,
+  availableSources: AvailableSource[],
+): string | null {
+  const src = binding.source;
+  if (!src || src.kind === "inline") return null;
+
+  if (src.kind === "step_output") {
+    if (!src.stepId?.trim()) return null;
+    const stepSource = availableSources.find(
+      (s) => s.kind === "step_output" && s.stepId === src.stepId,
+    );
+    if (!stepSource) {
+      return "Referenced prior step no longer exists";
+    }
+    const field = (src.field || "").trim();
+    if (field && stepSource.paths.length > 0) {
+      const target = field.toLowerCase();
+      const matched = stepSource.paths.some((p) => {
+        const pLower = p.path.toLowerCase();
+        const typeLower = (p.type || "").toLowerCase();
+        const isContainer =
+          typeLower === "object" ||
+          typeLower === "json" ||
+          typeLower === "jsonb" ||
+          typeLower === "record" ||
+          typeLower === "any";
+        return pLower === target || (isContainer && target.startsWith(`${pLower}.`));
+      });
+      if (!matched) {
+        return `Field "${field}" not found in ${stepSource.label}`;
+      }
+    }
+    return null;
+  }
+
+  const field = "field" in src ? (src.field || "").trim() : "";
+  if (!field) return null;
+
+  if (
+    src.kind === "req_params" ||
+    src.kind === "req_query" ||
+    src.kind === "req_headers" ||
+    src.kind === "req_body"
+  ) {
+    const activeSource = availableSources.find(
+      (s) => s.id === src.kind || s.kind === src.kind,
+    );
+    if (!activeSource) return null;
+    if (activeSource.paths.length === 0) {
+      return `"${field}" does not exist (${activeSource.label} has no fields)`;
+    }
+    const target = field.toLowerCase();
+    const matched = activeSource.paths.some((p) => {
+      const pLower = p.path.toLowerCase();
+      const typeLower = (p.type || "").toLowerCase();
+      const isContainer =
+        typeLower === "object" ||
+        typeLower === "json" ||
+        typeLower === "jsonb" ||
+        typeLower === "record" ||
+        typeLower === "any";
+      return pLower === target || (isContainer && target.startsWith(`${pLower}.`));
+    });
+    if (!matched) {
+      return `"${field}" not found in ${activeSource.label}`;
+    }
+  }
+
+  return null;
 }
 
 export const ArgumentBindingsSection = ({
@@ -34,6 +107,7 @@ export const ArgumentBindingsSection = ({
   expectedArgs = [],
   availableSources,
   serviceNodeId,
+  strictExpectedArgs = false,
   onAddBinding,
   onUpdateBinding,
   onRemoveBinding,
@@ -203,10 +277,25 @@ export const ArgumentBindingsSection = ({
         const cleanArgName = (binding.argName || "").trim().toLowerCase();
         const isDuplicateArg = cleanArgName.length > 0 && (duplicateArgCounts.get(cleanArgName) || 0) > 1;
 
-        // Highlight row red when it maps a required arg that has no configured source
+        // Highlight row red when it maps a required arg that has no configured source,
+        // references a missing/undeclared source field, or uses an invalid template arg name
         const isRequiredAndUnmapped =
           matchingExpectedArg?.required !== false &&
           !isBindingSourceConfigured(binding);
+        const sourceFieldError = getBindingSourceValidationError(
+          binding,
+          availableSources,
+        );
+        const isUnexpectedStrictArg =
+          strictExpectedArgs &&
+          hasExpectedArgs &&
+          isCustomValue &&
+          !["to", "cc", "bcc", "replyto", "from"].includes(cleanArgName);
+        const hasRowError =
+          isDuplicateArg ||
+          isRequiredAndUnmapped ||
+          Boolean(sourceFieldError) ||
+          isUnexpectedStrictArg;
 
         const getArgDisplayLabel = (name?: string) => {
           if (!name) return "";
@@ -238,12 +327,10 @@ export const ArgumentBindingsSection = ({
             className={cn(
               "grid grid-cols-[1fr_auto_2.4fr_auto] gap-1.5 bg-background/60 p-1.5 rounded border transition-colors",
               isInlineSource ? "items-start pt-2" : "items-center",
-              isDuplicateArg
+              isDuplicateArg || hasRowError
                 ? "border-destructive/60 bg-destructive/5"
                 : isCredentialLeak
                 ? "border-amber-500/60 bg-amber-500/5"
-                : isRequiredAndUnmapped
-                ? "border-destructive/50 bg-destructive/5"
                 : "border-border/40",
             )}
           >
@@ -310,10 +397,12 @@ export const ArgumentBindingsSection = ({
                           onSelect: () => handleArgSelect(bi, binding, "__custom__"),
                         }}
                       />
-                      {isDuplicateArg && (
+                      {(isDuplicateArg || isUnexpectedStrictArg) && (
                         <span className="flex items-center gap-0.5 mt-0.5 text-[9px] text-destructive font-medium">
                           <AlertTriangle size={9} />
-                          Duplicate argument
+                          {isDuplicateArg
+                            ? "Duplicate argument"
+                            : "Not in template inputs"}
                         </span>
                       )}
                     </div>
@@ -347,10 +436,12 @@ export const ArgumentBindingsSection = ({
                       </button>
                     )}
                   </div>
-                  {isDuplicateArg && (
+                  {(isDuplicateArg || isUnexpectedStrictArg) && (
                     <span className="flex items-center gap-0.5 mt-0.5 text-[9px] text-destructive font-medium">
                       <AlertTriangle size={9} />
-                      Duplicate argument
+                      {isDuplicateArg
+                        ? "Duplicate argument"
+                        : "Not in template inputs"}
                     </span>
                   )}
                 </div>
@@ -368,10 +459,10 @@ export const ArgumentBindingsSection = ({
                 serviceNodeId={serviceNodeId}
                 onChange={(updated) => onUpdateBinding(bi, updated)}
               />
-              {isRequiredAndUnmapped && (
+              {(isRequiredAndUnmapped || sourceFieldError) && (
                 <span className="flex items-center gap-0.5 mt-0.5 text-[9px] text-destructive font-medium">
                   <AlertTriangle size={9} />
-                  Not mapped
+                  {isRequiredAndUnmapped ? "Not mapped" : sourceFieldError}
                 </span>
               )}
             </div>

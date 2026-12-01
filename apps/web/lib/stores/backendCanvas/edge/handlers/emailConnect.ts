@@ -57,7 +57,6 @@ export function handleEmailTemplateConnect({
                 ...e.data,
                 emailTemplateId: template.id,
                 emailTemplateName: template.name,
-                label: template.name,
               },
             }
           : e,
