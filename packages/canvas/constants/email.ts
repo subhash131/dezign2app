@@ -354,3 +354,211 @@ export const EMAIL_WEBHOOK_EVENT_TABLE_DEFINITION: EmailTableDefinition = {
     { name: "idx_email_webhook_event_svixId", columns: "svixId", isUnique: true },
   ],
 };
+
+export interface EmailAddressValidationOptions {
+  allowMultiple?: boolean;
+  allowTemplateVars?: boolean;
+  required?: boolean;
+}
+
+export interface EmailAddressValidationResult {
+  valid: boolean;
+  error?: string;
+  addresses: string[];
+}
+
+const EMAIL_TEMPLATE_TOKEN_RE = /^\{\{\s*[a-zA-Z_][a-zA-Z0-9_]*\s*\}\}$/;
+const EMAIL_LOCAL_RE = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+$/;
+const EMAIL_DOMAIN_RE = /^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
+
+function hasBalancedTemplateBraces(value: string): boolean {
+  let idx = 0;
+  while (idx < value.length) {
+    const openIdx = value.indexOf("{{", idx);
+    const closeIdx = value.indexOf("}}", idx);
+    if (openIdx === -1 && closeIdx === -1) return true;
+    if (closeIdx !== -1 && (openIdx === -1 || closeIdx < openIdx)) return false;
+    const matchingClose = value.indexOf("}}", openIdx + 2);
+    if (matchingClose === -1) return false;
+    const nextOpen = value.indexOf("{{", openIdx + 2);
+    if (nextOpen !== -1 && nextOpen < matchingClose) return false;
+    const inner = value.slice(openIdx + 2, matchingClose).trim();
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(inner)) return false;
+    idx = matchingClose + 2;
+  }
+  return true;
+}
+
+function hasUnquotedCommaList(segment: string): boolean {
+  let inQuotes = false;
+  const parts: string[] = [];
+  let current = "";
+  for (let i = 0; i < segment.length; i++) {
+    const ch = segment[i]!;
+    if (ch === '"' && segment[i - 1] !== "\\") {
+      inQuotes = !inQuotes;
+      current += ch;
+    } else if (ch === "," && !inQuotes) {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts.length > 1;
+}
+
+function isValidPlainEmail(addr: string): boolean {
+  if (!addr || /\s/.test(addr)) return false;
+  const atIdx = addr.indexOf("@");
+  if (atIdx <= 0 || atIdx !== addr.lastIndexOf("@")) return false;
+  const local = addr.slice(0, atIdx);
+  const domain = addr.slice(atIdx + 1);
+  if (
+    !local ||
+    local.startsWith(".") ||
+    local.endsWith(".") ||
+    local.includes("..") ||
+    !EMAIL_LOCAL_RE.test(local)
+  ) {
+    return false;
+  }
+  if (!EMAIL_DOMAIN_RE.test(domain)) return false;
+  const tld = domain.slice(domain.lastIndexOf(".") + 1);
+  return tld.length >= 2;
+}
+
+function validateSingleEmailEntry(
+  entry: string,
+  allowTemplateVars: boolean,
+): string | null {
+  if (!allowTemplateVars && (entry.includes("{{") || entry.includes("}}"))) {
+    return "Template variables like '{{...}}' are not allowed here.";
+  }
+
+  if (allowTemplateVars && EMAIL_TEMPLATE_TOKEN_RE.test(entry)) {
+    return null;
+  }
+
+  let addressPart = entry;
+  if (entry.includes("<") || entry.includes(">")) {
+    const displayMatch = /^([^<>]*?)\s*<([^<>]+)>$/.exec(entry);
+    if (!displayMatch) {
+      return `Invalid email format "${entry}". Use "email@domain.com" or "Name <email@domain.com>".`;
+    }
+    addressPart = displayMatch[2]!.trim();
+  }
+
+  if (allowTemplateVars && EMAIL_TEMPLATE_TOKEN_RE.test(addressPart)) {
+    return null;
+  }
+
+  const normalized = allowTemplateVars
+    ? addressPart.replace(/\{\{\s*[a-zA-Z_][a-zA-Z0-9_]*\s*\}\}/g, "var")
+    : addressPart;
+
+  if (!isValidPlainEmail(normalized)) {
+    return `Invalid email address "${entry}".`;
+  }
+
+  return null;
+}
+
+/**
+ * Validates single or `;`-separated email address inputs (supporting optional
+ * `Display Name <email@domain.com>` syntax and `{{variable}}` template tokens).
+ */
+export function validateEmailAddressInput(
+  value: string | undefined | null,
+  options: EmailAddressValidationOptions = {},
+): EmailAddressValidationResult {
+  const {
+    allowMultiple = false,
+    allowTemplateVars = true,
+    required = false,
+  } = options;
+
+  const raw = (value ?? "").trim();
+  if (!raw) {
+    return required
+      ? { valid: false, error: "Email address is required.", addresses: [] }
+      : { valid: true, addresses: [] };
+  }
+
+  if (allowTemplateVars && !hasBalancedTemplateBraces(raw)) {
+    return {
+      valid: false,
+      error: "Invalid template variable syntax. Use '{{varName}}'.",
+      addresses: [],
+    };
+  }
+
+  if (!allowMultiple) {
+    if (raw.includes(";")) {
+      return {
+        valid: false,
+        error: "Only a single email address is allowed (remove ';').",
+        addresses: [],
+      };
+    }
+    if (hasUnquotedCommaList(raw)) {
+      return {
+        valid: false,
+        error: "Only a single email address is allowed.",
+        addresses: [],
+      };
+    }
+    const err = validateSingleEmailEntry(raw, allowTemplateVars);
+    return err
+      ? { valid: false, error: err, addresses: [] }
+      : { valid: true, addresses: [raw] };
+  }
+
+  const rawSegments = raw.split(";");
+  const addresses: string[] = [];
+
+  for (let i = 0; i < rawSegments.length; i++) {
+    const seg = rawSegments[i]!.trim();
+    const isTrailingEmpty = i === rawSegments.length - 1 && seg === "";
+
+    if (seg === "") {
+      if (isTrailingEmpty && addresses.length > 0) {
+        continue;
+      }
+      return {
+        valid: false,
+        error:
+          addresses.length === 0
+            ? "Enter at least one valid email address."
+            : "Remove empty entry between ';' separators.",
+        addresses: [],
+      };
+    }
+
+    if (hasUnquotedCommaList(seg)) {
+      return {
+        valid: false,
+        error: "Use ';' instead of ',' to separate multiple email addresses.",
+        addresses: [],
+      };
+    }
+
+    const err = validateSingleEmailEntry(seg, allowTemplateVars);
+    if (err) {
+      return { valid: false, error: err, addresses: [] };
+    }
+
+    addresses.push(seg);
+  }
+
+  if (addresses.length === 0) {
+    return {
+      valid: false,
+      error: "Enter at least one valid email address.",
+      addresses: [],
+    };
+  }
+
+  return { valid: true, addresses };
+}

@@ -1,4 +1,5 @@
 import React from "react";
+import { useParams } from "next/navigation";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
   LocalInput,
@@ -25,6 +26,7 @@ import {
   Inbox,
   Webhook,
   Settings,
+  PlugZap,
 } from "lucide-react";
 import {
   EmailCapabilitiesConfig,
@@ -44,9 +46,17 @@ import {
   DEFAULT_DATABASE_NODE_LABEL,
   DEFAULT_DATABASE_ENGINE,
   DEFAULT_DATABASE_ENV_VARS,
+  buildEmailEnvVarEntries,
+  findServicesForEmailNode,
+  findWebAppsForEmailNode,
+  getDefaultNodeEnvVars,
   getUniqueNodeLabel,
+  mergeEnvVarEntries,
   resolveBetterAuthTableColumns,
+  toFolderName,
+  validateEmailAddressInput,
 } from "@workspace/canvas";
+import { ResendConnectionCard } from "./email-config/ResendConnectionCard";
 
 export const EmailConfig = ({
   id: _id,
@@ -55,12 +65,15 @@ export const EmailConfig = ({
   id: string;
   nodeId: string;
 }) => {
+  const params = useParams<{ projectId?: string }>();
+  const projectId = params?.projectId;
   const node = useBackendCanvasStore((s) =>
     s.nodes.find((n) => n.id === nodeId),
   );
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const edges = useBackendCanvasStore((s) => s.edges);
   const nodes = useBackendCanvasStore((s) => s.nodes);
+  const endpoints = useBackendCanvasStore((s) => s.endpoints);
   const addNode = useBackendCanvasStore((s) => s.addNode);
   const addEdge = useBackendCanvasStore((s) => s.addEdge);
   const setActiveConfigItem = useBackendCanvasStore(
@@ -129,6 +142,74 @@ export const EmailConfig = ({
       (n.type === "entity" || n.type === "db_ref") &&
       n.data?.label?.toLowerCase() === "email_message",
   );
+
+  const connectedAuthEdge = edges.find(
+    (e) =>
+      (e.source === nodeId && e.targetHandle === "email-plugin-in") ||
+      (e.target === nodeId && e.sourceHandle === "injects-plugin-out") ||
+      (e.source === nodeId &&
+        nodes.some((n) => n.id === e.target && n.type === "auth")) ||
+      (e.target === nodeId &&
+        nodes.some((n) => n.id === e.source && n.type === "auth")),
+  );
+  const connectedAuthNode = connectedAuthEdge
+    ? nodes.find(
+        (n) =>
+          n.id ===
+          (connectedAuthEdge.source === nodeId
+            ? connectedAuthEdge.target
+            : connectedAuthEdge.source),
+      )
+    : null;
+
+  const connectedServices = findServicesForEmailNode(
+    nodeId,
+    nodes,
+    edges,
+    endpoints,
+  );
+  const connectedWebApps = findWebAppsForEmailNode(nodeId, nodes, edges);
+
+  const targetAppSlugs = Array.from(
+    new Set([
+      ...connectedServices.map((s) =>
+        toFolderName(String(s.data?.label || "service")),
+      ),
+      ...connectedWebApps.map((w) =>
+        toFolderName(
+          String(w.data?.appSlug || w.data?.label || "web-app"),
+        ),
+      ),
+    ]),
+  ).filter(Boolean);
+
+  const syncEnvVarsToConnected = (): number => {
+    const emailVars = buildEmailEnvVarEntries({
+      apiKeyEnv: data.apiKeyEnv || "RESEND_API_KEY",
+      fromEmailEnv: data.fromEmailEnv || "EMAIL_FROM",
+      webhookSecretEnv: data.webhookSecretEnv || "RESEND_WEBHOOK_SECRET",
+      receivingDomainEnv:
+        mailboxConfig.receivingDomainEnv || "RESEND_RECEIVING_DOMAIN",
+    });
+
+    const targets = [...connectedServices, ...connectedWebApps];
+    targets.forEach((target) => {
+      const existingVars =
+        target.data?.envVars !== undefined
+          ? [...target.data.envVars]
+          : getDefaultNodeEnvVars(target.type, target.data);
+      const { merged, added } = mergeEnvVarEntries(existingVars, emailVars);
+      if (added.length > 0 || target.data?.envVars === undefined) {
+        updateNode(target.id, {
+          data: {
+            ...target.data,
+            envVars: merged,
+          },
+        });
+      }
+    });
+    return targets.length;
+  };
 
   const handleAddMailboxTables = () => {
     let dbNode = nodes.find(
@@ -319,6 +400,71 @@ export const EmailConfig = ({
         </p>
       </div>
 
+      {/* Connected Services, Auth & .env Sync Status */}
+      <div className="p-3 bg-muted/20 border border-border/40 rounded-lg flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <Label className="text-xs font-semibold flex items-center gap-1.5">
+            <PlugZap className="w-3.5 h-3.5 text-sky-500" /> Connected Services & Auth
+          </Label>
+          <span
+            className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
+              connectedAuthNode || connectedServices.length > 0 || connectedWebApps.length > 0
+                ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30"
+                : "bg-muted text-muted-foreground border-border/40"
+            }`}
+          >
+            {connectedAuthNode || connectedServices.length > 0 || connectedWebApps.length > 0
+              ? [
+                  connectedAuthNode ? "Auth" : null,
+                  connectedServices.length > 0
+                    ? `${connectedServices.length} Service${connectedServices.length === 1 ? "" : "s"}`
+                    : null,
+                  connectedWebApps.length > 0
+                    ? `${connectedWebApps.length} WebApp${connectedWebApps.length === 1 ? "" : "s"}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" + ")
+              : "Not Wired"}
+          </span>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Connect Email → Services/Workers (for backend <code className="font-mono">email_send</code> steps) or Auth (for verification &amp; reset emails) to keep Resend keys server-side and sync{" "}
+          {targetAppSlugs.length > 0 ? (
+            <span className="font-mono text-sky-500">
+              {targetAppSlugs.map((s) => `apps/${s}/.env`).join(", ")}
+            </span>
+          ) : (
+            "connected .env files"
+          )}
+          .
+        </p>
+      </div>
+
+      {/* Live Resend Account Connection & .env Sync */}
+      <ResendConnectionCard
+        projectId={projectId}
+        targetAppSlugs={targetAppSlugs}
+        apiKeyEnv={data.apiKeyEnv || "RESEND_API_KEY"}
+        webhookSecretEnv={data.webhookSecretEnv || "RESEND_WEBHOOK_SECRET"}
+        fromEmailEnv={data.fromEmailEnv || "EMAIL_FROM"}
+        receivingDomainEnv={
+          mailboxConfig.receivingDomainEnv || "RESEND_RECEIVING_DOMAIN"
+        }
+        defaultFromEmail={data.defaultFromEmail}
+        receivingDomain={mailboxConfig.receivingDomain}
+        onSyncEnvVarsToConnected={syncEnvVarsToConnected}
+        onApplyDomain={(dom) => {
+          updateData({
+            ...(!data.defaultFromEmail ? { defaultFromEmail: `noreply@${dom.name}` } : {}),
+            mailboxConfig: {
+              ...mailboxConfig,
+              receivingDomain: dom.name,
+            },
+          });
+        }}
+      />
+
       {/* Resend Credentials & Sender Defaults */}
       <div className="flex flex-col gap-3">
         <Label className="text-xs font-semibold">Resend Credentials & Sender</Label>
@@ -341,21 +487,59 @@ export const EmailConfig = ({
           </div>
           <div className="flex flex-col gap-1 col-span-2">
             <Label className="text-[10px] text-muted-foreground">Default From Address</Label>
-            <Input
-              className="h-8 text-xs font-mono"
-              placeholder="Acme <onboarding@resend.dev>"
-              value={data.defaultFromEmail || ""}
-              onChange={(e) => updateData({ defaultFromEmail: e.target.value })}
-            />
+            {(() => {
+              const fromCheck = validateEmailAddressInput(data.defaultFromEmail, {
+                allowMultiple: false,
+                allowTemplateVars: false,
+              });
+              return (
+                <>
+                  <Input
+                    className={`h-8 text-xs font-mono ${
+                      !fromCheck.valid
+                        ? "border-destructive focus-visible:ring-destructive"
+                        : ""
+                    }`}
+                    placeholder="Acme <onboarding@resend.dev>"
+                    value={data.defaultFromEmail || ""}
+                    onChange={(e) => updateData({ defaultFromEmail: e.target.value })}
+                  />
+                  {!fromCheck.valid && fromCheck.error && (
+                    <p className="text-[10px] text-destructive leading-tight">
+                      {fromCheck.error}
+                    </p>
+                  )}
+                </>
+              );
+            })()}
           </div>
           <div className="flex flex-col gap-1">
             <Label className="text-[10px] text-muted-foreground">Default Reply-To</Label>
-            <Input
-              className="h-8 text-xs font-mono"
-              placeholder="support@yourdomain.com"
-              value={data.replyTo || ""}
-              onChange={(e) => updateData({ replyTo: e.target.value })}
-            />
+            {(() => {
+              const replyToCheck = validateEmailAddressInput(data.replyTo, {
+                allowMultiple: true,
+                allowTemplateVars: false,
+              });
+              return (
+                <>
+                  <Input
+                    className={`h-8 text-xs font-mono ${
+                      !replyToCheck.valid
+                        ? "border-destructive focus-visible:ring-destructive"
+                        : ""
+                    }`}
+                    placeholder="support@yourdomain.com"
+                    value={data.replyTo || ""}
+                    onChange={(e) => updateData({ replyTo: e.target.value })}
+                  />
+                  {!replyToCheck.valid && replyToCheck.error && (
+                    <p className="text-[10px] text-destructive leading-tight">
+                      {replyToCheck.error}
+                    </p>
+                  )}
+                </>
+              );
+            })()}
           </div>
           <div className="flex flex-col gap-1">
             <Label className="text-[10px] text-muted-foreground">Webhook Secret Env Var</Label>

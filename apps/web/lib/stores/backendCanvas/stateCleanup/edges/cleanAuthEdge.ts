@@ -98,6 +98,26 @@ export function cleanAuthEdge(
     }
   }
 
+  if (webAppNode && emailNode && webAppNode.data?.emailNodeId === emailNode.id) {
+    const stillConnected = ctx.nextEdges.some(
+      (e) =>
+        e &&
+        ((e.source === webAppNode.id && e.target === emailNode.id) ||
+          (e.target === webAppNode.id && e.source === emailNode.id)),
+    );
+    if (!stillConnected) {
+      ctx.nodesChanged = true;
+      const updatedNode = {
+        ...webAppNode,
+        data: { ...webAppNode.data, emailNodeId: undefined },
+      };
+      ctx.nextNodes = ctx.nextNodes.map((n) =>
+        n.id === webAppNode.id ? updatedNode : n,
+      );
+      ctx.pendingNodeUpserts.push(updatedNode);
+    }
+  }
+
   if (webAppNode && authNode && webAppNode.data?.authNodeId === authNode.id) {
     const stillConnected = ctx.nextEdges.some(
       (e) =>
