@@ -1,9 +1,10 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
   LocalInput,
   LocalTextarea,
 } from "../backend-nodes/graph-nodes/common/LocalInput";
+import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import { Button } from "@workspace/ui/components/button";
 import { Switch } from "@workspace/ui/components/switch";
@@ -21,22 +22,83 @@ import {
 } from "@workspace/canvas";
 import { Braces, Mail, Plus, RefreshCw, Sparkles, Trash } from "lucide-react";
 
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function interpolatePreview(
   template: string,
   variables: EmailTemplateVariable[],
+  overrides: Record<string, string> = {},
+  escapeValues = false,
 ): string {
   const map = new Map<string, string>();
   variables.forEach((v) => {
-    map.set(
-      v.name,
-      v.defaultValue !== undefined && v.defaultValue !== ""
-        ? v.defaultValue
-        : `[${v.name}]`,
-    );
+    const override = overrides[v.name];
+    const resolved =
+      override !== undefined && override !== ""
+        ? override
+        : v.defaultValue !== undefined && v.defaultValue !== ""
+          ? v.defaultValue
+          : `[${v.name}]`;
+    map.set(v.name, resolved);
   });
   return template.replace(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g, (_m, key: string) => {
-    return map.get(key) ?? `[${key}]`;
+    const override = overrides[key];
+    const val =
+      map.get(key) ??
+      (override !== undefined && override !== "" ? override : `[${key}]`);
+    return escapeValues ? escapeHtml(val) : val;
   });
+}
+
+function sanitizeEmailPreviewHtml(htmlBody: string): string {
+  if (typeof DOMParser === "undefined") {
+    return escapeHtml(htmlBody);
+  }
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(htmlBody, "text/html");
+  const blockedTags = new Set([
+    "SCRIPT",
+    "IFRAME",
+    "OBJECT",
+    "EMBED",
+    "LINK",
+    "META",
+    "STYLE",
+    "BASE",
+    "FORM",
+  ]);
+
+  const cleanNode = (node: Element) => {
+    const children = Array.from(node.children);
+    for (const child of children) {
+      if (blockedTags.has(child.tagName)) {
+        child.remove();
+        continue;
+      }
+      for (const attr of Array.from(child.attributes)) {
+        const attrName = attr.name.toLowerCase();
+        const attrVal = attr.value.trim().toLowerCase();
+        if (
+          attrName.startsWith("on") ||
+          ((attrName === "href" || attrName === "src") &&
+            (attrVal.startsWith("javascript:") || attrVal.startsWith("data:text/html")))
+        ) {
+          child.removeAttribute(attr.name);
+        }
+      }
+      cleanNode(child);
+    }
+  };
+
+  cleanNode(doc.body);
+  return doc.body.innerHTML;
 }
 
 export const EmailTemplateConfig = ({
@@ -46,23 +108,32 @@ export const EmailTemplateConfig = ({
   id: string;
   nodeId: string;
 }) => {
-  const node = useBackendCanvasStore((s) => s.nodes.find((n) => n.id === nodeId));
+  const template = useBackendCanvasStore((s) =>
+    s.nodes
+      .find((n) => n.id === nodeId)
+      ?.data?.templates?.find((t) => t.id === id),
+  );
+  const defaultFromEmail = useBackendCanvasStore(
+    (s) => s.nodes.find((n) => n.id === nodeId)?.data?.defaultFromEmail,
+  );
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
 
   const [activeField, setActiveField] = useState<"subject" | "html" | "text">("html");
+  const [previewValues, setPreviewValues] = useState<Record<string, string>>({});
   const subjectRef = useRef<HTMLInputElement>(null);
   const htmlRef = useRef<HTMLTextAreaElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
 
-  const templates: EmailTemplateItem[] = node?.data?.templates || [];
-  const template = templates.find((t) => t.id === id);
+  useEffect(() => {
+    setPreviewValues({});
+  }, [id]);
 
   const variables = useMemo(
     () => (template ? template.variables || extractEmailTemplateVariables(template) : []),
     [template],
   );
 
-  if (!node || !template) {
+  if (!template) {
     return (
       <div className="p-4 text-xs text-muted-foreground">
         Email template not found.
@@ -71,12 +142,18 @@ export const EmailTemplateConfig = ({
   }
 
   const updateTemplate = (patch: Partial<EmailTemplateItem>) => {
-    const nextTemplates = templates.map((t) =>
+    const currentNode = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === nodeId);
+    if (!currentNode) return;
+    const currentTemplates: EmailTemplateItem[] =
+      currentNode.data?.templates || [];
+    const nextTemplates = currentTemplates.map((t) =>
       t.id === id ? { ...t, ...patch } : t,
     );
     updateNode(nodeId, {
       data: {
-        ...node.data,
+        ...currentNode.data,
         templates: nextTemplates,
       },
     });
@@ -196,6 +273,7 @@ export const EmailTemplateConfig = ({
       <div className="flex flex-col gap-1.5">
         <Label className="text-xs font-semibold">Function / Template Name</Label>
         <LocalInput
+          debounceMs={600}
           className="h-8 text-xs font-mono"
           placeholder="welcome"
           value={template.name}
@@ -242,11 +320,12 @@ export const EmailTemplateConfig = ({
           <div className="flex flex-col gap-2">
             {variables.map((v, idx) => (
               <div
-                key={`${idx}-${v.name}`}
+                key={idx}
                 className="p-2.5 rounded-lg border border-border/50 bg-muted/15 flex flex-col gap-2"
               >
                 <div className="flex items-center gap-1.5">
                   <LocalInput
+                    debounceMs={600}
                     className="h-7 text-xs font-mono flex-1"
                     placeholder="varName"
                     value={v.name}
@@ -285,6 +364,7 @@ export const EmailTemplateConfig = ({
 
                 <div className="flex items-center justify-between gap-3">
                   <LocalInput
+                    debounceMs={600}
                     className="h-7 text-xs font-mono flex-1"
                     placeholder="Default value (optional)"
                     value={v.defaultValue || ""}
@@ -341,6 +421,7 @@ export const EmailTemplateConfig = ({
           <Label className="text-xs font-semibold">Subject</Label>
           <LocalInput
             ref={subjectRef}
+            debounceMs={600}
             className="h-8 text-xs"
             placeholder="Welcome to {{appName}}"
             value={template.subject || ""}
@@ -355,7 +436,8 @@ export const EmailTemplateConfig = ({
           </Label>
           <LocalTextarea
             ref={htmlRef}
-            className="min-h-[120px] text-xs font-mono"
+            debounceMs={600}
+            className="min-h-[140px] text-xs font-mono [field-sizing:normal] resize-y"
             placeholder="<h1>Welcome, {{name}}!</h1>"
             value={template.html || ""}
             onFocus={() => setActiveField("html")}
@@ -367,7 +449,8 @@ export const EmailTemplateConfig = ({
           <Label className="text-xs font-semibold">Plain Text Fallback</Label>
           <LocalTextarea
             ref={textRef}
-            className="min-h-[70px] text-xs font-mono"
+            debounceMs={600}
+            className="min-h-[80px] text-xs font-mono [field-sizing:normal] resize-y"
             placeholder="Welcome, {{name}}!"
             value={template.text || ""}
             onFocus={() => setActiveField("text")}
@@ -377,16 +460,115 @@ export const EmailTemplateConfig = ({
       </div>
 
       {/* Rendered Output Preview */}
-      <div className="flex flex-col gap-2 p-3 rounded-lg border border-border/50 bg-muted/20">
-        <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-          Preview Output
-        </Label>
-        <div className="text-xs font-medium">
-          <span className="text-muted-foreground">Subject: </span>
-          {interpolatePreview(template.subject || "", variables)}
+      <div className="flex flex-col gap-2.5 p-3 rounded-lg border border-border/50 bg-muted/20">
+        <div className="flex items-center justify-between gap-2">
+          <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+            Preview Output
+          </Label>
+          {Object.values(previewValues).some((v) => v !== "") && (
+            <button
+              type="button"
+              onClick={() => setPreviewValues({})}
+              className="text-[10px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+            >
+              Reset test values
+            </button>
+          )}
         </div>
-        <div className="text-[11px] font-mono text-muted-foreground whitespace-pre-wrap break-words border-t border-border/40 pt-2">
-          {interpolatePreview(template.html || template.text || "", variables)}
+
+        {variables.length > 0 && (
+          <div className="grid grid-cols-2 gap-2 p-2 rounded-md border border-border/40 bg-background/50">
+            {variables
+              .filter((v) => v.name)
+              .map((v, idx) => (
+                <div key={`${idx}-${v.name}`} className="flex flex-col gap-1">
+                  <label className="text-[10px] font-mono text-muted-foreground truncate">
+                    {v.name}
+                    <span className="opacity-60"> ({v.type})</span>
+                  </label>
+                  {v.type === "boolean" ? (
+                    <Select
+                      value={previewValues[v.name] || "unset"}
+                      onValueChange={(val) =>
+                        setPreviewValues((prev) => ({
+                          ...prev,
+                          [v.name]: val === "unset" ? "" : val,
+                        }))
+                      }
+                    >
+                      <SelectTrigger className="h-7 text-xs font-mono">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="unset" className="text-xs text-muted-foreground">
+                          Default ({v.defaultValue || `[${v.name}]`})
+                        </SelectItem>
+                        <SelectItem value="true" className="text-xs font-mono">
+                          true
+                        </SelectItem>
+                        <SelectItem value="false" className="text-xs font-mono">
+                          false
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input
+                      type={v.type === "number" ? "number" : "text"}
+                      className="h-7 text-xs font-mono nokey"
+                      placeholder={v.defaultValue || `[${v.name}]`}
+                      value={previewValues[v.name] ?? ""}
+                      onKeyDown={(e) => {
+                        if (e.key === "Backspace" || e.key === "Delete") {
+                          e.stopPropagation();
+                        }
+                      }}
+                      onChange={(e) =>
+                        setPreviewValues((prev) => ({
+                          ...prev,
+                          [v.name]: e.target.value,
+                        }))
+                      }
+                    />
+                  )}
+                </div>
+              ))}
+          </div>
+        )}
+
+        <div className="rounded-lg border border-zinc-200 bg-white text-zinc-900 overflow-hidden shadow-sm">
+          {/* Email Client Header */}
+          <div className="px-4 py-2.5 bg-zinc-50 border-b border-zinc-200 flex flex-col gap-1">
+            <div className="text-[13px] font-semibold text-zinc-900 leading-snug break-words">
+              {interpolatePreview(template.subject || "", variables, previewValues) || "(No subject)"}
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+              <span className="truncate">
+                From:{" "}
+                <span className="text-zinc-700 font-medium">
+                  {defaultFromEmail || "Acme <onboarding@resend.dev>"}
+                </span>
+              </span>
+              <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+                To: user@example.com
+              </span>
+            </div>
+          </div>
+
+          {/* Email Body */}
+          {template.html ? (
+            <div
+              className="w-full min-h-[120px] p-4 text-[13px] leading-relaxed [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:mb-1.5 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:mb-1 [&_p]:mb-2 [&_a]:text-sky-600 [&_a]:underline"
+              dangerouslySetInnerHTML={{
+                __html: sanitizeEmailPreviewHtml(
+                  interpolatePreview(template.html, variables, previewValues, true),
+                ),
+              }}
+            />
+          ) : (
+            <div className="w-full min-h-[120px] p-4 text-[13px] text-zinc-800 whitespace-pre-wrap break-words leading-relaxed">
+              {interpolatePreview(template.text || "", variables, previewValues)}
+            </div>
+          )}
         </div>
       </div>
     </div>
