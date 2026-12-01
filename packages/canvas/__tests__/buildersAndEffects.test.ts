@@ -35,6 +35,8 @@ import {
   findAndRemoveOrphanedGraphEdges,
   getEmailTemplateOutHandle,
   getEmailWebhookOutHandle,
+  getPaymentsProductOutHandle,
+  getPaymentsWebhookOutHandle,
   getSectionStateInHandle,
   getStateStoreFieldOutHandle,
   getWebPageActionOutHandle,
@@ -402,5 +404,58 @@ describe("@workspace/canvas builders & effects", () => {
     expect(res.edgeLabel).toBeUndefined();
     expect(res.edgeData?.label).toBeUndefined();
     expect(res.endpointPatches).toHaveLength(0);
+  });
+
+  it("connects Payments product and webhook handler handles to Service endpoints", () => {
+    const paymentsNode = {
+      id: "pay-1",
+      type: "payments",
+      position: { x: 0, y: 0 },
+      data: {
+        ...buildPaymentsData({ label: "Creem Billing" }),
+        webhookHandlers: [
+          {
+            id: "pwh-subs",
+            events: ["subscription.active", "subscription.canceled"],
+          },
+        ],
+      },
+    };
+    const srvNode = {
+      id: "srv-1",
+      type: "service",
+      position: { x: 400, y: 0 },
+      data: buildServiceData({ label: "Billing" }),
+    };
+
+    const prodRes = resolveConnectionSideEffects({
+      nodes: [paymentsNode, srvNode],
+      edges: [],
+      endpoints: [{ id: "ep-checkout", nodeId: "srv-1", name: "/checkout", type: "POST" }],
+      sourceNode: paymentsNode,
+      targetNode: srvNode,
+      sourceHandle: getPaymentsProductOutHandle("plan-pro"),
+      targetHandle: "endpoint-in-ep-checkout",
+    });
+    expect(prodRes.valid).toBe(true);
+    expect(prodRes.edgeData?.paymentsProductId).toBe("plan-pro");
+    expect(prodRes.edgeData?.paymentsProductName).toBe("Pro Plan");
+
+    const webhookRes = resolveConnectionSideEffects({
+      nodes: [paymentsNode, srvNode],
+      edges: [],
+      endpoints: [{ id: "ep-webhook", nodeId: "srv-1", name: "/creem-hook", type: "POST" }],
+      sourceNode: paymentsNode,
+      targetNode: srvNode,
+      sourceHandle: getPaymentsWebhookOutHandle("pwh-subs"),
+      targetHandle: "endpoint-in-ep-webhook",
+    });
+    expect(webhookRes.valid).toBe(true);
+    expect(webhookRes.edgeType).toBe("message");
+    expect(webhookRes.edgeData?.paymentsWebhookHandlerId).toBe("pwh-subs");
+    expect(webhookRes.edgeData?.paymentsWebhookEvents).toEqual([
+      "subscription.active",
+      "subscription.canceled",
+    ]);
   });
 });

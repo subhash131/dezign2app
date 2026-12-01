@@ -26,9 +26,15 @@ import {
   BETTER_AUTH_VERSIONS,
   DEFAULT_AUTH_FRAMEWORK,
   DEFAULT_BETTER_AUTH_VERSION,
+  PAYMENT_PROVIDER_OPTIONS,
+  PAYMENT_PROVIDER_CREEM,
+  CREEM_VERSIONS,
+  DEFAULT_PAYMENT_PROVIDER,
+  DEFAULT_CREEM_VERSION,
   EMAIL_PROVIDER_OPTIONS,
   DEFAULT_EMAIL_PROVIDER,
   type AuthFramework,
+  type PaymentProvider,
   type EmailProvider,
 } from "@workspace/canvas";
 import { LocalInput } from "./LocalInput";
@@ -357,6 +363,10 @@ export const NodeHeader = React.memo(({
   const currentAuthFramework = data.framework || DEFAULT_AUTH_FRAMEWORK;
   const currentAuthVersion = data.version || DEFAULT_BETTER_AUTH_VERSION;
 
+  const isPaymentsNode = nodeType === "payments";
+  const currentPaymentProvider = data.provider || DEFAULT_PAYMENT_PROVIDER;
+  const currentPaymentVersion = data.version || DEFAULT_CREEM_VERSION;
+
   const isEmailNode = nodeType === "email";
   const currentEmailProvider = data.provider || DEFAULT_EMAIL_PROVIDER;
 
@@ -608,6 +618,68 @@ export const NodeHeader = React.memo(({
               </SelectTrigger>
               <SelectContent className="nodrag font-mono">
                 {BETTER_AUTH_VERSIONS.map((ver) => (
+                  <SelectItem
+                    key={ver.value}
+                    value={ver.value}
+                    className="text-xs font-mono"
+                  >
+                    {ver.value}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+      )}
+
+      {isPaymentsNode && (
+        <div className="flex items-center gap-1.5 nodrag pt-0.5 border-t border-black/5 dark:border-white/5">
+          <Select
+            value={currentPaymentProvider}
+            onValueChange={(val: string) => {
+              const option = PAYMENT_PROVIDER_OPTIONS.find((o) => o.value === val);
+              if (!option) return;
+              updateNode(id, {
+                data: {
+                  ...data,
+                  provider: option.value as PaymentProvider,
+                  version:
+                    option.value === PAYMENT_PROVIDER_CREEM
+                      ? data.version || DEFAULT_CREEM_VERSION
+                      : data.version,
+                },
+              });
+            }}
+          >
+            <SelectTrigger className="h-5 text-[10px] font-semibold bg-background hover:bg-background border-black/10 dark:border-white/10 px-1.5 py-0 shadow-none">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="nodrag">
+              {PAYMENT_PROVIDER_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          {currentPaymentProvider === PAYMENT_PROVIDER_CREEM && (
+            <Select
+              value={currentPaymentVersion}
+              onValueChange={(val: string) => {
+                updateNode(id, {
+                  data: {
+                    ...data,
+                    version: val,
+                  },
+                });
+              }}
+            >
+              <SelectTrigger className="h-5 text-[10px] font-mono font-medium bg-background hover:bg-background border-black/10 dark:border-white/10 px-1.5 py-0 shadow-none">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="nodrag font-mono">
+                {CREEM_VERSIONS.map((ver) => (
                   <SelectItem
                     key={ver.value}
                     value={ver.value}

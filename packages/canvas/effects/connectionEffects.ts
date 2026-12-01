@@ -17,6 +17,8 @@ import {
   PAGE_REF_OUT_HANDLE,
   parseEmailTemplateOutHandle,
   parseEmailWebhookOutHandle,
+  parsePaymentsProductOutHandle,
+  parsePaymentsWebhookOutHandle,
   PAYMENTS_PLUGIN_IN_HANDLE,
   PAYMENTS_PLUGIN_OUT_HANDLE,
   STORAGE_REF_HEADER_HANDLE,
@@ -966,6 +968,38 @@ export function resolveConnectionSideEffects({
             }
           }
         }
+      }
+    }
+  }
+
+  // 14. Payments Webhook (`payments-out-webhook-<id-or-event>`) or Product (`payments-out-product-<id>`)
+  if (sType === "payments" && effSourceHandle?.startsWith("payments-out")) {
+    const webhookKey = parsePaymentsWebhookOutHandle(effSourceHandle);
+    if (webhookKey) {
+      const handlers =
+        (sourceNode.data?.webhookHandlers as
+          | Array<{ id: string; name?: string; events: string[] }>
+          | undefined) || [];
+      const matchedHandler = handlers.find((h) => h.id === webhookKey);
+      if (matchedHandler) {
+        edgeData.paymentsWebhookHandlerId = matchedHandler.id;
+        edgeData.paymentsWebhookEvents = [...matchedHandler.events];
+        edgeData.paymentsWebhookEvent = matchedHandler.events[0] || webhookKey;
+      } else {
+        edgeData.paymentsWebhookEvent = webhookKey;
+        edgeData.paymentsWebhookEvents = [webhookKey];
+      }
+    } else {
+      const productId = parsePaymentsProductOutHandle(effSourceHandle);
+      const plans =
+        (sourceNode.data?.plans as Array<{ id: string; name: string }> | undefined) || [];
+      const matchedPlan = productId
+        ? plans.find((p) => p.id === productId) || plans[0]
+        : plans[0];
+
+      if (matchedPlan) {
+        edgeData.paymentsProductId = matchedPlan.id;
+        edgeData.paymentsProductName = matchedPlan.name;
       }
     }
   }

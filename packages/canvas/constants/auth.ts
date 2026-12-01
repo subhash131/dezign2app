@@ -452,12 +452,104 @@ export type PaymentsBillingType = (typeof PAYMENTS_BILLING_TYPES)[number];
 export const PAYMENTS_INTEGRATION_MODES = ["better_auth_plugin", "standalone_sdk"] as const;
 export type PaymentsIntegrationMode = (typeof PAYMENTS_INTEGRATION_MODES)[number];
 
+export const PAYMENT_PROVIDER_CREEM = "creem" as const;
+
 export const PAYMENT_PROVIDER_OPTIONS = [
-  { value: "creem", label: "Creem" },
+  { value: PAYMENT_PROVIDER_CREEM, label: "Creem" },
   // { value: "lemonsqueezy", label: "Lemon Squeezy" },
   // { value: "custom", label: "Custom Billing Engine" },
   // { value: "stripe", label: "Stripe" }
 ] as const;
+
+export const CREEM_VERSIONS = [
+  { value: "v1.0", label: "v1.0" },
+] as const;
+
+export type PaymentProvider = (typeof PAYMENT_PROVIDER_OPTIONS)[number]["value"];
+export type CreemVersion = (typeof CREEM_VERSIONS)[number]["value"];
+
+export const DEFAULT_PAYMENT_PROVIDER: PaymentProvider = PAYMENT_PROVIDER_CREEM;
+export const DEFAULT_CREEM_VERSION: CreemVersion = "v1.0";
+
+export const CREEM_WEBHOOK_EVENT_OPTIONS = [
+  "checkout.completed",
+  "subscription.active",
+  "subscription.trialing",
+  "subscription.paid",
+  "subscription.update",
+  "subscription.scheduled_cancel",
+  "subscription.paused",
+  "subscription.past_due",
+  "subscription.unpaid",
+  "subscription.canceled",
+  "subscription.expired",
+  "refund.created",
+  "dispute.created",
+] as const;
+
+export const DEFAULT_PAYMENTS_WEBHOOK_EVENTS: string[] = [
+  "checkout.completed",
+  "subscription.active",
+  "subscription.paid",
+  "subscription.canceled",
+  "subscription.past_due",
+];
+
+export interface PaymentsWebhookInputField {
+  name: string;
+  type: string;
+  required?: boolean;
+  description: string;
+}
+
+/**
+ * Returns the typed Creem webhook payload fields available inside `payload`
+ * when a webhook listener group fires for one or more Creem event types.
+ */
+export function getCreemWebhookInputFields(
+  events: string[],
+): PaymentsWebhookInputField[] {
+  const fields: PaymentsWebhookInputField[] = [
+    { name: "id", type: "string", required: true, description: "Unique Creem webhook event ID" },
+    { name: "eventType", type: "string", required: true, description: "Triggered Creem event type (e.g. checkout.completed)" },
+    { name: "created_at", type: "number", required: false, description: "Unix timestamp when the event occurred" },
+    { name: "object.id", type: "string", required: true, description: "Creem resource ID (checkout, subscription, refund, or dispute)" },
+    { name: "object.customer.id", type: "string", required: false, description: "Creem customer ID" },
+    { name: "object.customer.email", type: "string", required: false, description: "Customer email address" },
+    { name: "object.product.id", type: "string", required: false, description: "Creem product ID" },
+    { name: "object.product.name", type: "string", required: false, description: "Product / plan name" },
+    { name: "object.metadata", type: "object", required: false, description: "Checkout / subscription metadata (e.g. userId, planId)" },
+  ];
+
+  const eventSet = new Set(events);
+  if (eventSet.has("checkout.completed")) {
+    fields.push(
+      { name: "object.order.id", type: "string", required: false, description: "Creem order ID" },
+      { name: "object.order.amount", type: "number", required: false, description: "Order amount in cents" },
+      { name: "object.order.currency", type: "string", required: false, description: "Order ISO currency code" },
+      { name: "object.order.status", type: "string", required: false, description: "Order payment status" },
+      { name: "object.subscription.id", type: "string", required: false, description: "Associated subscription ID if recurring" },
+      { name: "object.feature", type: "object[]", required: false, description: "Provisioned features & software license keys" },
+    );
+  }
+  if (
+    events.some((e) => e.startsWith("subscription."))
+  ) {
+    fields.push(
+      { name: "object.status", type: "string", required: false, description: "Subscription lifecycle status" },
+      { name: "object.current_period_start_date", type: "string", required: false, description: "Current billing period start timestamp" },
+      { name: "object.current_period_end_date", type: "string", required: false, description: "Current billing period end timestamp" },
+    );
+  }
+  if (eventSet.has("refund.created") || eventSet.has("dispute.created")) {
+    fields.push(
+      { name: "object.order", type: "string", required: false, description: "Affected order ID" },
+      { name: "object.transaction.id", type: "string", required: false, description: "Associated transaction ID" },
+    );
+  }
+
+  return fields;
+}
 
 // ─── Better Auth Table Keys & Plugins ──────────────────────────────────────────
 export const BETTER_AUTH_TABLE_KEYS = {

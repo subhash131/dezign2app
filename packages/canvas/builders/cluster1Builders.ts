@@ -1,5 +1,9 @@
 import { getDefaultNodeEnvVars } from "../constants/envVars";
 import {
+  DEFAULT_CREEM_VERSION,
+  DEFAULT_PAYMENT_PROVIDER,
+} from "../constants/auth";
+import {
   DEFAULT_EMAIL_PROVIDER,
   extractEmailTemplateVariables,
 } from "../constants/email";
@@ -296,6 +300,8 @@ export function buildAuthData(input: BuildAuthInput = {}) {
 export function buildPaymentsData(input: {
   label?: string;
   description?: string;
+  provider?: string;
+  version?: string;
   integrationMode?: "better_auth_plugin" | "standalone_sdk";
   successUrl?: string;
   gracePeriodDays?: number;
@@ -335,7 +341,8 @@ export function buildPaymentsData(input: {
   return {
     label: input.label || "Payments Service",
     description: input.description || "Creem.io subscription billing & checkout plugin",
-    provider: "creem",
+    provider: input.provider || DEFAULT_PAYMENT_PROVIDER,
+    version: input.version || DEFAULT_CREEM_VERSION,
     integrationMode: input.integrationMode || ("better_auth_plugin" as const),
     successUrl: input.successUrl || "/billing/success",
     gracePeriodDays: input.gracePeriodDays ?? 3,

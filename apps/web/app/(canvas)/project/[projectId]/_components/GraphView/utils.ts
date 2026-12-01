@@ -342,6 +342,7 @@ function getRawGraphNodeData(
       ...baseData,
       label: label || "Creem Payments",
       provider: "creem",
+      version: "v1.0",
       integrationMode: "better_auth_plugin",
       apiKeyEnv: "CREEM_API_KEY",
       webhookSecretEnv: "CREEM_WEBHOOK_SECRET",

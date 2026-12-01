@@ -74,6 +74,34 @@ export const AUTH_OUT_HANDLE = "auth-out" as const;
 export const AUTH_IN_HANDLE = "auth-in" as const;
 export const PAYMENTS_PLUGIN_IN_HANDLE = "payments-plugin-in" as const;
 export const PAYMENTS_PLUGIN_OUT_HANDLE = "injects-plugin-out" as const;
+export const PAYMENTS_PRODUCT_OUT_PREFIX = "payments-out-product-" as const;
+export const PAYMENTS_WEBHOOK_OUT_PREFIX = "payments-out-webhook-" as const;
+
+export function getPaymentsProductOutHandle(planId: string): string {
+  return `${PAYMENTS_PRODUCT_OUT_PREFIX}${planId}`;
+}
+
+export function parsePaymentsProductOutHandle(
+  handleId?: string | null,
+): string | null {
+  if (!handleId || !handleId.startsWith(PAYMENTS_PRODUCT_OUT_PREFIX)) {
+    return null;
+  }
+  return handleId.slice(PAYMENTS_PRODUCT_OUT_PREFIX.length) || null;
+}
+
+export function getPaymentsWebhookOutHandle(event: string): string {
+  return `${PAYMENTS_WEBHOOK_OUT_PREFIX}${event}`;
+}
+
+export function parsePaymentsWebhookOutHandle(
+  handleId?: string | null,
+): string | null {
+  if (!handleId || !handleId.startsWith(PAYMENTS_WEBHOOK_OUT_PREFIX)) {
+    return null;
+  }
+  return handleId.slice(PAYMENTS_WEBHOOK_OUT_PREFIX.length) || null;
+}
 export const EMAIL_PLUGIN_IN_HANDLE = "email-plugin-in" as const;
 export const EMAIL_PLUGIN_OUT_HANDLE = "injects-plugin-out" as const;
 export const EMAIL_IN_HANDLE = "email-in" as const;

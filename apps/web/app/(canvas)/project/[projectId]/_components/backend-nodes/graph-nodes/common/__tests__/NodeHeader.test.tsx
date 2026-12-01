@@ -225,4 +225,31 @@ describe("NodeHeader", () => {
     expect(onSaveSpy).toHaveBeenCalledTimes(1);
     expect(onSaveSpy).toHaveBeenCalledWith("test_conversations");
   });
+
+  it("renders payment service and version dropdowns for payments nodes", () => {
+    useBackendCanvasStore.setState({
+      nodes: [
+        {
+          ...baseNode,
+          id: "node-payments-1",
+          type: "payments",
+          data: { label: "Creem Payments", provider: "creem", version: "v1.0" },
+        },
+      ],
+    });
+
+    const { getAllByTestId } = render(
+      <NodeHeader
+        id="node-payments-1"
+        data={{ label: "Creem Payments", provider: "creem", version: "v1.0" }}
+        nodeType="payments"
+        title="Payments Service"
+      />,
+    );
+
+    const selects = getAllByTestId("mock-select");
+    expect(selects).toHaveLength(2);
+    expect(selects[0]?.getAttribute("data-value")).toBe("creem");
+    expect(selects[1]?.getAttribute("data-value")).toBe("v1.0");
+  });
 });

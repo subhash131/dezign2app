@@ -89,6 +89,14 @@ export function getLayoutNodeData(node: LayoutNodeLike): NodeHandleData | undefi
     "actions" in node.data && Array.isArray(node.data.actions)
       ? node.data.actions
       : undefined;
+  const plans =
+    "plans" in node.data && Array.isArray(node.data.plans)
+      ? node.data.plans
+      : undefined;
+  const webhookHandlers =
+    "webhookHandlers" in node.data && Array.isArray(node.data.webhookHandlers)
+      ? node.data.webhookHandlers
+      : undefined;
 
   return {
     endpoints,
@@ -100,6 +108,8 @@ export function getLayoutNodeData(node: LayoutNodeLike): NodeHandleData | undefi
     sections,
     fields,
     actions,
+    plans,
+    webhookHandlers,
   };
 }
 
@@ -291,7 +301,13 @@ export function getNodeDimensions(node: LayoutNodeLike): {
       return { width: 300, height: 200 };
     }
     case "payments": {
-      return { width: 300, height: 190 };
+      const data = getLayoutNodeData(node);
+      const planCount = Array.isArray(data?.plans) ? data.plans.length : 0;
+      const webhookCount = Array.isArray(data?.webhookHandlers) ? data.webhookHandlers.length : 0;
+      return {
+        width: 310,
+        height: Math.max(240, 210 + planCount * 32 + webhookCount * 28),
+      };
     }
     case "email": {
       const data = getLayoutNodeData(node);
@@ -467,6 +483,32 @@ export function getHandleYRatio(
   if (handleId === "email-received-out") {
     const { height } = getNodeDimensions(node);
     return Math.min(0.95, Math.max(0.05, 54 / height));
+  }
+  if (node.type === "payments" && handleId.startsWith("payments-out-product-")) {
+    const { height } = getNodeDimensions(node);
+    const data = getLayoutNodeData(node);
+    const plans = Array.isArray(data?.plans) ? data.plans : [];
+    const planId = handleId.replace("payments-out-product-", "");
+    const idx = plans.findIndex((p) => p && p.id === planId);
+    if (idx !== -1) {
+      const targetY = 175 + idx * 32 + 15;
+      return Math.min(0.95, Math.max(0.05, targetY / height));
+    }
+  }
+  if (node.type === "payments" && handleId.startsWith("payments-out-webhook-")) {
+    const { height } = getNodeDimensions(node);
+    const data = getLayoutNodeData(node);
+    const plans = Array.isArray(data?.plans) ? data.plans : [];
+    const webhookHandlers = Array.isArray(data?.webhookHandlers)
+      ? data.webhookHandlers
+      : [];
+    const key = handleId.replace("payments-out-webhook-", "");
+    const idx = webhookHandlers.findIndex((h) => h && h.id === key);
+    if (idx !== -1) {
+      const productsHeight = Math.max(1, plans.length) * 32 + 24;
+      const targetY = 175 + productsHeight + idx * 28 + 14;
+      return Math.min(0.95, Math.max(0.05, targetY / height));
+    }
   }
   if (node.type === "email" && handleId.startsWith("email-out-template-")) {
     const { height } = getNodeDimensions(node);

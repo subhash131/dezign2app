@@ -317,15 +317,25 @@ export interface PaymentsCreditsConfig {
   autoGrantOnRenewal?: boolean;
 }
 
+export interface PaymentsWebhookHandlerConfig {
+  id: string;
+  name?: string;
+  events: string[];
+  pipelineSteps?: PipelineStep[];
+}
+
 /** Payments node fields (canvas type). */
 export interface CanvasPaymentsNodeData {
   provider?: "creem" | string;
+  version?: string;
   integrationMode?: "better_auth_plugin" | "standalone_sdk";
   plans?: PaymentsPlanConfig[];
   eventMapping?: Record<
     string,
     "active" | "trialing" | "past_due" | "scheduled_cancel" | "canceled" | "expired" | "unpaid" | "paused"
   >;
+  webhookEvents?: string[];
+  webhookHandlers?: PaymentsWebhookHandlerConfig[];
   apiKeyEnv?: string;
   webhookSecretEnv?: string;
   testModeEnv?: string;
