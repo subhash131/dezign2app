@@ -7,7 +7,7 @@ import {
   getDefaultNodeEnvVars,
   createDefaultLangGraphNodeData,
 } from "@workspace/canvas/constants";
-import { getUniqueNodeLabel } from "@workspace/canvas";
+import { getUniqueNodeLabel, buildEmailData } from "@workspace/canvas";
 import type { PageSection } from "@workspace/canvas/types";
 import { generateKeyBetween } from "fractional-indexing";
 import { BackendCanvasState, EndpointWithNode } from "../types";
@@ -159,6 +159,22 @@ export function prepareNodeForAddition(
         ],
         ...existingData,
         label: existingData?.label || "Creem Payments",
+      },
+    };
+  }
+
+  // 3.52 Email (Resend) node default configuration
+  if (nodeWithoutIndex.type === "email") {
+    const existingData = nodeWithoutIndex.data;
+    const defaults = buildEmailData({
+      label: existingData?.label || "Resend Email",
+    });
+    finalNode = {
+      ...finalNode,
+      data: {
+        ...defaults,
+        ...existingData,
+        label: existingData?.label || defaults.label,
       },
     };
   }

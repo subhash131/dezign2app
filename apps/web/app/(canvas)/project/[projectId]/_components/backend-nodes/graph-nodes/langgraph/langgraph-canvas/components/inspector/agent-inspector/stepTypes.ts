@@ -22,6 +22,7 @@ import {
   Send,
   LogOut,
   Network,
+  Mail,
 } from "lucide-react";
 import type {
   AgentNodeData,
@@ -171,6 +172,15 @@ export const LANGGRAPH_STEP_META: Record<LangGraphNodeStepType, LangGraphStepMet
     borderColor: "border-emerald-500/40",
     badgeBg: "bg-emerald-500/10 text-emerald-300 border-emerald-500/25",
     description: "Send HTTP REST / GraphQL requests to 3rd party APIs",
+  },
+  email_send: {
+    type: "email_send",
+    label: "Send Email (Resend)",
+    icon: Mail,
+    color: "text-sky-400",
+    borderColor: "border-sky-500/40",
+    badgeBg: "bg-sky-500/10 text-sky-300 border-sky-500/25",
+    description: "Send or reply to transactional emails via Resend",
   },
   service_call: {
     type: "service_call",

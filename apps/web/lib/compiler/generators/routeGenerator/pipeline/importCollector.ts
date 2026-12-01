@@ -150,6 +150,10 @@ export function collectPipelineImports(
       const name = toVarName(s.functionRef.name || "fn");
       let importPath = s.functionRef.importPath || "";
 
+      if (s.type === "email_send" && (importPath === "@/lib/resend" || !importPath)) {
+        importPath = "../lib/resend";
+      }
+
       if (s.type === "transform" || importPath.includes("transformers")) {
         if (s.functionRef.isGlobal || importPath.startsWith("@workspace/transformers")) {
           importPath = "@workspace/transformers";
@@ -263,6 +267,14 @@ export function collectPipelineImports(
     } else if (s.type === "auth_verify" && s.enabled !== false) {
       // Shared verification helper generated per service in src/middleware/verifyToken.ts
       addImport("../middleware/verifyToken", "verifyAuthToken");
+    } else if (s.type === "email_send" && s.enabled !== false) {
+      const fnName =
+        s.emailMode === "batch"
+          ? "sendBatchEmails"
+          : s.emailMode === "reply"
+            ? "replyToEmail"
+            : "sendEmail";
+      addImport("../lib/resend", fnName);
     }
 
     // Cache Miss imports for Redis operations

@@ -63,7 +63,7 @@ export const PaymentsNode = ({
   return (
     <div
       className={cn(
-        "shadow-xl rounded-xl bg-card border-2 min-w-[290px] max-w-[360px] flex flex-col relative overflow-hidden transition-all duration-200",
+        "shadow-xl rounded-xl bg-card border-2 min-w-[290px] max-w-[360px] flex flex-col relative transition-all duration-200",
         selected ? "border-emerald-500" : "border-border",
       )}
     >
@@ -88,6 +88,22 @@ export const PaymentsNode = ({
         title="Payments Service"
         colorClass="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
         selected={selected}
+        rightElement={
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setActiveConfigItem({
+                type: "payments",
+                id,
+                nodeId: id,
+              });
+            }}
+            className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 text-muted-foreground hover:text-foreground transition-all cursor-pointer flex items-center justify-center nodrag"
+            title="Configure Payments Details"
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
+        }
       />
 
       {/* Info Bar */}
@@ -144,26 +160,12 @@ export const PaymentsNode = ({
       )}
 
       {/* Footer Controls */}
-      <div className="p-2 border-t border-border/50 flex items-center justify-between gap-2 bg-muted/20 nodrag">
+      <div className="p-2 border-t border-border/50 flex items-center justify-between gap-2 bg-muted/20 rounded-b-xl nodrag">
         <span className="text-[10px] text-muted-foreground font-mono px-2">
           {isPluginInjected && integrationMode === "better_auth_plugin"
             ? "@creem_io/better-auth"
             : "creem_io"}
         </span>
-
-        <button
-          onClick={() =>
-            setActiveConfigItem({
-              type: "payments",
-              id,
-              nodeId: id,
-            })
-          }
-          className="p-1.5 hover:bg-secondary rounded-md text-muted-foreground hover:text-foreground transition-colors nodrag shrink-0"
-          title="Configure Payments Details"
-        >
-          <Settings className="w-4 h-4" />
-        </button>
       </div>
     </div>
   );

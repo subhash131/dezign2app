@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   buildAuthData,
   buildDatabaseData,
+  buildEmailData,
   buildEntityData,
   buildPageRefData,
   buildPaymentsData,
@@ -974,6 +975,104 @@ export const upsertPaymentsNodeTool = tool(
             creditsGranted: z.number().optional(),
             seatBased: z.boolean().optional(),
             features: z.array(z.string()).optional(),
+          }),
+        )
+        .optional(),
+    }),
+  },
+);
+
+export const upsertEmailNodeTool = tool(
+  async (input, config) => {
+    const { convex, projectId } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+    const existing = input.nodeId
+      ? nodes.find((n) => n.id === input.nodeId)
+      : nodes.find((n) => n.type === "email");
+    const nodeId = existing?.id || generateCanvasId("email");
+
+    const built = buildEmailData({
+      label: input.label,
+      description: input.description,
+      defaultFromEmail: input.defaultFromEmail,
+      replyTo: input.replyTo,
+      receivingDomain: input.receivingDomain,
+      addresses: input.addresses,
+      capabilities: input.capabilities,
+      templates: input.templates,
+    });
+    const position =
+      existing?.position ||
+      computeNextTierPosition(nodes, "email", {
+        anchorNodeId: input.authNodeId,
+        offsetX: -320,
+      });
+
+    await convexUpsertNode(convex, projectId, nodeId, "email", position, {
+      ...(existing?.data || {}),
+      ...built,
+    });
+
+    let wireNote = "";
+    if (input.authNodeId) {
+      const existsEdge = edges.some(
+        (e) => e.source === nodeId && e.target === input.authNodeId,
+      );
+      if (!existsEdge) {
+        const res = await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: nodeId,
+          targetNodeId: input.authNodeId,
+          sourceHandle: "injects-plugin-out",
+          targetHandle: "email-plugin-in",
+        });
+        wireNote = ` ${res.message}`;
+      }
+    }
+
+    return JSON.stringify({
+      ok: true,
+      nodeId,
+      handles: ["email-in", "injects-plugin-out", "email-received-out"],
+      message: `${existing ? "Updated" : "Created"} Resend Email & Mailbox node "${built.label}" (id=${nodeId}).${wireNote}`,
+    });
+  },
+  {
+    name: "upsert_email_node",
+    description:
+      "Create or update a Resend Email & Mailbox node (outbound transactional/batch, inbound email.received webhooks, and mailbox DB/APIs) and optionally wire `injects-plugin-out` -> `email-plugin-in` onto an AuthNode.",
+    schema: z.object({
+      nodeId: z.string().optional(),
+      label: z.string().optional(),
+      description: z.string().optional(),
+      authNodeId: z.string().optional(),
+      defaultFromEmail: z.string().optional(),
+      replyTo: z.string().optional(),
+      receivingDomain: z.string().optional(),
+      addresses: z.array(z.string()).optional(),
+      capabilities: z
+        .object({
+          transactional: z.boolean().optional(),
+          batch: z.boolean().optional(),
+          reactEmail: z.boolean().optional(),
+          webhooks: z.boolean().optional(),
+          receiving: z.boolean().optional(),
+          mailbox: z.boolean().optional(),
+          attachments: z.boolean().optional(),
+          domains: z.boolean().optional(),
+        })
+        .optional(),
+      templates: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            name: z.string(),
+            subject: z.string(),
+            mode: z.enum(["html", "react"]).optional(),
+            html: z.string().optional(),
+            text: z.string().optional(),
           }),
         )
         .optional(),

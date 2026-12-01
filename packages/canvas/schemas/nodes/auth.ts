@@ -278,6 +278,22 @@ export const authDataSchema = baseNodeDataSchema
         defaultSuccessUrl: z.string().optional(),
       })
       .optional(),
+    emailPlugin: z
+      .object({
+        provider: z.literal("resend"),
+        apiKeyEnv: z.string().optional(),
+        fromEmailEnv: z.string().optional(),
+        defaultFromEmail: z.string().optional(),
+        flows: z
+          .object({
+            verification: z.boolean().optional(),
+            passwordReset: z.boolean().optional(),
+            magicLink: z.boolean().optional(),
+            orgInvitation: z.boolean().optional(),
+          })
+          .optional(),
+      })
+      .optional(),
   })
   .passthrough();
 

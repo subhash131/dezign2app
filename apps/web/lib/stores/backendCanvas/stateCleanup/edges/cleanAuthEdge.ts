@@ -24,6 +24,33 @@ export function cleanAuthEdge(
         ? tgtNode
         : null;
 
+  const emailNode =
+    srcNode?.type === "email"
+      ? srcNode
+      : tgtNode?.type === "email"
+        ? tgtNode
+        : null;
+
+  if (emailNode && authNode && authNode.data?.emailPlugin) {
+    const stillConnected = ctx.nextEdges.some(
+      (e) =>
+        e &&
+        ((e.source === emailNode.id && e.target === authNode.id) ||
+          (e.target === emailNode.id && e.source === authNode.id)),
+    );
+    if (!stillConnected) {
+      ctx.nodesChanged = true;
+      const updatedNode = {
+        ...authNode,
+        data: { ...authNode.data, emailPlugin: undefined },
+      };
+      ctx.nextNodes = ctx.nextNodes.map((n) =>
+        n.id === authNode.id ? updatedNode : n,
+      );
+      ctx.pendingNodeUpserts.push(updatedNode);
+    }
+  }
+
   if (webAppNode && authNode && webAppNode.data?.authNodeId === authNode.id) {
     const stillConnected = ctx.nextEdges.some(
       (e) =>

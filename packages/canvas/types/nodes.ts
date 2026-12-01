@@ -24,6 +24,7 @@ import type {
   CanvasWebAppNodeData,
   CanvasWebPageNodeData,
   CanvasPaymentsNodeData,
+  CanvasEmailNodeData,
   CanvasPageRefNodeData,
   CanvasHookNodeData,
   CanvasHookRefNodeData,
@@ -81,6 +82,7 @@ export type BackendNodeType =
   | "webApp"
   | "webAppGroup"
   | "payments"
+  | "email"
   | "langgraph"
   | "langgraph_step"
   | "page_ref"
@@ -301,6 +303,7 @@ export type BackendNodeData = BaseNodeData &
       CanvasIdentityProviderNodeData &
       CanvasAuthNodeData &
       CanvasPaymentsNodeData &
+      CanvasEmailNodeData &
       CanvasLangGraphNodeData &
       CanvasLangGraphStepNodeData &
       LangGraphMemoryDefinition &

@@ -60,9 +60,22 @@ export function generateAuthConfig(data: BetterAuthV16NodeData): string {
     pluginCalls.push("passkey()");
   }
 
-  if (enabledPlugins.includes("magicLink")) {
+  const hasEmailPlugin = Boolean(data.emailPlugin);
+  const emailApiKeyEnv = data.emailPlugin?.apiKeyEnv || "RESEND_API_KEY";
+  const emailFromEnv = data.emailPlugin?.fromEmailEnv || "EMAIL_FROM";
+  const emailDefaultFrom =
+    data.emailPlugin?.defaultFromEmail || "Acme <onboarding@resend.dev>";
+  const emailFlows = data.emailPlugin?.flows || {};
+
+  if (enabledPlugins.includes("magicLink") || data.providers?.magicLink) {
     pluginImports.add("magicLink");
-    pluginCalls.push("magicLink()");
+    if (hasEmailPlugin && emailFlows.magicLink !== false) {
+      pluginCalls.push(
+        `magicLink({\n    sendMagicLink: async ({ email, url }) => {\n      if (!resendClient) return;\n      await resendClient.emails.send({\n        from: emailFromAddress,\n        to: email,\n        subject: "Your Magic Link Sign-In",\n        html: \`<p>Click <a href="\${url}">here</a> to sign in to your account.</p>\`,\n      });\n    },\n  })`,
+      );
+    } else {
+      pluginCalls.push("magicLink()");
+    }
   }
 
   if (enabledPlugins.includes("emailOtp")) {
@@ -141,8 +154,12 @@ export function generateAuthConfig(data: BetterAuthV16NodeData): string {
           return `\n    ac: orgAcInstance,\n    roles: orgRolesMap,`;
         })()
       : "";
+    const orgInviteLine =
+      hasEmailPlugin && emailFlows.orgInvitation !== false
+        ? `\n    sendInvitationEmail: async (inviteData) => {\n      if (!resendClient) return;\n      const inviteLink = \`\${process.env.BETTER_AUTH_URL || "http://localhost:3000"}/accept-invitation/\${inviteData.id}\`;\n      await resendClient.emails.send({\n        from: emailFromAddress,\n        to: inviteData.email,\n        subject: \`You have been invited to join \${inviteData.organization.name}\`,\n        html: \`<p>\${inviteData.inviter?.user?.name || "A teammate"} invited you to join <strong>\${inviteData.organization.name}</strong> as \${inviteData.role}.</p><p><a href="\${inviteLink}">Accept invitation</a></p>\`,\n      });\n    },`
+        : "";
     pluginCalls.push(
-      `organization({${orgAccessLines}\n    teams: {\n      enabled: ${teamsEnabled},\n    },\n    allowUserToCreateOrganization: ${Boolean(org?.multiOrg ?? true)},\n  })`
+      `organization({${orgAccessLines}\n    teams: {\n      enabled: ${teamsEnabled},\n    },\n    allowUserToCreateOrganization: ${Boolean(org?.multiOrg ?? true)},${orgInviteLine}\n  })`
     );
   }
 
@@ -321,7 +338,16 @@ export function generateAuthConfig(data: BetterAuthV16NodeData): string {
   const emailPassword = data.providers?.emailPassword;
   let emailPasswordBlock = "";
   if (emailPassword?.enabled !== false) {
-    emailPasswordBlock = `\n  emailAndPassword: {\n    enabled: true,\n    requireEmailVerification: ${Boolean(emailPassword?.requireVerification)},\n    minPasswordLength: ${emailPassword?.minLength || 8},\n  },`;
+    const resetPasswordBlock =
+      hasEmailPlugin && emailFlows.passwordReset !== false
+        ? `\n    sendResetPassword: async ({ user, url }) => {\n      if (!resendClient) return;\n      await resendClient.emails.send({\n        from: emailFromAddress,\n        to: user.email,\n        subject: "Reset your password",\n        html: \`<p>Hello \${user.name || "there"},</p><p>Click <a href="\${url}">here</a> to reset your password.</p>\`,\n      });\n    },`
+        : "";
+    emailPasswordBlock = `\n  emailAndPassword: {\n    enabled: true,\n    requireEmailVerification: ${Boolean(emailPassword?.requireVerification)},\n    minPasswordLength: ${emailPassword?.minLength || 8},${resetPasswordBlock}\n  },`;
+  }
+
+  let emailVerificationBlock = "";
+  if (hasEmailPlugin && emailFlows.verification !== false) {
+    emailVerificationBlock = `\n  emailVerification: {\n    sendOnSignUp: ${Boolean(emailPassword?.requireVerification)},\n    sendVerificationEmail: async ({ user, url }) => {\n      if (!resendClient) return;\n      await resendClient.emails.send({\n        from: emailFromAddress,\n        to: user.email,\n        subject: "Verify your email address",\n        html: \`<p>Welcome \${user.name || "there"}!</p><p>Click <a href="\${url}">here</a> to verify your email address.</p>\`,\n      });\n    },\n  },`;
   }
 
   // OAuth Social Providers
@@ -464,18 +490,25 @@ export function generateAuthConfig(data: BetterAuthV16NodeData): string {
       ? `import { ${permissionImports.join(", ")} } from "./auth-permissions";\n`
       : "";
 
+  const resendImportStr = hasEmailPlugin
+    ? `import { Resend } from "resend";\n`
+    : "";
+  const resendSetupStr = hasEmailPlugin
+    ? `const resendClient = process.env.${emailApiKeyEnv}\n  ? new Resend(process.env.${emailApiKeyEnv})\n  : null;\nconst emailFromAddress = process.env.${emailFromEnv} || ${JSON.stringify(emailDefaultFrom)};\n\n`
+    : "";
+
   return `import "dotenv/config";
 import { betterAuth } from "better-auth";
 import { nextCookies } from "better-auth/next-js";
 ${adapterConfig.importStatement}
-${dbOrgMemberImportStr}${redisImportStr}${createMiddlewareImport}${pluginImportStr}${passkeyImportStr}${creemImportStr}${permissionsImportStr}const isNextBuildPhase = process.env.NEXT_PHASE === "phase-production-build";
+${dbOrgMemberImportStr}${redisImportStr}${createMiddlewareImport}${pluginImportStr}${passkeyImportStr}${creemImportStr}${resendImportStr}${permissionsImportStr}const isNextBuildPhase = process.env.NEXT_PHASE === "phase-production-build";
 const betterAuthSecret = process.env.BETTER_AUTH_SECRET?.trim();
 if (!betterAuthSecret && !isNextBuildPhase) {
   throw new Error("BETTER_AUTH_SECRET environment variable is required");
 }
 
-export const auth = betterAuth({
-  database: ${adapterConfig.adapterCall},${secretBlock}${baseUrlBlock}${basePathBlock}${userBlock}${emailPasswordBlock}${socialProvidersBlock}${accountLinkingBlock}${sessionBlock}${secondaryStorageBlock}${rateLimitBlock}${trustedOriginsBlock}${hooksBlock}${databaseHooksBlock}${advancedBlock}
+${resendSetupStr}export const auth = betterAuth({
+  database: ${adapterConfig.adapterCall},${secretBlock}${baseUrlBlock}${basePathBlock}${userBlock}${emailPasswordBlock}${emailVerificationBlock}${socialProvidersBlock}${accountLinkingBlock}${sessionBlock}${secondaryStorageBlock}${rateLimitBlock}${trustedOriginsBlock}${hooksBlock}${databaseHooksBlock}${advancedBlock}
   plugins: [
     ${pluginCalls.join(",\n    ")},
     nextCookies(),

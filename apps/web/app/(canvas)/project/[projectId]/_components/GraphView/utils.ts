@@ -9,6 +9,7 @@ import {
   DEFAULT_ZONES,
   getDefaultNodeEnvVars,
   createDefaultLangGraphNodeData,
+  buildEmailData,
 } from "@workspace/canvas";
 import { toVarName } from "@/lib/compiler/utils";
 
@@ -361,6 +362,13 @@ function getRawGraphNodeData(
         { id: "plan-pro", name: "Pro Plan", price: "$29", billingType: "recurring", interval: "monthly" },
         { id: "plan-enterprise", name: "Enterprise", price: "$199", billingType: "recurring", interval: "monthly" },
       ],
+    };
+  }
+
+  if (type === "email") {
+    return {
+      ...baseData,
+      ...buildEmailData({ label: label || "Resend Email" }),
     };
   }
 

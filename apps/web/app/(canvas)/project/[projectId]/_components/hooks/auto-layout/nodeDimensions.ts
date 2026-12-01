@@ -293,6 +293,9 @@ export function getNodeDimensions(node: LayoutNodeLike): {
     case "payments": {
       return { width: 300, height: 190 };
     }
+    case "email": {
+      return { width: 305, height: 220 };
+    }
     case "app": {
       return { width: 280, height: 180 };
     }
@@ -447,9 +450,21 @@ export function getHandleYRatio(
 ): number {
   if (!handleId) return 0.5;
 
-  if (handleId === "injects-plugin-out" || handleId === "payments-plugin-in") {
+  if (
+    handleId === "injects-plugin-out" ||
+    handleId === "payments-plugin-in" ||
+    handleId === "email-in"
+  ) {
     const { height } = getNodeDimensions(node);
     return Math.min(0.95, Math.max(0.05, 18 / height));
+  }
+  if (handleId === "email-plugin-in") {
+    const { height } = getNodeDimensions(node);
+    return Math.min(0.95, Math.max(0.05, 36 / height));
+  }
+  if (handleId === "email-received-out") {
+    const { height } = getNodeDimensions(node);
+    return Math.min(0.95, Math.max(0.05, 54 / height));
   }
   if (handleId === "auth-in") {
     const { height } = getNodeDimensions(node);

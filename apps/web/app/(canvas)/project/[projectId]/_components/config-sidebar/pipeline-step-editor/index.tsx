@@ -16,6 +16,7 @@ export * from "./RedisCacheMissSection";
 export * from "./KafkaPublishStepSection";
 export * from "./ServiceCallStepSection";
 export * from "./ExternalCallStepSection";
+export * from "./EmailSendStepSection";
 export * from "./ConditionStepSection";
 export * from "./TryCatchStepSection";
 export * from "./SwitchStepSection";

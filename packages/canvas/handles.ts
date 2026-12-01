@@ -74,6 +74,11 @@ export const AUTH_OUT_HANDLE = "auth-out" as const;
 export const AUTH_IN_HANDLE = "auth-in" as const;
 export const PAYMENTS_PLUGIN_IN_HANDLE = "payments-plugin-in" as const;
 export const PAYMENTS_PLUGIN_OUT_HANDLE = "injects-plugin-out" as const;
+export const EMAIL_PLUGIN_IN_HANDLE = "email-plugin-in" as const;
+export const EMAIL_PLUGIN_OUT_HANDLE = "injects-plugin-out" as const;
+export const EMAIL_IN_HANDLE = "email-in" as const;
+export const EMAIL_OUT_HANDLE = "email-out" as const;
+export const EMAIL_RECEIVED_OUT_HANDLE = "email-received-out" as const;
 
 export const PAGE_REF_IN_HANDLE = "page-ref-in" as const;
 export const PAGE_REF_OUT_HANDLE = "ref-out" as const;

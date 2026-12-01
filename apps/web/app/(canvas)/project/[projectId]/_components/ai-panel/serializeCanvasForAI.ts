@@ -32,6 +32,7 @@ export const GRAPH_TOOL_NAMES = new Set([
   "upsert_page_ref",
   "upsert_auth_node",
   "upsert_payments_node",
+  "upsert_email_node",
   "upsert_state_store",
   "upsert_browser_storage",
   "upsert_custom_hook",
@@ -117,6 +118,10 @@ function formatNodeDetailsForAI(
     );
   } else if (node.type === "payments") {
     lines.push(`  provider=${data.provider ?? "creem"}, handle=\`${PAYMENTS_PLUGIN_OUT_HANDLE}\``);
+  } else if (node.type === "email") {
+    lines.push(
+      `  provider=${data.provider ?? "resend"}, handles=\`email-in\`, \`${PAYMENTS_PLUGIN_OUT_HANDLE}\`, \`email-received-out\``,
+    );
   } else if (node.type === "page_ref") {
     lines.push(`  targetPageId=${data.targetPageId ?? "none"}, targetHandle=\`page-ref-in\``);
   } else if (node.type === "state_store") {
