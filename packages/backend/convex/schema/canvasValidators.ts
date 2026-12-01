@@ -461,6 +461,14 @@ export const backendEdgeDataValidator = v.object({
   targetServiceId: v.optional(v.string()),
   targetEndpointId: v.optional(v.string()),
   sourceEndpointId: v.optional(v.string()),
+  // --- Payments Product, Discount & Webhook Fields ---
+  paymentsProductId: v.optional(v.string()),
+  paymentsProductName: v.optional(v.string()),
+  paymentsDiscountId: v.optional(v.string()),
+  paymentsDiscountCode: v.optional(v.string()),
+  paymentsWebhookHandlerId: v.optional(v.string()),
+  paymentsWebhookEvent: v.optional(v.string()),
+  paymentsWebhookEvents: v.optional(v.array(v.string())),
   // --- Email Template & Webhook Fields ---
   emailTemplateId: v.optional(v.string()),
   emailTemplateName: v.optional(v.string()),

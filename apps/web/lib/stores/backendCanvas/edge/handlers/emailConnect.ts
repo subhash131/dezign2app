@@ -6,6 +6,10 @@ import {
 import { PipelineStep } from "@workspace/canvas/types";
 import { toast } from "sonner";
 import { ConnectionContext } from "../types";
+import {
+  insertStepBeforeReturnResponse,
+  resolveServiceInvokerTarget,
+} from "./invokerTargetUtils";
 
 /**
  * Handles connections originating from an Email node's template handle
@@ -79,41 +83,11 @@ export function handleEmailTemplateConnect({
   }
 
   // Resolve target endpoint or consumed event on invoker service
-  let endpointId: string | null = null;
-  let consumedEventId: string | null = null;
-
-  if (invokerHandle) {
-    const epMatch = invokerHandle.match(
-      /^(?:routeEndpoints|endpoints|endpoint)-(?:in|out)-(.+)$/,
-    );
-    const evMatch = invokerHandle.match(/^consumedEvents-(?:in|out)-(.+)$/);
-    if (epMatch?.[1]) {
-      endpointId = epMatch[1];
-    } else if (evMatch?.[1]) {
-      consumedEventId = evMatch[1];
-    } else {
-      const matchedEp = get().endpoints.find(
-        (e) => e.nodeId === invokerNode.id && e.id === invokerHandle,
-      );
-      if (matchedEp) {
-        endpointId = matchedEp.id;
-      } else {
-        const matchedEv = (get().events || []).find(
-          (e) => e.nodeId === invokerNode.id && e.id === invokerHandle,
-        );
-        if (matchedEv) {
-          consumedEventId = matchedEv.id;
-        }
-      }
-    }
-  }
-
-  if (!endpointId && !consumedEventId) {
-    const firstEp = get().endpoints.find((e) => e.nodeId === invokerNode.id);
-    if (firstEp) {
-      endpointId = firstEp.id;
-    }
-  }
+  const { endpointId, consumedEventId } = resolveServiceInvokerTarget(
+    invokerNode.id,
+    invokerHandle,
+    get(),
+  );
 
   const buildNextPipelineSteps = (existingSteps: PipelineStep[]): PipelineStep[] | null => {
     const alreadyExists = existingSteps.some(
@@ -133,14 +107,7 @@ export function handleEmailTemplateConnect({
         .filter((v): v is string => Boolean(v)),
     });
 
-    const returnIdx = existingSteps.findIndex((s) => s.type === "return_response");
-    return returnIdx !== -1
-      ? [
-          ...existingSteps.slice(0, returnIdx),
-          newStep,
-          ...existingSteps.slice(returnIdx),
-        ]
-      : [...existingSteps, newStep];
+    return insertStepBeforeReturnResponse(existingSteps, newStep);
   };
 
   if (endpointId) {

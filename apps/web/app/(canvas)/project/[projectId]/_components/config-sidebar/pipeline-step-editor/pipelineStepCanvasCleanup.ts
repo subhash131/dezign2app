@@ -22,6 +22,9 @@ import {
   ensureServiceCallConnection,
   cleanupEmailTemplateConnection,
   ensureEmailTemplateConnection,
+  cleanupPaymentsConnection,
+  ensurePaymentsConnection,
+  resolvePaymentsStepSourceHandle,
 } from "./utils";
 import { removeDerivedConnection } from "./PushToClientStepSection";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -386,6 +389,63 @@ export function handleStepUpdateCanvasEffects({
       });
     }
   }
+
+  if (prevStep.type === "payments_operation" && updatedStep.type !== "payments_operation") {
+    if (!isNested) {
+      cleanupPaymentsConnection({
+        paymentsNodeId: prevStep.paymentsNodeId || prevStep.databaseId,
+        paymentsProductId: prevStep.paymentsProductId,
+        paymentsDiscountId: prevStep.paymentsDiscountId,
+        serviceNodeId,
+        endpointId,
+        consumedEventId,
+        remainingSteps,
+      });
+    }
+  } else if (
+    (prevStep.type === "payments_operation" && updatedStep.type === "payments_operation") ||
+    (prevStep.type !== "payments_operation" && updatedStep.type === "payments_operation")
+  ) {
+    const prevPaymentsId = prevStep.paymentsNodeId || prevStep.databaseId;
+    const nextPaymentsId = updatedStep.paymentsNodeId || updatedStep.databaseId;
+    const prevPaymentsNode = allNodes.find((n) => n.id === prevPaymentsId && n.type === "payments");
+    const nextPaymentsNode = allNodes.find((n) => n.id === nextPaymentsId && n.type === "payments");
+    const prevSourceHandle = resolvePaymentsStepSourceHandle(
+      prevPaymentsNode,
+      prevStep.paymentsProductId,
+      prevStep.paymentsDiscountId,
+    );
+    const nextSourceHandle = resolvePaymentsStepSourceHandle(
+      nextPaymentsNode,
+      updatedStep.paymentsProductId,
+      updatedStep.paymentsDiscountId,
+    );
+    if (
+      !isNested &&
+      prevStep.type === "payments_operation" &&
+      (prevPaymentsId !== nextPaymentsId || prevSourceHandle !== nextSourceHandle)
+    ) {
+      cleanupPaymentsConnection({
+        paymentsNodeId: prevPaymentsId,
+        paymentsProductId: prevStep.paymentsProductId,
+        paymentsDiscountId: prevStep.paymentsDiscountId,
+        serviceNodeId,
+        endpointId,
+        consumedEventId,
+        remainingSteps,
+      });
+    }
+    if (updatedStep.type === "payments_operation" && nextPaymentsId) {
+      ensurePaymentsConnection({
+        paymentsNodeId: nextPaymentsId,
+        paymentsProductId: updatedStep.paymentsProductId,
+        paymentsDiscountId: updatedStep.paymentsDiscountId,
+        serviceNodeId,
+        endpointId,
+        consumedEventId,
+      });
+    }
+  }
 }
 
 export interface HandleStepDeleteCanvasEffectsParams {
@@ -565,6 +625,18 @@ export function handleStepDeleteCanvasEffects({
     cleanupEmailTemplateConnection({
       emailNodeId: stepToDelete.emailNodeId || stepToDelete.databaseId,
       emailTemplateId: stepToDelete.emailTemplateId,
+      serviceNodeId,
+      endpointId: endpoint?.id,
+      consumedEventId,
+      remainingSteps,
+    });
+  }
+
+  if (stepToDelete.type === "payments_operation") {
+    cleanupPaymentsConnection({
+      paymentsNodeId: stepToDelete.paymentsNodeId || stepToDelete.databaseId,
+      paymentsProductId: stepToDelete.paymentsProductId,
+      paymentsDiscountId: stepToDelete.paymentsDiscountId,
       serviceNodeId,
       endpointId: endpoint?.id,
       consumedEventId,

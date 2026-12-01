@@ -277,7 +277,7 @@ export function classifyHandle(
     return "payments-plugin-in";
   if (id.startsWith("payments-out-webhook-"))
     return "payments-webhook-out";
-  if (id.startsWith("payments-out-"))
+  if (id === "payments-out" || id.startsWith("payments-out-"))
     return "payments-out";
   if (id === "email-plugin-in" || id.startsWith("email-plugin-in"))
     return "email-plugin-in";

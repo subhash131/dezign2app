@@ -6,6 +6,7 @@ import { cn } from "@workspace/ui/lib/utils";
 import {
   CANVAS_HANDLE_CLASS,
   CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+  PAYMENTS_OUT_HANDLE,
   findWebAppsForPaymentsNode,
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -83,6 +84,20 @@ export const PaymentsNode = ({
         )}
         style={{ top: "18px" }}
         title="injects-plugin edge -> Connect to Auth Server or Web App to wire Creem billing & .env"
+      />
+
+      {/* Source output handle (General Payments operations wired to Service endpoints) */}
+      <Handle
+        type="source"
+        position={Position.Right}
+        id={PAYMENTS_OUT_HANDLE}
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+          "!bg-emerald-500/80 rounded-full border-2 border-background",
+        )}
+        style={{ top: "54px" }}
+        title="payments-out -> Connect to Service endpoints for Creem actions"
       />
 
       <NodeHeader
