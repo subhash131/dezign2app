@@ -296,14 +296,18 @@ export const HTTPConnectionEdge = (props: EdgeProps<BackendEdge>) => {
         />
       )}
 
-      {/* Edge label badge (never shown for state subscriptions or email edges) */}
+      {/* Edge label badge (never shown for state subscriptions, email edges, or payments edges) */}
       {props.data?.label &&
         !isStateSubscription &&
         !props.sourceHandle?.startsWith("email-") &&
         !props.targetHandle?.startsWith("email-") &&
         !props.data?.emailTemplateId &&
         !props.data?.emailWebhookHandlerId &&
-        !props.data?.emailWebhookEvent && (
+        !props.data?.emailWebhookEvent &&
+        !props.sourceHandle?.startsWith("payments-out-") &&
+        !props.data?.paymentsProductId &&
+        !props.data?.paymentsWebhookHandlerId &&
+        !props.data?.paymentsWebhookEvent && (
         <EdgeLabelRenderer>
           <div
             style={{

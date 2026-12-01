@@ -8,8 +8,12 @@ import {
   CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
 } from "@workspace/canvas/constants";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { NodeHeader } from "../../common";
-import { Textarea } from "@workspace/ui/components/textarea";
+import {
+  NodeHeader,
+  PaymentsProductList,
+  PaymentsWebhookList,
+  LocalTextarea,
+} from "../../common";
 
 export const PaymentsNode = ({
   id,
@@ -26,11 +30,7 @@ export const PaymentsNode = ({
   const updateData = (changes: Partial<BackendNode["data"]>) =>
     updateNode(id, { data: { ...data, ...changes } });
 
-  const plans = data.plans || [
-    { id: "plan-free", name: "Free Tier", price: "$0", interval: "monthly" },
-    { id: "plan-pro", name: "Pro Plan", price: "$29", interval: "monthly" },
-    { id: "plan-enterprise", name: "Enterprise", price: "$199", interval: "monthly" },
-  ];
+  const plans = data.plans || [];
 
   // Find connected AuthNode via injects-plugin edge
   const connectedAuthEdge = edges.find(
@@ -84,6 +84,7 @@ export const PaymentsNode = ({
       <NodeHeader
         id={id}
         data={data}
+        nodeType="payments"
         icon={CreditCard}
         title="Payments Service"
         colorClass="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
@@ -108,23 +109,29 @@ export const PaymentsNode = ({
 
       {/* Info Bar */}
       <div className="px-3 py-1.5 bg-muted/60 border-b flex items-center justify-between gap-2 nodrag text-[10px]">
-        <span className="font-mono font-semibold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-          Creem.io
-        </span>
         <span className="text-muted-foreground font-mono">
-          {plans.length} {plans.length === 1 ? "Plan" : "Plans"} configured
+          {integrationMode === "better_auth_plugin" ? "Auth Plugin" : "Standalone SDK"}
+        </span>
+        <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-mono">
+          {plans.length} {plans.length === 1 ? "Product" : "Products"}
         </span>
       </div>
 
       {/* Description */}
       <div className="px-3 py-2 bg-secondary/5 nodrag">
-        <Textarea
+        <LocalTextarea
           className="min-h-[20px] text-xs bg-transparent border-none shadow-none p-1 resize-none focus-visible:ring-0 placeholder:text-muted-foreground/50"
           placeholder="Billing & subscription payments service..."
           value={data.description || ""}
           onChange={(e) => updateData({ description: e.target.value })}
         />
       </div>
+
+      {/* Section 1: Products / Plans */}
+      <PaymentsProductList nodeId={id} title="Products" />
+
+      {/* Section 2: Payment Webhooks (Per-event triggers wired to endpoints/workers/agents) */}
+      <PaymentsWebhookList nodeId={id} title="Payment Webhooks" />
 
       {/* Plugin Injection Indicator */}
       <div className="px-3 py-1.5 border-t border-border/50 bg-background/50 flex items-center justify-between text-[10px] nodrag">

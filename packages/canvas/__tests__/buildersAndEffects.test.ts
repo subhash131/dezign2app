@@ -33,8 +33,12 @@ import {
   entityDataSchema,
   externalDataSchema,
   findAndRemoveOrphanedGraphEdges,
+  getCreemWebhookInputFields,
   getEmailTemplateOutHandle,
   getEmailWebhookOutHandle,
+  getPaymentsProductOutHandle,
+  getPaymentsWebhookOutHandle,
+  getResendWebhookInputFields,
   getSectionStateInHandle,
   getStateStoreFieldOutHandle,
   getWebPageActionOutHandle,
@@ -402,5 +406,91 @@ describe("@workspace/canvas builders & effects", () => {
     expect(res.edgeLabel).toBeUndefined();
     expect(res.edgeData?.label).toBeUndefined();
     expect(res.endpointPatches).toHaveLength(0);
+  });
+
+  it("connects Payments product and webhook handler handles to Service endpoints", () => {
+    const paymentsNode = {
+      id: "pay-1",
+      type: "payments",
+      position: { x: 0, y: 0 },
+      data: {
+        ...buildPaymentsData({ label: "Creem Billing" }),
+        webhookHandlers: [
+          {
+            id: "pwh-subs",
+            events: ["subscription.active", "subscription.canceled"],
+          },
+        ],
+      },
+    };
+    const srvNode = {
+      id: "srv-1",
+      type: "service",
+      position: { x: 400, y: 0 },
+      data: buildServiceData({ label: "Billing" }),
+    };
+
+    const prodRes = resolveConnectionSideEffects({
+      nodes: [paymentsNode, srvNode],
+      edges: [],
+      endpoints: [{ id: "ep-checkout", nodeId: "srv-1", name: "/checkout", type: "POST" }],
+      sourceNode: paymentsNode,
+      targetNode: srvNode,
+      sourceHandle: getPaymentsProductOutHandle("plan-pro"),
+      targetHandle: "endpoint-in-ep-checkout",
+    });
+    expect(prodRes.valid).toBe(true);
+    expect(prodRes.edgeData?.paymentsProductId).toBe("plan-pro");
+    expect(prodRes.edgeData?.paymentsProductName).toBe("Pro Plan");
+
+    const webhookRes = resolveConnectionSideEffects({
+      nodes: [paymentsNode, srvNode],
+      edges: [],
+      endpoints: [{ id: "ep-webhook", nodeId: "srv-1", name: "/creem-hook", type: "POST" }],
+      sourceNode: paymentsNode,
+      targetNode: srvNode,
+      sourceHandle: getPaymentsWebhookOutHandle("pwh-subs"),
+      targetHandle: "endpoint-in-ep-webhook",
+    });
+    expect(webhookRes.valid).toBe(true);
+    expect(webhookRes.edgeType).toBe("message");
+    expect(webhookRes.edgeData?.paymentsWebhookHandlerId).toBe("pwh-subs");
+    expect(webhookRes.edgeData?.paymentsWebhookEvents).toEqual([
+      "subscription.active",
+      "subscription.canceled",
+    ]);
+
+    const refundFields = getCreemWebhookInputFields(["refund.created"]).map((f) => f.name);
+    expect(refundFields).toContain("object.refund_amount");
+    expect(refundFields).toContain("object.refund_currency");
+    expect(refundFields).toContain("object.reason");
+    expect(refundFields).not.toContain("object.product.id");
+
+    const disputeFields = getCreemWebhookInputFields(["dispute.created"]).map((f) => f.name);
+    expect(disputeFields).toContain("object.amount");
+    expect(disputeFields).toContain("object.currency");
+    expect(disputeFields).toContain("object.transaction.id");
+
+    const checkoutFields = getCreemWebhookInputFields(["checkout.completed"]).map((f) => f.name);
+    expect(checkoutFields).toContain("object.product.id");
+    expect(checkoutFields).toContain("object.order.amount_paid");
+    expect(checkoutFields).toContain("object.feature");
+
+    const receivedEmailFields = getResendWebhookInputFields(["email.received"]).map((f) => f.name);
+    expect(receivedEmailFields).toContain("data.received_for");
+    expect(receivedEmailFields).toContain("data.cc");
+    expect(receivedEmailFields).toContain("data.bcc");
+    expect(receivedEmailFields).not.toContain("data.text");
+    expect(receivedEmailFields).not.toContain("data.html");
+
+    const clickedEmailFields = getResendWebhookInputFields(["email.clicked"]).map((f) => f.name);
+    expect(clickedEmailFields).toContain("data.click.timestamp");
+    expect(clickedEmailFields).toContain("data.message_id");
+    expect(clickedEmailFields).toContain("data.tags");
+
+    const complainedFields = getResendWebhookInputFields(["email.complained"]).map((f) => f.name);
+    expect(complainedFields).not.toContain("data.complaint");
+    const openedFields = getResendWebhookInputFields(["email.opened"]).map((f) => f.name);
+    expect(openedFields).not.toContain("data.open");
   });
 });
