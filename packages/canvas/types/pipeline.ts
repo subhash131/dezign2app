@@ -140,6 +140,8 @@ export interface ExpectedArg {
   type: string;
   required?: boolean;
   description?: string;
+  enumValues?: readonly string[];
+  placeholder?: string;
 }
 
 // ─── Connected Resources & Validation Types ───────────────────────────────────

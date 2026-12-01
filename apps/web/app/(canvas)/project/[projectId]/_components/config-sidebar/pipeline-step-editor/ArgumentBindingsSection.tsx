@@ -16,6 +16,8 @@ export type ExpectedArgInput = {
   type?: string | null;
   required?: boolean | null;
   description?: string | null;
+  enumValues?: readonly string[] | null;
+  placeholder?: string | null;
 };
 
 export interface ArgumentBindingsSectionProps {
@@ -198,6 +200,8 @@ export const ArgumentBindingsSection = ({
             type: typeof a.type === "string" && a.type ? a.type : "TEXT",
             required: Boolean(a.required),
             description: a.description || undefined,
+            enumValues: Array.isArray(a.enumValues) && a.enumValues.length > 0 ? a.enumValues : undefined,
+            placeholder: a.placeholder || undefined,
           });
         }
       }
@@ -457,6 +461,15 @@ export const ArgumentBindingsSection = ({
                 binding={binding}
                 availableSources={availableSources}
                 serviceNodeId={serviceNodeId}
+                enumValues={matchingExpectedArg?.enumValues}
+                placeholder={
+                  matchingExpectedArg?.placeholder ||
+                  (matchingExpectedArg?.type === "object"
+                    ? 'e.g. {"userId": "${auth.userId}"}'
+                    : matchingExpectedArg?.type === "string[]"
+                    ? 'e.g. ["prod_123"]'
+                    : undefined)
+                }
                 onChange={(updated) => onUpdateBinding(bi, updated)}
               />
               {(isRequiredAndUnmapped || sourceFieldError) && (

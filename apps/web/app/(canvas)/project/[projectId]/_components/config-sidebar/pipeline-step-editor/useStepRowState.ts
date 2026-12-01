@@ -401,6 +401,8 @@ export function useStepRowState({
           type: a.type,
           required: a.required,
           description: a.description,
+          enumValues: a.enumValues,
+          placeholder: a.placeholder,
         }));
       }
 
