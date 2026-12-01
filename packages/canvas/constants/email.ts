@@ -9,8 +9,14 @@ export const EMAIL_PROVIDER_OPTIONS = [
   { value: EMAIL_PROVIDER_RESEND, label: "Resend" },
 ] as const;
 
+export const RESEND_VERSIONS = [
+  { value: "v6.21", label: "v6.21" },
+] as const;
+
 export type EmailProvider = (typeof EMAIL_PROVIDER_OPTIONS)[number]["value"];
+export type ResendVersion = (typeof RESEND_VERSIONS)[number]["value"];
 export const DEFAULT_EMAIL_PROVIDER: EmailProvider = EMAIL_PROVIDER_RESEND;
+export const DEFAULT_RESEND_VERSION: ResendVersion = "v6.21";
 
 export interface EmailTemplateStepSource {
   id: string;

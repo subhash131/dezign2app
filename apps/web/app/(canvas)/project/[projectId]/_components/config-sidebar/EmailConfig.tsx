@@ -34,7 +34,10 @@ import {
   EMAIL_ATTACHMENT_TABLE_DEFINITION,
   EMAIL_WEBHOOK_EVENT_TABLE_DEFINITION,
   EMAIL_PROVIDER_OPTIONS,
+  EMAIL_PROVIDER_RESEND,
+  RESEND_VERSIONS,
   DEFAULT_EMAIL_PROVIDER,
+  DEFAULT_RESEND_VERSION,
   DEFAULT_EMAIL_WEBHOOK_EVENTS,
   RESEND_WEBHOOK_EVENT_OPTIONS,
   extractEmailTemplateVariables,
@@ -267,21 +270,48 @@ export const EmailConfig = ({
               {data.label || "Email"}
             </span>
           </div>
-          <Select
-            value={data.provider || DEFAULT_EMAIL_PROVIDER}
-            onValueChange={(val) => updateData({ provider: val })}
-          >
-            <SelectTrigger className="h-7 w-[110px] text-xs font-medium shrink-0">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {EMAIL_PROVIDER_OPTIONS.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value} className="text-xs">
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Select
+              value={data.provider || DEFAULT_EMAIL_PROVIDER}
+              onValueChange={(val) =>
+                updateData({
+                  provider: val,
+                  version:
+                    val === EMAIL_PROVIDER_RESEND
+                      ? data.version || DEFAULT_RESEND_VERSION
+                      : data.version,
+                })
+              }
+            >
+              <SelectTrigger className="h-7 w-[100px] text-xs font-medium">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {EMAIL_PROVIDER_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {(data.provider || DEFAULT_EMAIL_PROVIDER) === EMAIL_PROVIDER_RESEND && (
+              <Select
+                value={data.version || DEFAULT_RESEND_VERSION}
+                onValueChange={(val) => updateData({ version: val })}
+              >
+                <SelectTrigger className="h-7 w-[76px] text-xs font-mono">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="font-mono">
+                  {RESEND_VERSIONS.map((ver) => (
+                    <SelectItem key={ver.value} value={ver.value} className="text-xs font-mono">
+                      {ver.value}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </div>
         </div>
         <p className="text-xs text-muted-foreground">
           Configure outbound email delivery, inbound{" "}

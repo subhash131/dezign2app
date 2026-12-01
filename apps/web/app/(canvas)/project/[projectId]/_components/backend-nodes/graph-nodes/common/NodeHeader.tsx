@@ -32,7 +32,10 @@ import {
   DEFAULT_PAYMENT_PROVIDER,
   DEFAULT_CREEM_VERSION,
   EMAIL_PROVIDER_OPTIONS,
+  EMAIL_PROVIDER_RESEND,
+  RESEND_VERSIONS,
   DEFAULT_EMAIL_PROVIDER,
+  DEFAULT_RESEND_VERSION,
   type AuthFramework,
   type PaymentProvider,
   type EmailProvider,
@@ -369,6 +372,7 @@ export const NodeHeader = React.memo(({
 
   const isEmailNode = nodeType === "email";
   const currentEmailProvider = data.provider || DEFAULT_EMAIL_PROVIDER;
+  const currentEmailVersion = data.version || DEFAULT_RESEND_VERSION;
 
   return (
     <div
@@ -705,6 +709,10 @@ export const NodeHeader = React.memo(({
                 data: {
                   ...data,
                   provider: option.value as EmailProvider,
+                  version:
+                    option.value === EMAIL_PROVIDER_RESEND
+                      ? data.version || DEFAULT_RESEND_VERSION
+                      : data.version,
                 },
               });
             }}
@@ -720,6 +728,35 @@ export const NodeHeader = React.memo(({
               ))}
             </SelectContent>
           </Select>
+
+          {currentEmailProvider === EMAIL_PROVIDER_RESEND && (
+            <Select
+              value={currentEmailVersion}
+              onValueChange={(val: string) => {
+                updateNode(id, {
+                  data: {
+                    ...data,
+                    version: val,
+                  },
+                });
+              }}
+            >
+              <SelectTrigger className="h-5 text-[10px] font-mono font-medium bg-background hover:bg-background border-black/10 dark:border-white/10 px-1.5 py-0 shadow-none">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="nodrag font-mono">
+                {RESEND_VERSIONS.map((ver) => (
+                  <SelectItem
+                    key={ver.value}
+                    value={ver.value}
+                    className="text-xs font-mono"
+                  >
+                    {ver.value}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
         </div>
       )}
     </div>

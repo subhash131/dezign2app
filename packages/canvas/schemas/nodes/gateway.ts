@@ -150,6 +150,7 @@ export const emailDataSchema = baseNodeDataSchema
   .extend({
     description: z.string().optional(),
     provider: z.string().optional(),
+    version: z.string().optional(),
     apiKeyEnv: z.string().optional(),
     fromEmailEnv: z.string().optional(),
     defaultFromEmail: z.string().optional(),

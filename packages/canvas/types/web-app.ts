@@ -408,6 +408,7 @@ export interface EmailWebhookHandlerConfig {
 /** Email (Resend) node fields (canvas type). */
 export interface CanvasEmailNodeData {
   provider?: "resend" | string;
+  version?: string;
   apiKeyEnv?: string;
   fromEmailEnv?: string;
   defaultFromEmail?: string;

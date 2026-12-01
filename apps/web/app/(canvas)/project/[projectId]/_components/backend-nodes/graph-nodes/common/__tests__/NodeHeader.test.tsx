@@ -252,4 +252,31 @@ describe("NodeHeader", () => {
     expect(selects[0]?.getAttribute("data-value")).toBe("creem");
     expect(selects[1]?.getAttribute("data-value")).toBe("v1.0");
   });
+
+  it("renders email provider and version dropdowns for email nodes", () => {
+    useBackendCanvasStore.setState({
+      nodes: [
+        {
+          ...baseNode,
+          id: "node-email-1",
+          type: "email",
+          data: { label: "Email", provider: "resend", version: "v6.21" },
+        },
+      ],
+    });
+
+    const { getAllByTestId } = render(
+      <NodeHeader
+        id="node-email-1"
+        data={{ label: "Email", provider: "resend", version: "v6.21" }}
+        nodeType="email"
+        title="Email"
+      />,
+    );
+
+    const selects = getAllByTestId("mock-select");
+    expect(selects).toHaveLength(2);
+    expect(selects[0]?.getAttribute("data-value")).toBe("resend");
+    expect(selects[1]?.getAttribute("data-value")).toBe("v6.21");
+  });
 });

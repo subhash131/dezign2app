@@ -5,6 +5,7 @@ import {
 } from "../constants/auth";
 import {
   DEFAULT_EMAIL_PROVIDER,
+  DEFAULT_RESEND_VERSION,
   extractEmailTemplateVariables,
 } from "../constants/email";
 import { getWebAppZoneHandleId } from "../handles";
@@ -397,6 +398,7 @@ export function buildEmailData(input: {
   label?: string;
   description?: string;
   provider?: string;
+  version?: string;
   defaultFromEmail?: string;
   replyTo?: string;
   receivingDomain?: string;
@@ -438,6 +440,7 @@ export function buildEmailData(input: {
       input.description ||
       "Transactional, inbound receiving & mailbox delivery service",
     provider,
+    version: input.version || DEFAULT_RESEND_VERSION,
     apiKeyEnv: "RESEND_API_KEY",
     fromEmailEnv: "EMAIL_FROM",
     webhookSecretEnv: "RESEND_WEBHOOK_SECRET",
