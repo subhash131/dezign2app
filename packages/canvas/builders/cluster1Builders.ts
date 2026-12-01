@@ -1,4 +1,5 @@
 import { getDefaultNodeEnvVars } from "../constants/envVars";
+import { DEFAULT_EMAIL_PROVIDER } from "../constants/email";
 import { getWebAppZoneHandleId } from "../handles";
 import { generateCanvasId, toFolderName } from "../naming";
 import { parseRouteWithQueryParams } from "../utils";
@@ -385,6 +386,7 @@ export function buildPaymentsData(input: {
 export function buildEmailData(input: {
   label?: string;
   description?: string;
+  provider?: string;
   defaultFromEmail?: string;
   replyTo?: string;
   receivingDomain?: string;
@@ -414,12 +416,13 @@ export function buildEmailData(input: {
     text?: string;
   }>;
 } = {}) {
+  const provider = input.provider || DEFAULT_EMAIL_PROVIDER;
   return {
-    label: input.label || "Resend Email",
+    label: input.label || "Email",
     description:
       input.description ||
-      "Transactional, inbound receiving & mailbox delivery powered by Resend",
-    provider: "resend",
+      "Transactional, inbound receiving & mailbox delivery service",
+    provider,
     apiKeyEnv: "RESEND_API_KEY",
     fromEmailEnv: "EMAIL_FROM",
     webhookSecretEnv: "RESEND_WEBHOOK_SECRET",

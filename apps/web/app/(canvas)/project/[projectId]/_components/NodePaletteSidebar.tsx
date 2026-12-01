@@ -212,15 +212,6 @@ export function NodePaletteSidebar({
                 variant="outline"
                 size="sm"
                 className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                onClick={() => handleAddGraphNode("email", "")}
-              >
-                <Mail className="w-3.5 h-3.5 mr-2 shrink-0" />
-                Resend Email
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
                 onClick={() =>
                   handleAddGraphNode("hook", "")
                 }
@@ -355,6 +346,20 @@ export function NodePaletteSidebar({
                 Redis Streams
               </Button>
               */}
+
+            {/* COMMUNICATION / EMAIL */}
+            <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-2 pb-0.5 border-t border-sidebar-border mt-1">
+              Communication
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+              onClick={() => handleAddGraphNode("email", "")}
+            >
+              <Mail className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+              Email
+            </Button>
 
             {/* STORAGE */}
             <div className="text-[9px] uppercase font-bold text-muted-foreground px-1 pt-2 pb-0.5 border-t border-sidebar-border mt-1">

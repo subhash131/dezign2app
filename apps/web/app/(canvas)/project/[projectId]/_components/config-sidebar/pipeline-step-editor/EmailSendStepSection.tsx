@@ -99,7 +99,7 @@ export const EmailSendStepSection: React.FC<EmailSendStepSectionProps> = ({
             <SelectContent>
               {emailNodes.map((n) => (
                 <SelectItem key={n.id} value={n.id}>
-                  {n.data?.label || "Resend Email"}
+                  {n.data?.label || "Email"}
                 </SelectItem>
               ))}
             </SelectContent>

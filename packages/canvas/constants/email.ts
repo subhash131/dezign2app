@@ -1,6 +1,16 @@
 import { DB_COLUMN_TYPES } from "./database";
 import type { CanvasEntityColumn } from "../types/database";
 
+// ─── Email Provider Options ───────────────────────────────────────────────────
+export const EMAIL_PROVIDER_RESEND = "resend" as const;
+
+export const EMAIL_PROVIDER_OPTIONS = [
+  { value: EMAIL_PROVIDER_RESEND, label: "Resend" },
+] as const;
+
+export type EmailProvider = (typeof EMAIL_PROVIDER_OPTIONS)[number]["value"];
+export const DEFAULT_EMAIL_PROVIDER: EmailProvider = EMAIL_PROVIDER_RESEND;
+
 export interface EmailTableDefinition {
   key: string;
   name: string;

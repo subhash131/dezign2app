@@ -92,8 +92,9 @@ export const EmailNode = ({
       <NodeHeader
         id={id}
         data={data}
+        nodeType="email"
         icon={Mail}
-        title="Email & Mailbox"
+        title="Email"
         colorClass="bg-sky-500/10 text-sky-700 dark:text-sky-400"
         selected={selected}
         rightElement={
@@ -107,7 +108,7 @@ export const EmailNode = ({
               });
             }}
             className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 text-muted-foreground hover:text-foreground transition-all cursor-pointer flex items-center justify-center nodrag"
-            title="Configure Resend Email & Mailbox"
+            title="Configure Email & Mailbox"
           >
             <Settings className="w-3.5 h-3.5" />
           </button>
@@ -116,8 +117,8 @@ export const EmailNode = ({
 
       {/* Info Bar */}
       <div className="px-3 py-1.5 bg-muted/60 border-b flex items-center justify-between gap-2 nodrag text-[10px]">
-        <span className="font-mono font-semibold px-2 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30">
-          Resend
+        <span className="text-muted-foreground font-mono">
+          {caps.receiving !== false ? "Send & Receive" : "Outbound"}
         </span>
         <span className="text-muted-foreground font-mono truncate">
           {templates.length} {templates.length === 1 ? "Template" : "Templates"}

@@ -29,6 +29,8 @@ import {
   EMAIL_MESSAGE_TABLE_DEFINITION,
   EMAIL_ATTACHMENT_TABLE_DEFINITION,
   EMAIL_WEBHOOK_EVENT_TABLE_DEFINITION,
+  EMAIL_PROVIDER_OPTIONS,
+  DEFAULT_EMAIL_PROVIDER,
   RESEND_WEBHOOK_EVENT_OPTIONS,
   DEFAULT_DATABASE_NODE_LABEL,
   DEFAULT_DATABASE_ENGINE,
@@ -247,16 +249,33 @@ export const EmailConfig = ({
     <div className="flex flex-col gap-6 mt-4 pb-12 text-foreground">
       {/* Header */}
       <div className="flex flex-col gap-2 border-b border-border/50 pb-4">
-        <div className="flex items-center gap-2.5">
-          <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-sky-500/15 text-sky-600 dark:text-sky-400 rounded border border-sky-500/30 shadow-sm flex items-center gap-1">
-            <Mail className="w-3.5 h-3.5" /> EMAIL & MAILBOX
-          </span>
-          <span className="text-lg font-semibold tracking-tight text-foreground">
-            {data.label || "Resend Email"}
-          </span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-sky-500/15 text-sky-600 dark:text-sky-400 rounded border border-sky-500/30 shadow-sm flex items-center gap-1 shrink-0">
+              <Mail className="w-3.5 h-3.5" /> EMAIL
+            </span>
+            <span className="text-lg font-semibold tracking-tight text-foreground truncate">
+              {data.label || "Email"}
+            </span>
+          </div>
+          <Select
+            value={data.provider || DEFAULT_EMAIL_PROVIDER}
+            onValueChange={(val) => updateData({ provider: val })}
+          >
+            <SelectTrigger className="h-7 w-[110px] text-xs font-medium shrink-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {EMAIL_PROVIDER_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
         <p className="text-xs text-muted-foreground">
-          Configure Resend outbound delivery, Svix-verified{" "}
+          Configure outbound email delivery, inbound{" "}
           <code className="font-mono">email.received</code> webhooks, and persistent mailbox storage.
         </p>
       </div>

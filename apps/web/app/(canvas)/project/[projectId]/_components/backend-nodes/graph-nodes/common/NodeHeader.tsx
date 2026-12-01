@@ -26,7 +26,10 @@ import {
   BETTER_AUTH_VERSIONS,
   DEFAULT_AUTH_FRAMEWORK,
   DEFAULT_BETTER_AUTH_VERSION,
+  EMAIL_PROVIDER_OPTIONS,
+  DEFAULT_EMAIL_PROVIDER,
   type AuthFramework,
+  type EmailProvider,
 } from "@workspace/canvas";
 import { LocalInput } from "./LocalInput";
 import { toTableName } from "@/lib/compiler/utils";
@@ -354,6 +357,9 @@ export const NodeHeader = React.memo(({
   const currentAuthFramework = data.framework || DEFAULT_AUTH_FRAMEWORK;
   const currentAuthVersion = data.version || DEFAULT_BETTER_AUTH_VERSION;
 
+  const isEmailNode = nodeType === "email";
+  const currentEmailProvider = data.provider || DEFAULT_EMAIL_PROVIDER;
+
   return (
     <div
       className={cn(
@@ -613,6 +619,35 @@ export const NodeHeader = React.memo(({
               </SelectContent>
             </Select>
           )}
+        </div>
+      )}
+
+      {isEmailNode && (
+        <div className="flex items-center gap-1.5 nodrag pt-0.5 border-t border-black/5 dark:border-white/5">
+          <Select
+            value={currentEmailProvider}
+            onValueChange={(val: string) => {
+              const option = EMAIL_PROVIDER_OPTIONS.find((o) => o.value === val);
+              if (!option) return;
+              updateNode(id, {
+                data: {
+                  ...data,
+                  provider: option.value as EmailProvider,
+                },
+              });
+            }}
+          >
+            <SelectTrigger className="h-5 text-[10px] font-semibold bg-background hover:bg-background border-black/10 dark:border-white/10 px-1.5 py-0 shadow-none">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="nodrag">
+              {EMAIL_PROVIDER_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       )}
     </div>

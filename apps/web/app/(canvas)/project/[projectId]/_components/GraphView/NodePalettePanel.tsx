@@ -82,15 +82,6 @@ export const NodePalettePanel: React.FC<NodePalettePanelProps> = ({
           variant="outline"
           size="sm"
           className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-          onClick={() => onAddNode("email", "")}
-        >
-          <Mail className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
-          Resend Email
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
           onClick={() => onAddNode("hook", "")}
         >
           <Anchor className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
@@ -185,6 +176,20 @@ export const NodePalettePanel: React.FC<NodePalettePanelProps> = ({
       >
         <Waves className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
         Redis Streams
+      </Button>
+
+      {/* COMMUNICATION / EMAIL */}
+      <div className="text-[9px] uppercase font-extrabold text-muted-foreground/60 px-1 pt-2 pb-1 border-t mt-1">
+        Communication
+      </div>
+      <Button
+        variant="outline"
+        size="sm"
+        className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+        onClick={() => onAddNode("email", "")}
+      >
+        <Mail className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
+        Email
       </Button>
 
       {/* STORAGE */}
