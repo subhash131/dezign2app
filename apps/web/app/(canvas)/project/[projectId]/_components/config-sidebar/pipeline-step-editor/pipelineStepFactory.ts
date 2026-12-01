@@ -13,6 +13,7 @@ import {
   generateId,
   ensureDatabaseRefConnection,
   ensureEmailTemplateConnection,
+  ensurePaymentsConnection,
   ensurePageRefConnection,
   ensureStorageOperationRefConnection,
   ensureLangGraphConnection,
@@ -496,6 +497,15 @@ export function createDefaultStepDraft({
       },
       inputBindings: initialBindings,
     };
+    if (firstPayments && serviceNodeId) {
+      ensurePaymentsConnection({
+        paymentsNodeId: firstPayments.id,
+        paymentsProductId: firstPlan?.id,
+        serviceNodeId,
+        endpointId: endpoint?.id,
+        consumedEventId: consumedEvent?.id,
+      });
+    }
   } else if (type === "condition") {
     initialFields = {
       conditionExpr: {

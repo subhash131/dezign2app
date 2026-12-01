@@ -8,6 +8,13 @@ import {
   PopoverTrigger,
   PopoverContent,
 } from "@workspace/ui/components/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select";
 import { Braces, Sparkles, Maximize2, Minimize2 } from "lucide-react";
 import { SmartPathInput } from "./SmartPathInput";
 import { EnvVarCombobox } from "../EnvVarCombobox";
@@ -21,6 +28,7 @@ export interface BindingSourceEditorProps {
   serviceNodeId?: string;
   placeholder?: string;
   textareaPlaceholder?: string;
+  enumValues?: readonly string[];
   isExpanded?: boolean;
   onToggleExpanded?: () => void;
   extraAction?: React.ReactNode;
@@ -33,6 +41,7 @@ export const BindingSourceEditor = ({
   serviceNodeId,
   placeholder,
   textareaPlaceholder,
+  enumValues,
   isExpanded: isExpandedProp,
   onToggleExpanded,
   extraAction,
@@ -260,15 +269,38 @@ export const BindingSourceEditor = ({
         ) : (
           <div className="relative flex-1 min-w-0 flex items-center gap-1">
             {!showTextarea ? (
-              <BufferedInput
-                ref={inputRef}
-                className="h-7 text-xs font-mono bg-background/60 border-border/60 flex-1 pr-14"
-                placeholder={placeholder || "e.g. chat:${body.thread_id}"}
-                value={stringVal}
-                onCommit={(val) =>
-                  onChange({ ...binding, source: { ...source, value: val } })
-                }
-              />
+              enumValues &&
+              enumValues.length > 0 &&
+              !stringVal.includes("${") &&
+              (!stringVal || enumValues.includes(stringVal)) ? (
+                <Select
+                  value={stringVal || ""}
+                  onValueChange={(val) =>
+                    onChange({ ...binding, source: { ...source, value: val } })
+                  }
+                >
+                  <SelectTrigger className="h-7 text-xs font-mono bg-background/60 border-border/60 flex-1">
+                    <SelectValue placeholder={placeholder || "Select value..."} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {enumValues.map((opt) => (
+                      <SelectItem key={opt} value={opt} className="text-xs font-mono">
+                        {opt}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <BufferedInput
+                  ref={inputRef}
+                  className="h-7 text-xs font-mono bg-background/60 border-border/60 flex-1 pr-14"
+                  placeholder={placeholder || "e.g. chat:${body.thread_id}"}
+                  value={stringVal}
+                  onCommit={(val) =>
+                    onChange({ ...binding, source: { ...source, value: val } })
+                  }
+                />
+              )
             ) : null}
 
             {extraAction}

@@ -537,5 +537,121 @@ describe("backendCanvasStore - edgeSlice modularization & handlers", () => {
       expect(remainingSteps).toHaveLength(1);
       expect(remainingSteps[0]?.emailTemplateId).toBe("tpl-receipt");
     });
+
+    it("deletes matching payments_operation step when Payments edge is deleted without affecting other steps", () => {
+      const store = useBackendCanvasStore.getState();
+
+      const paymentsNode: BackendNode = {
+        id: "pay-1",
+        type: "payments",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a0",
+        data: {
+          label: "Creem Payments",
+          provider: "creem",
+          plans: [
+            { id: "plan-free", name: "Free Tier", price: "$0", interval: "monthly" },
+            { id: "plan-pro", name: "Pro Plan", price: "$29", interval: "monthly" },
+          ],
+          discounts: [
+            { id: "disc-1", name: "Launch", code: "LAUNCH20", type: "percentage", percentage: 20 },
+          ],
+        },
+      };
+
+      const serviceNode: BackendNode = {
+        id: "srv-1",
+        type: "service",
+        position: { x: 400, y: 0 },
+        fractionalIndex: "a1",
+        data: { label: "Billing" },
+      };
+
+      const endpoint = {
+        id: "ep-billing",
+        nodeId: "srv-1",
+        name: "/billing",
+        type: "POST" as const,
+        pipelineSteps: [
+          {
+            id: "step-checkout",
+            name: "Create Checkout",
+            type: "payments_operation" as const,
+            paymentsNodeId: "pay-1",
+            paymentsAction: "create_checkout" as const,
+            paymentsProductId: "plan-pro",
+          },
+          {
+            id: "step-discount",
+            name: "Get Discount",
+            type: "payments_operation" as const,
+            paymentsNodeId: "pay-1",
+            paymentsAction: "get_discount" as const,
+            paymentsDiscountId: "disc-1",
+          },
+          {
+            id: "step-portal",
+            name: "Create Customer Portal",
+            type: "payments_operation" as const,
+            paymentsNodeId: "pay-1",
+            paymentsAction: "create_portal" as const,
+          },
+        ],
+      };
+
+      store.setNodesAndEdges(
+        [paymentsNode, serviceNode],
+        [
+          {
+            id: "edge-prod",
+            source: "pay-1",
+            target: "srv-1",
+            sourceHandle: "payments-out-product-plan-pro",
+            targetHandle: "endpoint-in-ep-billing",
+            type: "connection",
+            fractionalIndex: "a0",
+            data: { paymentsProductId: "plan-pro", paymentsProductName: "Pro Plan" },
+          },
+          {
+            id: "edge-disc",
+            source: "pay-1",
+            target: "srv-1",
+            sourceHandle: "payments-out-discount-disc-1",
+            targetHandle: "endpoint-in-ep-billing",
+            type: "connection",
+            fractionalIndex: "a1",
+            data: { paymentsDiscountId: "disc-1", paymentsDiscountCode: "LAUNCH20" },
+          },
+          {
+            id: "edge-general",
+            source: "pay-1",
+            target: "srv-1",
+            sourceHandle: "payments-out",
+            targetHandle: "endpoint-in-ep-billing",
+            type: "connection",
+            fractionalIndex: "a2",
+          },
+        ],
+        [endpoint],
+        [],
+        [],
+        "proj-edge-test",
+      );
+
+      // Delete product edge -> removes only step-checkout
+      useBackendCanvasStore.getState().deleteEdge("edge-prod");
+      let remaining = useBackendCanvasStore.getState().endpoints.find((ep) => ep.id === "ep-billing")?.pipelineSteps || [];
+      expect(remaining.map((s) => s.id)).toEqual(["step-discount", "step-portal"]);
+
+      // Delete discount edge -> removes only step-discount
+      useBackendCanvasStore.getState().deleteEdge("edge-disc");
+      remaining = useBackendCanvasStore.getState().endpoints.find((ep) => ep.id === "ep-billing")?.pipelineSteps || [];
+      expect(remaining.map((s) => s.id)).toEqual(["step-portal"]);
+
+      // Delete general payments-out edge -> removes step-portal
+      useBackendCanvasStore.getState().deleteEdge("edge-general");
+      remaining = useBackendCanvasStore.getState().endpoints.find((ep) => ep.id === "ep-billing")?.pipelineSteps || [];
+      expect(remaining).toHaveLength(0);
+    });
   });
 });

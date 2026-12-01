@@ -6,3 +6,4 @@ export * from "./langGraphConnection";
 export * from "./transformerConnection";
 export * from "./serviceCallConnection";
 export * from "./emailConnection";
+export * from "./paymentsConnection";
