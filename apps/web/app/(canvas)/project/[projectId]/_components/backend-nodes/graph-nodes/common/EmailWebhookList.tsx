@@ -211,7 +211,6 @@ export const EmailWebhookList = ({
         const nextData = { ...(e.data || {}) };
         delete nextData.label;
         updateEdge(e.id, {
-          label: undefined,
           data: {
             ...nextData,
             emailWebhookHandlerId: handlerId,

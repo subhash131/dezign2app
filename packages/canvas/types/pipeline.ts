@@ -1,6 +1,7 @@
 import type {
   PipelineStep,
   PipelineStepType,
+  PaymentsAction,
   PipelineStepInputBinding,
   PipelineStepInputSource,
   PipelineStepCacheMiss,
@@ -30,6 +31,7 @@ export type StepBinding = PipelineStepInputBinding;
 export type {
   PipelineStep,
   PipelineStepType,
+  PaymentsAction,
   PipelineStepInputBinding,
   PipelineStepInputSource,
   ConditionOperator,

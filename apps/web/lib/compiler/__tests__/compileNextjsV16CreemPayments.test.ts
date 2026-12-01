@@ -729,5 +729,155 @@ describe("Creem Payments Node & Next.js 16 Compiler Integration", () => {
     const cleanedWeb = cleanupRes.nodes?.find((n) => n.id === "web-direct");
     expect(cleanedWeb?.data?.paymentsNodeId).toBeUndefined();
   });
+
+  it("compiles Express, FastAPI, and Go Creem helpers and Express route calls from payments_operation pipeline steps without a direct edge", () => {
+    const paymentsNode: BackendNode = {
+      id: "node-pay-step",
+      type: "payments",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Creem",
+        provider: "creem",
+        plans: [
+          {
+            id: "plan-pro",
+            name: "Pro",
+            price: "$29",
+            interval: "monthly",
+            creemProductId: "prod_pro_999",
+          },
+        ],
+      },
+    };
+
+    const billingExpressNode: BackendNode = {
+      id: "svc-pay-express",
+      type: "service",
+      position: { x: 250, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "Orders Express",
+        techStack: "express",
+        endpoints: [
+          {
+            id: "ep-checkout",
+            name: "startCheckout",
+            type: "POST",
+            route: "/orders/checkout",
+            pipelineSteps: [
+              {
+                id: "step-checkout-1",
+                name: "Create Checkout",
+                type: "payments_operation",
+                paymentsNodeId: "node-pay-step",
+                paymentsAction: "create_checkout",
+                paymentsProductId: "plan-pro",
+                outputVariable: "checkoutSession",
+                inputBindings: [
+                  { argName: "email", source: { kind: "req_body", field: "email" } },
+                  { argName: "units", source: { kind: "inline", value: "2" } },
+                ],
+              },
+              {
+                id: "step-meter-1",
+                name: "Record Meter",
+                type: "payments_operation",
+                paymentsNodeId: "node-pay-step",
+                paymentsAction: "record_meter_event",
+                outputVariable: "meterRes",
+                inputBindings: [
+                  { argName: "eventName", source: { kind: "inline", value: "api_call" } },
+                  { argName: "customerId", source: { kind: "req_body", field: "customerId" } },
+                  { argName: "value", source: { kind: "inline", value: "1" } },
+                ],
+              },
+              {
+                id: "step-ret-1",
+                name: "Return Checkout",
+                type: "return_response",
+                statusCode: 200,
+                inputBindings: [
+                  {
+                    argName: "checkoutUrl",
+                    source: { kind: "step_output", stepId: "step-checkout-1", field: "checkoutUrl" },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const billingFastApiNode: BackendNode = {
+      ...billingExpressNode,
+      id: "svc-pay-fastapi",
+      data: {
+        ...billingExpressNode.data,
+        label: "Orders FastAPI",
+        techStack: "fastapi",
+      },
+    };
+
+    const billingGoNode: BackendNode = {
+      ...billingExpressNode,
+      id: "svc-pay-go",
+      data: {
+        ...billingExpressNode.data,
+        label: "Orders Go",
+        techStack: "go",
+      },
+    };
+
+    // Deliberately pass NO edges — resolution must happen via payments_operation steps
+    const expRes = compileExpressV4Service(
+      billingExpressNode,
+      [],
+      [],
+      [paymentsNode, billingExpressNode],
+      [],
+    );
+    const creemTs = expRes.files.find((f) => f.filename === "src/lib/creem.ts")?.content || "";
+    expect(creemTs).toContain("export async function createCheckout(");
+    expect(creemTs).toContain("export async function recordCreemMeterEvent(");
+    expect(creemTs).toContain("export async function debitCreemAccount(");
+    expect(expRes.files.find((f) => f.filename === ".env.example")?.content).toContain("CREEM_API_KEY=");
+
+    const routeFile = expRes.files.find(
+      (f) =>
+        f.filename.startsWith("src/routes/") &&
+        f.filename !== "src/routes/index.ts" &&
+        f.filename !== "src/routes/billing.ts",
+    );
+    expect(routeFile).toBeDefined();
+    expect(routeFile?.content).toContain('import { createCheckout, recordCreemMeterEvent } from "../lib/creem"');
+    expect(routeFile?.content).toContain("await createCheckout({");
+    expect(routeFile?.content).toContain('productId: "prod_pro_999"');
+    expect(routeFile?.content).toContain("units: 2");
+    expect(routeFile?.content).toContain("await recordCreemMeterEvent({");
+
+    const pyRes = compileFastAPIService(
+      billingFastApiNode,
+      [],
+      [],
+      [paymentsNode, billingFastApiNode],
+      [],
+    );
+    const creemPy = pyRes.files.find((f) => f.filename === "app/services/creem.py")?.content || "";
+    expect(creemPy).toContain("async def create_checkout(");
+    expect(creemPy).toContain("async def record_meter_event(");
+
+    const goRes = compileGoV1Service(
+      billingGoNode,
+      [],
+      [],
+      [paymentsNode, billingGoNode],
+      [],
+    );
+    const creemGo = goRes.files.find((f) => f.filename === "internal/billing/creem.go")?.content || "";
+    expect(creemGo).toContain("func CreateCheckout(");
+    expect(creemGo).toContain("func RecordMeterEvent(");
+  });
 });
 

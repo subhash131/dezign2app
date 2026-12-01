@@ -62,8 +62,10 @@ export const EmailWebhookConfig = ({
       name: handler.name || handler.events.join(", ") || "emailWebhook",
       type: "event",
       payloadSchema: {
-        mode: "structured",
+        id: `schema-${handler.id}`,
+        mode: "field_builder",
         fields: inputFields.map((f) => ({
+          id: `field-${f.name}`,
           name: f.name,
           type: f.type,
           required: f.required !== false,
@@ -109,7 +111,6 @@ export const EmailWebhookConfig = ({
           const nextData = { ...(e.data || {}) };
           delete nextData.label;
           updateEdge(e.id, {
-            label: undefined,
             data: {
               ...nextData,
               emailWebhookHandlerId: id,

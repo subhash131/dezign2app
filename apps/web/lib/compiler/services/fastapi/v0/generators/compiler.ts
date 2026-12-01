@@ -130,8 +130,8 @@ export function compileFastAPIService(
     }),
   );
 
-  // 8. Creem.io payments integration (when wired directly to this service)
-  injectFastApiPaymentsFiles(files, node, allNodes, allEdges);
+  // 8. Creem.io payments integration (when wired directly or used by payments_operation)
+  injectFastApiPaymentsFiles(files, node, allNodes, allEdges, nodeEndpoints);
 
   // 9. Resend email & inbound webhook integration (when wired directly to this service)
   injectFastApiEmailFiles(files, node, allNodes, allEdges);

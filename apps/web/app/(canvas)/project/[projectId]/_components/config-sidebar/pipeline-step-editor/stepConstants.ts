@@ -20,6 +20,7 @@ import {
   Variable,
   ShieldCheck,
   Mail,
+  CreditCard,
 } from "lucide-react";
 import {
   StepType,
@@ -82,6 +83,11 @@ export const STEP_TYPE_META: Record<StepType, StepTypeMeta> = {
     label: "Send Email",
     icon: React.createElement(Mail, { size: 13 }),
     color: "text-sky-400 bg-sky-500/10 border-sky-500/30",
+  },
+  payments_operation: {
+    label: "Payments",
+    icon: React.createElement(CreditCard, { size: 13 }),
+    color: "text-emerald-500 bg-emerald-500/10 border-emerald-500/30",
   },
   custom_code: {
     label: "Custom Code",
@@ -151,6 +157,7 @@ export const ADDABLE_STEP_TYPES: readonly StepType[] = [
   "service_call",
   "external_call",
   "email_send",
+  "payments_operation",
   "condition",
   "try_catch",
   "switch",

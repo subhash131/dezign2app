@@ -1,4 +1,5 @@
 import { BackendNode, BackendEdge } from "@/types/canvas";
+import { getPaymentsActionDefinition } from "@workspace/canvas";
 import { Endpoint } from "@workspace/canvas/types";
 import { toPascalCase } from "../../utils";
 import {
@@ -106,6 +107,24 @@ export function inferBindingType(
           return "string | undefined";
         }
         return "{ id?: string }";
+      }
+      if (step.type === "payments_operation") {
+        const def = getPaymentsActionDefinition(step.paymentsAction || "create_checkout");
+        if (source.field && def) {
+          const matchedField = def.outputFields.find((f) => f.name === source.field);
+          if (matchedField) {
+            return matchedField.type === "number"
+              ? "number | undefined"
+              : matchedField.type === "boolean"
+                ? "boolean | undefined"
+                : matchedField.isArray
+                  ? "Record<string, unknown>[] | undefined"
+                  : matchedField.type === "object"
+                    ? "Record<string, unknown> | undefined"
+                    : "string | undefined";
+          }
+        }
+        return "Record<string, unknown>";
       }
       if (step.type === "redis_operation") {
         const redisNodeId =

@@ -13,6 +13,7 @@ import { PipelineStepDraft } from "@/app/(canvas)/project/[projectId]/_component
 import { parseSchemaJson, toVarName } from "@/lib/compiler/utils";
 import {
   extractEmailTemplateVariables,
+  getPaymentsActionDefinition,
   validateEmailAddressInput,
 } from "@workspace/canvas";
 
@@ -1181,6 +1182,109 @@ function isEmailSendStepUnconfigured(
   return getEmailSendStepValidationIssues(step, allNodes, endpoint).length > 0;
 }
 
+/**
+ * Returns human-readable validation errors for a `payments_operation` pipeline step
+ * (missing Payments node, invalid/missing action, missing required args, or empty/duplicate bindings).
+ */
+export function getPaymentsOperationStepValidationIssues(
+  step: PipelineStepDraft,
+  allNodes: BackendNode[] = [],
+): string[] {
+  if (step.enabled === false) return [];
+  const issues: string[] = [];
+  const bindings = step.inputBindings || [];
+
+  const targetPaymentsId = step.paymentsNodeId || step.databaseId;
+  const paymentsNode = targetPaymentsId
+    ? allNodes.find((n) => n.id === targetPaymentsId && n.type === "payments")
+    : allNodes.find((n) => n.type === "payments");
+
+  if (!paymentsNode) {
+    issues.push("Payments (Creem) node is missing or disconnected.");
+    return issues;
+  }
+
+  const actionName = step.paymentsAction || "create_checkout";
+  const actionDef = getPaymentsActionDefinition(actionName);
+  if (!actionDef) {
+    issues.push(`Unsupported payments action "${actionName}".`);
+    return issues;
+  }
+
+  const argCounts = new Map<string, number>();
+  for (const b of bindings) {
+    const norm = (b.argName || "").trim().toLowerCase();
+    if (!norm) continue;
+    argCounts.set(norm, (argCounts.get(norm) || 0) + 1);
+  }
+  for (const [normArg, count] of argCounts.entries()) {
+    if (count > 1) {
+      issues.push(`Duplicate argument binding for "${normArg}".`);
+    }
+  }
+
+  const configuredByName = new Map<string, BindingCheckItem>();
+  for (const b of bindings) {
+    const name = (b.argName || "").trim();
+    if (!name) continue;
+    if (!isBindingSourceConfigured(b)) {
+      issues.push(`Missing source mapping for "${name}".`);
+      continue;
+    }
+    configuredByName.set(name, b);
+  }
+
+  for (const arg of actionDef.args) {
+    if (arg.required && !configuredByName.has(arg.name)) {
+      issues.push(`Missing required "${arg.name}" mapping for ${actionDef.label}.`);
+    }
+  }
+
+  if (
+    actionName === "get_customer" &&
+    !configuredByName.has("customerId") &&
+    !configuredByName.has("email")
+  ) {
+    issues.push('Get Customer requires either "customerId" or "email" mapping.');
+  }
+
+  if (
+    actionName === "get_discount" &&
+    !configuredByName.has("discountCode") &&
+    !configuredByName.has("discountId")
+  ) {
+    issues.push('Get Discount requires either "discountCode" or "discountId" mapping.');
+  }
+
+  if (actionName === "create_discount") {
+    const typeBinding = configuredByName.get("type");
+    const inlineType =
+      typeBinding?.source?.kind === "inline"
+        ? String(typeBinding.source.value || "").toLowerCase()
+        : undefined;
+    if (inlineType === "percentage" && !configuredByName.has("percentage")) {
+      issues.push('Percentage discount requires "percentage" mapping.');
+    }
+    if (inlineType === "fixed") {
+      if (!configuredByName.has("amount")) {
+        issues.push('Fixed discount requires "amount" mapping.');
+      }
+      if (!configuredByName.has("currency")) {
+        issues.push('Fixed discount requires "currency" mapping.');
+      }
+    }
+  }
+
+  return issues;
+}
+
+function isPaymentsOperationStepUnconfigured(
+  step: PipelineStepDraft,
+  allNodes: BackendNode[],
+): boolean {
+  return getPaymentsOperationStepValidationIssues(step, allNodes).length > 0;
+}
+
 // ─── Master Step Input Validator ─────────────────────────────────────────────
 
 /**
@@ -1250,6 +1354,10 @@ export function isStepInputUnconfigured(
 
   if (step.type === "email_send") {
     return isEmailSendStepUnconfigured(step, allNodes, endpoint);
+  }
+
+  if (step.type === "payments_operation") {
+    return isPaymentsOperationStepUnconfigured(step, allNodes);
   }
 
   return false;
