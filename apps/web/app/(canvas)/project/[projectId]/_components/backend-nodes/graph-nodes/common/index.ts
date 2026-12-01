@@ -6,6 +6,7 @@ export * from "./EndpointList";
 export * from "./EmailTemplateList";
 export * from "./EmailWebhookList";
 export * from "./PaymentsProductList";
+export * from "./PaymentsDiscountList";
 export * from "./PaymentsWebhookList";
 export * from "./WebhookMultiSelectPicker";
 export * from "./MessagingResourceList";

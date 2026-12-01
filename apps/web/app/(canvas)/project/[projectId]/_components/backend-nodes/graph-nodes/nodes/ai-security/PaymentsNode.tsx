@@ -11,6 +11,7 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
   NodeHeader,
   PaymentsProductList,
+  PaymentsDiscountList,
   PaymentsWebhookList,
   LocalTextarea,
 } from "../../common";
@@ -130,7 +131,10 @@ export const PaymentsNode = ({
       {/* Section 1: Products / Plans */}
       <PaymentsProductList nodeId={id} title="Products" />
 
-      {/* Section 2: Payment Webhooks (Per-event triggers wired to endpoints/workers/agents) */}
+      {/* Section 2: Discounts (Promo codes applicable to selected or all products) */}
+      <PaymentsDiscountList nodeId={id} title="Discounts" />
+
+      {/* Section 3: Payment Webhooks (Per-event triggers wired to endpoints/workers/agents) */}
       <PaymentsWebhookList nodeId={id} title="Payment Webhooks" />
 
       {/* Plugin Injection Indicator */}

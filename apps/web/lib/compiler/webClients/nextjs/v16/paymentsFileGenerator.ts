@@ -182,7 +182,7 @@ export function generatePaymentsFilesAndDependencies({
     files.push(generateCreemTransactionsRoute(hasAuth));
   }
   if (caps.discounts) {
-    files.push(generateCreemDiscountsRoute());
+    files.push(generateCreemDiscountsRoute(data.discounts || [], plans));
   }
   if (caps.licenses) {
     files.push(...generateCreemLicenseRoutes());

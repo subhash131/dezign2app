@@ -36,6 +36,7 @@ import {
   getCreemWebhookInputFields,
   getEmailTemplateOutHandle,
   getEmailWebhookOutHandle,
+  getPaymentsDiscountOutHandle,
   getPaymentsProductOutHandle,
   getPaymentsWebhookOutHandle,
   getResendWebhookInputFields,
@@ -414,7 +415,19 @@ describe("@workspace/canvas builders & effects", () => {
       type: "payments",
       position: { x: 0, y: 0 },
       data: {
-        ...buildPaymentsData({ label: "Creem Billing" }),
+        ...buildPaymentsData({
+          label: "Creem Billing",
+          discounts: [
+            {
+              id: "disc-launch",
+              name: "Launch 20",
+              code: "LAUNCH20",
+              type: "percentage",
+              percentage: 20,
+              appliesToProducts: ["plan-pro"],
+            },
+          ],
+        }),
         webhookHandlers: [
           {
             id: "pwh-subs",
@@ -442,6 +455,19 @@ describe("@workspace/canvas builders & effects", () => {
     expect(prodRes.valid).toBe(true);
     expect(prodRes.edgeData?.paymentsProductId).toBe("plan-pro");
     expect(prodRes.edgeData?.paymentsProductName).toBe("Pro Plan");
+
+    const discRes = resolveConnectionSideEffects({
+      nodes: [paymentsNode, srvNode],
+      edges: [],
+      endpoints: [{ id: "ep-checkout", nodeId: "srv-1", name: "/checkout", type: "POST" }],
+      sourceNode: paymentsNode,
+      targetNode: srvNode,
+      sourceHandle: getPaymentsDiscountOutHandle("disc-launch"),
+      targetHandle: "endpoint-in-ep-checkout",
+    });
+    expect(discRes.valid).toBe(true);
+    expect(discRes.edgeData?.paymentsDiscountId).toBe("disc-launch");
+    expect(discRes.edgeData?.paymentsDiscountCode).toBe("LAUNCH20");
 
     const webhookRes = resolveConnectionSideEffects({
       nodes: [paymentsNode, srvNode],

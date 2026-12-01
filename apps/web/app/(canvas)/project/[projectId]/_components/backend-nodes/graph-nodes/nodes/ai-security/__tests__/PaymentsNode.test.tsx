@@ -59,6 +59,19 @@ describe("PaymentsNode", () => {
         { id: "plan-free", name: "Free Tier", price: "$0", interval: "monthly" },
         { id: "plan-pro", name: "Pro Plan", price: "$29", interval: "monthly" },
       ],
+      capabilities: {
+        discounts: true,
+      },
+      discounts: [
+        {
+          id: "disc-1",
+          name: "Launch 20",
+          code: "LAUNCH20",
+          type: "percentage",
+          percentage: 20,
+          appliesToProducts: ["plan-pro"],
+        },
+      ],
       webhookHandlers: [
         {
           id: "pwh-1",
@@ -83,7 +96,7 @@ describe("PaymentsNode", () => {
   });
 
   it("renders provider/version dropdowns, Products section, and Payment Webhooks section", () => {
-    const { getAllByTestId, getByText, getByTestId, getByTitle } = render(
+    const { getAllByTestId, getAllByText, getByText, getByTestId, getByTitle } = render(
       <PaymentsNode
         id="node-payments-1"
         data={paymentsNode.data}
@@ -109,6 +122,12 @@ describe("PaymentsNode", () => {
     expect(getByText("Pro Plan")).toBeTruthy();
     expect(getByTestId("handle-payments-out-product-plan-free")).toBeTruthy();
     expect(getByTestId("handle-payments-out-product-plan-pro")).toBeTruthy();
+
+    expect(getAllByText("Discounts").length).toBeGreaterThanOrEqual(2);
+    expect(getByText("20%")).toBeTruthy();
+    expect(getByText("LAUNCH20")).toBeTruthy();
+    expect(getByText("(1 product)")).toBeTruthy();
+    expect(getByTestId("handle-payments-out-discount-disc-1")).toBeTruthy();
 
     expect(getByText("Payment Webhooks")).toBeTruthy();
     expect(getByText("checkout.completed")).toBeTruthy();

@@ -17,6 +17,7 @@ import {
   PAGE_REF_OUT_HANDLE,
   parseEmailTemplateOutHandle,
   parseEmailWebhookOutHandle,
+  parsePaymentsDiscountOutHandle,
   parsePaymentsProductOutHandle,
   parsePaymentsWebhookOutHandle,
   PAYMENTS_PLUGIN_IN_HANDLE,
@@ -990,16 +991,27 @@ export function resolveConnectionSideEffects({
         edgeData.paymentsWebhookEvents = [webhookKey];
       }
     } else {
-      const productId = parsePaymentsProductOutHandle(effSourceHandle);
-      const plans =
-        (sourceNode.data?.plans as Array<{ id: string; name: string }> | undefined) || [];
-      const matchedPlan = productId
-        ? plans.find((p) => p.id === productId) || plans[0]
-        : plans[0];
+      const discountId = parsePaymentsDiscountOutHandle(effSourceHandle);
+      if (discountId) {
+        const discounts =
+          (sourceNode.data?.discounts as Array<{ id: string; code: string }> | undefined) || [];
+        const matchedDiscount = discounts.find((d) => d.id === discountId) || discounts[0];
+        if (matchedDiscount) {
+          edgeData.paymentsDiscountId = matchedDiscount.id;
+          edgeData.paymentsDiscountCode = matchedDiscount.code;
+        }
+      } else {
+        const productId = parsePaymentsProductOutHandle(effSourceHandle);
+        const plans =
+          (sourceNode.data?.plans as Array<{ id: string; name: string }> | undefined) || [];
+        const matchedPlan = productId
+          ? plans.find((p) => p.id === productId) || plans[0]
+          : plans[0];
 
-      if (matchedPlan) {
-        edgeData.paymentsProductId = matchedPlan.id;
-        edgeData.paymentsProductName = matchedPlan.name;
+        if (matchedPlan) {
+          edgeData.paymentsProductId = matchedPlan.id;
+          edgeData.paymentsProductName = matchedPlan.name;
+        }
       }
     }
   }

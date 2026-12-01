@@ -306,6 +306,7 @@ export const HTTPConnectionEdge = (props: EdgeProps<BackendEdge>) => {
         !props.data?.emailWebhookEvent &&
         !props.sourceHandle?.startsWith("payments-out-") &&
         !props.data?.paymentsProductId &&
+        !props.data?.paymentsDiscountId &&
         !props.data?.paymentsWebhookHandlerId &&
         !props.data?.paymentsWebhookEvent && (
         <EdgeLabelRenderer>

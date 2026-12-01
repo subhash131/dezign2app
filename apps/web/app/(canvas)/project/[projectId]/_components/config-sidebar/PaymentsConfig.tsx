@@ -14,6 +14,7 @@ import {
   CreditCard,
   Plus,
   Settings,
+  Tag,
   Trash,
   PlugZap,
   ShieldCheck,
@@ -24,6 +25,7 @@ import {
 } from "lucide-react";
 import {
   PaymentsPlanConfig,
+  PaymentsDiscountConfig,
   PaymentsCapabilitiesConfig,
   PaymentsMeterConfig,
   PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION,
@@ -91,6 +93,7 @@ export const PaymentsConfig = ({
   };
 
   const meters: PaymentsMeterConfig[] = data.meters || [];
+  const discounts: PaymentsDiscountConfig[] = data.discounts || [];
 
   const updateCapability = (key: keyof PaymentsCapabilitiesConfig, value: boolean) => {
     updateData({
@@ -650,6 +653,108 @@ export const PaymentsConfig = ({
             ))}
           </div>
         </div>
+      </div>
+
+      {/* Promo & Discount Codes */}
+      <div className="p-3 bg-muted/20 border border-border/40 rounded-lg flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <Label className="text-xs font-semibold flex items-center gap-1.5">
+            <Tag className="w-3.5 h-3.5 text-emerald-500" /> Discounts ({discounts.length})
+          </Label>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 text-xs"
+            onClick={() => {
+              const newId = `disc-${Date.now()}`;
+              const next: PaymentsDiscountConfig = {
+                id: newId,
+                name: "Promo Code",
+                code: `PROMO${discounts.length + 1}`,
+                type: "percentage",
+                percentage: 20,
+                duration: "once",
+                appliesToProducts: [],
+              };
+              updateData({
+                capabilities: {
+                  ...capabilities,
+                  discounts: true,
+                },
+                discounts: [...discounts, next],
+              });
+              setActiveConfigItem({
+                type: "paymentsDiscount",
+                id: newId,
+                nodeId,
+              });
+            }}
+          >
+            <Plus className="w-3.5 h-3.5 mr-1" /> Add Discount
+          </Button>
+        </div>
+        {discounts.length === 0 ? (
+          <p className="text-[10.5px] text-muted-foreground leading-relaxed">
+            No discount codes configured yet. Add a promo code and choose which products it applies to.
+          </p>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {discounts.map((disc) => {
+              const scopeCount = disc.appliesToProducts?.length || 0;
+              const valueLabel =
+                disc.type === "fixed"
+                  ? `${disc.currency || "$"}${((disc.amount ?? 1000) / 100).toFixed(0)}`
+                  : `${disc.percentage ?? 20}%`;
+              return (
+                <div
+                  key={disc.id}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-background border border-border/50 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                      {valueLabel}
+                    </span>
+                    <span className="font-mono font-medium truncate">
+                      {disc.code}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground shrink-0">
+                      ({scopeCount === 0 ? "All products" : `${scopeCount} ${scopeCount === 1 ? "product" : "products"}`})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveConfigItem({
+                          type: "paymentsDiscount",
+                          id: disc.id,
+                          nodeId,
+                        })
+                      }
+                      className="p-1 text-muted-foreground hover:text-foreground cursor-pointer"
+                      title="Configure discount"
+                    >
+                      <Settings className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateData({
+                          discounts: discounts.filter((d) => d.id !== disc.id),
+                        })
+                      }
+                      className="p-1 text-muted-foreground hover:text-destructive cursor-pointer"
+                      title="Delete discount"
+                    >
+                      <Trash className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Payment Webhooks */}

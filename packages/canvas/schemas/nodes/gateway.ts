@@ -63,6 +63,21 @@ export const paymentsWebhookHandlerSchema = z.object({
   pipelineSteps: z.array(z.any()).optional(),
 });
 
+export const paymentsDiscountConfigSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  code: z.string(),
+  type: z.enum(["percentage", "fixed"]),
+  percentage: z.number().optional(),
+  amount: z.number().optional(),
+  currency: z.string().optional(),
+  duration: z.enum(["forever", "once", "repeating"]).optional(),
+  durationInMonths: z.number().optional(),
+  maxRedemptions: z.number().optional(),
+  expiryDate: z.string().optional(),
+  appliesToProducts: z.array(z.string()).optional(),
+});
+
 // --- Payments Node ---
 export const paymentsDataSchema = baseNodeDataSchema
   .extend({
@@ -71,6 +86,7 @@ export const paymentsDataSchema = baseNodeDataSchema
     version: z.string().optional(),
     integrationMode: z.enum(["better_auth_plugin", "standalone_sdk"]).optional(),
     plans: z.array(paymentsPlanConfigSchema).optional(),
+    discounts: z.array(paymentsDiscountConfigSchema).optional(),
     eventMapping: z.record(z.string(), z.string()).optional(),
     webhookEvents: z.array(z.string()).optional(),
     webhookHandlers: z.array(paymentsWebhookHandlerSchema).optional(),

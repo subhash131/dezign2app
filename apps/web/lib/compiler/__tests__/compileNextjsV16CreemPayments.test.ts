@@ -505,5 +505,47 @@ describe("Creem Payments Node & Next.js 16 Compiler Integration", () => {
     const goRes = compileGoV1Service(goNode, [], [], allNodes, edges);
     expect(goRes.files.find((f) => f.filename === "internal/billing/creem.go")?.content).toContain("VerifyRedirectSignature");
   });
+
+  it("compiles discount product scope validation when discounts capability and discounts are configured", () => {
+    const webAppNode: BackendNode = {
+      id: "node-webapp-disc",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "SaaS App", appSlug: "saas-disc", port: "3000" },
+    };
+    const paymentsNode: BackendNode = {
+      id: "node-payments-disc",
+      type: "payments",
+      position: { x: -200, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "Creem",
+        provider: "creem",
+        capabilities: { discounts: true },
+        plans: [
+          { id: "plan-pro", name: "Pro", price: "$29", interval: "monthly", creemProductId: "prod_pro_123" },
+        ],
+        discounts: [
+          {
+            id: "disc-launch",
+            name: "Launch 20",
+            code: "LAUNCH20",
+            type: "percentage",
+            percentage: 20,
+            appliesToProducts: ["plan-pro"],
+          },
+        ],
+      },
+    };
+    const res = compileMonorepo([webAppNode, paymentsNode], [], [], []);
+    const validateRoute = res.files.find(
+      (f) => f.filename === "apps/saas-disc/app/api/billing/discounts/validate/route.ts",
+    );
+    expect(validateRoute).toBeDefined();
+    expect(validateRoute?.content).toContain("LAUNCH20");
+    expect(validateRoute?.content).toContain("prod_pro_123");
+    expect(validateRoute?.content).toContain("productEligible");
+  });
 });
 
