@@ -1,9 +1,12 @@
 import React from "react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  LocalInput,
+  LocalTextarea,
+} from "../backend-nodes/graph-nodes/common/LocalInput";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import { Button } from "@workspace/ui/components/button";
-import { Textarea } from "@workspace/ui/components/textarea";
 import { Switch } from "@workspace/ui/components/switch";
 import {
   Select,
@@ -21,6 +24,7 @@ import {
   CheckCircle2,
   Inbox,
   Webhook,
+  Settings,
 } from "lucide-react";
 import {
   EmailCapabilitiesConfig,
@@ -29,7 +33,11 @@ import {
   EMAIL_MESSAGE_TABLE_DEFINITION,
   EMAIL_ATTACHMENT_TABLE_DEFINITION,
   EMAIL_WEBHOOK_EVENT_TABLE_DEFINITION,
+  EMAIL_PROVIDER_OPTIONS,
+  DEFAULT_EMAIL_PROVIDER,
+  DEFAULT_EMAIL_WEBHOOK_EVENTS,
   RESEND_WEBHOOK_EVENT_OPTIONS,
+  extractEmailTemplateVariables,
   DEFAULT_DATABASE_NODE_LABEL,
   DEFAULT_DATABASE_ENGINE,
   DEFAULT_DATABASE_ENV_VARS,
@@ -52,6 +60,9 @@ export const EmailConfig = ({
   const nodes = useBackendCanvasStore((s) => s.nodes);
   const addNode = useBackendCanvasStore((s) => s.addNode);
   const addEdge = useBackendCanvasStore((s) => s.addEdge);
+  const setActiveConfigItem = useBackendCanvasStore(
+    (s) => s.setActiveConfigItem,
+  );
 
   if (!node) return null;
 
@@ -86,13 +97,8 @@ export const EmailConfig = ({
   };
 
   const templates: EmailTemplateConfig[] = data.templates || [];
-  const webhookEvents: string[] = data.webhookEvents || [
-    "email.received",
-    "email.sent",
-    "email.delivered",
-    "email.bounced",
-    "email.complained",
-  ];
+  const webhookEvents: string[] =
+    data.webhookEvents ?? DEFAULT_EMAIL_WEBHOOK_EVENTS;
 
   const updateCapability = (
     key: keyof EmailCapabilitiesConfig,
@@ -221,10 +227,15 @@ export const EmailConfig = ({
     const newTemplate: EmailTemplateConfig = {
       id: `tpl-${Date.now()}`,
       name: `template${nextIndex}`,
+      to: "{{email}}",
       subject: "Subject line",
       mode: capabilities.reactEmail ? "react" : "html",
       html: "<p>Hello {{name}},</p>",
       text: "Hello {{name}},",
+      variables: [
+        { name: "email", type: "string", required: true },
+        { name: "name", type: "string", required: true },
+      ],
     };
     updateData({ templates: [...templates, newTemplate] });
   };
@@ -247,16 +258,33 @@ export const EmailConfig = ({
     <div className="flex flex-col gap-6 mt-4 pb-12 text-foreground">
       {/* Header */}
       <div className="flex flex-col gap-2 border-b border-border/50 pb-4">
-        <div className="flex items-center gap-2.5">
-          <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-sky-500/15 text-sky-600 dark:text-sky-400 rounded border border-sky-500/30 shadow-sm flex items-center gap-1">
-            <Mail className="w-3.5 h-3.5" /> EMAIL & MAILBOX
-          </span>
-          <span className="text-lg font-semibold tracking-tight text-foreground">
-            {data.label || "Resend Email"}
-          </span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-sky-500/15 text-sky-600 dark:text-sky-400 rounded border border-sky-500/30 shadow-sm flex items-center gap-1 shrink-0">
+              <Mail className="w-3.5 h-3.5" /> EMAIL
+            </span>
+            <span className="text-lg font-semibold tracking-tight text-foreground truncate">
+              {data.label || "Email"}
+            </span>
+          </div>
+          <Select
+            value={data.provider || DEFAULT_EMAIL_PROVIDER}
+            onValueChange={(val) => updateData({ provider: val })}
+          >
+            <SelectTrigger className="h-7 w-[110px] text-xs font-medium shrink-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {EMAIL_PROVIDER_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
         <p className="text-xs text-muted-foreground">
-          Configure Resend outbound delivery, Svix-verified{" "}
+          Configure outbound email delivery, inbound{" "}
           <code className="font-mono">email.received</code> webhooks, and persistent mailbox storage.
         </p>
       </div>
@@ -464,10 +492,15 @@ export const EmailConfig = ({
 
       {/* Webhook Event Subscriptions */}
       {capabilities.webhooks !== false && (
-        <div className="flex flex-col gap-2">
-          <Label className="text-xs font-semibold flex items-center gap-1.5">
-            <Webhook className="w-3.5 h-3.5 text-sky-500" /> Subscribed Resend Webhook Events
-          </Label>
+        <div className="p-3 bg-muted/20 border border-border/40 rounded-lg flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <Label className="text-xs font-semibold flex items-center gap-1.5">
+              <Webhook className="w-3.5 h-3.5 text-amber-500" /> Email Webhooks ({webhookEvents.length})
+            </Label>
+            <span className="text-[10px] font-mono text-muted-foreground">
+              /api/webhooks/resend
+            </span>
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {RESEND_WEBHOOK_EVENT_OPTIONS.map((evt) => {
               const active = webhookEvents.includes(evt);
@@ -476,9 +509,9 @@ export const EmailConfig = ({
                   key={evt}
                   type="button"
                   onClick={() => toggleWebhookEvent(evt)}
-                  className={`px-2 py-1 rounded text-[10px] font-mono border transition-colors ${
+                  className={`px-2 py-1 rounded text-[10px] font-mono border transition-colors cursor-pointer ${
                     active
-                      ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30"
+                      ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
                       : "bg-muted/30 text-muted-foreground border-border/40 hover:bg-muted/60"
                   }`}
                 >
@@ -487,6 +520,10 @@ export const EmailConfig = ({
               );
             })}
           </div>
+          <p className="text-[10px] text-muted-foreground leading-relaxed">
+            Incoming Resend webhooks verify Svix signatures, ingest inbound emails, and sync{" "}
+            <code className="font-mono">email_message</code> statuses automatically. Drag any webhook&apos;s handle on the Email node to trigger a Service Endpoint, Worker, Queue, or Agent for custom side effects.
+          </p>
         </div>
       )}
 
@@ -507,13 +544,15 @@ export const EmailConfig = ({
         </div>
 
         <div className="flex flex-col gap-2.5">
-          {templates.map((tpl, idx) => (
+          {templates.map((tpl, idx) => {
+            const tplVars = extractEmailTemplateVariables(tpl);
+            return (
             <div
               key={tpl.id}
               className="p-3 rounded-lg border border-border/50 bg-muted/15 flex flex-col gap-2"
             >
               <div className="flex items-center gap-2">
-                <Input
+                <LocalInput
                   className="h-7 text-xs font-mono flex-1"
                   placeholder="templateName"
                   value={tpl.name}
@@ -538,6 +577,21 @@ export const EmailConfig = ({
                 <Button
                   size="icon"
                   variant="ghost"
+                  className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                  onClick={() =>
+                    setActiveConfigItem({
+                      type: "emailTemplate",
+                      id: tpl.id,
+                      nodeId,
+                    })
+                  }
+                  title="Configure Template & Input Variables"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
                   className="h-7 w-7 text-muted-foreground hover:text-destructive"
                   onClick={() => handleDeleteTemplate(idx)}
                   title="Delete Template"
@@ -545,7 +599,20 @@ export const EmailConfig = ({
                   <Trash className="w-3.5 h-3.5" />
                 </Button>
               </div>
-              <Input
+              {tplVars.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                  <span className="text-muted-foreground">Inputs:</span>
+                  {tplVars.map((v) => (
+                    <span
+                      key={v.name}
+                      className="px-1.5 py-0.2 rounded font-mono bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20"
+                    >
+                      {v.name}: {v.type}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <LocalInput
                 className="h-7 text-xs"
                 placeholder="Subject line (supports {{variable}})"
                 value={tpl.subject}
@@ -553,7 +620,7 @@ export const EmailConfig = ({
                   handleUpdateTemplate(idx, { subject: e.target.value })
                 }
               />
-              <Textarea
+              <LocalTextarea
                 className="min-h-[60px] text-[11px] font-mono"
                 placeholder="<p>Hello {{name}},</p>"
                 value={tpl.html || ""}
@@ -562,7 +629,8 @@ export const EmailConfig = ({
                 }
               />
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

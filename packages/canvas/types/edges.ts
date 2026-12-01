@@ -72,6 +72,12 @@ export type BackendEdge = {
     targetServiceId?: string;
     targetEndpointId?: string;
     sourceEndpointId?: string;
+    // --- Email Template & Webhook Fields ---
+    emailTemplateId?: string;
+    emailTemplateName?: string;
+    emailWebhookHandlerId?: string;
+    emailWebhookEvent?: string;
+    emailWebhookEvents?: string[];
     // --- LangGraph Route Invocation ---
     // Maps HTTP body / event payload fields → LangGraph state channel keys.
     // Lives on the edge so the graph itself stays immutable and reusable.

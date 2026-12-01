@@ -314,4 +314,164 @@ describe("Resend Email, Incoming Mails & Mailbox Compiler Integration", () => {
       "svix-webhooks/go",
     );
   });
+
+  it("resolves template to/cc/bcc/replyTo/from/subject/html from Email node when emailTemplateId is set with only variable bindings", () => {
+    const emailNode: BackendNode = {
+      id: "node-email-tpl",
+      type: "email",
+      position: { x: 250, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "Resend",
+        provider: "resend",
+        templates: [
+          {
+            id: "tpl-welcome",
+            name: "welcome",
+            to: "{{email}}",
+            cc: "ops@acme.dev; lead@acme.dev",
+            bcc: "archive@acme.dev",
+            replyTo: "{{replyList}}",
+            from: "Welcome <welcome@acme.dev>",
+            subject: "Welcome to {{appName}}",
+            mode: "html",
+            html: "<h1>Hello {{name}}</h1>",
+            variables: [
+              { name: "email", type: "string", required: true },
+              { name: "replyList", type: "string[]", required: false },
+              { name: "appName", type: "string", required: true },
+              { name: "name", type: "string", required: true },
+            ],
+          },
+        ],
+      },
+    };
+
+    const serviceNode: BackendNode = {
+      id: "srv-mail-tpl",
+      type: "service",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Notification Service",
+        port: "8080",
+        endpoints: [
+          {
+            id: "ep-tpl-send",
+            name: "sendWelcomeTpl",
+            type: "POST",
+            route: "/notify/welcome-tpl",
+            pipelineSteps: [
+              {
+                id: "step-email-tpl-1",
+                name: "Send welcome",
+                type: "email_send",
+                emailNodeId: "node-email-tpl",
+                emailTemplateId: "tpl-welcome",
+                emailMode: "send",
+                outputVariable: "emailRes",
+                inputBindings: [
+                  { argName: "email", source: { kind: "req_body", field: "email" } },
+                  { argName: "replyList", source: { kind: "req_body", field: "replyList" } },
+                  { argName: "appName", source: { kind: "inline", value: "Dezign2App" } },
+                  { argName: "name", source: { kind: "req_body", field: "name" } },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const res = compileExpressV4Service(serviceNode, [], [], [serviceNode, emailNode], []);
+    const resendFile = res.files.find((f) => f.filename === "src/lib/resend.ts");
+    expect(resendFile?.content).toContain("cc?: string | string[];");
+    expect(resendFile?.content).toContain("bcc?: string | string[];");
+    const routeFile = res.files.find(
+      (f) =>
+        f.filename.startsWith("src/routes/") &&
+        f.filename !== "src/routes/index.ts" &&
+        f.filename !== "src/routes/resendWebhook.ts",
+    );
+    expect(routeFile?.content).toContain('from: "Welcome <welcome@acme.dev>"');
+    expect(routeFile?.content).toContain('cc: ["ops@acme.dev", "lead@acme.dev"]');
+    expect(routeFile?.content).toContain('bcc: "archive@acme.dev"');
+    expect(routeFile?.content).toContain("replyTo: body.replyList");
+    expect(routeFile?.content).toContain("Welcome to ${");
+    expect(routeFile?.content).toContain("<h1>Hello ${");
+
+    const webhookServiceNode: BackendNode = {
+      ...serviceNode,
+      data: {
+        ...serviceNode.data,
+        endpoints: [
+          ...(serviceNode.data?.endpoints || []),
+          {
+            id: "ep-bounce",
+            name: "handleBounce",
+            type: "POST",
+            route: "/notify/bounced",
+            pipelineSteps: [],
+          },
+        ],
+      },
+    };
+    const webhookRes = compileExpressV4Service(
+      webhookServiceNode,
+      [],
+      [],
+      [
+        webhookServiceNode,
+        {
+          ...emailNode,
+          data: {
+            ...emailNode.data,
+            webhookHandlers: [
+              {
+                id: "wh-failures",
+                events: ["email.bounced", "email.complained"],
+                pipelineSteps: [
+                  {
+                    id: "wh-step-1",
+                    name: "Capture bounced email",
+                    type: "variable",
+                    outputVariable: "bouncedEmailId",
+                    variableOperation: "declare",
+                    declarationKind: "const",
+                    variableDataType: "string",
+                    variableSource: { kind: "req_body", field: "data.email_id" },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      [
+        {
+          id: "e-webhook-bounce",
+          source: "node-email-tpl",
+          target: "srv-mail-tpl",
+          sourceHandle: "email-out-webhook-wh-failures",
+          targetHandle: "endpoint-in-ep-bounce",
+          type: "message",
+          fractionalIndex: "e0",
+          data: {
+            emailWebhookHandlerId: "wh-failures",
+            emailWebhookEvents: ["email.bounced", "email.complained"],
+            label: "email.bounced, email.complained",
+          },
+        },
+      ],
+    );
+    const webhookFile = webhookRes.files.find(
+      (f) => f.filename === "src/routes/resendWebhook.ts",
+    );
+    expect(webhookFile?.content).toContain("dispatchTargets");
+    expect(webhookFile?.content).toContain('"email.bounced"');
+    expect(webhookFile?.content).toContain('"email.complained"');
+    expect(webhookFile?.content).toContain('"/notify/bounced"');
+    expect(webhookFile?.content).toContain("const bouncedEmailId");
+    expect(webhookFile?.content).toContain("payload.data.email_id");
+  });
 });

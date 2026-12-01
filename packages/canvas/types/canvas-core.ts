@@ -148,6 +148,8 @@ export type ConfigItemType =
   | "langgraphRoute"
   | "payments"
   | "email"
+  | "emailTemplate"
+  | "emailWebhook"
   | "zone"
   | "entityFunctions"
   | "database"

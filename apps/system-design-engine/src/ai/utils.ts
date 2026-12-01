@@ -2,6 +2,7 @@ import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
+  getEmailTemplateOutHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
@@ -445,6 +446,13 @@ export function formatCanvasState(
     } else if (type === "payments") {
       const plans = (data.plans as Array<{ id: string; name: string; price: string }> | undefined) || [];
       lines.push(`  plans: ${plans.map((p) => `${p.name}(${p.price})`).join(", ")}; source=\`injects-plugin-out\``);
+    } else if (type === "email") {
+      const templates = (data.templates as Array<{ id: string; name: string }> | undefined) || [];
+      lines.push(
+        `  provider=${data.provider || "resend"}, templates=[${templates
+          .map((t) => `${t.name}(out="${getEmailTemplateOutHandle(t.id)}")`)
+          .join(", ")}]; handles: target=\`email-in\`, sources=\`injects-plugin-out\`, \`email-received-out\``,
+      );
     } else if (type === "page_ref") {
       lines.push(`  targetPageId=${data.targetPageId ?? "none"}; handles: target=\`page-ref-in\`, source=\`ref-out\``);
     } else if (type === "state_store") {

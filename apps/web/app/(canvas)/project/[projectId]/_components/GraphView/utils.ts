@@ -368,7 +368,7 @@ function getRawGraphNodeData(
   if (type === "email") {
     return {
       ...baseData,
-      ...buildEmailData({ label: label || "Resend Email" }),
+      ...buildEmailData({ label: label || "Email" }),
     };
   }
 

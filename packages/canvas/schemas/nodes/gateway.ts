@@ -79,7 +79,7 @@ export type PaymentsNodeData = z.infer<typeof paymentsDataSchema>;
 
 export const emailTemplateVariableSchema = z.object({
   name: z.string(),
-  type: z.enum(["string", "number", "boolean"]),
+  type: z.enum(["string", "string[]", "number", "boolean"]),
   required: z.boolean().optional(),
   defaultValue: z.string().optional(),
 });
@@ -87,6 +87,11 @@ export const emailTemplateVariableSchema = z.object({
 export const emailTemplateConfigSchema = z.object({
   id: z.string(),
   name: z.string(),
+  to: z.string().optional(),
+  cc: z.string().optional(),
+  bcc: z.string().optional(),
+  replyTo: z.string().optional(),
+  from: z.string().optional(),
   subject: z.string(),
   mode: z.enum(["html", "react"]).optional(),
   html: z.string().optional(),
@@ -123,6 +128,13 @@ export const emailMailboxConfigSchema = z.object({
   generateInboxUi: z.boolean().optional(),
 });
 
+export const emailWebhookHandlerSchema = z.object({
+  id: z.string(),
+  name: z.string().optional(),
+  events: z.array(z.string()),
+  pipelineSteps: z.array(z.any()).optional(),
+});
+
 // --- Email (Resend) Node ---
 export const emailDataSchema = baseNodeDataSchema
   .extend({
@@ -139,6 +151,7 @@ export const emailDataSchema = baseNodeDataSchema
     mailboxConfig: emailMailboxConfigSchema.optional(),
     templates: z.array(emailTemplateConfigSchema).optional(),
     webhookEvents: z.array(z.string()).optional(),
+    webhookHandlers: z.array(emailWebhookHandlerSchema).optional(),
   })
   .passthrough();
 export type EmailNodeData = z.infer<typeof emailDataSchema>;
