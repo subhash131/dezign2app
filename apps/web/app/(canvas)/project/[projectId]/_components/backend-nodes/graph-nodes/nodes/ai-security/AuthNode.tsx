@@ -191,7 +191,7 @@ export const AuthNode = ({
           CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
           "!bg-indigo-500 rounded-full border-2 border-background",
         )}
-        style={{ top: "50%" }}
+        style={{ top: "18px" }}
         title="Auth Server Handle -> Connect to WebApp"
       />
 
