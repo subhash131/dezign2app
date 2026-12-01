@@ -1,5 +1,12 @@
 import { isValidConnection } from "../validators";
 import { generateCanvasId, toServiceBaseUrlEnvName } from "../naming";
+import {
+  buildPaymentsEnvVarEntries,
+  findPaymentsNodesForWebApp,
+  findWebAppsForPaymentsNode,
+  mergeEnvVarEntries,
+  type EnvVarTemplate,
+} from "../constants/envVars";
 import { computeCompiledPageRoute, normalizePageRoute } from "../utils";
 import type {
   EdgeLike,
@@ -139,6 +146,9 @@ export function resolveConnectionSideEffects({
     } else if (sType === "payments" && tType === "auth") {
       effSourceHandle = PAYMENTS_PLUGIN_OUT_HANDLE;
       effTargetHandle = PAYMENTS_PLUGIN_IN_HANDLE;
+    } else if (sType === "payments" && tType === "webApp") {
+      effSourceHandle = PAYMENTS_PLUGIN_OUT_HANDLE;
+      effTargetHandle = PAYMENTS_PLUGIN_IN_HANDLE;
     } else if (sType === "email" && tType === "auth") {
       effSourceHandle = EMAIL_PLUGIN_OUT_HANDLE;
       effTargetHandle = EMAIL_PLUGIN_IN_HANDLE;
@@ -200,16 +210,29 @@ export function resolveConnectionSideEffects({
     const authNode = sType === "auth" ? sourceNode : targetNode;
     const webAppNode = sType === "webApp" ? sourceNode : targetNode;
     const existingEnvVars =
-      (webAppNode.data?.envVars as Array<{ id: string; name: string; description?: string }> | undefined) ||
-      [];
-    const mergedEnvVars = [...existingEnvVars];
-    const ensureEnv = (name: string, description: string) => {
-      if (!mergedEnvVars.some((e) => e.name === name)) {
-        mergedEnvVars.push({ id: generateCanvasId("env"), name, description });
-      }
-    };
-    ensureEnv("BETTER_AUTH_URL", "Better Auth base URL");
-    ensureEnv("AUTH_SERVICE_URL", "Auth backend service URL");
+      (webAppNode.data?.envVars as EnvVarTemplate[] | undefined) || [];
+    const authAdditions: EnvVarTemplate[] = [
+      { id: generateCanvasId("env"), name: "BETTER_AUTH_URL", description: "Better Auth base URL" },
+      { id: generateCanvasId("env"), name: "AUTH_SERVICE_URL", description: "Auth backend service URL" },
+    ];
+    // Include Creem env vars if AuthNode is already wired to a PaymentsNode
+    const syntheticEdges = [...edges, { source: sourceNode.id, target: targetNode.id }];
+    const connectedPayments = findPaymentsNodesForWebApp(
+      { ...webAppNode, data: { ...webAppNode.data, authNodeId: authNode.id } },
+      nodes,
+      syntheticEdges,
+    );
+    const paymentsAdditions = connectedPayments.flatMap((p) =>
+      buildPaymentsEnvVarEntries(p.data as Record<string, string | undefined>),
+    );
+    if (paymentsAdditions.length === 0 && authNode.data?.paymentsPlugin) {
+      const pp = authNode.data.paymentsPlugin as Record<string, string | undefined>;
+      paymentsAdditions.push(...buildPaymentsEnvVarEntries(pp));
+    }
+    const { merged: mergedEnvVars } = mergeEnvVarEntries(existingEnvVars, [
+      ...authAdditions,
+      ...paymentsAdditions,
+    ]);
 
     nodePatches.push({
       nodeId: webAppNode.id,
@@ -245,6 +268,37 @@ export function resolveConnectionSideEffects({
           defaultSuccessUrl:
             (paymentsNode.data?.successUrl as string | undefined) || "/billing/success",
         },
+      },
+    });
+
+    // Propagate Creem env vars onto every WebApp connected to this AuthNode
+    const syntheticEdges = [...edges, { source: sourceNode.id, target: targetNode.id }];
+    const connectedWebApps = findWebAppsForPaymentsNode(paymentsNode.id, nodes, syntheticEdges);
+    const payVars = buildPaymentsEnvVarEntries(paymentsNode.data as Record<string, string | undefined>);
+    for (const webAppNode of connectedWebApps) {
+      const existingEnvVars = (webAppNode.data?.envVars as EnvVarTemplate[] | undefined) || [];
+      const { merged, added } = mergeEnvVarEntries(existingEnvVars, payVars);
+      if (added.length > 0) {
+        nodePatches.push({
+          nodeId: webAppNode.id,
+          dataPatch: { envVars: merged },
+        });
+      }
+    }
+  }
+
+  // 2c. Payments <-> WebApp (Direct binding)
+  if ((sType === "payments" && tType === "webApp") || (sType === "webApp" && tType === "payments")) {
+    const paymentsNode = sType === "payments" ? sourceNode : targetNode;
+    const webAppNode = sType === "webApp" ? sourceNode : targetNode;
+    const existingEnvVars = (webAppNode.data?.envVars as EnvVarTemplate[] | undefined) || [];
+    const payVars = buildPaymentsEnvVarEntries(paymentsNode.data as Record<string, string | undefined>);
+    const { merged } = mergeEnvVarEntries(existingEnvVars, payVars);
+    nodePatches.push({
+      nodeId: webAppNode.id,
+      dataPatch: {
+        paymentsNodeId: paymentsNode.id,
+        envVars: merged,
       },
     });
   }

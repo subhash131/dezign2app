@@ -8,6 +8,7 @@
 
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { CompiledFile } from "@workspace/canvas/types";
+import { resolveRuntimeEnvValue } from "./generateEnvFile";
 
 export function resolveServicePaymentsNode(
   serviceNode: BackendNode,
@@ -34,15 +35,28 @@ function appendCreemEnvVars(
   webhookSecretEnv: string,
   testModeEnv: string,
 ) {
-  const envBlock = [
-    "",
-    "# Creem.io Payments",
-    `${apiKeyEnv}=creem_test_your_api_key_here`,
-    `${webhookSecretEnv}=your_creem_webhook_secret_here`,
-    `${testModeEnv}=true`,
-  ].join("\n") + "\n";
+  const buildBlock = (includeSecrets: boolean) => {
+    const apiKeyVal =
+      (includeSecrets ? resolveRuntimeEnvValue(apiKeyEnv).trim() : "") ||
+      "creem_test_your_api_key_here";
+    const webhookSecretVal =
+      (includeSecrets ? resolveRuntimeEnvValue(webhookSecretEnv).trim() : "") ||
+      "your_creem_webhook_secret_here";
+    const testModeVal =
+      (includeSecrets ? resolveRuntimeEnvValue(testModeEnv).trim() : "") || "true";
+    return (
+      [
+        "",
+        "# Creem.io Payments",
+        `${apiKeyEnv}=${apiKeyVal}`,
+        `${webhookSecretEnv}=${webhookSecretVal}`,
+        `${testModeEnv}=${testModeVal}`,
+      ].join("\n") + "\n"
+    );
+  };
 
   for (const fname of [".env", ".env.example"]) {
+    const envBlock = buildBlock(fname === ".env");
     const idx = files.findIndex((f) => f.filename === fname);
     if (idx !== -1 && !files[idx]!.content.includes(apiKeyEnv)) {
       files[idx]!.content += envBlock;

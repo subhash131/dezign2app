@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { compileMonorepo } from "../compileMonorepo";
 import { compileDatabaseNodes } from "../compileDatabaseNodes";
 import { compileExpressV4Service } from "../services/express/v4";
@@ -6,6 +6,9 @@ import { compileFastAPIService } from "../services/fastapi/v0";
 import { compileGoV1Service } from "../services/go/v1";
 import { prepareNodeForAddition } from "../../stores/backendCanvas/node/nodeCreation";
 import { NodeCreationCanvasState } from "../../stores/backendCanvas/node/types";
+import { handleDatabaseConnect } from "../../stores/backendCanvas/edge/handlers/databaseConnect";
+import { cleanupDeletedEdgesState } from "../../stores/backendCanvas/stateCleanup";
+import type { BackendCanvasState } from "../../stores/backendCanvas/types";
 import { createGraphNodeData } from "@/app/(canvas)/project/[projectId]/_components/GraphView/utils";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 
@@ -546,6 +549,185 @@ describe("Creem Payments Node & Next.js 16 Compiler Integration", () => {
     expect(validateRoute?.content).toContain("LAUNCH20");
     expect(validateRoute?.content).toContain("prod_pro_123");
     expect(validateRoute?.content).toContain("productEligible");
+  });
+
+  it("scopes Creem .env variables to the connected WebApp (via Auth or direct) and injects runtime-saved secrets", () => {
+    const prevKey = process.env.CREEM_API_KEY;
+    const prevWebhook = process.env.CREEM_WEBHOOK_SECRET;
+    process.env.CREEM_API_KEY = "creem_test_live_saved_secret";
+    process.env.CREEM_WEBHOOK_SECRET = "whsec_live_saved_secret";
+
+    try {
+      const webAppA: BackendNode = {
+        id: "webapp-a",
+        type: "webApp",
+        position: { x: 200, y: 0 },
+        fractionalIndex: "a0",
+        data: { label: "Connected App", appSlug: "connected-app", port: "3000" },
+      };
+      const webAppB: BackendNode = {
+        id: "webapp-b",
+        type: "webApp",
+        position: { x: 200, y: 300 },
+        fractionalIndex: "a1",
+        data: { label: "Unconnected App", appSlug: "unconnected-app", port: "3001" },
+      };
+      const authNode: BackendNode = {
+        id: "auth-1",
+        type: "auth",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a2",
+        data: { label: "Auth", framework: "better_auth", port: "3000" },
+      };
+      const paymentsNode: BackendNode = {
+        id: "payments-1",
+        type: "payments",
+        position: { x: -200, y: 0 },
+        fractionalIndex: "a3",
+        data: {
+          label: "Creem",
+          provider: "creem",
+          apiKeyEnv: "CREEM_API_KEY",
+          webhookSecretEnv: "CREEM_WEBHOOK_SECRET",
+          testModeEnv: "CREEM_TEST_MODE",
+          plans: [
+            { id: "plan-pro", name: "Pro", price: "$29", interval: "monthly", creemProductId: "prod_123" },
+          ],
+        },
+      };
+      const edges: BackendEdge[] = [
+        {
+          id: "e-pay-auth",
+          source: "payments-1",
+          sourceHandle: "injects-plugin-out",
+          target: "auth-1",
+          targetHandle: "payments-plugin-in",
+          type: "identity-connection",
+          fractionalIndex: "e0",
+        },
+        {
+          id: "e-auth-weba",
+          source: "auth-1",
+          sourceHandle: "auth-out",
+          target: "webapp-a",
+          targetHandle: "auth-in",
+          type: "connection",
+          fractionalIndex: "e1",
+        },
+      ];
+
+      const res = compileMonorepo([webAppA, webAppB, authNode, paymentsNode], [], [], edges);
+
+      const envA = res.files.find((f) => f.filename === "apps/connected-app/.env");
+      const envExA = res.files.find((f) => f.filename === "apps/connected-app/.env.example");
+      const envB = res.files.find((f) => f.filename === "apps/unconnected-app/.env");
+
+      expect(envA).toBeDefined();
+      expect(envA?.content).toContain("CREEM_API_KEY=creem_test_live_saved_secret");
+      expect(envA?.content).toContain("CREEM_WEBHOOK_SECRET=whsec_live_saved_secret");
+      expect(envA?.content).toContain("CREEM_TEST_MODE=true");
+      expect(envA?.content).toContain("CREEM_PRODUCT_ID_PRO=prod_123");
+
+      // .env.example keeps safe placeholders, never runtime secrets
+      expect(envExA?.content).not.toContain("creem_test_live_saved_secret");
+      expect(envExA?.content).not.toContain("whsec_live_saved_secret");
+
+      // Unconnected sibling WebApp does not receive Creem secrets
+      expect(envB?.content || "").not.toContain("CREEM_API_KEY");
+    } finally {
+      if (prevKey === undefined) delete process.env.CREEM_API_KEY;
+      else process.env.CREEM_API_KEY = prevKey;
+      if (prevWebhook === undefined) delete process.env.CREEM_WEBHOOK_SECRET;
+      else process.env.CREEM_WEBHOOK_SECRET = prevWebhook;
+    }
+  });
+
+  it("syncs paymentsNodeId & WebApp envVars on direct Payments -> WebApp connect and cleans up on edge removal", () => {
+    const paymentsNode: BackendNode = {
+      id: "pay-direct",
+      type: "payments",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Creem Direct",
+        apiKeyEnv: "CREEM_API_KEY",
+        webhookSecretEnv: "CREEM_WEBHOOK_SECRET",
+        testModeEnv: "CREEM_TEST_MODE",
+      },
+    };
+    const webAppNode: BackendNode = {
+      id: "web-direct",
+      type: "webApp",
+      position: { x: 300, y: 0 },
+      fractionalIndex: "a1",
+      data: { label: "Direct Store", appSlug: "direct-store", envVars: [] },
+    };
+
+    const updatedMap = new Map<string, Partial<BackendNode>>();
+    const edge: BackendEdge = {
+      id: "edge-pay-web",
+      source: "pay-direct",
+      target: "web-direct",
+      sourceHandle: "injects-plugin-out",
+      targetHandle: "payments-plugin-in",
+      type: "identity-connection",
+      fractionalIndex: "e0",
+    };
+
+    handleDatabaseConnect({
+      set: vi.fn(),
+      get: () =>
+        ({
+          nodes: [paymentsNode, webAppNode],
+          edges: [],
+          updateNode: (id: string, upd: Partial<BackendNode>) => updatedMap.set(id, upd),
+        }) as unknown as BackendCanvasState,
+      connection: {
+        source: "pay-direct",
+        target: "web-direct",
+        sourceHandle: "injects-plugin-out",
+        targetHandle: "payments-plugin-in",
+      },
+      sourceNode: paymentsNode,
+      targetNode: webAppNode,
+      newEdge: edge,
+    });
+
+    const patchedData = updatedMap.get("web-direct")?.data;
+    expect(patchedData?.paymentsNodeId).toBe("pay-direct");
+    const envNames = (patchedData?.envVars || []).map((v) => v.name);
+    expect(envNames).toEqual(
+      expect.arrayContaining(["CREEM_API_KEY", "CREEM_WEBHOOK_SECRET", "CREEM_TEST_MODE"]),
+    );
+
+    const compiled = compileMonorepo(
+      [paymentsNode, { ...webAppNode, data: { ...webAppNode.data, ...patchedData } }],
+      [],
+      [],
+      [edge],
+    );
+    const directEnv = compiled.files.find((f) => f.filename === "apps/direct-store/.env");
+    expect(directEnv?.content).toContain("CREEM_API_KEY=");
+    expect(directEnv?.content).toContain("CREEM_WEBHOOK_SECRET=");
+    expect(directEnv?.content).toContain("CREEM_TEST_MODE=true");
+
+    const cleanupRes = cleanupDeletedEdgesState(
+      {
+        nodes: [paymentsNode, { ...webAppNode, data: { ...webAppNode.data, ...patchedData } }],
+        edges: [edge],
+        endpoints: [],
+        events: [],
+        pendingNodeUpserts: [],
+        pendingEndpointUpserts: [],
+        pendingEventUpserts: [],
+        pendingEdgeUpserts: [],
+        pendingEdgeRemovals: [],
+        pendingEventRemovals: [],
+      } as unknown as BackendCanvasState,
+      ["edge-pay-web"],
+    );
+    const cleanedWeb = cleanupRes.nodes?.find((n) => n.id === "web-direct");
+    expect(cleanedWeb?.data?.paymentsNodeId).toBeUndefined();
   });
 });
 

@@ -19,6 +19,7 @@
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { isServiceConnectedToStorage, toBucketKey } from "../storage/utils";
 import {
+  findPaymentsNodesForWebApp,
   getDefaultNodeEnvVars,
   EndpointLike,
   PipelineStepDraft,
@@ -219,7 +220,7 @@ export function resolveRuntimeEnvValue(name: string): string {
     try {
       const cached = localStorage.getItem(`dezign2app_env_${name}`);
       if (cached) return cached;
-    } catch {}
+    } catch { }
   }
   if (typeof process !== "undefined" && process.env?.[name]) {
     return process.env[name]!;
@@ -359,7 +360,7 @@ function resolveEnvValue(name: string, packageNode?: BackendNode): string {
           .replace(/_key$/, "");
         const savedLgKey = localStorage.getItem(`dezign2app_lg_key_${prov}`);
         if (savedLgKey) return savedLgKey;
-      } catch {}
+      } catch { }
     }
 
     const mem = packageNode.data?.memoryConfig;
@@ -419,8 +420,9 @@ export function inferExampleValue(name: string, nodeType?: string): string {
   if (n === "AUTH_BASE_URL") return "http://localhost:3001";
 
   // Payments
-  if (n.includes("CREEM") && n.includes("KEY")) return "creem_live_xxxxxxxxxxxx";
-  if (n.includes("CREEM") && n.includes("SECRET")) return "whsec_xxxxxxxxxxxx";
+  if (n.includes("CREEM") && n.includes("KEY")) return "creem_test_your_api_key_here";
+  if (n.includes("CREEM") && n.includes("SECRET")) return "your_creem_webhook_secret_here";
+  if (n === "CREEM_TEST_MODE" || (n.includes("CREEM") && n.includes("TEST"))) return "true";
   if (n.includes("STRIPE") && n.includes("KEY")) return "sk_test_xxxxxxxxxxxx";
   if (n.includes("STRIPE") && n.includes("SECRET")) return "whsec_xxxxxxxxxxxx";
 
@@ -702,6 +704,16 @@ export function getDetectedPackageEnvVars(
     }
   });
 
+  // E.2 Connected Payments nodes for webApp (direct edge, paymentsNodeId, or via connected AuthNode)
+  if (appNode.type === "webApp") {
+    const connectedPayments = findPaymentsNodesForWebApp(appNode, allNodes, allEdges);
+    connectedPayments.forEach((payNode) => {
+      if (!seenPackageNodeIds.has(payNode.id)) {
+        collectFromPackageNode(payNode);
+      }
+    });
+  }
+
   return detected;
 }
 
@@ -786,11 +798,14 @@ export function collectEnvSections(
     }
   });
 
-  // For connected LangGraph agents, automatically include their detected LLM variables
-  // into the packageSectionsMap if not already in ownVars, so dev runtime has the required keys.
-  if (appNode.type === "service") {
+  // For connected LangGraph agents on services or connected Payments nodes on webApps,
+  // automatically include their detected variables into packageSectionsMap so dev runtime has the required keys.
+  if (appNode.type === "service" || appNode.type === "webApp") {
     detectedVars.forEach((d) => {
-      if (d.sourceNodeType === "langgraph" && !ownVarNames.has(d.name)) {
+      const shouldAutoInclude =
+        (appNode.type === "service" && d.sourceNodeType === "langgraph") ||
+        (appNode.type === "webApp" && d.sourceNodeType === "payments");
+      if (shouldAutoInclude && !ownVarNames.has(d.name)) {
         const heading = sectionHeadingForNodeType(d.sourceNodeType);
         const subheading = d.sourceNodeLabel
           ? `from package node: "${d.sourceNodeLabel}"`
@@ -1071,25 +1086,43 @@ export function collectEnvSections(
                 exampleValue: `localhost:${tgtGrpcPort}`,
               });
             }
-          } else {
+          } else {
+
             const { envVarName, publicEnvVarName } = toServiceBaseUrlEnvName(label);
-            if (appNode.type === "webApp") {
-              if (!ownVarNames.has(publicEnvVarName)) {
-                serviceVars.push({
-                  name: publicEnvVarName,
-                  description: `Public HTTP base URL for ${label}`,
-                  exampleValue: `http://localhost:${tgtPort}`,
-                });
-              }
-            } else {
-              if (!ownVarNames.has(envVarName)) {
-                serviceVars.push({
-                  name: envVarName,
-                  description: `HTTP base URL for ${label}`,
-                  exampleValue: `http://localhost:${tgtPort}`,
-                });
-              }
-            }
+            if (appNode.type === "webApp") {
+
+              if (!ownVarNames.has(publicEnvVarName)) {
+
+                serviceVars.push({
+
+                  name: publicEnvVarName,
+
+                  description: `Public HTTP base URL for ${label}`,
+
+                  exampleValue: `http://localhost:${tgtPort}`,
+
+                });
+
+              }
+
+            } else {
+
+              if (!ownVarNames.has(envVarName)) {
+
+                serviceVars.push({
+
+                  name: envVarName,
+
+                  description: `HTTP base URL for ${label}`,
+
+                  exampleValue: `http://localhost:${tgtPort}`,
+
+                });
+
+              }
+
+            }
+
           }
         },
       );

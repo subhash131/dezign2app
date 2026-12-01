@@ -9,6 +9,7 @@
 
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { CompiledFile, PaymentsPlanConfig } from "@workspace/canvas/types";
+import { resolveRuntimeEnvValue } from "../../../generators/generateEnvFile";
 import {
   resolvePaymentsNode,
   generateCreemClientFile,
@@ -235,22 +236,40 @@ export function generatePaymentsFilesAndDependencies({
     }
   }
 
-  // 6. Update .env and .env.example
+  // 6. Update .env (preferring runtime-saved Creem credentials when configured) and .env.example (placeholders)
+  const resolvedApiKey = resolveRuntimeEnvValue(apiKeyEnv).trim() || "creem_test_your_api_key_here";
+  const resolvedWebhookSecret =
+    resolveRuntimeEnvValue(webhookSecretEnv).trim() || "your_creem_webhook_secret_here";
+  const resolvedTestMode = resolveRuntimeEnvValue(testModeEnv).trim() || "true";
+  const resolvedAppUrl = resolveRuntimeEnvValue("NEXT_PUBLIC_APP_URL").trim() || "http://localhost:3000";
+
+  const productEnvLines: string[] = [];
+  plans.forEach((plan) => {
+    const slug = (plan.name || plan.id).toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+    const envVar = plan.creemProductIdEnv || `CREEM_PRODUCT_ID_${slug}`;
+    productEnvLines.push(`${envVar}=${plan.creemProductId || `prod_${plan.id}`}`);
+  });
+
   const envLines: string[] = [
+    "",
+    "# Creem Payments & Subscription Billing",
+    `${apiKeyEnv}=${resolvedApiKey}`,
+    `${webhookSecretEnv}=${resolvedWebhookSecret}`,
+    `${testModeEnv}=${resolvedTestMode}`,
+    `NEXT_PUBLIC_APP_URL=${resolvedAppUrl}`,
+    ...productEnvLines,
+  ];
+
+  const envExampleLines: string[] = [
     "",
     "# Creem Payments & Subscription Billing",
     `${apiKeyEnv}=creem_test_your_api_key_here`,
     `${webhookSecretEnv}=your_creem_webhook_secret_here`,
     `${testModeEnv}=true`,
     "NEXT_PUBLIC_APP_URL=http://localhost:3000",
+    ...productEnvLines,
   ];
 
-  plans.forEach((plan) => {
-    const slug = (plan.name || plan.id).toUpperCase().replace(/[^A-Z0-9]+/g, "_");
-    const envVar = plan.creemProductIdEnv || `CREEM_PRODUCT_ID_${slug}`;
-    envLines.push(`${envVar}=${plan.creemProductId || `prod_${plan.id}`}`);
-  });
-
   appendEnvBlock(files, ".env", "dotenv", envLines);
-  appendEnvBlock(files, ".env.example", "dotenv", envLines);
+  appendEnvBlock(files, ".env.example", "dotenv", envExampleLines);
 }

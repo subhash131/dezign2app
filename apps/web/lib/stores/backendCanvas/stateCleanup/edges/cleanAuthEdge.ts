@@ -51,6 +51,53 @@ export function cleanAuthEdge(
     }
   }
 
+  const paymentsNode =
+    srcNode?.type === "payments"
+      ? srcNode
+      : tgtNode?.type === "payments"
+        ? tgtNode
+        : null;
+
+  if (paymentsNode && authNode && authNode.data?.paymentsPlugin) {
+    const stillConnected = ctx.nextEdges.some(
+      (e) =>
+        e &&
+        ((e.source === paymentsNode.id && e.target === authNode.id) ||
+          (e.target === paymentsNode.id && e.source === authNode.id)),
+    );
+    if (!stillConnected) {
+      ctx.nodesChanged = true;
+      const updatedNode = {
+        ...authNode,
+        data: { ...authNode.data, paymentsPlugin: undefined },
+      };
+      ctx.nextNodes = ctx.nextNodes.map((n) =>
+        n.id === authNode.id ? updatedNode : n,
+      );
+      ctx.pendingNodeUpserts.push(updatedNode);
+    }
+  }
+
+  if (webAppNode && paymentsNode && webAppNode.data?.paymentsNodeId === paymentsNode.id) {
+    const stillConnected = ctx.nextEdges.some(
+      (e) =>
+        e &&
+        ((e.source === webAppNode.id && e.target === paymentsNode.id) ||
+          (e.target === webAppNode.id && e.source === paymentsNode.id)),
+    );
+    if (!stillConnected) {
+      ctx.nodesChanged = true;
+      const updatedNode = {
+        ...webAppNode,
+        data: { ...webAppNode.data, paymentsNodeId: undefined },
+      };
+      ctx.nextNodes = ctx.nextNodes.map((n) =>
+        n.id === webAppNode.id ? updatedNode : n,
+      );
+      ctx.pendingNodeUpserts.push(updatedNode);
+    }
+  }
+
   if (webAppNode && authNode && webAppNode.data?.authNodeId === authNode.id) {
     const stillConnected = ctx.nextEdges.some(
       (e) =>

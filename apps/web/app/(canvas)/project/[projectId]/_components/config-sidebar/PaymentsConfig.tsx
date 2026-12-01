@@ -44,6 +44,7 @@ import {
   DEFAULT_DATABASE_NODE_LABEL,
   DEFAULT_DATABASE_ENGINE,
   DEFAULT_DATABASE_ENV_VARS,
+  findWebAppsForPaymentsNode,
   getUniqueNodeLabel,
   resolveBetterAuthTableColumns,
 } from "@workspace/canvas";
@@ -123,6 +124,18 @@ export const PaymentsConfig = ({
             : connectedAuthEdge.source),
       )
     : null;
+
+  const connectedWebApps = findWebAppsForPaymentsNode(nodeId, nodes, edges);
+  const connectedWebAppSlugs = connectedWebApps.map(
+    (w) =>
+      (typeof w.data?.appSlug === "string"
+        ? w.data.appSlug.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
+        : "") ||
+      (typeof w.data?.label === "string"
+        ? w.data.label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
+        : "") ||
+      "web-app",
+  );
 
   const subscriptionEntity = nodes.find(
     (n) =>
@@ -266,30 +279,43 @@ export const PaymentsConfig = ({
         </p>
       </div>
 
-      {/* Code Injection Connection Status */}
+      {/* Code Injection & WebApp Env Connection Status */}
       <div className="p-3 bg-muted/20 border border-border/40 rounded-lg flex flex-col gap-2">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <Label className="text-xs font-semibold flex items-center gap-1.5">
-            <PlugZap className="w-3.5 h-3.5 text-emerald-500" /> Better Auth Plugin Connection
+            <PlugZap className="w-3.5 h-3.5 text-emerald-500" /> Better Auth & WebApp Connection
           </Label>
           <span
             className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
-              connectedAuthNode
+              connectedAuthNode || connectedWebApps.length > 0
                 ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
                 : "bg-muted text-muted-foreground border-border/40"
             }`}
           >
-            {connectedAuthNode ? "Wired via injects-plugin edge" : "Not Wired"}
+            {connectedAuthNode
+              ? "Wired via Auth"
+              : connectedWebApps.length > 0
+                ? `Wired to ${connectedWebApps.length} WebApp`
+                : "Not Wired"}
           </span>
         </div>
         <p className="text-xs text-muted-foreground">
-          Connecting Payments → Auth automatically registers <code className="font-mono">@creem_io/better-auth</code> into the Auth Server's generated <code className="font-mono">plugins</code> array.
+          Connect Payments → Auth or directly to a WebApp to inject <code className="font-mono">@creem_io/better-auth</code> and create Creem <code className="font-mono">.env</code> variables on{" "}
+          {connectedWebAppSlugs.length > 0 ? (
+            <span className="font-mono text-emerald-500">
+              {connectedWebAppSlugs.map((s) => `apps/${s}/.env`).join(", ")}
+            </span>
+          ) : (
+            "the connected WebApp"
+          )}
+          .
         </p>
       </div>
 
       {/* Live Creem Account Connection & Sync */}
       <CreemConnectionCard
         projectId={projectId}
+        targetAppSlugs={connectedWebAppSlugs}
         apiKeyEnv={data.apiKeyEnv || "CREEM_API_KEY"}
         webhookSecretEnv={data.webhookSecretEnv || "CREEM_WEBHOOK_SECRET"}
         testModeEnv={data.testModeEnv || "CREEM_TEST_MODE"}

@@ -519,4 +519,100 @@ describe("@workspace/canvas builders & effects", () => {
     const openedFields = getResendWebhookInputFields(["email.opened"]).map((f) => f.name);
     expect(openedFields).not.toContain("data.open");
   });
+
+  it("propagates Creem .env variables to connected WebApps when wiring Payments -> Auth or Payments -> WebApp", () => {
+    const paymentsNode = {
+      id: "pay-1",
+      type: "payments",
+      position: { x: -300, y: 0 },
+      data: {
+        label: "Billing",
+        apiKeyEnv: "CREEM_API_KEY",
+        webhookSecretEnv: "CREEM_WEBHOOK_SECRET",
+        testModeEnv: "CREEM_TEST_MODE",
+      },
+    };
+    const authNode = {
+      id: "auth-1",
+      type: "auth",
+      position: { x: 0, y: 0 },
+      data: { label: "Auth" },
+    };
+    const webAppNode = {
+      id: "web-1",
+      type: "webApp",
+      position: { x: 300, y: 0 },
+      data: { label: "SaaS App", envVars: [] },
+    };
+
+    // 1. Direct Payments -> WebApp
+    const directRes = resolveConnectionSideEffects({
+      nodes: [paymentsNode, webAppNode],
+      edges: [],
+      sourceNode: paymentsNode,
+      targetNode: webAppNode,
+    });
+    expect(directRes.valid).toBe(true);
+    const directPatch = directRes.nodePatches.find((p) => p.nodeId === "web-1");
+    expect(directPatch?.dataPatch.paymentsNodeId).toBe("pay-1");
+    const directEnvNames = ((directPatch?.dataPatch.envVars as Array<{ name: string }>) || []).map(
+      (v) => v.name,
+    );
+    expect(directEnvNames).toEqual(
+      expect.arrayContaining(["CREEM_API_KEY", "CREEM_WEBHOOK_SECRET", "CREEM_TEST_MODE"]),
+    );
+
+    // 2. Payments -> Auth when WebApp is already wired to Auth
+    const existingAuthWebEdge = {
+      id: "e-auth-web",
+      source: "auth-1",
+      target: "web-1",
+      sourceHandle: "auth-out",
+      targetHandle: "auth-in",
+    };
+    const viaAuthRes = resolveConnectionSideEffects({
+      nodes: [paymentsNode, authNode, { ...webAppNode, data: { ...webAppNode.data, authNodeId: "auth-1" } }],
+      edges: [existingAuthWebEdge],
+      sourceNode: paymentsNode,
+      targetNode: authNode,
+    });
+    expect(viaAuthRes.valid).toBe(true);
+    expect(viaAuthRes.nodePatches.find((p) => p.nodeId === "auth-1")?.dataPatch.paymentsPlugin).toBeTruthy();
+    const webEnvViaAuth = (
+      (viaAuthRes.nodePatches.find((p) => p.nodeId === "web-1")?.dataPatch.envVars as Array<{ name: string }>) ||
+      []
+    ).map((v) => v.name);
+    expect(webEnvViaAuth).toEqual(
+      expect.arrayContaining(["CREEM_API_KEY", "CREEM_WEBHOOK_SECRET", "CREEM_TEST_MODE"]),
+    );
+
+    // 3. Auth -> WebApp when Payments is already wired to Auth
+    const existingPayAuthEdge = {
+      id: "e-pay-auth",
+      source: "pay-1",
+      target: "auth-1",
+      sourceHandle: "injects-plugin-out",
+      targetHandle: "payments-plugin-in",
+    };
+    const authToWebRes = resolveConnectionSideEffects({
+      nodes: [paymentsNode, authNode, webAppNode],
+      edges: [existingPayAuthEdge],
+      sourceNode: authNode,
+      targetNode: webAppNode,
+    });
+    expect(authToWebRes.valid).toBe(true);
+    const webEnvOnAuthConnect = (
+      (authToWebRes.nodePatches.find((p) => p.nodeId === "web-1")?.dataPatch.envVars as Array<{ name: string }>) ||
+      []
+    ).map((v) => v.name);
+    expect(webEnvOnAuthConnect).toEqual(
+      expect.arrayContaining([
+        "BETTER_AUTH_URL",
+        "AUTH_SERVICE_URL",
+        "CREEM_API_KEY",
+        "CREEM_WEBHOOK_SECRET",
+        "CREEM_TEST_MODE",
+      ]),
+    );
+  });
 });

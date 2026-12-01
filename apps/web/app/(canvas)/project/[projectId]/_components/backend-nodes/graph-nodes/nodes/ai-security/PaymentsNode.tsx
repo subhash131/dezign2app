@@ -6,7 +6,8 @@ import { cn } from "@workspace/ui/lib/utils";
 import {
   CANVAS_HANDLE_CLASS,
   CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
-} from "@workspace/canvas/constants";
+  findWebAppsForPaymentsNode,
+} from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
   NodeHeader,
@@ -50,6 +51,8 @@ export const PaymentsNode = ({
     : null;
 
   const isPluginInjected = Boolean(connectedAuthNode);
+  const connectedWebApps = findWebAppsForPaymentsNode(id, nodes, edges);
+  const isWebAppWired = connectedWebApps.length > 0;
   const integrationMode = data.integrationMode || "better_auth_plugin";
   const caps = data.capabilities || {};
   const enabledBadges = [
@@ -79,7 +82,7 @@ export const PaymentsNode = ({
           "!bg-emerald-500 rounded-full border-2 border-background",
         )}
         style={{ top: "18px" }}
-        title="injects-plugin edge -> Connect to Auth Server to register Creem Better Auth plugin"
+        title="injects-plugin edge -> Connect to Auth Server or Web App to wire Creem billing & .env"
       />
 
       <NodeHeader
@@ -137,7 +140,7 @@ export const PaymentsNode = ({
       {/* Section 3: Payment Webhooks (Per-event triggers wired to endpoints/workers/agents) */}
       <PaymentsWebhookList nodeId={id} title="Payment Webhooks" />
 
-      {/* Plugin Injection Indicator */}
+      {/* Plugin Injection / WebApp Wiring Indicator */}
       <div className="px-3 py-1.5 border-t border-border/50 bg-background/50 flex items-center justify-between text-[10px] nodrag">
         <span className="flex items-center gap-1 text-muted-foreground font-mono">
           <PlugZap className="w-3 h-3 text-emerald-500" /> Plugin Injection:
@@ -145,14 +148,16 @@ export const PaymentsNode = ({
         <span
           className={cn(
             "px-2 py-0.5 rounded font-medium border text-[10px]",
-            isPluginInjected
+            isPluginInjected || isWebAppWired
               ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
               : "bg-muted text-muted-foreground border-border/40",
           )}
         >
           {isPluginInjected
             ? `Wired to ${connectedAuthNode?.data?.label || "Auth"}`
-            : "Not Wired to Auth"}
+            : isWebAppWired
+              ? `Wired to ${connectedWebApps[0]?.data?.label || "Web App"}${connectedWebApps.length > 1 ? ` +${connectedWebApps.length - 1}` : ""}`
+              : "Not Wired"}
         </span>
       </div>
 

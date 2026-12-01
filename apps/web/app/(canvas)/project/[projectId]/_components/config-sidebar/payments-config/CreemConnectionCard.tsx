@@ -34,6 +34,7 @@ import { toast } from "sonner";
 
 interface CreemConnectionCardProps {
   projectId?: string;
+  targetAppSlugs?: string[];
   apiKeyEnv: string;
   webhookSecretEnv: string;
   testModeEnv: string;
@@ -44,6 +45,7 @@ interface CreemConnectionCardProps {
 
 export const CreemConnectionCard: React.FC<CreemConnectionCardProps> = ({
   projectId,
+  targetAppSlugs,
   apiKeyEnv,
   webhookSecretEnv,
   testModeEnv,
@@ -90,9 +92,13 @@ export const CreemConnectionCard: React.FC<CreemConnectionCardProps> = ({
     val: string,
     field: "apiKey" | "webhookSecret",
   ) => {
-    await saveLocalEnvVariable(envKey, val.trim(), projectId);
+    await saveLocalEnvVariable(envKey, val.trim(), projectId, targetAppSlugs);
     setSavedField(field);
-    toast.success(`Saved ${envKey} to local .env`);
+    toast.success(
+      targetAppSlugs && targetAppSlugs.length > 0
+        ? `Saved ${envKey} to ${targetAppSlugs.map((s) => `apps/${s}/.env`).join(", ")}`
+        : `Saved ${envKey} to local .env`,
+    );
     setTimeout(() => setSavedField((prev) => (prev === field ? null : prev)), 1800);
   };
 
@@ -102,24 +108,27 @@ export const CreemConnectionCard: React.FC<CreemConnectionCardProps> = ({
       testModeEnv,
       checked ? "true" : "false",
       projectId,
+      targetAppSlugs,
     );
   };
 
   const ensureCredentialsSaved = async () => {
     if (apiKey.trim()) {
-      await saveLocalEnvVariable(apiKeyEnv, apiKey.trim(), projectId);
+      await saveLocalEnvVariable(apiKeyEnv, apiKey.trim(), projectId, targetAppSlugs);
     }
     if (webhookSecret.trim()) {
       await saveLocalEnvVariable(
         webhookSecretEnv,
         webhookSecret.trim(),
         projectId,
+        targetAppSlugs,
       );
     }
     await saveLocalEnvVariable(
       testModeEnv,
       testMode ? "true" : "false",
       projectId,
+      targetAppSlugs,
     );
   };
 
