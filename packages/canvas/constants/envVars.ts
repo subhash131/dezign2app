@@ -126,6 +126,29 @@ export function buildPaymentsEnvVarEntries(
 }
 
 /**
+ * Builds the canonical Resend email env variable entries from an EmailNode's config.
+ */
+export function buildEmailEnvVarEntries(
+  nodeData?: Pick<
+    NodeEnvDataConfig,
+    "apiKeyEnv" | "fromEmailEnv" | "webhookSecretEnv" | "receivingDomainEnv"
+  > & {
+    mailboxConfig?: { receivingDomainEnv?: string };
+  },
+): EnvVarTemplate[] {
+  const receivingDomainEnv =
+    nodeData?.mailboxConfig?.receivingDomainEnv ||
+    nodeData?.receivingDomainEnv ||
+    "RESEND_RECEIVING_DOMAIN";
+  return [
+    { id: "email-api-key", name: nodeData?.apiKeyEnv || "RESEND_API_KEY", description: "Resend API key for outbound & inbound emails" },
+    { id: "email-from", name: nodeData?.fromEmailEnv || "EMAIL_FROM", description: "Default verified sender email address" },
+    { id: "email-webhook-secret", name: nodeData?.webhookSecretEnv || "RESEND_WEBHOOK_SECRET", description: "Resend Svix webhook signing secret (whsec_...)" },
+    { id: "email-receiving-domain", name: receivingDomainEnv, description: "Resend inbound receiving domain" },
+  ];
+}
+
+/**
  * Merges candidate env variable entries into an existing list without duplicating names.
  */
 export function mergeEnvVarEntries(
@@ -146,8 +169,18 @@ export function mergeEnvVarEntries(
 }
 
 export interface EnvGraphNodeDataLike {
+  label?: unknown;
   authNodeId?: unknown;
   paymentsNodeId?: unknown;
+  emailNodeId?: unknown;
+  endpoints?: ReadonlyArray<{
+    pipelineSteps?: ReadonlyArray<{
+      type?: string;
+      emailNodeId?: string;
+      databaseId?: string;
+      enabled?: boolean;
+    }>;
+  }>;
 }
 
 export interface EnvGraphNodeLike {
@@ -175,18 +208,16 @@ function hasEdgeBetween(
   );
 }
 
-/**
- * Finds all PaymentsNodes connected to a WebAppNode directly (edge or paymentsNodeId)
- * or indirectly through a connected AuthNode.
- */
-export function findPaymentsNodesForWebApp<T extends EnvGraphNodeLike>(
+function findAuthMediatedNodesForWebApp<T extends EnvGraphNodeLike>(
   webAppNode: T | undefined | null,
   allNodes: readonly T[],
   allEdges: readonly EnvGraphEdgeLike[],
+  targetType: string,
+  explicitNodeIdKey: "paymentsNodeId" | "emailNodeId",
 ): T[] {
   if (!webAppNode) return [];
-  const paymentsNodes = allNodes.filter((n) => n.type === "payments");
-  if (paymentsNodes.length === 0) return [];
+  const targets = allNodes.filter((n) => n.type === targetType);
+  if (targets.length === 0) return [];
 
   const authNodes = allNodes.filter((n) => n.type === "auth");
   const connectedAuthIds = new Set<string>();
@@ -209,25 +240,74 @@ export function findPaymentsNodesForWebApp<T extends EnvGraphNodeLike>(
     }
   };
 
-  const explicitPaymentsId = webAppNode.data?.paymentsNodeId;
-  if (typeof explicitPaymentsId === "string") {
-    addMatch(paymentsNodes.find((p) => p.id === explicitPaymentsId));
+  const explicitTargetId = webAppNode.data?.[explicitNodeIdKey];
+  if (typeof explicitTargetId === "string") {
+    addMatch(targets.find((p) => p.id === explicitTargetId));
   }
 
-  for (const p of paymentsNodes) {
-    if (hasEdgeBetween(webAppNode.id, p.id, allEdges)) {
-      addMatch(p);
+  for (const t of targets) {
+    if (hasEdgeBetween(webAppNode.id, t.id, allEdges)) {
+      addMatch(t);
       continue;
     }
     for (const authId of connectedAuthIds) {
-      if (hasEdgeBetween(authId, p.id, allEdges)) {
-        addMatch(p);
+      if (hasEdgeBetween(authId, t.id, allEdges)) {
+        addMatch(t);
         break;
       }
     }
   }
 
   return matched;
+}
+
+function findWebAppsForAuthMediatedNode<T extends EnvGraphNodeLike>(
+  targetNodeId: string | undefined,
+  allNodes: readonly T[],
+  allEdges: readonly EnvGraphEdgeLike[],
+  explicitNodeIdKey: "paymentsNodeId" | "emailNodeId",
+): T[] {
+  if (!targetNodeId) return [];
+  const webApps = allNodes.filter((n) => n.type === "webApp");
+  if (webApps.length === 0) return [];
+
+  const authNodes = allNodes.filter((n) => n.type === "auth");
+  const connectedAuthIds = new Set(
+    authNodes
+      .filter((a) => hasEdgeBetween(targetNodeId, a.id, allEdges))
+      .map((a) => a.id),
+  );
+
+  return webApps.filter((webApp) => {
+    if (webApp.data?.[explicitNodeIdKey] === targetNodeId) return true;
+    if (hasEdgeBetween(webApp.id, targetNodeId, allEdges)) return true;
+    const explicitAuthId = webApp.data?.authNodeId;
+    if (typeof explicitAuthId === "string" && connectedAuthIds.has(explicitAuthId)) {
+      return true;
+    }
+    for (const authId of connectedAuthIds) {
+      if (hasEdgeBetween(webApp.id, authId, allEdges)) return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * Finds all PaymentsNodes connected to a WebAppNode directly (edge or paymentsNodeId)
+ * or indirectly through a connected AuthNode.
+ */
+export function findPaymentsNodesForWebApp<T extends EnvGraphNodeLike>(
+  webAppNode: T | undefined | null,
+  allNodes: readonly T[],
+  allEdges: readonly EnvGraphEdgeLike[],
+): T[] {
+  return findAuthMediatedNodesForWebApp(
+    webAppNode,
+    allNodes,
+    allEdges,
+    "payments",
+    "paymentsNodeId",
+  );
 }
 
 /**
@@ -238,29 +318,150 @@ export function findWebAppsForPaymentsNode<T extends EnvGraphNodeLike>(
   allNodes: readonly T[],
   allEdges: readonly EnvGraphEdgeLike[],
 ): T[] {
-  if (!paymentsNodeId) return [];
-  const webApps = allNodes.filter((n) => n.type === "webApp");
-  if (webApps.length === 0) return [];
-
-  const authNodes = allNodes.filter((n) => n.type === "auth");
-  const connectedAuthIds = new Set(
-    authNodes
-      .filter((a) => hasEdgeBetween(paymentsNodeId, a.id, allEdges))
-      .map((a) => a.id),
+  return findWebAppsForAuthMediatedNode(
+    paymentsNodeId,
+    allNodes,
+    allEdges,
+    "paymentsNodeId",
   );
+}
 
-  return webApps.filter((webApp) => {
-    if (webApp.data?.paymentsNodeId === paymentsNodeId) return true;
-    if (hasEdgeBetween(webApp.id, paymentsNodeId, allEdges)) return true;
-    const explicitAuthId = webApp.data?.authNodeId;
-    if (typeof explicitAuthId === "string" && connectedAuthIds.has(explicitAuthId)) {
-      return true;
+/**
+ * Finds all EmailNodes connected to a WebAppNode directly (edge or emailNodeId)
+ * or indirectly through a connected AuthNode.
+ */
+export function findEmailNodesForWebApp<T extends EnvGraphNodeLike>(
+  webAppNode: T | undefined | null,
+  allNodes: readonly T[],
+  allEdges: readonly EnvGraphEdgeLike[],
+): T[] {
+  return findAuthMediatedNodesForWebApp(
+    webAppNode,
+    allNodes,
+    allEdges,
+    "email",
+    "emailNodeId",
+  );
+}
+
+/**
+ * Finds all WebAppNodes connected to an EmailNode directly or through a connected AuthNode.
+ */
+export function findWebAppsForEmailNode<T extends EnvGraphNodeLike>(
+  emailNodeId: string | undefined,
+  allNodes: readonly T[],
+  allEdges: readonly EnvGraphEdgeLike[],
+): T[] {
+  return findWebAppsForAuthMediatedNode(
+    emailNodeId,
+    allNodes,
+    allEdges,
+    "emailNodeId",
+  );
+}
+
+const EMAIL_CONSUMER_SERVICE_TYPES = new Set([
+  "service",
+  "serverless",
+  "worker",
+  "langgraph",
+]);
+
+/**
+ * Finds all Service, Serverless, Worker, or LangGraph nodes connected to an EmailNode
+ * via a canvas edge or an `email_send` pipeline step.
+ */
+export function findServicesForEmailNode<T extends EnvGraphNodeLike>(
+  emailNodeId: string | undefined,
+  allNodes: readonly T[],
+  allEdges: readonly EnvGraphEdgeLike[],
+  allEndpoints?: ReadonlyArray<{
+    nodeId?: string;
+    pipelineSteps?: ReadonlyArray<{
+      type?: string;
+      emailNodeId?: string;
+      databaseId?: string;
+      enabled?: boolean;
+    }>;
+  }>,
+): T[] {
+  if (!emailNodeId) return [];
+  const stepServiceIds = new Set<string>();
+  if (allEndpoints) {
+    for (const ep of allEndpoints) {
+      if (!ep.nodeId) continue;
+      const usesEmail = (ep.pipelineSteps || []).some(
+        (s) =>
+          s.type === "email_send" &&
+          s.enabled !== false &&
+          (s.emailNodeId === emailNodeId || s.databaseId === emailNodeId),
+      );
+      if (usesEmail) stepServiceIds.add(ep.nodeId);
     }
-    for (const authId of connectedAuthIds) {
-      if (hasEdgeBetween(webApp.id, authId, allEdges)) return true;
-    }
-    return false;
+  }
+
+  return allNodes.filter((n) => {
+    if (!n.type || !EMAIL_CONSUMER_SERVICE_TYPES.has(n.type)) return false;
+    if (hasEdgeBetween(emailNodeId, n.id, allEdges)) return true;
+    if (stepServiceIds.has(n.id)) return true;
+    const inlineEps = n.data?.endpoints || [];
+    return inlineEps.some((ep) =>
+      (ep.pipelineSteps || []).some(
+        (s) =>
+          s.type === "email_send" &&
+          s.enabled !== false &&
+          (s.emailNodeId === emailNodeId || s.databaseId === emailNodeId),
+      ),
+    );
   });
+}
+
+/**
+ * Finds all EmailNodes connected to a Service, Serverless, Worker, or LangGraph node
+ * via a canvas edge or an `email_send` pipeline step.
+ */
+export function findEmailNodesForService<T extends EnvGraphNodeLike>(
+  serviceNode: T | undefined | null,
+  allNodes: readonly T[],
+  allEdges: readonly EnvGraphEdgeLike[],
+  allEndpoints?: ReadonlyArray<{
+    nodeId?: string;
+    pipelineSteps?: ReadonlyArray<{
+      type?: string;
+      emailNodeId?: string;
+      databaseId?: string;
+      enabled?: boolean;
+    }>;
+  }>,
+): T[] {
+  if (!serviceNode) return [];
+  const emailNodes = allNodes.filter((n) => n.type === "email");
+  if (emailNodes.length === 0) return [];
+
+  const matchedIds = new Set<string>();
+  for (const em of emailNodes) {
+    if (hasEdgeBetween(serviceNode.id, em.id, allEdges)) {
+      matchedIds.add(em.id);
+    }
+  }
+
+  const serviceEndpoints =
+    allEndpoints?.filter((ep) => ep.nodeId === serviceNode.id) ||
+    serviceNode.data?.endpoints ||
+    [];
+  for (const ep of serviceEndpoints) {
+    for (const step of ep.pipelineSteps || []) {
+      if (step.type === "email_send" && step.enabled !== false) {
+        const targetId = step.emailNodeId || step.databaseId;
+        const matched = targetId
+          ? emailNodes.find((em) => em.id === targetId)
+          : emailNodes[0];
+        if (matched) matchedIds.add(matched.id);
+      }
+    }
+  }
+
+  return emailNodes.filter((em) => matchedIds.has(em.id));
 }
 
 /**
@@ -380,12 +581,7 @@ export function getDefaultNodeEnvVars(
   }
 
   if (nodeType === "email") {
-    return [
-      { id: "email-api-key", name: nodeData?.apiKeyEnv || "RESEND_API_KEY", description: "Resend API key for outbound & inbound emails" },
-      { id: "email-from", name: nodeData?.fromEmailEnv || "EMAIL_FROM", description: "Default verified sender email address" },
-      { id: "email-webhook-secret", name: nodeData?.webhookSecretEnv || "RESEND_WEBHOOK_SECRET", description: "Resend Svix webhook signing secret (whsec_...)" },
-      { id: "email-receiving-domain", name: nodeData?.receivingDomainEnv || "RESEND_RECEIVING_DOMAIN", description: "Resend inbound receiving domain" },
-    ];
+    return buildEmailEnvVarEntries(nodeData);
   }
 
   if (nodeType === "kafka") {

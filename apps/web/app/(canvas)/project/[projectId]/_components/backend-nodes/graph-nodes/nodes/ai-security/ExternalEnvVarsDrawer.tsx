@@ -19,7 +19,10 @@ import type { EnvVarTemplate } from "@workspace/canvas";
 import { generateId } from "../../common";
 import { toast } from "sonner";
 import {
+  buildEmailEnvVarEntries,
   buildPaymentsEnvVarEntries,
+  findEmailNodesForService,
+  findEmailNodesForWebApp,
   findPaymentsNodesForWebApp,
   getDefaultNodeEnvVars,
 } from "@workspace/canvas";
@@ -70,6 +73,37 @@ export function getFallbackEnvVarValue(node: BackendNode | null | undefined, var
   if (node.type === "payments") {
     const testModeKey = cleanEnvVarName(node.data.testModeEnv || "CREEM_TEST_MODE");
     if (name === testModeKey) return "true";
+  }
+
+  if (node.type === "email") {
+    const fromKey = cleanEnvVarName(node.data.fromEmailEnv || "EMAIL_FROM");
+    const domainKey = cleanEnvVarName(
+      node.data.mailboxConfig?.receivingDomainEnv || "RESEND_RECEIVING_DOMAIN",
+    );
+    if (name === fromKey) return node.data.defaultFromEmail || "";
+    if (name === domainKey) return node.data.mailboxConfig?.receivingDomain || "";
+  }
+
+  if (node.type === "service" || node.type === "webApp") {
+    try {
+      const store = useBackendCanvasStore.getState();
+      const emailNodes =
+        node.type === "service"
+          ? findEmailNodesForService(node, store.nodes, store.edges, store.endpoints)
+          : findEmailNodesForWebApp(node, store.nodes, store.edges);
+      for (const em of emailNodes) {
+        const fromKey = cleanEnvVarName(em.data?.fromEmailEnv || "EMAIL_FROM");
+        const domainKey = cleanEnvVarName(
+          em.data?.mailboxConfig?.receivingDomainEnv || "RESEND_RECEIVING_DOMAIN",
+        );
+        if (name === fromKey && em.data?.defaultFromEmail) {
+          return em.data.defaultFromEmail;
+        }
+        if (name === domainKey && em.data?.mailboxConfig?.receivingDomain) {
+          return em.data.mailboxConfig.receivingDomain;
+        }
+      }
+    } catch {}
   }
 
   if (node.type === "webApp") {
@@ -422,38 +456,76 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
           (v: { name?: string }) => v.name === "BETTER_AUTH_SECRET",
         );
 
+        let nextVars = currentVars;
+        let changed = false;
+
         if (
           requiresBetterAuthSecret &&
           !hasAuthSecret &&
           !dismissedAutoVarsRef.current.has("BETTER_AUTH_SECRET")
         ) {
-          updateNode(nodeId, {
-            data: {
-              ...node.data,
-              envVars: [
-                ...currentVars,
-                {
-                  id: "srv-better-auth-secret",
-                  name: "BETTER_AUTH_SECRET",
-                  description: "Better Auth secret key for HS256 JWT verification",
-                },
-              ],
+          nextVars = [
+            ...nextVars,
+            {
+              id: "srv-better-auth-secret",
+              name: "BETTER_AUTH_SECRET",
+              description: "Better Auth secret key for HS256 JWT verification",
             },
-          });
+          ];
+          changed = true;
         } else if (!requiresBetterAuthSecret && hasAuthSecret) {
-          const filtered = currentVars.filter(
+          const filtered = nextVars.filter(
             (v: { id?: string; name?: string }) =>
               !(v.id === "srv-better-auth-secret" && v.name === "BETTER_AUTH_SECRET"),
           );
-          if (filtered.length !== currentVars.length) {
+          if (filtered.length !== nextVars.length) {
             dismissedAutoVarsRef.current.delete("BETTER_AUTH_SECRET");
-            updateNode(nodeId, {
-              data: {
-                ...node.data,
-                envVars: filtered,
-              },
-            });
+            nextVars = filtered;
+            changed = true;
           }
+        }
+
+        const connectedEmailNodes = findEmailNodesForService(
+          node,
+          allNodes,
+          allEdges,
+          allEndpoints,
+        );
+        if (connectedEmailNodes.length > 0) {
+          const existingNames = new Set(
+            nextVars.map((v: { name?: string }) => v.name || ""),
+          );
+          for (const emNode of connectedEmailNodes) {
+            const emailVars = buildEmailEnvVarEntries({
+              apiKeyEnv: emNode.data?.apiKeyEnv,
+              fromEmailEnv: emNode.data?.fromEmailEnv,
+              webhookSecretEnv: emNode.data?.webhookSecretEnv,
+              receivingDomainEnv: emNode.data?.mailboxConfig?.receivingDomainEnv,
+            });
+            for (const ev of emailVars) {
+              if (!existingNames.has(ev.name) && !dismissedAutoVarsRef.current.has(ev.name)) {
+                nextVars = [
+                  ...nextVars,
+                  {
+                    id: `${ev.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                    name: ev.name,
+                    description: ev.description,
+                  },
+                ];
+                existingNames.add(ev.name);
+                changed = true;
+              }
+            }
+          }
+        }
+
+        if (changed) {
+          updateNode(nodeId, {
+            data: {
+              ...node.data,
+              envVars: nextVars,
+            },
+          });
         }
       } else if (node.type === "webApp") {
         const allCanvasNodes = useBackendCanvasStore.getState().nodes;
@@ -566,6 +638,30 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
                 description: pv.description,
               });
               existingNames.add(pv.name);
+            }
+          });
+        });
+
+        const connectedEmailNodes = findEmailNodesForWebApp(
+          node,
+          allCanvasNodes,
+          allCanvasEdges,
+        );
+        connectedEmailNodes.forEach((emNode) => {
+          const emailVars = buildEmailEnvVarEntries({
+            apiKeyEnv: emNode.data?.apiKeyEnv,
+            fromEmailEnv: emNode.data?.fromEmailEnv,
+            webhookSecretEnv: emNode.data?.webhookSecretEnv,
+            receivingDomainEnv: emNode.data?.mailboxConfig?.receivingDomainEnv,
+          });
+          emailVars.forEach((ev) => {
+            if (!existingNames.has(ev.name) && !dismissedAutoVarsRef.current.has(ev.name)) {
+              serviceVarsToAdd.push({
+                id: `${ev.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                name: ev.name,
+                description: ev.description,
+              });
+              existingNames.add(ev.name);
             }
           });
         });

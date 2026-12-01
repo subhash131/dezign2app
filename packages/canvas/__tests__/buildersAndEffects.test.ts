@@ -33,6 +33,8 @@ import {
   entityDataSchema,
   externalDataSchema,
   findAndRemoveOrphanedGraphEdges,
+  findServicesForEmailNode,
+  findWebAppsForEmailNode,
   getCreemWebhookInputFields,
   getEmailTemplateOutHandle,
   getEmailWebhookOutHandle,
@@ -43,6 +45,7 @@ import {
   getSectionStateInHandle,
   getStateStoreFieldOutHandle,
   getWebPageActionOutHandle,
+  validateEmailAddressInput,
   hookNodeDataSchema,
   hookRefDataSchema,
   kafkaDataSchema,
@@ -614,5 +617,177 @@ describe("@workspace/canvas builders & effects", () => {
         "CREEM_TEST_MODE",
       ]),
     );
+  });
+
+  it("propagates Resend email env vars onto connected Service, Auth, and WebApp nodes", () => {
+    const emailNode = {
+      id: "email-1",
+      type: "email",
+      position: { x: 0, y: 0 },
+      data: {
+        ...buildEmailData({
+          label: "Resend Mail",
+        }),
+        apiKeyEnv: "CUSTOM_RESEND_KEY",
+        fromEmailEnv: "CUSTOM_EMAIL_FROM",
+        webhookSecretEnv: "CUSTOM_RESEND_WHSEC",
+        receivingDomainEnv: "CUSTOM_RECEIVING_DOMAIN",
+      },
+    };
+    const serviceNode = {
+      id: "srv-1",
+      type: "service",
+      position: { x: 250, y: 0 },
+      data: { label: "Notifications Service", envVars: [] },
+    };
+    const authNode = {
+      id: "auth-1",
+      type: "auth",
+      position: { x: 200, y: 120 },
+      data: { label: "Auth Server" },
+    };
+    const webAppNode = {
+      id: "web-1",
+      type: "webApp",
+      position: { x: 450, y: 120 },
+      data: { label: "SaaS App", envVars: [] },
+    };
+
+    const templateId = (emailNode.data.templates as Array<{ id: string }>)[0]!.id;
+    const srvEndpointId = "ep-send";
+
+    // 1. Email template -> Service endpoint adds email_send step and Resend env vars
+    const srvRes = resolveConnectionSideEffects({
+      nodes: [emailNode, serviceNode],
+      edges: [],
+      endpoints: [
+        {
+          id: srvEndpointId,
+          nodeId: "srv-1",
+          name: "/notify",
+          type: "POST",
+          pipelineSteps: [],
+        },
+      ],
+      sourceNode: emailNode,
+      targetNode: serviceNode,
+      sourceHandle: getEmailTemplateOutHandle(templateId),
+      targetHandle: `endpoint-in-${srvEndpointId}`,
+    });
+    expect(srvRes.valid).toBe(true);
+    const srvPatch = srvRes.nodePatches.find((p) => p.nodeId === "srv-1");
+    const srvEnvNames = ((srvPatch?.dataPatch.envVars as Array<{ name: string }>) || []).map(
+      (v) => v.name,
+    );
+    expect(srvEnvNames).toEqual(
+      expect.arrayContaining([
+        "CUSTOM_RESEND_KEY",
+        "CUSTOM_EMAIL_FROM",
+        "CUSTOM_RESEND_WHSEC",
+      ]),
+    );
+
+    // 2. Email -> Auth propagates Resend env vars onto WebApp wired to Auth
+    const existingAuthWebEdge = {
+      id: "e-auth-web",
+      source: "auth-1",
+      target: "web-1",
+      sourceHandle: "auth-out",
+      targetHandle: "auth-in",
+    };
+    const viaAuthRes = resolveConnectionSideEffects({
+      nodes: [
+        emailNode,
+        authNode,
+        { ...webAppNode, data: { ...webAppNode.data, authNodeId: "auth-1" } },
+      ],
+      edges: [existingAuthWebEdge],
+      sourceNode: emailNode,
+      targetNode: authNode,
+      sourceHandle: "injects-plugin-out",
+      targetHandle: "email-plugin-in",
+    });
+    expect(viaAuthRes.valid).toBe(true);
+    expect(
+      viaAuthRes.nodePatches.find((p) => p.nodeId === "auth-1")?.dataPatch.emailPlugin,
+    ).toBeTruthy();
+    const webEnvViaAuth = (
+      (viaAuthRes.nodePatches.find((p) => p.nodeId === "web-1")?.dataPatch.envVars as Array<{
+        name: string;
+      }>) || []
+    ).map((v) => v.name);
+    expect(webEnvViaAuth).toEqual(
+      expect.arrayContaining([
+        "CUSTOM_RESEND_KEY",
+        "CUSTOM_EMAIL_FROM",
+        "CUSTOM_RESEND_WHSEC",
+      ]),
+    );
+
+    // 3. Discovery helpers find connected service (via step or edge) and webApp (via auth)
+    const edges = [
+      existingAuthWebEdge,
+      {
+        id: "e-email-auth",
+        source: "email-1",
+        target: "auth-1",
+        sourceHandle: "injects-plugin-out",
+        targetHandle: "email-plugin-in",
+      },
+    ];
+    const discoveredWebApps = findWebAppsForEmailNode(
+      "email-1",
+      [emailNode, authNode, webAppNode],
+      edges,
+    );
+    expect(discoveredWebApps.map((w) => w.id)).toEqual(["web-1"]);
+
+    const discoveredServices = findServicesForEmailNode(
+      "email-1",
+      [emailNode, serviceNode],
+      [],
+      [
+        {
+          nodeId: "srv-1",
+          pipelineSteps: [{ type: "email_send", emailNodeId: "email-1", enabled: true }],
+        },
+      ],
+    );
+    expect(discoveredServices.map((s) => s.id)).toEqual(["srv-1"]);
+  });
+
+  it("validates single and semicolon-separated email address inputs", () => {
+    // Valid single sender formats
+    expect(validateEmailAddressInput("noreply@acme.com").valid).toBe(true);
+    expect(validateEmailAddressInput("Acme <noreply@acme.com>").valid).toBe(true);
+    expect(validateEmailAddressInput('"Acme, Inc." <noreply@acme.com>').valid).toBe(true);
+    expect(validateEmailAddressInput("{{fromEmail}}").valid).toBe(true);
+    expect(validateEmailAddressInput("").valid).toBe(true);
+
+    // Invalid single sender formats
+    expect(validateEmailAddressInput("not-an-email").valid).toBe(false);
+    expect(validateEmailAddressInput("a@b.com; c@d.com", { allowMultiple: false }).valid).toBe(false);
+    expect(validateEmailAddressInput("a@b.com, c@d.com", { allowMultiple: false }).valid).toBe(false);
+    expect(validateEmailAddressInput("{{fromEmail}}", { allowTemplateVars: false }).valid).toBe(false);
+    expect(validateEmailAddressInput("{{broken").valid).toBe(false);
+
+    // Valid multiple semicolon-separated recipients
+    const multiOk = validateEmailAddressInput(
+      "ops@acme.com; Support <support@acme.com>; {{cc}}",
+      { allowMultiple: true },
+    );
+    expect(multiOk.valid).toBe(true);
+    expect(multiOk.addresses).toEqual([
+      "ops@acme.com",
+      "Support <support@acme.com>",
+      "{{cc}}",
+    ]);
+    expect(validateEmailAddressInput("ops@acme.com;", { allowMultiple: true }).valid).toBe(true);
+
+    // Invalid multiple recipient formats
+    expect(validateEmailAddressInput("ops@acme.com, lead@acme.com", { allowMultiple: true }).valid).toBe(false);
+    expect(validateEmailAddressInput("ops@acme.com;;lead@acme.com", { allowMultiple: true }).valid).toBe(false);
+    expect(validateEmailAddressInput("; ops@acme.com", { allowMultiple: true }).valid).toBe(false);
+    expect(validateEmailAddressInput("ops@acme.com; bad-addr", { allowMultiple: true }).valid).toBe(false);
   });
 });

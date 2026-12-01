@@ -19,6 +19,7 @@
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { isServiceConnectedToStorage, toBucketKey } from "../storage/utils";
 import {
+  findEmailNodesForWebApp,
   findPaymentsNodesForWebApp,
   getDefaultNodeEnvVars,
   EndpointLike,
@@ -306,6 +307,21 @@ function resolveEnvValue(name: string, packageNode?: BackendNode): string {
     }
     if ((name === fileKey || name === "DATABASE_PATH" || name === "DB_FILE_PATH") && packageNode.data?.dbFilePath) {
       return packageNode.data.dbFilePath;
+    }
+  }
+
+  if (packageNode?.type === "email") {
+    const fromKey = packageNode.data?.fromEmailEnv || "EMAIL_FROM";
+    const domainKey =
+      packageNode.data?.mailboxConfig?.receivingDomainEnv ||
+      packageNode.data?.receivingDomainEnv ||
+      "RESEND_RECEIVING_DOMAIN";
+
+    if (name === fromKey || name === "EMAIL_FROM") {
+      return packageNode.data?.defaultFromEmail || "Acme <onboarding@resend.dev>";
+    }
+    if (name === domainKey || name === "RESEND_RECEIVING_DOMAIN") {
+      return packageNode.data?.mailboxConfig?.receivingDomain || "inbox.resend.app";
     }
   }
 
@@ -704,7 +720,7 @@ export function getDetectedPackageEnvVars(
     }
   });
 
-  // E.2 Connected Payments nodes for webApp (direct edge, paymentsNodeId, or via connected AuthNode)
+  // E.2 Connected Payments & Email nodes for webApp (direct edge, explicit ID, or via connected AuthNode)
   if (appNode.type === "webApp") {
     const connectedPayments = findPaymentsNodesForWebApp(appNode, allNodes, allEdges);
     connectedPayments.forEach((payNode) => {
@@ -712,6 +728,39 @@ export function getDetectedPackageEnvVars(
         collectFromPackageNode(payNode);
       }
     });
+
+    const connectedEmails = findEmailNodesForWebApp(appNode, allNodes, allEdges);
+    connectedEmails.forEach((emailNode) => {
+      if (!seenPackageNodeIds.has(emailNode.id)) {
+        collectFromPackageNode(emailNode);
+      }
+    });
+  }
+
+  // E.3 Connected Email nodes via email_send pipeline steps on services/serverless/workers
+  if (
+    appNode.type === "service" ||
+    appNode.type === "serverless" ||
+    appNode.type === "worker"
+  ) {
+    const serviceEndpoints =
+      allEndpoints?.filter((e) => e.nodeId === appNode.id) ||
+      appNode.data?.endpoints ||
+      [];
+    const emailNodes = allNodes.filter((n) => n.type === "email");
+    for (const ep of serviceEndpoints) {
+      for (const step of ep.pipelineSteps || []) {
+        if (step.type === "email_send" && step.enabled !== false) {
+          const targetId = step.emailNodeId || step.databaseId;
+          const matchedEmail = targetId
+            ? emailNodes.find((em) => em.id === targetId)
+            : emailNodes[0];
+          if (matchedEmail && !seenPackageNodeIds.has(matchedEmail.id)) {
+            collectFromPackageNode(matchedEmail);
+          }
+        }
+      }
+    }
   }
 
   return detected;
@@ -798,13 +847,20 @@ export function collectEnvSections(
     }
   });
 
-  // For connected LangGraph agents on services or connected Payments nodes on webApps,
+  // For connected LangGraph/Email nodes on services or connected Payments/Email nodes on webApps,
   // automatically include their detected variables into packageSectionsMap so dev runtime has the required keys.
-  if (appNode.type === "service" || appNode.type === "webApp") {
+  if (
+    appNode.type === "service" ||
+    appNode.type === "serverless" ||
+    appNode.type === "worker" ||
+    appNode.type === "webApp"
+  ) {
     detectedVars.forEach((d) => {
       const shouldAutoInclude =
-        (appNode.type === "service" && d.sourceNodeType === "langgraph") ||
-        (appNode.type === "webApp" && d.sourceNodeType === "payments");
+        ((appNode.type === "service" || appNode.type === "serverless" || appNode.type === "worker") &&
+          (d.sourceNodeType === "langgraph" || d.sourceNodeType === "email")) ||
+        (appNode.type === "webApp" &&
+          (d.sourceNodeType === "payments" || d.sourceNodeType === "email"));
       if (shouldAutoInclude && !ownVarNames.has(d.name)) {
         const heading = sectionHeadingForNodeType(d.sourceNodeType);
         const subheading = d.sourceNodeLabel

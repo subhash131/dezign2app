@@ -229,6 +229,7 @@ export interface CanvasWebAppNodeData {
   authMode?: "none" | "connected_auth_node" | "custom_jwt" | "better_auth";
   authNodeId?: string;
   paymentsNodeId?: string;
+  emailNodeId?: string;
   defaultLoginRoute?: string;
   corsOrigins?: string;
   showNav?: boolean;
