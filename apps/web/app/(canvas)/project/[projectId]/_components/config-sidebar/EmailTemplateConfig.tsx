@@ -17,6 +17,7 @@ import {
 } from "@workspace/ui/components/select";
 import {
   extractEmailTemplateVariables,
+  validateEmailAddressInput,
   type EmailTemplateConfig as EmailTemplateItem,
   type EmailTemplateVariable,
 } from "@workspace/canvas";
@@ -272,6 +273,7 @@ export const EmailTemplateConfig = ({
     label: string;
     inlinePlaceholder: string;
     suggestedVar: string;
+    allowMultiple: boolean;
     ref: React.RefObject<HTMLInputElement | null>;
   }
 
@@ -280,6 +282,7 @@ export const EmailTemplateConfig = ({
     label: "Sender Email (From)",
     inlinePlaceholder: defaultFromEmail || "Uses Email node default",
     suggestedVar: "fromEmail",
+    allowMultiple: false,
     ref: fromRef,
   };
 
@@ -289,6 +292,7 @@ export const EmailTemplateConfig = ({
       label: "Send To (To)",
       inlinePlaceholder: "user@example.com; team@example.com",
       suggestedVar: "email",
+      allowMultiple: true,
       ref: toRef,
     },
     {
@@ -296,6 +300,7 @@ export const EmailTemplateConfig = ({
       label: "CC",
       inlinePlaceholder: "ops@acme.com; lead@acme.com",
       suggestedVar: "cc",
+      allowMultiple: true,
       ref: ccRef,
     },
     {
@@ -303,6 +308,7 @@ export const EmailTemplateConfig = ({
       label: "BCC",
       inlinePlaceholder: "archive@acme.com; audit@acme.com",
       suggestedVar: "bcc",
+      allowMultiple: true,
       ref: bccRef,
     },
     {
@@ -310,6 +316,7 @@ export const EmailTemplateConfig = ({
       label: "Reply-To",
       inlinePlaceholder: "support@acme.com",
       suggestedVar: "replyTo",
+      allowMultiple: true,
       ref: replyToRef,
     },
   ];
@@ -369,6 +376,13 @@ export const EmailTemplateConfig = ({
     const boundVar = extractSingleTemplateVar(currentVal);
     const selectableVars = variables.filter((v) => v.name);
     const hasSuggested = selectableVars.some((v) => v.name === field.suggestedVar);
+    const inlineValidation =
+      mode === "inline"
+        ? validateEmailAddressInput(currentVal, {
+            allowMultiple: field.allowMultiple,
+            allowTemplateVars: true,
+          })
+        : { valid: true, addresses: [] };
 
     return (
       <div key={field.key} className="flex flex-col gap-1">
@@ -436,15 +450,26 @@ export const EmailTemplateConfig = ({
             </SelectContent>
           </Select>
         ) : (
-          <LocalInput
-            ref={field.ref}
-            debounceMs={600}
-            className="h-8 text-xs font-mono"
-            placeholder={field.inlinePlaceholder}
-            value={currentVal}
-            onFocus={() => setActiveField(field.key)}
-            onChange={(e) => updateTemplate({ [field.key]: e.target.value })}
-          />
+          <>
+            <LocalInput
+              ref={field.ref}
+              debounceMs={600}
+              className={`h-8 text-xs font-mono ${
+                !inlineValidation.valid
+                  ? "border-destructive focus-visible:ring-destructive"
+                  : ""
+              }`}
+              placeholder={field.inlinePlaceholder}
+              value={currentVal}
+              onFocus={() => setActiveField(field.key)}
+              onChange={(e) => updateTemplate({ [field.key]: e.target.value })}
+            />
+            {!inlineValidation.valid && inlineValidation.error && (
+              <p className="text-[10px] text-destructive leading-tight">
+                {inlineValidation.error}
+              </p>
+            )}
+          </>
         )}
       </div>
     );

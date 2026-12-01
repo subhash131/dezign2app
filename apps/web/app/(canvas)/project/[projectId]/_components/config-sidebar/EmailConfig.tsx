@@ -54,6 +54,7 @@ import {
   mergeEnvVarEntries,
   resolveBetterAuthTableColumns,
   toFolderName,
+  validateEmailAddressInput,
 } from "@workspace/canvas";
 import { ResendConnectionCard } from "./email-config/ResendConnectionCard";
 
@@ -486,21 +487,59 @@ export const EmailConfig = ({
           </div>
           <div className="flex flex-col gap-1 col-span-2">
             <Label className="text-[10px] text-muted-foreground">Default From Address</Label>
-            <Input
-              className="h-8 text-xs font-mono"
-              placeholder="Acme <onboarding@resend.dev>"
-              value={data.defaultFromEmail || ""}
-              onChange={(e) => updateData({ defaultFromEmail: e.target.value })}
-            />
+            {(() => {
+              const fromCheck = validateEmailAddressInput(data.defaultFromEmail, {
+                allowMultiple: false,
+                allowTemplateVars: false,
+              });
+              return (
+                <>
+                  <Input
+                    className={`h-8 text-xs font-mono ${
+                      !fromCheck.valid
+                        ? "border-destructive focus-visible:ring-destructive"
+                        : ""
+                    }`}
+                    placeholder="Acme <onboarding@resend.dev>"
+                    value={data.defaultFromEmail || ""}
+                    onChange={(e) => updateData({ defaultFromEmail: e.target.value })}
+                  />
+                  {!fromCheck.valid && fromCheck.error && (
+                    <p className="text-[10px] text-destructive leading-tight">
+                      {fromCheck.error}
+                    </p>
+                  )}
+                </>
+              );
+            })()}
           </div>
           <div className="flex flex-col gap-1">
             <Label className="text-[10px] text-muted-foreground">Default Reply-To</Label>
-            <Input
-              className="h-8 text-xs font-mono"
-              placeholder="support@yourdomain.com"
-              value={data.replyTo || ""}
-              onChange={(e) => updateData({ replyTo: e.target.value })}
-            />
+            {(() => {
+              const replyToCheck = validateEmailAddressInput(data.replyTo, {
+                allowMultiple: true,
+                allowTemplateVars: false,
+              });
+              return (
+                <>
+                  <Input
+                    className={`h-8 text-xs font-mono ${
+                      !replyToCheck.valid
+                        ? "border-destructive focus-visible:ring-destructive"
+                        : ""
+                    }`}
+                    placeholder="support@yourdomain.com"
+                    value={data.replyTo || ""}
+                    onChange={(e) => updateData({ replyTo: e.target.value })}
+                  />
+                  {!replyToCheck.valid && replyToCheck.error && (
+                    <p className="text-[10px] text-destructive leading-tight">
+                      {replyToCheck.error}
+                    </p>
+                  )}
+                </>
+              );
+            })()}
           </div>
           <div className="flex flex-col gap-1">
             <Label className="text-[10px] text-muted-foreground">Webhook Secret Env Var</Label>

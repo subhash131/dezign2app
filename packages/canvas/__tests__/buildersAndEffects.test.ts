@@ -45,6 +45,7 @@ import {
   getSectionStateInHandle,
   getStateStoreFieldOutHandle,
   getWebPageActionOutHandle,
+  validateEmailAddressInput,
   hookNodeDataSchema,
   hookRefDataSchema,
   kafkaDataSchema,
@@ -753,5 +754,40 @@ describe("@workspace/canvas builders & effects", () => {
       ],
     );
     expect(discoveredServices.map((s) => s.id)).toEqual(["srv-1"]);
+  });
+
+  it("validates single and semicolon-separated email address inputs", () => {
+    // Valid single sender formats
+    expect(validateEmailAddressInput("noreply@acme.com").valid).toBe(true);
+    expect(validateEmailAddressInput("Acme <noreply@acme.com>").valid).toBe(true);
+    expect(validateEmailAddressInput('"Acme, Inc." <noreply@acme.com>').valid).toBe(true);
+    expect(validateEmailAddressInput("{{fromEmail}}").valid).toBe(true);
+    expect(validateEmailAddressInput("").valid).toBe(true);
+
+    // Invalid single sender formats
+    expect(validateEmailAddressInput("not-an-email").valid).toBe(false);
+    expect(validateEmailAddressInput("a@b.com; c@d.com", { allowMultiple: false }).valid).toBe(false);
+    expect(validateEmailAddressInput("a@b.com, c@d.com", { allowMultiple: false }).valid).toBe(false);
+    expect(validateEmailAddressInput("{{fromEmail}}", { allowTemplateVars: false }).valid).toBe(false);
+    expect(validateEmailAddressInput("{{broken").valid).toBe(false);
+
+    // Valid multiple semicolon-separated recipients
+    const multiOk = validateEmailAddressInput(
+      "ops@acme.com; Support <support@acme.com>; {{cc}}",
+      { allowMultiple: true },
+    );
+    expect(multiOk.valid).toBe(true);
+    expect(multiOk.addresses).toEqual([
+      "ops@acme.com",
+      "Support <support@acme.com>",
+      "{{cc}}",
+    ]);
+    expect(validateEmailAddressInput("ops@acme.com;", { allowMultiple: true }).valid).toBe(true);
+
+    // Invalid multiple recipient formats
+    expect(validateEmailAddressInput("ops@acme.com, lead@acme.com", { allowMultiple: true }).valid).toBe(false);
+    expect(validateEmailAddressInput("ops@acme.com;;lead@acme.com", { allowMultiple: true }).valid).toBe(false);
+    expect(validateEmailAddressInput("; ops@acme.com", { allowMultiple: true }).valid).toBe(false);
+    expect(validateEmailAddressInput("ops@acme.com; bad-addr", { allowMultiple: true }).valid).toBe(false);
   });
 });

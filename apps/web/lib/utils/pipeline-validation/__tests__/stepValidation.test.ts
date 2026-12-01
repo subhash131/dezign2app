@@ -867,6 +867,33 @@ describe("pipeline-validation: isStepInputUnconfigured for email_send", () => {
     expect(isStepInputUnconfigured(step, [emailNode], signupEndpoint)).toBe(true);
     expect(isStepInputUnconfigured(step, [], signupEndpoint)).toBe(true);
   });
+
+  it("flags invalid inline email addresses and comma-separated recipient lists", () => {
+    const stepInvalidInline: PipelineStepDraft = {
+      id: "step-email-bad-inline",
+      name: "Send welcome",
+      type: "email_send",
+      enabled: true,
+      emailNodeId: "email-1",
+      emailTemplateId: "tpl-welcome",
+      inputBindings: [
+        { argName: "email", source: { kind: "inline", value: "a@b.com, c@d.com" } },
+        { argName: "appName", source: { kind: "inline", value: "Dezign2App" } },
+      ],
+    };
+
+    const issues = getEmailSendStepValidationIssues(stepInvalidInline, [emailNode], signupEndpoint);
+    expect(issues.some((i) => i.includes("Use ';' instead of ','"))).toBe(true);
+
+    const stepValidSemicolon: PipelineStepDraft = {
+      ...stepInvalidInline,
+      inputBindings: [
+        { argName: "email", source: { kind: "inline", value: "a@b.com; c@d.com" } },
+        { argName: "appName", source: { kind: "inline", value: "Dezign2App" } },
+      ],
+    };
+    expect(getEmailSendStepValidationIssues(stepValidSemicolon, [emailNode], signupEndpoint)).toEqual([]);
+  });
 });
 
 

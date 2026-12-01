@@ -132,13 +132,19 @@ export function buildEmailEnvVarEntries(
   nodeData?: Pick<
     NodeEnvDataConfig,
     "apiKeyEnv" | "fromEmailEnv" | "webhookSecretEnv" | "receivingDomainEnv"
-  >,
+  > & {
+    mailboxConfig?: { receivingDomainEnv?: string };
+  },
 ): EnvVarTemplate[] {
+  const receivingDomainEnv =
+    nodeData?.mailboxConfig?.receivingDomainEnv ||
+    nodeData?.receivingDomainEnv ||
+    "RESEND_RECEIVING_DOMAIN";
   return [
     { id: "email-api-key", name: nodeData?.apiKeyEnv || "RESEND_API_KEY", description: "Resend API key for outbound & inbound emails" },
     { id: "email-from", name: nodeData?.fromEmailEnv || "EMAIL_FROM", description: "Default verified sender email address" },
     { id: "email-webhook-secret", name: nodeData?.webhookSecretEnv || "RESEND_WEBHOOK_SECRET", description: "Resend Svix webhook signing secret (whsec_...)" },
-    { id: "email-receiving-domain", name: nodeData?.receivingDomainEnv || "RESEND_RECEIVING_DOMAIN", description: "Resend inbound receiving domain" },
+    { id: "email-receiving-domain", name: receivingDomainEnv, description: "Resend inbound receiving domain" },
   ];
 }
 
@@ -408,6 +414,54 @@ export function findServicesForEmailNode<T extends EnvGraphNodeLike>(
       ),
     );
   });
+}
+
+/**
+ * Finds all EmailNodes connected to a Service, Serverless, Worker, or LangGraph node
+ * via a canvas edge or an `email_send` pipeline step.
+ */
+export function findEmailNodesForService<T extends EnvGraphNodeLike>(
+  serviceNode: T | undefined | null,
+  allNodes: readonly T[],
+  allEdges: readonly EnvGraphEdgeLike[],
+  allEndpoints?: ReadonlyArray<{
+    nodeId?: string;
+    pipelineSteps?: ReadonlyArray<{
+      type?: string;
+      emailNodeId?: string;
+      databaseId?: string;
+      enabled?: boolean;
+    }>;
+  }>,
+): T[] {
+  if (!serviceNode) return [];
+  const emailNodes = allNodes.filter((n) => n.type === "email");
+  if (emailNodes.length === 0) return [];
+
+  const matchedIds = new Set<string>();
+  for (const em of emailNodes) {
+    if (hasEdgeBetween(serviceNode.id, em.id, allEdges)) {
+      matchedIds.add(em.id);
+    }
+  }
+
+  const serviceEndpoints =
+    allEndpoints?.filter((ep) => ep.nodeId === serviceNode.id) ||
+    serviceNode.data?.endpoints ||
+    [];
+  for (const ep of serviceEndpoints) {
+    for (const step of ep.pipelineSteps || []) {
+      if (step.type === "email_send" && step.enabled !== false) {
+        const targetId = step.emailNodeId || step.databaseId;
+        const matched = targetId
+          ? emailNodes.find((em) => em.id === targetId)
+          : emailNodes[0];
+        if (matched) matchedIds.add(matched.id);
+      }
+    }
+  }
+
+  return emailNodes.filter((em) => matchedIds.has(em.id));
 }
 
 /**

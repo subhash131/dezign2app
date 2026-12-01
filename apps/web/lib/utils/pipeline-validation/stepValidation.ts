@@ -11,7 +11,10 @@ import {
 } from "@/types/canvas";
 import { PipelineStepDraft } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/types";
 import { parseSchemaJson, toVarName } from "@/lib/compiler/utils";
-import { extractEmailTemplateVariables } from "@workspace/canvas";
+import {
+  extractEmailTemplateVariables,
+  validateEmailAddressInput,
+} from "@workspace/canvas";
 
 /**
  * Validates if an argument binding has a properly configured, non-empty source.
@@ -1052,10 +1055,53 @@ export function getEmailSendStepValidationIssues(
     const sourceErr = getEmailBindingEndpointSourceError(b, endpoint);
     if (sourceErr) {
       issues.push(`${b.argName}: ${sourceErr}`);
+      continue;
+    }
+    if (b.source?.kind === "inline" && typeof b.source.value === "string") {
+      const normArg = b.argName.trim().toLowerCase();
+      if (
+        normArg === "from" ||
+        normArg === "fromemail" ||
+        normArg === "to" ||
+        normArg === "cc" ||
+        normArg === "bcc" ||
+        normArg === "replyto" ||
+        normArg === "email"
+      ) {
+        const allowMultiple = normArg !== "from" && normArg !== "fromemail";
+        const addrCheck = validateEmailAddressInput(b.source.value, {
+          allowMultiple,
+          allowTemplateVars: false,
+        });
+        if (!addrCheck.valid && addrCheck.error) {
+          issues.push(`${b.argName}: ${addrCheck.error}`);
+        }
+      }
     }
   }
 
   if (matchedTpl) {
+    const headerChecks: Array<{
+      label: string;
+      val: string | undefined;
+      allowMultiple: boolean;
+    }> = [
+      { label: "Sender Email (From)", val: matchedTpl.from, allowMultiple: false },
+      { label: "Send To (To)", val: matchedTpl.to, allowMultiple: true },
+      { label: "CC", val: matchedTpl.cc, allowMultiple: true },
+      { label: "BCC", val: matchedTpl.bcc, allowMultiple: true },
+      { label: "Reply-To", val: matchedTpl.replyTo, allowMultiple: true },
+    ];
+    for (const hc of headerChecks) {
+      const res = validateEmailAddressInput(hc.val, {
+        allowMultiple: hc.allowMultiple,
+        allowTemplateVars: true,
+      });
+      if (!res.valid && res.error) {
+        issues.push(`Template "${matchedTpl.name}" ${hc.label}: ${res.error}`);
+      }
+    }
+
     const tplVars = extractEmailTemplateVariables(matchedTpl);
     const allowedNormArgs = new Set<string>(EMAIL_ENVELOPE_OVERRIDE_ARGS);
     if (step.emailMode === "reply") {
