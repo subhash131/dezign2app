@@ -395,5 +395,70 @@ describe("backendCanvasStore - edgeSlice modularization & handlers", () => {
         column: "id",
       });
     });
+
+    it("wires Email template right handle to Service endpoint and auto-creates email_send step", () => {
+      const store = useBackendCanvasStore.getState();
+
+      const emailNode: BackendNode = {
+        id: "email-1",
+        type: "email",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a0",
+        data: {
+          label: "Email",
+          provider: "resend",
+          templates: [
+            {
+              id: "tpl-welcome",
+              name: "welcome",
+              subject: "Welcome!",
+              mode: "html",
+              html: "<h1>Welcome</h1>",
+            },
+          ],
+        },
+      };
+
+      const serviceNode: BackendNode = {
+        id: "srv-1",
+        type: "service",
+        position: { x: 400, y: 0 },
+        fractionalIndex: "a1",
+        data: { label: "Users" },
+      };
+
+      const endpoint = {
+        id: "ep-signup",
+        nodeId: "srv-1",
+        name: "/signup",
+        type: "POST" as const,
+        pipelineSteps: [],
+      };
+
+      store.setNodesAndEdges([emailNode, serviceNode], [], [endpoint], [], [], "proj-edge-test");
+
+      useBackendCanvasStore.getState().onConnect({
+        source: "email-1",
+        target: "srv-1",
+        sourceHandle: "email-out-template-tpl-welcome",
+        targetHandle: "endpoint-in-ep-signup",
+      });
+
+      const state = useBackendCanvasStore.getState();
+      const createdEdge = state.edges.find(
+        (e) =>
+          e.source === "email-1" &&
+          e.target === "srv-1" &&
+          e.sourceHandle === "email-out-template-tpl-welcome",
+      );
+      expect(createdEdge).toBeDefined();
+      expect(createdEdge?.data?.emailTemplateId).toBe("tpl-welcome");
+
+      const updatedEp = state.endpoints.find((ep) => ep.id === "ep-signup");
+      expect(updatedEp?.pipelineSteps).toHaveLength(1);
+      expect(updatedEp?.pipelineSteps?.[0]?.type).toBe("email_send");
+      expect(updatedEp?.pipelineSteps?.[0]?.emailNodeId).toBe("email-1");
+      expect(updatedEp?.pipelineSteps?.[0]?.emailTemplateId).toBe("tpl-welcome");
+    });
   });
 });

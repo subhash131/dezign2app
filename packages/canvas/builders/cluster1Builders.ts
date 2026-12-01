@@ -1,4 +1,8 @@
 import { getDefaultNodeEnvVars } from "../constants/envVars";
+import {
+  DEFAULT_EMAIL_PROVIDER,
+  extractEmailTemplateVariables,
+} from "../constants/email";
 import { getWebAppZoneHandleId } from "../handles";
 import { generateCanvasId, toFolderName } from "../naming";
 import { parseRouteWithQueryParams } from "../utils";
@@ -385,6 +389,7 @@ export function buildPaymentsData(input: {
 export function buildEmailData(input: {
   label?: string;
   description?: string;
+  provider?: string;
   defaultFromEmail?: string;
   replyTo?: string;
   receivingDomain?: string;
@@ -408,18 +413,24 @@ export function buildEmailData(input: {
   templates?: Array<{
     id?: string;
     name: string;
+    to?: string;
+    cc?: string;
+    bcc?: string;
+    replyTo?: string;
+    from?: string;
     subject: string;
     mode?: "html" | "react";
     html?: string;
     text?: string;
   }>;
 } = {}) {
+  const provider = input.provider || DEFAULT_EMAIL_PROVIDER;
   return {
-    label: input.label || "Resend Email",
+    label: input.label || "Email",
     description:
       input.description ||
-      "Transactional, inbound receiving & mailbox delivery powered by Resend",
-    provider: "resend",
+      "Transactional, inbound receiving & mailbox delivery service",
+    provider,
     apiKeyEnv: "RESEND_API_KEY",
     fromEmailEnv: "EMAIL_FROM",
     webhookSecretEnv: "RESEND_WEBHOOK_SECRET",
@@ -459,27 +470,45 @@ export function buildEmailData(input: {
         ? input.templates.map((t, i) => ({
             id: t.id || `tpl-${i + 1}`,
             name: t.name,
+            ...(t.to ? { to: t.to } : {}),
+            ...(t.cc ? { cc: t.cc } : {}),
+            ...(t.bcc ? { bcc: t.bcc } : {}),
+            ...(t.replyTo ? { replyTo: t.replyTo } : {}),
+            ...(t.from ? { from: t.from } : {}),
             subject: t.subject,
             mode: t.mode || ("html" as const),
             ...(t.html ? { html: t.html } : {}),
             ...(t.text ? { text: t.text } : {}),
+            variables: extractEmailTemplateVariables(t),
           }))
         : [
             {
               id: "tpl-welcome",
               name: "welcome",
+              to: "{{email}}",
               subject: "Welcome to {{appName}}",
               mode: "html" as const,
               html: "<h1>Welcome, {{name}}!</h1><p>Thanks for joining us.</p>",
               text: "Welcome, {{name}}! Thanks for joining us.",
+              variables: [
+                { name: "email", type: "string" as const, required: true },
+                { name: "appName", type: "string" as const, required: true, defaultValue: "Acme" },
+                { name: "name", type: "string" as const, required: true },
+              ],
             },
             {
               id: "tpl-notification",
               name: "notification",
+              to: "{{email}}",
               subject: "{{title}}",
               mode: "html" as const,
               html: "<p>{{message}}</p>",
               text: "{{message}}",
+              variables: [
+                { name: "email", type: "string" as const, required: true },
+                { name: "title", type: "string" as const, required: true },
+                { name: "message", type: "string" as const, required: true },
+              ],
             },
           ],
     webhookEvents: [

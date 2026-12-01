@@ -163,11 +163,11 @@ export function prepareNodeForAddition(
     };
   }
 
-  // 3.52 Email (Resend) node default configuration
+  // 3.52 Email node default configuration
   if (nodeWithoutIndex.type === "email") {
     const existingData = nodeWithoutIndex.data;
     const defaults = buildEmailData({
-      label: existingData?.label || "Resend Email",
+      label: existingData?.label || "Email",
     });
     finalNode = {
       ...finalNode,

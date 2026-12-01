@@ -7,10 +7,10 @@ import {
   CANVAS_HANDLE_CLASS,
   CANVAS_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
-} from "@workspace/canvas/constants";
+  type EmailTemplateConfig,
+} from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { NodeHeader } from "../../common";
-import { Textarea } from "@workspace/ui/components/textarea";
+import { NodeHeader, EmailTemplateList, EmailWebhookList, LocalTextarea } from "../../common";
 
 export const EmailNode = ({
   id,
@@ -25,7 +25,7 @@ export const EmailNode = ({
   const updateData = (changes: Partial<BackendNode["data"]>) =>
     updateNode(id, { data: { ...data, ...changes } });
 
-  const templates = data.templates || [];
+  const templates: EmailTemplateConfig[] = data.templates || [];
   const caps = data.capabilities || {};
   const mailboxConfig = data.mailboxConfig || {};
 
@@ -92,8 +92,9 @@ export const EmailNode = ({
       <NodeHeader
         id={id}
         data={data}
+        nodeType="email"
         icon={Mail}
-        title="Email & Mailbox"
+        title="Email"
         colorClass="bg-sky-500/10 text-sky-700 dark:text-sky-400"
         selected={selected}
         rightElement={
@@ -107,7 +108,7 @@ export const EmailNode = ({
               });
             }}
             className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 text-muted-foreground hover:text-foreground transition-all cursor-pointer flex items-center justify-center nodrag"
-            title="Configure Resend Email & Mailbox"
+            title="Configure Email & Mailbox"
           >
             <Settings className="w-3.5 h-3.5" />
           </button>
@@ -116,8 +117,8 @@ export const EmailNode = ({
 
       {/* Info Bar */}
       <div className="px-3 py-1.5 bg-muted/60 border-b flex items-center justify-between gap-2 nodrag text-[10px]">
-        <span className="font-mono font-semibold px-2 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30">
-          Resend
+        <span className="text-muted-foreground font-mono">
+          {caps.receiving !== false ? "Send & Receive" : "Outbound"}
         </span>
         <span className="text-muted-foreground font-mono truncate">
           {templates.length} {templates.length === 1 ? "Template" : "Templates"}
@@ -126,13 +127,21 @@ export const EmailNode = ({
 
       {/* Description */}
       <div className="px-3 py-2 bg-secondary/5 nodrag">
-        <Textarea
+        <LocalTextarea
           className="min-h-[20px] text-xs bg-transparent border-none shadow-none p-1 resize-none focus-visible:ring-0 placeholder:text-muted-foreground/50"
           placeholder="Transactional email, incoming mails & mailbox service..."
           value={data.description || ""}
           onChange={(e) => updateData({ description: e.target.value })}
         />
       </div>
+
+      {/* Section 1: Email Templates (ServiceNode EndpointList style) */}
+      <EmailTemplateList nodeId={id} title="Email Templates" />
+
+      {/* Section 2: Email Webhooks (Per-event triggers wired to endpoints/workers/agents) */}
+      {caps.webhooks !== false && (
+        <EmailWebhookList nodeId={id} title="Email Webhooks" />
+      )}
 
       {/* Inbound Mailbox Indicator */}
       {caps.receiving !== false && (

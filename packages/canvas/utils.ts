@@ -277,7 +277,11 @@ export function classifyHandle(
     return "payments-plugin-in";
   if (id === "email-plugin-in" || id.startsWith("email-plugin-in"))
     return "email-plugin-in";
-  if (id === "email-received-out" || id.startsWith("email-received-out"))
+  if (
+    id === "email-received-out" ||
+    id.startsWith("email-received-out") ||
+    id.startsWith("email-out-webhook-")
+  )
     return "email-received-out";
   if (id === "email-in" || id.startsWith("email-in")) return "email-in";
   if (id === "email-out" || id.startsWith("email-out")) return "email-out";

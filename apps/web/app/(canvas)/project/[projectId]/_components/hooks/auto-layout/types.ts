@@ -83,6 +83,7 @@ export interface NodeHandleData {
   sections?: PageSection[];
   fields?: any[];
   actions?: any[];
+  templates?: Array<{ id?: string; name?: string }>;
 }
 
 export interface DagreNodeInfo {

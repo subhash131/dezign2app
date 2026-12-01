@@ -20,6 +20,8 @@ import {
   ensureTransformerConnection,
   cleanupServiceCallConnection,
   ensureServiceCallConnection,
+  cleanupEmailTemplateConnection,
+  ensureEmailTemplateConnection,
 } from "./utils";
 import { removeDerivedConnection } from "./PushToClientStepSection";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -341,6 +343,49 @@ export function handleStepUpdateCanvasEffects({
       });
     }
   }
+
+  if (prevStep.type === "email_send" && updatedStep.type !== "email_send") {
+    if (!isNested) {
+      cleanupEmailTemplateConnection({
+        emailNodeId: prevStep.emailNodeId || prevStep.databaseId,
+        emailTemplateId: prevStep.emailTemplateId,
+        serviceNodeId,
+        endpointId,
+        consumedEventId,
+        remainingSteps,
+      });
+    }
+  } else if (
+    (prevStep.type === "email_send" && updatedStep.type === "email_send") ||
+    (prevStep.type !== "email_send" && updatedStep.type === "email_send")
+  ) {
+    const prevEmailId = prevStep.emailNodeId || prevStep.databaseId;
+    const nextEmailId = updatedStep.emailNodeId || updatedStep.databaseId;
+    if (
+      !isNested &&
+      prevStep.type === "email_send" &&
+      (prevEmailId !== nextEmailId ||
+        prevStep.emailTemplateId !== updatedStep.emailTemplateId)
+    ) {
+      cleanupEmailTemplateConnection({
+        emailNodeId: prevEmailId,
+        emailTemplateId: prevStep.emailTemplateId,
+        serviceNodeId,
+        endpointId,
+        consumedEventId,
+        remainingSteps,
+      });
+    }
+    if (updatedStep.type === "email_send" && nextEmailId && !isNested) {
+      ensureEmailTemplateConnection({
+        emailNodeId: nextEmailId,
+        emailTemplateId: updatedStep.emailTemplateId,
+        serviceNodeId,
+        endpointId,
+        consumedEventId,
+      });
+    }
+  }
 }
 
 export interface HandleStepDeleteCanvasEffectsParams {
@@ -512,6 +557,17 @@ export function handleStepDeleteCanvasEffects({
       endpointId: endpoint?.id,
       targetServiceId: stepToDelete.databaseId || stepToDelete.externalNodeId,
       targetEndpointId: stepToDelete.tableNodeId || stepToDelete.externalEndpointId,
+      remainingSteps,
+    });
+  }
+
+  if (stepToDelete.type === "email_send") {
+    cleanupEmailTemplateConnection({
+      emailNodeId: stepToDelete.emailNodeId || stepToDelete.databaseId,
+      emailTemplateId: stepToDelete.emailTemplateId,
+      serviceNodeId,
+      endpointId: endpoint?.id,
+      consumedEventId,
       remainingSteps,
     });
   }

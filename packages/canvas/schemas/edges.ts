@@ -52,6 +52,12 @@ export const edgeDataSchema = z.object({
   targetServiceId: z.string().optional(),
   targetEndpointId: z.string().optional(),
   sourceEndpointId: z.string().optional(),
+  // --- Email Template & Webhook Fields ---
+  emailTemplateId: z.string().optional(),
+  emailTemplateName: z.string().optional(),
+  emailWebhookHandlerId: z.string().optional(),
+  emailWebhookEvent: z.string().optional(),
+  emailWebhookEvents: z.array(z.string()).optional(),
   // --- LangGraph Route Invocation ---
   // Maps HTTP body / event payload fields → LangGraph state channel keys.
   payloadMapping: z.record(z.string(), z.string()).optional(),
