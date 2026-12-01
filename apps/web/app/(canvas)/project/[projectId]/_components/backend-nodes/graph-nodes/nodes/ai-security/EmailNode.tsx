@@ -10,7 +10,7 @@ import {
   type EmailTemplateConfig,
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { NodeHeader, EmailTemplateList, LocalTextarea } from "../../common";
+import { NodeHeader, EmailTemplateList, EmailWebhookList, LocalTextarea } from "../../common";
 
 export const EmailNode = ({
   id,
@@ -137,6 +137,11 @@ export const EmailNode = ({
 
       {/* Section 1: Email Templates (ServiceNode EndpointList style) */}
       <EmailTemplateList nodeId={id} title="Email Templates" />
+
+      {/* Section 2: Email Webhooks (Per-event triggers wired to endpoints/workers/agents) */}
+      {caps.webhooks !== false && (
+        <EmailWebhookList nodeId={id} title="Email Webhooks" />
+      )}
 
       {/* Inbound Mailbox Indicator */}
       {caps.receiving !== false && (

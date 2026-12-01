@@ -19,6 +19,7 @@ import type { ClientDeliveryProtocol } from "./messaging";
 import type { RealtimeProtocol, JsonValue } from "./realtime";
 import type { NodeDependencyItem } from "./services";
 import type { CustomTypeItem } from "./custom-types";
+import type { PipelineStep } from "./pipeline";
 
 export type { StoreActionType, StoreActionBinding, SectionComponentBinding, ComponentElementBinding, ComponentBindingType };
 
@@ -387,6 +388,13 @@ export interface EmailMailboxConfig {
   generateInboxUi?: boolean;
 }
 
+export interface EmailWebhookHandlerConfig {
+  id: string;
+  name?: string;
+  events: string[];
+  pipelineSteps?: PipelineStep[];
+}
+
 /** Email (Resend) node fields (canvas type). */
 export interface CanvasEmailNodeData {
   provider?: "resend" | string;
@@ -401,6 +409,7 @@ export interface CanvasEmailNodeData {
   mailboxConfig?: EmailMailboxConfig;
   templates?: EmailTemplateConfig[];
   webhookEvents?: string[];
+  webhookHandlers?: EmailWebhookHandlerConfig[];
   envVars?: Array<{ id: string; name: string; description?: string }>;
 }
 

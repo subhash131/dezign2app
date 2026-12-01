@@ -8,6 +8,8 @@
 
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { CompiledFile } from "@workspace/canvas/types";
+import { parseEmailWebhookOutHandle } from "@workspace/canvas";
+import { collectPipelineImports, renderPipeline } from "./routeGenerator/pipeline";
 
 export function resolveServiceEmailNode(
   serviceNode: BackendNode,
@@ -78,6 +80,50 @@ function appendResendEnvVars(
   }
 }
 
+export function resolveWebhookDispatches(
+  emailNode: BackendNode,
+  serviceNode: BackendNode,
+  allEdges: BackendEdge[],
+): Array<{ event: string; route: string; method: string }> {
+  const serviceEndpoints = serviceNode.data?.endpoints || [];
+  const handlers = emailNode.data?.webhookHandlers || [];
+  const dispatches: Array<{ event: string; route: string; method: string }> = [];
+
+  for (const e of allEdges) {
+    if (e.source !== emailNode.id || e.target !== serviceNode.id) continue;
+    const epId = e.targetHandle?.startsWith("endpoint-in-")
+      ? e.targetHandle.slice("endpoint-in-".length)
+      : null;
+    const ep = epId ? serviceEndpoints.find((item) => item.id === epId) : undefined;
+    const routePath =
+      ep?.route ||
+      (ep?.name?.startsWith("/") ? ep.name : ep?.name ? `/${ep.name}` : null);
+    if (!routePath) continue;
+
+    const method = (ep?.type || "POST").toUpperCase();
+    const webhookKey = parseEmailWebhookOutHandle(e.sourceHandle);
+    const matchedHandler = webhookKey
+      ? handlers.find((h) => h.id === webhookKey)
+      : undefined;
+
+    const eventsToDispatch = matchedHandler?.events?.length
+      ? matchedHandler.events
+      : Array.isArray(e.data?.emailWebhookEvents) && e.data.emailWebhookEvents.length > 0
+        ? e.data.emailWebhookEvents
+        : typeof e.data?.emailWebhookEvent === "string"
+          ? [e.data.emailWebhookEvent]
+          : webhookKey
+            ? [webhookKey]
+            : [];
+
+    for (const evt of eventsToDispatch) {
+      dispatches.push({ event: evt, route: routePath, method });
+    }
+  }
+
+  return dispatches;
+}
+
 export function injectExpressEmailFiles(
   files: CompiledFile[],
   serviceNode: BackendNode,
@@ -97,6 +143,74 @@ export function injectExpressEmailFiles(
     emailNode.data?.receivingDomainEnv || "RESEND_RECEIVING_DOMAIN";
   const receivingDomain =
     emailNode.data?.mailboxConfig?.receivingDomain || "inbox.resend.app";
+  const servicePort = String(serviceNode.data?.port || "8080");
+  const webhookDispatches = resolveWebhookDispatches(emailNode, serviceNode, allEdges);
+
+  const webhookDispatchBlock =
+    webhookDispatches.length > 0
+      ? `
+      const dispatchTargets = (${JSON.stringify(webhookDispatches)} as Array<{ event: string; route: string; method: string }>).filter(
+        (d) => d.event === event.type,
+      );
+      if (dispatchTargets.length > 0) {
+        const baseUrl = process.env.SERVICE_SELF_URL || \`http://127.0.0.1:\${process.env.PORT || "${servicePort}"}\`;
+        await Promise.allSettled(
+          dispatchTargets.map((t) =>
+            fetch(\`\${baseUrl}\${t.route}\`, {
+              method: t.method,
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ event: event.type, data: event.data }),
+            }),
+          ),
+        );
+      }`
+      : "";
+
+  const webhookHandlersWithSteps = (emailNode.data?.webhookHandlers || []).filter(
+    (h) =>
+      h.events.length > 0 &&
+      (h.pipelineSteps || []).some(
+        (s) => s.type !== "return_response" && s.enabled !== false,
+      ),
+  );
+  const webhookPipelineStepsAll = webhookHandlersWithSteps.flatMap((h) =>
+    (h.pipelineSteps || []).filter((s) => s.type !== "return_response"),
+  );
+  const webhookPipelineImports =
+    webhookPipelineStepsAll.length > 0
+      ? collectPipelineImports(webhookPipelineStepsAll, allNodes)
+      : new Map<string, Set<string>>();
+  const extraWebhookImportLines: string[] = [];
+  webhookPipelineImports.forEach((symbols, importPath) => {
+    if (importPath === "../lib/resend") return;
+    if (symbols.size > 0) {
+      extraWebhookImportLines.push(
+        `import { ${Array.from(symbols).join(", ")} } from "${importPath}";`,
+      );
+    }
+  });
+  const resendImports = ["resend", "getReceivedEmail"];
+  const resendExtra = webhookPipelineImports.get("../lib/resend");
+  if (resendExtra) {
+    resendExtra.forEach((sym) => {
+      if (!resendImports.includes(sym)) resendImports.push(sym);
+    });
+  }
+  const webhookHandlersPipelineBlock =
+    webhookHandlersWithSteps.length > 0
+      ? "\n      const payload = event;" +
+        webhookHandlersWithSteps
+          .map((h) => {
+            const execSteps = (h.pipelineSteps || []).filter(
+              (s) => s.type !== "return_response",
+            );
+            const lines = renderPipeline(execSteps, "payload", { allNodes });
+            return `\n      if (${JSON.stringify(h.events)}.includes(event.type)) {\n${lines
+              .map((l) => `        ${l}`)
+              .join("\n")}\n      }`;
+          })
+          .join("")
+      : "";
 
   files.push({
     filename: "src/lib/resend.ts",
@@ -200,7 +314,7 @@ export async function getReceivedEmail(emailId: string) {
     filename: "src/routes/resendWebhook.ts",
     language: "typescript",
     content: `import express, { Router, Request, Response } from "express";
-import { resend, getReceivedEmail } from "../lib/resend";
+import { ${resendImports.join(", ")} } from "../lib/resend";${extraWebhookImportLines.length > 0 ? `\n${extraWebhookImportLines.join("\n")}` : ""}
 
 const router = Router();
 
@@ -223,12 +337,12 @@ router.post(
         return res.status(400).json({ error: "Missing Svix headers" });
       }
 
-      const payload = Buffer.isBuffer(req.body)
+      const rawPayload = Buffer.isBuffer(req.body)
         ? req.body.toString("utf8")
         : JSON.stringify(req.body);
 
       const event = resend.webhooks.verify({
-        payload,
+        payload: rawPayload,
         headers: {
           id: svixId,
           timestamp: svixTimestamp,
@@ -240,7 +354,7 @@ router.post(
       if (event.type === "email.received" && event.data?.email_id) {
         const fullEmail = await getReceivedEmail(event.data.email_id);
         console.log("[Resend] Inbound email received:", fullEmail?.subject);
-      }
+      }${webhookDispatchBlock}${webhookHandlersPipelineBlock}
 
       return res.status(200).json({ received: true, type: event.type });
     } catch (err) {

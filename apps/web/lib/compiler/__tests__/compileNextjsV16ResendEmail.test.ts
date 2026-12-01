@@ -399,5 +399,79 @@ describe("Resend Email, Incoming Mails & Mailbox Compiler Integration", () => {
     expect(routeFile?.content).toContain("replyTo: body.replyList");
     expect(routeFile?.content).toContain("Welcome to ${");
     expect(routeFile?.content).toContain("<h1>Hello ${");
+
+    const webhookServiceNode: BackendNode = {
+      ...serviceNode,
+      data: {
+        ...serviceNode.data,
+        endpoints: [
+          ...(serviceNode.data?.endpoints || []),
+          {
+            id: "ep-bounce",
+            name: "handleBounce",
+            type: "POST",
+            route: "/notify/bounced",
+            pipelineSteps: [],
+          },
+        ],
+      },
+    };
+    const webhookRes = compileExpressV4Service(
+      webhookServiceNode,
+      [],
+      [],
+      [
+        webhookServiceNode,
+        {
+          ...emailNode,
+          data: {
+            ...emailNode.data,
+            webhookHandlers: [
+              {
+                id: "wh-failures",
+                events: ["email.bounced", "email.complained"],
+                pipelineSteps: [
+                  {
+                    id: "wh-step-1",
+                    name: "Capture bounced email",
+                    type: "variable",
+                    outputVariable: "bouncedEmailId",
+                    variableOperation: "declare",
+                    declarationKind: "const",
+                    variableDataType: "string",
+                    variableSource: { kind: "req_body", field: "data.email_id" },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      [
+        {
+          id: "e-webhook-bounce",
+          source: "node-email-tpl",
+          target: "srv-mail-tpl",
+          sourceHandle: "email-out-webhook-wh-failures",
+          targetHandle: "endpoint-in-ep-bounce",
+          type: "message",
+          fractionalIndex: "e0",
+          data: {
+            emailWebhookHandlerId: "wh-failures",
+            emailWebhookEvents: ["email.bounced", "email.complained"],
+            label: "email.bounced, email.complained",
+          },
+        },
+      ],
+    );
+    const webhookFile = webhookRes.files.find(
+      (f) => f.filename === "src/routes/resendWebhook.ts",
+    );
+    expect(webhookFile?.content).toContain("dispatchTargets");
+    expect(webhookFile?.content).toContain('"email.bounced"');
+    expect(webhookFile?.content).toContain('"email.complained"');
+    expect(webhookFile?.content).toContain('"/notify/bounced"');
+    expect(webhookFile?.content).toContain("const bouncedEmailId");
+    expect(webhookFile?.content).toContain("payload.data.email_id");
   });
 });

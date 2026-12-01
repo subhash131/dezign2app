@@ -188,6 +188,83 @@ export const RESEND_WEBHOOK_EVENT_OPTIONS = [
   "email.clicked",
 ] as const;
 
+export const DEFAULT_EMAIL_WEBHOOK_EVENTS: string[] = [
+  "email.received",
+  "email.sent",
+  "email.delivered",
+  "email.bounced",
+  "email.complained",
+];
+
+export interface EmailWebhookInputField {
+  name: string;
+  type: string;
+  required?: boolean;
+  description: string;
+}
+
+/**
+ * Returns the typed Resend webhook payload fields available inside `payload`
+ * when a webhook listener group fires for one or more Resend event types.
+ */
+export function getResendWebhookInputFields(
+  events: string[],
+): EmailWebhookInputField[] {
+  const fields: EmailWebhookInputField[] = [
+    { name: "type", type: "string", required: true, description: "Triggered Resend event type (e.g. email.bounced)" },
+    { name: "created_at", type: "string", required: true, description: "ISO timestamp when the webhook fired" },
+    { name: "data.email_id", type: "string", required: true, description: "Resend email ID" },
+    { name: "data.from", type: "string", required: true, description: "Sender email address" },
+    { name: "data.to", type: "string[]", required: true, description: "Recipient email addresses" },
+    { name: "data.subject", type: "string", required: false, description: "Email subject line" },
+    { name: "data.created_at", type: "string", required: false, description: "Email creation timestamp" },
+  ];
+
+  const eventSet = new Set(events);
+  if (eventSet.has("email.received")) {
+    fields.push(
+      { name: "data.text", type: "string", required: false, description: "Plain text body of inbound email" },
+      { name: "data.html", type: "string", required: false, description: "HTML body of inbound email" },
+      { name: "data.message_id", type: "string", required: false, description: "RFC 5322 Message-ID header" },
+      { name: "data.attachments", type: "object[]", required: false, description: "Inbound attachment metadata list" },
+    );
+  }
+  if (eventSet.has("email.bounced")) {
+    fields.push(
+      { name: "data.bounce", type: "object", required: false, description: "Resend bounce details object" },
+      { name: "data.bounce.message", type: "string", required: false, description: "SMTP/delivery bounce error message" },
+      { name: "data.bounce.subType", type: "string", required: false, description: "Bounce sub-category" },
+      { name: "data.bounce.type", type: "string", required: false, description: "Permanent or transient bounce type" },
+    );
+  }
+  if (eventSet.has("email.complained")) {
+    fields.push({
+      name: "data.complaint",
+      type: "object",
+      required: false,
+      description: "Spam complaint metadata",
+    });
+  }
+  if (eventSet.has("email.clicked")) {
+    fields.push(
+      { name: "data.click", type: "object", required: false, description: "Link click metadata" },
+      { name: "data.click.link", type: "string", required: false, description: "Clicked URL" },
+      { name: "data.click.ipAddress", type: "string", required: false, description: "Client IP address" },
+      { name: "data.click.userAgent", type: "string", required: false, description: "Client User-Agent" },
+    );
+  }
+  if (eventSet.has("email.opened")) {
+    fields.push({
+      name: "data.open",
+      type: "object",
+      required: false,
+      description: "Email open tracking metadata",
+    });
+  }
+
+  return fields;
+}
+
 export const EMAIL_MESSAGE_TABLE_DEFINITION: EmailTableDefinition = {
   key: "emailMessageEntityId",
   name: "email_message",

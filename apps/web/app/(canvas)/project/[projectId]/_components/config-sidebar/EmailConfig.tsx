@@ -35,6 +35,7 @@ import {
   EMAIL_WEBHOOK_EVENT_TABLE_DEFINITION,
   EMAIL_PROVIDER_OPTIONS,
   DEFAULT_EMAIL_PROVIDER,
+  DEFAULT_EMAIL_WEBHOOK_EVENTS,
   RESEND_WEBHOOK_EVENT_OPTIONS,
   extractEmailTemplateVariables,
   DEFAULT_DATABASE_NODE_LABEL,
@@ -96,13 +97,8 @@ export const EmailConfig = ({
   };
 
   const templates: EmailTemplateConfig[] = data.templates || [];
-  const webhookEvents: string[] = data.webhookEvents || [
-    "email.received",
-    "email.sent",
-    "email.delivered",
-    "email.bounced",
-    "email.complained",
-  ];
+  const webhookEvents: string[] =
+    data.webhookEvents ?? DEFAULT_EMAIL_WEBHOOK_EVENTS;
 
   const updateCapability = (
     key: keyof EmailCapabilitiesConfig,
@@ -496,10 +492,15 @@ export const EmailConfig = ({
 
       {/* Webhook Event Subscriptions */}
       {capabilities.webhooks !== false && (
-        <div className="flex flex-col gap-2">
-          <Label className="text-xs font-semibold flex items-center gap-1.5">
-            <Webhook className="w-3.5 h-3.5 text-sky-500" /> Subscribed Resend Webhook Events
-          </Label>
+        <div className="p-3 bg-muted/20 border border-border/40 rounded-lg flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <Label className="text-xs font-semibold flex items-center gap-1.5">
+              <Webhook className="w-3.5 h-3.5 text-amber-500" /> Email Webhooks ({webhookEvents.length})
+            </Label>
+            <span className="text-[10px] font-mono text-muted-foreground">
+              /api/webhooks/resend
+            </span>
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {RESEND_WEBHOOK_EVENT_OPTIONS.map((evt) => {
               const active = webhookEvents.includes(evt);
@@ -508,9 +509,9 @@ export const EmailConfig = ({
                   key={evt}
                   type="button"
                   onClick={() => toggleWebhookEvent(evt)}
-                  className={`px-2 py-1 rounded text-[10px] font-mono border transition-colors ${
+                  className={`px-2 py-1 rounded text-[10px] font-mono border transition-colors cursor-pointer ${
                     active
-                      ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30"
+                      ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
                       : "bg-muted/30 text-muted-foreground border-border/40 hover:bg-muted/60"
                   }`}
                 >
@@ -519,6 +520,10 @@ export const EmailConfig = ({
               );
             })}
           </div>
+          <p className="text-[10px] text-muted-foreground leading-relaxed">
+            Incoming Resend webhooks verify Svix signatures, ingest inbound emails, and sync{" "}
+            <code className="font-mono">email_message</code> statuses automatically. Drag any webhook&apos;s handle on the Email node to trigger a Service Endpoint, Worker, Queue, or Agent for custom side effects.
+          </p>
         </div>
       )}
 

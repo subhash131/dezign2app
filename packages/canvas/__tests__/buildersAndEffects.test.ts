@@ -34,6 +34,7 @@ import {
   externalDataSchema,
   findAndRemoveOrphanedGraphEdges,
   getEmailTemplateOutHandle,
+  getEmailWebhookOutHandle,
   getSectionStateInHandle,
   getStateStoreFieldOutHandle,
   getWebPageActionOutHandle,
@@ -362,5 +363,43 @@ describe("@workspace/canvas builders & effects", () => {
     expect(bindings.some((b) => b.argName === "to")).toBe(false);
     expect(bindings.some((b) => b.argName === "subject")).toBe(false);
     expect(bindings.some((b) => b.argName === "html")).toBe(false);
+  });
+
+  it("connects Email webhook handler group to Service endpoint without creating an email_send step", () => {
+    const emailNode = {
+      id: "email-1",
+      type: "email",
+      position: { x: 0, y: 0 },
+      data: {
+        ...buildEmailData({ label: "Email" }),
+        webhookHandlers: [
+          {
+            id: "wh-failures",
+            events: ["email.bounced", "email.complained"],
+          },
+        ],
+      },
+    };
+    const srvNode = {
+      id: "srv-1",
+      type: "service",
+      position: { x: 400, y: 0 },
+      data: buildServiceData({ label: "Users" }),
+    };
+    const res = resolveConnectionSideEffects({
+      nodes: [emailNode, srvNode],
+      edges: [],
+      endpoints: [{ id: "ep-bounce", nodeId: "srv-1", name: "/email-bounced", type: "POST" }],
+      sourceNode: emailNode,
+      targetNode: srvNode,
+      sourceHandle: getEmailWebhookOutHandle("wh-failures"),
+      targetHandle: "endpoint-in-ep-bounce",
+    });
+    expect(res.valid).toBe(true);
+    expect(res.edgeType).toBe("message");
+    expect(res.edgeData?.emailWebhookHandlerId).toBe("wh-failures");
+    expect(res.edgeData?.emailWebhookEvents).toEqual(["email.bounced", "email.complained"]);
+    expect(res.edgeLabel).toBe("email.bounced, email.complained");
+    expect(res.endpointPatches).toHaveLength(0);
   });
 });

@@ -80,6 +80,7 @@ export const EMAIL_IN_HANDLE = "email-in" as const;
 export const EMAIL_OUT_HANDLE = "email-out" as const;
 export const EMAIL_RECEIVED_OUT_HANDLE = "email-received-out" as const;
 export const EMAIL_TEMPLATE_OUT_PREFIX = "email-out-template-" as const;
+export const EMAIL_WEBHOOK_OUT_PREFIX = "email-out-webhook-" as const;
 
 export function getEmailTemplateOutHandle(templateId: string): string {
   return `${EMAIL_TEMPLATE_OUT_PREFIX}${templateId}`;
@@ -92,6 +93,19 @@ export function parseEmailTemplateOutHandle(
     return null;
   }
   return handleId.slice(EMAIL_TEMPLATE_OUT_PREFIX.length) || null;
+}
+
+export function getEmailWebhookOutHandle(event: string): string {
+  return `${EMAIL_WEBHOOK_OUT_PREFIX}${event}`;
+}
+
+export function parseEmailWebhookOutHandle(
+  handleId?: string | null,
+): string | null {
+  if (!handleId || !handleId.startsWith(EMAIL_WEBHOOK_OUT_PREFIX)) {
+    return null;
+  }
+  return handleId.slice(EMAIL_WEBHOOK_OUT_PREFIX.length) || null;
 }
 
 export const PAGE_REF_IN_HANDLE = "page-ref-in" as const;

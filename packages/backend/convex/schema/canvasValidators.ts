@@ -453,9 +453,12 @@ export const backendEdgeDataValidator = v.object({
   targetServiceId: v.optional(v.string()),
   targetEndpointId: v.optional(v.string()),
   sourceEndpointId: v.optional(v.string()),
-  // --- Email Template Invocation Fields ---
+  // --- Email Template & Webhook Fields ---
   emailTemplateId: v.optional(v.string()),
   emailTemplateName: v.optional(v.string()),
+  emailWebhookHandlerId: v.optional(v.string()),
+  emailWebhookEvent: v.optional(v.string()),
+  emailWebhookEvents: v.optional(v.array(v.string())),
   // --- LangGraph Route Invocation ---
   payloadMapping: v.optional(v.record(v.string(), v.string())),
   preInvokeLogicMode: v.optional(

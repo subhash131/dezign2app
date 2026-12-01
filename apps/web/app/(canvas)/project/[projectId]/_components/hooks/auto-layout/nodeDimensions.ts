@@ -479,6 +479,21 @@ export function getHandleYRatio(
       return Math.min(0.95, Math.max(0.05, targetY / height));
     }
   }
+  if (node.type === "email" && handleId.startsWith("email-out-webhook-")) {
+    const { height } = getNodeDimensions(node);
+    const data = getLayoutNodeData(node);
+    const templates = Array.isArray(data?.templates) ? data.templates : [];
+    const webhookHandlers = Array.isArray(data?.webhookHandlers)
+      ? data.webhookHandlers
+      : [];
+    const key = handleId.replace("email-out-webhook-", "");
+    const idx = webhookHandlers.findIndex((h) => h && h.id === key);
+    if (idx !== -1) {
+      const templatesHeight = Math.max(1, templates.length) * 32 + 24;
+      const targetY = 165 + templatesHeight + idx * 28 + 14;
+      return Math.min(0.95, Math.max(0.05, targetY / height));
+    }
+  }
   if (handleId === "auth-in") {
     const { height } = getNodeDimensions(node);
     return Math.min(0.95, Math.max(0.05, 18 / height));

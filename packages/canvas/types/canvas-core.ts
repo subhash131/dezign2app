@@ -149,6 +149,7 @@ export type ConfigItemType =
   | "payments"
   | "email"
   | "emailTemplate"
+  | "emailWebhook"
   | "zone"
   | "entityFunctions"
   | "database"

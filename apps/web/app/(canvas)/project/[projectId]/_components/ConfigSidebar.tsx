@@ -24,6 +24,7 @@ import { WebPageSectionConfig } from "./config-sidebar/WebPageSectionConfig";
 import { PaymentsConfig } from "./config-sidebar/PaymentsConfig";
 import { EmailConfig } from "./config-sidebar/EmailConfig";
 import { EmailTemplateConfig } from "./config-sidebar/EmailTemplateConfig";
+import { EmailWebhookConfig } from "./config-sidebar/EmailWebhookConfig";
 import { ExternalConfig } from "./config-sidebar/ExternalConfig";
 import { ZoneConfig } from "./config-sidebar/ZoneConfig";
 import { EventTestingConfig } from "./config-sidebar/EventTestingConfig";
@@ -288,6 +289,8 @@ export const ConfigSidebar = () => {
             <EmailConfig id={id} nodeId={nodeId} />
           ) : type === "emailTemplate" ? (
             <EmailTemplateConfig id={id} nodeId={nodeId} />
+          ) : type === "emailWebhook" ? (
+            <EmailWebhookConfig id={id} nodeId={nodeId} />
           ) : type === "zone" ? (
             <ZoneConfig id={id} nodeId={nodeId} />
           ) : type === "pageEvent" ? (

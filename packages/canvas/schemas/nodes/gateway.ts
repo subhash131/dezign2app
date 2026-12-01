@@ -128,6 +128,13 @@ export const emailMailboxConfigSchema = z.object({
   generateInboxUi: z.boolean().optional(),
 });
 
+export const emailWebhookHandlerSchema = z.object({
+  id: z.string(),
+  name: z.string().optional(),
+  events: z.array(z.string()),
+  pipelineSteps: z.array(z.any()).optional(),
+});
+
 // --- Email (Resend) Node ---
 export const emailDataSchema = baseNodeDataSchema
   .extend({
@@ -144,6 +151,7 @@ export const emailDataSchema = baseNodeDataSchema
     mailboxConfig: emailMailboxConfigSchema.optional(),
     templates: z.array(emailTemplateConfigSchema).optional(),
     webhookEvents: z.array(z.string()).optional(),
+    webhookHandlers: z.array(emailWebhookHandlerSchema).optional(),
   })
   .passthrough();
 export type EmailNodeData = z.infer<typeof emailDataSchema>;

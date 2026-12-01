@@ -2,6 +2,7 @@ import {
   getBrowserStorageKeyInHandle,
   getBrowserStorageKeyOutHandle,
   getEmailTemplateOutHandle,
+  getEmailWebhookOutHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
@@ -123,8 +124,11 @@ function formatNodeDetailsForAI(
     const templates = (data.templates ?? [])
       .map((t) => `${t.name ?? t.id}(out="${getEmailTemplateOutHandle(t.id ?? "")}")`)
       .join(", ");
+    const webhookHandlers = ((data.webhookHandlers as Array<{ id: string; events: string[] }> | undefined) ?? [])
+      .map((h) => `[${h.events.join(",")}](out="${getEmailWebhookOutHandle(h.id)}")`)
+      .join(", ");
     lines.push(
-      `  provider=${data.provider ?? "resend"}, handles=\`email-in\`, \`${PAYMENTS_PLUGIN_OUT_HANDLE}\`, \`email-received-out\`${templates ? `, templates=[${templates}]` : ""}`,
+      `  provider=${data.provider ?? "resend"}, handles=\`email-in\`, \`${PAYMENTS_PLUGIN_OUT_HANDLE}\`, \`email-received-out\`${templates ? `, templates=[${templates}]` : ""}${webhookHandlers ? `, webhooks=[${webhookHandlers}]` : ""}`,
     );
   } else if (node.type === "page_ref") {
     lines.push(`  targetPageId=${data.targetPageId ?? "none"}, targetHandle=\`page-ref-in\``);
