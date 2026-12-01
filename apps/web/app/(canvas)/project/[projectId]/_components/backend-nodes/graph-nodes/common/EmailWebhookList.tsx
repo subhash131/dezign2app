@@ -308,15 +308,15 @@ export const EmailWebhookList = ({
     syncHandlers(nextHandlers);
 
     const handleId = getEmailWebhookOutHandle(handlerId);
-    const labelText = events.join(", ");
     edges
       .filter((e) => e.source === nodeId && e.sourceHandle === handleId)
       .forEach((e) => {
+        const nextData = { ...(e.data || {}) };
+        delete nextData.label;
         updateEdge(e.id, {
-          label: labelText,
+          label: undefined,
           data: {
-            ...(e.data || {}),
-            label: labelText,
+            ...nextData,
             emailWebhookHandlerId: handlerId,
             emailWebhookEvent: events[0],
             emailWebhookEvents: events,

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   endpointReferencesHeader,
+  getEmailSendStepValidationIssues,
   getMissingEndpointHeaderFields,
   isBindingSourceConfigured,
   isStepInputUnconfigured,
@@ -725,6 +726,146 @@ describe("pipeline-validation: auth_verify and req_headers validation", () => {
   it("detects authorization header references recursively via endpointReferencesHeader", () => {
     expect(endpointReferencesHeader([authVerifyStep], "authorization")).toBe(true);
     expect(endpointReferencesHeader([authVerifyStep], "x-other")).toBe(false);
+  });
+});
+
+describe("pipeline-validation: isStepInputUnconfigured for email_send", () => {
+  const emailNode = {
+    id: "email-1",
+    type: "email" as const,
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
+    data: {
+      label: "Email",
+      provider: "resend",
+      templates: [
+        {
+          id: "tpl-welcome",
+          name: "welcome",
+          to: "{{email}}",
+          subject: "Welcome to {{appName}}",
+          html: "<p>Hi {{name}}</p>",
+          variables: [
+            { name: "email", type: "string" as const, required: true },
+            { name: "appName", type: "string" as const, required: true },
+            { name: "name", type: "string" as const, required: false },
+          ],
+        },
+      ],
+    },
+  };
+
+  const signupEndpoint: Endpoint = {
+    id: "ep-signup",
+    name: "/signup",
+    type: "POST",
+    requestBody: {
+      mode: "structured",
+      fields: [
+        { name: "email", type: "string", required: true },
+        { name: "fullName", type: "string", required: true },
+      ],
+    },
+    pipelineSteps: [],
+  };
+
+  it("returns false (configured) when all required template variables map to valid fields", () => {
+    const step: PipelineStepDraft = {
+      id: "step-email-1",
+      name: "Send welcome",
+      type: "email_send",
+      enabled: true,
+      emailNodeId: "email-1",
+      emailTemplateId: "tpl-welcome",
+      inputBindings: [
+        { argName: "email", source: { kind: "req_body", field: "email" } },
+        { argName: "appName", source: { kind: "inline", value: "Dezign2App" } },
+        { argName: "name", source: { kind: "req_body", field: "fullName" } },
+      ],
+    };
+
+    expect(getEmailSendStepValidationIssues(step, [emailNode], signupEndpoint)).toEqual([]);
+    expect(isStepInputUnconfigured(step, [emailNode], signupEndpoint)).toBe(false);
+  });
+
+  it("flags missing required template variables", () => {
+    const step: PipelineStepDraft = {
+      id: "step-email-2",
+      name: "Send welcome",
+      type: "email_send",
+      enabled: true,
+      emailNodeId: "email-1",
+      emailTemplateId: "tpl-welcome",
+      inputBindings: [
+        { argName: "email", source: { kind: "req_body", field: "email" } },
+      ],
+    };
+
+    expect(isStepInputUnconfigured(step, [emailNode], signupEndpoint)).toBe(true);
+    expect(getEmailSendStepValidationIssues(step, [emailNode], signupEndpoint)).toContain(
+      'Missing required template variable "appName".',
+    );
+  });
+
+  it("flags incorrect req_body / unknown arg mappings", () => {
+    const step: PipelineStepDraft = {
+      id: "step-email-3",
+      name: "Send welcome",
+      type: "email_send",
+      enabled: true,
+      emailNodeId: "email-1",
+      emailTemplateId: "tpl-welcome",
+      inputBindings: [
+        { argName: "email", source: { kind: "req_body", field: "missingBodyField" } },
+        { argName: "appName", source: { kind: "inline", value: "Dezign2App" } },
+        { argName: "staleVar", source: { kind: "inline", value: "x" } },
+      ],
+    };
+
+    const issues = getEmailSendStepValidationIssues(step, [emailNode], signupEndpoint);
+    expect(issues.some((i) => i.includes("missingBodyField"))).toBe(true);
+    expect(issues.some((i) => i.includes("staleVar"))).toBe(true);
+    expect(isStepInputUnconfigured(step, [emailNode], signupEndpoint)).toBe(true);
+  });
+
+  it("flags req_body field mappings when endpoint Request Body has no declared fields", () => {
+    const emptyBodyEndpoint: Endpoint = {
+      id: "ep-empty-body",
+      name: "/signup",
+      type: "POST",
+      pipelineSteps: [],
+    };
+    const step: PipelineStepDraft = {
+      id: "step-email-empty-body",
+      name: "Send welcome",
+      type: "email_send",
+      enabled: true,
+      emailNodeId: "email-1",
+      emailTemplateId: "tpl-welcome",
+      inputBindings: [
+        { argName: "email", source: { kind: "req_body", field: "email" } },
+        { argName: "appName", source: { kind: "req_body", field: "appName" } },
+      ],
+    };
+
+    const issues = getEmailSendStepValidationIssues(step, [emailNode], emptyBodyEndpoint);
+    expect(issues.some((i) => i.includes("has no declared fields"))).toBe(true);
+    expect(isStepInputUnconfigured(step, [emailNode], emptyBodyEndpoint)).toBe(true);
+  });
+
+  it("flags missing Email node or deleted template", () => {
+    const step: PipelineStepDraft = {
+      id: "step-email-4",
+      name: "Send deleted",
+      type: "email_send",
+      enabled: true,
+      emailNodeId: "email-1",
+      emailTemplateId: "tpl-deleted",
+      inputBindings: [],
+    };
+
+    expect(isStepInputUnconfigured(step, [emailNode], signupEndpoint)).toBe(true);
+    expect(isStepInputUnconfigured(step, [], signupEndpoint)).toBe(true);
   });
 });
 

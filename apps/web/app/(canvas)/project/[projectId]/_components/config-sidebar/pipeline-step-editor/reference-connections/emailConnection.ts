@@ -83,7 +83,6 @@ export function ensureEmailTemplateConnection({
       ? {
           emailTemplateId: matchedTemplate.id,
           emailTemplateName: matchedTemplate.name,
-          label: matchedTemplate.name,
         }
       : undefined,
   });

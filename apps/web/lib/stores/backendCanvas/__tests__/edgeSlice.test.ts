@@ -460,5 +460,82 @@ describe("backendCanvasStore - edgeSlice modularization & handlers", () => {
       expect(updatedEp?.pipelineSteps?.[0]?.emailNodeId).toBe("email-1");
       expect(updatedEp?.pipelineSteps?.[0]?.emailTemplateId).toBe("tpl-welcome");
     });
+
+    it("deletes auto-created email_send step when Email template edge is deleted without affecting other templates", () => {
+      const store = useBackendCanvasStore.getState();
+
+      const emailNode: BackendNode = {
+        id: "email-1",
+        type: "email",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a0",
+        data: {
+          label: "Email",
+          provider: "resend",
+          templates: [
+            {
+              id: "tpl-welcome",
+              name: "welcome",
+              subject: "Welcome!",
+              mode: "html",
+              html: "<h1>Welcome</h1>",
+            },
+            {
+              id: "tpl-receipt",
+              name: "receipt",
+              subject: "Receipt",
+              mode: "html",
+              html: "<p>Paid</p>",
+            },
+          ],
+        },
+      };
+
+      const serviceNode: BackendNode = {
+        id: "srv-1",
+        type: "service",
+        position: { x: 400, y: 0 },
+        fractionalIndex: "a1",
+        data: { label: "Users" },
+      };
+
+      const endpoint = {
+        id: "ep-signup",
+        nodeId: "srv-1",
+        name: "/signup",
+        type: "POST" as const,
+        pipelineSteps: [],
+      };
+
+      store.setNodesAndEdges([emailNode, serviceNode], [], [endpoint], [], [], "proj-edge-test");
+
+      useBackendCanvasStore.getState().onConnect({
+        source: "email-1",
+        target: "srv-1",
+        sourceHandle: "email-out-template-tpl-welcome",
+        targetHandle: "endpoint-in-ep-signup",
+      });
+      useBackendCanvasStore.getState().onConnect({
+        source: "email-1",
+        target: "srv-1",
+        sourceHandle: "email-out-template-tpl-receipt",
+        targetHandle: "endpoint-in-ep-signup",
+      });
+
+      let state = useBackendCanvasStore.getState();
+      expect(state.endpoints.find((ep) => ep.id === "ep-signup")?.pipelineSteps).toHaveLength(2);
+
+      const welcomeEdge = state.edges.find(
+        (e) => e.sourceHandle === "email-out-template-tpl-welcome",
+      );
+      expect(welcomeEdge).toBeDefined();
+
+      useBackendCanvasStore.getState().deleteEdge(welcomeEdge!.id);
+
+      state = useBackendCanvasStore.getState();
+      const remainingSteps = state.endpoints.find((ep) => ep.id === "ep-signup")?.pipelineSteps || [];
+      expect(remainingSteps).toHaveLength(1);
+      expect(remainingSteps[0]?.emailTemplateId).toBe("tpl-receipt");
+    });
   });
 });

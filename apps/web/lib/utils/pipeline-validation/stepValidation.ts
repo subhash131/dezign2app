@@ -10,7 +10,8 @@ import {
   StepBinding,
 } from "@/types/canvas";
 import { PipelineStepDraft } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/types";
-import { toVarName } from "@/lib/compiler/utils";
+import { parseSchemaJson, toVarName } from "@/lib/compiler/utils";
+import { extractEmailTemplateVariables } from "@workspace/canvas";
 
 /**
  * Validates if an argument binding has a properly configured, non-empty source.
@@ -856,6 +857,284 @@ function isStorageOperationStepUnconfigured(
   return false;
 }
 
+interface DeclaredSchemaPath {
+  path: string;
+  isObjectContainer?: boolean;
+}
+
+function isObjectContainerType(typeName?: string): boolean {
+  const norm = (typeName || "").trim().toLowerCase();
+  return (
+    norm === "object" ||
+    norm === "json" ||
+    norm === "jsonb" ||
+    norm === "record" ||
+    norm === "any" ||
+    norm.startsWith("record<")
+  );
+}
+
+function collectObjectPathsRecursive(
+  obj: Record<string, unknown>,
+  prefix: string,
+  out: DeclaredSchemaPath[],
+): void {
+  for (const [key, val] of Object.entries(obj)) {
+    const fullPath = prefix ? `${prefix}.${key}` : key;
+    const isNestedObj =
+      val !== null && typeof val === "object" && !Array.isArray(val);
+    out.push({ path: fullPath, isObjectContainer: isNestedObj });
+    if (isNestedObj) {
+      collectObjectPathsRecursive(
+        val as Record<string, unknown>,
+        fullPath,
+        out,
+      );
+    }
+  }
+}
+
+function getDeclaredBodySchemaPaths(
+  endpoint?: Endpoint | EndpointLike,
+): DeclaredSchemaPath[] {
+  if (!endpoint) return [];
+  const schema = isHttpEndpointTarget(endpoint)
+    ? endpoint.requestBody
+    : (endpoint as { payloadSchema?: Endpoint["requestBody"] }).payloadSchema;
+  if (!schema) return [];
+
+  const paths: DeclaredSchemaPath[] = [];
+  if (Array.isArray(schema.fields)) {
+    for (const f of schema.fields) {
+      if (f?.name?.trim()) {
+        paths.push({
+          path: f.name.trim(),
+          isObjectContainer: isObjectContainerType(f.type),
+        });
+      }
+    }
+  }
+  if (schema.rawJson) {
+    const parsed = parseSchemaJson(schema.rawJson);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      collectObjectPathsRecursive(parsed as Record<string, unknown>, "", paths);
+    }
+  }
+  return paths;
+}
+
+function matchesDeclaredPath(
+  field: string,
+  declared: DeclaredSchemaPath[],
+): boolean {
+  const target = field.trim().toLowerCase();
+  if (!target) return true;
+  return declared.some((entry) => {
+    const p = entry.path.toLowerCase();
+    return (
+      p === target ||
+      (entry.isObjectContainer === true && target.startsWith(`${p}.`))
+    );
+  });
+}
+
+function getEmailBindingEndpointSourceError(
+  binding: StepBinding,
+  endpoint?: Endpoint | EndpointLike,
+): string | null {
+  if (!endpoint) return null;
+  const src = binding.source;
+  const field = "field" in src ? (src.field || "").trim() : "";
+  if (!field) return null;
+
+  if (src.kind === "req_params" && isHttpEndpointTarget(endpoint)) {
+    const params = Array.isArray(endpoint.pathParams) ? endpoint.pathParams : [];
+    const exists = params.some(
+      (p) => (p.name || "").trim().toLowerCase() === field.toLowerCase(),
+    );
+    if (!exists) {
+      return `Path parameter "${field}" does not exist on this endpoint.`;
+    }
+  }
+
+  if (src.kind === "req_query" && isHttpEndpointTarget(endpoint)) {
+    const queryParams = Array.isArray(endpoint.queryParams)
+      ? endpoint.queryParams
+      : [];
+    const exists = queryParams.some(
+      (q) => (q.name || "").trim().toLowerCase() === field.toLowerCase(),
+    );
+    if (!exists) {
+      return `Query parameter "${field}" does not exist on this endpoint.`;
+    }
+  }
+
+  if (src.kind === "req_headers" && isHttpEndpointTarget(endpoint)) {
+    if (!hasDeclaredEndpointHeader(endpoint, field)) {
+      return `Header "${field}" is not declared on this endpoint.`;
+    }
+  }
+
+  if (src.kind === "req_body") {
+    const declaredBody = getDeclaredBodySchemaPaths(endpoint);
+    const label = isHttpEndpointTarget(endpoint)
+      ? "Request Body"
+      : "Event Payload";
+    if (isHttpEndpointTarget(endpoint) && declaredBody.length === 0) {
+      return `${label} has no declared fields; "${field}" does not exist.`;
+    }
+    if (declaredBody.length > 0 && !matchesDeclaredPath(field, declaredBody)) {
+      return `Field "${field}" is not declared in ${label}.`;
+    }
+  }
+
+  return null;
+}
+
+const EMAIL_ENVELOPE_OVERRIDE_ARGS = new Set([
+  "to",
+  "cc",
+  "bcc",
+  "replyto",
+  "from",
+]);
+
+/**
+ * Returns human-readable validation errors for an `email_send` pipeline step
+ * (missing Email node/template, missing required variables, empty/duplicate
+ * bindings, or references to undeclared endpoint fields).
+ */
+export function getEmailSendStepValidationIssues(
+  step: PipelineStepDraft,
+  allNodes: BackendNode[] = [],
+  endpoint?: Endpoint | EndpointLike,
+): string[] {
+  if (step.enabled === false) return [];
+  const issues: string[] = [];
+  const bindings = step.inputBindings || [];
+
+  const targetEmailId = step.emailNodeId || step.databaseId;
+  const emailNode = targetEmailId
+    ? allNodes.find((n) => n.id === targetEmailId && n.type === "email")
+    : allNodes.find((n) => n.type === "email");
+
+  if (!emailNode) {
+    issues.push("Email Service node is missing or disconnected.");
+    return issues;
+  }
+
+  const matchedTpl = step.emailTemplateId
+    ? emailNode.data?.templates?.find((t) => t.id === step.emailTemplateId)
+    : undefined;
+
+  if (step.emailTemplateId && !matchedTpl) {
+    issues.push("Selected email template no longer exists on the Email node.");
+  }
+
+  const argCounts = new Map<string, number>();
+  for (const b of bindings) {
+    const norm = (b.argName || "").trim().toLowerCase();
+    if (!norm) continue;
+    argCounts.set(norm, (argCounts.get(norm) || 0) + 1);
+  }
+  for (const [normArg, count] of argCounts.entries()) {
+    if (count > 1) {
+      issues.push(`Duplicate argument binding for "${normArg}".`);
+    }
+  }
+
+  for (const b of bindings) {
+    if (!b.argName?.trim()) continue;
+    if (!isBindingSourceConfigured(b)) {
+      issues.push(`Missing source mapping for "${b.argName}".`);
+      continue;
+    }
+    const sourceErr = getEmailBindingEndpointSourceError(b, endpoint);
+    if (sourceErr) {
+      issues.push(`${b.argName}: ${sourceErr}`);
+    }
+  }
+
+  if (matchedTpl) {
+    const tplVars = extractEmailTemplateVariables(matchedTpl);
+    const allowedNormArgs = new Set<string>(EMAIL_ENVELOPE_OVERRIDE_ARGS);
+    if (step.emailMode === "reply") {
+      allowedNormArgs.add("inreplyto");
+    }
+    for (const v of tplVars) {
+      if (v.name?.trim()) {
+        allowedNormArgs.add(v.name.trim().toLowerCase());
+      }
+      if (v.required !== false) {
+        const binding = bindings.find(
+          (b) =>
+            (b.argName || "").trim().toLowerCase() ===
+            v.name.trim().toLowerCase(),
+        );
+        if (!binding) {
+          issues.push(`Missing required template variable "${v.name}".`);
+        }
+      }
+    }
+
+    if (!matchedTpl.to?.trim()) {
+      const hasToBinding = bindings.some(
+        (b) =>
+          (b.argName || "").trim().toLowerCase() === "to" &&
+          isBindingSourceConfigured(b),
+      );
+      if (!hasToBinding) {
+        issues.push(
+          `Template "${matchedTpl.name}" has no recipient ("to") configured.`,
+        );
+      }
+    }
+
+    for (const b of bindings) {
+      const norm = (b.argName || "").trim().toLowerCase();
+      if (norm && !allowedNormArgs.has(norm)) {
+        issues.push(
+          `"${b.argName}" is not an input variable of template "${matchedTpl.name}".`,
+        );
+      }
+    }
+  } else if (!step.emailTemplateId) {
+    if (step.emailMode === "batch") {
+      const hasEmails = bindings.some(
+        (b) =>
+          (b.argName || "").trim().toLowerCase() === "emails" &&
+          isBindingSourceConfigured(b),
+      );
+      if (!hasEmails && bindings.length === 0) {
+        issues.push('Batch email send requires an "emails" array mapping.');
+      }
+    } else {
+      const hasTo = bindings.some(
+        (b) =>
+          (b.argName || "").trim().toLowerCase() === "to" &&
+          isBindingSourceConfigured(b),
+      );
+      const hasSubject = bindings.some(
+        (b) =>
+          (b.argName || "").trim().toLowerCase() === "subject" &&
+          isBindingSourceConfigured(b),
+      );
+      if (!hasTo) issues.push('Missing required "to" recipient mapping.');
+      if (!hasSubject) issues.push('Missing required "subject" mapping.');
+    }
+  }
+
+  return issues;
+}
+
+function isEmailSendStepUnconfigured(
+  step: PipelineStepDraft,
+  allNodes: BackendNode[],
+  endpoint?: Endpoint | EndpointLike,
+): boolean {
+  return getEmailSendStepValidationIssues(step, allNodes, endpoint).length > 0;
+}
+
 // ─── Master Step Input Validator ─────────────────────────────────────────────
 
 /**
@@ -921,6 +1200,10 @@ export function isStepInputUnconfigured(
 
   if (step.type === "push_to_client") {
     return isPushToClientStepUnconfigured(step, bindings);
+  }
+
+  if (step.type === "email_send") {
+    return isEmailSendStepUnconfigured(step, allNodes, endpoint);
   }
 
   return false;

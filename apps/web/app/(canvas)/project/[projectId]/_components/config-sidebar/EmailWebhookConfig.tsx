@@ -101,18 +101,17 @@ export const EmailWebhookConfig = ({
     });
 
     if (patch.events || patch.name !== undefined) {
-      const nextName = patch.name !== undefined ? patch.name : handler.name;
       const nextEvents = patch.events || handler.events;
-      const labelText = nextName?.trim() || nextEvents.join(", ");
       const handleId = getEmailWebhookOutHandle(id);
       edges
         .filter((e) => e.source === nodeId && e.sourceHandle === handleId)
         .forEach((e) => {
+          const nextData = { ...(e.data || {}) };
+          delete nextData.label;
           updateEdge(e.id, {
-            label: labelText,
+            label: undefined,
             data: {
-              ...(e.data || {}),
-              label: labelText,
+              ...nextData,
               emailWebhookHandlerId: id,
               emailWebhookEvent: nextEvents[0],
               emailWebhookEvents: nextEvents,

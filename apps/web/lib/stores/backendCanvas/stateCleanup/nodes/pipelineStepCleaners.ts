@@ -98,6 +98,16 @@ export function filterPipelineStepsOnNodeDeletion(
       return true;
     }
 
+    if (step.type === "email_send" && meta.allIdsSet.size > 0) {
+      if (
+        (step.emailNodeId && meta.allIdsSet.has(step.emailNodeId)) ||
+        (step.databaseId && meta.allIdsSet.has(step.databaseId))
+      ) {
+        return false;
+      }
+      return true;
+    }
+
     if (
       step.type === "db_operation" &&
       (meta.allIdsSet.size > 0 ||
