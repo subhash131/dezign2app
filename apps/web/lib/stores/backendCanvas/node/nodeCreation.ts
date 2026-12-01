@@ -159,7 +159,7 @@ export function prepareNodeForAddition(
           { id: "plan-enterprise", name: "Enterprise", price: "$199", billingType: "recurring", interval: "monthly" },
         ],
         ...existingData,
-        label: existingData?.label || "Creem Payments",
+        label: existingData?.label || "Payment",
       },
     };
   }

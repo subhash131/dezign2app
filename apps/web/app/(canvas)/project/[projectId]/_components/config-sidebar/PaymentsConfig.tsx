@@ -228,7 +228,7 @@ export const PaymentsConfig = ({
               <CreditCard className="w-3.5 h-3.5" /> PAYMENTS SERVICE
             </span>
             <span className="text-lg font-semibold tracking-tight text-foreground truncate">
-              {data.label || "Creem Payments"}
+              {data.label || "Payment"}
             </span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
