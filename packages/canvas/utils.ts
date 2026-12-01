@@ -50,6 +50,7 @@ const ALL_BACKEND_NODE_TYPES = [
   "webApp",
   "webAppGroup",
   "payments",
+  "email",
   "langgraph",
   "langgraph_step",
   "page_ref",
@@ -274,6 +275,15 @@ export function classifyHandle(
     return "injects-plugin-out";
   if (id === "payments-plugin-in" || id.startsWith("payments-plugin-in"))
     return "payments-plugin-in";
+  if (id === "email-plugin-in" || id.startsWith("email-plugin-in"))
+    return "email-plugin-in";
+  if (id === "email-received-out" || id.startsWith("email-received-out"))
+    return "email-received-out";
+  if (id === "email-in" || id.startsWith("email-in")) return "email-in";
+  if (id === "email-out" || id.startsWith("email-out")) return "email-out";
+  if (nodeType === "email") {
+    return handleDirection === "target" ? "email-in" : "email-out";
+  }
   if (id === "page-out" || id.startsWith("page-out-")) return "page-out";
   if (id === "page-in" || id.startsWith("page-in")) return "page-in";
   if (id === "page-ref-in" || id.startsWith("page-ref-in")) return "page-ref-in";

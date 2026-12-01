@@ -336,6 +336,69 @@ export interface CanvasPaymentsNodeData {
   customFields?: PaymentsCustomFieldConfig[];
 }
 
+export interface EmailTemplateVariable {
+  name: string;
+  type: "string" | "number" | "boolean";
+  required?: boolean;
+  defaultValue?: string;
+}
+
+export interface EmailTemplateConfig {
+  id: string;
+  name: string;
+  subject: string;
+  mode?: "html" | "react";
+  html?: string;
+  text?: string;
+  variables?: EmailTemplateVariable[];
+}
+
+export interface EmailCapabilitiesConfig {
+  transactional?: boolean;
+  batch?: boolean;
+  reactEmail?: boolean;
+  webhooks?: boolean;
+  receiving?: boolean;
+  mailbox?: boolean;
+  attachments?: boolean;
+  domains?: boolean;
+}
+
+export interface EmailAuthFlowsConfig {
+  verification?: boolean;
+  passwordReset?: boolean;
+  magicLink?: boolean;
+  orgInvitation?: boolean;
+}
+
+export interface EmailMailboxConfig {
+  receivingDomain?: string;
+  receivingDomainEnv?: string;
+  addresses?: string[];
+  allowCatchAll?: boolean;
+  autoSyncOnList?: boolean;
+  archiveAttachmentsToStorage?: boolean;
+  threadingMode?: "message_id" | "subject";
+  generateInboxUi?: boolean;
+}
+
+/** Email (Resend) node fields (canvas type). */
+export interface CanvasEmailNodeData {
+  provider?: "resend" | string;
+  apiKeyEnv?: string;
+  fromEmailEnv?: string;
+  defaultFromEmail?: string;
+  replyTo?: string;
+  webhookSecretEnv?: string;
+  receivingDomainEnv?: string;
+  capabilities?: EmailCapabilitiesConfig;
+  authFlows?: EmailAuthFlowsConfig;
+  mailboxConfig?: EmailMailboxConfig;
+  templates?: EmailTemplateConfig[];
+  webhookEvents?: string[];
+  envVars?: Array<{ id: string; name: string; description?: string }>;
+}
+
 /** Page Reference node fields (canvas type). */
 export interface CanvasPageRefNodeData {
   pageRefId?: string;

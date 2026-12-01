@@ -343,6 +343,25 @@ export function useStepRowState({
         ];
       }
 
+      if (step.type === "email_send") {
+        if (step.emailMode === "reply") {
+          return [
+            { name: "to", type: "string", required: true },
+            { name: "subject", type: "string", required: true },
+            { name: "inReplyTo", type: "string", required: false },
+            { name: "html", type: "string", required: false },
+            { name: "text", type: "string", required: false },
+          ];
+        }
+        return [
+          { name: "to", type: "string", required: true },
+          { name: "subject", type: "string", required: true },
+          { name: "html", type: "string", required: false },
+          { name: "text", type: "string", required: false },
+          { name: "replyTo", type: "string", required: false },
+        ];
+      }
+
       if (step.type === "external_call" || step.type === "service_call") {
         const targetId = step.externalNodeId || step.databaseId;
         const targetService = allNodes.find((n) => n.id === targetId);

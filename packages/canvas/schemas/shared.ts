@@ -171,6 +171,7 @@ export const pipelineStepTypeEnum = z.enum([
   "kafka_publish",    // publishKafkaEvent
   "service_call",     // HTTP / gRPC call to another service
   "external_call",    // HTTP call to an external 3rd-party API
+  "email_send",       // Send or reply to an email via connected Email (Resend) node
   "custom_code",      // raw TypeScript block
   "return_response",  // explicit return response step
   "condition",        // if / else branching
@@ -314,6 +315,12 @@ export interface PipelineStep {
   externalNodeId?: string;
   /** For external_call steps: ID of the selected external endpoint */
   externalEndpointId?: string;
+  /** For email_send steps: ID of the connected email (Resend) node */
+  emailNodeId?: string;
+  /** For email_send steps: ID or name of the template to render */
+  emailTemplateId?: string;
+  /** For email_send steps: single transactional send, batch send, or threaded reply */
+  emailMode?: "send" | "batch" | "reply";
   /** For service_call steps: ID of the target service node */
   serviceId?: string;
   /** For service_call steps: ID of the target endpoint */
@@ -579,6 +586,9 @@ export const pipelineStepSchema: z.ZodType<PipelineStep> = z.lazy(() =>
     dbRefNodeId: z.string().optional(),
     externalNodeId: z.string().optional(),
     externalEndpointId: z.string().optional(),
+    emailNodeId: z.string().optional(),
+    emailTemplateId: z.string().optional(),
+    emailMode: z.enum(["send", "batch", "reply"]).optional(),
     serviceId: z.string().optional(),
     endpointId: z.string().optional(),
     operationId: z.string().optional(),

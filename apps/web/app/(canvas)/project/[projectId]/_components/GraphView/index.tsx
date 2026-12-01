@@ -721,7 +721,8 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
       if (
         node.type === "db_ref" ||
         node.type === "vector_db_ref" ||
-        node.type === "redis-cache"
+        node.type === "redis-cache" ||
+        node.type === "email"
       ) {
         const connectedToActive = edges.some((edge) => {
           if (

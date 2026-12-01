@@ -16,11 +16,7 @@ import {
 } from "@workspace/ui/components/select";
 import {
   AUTH_FRAMEWORK_BETTER_AUTH,
-  AUTH_FRAMEWORK_OPTIONS,
-  BETTER_AUTH_VERSIONS,
   DEFAULT_AUTH_FRAMEWORK,
-  DEFAULT_BETTER_AUTH_VERSION,
-  AuthFramework,
   DatabaseEngine,
   BACKEND_NODE_ENTITY,
   CANVAS_HANDLE_CLASS,
@@ -32,10 +28,6 @@ import { useBetterAuthTableSync } from "../../../../config-sidebar/auth-config/c
 import { useTestUsersStore } from "../../../../test-users/useTestUsersStore";
 import { isRealJwt, formatBearerHeader } from "../../../../test-users/tokenGenerator";
 import { toast } from "sonner";
-
-function isAuthFramework(val: string): val is AuthFramework {
-  return AUTH_FRAMEWORK_OPTIONS.some((o) => o.value === val);
-}
 
 export const AuthNode = ({
   id,
@@ -56,7 +48,6 @@ export const AuthNode = ({
   // Gate Better Auth–specific node controls (plugins, DB table sync, Redis secondaryStorage, JWKS pills)
   // so future auth providers can render their own provider-native configuration cleanly.
   const isBetterAuth = framework === AUTH_FRAMEWORK_BETTER_AUTH;
-  const version = data.version || DEFAULT_BETTER_AUTH_VERSION;
   const databaseNodes = allNodes.filter((n) => n.type === "database");
 
   // Calculate connected WebApp / service apps
@@ -68,6 +59,14 @@ export const AuthNode = ({
   const isPaymentsPluginInjected = edges.some(
     (e) => e.target === id && e.targetHandle === "payments-plugin-in",
   );
+  // Check if Email (Resend) node is connected via email-plugin-in handle
+  const isEmailPluginInjected =
+    Boolean(data.emailPlugin) ||
+    edges.some(
+      (e) =>
+        (e.target === id && e.targetHandle === "email-plugin-in") ||
+        (e.source === id && e.sourceHandle === "email-plugin-in"),
+    );
 
   const enabledPlugins = data.plugins || ["bearer", "admin", "organization", "jwt"];
   const isJwksEnabled = enabledPlugins.includes("jwt");
@@ -154,6 +153,20 @@ export const AuthNode = ({
         title="Connect Creem Payments node to inject plugin"
       />
 
+      {/* Target input handle from Email (Resend) node */}
+      <Handle
+        type="target"
+        position={Position.Left}
+        id="email-plugin-in"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+          "!bg-sky-500 rounded-full border-2 border-background",
+        )}
+        style={{ top: "36px" }}
+        title="Connect Resend Email node to wire verification, reset password, magic link & invite emails"
+      />
+
       {/* Target input handle for standard request input */}
       <Handle
         type="target"
@@ -185,10 +198,27 @@ export const AuthNode = ({
       <NodeHeader
         id={id}
         data={data}
+        nodeType="auth"
         icon={ShieldCheck}
         title="Auth Server"
         colorClass="bg-indigo-500/10 text-indigo-700 dark:text-indigo-400"
         selected={selected}
+        rightElement={
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setActiveConfigItem({
+                type: "auth",
+                id,
+                nodeId: id,
+              });
+            }}
+            className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 text-muted-foreground hover:text-foreground transition-all cursor-pointer flex items-center justify-center nodrag"
+            title="Configure Auth Details"
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
+        }
       />
 
       {/* Info bar: Connected Apps & Configured Roles Count */}
@@ -245,6 +275,11 @@ export const AuthNode = ({
             {isPaymentsPluginInjected && (
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-medium">
                 + Creem Plugin
+              </span>
+            )}
+            {isEmailPluginInjected && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30 font-medium">
+                + Resend Email
               </span>
             )}
           </div>
@@ -359,7 +394,7 @@ export const AuthNode = ({
       )}
 
       {/* Test Personas & Real Bearer Tokens Bar */}
-      <div className="px-3 py-2 bg-indigo-500/[0.04] border-t border-border/50 flex flex-col gap-1.5 nodrag">
+      <div className="px-3 py-2 bg-indigo-500/[0.04] border-t border-border/50 flex flex-col gap-1.5 rounded-b-xl nodrag">
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 min-w-0">
             <KeyRound className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
@@ -452,66 +487,6 @@ export const AuthNode = ({
             Postman / cURL Ready
           </span>
         </div>
-      </div>
-
-      <div className="p-2.5 border-t border-border/50 flex items-center justify-between gap-2 bg-muted/20 nodrag">
-        <div className="flex items-center gap-1.5 flex-1 min-w-0">
-          <Select
-            value={framework}
-            onValueChange={(val: string) => {
-              if (isAuthFramework(val)) {
-                const option = AUTH_FRAMEWORK_OPTIONS.find((o) => o.value === val);
-                updateData({
-                  framework: val,
-                  provider: option?.label || "Better Auth",
-                });
-              }
-            }}
-          >
-            <SelectTrigger className="h-7 text-xs font-medium px-2 py-1 bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30 nodrag focus:ring-0 shadow-none">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="nodrag">
-              {AUTH_FRAMEWORK_OPTIONS.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value} className="text-xs">
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          {framework === "better_auth" && (
-            <Select
-              value={version}
-              onValueChange={(val: string) => updateData({ version: val })}
-            >
-              <SelectTrigger className="h-7 w-[78px] text-[11px] font-mono px-1.5 py-1 bg-background/60 border border-border nodrag focus:ring-0 shadow-none">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="nodrag font-mono">
-                {BETTER_AUTH_VERSIONS.map((ver) => (
-                  <SelectItem key={ver.value} value={ver.value} className="text-xs font-mono">
-                    {ver.value}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-        </div>
-
-        <button
-          onClick={() =>
-            setActiveConfigItem({
-              type: "auth",
-              id,
-              nodeId: id,
-            })
-          }
-          className="p-1.5 hover:bg-secondary rounded-md text-muted-foreground hover:text-foreground transition-colors nodrag shrink-0"
-          title="Configure Auth Details"
-        >
-          <Settings className="w-4 h-4" />
-        </button>
       </div>
     </div>
   );

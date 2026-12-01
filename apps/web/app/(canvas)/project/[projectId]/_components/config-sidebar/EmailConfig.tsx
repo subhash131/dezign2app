@@ -1,0 +1,570 @@
+import React from "react";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { Input } from "@workspace/ui/components/input";
+import { Label } from "@workspace/ui/components/label";
+import { Button } from "@workspace/ui/components/button";
+import { Textarea } from "@workspace/ui/components/textarea";
+import { Switch } from "@workspace/ui/components/switch";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select";
+import {
+  Mail,
+  Plus,
+  Trash,
+  Database,
+  Table as TableIcon,
+  CheckCircle2,
+  Inbox,
+  Webhook,
+} from "lucide-react";
+import {
+  EmailCapabilitiesConfig,
+  EmailMailboxConfig,
+  EmailTemplateConfig,
+  EMAIL_MESSAGE_TABLE_DEFINITION,
+  EMAIL_ATTACHMENT_TABLE_DEFINITION,
+  EMAIL_WEBHOOK_EVENT_TABLE_DEFINITION,
+  RESEND_WEBHOOK_EVENT_OPTIONS,
+  DEFAULT_DATABASE_NODE_LABEL,
+  DEFAULT_DATABASE_ENGINE,
+  DEFAULT_DATABASE_ENV_VARS,
+  getUniqueNodeLabel,
+  resolveBetterAuthTableColumns,
+} from "@workspace/canvas";
+
+export const EmailConfig = ({
+  id: _id,
+  nodeId,
+}: {
+  id: string;
+  nodeId: string;
+}) => {
+  const node = useBackendCanvasStore((s) =>
+    s.nodes.find((n) => n.id === nodeId),
+  );
+  const updateNode = useBackendCanvasStore((s) => s.updateNode);
+  const edges = useBackendCanvasStore((s) => s.edges);
+  const nodes = useBackendCanvasStore((s) => s.nodes);
+  const addNode = useBackendCanvasStore((s) => s.addNode);
+  const addEdge = useBackendCanvasStore((s) => s.addEdge);
+
+  if (!node) return null;
+
+  const data = node.data;
+
+  const updateData = (changes: Partial<typeof data>) => {
+    updateNode(nodeId, { data: { ...data, ...changes } });
+  };
+
+  const capabilities: EmailCapabilitiesConfig = {
+    transactional: true,
+    batch: true,
+    reactEmail: false,
+    webhooks: true,
+    receiving: true,
+    mailbox: true,
+    attachments: true,
+    domains: false,
+    ...(data.capabilities || {}),
+  };
+
+  const mailboxConfig: EmailMailboxConfig = {
+    receivingDomain: "inbox.resend.app",
+    receivingDomainEnv: "RESEND_RECEIVING_DOMAIN",
+    addresses: ["support@", "hello@"],
+    allowCatchAll: true,
+    autoSyncOnList: false,
+    archiveAttachmentsToStorage: false,
+    threadingMode: "message_id",
+    generateInboxUi: true,
+    ...(data.mailboxConfig || {}),
+  };
+
+  const templates: EmailTemplateConfig[] = data.templates || [];
+  const webhookEvents: string[] = data.webhookEvents || [
+    "email.received",
+    "email.sent",
+    "email.delivered",
+    "email.bounced",
+    "email.complained",
+  ];
+
+  const updateCapability = (
+    key: keyof EmailCapabilitiesConfig,
+    value: boolean,
+  ) => {
+    updateData({
+      capabilities: {
+        ...capabilities,
+        [key]: value,
+      },
+    });
+  };
+
+  const updateMailboxConfig = (changes: Partial<EmailMailboxConfig>) => {
+    updateData({
+      mailboxConfig: {
+        ...mailboxConfig,
+        ...changes,
+      },
+    });
+  };
+
+  const emailMessageEntity = nodes.find(
+    (n) =>
+      (n.type === "entity" || n.type === "db_ref") &&
+      n.data?.label?.toLowerCase() === "email_message",
+  );
+
+  const handleAddMailboxTables = () => {
+    let dbNode = nodes.find(
+      (n) => n.type === "database" && n.data?.dbEngine !== "redis",
+    );
+    let dbId = dbNode?.id;
+
+    if (!dbId) {
+      dbId = crypto.randomUUID();
+      const dbLabel = getUniqueNodeLabel(
+        nodes,
+        DEFAULT_DATABASE_NODE_LABEL,
+        "database",
+      );
+      addNode({
+        id: dbId,
+        type: "database",
+        position: {
+          x: (node.position?.x ?? 0) - 250,
+          y: (node.position?.y ?? 0) + 250,
+        },
+        data: {
+          label: dbLabel,
+          dbEngine: DEFAULT_DATABASE_ENGINE,
+          dbType: "relational",
+          dbCategory: "sql",
+          dbConnectionType: "env_var",
+          connectionStringEnv: DEFAULT_DATABASE_ENV_VARS.connectionStringEnv,
+          dbFilePathEnv: DEFAULT_DATABASE_ENV_VARS.dbFilePathEnv,
+          color: "#f59e0b",
+          isDefault: true,
+        },
+      });
+    }
+
+    const targetDb = dbId
+      ? nodes.find((n) => n.id === dbId)
+      : nodes.find((n) => n.type === "database");
+    const targetEngine = targetDb?.data?.dbEngine || DEFAULT_DATABASE_ENGINE;
+
+    const defsToEnsure = [
+      EMAIL_MESSAGE_TABLE_DEFINITION,
+      EMAIL_ATTACHMENT_TABLE_DEFINITION,
+      EMAIL_WEBHOOK_EVENT_TABLE_DEFINITION,
+    ];
+
+    defsToEnsure.forEach((def, index) => {
+      const exists = nodes.some(
+        (n) =>
+          (n.type === "entity" || n.type === "db_ref") &&
+          n.data?.label?.toLowerCase() === def.name.toLowerCase(),
+      );
+      if (exists) return;
+
+      const resolvedColumns = resolveBetterAuthTableColumns(
+        def.defaultColumns,
+        targetEngine,
+      );
+      const tableId = `entity-${Date.now()}-${def.name}`;
+      addNode({
+        id: tableId,
+        type: "entity",
+        position: {
+          x: (node.position?.x ?? 0) + index * 240,
+          y: (node.position?.y ?? 0) + 250,
+        },
+        data: {
+          label: def.name,
+          description: def.description,
+          columns: resolvedColumns,
+          indexes: def.defaultIndexes ? [...def.defaultIndexes] : [],
+          databaseId: dbId,
+        },
+      });
+
+      if (dbId) {
+        addEdge({
+          id: `edge-${dbId}-${tableId}`,
+          source: dbId,
+          target: tableId,
+          sourceHandle: "database-source",
+          targetHandle: "database-entity-target",
+          type: "database-connection",
+        });
+      }
+    });
+  };
+
+  const toggleWebhookEvent = (evt: string) => {
+    const exists = webhookEvents.includes(evt);
+    const next = exists
+      ? webhookEvents.filter((e) => e !== evt)
+      : [...webhookEvents, evt];
+    updateData({ webhookEvents: next });
+  };
+
+  const handleAddTemplate = () => {
+    const nextIndex = templates.length + 1;
+    const newTemplate: EmailTemplateConfig = {
+      id: `tpl-${Date.now()}`,
+      name: `template${nextIndex}`,
+      subject: "Subject line",
+      mode: capabilities.reactEmail ? "react" : "html",
+      html: "<p>Hello {{name}},</p>",
+      text: "Hello {{name}},",
+    };
+    updateData({ templates: [...templates, newTemplate] });
+  };
+
+  const handleUpdateTemplate = (
+    idx: number,
+    patch: Partial<EmailTemplateConfig>,
+  ) => {
+    const next = templates.map((tpl, i) =>
+      i === idx ? { ...tpl, ...patch } : tpl,
+    );
+    updateData({ templates: next });
+  };
+
+  const handleDeleteTemplate = (idx: number) => {
+    updateData({ templates: templates.filter((_, i) => i !== idx) });
+  };
+
+  return (
+    <div className="flex flex-col gap-6 mt-4 pb-12 text-foreground">
+      {/* Header */}
+      <div className="flex flex-col gap-2 border-b border-border/50 pb-4">
+        <div className="flex items-center gap-2.5">
+          <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-sky-500/15 text-sky-600 dark:text-sky-400 rounded border border-sky-500/30 shadow-sm flex items-center gap-1">
+            <Mail className="w-3.5 h-3.5" /> EMAIL & MAILBOX
+          </span>
+          <span className="text-lg font-semibold tracking-tight text-foreground">
+            {data.label || "Resend Email"}
+          </span>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Configure Resend outbound delivery, Svix-verified{" "}
+          <code className="font-mono">email.received</code> webhooks, and persistent mailbox storage.
+        </p>
+      </div>
+
+      {/* Resend Credentials & Sender Defaults */}
+      <div className="flex flex-col gap-3">
+        <Label className="text-xs font-semibold">Resend Credentials & Sender</Label>
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="flex flex-col gap-1">
+            <Label className="text-[10px] text-muted-foreground">API Key Env Var</Label>
+            <Input
+              className="h-8 text-xs font-mono"
+              value={data.apiKeyEnv || "RESEND_API_KEY"}
+              onChange={(e) => updateData({ apiKeyEnv: e.target.value })}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label className="text-[10px] text-muted-foreground">From Email Env Var</Label>
+            <Input
+              className="h-8 text-xs font-mono"
+              value={data.fromEmailEnv || "EMAIL_FROM"}
+              onChange={(e) => updateData({ fromEmailEnv: e.target.value })}
+            />
+          </div>
+          <div className="flex flex-col gap-1 col-span-2">
+            <Label className="text-[10px] text-muted-foreground">Default From Address</Label>
+            <Input
+              className="h-8 text-xs font-mono"
+              placeholder="Acme <onboarding@resend.dev>"
+              value={data.defaultFromEmail || ""}
+              onChange={(e) => updateData({ defaultFromEmail: e.target.value })}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label className="text-[10px] text-muted-foreground">Default Reply-To</Label>
+            <Input
+              className="h-8 text-xs font-mono"
+              placeholder="support@yourdomain.com"
+              value={data.replyTo || ""}
+              onChange={(e) => updateData({ replyTo: e.target.value })}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label className="text-[10px] text-muted-foreground">Webhook Secret Env Var</Label>
+            <Input
+              className="h-8 text-xs font-mono"
+              value={data.webhookSecretEnv || "RESEND_WEBHOOK_SECRET"}
+              onChange={(e) => updateData({ webhookSecretEnv: e.target.value })}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Capabilities */}
+      <div className="flex flex-col gap-2.5">
+        <Label className="text-xs font-semibold">Resend Features to Compile</Label>
+        <div className="grid grid-cols-2 gap-2">
+          {[
+            { key: "transactional" as const, label: "Transactional (emails.send)" },
+            { key: "batch" as const, label: "Batch Sending (batch.send)" },
+            { key: "reactEmail" as const, label: "React Email Templates" },
+            { key: "webhooks" as const, label: "Svix Webhook Receiver" },
+            { key: "receiving" as const, label: "Incoming Mails (email.received)" },
+            { key: "mailbox" as const, label: "Mailbox APIs & DB" },
+            { key: "attachments" as const, label: "Inbound Attachments" },
+            { key: "domains" as const, label: "Domains Management" },
+          ].map((cap) => (
+            <label
+              key={cap.key}
+              className="flex items-center justify-between gap-2 p-2 rounded border border-border/40 bg-muted/15 text-[11px]"
+            >
+              <span>{cap.label}</span>
+              <Switch
+                checked={Boolean(capabilities[cap.key])}
+                onCheckedChange={(checked) => updateCapability(cap.key, checked)}
+              />
+            </label>
+          ))}
+        </div>
+      </div>
+
+      {/* Incoming Mails & Mailbox Config */}
+      {(capabilities.receiving !== false || capabilities.mailbox !== false) && (
+        <div className="p-3 bg-muted/20 border border-border/40 rounded-lg flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <Label className="text-xs font-semibold flex items-center gap-1.5">
+              <Inbox className="w-3.5 h-3.5 text-amber-500" /> Incoming Mails & Mailbox
+            </Label>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 text-[11px] gap-1"
+              onClick={handleAddMailboxTables}
+            >
+              {emailMessageEntity ? (
+                <>
+                  <CheckCircle2 className="w-3 h-3 text-emerald-500" /> Sync Mailbox Tables
+                </>
+              ) : (
+                <>
+                  <Database className="w-3 h-3" /> Add Mailbox Tables
+                </>
+              )}
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="flex flex-col gap-1">
+              <Label className="text-[10px] text-muted-foreground">Receiving Domain</Label>
+              <Input
+                className="h-8 text-xs font-mono"
+                placeholder="inbox.resend.app"
+                value={mailboxConfig.receivingDomain || ""}
+                onChange={(e) =>
+                  updateMailboxConfig({ receivingDomain: e.target.value })
+                }
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label className="text-[10px] text-muted-foreground">Threading Mode</Label>
+              <Select
+                value={mailboxConfig.threadingMode || "message_id"}
+                onValueChange={(val: "message_id" | "subject") =>
+                  updateMailboxConfig({ threadingMode: val })
+                }
+              >
+                <SelectTrigger className="h-8 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="message_id">In-Reply-To / References</SelectItem>
+                  <SelectItem value="subject">Normalized Subject</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1 col-span-2">
+              <Label className="text-[10px] text-muted-foreground">
+                Mailbox Addresses / Prefixes (comma-separated)
+              </Label>
+              <Input
+                className="h-8 text-xs font-mono"
+                placeholder="support@, hello@, billing@"
+                value={(mailboxConfig.addresses || []).join(", ")}
+                onChange={(e) =>
+                  updateMailboxConfig({
+                    addresses: e.target.value
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  })
+                }
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <label className="flex items-center justify-between gap-2 p-2 rounded border border-border/40 bg-background/60 text-[11px]">
+              <span>Allow Catch-All Inbox</span>
+              <Switch
+                checked={mailboxConfig.allowCatchAll !== false}
+                onCheckedChange={(checked) =>
+                  updateMailboxConfig({ allowCatchAll: checked })
+                }
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 p-2 rounded border border-border/40 bg-background/60 text-[11px]">
+              <span>Generate Mailbox Inbox UI</span>
+              <Switch
+                checked={mailboxConfig.generateInboxUi !== false}
+                onCheckedChange={(checked) =>
+                  updateMailboxConfig({ generateInboxUi: checked })
+                }
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 p-2 rounded border border-border/40 bg-background/60 text-[11px]">
+              <span>Auto-Sync on List</span>
+              <Switch
+                checked={Boolean(mailboxConfig.autoSyncOnList)}
+                onCheckedChange={(checked) =>
+                  updateMailboxConfig({ autoSyncOnList: checked })
+                }
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 p-2 rounded border border-border/40 bg-background/60 text-[11px]">
+              <span>Archive Attachments</span>
+              <Switch
+                checked={Boolean(mailboxConfig.archiveAttachmentsToStorage)}
+                onCheckedChange={(checked) =>
+                  updateMailboxConfig({ archiveAttachmentsToStorage: checked })
+                }
+              />
+            </label>
+          </div>
+
+          <div className="text-[10px] text-muted-foreground flex items-center gap-1.5">
+            <TableIcon className="w-3 h-3 shrink-0" />
+            <span>
+              Tables: <code className="font-mono">email_message</code>,{" "}
+              <code className="font-mono">email_attachment</code>,{" "}
+              <code className="font-mono">email_webhook_event</code>
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Webhook Event Subscriptions */}
+      {capabilities.webhooks !== false && (
+        <div className="flex flex-col gap-2">
+          <Label className="text-xs font-semibold flex items-center gap-1.5">
+            <Webhook className="w-3.5 h-3.5 text-sky-500" /> Subscribed Resend Webhook Events
+          </Label>
+          <div className="flex flex-wrap gap-1.5">
+            {RESEND_WEBHOOK_EVENT_OPTIONS.map((evt) => {
+              const active = webhookEvents.includes(evt);
+              return (
+                <button
+                  key={evt}
+                  type="button"
+                  onClick={() => toggleWebhookEvent(evt)}
+                  className={`px-2 py-1 rounded text-[10px] font-mono border transition-colors ${
+                    active
+                      ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30"
+                      : "bg-muted/30 text-muted-foreground border-border/40 hover:bg-muted/60"
+                  }`}
+                >
+                  {evt}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Email Templates */}
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center justify-between">
+          <Label className="text-xs font-semibold flex items-center gap-1.5">
+            <Mail className="w-3.5 h-3.5 text-sky-500" /> Email Templates ({templates.length})
+          </Label>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-xs gap-1"
+            onClick={handleAddTemplate}
+          >
+            <Plus className="w-3.5 h-3.5" /> Add Template
+          </Button>
+        </div>
+
+        <div className="flex flex-col gap-2.5">
+          {templates.map((tpl, idx) => (
+            <div
+              key={tpl.id}
+              className="p-3 rounded-lg border border-border/50 bg-muted/15 flex flex-col gap-2"
+            >
+              <div className="flex items-center gap-2">
+                <Input
+                  className="h-7 text-xs font-mono flex-1"
+                  placeholder="templateName"
+                  value={tpl.name}
+                  onChange={(e) =>
+                    handleUpdateTemplate(idx, { name: e.target.value })
+                  }
+                />
+                <Select
+                  value={tpl.mode || "html"}
+                  onValueChange={(val: "html" | "react") =>
+                    handleUpdateTemplate(idx, { mode: val })
+                  }
+                >
+                  <SelectTrigger className="h-7 w-24 text-[11px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="html">HTML</SelectItem>
+                    <SelectItem value="react">React</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                  onClick={() => handleDeleteTemplate(idx)}
+                  title="Delete Template"
+                >
+                  <Trash className="w-3.5 h-3.5" />
+                </Button>
+              </div>
+              <Input
+                className="h-7 text-xs"
+                placeholder="Subject line (supports {{variable}})"
+                value={tpl.subject}
+                onChange={(e) =>
+                  handleUpdateTemplate(idx, { subject: e.target.value })
+                }
+              />
+              <Textarea
+                className="min-h-[60px] text-[11px] font-mono"
+                placeholder="<p>Hello {{name}},</p>"
+                value={tpl.html || ""}
+                onChange={(e) =>
+                  handleUpdateTemplate(idx, { html: e.target.value })
+                }
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};

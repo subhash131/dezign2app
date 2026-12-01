@@ -55,6 +55,7 @@ const PACKAGE_NODE_TYPES = new Set([
   "redis-cache",
   "auth",
   "payments",
+  "email",
   "external",
   "langgraph",
 ]);
@@ -382,6 +383,7 @@ function sectionHeadingForNodeType(nodeType: string): string {
     sqs: "AWS SQS",
     auth: "Authentication",
     payments: "Payments",
+    email: "Email & Mailbox (Resend)",
     external: "External API",
     langgraph: "LangGraph Agent (LLM & Tools)",
   };

@@ -101,6 +101,12 @@ export function inferBindingType(
         }
         return "Record<string, string | number | boolean | null>";
       }
+      if (step.type === "email_send") {
+        if (source.field === "id") {
+          return "string | undefined";
+        }
+        return "{ id?: string }";
+      }
       if (step.type === "redis_operation") {
         const redisNodeId =
           (step as { redisNodeId?: string; tableNodeId?: string; databaseId?: string }).redisNodeId ||

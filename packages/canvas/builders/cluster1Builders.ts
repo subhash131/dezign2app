@@ -382,6 +382,117 @@ export function buildPaymentsData(input: {
   };
 }
 
+export function buildEmailData(input: {
+  label?: string;
+  description?: string;
+  defaultFromEmail?: string;
+  replyTo?: string;
+  receivingDomain?: string;
+  addresses?: string[];
+  capabilities?: {
+    transactional?: boolean;
+    batch?: boolean;
+    reactEmail?: boolean;
+    webhooks?: boolean;
+    receiving?: boolean;
+    mailbox?: boolean;
+    attachments?: boolean;
+    domains?: boolean;
+  };
+  authFlows?: {
+    verification?: boolean;
+    passwordReset?: boolean;
+    magicLink?: boolean;
+    orgInvitation?: boolean;
+  };
+  templates?: Array<{
+    id?: string;
+    name: string;
+    subject: string;
+    mode?: "html" | "react";
+    html?: string;
+    text?: string;
+  }>;
+} = {}) {
+  return {
+    label: input.label || "Resend Email",
+    description:
+      input.description ||
+      "Transactional, inbound receiving & mailbox delivery powered by Resend",
+    provider: "resend",
+    apiKeyEnv: "RESEND_API_KEY",
+    fromEmailEnv: "EMAIL_FROM",
+    webhookSecretEnv: "RESEND_WEBHOOK_SECRET",
+    receivingDomainEnv: "RESEND_RECEIVING_DOMAIN",
+    defaultFromEmail: input.defaultFromEmail || "Acme <onboarding@resend.dev>",
+    ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+    capabilities: {
+      transactional: true,
+      batch: true,
+      reactEmail: false,
+      webhooks: true,
+      receiving: true,
+      mailbox: true,
+      attachments: true,
+      domains: false,
+      ...(input.capabilities || {}),
+    },
+    authFlows: {
+      verification: true,
+      passwordReset: true,
+      magicLink: true,
+      orgInvitation: true,
+      ...(input.authFlows || {}),
+    },
+    mailboxConfig: {
+      receivingDomain: input.receivingDomain || "inbox.resend.app",
+      receivingDomainEnv: "RESEND_RECEIVING_DOMAIN",
+      addresses: input.addresses || ["support@", "hello@"],
+      allowCatchAll: true,
+      autoSyncOnList: false,
+      archiveAttachmentsToStorage: false,
+      threadingMode: "message_id" as const,
+      generateInboxUi: true,
+    },
+    templates:
+      input.templates && input.templates.length > 0
+        ? input.templates.map((t, i) => ({
+            id: t.id || `tpl-${i + 1}`,
+            name: t.name,
+            subject: t.subject,
+            mode: t.mode || ("html" as const),
+            ...(t.html ? { html: t.html } : {}),
+            ...(t.text ? { text: t.text } : {}),
+          }))
+        : [
+            {
+              id: "tpl-welcome",
+              name: "welcome",
+              subject: "Welcome to {{appName}}",
+              mode: "html" as const,
+              html: "<h1>Welcome, {{name}}!</h1><p>Thanks for joining us.</p>",
+              text: "Welcome, {{name}}! Thanks for joining us.",
+            },
+            {
+              id: "tpl-notification",
+              name: "notification",
+              subject: "{{title}}",
+              mode: "html" as const,
+              html: "<p>{{message}}</p>",
+              text: "{{message}}",
+            },
+          ],
+    webhookEvents: [
+      "email.received",
+      "email.sent",
+      "email.delivered",
+      "email.bounced",
+      "email.complained",
+    ],
+    envVars: getDefaultNodeEnvVars("email"),
+  };
+}
+
 export function buildPageRefData(input: {
   label?: string;
   targetPageId: string;

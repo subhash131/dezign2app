@@ -96,6 +96,7 @@ export function getPriorVariables(
           "redis_operation",
           "service_call",
           "external_call",
+          "email_send",
         ].includes(s.type)
       ) {
         isObject = true;

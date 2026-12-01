@@ -609,6 +609,20 @@ export async function requirePlan(requiredPlans: string[], redirectTo: string = 
         if (authNode.data?.paymentsPlugin || allNodes.some((n) => n.type === "payments")) {
           pkgObj.dependencies["@creem_io/better-auth"] = "^1.0.0";
         }
+        if (
+          authNode.data?.emailPlugin ||
+          allEdges.some(
+            (e) =>
+              (e.source === authNode.id || e.target === authNode.id) &&
+              allNodes.some(
+                (n) =>
+                  n.type === "email" &&
+                  (n.id === e.source || n.id === e.target),
+              ),
+          )
+        ) {
+          pkgObj.dependencies["resend"] = "^6.21.0";
+        }
         pkgObj.devDependencies["@better-auth/cli"] = `^${semverVersion}`;
         pkgObj.dependencies["dotenv"] = "^16.4.5";
         pkgObj.dependencies["zod"] = "^3.24.2";
@@ -736,9 +750,20 @@ export function ensureDatabaseDependencies(
   );
   const authNodes = allNodes.filter((n) => n.type === "auth");
   const paymentsNodes = allNodes.filter((n) => n.type === "payments");
+  const emailMailboxNodes = allNodes.filter(
+    (n) =>
+      n.type === "email" &&
+      (n.data?.capabilities?.mailbox !== false ||
+        n.data?.capabilities?.receiving !== false ||
+        n.data?.capabilities?.webhooks !== false),
+  );
 
   const hasDatabaseNodes =
-    dbNodes.length > 0 || entityNodes.length > 0 || authNodes.length > 0 || paymentsNodes.length > 0;
+    dbNodes.length > 0 ||
+    entityNodes.length > 0 ||
+    authNodes.length > 0 ||
+    paymentsNodes.length > 0 ||
+    emailMailboxNodes.length > 0;
 
   if (hasDatabaseNodes) {
     const pkgFileIdx = files.findIndex((f) => f.filename === "package.json");
@@ -751,10 +776,10 @@ export function ensureDatabaseDependencies(
         const dbPkgName = isSingleDb
           ? "@workspace/db"
           : `@workspace/db-${toDbFolderBase(
-              dbNodes[0]?.data?.label,
-              dbNodes[0]?.data?.dbEngine || dbNodes[0]?.data?.provider || dbNodes[0]?.data?.dbType,
-              dbNodes[0]?.id,
-            )}`;
+            dbNodes[0]?.data?.label,
+            dbNodes[0]?.data?.dbEngine || dbNodes[0]?.data?.provider || dbNodes[0]?.data?.dbType,
+            dbNodes[0]?.id,
+          )}`;
         pkgObj.dependencies[dbPkgName] = "workspace:*";
         pkgObj.dependencies["@workspace/types"] = "workspace:*";
 

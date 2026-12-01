@@ -57,6 +57,8 @@ export function getDefaultVariableName(type: StepType, stepNumber: number): stri
       return `serviceResponse${stepNumber}`;
     case "external_call":
       return `externalResult${stepNumber}`;
+    case "email_send":
+      return `emailResult${stepNumber}`;
     case "condition":
       return `condition${stepNumber}Result`;
     case "try_catch":
@@ -416,6 +418,25 @@ export function createDefaultStepDraft({
           }
         : undefined,
       inputBindings,
+    };
+  } else if (type === "email_send") {
+    const emailNodes = allNodes.filter((n) => n.type === "email");
+    const firstEmail = emailNodes[0];
+    const firstTemplate = firstEmail?.data?.templates?.[0];
+    initialFields = {
+      databaseId: firstEmail?.id,
+      emailNodeId: firstEmail?.id,
+      emailTemplateId: firstTemplate?.id,
+      emailMode: "send",
+      functionRef: {
+        name: "sendEmail",
+        importPath: "@/lib/resend",
+      },
+      inputBindings: [
+        { argName: "to", source: { kind: "req_body", field: "email" } },
+        { argName: "subject", source: { kind: "req_body", field: "subject" } },
+        { argName: "html", source: { kind: "req_body", field: "html" } },
+      ],
     };
   } else if (type === "condition") {
     initialFields = {

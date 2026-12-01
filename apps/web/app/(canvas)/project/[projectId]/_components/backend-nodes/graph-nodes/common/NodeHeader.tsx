@@ -21,6 +21,12 @@ import {
   getUniqueNodeLabel,
   DEFAULT_DATABASE_NODE_LABEL,
   arePageRoutesEqual,
+  AUTH_FRAMEWORK_OPTIONS,
+  AUTH_FRAMEWORK_BETTER_AUTH,
+  BETTER_AUTH_VERSIONS,
+  DEFAULT_AUTH_FRAMEWORK,
+  DEFAULT_BETTER_AUTH_VERSION,
+  type AuthFramework,
 } from "@workspace/canvas";
 import { LocalInput } from "./LocalInput";
 import { toTableName } from "@/lib/compiler/utils";
@@ -344,6 +350,10 @@ export const NodeHeader = React.memo(({
     currentTechObj?.defaultVersion ||
     versionOptions[0]?.value;
 
+  const isAuthNode = nodeType === "auth";
+  const currentAuthFramework = data.framework || DEFAULT_AUTH_FRAMEWORK;
+  const currentAuthVersion = data.version || DEFAULT_BETTER_AUTH_VERSION;
+
   return (
     <div
       className={cn(
@@ -539,6 +549,65 @@ export const NodeHeader = React.memo(({
                     className="text-xs font-mono"
                   >
                     {v.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+      )}
+
+      {isAuthNode && (
+        <div className="flex items-center gap-1.5 nodrag pt-0.5 border-t border-black/5 dark:border-white/5">
+          <Select
+            value={currentAuthFramework}
+            onValueChange={(val: string) => {
+              const option = AUTH_FRAMEWORK_OPTIONS.find((o) => o.value === val);
+              if (!option) return;
+              updateNode(id, {
+                data: {
+                  ...data,
+                  framework: option.value as AuthFramework,
+                  provider: option.label,
+                },
+              });
+            }}
+          >
+            <SelectTrigger className="h-5 text-[10px] font-semibold bg-background hover:bg-background border-black/10 dark:border-white/10 px-1.5 py-0 shadow-none">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="nodrag">
+              {AUTH_FRAMEWORK_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          {currentAuthFramework === AUTH_FRAMEWORK_BETTER_AUTH && (
+            <Select
+              value={currentAuthVersion}
+              onValueChange={(val: string) => {
+                updateNode(id, {
+                  data: {
+                    ...data,
+                    version: val,
+                  },
+                });
+              }}
+            >
+              <SelectTrigger className="h-5 text-[10px] font-mono font-medium bg-background hover:bg-background border-black/10 dark:border-white/10 px-1.5 py-0 shadow-none">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="nodrag font-mono">
+                {BETTER_AUTH_VERSIONS.map((ver) => (
+                  <SelectItem
+                    key={ver.value}
+                    value={ver.value}
+                    className="text-xs font-mono"
+                  >
+                    {ver.value}
                   </SelectItem>
                 ))}
               </SelectContent>

@@ -7,6 +7,7 @@ import {
   buildDatabaseData,
   buildDbRefData,
   buildDefaultHealthEndpoint,
+  buildEmailData,
   buildEntityData,
   buildExternalApiData,
   buildHookData,
@@ -28,6 +29,7 @@ import {
   buildWebPageData,
   databaseDataSchema,
   dbRefDataSchema,
+  emailDataSchema,
   entityDataSchema,
   externalDataSchema,
   findAndRemoveOrphanedGraphEdges,
@@ -61,6 +63,25 @@ describe("@workspace/canvas builders & effects", () => {
 
     const paymentsData = buildPaymentsData({ label: "Creem Billing" });
     expect(() => paymentsDataSchema.parse(paymentsData)).not.toThrow();
+
+    const emailData = buildEmailData({ label: "Resend Mail" });
+    expect(() => emailDataSchema.parse(emailData)).not.toThrow();
+    expect(emailData.provider).toBe("resend");
+    expect(emailData.capabilities?.receiving).toBe(true);
+    expect(emailData.capabilities?.mailbox).toBe(true);
+
+    const emailAuthEffect = resolveConnectionSideEffects({
+      nodes: [
+        { id: "email-1", type: "email", position: { x: 0, y: 0 }, data: emailData },
+        { id: "auth-1", type: "auth", position: { x: 300, y: 0 }, data: authData },
+      ],
+      edges: [],
+      sourceNode: { id: "email-1", type: "email", position: { x: 0, y: 0 }, data: emailData },
+      targetNode: { id: "auth-1", type: "auth", position: { x: 300, y: 0 }, data: authData },
+    });
+    expect(emailAuthEffect.valid).toBe(true);
+    expect(emailAuthEffect.edgeType).toBe("identity-connection");
+    expect(emailAuthEffect.nodePatches[0]?.dataPatch.emailPlugin).toBeDefined();
 
     const webAppData = buildWebAppData({
       label: "SaaS Portal",

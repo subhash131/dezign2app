@@ -53,7 +53,7 @@ DO NOT build \`webApp\`, \`webPage\`, \`auth\`, \`service\`, or \`db_ref\` nodes
     stageBlock = `STAGE 2: GRAPHVIEW NODES, WEB PAGES + ENDPOINTS HIT, & SERVERS + ENDPOINTS WITH PSEUDO CODE.
 SchemaView foundations already exist. Now create ALL GraphView nodes and rich sub-configs:
 - **Cluster 1 (Auth, Payments, WebApp, Pages, State)**:
-  1. \`upsert_auth_node\` (BetterAuth v1.6, email/OAuth/RBAC/org) and \`upsert_payments_node\` (Creem plans, if billing needed).
+  1. \`upsert_auth_node\` (BetterAuth v1.6, email/OAuth/RBAC/org), \`upsert_payments_node\` (Creem plans, if billing needed), and \`upsert_email_node\` (Resend outbound, incoming mails & mailbox, if email/mailbox needed).
   2. \`upsert_web_app\` (Next.js v16 app, unique port >= 3000, routing/security \`zones\` \`public\` + \`protected\` with \`protectionMode\` & \`redirects\`).
   3. \`upsert_web_page\` for each route (e.g. \`/\`, \`/login\`, \`/dashboard\`) AND 1 zone layout page (\`isLayout: true\`, \`label: "layout"\`) per zone when shared navigation applies. Always pass \`webAppNodeId\` + \`zoneId\`.
   4. \`upsert_web_page_section\` for EVERY page: include \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` with \`actionSteps[]\` (\`{ type: "api_call", method, route }\`) explicitly documenting which backend endpoints each page hits!

@@ -55,11 +55,15 @@ export type HandleKind =
   | "langgraph-in"
   | "langgraph-out"
 
-  // --- Auth, Payments & WebApp handles ---
+  // --- Auth, Payments, Email & WebApp handles ---
   | "auth-out"
   | "auth-in"
   | "injects-plugin-out"
   | "payments-plugin-in"
+  | "email-plugin-in"
+  | "email-in"
+  | "email-out"
+  | "email-received-out"
   | "page-out"
   | "page-in"
   | "page-section-in"
@@ -143,6 +147,7 @@ export type ConfigItemType =
   | "eventTesting"
   | "langgraphRoute"
   | "payments"
+  | "email"
   | "zone"
   | "entityFunctions"
   | "database"

@@ -298,6 +298,19 @@ export function performGraphLayout({
         edge.targetHandle === "injects-plugin-out"
       );
     }
+    if (sourceNode.type === "email" && targetNode.type === "auth") {
+      return (
+        edge.targetHandle === "email-plugin-in" ||
+        edge.sourceHandle === "injects-plugin-out" ||
+        !edge.targetHandle
+      );
+    }
+    if (targetNode.type === "email" && sourceNode.type === "auth") {
+      return (
+        edge.sourceHandle === "email-plugin-in" ||
+        edge.targetHandle === "injects-plugin-out"
+      );
+    }
     return false;
   };
 
@@ -395,8 +408,12 @@ export function performGraphLayout({
   paymentsPluginEdges.forEach((e) => {
     const sourceNode = graphNodes.find((n) => n.id === e.source);
     const targetNode = graphNodes.find((n) => n.id === e.target);
-    if (sourceNode?.type === "payments") paymentsPluginNodeIdSet.add(sourceNode.id);
-    if (targetNode?.type === "payments") paymentsPluginNodeIdSet.add(targetNode.id);
+    if (sourceNode?.type === "payments" || sourceNode?.type === "email") {
+      paymentsPluginNodeIdSet.add(sourceNode.id);
+    }
+    if (targetNode?.type === "payments" || targetNode?.type === "email") {
+      paymentsPluginNodeIdSet.add(targetNode.id);
+    }
   });
   const paymentsPluginNodes: LayoutNode[] = graphNodes.filter((n: LayoutNode) =>
     paymentsPluginNodeIdSet.has(n.id),
