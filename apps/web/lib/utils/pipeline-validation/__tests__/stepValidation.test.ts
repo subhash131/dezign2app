@@ -761,10 +761,11 @@ describe("pipeline-validation: isStepInputUnconfigured for email_send", () => {
     name: "/signup",
     type: "POST",
     requestBody: {
-      mode: "structured",
+      id: "schema-ep-signup",
+      mode: "field_builder",
       fields: [
-        { name: "email", type: "string", required: true },
-        { name: "fullName", type: "string", required: true },
+        { id: "f-email", name: "email", type: "string", required: true },
+        { id: "f-fullName", name: "fullName", type: "string", required: true },
       ],
     },
     pipelineSteps: [],

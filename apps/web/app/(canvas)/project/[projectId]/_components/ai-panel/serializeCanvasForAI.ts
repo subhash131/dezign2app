@@ -138,7 +138,7 @@ function formatNodeDetailsForAI(
     const templates = (data.templates ?? [])
       .map((t) => `${t.name ?? t.id}(out="${getEmailTemplateOutHandle(t.id ?? "")}")`)
       .join(", ");
-    const webhookHandlers = ((data.webhookHandlers as Array<{ id: string; events: string[] }> | undefined) ?? [])
+    const webhookHandlers = ((data as { webhookHandlers?: Array<{ id: string; events: string[] }> }).webhookHandlers ?? [])
       .map((h) => `[${h.events.join(",")}](out="${getEmailWebhookOutHandle(h.id)}")`)
       .join(", ");
     lines.push(
