@@ -653,5 +653,113 @@ describe("backendCanvasStore - edgeSlice modularization & handlers", () => {
       remaining = useBackendCanvasStore.getState().endpoints.find((ep) => ep.id === "ep-billing")?.pipelineSteps || [];
       expect(remaining).toHaveLength(0);
     });
+
+    it("wires Payments handles to Service endpoint via onConnect, auto-creates steps, and removes them when deleted", () => {
+      const store = useBackendCanvasStore.getState();
+
+      const paymentsNode: BackendNode = {
+        id: "pay-1",
+        type: "payments",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a0",
+        data: {
+          label: "Creem Payments",
+          provider: "creem",
+          plans: [
+            {
+              id: "plan-pro",
+              name: "Pro Plan",
+              price: "$29",
+              interval: "monthly",
+              creemProductIdEnv: "CREEM_PRO_PRODUCT_ID",
+            },
+          ],
+          discounts: [
+            { id: "disc-1", name: "Launch", code: "LAUNCH20", type: "percentage", percentage: 20 },
+          ],
+        },
+      };
+
+      const serviceNode: BackendNode = {
+        id: "srv-1",
+        type: "service",
+        position: { x: 400, y: 0 },
+        fractionalIndex: "a1",
+        data: { label: "Billing" },
+      };
+
+      const endpoint = {
+        id: "ep-billing",
+        nodeId: "srv-1",
+        name: "/billing",
+        type: "POST" as const,
+        pipelineSteps: [],
+      };
+
+      store.setNodesAndEdges(
+        [paymentsNode, serviceNode],
+        [],
+        [endpoint],
+        [],
+        [],
+        "proj-edge-test",
+      );
+
+      // Connect product handle -> auto-adds Create Checkout step
+      useBackendCanvasStore.getState().onConnect({
+        source: "pay-1",
+        target: "srv-1",
+        sourceHandle: "payments-out-product-plan-pro",
+        targetHandle: "endpoint-in-ep-billing",
+      });
+
+      let state = useBackendCanvasStore.getState();
+      const prodEdge = state.edges.find(
+        (e) => e.sourceHandle === "payments-out-product-plan-pro",
+      );
+      expect(prodEdge).toBeDefined();
+      expect(prodEdge?.data?.paymentsProductId).toBe("plan-pro");
+
+      let steps = state.endpoints.find((ep) => ep.id === "ep-billing")?.pipelineSteps || [];
+      expect(steps).toHaveLength(1);
+      expect(steps[0]?.type).toBe("payments_operation");
+      expect(steps[0]?.paymentsAction).toBe("create_checkout");
+      expect(steps[0]?.paymentsProductId).toBe("plan-pro");
+
+      // Connect discount handle -> auto-adds Get / Validate Discount step
+      useBackendCanvasStore.getState().onConnect({
+        source: "pay-1",
+        target: "srv-1",
+        sourceHandle: "payments-out-discount-disc-1",
+        targetHandle: "endpoint-in-ep-billing",
+      });
+
+      state = useBackendCanvasStore.getState();
+      steps = state.endpoints.find((ep) => ep.id === "ep-billing")?.pipelineSteps || [];
+      expect(steps).toHaveLength(2);
+      expect(steps[1]?.paymentsAction).toBe("get_discount");
+      expect(steps[1]?.paymentsDiscountId).toBe("disc-1");
+
+      // Connect general payments-out handle -> auto-adds general Create Checkout step
+      useBackendCanvasStore.getState().onConnect({
+        source: "pay-1",
+        target: "srv-1",
+        sourceHandle: "payments-out",
+        targetHandle: "endpoint-in-ep-billing",
+      });
+
+      state = useBackendCanvasStore.getState();
+      steps = state.endpoints.find((ep) => ep.id === "ep-billing")?.pipelineSteps || [];
+      expect(steps).toHaveLength(3);
+      expect(steps[2]?.paymentsAction).toBe("create_checkout");
+      expect(steps[2]?.paymentsProductId).toBeUndefined();
+
+      // Delete product edge -> removes only the product step
+      useBackendCanvasStore.getState().deleteEdge(prodEdge!.id);
+      state = useBackendCanvasStore.getState();
+      steps = state.endpoints.find((ep) => ep.id === "ep-billing")?.pipelineSteps || [];
+      expect(steps).toHaveLength(2);
+      expect(steps.map((s) => s.paymentsAction)).toEqual(["get_discount", "create_checkout"]);
+    });
   });
 });
