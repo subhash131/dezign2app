@@ -210,56 +210,52 @@ export interface EmailWebhookInputField {
 export function getResendWebhookInputFields(
   events: string[],
 ): EmailWebhookInputField[] {
-  const fields: EmailWebhookInputField[] = [
-    { name: "type", type: "string", required: true, description: "Triggered Resend event type (e.g. email.bounced)" },
-    { name: "created_at", type: "string", required: true, description: "ISO timestamp when the webhook fired" },
-    { name: "data.email_id", type: "string", required: true, description: "Resend email ID" },
-    { name: "data.from", type: "string", required: true, description: "Sender email address" },
-    { name: "data.to", type: "string[]", required: true, description: "Recipient email addresses" },
-    { name: "data.subject", type: "string", required: false, description: "Email subject line" },
-    { name: "data.created_at", type: "string", required: false, description: "Email creation timestamp" },
-  ];
+  const fields: EmailWebhookInputField[] = [];
+  const seen = new Set<string>();
+  const addField = (field: EmailWebhookInputField) => {
+    if (seen.has(field.name)) return;
+    seen.add(field.name);
+    fields.push(field);
+  };
+
+  addField({ name: "type", type: "string", required: true, description: "Triggered Resend event type (e.g. email.bounced)" });
+  addField({ name: "created_at", type: "string", required: true, description: "ISO timestamp when the webhook fired" });
+  addField({ name: "data.email_id", type: "string", required: true, description: "Resend email ID" });
+  addField({ name: "data.created_at", type: "string", required: true, description: "Email creation ISO timestamp" });
+  addField({ name: "data.from", type: "string", required: true, description: "Sender email address" });
+  addField({ name: "data.to", type: "string[]", required: true, description: "Recipient email addresses" });
+  addField({ name: "data.subject", type: "string", required: true, description: "Email subject line" });
+  addField({ name: "data.message_id", type: "string", required: true, description: "RFC 5322 Message-ID header" });
 
   const eventSet = new Set(events);
+  const hasOutbound = events.some((evt) => evt !== "email.received");
+
+  if (hasOutbound) {
+    addField({ name: "data.broadcast_id", type: "string", required: false, description: "Broadcast ID if sent via Resend Broadcasts" });
+    addField({ name: "data.template_id", type: "string", required: false, description: "Template ID if sent using a Resend template" });
+    addField({ name: "data.tags", type: "object", required: false, description: "Custom key-value email tags" });
+  }
+
   if (eventSet.has("email.received")) {
-    fields.push(
-      { name: "data.text", type: "string", required: false, description: "Plain text body of inbound email" },
-      { name: "data.html", type: "string", required: false, description: "HTML body of inbound email" },
-      { name: "data.message_id", type: "string", required: false, description: "RFC 5322 Message-ID header" },
-      { name: "data.attachments", type: "object[]", required: false, description: "Inbound attachment metadata list" },
-    );
+    addField({ name: "data.cc", type: "string[]", required: true, description: "CC recipient email addresses" });
+    addField({ name: "data.bcc", type: "string[]", required: true, description: "BCC recipient email addresses" });
+    addField({ name: "data.received_for", type: "string[]", required: true, description: "Envelope recipient addresses" });
+    addField({ name: "data.attachments", type: "object[]", required: true, description: "Inbound attachment metadata (id, filename, content_type, content_disposition, content_id)" });
   }
+
   if (eventSet.has("email.bounced")) {
-    fields.push(
-      { name: "data.bounce", type: "object", required: false, description: "Resend bounce details object" },
-      { name: "data.bounce.message", type: "string", required: false, description: "SMTP/delivery bounce error message" },
-      { name: "data.bounce.subType", type: "string", required: false, description: "Bounce sub-category" },
-      { name: "data.bounce.type", type: "string", required: false, description: "Permanent or transient bounce type" },
-    );
+    addField({ name: "data.bounce", type: "object", required: false, description: "Resend bounce details object" });
+    addField({ name: "data.bounce.message", type: "string", required: false, description: "SMTP/delivery bounce error message" });
+    addField({ name: "data.bounce.subType", type: "string", required: false, description: "Bounce sub-category" });
+    addField({ name: "data.bounce.type", type: "string", required: false, description: "Permanent or transient bounce type" });
   }
-  if (eventSet.has("email.complained")) {
-    fields.push({
-      name: "data.complaint",
-      type: "object",
-      required: false,
-      description: "Spam complaint metadata",
-    });
-  }
+
   if (eventSet.has("email.clicked")) {
-    fields.push(
-      { name: "data.click", type: "object", required: false, description: "Link click metadata" },
-      { name: "data.click.link", type: "string", required: false, description: "Clicked URL" },
-      { name: "data.click.ipAddress", type: "string", required: false, description: "Client IP address" },
-      { name: "data.click.userAgent", type: "string", required: false, description: "Client User-Agent" },
-    );
-  }
-  if (eventSet.has("email.opened")) {
-    fields.push({
-      name: "data.open",
-      type: "object",
-      required: false,
-      description: "Email open tracking metadata",
-    });
+    addField({ name: "data.click", type: "object", required: false, description: "Link click metadata" });
+    addField({ name: "data.click.link", type: "string", required: false, description: "Clicked URL" });
+    addField({ name: "data.click.ipAddress", type: "string", required: false, description: "Client IP address" });
+    addField({ name: "data.click.userAgent", type: "string", required: false, description: "Client User-Agent" });
+    addField({ name: "data.click.timestamp", type: "string", required: false, description: "ISO timestamp of the click" });
   }
 
   return fields;

@@ -38,6 +38,7 @@ import {
   getEmailWebhookOutHandle,
   getPaymentsProductOutHandle,
   getPaymentsWebhookOutHandle,
+  getResendWebhookInputFields,
   getSectionStateInHandle,
   getStateStoreFieldOutHandle,
   getWebPageActionOutHandle,
@@ -474,5 +475,22 @@ describe("@workspace/canvas builders & effects", () => {
     expect(checkoutFields).toContain("object.product.id");
     expect(checkoutFields).toContain("object.order.amount_paid");
     expect(checkoutFields).toContain("object.feature");
+
+    const receivedEmailFields = getResendWebhookInputFields(["email.received"]).map((f) => f.name);
+    expect(receivedEmailFields).toContain("data.received_for");
+    expect(receivedEmailFields).toContain("data.cc");
+    expect(receivedEmailFields).toContain("data.bcc");
+    expect(receivedEmailFields).not.toContain("data.text");
+    expect(receivedEmailFields).not.toContain("data.html");
+
+    const clickedEmailFields = getResendWebhookInputFields(["email.clicked"]).map((f) => f.name);
+    expect(clickedEmailFields).toContain("data.click.timestamp");
+    expect(clickedEmailFields).toContain("data.message_id");
+    expect(clickedEmailFields).toContain("data.tags");
+
+    const complainedFields = getResendWebhookInputFields(["email.complained"]).map((f) => f.name);
+    expect(complainedFields).not.toContain("data.complaint");
+    const openedFields = getResendWebhookInputFields(["email.opened"]).map((f) => f.name);
+    expect(openedFields).not.toContain("data.open");
   });
 });
