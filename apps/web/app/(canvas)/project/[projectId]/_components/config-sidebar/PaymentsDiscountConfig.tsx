@@ -1,6 +1,8 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
+import { useParams } from "next/navigation";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { LocalInput } from "../backend-nodes/graph-nodes/common/LocalInput";
+import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import {
@@ -15,7 +17,10 @@ import type {
   PaymentsDiscountConfig as PaymentsDiscountItem,
   PaymentsPlanConfig,
 } from "@workspace/canvas";
-import { Check, Tag } from "lucide-react";
+import { Check, RefreshCw, Tag, Upload } from "lucide-react";
+import { fetchLocalEnvVariable } from "@/lib/utils/localEnvSync";
+import { pushCreemDiscount } from "@/lib/services/creemService";
+import { toast } from "sonner";
 
 export const PaymentsDiscountConfig = ({
   id,
@@ -24,8 +29,11 @@ export const PaymentsDiscountConfig = ({
   id: string;
   nodeId: string;
 }) => {
+  const params = useParams<{ projectId?: string }>();
+  const projectId = params?.projectId;
   const nodes = useBackendCanvasStore((s) => s.nodes);
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
+  const [pushing, setPushing] = useState(false);
 
   const paymentsNode = useMemo(
     () => nodes.find((n) => n.id === nodeId),
@@ -74,17 +82,60 @@ export const PaymentsDiscountConfig = ({
     updateDiscount({ appliesToProducts: next });
   };
 
+  const handlePushToCreem = async () => {
+    setPushing(true);
+    try {
+      const apiKeyEnv = paymentsNode.data?.apiKeyEnv || "CREEM_API_KEY";
+      const testModeEnv = paymentsNode.data?.testModeEnv || "CREEM_TEST_MODE";
+      const [apiKey, testModeRaw] = await Promise.all([
+        fetchLocalEnvVariable(apiKeyEnv, projectId),
+        fetchLocalEnvVariable(testModeEnv, projectId),
+      ]);
+      const testMode = testModeRaw ? testModeRaw.toLowerCase() !== "false" : true;
+      const res = await pushCreemDiscount(
+        { apiKey: apiKey || undefined, apiKeyEnv, testMode, testModeEnv },
+        discount,
+        plans,
+      );
+      if (res.success && res.discount) {
+        toast.success(`Discount "${res.discount.code}" created in Creem`);
+      } else {
+        toast.error(res.error || "Failed to create discount in Creem");
+      }
+    } finally {
+      setPushing(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-6 mt-4 pb-12 text-foreground">
       {/* Header */}
       <div className="flex flex-col gap-2 border-b border-border/50 pb-4">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 rounded border border-emerald-500/30 shadow-sm flex items-center gap-1 shrink-0">
-            <Tag className="w-3.5 h-3.5" /> PAYMENT DISCOUNT
-          </span>
-          <span className="text-base font-semibold font-mono tracking-tight truncate">
-            {discount.code || discount.name || "Untitled Discount"}
-          </span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 rounded border border-emerald-500/30 shadow-sm flex items-center gap-1 shrink-0">
+              <Tag className="w-3.5 h-3.5" /> PAYMENT DISCOUNT
+            </span>
+            <span className="text-base font-semibold font-mono tracking-tight truncate">
+              {discount.code || discount.name || "Untitled Discount"}
+            </span>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={pushing}
+            onClick={handlePushToCreem}
+            className="h-7 text-xs gap-1.5 shrink-0"
+            title="Create this discount code in your connected Creem account"
+          >
+            {pushing ? (
+              <RefreshCw className="w-3 h-3 animate-spin" />
+            ) : (
+              <Upload className="w-3 h-3" />
+            )}
+            Push to Creem
+          </Button>
         </div>
         <p className="text-xs text-muted-foreground">
           Configure Creem promo code rules, duration, redemption limits, and applicable products.

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
 import { render, fireEvent } from "@testing-library/react";
+import type { NodeProps } from "@xyflow/react";
 import { PaymentsNode } from "../PaymentsNode";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { BackendNode } from "@/types/canvas";
@@ -96,20 +97,22 @@ describe("PaymentsNode", () => {
   });
 
   it("renders provider/version dropdowns, Products section, and Payment Webhooks section", () => {
+    const nodeProps = {
+      id: "node-payments-1",
+      type: "payments",
+      data: paymentsNode.data,
+      selected: false,
+      isConnectable: true,
+      zIndex: 0,
+      positionAbsoluteX: 0,
+      positionAbsoluteY: 0,
+      dragging: false,
+      draggable: true,
+      deletable: true,
+      selectable: true,
+    } as NodeProps<BackendNode>;
     const { getAllByTestId, getAllByText, getByText, getByTestId, getByTitle } = render(
-      <PaymentsNode
-        id="node-payments-1"
-        data={paymentsNode.data}
-        selected={false}
-        isConnectable={true}
-        zIndex={0}
-        positionAbsoluteX={0}
-        positionAbsoluteY={0}
-        dragging={false}
-        draggable={true}
-        deletable={true}
-        selectable={true}
-      />,
+      <PaymentsNode {...nodeProps} />,
     );
 
     const selects = getAllByTestId("mock-select");

@@ -1,4 +1,5 @@
 import React from "react";
+import { useParams } from "next/navigation";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
@@ -47,6 +48,7 @@ import {
   resolveBetterAuthTableColumns,
 } from "@workspace/canvas";
 import { Switch } from "@workspace/ui/components/switch";
+import { CreemConnectionCard } from "./payments-config/CreemConnectionCard";
 
 export const PaymentsConfig = ({
   id,
@@ -55,6 +57,8 @@ export const PaymentsConfig = ({
   id: string;
   nodeId: string;
 }) => {
+  const params = useParams<{ projectId?: string }>();
+  const projectId = params?.projectId;
   const node = useBackendCanvasStore((s) =>
     s.nodes.find((n) => n.id === nodeId),
   );
@@ -282,6 +286,17 @@ export const PaymentsConfig = ({
           Connecting Payments → Auth automatically registers <code className="font-mono">@creem_io/better-auth</code> into the Auth Server's generated <code className="font-mono">plugins</code> array.
         </p>
       </div>
+
+      {/* Live Creem Account Connection & Sync */}
+      <CreemConnectionCard
+        projectId={projectId}
+        apiKeyEnv={data.apiKeyEnv || "CREEM_API_KEY"}
+        webhookSecretEnv={data.webhookSecretEnv || "CREEM_WEBHOOK_SECRET"}
+        testModeEnv={data.testModeEnv || "CREEM_TEST_MODE"}
+        successUrl={data.successUrl}
+        plans={plans}
+        onPlansChange={(nextPlans) => updateData({ plans: nextPlans })}
+      />
 
       {/* Environment Secret & Runtime Config */}
       <div className="grid grid-cols-2 gap-3 p-3.5 bg-muted/20 rounded-lg border border-border/40">
