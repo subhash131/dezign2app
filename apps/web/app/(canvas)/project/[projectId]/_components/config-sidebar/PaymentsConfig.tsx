@@ -13,12 +13,14 @@ import {
 import {
   CreditCard,
   Plus,
+  Settings,
   Trash,
   PlugZap,
   ShieldCheck,
   Database,
   Table as TableIcon,
   CheckCircle2,
+  Webhook,
 } from "lucide-react";
 import {
   PaymentsPlanConfig,
@@ -30,6 +32,11 @@ import {
   PAYMENTS_LICENSE_TABLE_DEFINITION,
   PAYMENTS_CREDIT_ACCOUNT_TABLE_DEFINITION,
   PAYMENTS_CREDIT_LEDGER_TABLE_DEFINITION,
+  PAYMENT_PROVIDER_OPTIONS,
+  PAYMENT_PROVIDER_CREEM,
+  CREEM_VERSIONS,
+  DEFAULT_PAYMENT_PROVIDER,
+  DEFAULT_CREEM_VERSION,
   SUBSCRIPTION_STATUSES,
   DEFAULT_DATABASE_NODE_LABEL,
   DEFAULT_DATABASE_ENGINE,
@@ -50,6 +57,9 @@ export const PaymentsConfig = ({
     s.nodes.find((n) => n.id === nodeId),
   );
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
+  const setActiveConfigItem = useBackendCanvasStore(
+    (s) => s.setActiveConfigItem,
+  );
   const edges = useBackendCanvasStore((s) => s.edges);
   const nodes = useBackendCanvasStore((s) => s.nodes);
   const addNode = useBackendCanvasStore((s) => s.addNode);
@@ -192,13 +202,57 @@ export const PaymentsConfig = ({
     <div className="flex flex-col gap-6 mt-4 pb-12 text-foreground">
       {/* Header */}
       <div className="flex flex-col gap-2 border-b border-border/50 pb-4">
-        <div className="flex items-center gap-2.5">
-          <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 rounded border border-emerald-500/30 shadow-sm flex items-center gap-1">
-            <CreditCard className="w-3.5 h-3.5" /> PAYMENTS SERVICE
-          </span>
-          <span className="text-lg font-semibold tracking-tight text-foreground">
-            {data.label || "Creem Payments"}
-          </span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 rounded border border-emerald-500/30 shadow-sm flex items-center gap-1 shrink-0">
+              <CreditCard className="w-3.5 h-3.5" /> PAYMENTS SERVICE
+            </span>
+            <span className="text-lg font-semibold tracking-tight text-foreground truncate">
+              {data.label || "Creem Payments"}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Select
+              value={data.provider || DEFAULT_PAYMENT_PROVIDER}
+              onValueChange={(val) =>
+                updateData({
+                  provider: val,
+                  version:
+                    val === PAYMENT_PROVIDER_CREEM
+                      ? data.version || DEFAULT_CREEM_VERSION
+                      : data.version,
+                })
+              }
+            >
+              <SelectTrigger className="h-7 w-[100px] text-xs font-medium">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PAYMENT_PROVIDER_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {(data.provider || DEFAULT_PAYMENT_PROVIDER) === PAYMENT_PROVIDER_CREEM && (
+              <Select
+                value={data.version || DEFAULT_CREEM_VERSION}
+                onValueChange={(val) => updateData({ version: val })}
+              >
+                <SelectTrigger className="h-7 w-[76px] text-xs font-mono">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="font-mono">
+                  {CREEM_VERSIONS.map((ver) => (
+                    <SelectItem key={ver.value} value={ver.value} className="text-xs font-mono">
+                      {ver.value}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </div>
         </div>
         <p className="text-xs text-muted-foreground">
           Configure Creem.io subscription plans, webhook event mapping, and plugin injection settings.
@@ -521,13 +575,28 @@ export const PaymentsConfig = ({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="col-span-1 flex justify-end">
+              <div className="col-span-1 flex items-center justify-end gap-1">
                 <button
+                  type="button"
+                  onClick={() =>
+                    setActiveConfigItem({
+                      type: "paymentsProduct",
+                      id: plan.id,
+                      nodeId,
+                    })
+                  }
+                  className="p-1 text-muted-foreground hover:text-foreground cursor-pointer"
+                  title="Configure product details"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     const updated = plans.filter((_, i) => i !== idx);
                     updateData({ plans: updated });
                   }}
-                  className="p-1 text-muted-foreground hover:text-destructive"
+                  className="p-1 text-muted-foreground hover:text-destructive cursor-pointer"
                 >
                   <Trash className="w-3.5 h-3.5" />
                 </button>
@@ -581,6 +650,57 @@ export const PaymentsConfig = ({
             ))}
           </div>
         </div>
+      </div>
+
+      {/* Payment Webhooks */}
+      <div className="p-3 bg-muted/20 border border-border/40 rounded-lg flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <Label className="text-xs font-semibold flex items-center gap-1.5">
+            <Webhook className="w-3.5 h-3.5 text-amber-500" /> Payment Webhooks ({(data.webhookHandlers || []).length})
+          </Label>
+          <span className="text-[10px] font-mono text-muted-foreground">
+            /api/webhooks/creem
+          </span>
+        </div>
+        {(data.webhookHandlers || []).length === 0 ? (
+          <p className="text-[10.5px] text-muted-foreground leading-relaxed">
+            No custom webhook listener groups configured yet. Click <code className="font-mono">+</code> on the Payment Webhooks section of the Payments node to subscribe to Creem events and wire custom pipelines.
+          </p>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {(data.webhookHandlers || []).map((handler) => (
+              <div
+                key={handler.id}
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-background border border-border/50 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-1 min-w-0">
+                  {handler.events.map((evt) => (
+                    <span
+                      key={evt}
+                      className="text-[10px] font-mono px-1.5 py-0 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
+                    >
+                      {evt}
+                    </span>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveConfigItem({
+                      type: "paymentsWebhook",
+                      id: handler.id,
+                      nodeId,
+                    })
+                  }
+                  className="p-1 text-muted-foreground hover:text-foreground cursor-pointer shrink-0"
+                  title="Configure webhook pipeline"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Exposed Claims Contract */}

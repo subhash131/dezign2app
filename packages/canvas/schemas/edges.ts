@@ -52,6 +52,12 @@ export const edgeDataSchema = z.object({
   targetServiceId: z.string().optional(),
   targetEndpointId: z.string().optional(),
   sourceEndpointId: z.string().optional(),
+  // --- Payments Product & Webhook Fields ---
+  paymentsProductId: z.string().optional(),
+  paymentsProductName: z.string().optional(),
+  paymentsWebhookHandlerId: z.string().optional(),
+  paymentsWebhookEvent: z.string().optional(),
+  paymentsWebhookEvents: z.array(z.string()).optional(),
   // --- Email Template & Webhook Fields ---
   emailTemplateId: z.string().optional(),
   emailTemplateName: z.string().optional(),

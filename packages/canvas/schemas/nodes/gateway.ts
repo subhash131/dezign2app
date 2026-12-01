@@ -56,14 +56,24 @@ export const paymentsCreditsConfigSchema = z.object({
   autoGrantOnRenewal: z.boolean().optional(),
 });
 
+export const paymentsWebhookHandlerSchema = z.object({
+  id: z.string(),
+  name: z.string().optional(),
+  events: z.array(z.string()),
+  pipelineSteps: z.array(z.any()).optional(),
+});
+
 // --- Payments Node ---
 export const paymentsDataSchema = baseNodeDataSchema
   .extend({
     description: z.string().optional(),
     provider: z.string().optional(),
+    version: z.string().optional(),
     integrationMode: z.enum(["better_auth_plugin", "standalone_sdk"]).optional(),
     plans: z.array(paymentsPlanConfigSchema).optional(),
     eventMapping: z.record(z.string(), z.string()).optional(),
+    webhookEvents: z.array(z.string()).optional(),
+    webhookHandlers: z.array(paymentsWebhookHandlerSchema).optional(),
     apiKeyEnv: z.string().optional(),
     webhookSecretEnv: z.string().optional(),
     testModeEnv: z.string().optional(),
@@ -140,6 +150,7 @@ export const emailDataSchema = baseNodeDataSchema
   .extend({
     description: z.string().optional(),
     provider: z.string().optional(),
+    version: z.string().optional(),
     apiKeyEnv: z.string().optional(),
     fromEmailEnv: z.string().optional(),
     defaultFromEmail: z.string().optional(),

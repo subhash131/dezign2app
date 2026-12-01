@@ -1,6 +1,11 @@
 import { getDefaultNodeEnvVars } from "../constants/envVars";
 import {
+  DEFAULT_CREEM_VERSION,
+  DEFAULT_PAYMENT_PROVIDER,
+} from "../constants/auth";
+import {
   DEFAULT_EMAIL_PROVIDER,
+  DEFAULT_RESEND_VERSION,
   extractEmailTemplateVariables,
 } from "../constants/email";
 import { getWebAppZoneHandleId } from "../handles";
@@ -296,6 +301,8 @@ export function buildAuthData(input: BuildAuthInput = {}) {
 export function buildPaymentsData(input: {
   label?: string;
   description?: string;
+  provider?: string;
+  version?: string;
   integrationMode?: "better_auth_plugin" | "standalone_sdk";
   successUrl?: string;
   gracePeriodDays?: number;
@@ -335,7 +342,8 @@ export function buildPaymentsData(input: {
   return {
     label: input.label || "Payments Service",
     description: input.description || "Creem.io subscription billing & checkout plugin",
-    provider: "creem",
+    provider: input.provider || DEFAULT_PAYMENT_PROVIDER,
+    version: input.version || DEFAULT_CREEM_VERSION,
     integrationMode: input.integrationMode || ("better_auth_plugin" as const),
     successUrl: input.successUrl || "/billing/success",
     gracePeriodDays: input.gracePeriodDays ?? 3,
@@ -390,6 +398,7 @@ export function buildEmailData(input: {
   label?: string;
   description?: string;
   provider?: string;
+  version?: string;
   defaultFromEmail?: string;
   replyTo?: string;
   receivingDomain?: string;
@@ -431,6 +440,7 @@ export function buildEmailData(input: {
       input.description ||
       "Transactional, inbound receiving & mailbox delivery service",
     provider,
+    version: input.version || DEFAULT_RESEND_VERSION,
     apiKeyEnv: "RESEND_API_KEY",
     fromEmailEnv: "EMAIL_FROM",
     webhookSecretEnv: "RESEND_WEBHOOK_SECRET",
