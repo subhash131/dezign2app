@@ -172,6 +172,7 @@ export const pipelineStepTypeEnum = z.enum([
   "service_call",     // HTTP / gRPC call to another service
   "external_call",    // HTTP call to an external 3rd-party API
   "email_send",       // Send or reply to an email via connected Email (Resend) node
+  "payments_operation", // Invoke a Creem.io billing/payments action via connected Payments node
   "custom_code",      // raw TypeScript block
   "return_response",  // explicit return response step
   "condition",        // if / else branching
@@ -185,6 +186,35 @@ export const pipelineStepTypeEnum = z.enum([
   "auth_verify",      // verify an incoming Bearer/JWT/session token in HTTP endpoints or Kafka consumers
 ]);
 export type PipelineStepType = z.infer<typeof pipelineStepTypeEnum>;
+
+export const paymentsActionEnum = z.enum([
+  "create_checkout",
+  "get_checkout",
+  "list_products",
+  "create_portal",
+  "get_customer",
+  "create_customer",
+  "get_subscription",
+  "upgrade_subscription",
+  "update_subscription",
+  "cancel_subscription",
+  "pause_subscription",
+  "resume_subscription",
+  "get_discount",
+  "create_discount",
+  "delete_discount",
+  "list_transactions",
+  "activate_license",
+  "validate_license",
+  "deactivate_license",
+  "create_credit_account",
+  "get_credit_balance",
+  "credit_account",
+  "debit_account",
+  "create_meter",
+  "record_meter_event",
+]);
+export type PaymentsAction = z.infer<typeof paymentsActionEnum>;
 
 export const pipelineStepOutputSchemaFieldSchema = z.object({
   name: z.string(),
@@ -321,6 +351,16 @@ export interface PipelineStep {
   emailTemplateId?: string;
   /** For email_send steps: single transactional send, batch send, or threaded reply */
   emailMode?: "send" | "batch" | "reply";
+  /** For payments_operation steps: ID of the connected Payments (Creem) node */
+  paymentsNodeId?: string;
+  /** For payments_operation steps: Creem action to execute */
+  paymentsAction?: PaymentsAction;
+  /** For payments_operation steps: optional selected plan/product ID from PaymentsNode */
+  paymentsProductId?: string;
+  /** For payments_operation steps: optional selected discount ID from PaymentsNode */
+  paymentsDiscountId?: string;
+  /** For payments_operation steps: optional selected meter ID from PaymentsNode */
+  paymentsMeterId?: string;
   /** For service_call steps: ID of the target service node */
   serviceId?: string;
   /** For service_call steps: ID of the target endpoint */
@@ -589,6 +629,11 @@ export const pipelineStepSchema: z.ZodType<PipelineStep> = z.lazy(() =>
     emailNodeId: z.string().optional(),
     emailTemplateId: z.string().optional(),
     emailMode: z.enum(["send", "batch", "reply"]).optional(),
+    paymentsNodeId: z.string().optional(),
+    paymentsAction: paymentsActionEnum.optional(),
+    paymentsProductId: z.string().optional(),
+    paymentsDiscountId: z.string().optional(),
+    paymentsMeterId: z.string().optional(),
     serviceId: z.string().optional(),
     endpointId: z.string().optional(),
     operationId: z.string().optional(),

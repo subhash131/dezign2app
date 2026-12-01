@@ -3,7 +3,7 @@ import {
   BackendNode,
   AnyMessagingResource,
 } from "@workspace/canvas/types";
-import { buildEmailTemplateSendStep } from "@workspace/canvas";
+import { buildEmailTemplateSendStep, getPaymentsActionDefinition } from "@workspace/canvas";
 import {
   StepType,
   PipelineStepDraft,
@@ -61,6 +61,8 @@ export function getDefaultVariableName(type: StepType, stepNumber: number): stri
       return `externalResult${stepNumber}`;
     case "email_send":
       return `emailResult${stepNumber}`;
+    case "payments_operation":
+      return `paymentResult${stepNumber}`;
     case "condition":
       return `condition${stepNumber}Result`;
     case "try_catch":
@@ -460,6 +462,40 @@ export function createDefaultStepDraft({
         ],
       };
     }
+  } else if (type === "payments_operation") {
+    const paymentsNodes = allNodes.filter((n) => n.type === "payments");
+    const firstPayments = paymentsNodes[0];
+    const firstPlan = firstPayments?.data?.plans?.[0];
+    const actionDef = getPaymentsActionDefinition("create_checkout");
+    const initialBindings: StepBinding[] = [];
+    if (firstPlan) {
+      initialBindings.push({
+        argName: "productId",
+        source: firstPlan.creemProductIdEnv
+          ? { kind: "env", field: firstPlan.creemProductIdEnv }
+          : { kind: "inline", value: firstPlan.creemProductId || firstPlan.id },
+      });
+    } else {
+      initialBindings.push({
+        argName: "productId",
+        source: { kind: "req_body", field: "productId" },
+      });
+    }
+    initialBindings.push({
+      argName: "units",
+      source: { kind: "inline", value: "1" },
+    });
+    initialFields = {
+      paymentsNodeId: firstPayments?.id,
+      databaseId: firstPayments?.id,
+      paymentsAction: "create_checkout",
+      ...(firstPlan ? { paymentsProductId: firstPlan.id } : {}),
+      functionRef: {
+        name: actionDef?.helperName || "createCheckout",
+        importPath: "../lib/creem",
+      },
+      inputBindings: initialBindings,
+    };
   } else if (type === "condition") {
     initialFields = {
       conditionExpr: {

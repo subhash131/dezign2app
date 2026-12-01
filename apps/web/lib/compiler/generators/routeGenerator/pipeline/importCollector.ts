@@ -1,5 +1,6 @@
 import { PipelineStep, BackendNode } from "@workspace/canvas/types";
 import { toVarName } from "../../../utils";
+import { getPaymentsActionDefinition } from "@workspace/canvas";
 import { toCamelCase } from "../../../langgraph/typescript/v1/utils";
 
 /**
@@ -150,38 +151,42 @@ export function collectPipelineImports(
       const name = toVarName(s.functionRef.name || "fn");
       let importPath = s.functionRef.importPath || "";
 
-      if (s.type === "email_send" && (importPath === "@/lib/resend" || !importPath)) {
-        importPath = "../lib/resend";
-      }
-
-      if (s.type === "transform" || importPath.includes("transformers")) {
-        if (s.functionRef.isGlobal || importPath.startsWith("@workspace/transformers")) {
-          importPath = "@workspace/transformers";
-        } else if (
-          importPath.startsWith("@/services/") ||
-          importPath.startsWith("@workspace/services/") ||
-          importPath.startsWith("@/")
-        ) {
-          importPath = `../transformers/${name}`;
-        }
-      } else if (
-        s.type === "storage_operation" ||
-        importPath.endsWith("/operations") ||
-        importPath.endsWith("/buckets") ||
-        importPath.endsWith("/client")
-      ) {
-        if (importPath.startsWith("@workspace/") && !importPath.startsWith("@workspace/storage")) {
-          const parts = importPath.split("/");
-          const subPath = parts.slice(2).join("/");
-          importPath = subPath ? `@workspace/storage/${subPath}` : "@workspace/storage";
-        }
-      }
-
-      const existing = imports.get(importPath);
-      if (existing) {
-        existing.add(name);
+      if (s.type === "payments_operation") {
+        const def = getPaymentsActionDefinition(s.paymentsAction || "create_checkout");
+        const helperName = def?.helperName || name;
+        addImport(
+          importPath === "@/lib/creem" || !importPath ? "../lib/creem" : importPath,
+          helperName,
+        );
       } else {
-        imports.set(importPath, new Set([name]));
+        if (s.type === "email_send" && (importPath === "@/lib/resend" || !importPath)) {
+          importPath = "../lib/resend";
+        }
+
+        if (s.type === "transform" || importPath.includes("transformers")) {
+          if (s.functionRef.isGlobal || importPath.startsWith("@workspace/transformers")) {
+            importPath = "@workspace/transformers";
+          } else if (
+            importPath.startsWith("@/services/") ||
+            importPath.startsWith("@workspace/services/") ||
+            importPath.startsWith("@/")
+          ) {
+            importPath = `../transformers/${name}`;
+          }
+        } else if (
+          s.type === "storage_operation" ||
+          importPath.endsWith("/operations") ||
+          importPath.endsWith("/buckets") ||
+          importPath.endsWith("/client")
+        ) {
+          if (importPath.startsWith("@workspace/") && !importPath.startsWith("@workspace/storage")) {
+            const parts = importPath.split("/");
+            const subPath = parts.slice(2).join("/");
+            importPath = subPath ? `@workspace/storage/${subPath}` : "@workspace/storage";
+          }
+        }
+
+        addImport(importPath, name);
       }
     } else if (s.type === "langgraph_invoke" && s.enabled !== false) {
       const { graphName, importPath } = resolveLangGraphTarget(s, allNodes);
@@ -275,6 +280,9 @@ export function collectPipelineImports(
             ? "replyToEmail"
             : "sendEmail";
       addImport("../lib/resend", fnName);
+    } else if (s.type === "payments_operation" && s.enabled !== false) {
+      const def = getPaymentsActionDefinition(s.paymentsAction || "create_checkout");
+      addImport("../lib/creem", def?.helperName || "createCheckout");
     }
 
     // Cache Miss imports for Redis operations

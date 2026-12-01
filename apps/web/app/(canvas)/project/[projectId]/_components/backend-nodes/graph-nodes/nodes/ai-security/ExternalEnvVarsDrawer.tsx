@@ -23,6 +23,7 @@ import {
   buildPaymentsEnvVarEntries,
   findEmailNodesForService,
   findEmailNodesForWebApp,
+  findPaymentsNodesForService,
   findPaymentsNodesForWebApp,
   getDefaultNodeEnvVars,
 } from "@workspace/canvas";
@@ -513,6 +514,39 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
                   },
                 ];
                 existingNames.add(ev.name);
+                changed = true;
+              }
+            }
+          }
+        }
+
+        const connectedPaymentsNodes = findPaymentsNodesForService(
+          node,
+          allNodes,
+          allEdges,
+          allEndpoints,
+        );
+        if (connectedPaymentsNodes.length > 0) {
+          const existingNames = new Set(
+            nextVars.map((v: { name?: string }) => v.name || ""),
+          );
+          for (const payNode of connectedPaymentsNodes) {
+            const payVars = buildPaymentsEnvVarEntries({
+              apiKeyEnv: payNode.data?.apiKeyEnv,
+              webhookSecretEnv: payNode.data?.webhookSecretEnv,
+              testModeEnv: payNode.data?.testModeEnv,
+            });
+            for (const pv of payVars) {
+              if (!existingNames.has(pv.name) && !dismissedAutoVarsRef.current.has(pv.name)) {
+                nextVars = [
+                  ...nextVars,
+                  {
+                    id: `${pv.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                    name: pv.name,
+                    description: pv.description,
+                  },
+                ];
+                existingNames.add(pv.name);
                 changed = true;
               }
             }

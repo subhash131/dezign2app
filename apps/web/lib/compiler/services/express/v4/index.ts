@@ -226,8 +226,8 @@ export function compileExpressV4Service(
     }
   }
 
-  // Inject Creem.io billing files if a Payments node is wired directly to this Express service
-  injectExpressPaymentsFiles(files, node, allNodes, allEdges);
+  // Inject Creem.io billing files if a Payments node is wired directly or used by payments_operation
+  injectExpressPaymentsFiles(files, node, allNodes, allEdges, nodeEndpoints);
 
   // Inject Resend email & inbound webhook files if an Email node is wired or used by email_send
   injectExpressEmailFiles(files, node, allNodes, allEdges);

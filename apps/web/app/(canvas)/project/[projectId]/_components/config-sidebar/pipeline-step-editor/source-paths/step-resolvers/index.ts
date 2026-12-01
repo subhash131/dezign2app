@@ -9,6 +9,7 @@ import {
   createPresignedUrlExtraSource,
 } from "./resolveStorageStep";
 import { resolveLangGraphStepPaths } from "./resolveLangGraphStep";
+import { resolvePaymentsStepPaths } from "./resolvePaymentsStep";
 
 export {
   resolveTransformerStepPaths,
@@ -17,6 +18,7 @@ export {
   resolveStorageStepPaths,
   createPresignedUrlExtraSource,
   resolveLangGraphStepPaths,
+  resolvePaymentsStepPaths,
 };
 
 /**
@@ -49,6 +51,9 @@ export function resolveStepOutputPaths(
 
   // 5. LangGraph Agent Step
   resolveLangGraphStepPaths(step, allNodes, stepPaths);
+
+  // 5.5 Payments Operation Step
+  resolvePaymentsStepPaths(step, stepPaths);
 
   // 6. Auth Verify Step (outputs AuthUser identity for downstream steps in HTTP or Kafka consumers)
   if (step.type === "auth_verify") {

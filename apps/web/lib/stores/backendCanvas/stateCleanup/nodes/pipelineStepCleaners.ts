@@ -108,6 +108,16 @@ export function filterPipelineStepsOnNodeDeletion(
       return true;
     }
 
+    if (step.type === "payments_operation" && meta.allIdsSet.size > 0) {
+      if (
+        (step.paymentsNodeId && meta.allIdsSet.has(step.paymentsNodeId)) ||
+        (step.databaseId && meta.allIdsSet.has(step.databaseId))
+      ) {
+        return false;
+      }
+      return true;
+    }
+
     if (
       step.type === "db_operation" &&
       (meta.allIdsSet.size > 0 ||
