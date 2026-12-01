@@ -108,6 +108,7 @@ const StepRowComponent = ({
     selectedDbId,
     expectedArgs,
     isUnconfigured,
+    validationIssues,
     stepId,
     displayVarName,
     handleAutoMapArguments,
@@ -164,9 +165,17 @@ const StepRowComponent = ({
             <div className="border-t border-border/40 px-3 pt-3 pb-3 flex flex-col gap-3.5">
               {/* Unconfigured Warning Banner */}
               {isUnconfigured && (
-                <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-destructive/40 bg-destructive/10 text-destructive text-[11px]">
-                  <AlertTriangle size={12} className="shrink-0" />
-                  <span>Input variables for this step are not configured. Map the arguments below.</span>
+                <div className="flex items-start gap-2 px-2.5 py-1.5 rounded-md border border-destructive/40 bg-destructive/10 text-destructive text-[11px]">
+                  <AlertTriangle size={12} className="shrink-0 mt-0.5" />
+                  {validationIssues.length > 0 ? (
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      {validationIssues.map((issue, idx) => (
+                        <span key={idx}>{issue}</span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span>Input variables for this step are not configured. Map the arguments below.</span>
+                  )}
                 </div>
               )}
 
@@ -360,6 +369,9 @@ const StepRowComponent = ({
                     expectedArgs={expectedArgs}
                     availableSources={availableSources}
                     serviceNodeId={serviceNodeId}
+                    strictExpectedArgs={
+                      step.type === "email_send" && Boolean(step.emailTemplateId)
+                    }
                     onAddBinding={addBinding}
                     onUpdateBinding={updateBinding}
                     onRemoveBinding={removeBinding}

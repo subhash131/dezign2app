@@ -886,18 +886,12 @@ export function resolveConnectionSideEffects({
           | undefined) || [];
       const matchedHandler = handlers.find((h) => h.id === webhookKey);
       if (matchedHandler) {
-        const labelText =
-          matchedHandler.name || matchedHandler.events.join(", ") || webhookKey;
         edgeData.emailWebhookHandlerId = matchedHandler.id;
         edgeData.emailWebhookEvents = [...matchedHandler.events];
         edgeData.emailWebhookEvent = matchedHandler.events[0] || webhookKey;
-        edgeData.label = labelText;
-        edgeLabel = labelText;
       } else {
         edgeData.emailWebhookEvent = webhookKey;
         edgeData.emailWebhookEvents = [webhookKey];
-        edgeData.label = webhookKey;
-        edgeLabel = webhookKey;
       }
     } else {
       const templateId = parseEmailTemplateOutHandle(effSourceHandle);
@@ -910,8 +904,6 @@ export function resolveConnectionSideEffects({
       if (matchedTemplate) {
         edgeData.emailTemplateId = matchedTemplate.id;
         edgeData.emailTemplateName = matchedTemplate.name;
-        edgeData.label = matchedTemplate.name;
-        edgeLabel = matchedTemplate.name;
       }
 
       if (tType === "service" || tType === "serverless" || tType === "worker") {

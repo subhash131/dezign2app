@@ -16,7 +16,10 @@ import {
   isPathMatch,
 } from "./utils";
 import { toVarName, toPascalCase, parseSchemaJson } from "@/lib/compiler/utils";
-import { isStepInputUnconfigured } from "@/lib/utils/pipelineValidation";
+import {
+  getEmailSendStepValidationIssues,
+  isStepInputUnconfigured,
+} from "@/lib/utils/pipelineValidation";
 import {
   getEntityDbOperations,
   getDbOperationExpectedArgs,
@@ -1012,9 +1015,33 @@ export function useStepRowState({
   const stepId = step.id || `step-${index}`;
   const displayVarName = step.outputVariable || step.name || `step${index + 1}Result`;
 
+  const targetForValidation = endpoint || consumedEvent;
+  const validationIssues = useMemo(() => {
+    if (step.enabled === false) return [];
+    const issues =
+      step.type === "email_send"
+        ? getEmailSendStepValidationIssues(step, allNodes, targetForValidation)
+        : [];
+    const priorStepIds = new Set(priorSteps.map((s) => s.id).filter(Boolean));
+    for (const b of step.inputBindings || []) {
+      if (
+        b.source?.kind === "step_output" &&
+        b.source.stepId?.trim() &&
+        !priorStepIds.has(b.source.stepId)
+      ) {
+        issues.push(
+          `${b.argName || "Argument"}: referenced prior step no longer exists.`,
+        );
+      }
+    }
+    return issues;
+  }, [step, allNodes, targetForValidation, priorSteps]);
+
   const isUnconfigured = useMemo(
-    () => isStepInputUnconfigured(step, allNodes, endpoint),
-    [step, allNodes, endpoint],
+    () =>
+      isStepInputUnconfigured(step, allNodes, targetForValidation) ||
+      validationIssues.length > 0,
+    [step, allNodes, targetForValidation, validationIssues.length],
   );
 
   return {
@@ -1026,6 +1053,7 @@ export function useStepRowState({
     selectedTableNode,
     expectedArgs,
     isUnconfigured,
+    validationIssues,
     stepId,
     displayVarName,
     handleAutoMapArguments,

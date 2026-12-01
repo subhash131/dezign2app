@@ -115,7 +115,7 @@ export function buildEmailTemplateSendStep(params: {
           source:
             v.defaultValue !== undefined && v.defaultValue !== ""
               ? { kind: "inline", value: v.defaultValue }
-              : { kind: "req_body", field: v.name },
+              : { kind: "req_body", field: "" },
         });
       }
     }
