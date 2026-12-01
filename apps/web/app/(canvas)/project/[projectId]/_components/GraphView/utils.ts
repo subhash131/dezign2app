@@ -340,7 +340,7 @@ function getRawGraphNodeData(
   if (type === "payments") {
     return {
       ...baseData,
-      label: label || "Creem Payments",
+      label: label || "Payment",
       provider: "creem",
       version: "v1.0",
       integrationMode: "better_auth_plugin",
