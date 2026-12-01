@@ -1,36 +1,52 @@
 import {
+  buildEmailEnvVarEntries,
   buildPaymentsEnvVarEntries,
+  findEmailNodesForWebApp,
   findPaymentsNodesForWebApp,
+  findWebAppsForEmailNode,
   findWebAppsForPaymentsNode,
   getDefaultNodeEnvVars,
   mergeEnvVarEntries,
+  type EnvVarTemplate,
 } from "@workspace/canvas";
 import type { BackendNode } from "@/types/canvas";
 import { ConnectionContext } from "../types";
 
+const EMAIL_CONSUMER_NODE_TYPES = new Set([
+  "service",
+  "serverless",
+  "worker",
+  "langgraph",
+  "webApp",
+]);
+
 /**
- * Ensures Creem payments environment variable entries exist on a target WebApp node.
+ * Ensures plugin environment variable entries exist on a target consumer node.
  */
-function syncPaymentsEnvToWebAppNode(
-  webAppNode: BackendNode,
-  paymentsNode: BackendNode,
+function syncPluginEnvVarsToNode(
+  targetNode: BackendNode,
+  pluginVars: EnvVarTemplate[],
   updateNode: (id: string, updates: Partial<BackendNode>) => void,
-  setPaymentsNodeId: boolean = false,
+  extraPatch?: Partial<BackendNode["data"]>,
 ): void {
   const existingVars =
-    webAppNode.data?.envVars !== undefined
-      ? [...webAppNode.data.envVars]
-      : getDefaultNodeEnvVars("webApp", webAppNode.data);
-  const payVars = buildPaymentsEnvVarEntries(paymentsNode.data);
-  const { merged, added } = mergeEnvVarEntries(existingVars, payVars);
-  const needsNodeIdPatch =
-    setPaymentsNodeId && webAppNode.data?.paymentsNodeId !== paymentsNode.id;
+    targetNode.data?.envVars !== undefined
+      ? [...targetNode.data.envVars]
+      : getDefaultNodeEnvVars(targetNode.type, targetNode.data);
+  const { merged, added } = mergeEnvVarEntries(existingVars, pluginVars);
+  const hasExtraChange = Boolean(
+    extraPatch &&
+      Object.entries(extraPatch).some(
+        ([k, v]) =>
+          (targetNode.data as unknown as Record<string, unknown> | undefined)?.[k] !== v,
+      ),
+  );
 
-  if (added.length > 0 || needsNodeIdPatch || webAppNode.data?.envVars === undefined) {
-    updateNode(webAppNode.id, {
+  if (added.length > 0 || hasExtraChange || targetNode.data?.envVars === undefined) {
+    updateNode(targetNode.id, {
       data: {
-        ...webAppNode.data,
-        ...(setPaymentsNodeId ? { paymentsNodeId: paymentsNode.id } : {}),
+        ...targetNode.data,
+        ...(extraPatch || {}),
         envVars: merged,
       },
     });
@@ -73,17 +89,25 @@ export function handleDatabaseConnect({
       get().nodes,
       syntheticEdges,
     );
+    const connectedEmails = findEmailNodesForWebApp(
+      { ...webAppNode, data: { ...webAppNode.data, authNodeId: authNode.id } },
+      get().nodes,
+      syntheticEdges,
+    );
     const existingVars =
       webAppNode.data?.envVars !== undefined
         ? [...webAppNode.data.envVars]
         : getDefaultNodeEnvVars("webApp", webAppNode.data);
-    const payVars = connectedPayments.flatMap((p) => buildPaymentsEnvVarEntries(p.data));
-    const { merged } = mergeEnvVarEntries(existingVars, payVars);
+    const pluginVars = [
+      ...connectedPayments.flatMap((p) => buildPaymentsEnvVarEntries(p.data)),
+      ...connectedEmails.flatMap((em) => buildEmailEnvVarEntries(em.data)),
+    ];
+    const { merged } = mergeEnvVarEntries(existingVars, pluginVars);
     get().updateNode(webAppNode.id, {
       data: {
         ...webAppNode.data,
         authNodeId: authNode.id,
-        ...(payVars.length > 0 ? { envVars: merged } : {}),
+        ...(pluginVars.length > 0 ? { envVars: merged } : {}),
       },
     });
   }
@@ -132,6 +156,32 @@ export function handleDatabaseConnect({
         },
       },
     });
+
+    const syntheticEdges = [...get().edges, newEdge];
+    const connectedWebApps = findWebAppsForEmailNode(
+      emailNode.id,
+      get().nodes,
+      syntheticEdges,
+    );
+    const emailVars = buildEmailEnvVarEntries(emailNode.data);
+    for (const webAppNode of connectedWebApps) {
+      syncPluginEnvVarsToNode(webAppNode, emailVars, get().updateNode);
+    }
+  }
+
+  // Automatically sync Resend .env vars onto connected Service / Serverless / Worker / LangGraph / WebApp nodes
+  if (
+    (sourceNode.type === "email" && EMAIL_CONSUMER_NODE_TYPES.has(targetNode.type || "")) ||
+    (EMAIL_CONSUMER_NODE_TYPES.has(sourceNode.type || "") && targetNode.type === "email")
+  ) {
+    const emailNode = sourceNode.type === "email" ? sourceNode : targetNode;
+    const consumerNode = sourceNode.type === "email" ? targetNode : sourceNode;
+    syncPluginEnvVarsToNode(
+      consumerNode,
+      buildEmailEnvVarEntries(emailNode.data),
+      get().updateNode,
+      consumerNode.type === "webApp" ? { emailNodeId: emailNode.id } : undefined,
+    );
   }
 
   // Automatically sync paymentsPlugin on Auth node and Creem .env vars on connected WebApp nodes
@@ -166,8 +216,9 @@ export function handleDatabaseConnect({
       get().nodes,
       syntheticEdges,
     );
+    const payVars = buildPaymentsEnvVarEntries(paymentsNode.data);
     for (const webAppNode of connectedWebApps) {
-      syncPaymentsEnvToWebAppNode(webAppNode, paymentsNode, get().updateNode, false);
+      syncPluginEnvVarsToNode(webAppNode, payVars, get().updateNode);
     }
   }
 
@@ -178,6 +229,11 @@ export function handleDatabaseConnect({
   ) {
     const paymentsNode = sourceNode.type === "payments" ? sourceNode : targetNode;
     const webAppNode = sourceNode.type === "webApp" ? sourceNode : targetNode;
-    syncPaymentsEnvToWebAppNode(webAppNode, paymentsNode, get().updateNode, true);
+    syncPluginEnvVarsToNode(
+      webAppNode,
+      buildPaymentsEnvVarEntries(paymentsNode.data),
+      get().updateNode,
+      { paymentsNodeId: paymentsNode.id },
+    );
   }
 }

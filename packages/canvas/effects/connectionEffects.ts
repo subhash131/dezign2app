@@ -1,8 +1,11 @@
 import { isValidConnection } from "../validators";
 import { generateCanvasId, toServiceBaseUrlEnvName } from "../naming";
 import {
+  buildEmailEnvVarEntries,
   buildPaymentsEnvVarEntries,
+  findEmailNodesForWebApp,
   findPaymentsNodesForWebApp,
+  findWebAppsForEmailNode,
   findWebAppsForPaymentsNode,
   mergeEnvVarEntries,
   type EnvVarTemplate,
@@ -229,9 +232,22 @@ export function resolveConnectionSideEffects({
       const pp = authNode.data.paymentsPlugin as Record<string, string | undefined>;
       paymentsAdditions.push(...buildPaymentsEnvVarEntries(pp));
     }
+    const connectedEmails = findEmailNodesForWebApp(
+      { ...webAppNode, data: { ...webAppNode.data, authNodeId: authNode.id } },
+      nodes,
+      syntheticEdges,
+    );
+    const emailAdditions = connectedEmails.flatMap((em) =>
+      buildEmailEnvVarEntries(em.data as Record<string, string | undefined>),
+    );
+    if (emailAdditions.length === 0 && authNode.data?.emailPlugin) {
+      const ep = authNode.data.emailPlugin as Record<string, string | undefined>;
+      emailAdditions.push(...buildEmailEnvVarEntries(ep));
+    }
     const { merged: mergedEnvVars } = mergeEnvVarEntries(existingEnvVars, [
       ...authAdditions,
       ...paymentsAdditions,
+      ...emailAdditions,
     ]);
 
     nodePatches.push({
@@ -335,6 +351,47 @@ export function resolveConnectionSideEffects({
         },
       },
     });
+
+    // Propagate Resend env vars onto every WebApp connected to this AuthNode
+    const syntheticEdges = [...edges, { source: sourceNode.id, target: targetNode.id }];
+    const connectedWebApps = findWebAppsForEmailNode(emailNode.id, nodes, syntheticEdges);
+    const emailVars = buildEmailEnvVarEntries(
+      emailNode.data as Record<string, string | undefined>,
+    );
+    for (const webAppNode of connectedWebApps) {
+      const existingEnvVars = (webAppNode.data?.envVars as EnvVarTemplate[] | undefined) || [];
+      const { merged, added } = mergeEnvVarEntries(existingEnvVars, emailVars);
+      if (added.length > 0) {
+        nodePatches.push({
+          nodeId: webAppNode.id,
+          dataPatch: { envVars: merged },
+        });
+      }
+    }
+  }
+
+  // 2d. Email (Resend) <-> Service / Serverless / Worker / LangGraph / WebApp (env var sync)
+  const emailConsumerTypes = new Set(["service", "serverless", "worker", "langgraph", "webApp"]);
+  if (
+    (sType === "email" && emailConsumerTypes.has(tType)) ||
+    (emailConsumerTypes.has(sType) && tType === "email")
+  ) {
+    const emailNode = sType === "email" ? sourceNode : targetNode;
+    const consumerNode = sType === "email" ? targetNode : sourceNode;
+    const existingEnvVars = (consumerNode.data?.envVars as EnvVarTemplate[] | undefined) || [];
+    const emailVars = buildEmailEnvVarEntries(
+      emailNode.data as Record<string, string | undefined>,
+    );
+    const { merged, added } = mergeEnvVarEntries(existingEnvVars, emailVars);
+    if (added.length > 0 || (consumerNode.type === "webApp" && consumerNode.data?.emailNodeId !== emailNode.id)) {
+      nodePatches.push({
+        nodeId: consumerNode.id,
+        dataPatch: {
+          ...(consumerNode.type === "webApp" ? { emailNodeId: emailNode.id } : {}),
+          envVars: merged,
+        },
+      });
+    }
   }
 
   // 3. WebApp Zone -> WebPage

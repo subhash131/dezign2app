@@ -267,6 +267,189 @@ export const EmailTemplateConfig = ({
     .map((v) => `${v.name}${v.required === false ? "?" : ""}: ${v.type}`)
     .join(", ")})`;
 
+  interface HeaderFieldConfig {
+    key: EmailHeaderFieldKey;
+    label: string;
+    inlinePlaceholder: string;
+    suggestedVar: string;
+    ref: React.RefObject<HTMLInputElement | null>;
+  }
+
+  const fromField: HeaderFieldConfig = {
+    key: "from",
+    label: "Sender Email (From)",
+    inlinePlaceholder: defaultFromEmail || "Uses Email node default",
+    suggestedVar: "fromEmail",
+    ref: fromRef,
+  };
+
+  const recipientFields: HeaderFieldConfig[] = [
+    {
+      key: "to",
+      label: "Send To (To)",
+      inlinePlaceholder: "user@example.com; team@example.com",
+      suggestedVar: "email",
+      ref: toRef,
+    },
+    {
+      key: "cc",
+      label: "CC",
+      inlinePlaceholder: "ops@acme.com; lead@acme.com",
+      suggestedVar: "cc",
+      ref: ccRef,
+    },
+    {
+      key: "bcc",
+      label: "BCC",
+      inlinePlaceholder: "archive@acme.com; audit@acme.com",
+      suggestedVar: "bcc",
+      ref: bccRef,
+    },
+    {
+      key: "replyTo",
+      label: "Reply-To",
+      inlinePlaceholder: "support@acme.com",
+      suggestedVar: "replyTo",
+      ref: replyToRef,
+    },
+  ];
+
+  const getFieldMode = (key: EmailHeaderFieldKey): HeaderMappingMode => {
+    const explicit = headerModes[key];
+    if (explicit) return explicit;
+    return extractSingleTemplateVar(template[key]) ? "input" : "inline";
+  };
+
+  const switchFieldMode = (
+    key: EmailHeaderFieldKey,
+    suggestedVar: string,
+    nextMode: HeaderMappingMode,
+  ) => {
+    setHeaderModes((prev) => ({ ...prev, [key]: nextMode }));
+    const currentVal = template[key] || "";
+    if (nextMode === "inline") {
+      if (extractSingleTemplateVar(currentVal)) {
+        updateTemplate({ [key]: "" });
+      }
+      return;
+    }
+    if (extractSingleTemplateVar(currentVal)) return;
+    const matchingVar = variables.find((v) => v.name === suggestedVar);
+    if (matchingVar) {
+      updateTemplate({ [key]: `{{${matchingVar.name}}}` });
+    }
+  };
+
+  const bindHeaderInputVar = (key: EmailHeaderFieldKey, val: string) => {
+    if (val === "__clear__") {
+      updateTemplate({ [key]: "" });
+      return;
+    }
+    if (val.startsWith("__create__:")) {
+      const newVarName = val.slice("__create__:".length);
+      const exists = variables.some((v) => v.name === newVarName);
+      const nextVariables = exists
+        ? variables
+        : [
+            ...variables,
+            { name: newVarName, type: "string" as const, required: true, defaultValue: "" },
+          ];
+      updateTemplate({
+        [key]: `{{${newVarName}}}`,
+        variables: nextVariables,
+      });
+      return;
+    }
+    updateTemplate({ [key]: `{{${val}}}` });
+  };
+
+  const renderHeaderField = (field: HeaderFieldConfig) => {
+    const mode = getFieldMode(field.key);
+    const currentVal = template[field.key] || "";
+    const boundVar = extractSingleTemplateVar(currentVal);
+    const selectableVars = variables.filter((v) => v.name);
+    const hasSuggested = selectableVars.some((v) => v.name === field.suggestedVar);
+
+    return (
+      <div key={field.key} className="flex flex-col gap-1">
+        <div className="flex items-center justify-between gap-1">
+          <Label className="text-xs font-semibold truncate">{field.label}</Label>
+          <div className="inline-flex items-center rounded border border-border/60 bg-background/60 p-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => switchFieldMode(field.key, field.suggestedVar, "inline")}
+              className={`px-1.5 py-0.5 rounded-[3px] text-[9.5px] font-medium transition-colors cursor-pointer ${
+                mode === "inline"
+                  ? "bg-sky-500/20 text-sky-600 dark:text-sky-400"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              title="Enter a static email address or text"
+            >
+              Inline
+            </button>
+            <button
+              type="button"
+              onClick={() => switchFieldMode(field.key, field.suggestedVar, "input")}
+              className={`px-1.5 py-0.5 rounded-[3px] text-[9.5px] font-medium transition-colors cursor-pointer ${
+                mode === "input"
+                  ? "bg-sky-500/20 text-sky-600 dark:text-sky-400"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              title="Map from a template input variable"
+            >
+              Input
+            </button>
+          </div>
+        </div>
+
+        {mode === "input" ? (
+          <Select
+            value={boundVar || "__clear__"}
+            onValueChange={(val) => bindHeaderInputVar(field.key, val)}
+          >
+            <SelectTrigger className="h-8 text-xs font-mono">
+              <SelectValue placeholder="Select input variable..." />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__clear__" className="text-xs text-muted-foreground">
+                Not set
+              </SelectItem>
+              {selectableVars.map((v) => (
+                <SelectItem key={v.name} value={v.name} className="text-xs font-mono">
+                  {`{{${v.name}}}`} ({v.type})
+                </SelectItem>
+              ))}
+              {boundVar &&
+                !selectableVars.some((v) => v.name === boundVar) && (
+                  <SelectItem value={boundVar} className="text-xs font-mono">
+                    {`{{${boundVar}}}`}
+                  </SelectItem>
+                )}
+              {!hasSuggested && (
+                <SelectItem
+                  value={`__create__:${field.suggestedVar}`}
+                  className="text-xs font-mono text-sky-600 dark:text-sky-400"
+                >
+                  + Create {`{{${field.suggestedVar}}}`} input
+                </SelectItem>
+              )}
+            </SelectContent>
+          </Select>
+        ) : (
+          <LocalInput
+            ref={field.ref}
+            debounceMs={600}
+            className="h-8 text-xs font-mono"
+            placeholder={field.inlinePlaceholder}
+            value={currentVal}
+            onFocus={() => setActiveField(field.key)}
+            onChange={(e) => updateTemplate({ [field.key]: e.target.value })}
+          />
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="flex flex-col gap-6 mt-4 pb-12 text-foreground">
       {/* Header */}
@@ -448,223 +631,28 @@ export const EmailTemplateConfig = ({
         </div>
       )}
 
+      {/* Sender Email (From) */}
+      <div className="p-3 rounded-lg border border-border/50 bg-muted/10">
+        {renderHeaderField(fromField)}
+      </div>
+
       {/* Recipients & Email Headers */}
-      {(() => {
-        const headerFields: Array<{
-          key: EmailHeaderFieldKey;
-          label: string;
-          inlinePlaceholder: string;
-          suggestedVar: string;
-          ref: React.RefObject<HTMLInputElement | null>;
-        }> = [
-          {
-            key: "to",
-            label: "Send To (To)",
-            inlinePlaceholder: "user@example.com; team@example.com",
-            suggestedVar: "email",
-            ref: toRef,
-          },
-          {
-            key: "cc",
-            label: "CC",
-            inlinePlaceholder: "ops@acme.com; lead@acme.com",
-            suggestedVar: "cc",
-            ref: ccRef,
-          },
-          {
-            key: "bcc",
-            label: "BCC",
-            inlinePlaceholder: "archive@acme.com; audit@acme.com",
-            suggestedVar: "bcc",
-            ref: bccRef,
-          },
-          {
-            key: "replyTo",
-            label: "Reply-To",
-            inlinePlaceholder: "support@acme.com",
-            suggestedVar: "replyTo",
-            ref: replyToRef,
-          },
-          {
-            key: "from",
-            label: "From Override",
-            inlinePlaceholder: defaultFromEmail || "Uses Email node default",
-            suggestedVar: "fromEmail",
-            ref: fromRef,
-          },
-        ];
-
-        const getFieldMode = (key: EmailHeaderFieldKey): HeaderMappingMode => {
-          const explicit = headerModes[key];
-          if (explicit) return explicit;
-          return extractSingleTemplateVar(template[key]) ? "input" : "inline";
-        };
-
-        const switchFieldMode = (
-          key: EmailHeaderFieldKey,
-          suggestedVar: string,
-          nextMode: HeaderMappingMode,
-        ) => {
-          setHeaderModes((prev) => ({ ...prev, [key]: nextMode }));
-          const currentVal = template[key] || "";
-          if (nextMode === "inline") {
-            if (extractSingleTemplateVar(currentVal)) {
-              updateTemplate({ [key]: "" });
-            }
-            return;
-          }
-          // Switching to input mapping mode
-          if (extractSingleTemplateVar(currentVal)) return;
-          const matchingVar = variables.find((v) => v.name === suggestedVar);
-          if (matchingVar) {
-            updateTemplate({ [key]: `{{${matchingVar.name}}}` });
-          }
-        };
-
-        const bindHeaderInputVar = (key: EmailHeaderFieldKey, val: string) => {
-          if (val === "__clear__") {
-            updateTemplate({ [key]: "" });
-            return;
-          }
-          if (val.startsWith("__create__:")) {
-            const newVarName = val.slice("__create__:".length);
-            const exists = variables.some((v) => v.name === newVarName);
-            const nextVariables = exists
-              ? variables
-              : [
-                  ...variables,
-                  { name: newVarName, type: "string" as const, required: true, defaultValue: "" },
-                ];
-            updateTemplate({
-              [key]: `{{${newVarName}}}`,
-              variables: nextVariables,
-            });
-            return;
-          }
-          updateTemplate({ [key]: `{{${val}}}` });
-        };
-
-        const renderHeaderField = (field: (typeof headerFields)[number]) => {
-          const mode = getFieldMode(field.key);
-          const currentVal = template[field.key] || "";
-          const boundVar = extractSingleTemplateVar(currentVal);
-          const selectableVars = variables.filter((v) => v.name);
-          const hasSuggested = selectableVars.some(
-            (v) => v.name === field.suggestedVar,
-          );
-
-          return (
-            <div key={field.key} className="flex flex-col gap-1">
-              <div className="flex items-center justify-between gap-1">
-                <Label className="text-xs font-semibold truncate">
-                  {field.label}
-                </Label>
-                <div className="inline-flex items-center rounded border border-border/60 bg-background/60 p-0.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      switchFieldMode(field.key, field.suggestedVar, "inline")
-                    }
-                    className={`px-1.5 py-0.5 rounded-[3px] text-[9.5px] font-medium transition-colors cursor-pointer ${
-                      mode === "inline"
-                        ? "bg-sky-500/20 text-sky-600 dark:text-sky-400"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                    title="Enter a static email address or text"
-                  >
-                    Inline
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      switchFieldMode(field.key, field.suggestedVar, "input")
-                    }
-                    className={`px-1.5 py-0.5 rounded-[3px] text-[9.5px] font-medium transition-colors cursor-pointer ${
-                      mode === "input"
-                        ? "bg-sky-500/20 text-sky-600 dark:text-sky-400"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                    title="Map from a template input variable"
-                  >
-                    Input
-                  </button>
-                </div>
-              </div>
-
-              {mode === "input" ? (
-                <Select
-                  value={boundVar || "__clear__"}
-                  onValueChange={(val) => bindHeaderInputVar(field.key, val)}
-                >
-                  <SelectTrigger className="h-8 text-xs font-mono">
-                    <SelectValue placeholder="Select input variable..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__clear__" className="text-xs text-muted-foreground">
-                      Not set
-                    </SelectItem>
-                    {selectableVars.map((v) => (
-                      <SelectItem
-                        key={v.name}
-                        value={v.name}
-                        className="text-xs font-mono"
-                      >
-                        {`{{${v.name}}}`} ({v.type})
-                      </SelectItem>
-                    ))}
-                    {boundVar &&
-                      !selectableVars.some((v) => v.name === boundVar) && (
-                        <SelectItem value={boundVar} className="text-xs font-mono">
-                          {`{{${boundVar}}}`}
-                        </SelectItem>
-                      )}
-                    {!hasSuggested && (
-                      <SelectItem
-                        value={`__create__:${field.suggestedVar}`}
-                        className="text-xs font-mono text-sky-600 dark:text-sky-400"
-                      >
-                        + Create {`{{${field.suggestedVar}}}`}
-                      </SelectItem>
-                    )}
-                  </SelectContent>
-                </Select>
-              ) : (
-                <LocalInput
-                  ref={field.ref}
-                  debounceMs={600}
-                  className="h-8 text-xs font-mono"
-                  placeholder={field.inlinePlaceholder}
-                  value={currentVal}
-                  onFocus={() => setActiveField(field.key)}
-                  onChange={(e) => updateTemplate({ [field.key]: e.target.value })}
-                />
-              )}
-            </div>
-          );
-        };
-
-        return (
-          <div className="flex flex-col gap-2.5 p-3 rounded-lg border border-border/50 bg-muted/10">
-            <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-              Recipients &amp; Headers
-            </Label>
-            <div className="grid grid-cols-1 gap-2.5">
-              {renderHeaderField(headerFields[0]!)}
-              <div className="grid grid-cols-2 gap-2">
-                {renderHeaderField(headerFields[1]!)}
-                {renderHeaderField(headerFields[2]!)}
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {renderHeaderField(headerFields[3]!)}
-                {renderHeaderField(headerFields[4]!)}
-              </div>
-            </div>
-            <div className="px-2.5 py-1.5 rounded-md bg-background/60 border border-border/50 text-[10.5px] text-muted-foreground leading-relaxed">
-              <strong className="text-foreground font-medium">Note:</strong> Add <code className="font-mono text-foreground px-1 py-0.2 rounded bg-muted">;</code> after an email to include multiple addresses in <strong>Inline</strong> mode (e.g. <code className="font-mono">ops@acme.com; lead@acme.com</code>), or switch to <strong>Input</strong> to map <code className="font-mono">string</code> / <code className="font-mono">string[]</code> variables.
-            </div>
+      <div className="flex flex-col gap-2.5 p-3 rounded-lg border border-border/50 bg-muted/10">
+        <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+          Recipients &amp; Headers
+        </Label>
+        <div className="grid grid-cols-1 gap-2.5">
+          {renderHeaderField(recipientFields[0]!)}
+          <div className="grid grid-cols-2 gap-2">
+            {renderHeaderField(recipientFields[1]!)}
+            {renderHeaderField(recipientFields[2]!)}
           </div>
-        );
-      })()}
+          {renderHeaderField(recipientFields[3]!)}
+        </div>
+        <div className="px-2.5 py-1.5 rounded-md bg-background/60 border border-border/50 text-[10.5px] text-muted-foreground leading-relaxed">
+          <strong className="text-foreground font-medium">Note:</strong> Add <code className="font-mono text-foreground px-1 py-0.2 rounded bg-muted">;</code> after an email to include multiple addresses in <strong>Inline</strong> mode (e.g. <code className="font-mono">ops@acme.com; lead@acme.com</code>), or switch to <strong>Input</strong> to map <code className="font-mono">string</code> / <code className="font-mono">string[]</code> variables.
+        </div>
+      </div>
 
       {/* Template Body */}
       <div className="flex flex-col gap-3">

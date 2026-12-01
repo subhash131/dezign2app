@@ -1,12 +1,14 @@
 import React from "react";
 import { NodeProps, Handle, Position } from "@xyflow/react";
-import { Mail, Settings, Inbox } from "lucide-react";
+import { Mail, Settings, Inbox, PlugZap } from "lucide-react";
 import { BackendNode } from "@/types/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   CANVAS_HANDLE_CLASS,
   CANVAS_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+  findServicesForEmailNode,
+  findWebAppsForEmailNode,
   type EmailTemplateConfig,
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -21,6 +23,9 @@ export const EmailNode = ({
   const setActiveConfigItem = useBackendCanvasStore(
     (s) => s.setActiveConfigItem,
   );
+  const edges = useBackendCanvasStore((s) => s.edges);
+  const nodes = useBackendCanvasStore((s) => s.nodes);
+  const endpoints = useBackendCanvasStore((s) => s.endpoints);
 
   const updateData = (changes: Partial<BackendNode["data"]>) =>
     updateNode(id, { data: { ...data, ...changes } });
@@ -28,6 +33,43 @@ export const EmailNode = ({
   const templates: EmailTemplateConfig[] = data.templates || [];
   const caps = data.capabilities || {};
   const mailboxConfig = data.mailboxConfig || {};
+
+  // Find connected AuthNode via injects-plugin / email-plugin-in edge
+  const connectedAuthEdge = edges.find(
+    (e) =>
+      (e.source === id && e.targetHandle === "email-plugin-in") ||
+      (e.target === id && e.sourceHandle === "injects-plugin-out") ||
+      (e.source === id &&
+        nodes.some((n) => n.id === e.target && n.type === "auth")) ||
+      (e.target === id &&
+        nodes.some((n) => n.id === e.source && n.type === "auth")),
+  );
+  const connectedAuthNode = connectedAuthEdge
+    ? nodes.find(
+        (n) =>
+          n.id ===
+          (connectedAuthEdge.source === id
+            ? connectedAuthEdge.target
+            : connectedAuthEdge.source),
+      )
+    : null;
+
+  const connectedServices = findServicesForEmailNode(id, nodes, edges, endpoints);
+  const connectedWebApps = findWebAppsForEmailNode(id, nodes, edges);
+
+  const wiredTargets = [
+    ...(connectedAuthNode
+      ? [connectedAuthNode.data?.label || "Auth"]
+      : []),
+    ...connectedServices.map((s) => s.data?.label || s.type || "Service"),
+    ...connectedWebApps.map((w) => w.data?.label || "Web App"),
+  ];
+  const isWired = wiredTargets.length > 0;
+  const wiringSummary = isWired
+    ? wiredTargets.length === 1
+      ? `Wired to ${wiredTargets[0]}`
+      : `Wired to ${wiredTargets[0]} +${wiredTargets.length - 1}`
+    : "Not Wired";
 
   const enabledBadges = [
     caps.transactional !== false ? "Outbound" : null,
@@ -155,6 +197,24 @@ export const EmailNode = ({
         </div>
       )}
 
+      {/* Connection / Wiring Indicator */}
+      <div className="px-3 py-1.5 border-t border-border/50 bg-background/50 flex items-center justify-between gap-2 text-[10px] nodrag">
+        <span className="flex items-center gap-1 text-muted-foreground font-mono shrink-0">
+          <PlugZap className="w-3 h-3 text-sky-500" /> Connection:
+        </span>
+        <span
+          className={cn(
+            "px-2 py-0.5 rounded font-medium border text-[10px] truncate",
+            isWired
+              ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30"
+              : "bg-muted text-muted-foreground border-border/40",
+          )}
+          title={isWired ? `Connected: ${wiredTargets.join(", ")}` : "Not wired to Auth or Service"}
+        >
+          {wiringSummary}
+        </span>
+      </div>
+
       {/* Capabilities Pills */}
       {enabledBadges.length > 0 && (
         <div className="px-3 py-1.5 border-t border-border/50 flex flex-wrap gap-1 bg-muted/10 nodrag">
@@ -173,6 +233,9 @@ export const EmailNode = ({
       <div className="p-2 border-t border-border/50 flex items-center justify-between gap-2 bg-muted/20 rounded-b-xl nodrag">
         <span className="text-[10px] text-muted-foreground font-mono px-2 truncate">
           {data.defaultFromEmail || "onboarding@resend.dev"}
+        </span>
+        <span className="text-[10px] text-muted-foreground font-mono px-1.5 shrink-0">
+          resend
         </span>
       </div>
     </div>
