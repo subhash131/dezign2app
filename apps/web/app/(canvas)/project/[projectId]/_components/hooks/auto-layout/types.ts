@@ -85,6 +85,7 @@ export interface NodeHandleData {
   actions?: any[];
   templates?: Array<{ id?: string; name?: string }>;
   plans?: Array<{ id?: string; name?: string }>;
+  discounts?: Array<{ id?: string; code?: string }>;
   webhookHandlers?: Array<{ id?: string; events?: string[] }>;
 }
 

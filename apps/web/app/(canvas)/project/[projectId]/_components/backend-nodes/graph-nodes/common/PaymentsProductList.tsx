@@ -383,20 +383,39 @@ export const PaymentsProductList = ({
     edges
       .filter((e) => e.source === nodeId && e.sourceHandle === handleId)
       .forEach((e) => deleteEdge(e.id));
-    updatePlans(items.filter((plan) => plan.id !== id));
+    if (!node) return;
+    const nextDiscounts = node.data?.discounts?.map((disc) =>
+      disc.appliesToProducts?.includes(id)
+        ? {
+            ...disc,
+            appliesToProducts: disc.appliesToProducts.filter((pid) => pid !== id),
+          }
+        : disc,
+    );
+    updateNode(nodeId, {
+      data: {
+        ...node.data,
+        plans: items.filter((plan) => plan.id !== id),
+        ...(nextDiscounts ? { discounts: nextDiscounts } : {}),
+      },
+    });
   };
 
   return (
     <>
-      <div className="px-3 py-1 bg-secondary/40 border-t border-b text-[10px] font-bold text-muted-foreground uppercase tracking-wider flex justify-between items-center group">
+      <div className="px-3 py-1 bg-secondary/40 border-t border-b text-[10px] font-bold text-muted-foreground uppercase tracking-wider flex justify-between items-center group nodrag">
         <span>{title}</span>
-        <div
-          className="opacity-0 group-hover:opacity-100 cursor-pointer text-muted-foreground hover:text-foreground transition-all"
-          onClick={handleAdd}
+        <button
+          type="button"
+          className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-secondary cursor-pointer transition-colors"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleAdd();
+          }}
           title="Add Product"
         >
           <Plus size={12} />
-        </div>
+        </button>
       </div>
       <div className="flex flex-col">
         {items.length === 0 ? (

@@ -3,6 +3,7 @@ import {
   getBrowserStorageKeyOutHandle,
   getEmailTemplateOutHandle,
   getEmailWebhookOutHandle,
+  getPaymentsDiscountOutHandle,
   getPaymentsProductOutHandle,
   getPaymentsWebhookOutHandle,
   getSectionStateInHandle,
@@ -124,11 +125,14 @@ function formatNodeDetailsForAI(
     const products = (data.plans ?? [])
       .map((p) => `${p.name ?? p.id}(out="${getPaymentsProductOutHandle(p.id ?? "")}")`)
       .join(", ");
+    const discounts = ((data as { discounts?: Array<{ id: string; code: string; appliesToProducts?: string[] }> }).discounts ?? [])
+      .map((d) => `${d.code}(out="${getPaymentsDiscountOutHandle(d.id)}", products=${d.appliesToProducts?.length ? `[${d.appliesToProducts.join(",")}]` : "all"})`)
+      .join(", ");
     const webhookHandlers = ((data as { webhookHandlers?: Array<{ id: string; events: string[] }> }).webhookHandlers ?? [])
       .map((h) => `[${h.events.join(",")}](out="${getPaymentsWebhookOutHandle(h.id)}")`)
       .join(", ");
     lines.push(
-      `  provider=${data.provider ?? "creem"}, handle=\`${PAYMENTS_PLUGIN_OUT_HANDLE}\`${products ? `, products=[${products}]` : ""}${webhookHandlers ? `, webhooks=[${webhookHandlers}]` : ""}`,
+      `  provider=${data.provider ?? "creem"}, handle=\`${PAYMENTS_PLUGIN_OUT_HANDLE}\`${products ? `, products=[${products}]` : ""}${discounts ? `, discounts=[${discounts}]` : ""}${webhookHandlers ? `, webhooks=[${webhookHandlers}]` : ""}`,
     );
   } else if (node.type === "email") {
     const templates = (data.templates ?? [])

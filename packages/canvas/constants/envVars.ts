@@ -99,6 +99,7 @@ export interface NodeEnvDataConfig {
   serverConfig?: NodeServerConfig;
   apiKeyEnv?: string;
   webhookSecretEnv?: string;
+  testModeEnv?: string;
   fromEmailEnv?: string;
   receivingDomainEnv?: string;
   requiresBetterAuthSecret?: boolean;
@@ -109,6 +110,157 @@ export interface NodeEnvDataConfig {
     checkpointerEnvVar?: string;
     connectionString?: string;
   };
+}
+
+/**
+ * Builds the canonical Creem payment env variable entries from a PaymentsNode's config.
+ */
+export function buildPaymentsEnvVarEntries(
+  nodeData?: Pick<NodeEnvDataConfig, "apiKeyEnv" | "webhookSecretEnv" | "testModeEnv">,
+): EnvVarTemplate[] {
+  return [
+    { id: "pay-api-key", name: nodeData?.apiKeyEnv || "CREEM_API_KEY", description: "Creem Payments API key" },
+    { id: "pay-webhook-secret", name: nodeData?.webhookSecretEnv || "CREEM_WEBHOOK_SECRET", description: "Creem webhook secret" },
+    { id: "pay-test-mode", name: nodeData?.testModeEnv || "CREEM_TEST_MODE", description: "Use Creem test sandbox API (true/false)" },
+  ];
+}
+
+/**
+ * Merges candidate env variable entries into an existing list without duplicating names.
+ */
+export function mergeEnvVarEntries(
+  existing: EnvVarTemplate[] = [],
+  additions: EnvVarTemplate[] = [],
+): { merged: EnvVarTemplate[]; added: EnvVarTemplate[] } {
+  const seen = new Set(existing.map((e) => e.name));
+  const added: EnvVarTemplate[] = [];
+  for (const entry of additions) {
+    if (!entry.name || seen.has(entry.name)) continue;
+    seen.add(entry.name);
+    added.push(entry);
+  }
+  return {
+    merged: added.length > 0 ? [...existing, ...added] : existing,
+    added,
+  };
+}
+
+export interface EnvGraphNodeDataLike {
+  authNodeId?: unknown;
+  paymentsNodeId?: unknown;
+}
+
+export interface EnvGraphNodeLike {
+  id: string;
+  type?: string;
+  data?: EnvGraphNodeDataLike;
+}
+
+export interface EnvGraphEdgeLike {
+  source: string;
+  target: string;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+}
+
+function hasEdgeBetween(
+  aId: string,
+  bId: string,
+  allEdges: readonly EnvGraphEdgeLike[],
+): boolean {
+  return allEdges.some(
+    (e) =>
+      (e.source === aId && e.target === bId) ||
+      (e.target === aId && e.source === bId),
+  );
+}
+
+/**
+ * Finds all PaymentsNodes connected to a WebAppNode directly (edge or paymentsNodeId)
+ * or indirectly through a connected AuthNode.
+ */
+export function findPaymentsNodesForWebApp<T extends EnvGraphNodeLike>(
+  webAppNode: T | undefined | null,
+  allNodes: readonly T[],
+  allEdges: readonly EnvGraphEdgeLike[],
+): T[] {
+  if (!webAppNode) return [];
+  const paymentsNodes = allNodes.filter((n) => n.type === "payments");
+  if (paymentsNodes.length === 0) return [];
+
+  const authNodes = allNodes.filter((n) => n.type === "auth");
+  const connectedAuthIds = new Set<string>();
+  const explicitAuthId = webAppNode.data?.authNodeId;
+  if (typeof explicitAuthId === "string" && authNodes.some((a) => a.id === explicitAuthId)) {
+    connectedAuthIds.add(explicitAuthId);
+  }
+  for (const auth of authNodes) {
+    if (hasEdgeBetween(webAppNode.id, auth.id, allEdges)) {
+      connectedAuthIds.add(auth.id);
+    }
+  }
+
+  const matched: T[] = [];
+  const seen = new Set<string>();
+  const addMatch = (node: T | undefined) => {
+    if (node && !seen.has(node.id)) {
+      seen.add(node.id);
+      matched.push(node);
+    }
+  };
+
+  const explicitPaymentsId = webAppNode.data?.paymentsNodeId;
+  if (typeof explicitPaymentsId === "string") {
+    addMatch(paymentsNodes.find((p) => p.id === explicitPaymentsId));
+  }
+
+  for (const p of paymentsNodes) {
+    if (hasEdgeBetween(webAppNode.id, p.id, allEdges)) {
+      addMatch(p);
+      continue;
+    }
+    for (const authId of connectedAuthIds) {
+      if (hasEdgeBetween(authId, p.id, allEdges)) {
+        addMatch(p);
+        break;
+      }
+    }
+  }
+
+  return matched;
+}
+
+/**
+ * Finds all WebAppNodes connected to a PaymentsNode directly or through a connected AuthNode.
+ */
+export function findWebAppsForPaymentsNode<T extends EnvGraphNodeLike>(
+  paymentsNodeId: string | undefined,
+  allNodes: readonly T[],
+  allEdges: readonly EnvGraphEdgeLike[],
+): T[] {
+  if (!paymentsNodeId) return [];
+  const webApps = allNodes.filter((n) => n.type === "webApp");
+  if (webApps.length === 0) return [];
+
+  const authNodes = allNodes.filter((n) => n.type === "auth");
+  const connectedAuthIds = new Set(
+    authNodes
+      .filter((a) => hasEdgeBetween(paymentsNodeId, a.id, allEdges))
+      .map((a) => a.id),
+  );
+
+  return webApps.filter((webApp) => {
+    if (webApp.data?.paymentsNodeId === paymentsNodeId) return true;
+    if (hasEdgeBetween(webApp.id, paymentsNodeId, allEdges)) return true;
+    const explicitAuthId = webApp.data?.authNodeId;
+    if (typeof explicitAuthId === "string" && connectedAuthIds.has(explicitAuthId)) {
+      return true;
+    }
+    for (const authId of connectedAuthIds) {
+      if (hasEdgeBetween(webApp.id, authId, allEdges)) return true;
+    }
+    return false;
+  });
 }
 
 /**
@@ -224,11 +376,7 @@ export function getDefaultNodeEnvVars(
   }
 
   if (nodeType === "payments") {
-    return [
-      { id: "pay-api-key", name: nodeData?.apiKeyEnv || "CREEM_API_KEY", description: "Creem Payments API key" },
-      { id: "pay-webhook-secret", name: nodeData?.webhookSecretEnv || "CREEM_WEBHOOK_SECRET", description: "Creem webhook secret" },
-      { id: "pay-test-mode", name: "CREEM_TEST_MODE", description: "Use Creem test sandbox API (true/false)" },
-    ];
+    return buildPaymentsEnvVarEntries(nodeData);
   }
 
   if (nodeType === "email") {

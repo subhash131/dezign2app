@@ -52,7 +52,7 @@ function applyEnvUpdate(envPath: string, key: string, value: string): boolean {
 
 export async function POST(req: NextRequest) {
   try {
-    const { key, value, outputDir } = await req.json();
+    const { key, value, outputDir, targetApps } = await req.json();
     if (!key || typeof key !== "string") {
       return NextResponse.json({ error: "Variable key is required" }, { status: 400 });
     }
@@ -92,17 +92,31 @@ export async function POST(req: NextRequest) {
         updatedPaths.push(projectEnvPath);
       }
 
-      // Check subdirectories in outputDir/apps (e.g. apps/conversations/.env)
+      // Check subdirectories in outputDir/apps (scoped to targetApps when provided)
       const appsDir = path.join(outputDir, "apps");
       if (fs.existsSync(appsDir)) {
         try {
-          const appEntries = fs.readdirSync(appsDir, { withFileTypes: true });
-          for (const entry of appEntries) {
-            if (entry.isDirectory()) {
-              const appEnvPath = path.join(appsDir, entry.name, ".env");
-              if (fs.existsSync(appEnvPath)) {
+          if (Array.isArray(targetApps)) {
+            for (const rawSlug of targetApps) {
+              const slug = String(rawSlug || "").trim().replace(/[^a-zA-Z0-9_-]/g, "");
+              if (!slug) continue;
+              const appDir = path.join(appsDir, slug);
+              if (fs.existsSync(appDir)) {
+                const appEnvPath = path.join(appDir, ".env");
                 if (applyEnvUpdate(appEnvPath, cleanKey, cleanValue)) {
                   updatedPaths.push(appEnvPath);
+                }
+              }
+            }
+          } else {
+            const appEntries = fs.readdirSync(appsDir, { withFileTypes: true });
+            for (const entry of appEntries) {
+              if (entry.isDirectory()) {
+                const appEnvPath = path.join(appsDir, entry.name, ".env");
+                if (fs.existsSync(appEnvPath)) {
+                  if (applyEnvUpdate(appEnvPath, cleanKey, cleanValue)) {
+                    updatedPaths.push(appEnvPath);
+                  }
                 }
               }
             }

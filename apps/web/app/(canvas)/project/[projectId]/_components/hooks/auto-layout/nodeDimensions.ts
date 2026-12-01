@@ -93,6 +93,10 @@ export function getLayoutNodeData(node: LayoutNodeLike): NodeHandleData | undefi
     "plans" in node.data && Array.isArray(node.data.plans)
       ? node.data.plans
       : undefined;
+  const discounts =
+    "discounts" in node.data && Array.isArray(node.data.discounts)
+      ? node.data.discounts
+      : undefined;
   const webhookHandlers =
     "webhookHandlers" in node.data && Array.isArray(node.data.webhookHandlers)
       ? node.data.webhookHandlers
@@ -109,6 +113,7 @@ export function getLayoutNodeData(node: LayoutNodeLike): NodeHandleData | undefi
     fields,
     actions,
     plans,
+    discounts,
     webhookHandlers,
   };
 }
@@ -303,10 +308,11 @@ export function getNodeDimensions(node: LayoutNodeLike): {
     case "payments": {
       const data = getLayoutNodeData(node);
       const planCount = Array.isArray(data?.plans) ? data.plans.length : 0;
+      const discountCount = Array.isArray(data?.discounts) ? data.discounts.length : 0;
       const webhookCount = Array.isArray(data?.webhookHandlers) ? data.webhookHandlers.length : 0;
       return {
         width: 310,
-        height: Math.max(240, 210 + planCount * 32 + webhookCount * 28),
+        height: Math.max(240, 210 + planCount * 32 + discountCount * 32 + webhookCount * 28),
       };
     }
     case "email": {
@@ -495,10 +501,24 @@ export function getHandleYRatio(
       return Math.min(0.95, Math.max(0.05, targetY / height));
     }
   }
+  if (node.type === "payments" && handleId.startsWith("payments-out-discount-")) {
+    const { height } = getNodeDimensions(node);
+    const data = getLayoutNodeData(node);
+    const plans = Array.isArray(data?.plans) ? data.plans : [];
+    const discounts = Array.isArray(data?.discounts) ? data.discounts : [];
+    const discId = handleId.replace("payments-out-discount-", "");
+    const idx = discounts.findIndex((d) => d && d.id === discId);
+    if (idx !== -1) {
+      const productsHeight = Math.max(1, plans.length) * 32 + 24;
+      const targetY = 175 + productsHeight + idx * 32 + 15;
+      return Math.min(0.95, Math.max(0.05, targetY / height));
+    }
+  }
   if (node.type === "payments" && handleId.startsWith("payments-out-webhook-")) {
     const { height } = getNodeDimensions(node);
     const data = getLayoutNodeData(node);
     const plans = Array.isArray(data?.plans) ? data.plans : [];
+    const discounts = Array.isArray(data?.discounts) ? data.discounts : [];
     const webhookHandlers = Array.isArray(data?.webhookHandlers)
       ? data.webhookHandlers
       : [];
@@ -506,7 +526,8 @@ export function getHandleYRatio(
     const idx = webhookHandlers.findIndex((h) => h && h.id === key);
     if (idx !== -1) {
       const productsHeight = Math.max(1, plans.length) * 32 + 24;
-      const targetY = 175 + productsHeight + idx * 28 + 14;
+      const discountsHeight = discounts.length > 0 ? discounts.length * 32 + 24 : 0;
+      const targetY = 175 + productsHeight + discountsHeight + idx * 28 + 14;
       return Math.min(0.95, Math.max(0.05, targetY / height));
     }
   }

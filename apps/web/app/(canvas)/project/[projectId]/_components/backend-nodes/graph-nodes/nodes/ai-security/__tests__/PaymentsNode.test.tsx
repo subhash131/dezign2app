@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
 import { render, fireEvent } from "@testing-library/react";
+import type { NodeProps } from "@xyflow/react";
 import { PaymentsNode } from "../PaymentsNode";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { BackendNode } from "@/types/canvas";
@@ -59,6 +60,19 @@ describe("PaymentsNode", () => {
         { id: "plan-free", name: "Free Tier", price: "$0", interval: "monthly" },
         { id: "plan-pro", name: "Pro Plan", price: "$29", interval: "monthly" },
       ],
+      capabilities: {
+        discounts: true,
+      },
+      discounts: [
+        {
+          id: "disc-1",
+          name: "Launch 20",
+          code: "LAUNCH20",
+          type: "percentage",
+          percentage: 20,
+          appliesToProducts: ["plan-pro"],
+        },
+      ],
       webhookHandlers: [
         {
           id: "pwh-1",
@@ -83,20 +97,22 @@ describe("PaymentsNode", () => {
   });
 
   it("renders provider/version dropdowns, Products section, and Payment Webhooks section", () => {
-    const { getAllByTestId, getByText, getByTestId, getByTitle } = render(
-      <PaymentsNode
-        id="node-payments-1"
-        data={paymentsNode.data}
-        selected={false}
-        isConnectable={true}
-        zIndex={0}
-        positionAbsoluteX={0}
-        positionAbsoluteY={0}
-        dragging={false}
-        draggable={true}
-        deletable={true}
-        selectable={true}
-      />,
+    const nodeProps = {
+      id: "node-payments-1",
+      type: "payments",
+      data: paymentsNode.data,
+      selected: false,
+      isConnectable: true,
+      zIndex: 0,
+      positionAbsoluteX: 0,
+      positionAbsoluteY: 0,
+      dragging: false,
+      draggable: true,
+      deletable: true,
+      selectable: true,
+    } as NodeProps<BackendNode>;
+    const { getAllByTestId, getAllByText, getByText, getByTestId, getByTitle } = render(
+      <PaymentsNode {...nodeProps} />,
     );
 
     const selects = getAllByTestId("mock-select");
@@ -109,6 +125,12 @@ describe("PaymentsNode", () => {
     expect(getByText("Pro Plan")).toBeTruthy();
     expect(getByTestId("handle-payments-out-product-plan-free")).toBeTruthy();
     expect(getByTestId("handle-payments-out-product-plan-pro")).toBeTruthy();
+
+    expect(getAllByText("Discounts").length).toBeGreaterThanOrEqual(2);
+    expect(getByText("20%")).toBeTruthy();
+    expect(getByText("LAUNCH20")).toBeTruthy();
+    expect(getByText("(1 product)")).toBeTruthy();
+    expect(getByTestId("handle-payments-out-discount-disc-1")).toBeTruthy();
 
     expect(getByText("Payment Webhooks")).toBeTruthy();
     expect(getByText("checkout.completed")).toBeTruthy();

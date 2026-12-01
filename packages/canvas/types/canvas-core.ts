@@ -150,6 +150,7 @@ export type ConfigItemType =
   | "langgraphRoute"
   | "payments"
   | "paymentsProduct"
+  | "paymentsDiscount"
   | "paymentsWebhook"
   | "email"
   | "emailTemplate"

@@ -56,7 +56,16 @@ export function generateEnvExample(
   if (data.paymentsPlugin) {
     const apiKeyEnv = data.paymentsPlugin.apiKeyEnv || "CREEM_API_KEY";
     const webhookSecretEnv = data.paymentsPlugin.webhookSecretEnv || "CREEM_WEBHOOK_SECRET";
-    paymentsEnvs = `\n# Creem Payments\n${apiKeyEnv}=creem_test_your_api_key_here\n${webhookSecretEnv}=your_creem_webhook_secret_here\nCREEM_TEST_MODE=true\n`;
+    const resolvedApiKey =
+      (options.includeSecrets ? resolveRuntimeEnvValue(apiKeyEnv).trim() : "") ||
+      "creem_test_your_api_key_here";
+    const resolvedWebhookSecret =
+      (options.includeSecrets ? resolveRuntimeEnvValue(webhookSecretEnv).trim() : "") ||
+      "your_creem_webhook_secret_here";
+    const resolvedTestMode =
+      (options.includeSecrets ? resolveRuntimeEnvValue("CREEM_TEST_MODE").trim() : "") ||
+      "true";
+    paymentsEnvs = `\n# Creem Payments\n${apiKeyEnv}=${resolvedApiKey}\n${webhookSecretEnv}=${resolvedWebhookSecret}\nCREEM_TEST_MODE=${resolvedTestMode}\n`;
   }
 
   return `# =====================================================================

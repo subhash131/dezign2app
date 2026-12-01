@@ -72,9 +72,11 @@ export type BackendEdge = {
     targetServiceId?: string;
     targetEndpointId?: string;
     sourceEndpointId?: string;
-    // --- Payments Product & Webhook Fields ---
+    // --- Payments Product, Discount & Webhook Fields ---
     paymentsProductId?: string;
     paymentsProductName?: string;
+    paymentsDiscountId?: string;
+    paymentsDiscountCode?: string;
     paymentsWebhookHandlerId?: string;
     paymentsWebhookEvent?: string;
     paymentsWebhookEvents?: string[];

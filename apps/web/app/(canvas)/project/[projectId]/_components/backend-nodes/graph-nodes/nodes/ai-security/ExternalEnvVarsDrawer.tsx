@@ -18,7 +18,11 @@ import type { BackendNode, FrontendActionStepDraft } from "@/types/canvas";
 import type { EnvVarTemplate } from "@workspace/canvas";
 import { generateId } from "../../common";
 import { toast } from "sonner";
-import { getDefaultNodeEnvVars } from "@workspace/canvas";
+import {
+  buildPaymentsEnvVarEntries,
+  findPaymentsNodesForWebApp,
+  getDefaultNodeEnvVars,
+} from "@workspace/canvas";
 import { toEnvVarName, toServiceBaseUrlEnvName } from "@/lib/compiler/utils";
 import { serviceRequiresBetterAuthSecret } from "@/lib/compiler/generators/routeGenerator/handlers/authResolver";
 
@@ -63,9 +67,15 @@ export function getFallbackEnvVarValue(node: BackendNode | null | undefined, var
     if (name === apiKeyEnv || name === "API_KEY") return node.data.apiKey || "";
   }
 
+  if (node.type === "payments") {
+    const testModeKey = cleanEnvVarName(node.data.testModeEnv || "CREEM_TEST_MODE");
+    if (name === testModeKey) return "true";
+  }
+
   if (node.type === "webApp") {
     if (name === "PORT") return String(node.data.port || "3000");
     if (name === "NEXT_PUBLIC_APP_URL") return `http://localhost:${node.data.port || 3000}`;
+    if (name === "CREEM_TEST_MODE") return "true";
     if (name.endsWith("_BASE_URL")) {
       const cleanPrefix = name
         .replace(/^NEXT_PUBLIC_/, "")
@@ -531,7 +541,7 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
           const sLabel = (srv.data?.label || srv.id || "service").trim();
           const { publicEnvVarName: pubName } = toServiceBaseUrlEnvName(sLabel);
 
-          if (!existingNames.has(pubName)) {
+          if (!existingNames.has(pubName) && !dismissedAutoVarsRef.current.has(pubName)) {
             serviceVarsToAdd.push({
               id: `env-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               name: pubName,
@@ -539,6 +549,25 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
             });
             existingNames.add(pubName);
           }
+        });
+
+        const connectedPaymentsNodes = findPaymentsNodesForWebApp(
+          node,
+          allCanvasNodes,
+          allCanvasEdges,
+        );
+        connectedPaymentsNodes.forEach((payNode) => {
+          const payVars = buildPaymentsEnvVarEntries(payNode.data);
+          payVars.forEach((pv) => {
+            if (!existingNames.has(pv.name) && !dismissedAutoVarsRef.current.has(pv.name)) {
+              serviceVarsToAdd.push({
+                id: `${pv.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                name: pv.name,
+                description: pv.description,
+              });
+              existingNames.add(pv.name);
+            }
+          });
         });
 
         const combinedToAdd = [...missingDefaults, ...serviceVarsToAdd];
@@ -589,9 +618,7 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
     async (varId: string) => {
       const toDelete = envVars.find((v) => v.id === varId);
       if (toDelete?.name) {
-        if (toDelete.name === "BETTER_AUTH_SECRET") {
-          dismissedAutoVarsRef.current.add("BETTER_AUTH_SECRET");
-        }
+        dismissedAutoVarsRef.current.add(toDelete.name);
         await deleteLocalEnvVariable(toDelete.name, projectId);
       }
       const updated = envVars.filter((v) => v.id !== varId);

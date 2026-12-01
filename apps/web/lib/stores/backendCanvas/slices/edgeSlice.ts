@@ -431,6 +431,7 @@ export const createEdgeSlice = (
         targetNode,
         newEdge: edge,
       };
+      handleDatabaseConnect(connContext);
       handleLangGraphConnect(connContext);
       handleRedisCacheConnect(connContext);
       handleWebPageActionConnect(connContext);
