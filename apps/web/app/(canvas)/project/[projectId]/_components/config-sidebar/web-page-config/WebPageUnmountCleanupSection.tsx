@@ -19,10 +19,17 @@ import { toPascalCase } from "@/lib/utils";
 import type {
   BackendNode,
   BackendNodeData,
+  ComponentElementBinding,
+  FrontendActionStepDraft,
+  FrontendRequestFieldBinding,
   GlobalStoreField,
   PageSection,
+  PageStateObject,
   PageUnmountCleanupConfig,
   PageUnmountCleanupFieldTarget,
+  SectionComponentBinding,
+  StoreActionBinding,
+  UIEventItem,
 } from "@workspace/canvas";
 
 export interface WebPageUnmountCleanupSectionProps {
@@ -483,3 +490,123 @@ export function WebPageUnmountCleanupSection({
 }
 
 export default WebPageUnmountCleanupSection;
+
+export function WebPageUnmountCleanupConfig({
+  nodeId,
+}: {
+  nodeId: string;
+}) {
+  const nodes = useBackendCanvasStore((s) => s.nodes);
+  const edges = useBackendCanvasStore((s) => s.edges);
+  const pageNode = nodes.find((n) => n.id === nodeId);
+  const data = pageNode?.data;
+
+  const allStateStores = useMemo(
+    () => nodes.filter((n) => n.type === "state_store"),
+    [nodes],
+  );
+
+  const pageConnectedStoreIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!data) return ids;
+
+    edges.forEach((e) => {
+      if (e.source === nodeId) {
+        const target = nodes.find((n) => n.id === e.target);
+        if (target?.type === "state_store") ids.add(target.id);
+      }
+      if (e.target === nodeId) {
+        const source = nodes.find((n) => n.id === e.source);
+        if (source?.type === "state_store") ids.add(source.id);
+      }
+    });
+
+    nodes.forEach((n) => {
+      if (n.type === "state_store" && n.data?.targetPageId === nodeId) {
+        ids.add(n.id);
+      }
+    });
+
+    (data.sections || []).forEach((sec: PageSection) => {
+      (sec.stateObjects || []).forEach((st: PageStateObject) => {
+        if (st.storeId) ids.add(st.storeId);
+      });
+      (sec.actions || []).forEach((act: UIEventItem) => {
+        if (act.storeActionBinding?.storeNodeId) {
+          ids.add(act.storeActionBinding.storeNodeId);
+        }
+        if (Array.isArray(act.storeActionBindings)) {
+          act.storeActionBindings.forEach((b: StoreActionBinding) => {
+            if (b?.storeNodeId) ids.add(b.storeNodeId);
+          });
+        }
+        if (Array.isArray(act.actionSteps)) {
+          act.actionSteps.forEach((step: FrontendActionStepDraft) => {
+            if (step?.stateStoreNodeId) ids.add(step.stateStoreNodeId);
+            if (
+              step?.stateValueSource?.kind === "state_var" &&
+              step.stateValueSource.storeNodeId
+            ) {
+              ids.add(step.stateValueSource.storeNodeId);
+            }
+            if (Array.isArray(step?.requestBindings)) {
+              step.requestBindings.forEach((rb: FrontendRequestFieldBinding) => {
+                if (rb?.source?.kind === "state_var" && rb.source.storeNodeId) {
+                  ids.add(rb.source.storeNodeId);
+                }
+              });
+            }
+          });
+        }
+      });
+      (sec.componentBindings || []).forEach((comp: SectionComponentBinding) => {
+        if (comp?.valueStoreName) {
+          const matched = allStateStores.find(
+            (s) => (s.data?.storeName || s.data?.label) === comp.valueStoreName,
+          );
+          if (matched) ids.add(matched.id);
+        }
+        (comp?.elements || []).forEach((el: ComponentElementBinding) => {
+          if (el?.valueStoreName) {
+            const matched = allStateStores.find(
+              (s) => (s.data?.storeName || s.data?.label) === el.valueStoreName,
+            );
+            if (matched) ids.add(matched.id);
+          }
+        });
+      });
+    });
+
+    (data.stateObjects || []).forEach((st: PageStateObject) => {
+      if (st.storeId) ids.add(st.storeId);
+    });
+
+    return ids;
+  }, [edges, nodes, nodeId, data, allStateStores]);
+
+  if (!pageNode || !data) return null;
+
+  return (
+    <div className="flex flex-col gap-4 font-sans text-foreground">
+      <div className="flex flex-col gap-1 border-b border-border/50 pb-3">
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-rose-500/15 text-rose-600 dark:text-rose-400 rounded border border-rose-500/30">
+            PAGE UNMOUNT
+          </span>
+          <span className="text-sm font-semibold font-mono text-foreground truncate">
+            {data.label || "/page"}
+          </span>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Configure Zustand stores and variables to reset automatically when leaving this page.
+        </p>
+      </div>
+
+      <WebPageUnmountCleanupSection
+        nodeId={nodeId}
+        data={data}
+        pageConnectedStoreIds={pageConnectedStoreIds}
+      />
+    </div>
+  );
+}

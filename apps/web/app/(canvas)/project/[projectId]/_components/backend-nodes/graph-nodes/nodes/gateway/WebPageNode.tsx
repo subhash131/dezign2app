@@ -10,6 +10,7 @@ import {
   Unlink,
   LayoutTemplate,
   Layers,
+  LogOut,
   Maximize2,
   ChevronUp,
   ChevronDown,
@@ -1487,15 +1488,15 @@ export const WebPageNode = React.memo(({
               )}
             </div>
             <div className="flex items-center gap-1 shrink-0">
-              {/* Page State Store shortcut */}
+              {/* Page Unmount State Cleanup shortcut */}
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setActiveConfigItem({ type: "webPage", id, nodeId: id, initialTab: "state" });
+                  setActiveConfigItem({ type: "webPageUnmountCleanup", id, nodeId: id });
                 }}
                 className="p-1 rounded text-muted-foreground hover:text-cyan-500 hover:bg-cyan-500/10 transition-colors cursor-pointer"
-                title="Page State & Zustand stores"
+                title="Page Unmount State Cleanup"
               >
                 <Database size={12} />
               </button>
@@ -1624,6 +1625,86 @@ export const WebPageNode = React.memo(({
             updateNode={updateNode}
             data={data}
           />
+
+          {/* Unmount State Cleanup */}
+          {(() => {
+            const cleanup = data.unmountCleanup;
+            const isCleanupEnabled = cleanup?.enabled !== false;
+            const resetStoreIds = cleanup?.resetStoreIds || [];
+            const resetFields = cleanup?.resetFields || [];
+            const totalTargets = resetStoreIds.length + resetFields.length;
+
+            return (
+              <div className="nodrag">
+                <div
+                  className="px-3 py-1 bg-secondary/40 border-t border-b text-[10px] font-bold text-muted-foreground uppercase tracking-wider flex justify-between items-center group cursor-pointer hover:bg-secondary/60 transition-colors"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveConfigItem({ type: "webPageUnmountCleanup", id, nodeId: id });
+                  }}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <LogOut size={11} className="text-rose-500/80" />
+                    <span>Unmount State Cleanup</span>
+                    {totalTargets > 0 && isCleanupEnabled && (
+                      <span className="text-[9px] bg-rose-500/15 text-rose-500 px-1 rounded-full font-mono">
+                        {totalTargets}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[9px] font-medium normal-case text-rose-500/80 group-hover:text-rose-500 transition-colors">
+                    Configure
+                  </span>
+                </div>
+
+                {totalTargets === 0 || !isCleanupEnabled ? (
+                  <div
+                    className="px-3 py-2 text-[10px] text-muted-foreground/60 italic cursor-pointer hover:bg-secondary/10 transition-colors"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveConfigItem({ type: "webPageUnmountCleanup", id, nodeId: id });
+                    }}
+                  >
+                    {!isCleanupEnabled && totalTargets > 0
+                      ? "Unmount cleanup paused. Click to resume or edit."
+                      : "No variables configured to reset on page unmount."}
+                  </div>
+                ) : (
+                  <div
+                    className="px-3 py-2 flex flex-wrap gap-1 cursor-pointer hover:bg-secondary/10 transition-colors"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveConfigItem({ type: "webPageUnmountCleanup", id, nodeId: id });
+                    }}
+                  >
+                    {resetStoreIds.map((storeId) => {
+                      const stNode = useBackendCanvasStore
+                        .getState()
+                        .nodes.find((n) => n.id === storeId);
+                      const storeName =
+                        stNode?.data?.storeName || stNode?.data?.label || storeId;
+                      return (
+                        <span
+                          key={storeId}
+                          className="px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25 font-mono text-[9.5px]"
+                        >
+                          {storeName}.reset()
+                        </span>
+                      );
+                    })}
+                    {resetFields.map((rf) => (
+                      <span
+                        key={`${rf.storeId}-${rf.fieldName}`}
+                        className="px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25 font-mono text-[9.5px]"
+                      >
+                        {rf.storeName}.{rf.fieldName}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
       {/* Page Rename / File Deletion Confirmation Dialog */}
       {pendingRename && (

@@ -1,10 +1,7 @@
 import React, { useState } from "react";
 import { Globe, LayoutTemplate, Copy, Check, ExternalLink, ChevronDown, ChevronRight } from "lucide-react";
 import { Input } from "@workspace/ui/components/input";
-import { LocalInput } from "../../backend-nodes/graph-nodes/shared";
-import { Label } from "@workspace/ui/components/label";
 import { Button } from "@workspace/ui/components/button";
-import { AuthAwarenessBanner } from "../AuthAwarenessBanner";
 import { useBufferedInput } from "@/lib/hooks/useBufferedInput";
 import { computeCompiledPageRoute, Endpoint } from "@workspace/canvas";
 import { Parameter, BackendNode } from "@/types/canvas";
@@ -13,13 +10,6 @@ import { toast } from "sonner";
 
 export interface WebPageHeaderSectionProps {
   label?: string;
-  summary?: string;
-  description?: string;
-  connectedZoneName: string | null;
-  isProtected: boolean;
-  requireAuth: boolean;
-  onUpdateSummary: (summary: string) => void;
-  onUpdateRequireAuth: (requireAuth: boolean) => void;
   onRequestRename?: (newLabel: string) => void;
   isLayout?: boolean;
   effectivePathParams?: Parameter[];
@@ -32,13 +22,6 @@ export interface WebPageHeaderSectionProps {
 
 export function WebPageHeaderSection({
   label,
-  summary,
-  description,
-  connectedZoneName,
-  isProtected,
-  requireAuth,
-  onUpdateSummary,
-  onUpdateRequireAuth,
   onRequestRename,
   isLayout = false,
   effectivePathParams = [],
@@ -193,28 +176,6 @@ export function WebPageHeaderSection({
           )}
         </div>
       )}
-
-      {/* 4. Auth Awareness Banner */}
-      <AuthAwarenessBanner
-        zoneName={connectedZoneName}
-        isProtected={isProtected}
-        requireAuth={requireAuth}
-        onRequireAuthChange={onUpdateRequireAuth}
-      />
-
-      {/* 5. Summary */}
-      <div className="flex flex-col gap-1.5">
-        <Label className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">
-          Summary
-        </Label>
-        <LocalInput
-          className="bg-background/50 text-xs"
-          placeholder="e.g. Fetches or submits client data."
-          value={summary || description || ""}
-          debounceMs={150}
-          onChange={(e) => onUpdateSummary(e.target.value)}
-        />
-      </div>
     </div>
   );
 }

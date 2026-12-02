@@ -142,6 +142,7 @@ export type ConfigItemType =
   | "auth"
   | "webApp"
   | "webPage"
+  | "webPageUnmountCleanup"
   | "pageSection"
   | "pageEvent"
   | "pageState"
