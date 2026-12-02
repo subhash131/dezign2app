@@ -1,8 +1,9 @@
 import { toast } from "sonner";
 import { BackendNode, BackendEdge, BackendNodeData } from "@/types/canvas";
-import { RedirectsConfig, WebAppZone, PageSection, normalizePageRoute, arePageRoutesEqual } from "@workspace/canvas";
+import { RedirectsConfig, WebAppZone, arePageRoutesEqual } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { MissingAuthPage } from "./types";
+import { buildAuthPageTemplate } from "./authPageTemplates";
 
 interface UseAuthPageCreationProps {
   allNodes: BackendNode[];
@@ -111,106 +112,20 @@ export function useAuthPageCreation({
     const newPageId = `webPage-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const zoneHandleId = isProtected ? privateHandle : publicHandle;
 
-    let pageLabel = cleanPath;
-    let description = `${cleanPath} page`;
-    let sections: PageSection[] = [];
+    const pageKey =
+      fieldPrefix === "signInPage"
+        ? "signIn"
+        : fieldPrefix === "signUpPage"
+        ? "signUp"
+        : undefined;
 
-    const lower = cleanPath.toLowerCase();
-    if (lower === "/login" || lower === "/signin") {
-      pageLabel = "/login";
-      description = "User sign-in and authentication page";
-      sections = [
-        {
-          id: `sec-${Date.now()}-login`,
-          name: "Sign In Form",
-          renderMode: "client",
-          loadStrategy: "eager",
-          actions: [
-            {
-              id: `act-${Date.now()}-login`,
-              name: "Sign In",
-              event: "submit",
-            },
-          ],
-        },
-      ];
-    } else if (lower === "/register" || lower === "/signup") {
-      pageLabel = "/register";
-      description = "User registration and account creation page";
-      sections = [
-        {
-          id: `sec-${Date.now()}-reg`,
-          name: "Registration Form",
-          renderMode: "client",
-          loadStrategy: "eager",
-          actions: [
-            {
-              id: `act-${Date.now()}-reg`,
-              name: "Sign Up",
-              event: "submit",
-            },
-          ],
-        },
-      ];
-    } else if (lower === "/unauthorized") {
-      pageLabel = "/unauthorized";
-      description = "Access Denied / 403 Forbidden page";
-      sections = [
-        {
-          id: `sec-${Date.now()}-unauth`,
-          name: "Access Denied Notice",
-          renderMode: "client",
-          loadStrategy: "eager",
-          actions: [],
-        },
-      ];
-    } else if (lower === "/pricing") {
-      pageLabel = "/pricing";
-      description = "Subscription plans and upgrade options";
-      sections = [
-        {
-          id: `sec-${Date.now()}-pricing`,
-          name: "Pricing Plans",
-          renderMode: "client",
-          loadStrategy: "eager",
-          actions: [],
-        },
-      ];
-    } else if (lower === "/dashboard") {
-      pageLabel = "/dashboard";
-      description = "Authenticated user dashboard overview";
-      sections = [
-        {
-          id: `sec-${Date.now()}-dash`,
-          name: "Dashboard Overview",
-          renderMode: "server",
-          loadStrategy: "eager",
-          actions: [
-            {
-              id: `act-${Date.now()}-dash`,
-              name: "View Dashboard",
-              event: "pageLoad",
-            },
-          ],
-        },
-      ];
-    } else {
-      sections = [
-        {
-          id: `sec-${Date.now()}-main`,
-          name: "Main Section",
-          renderMode: isProtected ? "server" : "client",
-          loadStrategy: "eager",
-          actions: [
-            {
-              id: `act-${Date.now()}-load`,
-              name: "pageLoad",
-              event: "pageLoad",
-            },
-          ],
-        },
-      ];
-    }
+    const template = buildAuthPageTemplate({
+      cleanPath,
+      isProtected,
+      pageKey,
+      redirects,
+      authNodeData: authNode?.data,
+    });
 
     const newPageNode: BackendNode = {
       id: newPageId,
@@ -221,12 +136,13 @@ export function useAuthPageCreation({
         y: baseY + (connectedEdgesCount + 1) * 150,
       },
       data: {
-        label: pageLabel,
+        label: template.pageLabel,
         path: cleanPath,
         appSlug: targetWebApp?.data?.appSlug || "web-app",
-        description,
+        description: template.description,
         useZoneDefault: true,
-        sections,
+        ...(template.isAuthPage ? { isAuthPage: true } : {}),
+        sections: template.sections,
       },
     };
 
@@ -360,69 +276,22 @@ export function useAuthPageCreation({
       const isProtected = item.isProtected;
       const zoneHandleId = isProtected ? privateHandle : publicHandle;
 
-      let sections: PageSection[] = [];
-      let pageLabel = cleanPath;
-      let description = `${cleanPath} page`;
+      const template = buildAuthPageTemplate({
+        cleanPath,
+        isProtected,
+        pageKey: item.key,
+        redirects,
+        authNodeData: authNode?.data,
+      });
 
       if (item.key === "signIn") {
-        pageLabel = "/login";
-        description = "User sign-in and authentication page";
-        sections = [
-          {
-            id: `sec-${Date.now()}-login`,
-            name: "Sign In Form",
-            renderMode: "client",
-            loadStrategy: "eager",
-            actions: [
-              {
-                id: `act-${Date.now()}-login`,
-                name: "Sign In",
-                event: "submit",
-              },
-            ],
-          },
-        ];
-        updatedRedirects.signInPageUrl = "/login";
+        updatedRedirects.signInPageUrl = template.pageLabel;
         updatedRedirects.signInPageNodeId = newPageId;
       } else if (item.key === "signUp") {
-        pageLabel = "/register";
-        description = "User registration and account creation page";
-        sections = [
-          {
-            id: `sec-${Date.now()}-reg`,
-            name: "Registration Form",
-            renderMode: "client",
-            loadStrategy: "eager",
-            actions: [
-              {
-                id: `act-${Date.now()}-reg`,
-                name: "Sign Up",
-                event: "submit",
-              },
-            ],
-          },
-        ];
-        updatedRedirects.signUpPageUrl = "/register";
+        updatedRedirects.signUpPageUrl = template.pageLabel;
         updatedRedirects.signUpPageNodeId = newPageId;
       } else if (item.key === "dashboard") {
-        pageLabel = "/dashboard";
-        description = "Authenticated user dashboard overview";
-        sections = [
-          {
-            id: `sec-${Date.now()}-dash`,
-            name: "Dashboard Overview",
-            renderMode: "server",
-            loadStrategy: "eager",
-            actions: [
-              {
-                id: `act-${Date.now()}-dash`,
-                name: "View Dashboard",
-                event: "pageLoad",
-              },
-            ],
-          },
-        ];
-        updatedRedirects.signInRedirectUrl = "/dashboard";
+        updatedRedirects.signInRedirectUrl = template.pageLabel;
         updatedRedirects.signInRedirectNodeId = newPageId;
       }
 
@@ -435,12 +304,13 @@ export function useAuthPageCreation({
           y: baseY + (currentOffset + 1) * 150,
         },
         data: {
-          label: pageLabel,
+          label: template.pageLabel,
           path: cleanPath,
           appSlug: targetWebApp?.data?.appSlug || "web-app",
-          description,
+          description: template.description,
           useZoneDefault: true,
-          sections,
+          ...(template.isAuthPage ? { isAuthPage: true } : {}),
+          sections: template.sections,
         },
       };
 
@@ -458,7 +328,7 @@ export function useAuthPageCreation({
         });
       }
 
-      createdLabels.push(pageLabel);
+      createdLabels.push(template.pageLabel);
       currentOffset++;
     });
 

@@ -100,6 +100,7 @@ export const ComponentEventActionCard: React.FC<ComponentEventActionCardProps> =
   const isAuthAction =
     activeAction?.actionType === "auth_builtin" ||
     activeAction?.actionType === "auth_sign_out" ||
+    (activeAction?.actionSteps || []).some((s) => s.type === "auth") ||
     (activeAction?.url && activeAction.url.includes("/api/auth/")) ||
     (actionName && ["signout", "signin", "signup", "leaveorg", "setactiveorg"].includes(actionName.toLowerCase()));
 
@@ -673,6 +674,7 @@ export const ComponentEventActionCard: React.FC<ComponentEventActionCardProps> =
                     const isActAuth =
                       act.actionType === "auth_builtin" ||
                       act.actionType === "auth_sign_out" ||
+                      (act.actionSteps || []).some((s) => s.type === "auth") ||
                       (act.url && act.url.includes("/api/auth/")) ||
                       act.name.toLowerCase().includes("signout");
                     return (

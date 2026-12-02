@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from "react";
 import { useReactFlow } from "@xyflow/react";
+import { clampVectorMagnitude } from "./useSmoothPan";
 
 export interface UseSmoothWheelZoomOptions {
   containerRef: React.RefObject<HTMLDivElement | null>;
@@ -63,6 +64,17 @@ function isInsideScrollable(
 
 const GESTURE_LOCK_MS = 200;
 const PAN_MOVE_END_DELAY_MS = 150;
+const PAN_GESTURE_RESET_MS = 140;
+/** Per-event normalized delta clamp (px) for 2-finger trackpad panning */
+const MAX_WHEEL_PAN_DELTA = 100;
+/** Sensitivity multiplier applied to wheel/trackpad pan deltas */
+const WHEEL_PAN_SCALE = 0.6;
+/** Max pan displacement (px) applied in a single animation frame */
+const MAX_WHEEL_PAN_PER_FRAME = 20;
+/** Cumulative pan distance (px) within a single swipe where deceleration taper begins */
+const PAN_TAPER_START = 140;
+/** Hard cap (px) on total pan distance from a single continuous wheel/swipe gesture */
+export const MAX_WHEEL_PAN_PER_GESTURE = 320;
 
 interface WheelGestureState {
   mode: "pan" | "zoom";
@@ -165,6 +177,8 @@ export function useSmoothWheelZoom({
   const pendingPanYRef = useRef<number>(0);
   const panRafIdRef = useRef<number | null>(null);
   const panMoveEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const panGestureTravelRef = useRef<number>(0);
+  const lastPanEventTimeRef = useRef<number>(0);
 
   // Stop any active zoom animation frame
   const stopAnimation = useCallback(() => {
@@ -189,6 +203,8 @@ export function useSmoothWheelZoom({
     }
     pendingPanXRef.current = 0;
     pendingPanYRef.current = 0;
+    panGestureTravelRef.current = 0;
+    lastPanEventTimeRef.current = 0;
   }, []);
 
   useEffect(() => {
@@ -213,21 +229,62 @@ export function useSmoothWheelZoom({
       if (mode === "pan") {
         stopAnimation();
 
-        const dx = normalizeWheelDelta(event.deltaX, event.deltaMode);
-        const dy = normalizeWheelDelta(event.deltaY, event.deltaMode);
+        const now = performance.now();
+        if (now - lastPanEventTimeRef.current > PAN_GESTURE_RESET_MS) {
+          panGestureTravelRef.current = 0;
+        }
+        lastPanEventTimeRef.current = now;
+
+        const dx = Math.max(
+          -MAX_WHEEL_PAN_DELTA,
+          Math.min(
+            MAX_WHEEL_PAN_DELTA,
+            normalizeWheelDelta(event.deltaX, event.deltaMode),
+          ),
+        );
+        const dy = Math.max(
+          -MAX_WHEEL_PAN_DELTA,
+          Math.min(
+            MAX_WHEEL_PAN_DELTA,
+            normalizeWheelDelta(event.deltaY, event.deltaMode),
+          ),
+        );
         pendingPanXRef.current += dx;
         pendingPanYRef.current += dy;
 
         if (panRafIdRef.current === null) {
           panRafIdRef.current = requestAnimationFrame(() => {
             panRafIdRef.current = null;
-            const moveX = pendingPanXRef.current;
-            const moveY = pendingPanYRef.current;
+            const rawX = pendingPanXRef.current;
+            const rawY = pendingPanYRef.current;
             pendingPanXRef.current = 0;
             pendingPanYRef.current = 0;
 
-            if (moveX === 0 && moveY === 0) return;
+            if (rawX === 0 && rawY === 0) return;
 
+            const traveled = panGestureTravelRef.current;
+            const remaining = MAX_WHEEL_PAN_PER_GESTURE - traveled;
+            if (remaining <= 0) return;
+
+            const taper =
+              traveled <= PAN_TAPER_START
+                ? 1
+                : Math.max(
+                    0,
+                    (MAX_WHEEL_PAN_PER_GESTURE - traveled) /
+                      (MAX_WHEEL_PAN_PER_GESTURE - PAN_TAPER_START),
+                  );
+
+            const [moveX, moveY] = clampVectorMagnitude(
+              rawX * WHEEL_PAN_SCALE * taper,
+              rawY * WHEEL_PAN_SCALE * taper,
+              Math.min(MAX_WHEEL_PAN_PER_FRAME, remaining),
+            );
+
+            const stepDist = Math.hypot(moveX, moveY);
+            if (stepDist < 0.01) return;
+
+            panGestureTravelRef.current += stepDist;
             const vp = getViewport();
             setViewport({ x: vp.x - moveX, y: vp.y - moveY, zoom: vp.zoom });
           });
@@ -238,6 +295,7 @@ export function useSmoothWheelZoom({
         }
         panMoveEndTimerRef.current = setTimeout(() => {
           panMoveEndTimerRef.current = null;
+          panGestureTravelRef.current = 0;
           onMoveEnd?.(null, getViewport());
         }, PAN_MOVE_END_DELAY_MS);
         return;
