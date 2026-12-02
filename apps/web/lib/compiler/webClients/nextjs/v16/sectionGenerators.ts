@@ -13,6 +13,8 @@ export interface SectionMeta {
   actions?: EventComponentMeta[];
   hasSidebar?: boolean;
   hasChat?: boolean;
+  hasComponentBindings?: boolean;
+  hasAuthActions?: boolean;
 }
 
 const CLIENT_ONLY_PACKAGES = new Set([
@@ -386,6 +388,7 @@ export function generateSectionComponent(
 
   const declaredVars = new Set<string>();
   const declaredSetters = new Set<string>();
+  const declaredLocalStateVars = new Set<string>();
 
   const guardHookCalls: string[] = [];
   (section.stateObjects || []).forEach((st) => {
@@ -496,6 +499,7 @@ export function generateSectionComponent(
     const defaultVal = formatStateDefaultValue(st.type || "string", st.defaultValue);
     if (!declaredVars.has(varName)) {
       declaredVars.add(varName);
+      declaredLocalStateVars.add(varName);
       if (needsSetter && !declaredSetters.has(setterName)) {
         declaredSetters.add(setterName);
         return `  const [${varName}, ${setterName}] = useState<${tsType}>(${defaultVal});`;
@@ -562,6 +566,7 @@ export function generateSectionComponent(
           const setterName = `set${toPascalCase(st.name || "state")}`;
           declaredVars.add(varName);
           declaredSetters.add(setterName);
+          declaredLocalStateVars.add(varName);
           const tsType = mapStateTypeToTs(st.type || "string");
           const defaultVal = formatStateDefaultValue(st.type || "string", st.defaultValue);
           return `  const [${varName}, ${setterName}] = useState<${tsType}>(${defaultVal});`;
@@ -609,6 +614,7 @@ export function generateSectionComponent(
       } else {
         if (!declaredVars.has(cleanVar)) {
           declaredVars.add(cleanVar);
+          declaredLocalStateVars.add(cleanVar);
           needsExtraUseState = true;
           const defaultVal = item.type === "switch" || item.type === "checkbox" ? "false" : '""';
           const tsType = item.type === "switch" || item.type === "checkbox" ? "boolean" : "string";
@@ -991,6 +997,7 @@ export default ${sectionCompName};
       propMappings?: ComponentPropMappings;
     },
     isChild: boolean = false,
+    inFormCard: boolean = false,
   ): string => {
     const act = (section.actions || []).find((a) => a.id === item.actionId || a.name === item.actionName);
     const actName = act?.name || item.actionName || "action";
@@ -1008,10 +1015,21 @@ export default ${sectionCompName};
     ]);
     const isClickableType = typesWithClickAttr.has(item.type) || (!item.type && hasAction);
     const matchedAct = isClickableType ? findMatchingEventComponent(item.actionId, item.actionName || item.name) : undefined;
+    const localStatePayloadExpr =
+      declaredLocalStateVars.size > 0 &&
+      (matchedAct?.eventItem?.actionSteps || []).some(
+        (s) =>
+          s.type === "auth" ||
+          s.type === "transform" ||
+          s.type === "api_call" ||
+          s.type === "state_mutation",
+      )
+        ? `, payload: { ${Array.from(declaredLocalStateVars).join(", ")} }`
+        : "";
     let clickAttr = "";
     if (matchedAct) {
       usedHandleActionComponents.add(matchedAct.componentName);
-      clickAttr = ` onClick={async () => { await handle${matchedAct.componentName}({ onTrigger }); }}`;
+      clickAttr = ` onClick={async () => { await handle${matchedAct.componentName}({ onTrigger${localStatePayloadExpr} }); }}`;
     } else if (hasAction && isClickableType) {
       clickAttr = ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}")}`;
     }
@@ -1029,12 +1047,19 @@ export default ${sectionCompName};
 
     if (item.type === "button") {
       neededShadcnImports.add('import { Button } from "@workspace/ui/components/button";');
+      if (inFormCard) {
+        return `<Button key="${item.id}" type="submit" variant="${item.variant || "default"}"${disabledAttr} className="w-full h-9 text-xs font-semibold cursor-pointer">${labelText}</Button>`;
+      }
       return `<Button key="${item.id}" variant="${item.variant || "default"}" size="sm"${disabledAttr}${clickAttr}>${labelText}</Button>`;
     }
 
     if (item.type === "input") {
       neededShadcnImports.add('import { Input } from "@workspace/ui/components/input";');
       const ph = item.propMappings?.placeholder || item.placeholder || item.label || "Enter text...";
+      const inType = item.propMappings?.inputType;
+      const typeAttr = inType ? ` type="${inType}"` : "";
+      const inputClass = inFormCard ? "h-9 text-xs w-full" : "h-8 text-xs max-w-xs";
+      let inputJsx = "";
       if (valVar && hasSetter) {
         let changeAttr = ` onChange={(e) => ${setterVar}(e.target.value)}`;
         if (hasAction) {
@@ -1046,12 +1071,18 @@ export default ${sectionCompName};
             changeAttr = ` onChange={(e) => { ${setterVar}(e.target.value); onTrigger?.("${actName}", "change", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { value: e.target.value }); }}`;
           }
         }
-        return `<Input key="${item.id}" placeholder="${ph}" value={String(${valVar} ?? "")}${changeAttr}${disabledAttr} className="h-8 text-xs max-w-xs" />`;
+        inputJsx = `<Input${inFormCard ? "" : ` key="${item.id}"`}${typeAttr} placeholder="${ph}" value={String(${valVar} ?? "")}${changeAttr}${disabledAttr} className="${inputClass}" />`;
+      } else if (valVar) {
+        inputJsx = `<Input${inFormCard ? "" : ` key="${item.id}"`}${typeAttr} placeholder="${ph}" defaultValue={String(${valVar} ?? "")}${disabledAttr} className="${inputClass}" />`;
+      } else {
+        inputJsx = `<Input${inFormCard ? "" : ` key="${item.id}"`}${typeAttr} placeholder="${ph}"${disabledAttr} className="${inputClass}" />`;
       }
-      if (valVar) {
-        return `<Input key="${item.id}" placeholder="${ph}" defaultValue={String(${valVar} ?? "")}${disabledAttr} className="h-8 text-xs max-w-xs" />`;
+
+      if (inFormCard && item.label) {
+        neededShadcnImports.add('import { Label } from "@workspace/ui/components/label";');
+        return `<div key="${item.id}" className="space-y-1.5">\n            <Label className="text-xs font-medium">${item.label}</Label>\n            ${inputJsx}\n          </div>`;
       }
-      return `<Input key="${item.id}" placeholder="${ph}"${disabledAttr} className="h-8 text-xs max-w-xs" />`;
+      return inputJsx;
     }
 
     if (item.type === "switch") {
@@ -1836,8 +1867,15 @@ ${authButtonsJsx}
     ? (section.componentBindings || [])
         .map((comp) => {
           if (comp.elements && comp.elements.length > 0) {
-            const childElements = comp.elements.map((el) =>
-              renderComponentItem(
+            const isFormCard =
+              comp.componentType === "card" &&
+              comp.elements.some((el) => el.elementType === "input" || el.elementType === "textarea");
+
+            const childElements = comp.elements.map((el) => {
+              const isFieldChild = ["input", "textarea", "switch", "checkbox", "select"].includes(
+                el.elementType || "",
+              );
+              return renderComponentItem(
                 {
                   id: el.id,
                   name: el.name,
@@ -1847,18 +1885,62 @@ ${authButtonsJsx}
                   variant: el.variant || comp.variant,
                   valueStateName: el.valueStateName || comp.valueStateName,
                   disabledStateName: el.disabledStateName || comp.disabledStateName,
-                  actionId: el.actionId || comp.actionId,
-                  actionName: el.actionName || comp.actionName,
-                  triggerEvent: el.triggerEvent || comp.triggerEvent,
+                  actionId: el.actionId || (isFieldChild ? undefined : comp.actionId),
+                  actionName: el.actionName || (isFieldChild ? undefined : comp.actionName),
+                  triggerEvent: el.triggerEvent || (isFieldChild ? undefined : comp.triggerEvent),
                   description: el.description || comp.description,
                   propMappings: { ...(comp.propMappings || {}), ...(el.propMappings || {}) },
                 },
                 true,
-              ),
-            );
+                isFormCard,
+              );
+            });
 
             if (childElements.length === 1) {
               return `        ${childElements[0]}`;
+            }
+
+            if (isFormCard) {
+              neededShadcnImports.add(
+                'import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@workspace/ui/components/card";',
+              );
+              const formBtn = comp.elements.find((el) => el.elementType === "button");
+              const formAction = findMatchingEventComponent(
+                formBtn?.actionId || comp.actionId,
+                formBtn?.actionName || comp.actionName,
+              );
+              let formSubmitAttr = "";
+              if (formAction) {
+                usedHandleActionComponents.add(formAction.componentName);
+                const payloadPart =
+                  declaredLocalStateVars.size > 0
+                    ? `, payload: { ${Array.from(declaredLocalStateVars).join(", ")} }`
+                    : "";
+                formSubmitAttr = ` onSubmit={async (e) => { e.preventDefault(); await handle${formAction.componentName}({ onTrigger${payloadPart} }); }}`;
+              } else if (comp.actionId || comp.actionName) {
+                const actObj = (section.actions || []).find(
+                  (a) => a.id === comp.actionId || a.name === comp.actionName,
+                );
+                const aName = actObj?.name || comp.actionName || "submit";
+                const aEvent = actObj?.event || "submit";
+                const aUrl = actObj?.url || "";
+                const aMethod = actObj?.method || "POST";
+                formSubmitAttr = ` onSubmit={(e) => { e.preventDefault(); onTrigger?.("${aName}", "${aEvent}", ${resolveActionTriggerUrl(aUrl, aName, eventComponents)}, "${aMethod}"); }}`;
+              }
+              const cardTitle = comp.label || comp.name || "Form";
+              const cardDesc = comp.description
+                ? `\n          <CardDescription className="text-xs text-muted-foreground">${comp.description}</CardDescription>`
+                : "";
+              return `        <Card key="${comp.id}" className="w-full max-w-md mx-auto border-border shadow-md">
+          <CardHeader className="pb-4">
+            <CardTitle className="text-xl font-bold tracking-tight">${cardTitle}</CardTitle>${cardDesc}
+          </CardHeader>
+          <CardContent>
+            <form${formSubmitAttr} className="space-y-3">
+${childElements.map((el) => `              ${el}`).join("\n")}
+            </form>
+          </CardContent>
+        </Card>`;
             }
 
             return `        <div key="${comp.id}" className="flex flex-wrap items-center gap-2">\n${childElements

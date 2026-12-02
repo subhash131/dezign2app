@@ -102,18 +102,24 @@ export function generateSimpleButtonEventTemplate({
   const stepOutputMap = new Map<string, string>();
   const preAuthCode = renderAuthStepList(preAuthSteps, stepOutputMap, {
     hasTriggerResult: false,
+    payloadVar: "bodyFields",
   });
   const preStepsCode = renderTransformerInvocationList(preSteps, stepOutputMap, {
     hasTriggerResult: false,
+    payloadVar: "bodyFields",
   });
   const postAuthCode = renderAuthStepList(postAuthSteps, stepOutputMap, {
     hasTriggerResult: hasApiUrl,
     resDataVar: hasApiUrl ? "resData" : undefined,
+    payloadVar: "bodyFields",
   });
   const postStepsCode = renderTransformerInvocationList(postSteps, stepOutputMap, {
     hasTriggerResult: hasApiUrl,
     resDataVar: hasApiUrl ? "resData" : undefined,
+    payloadVar: "bodyFields",
   });
+  const needsBodyFields =
+    preAuthSteps.length > 0 || postAuthSteps.length > 0 || allTransformerSteps.length > 0;
 
   const lastStep =
     postSteps.length > 0
@@ -207,24 +213,26 @@ ${fallbackResponseTypeDecl}export interface ${componentName}ActionContext {
   router?: { push: (href: string) => void; replace?: (href: string) => void };
   routeParams?: Record<string, string | string[] | undefined>;
   routeSearchParams?: Record<string, string | string[] | undefined> | URLSearchParams;
+  payload?: Record<string, string | number | boolean | null | undefined>;
+  bodyFields?: Record<string, string | number | boolean | null | undefined>;
 }
 
 export async function handle${componentName}(ctx: ${componentName}ActionContext = {}) {
   const onTrigger = ctx.onTrigger;
-${navResult.needsUseRouter || authReqs.needsUseRouter ? `  const routerContext = ctx.router;\n  const router = { push: (url: string) => { if (routerContext) { routerContext.push(url); } else if (typeof window !== "undefined") { window.location.href = url; } }, replace: (url: string) => { if (routerContext?.replace) { routerContext.replace(url); } else if (typeof window !== "undefined") { window.location.replace(url); } } };\n` : ""}${transImports.needsUseParams || navResult.needsUseParams ? `  const routeParams = ctx.routeParams;\n` : ""}${transImports.needsUseSearchParams || navResult.needsUseSearchParams ? `  const routeSearchParams = ctx.routeSearchParams;\n` : ""}
+${needsBodyFields ? `  const bodyFields: Record<string, string | number | boolean | null | undefined> = { ...(ctx.bodyFields || ctx.payload || {}) };\n` : ""}${navResult.needsUseRouter || authReqs.needsUseRouter ? `  const routerContext = ctx.router;\n  const router = { push: (url: string) => { if (routerContext) { routerContext.push(url); } else if (typeof window !== "undefined") { window.location.href = url; } }, replace: (url: string) => { if (routerContext?.replace) { routerContext.replace(url); } else if (typeof window !== "undefined") { window.location.replace(url); } } };\n` : ""}${transImports.needsUseParams || navResult.needsUseParams ? `  const routeParams = ctx.routeParams;\n` : ""}${transImports.needsUseSearchParams || navResult.needsUseSearchParams ? `  const routeSearchParams = ctx.routeSearchParams;\n` : ""}
 ${urlInfo.baseUrlDeclaration ? `  ${urlInfo.baseUrlDeclaration}\n` : ""}${preAuthCode}${preStepsCode}${storeSnippet.preTrigger}${hasApiUrl ? `  const result = await executeApiAction<${apiResponseType}>({\n    eventName: "${eventName}",\n    eventType: "${eventType}",\n    url: ${urlInfo.urlExpression},\n    method: "${upperMethod}",\n    requireAuth: ${Boolean(requireAuth)},\n  });\n  const resData = result.data;\n` : ""}
 ${postAuthCode}${postStepsCode}${storeSnippet.postTrigger}${navResult.navigationCode ? `${navResult.navigationCode}\n` : ""}${hasApiUrl ? "  return resData;\n" : ""}}
 
 export function ${componentName}({ onTrigger }: ${componentName}Props) {
   const [isSubmitting, setIsSubmitting] = useState(false);
-${navResult.needsUseRouter ? `  const router = useRouter();\n` : ""}${transImports.needsUseParams || navResult.needsUseParams ? `  const routeParams = useParams();\n` : ""}${transImports.needsUseSearchParams || navResult.needsUseSearchParams ? `  const routeSearchParams = useSearchParams();\n` : ""}
+${navResult.needsUseRouter || authReqs.needsUseRouter ? `  const router = useRouter();\n` : ""}${transImports.needsUseParams || navResult.needsUseParams ? `  const routeParams = useParams();\n` : ""}${transImports.needsUseSearchParams || navResult.needsUseSearchParams ? `  const routeSearchParams = useSearchParams();\n` : ""}
   const handleClick = async (e: React.MouseEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
     try {
       await handle${componentName}({
         onTrigger,
-${navResult.needsUseRouter ? `        router,\n` : ""}${transImports.needsUseParams || navResult.needsUseParams ? `        routeParams,\n` : ""}${transImports.needsUseSearchParams || navResult.needsUseSearchParams ? `        routeSearchParams,\n` : ""}      });
+${navResult.needsUseRouter || authReqs.needsUseRouter ? `        router,\n` : ""}${transImports.needsUseParams || navResult.needsUseParams ? `        routeParams,\n` : ""}${transImports.needsUseSearchParams || navResult.needsUseSearchParams ? `        routeSearchParams,\n` : ""}      });
     } finally {
       setIsSubmitting(false);
     }

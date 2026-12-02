@@ -44,8 +44,11 @@ export function generatePageCode(
   ssrStorePopulation: string = "",
 ): string {
   const isAuth = isAuthPage(pageMeta, authNodeData);
+  const hasCanvasMappedAuthUi = sectionsMeta.some(
+    (s) => s.hasComponentBindings || s.hasAuthActions,
+  );
 
-  if (isAuth) {
+  if (isAuth && !hasCanvasMappedAuthUi) {
     return generateAuthPageCode(pageMeta, authNodeData);
   }
 
@@ -337,13 +340,18 @@ ${pageLoadSectionJsx}${mediaSectionJsx}${contentSectionsJsx ? `          {/* Pag
   }
 
 
+  const containerClass = isAuth
+    ? "min-h-screen bg-background text-foreground flex items-center justify-center p-4 font-sans"
+    : "min-h-screen bg-background text-foreground p-6 md:p-10 font-sans";
+  const innerClass = isAuth ? "w-full max-w-md mx-auto space-y-6" : "max-w-5xl mx-auto space-y-8";
+
   return `"use client";
 
 ${reactImport}
 ${dynamicNavigationImport}${uiImports.join("\n")}${uiImports.length > 0 ? "\n" : ""}${storeImports ? `${storeImports}\n` : ""}${allImports ? `${allImports}\n` : ""}${jsonValueTypeDecl}${namedTypeDecl}${compPropsDecl}${compSignature} {
 ${routeParamsHookJsx}${pageLoadStateJsx}${mediaStateJsx}${triggerLogsStateJsx}${pageLoadEffectJsx}${lifecycleEffectsJsx ? `${lifecycleEffectsJsx}\n` : ""}${sseEffectsJsx}${wsEffectsJsx}${webrtcEffectsJsx}${triggerHandlerJsx}  return (
-    <main className="min-h-screen bg-background text-foreground p-6 md:p-10 font-sans">
-      <div className="max-w-5xl mx-auto space-y-8">
+    <main className="${containerClass}">
+      <div className="${innerClass}">
 ${pageLoadSectionJsx}${mediaSectionJsx}${sectionsJsx ? `        {/* Page Sections */}\n        <Suspense fallback={null}>\n${sectionsJsx}\n        </Suspense>\n` : ""}${triggerLogsSectionJsx}      </div>
     </main>
   );

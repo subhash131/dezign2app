@@ -295,6 +295,7 @@ export const clientEventInputSchema = z.object({
   isLangGraph: z.boolean().optional(),
   langGraphTargetNodeId: z.string().optional(),
   type: z.string().optional(),
+  actionType: z.string().optional(),
   order: z.number().optional(),
   payloadExpr: z.string().optional(),
   testCases: z.array(z.any()).optional(),

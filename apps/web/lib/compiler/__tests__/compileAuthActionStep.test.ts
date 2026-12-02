@@ -11,8 +11,10 @@ import { generateInteractiveFormEventTemplate } from "../webClients/nextjs/v16/e
 import { generateEventComponent } from "../webClients/nextjs/v16/eventGenerators";
 import { generateRouteGroupLayouts } from "../webClients/nextjs/v16/layoutGenerators";
 import { generateSectionComponent } from "../webClients/nextjs/v16/sectionGenerators";
+import { compileNextjsV16WebClient } from "../webClients/nextjs/v16";
+import { buildAuthPageTemplate } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/auth-config/security/authPageTemplates";
 import type { FrontendActionStepDraft, PageSection } from "@workspace/canvas";
-import type { BackendNode } from "@/types/canvas";
+import type { BackendNode, BackendEdge } from "@/types/canvas";
 import type { PageInfo } from "../webClients/nextjs/v16/types";
 
 describe("compileAuthActionStep - authStepResolver & event templates", () => {
@@ -437,5 +439,166 @@ describe("compileAuthActionStep - authStepResolver & event templates", () => {
     expect(code).toContain("const signOutResult = await authClient.signOut();");
     expect(code).toContain("if (!signOutResult?.error) {");
     expect(code).toContain('router.push("/login");');
+  });
+
+  it("compiles mapped login & register WebPageNodes into section forms wired to authClient action handlers", () => {
+    const authNode: BackendNode = {
+      id: "node-auth",
+      type: "auth",
+      position: { x: -200, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Auth Server",
+        framework: "better_auth",
+        redirects: {
+          signInPageUrl: "/login",
+          signUpPageUrl: "/register",
+          signInRedirectUrl: "/dashboard",
+          signUpRedirectUrl: "/onboarding",
+        },
+        providers: {
+          emailPassword: { enabled: true, requireVerification: false, minLength: 8 },
+          socialEnabled: true,
+          oauth: [
+            {
+              id: "oa-google",
+              provider: "google",
+              clientIdEnv: "GOOGLE_CLIENT_ID",
+              clientSecretEnv: "GOOGLE_CLIENT_SECRET",
+            },
+          ],
+        },
+      },
+    };
+
+    const webAppNode: BackendNode = {
+      id: "node-webapp",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "Portal",
+        appSlug: "portal",
+        authNodeId: "node-auth",
+      },
+    };
+
+    const loginTpl = buildAuthPageTemplate({
+      cleanPath: "/login",
+      isProtected: false,
+      pageKey: "signIn",
+      redirects: authNode.data.redirects,
+      authNodeData: authNode.data,
+    });
+    const regTpl = buildAuthPageTemplate({
+      cleanPath: "/register",
+      isProtected: false,
+      pageKey: "signUp",
+      redirects: authNode.data.redirects,
+      authNodeData: authNode.data,
+    });
+
+    const loginNode: BackendNode = {
+      id: "node-login",
+      type: "webPage",
+      position: { x: 200, y: 0 },
+      fractionalIndex: "a2",
+      data: {
+        label: loginTpl.pageLabel,
+        path: "/login",
+        appSlug: "portal",
+        isAuthPage: true,
+        sections: loginTpl.sections,
+      },
+    };
+
+    const registerNode: BackendNode = {
+      id: "node-register",
+      type: "webPage",
+      position: { x: 200, y: 200 },
+      fractionalIndex: "a3",
+      data: {
+        label: regTpl.pageLabel,
+        path: "/register",
+        appSlug: "portal",
+        isAuthPage: true,
+        sections: regTpl.sections,
+      },
+    };
+
+    const edges: BackendEdge[] = [
+      {
+        id: "e-auth-app",
+        source: "node-auth",
+        target: "node-webapp",
+        sourceHandle: "auth-out",
+        targetHandle: "auth-in",
+        type: "connection",
+        fractionalIndex: "a0",
+      },
+      {
+        id: "e-app-login",
+        source: "node-webapp",
+        target: "node-login",
+        sourceHandle: "public-in",
+        targetHandle: "page-in",
+        type: "connection",
+        fractionalIndex: "a1",
+      },
+      {
+        id: "e-app-reg",
+        source: "node-webapp",
+        target: "node-register",
+        sourceHandle: "public-in",
+        targetHandle: "page-in",
+        type: "connection",
+        fractionalIndex: "a2",
+      },
+    ];
+
+    const result = compileNextjsV16WebClient(
+      [loginNode, registerNode],
+      [],
+      [],
+      [webAppNode, loginNode, registerNode, authNode],
+      edges,
+      "AuthMappedProject",
+      [],
+      "portal",
+      webAppNode,
+    );
+
+    const loginPageFile = result.files.find((f) => f.filename === "app/(public)/login/page.tsx");
+    expect(loginPageFile?.content).toContain("SignInFormSection");
+    expect(result.files.find((f) => f.filename === "app/(public)/login/_components/LoginForm.tsx")).toBeUndefined();
+
+    const loginSectionFile = result.files.find((f) =>
+      f.filename.endsWith("login/_components/sign-in-form/SignInFormSection.tsx"),
+    );
+    expect(loginSectionFile).toBeDefined();
+    expect(loginSectionFile?.content).toContain('const [email, setEmail] = useState<string>("");');
+    expect(loginSectionFile?.content).toContain('const [password, setPassword] = useState<string>("");');
+    expect(loginSectionFile?.content).toContain('type="email"');
+    expect(loginSectionFile?.content).toContain('type="password"');
+    expect(loginSectionFile?.content).toContain("onChange={(e) => setEmail(e.target.value)}");
+    expect(loginSectionFile?.content).toContain("onChange={(e) => setPassword(e.target.value)}");
+    expect(loginSectionFile?.content).toContain("handleSigninemailAction({ onTrigger, payload: { email, password } })");
+    expect(loginSectionFile?.content).toContain("handleSigninwithgoogleAction");
+
+    const loginActionFile = result.files.find((f) =>
+      f.filename.endsWith("login/_components/sign-in-form/SigninemailAction.tsx"),
+    );
+    expect(loginActionFile).toBeDefined();
+    expect(loginActionFile?.content).toContain("const bodyFields:");
+    expect(loginActionFile?.content).toContain('await authClient.signIn.email({ email: String(bodyFields?.["email"])');
+    expect(loginActionFile?.content).toContain('router.push("/dashboard");');
+    expect(loginActionFile?.content).not.toContain("executeApiAction");
+
+    const regActionFile = result.files.find((f) =>
+      f.filename.endsWith("register/_components/registration-form/SignupemailAction.tsx"),
+    );
+    expect(regActionFile).toBeDefined();
+    expect(regActionFile?.content).toContain('await authClient.signUp.email({ email: String(bodyFields?.["email"]), password: String(bodyFields?.["password"]), name: String(bodyFields?.["name"])');
+    expect(regActionFile?.content).toContain('router.push("/onboarding");');
   });
 });

@@ -707,6 +707,7 @@ export const webPageEventConvexValidator = v.object({
   isLangGraph: v.optional(v.boolean()),
   langGraphTargetNodeId: v.optional(v.string()),
   type: v.optional(v.string()),
+  actionType: v.optional(v.string()),
   order: v.optional(v.number()),
   payloadExpr: v.optional(v.string()),
   headers: v.optional(v.array(backendParameterValidator)),

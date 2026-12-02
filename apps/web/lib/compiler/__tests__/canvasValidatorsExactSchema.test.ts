@@ -1856,6 +1856,63 @@ describe("Convex canvasValidators exact schema", () => {
     expect(realtimeConnectionConvexValidator.fields.pathParamBindings).toBeDefined();
     expect(realtimeConnectionConvexValidator.fields.queryParamBindings).toBeDefined();
   });
+
+  it("validates generated /login and /register auth page payloads against exact Convex webPageConvexDataValidator fields", async () => {
+    const {
+      webPageConvexDataValidator,
+      webPageEventConvexValidator,
+      pageSectionConvexValidator,
+      sectionComponentBindingConvexValidator,
+      componentElementBindingConvexValidator,
+    } = await import("../../../../../packages/backend/convex/schema/canvasValidators");
+    const { buildAuthPageTemplate } = await import(
+      "@/app/(canvas)/project/[projectId]/_components/config-sidebar/auth-config/security/authPageTemplates"
+    );
+
+    expect(webPageEventConvexValidator.fields.actionType).toBeDefined();
+
+    const tpl = buildAuthPageTemplate({
+      cleanPath: "/register",
+      isProtected: false,
+      pageKey: "signUp",
+      redirects: { signUpRedirectUrl: "/dashboard" },
+    });
+
+    const nodeData = {
+      appSlug: "web-app",
+      description: tpl.description,
+      isAuthPage: tpl.isAuthPage,
+      label: tpl.pageLabel,
+      path: "/register",
+      position: { x: 100, y: 200 },
+      sections: tpl.sections,
+      useZoneDefault: true,
+    };
+
+    for (const key of Object.keys(nodeData)) {
+      expect(webPageConvexDataValidator.fields).toHaveProperty(key);
+    }
+    for (const sec of nodeData.sections) {
+      for (const key of Object.keys(sec)) {
+        expect(pageSectionConvexValidator.fields).toHaveProperty(key);
+      }
+      for (const act of sec.actions) {
+        for (const key of Object.keys(act)) {
+          expect(webPageEventConvexValidator.fields).toHaveProperty(key);
+        }
+      }
+      for (const cb of sec.componentBindings || []) {
+        for (const key of Object.keys(cb)) {
+          expect(sectionComponentBindingConvexValidator.fields).toHaveProperty(key);
+        }
+        for (const el of cb.elements || []) {
+          for (const key of Object.keys(el)) {
+            expect(componentElementBindingConvexValidator.fields).toHaveProperty(key);
+          }
+        }
+      }
+    }
+  });
 });
 
 
