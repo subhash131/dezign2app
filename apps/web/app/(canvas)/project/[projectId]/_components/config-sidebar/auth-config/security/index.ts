@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./securityUtils";
+export * from "./authPageTemplates";
 export * from "./useAuthPageCreation";
 export * from "./RedirectRouteSelector";
 export * from "./ProtectedRoutesInfoCard";

@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { getConfiguredPages } from "../security/securityUtils";
+import { buildAuthPageTemplate } from "../security/authPageTemplates";
+import { webPageDataSchema } from "@workspace/canvas";
 import { handlePageRename } from "@/app/(canvas)/project/[projectId]/_components/node-deletion-dialog/subitem-handlers/handlePageRename";
 
 describe("AuthConfig On-Demand WebPage Creation & Route Linking", () => {
@@ -306,5 +308,100 @@ describe("AuthConfig On-Demand WebPage Creation & Route Linking", () => {
     expect(simPage?.data?.pageSlug).toBe("c");
     expect(simAuth?.data?.redirects?.signInRedirectUrl).toBe("/c");
     expect(res.cascadeElements.some((e) => e.type === "auth")).toBe(true);
+  });
+
+  it("buildAuthPageTemplate scaffolds login & register with local states, Better Auth action steps, and componentBindings", () => {
+    const authNodeData = {
+      redirects: {
+        signInRedirectUrl: "/app",
+        signUpRedirectUrl: "/onboarding",
+      },
+      providers: {
+        emailPassword: { enabled: true },
+        socialEnabled: true,
+        oauth: [
+          {
+            id: "oa-google",
+            provider: "google",
+            clientIdEnv: "GOOGLE_CLIENT_ID",
+            clientSecretEnv: "GOOGLE_CLIENT_SECRET",
+          },
+        ],
+      },
+    };
+
+    const loginTpl = buildAuthPageTemplate({
+      cleanPath: "/login",
+      isProtected: false,
+      pageKey: "signIn",
+      redirects: authNodeData.redirects,
+      authNodeData,
+    });
+
+    expect(loginTpl.isAuthPage).toBe(true);
+    const loginSec = loginTpl.sections[0]!;
+    expect(loginSec.states?.map((s) => s.name)).toEqual(["email", "password"]);
+    expect(loginSec.actions.map((a) => a.name)).toEqual(["signInEmail", "signInWithGoogle"]);
+
+    const signInAction = loginSec.actions[0]!;
+    expect(signInAction.actionSteps?.[0]).toMatchObject({
+      type: "auth",
+      authOperation: "signInEmail",
+      authEmailSource: { kind: "state_var", stateKey: "email", sourceType: "local" },
+      authPasswordSource: { kind: "state_var", stateKey: "password", sourceType: "local" },
+      authCallbackUrl: "/app",
+      enableOnSuccess: true,
+      enableOnError: true,
+    });
+    expect(signInAction.actionSteps?.[0]?.onSuccessSteps?.some((s) => s.type === "navigation" && s.targetRoute === "/app")).toBe(true);
+
+    expect(loginSec.componentBindings).toHaveLength(2);
+    expect(loginSec.componentBindings?.[0]?.elements?.map((e) => e.name)).toEqual([
+      "EmailInput",
+      "PasswordInput",
+      "SignInButton",
+    ]);
+    expect(loginSec.componentBindings?.[1]?.name).toBe("GoogleSignInButton");
+
+    const loginParsed = webPageDataSchema.safeParse({
+      label: loginTpl.pageLabel,
+      path: "/login",
+      isAuthPage: loginTpl.isAuthPage,
+      sections: loginTpl.sections,
+    });
+    expect(loginParsed.success).toBe(true);
+
+    const regTpl = buildAuthPageTemplate({
+      cleanPath: "/register",
+      isProtected: false,
+      pageKey: "signUp",
+      redirects: authNodeData.redirects,
+      authNodeData,
+    });
+
+    const regSec = regTpl.sections[0]!;
+    expect(regSec.states?.map((s) => s.name)).toEqual(["name", "email", "password"]);
+    expect(regSec.actions[0]?.actionSteps?.[0]).toMatchObject({
+      type: "auth",
+      authOperation: "signUpEmail",
+      authNameSource: { kind: "state_var", stateKey: "name", sourceType: "local" },
+      authEmailSource: { kind: "state_var", stateKey: "email", sourceType: "local" },
+      authPasswordSource: { kind: "state_var", stateKey: "password", sourceType: "local" },
+      authCallbackUrl: "/onboarding",
+    });
+    expect(regSec.componentBindings?.[0]?.elements?.map((e) => e.name)).toEqual([
+      "NameInput",
+      "EmailInput",
+      "PasswordInput",
+      "SignUpButton",
+    ]);
+
+    const regParsed = webPageDataSchema.safeParse({
+      label: regTpl.pageLabel,
+      path: "/register",
+      isAuthPage: regTpl.isAuthPage,
+      sections: regTpl.sections,
+    });
+    expect(regParsed.success).toBe(true);
   });
 });

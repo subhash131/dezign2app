@@ -54,10 +54,24 @@ export function generateCreemCheckoutRoute(
     planEnvMap[p.id] = p.creemProductId || envVar;
   });
   const defaultSuccessPath = options.successUrl || "/billing/success";
-  const customFieldLiteral =
+  const configuredCustomFields =
     options.customFields && options.customFields.length > 0
-      ? JSON.stringify(options.customFields.slice(0, 3))
-      : "undefined";
+      ? options.customFields.slice(0, 3)
+      : null;
+  const defaultCustomFieldsDecl = configuredCustomFields
+    ? `\nconst DEFAULT_CUSTOM_FIELDS = ${JSON.stringify(configuredCustomFields)};\n`
+    : "";
+  const customFieldsSpread = configuredCustomFields
+    ? `customFields: Array.isArray(customFields) && customFields.length > 0
+        ? customFields.slice(0, 3)
+        : Array.isArray(customField) && customField.length > 0
+          ? customField.slice(0, 3)
+          : DEFAULT_CUSTOM_FIELDS,`
+    : `...(Array.isArray(customFields) && customFields.length > 0
+        ? { customFields: customFields.slice(0, 3) }
+        : Array.isArray(customField) && customField.length > 0
+          ? { customFields: customField.slice(0, 3) }
+          : {}),`;
 
   if (hasAuth) {
     return {
@@ -69,7 +83,7 @@ import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 
 const PLAN_PRODUCT_MAP: Record<string, string> = ${JSON.stringify(planEnvMap)};
-
+${defaultCustomFieldsDecl}
 function resolveCreemProductId(inputId: string): string {
   const mapped = PLAN_PRODUCT_MAP[inputId];
   if (!mapped) return inputId;
@@ -98,6 +112,7 @@ export async function POST(request: NextRequest) {
       discountCode,
       returnUrl,
       requestId,
+      customFields,
       customField,
     } = body;
 
@@ -125,7 +140,7 @@ export async function POST(request: NextRequest) {
       requestId: requestId || \`chk-\${session.user.id}-\${resolvedProductId}-\${Math.floor(Date.now() / 60000)}\`,
       units: typeof units === "number" && units > 0 ? Math.floor(units) : 1,
       ...(discountCode ? { discountCode: String(discountCode) } : {}),
-      ...(customField ? { customField } : ${customFieldLiteral} ? { customField: ${customFieldLiteral} } : {}),
+      ${customFieldsSpread}
       successUrl,
       customer: existingCustomerId
         ? { id: existingCustomerId }
@@ -160,7 +175,7 @@ export async function POST(request: NextRequest) {
 import { creem } from "@/lib/creem";
 
 const PLAN_PRODUCT_MAP: Record<string, string> = ${JSON.stringify(planEnvMap)};
-
+${defaultCustomFieldsDecl}
 function resolveCreemProductId(inputId: string): string {
   const mapped = PLAN_PRODUCT_MAP[inputId];
   if (!mapped) return inputId;
@@ -182,6 +197,7 @@ export async function POST(request: NextRequest) {
       units,
       discountCode,
       requestId,
+      customFields,
       customField,
     } = body;
 
@@ -210,7 +226,7 @@ export async function POST(request: NextRequest) {
       requestId: requestId || undefined,
       units: typeof units === "number" && units > 0 ? Math.floor(units) : 1,
       ...(discountCode ? { discountCode: String(discountCode) } : {}),
-      ...(customField ? { customField } : ${customFieldLiteral} ? { customField: ${customFieldLiteral} } : {}),
+      ${customFieldsSpread}
       successUrl,
       customer: customerId ? { id: String(customerId) } : { email: String(targetEmail) },
       metadata: {

@@ -4,6 +4,7 @@ import { compileDatabaseNodes } from "../compileDatabaseNodes";
 import { compileExpressV4Service } from "../services/express/v4";
 import { compileFastAPIService } from "../services/fastapi/v0";
 import { compileGoV1Service } from "../services/go/v1";
+import { generateCreemCheckoutRoute } from "../webClients/nextjs/v16/payments/routes";
 import { prepareNodeForAddition } from "../../stores/backendCanvas/node/nodeCreation";
 import { NodeCreationCanvasState } from "../../stores/backendCanvas/node/types";
 import { handleDatabaseConnect } from "../../stores/backendCanvas/edge/handlers/databaseConnect";
@@ -878,6 +879,30 @@ describe("Creem Payments Node & Next.js 16 Compiler Integration", () => {
     const creemGo = goRes.files.find((f) => f.filename === "internal/billing/creem.go")?.content || "";
     expect(creemGo).toContain("func CreateCheckout(");
     expect(creemGo).toContain("func RecordMeterEvent(");
+  });
+
+  it("generateCreemCheckoutRoute emits valid Creem customFields code without TS2872/TS2873 literal ternaries", () => {
+    for (const hasAuth of [true, false]) {
+      const noFields = generateCreemCheckoutRoute(hasAuth, { customFields: [] });
+      expect(noFields.content).not.toContain("undefined ? {");
+      expect(noFields.content).not.toContain("DEFAULT_CUSTOM_FIELDS");
+      expect(noFields.content).toContain("customFields: customFields.slice(0, 3)");
+      expect(noFields.content).not.toMatch(/\{\s*customField\s*\}/);
+
+      const withFields = generateCreemCheckoutRoute(hasAuth, {
+        customFields: [
+          { key: "company", label: "Company Name", type: "text" },
+          { key: "agree", label: "Agree to Terms", type: "checkbox", optional: false },
+          { key: "role", label: "Role", type: "text", optional: true },
+          { key: "ignored4th", label: "Ignored", type: "text" },
+        ],
+      });
+      expect(withFields.content).toContain("const DEFAULT_CUSTOM_FIELDS = ");
+      expect(withFields.content).toContain('"company"');
+      expect(withFields.content).not.toContain('"ignored4th"');
+      expect(withFields.content).toContain("customFields:");
+      expect(withFields.content).not.toContain("] ? {");
+    }
   });
 });
 

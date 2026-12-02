@@ -735,7 +735,13 @@ export function generatePageAndComponentFiles({
             link = resolveActionStepEndpointLink(evt.actionSteps, allNodes, endpoints);
           }
 
-          url = link ? link.fullUrl : (evt.url || "");
+          const isBuiltinAuthOnly =
+            (evt.actionType === "auth_builtin" ||
+              (evt.actionSteps || []).some((s) => s.type === "auth")) &&
+            !link &&
+            !(evt.actionSteps || []).some((s) => s.type === "api_call");
+
+          url = isBuiltinAuthOnly ? "" : (link ? link.fullUrl : (evt.url || ""));
           method = link ? link.method : (evt.method || "POST");
           const hasStepAuth = (evt.actionSteps || []).some(
             (s) =>
@@ -1057,11 +1063,18 @@ export function generatePageAndComponentFiles({
         hasChat: (sec.componentBindings || []).some(
           (cb) => cb.componentType === "chat",
         ),
+        hasComponentBindings: (sec.componentBindings || []).length > 0,
+        hasAuthActions: secActionMetas.some((a) =>
+          (a.eventItem?.actionSteps || []).some((s) => s.type === "auth"),
+        ),
       });
     });
 
     const isAuth = isAuthPage(pageMeta, effectiveAuthNode?.data);
-    if (isAuth) {
+    const hasCanvasMappedAuthUi = sectionsMeta.some(
+      (s) => s.hasComponentBindings || s.hasAuthActions,
+    );
+    if (isAuth && !hasCanvasMappedAuthUi) {
       const baseName = pageMeta.componentName.replace(/Page$/, "");
       const formCompName = baseName.endsWith("Form") ? baseName : `${baseName}Form`;
       const formFilePath = pageMeta.isRoot
