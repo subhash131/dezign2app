@@ -22,6 +22,7 @@ import type * as canvas_frontend from "../canvas/frontend.js";
 import type * as canvas_nodes from "../canvas/nodes.js";
 import type * as canvas_testCases from "../canvas/testCases.js";
 import type * as canvas_versions from "../canvas/versions.js";
+import type * as health from "../health.js";
 import type * as http from "../http.js";
 import type * as kanban from "../kanban.js";
 import type * as langgraph from "../langgraph.js";
@@ -65,6 +66,7 @@ declare const fullApi: ApiFromModules<{
   "canvas/nodes": typeof canvas_nodes;
   "canvas/testCases": typeof canvas_testCases;
   "canvas/versions": typeof canvas_versions;
+  health: typeof health;
   http: typeof http;
   kanban: typeof kanban;
   langgraph: typeof langgraph;
