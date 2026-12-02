@@ -13,12 +13,36 @@ export interface UseSmoothPanOptions {
 
 /** Minimum pointer movement (px) before we commit to a drag vs a click */
 const DRAG_THRESHOLD = 4;
-/** Per-frame velocity multiplier for momentum glide (0.92 ≈ ~500 ms glide) */
-const FRICTION = 0.92;
-/** px/frame below which momentum stops */
-const MIN_VEL = 0.3;
+/** Reference frame duration (ms) at 60 fps for frame-rate-independent decay */
+const FRAME_MS = 16.67;
+/** Per-60fps-frame velocity multiplier for momentum glide */
+const FRICTION = 0.72;
+/** px/frame (at 60 fps) below which momentum stops */
+const MIN_VEL = 0.35;
 /** EMA weight for velocity sampling — higher = more responsive, lower = smoother */
 const EMA_ALPHA = 0.4;
+/** Gap (ms) between pointermove events after which prior velocity is discarded */
+const MAX_GAP_MS = 80;
+/** Minimum dt (ms) for instantaneous velocity sampling to prevent burst spikes */
+const MIN_DT_MS = 4;
+/** Idle duration (ms) before pointerup after which momentum is zeroed */
+const VELOCITY_STALE_MS = 60;
+/** Max initial momentum speed (px/frame at 60 fps) after pointerup */
+const MAX_RELEASE_SPEED = 12;
+/** Hard cap on total px traveled during post-mouseup momentum */
+export const MAX_MOMENTUM_DISTANCE = 40;
+
+/** Clamps a 2D vector's magnitude to `maxMag`, returning the scaled components. */
+export function clampVectorMagnitude(
+  x: number,
+  y: number,
+  maxMag: number,
+): [number, number] {
+  const mag = Math.hypot(x, y);
+  if (mag <= maxMag || mag === 0) return [x, y];
+  const scale = maxMag / mag;
+  return [x * scale, y * scale];
+}
 
 interface DragState {
   pointerId: number;
@@ -51,7 +75,8 @@ interface DragState {
  *    the frame budget tight.
  *
  *  • Momentum phase — after pointer release, velocity decays exponentially
- *    (FRICTION per frame) giving a natural glide-to-stop (~500 ms).
+ *    (FRICTION per 60fps frame) with capped release speed and travel distance
+ *    so the canvas settles smoothly without overshooting.
  *
  * Requires <ReactFlow panOnDrag={false}> so the library's own pan handler
  * doesn't race with ours. Node dragging (nodesDraggable) is unaffected.
@@ -146,12 +171,16 @@ export function useSmoothPan({
         }
       }
 
-      // Track velocity via EMA — ignores long gaps (tab switch etc.)
+      // Track velocity via EMA — discard stale velocity after long pauses
       const now = performance.now();
       const dt = now - s.lastT;
-      if (dt > 0 && dt < 80) {
-        const ivx = (e.clientX - s.lastX) / dt;
-        const ivy = (e.clientY - s.lastY) / dt;
+      if (dt >= MAX_GAP_MS) {
+        s.velX = 0;
+        s.velY = 0;
+      } else if (dt > 0 || e.clientX !== s.lastX || e.clientY !== s.lastY) {
+        const safeDt = Math.max(dt, MIN_DT_MS);
+        const ivx = (e.clientX - s.lastX) / safeDt;
+        const ivy = (e.clientY - s.lastY) / safeDt;
         s.velX = s.velX * (1 - EMA_ALPHA) + ivx * EMA_ALPHA;
         s.velY = s.velY * (1 - EMA_ALPHA) + ivy * EMA_ALPHA;
       }
@@ -173,36 +202,89 @@ export function useSmoothPan({
         return;
       }
 
-      s.phase = "momentum";
+      // Flush final drag delta in case pointerup arrived before the next rAF
+      const currentVp = getViewport();
+      const dragX = s.startVpX + (e.clientX - s.startPX);
+      const dragY = s.startVpY + (e.clientY - s.startPY);
+      let latestVp = currentVp;
+      if (
+        Math.abs(dragX - currentVp.x) > 0.01 ||
+        Math.abs(dragY - currentVp.y) > 0.01
+      ) {
+        latestVp = { x: dragX, y: dragY, zoom: currentVp.zoom };
+        setViewport(latestVp);
+      }
 
-      // Convert px/ms velocity → px/frame at 60 fps
-      let vx = s.velX * 16.67;
-      let vy = s.velY * 16.67;
-
-      if (Math.abs(vx) < MIN_VEL && Math.abs(vy) < MIN_VEL) {
-        const vp = getViewport();
-        onMoveEnd?.(null, vp);
+      const now = performance.now();
+      const idleMs = Math.max(0, now - s.lastT);
+      if (idleMs >= VELOCITY_STALE_MS) {
+        onMoveEnd?.(null, latestVp);
         stateRef.current = null;
         return;
       }
 
-      // Momentum rAF loop — mirrors zoom's ease-out approach
+      const freshness =
+        idleMs <= FRAME_MS
+          ? 1
+          : 1 - (idleMs - FRAME_MS) / (VELOCITY_STALE_MS - FRAME_MS);
+
+      // Convert px/ms velocity → px/frame at 60 fps, attenuated by freshness & capped
+      let [vx, vy] = clampVectorMagnitude(
+        s.velX * FRAME_MS * freshness,
+        s.velY * FRAME_MS * freshness,
+        MAX_RELEASE_SPEED,
+      );
+
+      if (Math.hypot(vx, vy) < MIN_VEL) {
+        onMoveEnd?.(null, latestVp);
+        stateRef.current = null;
+        return;
+      }
+
+      s.phase = "momentum";
+      let lastFrameT = now;
+      let traveled = 0;
+
+      // Momentum rAF loop — frame-rate-independent ease-out with bounded travel
       const momentumFrame = () => {
         const st = stateRef.current;
         if (!st || st.phase !== "momentum") return;
 
-        vx *= FRICTION;
-        vy *= FRICTION;
+        const frameNow = performance.now();
+        const dt = Math.min(Math.max(frameNow - lastFrameT, 1), 64);
+        lastFrameT = frameNow;
+        const frameScale = dt / FRAME_MS;
+        const decay = Math.pow(FRICTION, frameScale);
 
-        if (Math.abs(vx) < MIN_VEL && Math.abs(vy) < MIN_VEL) {
-          const vp = getViewport();
-          onMoveEnd?.(null, vp);
+        vx *= decay;
+        vy *= decay;
+
+        if (
+          Math.hypot(vx, vy) < MIN_VEL ||
+          traveled >= MAX_MOMENTUM_DISTANCE
+        ) {
+          onMoveEnd?.(null, getViewport());
           stateRef.current = null;
           return;
         }
 
+        const [stepX, stepY] = clampVectorMagnitude(
+          vx * frameScale,
+          vy * frameScale,
+          MAX_MOMENTUM_DISTANCE - traveled,
+        );
+        traveled += Math.hypot(stepX, stepY);
+
         const vp = getViewport();
-        setViewport({ x: vp.x + vx, y: vp.y + vy, zoom: vp.zoom });
+        const nextVp = { x: vp.x + stepX, y: vp.y + stepY, zoom: vp.zoom };
+        setViewport(nextVp);
+
+        if (traveled >= MAX_MOMENTUM_DISTANCE) {
+          onMoveEnd?.(null, nextVp);
+          stateRef.current = null;
+          return;
+        }
+
         st.rafId = requestAnimationFrame(momentumFrame);
       };
 

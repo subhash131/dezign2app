@@ -1,0 +1,162 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { renderHook } from "@testing-library/react";
+import type { Viewport } from "@xyflow/react";
+
+let viewport: Viewport = { x: 0, y: 0, zoom: 1 };
+const mockGetViewport = vi.fn(() => viewport);
+const mockSetViewport = vi.fn((next: Viewport) => {
+  viewport = next;
+});
+
+vi.mock("@xyflow/react", () => ({
+  useReactFlow: () => ({
+    getViewport: mockGetViewport,
+    setViewport: mockSetViewport,
+  }),
+}));
+
+import {
+  useSmoothWheelZoom,
+  MAX_WHEEL_PAN_PER_GESTURE,
+} from "../useSmoothWheelZoom";
+
+function createWheelEvent({
+  deltaX = 0,
+  deltaY = 0,
+  deltaMode = 0,
+  ctrlKey = false,
+}: {
+  deltaX?: number;
+  deltaY?: number;
+  deltaMode?: number;
+  ctrlKey?: boolean;
+}): WheelEvent {
+  return new WheelEvent("wheel", {
+    bubbles: true,
+    cancelable: true,
+    deltaX,
+    deltaY,
+    deltaMode,
+    ctrlKey,
+  });
+}
+
+describe("useSmoothWheelZoom - swipe pan limits", () => {
+  let container: HTMLDivElement;
+  let nowMs: number;
+  let rafQueue: Array<{ id: number; cb: FrameRequestCallback }>;
+  let nextRafId: number;
+
+  const flushFrames = () => {
+    while (rafQueue.length > 0) {
+      const pending = [...rafQueue];
+      rafQueue = [];
+      for (const item of pending) {
+        item.cb(nowMs);
+      }
+    }
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    viewport = { x: 0, y: 0, zoom: 1 };
+    mockGetViewport.mockClear();
+    mockSetViewport.mockClear();
+
+    nowMs = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => nowMs);
+
+    rafQueue = [];
+    nextRafId = 1;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++;
+      rafQueue.push({ id, cb });
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafQueue = rafQueue.filter((item) => item.id !== id);
+    });
+
+    container = document.createElement("div");
+    document.body.appendChild(container);
+  });
+
+  afterEach(() => {
+    container.remove();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("caps a fast trackpad swipe with long OS momentum tail to MAX_WHEEL_PAN_PER_GESTURE", () => {
+    const onMoveEnd = vi.fn();
+    const containerRef = { current: container };
+    renderHook(() => useSmoothWheelZoom({ containerRef, onMoveEnd }));
+
+    // Simulate 40 consecutive frames of aggressive horizontal swipe + OS inertia (4800px raw)
+    for (let i = 0; i < 40; i++) {
+      nowMs += 16;
+      container.dispatchEvent(createWheelEvent({ deltaX: 120, deltaY: 0 }));
+      flushFrames();
+    }
+
+    const totalMoved = Math.abs(viewport.x);
+    expect(totalMoved).toBeGreaterThan(0);
+    expect(totalMoved).toBeLessThanOrEqual(MAX_WHEEL_PAN_PER_GESTURE);
+
+    vi.advanceTimersByTime(200);
+    expect(onMoveEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("clamps line-mode (deltaMode=1) wheel spikes so a single event cannot jump far", () => {
+    const containerRef = { current: container };
+    renderHook(() => useSmoothWheelZoom({ containerRef }));
+
+    container.dispatchEvent(
+      createWheelEvent({ deltaX: 50, deltaY: 0, deltaMode: 1 }),
+    );
+    flushFrames();
+
+    expect(Math.abs(viewport.x)).toBeLessThanOrEqual(20);
+  });
+
+  it("resets gesture budget after a pause so subsequent intentional swipes still work", () => {
+    const containerRef = { current: container };
+    renderHook(() => useSmoothWheelZoom({ containerRef }));
+
+    // First aggressive swipe hits the per-gesture cap
+    for (let i = 0; i < 30; i++) {
+      nowMs += 16;
+      container.dispatchEvent(createWheelEvent({ deltaX: 100, deltaY: 0 }));
+      flushFrames();
+    }
+    const afterFirstSwipe = viewport.x;
+    expect(Math.abs(afterFirstSwipe)).toBeLessThanOrEqual(
+      MAX_WHEEL_PAN_PER_GESTURE,
+    );
+
+    // Pause > 150ms, then start a second swipe
+    nowMs += 200;
+    vi.advanceTimersByTime(200);
+
+    nowMs += 16;
+    container.dispatchEvent(createWheelEvent({ deltaX: 30, deltaY: 0 }));
+    flushFrames();
+
+    expect(viewport.x).toBeLessThan(afterFirstSwipe);
+  });
+
+  it("allows smooth small trackpad adjustments without premature clipping", () => {
+    const containerRef = { current: container };
+    renderHook(() => useSmoothWheelZoom({ containerRef }));
+
+    for (let i = 0; i < 5; i++) {
+      nowMs += 16;
+      container.dispatchEvent(createWheelEvent({ deltaX: 10, deltaY: 5 }));
+      flushFrames();
+    }
+
+    // 5 frames * (10 * 0.6, 5 * 0.6) = (-30, -15)
+    expect(viewport.x).toBeCloseTo(-30, 5);
+    expect(viewport.y).toBeCloseTo(-15, 5);
+  });
+});
