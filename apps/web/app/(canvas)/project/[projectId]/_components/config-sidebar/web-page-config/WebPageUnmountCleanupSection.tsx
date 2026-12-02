@@ -2,12 +2,15 @@
 
 import React, { useMemo, useState } from "react";
 import {
+  ArrowRight,
   ChevronDown,
   ChevronRight,
   Database,
+  Layers,
   LogOut,
   RotateCcw,
   Sparkles,
+  Zap,
 } from "lucide-react";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
@@ -16,6 +19,8 @@ import { Switch } from "@workspace/ui/components/switch";
 import { cn } from "@workspace/ui/lib/utils";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { toPascalCase } from "@/lib/utils";
+import { ActionFlowEditor } from "../web-page-event-config";
+import { useWebPageConnectedContext } from "./hooks/useWebPageConnectedContext";
 import type {
   BackendNode,
   BackendNodeData,
@@ -182,22 +187,22 @@ export function WebPageUnmountCleanupSection({
 
     const nextFields: PageUnmountCleanupFieldTarget[] = exists
       ? resetFields.filter(
-          (rf) =>
-            !(
-              rf.storeId === store.id &&
-              ((rf.fieldId && rf.fieldId === field.id) ||
-                rf.fieldName === field.name)
-            ),
-        )
+        (rf) =>
+          !(
+            rf.storeId === store.id &&
+            ((rf.fieldId && rf.fieldId === field.id) ||
+              rf.fieldName === field.name)
+          ),
+      )
       : [
-          ...resetFields,
-          {
-            storeId: store.id,
-            storeName,
-            fieldId: field.id,
-            fieldName: field.name,
-          },
-        ];
+        ...resetFields,
+        {
+          storeId: store.id,
+          storeName,
+          fieldId: field.id,
+          fieldName: field.name,
+        },
+      ];
 
     commitCleanup({
       enabled: true,
@@ -269,7 +274,7 @@ export function WebPageUnmountCleanupSection({
           )}
           <LogOut size={13} className="text-rose-500 shrink-0" />
           <span className="text-xs font-semibold text-foreground truncate">
-            Unmount State Cleanup
+            State Cleanup
           </span>
           {activeTargetsCount > 0 && isEnabled ? (
             <Badge
@@ -491,6 +496,17 @@ export function WebPageUnmountCleanupSection({
 
 export default WebPageUnmountCleanupSection;
 
+const UNMOUNT_SERVER_NODE_TYPES = new Set([
+  "service",
+  "gateway",
+  "serverless",
+  "langgraph",
+  "worker",
+  "external",
+  "auth",
+  "identity_provider",
+]);
+
 export function WebPageUnmountCleanupConfig({
   nodeId,
 }: {
@@ -498,8 +514,24 @@ export function WebPageUnmountCleanupConfig({
 }) {
   const nodes = useBackendCanvasStore((s) => s.nodes);
   const edges = useBackendCanvasStore((s) => s.edges);
+  const endpoints = useBackendCanvasStore((s) => s.endpoints);
+  const updateNode = useBackendCanvasStore((s) => s.updateNode);
+  const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
   const pageNode = nodes.find((n) => n.id === nodeId);
   const data = pageNode?.data;
+
+  const { isProtected } = useWebPageConnectedContext({
+    nodeId,
+    data,
+    allNodes: nodes,
+    allEdges: edges,
+    allEndpoints: endpoints,
+  });
+
+  const serviceNodes = useMemo(
+    () => nodes.filter((n) => n.id !== nodeId && UNMOUNT_SERVER_NODE_TYPES.has(n.type)),
+    [nodes, nodeId],
+  );
 
   const allStateStores = useMemo(
     () => nodes.filter((n) => n.type === "state_store"),
@@ -586,6 +618,40 @@ export function WebPageUnmountCleanupConfig({
 
   if (!pageNode || !data) return null;
 
+  const pageCleanup: PageUnmountCleanupConfig = data.unmountCleanup || {
+    enabled: true,
+    resetStoreIds: [],
+    resetFields: [],
+    actionSteps: [],
+    keepalive: true,
+  };
+  const pageUnmountSteps = pageCleanup.actionSteps || [];
+  const syntheticUnmountItem: UIEventItem = {
+    id: `${nodeId}-page-unmount-cleanup`,
+    name: "pageUnmountCleanup",
+    event: "unmount",
+    actionSteps: pageUnmountSteps,
+    unmountConfig: {
+      scope: "page",
+      keepalive: pageCleanup.keepalive !== false,
+    },
+  };
+
+  const commitPageCleanup = (next: PageUnmountCleanupConfig) => {
+    updateNode(nodeId, {
+      data: {
+        ...data,
+        unmountCleanup: next,
+      },
+    });
+  };
+
+  const sectionUnmountActions = (data.sections || []).flatMap((sec) =>
+    (sec.actions || [])
+      .filter((act) => act.event === "unmount")
+      .map((act) => ({ sec, act })),
+  );
+
   return (
     <div className="flex flex-col gap-4 font-sans text-foreground">
       <div className="flex flex-col gap-1 border-b border-border/50 pb-3">
@@ -598,7 +664,7 @@ export function WebPageUnmountCleanupConfig({
           </span>
         </div>
         <p className="text-xs text-muted-foreground">
-          Configure Zustand stores and variables to reset automatically when leaving this page.
+          Reset Zustand state or run custom functions, API calls, and storage cleanup when leaving this page.
         </p>
       </div>
 
@@ -607,6 +673,114 @@ export function WebPageUnmountCleanupConfig({
         data={data}
         pageConnectedStoreIds={pageConnectedStoreIds}
       />
+
+      <div className="border border-rose-500/25 rounded-xl bg-card overflow-hidden">
+        <div className="px-4 py-3 border-b border-border/50 bg-rose-500/5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Layers size={14} className="text-rose-500 shrink-0" />
+            <span className="text-xs font-semibold text-foreground">
+              Unmount Functions &amp; Pipeline Steps
+            </span>
+          </div>
+          <Badge
+            variant="secondary"
+            className="text-[9px] px-1.5 py-0 font-mono"
+          >
+            {pageUnmountSteps.length}{" "}
+            {pageUnmountSteps.length === 1 ? "step" : "steps"}
+          </Badge>
+        </div>
+
+        <div className="p-4 space-y-3">
+          <p className="text-[11px] text-muted-foreground leading-relaxed">
+            Runs inside the page <code className="text-rose-400 font-mono">useEffect()</code> cleanup return when navigating away. Add transforms, API calls, browser storage, custom code, or store mutations.
+          </p>
+
+          <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-border/60 bg-background/60 cursor-pointer">
+            <Checkbox
+              checked={pageCleanup.keepalive !== false}
+              onCheckedChange={(checked) =>
+                commitPageCleanup({
+                  ...pageCleanup,
+                  enabled: pageCleanup.enabled ?? true,
+                  keepalive: Boolean(checked),
+                })
+              }
+              className="mt-0.5"
+            />
+            <div className="space-y-0.5">
+              <div className="text-xs font-medium text-foreground">
+                Use fetch keepalive for unmount API calls
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                Ensures outgoing API steps finish even during navigation or tab close.
+              </p>
+            </div>
+          </label>
+
+          <ActionFlowEditor
+            item={syntheticUnmountItem}
+            canvasSteps={[]}
+            serviceNodes={serviceNodes}
+            allNodes={nodes}
+            endpoints={endpoints}
+            webPageNodeId={nodeId}
+            actionId={syntheticUnmountItem.id}
+            isProtected={isProtected}
+            onSave={(drafts) =>
+              commitPageCleanup({
+                ...pageCleanup,
+                enabled: pageCleanup.enabled ?? true,
+                actionSteps: drafts,
+              })
+            }
+          />
+        </div>
+      </div>
+
+      {sectionUnmountActions.length > 0 && (
+        <div className="border border-border/60 rounded-xl bg-background/40 p-3 space-y-2">
+          <div className="flex items-center gap-2">
+            <Zap size={12} className="text-rose-500 shrink-0" />
+            <span className="text-[11px] font-semibold text-foreground">
+              Section Unmount Actions on this Page
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {sectionUnmountActions.map(({ sec, act }) => (
+              <button
+                key={act.id}
+                type="button"
+                onClick={() =>
+                  setActiveConfigItem({
+                    type: "pageEvent",
+                    id: act.id,
+                    nodeId,
+                    sectionId: sec.id,
+                  })
+                }
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-border/60 bg-background hover:border-rose-500/40 transition-colors text-left cursor-pointer"
+              >
+                <div className="min-w-0 flex items-center gap-2">
+                  <span className="text-[11px] font-medium text-foreground truncate">
+                    {act.name || "unmount"}
+                  </span>
+                  <Badge
+                    variant="outline"
+                    className="text-[9px] font-mono border-rose-500/30 text-rose-500 shrink-0"
+                  >
+                    {act.unmountConfig?.scope === "section" ? "section" : "page"}
+                  </Badge>
+                  <span className="text-[10px] text-muted-foreground truncate">
+                    in {sec.name}
+                  </span>
+                </div>
+                <ArrowRight size={12} className="text-muted-foreground shrink-0" />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

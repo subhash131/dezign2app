@@ -311,6 +311,7 @@ export const SectionActionRow = ({
       badgeText = "onMount";
     } else if (isUnmountEvt) {
       badgeClass = "bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 font-semibold";
+      badgeText = action.unmountConfig?.scope === "section" ? "unmount (section)" : "unmount (page)";
     } else if (isIntervalEvt) {
       badgeClass = "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 font-semibold";
       badgeText = action.intervalConfig?.intervalMs ? `interval (${action.intervalConfig.intervalMs}ms)` : "interval";

@@ -254,6 +254,10 @@ export interface PageUnmountCleanupConfig {
   resetStoreIds?: string[];
   /** Specific Zustand store fields to reset on page unmount (`useStore.getState().reset<Field>()`). */
   resetFields?: PageUnmountCleanupFieldTarget[];
+  /** Pipeline steps & functions to execute on page unmount (transform, api_call, browser_storage, custom_code, state_mutation, auth). */
+  actionSteps?: FrontendActionStepDraft[];
+  /** Whether unmount API calls should use fetch keepalive (default: true). */
+  keepalive?: boolean;
 }
 
 /** Web Page node fields (canvas type). */

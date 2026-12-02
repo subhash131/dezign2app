@@ -4,9 +4,9 @@ import {
 } from "@workspace/canvas";
 import { BackendNode, BackendEdge, Parameter } from "@/types/canvas";
 import { buildNextjsServerGuardBlock } from "./layoutGenerators";
-import { Endpoint, UIEventItem, PageSection, CompiledFile, JSONValue } from "@workspace/canvas/types";
+import { Endpoint, FrontendActionStepDraft, UIEventItem, PageSection, CompiledFile, JSONValue } from "@workspace/canvas/types";
 import { PageInfo } from "./types";
-import { resolveLinkedEndpoint, resolveActionStepEndpointLink, resolvePageRefLink } from "./endpointResolver";
+import { resolveLinkedEndpoint, resolveActionStepEndpointLink, resolveEndpointById, resolvePageRefLink } from "./endpointResolver";
 import { labelToSlug, slugToComponentName } from "./slugUtils";
 import {
   generateEventComponent,
@@ -15,10 +15,18 @@ import {
   generateAuthFormComponent,
   EventComponentMeta,
   SectionMeta,
+  SectionUnmountHook,
+  PageUnmountHandlerCall,
   hasTransformerActionSteps,
   hasGlobalTransformerActionSteps,
 } from "./componentTemplates";
-import { resolveBaseUrlInfo, type StorageUploadConfig } from "./event-generators";
+import {
+  resolveBaseUrlInfo,
+  resolveEventParameters,
+  generateTypeDefinitions,
+  generateLifecycleHandlerTemplate,
+  type StorageUploadConfig,
+} from "./event-generators";
 import {
   generateIntervalEffects,
   generateParamChangeEffects,
@@ -143,40 +151,45 @@ export function generatePageAndComponentFiles({
   let hasExplicitRoot = false;
   let hasTransformers = false;
 
+  const hasAuthInSteps = (steps?: FrontendActionStepDraft[]): boolean => {
+    if (!Array.isArray(steps)) return false;
+    return steps.some((s) => {
+      if (s.type === "auth") {
+        return true;
+      }
+      if (s.type !== "api_call") {
+        return false;
+      }
+      const bindings = Array.isArray(s.requestBindings) ? s.requestBindings : [];
+      return bindings.some((b) => {
+        const targetField =
+          typeof b.targetField === "string" ? b.targetField.toLowerCase() : "";
+        const slot = typeof b.slot === "string" ? b.slot : "";
+        const sourceKind = b.source?.kind || "";
+        return (
+          (slot === "header" || !slot) &&
+          (sourceKind === "auth_token" ||
+            targetField === "authorization" ||
+            targetField === "auth-bearer-header")
+        );
+      });
+    });
+  };
+
   const hasStepAuthAnywhere = webClientNodes.some((node) => {
+    if (hasAuthInSteps(node.data?.unmountCleanup?.actionSteps)) {
+      return true;
+    }
     const rawSections = Array.isArray(node.data?.sections) ? node.data.sections : [];
     return rawSections.some((sec) => {
       if (!sec || typeof sec !== "object" || !("actions" in sec) || !Array.isArray(sec.actions)) {
         return false;
       }
       return sec.actions.some((act) => {
-        if (!act || typeof act !== "object" || !("actionSteps" in act) || !Array.isArray(act.actionSteps)) {
+        if (!act || typeof act !== "object" || !("actionSteps" in act)) {
           return false;
         }
-        return act.actionSteps.some((s) => {
-          if (!s || typeof s !== "object" || !("type" in s)) {
-            return false;
-          }
-          if (s.type === "auth") {
-            return true;
-          }
-          if (s.type !== "api_call") {
-            return false;
-          }
-          const bindings = Array.isArray(s.requestBindings) ? s.requestBindings : [];
-          return bindings.some((b) => {
-            if (!b || typeof b !== "object") return false;
-            const targetField = typeof b.targetField === "string" ? b.targetField.toLowerCase() : "";
-            const slot = typeof b.slot === "string" ? b.slot : "";
-            const sourceKind = b.source && typeof b.source === "object" && "kind" in b.source ? b.source.kind : "";
-            return (
-              (slot === "header" || !slot) &&
-              (sourceKind === "auth_token" ||
-                targetField === "authorization" ||
-                targetField === "auth-bearer-header")
-            );
-          });
-        });
+        return hasAuthInSteps(act.actionSteps);
       });
     });
   });
@@ -588,7 +601,126 @@ export function generatePageAndComponentFiles({
       }
     }
 
+    const EXECUTABLE_ACTION_STEP_TYPES = new Set([
+      "api_call",
+      "auth",
+      "transform",
+      "storage_put",
+      "state_mutation",
+      "browser_storage",
+      "custom_code",
+      "notification",
+      "navigation",
+    ]);
+
+    const resolveActionExecutionTarget = (evt: UIEventItem, evtType: string) => {
+      let url = "";
+      let method = "POST";
+      let targetRoute: string | undefined = undefined;
+      let targetPageLabel: string | undefined = undefined;
+      let requireAuth = Boolean(effectiveAuthNode);
+      let link: ReturnType<typeof resolveLinkedEndpoint> = null;
+
+      const navStep = Array.isArray(evt.actionSteps)
+        ? evt.actionSteps.find((s) => s.type === "navigation")
+        : undefined;
+
+      if (evtType === "navigateToPage" || navStep || evt.targetRoute || evt.targetPageId) {
+        const rawTargetRoute = navStep?.targetRoute || evt.targetRoute;
+        const rawTargetPageId = navStep?.targetPageId || evt.targetPageId;
+        const pageRefLink = resolvePageRefLink(
+          node.id,
+          evt.id,
+          allNodes,
+          allEdges,
+          rawTargetPageId,
+          rawTargetRoute,
+        );
+        targetRoute = pageRefLink.targetRoute;
+        targetPageLabel = pageRefLink.targetNodeName;
+      }
+
+      const hasExecutionSteps = (evt.actionSteps || []).some((s) =>
+        EXECUTABLE_ACTION_STEP_TYPES.has(s.type) && s.type !== "navigation",
+      );
+
+      const isPureNavigation =
+        evtType === "navigateToPage" ||
+        (Boolean(navStep) &&
+          !hasExecutionSteps &&
+          navStep?.navCondition !== "on_success" &&
+          navStep?.navCondition !== "on_error");
+
+      if (!isPureNavigation) {
+        link = resolveLinkedEndpoint(
+          node.id,
+          evt.id,
+          allNodes,
+          allEdges,
+          endpoints,
+        );
+
+        if (!link && Array.isArray(evt.actionSteps)) {
+          link = resolveActionStepEndpointLink(evt.actionSteps, allNodes, endpoints);
+        }
+
+        if (!link && evt.unmountConfig?.triggerEndpointId) {
+          link = resolveEndpointById(
+            evt.unmountConfig.triggerEndpointId,
+            allNodes,
+            endpoints,
+          );
+        }
+
+        const isBuiltinAuthOnly =
+          (evt.actionType === "auth_builtin" ||
+            (evt.actionSteps || []).some((s) => s.type === "auth")) &&
+          !link &&
+          !(evt.actionSteps || []).some((s) => s.type === "api_call");
+
+        url = isBuiltinAuthOnly ? "" : (link ? link.fullUrl : (evt.url || ""));
+        method = link ? link.method : (evt.method || "POST");
+        const hasStepAuth = (evt.actionSteps || []).some(
+          (s) =>
+            s.type === "api_call" &&
+            (s.requestBindings || []).some(
+              (b) =>
+                (b.slot === "header" || !b.slot) &&
+                (b.source?.kind === "auth_token" ||
+                  b.targetField?.toLowerCase() === "authorization" ||
+                  b.targetField?.toLowerCase() === "auth-bearer-header"),
+            ),
+        );
+        requireAuth =
+          hasStepAuth ||
+          ((Boolean(effectiveAuthNode) || isPageProtected) &&
+            (link ? link.requireAuth !== false : true));
+      }
+
+      const hasExecutableStepsOrEndpoint = Boolean(
+        link ||
+          (url && url.trim() && url !== "#") ||
+          evt.actionType === "auth_builtin" ||
+          (evt.actionSteps || []).some((s) => EXECUTABLE_ACTION_STEP_TYPES.has(s.type)),
+      );
+
+      return {
+        url,
+        method,
+        targetRoute,
+        targetPageLabel,
+        requireAuth,
+        link,
+        hasExecutableStepsOrEndpoint,
+      };
+    };
+
     const unmountActions = allActions.filter((a) => a.event === "unmount");
+    const storeOnlyPageUnmountActions = unmountActions.filter((act) => {
+      if (act.unmountConfig?.scope === "section") return false;
+      const target = resolveActionExecutionTarget(act, "unmount");
+      return !target.hasExecutableStepsOrEndpoint;
+    });
     const unmountCleanupsList: string[] = [];
     const pushUnmountCleanup = (stmt: string) => {
       if (stmt && !unmountCleanupsList.includes(stmt)) {
@@ -596,7 +728,7 @@ export function generatePageAndComponentFiles({
       }
     };
 
-    unmountActions.forEach((act) => {
+    storeOnlyPageUnmountActions.forEach((act) => {
       const bindings = act.storeActionBindings && act.storeActionBindings.length > 0
         ? act.storeActionBindings
         : act.storeActionBinding
@@ -669,7 +801,7 @@ export function generatePageAndComponentFiles({
         addStoreName(b?.storeName);
       });
     });
-    unmountActions.forEach((evt) => {
+    storeOnlyPageUnmountActions.forEach((evt) => {
       (evt.storeActionBindings || (evt.storeActionBinding ? [evt.storeActionBinding] : [])).forEach((b) => {
         addStoreName(b?.storeName);
       });
@@ -697,6 +829,117 @@ export function generatePageAndComponentFiles({
       : `app/${groupFolder}/${pageMeta.slug}/_components`;
 
     const sectionsMeta: SectionMeta[] = [];
+    const pageUnmountHandlers: PageUnmountHandlerCall[] = [];
+
+    const compileUnmountActionModule = (
+      act: UIEventItem,
+      evtName: string,
+      baseHandlerName: string,
+      outputDir: string,
+      secFolderForImport: string,
+    ) => {
+      const target = resolveActionExecutionTarget(act, "unmount");
+      if (!target.hasExecutableStepsOrEndpoint) {
+        return null;
+      }
+
+      const params = resolveEventParameters({
+        url: target.url,
+        method: target.method,
+        requireAuth: target.requireAuth,
+        customHeaders: Object.keys(nodeHeaders).length > 0 ? nodeHeaders : undefined,
+        customQueryParams:
+          Object.keys(nodeQueryParams).length > 0 ? nodeQueryParams : undefined,
+        customRequestBody: nodeRequestBody,
+        eventItem: act,
+        endpoint: target.link?.endpoint,
+      });
+
+      const endpointLink =
+        (target.link?.serviceName || target.link?.targetNodeName) &&
+        target.link?.endpoint
+          ? {
+              serviceName: target.link.serviceName || target.link.targetNodeName,
+              endpoint: target.link.endpoint,
+            }
+          : undefined;
+      const typeDefs = generateTypeDefinitions(
+        baseHandlerName,
+        params,
+        endpointLink,
+      );
+
+      const handlerResult = generateLifecycleHandlerTemplate({
+        componentName: baseHandlerName,
+        eventName: evtName,
+        eventType: "unmount",
+        url: target.url,
+        upperMethod: params.upperMethod,
+        requireAuth: target.requireAuth,
+        keepalive: act.unmountConfig?.keepalive !== false,
+        typeDefs,
+        libraries: act.libraries || [],
+        storeActionBinding: act.storeActionBinding,
+        storeActionBindings: act.storeActionBindings,
+        serviceName: target.link?.serviceName || target.link?.targetNodeName,
+        actionSteps: act.actionSteps,
+        targetRoute: target.targetRoute,
+        pathParamBindings: act.pathParamBindings,
+        queryParamBindings: act.queryParamBindings,
+        hasEndpointLink: Boolean(target.link?.endpoint),
+      });
+
+      if (
+        hasGlobalTransformerActionSteps(act) ||
+        handlerResult.code.includes("@workspace/transformers")
+      ) {
+        hasTransformers = true;
+      }
+
+      pageFiles.push({
+        filename: `${outputDir}/${baseHandlerName}.ts`,
+        language: "typescript",
+        content: handlerResult.code,
+      });
+
+      return {
+        secFolder: secFolderForImport,
+        fileName: baseHandlerName,
+        exportedHandlerName: `handle${baseHandlerName}`,
+        needsRouter: handlerResult.needsRouter,
+        needsParams: handlerResult.needsParams,
+        needsSearchParams: handlerResult.needsSearchParams,
+      };
+    };
+
+    // Compile page-level Unmount Functions configured directly on WebPageNode.data.unmountCleanup.actionSteps
+    if (
+      unmountCleanup &&
+      unmountCleanup.enabled !== false &&
+      Array.isArray(unmountCleanup.actionSteps) &&
+      unmountCleanup.actionSteps.length > 0
+    ) {
+      const syntheticPageUnmount: UIEventItem = {
+        id: `${node.id}-page-unmount-cleanup`,
+        name: "pageUnmountCleanup",
+        event: "unmount",
+        actionSteps: unmountCleanup.actionSteps,
+        unmountConfig: {
+          scope: "page",
+          keepalive: unmountCleanup.keepalive !== false,
+        },
+      };
+      const compiledPageUnmount = compileUnmountActionModule(
+        syntheticPageUnmount,
+        "pageUnmountCleanup",
+        "PageUnmountCleanupAction",
+        baseComponentsDir,
+        "",
+      );
+      if (compiledPageUnmount) {
+        pageUnmountHandlers.push(compiledPageUnmount);
+      }
+    }
 
     normalizedSections.forEach((sec, secIdx) => {
       const secName = sec.name || `Section ${secIdx + 1}`;
@@ -706,6 +949,10 @@ export function generatePageAndComponentFiles({
       const sectionDir = `${baseComponentsDir}/${secFolder}`;
 
       const secActionMetas: EventComponentMeta[] = [];
+      const usedSectionHandlerFiles = new Set<string>();
+      const sectionUnmountHooks: SectionUnmountHook[] = [];
+      const sectionUnmountInlineStatements: string[] = [];
+
       const PAGE_LEVEL_LIFECYCLE_EVENTS = new Set([
         "onMount",
         "mount",
@@ -727,87 +974,16 @@ export function generatePageAndComponentFiles({
         const evtName = evt.name || `Action ${evtIdx + 1}`;
         const evtType = evt.event || "click";
         const compName = slugToComponentName(labelToSlug(evtName, evtIdx)).replace(/Page$/, "Action");
+        usedSectionHandlerFiles.add(compName);
 
-        let url = "";
-        let method = "POST";
-        let targetRoute: string | undefined = undefined;
-        let targetPageLabel: string | undefined = undefined;
-        let requireAuth = Boolean(effectiveAuthNode);
-        let link: ReturnType<typeof resolveLinkedEndpoint> = null;
-
-        const navStep = Array.isArray(evt.actionSteps)
-          ? evt.actionSteps.find((s) => s.type === "navigation")
-          : undefined;
-
-        if (evtType === "navigateToPage" || navStep || evt.targetRoute || evt.targetPageId) {
-          const rawTargetRoute = navStep?.targetRoute || evt.targetRoute;
-          const rawTargetPageId = navStep?.targetPageId || evt.targetPageId;
-          const pageRefLink = resolvePageRefLink(
-            node.id,
-            evt.id,
-            allNodes,
-            allEdges,
-            rawTargetPageId,
-            rawTargetRoute,
-          );
-          targetRoute = pageRefLink.targetRoute;
-          targetPageLabel = pageRefLink.targetNodeName;
-        }
-
-        const hasExecutionSteps = (evt.actionSteps || []).some(
-          (s) =>
-            s.type === "api_call" ||
-            s.type === "auth" ||
-            s.type === "transform" ||
-            s.type === "storage_put" ||
-            s.type === "state_mutation" ||
-            s.type === "browser_storage",
-        );
-
-        const isPureNavigation =
-          evtType === "navigateToPage" ||
-          (Boolean(navStep) &&
-            !hasExecutionSteps &&
-            navStep?.navCondition !== "on_success" &&
-            navStep?.navCondition !== "on_error");
-
-        if (!isPureNavigation) {
-          link = resolveLinkedEndpoint(
-            node.id,
-            evt.id,
-            allNodes,
-            allEdges,
-            endpoints,
-          );
-
-          if (!link && Array.isArray(evt.actionSteps)) {
-            link = resolveActionStepEndpointLink(evt.actionSteps, allNodes, endpoints);
-          }
-
-          const isBuiltinAuthOnly =
-            (evt.actionType === "auth_builtin" ||
-              (evt.actionSteps || []).some((s) => s.type === "auth")) &&
-            !link &&
-            !(evt.actionSteps || []).some((s) => s.type === "api_call");
-
-          url = isBuiltinAuthOnly ? "" : (link ? link.fullUrl : (evt.url || ""));
-          method = link ? link.method : (evt.method || "POST");
-          const hasStepAuth = (evt.actionSteps || []).some(
-            (s) =>
-              s.type === "api_call" &&
-              (s.requestBindings || []).some(
-                (b) =>
-                  (b.slot === "header" || !b.slot) &&
-                  (b.source?.kind === "auth_token" ||
-                    b.targetField?.toLowerCase() === "authorization" ||
-                    b.targetField?.toLowerCase() === "auth-bearer-header"),
-              ),
-          );
-          requireAuth =
-            hasStepAuth ||
-            ((Boolean(effectiveAuthNode) || isPageProtected) &&
-              (link ? link.requireAuth !== false : true));
-        }
+        const {
+          url,
+          method,
+          targetRoute,
+          targetPageLabel,
+          requireAuth,
+          link,
+        } = resolveActionExecutionTarget(evt, evtType);
 
         // Detect storage node connected to this WebPage action via edges or bindings
         const STORAGE_NODE_TYPES = new Set([
@@ -1082,13 +1258,78 @@ export function generatePageAndComponentFiles({
         });
       });
 
+      const secUnmountActions = (sec.actions || []).filter(
+        (e) => e.event === "unmount",
+      );
+
+      secUnmountActions.forEach((act, actIdx) => {
+        const evtName = act.name || `Unmount Cleanup ${actIdx + 1}`;
+        const isSectionScope = act.unmountConfig?.scope === "section";
+        const target = resolveActionExecutionTarget(act, "unmount");
+
+        if (!target.hasExecutableStepsOrEndpoint) {
+          if (isSectionScope) {
+            const bindings =
+              act.storeActionBindings && act.storeActionBindings.length > 0
+                ? act.storeActionBindings
+                : act.storeActionBinding
+                ? [act.storeActionBinding]
+                : [];
+            bindings.forEach((b) => {
+              if (b?.storeName) {
+                const clean = b.storeName.replace(/Store$/i, "");
+                const hookName = `use${clean.charAt(0).toUpperCase() + clean.slice(1)}Store`;
+                const method = b.actionName || "reset";
+                const stmt = `${hookName}.getState().${method}();`;
+                if (!sectionUnmountInlineStatements.includes(stmt)) {
+                  sectionUnmountInlineStatements.push(stmt);
+                }
+              }
+            });
+          }
+          return;
+        }
+
+        let baseHandlerName = slugToComponentName(
+          labelToSlug(evtName, actIdx),
+        ).replace(/Page$/, "Action");
+        while (usedSectionHandlerFiles.has(baseHandlerName)) {
+          baseHandlerName = `${baseHandlerName}Unmount`;
+        }
+        usedSectionHandlerFiles.add(baseHandlerName);
+
+        const compiledHandler = compileUnmountActionModule(
+          act,
+          evtName,
+          baseHandlerName,
+          sectionDir,
+          secFolder,
+        );
+        if (!compiledHandler) return;
+
+        if (isSectionScope) {
+          sectionUnmountHooks.push({
+            handlerName: compiledHandler.exportedHandlerName,
+            importPath: `./${baseHandlerName}`,
+            needsRouter: compiledHandler.needsRouter,
+            needsParams: compiledHandler.needsParams,
+            needsSearchParams: compiledHandler.needsSearchParams,
+          });
+        } else {
+          pageUnmountHandlers.push(compiledHandler);
+        }
+      });
+
 
       // Section component file INSIDE section folder under _components
       const sectionFilePath = `${sectionDir}/${secCompName}.tsx`;
       pageFiles.push({
         filename: sectionFilePath,
         language: "typescript",
-        content: generateSectionComponent(sec, secCompName, secActionMetas),
+        content: generateSectionComponent(sec, secCompName, secActionMetas, {
+          unmountHooks: sectionUnmountHooks,
+          unmountInlineStatements: sectionUnmountInlineStatements,
+        }),
       });
 
       // Section index file re-exporting the section component
@@ -1220,6 +1461,7 @@ export function generatePageAndComponentFiles({
         true, // isSsr = true
         clientComponentName,
         pageLoadStorePopulationLines,
+        pageUnmountHandlers,
       );
 
       pageFiles.push({
@@ -1316,6 +1558,8 @@ ${pageGuardBlock ? `${pageGuardBlock}\n\n` : ""}  return (
         hasParamWatcher,
         false,
         clientComponentName,
+        "",
+        pageUnmountHandlers,
       );
 
       pageFiles.push({
@@ -1351,6 +1595,10 @@ ${pageGuardBlock}
         pageStoreImports,
         lifecycleEffectsJsx,
         hasParamWatcher,
+        false,
+        undefined,
+        "",
+        pageUnmountHandlers,
       );
     }
 

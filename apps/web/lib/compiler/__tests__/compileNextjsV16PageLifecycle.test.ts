@@ -816,5 +816,400 @@ describe("compileNextjsV16WebClient - Page Lifecycle and Reactive Effects", () =
     expect(actionFile!.content).toContain("useAuthStore.getState().email");
     expect(actionFile!.content).toContain('payloadBody["email"] = _v');
   });
+
+  it("compiles page-scoped unmount actionSteps (transform, api_call keepalive, browser_storage, custom_code) into page cleanup", () => {
+    const webAppNode: BackendNode = {
+      id: "node-webapp-unmount-steps",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "UnmountStepsApp", appSlug: "unmount-steps-app" },
+    };
+
+    const serviceNode: BackendNode = {
+      id: "node-svc-telemetry",
+      type: "service",
+      position: { x: 500, y: 0 },
+      fractionalIndex: "a1",
+      data: { label: "TelemetryService", port: 4005 },
+    };
+
+    const endpoint: Endpoint & { nodeId: string } = {
+      id: "ep-release-lock",
+      nodeId: "node-svc-telemetry",
+      name: "/api/session/release",
+      type: "POST",
+      requireAuth: false,
+      requestBody: {
+        id: "rb-release",
+        fields: [{ id: "bf-draft", name: "draftId", type: "string", required: true }],
+      },
+    };
+
+    const draftStoreNode: BackendNode = {
+      id: "node-store-draft",
+      type: "state_store",
+      position: { x: 100, y: 200 },
+      fractionalIndex: "a2",
+      data: {
+        label: "DraftStore",
+        storeName: "DraftStore",
+        targetWebAppId: "node-webapp-unmount-steps",
+        fields: [{ id: "f-draft-id", name: "draftId", type: "string", defaultValue: "" }],
+        actions: [],
+      },
+    };
+
+    const webPageNode: BackendNode = {
+      id: "node-page-editor",
+      type: "webPage",
+      position: { x: 250, y: 0 },
+      fractionalIndex: "a3",
+      data: {
+        label: "/editor/[docId]",
+        sections: [
+          {
+            id: "sec-editor",
+            name: "Editor Panel",
+            renderMode: "client",
+            actions: [
+              {
+                id: "act-page-unmount",
+                name: "Release Editor Session",
+                event: "unmount",
+                unmountConfig: {
+                  scope: "page",
+                  keepalive: true,
+                },
+                storeActionBindings: [
+                  {
+                    storeNodeId: "node-store-draft",
+                    storeName: "DraftStore",
+                    actionName: "reset",
+                    actionType: "reset",
+                  },
+                ],
+                actionSteps: [
+                  {
+                    id: "step-tr",
+                    order: 1,
+                    type: "transform",
+                    transformerName: "formatTelemetry",
+                    outputVariable: "telemetryPayload",
+                    transformBindings: [
+                      {
+                        argName: "docId",
+                        source: { kind: "route_param", paramName: "docId" },
+                      },
+                    ],
+                  },
+                  {
+                    id: "step-api",
+                    order: 2,
+                    type: "api_call",
+                    serviceNodeId: "node-svc-telemetry",
+                    endpointId: "ep-release-lock",
+                    requestBindings: [
+                      {
+                        id: "b-draft",
+                        slot: "body",
+                        targetField: "draftId",
+                        source: {
+                          kind: "state_var",
+                          sourceType: "store",
+                          storeNodeId: "node-store-draft",
+                          storeName: "DraftStore",
+                          stateKey: "draftId",
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    id: "step-bs",
+                    order: 3,
+                    type: "browser_storage",
+                    storageEngine: "sessionStorage",
+                    storageOperation: "remove",
+                    storageKey: "editor_lock_token",
+                  },
+                  {
+                    id: "step-code",
+                    order: 4,
+                    type: "custom_code",
+                    code: 'console.info("Editor unmount completed");',
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileNextjsV16WebClient(
+      [webPageNode],
+      [endpoint],
+      [],
+      [webAppNode, serviceNode, draftStoreNode, webPageNode],
+      [],
+      "UnmountStepsApp",
+      undefined,
+      "unmount-steps-app",
+      webAppNode,
+    );
+
+    const apiClientFile = result.files.find((f) => f.filename === "lib/api-client.ts");
+    expect(apiClientFile?.content).toContain("keepalive?: boolean;");
+    expect(apiClientFile?.content).toContain("...(keepalive ? { keepalive: true } : {})");
+
+    const handlerFile = result.files.find(
+      (f) =>
+        f.filename.includes("editor-panel/") &&
+        f.filename.endsWith("ReleaseEditorSessionAction.ts"),
+    );
+    expect(handlerFile).toBeDefined();
+    expect(handlerFile!.content).toContain("export async function handleReleaseEditorSessionAction");
+    expect(handlerFile!.content).toContain("await formatTelemetry(");
+    expect(handlerFile!.content).toContain("keepalive: true");
+    expect(handlerFile!.content).toContain('sessionStorage.removeItem("editor_lock_token")');
+    expect(handlerFile!.content).toContain('console.info("Editor unmount completed")');
+    expect(handlerFile!.content).toContain("useDraftStore.getState().reset();");
+
+    const pageFile = result.files.find(
+      (f) => f.filename.includes("editor") && f.filename.endsWith("page.tsx"),
+    );
+    expect(pageFile).toBeDefined();
+    expect(pageFile!.content).toContain(
+      'import { handleReleaseEditorSessionAction } from "./_components/editor-panel/ReleaseEditorSessionAction";',
+    );
+    expect(pageFile!.content).toContain("void handleReleaseEditorSessionAction({ routeParams });");
+  });
+
+  it("compiles section-scoped unmount actions inside the section component rather than page.tsx, and supports SSR client unmount", () => {
+    const webAppNode: BackendNode = {
+      id: "node-webapp-sec-unmount",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "SecUnmountApp", appSlug: "sec-unmount-app" },
+    };
+
+    const cartStoreNode: BackendNode = {
+      id: "node-store-cart",
+      type: "state_store",
+      position: { x: 100, y: 200 },
+      fractionalIndex: "a1",
+      data: {
+        label: "CartStore",
+        storeName: "CartStore",
+        targetWebAppId: "node-webapp-sec-unmount",
+        fields: [{ id: "f-items", name: "items", type: "string[]", defaultValue: [] }],
+        actions: [],
+      },
+    };
+
+    const webPageNode: BackendNode = {
+      id: "node-page-checkout",
+      type: "webPage",
+      position: { x: 250, y: 0 },
+      fractionalIndex: "a2",
+      data: {
+        label: "/checkout",
+        sections: [
+          {
+            id: "sec-summary",
+            name: "Summary Panel",
+            renderMode: "server",
+            actions: [
+              {
+                id: "act-sec-unmount-fn",
+                name: "Clear Local Draft",
+                event: "unmount",
+                unmountConfig: { scope: "section" },
+                actionSteps: [
+                  {
+                    id: "step-sec-bs",
+                    order: 1,
+                    type: "browser_storage",
+                    storageEngine: "localStorage",
+                    storageOperation: "remove",
+                    storageKey: "checkout_coupon",
+                  },
+                ],
+              },
+              {
+                id: "act-sec-unmount-store",
+                name: "resetCartOnSectionLeave",
+                event: "unmount",
+                unmountConfig: { scope: "section" },
+                storeActionBindings: [
+                  {
+                    storeNodeId: "node-store-cart",
+                    storeName: "CartStore",
+                    actionName: "reset",
+                    actionType: "reset",
+                  },
+                ],
+              },
+              {
+                id: "act-ssr-mount",
+                name: "loadCheckout",
+                event: "onMount",
+                mountConfig: { strategy: "ssr", cacheMode: "no-store" },
+              },
+              {
+                id: "act-page-unmount-ssr",
+                name: "Flush Checkout Audit",
+                event: "unmount",
+                unmountConfig: { scope: "page" },
+                actionSteps: [
+                  {
+                    id: "step-ssr-code",
+                    order: 1,
+                    type: "custom_code",
+                    code: 'window.localStorage.removeItem("ssr_audit");',
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileNextjsV16WebClient(
+      [webPageNode],
+      [],
+      [],
+      [webAppNode, cartStoreNode, webPageNode],
+      [],
+      "SecUnmountApp",
+      undefined,
+      "sec-unmount-app",
+      webAppNode,
+    );
+
+    const sectionFile = result.files.find((f) =>
+      f.filename.endsWith("summary-panel/SummaryPanelSection.tsx"),
+    );
+    expect(sectionFile).toBeDefined();
+    expect(sectionFile!.content).toMatch(/^"use client";/);
+    expect(sectionFile!.content).toContain("import React, { useEffect } from \"react\";");
+    expect(sectionFile!.content).toContain(
+      'import { handleClearLocalDraftAction } from "./ClearLocalDraftAction";',
+    );
+    expect(sectionFile!.content).toContain("useCartStore.getState().reset();");
+    expect(sectionFile!.content).toContain("void handleClearLocalDraftAction();");
+
+    const clientViewFile = result.files.find((f) =>
+      f.filename.endsWith("/_components/CheckoutPageClient.tsx"),
+    );
+    expect(clientViewFile).toBeDefined();
+    expect(clientViewFile!.content).toContain(
+      'import { handleFlushCheckoutAuditAction } from "./summary-panel/FlushCheckoutAuditAction";',
+    );
+    expect(clientViewFile!.content).toContain("void handleFlushCheckoutAuditAction();");
+    expect(clientViewFile!.content).not.toContain("handleClearLocalDraftAction");
+  });
+
+  it("compiles page-level unmountCleanup.actionSteps configured directly in the Page Unmount panel alongside store resets", () => {
+    const webAppNode: BackendNode = {
+      id: "node-webapp-direct-unmount",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "DirectUnmountApp", appSlug: "direct-unmount-app" },
+    };
+
+    const sessionStoreNode: BackendNode = {
+      id: "node-store-session",
+      type: "state_store",
+      position: { x: 100, y: 200 },
+      fractionalIndex: "a1",
+      data: {
+        label: "SessionStore",
+        storeName: "SessionStore",
+        targetWebAppId: "node-webapp-direct-unmount",
+        fields: [{ id: "f-token", name: "tempToken", type: "string", defaultValue: "" }],
+        actions: [],
+      },
+    };
+
+    const webPageNode: BackendNode = {
+      id: "node-page-direct",
+      type: "webPage",
+      position: { x: 250, y: 0 },
+      fractionalIndex: "a2",
+      data: {
+        label: "/settings",
+        unmountCleanup: {
+          enabled: true,
+          keepalive: true,
+          resetStoreIds: ["node-store-session"],
+          actionSteps: [
+            {
+              id: "step-direct-tr",
+              order: 1,
+              type: "transform",
+              transformerName: "logSettingsExit",
+              outputVariable: "exitResult",
+              transformBindings: [],
+            },
+            {
+              id: "step-direct-bs",
+              order: 2,
+              type: "browser_storage",
+              storageEngine: "localStorage",
+              storageOperation: "remove",
+              storageKey: "settings_unsaved_draft",
+            },
+          ],
+        },
+        sections: [
+          {
+            id: "sec-settings",
+            name: "Settings Form",
+            renderMode: "client",
+            actions: [],
+          },
+        ],
+      },
+    };
+
+    const result = compileNextjsV16WebClient(
+      [webPageNode],
+      [],
+      [],
+      [webAppNode, sessionStoreNode, webPageNode],
+      [],
+      "DirectUnmountApp",
+      undefined,
+      "direct-unmount-app",
+      webAppNode,
+    );
+
+    const handlerFile = result.files.find((f) =>
+      f.filename.endsWith("/_components/PageUnmountCleanupAction.ts"),
+    );
+    expect(handlerFile).toBeDefined();
+    expect(handlerFile!.content).toContain("export async function handlePageUnmountCleanupAction");
+    expect(handlerFile!.content).toContain("await logSettingsExit()");
+    expect(handlerFile!.content).toContain('localStorage.removeItem("settings_unsaved_draft")');
+
+    const pageFile = result.files.find(
+      (f) => f.filename.includes("settings") && f.filename.endsWith("page.tsx"),
+    );
+    expect(pageFile).toBeDefined();
+    expect(pageFile!.content).toContain(
+      'import { handlePageUnmountCleanupAction } from "./_components/PageUnmountCleanupAction";',
+    );
+    expect(pageFile!.content).toContain("useSessionStore.getState().reset();");
+    expect(pageFile!.content).toContain("void handlePageUnmountCleanupAction();");
+
+    const browserStorageHelper = result.files.find((f) =>
+      f.filename.endsWith("lib/storage/browserStorage.ts"),
+    );
+    expect(browserStorageHelper).toBeDefined();
+  });
 });
 

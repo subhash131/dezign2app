@@ -317,6 +317,8 @@ export const clientEventInputSchema = z.object({
   effectConfig: effectConfigSchema.optional(),
   unmountConfig: z
     .object({
+      scope: z.enum(["page", "section"]).optional(),
+      keepalive: z.boolean().optional(),
       resetStoreNodeIds: z.array(z.string()).optional(),
       triggerEndpointId: z.string().optional(),
     })
@@ -508,6 +510,8 @@ export const pageUnmountCleanupSchema = z.object({
       }),
     )
     .optional(),
+  actionSteps: z.array(z.any()).optional(),
+  keepalive: z.boolean().optional(),
 });
 
 export const webPageDataSchema = simpleDataSchema.extend({

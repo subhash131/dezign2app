@@ -3,6 +3,19 @@ import { toEnvVarName, toServiceBaseUrlEnvName } from "@/lib/compiler/utils";
 import { EventComponentMeta } from "./eventGenerators";
 import { resolveSidebarItemHref } from "./layoutGenerators";
 
+export interface SectionUnmountHook {
+  handlerName: string;
+  importPath: string;
+  needsRouter?: boolean;
+  needsParams?: boolean;
+  needsSearchParams?: boolean;
+}
+
+export interface SectionUnmountOptions {
+  unmountHooks?: SectionUnmountHook[];
+  unmountInlineStatements?: string[];
+}
+
 export interface SectionMeta {
   id: string;
   name: string;
@@ -180,7 +193,12 @@ export function generateSectionComponent(
   section: PageSection,
   sectionCompName: string,
   eventComponents: EventComponentMeta[],
+  sectionUnmountOptions?: SectionUnmountOptions,
 ): string {
+  const sectionUnmountHooks = sectionUnmountOptions?.unmountHooks || [];
+  const sectionUnmountStatements = sectionUnmountOptions?.unmountInlineStatements || [];
+  const hasSectionUnmount =
+    sectionUnmountHooks.length > 0 || sectionUnmountStatements.length > 0;
   const { libraryImports, requiresClient: libRequiresClient } = resolveLibraryImports(section.libraries);
   const hasStates = Array.isArray(section.states) && section.states.length > 0;
   const hasStateObjects = Array.isArray(section.stateObjects) && section.stateObjects.length > 0;
@@ -301,7 +319,8 @@ export function generateSectionComponent(
     hasStates ||
     hasStateObjects ||
     hasStoreBindings ||
-    hasComponentBindings;
+    hasComponentBindings ||
+    hasSectionUnmount;
 
   // Only import action components that are actually rendered as unmapped fallbacks
   const actionImports = unmappedEventComponents
@@ -556,7 +575,8 @@ export function generateSectionComponent(
     !hasStates &&
     !hasStateObjects &&
     !hasStoreBindings &&
-    !hasComponentBindings;
+    !hasComponentBindings &&
+    !hasSectionUnmount;
 
   // Generate useState statements for section.states
   const stateDeclarations = hasStates
@@ -698,13 +718,51 @@ export function generateSectionComponent(
     hasDebouncedStateObject ||
     (section.stateObjects || []).some((st) => !st.storeName);
 
-  const needsUseEffect = hasDebouncedStateObject;
+  const needsUseEffect = hasDebouncedStateObject || hasSectionUnmount;
 
-  const reactImport = needsUseEffect
-    ? `import React, { useState, useEffect } from "react";`
-    : needsUseState
-    ? `import React, { useState } from "react";`
-    : `import React from "react";`;
+  const reactHookNames: string[] = [];
+  if (needsUseState) reactHookNames.push("useState");
+  if (needsUseEffect) reactHookNames.push("useEffect");
+
+  const reactImport =
+    reactHookNames.length > 0
+      ? `import React, { ${reactHookNames.join(", ")} } from "react";`
+      : `import React from "react";`;
+
+  const needsUnmountRouter = sectionUnmountHooks.some((h) => h.needsRouter);
+  const needsUnmountParams = sectionUnmountHooks.some((h) => h.needsParams);
+  const needsUnmountSearchParams = sectionUnmountHooks.some((h) => h.needsSearchParams);
+  const unmountNavImports: string[] = [];
+  if (needsUnmountRouter) unmountNavImports.push("useRouter");
+  if (needsUnmountParams) unmountNavImports.push("useParams");
+  if (needsUnmountSearchParams) unmountNavImports.push("useSearchParams");
+  const sectionNavImportLine =
+    unmountNavImports.length > 0
+      ? `import { ${unmountNavImports.join(", ")} } from "next/navigation";\n`
+      : "";
+  const sectionUnmountHandlerImports = sectionUnmountHooks
+    .map((h) => `import { ${h.handlerName} } from "${h.importPath}";`)
+    .join("\n");
+  const sectionNavHookLines = [
+    needsUnmountRouter ? "  const router = useRouter();" : "",
+    needsUnmountParams ? "  const routeParams = useParams();" : "",
+    needsUnmountSearchParams ? "  const routeSearchParams = useSearchParams();" : "",
+  ].filter(Boolean);
+  const sectionUnmountCleanupLines = [
+    ...sectionUnmountStatements.map((stmt) => `      ${stmt}`),
+    ...sectionUnmountHooks.map((h) => {
+      const ctxArgs: string[] = [];
+      if (h.needsRouter) ctxArgs.push("router");
+      if (h.needsParams) ctxArgs.push("routeParams");
+      if (h.needsSearchParams) ctxArgs.push("routeSearchParams");
+      const argStr = ctxArgs.length > 0 ? `{ ${ctxArgs.join(", ")} }` : "";
+      return `      void ${h.handlerName}(${argStr});`;
+    }),
+  ];
+  const sectionUnmountEffectJsx =
+    sectionUnmountCleanupLines.length > 0
+      ? `  useEffect(() => {\n    return () => {\n${sectionUnmountCleanupLines.join("\n")}\n    };\n  }, []);`
+      : "";
 
   const combinedSetupLines = [
     debugStateSetup,
@@ -712,8 +770,10 @@ export function generateSectionComponent(
     ...stateObjectHookCalls,
     ...guardHookCalls,
     ...componentHookCalls,
+    ...sectionNavHookLines,
     ...debouncedStateObjectSetups,
     ...actionStoreHookCalls,
+    sectionUnmountEffectJsx,
   ].filter(Boolean).join("\n");
 
   if (isNavOnly) {
@@ -2000,7 +2060,7 @@ ${childElements.map((el) => `              ${el}`).join("\n")}
     .join("\n");
 
   return `${isClient ? `"use client";\n\n` : ""}${reactImport}
-${extraComponentImports ? `${extraComponentImports}\n` : ""}${toastImport}${libraryImports}${storeImports ? `${storeImports}\n` : ""}${actionImports ? `${actionImports}\n` : ""}${mappedActionImports ? `${mappedActionImports}\n` : ""}export interface ${sectionCompName}Props {
+${sectionNavImportLine}${extraComponentImports ? `${extraComponentImports}\n` : ""}${toastImport}${libraryImports}${storeImports ? `${storeImports}\n` : ""}${actionImports ? `${actionImports}\n` : ""}${mappedActionImports ? `${mappedActionImports}\n` : ""}${sectionUnmountHandlerImports ? `${sectionUnmountHandlerImports}\n` : ""}export interface ${sectionCompName}Props {
   onTrigger?: (
     eventName: string,
     eventType: string,

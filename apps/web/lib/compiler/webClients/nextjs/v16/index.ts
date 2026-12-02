@@ -550,6 +550,9 @@ export function compileNextjsV16WebClient(
   });
 
   const hasBrowserStorageStepAnywhere = enrichedWebClientNodes.some((p) =>
+    (p.data?.unmountCleanup?.actionSteps || []).some(
+      (st) => st.type === "browser_storage",
+    ) ||
     (p.data?.sections || []).some((s) =>
       (s.actions || []).some((a) =>
         (a.actionSteps || []).some((st) => st.type === "browser_storage")
@@ -643,16 +646,23 @@ export function compileNextjsV16WebClient(
         ...rawSections.flatMap((s: PageSection) => s.actions || []),
         ...rawEvents,
       ];
-      return allActs.some((a: UIEventItem) =>
-        (a.actionSteps || []).some(
-          (s: FrontendActionStepDraft) =>
-            Boolean(s.transformerRefNodeId) ||
-            s.functionRef?.importPath === "@workspace/transformers" ||
-            Boolean(s.functionRef?.importPath?.startsWith("@workspace/transformers")) ||
-            (s.type === "transform" &&
-              s.functionRef?.isGlobal !== false &&
-              !s.functionRef?.importPath?.startsWith(".")),
-        ),
+      const unmountSteps: FrontendActionStepDraft[] = Array.isArray(
+        p.data?.unmountCleanup?.actionSteps,
+      )
+        ? p.data.unmountCleanup.actionSteps
+        : [];
+      const hasStepTransformer = (s: FrontendActionStepDraft) =>
+        Boolean(s.transformerRefNodeId) ||
+        s.functionRef?.importPath === "@workspace/transformers" ||
+        Boolean(s.functionRef?.importPath?.startsWith("@workspace/transformers")) ||
+        (s.type === "transform" &&
+          s.functionRef?.isGlobal !== false &&
+          !s.functionRef?.importPath?.startsWith("."));
+      return (
+        unmountSteps.some(hasStepTransformer) ||
+        allActs.some((a: UIEventItem) =>
+          (a.actionSteps || []).some(hasStepTransformer),
+        )
       );
     }) ||
     allNodes.some(

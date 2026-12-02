@@ -782,6 +782,8 @@ export type UIEventItem = {
   };
   effectConfig?: EffectConfig;
   unmountConfig?: {
+    scope?: "page" | "section";
+    keepalive?: boolean;
     resetStoreNodeIds?: string[];
     triggerEndpointId?: string;
   };
