@@ -42,8 +42,9 @@ export function createDefaultFrontendStep(
           fieldPath: "presignedUrl",
         },
         fileSource: {
-          kind: "user_input",
-          key: "file",
+          kind: "state_var",
+          sourceType: "local",
+          key: "selectedFile",
         },
         contentType: "application/octet-stream",
         ...defaults,

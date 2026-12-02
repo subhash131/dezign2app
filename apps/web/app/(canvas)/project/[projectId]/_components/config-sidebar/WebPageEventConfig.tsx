@@ -1322,7 +1322,7 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
                 Executes inside the cleanup return function of the page <code className="text-rose-400 font-mono">useEffect()</code> when the user navigates away or the page unmounts.
               </div>
               <div className="p-2.5 rounded-lg border border-rose-500/20 bg-background text-[11px] text-muted-foreground leading-relaxed">
-                Connect this action to State Stores to automatically invoke <code className="font-mono text-rose-400">useStore.getState().reset()</code> on unmount.
+                Connect this action to State Stores to automatically invoke <code className="font-mono text-rose-400">useStore.getState().reset()</code> on unmount, or configure per-variable resets in <span className="font-medium text-foreground">Page → State → Unmount State Cleanup</span>.
               </div>
             </AccordionContent>
           </AccordionItem>

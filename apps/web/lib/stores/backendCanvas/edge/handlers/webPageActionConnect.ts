@@ -211,7 +211,7 @@ export function handleWebPageActionConnect({
       bucketId,
       bucketName,
       presignedUrlSource: { stepId: "", fieldPath: "presignedUrl" },
-      fileSource: { kind: "user_input", key: "file" },
+      fileSource: { kind: "state_var", sourceType: "local", key: "selectedFile" },
       contentType: "application/octet-stream",
     };
   } else if (isTransformerTarget) {

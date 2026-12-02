@@ -1050,6 +1050,22 @@ export const webPageConvexDataValidator = v.object({
   ),
   autoGeneratePresignEndpoint: v.optional(v.boolean()),
   presignEndpointId: v.optional(v.string()),
+  unmountCleanup: v.optional(
+    v.object({
+      enabled: v.optional(v.boolean()),
+      resetStoreIds: v.optional(v.array(v.string())),
+      resetFields: v.optional(
+        v.array(
+          v.object({
+            storeId: v.string(),
+            storeName: v.string(),
+            fieldId: v.optional(v.string()),
+            fieldName: v.string(),
+          }),
+        ),
+      ),
+    }),
+  ),
 
   // UI state tracking & routes
   endpoints: v.optional(v.array(v.any())),

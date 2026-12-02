@@ -344,6 +344,11 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         webPageNodeId={webPageNodeId}
                         actionId={actionId}
                         actionItem={actionItem}
+                        incomingPaths={incomingPaths}
+                        isItemScoped={isItemScoped}
+                        itemKeyField={itemKeyField}
+                        itemSourceStateName={itemSourceStateName}
+                        itemPropSuggestions={itemPropSuggestions}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -391,10 +396,15 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         allSteps={steps}
                         stepIndex={i}
                         allNodes={allNodes}
+                        endpoints={endpoints}
                         webPageNodeId={webPageNodeId}
                         actionId={actionId}
                         actionItem={actionItem}
                         incomingPaths={incomingPaths}
+                        isItemScoped={isItemScoped}
+                        itemKeyField={itemKeyField}
+                        itemSourceStateName={itemSourceStateName}
+                        itemPropSuggestions={itemPropSuggestions}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}

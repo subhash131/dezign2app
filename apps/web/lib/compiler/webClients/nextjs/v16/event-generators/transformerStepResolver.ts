@@ -175,6 +175,16 @@ export function resolveFieldSourceExpression(
     case "cookie": {
       return `(typeof document !== "undefined" ? document.cookie : "")`;
     }
+    case "realtime_payload": {
+      const targetVar = ctx.payloadVar || "bodyFields";
+      return source.fieldPath ? `${targetVar}?.${source.fieldPath}` : targetVar;
+    }
+    case "auth_token": {
+      if (source.tokenType === "local_storage") {
+        return `(typeof window !== "undefined" ? (localStorage.getItem("auth_token") ?? "") : "")`;
+      }
+      return `(typeof document !== "undefined" ? (document.cookie.match(/(?:^|; )better-auth\\.session_token=([^;]*)/)?.[1] ?? "") : "")`;
+    }
     default:
       return "undefined";
   }
@@ -526,5 +536,114 @@ ${indent}}`;
     needsUseParams,
     needsUseSearchParams,
     storeNames: Array.from(storeNames),
+  };
+}
+
+export interface ApiRequestBindingsResult {
+  storeNames: string[];
+  needsUseParams: boolean;
+  needsUseSearchParams: boolean;
+  needsBodyFields: boolean;
+  hasPathBindings: boolean;
+  hasQueryBindings: boolean;
+  hasHeaderBindings: boolean;
+  hasBodyBindings: boolean;
+  pathAssignments: string[];
+  queryAssignments: string[];
+  headerAssignments: string[];
+  bodyAssignments: string[];
+}
+
+/**
+ * Resolves `api_call.requestBindings` into executable TypeScript assignments
+ * for path params, query params, headers, and request body fields.
+ */
+export function resolveApiRequestBindings(
+  apiStep: FrontendActionStepDraft | undefined,
+  stepOutputMap: Map<string, string>,
+  ctx: Omit<SourceResolutionContext, "stepOutputMap">,
+): ApiRequestBindingsResult {
+  const fullCtx: SourceResolutionContext = { ...ctx, stepOutputMap };
+  const storeNames = new Set<string>();
+  let needsUseParams = false;
+  let needsUseSearchParams = false;
+  let needsBodyFields = false;
+
+  const pathAssignments: string[] = [];
+  const queryAssignments: string[] = [];
+  const headerAssignments: string[] = [];
+  const bodyAssignments: string[] = [];
+
+  const bindings = Array.isArray(apiStep?.requestBindings)
+    ? apiStep.requestBindings
+    : [];
+
+  for (const b of bindings) {
+    if (!b || !b.targetField || !b.source) continue;
+    const src = b.source;
+
+    if (src.kind === "auth_token") {
+      // Authorization tokens are injected automatically via executeApiAction's requireAuth
+      continue;
+    }
+    if (
+      b.slot === "header" &&
+      (b.targetField.toLowerCase() === "authorization" ||
+        b.targetField.toLowerCase() === "auth-bearer-header") &&
+      src.kind === "literal" &&
+      (!src.value || src.value === "Bearer <token>")
+    ) {
+      continue;
+    }
+
+    if (src.kind === "state_var") {
+      if (src.storeName) {
+        storeNames.add(src.storeName.replace(/Store$/i, ""));
+      } else {
+        needsBodyFields = true;
+      }
+    } else if (src.kind === "user_input") {
+      needsBodyFields = true;
+    } else if (src.kind === "route_param") {
+      needsUseParams = true;
+    } else if (src.kind === "query_param") {
+      needsUseSearchParams = true;
+    }
+
+    const expr = resolveFieldSourceExpression(src, fullCtx);
+    const key = JSON.stringify(b.targetField);
+
+    if (b.slot === "path_param") {
+      pathAssignments.push(
+        `{ const _v = ${expr}; if (_v !== undefined && _v !== null && _v !== "") pathParams[${key}] = String(_v); }`,
+      );
+    } else if (b.slot === "query_param") {
+      queryAssignments.push(
+        `{ const _v = ${expr}; if (_v !== undefined && _v !== null && _v !== "") queryParams[${key}] = String(_v); }`,
+      );
+    } else if (b.slot === "header") {
+      headerAssignments.push(
+        `{ const _v = ${expr}; if (_v !== undefined && _v !== null && _v !== "") customHeaders[${key}] = String(_v); }`,
+      );
+    } else if (b.slot === "body") {
+      bodyAssignments.push(
+        `{ const _v = ${expr}; if (_v !== undefined) payloadBody[${key}] = _v; }`,
+      );
+    }
+  }
+
+  return {
+    storeNames: Array.from(storeNames),
+    needsUseParams,
+    needsUseSearchParams,
+    needsBodyFields,
+    hasPathBindings: pathAssignments.length > 0,
+    hasQueryBindings: queryAssignments.length > 0,
+    hasHeaderBindings: headerAssignments.length > 0,
+    hasBodyBindings: bodyAssignments.length > 0,
+    pathAssignments,
+    queryAssignments,
+    headerAssignments,
+    bodyAssignments,
   };
 }

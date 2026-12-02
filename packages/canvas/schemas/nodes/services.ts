@@ -495,6 +495,21 @@ export const realtimeConnectionSchema = z.object({
   langGraphTargetNodeId: z.string().optional().describe("Linked LangGraph agent node ID"),
 });
 
+export const pageUnmountCleanupSchema = z.object({
+  enabled: z.boolean().optional(),
+  resetStoreIds: z.array(z.string()).optional(),
+  resetFields: z
+    .array(
+      z.object({
+        storeId: z.string(),
+        storeName: z.string(),
+        fieldId: z.string().optional(),
+        fieldName: z.string(),
+      }),
+    )
+    .optional(),
+});
+
 export const webPageDataSchema = simpleDataSchema.extend({
   appName: z.string().optional().describe("Parent web application display name"),
   appSlug: z.string().optional().describe("Parent web application slug (e.g. customer-portal)"),
@@ -546,6 +561,7 @@ export const webPageDataSchema = simpleDataSchema.extend({
   uploadPreviewMode: z.enum(["thumbnail", "none"]).optional(),
   autoGeneratePresignEndpoint: z.boolean().optional(),
   presignEndpointId: z.string().optional(),
+  unmountCleanup: pageUnmountCleanupSchema.optional(),
 });
 
 export const webPageDataInputSchema = baseNodeDataSchema.extend({
@@ -590,6 +606,7 @@ export const webPageDataInputSchema = baseNodeDataSchema.extend({
   uploadPreviewMode: z.enum(["thumbnail", "none"]).optional(),
   autoGeneratePresignEndpoint: z.boolean().optional(),
   presignEndpointId: z.string().optional(),
+  unmountCleanup: pageUnmountCleanupSchema.optional(),
 });
 
 // --- WebApp Node ---

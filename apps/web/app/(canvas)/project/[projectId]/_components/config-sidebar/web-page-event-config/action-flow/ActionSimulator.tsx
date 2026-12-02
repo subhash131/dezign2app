@@ -208,10 +208,14 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
       ctx.incomingPayload = samplePayload;
     }
 
-    // Scan steps for specific form inputs or values used
+    // Scan steps for specific state vars, form inputs, or storage values used
     const scanSource = (src?: FrontendFieldSource) => {
       if (!src) return;
-      if (src.kind === "user_input" && src.fieldName) {
+      if (src.kind === "state_var" && src.stateKey && src.sourceType === "local") {
+        if (!(src.stateKey in ctx.localState)) {
+          ctx.localState[src.stateKey] = `test_${src.stateKey}`;
+        }
+      } else if (src.kind === "user_input" && src.fieldName) {
         if (!(src.fieldName in ctx.inputs)) {
           ctx.inputs[src.fieldName] = `test_${src.fieldName}`;
         }
@@ -246,12 +250,24 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
       }
     };
 
-    effectiveSteps.forEach((s: FrontendActionStepDraft) => {
+    const scanStep = (s: FrontendActionStepDraft) => {
       (s.requestBindings || []).forEach((b: FrontendRequestFieldBinding) => scanSource(b.source));
+      (s.transformBindings || []).forEach((b) => scanSource(b.source));
+      (s.pathParamBindings || []).forEach((b) => scanSource(b.source));
+      (s.queryParamBindings || []).forEach((b) => scanSource(b.source));
       scanSource(s.stateValueSource);
+      scanSource(s.storageValueSource);
       scanSource(s.queryParamValueSource);
       (s.queryParamsUpdates || []).forEach((u: QueryParamUpdateItem) => scanSource(u.valueSource));
-    });
+      scanSource(s.authEmailSource);
+      scanSource(s.authPasswordSource);
+      scanSource(s.authNameSource);
+      scanSource(s.authOrgIdSource);
+      (s.onSuccessSteps || []).forEach(scanStep);
+      (s.onErrorSteps || []).forEach(scanStep);
+    };
+
+    effectiveSteps.forEach(scanStep);
 
     if (isProtected) {
       if (!ctx.cookies["better-auth.session_token"]) {
@@ -734,10 +750,23 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
             },
           });
         } else if (op === "signInEmail" || op === "signUpEmail" || op === "signInSocial") {
+          const resolvedEmail = step.authEmailSource
+            ? resolveSourceValue(step.authEmailSource)
+            : undefined;
+          const resolvedName = step.authNameSource
+            ? resolveSourceValue(step.authNameSource)
+            : undefined;
+          const hasPassword = Boolean(step.authPasswordSource);
           runtimeState.cookies["better-auth.session_token"] = "session_token_simulated_auth";
           runtimeState.localStorage["auth_token"] = "Bearer simulated-session-token";
-          const mockUser = { id: "user_simulated_123", email: "user@example.com", name: "Simulated User" };
-          runtimeState.localState[outVar] = { user: mockUser, session: { id: "sess_simulated" } };
+          const mockUser = {
+            id: "user_simulated_123",
+            email: typeof resolvedEmail === "string" && resolvedEmail ? resolvedEmail : "user@example.com",
+            name: typeof resolvedName === "string" && resolvedName ? resolvedName : "Simulated User",
+          };
+          const authPayload = { user: mockUser, session: { id: "sess_simulated" } };
+          runtimeState.localState[outVar] = authPayload;
+          stepResponses[step.id] = { data: authPayload, ...authPayload };
           logs.push({
             stepIndex: idx + 1,
             stepId: step.id,
@@ -748,22 +777,30 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
               auth: {
                 operation: op,
                 user: mockUser,
+                ...(hasPassword ? { passwordProvided: true } : {}),
                 sessionToken: "session_token_simulated_auth",
                 outputVariable: outVar,
               },
             },
           });
-        } else if (op === "setActiveOrg") {
+        } else if (op === "setActiveOrg" || op === "leaveOrg") {
+          const resolvedOrgId = step.authOrgIdSource
+            ? resolveSourceValue(step.authOrgIdSource)
+            : undefined;
+          const orgId =
+            typeof resolvedOrgId === "string" && resolvedOrgId
+              ? resolvedOrgId
+              : "org_simulated_active";
           logs.push({
             stepIndex: idx + 1,
             stepId: step.id,
             type: "auth",
-            name: stepName || "Set Active Organization",
+            name: stepName || (op === "leaveOrg" ? "Leave Organization" : "Set Active Organization"),
             status: "success",
             details: {
               auth: {
-                operation: "setActiveOrg",
-                activeOrgId: "org_simulated_active",
+                operation: op,
+                activeOrgId: orgId,
               },
             },
           });
@@ -801,18 +838,29 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
 
   const boundStoreKeys = useMemo(() => {
     const list: Array<{ storeName: string; field: string; value: JSONValue }> = [];
+    const registerSource = (source?: FrontendFieldSource) => {
+      if (!source || source.kind !== "state_var" || !source.stateKey) return;
+      if (source.sourceType === "local") return;
+      const matchedStoreName =
+        source.storeName ||
+        (stateStores.find((st) =>
+          (st.data?.fields || []).some((f) => f.name === source.stateKey),
+        )?.data?.label) ||
+        undefined;
+      if (!matchedStoreName) return;
+      const val = testContext.stores[matchedStoreName]?.[source.stateKey] ?? "";
+      if (!list.some((item) => item.storeName === matchedStoreName && item.field === source.stateKey)) {
+        list.push({ storeName: matchedStoreName, field: source.stateKey, value: val });
+      }
+    };
     steps.forEach((s) => {
-      (s.requestBindings || []).forEach((b) => {
-        const source = b.source;
-        if (source.kind === "state_var" && source.stateKey) {
-          const fieldKey = source.stateKey;
-          const sName = source.storeName || Object.keys(testContext.stores)[0] || "Store";
-          const val = testContext.stores[sName]?.[fieldKey] ?? "";
-          if (!list.some((item) => item.storeName === sName && item.field === fieldKey)) {
-            list.push({ storeName: sName, field: fieldKey, value: val });
-          }
-        }
-      });
+      (s.requestBindings || []).forEach((b) => registerSource(b.source));
+      (s.transformBindings || []).forEach((b) => registerSource(b.source));
+      registerSource(s.authEmailSource);
+      registerSource(s.authPasswordSource);
+      registerSource(s.authNameSource);
+      registerSource(s.authOrgIdSource);
+      registerSource(s.stateValueSource);
       if (s.type === "state_mutation" && s.stateTargetKind === "store" && s.stateKey) {
         const fieldKey = s.stateKey;
         const storeNode = allNodes.find((n) => n.id === s.stateStoreNodeId);
@@ -824,7 +872,36 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
       }
     });
     return list;
-  }, [effectiveSteps, testContext, allNodes]);
+  }, [effectiveSteps, steps, testContext, allNodes, stateStores]);
+
+  const boundLocalStateKeys = useMemo(() => {
+    const keys = new Set<string>();
+    const collectLocal = (source?: FrontendFieldSource) => {
+      if (!source || source.kind !== "state_var" || !source.stateKey) return;
+      if (
+        source.sourceType === "local" ||
+        (!source.storeName &&
+          !stateStores.some((st) =>
+            (st.data?.fields || []).some((f) => f.name === source.stateKey),
+          ))
+      ) {
+        keys.add(source.stateKey);
+      }
+    };
+    steps.forEach((s) => {
+      (s.requestBindings || []).forEach((b) => collectLocal(b.source));
+      (s.transformBindings || []).forEach((b) => collectLocal(b.source));
+      collectLocal(s.authEmailSource);
+      collectLocal(s.authPasswordSource);
+      collectLocal(s.authNameSource);
+      collectLocal(s.authOrgIdSource);
+      collectLocal(s.stateValueSource);
+      if (s.type === "state_mutation" && s.stateTargetKind === "local" && s.stateKey) {
+        keys.add(s.stateKey);
+      }
+    });
+    return Array.from(keys);
+  }, [steps, stateStores]);
 
   return (
     <div className="flex flex-col gap-4 font-sans text-xs">
@@ -870,6 +947,7 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
         </div>
 
         {boundStoreKeys.length === 0 &&
+        boundLocalStateKeys.length === 0 &&
         !isRealtime &&
         Object.keys(testContext.inputs).length === 0 &&
         Object.keys(testContext.sessionStorage || {}).length === 0 &&
@@ -988,7 +1066,36 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
               </div>
             ))}
 
-            {/* Form Inputs */}
+            {/* Local Page/Section State */}
+            {boundLocalStateKeys.map((localKey) => (
+              <div
+                key={`local-${localKey}`}
+                className="grid grid-cols-2 items-center gap-2 p-1.5 rounded bg-muted/30 border border-border/40 font-mono text-[11px]"
+              >
+                <div className="flex items-center gap-1 truncate text-muted-foreground">
+                  <span className="text-indigo-400 font-semibold">state</span>
+                  <span>.</span>
+                  <span className="text-foreground">{localKey}</span>
+                </div>
+                <Input
+                  value={String(testContext.localState[localKey] ?? "")}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setTestContext((prev) => ({
+                      ...prev,
+                      localState: {
+                        ...prev.localState,
+                        [localKey]: nextVal,
+                      },
+                    }));
+                  }}
+                  className="h-6 text-[11px] font-mono bg-background"
+                  placeholder="Test value"
+                />
+              </div>
+            ))}
+
+            {/* Form Inputs (legacy user_input) */}
             {Object.entries(testContext.inputs).map(([inputKey, inputVal]) => (
               <div
                 key={inputKey}

@@ -23,20 +23,44 @@ interface MockSelectItemProps {
   value?: string;
 }
 
+const MockSelectContext = React.createContext<{
+  onValueChange?: (val: string) => void;
+}>({});
+
+vi.mock("@workspace/ui/components/popover", () => ({
+  Popover: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  PopoverTrigger: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  PopoverContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+}));
+
 vi.mock("@workspace/ui/components/select", () => ({
-  Select: ({ children, value }: MockSelectProps) => (
-    <div data-testid="mock-select" data-value={value}>
-      {children}
-    </div>
+  Select: ({ children, value, onValueChange }: MockSelectProps) => (
+    <MockSelectContext.Provider value={{ onValueChange }}>
+      <div data-testid="mock-select" data-value={value}>
+        {children}
+      </div>
+    </MockSelectContext.Provider>
   ),
   SelectTrigger: ({ children }: MockSelectSubComponentProps) => (
     <button type="button">{children}</button>
   ),
   SelectValue: ({ placeholder }: MockSelectValueProps) => <span>{placeholder}</span>,
   SelectContent: ({ children }: MockSelectSubComponentProps) => <div>{children}</div>,
-  SelectItem: ({ children, value }: MockSelectItemProps) => (
-    <div data-value={value}>{children}</div>
-  ),
+  SelectItem: ({ children, value }: MockSelectItemProps) => {
+    const ctx = React.useContext(MockSelectContext);
+    return (
+      <div
+        data-testid={`select-item-${value}`}
+        data-value={value}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (value !== undefined) ctx.onValueChange?.(value);
+        }}
+      >
+        {children}
+      </div>
+    );
+  },
 }));
 
 describe("TransformerStep component", () => {
@@ -143,5 +167,69 @@ describe("TransformerStep component", () => {
     expect(screen.getByText("age")).toBeDefined();
     expect(screen.getByDisplayValue("user@example.com")).toBeDefined();
     expect(screen.getByDisplayValue("25")).toBeDefined();
+  });
+
+  it("supports item_prop mapping and auto-map against page state/inputs", () => {
+    const handleChange = vi.fn();
+    const pageNode: BackendNode = {
+      id: "wp-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Users",
+        path: "/users",
+        sections: [
+          {
+            id: "sec-1",
+            name: "Main",
+            states: [{ id: "st-1", name: "email", type: "string", defaultValue: "" }],
+            actions: [],
+          },
+        ],
+      },
+    };
+
+    render(
+      <TransformerStep
+        draft={initialDraft}
+        allSteps={[initialDraft]}
+        stepIndex={0}
+        allNodes={[mockTransformerNode, pageNode]}
+        webPageNodeId="wp-1"
+        actionId="act-submit"
+        isItemScoped={true}
+        itemKeyField="userId"
+        itemPropSuggestions={[{ value: "userId", label: "userId", type: "string" }]}
+        onChange={handleChange}
+      />,
+    );
+
+    const itemPropOptions = screen.getAllByTestId("select-item-item_prop");
+    expect(itemPropOptions.length).toBeGreaterThan(0);
+
+    fireEvent.click(itemPropOptions[0]!);
+    expect(handleChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        transformBindings: expect.arrayContaining([
+          expect.objectContaining({
+            argName: "email",
+            source: { kind: "item_prop", propPath: "userId", fieldPath: "userId" },
+          }),
+        ]),
+      }),
+    );
+
+    fireEvent.click(screen.getByText("Auto-map"));
+    expect(handleChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        transformBindings: expect.arrayContaining([
+          expect.objectContaining({
+            argName: "email",
+            source: { kind: "state_var", sourceType: "local", stateKey: "email" },
+          }),
+        ]),
+      }),
+    );
   });
 });

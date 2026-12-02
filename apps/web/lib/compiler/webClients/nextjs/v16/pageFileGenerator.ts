@@ -590,6 +590,12 @@ export function generatePageAndComponentFiles({
 
     const unmountActions = allActions.filter((a) => a.event === "unmount");
     const unmountCleanupsList: string[] = [];
+    const pushUnmountCleanup = (stmt: string) => {
+      if (stmt && !unmountCleanupsList.includes(stmt)) {
+        unmountCleanupsList.push(stmt);
+      }
+    };
+
     unmountActions.forEach((act) => {
       const bindings = act.storeActionBindings && act.storeActionBindings.length > 0
         ? act.storeActionBindings
@@ -601,7 +607,7 @@ export function generatePageAndComponentFiles({
           const clean = b.storeName.replace(/Store$/i, "");
           const hookName = `use${clean.charAt(0).toUpperCase() + clean.slice(1)}Store`;
           const method = b.actionName || (b.actionType === "reset" ? "reset" : "reset");
-          unmountCleanupsList.push(`${hookName}.getState().${method}();`);
+          pushUnmountCleanup(`${hookName}.getState().${method}();`);
         }
       });
     });
@@ -614,6 +620,49 @@ export function generatePageAndComponentFiles({
         pageStoreCleanNames.add(clean.charAt(0).toUpperCase() + clean.slice(1));
       }
     };
+
+    // Page-level Unmount State Cleanup config (whole stores + specific store fields)
+    const unmountCleanup = node.data?.unmountCleanup;
+    if (unmountCleanup && unmountCleanup.enabled !== false) {
+      const fullResetStoreIds = new Set<string>(unmountCleanup.resetStoreIds || []);
+      const fullResetStoreNames = new Set<string>();
+
+      fullResetStoreIds.forEach((storeId) => {
+        const stNode = allNodes.find((n) => n.id === storeId && n.type === "state_store");
+        const rawStoreName = stNode?.data?.storeName || stNode?.data?.label;
+        if (rawStoreName) {
+          const clean = rawStoreName.replace(/Store$/i, "");
+          if (clean) {
+            const capClean = clean.charAt(0).toUpperCase() + clean.slice(1);
+            const hookName = `use${capClean}Store`;
+            addStoreName(rawStoreName);
+            fullResetStoreNames.add(capClean.toLowerCase());
+            pushUnmountCleanup(`${hookName}.getState().reset();`);
+          }
+        }
+      });
+
+      (unmountCleanup.resetFields || []).forEach((rf) => {
+        if (!rf?.fieldName) return;
+        const stNode = rf.storeId
+          ? allNodes.find((n) => n.id === rf.storeId)
+          : undefined;
+        const rawStoreName = stNode?.data?.storeName || stNode?.data?.label || rf.storeName;
+        if (!rawStoreName) return;
+        const clean = rawStoreName.replace(/Store$/i, "");
+        if (!clean) return;
+        const capClean = clean.charAt(0).toUpperCase() + clean.slice(1);
+        if (fullResetStoreIds.has(rf.storeId) || fullResetStoreNames.has(capClean.toLowerCase())) {
+          return; // Already doing a full store reset
+        }
+        const hookName = `use${capClean}Store`;
+        const fieldPascal = toPascalCase(rf.fieldName);
+        if (fieldPascal) {
+          addStoreName(rawStoreName);
+          pushUnmountCleanup(`${hookName}.getState().reset${fieldPascal}();`);
+        }
+      });
+    }
 
     pageLoadEvents.forEach((evt) => {
       (evt.storeActionBindings || (evt.storeActionBinding ? [evt.storeActionBinding] : [])).forEach((b) => {

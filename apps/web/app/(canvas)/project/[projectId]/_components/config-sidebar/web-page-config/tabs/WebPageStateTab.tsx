@@ -6,13 +6,25 @@ import { Database, Plus } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { cn } from "@workspace/ui/lib/utils";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { BackendNode } from "@/types/canvas";
+import {
+  BackendNode,
+  BackendNodeData,
+  ComponentElementBinding,
+  FrontendActionStepDraft,
+  FrontendRequestFieldBinding,
+  PageSection,
+  PageStateObject,
+  SectionComponentBinding,
+  StoreActionBinding,
+  UIEventItem,
+} from "@/types/canvas";
 import { StateStoreConfig } from "../../StateStoreConfig";
 import { StateStoreCombobox } from "../../StateStoreCombobox";
+import { WebPageUnmountCleanupSection } from "../WebPageUnmountCleanupSection";
 
 interface WebPageStateTabProps {
   nodeId: string;
-  data: any;
+  data: BackendNodeData;
   initialSelectedStoreId?: string;
 }
 
@@ -54,24 +66,58 @@ export function WebPageStateTab({
     });
 
     // 3. Section state objects
-    (data?.sections || []).forEach((sec: any) => {
-      (sec.stateObjects || []).forEach((st: any) => {
+    (data?.sections || []).forEach((sec: PageSection) => {
+      (sec.stateObjects || []).forEach((st: PageStateObject) => {
         if (st.storeId) ids.add(st.storeId);
       });
-      (sec.actions || []).forEach((act: any) => {
+      (sec.actions || []).forEach((act: UIEventItem) => {
         if (act.storeActionBinding?.storeNodeId) {
           ids.add(act.storeActionBinding.storeNodeId);
         }
         if (Array.isArray(act.storeActionBindings)) {
-          act.storeActionBindings.forEach((b: any) => {
+          act.storeActionBindings.forEach((b: StoreActionBinding) => {
             if (b?.storeNodeId) ids.add(b.storeNodeId);
           });
         }
+        if (Array.isArray(act.actionSteps)) {
+          act.actionSteps.forEach((step: FrontendActionStepDraft) => {
+            if (step?.stateStoreNodeId) ids.add(step.stateStoreNodeId);
+            if (
+              step?.stateValueSource?.kind === "state_var" &&
+              step.stateValueSource.storeNodeId
+            ) {
+              ids.add(step.stateValueSource.storeNodeId);
+            }
+            if (Array.isArray(step?.requestBindings)) {
+              step.requestBindings.forEach((rb: FrontendRequestFieldBinding) => {
+                if (rb?.source?.kind === "state_var" && rb.source.storeNodeId) {
+                  ids.add(rb.source.storeNodeId);
+                }
+              });
+            }
+          });
+        }
+      });
+      (sec.componentBindings || []).forEach((comp: SectionComponentBinding) => {
+        if (comp?.valueStoreName) {
+          const matched = allStateStores.find(
+            (s) => (s.data?.storeName || s.data?.label) === comp.valueStoreName,
+          );
+          if (matched) ids.add(matched.id);
+        }
+        (comp?.elements || []).forEach((el: ComponentElementBinding) => {
+          if (el?.valueStoreName) {
+            const matched = allStateStores.find(
+              (s) => (s.data?.storeName || s.data?.label) === el.valueStoreName,
+            );
+            if (matched) ids.add(matched.id);
+          }
+        });
       });
     });
 
     // 4. Page-level state objects
-    (data?.stateObjects || []).forEach((st: any) => {
+    (data?.stateObjects || []).forEach((st: PageStateObject) => {
       if (st.storeId) ids.add(st.storeId);
     });
 
@@ -218,6 +264,13 @@ export function WebPageStateTab({
           </Button>
         </div>
       )}
+
+      {/* Unmount State Cleanup Section */}
+      <WebPageUnmountCleanupSection
+        nodeId={nodeId}
+        data={data}
+        pageConnectedStoreIds={pageConnectedStoreIds}
+      />
     </TabsContent>
   );
 }

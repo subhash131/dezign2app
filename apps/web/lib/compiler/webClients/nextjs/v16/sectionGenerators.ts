@@ -1022,7 +1022,9 @@ export default ${sectionCompName};
           s.type === "auth" ||
           s.type === "transform" ||
           s.type === "api_call" ||
-          s.type === "state_mutation",
+          s.type === "state_mutation" ||
+          s.type === "browser_storage" ||
+          s.type === "update_query_params",
       )
         ? `, payload: { ${Array.from(declaredLocalStateVars).join(", ")} }`
         : "";

@@ -21,6 +21,11 @@ import type {
 } from "./types";
 import { ActionFlowCombobox } from "./ActionFlowCombobox";
 import { ResponseFieldPicker } from "./ResponseFieldPicker";
+import {
+  buildStateVarSource,
+  extractPageMappingContext,
+  normalizeFieldSourceForUi,
+} from "./fieldSourceUtils";
 
 export interface QueryParamsStepProps {
   draft: FrontendActionStepDraft;
@@ -41,58 +46,47 @@ export const QueryParamsStep: React.FC<QueryParamsStepProps> = ({
 }) => {
   const priorSteps = allSteps.slice(0, stepIndex);
 
-  const currentPageNode = React.useMemo(
-    () => allNodes.find((n) => n.id === webPageNodeId),
+  const mappingCtx = React.useMemo(
+    () => extractPageMappingContext(allNodes, webPageNodeId),
     [allNodes, webPageNodeId],
   );
-
-  const queryParamSuggestions = React.useMemo(() => {
-    const queries = currentPageNode?.data?.queryParams || [];
-    return queries.map((q) => ({
-      value: q.name,
-      label: q.name,
-      type: q.type || "string",
-      description: q.description || undefined,
-    }));
-  }, [currentPageNode?.data?.queryParams]);
-
-  const routeParamSuggestions = React.useMemo(() => {
-    const params = currentPageNode?.data?.pathParams || [];
-    return params.map((p) => ({
-      value: p.name,
-      label: p.name,
-      type: p.type || "string",
-    }));
-  }, [currentPageNode?.data?.pathParams]);
-
-  const stateStores = React.useMemo(
-    () => allNodes.filter((n) => n.type === "state_store"),
-    [allNodes],
-  );
+  const {
+    queryParamSuggestions,
+    routeParamSuggestions,
+    allStateVarOptions: contextStateVarOptions,
+    formInputSuggestions: pageFormInputSuggestions,
+  } = mappingCtx;
 
   const stateKeySuggestions = React.useMemo(() => {
     const list: { value: string; label: string; type: string }[] = [
+      ...contextStateVarOptions.map((o) => ({
+        value: o.value,
+        label: o.label || o.value,
+        type: o.type || "string",
+      })),
+    ];
+    for (const def of [
       { value: "selectedTab", label: "selectedTab", type: "string" },
       { value: "activeFilter", label: "activeFilter", type: "string" },
       { value: "searchQuery", label: "searchQuery", type: "string" },
       { value: "currentPage", label: "currentPage", type: "number" },
       { value: "selectedId", label: "selectedId", type: "string" },
-    ];
-    for (const store of stateStores) {
-      const storeName = store.data?.label || store.data?.storeName || "Store";
-      for (const field of store.data?.fields || []) {
-        list.push({
-          value: `${storeName}.${field.name}`,
-          label: `${storeName}.${field.name}`,
-          type: field.type || "string",
-        });
+    ]) {
+      if (!list.some((item) => item.value === def.value)) {
+        list.push(def);
       }
     }
     return list;
-  }, [stateStores]);
+  }, [contextStateVarOptions]);
 
-  const suggestedFormInputs = React.useMemo(
-    () => [
+  const suggestedFormInputs = React.useMemo(() => {
+    const list = [
+      ...pageFormInputSuggestions.map((o) => ({
+        value: o.value,
+        type: o.type || "string",
+      })),
+    ];
+    for (const def of [
       { value: "search", type: "string" },
       { value: "query", type: "string" },
       { value: "limit", type: "number" },
@@ -101,9 +95,13 @@ export const QueryParamsStep: React.FC<QueryParamsStepProps> = ({
       { value: "tab", type: "string" },
       { value: "category", type: "string" },
       { value: "filter", type: "string" },
-    ],
-    [],
-  );
+    ]) {
+      if (!list.some((item) => item.value === def.value)) {
+        list.push(def);
+      }
+    }
+    return list;
+  }, [pageFormInputSuggestions]);
 
   const navMode = draft.queryParamNavMode || "replace";
   const scroll = draft.queryParamScroll ?? false;
@@ -275,17 +273,19 @@ export const QueryParamsStep: React.FC<QueryParamsStepProps> = ({
 
         <div className="space-y-1.5">
           {paramUpdates.map((item, pIdx) => {
-            const vSource = item.valueSource || {
+            const rawVSource: FrontendFieldSource = item.valueSource || {
               kind: "literal",
               value: "",
             };
+            const vSource: FrontendFieldSource =
+              normalizeFieldSourceForUi(rawVSource) || rawVSource;
 
             const currentAction =
               item.mode === "remove"
                 ? "remove"
                 : item.mode === "toggle"
                   ? "toggle"
-                  : item.valueSource?.kind || "literal";
+                  : vSource.kind || "literal";
 
             return (
               <div
@@ -328,25 +328,18 @@ export const QueryParamsStep: React.FC<QueryParamsStepProps> = ({
                                 : "",
                           },
                         });
-                      } else if (val === "user_input") {
-                        handleUpdateParam(pIdx, {
-                          mode: "set",
-                          valueSource: {
-                            kind: "user_input",
-                            fieldName:
-                              item.valueSource?.kind === "user_input"
-                                ? item.valueSource.fieldName
-                                : suggestedFormInputs[0]?.value || "",
-                          },
-                        });
                       } else if (val === "state_var") {
                         handleUpdateParam(pIdx, {
                           mode: "set",
                           valueSource: {
                             kind: "state_var",
+                            sourceType:
+                              vSource.kind === "state_var"
+                                ? vSource.sourceType || "local"
+                                : "local",
                             stateKey:
-                              item.valueSource?.kind === "state_var"
-                                ? item.valueSource.stateKey
+                              vSource.kind === "state_var"
+                                ? vSource.stateKey
                                 : stateKeySuggestions[0]?.value || "",
                           },
                         });
@@ -421,7 +414,6 @@ export const QueryParamsStep: React.FC<QueryParamsStepProps> = ({
                           Set Value
                         </SelectLabel>
                         <SelectItem value="literal">Static Literal</SelectItem>
-                        <SelectItem value="user_input">User Form Input</SelectItem>
                         <SelectItem value="session_storage">Session Storage</SelectItem>
                         <SelectItem value="local_storage">Local Storage</SelectItem>
                         <SelectItem value="cookie">Browser Cookie</SelectItem>
@@ -473,32 +465,12 @@ export const QueryParamsStep: React.FC<QueryParamsStepProps> = ({
                     />
                   )}
 
-                  {currentAction === "user_input" && (
-                    <ActionFlowCombobox
-                      value={vSource.kind === "user_input" ? vSource.fieldName : ""}
-                      onChange={(val) =>
-                        handleUpdateParam(pIdx, {
-                          valueSource: {
-                            kind: "user_input",
-                            fieldName: val,
-                          },
-                        })
-                      }
-                      placeholder="e.g. search, query, limit"
-                      headerLabel="Suggested Form Inputs"
-                      options={suggestedFormInputs}
-                    />
-                  )}
-
                   {currentAction === "state_var" && (
                     <ActionFlowCombobox
                       value={vSource.kind === "state_var" ? vSource.stateKey : ""}
                       onChange={(val) =>
                         handleUpdateParam(pIdx, {
-                          valueSource: {
-                            kind: "state_var",
-                            stateKey: val,
-                          },
+                          valueSource: buildStateVarSource(val, mappingCtx),
                         })
                       }
                       placeholder="Select state variable"

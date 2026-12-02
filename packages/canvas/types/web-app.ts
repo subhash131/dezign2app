@@ -241,6 +241,21 @@ export interface CanvasWebAppNodeData {
 
 export type { PageStateObject };
 
+export interface PageUnmountCleanupFieldTarget {
+  storeId: string;
+  storeName: string;
+  fieldId?: string;
+  fieldName: string;
+}
+
+export interface PageUnmountCleanupConfig {
+  enabled?: boolean;
+  /** Entire Zustand store node IDs to reset on page unmount (`useStore.getState().reset()`). */
+  resetStoreIds?: string[];
+  /** Specific Zustand store fields to reset on page unmount (`useStore.getState().reset<Field>()`). */
+  resetFields?: PageUnmountCleanupFieldTarget[];
+}
+
 /** Web Page node fields (canvas type). */
 export interface CanvasWebPageNodeData {
   appName?: string;
@@ -286,6 +301,7 @@ export interface CanvasWebPageNodeData {
   uploadPreviewMode?: "thumbnail" | "none";
   autoGeneratePresignEndpoint?: boolean;
   presignEndpointId?: string;
+  unmountCleanup?: PageUnmountCleanupConfig;
 }
 
 export interface PaymentsCapabilitiesConfig {

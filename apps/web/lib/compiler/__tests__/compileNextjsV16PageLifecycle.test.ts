@@ -597,5 +597,224 @@ describe("compileNextjsV16WebClient - Page Lifecycle and Reactive Effects", () =
     );
     expect(clientContent).toContain("export default function DashboardPageClient(");
   });
+
+  it("compiles page-level unmountCleanup for whole Zustand stores and individual store fields", () => {
+    const webAppNode: BackendNode = {
+      id: "node-webapp-cleanup",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "CleanupApp", appSlug: "cleanup-app" },
+    };
+
+    const formStoreNode: BackendNode = {
+      id: "node-store-form",
+      type: "state_store",
+      position: { x: 100, y: 200 },
+      fractionalIndex: "a1",
+      data: {
+        label: "DraftFormStore",
+        storeName: "DraftFormStore",
+        targetWebAppId: "node-webapp-cleanup",
+        fields: [
+          { id: "f-title", name: "title", type: "string", defaultValue: "" },
+          { id: "f-notes", name: "notes", type: "string", defaultValue: "" },
+        ],
+        actions: [{ id: "a-reset", name: "reset", actionType: "reset" }],
+      },
+    };
+
+    const sessionStoreNode: BackendNode = {
+      id: "node-store-session",
+      type: "state_store",
+      position: { x: 100, y: 360 },
+      fractionalIndex: "a2",
+      data: {
+        label: "SessionStore",
+        storeName: "SessionStore",
+        targetWebAppId: "node-webapp-cleanup",
+        fields: [
+          { id: "f-user", name: "currentUser", type: "string", defaultValue: "" },
+          { id: "f-filter", name: "tempFilter", type: "string", defaultValue: "all" },
+        ],
+        actions: [],
+      },
+    };
+
+    const webPageNode: BackendNode = {
+      id: "node-page-cleanup",
+      type: "webPage",
+      position: { x: 350, y: 200 },
+      fractionalIndex: "a3",
+      data: {
+        label: "/editor",
+        unmountCleanup: {
+          enabled: true,
+          resetStoreIds: ["node-store-form"],
+          resetFields: [
+            {
+              storeId: "node-store-session",
+              storeName: "SessionStore",
+              fieldId: "f-filter",
+              fieldName: "tempFilter",
+            },
+          ],
+        },
+        sections: [
+          {
+            id: "sec-main",
+            name: "Editor Section",
+            renderMode: "client",
+            actions: [],
+          },
+        ],
+      },
+    };
+
+    const result = compileNextjsV16WebClient(
+      [webPageNode],
+      [],
+      [],
+      [webAppNode, webPageNode, formStoreNode, sessionStoreNode],
+      [],
+      "CleanupApp",
+      undefined,
+      "cleanup-app",
+      webAppNode,
+    );
+
+    const pageFile = result.files.find((f) => f.filename === "app/(public)/editor/page.tsx");
+    expect(pageFile).toBeDefined();
+    expect(pageFile!.content).toContain("useDraftFormStore.getState().reset();");
+    expect(pageFile!.content).toContain("useSessionStore.getState().resetTempFilter();");
+
+    const sessionStoreFile = result.files.find((f) => f.filename === "lib/stores/useSessionStore.ts");
+    expect(sessionStoreFile).toBeDefined();
+    expect(sessionStoreFile!.content).toContain("resetTempFilter: () => void;");
+    expect(sessionStoreFile!.content).toContain('resetTempFilter: () => set({ tempFilter: "all" }),');
+  });
+
+  it("compiles api_call requestBindings referencing Zustand state_var into executeApiAction", () => {
+    const webAppNode: BackendNode = {
+      id: "node-webapp-bindings",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "BindingsApp", appSlug: "bindings-app" },
+    };
+
+    const serviceNode: BackendNode = {
+      id: "node-svc-bindings",
+      type: "service",
+      position: { x: 600, y: 0 },
+      fractionalIndex: "a1",
+      data: { label: "AuthService", port: 4001 },
+    };
+
+    const endpoint: Endpoint & { nodeId: string } = {
+      id: "ep-login",
+      nodeId: "node-svc-bindings",
+      name: "/api/auth/login",
+      type: "POST",
+      requireAuth: false,
+      requestBody: {
+        id: "rb-1",
+        fields: [{ id: "bf-email", name: "email", type: "string", required: true }],
+      },
+    };
+
+    const authStoreNode: BackendNode = {
+      id: "node-store-auth",
+      type: "state_store",
+      position: { x: 100, y: 200 },
+      fractionalIndex: "a2",
+      data: {
+        label: "AuthStore",
+        storeName: "AuthStore",
+        targetWebAppId: "node-webapp-bindings",
+        fields: [{ id: "f-email", name: "email", type: "string", defaultValue: "" }],
+        actions: [],
+      },
+    };
+
+    const webPageNode: BackendNode = {
+      id: "node-page-login",
+      type: "webPage",
+      position: { x: 300, y: 0 },
+      fractionalIndex: "a3",
+      data: {
+        label: "/login-bound",
+        sections: [
+          {
+            id: "sec-login",
+            name: "Login Section",
+            renderMode: "client",
+            actions: [
+              {
+                id: "act-login",
+                name: "submitLogin",
+                event: "click",
+                actionSteps: [
+                  {
+                    id: "step-api-login",
+                    order: 1,
+                    type: "api_call",
+                    serviceNodeId: "node-svc-bindings",
+                    endpointId: "ep-login",
+                    requestBindings: [
+                      {
+                        id: "bind-email",
+                        slot: "body",
+                        targetField: "email",
+                        source: {
+                          kind: "state_var",
+                          sourceType: "store",
+                          storeNodeId: "node-store-auth",
+                          storeName: "AuthStore",
+                          stateKey: "email",
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const edges: BackendEdge[] = [
+      {
+        id: "edge-login-api",
+        source: "node-page-login",
+        target: "node-svc-bindings",
+        sourceHandle: "events-act-login",
+        targetHandle: "endpoint-in-ep-login",
+        type: "connection",
+        fractionalIndex: "a1",
+      },
+    ];
+
+    const result = compileNextjsV16WebClient(
+      [webPageNode],
+      [endpoint],
+      [],
+      [webAppNode, serviceNode, authStoreNode, webPageNode],
+      edges,
+      "BindingsApp",
+      undefined,
+      "bindings-app",
+      webAppNode,
+    );
+
+    const actionFile = result.files.find(
+      (f) => f.filename.includes("login-section/") && f.filename.endsWith("Action.tsx"),
+    );
+    expect(actionFile).toBeDefined();
+    expect(actionFile!.content).toContain('import { useAuthStore } from "@/lib/stores";');
+    expect(actionFile!.content).toContain("useAuthStore.getState().email");
+    expect(actionFile!.content).toContain('payloadBody["email"] = _v');
+  });
 });
 
