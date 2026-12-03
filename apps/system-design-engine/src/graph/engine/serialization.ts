@@ -24,6 +24,19 @@ export function serializeSubgraph(
     return "No matching nodes found in the architecture graph.";
   }
 
+  const endpointsByNodeId = new Map<string, EndpointSummary[]>();
+  for (const ep of endpoints) {
+    let list = endpointsByNodeId.get(ep.nodeId);
+    if (!list) endpointsByNodeId.set(ep.nodeId, (list = []));
+    list.push(ep);
+  }
+  const testCasesByNodeId = new Map<string, TestCaseSummary[]>();
+  for (const tc of testCases) {
+    let list = testCasesByNodeId.get(tc.nodeId);
+    if (!list) testCasesByNodeId.set(tc.nodeId, (list = []));
+    list.push(tc);
+  }
+
   const lines: string[] = [
     `# Architecture Subgraph (${relevantNodes.length} node${relevantNodes.length === 1 ? "" : "s"})`,
     "",
@@ -40,7 +53,7 @@ export function serializeSubgraph(
       }
     }
 
-    const nodeEndpoints = endpoints.filter((e) => e.nodeId === node.nodeId);
+    const nodeEndpoints = endpointsByNodeId.get(node.nodeId) ?? [];
     if (nodeEndpoints.length > 0) {
       lines.push("Endpoints:");
       for (const ep of nodeEndpoints) {
@@ -54,7 +67,7 @@ export function serializeSubgraph(
       }
     }
 
-    const nodeTestCases = testCases.filter((tc) => tc.nodeId === node.nodeId);
+    const nodeTestCases = testCasesByNodeId.get(node.nodeId) ?? [];
     if (nodeTestCases.length > 0) {
       lines.push("Test Cases:");
       for (const tc of nodeTestCases) {

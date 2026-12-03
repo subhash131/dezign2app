@@ -18,6 +18,7 @@ import { compileDatabaseNodes } from "../compileDatabaseNodes";
 import { compileStorageNodes, isServiceConnectedToStorage } from "../compileStorageNodes";
 import { generateEnvFilesForNode, collectEnvSections } from "./generateEnvFile";
 import { resolveServiceAuthContext } from "./routeGenerator/handlers/authResolver";
+import type { ServiceCompilerPrecompiledInfra } from "../compileServiceNode";
 import {
   INTER_SERVICE_PROTOCOL_GRPC,
   GRPC_DEFAULT_PORT,
@@ -727,6 +728,7 @@ export function generateConfigFiles(
   })[] = [],
   allNodes: BackendNode[] = [],
   allEdges: BackendEdge[] = [],
+  precompiledInfra?: ServiceCompilerPrecompiledInfra,
 ): CompiledFile[] {
   const grpcEnabled = isGrpcEnabledForService(node, allNodes, allEdges);
   const hasDb = allNodes.some(
@@ -749,9 +751,11 @@ export function generateConfigFiles(
   const kafkaPackageName = `@workspace/${kafkaPackageFolder}`;
 
   const hasRedis = isServiceConnectedToRedis(node, allNodes, allEdges, endpoints);
-  const compiledRedis = hasRedis ? compileRedisNodes(allNodes, allEdges) : { packages: [], files: [] };
+  const compiledRedis = hasRedis
+    ? (precompiledInfra?.compiledRedis ?? compileRedisNodes(allNodes, allEdges))
+    : undefined;
   const redisDeps: Record<string, string> = {};
-  if (hasRedis) {
+  if (hasRedis && compiledRedis) {
     if (compiledRedis.packages && compiledRedis.packages.length > 0) {
       compiledRedis.packages.forEach((p) => {
         redisDeps[p.packageName] = "workspace:*";
@@ -764,7 +768,8 @@ export function generateConfigFiles(
   const hasStorage = isServiceConnectedToStorage(node, allNodes, allEdges, endpoints, events);
   const storageDeps: Record<string, string> = {};
   if (hasStorage) {
-    const compiledStorage = compileStorageNodes(allNodes, allEdges, endpoints, events);
+    const compiledStorage =
+      precompiledInfra?.compiledStorage ?? compileStorageNodes(allNodes, allEdges, endpoints, events);
     if (compiledStorage.packages && compiledStorage.packages.length > 0) {
       compiledStorage.packages.forEach((p) => {
         storageDeps[p.packageName] = "workspace:*";
@@ -780,7 +785,7 @@ export function generateConfigFiles(
   const dbDeps: Record<string, string> = {};
   if (hasDb) {
     dbDeps["@workspace/db"] = "workspace:*";
-    const compiledDb = compileDatabaseNodes(allNodes, allEdges);
+    const compiledDb = precompiledInfra?.compiledDb ?? compileDatabaseNodes(allNodes, allEdges);
     if (compiledDb.packages && compiledDb.packages.length > 0) {
       compiledDb.packages.forEach((p) => {
         if (p.packageName && p.packageName !== "@workspace/db") {
@@ -1010,7 +1015,7 @@ export function generateConfigFiles(
 
   const redisEnvLines: string[] = [];
   if (hasRedis) {
-    if (compiledRedis.packages && compiledRedis.packages.length > 0) {
+    if (compiledRedis?.packages && compiledRedis.packages.length > 0) {
       compiledRedis.packages.forEach((pkg) => {
         const instNode = allNodes.find((n) => n.id === pkg.redisNodeId);
         const host = instNode?.data?.host || "localhost";

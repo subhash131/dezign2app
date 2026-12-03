@@ -5,7 +5,6 @@ import { generateEntitiesModule } from "./entitiesGenerator";
 import { generateServiceRouteTypes } from "./serviceRoutesGenerator";
 import { generateEventsModule } from "./eventsGenerator";
 import { generateCustomTypesModule } from "./customTypesGenerator";
-import { generateResponseInterface } from "./responseInference";
 import { generateAuthTypesModule } from "./authTypesGenerator";
 
 export * from "./types";
@@ -45,41 +44,15 @@ export function generateTypesPackage(
     ...(customTypes.exportedValues || []),
   ]);
 
-  // 3. Scan all endpoints to discover all referenced entities before generating entities module
-  const referencedEntities = new Set<string>();
-  const endpointNodes = nodes.filter(
-    (n) =>
-      n.type === "service" ||
-      n.type === "api_gateway" ||
-      n.type === "serverless" ||
-      Boolean(n.data && (n.data.endpoints || n.data.routeGroups)),
-  );
-
-  endpointNodes.forEach((serviceNode) => {
-    let nodeEndpoints = endpoints.filter(
-      (e) =>
-        e.nodeId === serviceNode.id ||
-        (e.nodeId &&
-          ((serviceNode.data?.label && e.nodeId === serviceNode.data.label) ||
-            (serviceNode.data?.label && e.nodeId === serviceNode.data.label.toLowerCase()))),
-    );
-    if (nodeEndpoints.length === 0 && serviceNode.data?.endpoints) {
-      nodeEndpoints = serviceNode.data.endpoints.map((ep) => ({
-        ...ep,
-        nodeId: serviceNode.id,
-      }));
-    }
-    nodeEndpoints.forEach((ep) => {
-      const res = generateResponseInterface("Temp", ep.responseFields, ep.responseBody, nodes, ep, serviceNode, edges);
-      res.entityImports.forEach((ent) => referencedEntities.add(ent));
-    });
-  });
+  // 3. Service Folders: src/<serviceFolderName>/<routeFileName>.ts
+  //    (single pass: collects referencedEntities while generating route files)
+  const serviceRoutes = generateServiceRouteTypes(nodes, endpoints, servicesInfo, edges);
 
   // 3.5 Entities & Schemas: src/entities/index.ts
   const entitiesExportedNames = new Set<string>();
   const entitiesModuleCode = generateEntitiesModule(
     nodes,
-    referencedEntities,
+    serviceRoutes.referencedEntities,
     allCustomTypeNames,
     entitiesExportedNames,
   );
@@ -90,8 +63,7 @@ export function generateTypesPackage(
   });
   barrelExports.push(`export * from "./entities";`);
 
-  // 4. Service Folders: src/<serviceFolderName>/<routeFileName>.ts
-  const serviceRoutes = generateServiceRouteTypes(nodes, endpoints, servicesInfo, edges);
+  // 4. Append Service Route files & barrel exports (preserving exact barrel order)
   files.push(...serviceRoutes.files);
   barrelExports.push(...serviceRoutes.barrelExports);
 

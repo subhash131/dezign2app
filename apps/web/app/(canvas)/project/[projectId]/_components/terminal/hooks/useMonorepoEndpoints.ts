@@ -1,20 +1,76 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { useTestUsersStore } from "../../test-users/useTestUsersStore";
 import { compileMonorepo, CompiledMonorepoResult } from "@/lib/compiler";
+import type { BackendNode, BackendEdge } from "@/types/canvas";
 import { ServiceEndpoint } from "../types";
 
+function areCompilerNodesStructurallyEqual(a: BackendNode[], b: BackendNode[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const na = a[i]!;
+    const nb = b[i]!;
+    if (na === nb) continue;
+    if (na.id !== nb.id || na.type !== nb.type || na.data !== nb.data || na.parentId !== nb.parentId) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function areCompilerEdgesStructurallyEqual(a: BackendEdge[], b: BackendEdge[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const ea = a[i]!;
+    const eb = b[i]!;
+    if (ea === eb) continue;
+    if (
+      ea.id !== eb.id ||
+      ea.source !== eb.source ||
+      ea.target !== eb.target ||
+      ea.sourceHandle !== eb.sourceHandle ||
+      ea.targetHandle !== eb.targetHandle ||
+      ea.type !== eb.type ||
+      ea.data !== eb.data
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function useMonorepoEndpoints(projectName: string = "Dezign2App") {
-  // Zustand Store selectors
-  const nodes = useBackendCanvasStore((s) => s.nodes);
+  // Structural selectors: ignore transient UI fields (position, dragging, selected, measured, zIndex)
+  // so 1px node drags and selection changes never trigger full monorepo recompilation.
+  const rawNodes = useBackendCanvasStore((s) => s.nodes);
+  const rawEdges = useBackendCanvasStore((s) => s.edges);
   const endpoints = useBackendCanvasStore((s) => s.endpoints);
   const events = useBackendCanvasStore((s) => s.events);
-  const edges = useBackendCanvasStore((s) => s.edges);
   const testCases = useSimulationStore((s) => s.testCases);
   const personas = useTestUsersStore((s) => s.personas);
+
+  const stableNodesRef = useRef<BackendNode[]>(rawNodes);
+  const nodes = useMemo(() => {
+    if (areCompilerNodesStructurallyEqual(stableNodesRef.current, rawNodes)) {
+      return stableNodesRef.current;
+    }
+    stableNodesRef.current = rawNodes;
+    return rawNodes;
+  }, [rawNodes]);
+
+  const stableEdgesRef = useRef<BackendEdge[]>(rawEdges);
+  const edges = useMemo(() => {
+    if (areCompilerEdgesStructurallyEqual(stableEdgesRef.current, rawEdges)) {
+      return stableEdgesRef.current;
+    }
+    stableEdgesRef.current = rawEdges;
+    return rawEdges;
+  }, [rawEdges]);
 
   // Formatted project name
   const formattedProjectName = useMemo(() => {
@@ -35,6 +91,8 @@ export function useMonorepoEndpoints(projectName: string = "Dezign2App") {
     const webClients = monorepoResult.webClients || [];
     const services = monorepoResult.services || [];
 
+    const fileByName = new Map(files.map((f) => [f.filename, f]));
+
     // Web Clients
     webClients.forEach((w, idx) => {
       const port = idx === 0 ? "3000" : `${3000 + idx}`;
@@ -48,11 +106,9 @@ export function useMonorepoEndpoints(projectName: string = "Dezign2App") {
 
     // Backend Microservices
     services.forEach((s) => {
-      const srvEnvFile = files.find(
-        (f) =>
-          f.filename === `apps/${s.folderName}/.env.example` ||
-          f.filename === `apps/${s.folderName}/.env`,
-      );
+      const srvEnvFile =
+        fileByName.get(`apps/${s.folderName}/.env.example`) ||
+        fileByName.get(`apps/${s.folderName}/.env`);
       let port = "8080";
       if (srvEnvFile) {
         const match = srvEnvFile.content.match(/^PORT=(\d+)/m);
@@ -69,9 +125,8 @@ export function useMonorepoEndpoints(projectName: string = "Dezign2App") {
     });
 
     // Infrastructure: DB / Redis / Kafka (only if actually configured in docker-compose)
-    const composeFile = files.find(
-      (f) => f.filename === "docker-compose.yml" || f.filename === "docker-compose.infra.yml",
-    );
+    const composeFile =
+      fileByName.get("docker-compose.yml") || fileByName.get("docker-compose.infra.yml");
     const composeContent = composeFile?.content || "";
 
     if (

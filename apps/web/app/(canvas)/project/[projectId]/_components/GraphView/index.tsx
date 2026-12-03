@@ -274,8 +274,17 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
   }, [nodes]);
 
   // Auto-heal orphaned edges connected to WebPage nodes whose handles were removed
+  // Keyed by structural signature so 1px node drags never re-run orphan healing.
+  const wpHealSignature = React.useMemo(() => {
+    if (nodes.length === 0) return "";
+    return `${edges.length}|${Array.from(validWebPageActionKeys).join(",")}|${Array.from(validWebPageRealtimeKeys).join(",")}`;
+  }, [nodes.length, edges.length, validWebPageActionKeys, validWebPageRealtimeKeys]);
+
+  const lastWpHealSigRef = React.useRef<string>("");
   useEffect(() => {
-    if (nodes.length === 0) return;
+    if (nodes.length === 0 || !wpHealSignature) return;
+    if (wpHealSignature === lastWpHealSigRef.current) return;
+    lastWpHealSigRef.current = wpHealSignature;
     const store = useBackendCanvasStore.getState();
     const orphanedWp = healOrphanedWebPageEdges({
       nodes: store.nodes,
@@ -293,7 +302,7 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
         pendingNodeUpserts: orphanedWp.pendingNodeUpserts,
       });
     }
-  }, [edges, validWebPageActionKeys, validWebPageRealtimeKeys]);
+  }, [edges, wpHealSignature, nodes.length]);
 
   const graphEdges = React.useMemo(() => {
     const seenIds = new Set<string>();
@@ -645,10 +654,7 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
         }
       }
 
-      return {
-        ...node,
-        zIndex: z,
-      };
+      return node.zIndex === z ? node : { ...node, zIndex: z };
     });
 
     return nodesWithZ.sort((a, b) => {

@@ -1,7 +1,7 @@
 import type { LinkedRealtimeConnectionInfo } from "../types";
 import { resolveStoreActionMethodName } from "../storeActionResolver";
 
-function generateRealtimeStoreSnippet(
+export function generateRealtimeStoreSnippet(
   binding: {
     storeName?: string;
     actionName?: string;
@@ -13,6 +13,7 @@ function generateRealtimeStoreSnippet(
     parameterMappings?: Record<string, string>;
   },
   dataVar = "parsed",
+  indent = "        ",
 ): string {
   if (!binding?.storeName) return "";
   const cleanStore = binding.storeName.replace(/Store$/i, "");
@@ -33,7 +34,7 @@ function generateRealtimeStoreSnippet(
         parsedVal = JSON.stringify(cVal);
       }
     }
-    return `        ${hookName}.getState().${actionName}(${parsedVal});\n`;
+    return `${indent}${hookName}.getState().${actionName}(${parsedVal});\n`;
   }
 
   if (actionName === "populate" && binding.parameterMappings && Object.keys(binding.parameterMappings).length > 0) {
@@ -41,16 +42,16 @@ function generateRealtimeStoreSnippet(
       .filter(([_, p]: [string, string]) => Boolean(p && p.trim()))
       .map(([k, p]: [string, string]) => `${k}: (${dataVar} as any)${p.split(".").filter(Boolean).map((part: string) => `?.[${JSON.stringify(part)}]`).join("")}`)
       .join(", ");
-    return `        ${hookName}.getState().populate({ ${fields} });\n`;
+    return `${indent}${hookName}.getState().populate({ ${fields} });\n`;
   }
 
   if (src === "nested_property" && vPath) {
     const chain = vPath.split(".").filter(Boolean).map((k) => `?.[${JSON.stringify(k)}]`).join("");
-    return `        const extracted = (${dataVar} as any)${chain};\n        ${hookName}.getState().${actionName}(extracted);\n`;
+    return `${indent}const extracted = (${dataVar} as any)${chain};\n${indent}${hookName}.getState().${actionName}(extracted);\n`;
   }
 
   // Default: full_message
-  return `        ${hookName}.getState().${actionName}(${dataVar});\n`;
+  return `${indent}${hookName}.getState().${actionName}(${dataVar});\n`;
 }
 
 export function generateSseEffects(sseConnections: LinkedRealtimeConnectionInfo[]): string {

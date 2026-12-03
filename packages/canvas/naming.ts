@@ -69,7 +69,7 @@ export function toServiceBaseUrlEnvName(serviceName: string): {
 }
 
 export function toFolderName(label: string): string {
-  if (!label) return "item";
+  if (!label || typeof label !== "string") return "item";
   return (
     label
       .trim()

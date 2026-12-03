@@ -10,7 +10,6 @@ export { LoadBalancerNode } from "./nodes/gateway/LoadBalancerNode";
 export { ServiceNode } from "./nodes/compute/ServiceNode";
 export { WorkerNode } from "./nodes/compute/WorkerNode";
 export { ServerlessNode } from "./nodes/compute/ServerlessNode";
-export { ActorNode } from "./nodes/compute/ActorNode";
 export { TransformerNode } from "./nodes/compute/TransformerNode";
 export { TransformerRefNode } from "./nodes/compute/TransformerRefNode";
 export { TypesNode } from "./nodes/compute/TypesNode";
@@ -23,7 +22,6 @@ export { KafkaNode } from "./nodes/messaging/KafkaNode";
 export { RedisStreamsNode } from "./nodes/messaging/RedisStreamsNode";
 export { SQSNode } from "./nodes/messaging/SQSNode";
 export { RedisPubSubNode } from "./nodes/messaging/RedisPubSubNode";
-export { MessagingNode } from "./nodes/messaging/MessagingNode";
 
 // Database & Storage nodes
 export { DatabaseTableRefNode } from "./nodes/database/DatabaseTableRefNode";

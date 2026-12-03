@@ -32,7 +32,6 @@ function appendSiblingDragChanges(
 
 export function useCanvasHandlers(projectId: string, view: BackendCanvasView) {
   const onNodesChangeStore = useBackendCanvasStore((s) => s.onNodesChange);
-  const nodes = useBackendCanvasStore((s) => s.nodes);
 
   const handleNodesChange = useCallback(
     (changes: NodeChange[]) => {

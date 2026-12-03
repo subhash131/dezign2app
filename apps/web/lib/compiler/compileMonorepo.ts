@@ -26,9 +26,6 @@ import { compileSharedPackages } from "./compileMonorepo/sharedPackages";
 import { buildWebAppMap } from "./compileMonorepo/webAppMapper";
 import { compileAllApps } from "./compileMonorepo/appCompilers";
 import { assembleRoot } from "./compileMonorepo/rootAssembly";
-import { compileKafkaNodes } from "./compileKafkaNodes";
-import { compileDatabaseNodes } from "./compileDatabaseNodes";
-import { compileRedisNodes } from "./compileRedisNodes";
 import { PersonaSeed } from "./types/testPersona";
 
 /**
@@ -111,6 +108,9 @@ export function compileMonorepo(
     redisFunctions: sharedResult.redisFunctions,
     externalFunctions: sharedResult.externalFunctions,
     storageFunctions: sharedResult.storageFunctions,
+    compiledDb: sharedResult.compiledDb,
+    compiledRedis: sharedResult.compiledRedis,
+    compiledStorage: sharedResult.compiledStorage,
     compiledFrontend: sharedResult.compiledFrontend,
     projectName,
     getUniqueWebAppFolder,
@@ -123,9 +123,7 @@ export function compileMonorepo(
   ];
 
   // ── Build the raw path list for root tsconfig references ─────────────────
-  const compiledKafka = compileKafkaNodes(nodes, edges);
-  const compiledDb = compileDatabaseNodes(nodes, edges, personas);
-  const compiledRedis = compileRedisNodes(nodes, edges);
+  const { compiledKafka, compiledDb, compiledRedis } = sharedResult;
 
   const dbPackagePaths =
     compiledDb.packages && compiledDb.packages.length > 0

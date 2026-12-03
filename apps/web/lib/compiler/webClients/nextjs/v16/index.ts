@@ -94,21 +94,11 @@ export function compileNextjsV16WebClient(
 
   // Enrich webClientNodes with storeActionBinding inferred from canvas edges between
   // StateStoreNode handles (populate, mutate, reset, store-action-*) and WebPageNode action handles
-  const enrichedWebClientNodes = resolveStoreActionBindings(
-    webClientNodes,
-    allNodes,
-    allEdges,
-  );
-
-  const enrichedNodeMap = new Map(enrichedWebClientNodes.map((n) => [n.id, n]));
-  const enrichedAllNodes = allNodes.map((n) => {
-    if (n.type === "webPage") {
-      const match = enrichedNodeMap.get(n.id);
-      if (match) return match;
-      return resolveStoreActionBindings([n], allNodes, allEdges)[0] || n;
-    }
-    return n;
-  });
+  const allWebPages = allNodes.filter((n) => n.type === "webPage");
+  const enrichedAllWebPages = resolveStoreActionBindings(allWebPages, allNodes, allEdges);
+  const enrichedNodeMap = new Map(enrichedAllWebPages.map((n) => [n.id, n]));
+  const enrichedWebClientNodes = webClientNodes.map((n) => enrichedNodeMap.get(n.id) ?? n);
+  const enrichedAllNodes = allNodes.map((n) => (n.type === "webPage" ? enrichedNodeMap.get(n.id) ?? n : n));
 
   const effectiveAppSlug =
     appSlug ||
@@ -612,9 +602,11 @@ export function compileNextjsV16WebClient(
     ...storeDeps,
     ...providerDeps,
   ];
-  const deduplicatedCustomDeps = allWebCustomDeps.filter(
-    (dep, index, self) => index === self.findIndex((d) => d.name === dep.name)
-  );
+  const depByName = new Map<string, NodeDependencyItem>();
+  for (const dep of allWebCustomDeps) {
+    if (!depByName.has(dep.name)) depByName.set(dep.name, dep);
+  }
+  const deduplicatedCustomDeps = Array.from(depByName.values());
 
   const dbNodes = allNodes.filter(
     (n) => n.type === "database" && n.data?.dbEngine !== "redis",

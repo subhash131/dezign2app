@@ -121,6 +121,10 @@ export function getSuggestion(
   return undefined;
 }
 
+const RESOURCE_HANDLE_MATCH_REGEX = new RegExp(
+  `^(${[...MESSAGING_RESOURCE_TYPES, "bucket", "topic", "stream", "queue", "channel", "cache"].join("|")}):(in|out):(.+)$`,
+);
+
 export function classifyHandle(
   nodeType: BackendNodeType,
   handleId: string | null | undefined,
@@ -219,10 +223,7 @@ export function classifyHandle(
   if (id.startsWith("consumedEvents-in-")) return "consumed-event-in";
   if (id.startsWith("consumedEvents-out-")) return "consumed-event-out";
 
-  const resourceMatchRegex = new RegExp(
-    `^(${[...MESSAGING_RESOURCE_TYPES, "bucket", "topic", "stream", "queue", "channel", "cache"].join("|")}):(in|out):(.+)$`,
-  );
-  const resourceMatch = id.match(resourceMatchRegex);
+  const resourceMatch = id.match(RESOURCE_HANDLE_MATCH_REGEX);
   if (resourceMatch) {
     const direction = resourceMatch[2];
     return direction === "in" ? "resource-def-in" : "resource-def-out";
@@ -944,7 +945,16 @@ export function sanitizeEndpointRoute(route: string): string {
  */
 export function extractEndpointPathParams(route: string): string[] {
   if (!route) return [];
-  const matches = new Set<string>();
+  const matches: string[] = [];
+  const seenLower = new Set<string>();
+  const addParam = (name?: string) => {
+    if (!name) return;
+    const lower = name.toLowerCase();
+    if (!seenLower.has(lower)) {
+      seenLower.add(lower);
+      matches.push(name);
+    }
+  };
 
   const qIdx = route.indexOf("?");
   let pathname = qIdx >= 0 ? route.slice(0, qIdx) : route;
@@ -962,23 +972,22 @@ export function extractEndpointPathParams(route: string): string[] {
   const colonRegex = /:([a-zA-Z_][a-zA-Z0-9_]*)/g;
   let m: RegExpExecArray | null;
   while ((m = colonRegex.exec(pathname)) !== null) {
-    if (m[1]) matches.add(m[1]);
+    addParam(m[1]);
   }
 
   // 2. Brace params: {paramName}
   const braceRegex = /\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g;
   while ((m = braceRegex.exec(pathname)) !== null) {
-    if (m[1]) matches.add(m[1]);
+    addParam(m[1]);
   }
 
   // 3. Bracket params: [paramName] or [...paramName]
   const bracketRegex = /\[\[?\.\.\.?([a-zA-Z_][a-zA-Z0-9_]*)\]?\]|\[([a-zA-Z_][a-zA-Z0-9_]*)\]/g;
   while ((m = bracketRegex.exec(pathname)) !== null) {
-    const name = m[1] || m[2];
-    if (name) matches.add(name);
+    addParam(m[1] || m[2]);
   }
 
-  return Array.from(matches);
+  return matches;
 }
 
 /**
@@ -1174,6 +1183,9 @@ export function syncEndpointRouteWithPathParams({
   // Clean up trailing slash if not root "/"
   if (updatedPath.length > 1 && updatedPath.endsWith("/")) {
     updatedPath = updatedPath.slice(0, -1);
+  }
+  if (!updatedPath) {
+    updatedPath = "/";
   }
 
   return updatedPath + queryPart;

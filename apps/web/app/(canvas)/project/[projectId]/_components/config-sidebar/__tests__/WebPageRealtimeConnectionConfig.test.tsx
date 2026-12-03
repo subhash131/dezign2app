@@ -71,9 +71,7 @@ vi.mock("../web-page-realtime-config", () => ({
   RealtimeConnectionHeader: (props: RealtimeConnectionHeaderProps) => (
     <div data-testid="mock-realtime-header">{props.conn?.eventName}</div>
   ),
-  RealtimeProtocolSection: () => <div data-testid="mock-protocol-section" />,
   WebRtcCapabilitiesSection: () => <div data-testid="mock-webrtc-section" />,
-  RealtimeStateStoreSection: () => <div data-testid="mock-statestore-section" />,
   RealtimeSubscriptionMappingSection: () => (
     <div data-testid="mock-subscription-section">Subscription Mapping Content</div>
   ),

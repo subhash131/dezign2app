@@ -19,5 +19,4 @@ export {
   WebPageNode,
   ServiceNode,
   ExternalNode,
-  MessagingNode,
 } from "./graph-nodes";

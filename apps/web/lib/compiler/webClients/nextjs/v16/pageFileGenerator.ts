@@ -39,6 +39,7 @@ import {
 import { isAuthPage, isAuthLoginPage, isAuthRegisterPage } from "../../../compileAuth";
 import { typeStrToTsAndZod } from "../../../generators/schemaToTypeScript";
 import { generateApiClientFile } from "./apiClientTemplate";
+import { toPascalCase as toStorePascalCase } from "./storeGenerators";
 import { deriveRouteFileName, toPascalCase, toPascalServiceName } from "../../../utils";
 
 export interface GeneratePageAndComponentFilesParams {
@@ -737,7 +738,8 @@ export function generatePageAndComponentFiles({
       bindings.forEach((b) => {
         if (b?.storeName) {
           const clean = b.storeName.replace(/Store$/i, "");
-          const hookName = `use${clean.charAt(0).toUpperCase() + clean.slice(1)}Store`;
+          const capClean = toStorePascalCase(clean);
+          const hookName = `use${capClean}Store`;
           const method = b.actionName || (b.actionType === "reset" ? "reset" : "reset");
           pushUnmountCleanup(`${hookName}.getState().${method}();`);
         }
@@ -749,7 +751,7 @@ export function generatePageAndComponentFiles({
       if (!name) return;
       const clean = name.replace(/Store$/i, "");
       if (clean) {
-        pageStoreCleanNames.add(clean.charAt(0).toUpperCase() + clean.slice(1));
+        pageStoreCleanNames.add(toStorePascalCase(clean));
       }
     };
 
@@ -765,7 +767,7 @@ export function generatePageAndComponentFiles({
         if (rawStoreName) {
           const clean = rawStoreName.replace(/Store$/i, "");
           if (clean) {
-            const capClean = clean.charAt(0).toUpperCase() + clean.slice(1);
+            const capClean = toStorePascalCase(clean);
             const hookName = `use${capClean}Store`;
             addStoreName(rawStoreName);
             fullResetStoreNames.add(capClean.toLowerCase());
@@ -783,7 +785,7 @@ export function generatePageAndComponentFiles({
         if (!rawStoreName) return;
         const clean = rawStoreName.replace(/Store$/i, "");
         if (!clean) return;
-        const capClean = clean.charAt(0).toUpperCase() + clean.slice(1);
+        const capClean = toStorePascalCase(clean);
         if (fullResetStoreIds.has(rf.storeId) || fullResetStoreNames.has(capClean.toLowerCase())) {
           return; // Already doing a full store reset
         }
@@ -1278,7 +1280,7 @@ export function generatePageAndComponentFiles({
             bindings.forEach((b) => {
               if (b?.storeName) {
                 const clean = b.storeName.replace(/Store$/i, "");
-                const hookName = `use${clean.charAt(0).toUpperCase() + clean.slice(1)}Store`;
+                const hookName = `use${toStorePascalCase(clean)}Store`;
                 const method = b.actionName || "reset";
                 const stmt = `${hookName}.getState().${method}();`;
                 if (!sectionUnmountInlineStatements.includes(stmt)) {
