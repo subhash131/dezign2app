@@ -187,8 +187,11 @@ canvasAiRouter.post("/", async (req, res) => {
     };
 
     const initialPlan = existingPlan ?? { content: "", status: "none" as const };
+    // Pause after Stage 1 (`schema_built`) and Stage 2 (`nodes_built`) by default so the user
+    // can inspect SchemaView & GraphView nodes before advancing. Auto-chain only when explicitly requested.
     const shouldAutoChainStages =
-      initialPlan.status === "proposed" || initialPlan.status === "approved";
+      Boolean(body.buildAllStages) &&
+      (initialPlan.status === "proposed" || initialPlan.status === "approved");
 
     await runGraphPass(formattedMessages, backendCanvasState, initialPlan);
 

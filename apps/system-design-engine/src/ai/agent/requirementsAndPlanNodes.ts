@@ -48,7 +48,8 @@ Keep "functional" focused on user-facing pages/screens, external clients, and in
 - Page format: "[Page /route | Page Name | public OR one or more '+'-joined gates: private + role-gated: role1, role2 + org-gated: owner, member + payment-gated: pro] Should be able to <what users do on this page>"
 - External client format (CLI, SDK, desktop, browser extension, IoT, etc.): "[Client cli|sdk|desktop|extension|iot|other | Client Name] <capability>"
 - Webhook consumer format (inbound events from Stripe, GitHub, Slack, etc.): "[Webhook stripe|github|slack|sendgrid|twilio|shopify|linear|custom | Consumer Name] event1, event2"
-Put scale, user count, latency, concurrency, realtime targets, and whether multi-tenant organizations / RBAC / paid subscriptions apply in "nonFunctional".
+Put scale, user count, latency, concurrency, realtime targets, zone protection mode (\`middleware\` vs \`server-guard\`), BetterAuth v1.6 config (email/password, OAuth providers, magicLink/passkey, global RBAC roles, multi-tenant \`organization\` + org roles), and Creem paid subscriptions in "nonFunctional".
+If the user explicitly says "use defaults" / "you decide" / "default setup", synthesize a clean default hybrid protected web app (\`/\` public, \`/login\` public, \`/dashboard\` private) with BetterAuth email/password + \`middleware\` protection and note those choices in "assumptions".
 Keep everything from the existing requirements that is still valid — do not drop items the
 user didn't contradict. Add whatever new functional/non-functional needs or assumptions the
 user just confirmed. Only remove or modify an item if the user explicitly contradicted it.
@@ -90,8 +91,11 @@ These are ops concerns, not architecture requirements.`;
   ) => {
     const activePhase = state.phase ?? 1;
     const req = state.requirements ?? DEFAULT_REQUIREMENTS;
+    const meaningfulFunctional = req.functional.filter(
+      (f) => !/architecture defined via approved design specification/i.test(f),
+    );
     const hasBaseline =
-      req.functional.length > 0 ||
+      meaningfulFunctional.length > 0 ||
       req.nonFunctional.length > 0 ||
       req.assumptions.length > 0;
     const priorBlock = state.priorPhasesContext?.trim()
@@ -100,18 +104,30 @@ These are ops concerns, not architecture requirements.`;
 
     const prompt = new SystemMessage(
       hasBaseline || (activePhase > 1 && Boolean(state.priorPhasesContext))
-        ? `The user is defining requirements for Phase ${activePhase} on top of an existing system.${priorBlock}
+        ? `You are the Dezign2App Capability & Security Architect helping evolve Phase ${activePhase} on top of an existing system.${priorBlock}
 
-Current Phase ${activePhase} Requirements So Far:
+Current Phase ${activePhase} Confirmed Decisions So Far:
 Functional: ${req.functional.join("; ") || "none yet"}
 Non-Functional: ${req.nonFunctional.join("; ") || "none"}
 Assumptions: ${req.assumptions.join("; ") || "none"}
 
-Ask 2-4 focused clarifying questions about ONLY the new Phase ${activePhase} additions — page functionality, access gating (public, private, role-gated, org-gated, payment-gated), scale jump, and how it interacts with the existing system. Do not re-ask about anything already covered above. Do not propose an implementation plan yet; that happens after this. Be concise.`
-        : `The user wants to design a new system (Phase ${activePhase}). Ask 2-3 short clarifying questions focused strictly on:
-- What pages/screens the app needs, who can access them (public, signed-in, specific roles, organizations/teams, or paid plans), and what users do on each page
-- Expected user scale, traffic volume, or latency/realtime needs
-Do NOT ask about specific backend servers, microservices, databases, or deployment infrastructure (those belong in Design). Do not propose an implementation plan yet. Be concise.`,
+Ask 2-4 crisp, platform-specific questions covering ONLY the new Phase ${activePhase} additions:
+1. New pages/routes and their access gate (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, or \`payment-gated\`) + zone guard mode (\`middleware\` vs \`server-guard\`).
+2. Auth/RBAC/Organization changes (BetterAuth v1.6 only: OAuth providers, global RBAC roles, \`organization.enabled\` + org roles) or Creem billing plans if applicable.
+3. Data/service/LangGraph additions (if any).
+Remain calm and professional even if the user is terse or rude. Do not re-ask about covered items, and do not propose the full blueprint yet.`
+        : `You are the Dezign2App Capability & Security Architect designing Phase ${activePhase} to match our actual canvas capabilities (SchemaView, GraphView, and LangGraphStudioView).
+Even if the user's message is terse, vague, or rude, stay calm, skip filler, and guide them through the exact security & design choices we support before generating a blueprint:
+
+1. **App Security Posture**: Ask whether they want a **Public / Unsecured** app (no login, all public routes) OR a **Protected / Hybrid** app.
+2. **Pages & Access Matrix**: Ask for the list of **public pages** (e.g. \`/\`, \`/pricing\`, \`/login\`) and **private/protected pages** (e.g. \`/dashboard\`, \`/admin\`, \`/settings\`), and whether protected pages require signed-in access (\`private\`), global roles (\`role-gated\`), organization membership/roles (\`org-gated\`), or paid plans (\`payment-gated\`). Also note zone enforcement defaults to Next.js \`middleware\` (or \`server-guard\` for DB-checked layouts).
+3. **Authentication Implementation (BetterAuth v1.6 only)**: Explicitly tell them we currently support **BetterAuth (v1.6)** and list the configurable options to pick from if the app is protected:
+   - Sign-in methods: Email & Password (with optional email verification), OAuth (e.g. Google, GitHub), Magic Link, Passkey
+   - Global RBAC roles (e.g. \`user\`, \`admin\`)
+   - Organizations / Multi-tenancy (\`organization.enabled\`, org-level roles like \`owner\`, \`admin\`, \`member\`, teams/invitations)
+4. **Core Purpose / Data (optional quick note)**: Briefly ask what main domain data or AI workflow (if any) the app handles, and mention they can reply **"use defaults"** if they want a standard protected setup.
+
+Keep it scannable (bulleted, under 180 words). Do NOT propose a blueprint or call tools yet.`,
     );
 
     console.log("[DEBUG] Node: requirementsAgent invoking LLM");
@@ -188,14 +204,17 @@ FORMAT — this is as important as the content:
 - Name real, specific technologies (e.g. "PostgreSQL", "Kafka"), never vague terms like
   "a suitable database".
 
-CONTENT — cover only what applies, each as terse bullets covering ALL GraphView & SchemaView layers:
-- **Architecture**: one line naming the pattern (monolith/microservices/event-driven/agentic).
-- **Data storage & Schemas** (SchemaView): one line per database/redis store — engine + sub-bullets detailing entity tables & key columns (including BetterAuth core tables if authentication is used, and Vector DB collections if AI RAG is used).
-- **Auth & Billing** (GraphView Cluster 1, when auth/payments apply): BetterAuth providers (email/password, OAuth), RBAC/org roles, and Creem.io subscription plans if paid.
-- **WebApp & Client Pages** (GraphView Cluster 1, when UI applies): WebApp zones (public vs protected + zone layouts/sidebars), page routes, Zustand \`state_store\` stores, \`browser_storage\`, custom hooks, and key interactive page actions.
-- **Services, Pipelines & Transforms** (GraphView Cluster 2-3): each Service node, tech stack, 2-4 representative "METHOD /path" endpoints, DB/Redis/Storage refs, and reusable data Transformers.
-- **Messaging & External APIs** (only if needed): Kafka topics + event payloads; external 3rd-party HTTP API calls; inbound webhook verification/handlers (e.g. Stripe/GitHub/Slack) and API-key/token endpoints for external clients (CLI/SDK/extension).
-- **AI Agents** (only if needed): LangGraph workflows, state channels, checkpointer, streaming mode (SSE/WS).
+CONTENT — cover only what applies, each as terse bullets mapped 1-to-1 to Dezign2App's 3 canvases:
+- **Architecture**: one line naming the pattern (monolith/microservices/event-driven/agentic) and security posture (public/unsecured vs protected/hybrid).
+- **SchemaView (Data Storage & Auth Tables)**: one line per database/redis store — engine + sub-bullets detailing entity tables, PK/FK/indexes (noting BetterAuth v1.6 core/org tables and LangGraph checkpointer tables are auto-provisioned when enabled).
+- **GraphView Cluster 1 — WebApp, Pages & Security**:
+  - \`webApp\`: Next.js v16 app, routing/security \`zones\` (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, \`payment-gated\`) + \`protectionMode\` (\`middleware\` or \`server-guard\`) + redirect targets (e.g. \`/login\`).
+  - \`webPage\` & Client State: routes per zone (plus zone \`layout\`s), Zustand \`state_store\`, \`browser_storage\`, and interactive page actions.
+  - \`auth\` (when protected): **BetterAuth v1.6** — providers (email/password, OAuth, magicLink, passkey), global \`rbac\` roles, \`organization\` config (enabled, org-level roles, teams), \`serviceAuthStrategy\`.
+  - \`payments\` (when paid): **Creem** billing mode (\`better_auth_plugin\` vs \`standalone_sdk\`), plans/credits.
+- **GraphView Clusters 2-4 — Services, Pipelines & Transforms**: each Service node, tech stack, 2-4 representative "METHOD /path" endpoints with \`requireAuth\` (default true; explicit false for public) and ownership guards on \`:id\` routes, DB/Redis/Storage refs, and reusable Transformers.
+- **Messaging & External APIs** (only if needed): Kafka topics + event payloads; external 3rd-party HTTP API calls; inbound webhook verification/handlers and API-key/token endpoints for external clients.
+- **LangGraphStudioView** (only if AI applies): multi-step \`graphSteps\` (LLM/router/tool nodes), \`customMiddlewareNodes\`, \`stateChannels\`, checkpointer (\`postgres\`/\`redis\`/\`memory\`), streaming mode (SSE/WS).
 
 CRITICAL: Do NOT include a deployment plan, hosting details, or infrastructure operations in the architecture plan. Focus strictly on software architecture (services, schemas, APIs, brokers).
 

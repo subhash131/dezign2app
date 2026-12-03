@@ -27,6 +27,7 @@ import {
   buildVectorDbRefData,
   buildWebAppData,
   buildWebPageData,
+  planWebAppAndPagesBundle,
   databaseDataSchema,
   dbRefDataSchema,
   emailDataSchema,
@@ -789,5 +790,42 @@ describe("@workspace/canvas builders & effects", () => {
     expect(validateEmailAddressInput("ops@acme.com;;lead@acme.com", { allowMultiple: true }).valid).toBe(false);
     expect(validateEmailAddressInput("; ops@acme.com", { allowMultiple: true }).valid).toBe(false);
     expect(validateEmailAddressInput("ops@acme.com; bad-addr", { allowMultiple: true }).valid).toBe(false);
+  });
+
+  it("plans public and hybrid WebApp + WebPage bundles deterministically without dangling redirects", () => {
+    const publicBundle = planWebAppAndPagesBundle({
+      appName: "Public Docs",
+      securityPosture: "public",
+      pages: [
+        { route: "/", label: "Home" },
+        { route: "/about", label: "About" },
+      ],
+    });
+    expect(publicBundle.securityPosture).toBe("public");
+    expect(publicBundle.webAppData.authMode).toBe("none");
+    expect(publicBundle.webAppData.zones.map((z) => z.id)).toEqual(["public"]);
+    expect(publicBundle.pages.some((p) => p.data.route === "/login")).toBe(false);
+
+    const hybridBundle = planWebAppAndPagesBundle({
+      appName: "SaaS Portal",
+      protectionMode: "server-guard",
+      authNodeId: "auth-1",
+      pages: [
+        { route: "/", label: "Landing", accessType: "public" },
+        { route: "/dashboard", label: "Dashboard", accessType: "private" },
+        { route: "/admin", label: "Admin", accessType: "role-gated", allowedRoles: ["admin"] },
+        { route: "/team", label: "Team", accessType: "org-gated", allowedOrgRoles: ["owner", "admin"] },
+      ],
+    });
+    expect(hybridBundle.securityPosture).toBe("hybrid");
+    expect(hybridBundle.webAppData.authMode).toBe("better_auth");
+    expect(hybridBundle.webAppData.zones.map((z) => z.id)).toEqual(
+      expect.arrayContaining(["public", "private", "roles", "org"]),
+    );
+    const privateZone = hybridBundle.webAppData.zones.find((z) => z.id === "private");
+    expect(privateZone?.protectionMode).toBe("server-guard");
+    // Auto-adds /login so unauthenticated redirect never dangles
+    expect(hybridBundle.pages.some((p) => !p.data.isLayout && p.data.route === "/login")).toBe(true);
+    expect(hybridBundle.pages.some((p) => p.data.isLayout && p.zoneId === "private")).toBe(true);
   });
 });

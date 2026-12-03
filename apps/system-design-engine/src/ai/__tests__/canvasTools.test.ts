@@ -117,6 +117,7 @@ vi.mock("convex/browser", () => {
 import {
   allTools,
   connectGraphNodesTool,
+  designWebAppAndPagesTool,
   inspectCanvasGraphTool,
   manageWebAppZoneTool,
   selectToolsForPlanStatus,
@@ -507,5 +508,64 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(getWebPageActionOutHandle("act_1")).toBe("events-act_1");
     expect(getSectionStateInHandle("sec_1", "st_1")).toBe("section-state-in-sec_1-st_1");
     expect(WEB_PAGE_IN_HANDLE).toBe("page-in");
+  });
+
+  it("coordinates WebApp, zones, layouts, and deduplicated WebPages via design_web_app_and_pages", async () => {
+    const publicRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Marketing Site",
+          securityPosture: "public",
+          pages: [
+            { route: "/", label: "Landing", accessType: "public" },
+            { route: "/pricing", label: "Pricing", accessType: "public" },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(publicRes.ok).toBe(true);
+    expect(publicRes.securityPosture).toBe("public");
+    expect((publicRes.zones as Array<{ id: string }>).map((z) => z.id)).toEqual(["public"]);
+    const webAppId = String(publicRes.webAppNodeId);
+
+    // Upgrade same WebApp to hybrid protected app with server-guard and auto-wired AuthNode
+    const authRes = parseToolResult(
+      await upsertAuthNodeTool.invoke(
+        { label: "BetterAuth", autoProvisionAuthTables: false },
+        RUN_CONFIG,
+      ),
+    );
+    const authId = String(authRes.nodeId);
+
+    const hybridRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          appName: "Marketing Site",
+          securityPosture: "hybrid",
+          protectionMode: "server-guard",
+          authNodeId: authId,
+          pages: [
+            { route: "/", label: "Landing", accessType: "public" },
+            { route: "/pricing", label: "Pricing", accessType: "public" },
+            { route: "/dashboard", label: "Dashboard", accessType: "private" },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(hybridRes.ok).toBe(true);
+    expect(hybridRes.securityPosture).toBe("hybrid");
+    const routes = (hybridRes.pages as Array<{ route?: string; isLayout: boolean }>)
+      .filter((p) => !p.isLayout)
+      .map((p) => p.route);
+    expect(routes).toEqual(expect.arrayContaining(["/", "/pricing", "/login", "/dashboard"]));
+
+    // Auth -> WebApp edge auto-wired
+    const authEdge = Array.from(mockStore.edges.values()).find(
+      (e) => e.source === authId && e.target === webAppId && e.sourceHandle === AUTH_OUT_HANDLE,
+    );
+    expect(authEdge).toBeDefined();
   });
 });

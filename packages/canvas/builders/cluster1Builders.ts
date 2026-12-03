@@ -10,7 +10,7 @@ import {
 } from "../constants/email";
 import { getWebAppZoneHandleId } from "../handles";
 import { generateCanvasId, toFolderName } from "../naming";
-import { parseRouteWithQueryParams } from "../utils";
+import { normalizePageRoute, parseRouteWithQueryParams } from "../utils";
 import type { AuthNodeData } from "../schemas/nodes/auth";
 import type { ConditionNode } from "../types/auth";
 import type { NodeLike } from "./types";
@@ -755,5 +755,269 @@ export function buildHookRefData(input: {
     ...(input.targetWebAppId ? { targetWebAppId: input.targetWebAppId } : {}),
     ...(input.targetPageId ? { targetPageId: input.targetPageId } : {}),
     ...(input.targetPageIds ? { targetPageIds: input.targetPageIds } : {}),
+  };
+}
+
+export interface DesignWebAppPageSpec {
+  route: string;
+  label: string;
+  description?: string;
+  zoneId?: string;
+  accessType?: "public" | "private" | "role-gated" | "payment-gated" | "org-gated";
+  allowedRoles?: string[];
+  allowedOrgRoles?: string[];
+  requiredPlans?: string[];
+  renderMode?: "server" | "client";
+  uiPrompt?: string;
+}
+
+export interface PlanWebAppAndPagesInput {
+  appName: string;
+  description?: string;
+  appSlug?: string;
+  port?: number | string;
+  securityPosture?: "public" | "protected" | "hybrid";
+  protectionMode?: "middleware" | "server-guard";
+  defaultLoginRoute?: string;
+  authNodeId?: string;
+  includeZoneLayouts?: boolean;
+  zones?: BuildWebAppZoneInput[];
+  pages: DesignWebAppPageSpec[];
+  existingNodes?: readonly NodeLike[];
+}
+
+export interface PlannedWebPageEntry {
+  zoneId: string;
+  zoneHandleId: string;
+  data: ReturnType<typeof buildWebPageData>;
+}
+
+/**
+ * Deterministically plans a Next.js WebApp node, its routing/security zones,
+ * zone layouts, and normalized WebPage definitions with zero dangling login redirects.
+ */
+export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
+  securityPosture: "public" | "protected" | "hybrid";
+  webAppData: ReturnType<typeof buildWebAppData>;
+  pages: PlannedWebPageEntry[];
+} {
+  const protectionMode = input.protectionMode || "middleware";
+  const loginRoute = normalizePageRoute(input.defaultLoginRoute || "/login");
+
+  const rawPages = input.pages.length > 0
+    ? input.pages
+    : [{ route: "/", label: "Home", accessType: "public" as const }];
+
+  const hasProtectedPages = rawPages.some(
+    (p) => p.accessType !== undefined && p.accessType !== "public",
+  );
+  const hasPublicPages = rawPages.some(
+    (p) => p.accessType === undefined || p.accessType === "public",
+  );
+
+  const securityPosture: "public" | "protected" | "hybrid" =
+    input.securityPosture ||
+    (hasProtectedPages && hasPublicPages
+      ? "hybrid"
+      : hasProtectedPages || Boolean(input.authNodeId)
+        ? "protected"
+        : "public");
+
+  const dedupedPages: DesignWebAppPageSpec[] = [];
+  const seenRoutes = new Set<string>();
+  for (const page of rawPages) {
+    const normalizedRoute = normalizePageRoute(page.route || "/");
+    if (seenRoutes.has(normalizedRoute)) continue;
+    seenRoutes.add(normalizedRoute);
+    dedupedPages.push({
+      ...page,
+      route: normalizedRoute,
+      accessType:
+        securityPosture === "public" ? "public" : (page.accessType || "public"),
+    });
+  }
+
+  // Ensure unauthenticated redirect target exists for protected/hybrid apps
+  if (securityPosture !== "public" && !seenRoutes.has(loginRoute)) {
+    seenRoutes.add(loginRoute);
+    dedupedPages.push({
+      route: loginRoute,
+      label: "Login",
+      accessType: "public",
+      zoneId: "public",
+      description: "Authentication sign-in page",
+    });
+  }
+
+  const defaultZoneForAccess = (
+    access: DesignWebAppPageSpec["accessType"],
+  ): string => {
+    switch (access) {
+      case "role-gated":
+        return "roles";
+      case "org-gated":
+        return "org";
+      case "payment-gated":
+        return "billing";
+      case "private":
+        return "private";
+      default:
+        return "public";
+    }
+  };
+
+  let zoneInputs: BuildWebAppZoneInput[];
+  if (input.zones && input.zones.length > 0) {
+    zoneInputs = input.zones;
+  } else if (securityPosture === "public") {
+    zoneInputs = [
+      {
+        id: "public",
+        name: "Public Routes",
+        handleId: "public-in",
+        accessType: "public",
+      },
+    ];
+  } else {
+    const zoneMap = new Map<string, BuildWebAppZoneInput>();
+    zoneMap.set("public", {
+      id: "public",
+      name: "Public Routes",
+      handleId: "public-in",
+      accessType: "public",
+    });
+
+    const addProtectedZone = (id: string, name: string) => {
+      if (zoneMap.has(id)) return;
+      zoneMap.set(id, {
+        id,
+        name,
+        handleId: getWebAppZoneHandleId(id),
+        accessType: "protected",
+        protectionMode,
+        rule: {
+          id: `rule-${id}`,
+          scope: "zone",
+          redirects: { unauthenticated: loginRoute },
+        },
+      });
+    };
+
+    for (const page of dedupedPages) {
+      if (page.accessType === "public" && !page.zoneId) continue;
+      const zId = page.zoneId || defaultZoneForAccess(page.accessType);
+      if (zId === "public") continue;
+      const zName =
+        zId === "roles"
+          ? "Role-Gated Routes"
+          : zId === "org"
+            ? "Organization Routes"
+            : zId === "billing"
+              ? "Paid Plan Routes"
+              : "Protected Routes";
+      addProtectedZone(zId, zName);
+    }
+
+    if (zoneMap.size === 1) {
+      addProtectedZone("private", "Protected Routes");
+    }
+    zoneInputs = Array.from(zoneMap.values());
+  }
+
+  const webAppData = buildWebAppData({
+    label: input.appName,
+    description: input.description,
+    appSlug: input.appSlug,
+    port: input.port,
+    authNodeId: securityPosture === "public" ? undefined : input.authNodeId,
+    authMode:
+      securityPosture === "public"
+        ? "none"
+        : input.authNodeId
+          ? "better_auth"
+          : "connected_auth_node",
+    defaultLoginRoute: loginRoute,
+    skipDefaultPages: true,
+    zones: zoneInputs,
+    existingNodes: input.existingNodes,
+  });
+
+  const validZoneIds = new Set(webAppData.zones.map((z) => z.id));
+  const shouldIncludeLayouts =
+    input.includeZoneLayouts ?? dedupedPages.length >= 2;
+  const pagesByZone = new Map<string, DesignWebAppPageSpec[]>();
+
+  for (const page of dedupedPages) {
+    const requestedZone = page.zoneId || defaultZoneForAccess(page.accessType);
+    const resolvedZoneId = validZoneIds.has(requestedZone)
+      ? requestedZone
+      : page.accessType && page.accessType !== "public"
+        ? webAppData.zones.find((z) => z.accessType === "protected")?.id || "public"
+        : "public";
+    const list = pagesByZone.get(resolvedZoneId) || [];
+    list.push(page);
+    pagesByZone.set(resolvedZoneId, list);
+  }
+
+  const plannedPages: PlannedWebPageEntry[] = [];
+  for (const zone of webAppData.zones) {
+    const zonePages = pagesByZone.get(zone.id) || [];
+    if (zonePages.length === 0) continue;
+
+    const zoneHandleId = zone.handleId || getWebAppZoneHandleId(zone.id);
+    let stackOrder = 0;
+
+    if (shouldIncludeLayouts) {
+      plannedPages.push({
+        zoneId: zone.id,
+        zoneHandleId,
+        data: buildWebPageData({
+          label: "layout",
+          isLayout: true,
+          zoneId: zone.id,
+          accessType: zone.accessType === "protected" ? "private" : "public",
+          requireAuth: zone.accessType === "protected",
+          authNodeId: securityPosture === "public" ? undefined : input.authNodeId,
+          appSlug: webAppData.appSlug,
+          layoutSidebarInitialized: zone.accessType === "protected",
+          layoutTopbarInitialized: true,
+          stackOrder: stackOrder++,
+        }),
+      });
+    }
+
+    for (const p of zonePages) {
+      const accessType =
+        securityPosture === "public" ? "public" : p.accessType || "public";
+      plannedPages.push({
+        zoneId: zone.id,
+        zoneHandleId,
+        data: buildWebPageData({
+          label: p.label,
+          route: p.route,
+          description: p.description,
+          zoneId: zone.id,
+          accessType,
+          requireAuth: accessType !== "public",
+          allowedRoles: p.allowedRoles,
+          allowedOrgRoles: p.allowedOrgRoles,
+          requiredPlans: p.requiredPlans,
+          authNodeId:
+            accessType !== "public" && securityPosture !== "public"
+              ? input.authNodeId
+              : undefined,
+          appSlug: webAppData.appSlug,
+          renderMode: p.renderMode,
+          uiPrompt: p.uiPrompt,
+          stackOrder: stackOrder++,
+        }),
+      });
+    }
+  }
+
+  return {
+    securityPosture,
+    webAppData,
+    pages: plannedPages,
   };
 }

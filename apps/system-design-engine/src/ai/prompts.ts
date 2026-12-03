@@ -54,10 +54,9 @@ DO NOT build \`webApp\`, \`webPage\`, \`auth\`, \`service\`, or \`db_ref\` nodes
 SchemaView foundations already exist. Now create ALL GraphView nodes and rich sub-configs:
 - **Cluster 1 (Auth, Payments, WebApp, Pages, State)**:
   1. \`upsert_auth_node\` (BetterAuth v1.6, email/OAuth/RBAC/org), \`upsert_payments_node\` (Creem plans, if billing needed), and \`upsert_email_node\` (Resend outbound, incoming mails & mailbox, if email/mailbox needed).
-  2. \`upsert_web_app\` (Next.js v16 app, unique port >= 3000, routing/security \`zones\` \`public\` + \`protected\` with \`protectionMode\` & \`redirects\`).
-  3. \`upsert_web_page\` for each route (e.g. \`/\`, \`/login\`, \`/dashboard\`) AND 1 zone layout page (\`isLayout: true\`, \`label: "layout"\`) per zone when shared navigation applies. Always pass \`webAppNodeId\` + \`zoneId\`.
-  4. \`upsert_web_page_section\` for EVERY page: include \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` with \`actionSteps[]\` (\`{ type: "api_call", method, route }\`) explicitly documenting which backend endpoints each page hits!
-  5. \`upsert_state_store\`, \`upsert_browser_storage\`, \`upsert_custom_hook\`, and \`upsert_page_ref\` where needed.
+  2. Prefer \`design_web_app_and_pages\` to create/update the Next.js v16 \`webApp\`, security \`zones\` (\`public\`, \`private\`, \`roles\`, \`org\`, \`billing\` with \`protectionMode\`: \`middleware\` | \`server-guard\`), zone layouts, and deduplicated \`webPage\` routes + zone wiring in a single deterministic call (use \`upsert_web_app\` / \`upsert_web_page\` only for targeted single-item tweaks).
+  3. \`upsert_web_page_section\` for interactive pages: include \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` with \`actionSteps[]\` (\`{ type: "api_call", method, route }\`) explicitly documenting which backend endpoints each page hits!
+  4. \`upsert_state_store\`, \`upsert_browser_storage\`, \`upsert_custom_hook\`, and \`upsert_page_ref\` where needed.
 - **Clusters 2-5 (Servers, Endpoints w/ Pseudo Code, Data Refs, Messaging, AI Agents)**:
   1. \`upsert_service\` for each backend server, then call \`upsert_service_endpoint\` for EVERY endpoint it exposes. For every endpoint, populate \`requestBodyFields\`, \`responseBodyFields\`, \`summary\`, \`businessLogic\` (clear step-by-step pseudo-code of auth check, validation, DB/cache ops, side effects, and return), AND structured \`pipelineSteps[]\`.
   2. \`upsert_db_ref\` (projecting SchemaView entities), \`upsert_redis_cache_ref\`, \`upsert_vector_db_ref\`, \`upsert_storage_and_op_ref\`.

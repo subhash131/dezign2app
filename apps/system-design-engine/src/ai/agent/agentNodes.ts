@@ -29,7 +29,7 @@ import {
 import { sanitizeMessages } from "./utils";
 import { SupportedChatModel } from "../llmFactory";
 
-function auditCanvasInvariants(
+export function auditCanvasInvariants(
   snapshot: Awaited<ReturnType<typeof fetchCanvasElements>>,
 ): string[] {
   const { nodes, edges } = snapshotToCanvasRecords(snapshot);
@@ -53,7 +53,12 @@ function auditCanvasInvariants(
   // 2. Check WebApp protected zones without AuthNode
   for (const app of nodes.filter((n) => n.type === "webApp")) {
     const zones =
-      (app.data?.zones as Array<{ id: string; accessType: string }> | undefined) || [];
+      (app.data?.zones as Array<{
+        id: string;
+        handleId?: string;
+        accessType: string;
+        rule?: { redirects?: Record<string, string> };
+      }> | undefined) || [];
     const hasProtectedZone = zones.some((z) => z.accessType === "protected");
     const hasAuthEdge = edges.some(
       (e) =>
@@ -64,6 +69,62 @@ function auditCanvasInvariants(
       warnings.push(
         `WebApp "${app.id}" has protected zones but no connected \`auth\` node (\`auth-out\` -> \`auth-in\`).`,
       );
+    }
+
+    // 2b. Check dangling zone redirect routes (e.g. unauthenticated -> /login without a /login WebPage)
+    const appPageIds = new Set(
+      edges
+        .filter((e) => e.source === app.id && nodes.find((n) => n.id === e.target)?.type === "webPage")
+        .map((e) => e.target),
+    );
+    const appPages = nodes.filter((n) => n.type === "webPage" && appPageIds.has(n.id));
+    const definedRoutes = new Set(
+      appPages
+        .filter((p) => !p.data?.isLayout)
+        .map((p) => String(p.data?.route || p.data?.path || "").trim())
+        .filter(Boolean),
+    );
+
+    for (const z of zones) {
+      const redirects = z.rule?.redirects;
+      if (redirects && typeof redirects === "object") {
+        for (const targetRoute of Object.values(redirects)) {
+          if (typeof targetRoute === "string" && targetRoute.startsWith("/")) {
+            const exists =
+              definedRoutes.has(targetRoute.trim()) ||
+              Array.from(definedRoutes).some((def) => {
+                if (def.includes("[") && def.includes("]")) {
+                  return targetRoute.trim().startsWith(def.split("[")[0] || "");
+                }
+                return false;
+              });
+            if (!exists) {
+              warnings.push(
+                `WebApp "${app.id}" zone "${z.id}" redirects to "${targetRoute}", but no WebPage defines route "${targetRoute}".`,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 2c. Check zone accessType vs connected WebPage accessType consistency
+    const zoneByHandle = new Map(
+      zones.map((z) => [z.handleId || `${z.id}-in`, z]),
+    );
+    for (const edge of edges) {
+      if (edge.source !== app.id) continue;
+      const page = appPages.find((p) => p.id === edge.target);
+      if (!page || page.data?.isLayout) continue;
+      const zone = zoneByHandle.get(edge.sourceHandle || "");
+      if (!zone) continue;
+      const pageAccess = String(page.data?.accessType || "public");
+      const pageProtected = Boolean(page.data?.requireAuth) || pageAccess !== "public";
+      if (pageProtected && zone.accessType === "public") {
+        warnings.push(
+          `Protected WebPage "${page.id}" (${page.data?.route || page.data?.label}) is wired to public zone "${zone.id}"; wire it to a protected zone handle instead.`,
+        );
+      }
     }
   }
 
@@ -229,6 +290,39 @@ ${conversationContext}`,
       }
     }
 
+    const isUiDesignTrigger = /^Propose the (complete|incremental Phase \d+) architecture design plan/i.test(
+      userText,
+    );
+    const hasDummyOrEmptySpecs =
+      existing.functional.length === 0 ||
+      existing.functional.every((f) =>
+        /architecture defined via approved design specification/i.test(f),
+      );
+    const hasExplicitDefaultsCommand =
+      /\b(use defaults|use sensible defaults|you decide|default setup|just build|skip questions)\b/i.test(
+        userText,
+      );
+    const hasPriorAssistantQuestions = state.messages.some(
+      (m) => m.type === "ai" && typeof m.content === "string" && m.content.includes("?"),
+    );
+
+    // If requirements aren't confirmed yet and no prior discovery Q&A happened (and user didn't
+    // explicitly say "use defaults" or specify concrete pages + auth posture), keep in discovery.
+    if (
+      existing.status !== "confirmed" &&
+      readyForRequirementsSync &&
+      !hasPriorAssistantQuestions &&
+      !hasExplicitDefaultsCommand
+    ) {
+      const mentionsSecurityAndPages =
+        /\b(public|unsecured|protected|private|login|auth|better\s*auth|rbac|org)\b/i.test(
+          userText,
+        ) && userText.length > 60;
+      if (!mentionsSecurityAndPages) {
+        readyForRequirementsSync = false;
+      }
+    }
+
     const update: Partial<typeof GraphAnnotation.State> = {
       intent,
       readyForRequirementsSync,
@@ -236,6 +330,21 @@ ${conversationContext}`,
     };
 
     if (
+      plan.status === "none" &&
+      existing.status === "confirmed" &&
+      hasDummyOrEmptySpecs &&
+      !isUiDesignTrigger &&
+      !hasExplicitDefaultsCommand
+    ) {
+      update.requirements = {
+        ...existing,
+        functional: existing.functional.filter(
+          (f) => !/architecture defined via approved design specification/i.test(f),
+        ),
+        status: "pending",
+      };
+      update.readyForRequirementsSync = false;
+    } else if (
       affectsRequirements &&
       planDecision !== "approve" &&
       existing.status === "confirmed"
@@ -406,20 +515,40 @@ ${recentToolMsgs.map((m) => m.content).join("\n")}${stageClosingInstruction}`,
     ).length;
     const allowMoreToolCalls = aiMessagesWithToolsCount < 3;
 
-    const model = allowMoreToolCalls ? bindStageModel(plan.status) : llm;
-    const systemMsg = new SystemMessage(
-      systemPromptTemplate(
-        currentCanvasState,
-        state.requirements,
-        plan,
-        state.phase,
-        state.priorPhasesContext,
-      ),
-    );
-    const response = (await model.invoke(
-      [systemMsg, ...state.messages, reflectionPrompt],
-      config,
-    )) as AIMessage;
+    let response: AIMessage;
+    if (allowMoreToolCalls) {
+      const model = bindStageModel(plan.status);
+      const systemMsg = new SystemMessage(
+        systemPromptTemplate(
+          currentCanvasState,
+          state.requirements,
+          plan,
+          state.phase,
+          state.priorPhasesContext,
+        ),
+      );
+      response = (await model.invoke(
+        [systemMsg, ...state.messages, reflectionPrompt],
+        config,
+      )) as AIMessage;
+    } else {
+      // Never pass tool-calling directives or raw tool_calls history when tools are unbound;
+      // doing so triggers `400 Tool choice is none, but model called a tool`.
+      const closingSystemMsg = new SystemMessage(
+        `You are a concise Dezign2App system architecture assistant summarizing the completed tool pass.
+Do NOT call or emit any tools. Base your summary strictly on the Current Canvas State below, highlight any remaining structural warnings, and tell the user what to review or confirm next.${stageClosingInstruction}
+
+Current Canvas State:
+${currentCanvasState}${auditBlock}`,
+      );
+      const closingHumanMsg = new HumanMessage(
+        `Summarize what was just built or updated for the current stage and ask the user how they would like to proceed.`,
+      );
+      response = (await llm.invoke(
+        [closingSystemMsg, ...sanitizeMessages(state.messages), closingHumanMsg],
+        config,
+      )) as AIMessage;
+    }
 
     const update: {
       messages: BaseMessage[];
