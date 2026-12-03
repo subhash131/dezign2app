@@ -1,11 +1,12 @@
 import { pageRouteToFolderPath } from "@workspace/canvas";
 
-export function labelToSlug(label: string, index: number): string {
-  const clean = label.trim().toLowerCase();
+export function labelToSlug(label: string = "", index: number = 0): string {
+  const safeLabel = typeof label === "string" ? label : "";
+  const clean = safeLabel.trim().toLowerCase();
   if (clean === "/" || clean === "home" || clean === "index") {
     return "home";
   }
-  const folder = pageRouteToFolderPath(label);
+  const folder = pageRouteToFolderPath(safeLabel);
   if (folder) {
     return folder;
   }

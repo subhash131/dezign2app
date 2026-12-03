@@ -73,8 +73,9 @@ export function assembleRoot(params: RootAssemblyParams): CompiledFile[] {
   // ── step 7 | root tsconfig.json ──────────────────────────────────────────
   // Filter paths to only those that actually have a tsconfig.json file
   // (avoids adding broken references for packages that didn't emit one).
+  const fileSet = new Set(files.map((f) => f.filename));
   const rootReferences = Array.from(new Set(rawRootPaths))
-    .filter((p) => files.some((f) => f.filename === `${p}/tsconfig.json`))
+    .filter((p) => fileSet.has(`${p}/tsconfig.json`))
     .map((p) => ({ path: p }));
 
   const rootTsconfig = JSON.stringify(

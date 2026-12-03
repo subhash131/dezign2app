@@ -25,9 +25,10 @@ export function generateServiceRouteTypes(
   endpoints: (Endpoint & { nodeId: string })[] = [],
   servicesInfo?: ServiceInfo[],
   edges: BackendEdge[] = [],
-): { files: CompiledFile[]; barrelExports: string[] } {
+): { files: CompiledFile[]; barrelExports: string[]; referencedEntities: Set<string> } {
   const files: CompiledFile[] = [];
   const barrelExports: string[] = [];
+  const referencedEntities = new Set<string>();
 
   const endpointNodes = nodes.filter(
     (n) =>
@@ -181,6 +182,7 @@ export function generateServiceRouteTypes(
           responseResInfo.entityImports.size > 0
             ? `import type { ${Array.from(responseResInfo.entityImports).join(", ")} } from "../entities";\n`
             : "";
+        responseResInfo.entityImports.forEach((ent) => referencedEntities.add(ent));
 
         let singleRouteCode = `import { z } from "zod";\n${entityImportStatement}\n`;
         singleRouteCode += `/**\n * ${ep.type || "GET"} ${ep.name || "/"}\n * Service: ${rawServiceName}\n * ${ep.summary || "Route Schema"}\n */\n`;
@@ -273,5 +275,5 @@ export function generateServiceRouteTypes(
     }
   });
 
-  return { files, barrelExports };
+  return { files, barrelExports, referencedEntities };
 }

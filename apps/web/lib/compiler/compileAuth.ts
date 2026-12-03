@@ -21,66 +21,6 @@ export interface CompiledAuthResult {
 }
 
 /**
- * Resolves database nodes connected to an Auth node via graph edges
- */
-export function resolveConnectedDbNodes(
-  authNode: BackendNode,
-  allNodes: BackendNode[] = [],
-  allEdges: BackendEdge[] = []
-): BackendNode[] {
-  const connectedNodeIds = new Set<string>();
-
-  allEdges.forEach((edge) => {
-    if (edge.source === authNode.id) {
-      connectedNodeIds.add(edge.target);
-    } else if (edge.target === authNode.id) {
-      connectedNodeIds.add(edge.source);
-    }
-  });
-
-  const connectedDbNodes = allNodes.filter((n) => {
-    if (!connectedNodeIds.has(n.id)) return false;
-    const t = String(n.type).toLowerCase();
-    return t === "entity" || t === "db_ref" || t === "db" || t === "database";
-  });
-
-  if (connectedDbNodes.length > 0) {
-    return connectedDbNodes;
-  }
-
-  // Fallback: Return all DB nodes in canvas if available
-  return allNodes.filter((n) => {
-    const t = String(n.type).toLowerCase();
-    return t === "entity" || t === "db_ref" || t === "db" || t === "database";
-  });
-}
-
-/**
- * Resolves accessible target nodes (web apps, pages, services) protected by or connected to an Auth node
- */
-export function resolveAccessibleNodes(
-  authNode: BackendNode,
-  allNodes: BackendNode[] = [],
-  allEdges: BackendEdge[] = []
-): BackendNode[] {
-  const accessibleNodeIds = new Set<string>();
-
-  allEdges.forEach((edge) => {
-    if (edge.source === authNode.id) {
-      accessibleNodeIds.add(edge.target);
-    } else if (edge.target === authNode.id) {
-      accessibleNodeIds.add(edge.source);
-    }
-  });
-
-  return allNodes.filter((n) => {
-    if (!accessibleNodeIds.has(n.id)) return false;
-    const t = String(n.type).toLowerCase();
-    return t === "webclient" || t === "webapp" || t === "service" || Boolean(n.data?.isWebClient);
-  });
-}
-
-/**
  * Compiles a Canvas Auth Node into code based on the selected framework type (e.g. better_auth) and version (e.g. v1.6).
  * Auth is compiled as an integrated monorepo security component (Better Auth configuration, Next.js handler,
  * client SDK, FastAPI middleware, and environment variables) rather than an independent standalone app.

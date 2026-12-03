@@ -79,13 +79,29 @@ export function buildWebAppMap(
     });
   });
 
+  // Index WebApps and edges for O(1) lookup per WebPage
+  const webAppById = new Map<string, BackendNode>();
+  webAppNodes.forEach((n) => webAppById.set(n.id, n));
+  const edgesByNodeId = new Map<string, BackendEdge[]>();
+  edges.forEach((e) => {
+    let sList = edgesByNodeId.get(e.source);
+    if (!sList) edgesByNodeId.set(e.source, (sList = []));
+    sList.push(e);
+    if (e.target !== e.source) {
+      let tList = edgesByNodeId.get(e.target);
+      if (!tList) edgesByNodeId.set(e.target, (tList = []));
+      tList.push(e);
+    }
+  });
+
   // ── 2. Route each WebPage node into its WebApp bucket ────────────────────
   webPageNodes.forEach((pageNode) => {
+    const pageEdges = edgesByNodeId.get(pageNode.id) || [];
     // Find the edge that connects this page to any WebApp node (either direction)
-    const edgeToApp = edges.find(
+    const edgeToApp = pageEdges.find(
       (e) =>
-        (e.source === pageNode.id && webAppNodes.some((appNode) => appNode.id === e.target)) ||
-        (e.target === pageNode.id && webAppNodes.some((appNode) => appNode.id === e.source)),
+        (e.source === pageNode.id && webAppById.has(e.target)) ||
+        (e.target === pageNode.id && webAppById.has(e.source)),
     );
 
     let targetAppSlug: string | undefined;
@@ -102,7 +118,7 @@ export function buildWebAppMap(
       // Resolve the target WebApp node id
       const targetAppId =
         edgeToApp.source === pageNode.id ? edgeToApp.target : edgeToApp.source;
-      const targetAppNode = webAppNodes.find((n) => n.id === targetAppId);
+      const targetAppNode = webAppById.get(targetAppId);
 
       if (targetAppNode) {
         // Resolve the canonical slug that was registered in step 1

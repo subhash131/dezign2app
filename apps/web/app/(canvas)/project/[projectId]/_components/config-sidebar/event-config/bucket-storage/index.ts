@@ -4,7 +4,6 @@ export * from "./snippetUtils";
 export * from "./BucketStatusBar";
 export * from "./BucketTierSection";
 export * from "./BucketConnectionSection";
-export * from "./StorageProviderSection";
 export * from "./AccessPolicySection";
 export * from "./BucketOperationsSection";
 export * from "./CorsConfigSection";

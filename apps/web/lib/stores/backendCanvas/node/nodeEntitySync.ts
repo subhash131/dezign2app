@@ -235,9 +235,34 @@ export function resolveCascadeDeletedNodeIds(
 
   if (allIdsSet.size === 0) return [];
 
+  const nodeById = new Map<string, BackendNode>();
+  for (const n of nodes) {
+    if (n?.id) nodeById.set(n.id, n);
+  }
+  const edgesByNodeId = new Map<string, BackendEdge[]>();
+  for (const e of edges) {
+    if (!e) continue;
+    let sList = edgesByNodeId.get(e.source);
+    if (!sList) edgesByNodeId.set(e.source, (sList = []));
+    sList.push(e);
+    if (e.target !== e.source) {
+      let tList = edgesByNodeId.get(e.target);
+      if (!tList) edgesByNodeId.set(e.target, (tList = []));
+      tList.push(e);
+    }
+  }
+
   let addedNew = true;
   while (addedNew) {
     addedNew = false;
+    const deletedEntityIds: string[] = [];
+    for (const deletedId of allIdsSet) {
+      const target = nodeById.get(deletedId);
+      if (target && (target.type === "entity" || target.type === "redis_schema")) {
+        deletedEntityIds.push(deletedId);
+      }
+    }
+
     for (const node of nodes) {
       if (!node || allIdsSet.has(node.id)) continue;
 
@@ -277,23 +302,16 @@ export function resolveCascadeDeletedNodeIds(
 
       // 3. Associated TypesNode derived from any deleted entity / redis_schema node
       if (node.type === "types") {
-        const deletedEntityIds = Array.from(allIdsSet).filter((deletedId) => {
-          const target = nodes.find((n) => n.id === deletedId);
-          return (
-            target &&
-            (target.type === "entity" || target.type === "redis_schema")
-          );
-        });
-
         const isConsolidated =
           node.id === "types-entity-schemas" ||
           Boolean(node.data?.isEntitySchemas) ||
           node.data?.label === "Entity Types";
 
         if (!isConsolidated) {
+          const nodeEdges = edgesByNodeId.get(node.id) || [];
           let isDerivedFromDeletedEntity = false;
           for (const deletedId of deletedEntityIds) {
-            if (isNodeDerivedFromEntity(node, deletedId, edges)) {
+            if (isNodeDerivedFromEntity(node, deletedId, nodeEdges)) {
               isDerivedFromDeletedEntity = true;
               break;
             }
@@ -850,13 +868,13 @@ export function syncEntityRenameReferences(
     }
     let colsChanged = false;
     const newCols = node.data.columns.map((col) => {
-      if (col.references?.table === oldLabel) {
+      if (col.references?.table === oldLabel || col.references?.table === oldTable) {
         colsChanged = true;
         return {
           ...col,
           references: {
             ...col.references,
-            table: newLabel,
+            table: col.references.table === oldTable ? toTableName(newLabel) : newLabel,
           },
         };
       }

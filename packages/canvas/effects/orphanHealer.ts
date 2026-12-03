@@ -125,11 +125,12 @@ export function findAndRemoveOrphanedGraphEdges<
       (edge.targetHandle.startsWith("setter-in-") ||
         edge.targetHandle.startsWith("append-in-") ||
         edge.targetHandle.startsWith("pop-in-") ||
-        edge.targetHandle.startsWith("mutate-in-"))
+        edge.targetHandle.startsWith("mutate-in-") ||
+        edge.targetHandle.startsWith("store-action-in-"))
     ) {
       if (targetNode.type === "state_store") {
         const fieldOrActId = edge.targetHandle.replace(
-          /^(?:setter-in-left-|setter-in-|append-in-left-|append-in-|pop-in-left-|pop-in-|mutate-in-left-|mutate-in-)/,
+          /^(?:setter-in-left-|setter-in-|append-in-left-|append-in-|pop-in-left-|pop-in-|mutate-in-left-|mutate-in-|store-action-in-left-|store-action-in-)/,
           "",
         );
         const fields = targetNode.data?.fields || [];
@@ -159,13 +160,13 @@ export function findAndRemoveOrphanedGraphEdges<
     // 6. Inbound action handles on WebPage
     if (
       edge.targetHandle &&
-      /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|webrtc-in-)/.test(
+      /^(?:event-in-|action-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|ws-in-|webrtc-in-)/.test(
         edge.targetHandle,
       )
     ) {
       if (targetNode.type === "webPage") {
         const actionId = edge.targetHandle.replace(
-          /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|webrtc-in-)/,
+          /^(?:event-in-|action-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|ws-in-|webrtc-in-)/,
           "",
         );
         const sections = targetNode.data?.sections || [];

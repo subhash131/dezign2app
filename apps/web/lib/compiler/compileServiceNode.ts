@@ -21,6 +21,259 @@ import { resolvePipelineDbSteps } from "./resolveDbStepRefs";
  * Determines whether a service node is actively configured to use WebSocket connections.
  * Inspects endpoint pipeline steps, event pipeline steps, and connected WebPage nodes.
  */
+function hasWebSocketStep(steps: PipelineStep[] | undefined): boolean {
+  if (!steps || !Array.isArray(steps)) return false;
+  for (const step of steps) {
+    if (step.enabled === false) continue;
+    if (step.type === "push_to_client") {
+      const proto = String(step.clientDeliveryProtocol || "SSE").toUpperCase();
+      if (proto === "WEBSOCKET" || proto === "WS" || proto === "WEBRTC") {
+        return true;
+      }
+    }
+    if (step.type === "langgraph_invoke") {
+      const streamProto = String(step.langGraphStreamingProtocol || "").toLowerCase();
+      if (streamProto === "websocket" || streamProto === "ws") {
+        return true;
+      }
+    }
+    if (hasWebSocketStep(step.thenSteps)) return true;
+    if (hasWebSocketStep(step.elseSteps)) return true;
+    if (hasWebSocketStep(step.trySteps)) return true;
+    if (hasWebSocketStep(step.catchSteps)) return true;
+    if (hasWebSocketStep(step.loopBody)) return true;
+    if (hasWebSocketStep(step.cacheMissSteps)) return true;
+    if (step.switchCases && step.switchCases.some((c) => hasWebSocketStep(c.steps))) return true;
+    if (hasWebSocketStep(step.switchDefault)) return true;
+    if (step.parallelBranches && step.parallelBranches.some((b) => hasWebSocketStep(b.steps))) return true;
+  }
+  return false;
+}
+
+function normalizeServiceNode(node: BackendNode, isConnectedToWs: boolean): BackendNode {
+  const nodeData = node.data;
+  const serverSection = nodeData?.server || nodeData?.serverConfig;
+  const port = String(nodeData?.port ?? serverSection?.port ?? "8080").trim() || "8080";
+  const interServiceProtocol: InterServiceProtocol =
+    (nodeData?.interServiceProtocol || serverSection?.interServiceProtocol) === INTER_SERVICE_PROTOCOL_GRPC
+      ? INTER_SERVICE_PROTOCOL_GRPC
+      : INTER_SERVICE_PROTOCOL_HTTP;
+  const explicitGrpcPort = nodeData?.grpcPort ?? serverSection?.grpcPort;
+  const grpcPort =
+    explicitGrpcPort !== undefined && explicitGrpcPort !== null && String(explicitGrpcPort).trim() !== ""
+      ? String(explicitGrpcPort).trim()
+      : interServiceProtocol === INTER_SERVICE_PROTOCOL_GRPC
+        ? "50051"
+        : undefined;
+  const cors =
+    nodeData?.cors !== undefined
+      ? Boolean(nodeData.cors)
+      : serverSection?.cors !== undefined
+        ? Boolean(serverSection.cors)
+        : true;
+  const corsOrigins = String(nodeData?.corsOrigins ?? serverSection?.corsOrigins ?? "*").trim() || "*";
+  const rateLimit = String(nodeData?.rateLimit ?? serverSection?.rateLimit ?? "").trim();
+  const rawDeps = nodeData?.customDependencies;
+  const cleanedCustomDeps =
+    !isConnectedToWs && Array.isArray(rawDeps)
+      ? rawDeps.filter((dep) => dep && dep.name !== "ws" && dep.name !== "@types/ws")
+      : rawDeps;
+
+  return {
+    ...node,
+    data: {
+      ...node.data,
+      port,
+      ...(grpcPort ? { grpcPort } : {}),
+      cors,
+      corsOrigins,
+      rateLimit: rateLimit || undefined,
+      interServiceProtocol,
+      ...(!isConnectedToWs ? { enableWebSocket: false } : {}),
+      ...(cleanedCustomDeps !== undefined ? { customDependencies: cleanedCustomDeps } : {}),
+    },
+  };
+}
+
+export interface ServiceCompilerPrecompiledInfra {
+  precompiledSharedInfra?: boolean;
+  compiledDb?: { packages?: Array<{ packageName?: string }> };
+  compiledRedis?: { packages?: Array<{ packageName: string; packageFolder: string; redisNodeId?: string }>; packageName?: string };
+  compiledStorage?: { packages?: Array<{ packageName: string }>; packageName?: string };
+}
+
+export interface ServiceCompilerSharedContext extends ServiceCompilerPrecompiledInfra {
+  effectiveAllNodes: BackendNode[];
+  effectiveNodeById: Map<string, BackendNode>;
+  wsConnectedServiceIds: Set<string>;
+  existingNodeIds: Set<string>;
+  existingDbNodeIds: Set<string>;
+  existingEntityNames: Set<string>;
+}
+
+/**
+ * Precomputes WebSocket connectivity, normalized service nodes, and entity lookup sets once per
+ * monorepo compilation so `compileServiceNode` runs in O(1) graph setup instead of O(S^2 * E * N).
+ */
+export function buildServiceCompilerSharedContext(
+  allNodes: BackendNode[],
+  allEdges: BackendEdge[],
+  endpoints: (Endpoint & { nodeId?: string })[],
+  events: (AnyMessagingResource & { nodeId?: string; variant?: "publish" | "consume" })[],
+  infraOrFlag: boolean | ServiceCompilerPrecompiledInfra = true,
+): ServiceCompilerSharedContext {
+  const infra: ServiceCompilerPrecompiledInfra =
+    typeof infraOrFlag === "boolean"
+      ? { precompiledSharedInfra: infraOrFlag }
+      : infraOrFlag;
+  const nodeById = new Map<string, BackendNode>();
+  const serviceByLabel = new Map<string, string>();
+  const webPageNodes: BackendNode[] = [];
+  const entityAndDbNodes: BackendNode[] = [];
+
+  for (const n of allNodes) {
+    nodeById.set(n.id, n);
+    if (n.type === "service" && n.data?.label) {
+      serviceByLabel.set(n.data.label, n.id);
+      serviceByLabel.set(n.data.label.toLowerCase(), n.id);
+    } else if (n.type === "webPage") {
+      webPageNodes.push(n);
+    }
+    if (n.type === "entity" || n.type === "db_ref" || n.type === "database") {
+      entityAndDbNodes.push(n);
+    }
+  }
+
+  const wsConnectedServiceIds = new Set<string>();
+
+  // 1. Direct endpoints/events on service nodes & global arrays
+  for (const n of allNodes) {
+    if (n.type !== "service") continue;
+    const inlineEps = [
+      ...(n.data?.endpoints || []),
+      ...(n.data?.routeGroups?.flatMap((rg) => rg.endpoints || []) || []),
+    ];
+    if (inlineEps.some((ep) => hasWebSocketStep(ep.pipelineSteps))) {
+      wsConnectedServiceIds.add(n.id);
+      continue;
+    }
+    const inlineEvs = [...(n.data?.consumedEvents || []), ...(n.data?.publishedEvents || [])];
+    if (inlineEvs.some((ev) => hasWebSocketStep(ev.pipelineSteps))) {
+      wsConnectedServiceIds.add(n.id);
+    }
+  }
+  for (const ep of endpoints) {
+    if (!ep.nodeId || !hasWebSocketStep(ep.pipelineSteps)) continue;
+    const sid = nodeById.has(ep.nodeId) ? ep.nodeId : serviceByLabel.get(ep.nodeId);
+    if (sid) wsConnectedServiceIds.add(sid);
+  }
+  for (const ev of events) {
+    if (!ev.nodeId || !hasWebSocketStep(ev.pipelineSteps)) continue;
+    const sid = nodeById.has(ev.nodeId) ? ev.nodeId : serviceByLabel.get(ev.nodeId);
+    if (sid) wsConnectedServiceIds.add(sid);
+  }
+
+  // 2. WebPage realtime connections (O(N + E) via adjacency index)
+  const pageConnectedServices = new Map<string, Set<string>>();
+  const servicePairKeys = new Set<string>();
+  const serviceIdsByPageRef = new Map<string, string[]>();
+
+  for (const edge of allEdges) {
+    if (!edge) continue;
+    const src = nodeById.get(edge.source);
+    const tgt = nodeById.get(edge.target);
+    if (!src || !tgt) continue;
+    if (src.type === "service") {
+      servicePairKeys.add(`${src.id}:${tgt.id}`);
+      if (tgt.type === "webPage") {
+        let s = pageConnectedServices.get(tgt.id);
+        if (!s) pageConnectedServices.set(tgt.id, (s = new Set()));
+        s.add(src.id);
+      } else if (tgt.type === "page_ref") {
+        for (const pid of [tgt.data?.targetPageId, tgt.data?.pageRefId]) {
+          if (pid) {
+            let list = serviceIdsByPageRef.get(String(pid));
+            if (!list) serviceIdsByPageRef.set(String(pid), (list = []));
+            list.push(src.id);
+          }
+        }
+      }
+    }
+    if (tgt.type === "service") {
+      servicePairKeys.add(`${tgt.id}:${src.id}`);
+      if (src.type === "webPage") {
+        let s = pageConnectedServices.get(src.id);
+        if (!s) pageConnectedServices.set(src.id, (s = new Set()));
+        s.add(tgt.id);
+      } else if (src.type === "page_ref") {
+        for (const pid of [src.data?.targetPageId, src.data?.pageRefId]) {
+          if (pid) {
+            let list = serviceIdsByPageRef.get(String(pid));
+            if (!list) serviceIdsByPageRef.set(String(pid), (list = []));
+            list.push(tgt.id);
+          }
+        }
+      }
+    }
+  }
+
+  for (const pageNode of webPageNodes) {
+    const conns = Array.isArray(pageNode.data?.realtimeConnections) ? pageNode.data.realtimeConnections : [];
+    if (conns.length === 0) continue;
+    const directSvcs = pageConnectedServices.get(pageNode.id);
+    const refSvcs = serviceIdsByPageRef.get(pageNode.id);
+    for (const conn of conns) {
+      const proto = String(conn.protocol || "SSE").toUpperCase();
+      if (proto !== "WEBSOCKET" && proto !== "WS" && proto !== "WEBRTC") continue;
+      if (conn.sourceServiceNodeId) {
+        wsConnectedServiceIds.add(conn.sourceServiceNodeId);
+      }
+      if (directSvcs) directSvcs.forEach((sid) => wsConnectedServiceIds.add(sid));
+      if (refSvcs) refSvcs.forEach((sid) => wsConnectedServiceIds.add(sid));
+    }
+  }
+
+  const effectiveAllNodes = allNodes.map((n) =>
+    n.type === "service" ? normalizeServiceNode(n, wsConnectedServiceIds.has(n.id)) : n,
+  );
+  const effectiveNodeById = new Map<string, BackendNode>();
+  const existingNodeIds = new Set<string>();
+  for (const n of effectiveAllNodes) {
+    effectiveNodeById.set(n.id, n);
+    existingNodeIds.add(n.id);
+  }
+
+  const existingDbNodeIds = new Set<string>();
+  const existingEntityNames = new Set<string>();
+  for (const n of entityAndDbNodes) {
+    existingDbNodeIds.add(n.id);
+    const resolved =
+      n.type === "db_ref" && n.data?.tableRef ? effectiveNodeById.get(n.data.tableRef) || n : n;
+    const raw = resolved.data?.label || resolved.data?.tableRef || "";
+    const clean = toTableName(raw).toLowerCase();
+    for (const key of [raw.toLowerCase(), clean, toSingular(clean), toPlural(clean)]) {
+      if (key) existingEntityNames.add(key);
+    }
+  }
+
+  return {
+    effectiveAllNodes,
+    effectiveNodeById,
+    wsConnectedServiceIds,
+    existingNodeIds,
+    existingDbNodeIds,
+    existingEntityNames,
+    precompiledSharedInfra: infra.precompiledSharedInfra ?? true,
+    compiledDb: infra.compiledDb,
+    compiledRedis: infra.compiledRedis,
+    compiledStorage: infra.compiledStorage,
+  };
+}
+
+/**
+ * Determines whether a service node is actively configured to use WebSocket connections.
+ * Inspects endpoint pipeline steps, event pipeline steps, and connected WebPage nodes.
+ */
 export function isServiceConnectedToWebSocket(
   serviceNode: BackendNode,
   allNodes: BackendNode[] = [],
@@ -28,36 +281,6 @@ export function isServiceConnectedToWebSocket(
   endpoints: (Endpoint & { nodeId?: string })[] = [],
   events: (AnyMessagingResource & { nodeId?: string; variant?: "publish" | "consume" })[] = [],
 ): boolean {
-  // Recursive pipeline step checker for WebSocket usage
-  function hasWebSocketStep(steps: PipelineStep[] | undefined): boolean {
-    if (!steps || !Array.isArray(steps)) return false;
-    for (const step of steps) {
-      if (step.enabled === false) continue;
-      if (step.type === "push_to_client") {
-        const proto = String(step.clientDeliveryProtocol || "SSE").toUpperCase();
-        if (proto === "WEBSOCKET" || proto === "WS" || proto === "WEBRTC") {
-          return true;
-        }
-      }
-      if (step.type === "langgraph_invoke") {
-        const streamProto = String(step.langGraphStreamingProtocol || "").toLowerCase();
-        if (streamProto === "websocket" || streamProto === "ws") {
-          return true;
-        }
-      }
-      if (hasWebSocketStep(step.thenSteps)) return true;
-      if (hasWebSocketStep(step.elseSteps)) return true;
-      if (hasWebSocketStep(step.trySteps)) return true;
-      if (hasWebSocketStep(step.catchSteps)) return true;
-      if (hasWebSocketStep(step.loopBody)) return true;
-      if (hasWebSocketStep(step.cacheMissSteps)) return true;
-      if (step.switchCases && step.switchCases.some((c) => hasWebSocketStep(c.steps))) return true;
-      if (hasWebSocketStep(step.switchDefault)) return true;
-      if (step.parallelBranches && step.parallelBranches.some((b) => hasWebSocketStep(b.steps))) return true;
-    }
-    return false;
-  }
-
   // 2. Check service endpoints
   const nodeLabel = serviceNode.data?.label;
   const serviceEndpoints = [
@@ -93,13 +316,18 @@ export function isServiceConnectedToWebSocket(
     if (hasWebSocketStep(ev.pipelineSteps)) return true;
   }
 
-  // 4. Check connected WebPage nodes and page_ref nodes on canvas
+  // 4. Check connected WebPage nodes and page_ref nodes on canvas (O(N + E) via Map)
+  const nodeById = new Map<string, BackendNode>();
+  for (const n of allNodes) nodeById.set(n.id, n);
+
   const connectedPageIds = new Set<string>();
+  const directConnectedIds = new Set<string>();
   for (const edge of allEdges) {
     if (!edge) continue;
     if (edge.source === serviceNode.id || edge.target === serviceNode.id) {
       const otherId = edge.source === serviceNode.id ? edge.target : edge.source;
-      const otherNode = allNodes.find((n) => n.id === otherId);
+      directConnectedIds.add(otherId);
+      const otherNode = nodeById.get(otherId);
       if (otherNode?.type === "webPage") {
         connectedPageIds.add(otherNode.id);
       } else if (otherNode?.type === "page_ref") {
@@ -113,19 +341,10 @@ export function isServiceConnectedToWebSocket(
     if (n.type === "webPage") {
       const conns = Array.isArray(n.data?.realtimeConnections) ? n.data.realtimeConnections : [];
       for (const conn of conns) {
-        let targetsThisService = false;
-        if (conn.sourceServiceNodeId === serviceNode.id) {
-          targetsThisService = true;
-        } else if (
+        const targetsThisService =
+          conn.sourceServiceNodeId === serviceNode.id ||
           connectedPageIds.has(n.id) ||
-          allEdges.some(
-            (e) =>
-              (e.source === serviceNode.id && e.target === n.id) ||
-              (e.target === serviceNode.id && e.source === n.id),
-          )
-        ) {
-          targetsThisService = true;
-        }
+          directConnectedIds.has(n.id);
 
         if (targetsThisService) {
           const proto = String(conn.protocol || "SSE").toUpperCase();
@@ -158,104 +377,57 @@ export function compileServiceNode(
   folderName?: string,
   redisFunctions: ReusableFunction[] = [],
   storageFunctions: ReusableFunction[] = [],
+  sharedCtx?: ServiceCompilerSharedContext,
 ): CompiledServiceResult {
-  // Normalize server configuration (supports flat node.data and nested server/serverConfig sections)
-  const nodeData = node.data;
-  const serverSection = nodeData?.server || nodeData?.serverConfig;
+  let effectiveNode: BackendNode;
+  let effectiveAllNodes: BackendNode[];
+  let existingNodeIds: Set<string>;
+  let existingDbNodeIds: Set<string>;
+  let existingEntityNames: Set<string>;
 
-  const port = String(nodeData?.port ?? serverSection?.port ?? "8080").trim() || "8080";
-  const interServiceProtocol: InterServiceProtocol =
-    (nodeData?.interServiceProtocol || serverSection?.interServiceProtocol) === INTER_SERVICE_PROTOCOL_GRPC
-      ? INTER_SERVICE_PROTOCOL_GRPC
-      : INTER_SERVICE_PROTOCOL_HTTP;
-  const explicitGrpcPort = nodeData?.grpcPort ?? serverSection?.grpcPort;
-  const grpcPort = explicitGrpcPort !== undefined && explicitGrpcPort !== null && String(explicitGrpcPort).trim() !== ""
-    ? String(explicitGrpcPort).trim()
-    : interServiceProtocol === INTER_SERVICE_PROTOCOL_GRPC
-      ? "50051"
-      : undefined;
-  const cors = nodeData?.cors !== undefined
-    ? Boolean(nodeData.cors)
-    : serverSection?.cors !== undefined
-      ? Boolean(serverSection.cors)
-      : true;
-  const corsOrigins = String(nodeData?.corsOrigins ?? serverSection?.corsOrigins ?? "*").trim() || "*";
-  const rateLimit = String(nodeData?.rateLimit ?? serverSection?.rateLimit ?? "").trim();
-
-  const isConnectedToWs = isServiceConnectedToWebSocket(
-    node,
-    allNodes,
-    allEdges,
-    endpoints,
-    events,
-  );
-  const rawDeps = node.data?.customDependencies;
-  const cleanedCustomDeps = !isConnectedToWs && Array.isArray(rawDeps)
-    ? rawDeps.filter((dep) => dep && dep.name !== "ws" && dep.name !== "@types/ws")
-    : rawDeps;
-
-  const effectiveNode: BackendNode = {
-    ...node,
-    data: {
-      ...node.data,
-      port,
-      ...(grpcPort ? { grpcPort } : {}),
-      cors,
-      corsOrigins,
-      rateLimit: rateLimit || undefined,
-      interServiceProtocol,
-      ...(!isConnectedToWs ? { enableWebSocket: false } : {}),
-      ...(cleanedCustomDeps !== undefined ? { customDependencies: cleanedCustomDeps } : {}),
-    },
-  };
-
-  const effectiveAllNodes: BackendNode[] = allNodes.map((n): BackendNode => {
-    if (n.type !== "service") return n;
-    if (n.id === node.id) return effectiveNode;
-    const nData = n.data;
-    const nServer = nData?.server || nData?.serverConfig;
-    const nInterServiceProtocol: InterServiceProtocol =
-      (nData?.interServiceProtocol || nServer?.interServiceProtocol) === INTER_SERVICE_PROTOCOL_GRPC
-        ? INTER_SERVICE_PROTOCOL_GRPC
-        : INTER_SERVICE_PROTOCOL_HTTP;
-    const nExplicitGrpcPort = nData?.grpcPort ?? nServer?.grpcPort;
-    const nGrpcPort = nExplicitGrpcPort !== undefined && nExplicitGrpcPort !== null && String(nExplicitGrpcPort).trim() !== ""
-      ? String(nExplicitGrpcPort).trim()
-      : nInterServiceProtocol === INTER_SERVICE_PROTOCOL_GRPC
-        ? "50051"
-        : undefined;
-
-    const nConnectedToWs = isServiceConnectedToWebSocket(
-      n,
+  if (sharedCtx) {
+    effectiveAllNodes = sharedCtx.effectiveAllNodes;
+    effectiveNode =
+      sharedCtx.effectiveNodeById.get(node.id) ??
+      normalizeServiceNode(node, sharedCtx.wsConnectedServiceIds.has(node.id));
+    existingNodeIds = sharedCtx.existingNodeIds;
+    existingDbNodeIds = sharedCtx.existingDbNodeIds;
+    existingEntityNames = sharedCtx.existingEntityNames;
+  } else {
+    const isConnectedToWs = isServiceConnectedToWebSocket(
+      node,
       allNodes,
       allEdges,
       endpoints,
       events,
     );
-    const nRawDeps = nData?.customDependencies;
-    const nCleanedDeps = !nConnectedToWs && Array.isArray(nRawDeps)
-      ? nRawDeps.filter((dep) => dep && dep.name !== "ws" && dep.name !== "@types/ws")
-      : nRawDeps;
-
-    return {
-      ...n,
-      data: {
-        ...n.data,
-        port: String(nData?.port ?? nServer?.port ?? "8080").trim() || "8080",
-        ...(nGrpcPort ? { grpcPort: nGrpcPort } : {}),
-        cors: nData?.cors !== undefined ? Boolean(nData.cors) : nServer?.cors !== undefined ? Boolean(nServer.cors) : true,
-        corsOrigins: String(nData?.corsOrigins ?? nServer?.corsOrigins ?? "*").trim() || "*",
-        rateLimit: String(nData?.rateLimit ?? nServer?.rateLimit ?? "").trim() || undefined,
-        interServiceProtocol: nInterServiceProtocol,
-        ...(!nConnectedToWs ? { enableWebSocket: false } : {}),
-        ...(nCleanedDeps !== undefined ? { customDependencies: nCleanedDeps } : {}),
-      },
-    };
-  });
+    effectiveNode = normalizeServiceNode(node, isConnectedToWs);
+    effectiveAllNodes = allNodes.map((n): BackendNode => {
+      if (n.type !== "service") return n;
+      if (n.id === node.id) return effectiveNode;
+      return normalizeServiceNode(
+        n,
+        isServiceConnectedToWebSocket(n, allNodes, allEdges, endpoints, events),
+      );
+    });
+    existingNodeIds = new Set(allNodes.map((n) => n.id));
+    const entityAndDbNodes = allNodes.filter(
+      (n) => n.type === "entity" || n.type === "db_ref" || n.type === "database",
+    );
+    existingDbNodeIds = new Set(entityAndDbNodes.map((n) => n.id));
+    existingEntityNames = new Set(
+      entityAndDbNodes.flatMap((n) => {
+        const resolved = resolveMasterEntityNode(n, effectiveAllNodes);
+        const raw = resolved.data?.label || resolved.data?.tableRef || "";
+        const clean = toTableName(raw).toLowerCase();
+        return [raw.toLowerCase(), clean, toSingular(clean), toPlural(clean)].filter(Boolean);
+      }),
+    );
+  }
 
   const techStack = effectiveNode.data?.techStack || "express";
 
-  if (dbFunctions.length === 0 && effectiveAllNodes.length > 0) {
+  if (!sharedCtx?.precompiledSharedInfra && dbFunctions.length === 0 && effectiveAllNodes.length > 0) {
     const compiledDb = compileDatabaseNodes(effectiveAllNodes, allEdges);
     dbFunctions = compiledDb.reusableFunctions || [];
   }
@@ -263,7 +435,7 @@ export function compileServiceNode(
   const isConnectedToKafka = isServiceConnectedToKafka(effectiveNode, effectiveAllNodes, allEdges, endpoints, events);
   if (!isConnectedToKafka) {
     kafkaFunctions = [];
-  } else if (kafkaFunctions.length === 0 && effectiveAllNodes.length > 0) {
+  } else if (!sharedCtx?.precompiledSharedInfra && kafkaFunctions.length === 0 && effectiveAllNodes.length > 0) {
     const compiledKafka = compileKafkaNodes(effectiveAllNodes, allEdges);
     kafkaFunctions = compiledKafka.reusableFunctions || [];
   }
@@ -271,7 +443,7 @@ export function compileServiceNode(
   const isConnectedToRedis = isServiceConnectedToRedis(effectiveNode, effectiveAllNodes, allEdges, endpoints);
   if (!isConnectedToRedis) {
     redisFunctions = [];
-  } else if (redisFunctions.length === 0 && effectiveAllNodes.length > 0) {
+  } else if (!sharedCtx?.precompiledSharedInfra && redisFunctions.length === 0 && effectiveAllNodes.length > 0) {
     const compiledRedis = compileRedisNodes(effectiveAllNodes, allEdges);
     redisFunctions = compiledRedis.reusableFunctions || [];
   }
@@ -312,20 +484,6 @@ export function compileServiceNode(
 
   // Sanitize nodeEndpoints against allNodes if provided (clean up deleted nodes, edges, operations)
   if (allNodes.length > 0) {
-    const existingNodeIds = new Set(allNodes.map((n) => n.id));
-    const entityAndDbNodes = allNodes.filter(
-      (n) => n.type === "entity" || n.type === "db_ref" || n.type === "database",
-    );
-    const existingDbNodeIds = new Set(entityAndDbNodes.map((n) => n.id));
-    const existingEntityNames = new Set(
-      entityAndDbNodes.flatMap((n) => {
-        const resolved = resolveMasterEntityNode(n, effectiveAllNodes);
-        const raw = resolved.data?.label || resolved.data?.tableRef || "";
-        const clean = toTableName(raw).toLowerCase();
-        return [raw.toLowerCase(), clean, toSingular(clean), toPlural(clean)].filter(Boolean);
-      }),
-    );
-
     nodeEndpoints = nodeEndpoints.map((ep) => {
       let changed = false;
       let databaseNodeId = ep.databaseNodeId;
@@ -545,6 +703,7 @@ export function compileServiceNode(
         endpoints.length > 0 ? endpoints : nodeEndpoints,
         redisFunctions,
         storageFunctions,
+        sharedCtx,
       );
       break;
   }

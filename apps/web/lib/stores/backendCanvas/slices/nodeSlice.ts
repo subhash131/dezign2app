@@ -92,13 +92,24 @@ export const createNodeSlice = (
         currentState.nodes,
       );
       const next = rawNext.filter((n): n is BackendNode => Boolean(n?.id));
-      const upserts = next.filter((n) => persistentChangedNodeIds.has(n.id));
+      const upserts = persistentChangedNodeIds.size > 0
+        ? next.filter((n) => persistentChangedNodeIds.has(n.id))
+        : [];
 
-      updates = {
-        ...updates,
-        nodes: next,
-        pendingNodeUpserts: [...get().pendingNodeUpserts, ...upserts],
-      };
+      if (upserts.length > 0) {
+        const upsertMap = new Map(currentState.pendingNodeUpserts.map((n) => [n.id, n]));
+        for (const u of upserts) upsertMap.set(u.id, u);
+        updates = {
+          ...updates,
+          nodes: next,
+          pendingNodeUpserts: Array.from(upsertMap.values()),
+        };
+      } else {
+        updates = {
+          ...updates,
+          nodes: next,
+        };
+      }
     }
 
     if (Object.keys(updates).length > 0) {

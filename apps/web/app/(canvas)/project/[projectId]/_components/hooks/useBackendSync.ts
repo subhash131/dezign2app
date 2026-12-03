@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { useQuery, useMutation } from "convex/react";
+import { useShallow } from "zustand/react/shallow";
 import { api } from "@workspace/backend/_generated/api";
 import { Id, Doc } from "@workspace/backend/_generated/dataModel";
 import {
@@ -35,7 +36,6 @@ import {
 
 export function useBackendSync(projectId: string, view: BackendCanvasView) {
   const {
-    nodes,
     setNodesAndEdges,
     pendingNodeUpserts,
     pendingNodeRemovals,
@@ -48,7 +48,22 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
     pendingIdentityProviderUpserts,
     pendingIdentityProviderRemovals,
     clearPending,
-  } = useBackendCanvasStore();
+  } = useBackendCanvasStore(
+    useShallow((s) => ({
+      setNodesAndEdges: s.setNodesAndEdges,
+      pendingNodeUpserts: s.pendingNodeUpserts,
+      pendingNodeRemovals: s.pendingNodeRemovals,
+      pendingEdgeUpserts: s.pendingEdgeUpserts,
+      pendingEdgeRemovals: s.pendingEdgeRemovals,
+      pendingEndpointUpserts: s.pendingEndpointUpserts,
+      pendingEndpointRemovals: s.pendingEndpointRemovals,
+      pendingEventUpserts: s.pendingEventUpserts,
+      pendingEventRemovals: s.pendingEventRemovals,
+      pendingIdentityProviderUpserts: s.pendingIdentityProviderUpserts,
+      pendingIdentityProviderRemovals: s.pendingIdentityProviderRemovals,
+      clearPending: s.clearPending,
+    })),
+  );
 
   const storeProjectId = useBackendCanvasStore((s) => s.projectId);
   const hasHydrated = useRef(false);
@@ -1017,6 +1032,5 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
   return {
     isLoading: initialElements === undefined || !isHydrated,
     hasHydrated: isHydrated,
-    nodes,
   };
 }

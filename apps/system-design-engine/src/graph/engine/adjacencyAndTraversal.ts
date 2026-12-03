@@ -46,11 +46,10 @@ export function traverse(
   const visited = new Set<NodeId>();
   const result: TraversalHit[] = [];
   const queue: Array<[NodeId, number]> = [[startId, 0]];
+  let head = 0;
 
-  while (queue.length > 0) {
-    const entry = queue.shift();
-    if (!entry) break;
-    const [id, depth] = entry;
+  while (head < queue.length) {
+    const [id, depth] = queue[head++]!;
 
     if (visited.has(id)) continue;
     visited.add(id);
