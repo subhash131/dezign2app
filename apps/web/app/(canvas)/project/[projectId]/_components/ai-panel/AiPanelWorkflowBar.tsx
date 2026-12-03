@@ -2,6 +2,8 @@
 
 import React from "react";
 import { Check, ClipboardList, Compass, Hammer } from "lucide-react";
+import { Badge } from "@workspace/ui/components/badge";
+import { Tabs, TabsList, TabsTrigger } from "@workspace/ui/components/tabs";
 import {
   AiWorkflowTab,
   ProjectPlanData,
@@ -111,38 +113,43 @@ export function AiPanelWorkflowBar({
   ];
 
   return (
-    <div className="px-2.5 py-1.5 border-b border-sidebar-border bg-sidebar shrink-0 grid grid-cols-3 gap-1 select-none">
-      {steps.map((step) => {
-        const selected = activeTab === step.id;
-        return (
-          <button
-            key={step.id}
-            type="button"
-            onClick={() => onSelectTab(step.id)}
-            className={`px-2 py-1 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 transition-colors border ${
-              selected
-                ? "bg-sidebar-accent text-sidebar-foreground border-sidebar-border shadow-xs"
-                : "bg-transparent text-muted-foreground border-transparent hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
-            }`}
-          >
-            {step.icon}
-            <span className="truncate">
-              {step.num}. {step.label}
-            </span>
-            {!selected && !step.done && step.activeState && (
-              <span
-                className="w-1.5 h-1.5 rounded-full bg-amber-400/90 shrink-0"
-                title="Draft in progress"
-              />
-            )}
-            {step.meta && (
-              <span className="text-[9px] px-1 py-0 rounded bg-sidebar border border-sidebar-border/80 text-muted-foreground tabular-nums shrink-0">
-                {step.meta}
-              </span>
-            )}
-          </button>
-        );
-      })}
+    <div className="px-3 py-2 border-b border-sidebar-border/80 bg-sidebar shrink-0 select-none">
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => onSelectTab(value as AiWorkflowTab)}
+      >
+        <TabsList className="w-full h-8 grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-muted/60 dark:bg-sidebar-accent/45 border border-sidebar-border/70">
+          {steps.map((step) => {
+            const selected = activeTab === step.id;
+            return (
+              <TabsTrigger
+                key={step.id}
+                value={step.id}
+                className="h-full min-w-0 px-2 rounded-md text-[11px] font-medium gap-1.5 text-muted-foreground hover:text-sidebar-foreground border border-transparent data-[state=active]:bg-sidebar data-[state=active]:text-sidebar-foreground data-[state=active]:border-sidebar-border/80 data-[state=active]:shadow-xs transition-all"
+              >
+                {step.icon}
+                <span className="truncate">
+                  {step.num}. {step.label}
+                </span>
+                {!selected && !step.done && step.activeState && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-amber-400/90 shrink-0"
+                    title="Draft in progress"
+                  />
+                )}
+                {step.meta && (
+                  <Badge
+                    variant="secondary"
+                    className="h-4 px-1 py-0 text-[9px] font-medium rounded-sm bg-sidebar-accent/80 text-muted-foreground border border-sidebar-border/60 tabular-nums shrink-0"
+                  >
+                    {step.meta}
+                  </Badge>
+                )}
+              </TabsTrigger>
+            );
+          })}
+        </TabsList>
+      </Tabs>
     </div>
   );
 }

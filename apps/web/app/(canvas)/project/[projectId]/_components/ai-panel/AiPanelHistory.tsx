@@ -12,6 +12,12 @@ import {
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@workspace/ui/components/input-group";
+import { Spinner } from "@workspace/ui/components/spinner";
 import { formatDistanceToNow } from "date-fns";
 import { Id } from "@workspace/backend/_generated/dataModel";
 
@@ -41,24 +47,26 @@ export function AiPanelHistory({
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-sidebar">
       {/* Search Bar */}
-      <div className="p-2.5 border-b border-sidebar-border bg-sidebar">
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <input
+      <div className="p-2.5 border-b border-sidebar-border/80 bg-sidebar">
+        <InputGroup className="h-8 rounded-lg border-sidebar-border/80 bg-background/40 dark:bg-sidebar-accent/40">
+          <InputGroupAddon align="inline-start">
+            <Search className="w-3.5 h-3.5 text-muted-foreground" />
+          </InputGroupAddon>
+          <InputGroupInput
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search conversations..."
-            className="w-full text-xs bg-sidebar-accent border border-sidebar-border rounded-md pl-8 pr-3 py-1.5 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
+            className="text-xs text-sidebar-foreground placeholder:text-muted-foreground"
           />
-        </div>
+        </InputGroup>
       </div>
 
       {/* Conversations List Scroll Area */}
       <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
         {chats === undefined ? (
           <div className="flex flex-col items-center justify-center h-48 text-muted-foreground gap-2">
-            <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+            <Spinner className="size-5 text-muted-foreground" />
             <span className="text-xs">Loading conversations...</span>
           </div>
         ) : filteredChats.length === 0 ? (
