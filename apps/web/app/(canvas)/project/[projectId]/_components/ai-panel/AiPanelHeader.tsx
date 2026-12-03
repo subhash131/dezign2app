@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
+import { Input } from "@workspace/ui/components/input";
+import { Separator } from "@workspace/ui/components/separator";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -110,7 +112,7 @@ export function AiPanelHeader({
   };
 
   return (
-    <div className="h-10 px-3 border-b border-sidebar-border flex items-center justify-between shrink-0 bg-sidebar-accent/50 select-none">
+    <div className="h-11 px-3 border-b border-sidebar-border/80 flex items-center justify-between gap-2 shrink-0 bg-sidebar/95 backdrop-blur-xs select-none">
       {showHistory ? (
         /* History Header */
         <>
@@ -120,7 +122,7 @@ export function AiPanelHeader({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-6 w-6 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded"
+                  className="h-7 w-7 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded-md"
                   onClick={onBackToChat}
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
@@ -128,15 +130,15 @@ export function AiPanelHeader({
               </TooltipTrigger>
               <TooltipContent>Back to Chat</TooltipContent>
             </Tooltip>
-            <div className="flex items-center gap-1.5 truncate">
+            <div className="flex items-center gap-1.5 min-w-0">
               <History className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-              <span className="text-xs font-semibold tracking-wide text-sidebar-foreground truncate">
+              <span className="text-xs font-semibold tracking-tight text-sidebar-foreground truncate">
                 Conversations
               </span>
               {chatsCount !== undefined && (
                 <Badge
                   variant="secondary"
-                  className="text-[9px] px-1.5 py-0 h-4 bg-sidebar-accent text-muted-foreground border border-sidebar-border"
+                  className="text-[10px] px-1.5 py-0 h-4 bg-sidebar-accent text-muted-foreground border border-sidebar-border/70 tabular-nums"
                 >
                   {chatsCount}
                 </Badge>
@@ -147,9 +149,9 @@ export function AiPanelHeader({
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
-                  className="h-6 text-[11px] text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent px-2 gap-1"
+                  className="h-7 text-[11px] border-sidebar-border/80 bg-background/40 text-sidebar-foreground hover:bg-sidebar-accent px-2 gap-1 rounded-md"
                   onClick={onNewChat}
                 >
                   <Plus className="w-3 h-3" />
@@ -161,7 +163,7 @@ export function AiPanelHeader({
             <Button
               variant="ghost"
               size="icon"
-              className="h-6 w-6 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded"
+              className="h-7 w-7 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded-md"
               onClick={onClose}
               title="Collapse AI Panel"
             >
@@ -173,18 +175,18 @@ export function AiPanelHeader({
         /* Active Chat Header */
         <>
           <div className="flex items-center gap-2 min-w-0">
-            <div className="relative flex items-center justify-center shrink-0">
-              <Sparkles className="w-4 h-4 text-primary" />
+            <div className="relative flex size-6 items-center justify-center rounded-md bg-primary/10 border border-primary/20 shrink-0">
+              <Sparkles className="w-3.5 h-3.5 text-primary" />
               {isLoading && (
                 <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-primary animate-ping" />
               )}
             </div>
-            <span className="text-xs font-semibold tracking-wide uppercase text-sidebar-foreground truncate">
+            <span className="text-xs font-semibold tracking-tight text-sidebar-foreground truncate">
               AI Architect
             </span>
             <Badge
-              variant="outline"
-              className="text-[10px] px-1.5 py-0 h-4 bg-sidebar-accent/80 text-muted-foreground border-sidebar-border shrink-0 font-normal gap-1 flex items-center"
+              variant="secondary"
+              className="text-[10px] px-1.5 py-0 h-5 bg-sidebar-accent/70 text-muted-foreground border border-sidebar-border/70 shrink-0 font-medium gap-1.5 flex items-center rounded-md"
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
@@ -198,46 +200,47 @@ export function AiPanelHeader({
               {nodeCount > 0 ? `${viewLabel} · ${nodeCount}` : viewLabel}
             </Badge>
           </div>
-          <div className="flex items-center gap-0.5">
+          <div className="flex items-center gap-0.5 shrink-0">
             {onSelectPhase && (
-              <DropdownMenu
-                open={menuOpen}
-                onOpenChange={(open) => {
-                  setMenuOpen(open);
-                  if (!open) {
-                    setEditingPhase(null);
-                    setEditingLabel("");
-                  }
-                }}
-              >
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={isCreatingPhase}
-                        className="h-6 px-2 text-[10px] font-medium border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1 mr-0.5 max-w-[140px]"
-                      >
-                        {isCreatingPhase ? (
-                          <Loader2 className="w-3 h-3 animate-spin text-primary shrink-0" />
-                        ) : (
-                          <Layers className="w-3 h-3 text-primary shrink-0" />
-                        )}
-                        <span className="truncate">
-                          Phase {activePhase}
-                          {activePhaseDisplayLabel ? ` · ${activePhaseDisplayLabel}` : ""}
-                        </span>
-                        <ChevronDown className="w-2.5 h-2.5 text-muted-foreground shrink-0" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                  </TooltipTrigger>
-                  <TooltipContent>Switch, rename, or create product phases</TooltipContent>
-                </Tooltip>
-                <DropdownMenuContent
-                  align="end"
-                  className="w-72 bg-sidebar border-sidebar-border text-sidebar-foreground p-1.5"
+              <>
+                <DropdownMenu
+                  open={menuOpen}
+                  onOpenChange={(open) => {
+                    setMenuOpen(open);
+                    if (!open) {
+                      setEditingPhase(null);
+                      setEditingLabel("");
+                    }
+                  }}
                 >
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={isCreatingPhase}
+                          className="h-7 px-2 text-[11px] font-medium border-sidebar-border/80 bg-background/40 hover:bg-sidebar-accent text-sidebar-foreground gap-1.5 max-w-[144px] rounded-md"
+                        >
+                          {isCreatingPhase ? (
+                            <Loader2 className="w-3 h-3 animate-spin text-primary shrink-0" />
+                          ) : (
+                            <Layers className="w-3 h-3 text-primary shrink-0" />
+                          )}
+                          <span className="truncate">
+                            Phase {activePhase}
+                            {activePhaseDisplayLabel ? ` · ${activePhaseDisplayLabel}` : ""}
+                          </span>
+                          <ChevronDown className="w-3 h-3 text-muted-foreground shrink-0" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                    </TooltipTrigger>
+                    <TooltipContent>Switch, rename, or create product phases</TooltipContent>
+                  </Tooltip>
+                  <DropdownMenuContent
+                    align="end"
+                    className="w-72 bg-popover border-border text-popover-foreground p-1.5"
+                  >
                   <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-muted-foreground font-medium px-1.5 py-1">
                     Product Phases
                   </DropdownMenuLabel>
@@ -259,7 +262,7 @@ export function AiPanelHeader({
                             <span className="text-[10px] font-semibold text-primary shrink-0">
                               P{p.phase}
                             </span>
-                            <input
+                            <Input
                               type="text"
                               autoFocus
                               value={editingLabel}
@@ -276,7 +279,7 @@ export function AiPanelHeader({
                                 }
                               }}
                               placeholder="Phase name (e.g. Teams & Billing)"
-                              className="flex-1 min-w-0 text-[11px] bg-sidebar border border-sidebar-border rounded px-1.5 py-0.5 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
+                              className="h-6 flex-1 min-w-0 text-[11px] px-1.5 py-0.5"
                             />
                             <button
                               type="button"
@@ -367,8 +370,8 @@ export function AiPanelHeader({
                         <div className="text-[10px] font-medium text-muted-foreground px-0.5">
                           Start Phase {nextPhaseNumber}
                         </div>
-                        <div className="flex items-center gap-1">
-                          <input
+                        <div className="flex items-center gap-1.5">
+                          <Input
                             type="text"
                             value={newPhaseName}
                             onChange={(e) => setNewPhaseName(e.target.value)}
@@ -381,7 +384,7 @@ export function AiPanelHeader({
                             }}
                             disabled={isLoading || isCreatingPhase}
                             placeholder={`Phase ${nextPhaseNumber} name (optional)`}
-                            className="flex-1 min-w-0 text-[11px] bg-sidebar-accent/60 border border-sidebar-border rounded px-2 py-1 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
+                            className="h-7 flex-1 min-w-0 text-[11px] px-2"
                           />
                           <Button
                             type="button"
@@ -389,7 +392,7 @@ export function AiPanelHeader({
                             variant="outline"
                             disabled={isLoading || isCreatingPhase}
                             onClick={handleCreateNamedPhase}
-                            className="h-6 px-2 text-[10px] border-sidebar-border bg-sidebar hover:bg-primary hover:text-primary-foreground hover:border-primary text-primary font-medium gap-1 shrink-0"
+                            className="h-7 px-2 text-[11px] border-border bg-background hover:bg-primary hover:text-primary-foreground hover:border-primary text-primary font-medium gap-1 shrink-0"
                           >
                             <Plus className="w-3 h-3" />
                             Add
@@ -400,6 +403,8 @@ export function AiPanelHeader({
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
+              <Separator orientation="vertical" className="h-4 mx-1 bg-sidebar-border/70" />
+              </>
             )}
 
             <Tooltip>
@@ -407,7 +412,7 @@ export function AiPanelHeader({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-6 w-6 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded"
+                  className="h-7 w-7 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded-md"
                   onClick={onOpenHistory}
                 >
                   <History className="w-3.5 h-3.5" />
@@ -421,7 +426,7 @@ export function AiPanelHeader({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-6 w-6 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded"
+                  className="h-7 w-7 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded-md"
                   onClick={onNewChat}
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -436,7 +441,7 @@ export function AiPanelHeader({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-6 w-6 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded"
+                    className="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md"
                     onClick={onClearHistory}
                   >
                     <Trash className="w-3.5 h-3.5" />
@@ -451,7 +456,7 @@ export function AiPanelHeader({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-6 w-6 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded"
+                  className="h-7 w-7 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded-md"
                   onClick={onClose}
                 >
                   <X className="w-3.5 h-3.5" />
