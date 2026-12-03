@@ -91,6 +91,7 @@ export interface BarycenterRefinementParams {
   hangingRefNodes?: LayoutNode[];
   paymentsPluginEdges?: LayoutEdge[];
   hangingStateStoreEdges?: LayoutEdge[];
+  hangingStateStoreNodeIds?: Set<string>;
   dimensionOverrides?: Map<string, { width: number; height: number }>;
   stackHandleRatios?: Map<string, number>;
   secondaryToLeadPageMap?: Map<string, string>;
@@ -109,6 +110,7 @@ export function runBarycenterRefinement({
   hangingRefNodes = [],
   paymentsPluginEdges = [],
   hangingStateStoreEdges = [],
+  hangingStateStoreNodeIds,
   dimensionOverrides,
   stackHandleRatios,
   secondaryToLeadPageMap,
@@ -328,6 +330,68 @@ export function runBarycenterRefinement({
   const nodeGap = hasEntityNodesLocal ? 60 : 50;
   const minRankGap = hasEntityNodesLocal ? 200 : 160;
 
+  const computeEffectiveRankGap = (ids: string[], baseRankGap: number): number => {
+    const hasHangingTransformersInRank = ids.some((id) =>
+      hangingEdges.some(
+        (e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id,
+      ),
+    );
+    const hasHangingReferencesInRank = ids.some((id) =>
+      hangingRefEdges.some(
+        (e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id,
+      ),
+    );
+    const hasPaymentsPluginInRank = ids.some((id) =>
+      paymentsPluginEdges.some(
+        (e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id,
+      ),
+    );
+
+    const hasDirectStateStore = ids.some((id) =>
+      hangingStateStoreEdges.some(
+        (e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id,
+      ),
+    );
+
+    const hasStoreViaTransformer =
+      Boolean(hangingStateStoreNodeIds && hangingStateStoreNodeIds.size > 0) &&
+      ids.some((id) => {
+        const connectedStepIds = hangingEdges
+          .filter(
+            (e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id,
+          )
+          .map((e) => (resolveLeadId(e.source) === id ? e.target : e.source));
+        return connectedStepIds.some((stepId) =>
+          hangingEdges.some(
+            (e) =>
+              (e.source === stepId && hangingStateStoreNodeIds!.has(e.target)) ||
+              (e.target === stepId && hangingStateStoreNodeIds!.has(e.source)),
+          ),
+        );
+      });
+
+    const hasStoresForWebPages =
+      Boolean(hangingStateStoreNodeIds && hangingStateStoreNodeIds.size > 0) &&
+      ids.some((id) => flowNodes.find((n) => n.id === id)?.type === "webPage");
+
+    const hasHangingStateStoresInRank =
+      hasDirectStateStore || hasStoreViaTransformer || hasStoresForWebPages;
+
+    if (hasHangingStateStoresInRank && hasHangingTransformersInRank) {
+      return Math.max(baseRankGap, 900);
+    }
+    if (hasHangingStateStoresInRank) {
+      return Math.max(baseRankGap, 600);
+    }
+    if (hasHangingTransformersInRank || hasHangingReferencesInRank) {
+      return Math.max(baseRankGap, 500);
+    }
+    if (hasPaymentsPluginInRank) {
+      return Math.max(baseRankGap, 400);
+    }
+    return baseRankGap;
+  };
+
   const reapplyRankPositions = () => {
     let lastRankMaxPrimary = -Infinity;
 
@@ -373,26 +437,7 @@ export function runBarycenterRefinement({
         const primarySpanHalf =
           (isHorizontal ? maxNodeWidth : maxNodeHeight) / 2;
 
-        const hasHangingTransformersInRank = ids.some((id) =>
-          hangingEdges.some((e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id),
-        );
-        const hasHangingReferencesInRank = ids.some((id) =>
-          hangingRefEdges.some((e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id),
-        );
-        const hasPaymentsPluginInRank = ids.some((id) =>
-          paymentsPluginEdges.some((e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id),
-        );
-        const hasHangingStateStoresInRank = ids.some((id) =>
-          hangingStateStoreEdges.some((e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id),
-        );
-        const effectiveRankGap =
-          hasHangingTransformersInRank ||
-          hasHangingReferencesInRank ||
-          hasHangingStateStoresInRank
-            ? Math.max(minRankGap, 500)
-            : hasPaymentsPluginInRank
-              ? Math.max(minRankGap, 400)
-              : minRankGap;
+        const effectiveRankGap = computeEffectiveRankGap(ids, minRankGap);
 
         if (lastRankMaxPrimary !== -Infinity) {
           const minAllowedCenter =
@@ -492,26 +537,7 @@ export function runBarycenterRefinement({
         }),
       );
 
-      const hasHangingTransformersInRank = ids.some((id) =>
-        hangingEdges.some((e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id),
-      );
-      const hasHangingReferencesInRank = ids.some((id) =>
-        hangingRefEdges.some((e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id),
-      );
-      const hasPaymentsPluginInRank = ids.some((id) =>
-        paymentsPluginEdges.some((e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id),
-      );
-      const hasHangingStateStoresInRank = ids.some((id) =>
-        hangingStateStoreEdges.some((e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id),
-      );
-      const effectiveRankGap =
-        hasHangingTransformersInRank ||
-        hasHangingReferencesInRank ||
-        hasHangingStateStoresInRank
-          ? Math.max(minRankGap, 500)
-          : hasPaymentsPluginInRank
-            ? Math.max(minRankGap, 400)
-            : minRankGap;
+      const effectiveRankGap = computeEffectiveRankGap(ids, minRankGap);
 
       // Enforce clean rank separation from previous rank
       if (lastRankMaxPrimary !== -Infinity) {

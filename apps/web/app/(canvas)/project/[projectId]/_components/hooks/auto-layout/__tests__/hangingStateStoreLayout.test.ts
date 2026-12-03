@@ -1,9 +1,13 @@
 import { describe, it, expect, vi } from "vitest";
 import { performGraphLayout } from "../graphLayout";
 import type { LayoutNode, LayoutEdge, PositionNodeChange } from "../types";
+import {
+  STORE_CARD_HEADER_OFFSET_X,
+  STORE_CARD_HEADER_OFFSET_Y,
+} from "../../../backend-nodes/graph-nodes/nodes/frontend/useStateStoreHandLayout";
 
-describe("hangingStateStoreLayout - Auto-Layout for Hanging State Store Nodes", () => {
-  it("positions a StateStore node on top of the WebApp node in the webapp column", () => {
+describe("hangingStateStoreLayout - Auto-Layout for Zone-Stacked State Store Nodes", () => {
+  it("positions a StateStore node between WebApp (left) and WebPage (right) aligned with its zone", () => {
     const nodes: LayoutNode[] = [
       {
         id: "web-app-1",
@@ -90,17 +94,13 @@ describe("hangingStateStoreLayout - Auto-Layout for Hanging State Store Nodes", 
     const webPagePos = posMap.get("web-page-1")!;
     const storePos = posMap.get("store-conv-1")!;
 
-    // 1. WebApp is on the left
-    // 2. WebPage is on the right
-    expect(webPagePos.x).toBeGreaterThan(webAppPos.x);
-
-    // 3. StateStore sits directly on top of the WebApp node in the same column
-    expect(storePos.y + 140).toBeLessThanOrEqual(webAppPos.y);
-    expect(storePos.x).toBeGreaterThanOrEqual(webAppPos.x);
-    expect(storePos.x).toBeLessThan(webPagePos.x);
+    // Column ordering: WebApp | StateStore -> WebPage
+    expect(storePos.x).toBeGreaterThanOrEqual(webAppPos.x + 310);
+    expect(storePos.x + 390).toBeLessThanOrEqual(webPagePos.x);
+    expect(Math.abs(storePos.y - webPagePos.y)).toBeLessThanOrEqual(30);
   });
 
-  it("positions StateStore on top of WebApp when pages are in a Hand-of-Cards stack", () => {
+  it("stacks multiple StateStore nodes per zone as a hand of cards between WebApp and stacked WebPages", () => {
     const nodes: LayoutNode[] = [
       {
         id: "web-app-1",
@@ -110,97 +110,67 @@ describe("hangingStateStoreLayout - Auto-Layout for Hanging State Store Nodes", 
           label: "web",
           zones: [
             { id: "zone-public", handleId: "public-in", name: "Public Section", accessType: "public" },
+            { id: "zone-private", handleId: "private-in", name: "Private Section", accessType: "protected" },
           ],
+          expandedZones: [],
+          expandedStoreZones: [],
         },
       },
-      {
-        id: "page-root",
-        type: "webPage",
-        position: { x: 0, y: 0 },
-        data: { label: "/" },
-      },
-      {
-        id: "page-notfound",
-        type: "webPage",
-        position: { x: 0, y: 0 },
-        data: { label: "/not-found" },
-      },
-      {
-        id: "page-conv",
-        type: "webPage",
-        position: { x: 0, y: 0 },
-        data: {
-          label: "conversations",
-          sections: [
-            {
-              id: "sec-main",
-              name: "Main Section",
-              renderMode: "client",
-              actions: [],
-              stateObjects: [
-                { id: "st-conv", name: "conversations", type: "Conversation[]", storeId: "store-conv", fieldId: "f-conv" },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        id: "store-conv",
-        type: "state_store",
-        position: { x: 0, y: 0 },
-        data: {
-          label: "conversationStore",
-          storeName: "conversationStore",
-          fields: [
-            { id: "f-conv", name: "conversations", type: "Conversation[]", defaultValue: [] },
-          ],
-        },
-      },
+      { id: "page-root", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/" } },
+      { id: "page-login", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/login" } },
+      { id: "page-register", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/register" } },
+      { id: "page-dash", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/dashboard" } },
+      { id: "store-login", type: "state_store", position: { x: 0, y: 0 }, data: { label: "LoginForm", storeName: "LoginForm" } },
+      { id: "store-register", type: "state_store", position: { x: 0, y: 0 }, data: { label: "RegisterForm", storeName: "RegisterForm" } },
+      { id: "store-dash", type: "state_store", position: { x: 0, y: 0 }, data: { label: "DashboardStore", storeName: "DashboardStore" } },
     ];
 
     const edges: LayoutEdge[] = [
       { id: "e1", source: "web-app-1", target: "page-root", sourceHandle: "public-in", targetHandle: "page-in" },
-      { id: "e2", source: "web-app-1", target: "page-notfound", sourceHandle: "public-in", targetHandle: "page-in" },
-      { id: "e3", source: "web-app-1", target: "page-conv", sourceHandle: "public-in", targetHandle: "page-in" },
-      {
-        id: "e-store",
-        source: "store-conv",
-        target: "page-conv",
-        sourceHandle: "store-field-out-f-conv",
-        targetHandle: "section-state-in-sec-main-st-conv",
-      },
+      { id: "e2", source: "web-app-1", target: "page-login", sourceHandle: "public-in", targetHandle: "page-in" },
+      { id: "e3", source: "web-app-1", target: "page-register", sourceHandle: "public-in", targetHandle: "page-in" },
+      { id: "e4", source: "web-app-1", target: "page-dash", sourceHandle: "private-in", targetHandle: "page-in" },
+      { id: "e-st-login", source: "store-login", target: "page-login", sourceHandle: "store-field-out-email", targetHandle: "section-state-in-s1-email" },
+      { id: "e-st-reg", source: "store-register", target: "page-register", sourceHandle: "store-field-out-email", targetHandle: "section-state-in-s2-email" },
+      { id: "e-st-dash", source: "store-dash", target: "page-dash", sourceHandle: "store-field-out-items", targetHandle: "section-state-in-s3-items" },
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    const onNodesChange = (changes: PositionNodeChange[]) => {
-      appliedChanges = changes;
-    };
-    const fitView = vi.fn();
-
     performGraphLayout({
       nodes,
       edges,
-      onNodesChange,
-      fitView,
+      onNodesChange: (c) => {
+        appliedChanges = c;
+      },
+      fitView: vi.fn(),
       direction: "LR",
     });
 
-    expect(appliedChanges.length).toBe(5);
-
     const posMap = new Map(appliedChanges.map((c) => [c.id, c.position]));
     const webAppPos = posMap.get("web-app-1")!;
-    const storePos = posMap.get("store-conv")!;
-    const pageConvPos = posMap.get("page-conv")!;
+    const loginPos = posMap.get("store-login")!;
+    const regPos = posMap.get("store-register")!;
+    const dashStorePos = posMap.get("store-dash")!;
+    const pageRootPos = posMap.get("page-root")!;
+    const pageDashPos = posMap.get("page-dash")!;
 
-    // StateStore sits directly on top of WebApp in its column
-    expect(storePos.y + 140).toBeLessThanOrEqual(webAppPos.y);
-    expect(storePos.x).toBeGreaterThanOrEqual(webAppPos.x);
+    // 1. All StateStores sit cleanly between WebApp and WebPage
+    expect(loginPos.x).toBeGreaterThan(webAppPos.x + 310);
+    expect(regPos.x).toBeGreaterThan(webAppPos.x + 310);
+    expect(dashStorePos.x).toBeGreaterThan(webAppPos.x + 310);
 
-    // WebPages stay to the right of WebApp
-    expect(pageConvPos.x).toBeGreaterThan(webAppPos.x);
+    expect(loginPos.x + 390).toBeLessThan(pageRootPos.x);
+    expect(dashStorePos.x + 390).toBeLessThan(pageDashPos.x);
+
+    // 2. Public zone stores (LoginForm, RegisterForm) are stacked with hand-of-cards offsets
+    expect(regPos.y - loginPos.y).toBeCloseTo(STORE_CARD_HEADER_OFFSET_Y, 0);
+    expect(regPos.x - loginPos.x).toBeCloseTo(STORE_CARD_HEADER_OFFSET_X, 0);
+
+    // 3. Private zone store (DashboardStore) sits below the Public store stack without overlapping it
+    expect(dashStorePos.y).toBeGreaterThan(regPos.y + 150);
   });
 
-  it("handles multiple StateStore nodes stacked vertically on top of WebApp without collision", () => {
+  it("fans out StateStore nodes vertically when expandedStoreZones includes the zone", () => {
     const nodes: LayoutNode[] = [
       {
         id: "web-app-1",
@@ -209,26 +179,12 @@ describe("hangingStateStoreLayout - Auto-Layout for Hanging State Store Nodes", 
         data: {
           label: "web",
           zones: [{ id: "zone-public", handleId: "public-in", name: "Public Section", accessType: "public" }],
+          expandedStoreZones: ["zone-public"],
         },
       },
-      {
-        id: "page-dash",
-        type: "webPage",
-        position: { x: 0, y: 0 },
-        data: { label: "dashboard" },
-      },
-      {
-        id: "store-user",
-        type: "state_store",
-        position: { x: 0, y: 0 },
-        data: { label: "userStore", storeName: "userStore" },
-      },
-      {
-        id: "store-theme",
-        type: "state_store",
-        position: { x: 0, y: 0 },
-        data: { label: "themeStore", storeName: "themeStore" },
-      },
+      { id: "page-dash", type: "webPage", position: { x: 0, y: 0 }, data: { label: "dashboard" } },
+      { id: "store-theme", type: "state_store", position: { x: 0, y: 0 }, data: { label: "themeStore", storeName: "themeStore" } },
+      { id: "store-user", type: "state_store", position: { x: 0, y: 0 }, data: { label: "userStore", storeName: "userStore" } },
     ];
 
     const edges: LayoutEdge[] = [
@@ -238,42 +194,32 @@ describe("hangingStateStoreLayout - Auto-Layout for Hanging State Store Nodes", 
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    const onNodesChange = (changes: PositionNodeChange[]) => {
-      appliedChanges = changes;
-    };
-    const fitView = vi.fn();
-
     performGraphLayout({
       nodes,
       edges,
-      onNodesChange,
-      fitView,
+      onNodesChange: (c) => {
+        appliedChanges = c;
+      },
+      fitView: vi.fn(),
       direction: "LR",
     });
 
     const posMap = new Map(appliedChanges.map((c) => [c.id, c.position]));
-    const userStorePos = posMap.get("store-user")!;
     const themeStorePos = posMap.get("store-theme")!;
+    const userStorePos = posMap.get("store-user")!;
     const webAppPos = posMap.get("web-app-1")!;
+    const pageDashPos = posMap.get("page-dash")!;
 
-    // Both stores share the webApp column on top of webApp
-    expect(userStorePos.x).toBeCloseTo(themeStorePos.x, 0);
-    expect(userStorePos.x).toBeGreaterThanOrEqual(webAppPos.x);
+    // Both sit in the store column between WebApp and WebPage
+    expect(themeStorePos.x).toBeCloseTo(userStorePos.x, 0);
+    expect(themeStorePos.x).toBeGreaterThan(webAppPos.x + 310);
+    expect(themeStorePos.x + 390).toBeLessThan(pageDashPos.x);
 
-    // Both are placed on top of WebApp
-    expect(userStorePos.y + 140).toBeLessThanOrEqual(webAppPos.y);
-    expect(themeStorePos.y + 140).toBeLessThanOrEqual(webAppPos.y);
-
-    // They do not vertically overlap
-    const userTop = userStorePos.y;
-    const userBottom = userStorePos.y + 160;
-    const themeTop = themeStorePos.y;
-    const themeBottom = themeStorePos.y + 160;
-    const overlaps = !(userBottom <= themeTop || themeBottom <= userTop);
-    expect(overlaps).toBe(false);
+    // Fanned out vertically without overlap
+    expect(userStorePos.y - themeStorePos.y).toBeGreaterThanOrEqual(180);
   });
 
-  it("handles unattached StateStore nodes placed on top of WebApp gracefully", () => {
+  it("handles unattached StateStore nodes placed cleanly in the store column to the right of WebApp", () => {
     const nodes: LayoutNode[] = [
       {
         id: "web-app-1",
@@ -289,19 +235,14 @@ describe("hangingStateStoreLayout - Auto-Layout for Hanging State Store Nodes", 
       },
     ];
 
-    const edges: LayoutEdge[] = [];
-
     let appliedChanges: PositionNodeChange[] = [];
-    const onNodesChange = (changes: PositionNodeChange[]) => {
-      appliedChanges = changes;
-    };
-    const fitView = vi.fn();
-
     performGraphLayout({
       nodes,
-      edges,
-      onNodesChange,
-      fitView,
+      edges: [],
+      onNodesChange: (c) => {
+        appliedChanges = c;
+      },
+      fitView: vi.fn(),
       direction: "LR",
     });
 
@@ -309,7 +250,6 @@ describe("hangingStateStoreLayout - Auto-Layout for Hanging State Store Nodes", 
     const webAppPos = posMap.get("web-app-1")!;
     const storePos = posMap.get("unattached-store")!;
     expect(storePos).toBeDefined();
-    expect(storePos.y + 140).toBeLessThanOrEqual(webAppPos.y);
-    expect(storePos.x).toBeGreaterThanOrEqual(webAppPos.x);
+    expect(storePos.x).toBeGreaterThan(webAppPos.x + 310);
   });
 });

@@ -11,7 +11,7 @@ import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { useSidebarStore, getEffectiveConfigSidebarWidth } from "@/lib/stores/sidebarStore";
 import { nodeTypes } from "../backend-nodes/Nodes";
 import { canvasEdgeTypes } from "../backend-nodes/CustomEdges";
-import { isValidConnection, WebAppZone, PageSection, type BackendEdge } from "@workspace/canvas";
+import { isValidConnection, PageSection, type BackendEdge } from "@workspace/canvas";
 import { useCanvasHandlers } from "../hooks/useCanvasHandlers";
 import { useGraphAutoLayout, getGraphFlowNodes } from "../hooks/useAutoLayout";
 import { useAutoLayoutShortcut } from "../hooks/useAutoLayoutShortcut";
@@ -21,7 +21,7 @@ import { TestCaseDialogs } from "./TestCaseDialogs";
 import { GraphControls } from "./GraphControls";
 import { useSmoothWheelZoom } from "./useSmoothWheelZoom";
 import { useSmoothPan } from "./useSmoothPan";
-import { sortZonePages } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/nodes/gateway/web-page";
+import { buildPageHandMap, buildStateStoreHandMap, resolveGraphEdgeZIndex } from "./stackLayering";
 import { buildServiceStepHandMap } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common";
 import { healDirectTransformerEdges, resolveWebPageActionInboundHandle } from "@/lib/stores/backendCanvas/edge/handlers/transformerConnect";
 import { healOrphanedWebPageEdges } from "@/lib/stores/backendCanvas/edge/handlers/healOrphanedWebPageEdges";
@@ -370,15 +370,20 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     });
   }, [edges, graphNodeIds, validEndpointKeys, validEventKeys, validWebPageActionKeys, validWebPageRealtimeKeys, webPageNodeIdsSet]);
 
-  const selectedNodeIdSet = React.useMemo(() => {
+  const selectedCanvasNodeIdSet = React.useMemo(() => {
     const set = new Set<string>();
     for (const n of nodes) {
       if (n.selected) set.add(n.id);
     }
+    return set;
+  }, [nodes]);
+
+  const selectedNodeIdSet = React.useMemo(() => {
+    const set = new Set<string>(selectedCanvasNodeIdSet);
     const actId = activeConfigItem?.nodeId || activeConfigItem?.id;
     if (actId) set.add(actId);
     return set;
-  }, [nodes, activeConfigItem]);
+  }, [selectedCanvasNodeIdSet, activeConfigItem]);
 
   const activeUpstreamSourceIds = React.useMemo(() => {
     const actId = activeConfigItem?.nodeId || activeConfigItem?.id;
@@ -391,6 +396,25 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     }
     return sources;
   }, [edges, activeConfigItem]);
+
+  const { pageHandMap, stepHandMap, stateStoreHandMap, combinedHandMap } = React.useMemo(() => {
+    const pHandMap = buildPageHandMap(graphNodes, graphEdges);
+    const sHandMap = buildServiceStepHandMap(graphNodes, graphEdges);
+    const stHandMap = buildStateStoreHandMap(graphNodes, graphEdges);
+    const combined = new Map(pHandMap);
+    sHandMap.forEach((val, key) => {
+      if (!combined.has(key)) combined.set(key, val);
+    });
+    stHandMap.forEach((val, key) => {
+      if (!combined.has(key)) combined.set(key, val);
+    });
+    return {
+      pageHandMap: pHandMap,
+      stepHandMap: sHandMap,
+      stateStoreHandMap: stHandMap,
+      combinedHandMap: combined,
+    };
+  }, [graphNodes, graphEdges]);
 
   const visualGraphEdges = React.useMemo(() => {
     const hasRun = simulationStatus !== "idle";
@@ -434,10 +458,12 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
 
       const isInactiveOrInvisible = !isVisible || isSimulationInactive;
 
-      const zIndex =
-        webPageNodeIdsSet.has(edge.source) || webPageNodeIdsSet.has(edge.target)
-          ? 50
-          : edge.zIndex;
+      const zIndex = resolveGraphEdgeZIndex({
+        edge,
+        handMap: combinedHandMap,
+        webPageNodeIdsSet,
+        selectedCanvasNodeIdSet,
+      });
 
       if (isInactiveOrInvisible) {
         return {
@@ -482,7 +508,9 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     });
   }, [
     graphEdges,
+    combinedHandMap,
     webPageNodeIdsSet,
+    selectedCanvasNodeIdSet,
     selectedNodeIdSet,
     activeUpstreamSourceIds,
     simulationStatus,
@@ -587,51 +615,6 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
   }, [graphNodes, activeConfigItem]);
 
   const sortedGraphNodes = React.useMemo(() => {
-    // 1. Build map of stacked hand info for all WebPage nodes per WebApp zone
-    const webAppNodes = graphNodes.filter((n) => n.type === "webApp");
-    const pageHandMap = new Map<string, { cardIndex: number; totalCards: number; isStacked: boolean }>();
-
-    webAppNodes.forEach((webApp) => {
-      const defaultZones: WebAppZone[] = [
-        { id: "zone-public", handleId: "public-in", name: "Public Section", accessType: "public" },
-        { id: "zone-private", handleId: "private-in", name: "Private Section", accessType: "protected" },
-      ];
-      const zones: WebAppZone[] = Array.isArray(webApp.data?.zones) && webApp.data.zones.length > 0
-        ? webApp.data.zones
-        : defaultZones;
-      const expandedZones = Array.isArray(webApp.data?.expandedZones)
-        ? webApp.data.expandedZones
-        : [];
-
-      zones.forEach((zone: WebAppZone) => {
-        const isFannedOut = expandedZones.includes(zone.id);
-        const handleId = zone.handleId;
-        const zoneEdges = graphEdges.filter(
-          (e) =>
-            (e.source === webApp.id && e.sourceHandle === handleId) ||
-            (e.target === webApp.id && e.targetHandle === handleId),
-        );
-        const pageIds = new Set(
-          zoneEdges.map((e) => (e.source === webApp.id ? e.target : e.source)),
-        );
-        const zonePages = graphNodes.filter((n) => n.type === "webPage" && pageIds.has(n.id));
-
-        if (zonePages.length > 1) {
-          const sorted = sortZonePages(zonePages);
-          sorted.forEach((page, idx) => {
-            pageHandMap.set(page.id, {
-              cardIndex: idx,
-              totalCards: sorted.length,
-              isStacked: !isFannedOut,
-            });
-          });
-        }
-      });
-    });
-
-    // 2. Build map of stacked hand info for all Service Step nodes per Service node endpoint
-    const stepHandMap = buildServiceStepHandMap(graphNodes, graphEdges);
-
     const nodesWithZ = graphNodes.map((node) => {
       const isSelected = Boolean(node.selected);
       const isDragging = Boolean(node.dragging);
@@ -642,7 +625,7 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
       const isLastActive = node.id === lastActiveNodeId;
       const isActive = isSelected || isDragging || isLastActive;
 
-      const hand = pageHandMap.get(node.id) || stepHandMap.get(node.id);
+      const hand = pageHandMap.get(node.id) || stepHandMap.get(node.id) || stateStoreHandMap.get(node.id);
       let z = node.type === "webAppGroup" ? -1 : 1;
 
       if (hand?.isStacked) {
@@ -685,16 +668,16 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
       if (aIsActiveConfig && !bIsActiveConfig) return 1;
       if (!aIsActiveConfig && bIsActiveConfig) return -1;
 
-      // Tie-breaker for stacked cards within the same zone hand or service step hand:
-      const aHand = pageHandMap.get(a.id) || stepHandMap.get(a.id);
-      const bHand = pageHandMap.get(b.id) || stepHandMap.get(b.id);
+      // Tie-breaker for stacked cards within the same zone hand, store hand, or service step hand:
+      const aHand = pageHandMap.get(a.id) || stepHandMap.get(a.id) || stateStoreHandMap.get(a.id);
+      const bHand = pageHandMap.get(b.id) || stepHandMap.get(b.id) || stateStoreHandMap.get(b.id);
       if (aHand?.isStacked && bHand?.isStacked) {
         return aHand.cardIndex - bHand.cardIndex;
       }
 
       return 0;
     });
-  }, [graphNodes, graphEdges, activeConfigItem, lastActiveNodeId]);
+  }, [graphNodes, pageHandMap, stepHandMap, stateStoreHandMap, activeConfigItem, lastActiveNodeId]);
 
   const visualGraphNodes = React.useMemo(() => {
     const hasRun = simulationStatus !== "idle";
@@ -839,7 +822,7 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
         edges={visualGraphEdges}
         fitView
         fitViewOptions={fitViewOptions}
-        elevateEdgesOnSelect={true}
+        elevateEdgesOnSelect={false}
         onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeClick={(_event: React.MouseEvent, node: Node) => {

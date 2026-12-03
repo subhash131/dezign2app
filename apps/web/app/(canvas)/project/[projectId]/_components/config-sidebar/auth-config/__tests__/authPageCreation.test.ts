@@ -1,8 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { renderHook, act } from "@testing-library/react";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { getConfiguredPages } from "../security/securityUtils";
 import { buildAuthPageTemplate } from "../security/authPageTemplates";
+import { useAuthPageCreation } from "../security/useAuthPageCreation";
 import { webPageDataSchema } from "@workspace/canvas";
 import { handlePageRename } from "@/app/(canvas)/project/[projectId]/_components/node-deletion-dialog/subitem-handlers/handlePageRename";
 
@@ -310,7 +312,7 @@ describe("AuthConfig On-Demand WebPage Creation & Route Linking", () => {
     expect(res.cascadeElements.some((e) => e.type === "auth")).toBe(true);
   });
 
-  it("buildAuthPageTemplate scaffolds login & register with local states, Better Auth action steps, and componentBindings", () => {
+  it("buildAuthPageTemplate scaffolds login & register with Zustand state_store, stateObjects, Better Auth action steps, componentBindings, and unmountCleanup", () => {
     const authNodeData = {
       redirects: {
         signInRedirectUrl: "/app",
@@ -339,16 +341,40 @@ describe("AuthConfig On-Demand WebPage Creation & Route Linking", () => {
     });
 
     expect(loginTpl.isAuthPage).toBe(true);
+    expect(loginTpl.stateStore).toBeDefined();
+    expect(loginTpl.stateStore?.label).toBe("LoginFormStore");
+    expect(loginTpl.stateStore?.storeName).toBe("LoginForm");
+    expect(loginTpl.stateStore?.fields.map((f) => f.name)).toEqual(["email", "password"]);
+    expect(loginTpl.unmountCleanup).toEqual({
+      enabled: true,
+      resetStoreIds: [loginTpl.stateStore!.id],
+      resetFields: [],
+    });
+
     const loginSec = loginTpl.sections[0]!;
-    expect(loginSec.states?.map((s) => s.name)).toEqual(["email", "password"]);
+    expect(loginSec.states).toEqual([]);
+    expect(loginSec.stateObjects?.map((s) => s.name)).toEqual(["email", "password"]);
+    expect(loginSec.stateObjects?.every((s) => s.storeId === loginTpl.stateStore!.id && s.storeName === "LoginFormStore")).toBe(true);
     expect(loginSec.actions.map((a) => a.name)).toEqual(["signInEmail", "signInWithGoogle"]);
 
     const signInAction = loginSec.actions[0]!;
     expect(signInAction.actionSteps?.[0]).toMatchObject({
       type: "auth",
       authOperation: "signInEmail",
-      authEmailSource: { kind: "state_var", stateKey: "email", sourceType: "local" },
-      authPasswordSource: { kind: "state_var", stateKey: "password", sourceType: "local" },
+      authEmailSource: {
+        kind: "state_var",
+        sourceType: "store",
+        storeNodeId: loginTpl.stateStore!.id,
+        storeName: "LoginFormStore",
+        stateKey: "email",
+      },
+      authPasswordSource: {
+        kind: "state_var",
+        sourceType: "store",
+        storeNodeId: loginTpl.stateStore!.id,
+        storeName: "LoginFormStore",
+        stateKey: "password",
+      },
       authCallbackUrl: "/app",
       enableOnSuccess: true,
       enableOnError: true,
@@ -361,12 +387,18 @@ describe("AuthConfig On-Demand WebPage Creation & Route Linking", () => {
       "PasswordInput",
       "SignInButton",
     ]);
+    expect(loginSec.componentBindings?.[0]?.elements?.[0]).toMatchObject({
+      valueStateName: "email",
+      valueStoreName: "LoginFormStore",
+      valueSourceType: "store",
+    });
     expect(loginSec.componentBindings?.[1]?.name).toBe("GoogleSignInButton");
 
     const loginParsed = webPageDataSchema.safeParse({
       label: loginTpl.pageLabel,
       path: "/login",
       isAuthPage: loginTpl.isAuthPage,
+      unmountCleanup: loginTpl.unmountCleanup,
       sections: loginTpl.sections,
     });
     expect(loginParsed.success).toBe(true);
@@ -379,14 +411,43 @@ describe("AuthConfig On-Demand WebPage Creation & Route Linking", () => {
       authNodeData,
     });
 
+    expect(regTpl.stateStore).toBeDefined();
+    expect(regTpl.stateStore?.label).toBe("RegisterFormStore");
+    expect(regTpl.stateStore?.storeName).toBe("RegisterForm");
+    expect(regTpl.stateStore?.fields.map((f) => f.name)).toEqual(["name", "email", "password"]);
+    expect(regTpl.unmountCleanup).toEqual({
+      enabled: true,
+      resetStoreIds: [regTpl.stateStore!.id],
+      resetFields: [],
+    });
+
     const regSec = regTpl.sections[0]!;
-    expect(regSec.states?.map((s) => s.name)).toEqual(["name", "email", "password"]);
+    expect(regSec.states).toEqual([]);
+    expect(regSec.stateObjects?.map((s) => s.name)).toEqual(["name", "email", "password"]);
     expect(regSec.actions[0]?.actionSteps?.[0]).toMatchObject({
       type: "auth",
       authOperation: "signUpEmail",
-      authNameSource: { kind: "state_var", stateKey: "name", sourceType: "local" },
-      authEmailSource: { kind: "state_var", stateKey: "email", sourceType: "local" },
-      authPasswordSource: { kind: "state_var", stateKey: "password", sourceType: "local" },
+      authNameSource: {
+        kind: "state_var",
+        sourceType: "store",
+        storeNodeId: regTpl.stateStore!.id,
+        storeName: "RegisterFormStore",
+        stateKey: "name",
+      },
+      authEmailSource: {
+        kind: "state_var",
+        sourceType: "store",
+        storeNodeId: regTpl.stateStore!.id,
+        storeName: "RegisterFormStore",
+        stateKey: "email",
+      },
+      authPasswordSource: {
+        kind: "state_var",
+        sourceType: "store",
+        storeNodeId: regTpl.stateStore!.id,
+        storeName: "RegisterFormStore",
+        stateKey: "password",
+      },
       authCallbackUrl: "/onboarding",
     });
     expect(regSec.componentBindings?.[0]?.elements?.map((e) => e.name)).toEqual([
@@ -400,8 +461,105 @@ describe("AuthConfig On-Demand WebPage Creation & Route Linking", () => {
       label: regTpl.pageLabel,
       path: "/register",
       isAuthPage: regTpl.isAuthPage,
+      unmountCleanup: regTpl.unmountCleanup,
       sections: regTpl.sections,
     });
     expect(regParsed.success).toBe(true);
+  });
+
+  it("useAuthPageCreation adds Zustand state_store nodes, field edges, and page unmountCleanup on canvas", () => {
+    const webAppNode: BackendNode = {
+      id: "webapp-auto-1",
+      type: "webApp",
+      fractionalIndex: "a0",
+      position: { x: 100, y: 100 },
+      data: {
+        label: "My App",
+        appSlug: "my-app",
+        zones: [
+          { id: "zone-public", handleId: "public-in", name: "Public", accessType: "public" },
+          { id: "zone-private", handleId: "private-in", name: "Private", accessType: "protected" },
+        ],
+      },
+    };
+    const authNode: BackendNode = {
+      id: "auth-auto-1",
+      type: "auth",
+      fractionalIndex: "a1",
+      position: { x: -200, y: 100 },
+      data: {
+        label: "Auth Server",
+        redirects: {
+          signInPageUrl: "/login",
+          signUpPageUrl: "/register",
+          signInRedirectUrl: "/dashboard",
+        },
+      },
+    };
+    const authEdge: BackendEdge = {
+      id: "edge-auth-webapp-auto",
+      source: "auth-auto-1",
+      target: "webapp-auto-1",
+      type: "connection",
+      fractionalIndex: "a0",
+    };
+
+    useBackendCanvasStore.setState({
+      nodes: [webAppNode, authNode],
+      edges: [authEdge],
+    });
+
+    const updateData = vi.fn();
+    const { result } = renderHook(() =>
+      useAuthPageCreation({
+        allNodes: useBackendCanvasStore.getState().nodes,
+        edges: useBackendCanvasStore.getState().edges,
+        nodeId: "auth-auto-1",
+        redirects: authNode.data.redirects!,
+        updateData,
+      }),
+    );
+
+    act(() => {
+      result.current.handleCreateAllMissingAuthPages();
+    });
+
+    const nodes = useBackendCanvasStore.getState().nodes;
+    const edges = useBackendCanvasStore.getState().edges;
+
+    const loginPage = nodes.find((n) => n.type === "webPage" && n.data?.label === "/login");
+    const registerPage = nodes.find((n) => n.type === "webPage" && n.data?.label === "/register");
+    const loginStore = nodes.find((n) => n.type === "state_store" && n.data?.label === "LoginFormStore");
+    const registerStore = nodes.find((n) => n.type === "state_store" && n.data?.label === "RegisterFormStore");
+
+    expect(loginPage).toBeDefined();
+    expect(registerPage).toBeDefined();
+    expect(loginStore).toBeDefined();
+    expect(registerStore).toBeDefined();
+
+    expect(loginStore?.data?.targetWebAppId).toBe("webapp-auto-1");
+    expect(loginStore?.data?.fields?.map((f) => f.name)).toEqual(["email", "password"]);
+    expect(registerStore?.data?.fields?.map((f) => f.name)).toEqual(["name", "email", "password"]);
+
+    expect(loginPage?.data?.unmountCleanup).toEqual({
+      enabled: true,
+      resetStoreIds: [loginStore!.id],
+      resetFields: [],
+    });
+    expect(registerPage?.data?.unmountCleanup).toEqual({
+      enabled: true,
+      resetStoreIds: [registerStore!.id],
+      resetFields: [],
+    });
+
+    // State subscription edges from store fields -> webPage section stateObjects
+    const loginStateEdges = edges.filter(
+      (e) => e.source === loginStore!.id && e.target === loginPage!.id && e.data?.isStateSubscription,
+    );
+    const registerStateEdges = edges.filter(
+      (e) => e.source === registerStore!.id && e.target === registerPage!.id && e.data?.isStateSubscription,
+    );
+    expect(loginStateEdges).toHaveLength(2);
+    expect(registerStateEdges).toHaveLength(3);
   });
 });

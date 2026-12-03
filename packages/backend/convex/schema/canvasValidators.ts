@@ -1245,6 +1245,7 @@ export const stateStoreConvexDataValidator = v.object({
   testCases: v.optional(v.array(v.any())),
   disabledDefaultManipulators: v.optional(v.array(v.string())),
   deletedDefaultManipulators: v.optional(v.array(v.string())),
+  stackOrder: v.optional(v.number()),
   description: v.optional(v.string()),
   color: v.optional(v.string()),
   parentId: v.optional(v.string()),

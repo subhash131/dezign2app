@@ -20,8 +20,9 @@ import {
 } from "@/types/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import {
-  CANVAS_HANDLE_CLASS,
-  CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+  CANVAS_ROW_HANDLE_CLASS,
+  CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+  CANVAS_HANDLE_CONNECTED_CLASS,
 } from "@workspace/canvas/constants";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
@@ -537,6 +538,22 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
     f.name.toLowerCase().includes(fieldSearch.toLowerCase().trim()),
   );
 
+  const renderStateHandle = (st: PageStateObject, isConnected: boolean) => (
+    <Handle
+      type="target"
+      position={Position.Left}
+      id={`section-state-in-${section.id}-${st.id}`}
+      className={cn(
+        CANVAS_ROW_HANDLE_CLASS,
+        CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+        "!border-2 !border-background !bg-purple-500 transition-all",
+        isConnected && CANVAS_HANDLE_CONNECTED_CLASS,
+      )}
+      style={{ top: "50%" }}
+      title={`State subscription: ${st.name} from store ${st.storeName || ""}${isConnected ? " (connected)" : ""}`}
+    />
+  );
+
   return (
     <div className="flex flex-col border-b border-border/40 nodrag">
       {/* Subsection Header */}
@@ -567,9 +584,9 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
       </div>
 
       {/* State Items List */}
-      <div className="flex flex-col gap-1 px-2.5 py-1.5 bg-background/20">
+      <div className="flex flex-col gap-1 py-1.5 bg-background/20">
         {configuredStates.length === 0 ? (
-          <div className="py-1.5 px-2 flex items-center justify-between rounded bg-muted/10 border border-dashed border-border/50 text-[9px] text-muted-foreground/70">
+          <div className="mx-2.5 py-1.5 px-2 flex items-center justify-between rounded bg-muted/10 border border-dashed border-border/50 text-[9px] text-muted-foreground/70">
             <span>No Zustand state bound to this section.</span>
             <button
               type="button"
@@ -591,79 +608,64 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
 
               if (isEditing) {
                 return (
-                  <div
-                    key={st.id}
-                    className="flex flex-col gap-1 p-1.5 rounded-md bg-background border border-cyan-500/50 shadow-sm relative"
-                  >
-                    {/* Left incoming handle preserved during editing so edges don't break */}
-                    <Handle
-                      type="target"
-                      position={Position.Left}
-                      id={`section-state-in-${section.id}-${st.id}`}
-                      className={cn(
-                        CANVAS_HANDLE_CLASS,
-                        CANVAS_HANDLE_LEFT_OFFSET_CLASS,
-                        "border-2 border-background cursor-pointer hover:scale-125 transition-all z-10",
-                        isConnected
-                          ? "!bg-purple-400 ring-2 ring-purple-500/40"
-                          : "!bg-purple-500 hover:!bg-purple-400",
-                      )}
-                      style={{ top: "50%" }}
-                      title={`State subscription: ${st.name} from store ${st.storeName || ""}`}
-                    />
-                    <div className="flex items-center gap-1">
-                      <Input
-                        value={editName}
-                        onChange={(e) => setEditName(e.target.value)}
-                        placeholder="Field name"
-                        className="h-5 text-[9px] font-mono px-1 py-0 flex-1"
-                        autoFocus
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") handleSaveEdit(st.id);
-                          if (e.key === "Escape") setEditingStateId(null);
-                        }}
-                      />
-                      <Select value={editType} onValueChange={setEditType}>
-                        <SelectTrigger className="h-5 text-[9px] font-mono w-[65px] px-1 py-0">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {FIELD_TYPES.map((t) => (
-                            <SelectItem key={t} value={t} className="text-xs">
-                              {t}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
+                  <div key={st.id} className="relative px-2.5">
+                    {/* Left incoming handle preserved at node edge during editing */}
+                    {renderStateHandle(st, isConnected)}
+                    <div className="flex flex-col gap-1 p-1.5 rounded-md bg-background border border-cyan-500/50 shadow-sm">
+                      <div className="flex items-center gap-1">
+                        <Input
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                          placeholder="Field name"
+                          className="h-5 text-[9px] font-mono px-1 py-0 flex-1"
+                          autoFocus
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") handleSaveEdit(st.id);
+                            if (e.key === "Escape") setEditingStateId(null);
+                          }}
+                        />
+                        <Select value={editType} onValueChange={setEditType}>
+                          <SelectTrigger className="h-5 text-[9px] font-mono w-[65px] px-1 py-0">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {FIELD_TYPES.map((t) => (
+                              <SelectItem key={t} value={t} className="text-xs">
+                                {t}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
 
-                    <div className="flex items-center gap-1">
-                      <Input
-                        value={editDefault}
-                        onChange={(e) => setEditDefault(e.target.value)}
-                        placeholder="Default value"
-                        className="h-5 text-[9px] font-mono px-1 py-0 flex-1"
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") handleSaveEdit(st.id);
-                          if (e.key === "Escape") setEditingStateId(null);
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleSaveEdit(st.id)}
-                        className="p-1 rounded bg-emerald-500/20 text-emerald-500 hover:bg-emerald-500/30 transition-colors"
-                        title="Save"
-                      >
-                        <Check size={11} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingStateId(null)}
-                        className="p-1 rounded bg-muted hover:bg-muted/80 text-muted-foreground transition-colors"
-                        title="Cancel"
-                      >
-                        <X size={11} />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <Input
+                          value={editDefault}
+                          onChange={(e) => setEditDefault(e.target.value)}
+                          placeholder="Default value"
+                          className="h-5 text-[9px] font-mono px-1 py-0 flex-1"
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") handleSaveEdit(st.id);
+                            if (e.key === "Escape") setEditingStateId(null);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleSaveEdit(st.id)}
+                          className="p-1 rounded bg-emerald-500/20 text-emerald-500 hover:bg-emerald-500/30 transition-colors"
+                          title="Save"
+                        >
+                          <Check size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingStateId(null)}
+                          className="p-1 rounded bg-muted hover:bg-muted/80 text-muted-foreground transition-colors"
+                          title="Cancel"
+                        >
+                          <X size={11} />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -679,25 +681,12 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
 
               return (
                 <div key={st.id} className="flex flex-col gap-1">
-                  <div className="group/row relative flex items-center justify-between px-2 py-1 rounded bg-background/60 border border-border/50 text-[9px] hover:bg-muted/30 transition-colors font-mono">
-                    {/* Left incoming handle for this state subscription */}
-                    <Handle
-                      type="target"
-                      position={Position.Left}
-                      id={`section-state-in-${section.id}-${st.id}`}
-                      className={cn(
-                        CANVAS_HANDLE_CLASS,
-                        CANVAS_HANDLE_LEFT_OFFSET_CLASS,
-                        "border-2 border-background cursor-pointer hover:scale-125 transition-all z-10",
-                        isConnected
-                          ? "!bg-purple-400 ring-2 ring-purple-500/40"
-                          : "!bg-purple-500 hover:!bg-purple-400",
-                      )}
-                      style={{ top: "50%" }}
-                      title={`State subscription: ${st.name} from store ${st.storeName || ""}${isConnected ? " (connected)" : ""}`}
-                    />
+                  <div className="relative px-2.5">
+                    {/* Left incoming handle positioned on the outer node edge like action handles */}
+                    {renderStateHandle(st, isConnected)}
 
-                    <div className="flex items-center gap-1.5 min-w-0 flex-1 pl-1">
+                    <div className="group/row flex items-center justify-between px-2 py-1 rounded bg-background/60 border border-border/50 text-[9px] hover:bg-muted/30 transition-colors font-mono">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1 pl-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 shrink-0" />
                       <span
                         className="font-medium text-foreground/90 truncate cursor-pointer hover:text-cyan-400 transition-colors"
@@ -770,10 +759,12 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                       </button>
                     </div>
                   </div>
+                  </div>
 
                   {/* Item-level Event Actions for Arrays */}
                   {isArrayState && (
-                    <div className="ml-3 pl-2 border-l-2 border-violet-500/30 flex flex-col gap-1 py-0.5">
+                    <div className="px-2.5">
+                      <div className="ml-3 pl-2 border-l-2 border-violet-500/30 flex flex-col gap-1 py-0.5">
                       <div className="flex items-center justify-between text-[8px]">
                         <div className="flex items-center gap-1 text-violet-400 font-medium">
                           <Zap size={9} className="text-violet-400" />
@@ -854,6 +845,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                           ))}
                         </div>
                       )}
+                      </div>
                     </div>
                   )}
                 </div>

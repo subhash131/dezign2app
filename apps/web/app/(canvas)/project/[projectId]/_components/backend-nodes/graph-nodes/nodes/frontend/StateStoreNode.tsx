@@ -19,6 +19,10 @@ import {
   MoreVertical,
   Settings2,
   Zap,
+  Layers,
+  Maximize2,
+  ChevronUp,
+  ChevronDown,
 } from "lucide-react";
 import { BackendNode } from "@/types/canvas";
 import { CustomTypeItem, GlobalStoreField } from "@workspace/canvas/types";
@@ -31,6 +35,7 @@ import { cn } from "@workspace/ui/lib/utils";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { toast } from "sonner";
 import { LocalInput } from "../../common/LocalInput";
+import { useStateStoreHandLayout } from "./useStateStoreHandLayout";
 import {
   useSimulationNodeState,
   getSimulationNodeBorderClass,
@@ -142,7 +147,19 @@ export const StateStoreNode = ({
   const [isEditing, setIsEditing] = useState(!data.label && !data.storeName);
   const [name, setName] = useState(data.label || data.storeName || "");
   const [editingFieldId, setEditingFieldId] = useState<string | null>(null);
+  const [isHovered, setIsHovered] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const {
+    connectedZone,
+    cardIndex,
+    totalCards,
+    hasMultipleCards,
+    isStacked,
+    toggleZoneHand,
+    moveCard,
+    bringCardToFront,
+  } = useStateStoreHandLayout(id, allNodes, edges, updateNode);
 
   const availableCustomTypes = useMemo(() => {
     return getAvailableCustomTypes(allNodes);
@@ -579,10 +596,75 @@ export const StateStoreNode = ({
     }
   }, [data.fields, id, availableCustomTypes, updateNode]);
 
+  const actionButtons = (
+    <div className="flex items-center gap-1 shrink-0">
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-5 px-1.5 text-[9px] uppercase font-mono font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border-amber-500/30 cursor-pointer flex items-center gap-1"
+        onClick={(e) => {
+          e.stopPropagation();
+          setActiveConfigItem({
+            id,
+            nodeId: id,
+            type: "state_store",
+            initialTab: "playground",
+          });
+        }}
+        title="Open Live Test Area"
+      >
+        <Zap size={9} className="fill-current text-amber-400" />
+        <span>Test</span>
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-5 px-1.5 text-[9px] uppercase font-mono font-extrabold bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-400 border-indigo-500/20 cursor-pointer"
+        onClick={handleOpenConfig}
+        title="Open State Store Configuration"
+      >
+        State Schema
+      </Button>
+      <button
+        className="p-1 rounded-md text-muted-foreground/60 hover:text-foreground hover:bg-muted/40 transition-colors cursor-pointer"
+        onClick={handleOpenConfig}
+        title="Configure State Store"
+      >
+        <Settings size={13} />
+      </button>
+      <button
+        className="p-1 rounded-md text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+        onClick={handleDelete}
+        title="Delete Node"
+      >
+        <Trash size={13} />
+      </button>
+    </div>
+  );
+
   return (
     <div
+      onClick={(e) => {
+        if (isStacked) {
+          e.stopPropagation();
+          bringCardToFront();
+        }
+      }}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      style={{
+        zIndex: isStacked
+          ? cardIndex === totalCards - 1 && selected
+            ? 1000
+            : 10 + cardIndex
+          : selected
+            ? 1000
+            : 1,
+      }}
       className={cn(
         "group relative flex flex-col rounded-xl bg-card/95 backdrop-blur-md border-2 w-[390px] shadow-lg transition-all duration-200 cursor-pointer select-none",
+        isStacked && "shadow-lg backdrop-blur-sm",
+        isStacked && (selected || isHovered) && "ring-2 ring-indigo-500/50 shadow-2xl scale-[1.01] border-indigo-500",
         selected
           ? hasErrors
             ? "border-destructive shadow-destructive/20 ring-4 ring-destructive/20 scale-[1.02]"
@@ -661,10 +743,11 @@ export const StateStoreNode = ({
                 <div
                   className="flex items-center gap-1.5 cursor-pointer min-w-0 group/name"
                   onClick={(e) => {
+                    if (isStacked && cardIndex < totalCards - 1) return;
                     e.stopPropagation();
                     setIsEditing(true);
                   }}
-                  title="Click to rename"
+                  title={isStacked && cardIndex < totalCards - 1 ? "Click to bring store to front" : "Click to rename"}
                 >
                   <span className="text-xs font-bold text-foreground tracking-wide truncate hover:text-indigo-400 transition-colors">
                     {currentStoreName || "App Store"}
@@ -681,55 +764,91 @@ export const StateStoreNode = ({
             </div>
           </div>
 
-          {/* Action buttons */}
-          <div className="flex items-center gap-1 shrink-0">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-5 px-1.5 text-[9px] uppercase font-mono font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border-amber-500/30 cursor-pointer flex items-center gap-1"
-              onClick={(e) => {
-                e.stopPropagation();
-                setActiveConfigItem({
-                  id,
-                  nodeId: id,
-                  type: "state_store",
-                  initialTab: "playground",
-                });
-              }}
-              title="Open Live Test Area"
-            >
-              <Zap size={9} className="fill-current text-amber-400" />
-              <span>Test</span>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-5 px-1.5 text-[9px] uppercase font-mono font-extrabold bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-400 border-indigo-500/20 cursor-pointer"
-              onClick={handleOpenConfig}
-              title="Open State Store Configuration"
-            >
-              State Schema
-            </Button>
-            <button
-              className="p-1 rounded-md text-muted-foreground/60 hover:text-foreground hover:bg-muted/40 transition-colors"
-              onClick={handleOpenConfig}
-              title="Configure State Store"
-            >
-              <Settings size={13} />
-            </button>
-            <button
-              className="p-1 rounded-md text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 transition-colors"
-              onClick={handleDelete}
-              title="Delete Node"
-            >
-              <Trash size={13} />
-            </button>
-          </div>
+          {/* Action / Stack controls */}
+          {hasMultipleCards ? (
+            <div className="flex items-center gap-1 shrink-0">
+              {isStacked ? (
+                <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center rounded text-[9px] font-mono font-bold bg-indigo-500/15 text-indigo-400 border border-indigo-500/30 overflow-hidden shrink-0">
+                    {cardIndex > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          moveCard("up");
+                        }}
+                        className="px-1 py-0.5 hover:bg-indigo-500/30 text-indigo-400 hover:text-indigo-200 transition-colors cursor-pointer"
+                        title="Move store up in stack"
+                      >
+                        <ChevronUp size={10} />
+                      </button>
+                    )}
+                    <span
+                      className="px-1.5 py-0.5 flex items-center gap-0.5"
+                      title={`Store ${cardIndex + 1} of ${totalCards} in ${connectedZone?.name || "zone"} (stacked)`}
+                    >
+                      <Layers size={9} />
+                      <span>{cardIndex + 1}/{totalCards}</span>
+                    </span>
+                    {cardIndex < totalCards - 1 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          moveCard("down");
+                        }}
+                        className="px-1 py-0.5 hover:bg-indigo-500/30 text-indigo-400 hover:text-indigo-200 transition-colors cursor-pointer"
+                        title="Move store down in stack"
+                      >
+                        <ChevronDown size={10} />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleZoneHand();
+                    }}
+                    className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-400 hover:text-indigo-300 border border-indigo-500/30 text-[9px] font-semibold transition-colors cursor-pointer shrink-0"
+                    title={`Spread all state stores in ${connectedZone?.name || "this zone"}`}
+                  >
+                    <Maximize2 size={9} />
+                    <span>Spread</span>
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleZoneHand();
+                  }}
+                  className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-400 hover:text-indigo-300 border border-indigo-500/25 text-[9px] font-medium transition-colors cursor-pointer shrink-0"
+                  title={`Stack state stores of ${connectedZone?.name || "this zone"} into a hand of cards`}
+                >
+                  <Layers size={9} />
+                  <span>Stack</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            actionButtons
+          )}
         </div>
 
-        {/* Badges row: Duplicate Warnings, Engine */}
+        {/* Badges row: Action buttons (when stacked), Zone, Duplicate Warnings, Engine */}
         <div className="flex items-center justify-between gap-1 pt-0.5 text-[8px] font-mono flex-wrap">
           <div className="flex items-center gap-1 flex-wrap">
+            {hasMultipleCards && actionButtons}
+            {connectedZone && (
+              <span
+                className="px-1 py-0.2 rounded text-[7.5px] font-mono font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/25 truncate max-w-[110px]"
+                title={`Assigned to ${connectedZone.name}`}
+              >
+                {connectedZone.name}
+              </span>
+            )}
             {isDuplicateStoreName && (
               <span
                 className="flex items-center gap-0.5 text-[7px] font-mono px-1 py-0.2 rounded font-bold bg-destructive/15 text-destructive border border-destructive/30 uppercase tracking-wide"
