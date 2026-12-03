@@ -23,6 +23,7 @@ const TOOL_LINE_REGEX = /^\*🔧 Tool used: `([^`]+)`\*(.*)$/;
 
 function classifyToolCategory(toolName: string): ToolCategory {
   if (
+    toolName === "design_web_app_and_pages" ||
     toolName === "upsert_web_app" ||
     toolName === "manage_web_app_zone" ||
     toolName === "upsert_web_page" ||
@@ -135,17 +136,66 @@ export function parseAssistantMessageSegments(content: string): MessageSegment[]
   return segments;
 }
 
+export const DISCOVERY_CARD_MARKER = "<!-- DISCOVERY_CARD -->";
+export const CONFIRMED_DISCOVERY_MARKER = "<!-- CONFIRMED_DISCOVERY -->";
+
+export function isConfirmedDiscoveryPrompt(content: string): boolean {
+  return content.includes(CONFIRMED_DISCOVERY_MARKER);
+}
+
+/**
+ * Detects whether an assistant message is a Capability & Security Discovery
+ * questionnaire asking the user for posture, pages, and auth choices before planning.
+ */
+export function isDiscoveryPrompt(content: string): boolean {
+  if (!content || isConfirmedDiscoveryPrompt(content)) return false;
+  if (content.includes(DISCOVERY_CARD_MARKER)) return true;
+
+  const normalized = content.toLowerCase();
+  const looksLikeBlueprint =
+    normalized.includes("## ") ||
+    normalized.includes("schema view") ||
+    normalized.includes("schemaview") ||
+    normalized.includes("graphview") ||
+    normalized.includes("approve or say what to change") ||
+    normalized.includes("proceed to stage");
+  if (looksLikeBlueprint) return false;
+
+  const hasDiscoverySignals =
+    normalized.includes("pages & zones") ||
+    normalized.includes("pages & access") ||
+    normalized.includes("auth methods") ||
+    normalized.includes("public / unsecured") ||
+    normalized.includes("once you provide those details") ||
+    normalized.includes("next steps") ||
+    (normalized.includes("betterauth") &&
+      (normalized.includes("role-gated") || normalized.includes("org-gated")));
+
+  return hasDiscoverySignals && (content.includes("?") || normalized.includes("please confirm"));
+}
+
+export function stripDiscoveryMarkers(content: string): string {
+  return content
+    .replace(DISCOVERY_CARD_MARKER, "")
+    .replace(CONFIRMED_DISCOVERY_MARKER, "")
+    .trim();
+}
+
 /**
  * Detects whether an assistant message is explicitly asking the user to approve
  * or confirm a proposed architecture plan or build stage.
  */
 export function isPlanApprovalPrompt(content: string): boolean {
+  if (isDiscoveryPrompt(content) || isConfirmedDiscoveryPrompt(content)) {
+    return false;
+  }
   const normalized = content.toLowerCase();
   return (
-    normalized.includes("approve") ||
+    normalized.includes("approve or say what to change") ||
     normalized.includes("proceed to stage") ||
     normalized.includes("confirm before proceeding") ||
     normalized.includes("let me know if you'd like any changes") ||
-    normalized.includes("ready for me to build")
+    normalized.includes("ready for me to build") ||
+    normalized.includes("review before final wiring")
   );
 }

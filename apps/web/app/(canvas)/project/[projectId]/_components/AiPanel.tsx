@@ -54,6 +54,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     handleClearHistory,
     createChat,
     addMessage,
+    updateMessage,
     updateChatTitleMutation,
   } = useProjectChats({ projectId });
 
@@ -248,6 +249,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
         ) : (
           <AiPanelChatView
             messages={messages}
+            setMessages={setMessages}
             input={input}
             setInput={setInput}
             isLoading={isLoading}
@@ -257,6 +259,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             requirements={requirements}
             plan={plan}
             onSavePlan={savePlan}
+            onUpdateMessage={updateMessage}
             onSelectWorkflowTab={handleSelectWorkflowTab}
             onAutoLayout={handleAutoLayout}
             onSubmit={handleSubmit}

@@ -80,11 +80,32 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     const reqRes = await reqNodes.requirementsAgent(mergedState, {});
     expect(reqRes.messages).toHaveLength(1);
+    expect(String(reqRes.messages[0]?.content)).toContain("<!-- DISCOVERY_CARD -->");
     const interviewPrompt = invokedPrompts[1] ?? "";
     expect(interviewPrompt).toContain("Public / Unsecured");
     expect(interviewPrompt).toContain("BetterAuth (v1.6)");
     expect(interviewPrompt).toContain("Global RBAC");
     expect(interviewPrompt).toContain("Organizations");
+
+    // Submitting Confirmed Design Input from the editable card routes to syncRequirements -> planAgent
+    const confirmUpdate = await agentNodes.intentIdentifier(
+      {
+        ...mergedState,
+        messages: [
+          new HumanMessage("Confirmed Design Input:\nSecurity: Protected\nPages:\n- / | Home | public"),
+        ],
+        requirements: {
+          functional: [],
+          nonFunctional: [],
+          assumptions: [],
+          status: "confirmed" as const,
+        },
+      } as unknown as typeof GraphAnnotation.State,
+      {},
+    );
+    expect(confirmUpdate.readyForRequirementsSync).toBe(true);
+    expect(confirmUpdate.requirements?.status).toBe("pending");
+    expect(routeAfterIntent({ ...mergedState, ...confirmUpdate })).toBe("syncRequirements");
   });
 
   it("closes reflectAgent cleanly without tool-calling directives when tool limit is reached", async () => {

@@ -24,6 +24,7 @@ import {
   Compass,
   Hammer,
   ArrowRight,
+  Pencil,
 } from "lucide-react";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
@@ -38,6 +39,7 @@ import { Skeleton } from "@workspace/ui/components/skeleton";
 import { Spinner } from "@workspace/ui/components/spinner";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
   AiWorkflowTab,
   Message,
@@ -46,14 +48,19 @@ import {
   ProjectRequirementsData,
 } from "./types";
 import {
+  CONFIRMED_DISCOVERY_MARKER,
+  isConfirmedDiscoveryPrompt,
+  isDiscoveryPrompt,
   isPlanApprovalPrompt,
   parseAssistantMessageSegments,
+  stripDiscoveryMarkers,
   ToolActivityItem,
   ToolCategory,
 } from "./aiMessageUtils";
 
 interface AiPanelChatViewProps {
   messages: Message[];
+  setMessages?: React.Dispatch<React.SetStateAction<Message[]>>;
   input: string;
   setInput: (value: string) => void;
   isLoading: boolean;
@@ -67,6 +74,10 @@ interface AiPanelChatViewProps {
     status: PersistedPlanStatus;
     ensureRequirementsConfirmed?: boolean;
   }) => Promise<boolean>;
+  onUpdateMessage?: (args: {
+    messageId: Id<"project_chat_messages">;
+    content: string;
+  }) => Promise<unknown>;
   onSelectWorkflowTab?: (tab: AiWorkflowTab) => void;
   onAutoLayout?: () => void;
   onSubmit: (e?: React.FormEvent | React.KeyboardEvent, promptOverride?: string) => void;
@@ -206,8 +217,354 @@ function CopyMessageButton({ text }: { text: string }) {
   );
 }
 
+const AUTH_PROVIDER_OPTIONS = [
+  { id: "emailPassword", label: "Email/Password" },
+  { id: "google", label: "Google" },
+  { id: "github", label: "GitHub" },
+  { id: "magicLink", label: "Magic Link" },
+  { id: "passkey", label: "Passkey" },
+] as const;
+
+function buildDiscoveryTemplate(opts: {
+  posture: "public" | "protected";
+  protectionMode: "middleware" | "server-guard";
+  providers: string[];
+  globalRbac: boolean;
+  orgEnabled: boolean;
+  existingPagesBlock?: string;
+}): string {
+  if (opts.posture === "public") {
+    const pagesBlock =
+      opts.existingPagesBlock ||
+      `- / | Landing | public\n- /not-found | Not Found | public`;
+    return [
+      "Security: Public / Unsecured (no authentication)",
+      "Pages:",
+      pagesBlock,
+    ].join("\n");
+  }
+
+  const defaultProtectedPages = [
+    "- / | Landing | public",
+    "- /not-found | Not Found | public",
+    "- /login | Sign In | public",
+    "- /register | Sign Up | public",
+    "- /dashboard | Dashboard | private",
+    ...(opts.globalRbac ? ["- /admin | Admin | role-gated: admin"] : []),
+    ...(opts.orgEnabled ? ["- /org | Organization | org-gated: owner, admin, member"] : []),
+  ].join("\n");
+
+  const pagesBlock = opts.existingPagesBlock || defaultProtectedPages;
+  const providerList =
+    opts.providers.length > 0 ? opts.providers.join(", ") : "Email/Password";
+  const rolesParts: string[] = [];
+  if (opts.globalRbac) rolesParts.push("Global RBAC (user, admin)");
+  if (opts.orgEnabled) rolesParts.push("Organizations (owner, admin, member)");
+  const rolesLine = rolesParts.length > 0 ? rolesParts.join(" + ") : "none";
+
+  return [
+    `Security: Protected / Hybrid (BetterAuth v1.6, ${opts.protectionMode})`,
+    "Pages:",
+    pagesBlock,
+    `Auth Providers: ${providerList}`,
+    `Roles / Org: ${rolesLine}`,
+  ].join("\n");
+}
+
+function extractPagesBlock(text: string): string | undefined {
+  const match = text.match(/Pages:\s*\n([\s\S]*?)(?:\n(?:Auth Providers|Roles \/ Org):|$)/i);
+  const block = match?.[1]?.trim();
+  return block || undefined;
+}
+
+function DiscoveryInputCard({
+  promptMarkdown,
+  initialDraft,
+  isConfirmed,
+  isEditable,
+  isDisabled,
+  onConfirm,
+  onUseDefaults,
+}: {
+  promptMarkdown: string;
+  initialDraft?: string;
+  isConfirmed: boolean;
+  isEditable: boolean;
+  isDisabled: boolean;
+  onConfirm: (finalText: string) => Promise<void> | void;
+  onUseDefaults: (defaultText: string) => Promise<void> | void;
+}) {
+  const [posture, setPosture] = useState<"public" | "protected">("protected");
+  const [protectionMode, setProtectionMode] = useState<"middleware" | "server-guard">("middleware");
+  const [providers, setProviders] = useState<string[]>(["Email/Password"]);
+  const [globalRbac, setGlobalRbac] = useState(false);
+  const [orgEnabled, setOrgEnabled] = useState(false);
+  const [isEditingConfirmed, setIsEditingConfirmed] = useState(!isConfirmed);
+  const draftTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const [draft, setDraft] = useState<string>(
+    () =>
+      initialDraft?.trim() ||
+      buildDiscoveryTemplate({
+        posture: "protected",
+        protectionMode: "middleware",
+        providers: ["Email/Password"],
+        globalRbac: false,
+        orgEnabled: false,
+      }),
+  );
+
+  useEffect(() => {
+    setIsEditingConfirmed(!isConfirmed);
+    if (initialDraft?.trim()) {
+      setDraft(initialDraft.trim());
+    }
+  }, [isConfirmed, initialDraft]);
+
+  useEffect(() => {
+    const el = draftTextareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(el.scrollHeight + 4, 150)}px`;
+  }, [draft, isEditingConfirmed, posture]);
+
+  const applyToggleUpdate = (next: {
+    posture?: "public" | "protected";
+    protectionMode?: "middleware" | "server-guard";
+    providers?: string[];
+    globalRbac?: boolean;
+    orgEnabled?: boolean;
+  }) => {
+    const merged = {
+      posture: next.posture ?? posture,
+      protectionMode: next.protectionMode ?? protectionMode,
+      providers: next.providers ?? providers,
+      globalRbac: next.globalRbac ?? globalRbac,
+      orgEnabled: next.orgEnabled ?? orgEnabled,
+    };
+    setPosture(merged.posture);
+    setProtectionMode(merged.protectionMode);
+    setProviders(merged.providers);
+    setGlobalRbac(merged.globalRbac);
+    setOrgEnabled(merged.orgEnabled);
+    setDraft((prev) =>
+      buildDiscoveryTemplate({
+        ...merged,
+        existingPagesBlock:
+          merged.posture === posture ? extractPagesBlock(prev) : undefined,
+      }),
+    );
+  };
+
+  if (isConfirmed && !isEditingConfirmed) {
+    return (
+      <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.04] p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Confirmed Design Input</span>
+          </div>
+          {isEditable && !isDisabled && (
+            <button
+              type="button"
+              onClick={() => setIsEditingConfirmed(true)}
+              className="text-[10px] text-muted-foreground hover:text-sidebar-foreground underline-offset-2 hover:underline"
+            >
+              Edit
+            </button>
+          )}
+        </div>
+        <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-sidebar-foreground/90 bg-sidebar/60 border border-sidebar-border/70 rounded-lg p-2.5">
+          {draft}
+        </pre>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-primary/35 bg-primary/[0.04] p-3 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
+          <ShieldCheck className="w-3.5 h-3.5 text-primary shrink-0" />
+          <span>Design &amp; Security Input</span>
+        </div>
+        <Badge
+          variant="outline"
+          className="text-[10px] px-1.5 py-0 h-4 border-primary/30 bg-primary/10 text-primary font-normal"
+        >
+          Action Needed
+        </Badge>
+      </div>
+
+      {promptMarkdown && (
+        <div className="prose prose-xs dark:prose-invert max-w-none text-sidebar-foreground/90 prose-p:leading-relaxed prose-code:text-[11px] prose-code:bg-sidebar-accent prose-code:px-1 prose-code:py-0.5 prose-code:rounded">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{promptMarkdown}</ReactMarkdown>
+        </div>
+      )}
+
+      {/* Quick Posture & BetterAuth Controls */}
+      <div className="space-y-2 rounded-lg border border-sidebar-border/80 bg-sidebar/70 p-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] font-medium text-muted-foreground mr-1">
+            Posture:
+          </span>
+          <button
+            type="button"
+            disabled={isDisabled}
+            onClick={() => applyToggleUpdate({ posture: "public" })}
+            className={`px-2 py-0.5 rounded-md text-[10px] border transition-colors ${posture === "public"
+              ? "border-primary bg-primary text-primary-foreground font-medium"
+              : "border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+              }`}
+          >
+            Public / Unsecured
+          </button>
+          <button
+            type="button"
+            disabled={isDisabled}
+            onClick={() => applyToggleUpdate({ posture: "protected" })}
+            className={`px-2 py-0.5 rounded-md text-[10px] border transition-colors ${posture === "protected"
+              ? "border-primary bg-primary text-primary-foreground font-medium"
+              : "border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+              }`}
+          >
+            Protected / Hybrid
+          </button>
+        </div>
+
+        {posture === "protected" && (
+          <>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-medium text-muted-foreground mr-1">
+                BetterAuth v1.6:
+              </span>
+              {AUTH_PROVIDER_OPTIONS.map((opt) => {
+                const active = providers.includes(opt.label);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => {
+                      const nextProviders = active
+                        ? providers.filter((p) => p !== opt.label)
+                        : [...providers, opt.label];
+                      applyToggleUpdate({ providers: nextProviders });
+                    }}
+                    className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${active
+                      ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-medium"
+                      : "border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                      }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-medium text-muted-foreground mr-1">
+                Access &amp; Guard:
+              </span>
+              <button
+                type="button"
+                disabled={isDisabled}
+                onClick={() => applyToggleUpdate({ globalRbac: !globalRbac })}
+                className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${globalRbac
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-medium"
+                  : "border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                  }`}
+              >
+                Global RBAC
+              </button>
+              <button
+                type="button"
+                disabled={isDisabled}
+                onClick={() => applyToggleUpdate({ orgEnabled: !orgEnabled })}
+                className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${orgEnabled
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-medium"
+                  : "border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                  }`}
+              >
+                Organizations
+              </button>
+              <button
+                type="button"
+                disabled={isDisabled}
+                onClick={() =>
+                  applyToggleUpdate({
+                    protectionMode:
+                      protectionMode === "middleware" ? "server-guard" : "middleware",
+                  })
+                }
+                className="px-1.5 py-0.5 rounded text-[10px] border border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                title="Toggle zone protection mode"
+              >
+                Guard: {protectionMode}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Inline Editable Requirements Space */}
+      <div className="space-y-1">
+        <label className="inline-flex items-center gap-1.5 text-[10px] font-medium text-muted-foreground">
+          <span>Edit your routes, access gates &amp; specs directly:</span>
+          <Pencil className="size-4 shrink-0" />
+        </label>
+        <textarea
+          ref={draftTextareaRef}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          disabled={isDisabled}
+          rows={8}
+          className="w-full min-h-[150px] overflow-hidden rounded-lg border border-sidebar-border/90 bg-background/80 dark:bg-sidebar/90 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-sidebar-foreground focus:outline-none focus:ring-2 focus:ring-ring/30 resize-y"
+          placeholder="List your routes (e.g. / | Landing | public, /dashboard | Dashboard | private) and auth/data requirements..."
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+        <Button
+          type="button"
+          size="sm"
+          disabled={isDisabled || !draft.trim()}
+          className="h-6 text-[11px] px-2.5 rounded-md"
+          onClick={async () => {
+            setIsEditingConfirmed(false);
+            await onConfirm(draft.trim());
+          }}
+        >
+          Confirm &amp; Generate Design
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={isDisabled}
+          className="h-6 text-[11px] px-2 border-sidebar-border/80 bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground rounded-md"
+          onClick={async () => {
+            const defaultDraft = buildDiscoveryTemplate({
+              posture: "protected",
+              protectionMode: "middleware",
+              providers: ["Email/Password"],
+              globalRbac: false,
+              orgEnabled: false,
+            });
+            setDraft(defaultDraft);
+            setIsEditingConfirmed(false);
+            await onUseDefaults(defaultDraft);
+          }}
+        >
+          Use Defaults
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function AiPanelChatView({
   messages,
+  setMessages,
   input,
   setInput,
   isLoading,
@@ -217,6 +574,7 @@ export function AiPanelChatView({
   requirements,
   plan,
   onSavePlan,
+  onUpdateMessage,
   onSelectWorkflowTab,
   onAutoLayout,
   onSubmit,
@@ -325,11 +683,10 @@ export function AiPanelChatView({
             {/* Phase 1: Requirements */}
             <Card
               size="sm"
-              className={`ring-0 rounded-xl py-2.5 gap-1.5 border transition-colors ${
-                !isReqConfirmed
-                  ? "border-primary/35 bg-primary/[0.04]"
-                  : "border-sidebar-border/80 bg-sidebar-accent/20"
-              }`}
+              className={`ring-0 rounded-xl py-2.5 gap-1.5 border transition-colors ${!isReqConfirmed
+                ? "border-primary/35 bg-primary/[0.04]"
+                : "border-sidebar-border/80 bg-sidebar-accent/20"
+                }`}
             >
               <CardContent className="px-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -386,11 +743,10 @@ export function AiPanelChatView({
             {/* Phase 2: Design */}
             <Card
               size="sm"
-              className={`ring-0 rounded-xl py-2.5 gap-1.5 border transition-colors ${
-                isReqConfirmed && (planStatus === "none" || planStatus === "proposed")
-                  ? "border-primary/35 bg-primary/[0.04]"
-                  : "border-sidebar-border/80 bg-sidebar-accent/20"
-              }`}
+              className={`ring-0 rounded-xl py-2.5 gap-1.5 border transition-colors ${isReqConfirmed && (planStatus === "none" || planStatus === "proposed")
+                ? "border-primary/35 bg-primary/[0.04]"
+                : "border-sidebar-border/80 bg-sidebar-accent/20"
+                }`}
             >
               <CardContent className="px-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -448,13 +804,12 @@ export function AiPanelChatView({
             {/* Phase 3: Implementation */}
             <Card
               size="sm"
-              className={`ring-0 rounded-xl py-2.5 gap-1.5 border transition-colors ${
-                planStatus === "approved" ||
+              className={`ring-0 rounded-xl py-2.5 gap-1.5 border transition-colors ${planStatus === "approved" ||
                 planStatus === "schema_approved" ||
                 planStatus === "nodes_approved"
-                  ? "border-primary/35 bg-primary/[0.04]"
-                  : "border-sidebar-border/80 bg-sidebar-accent/20"
-              }`}
+                ? "border-primary/35 bg-primary/[0.04]"
+                : "border-sidebar-border/80 bg-sidebar-accent/20"
+                }`}
             >
               <CardContent className="px-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -506,6 +861,14 @@ export function AiPanelChatView({
 
         {messages.map((msg, idx) => {
           const isLast = idx === messages.length - 1;
+          const isDiscovery =
+            msg.role === "assistant" &&
+            !msg.isStreaming &&
+            isDiscoveryPrompt(msg.content);
+          const isConfirmedDiscovery =
+            msg.role === "assistant" &&
+            !msg.isStreaming &&
+            isConfirmedDiscoveryPrompt(msg.content);
           const segments =
             msg.role === "assistant"
               ? parseAssistantMessageSegments(msg.content)
@@ -515,6 +878,9 @@ export function AiPanelChatView({
             msg.role === "assistant" &&
             isLast &&
             !isLoading &&
+            isReqConfirmed &&
+            !isDiscovery &&
+            !isConfirmedDiscovery &&
             (planStatus === "proposed" ||
               planStatus === "schema_built" ||
               planStatus === "nodes_built" ||
@@ -583,6 +949,50 @@ export function AiPanelChatView({
               <div className="pl-7 space-y-2">
                 {msg.isStreaming && segments.length === 0 ? (
                   <AssistantThinkingIndicator status={streamingStatus} />
+                ) : isDiscovery || isConfirmedDiscovery ? (
+                  <DiscoveryInputCard
+                    promptMarkdown={
+                      isDiscovery ? stripDiscoveryMarkers(msg.content) : ""
+                    }
+                    initialDraft={
+                      isConfirmedDiscovery
+                        ? stripDiscoveryMarkers(msg.content)
+                        : undefined
+                    }
+                    isConfirmed={isConfirmedDiscovery}
+                    isEditable={isLast}
+                    isDisabled={isLoading}
+                    onConfirm={async (finalText) => {
+                      const nextContent = `${CONFIRMED_DISCOVERY_MARKER}\n${finalText}`;
+                      setMessages?.((prev) =>
+                        prev.map((m, mIdx) =>
+                          mIdx === idx ? { ...m, content: nextContent } : m,
+                        ),
+                      );
+                      if (msg.id && onUpdateMessage) {
+                        await onUpdateMessage({
+                          messageId: msg.id as Id<"project_chat_messages">,
+                          content: nextContent,
+                        }).catch(console.error);
+                      }
+                      onSubmit(undefined, `Confirmed Design Input:\n${finalText}`);
+                    }}
+                    onUseDefaults={async (defaultText) => {
+                      const nextContent = `${CONFIRMED_DISCOVERY_MARKER}\n${defaultText}`;
+                      setMessages?.((prev) =>
+                        prev.map((m, mIdx) =>
+                          mIdx === idx ? { ...m, content: nextContent } : m,
+                        ),
+                      );
+                      if (msg.id && onUpdateMessage) {
+                        await onUpdateMessage({
+                          messageId: msg.id as Id<"project_chat_messages">,
+                          content: nextContent,
+                        }).catch(console.error);
+                      }
+                      onSubmit(undefined, `Confirmed Design Input:\n${defaultText}`);
+                    }}
+                  />
                 ) : (
                   <div className="space-y-1.5">
                     {segments.map((seg, sIdx) =>

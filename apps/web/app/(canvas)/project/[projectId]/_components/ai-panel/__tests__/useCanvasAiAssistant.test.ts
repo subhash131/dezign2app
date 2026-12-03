@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
 import { serializeBackendCanvasForAI } from "../serializeCanvasForAI";
 import {
+  CONFIRMED_DISCOVERY_MARKER,
+  DISCOVERY_CARD_MARKER,
+  isConfirmedDiscoveryPrompt,
+  isDiscoveryPrompt,
   isPlanApprovalPrompt,
   parseAssistantMessageSegments,
 } from "../aiMessageUtils";
@@ -173,6 +177,27 @@ describe("aiMessageUtils", () => {
     });
     expect(isPlanApprovalPrompt(content)).toBe(true);
     expect(isPlanApprovalPrompt("Added PostgreSQL orders table.")).toBe(false);
+  });
+
+  it("identifies discovery questionnaires and confirmed summaries without showing plan approval chips", () => {
+    const legacyDiscovery = [
+      "Next Steps – Please Confirm",
+      "1. Pages & Zones – List the routes you need (e.g. /, /login, /dashboard) and whether each is public or private.",
+      "2. Auth Methods – Which BetterAuth providers do you want?",
+      "Once you provide those details, I'll generate the exact architecture plan.",
+    ].join("\n");
+
+    expect(isDiscoveryPrompt(legacyDiscovery)).toBe(true);
+    expect(isPlanApprovalPrompt(legacyDiscovery)).toBe(false);
+
+    const markedDiscovery = `${DISCOVERY_CARD_MARKER}\n1. Public or Protected?\n2. Pages?`;
+    expect(isDiscoveryPrompt(markedDiscovery)).toBe(true);
+    expect(isPlanApprovalPrompt(markedDiscovery)).toBe(false);
+
+    const confirmed = `${CONFIRMED_DISCOVERY_MARKER}\nSecurity: Protected\nPages:\n- / | Home | public`;
+    expect(isDiscoveryPrompt(confirmed)).toBe(false);
+    expect(isConfirmedDiscoveryPrompt(confirmed)).toBe(true);
+    expect(isPlanApprovalPrompt(confirmed)).toBe(false);
   });
 });
 

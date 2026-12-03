@@ -168,7 +168,14 @@ canvasAiRouter.post("/", async (req, res) => {
 
           const chunk = event.data.chunk;
           if (chunk.content) {
-            if (nodeName) streamedTextNodes.add(nodeName);
+            if (nodeName) {
+              if (nodeName === "requirementsAgent" && !streamedTextNodes.has(nodeName)) {
+                res.write(
+                  JSON.stringify({ type: "text", content: "<!-- DISCOVERY_CARD -->\n" }) + "\n",
+                );
+              }
+              streamedTextNodes.add(nodeName);
+            }
             res.write(
               JSON.stringify({ type: "text", content: chunk.content }) + "\n",
             );

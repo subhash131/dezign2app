@@ -804,6 +804,7 @@ describe("@workspace/canvas builders & effects", () => {
     expect(publicBundle.securityPosture).toBe("public");
     expect(publicBundle.webAppData.authMode).toBe("none");
     expect(publicBundle.webAppData.zones.map((z) => z.id)).toEqual(["public"]);
+    expect(publicBundle.pages.some((p) => !p.data.isLayout && p.data.route === "/not-found")).toBe(true);
     expect(publicBundle.pages.some((p) => p.data.route === "/login")).toBe(false);
 
     const hybridBundle = planWebAppAndPagesBundle({
@@ -824,8 +825,10 @@ describe("@workspace/canvas builders & effects", () => {
     );
     const privateZone = hybridBundle.webAppData.zones.find((z) => z.id === "private");
     expect(privateZone?.protectionMode).toBe("server-guard");
-    // Auto-adds /login so unauthenticated redirect never dangles
+    // Auto-adds /not-found, /login, and /register so default & auth redirects never dangle
+    expect(hybridBundle.pages.some((p) => !p.data.isLayout && p.data.route === "/not-found")).toBe(true);
     expect(hybridBundle.pages.some((p) => !p.data.isLayout && p.data.route === "/login")).toBe(true);
+    expect(hybridBundle.pages.some((p) => !p.data.isLayout && p.data.route === "/register")).toBe(true);
     expect(hybridBundle.pages.some((p) => p.data.isLayout && p.zoneId === "private")).toBe(true);
   });
 });

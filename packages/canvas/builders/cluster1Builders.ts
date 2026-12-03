@@ -276,7 +276,7 @@ export function buildAuthData(input: BuildAuthInput = {}) {
     },
     redirects: input.redirects || {
       signInPageUrl: "/login",
-      signUpPageUrl: "/signup",
+      signUpPageUrl: "/register",
       signInRedirectUrl: "/dashboard",
       signOutRedirectUrl: "/",
     },
@@ -779,6 +779,7 @@ export interface PlanWebAppAndPagesInput {
   securityPosture?: "public" | "protected" | "hybrid";
   protectionMode?: "middleware" | "server-guard";
   defaultLoginRoute?: string;
+  defaultRegisterRoute?: string;
   authNodeId?: string;
   includeZoneLayouts?: boolean;
   zones?: BuildWebAppZoneInput[];
@@ -803,10 +804,11 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
 } {
   const protectionMode = input.protectionMode || "middleware";
   const loginRoute = normalizePageRoute(input.defaultLoginRoute || "/login");
+  const registerRoute = normalizePageRoute(input.defaultRegisterRoute || "/register");
 
   const rawPages = input.pages.length > 0
     ? input.pages
-    : [{ route: "/", label: "Home", accessType: "public" as const }];
+    : [{ route: "/", label: "Landing", accessType: "public" as const }];
 
   const hasProtectedPages = rawPages.some(
     (p) => p.accessType !== undefined && p.accessType !== "public",
@@ -837,16 +839,50 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
     });
   }
 
-  // Ensure unauthenticated redirect target exists for protected/hybrid apps
-  if (securityPosture !== "public" && !seenRoutes.has(loginRoute)) {
-    seenRoutes.add(loginRoute);
-    dedupedPages.push({
-      route: loginRoute,
-      label: "Login",
+  // Every WebApp includes default `/` (landing) and `/not-found` (404) public pages
+  if (!seenRoutes.has("/")) {
+    seenRoutes.add("/");
+    dedupedPages.unshift({
+      route: "/",
+      label: "Landing",
       accessType: "public",
       zoneId: "public",
-      description: "Authentication sign-in page",
+      description: "Default landing page",
     });
+  }
+  if (!seenRoutes.has("/not-found")) {
+    seenRoutes.add("/not-found");
+    dedupedPages.push({
+      route: "/not-found",
+      label: "/not-found",
+      accessType: "public",
+      zoneId: "public",
+      description: "Default 404 not found page",
+    });
+  }
+
+  // Protected/hybrid BetterAuth apps ensure both Sign In (/login) and Sign Up (/register) exist
+  if (securityPosture !== "public") {
+    if (!seenRoutes.has(loginRoute)) {
+      seenRoutes.add(loginRoute);
+      dedupedPages.push({
+        route: loginRoute,
+        label: "Sign In",
+        accessType: "public",
+        zoneId: "public",
+        description: "BetterAuth sign-in page",
+      });
+    }
+    if (!seenRoutes.has(registerRoute) && !seenRoutes.has("/signup")) {
+      seenRoutes.add(registerRoute);
+      dedupedPages.push({
+        route: registerRoute,
+        label: "Sign Up",
+        accessType: "public",
+        zoneId: "public",
+        description: "BetterAuth registration page",
+      });
+    }
   }
 
   const defaultZoneForAccess = (

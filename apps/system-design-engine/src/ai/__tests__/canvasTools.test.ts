@@ -560,7 +560,9 @@ describe("system-design-engine modern canvas AI tools", () => {
     const routes = (hybridRes.pages as Array<{ route?: string; isLayout: boolean }>)
       .filter((p) => !p.isLayout)
       .map((p) => p.route);
-    expect(routes).toEqual(expect.arrayContaining(["/", "/pricing", "/login", "/dashboard"]));
+    expect(routes).toEqual(
+      expect.arrayContaining(["/", "/not-found", "/pricing", "/login", "/register", "/dashboard"]),
+    );
 
     // Auth -> WebApp edge auto-wired
     const authEdge = Array.from(mockStore.edges.values()).find(

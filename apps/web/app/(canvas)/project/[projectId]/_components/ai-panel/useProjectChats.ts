@@ -32,6 +32,7 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
 
   const createChat = useMutation(api.project_chat.createChat);
   const addMessage = useMutation(api.project_chat.addMessage);
+  const updateMessage = useMutation(api.project_chat.updateMessage);
   const deleteChatMutation = useMutation(api.project_chat.deleteChat);
   const clearChatMessagesMutation = useMutation(api.project_chat.clearChatMessages);
   const updateChatTitleMutation = useMutation(api.project_chat.updateChatTitle);
@@ -52,6 +53,7 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
       if (convexMessages.length > 0) {
         setMessages((prev) => {
           const mapped = convexMessages.map((m) => ({
+            id: m._id,
             role: m.role as "user" | "assistant",
             content: m.content,
             timestamp: new Date(m.createdAt || m._creationTime),
@@ -146,6 +148,7 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
     handleClearHistory,
     createChat,
     addMessage,
+    updateMessage,
     updateChatTitleMutation,
   };
 }

@@ -1,6 +1,6 @@
 import { ChatGroq } from "@langchain/groq";
 import { RunnableConfig } from "@langchain/core/runnables";
-import { SystemMessage, BaseMessage } from "@langchain/core/messages";
+import { AIMessage, SystemMessage, BaseMessage } from "@langchain/core/messages";
 import {
   GraphAnnotation,
   DEFAULT_REQUIREMENTS,
@@ -119,8 +119,8 @@ Remain calm and professional even if the user is terse or rude. Do not re-ask ab
         : `You are the Dezign2App Capability & Security Architect designing Phase ${activePhase} to match our actual canvas capabilities (SchemaView, GraphView, and LangGraphStudioView).
 Even if the user's message is terse, vague, or rude, stay calm, skip filler, and guide them through the exact security & design choices we support before generating a blueprint:
 
-1. **App Security Posture**: Ask whether they want a **Public / Unsecured** app (no login, all public routes) OR a **Protected / Hybrid** app.
-2. **Pages & Access Matrix**: Ask for the list of **public pages** (e.g. \`/\`, \`/pricing\`, \`/login\`) and **private/protected pages** (e.g. \`/dashboard\`, \`/admin\`, \`/settings\`), and whether protected pages require signed-in access (\`private\`), global roles (\`role-gated\`), organization membership/roles (\`org-gated\`), or paid plans (\`payment-gated\`). Also note zone enforcement defaults to Next.js \`middleware\` (or \`server-guard\` for DB-checked layouts).
+1. **App Security Posture**: Ask whether they want a **Public / Unsecured** app (defaults to \`/\` + \`/not-found\`) OR a **Protected / Hybrid** app.
+2. **Pages & Access Matrix**: Note that \`/\` (landing) and \`/not-found\` are included by default (plus BetterAuth auth pages \`/login\`, \`/register\`, and redirect targets like \`/dashboard\`, \`/unauthorized\`, \`/pricing\` when protected). Ask for their custom **public pages** and **protected pages** (\`private\`, \`role-gated\`, \`org-gated\`, or \`payment-gated\`) and zone guard mode (\`middleware\` vs \`server-guard\`).
 3. **Authentication Implementation (BetterAuth v1.6 only)**: Explicitly tell them we currently support **BetterAuth (v1.6)** and list the configurable options to pick from if the app is protected:
    - Sign-in methods: Email & Password (with optional email verification), OAuth (e.g. Google, GitHub), Magic Link, Passkey
    - Global RBAC roles (e.g. \`user\`, \`admin\`)
@@ -136,7 +136,14 @@ Keep it scannable (bulleted, under 180 words). Reply in plain markdown text only
       [prompt, ...sanitizeMessages(state.messages)],
       config,
     );
-    return { messages: [response] };
+    const rawContent =
+      typeof response.content === "string"
+        ? response.content
+        : JSON.stringify(response.content ?? "");
+    const markedContent = rawContent.includes("<!-- DISCOVERY_CARD -->")
+      ? rawContent
+      : `<!-- DISCOVERY_CARD -->\n${rawContent}`;
+    return { messages: [new AIMessage(markedContent)] };
   };
 
   const planAgent = async (

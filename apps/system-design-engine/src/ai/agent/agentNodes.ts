@@ -302,13 +302,18 @@ ${conversationContext}`,
       /\b(use defaults|use sensible defaults|you decide|default setup|just build|skip questions)\b/i.test(
         userText,
       );
+    const isConfirmedCardSubmission = /^Confirmed Design Input:/i.test(userText);
     const hasPriorAssistantQuestions = state.messages.some(
       (m) => m.type === "ai" && typeof m.content === "string" && m.content.includes("?"),
     );
 
-    // If requirements aren't confirmed yet and no prior discovery Q&A happened (and user didn't
-    // explicitly say "use defaults" or specify concrete pages + auth posture), keep in discovery.
-    if (
+    if (isConfirmedCardSubmission) {
+      readyForRequirementsSync = true;
+      affectsRequirements = false;
+      if (intent === "CHAT") {
+        intent = "CREATE_SYSTEM";
+      }
+    } else if (
       existing.status !== "confirmed" &&
       readyForRequirementsSync &&
       !hasPriorAssistantQuestions &&
@@ -329,21 +334,43 @@ ${conversationContext}`,
       planDecision,
     };
 
-    if (
+    if (isConfirmedCardSubmission) {
+      // Re-route through syncRequirements -> planAgent so edited specs update 1. Specs only on user confirm
+      update.requirements = { ...existing, status: "pending" };
+      update.implementationPlan = { ...plan, status: "none" };
+      update.readyForRequirementsSync = true;
+    } else if (
       plan.status === "none" &&
       existing.status === "confirmed" &&
       hasDummyOrEmptySpecs &&
       !isUiDesignTrigger &&
-      !hasExplicitDefaultsCommand
+      !hasExplicitDefaultsCommand &&
+      !isConfirmedCardSubmission
     ) {
-      update.requirements = {
+      const resetRequirements = {
         ...existing,
         functional: existing.functional.filter(
           (f) => !/architecture defined via approved design specification/i.test(f),
         ),
-        status: "pending",
+        status: "pending" as const,
       };
+      update.requirements = resetRequirements;
       update.readyForRequirementsSync = false;
+      if (state.projectId && state.convexUrl) {
+        try {
+          const convex = getConvexClient(state);
+          await convex.mutation(api.requirements.upsert, {
+            projectId: state.projectId,
+            phase: state.phase ?? 1,
+            functional: resetRequirements.functional,
+            nonFunctional: resetRequirements.nonFunctional,
+            assumptions: resetRequirements.assumptions,
+            status: "pending",
+          });
+        } catch {
+          // Non-fatal if persistence fails during intent reset
+        }
+      }
     } else if (
       affectsRequirements &&
       planDecision !== "approve" &&
@@ -351,6 +378,21 @@ ${conversationContext}`,
     ) {
       update.requirements = { ...existing, status: "pending" };
       update.implementationPlan = { ...plan, status: "none" };
+      if (state.projectId && state.convexUrl) {
+        try {
+          const convex = getConvexClient(state);
+          await convex.mutation(api.requirements.upsert, {
+            projectId: state.projectId,
+            phase: state.phase ?? 1,
+            functional: existing.functional,
+            nonFunctional: existing.nonFunctional,
+            assumptions: existing.assumptions,
+            status: "pending",
+          });
+        } catch {
+          // Non-fatal
+        }
+      }
     }
 
     return update;
