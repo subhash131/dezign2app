@@ -1,57 +1,5 @@
 import type { LinkedRealtimeConnectionInfo } from "../types";
-import { resolveStoreActionMethodName } from "../storeActionResolver";
-
-function generateRealtimeStoreSnippet(
-  binding: {
-    storeName?: string;
-    actionName?: string;
-    actionType?: string;
-    targetFieldName?: string;
-    updateSource?: string;
-    valuePath?: string;
-    customValue?: string;
-    parameterMappings?: Record<string, string>;
-  },
-  dataVar = "evtData",
-): string {
-  if (!binding?.storeName) return "";
-  const cleanStore = binding.storeName.replace(/Store$/i, "");
-  const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
-  const actionName = resolveStoreActionMethodName(binding);
-
-  const src = binding.updateSource || "full_message";
-  const vPath = binding.valuePath?.trim();
-  const cVal = binding.customValue?.trim();
-
-  if (src === "static") {
-    let parsedVal = "undefined";
-    if (cVal) {
-      try {
-        JSON.parse(cVal);
-        parsedVal = cVal;
-      } catch {
-        parsedVal = JSON.stringify(cVal);
-      }
-    }
-    return `          ${hookName}.getState().${actionName}(${parsedVal});\n`;
-  }
-
-  if (actionName === "populate" && binding.parameterMappings && Object.keys(binding.parameterMappings).length > 0) {
-    const fields = Object.entries(binding.parameterMappings)
-      .filter(([_, p]: [string, string]) => Boolean(p && p.trim()))
-      .map(([k, p]: [string, string]) => `${k}: (${dataVar} as any)${p.split(".").filter(Boolean).map((part: string) => `?.[${JSON.stringify(part)}]`).join("")}`)
-      .join(", ");
-    return `          ${hookName}.getState().populate({ ${fields} });\n`;
-  }
-
-  if (src === "nested_property" && vPath) {
-    const chain = vPath.split(".").filter(Boolean).map((k) => `?.[${JSON.stringify(k)}]`).join("");
-    return `          const extracted = (${dataVar} as any)${chain};\n          ${hookName}.getState().${actionName}(extracted);\n`;
-  }
-
-  // Default: full_message
-  return `          ${hookName}.getState().${actionName}(${dataVar});\n`;
-}
+import { generateRealtimeStoreSnippet } from "./sseEffectGenerator";
 
 export function generateWebSocketEffects(
   wsConnections: LinkedRealtimeConnectionInfo[],

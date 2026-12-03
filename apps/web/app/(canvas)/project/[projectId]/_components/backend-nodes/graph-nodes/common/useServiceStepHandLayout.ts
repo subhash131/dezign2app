@@ -108,9 +108,25 @@ export function buildServiceStepHandMap(
   nodes: BackendNode[],
   edges: BackendEdge[],
 ): Map<string, ServiceStepHandItem> {
-  const serviceNodes = nodes.filter(
-    (n) => n.type === "service" || n.type === "webPage",
-  );
+  const nodeById = new Map<string, BackendNode>();
+  const serviceNodes: BackendNode[] = [];
+  for (const n of nodes) {
+    nodeById.set(n.id, n);
+    if (n.type === "service" || n.type === "webPage") {
+      serviceNodes.push(n);
+    }
+  }
+  const edgesByNodeId = new Map<string, BackendEdge[]>();
+  for (const e of edges) {
+    let sList = edgesByNodeId.get(e.source);
+    if (!sList) edgesByNodeId.set(e.source, (sList = []));
+    sList.push(e);
+    if (e.target !== e.source) {
+      let tList = edgesByNodeId.get(e.target);
+      if (!tList) edgesByNodeId.set(e.target, (tList = []));
+      tList.push(e);
+    }
+  }
   const stepHandMap = new Map<string, ServiceStepHandItem>();
 
   serviceNodes.forEach((serviceNode) => {
@@ -119,21 +135,13 @@ export function buildServiceStepHandMap(
       ? rawExpanded.filter((item): item is string => typeof item === "string")
       : [];
 
-    const connectedEdges = edges.filter((e) => {
-      const isSrc = e.source === serviceNode.id;
-      const isTgt = e.target === serviceNode.id;
-      if (!isSrc && !isTgt) return false;
-      const otherId = isSrc ? e.target : e.source;
-      const otherNode = nodes.find((n) => n.id === otherId);
-      return otherNode && SERVICE_STEP_NODE_TYPES.has(otherNode.type || "");
-    });
-
+    const nodeEdges = edgesByNodeId.get(serviceNode.id) || [];
     const endpointGroups = new Map<string, BackendNode[]>();
-    connectedEdges.forEach((e) => {
+    for (const e of nodeEdges) {
       const isSrc = e.source === serviceNode.id;
       const otherId = isSrc ? e.target : e.source;
-      const otherNode = nodes.find((n) => n.id === otherId);
-      if (!otherNode) return;
+      const otherNode = nodeById.get(otherId);
+      if (!otherNode || !SERVICE_STEP_NODE_TYPES.has(otherNode.type || "")) continue;
 
       const handle = isSrc ? e.sourceHandle : e.targetHandle;
       const targetEndpointId = handle
@@ -152,7 +160,7 @@ export function buildServiceStepHandMap(
       } else {
         endpointGroups.set(stackKey, [otherNode]);
       }
-    });
+    }
 
     endpointGroups.forEach((stepNodes, stackKey) => {
       if (stepNodes.length > 1) {

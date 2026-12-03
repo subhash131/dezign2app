@@ -73,6 +73,11 @@ export interface SharedPackagesResult {
    * - `appLocalFiles`: keyed by appSlug, injected per web-app
    */
   compiledFrontend: ReturnType<typeof compileFrontendNodes>;
+  /** Precompiled shared infrastructure packages reused by service config generation. */
+  compiledDb: ReturnType<typeof compileDatabaseNodes>;
+  compiledKafka: ReturnType<typeof compileKafkaNodes>;
+  compiledRedis: ReturnType<typeof compileRedisNodes>;
+  compiledStorage: ReturnType<typeof compileStorageNodes>;
   /** gRPC package folder paths for tsconfig references, e.g. ["packages/grpc/my-service"]. */
   grpcPackageFolders: string[];
   /** Storage package folder paths for tsconfig references, e.g. ["packages/storage"]. */
@@ -394,6 +399,10 @@ export function compileSharedPackages(
     externalFunctions,
     storageFunctions,
     compiledFrontend,
+    compiledDb,
+    compiledKafka,
+    compiledRedis,
+    compiledStorage,
     grpcPackageFolders,
     storagePackageFolders,
     langGraphPackageFolders,

@@ -10,6 +10,5 @@ export * from "./PaymentsDiscountList";
 export * from "./PaymentsWebhookList";
 export * from "./WebhookMultiSelectPicker";
 export * from "./MessagingResourceList";
-export * from "./RouteGroupList";
 export * from "./useServiceStepHandLayout";
 

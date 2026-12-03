@@ -79,11 +79,10 @@ export function generateSystemOverview(
         }
       }
 
-      const fkEdges = graph.edges.filter(
-        (e) =>
-          (e.source === node.nodeId || e.target === node.nodeId) &&
-          e.type === "foreign-key",
-      );
+      const fkEdges = [
+        ...(graph.outgoing.get(node.nodeId) ?? []),
+        ...(graph.incoming.get(node.nodeId) ?? []),
+      ].filter((e) => e.type === "foreign-key");
       if (fkEdges.length > 0) {
         lines.push("Relationships:");
         for (const edge of fkEdges) {

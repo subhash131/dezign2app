@@ -1,3 +1,4 @@
+import React from "react";
 import { ForeignKeyEdge } from "./ForeignKeyEdge";
 import { EdgeProps, getBezierPath, BaseEdge, EdgeLabelRenderer } from "@xyflow/react";
 import { BackendEdge } from "@/types/canvas";
@@ -5,6 +6,26 @@ import { BackendEdge } from "@/types/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { useShallow } from "zustand/react/shallow";
+
+function useIsReferenceEdgeActive(source: string, target: string): boolean {
+  return useBackendCanvasStore((s) => {
+    let isSourceSelected = false;
+    let isTargetSelected = false;
+    for (const n of s.nodes) {
+      if (n.id === source) isSourceSelected = Boolean(n.selected);
+      if (n.id === target) isTargetSelected = Boolean(n.selected);
+      if (isSourceSelected || isTargetSelected) return true;
+    }
+    const act = s.activeConfigItem;
+    if (!act) return false;
+    if (act.nodeId === source || act.id === source || act.nodeId === target || act.id === target) {
+      return true;
+    }
+    return s.edges.some(
+      (e) => e.target === source && (e.source === act.nodeId || e.source === act.id),
+    );
+  });
+}
 
 function useSimulationEdgeState(edgeId: string) {
   return useSimulationStore(
@@ -98,7 +119,7 @@ const EdgeMarkers = () => (
 );
 
 // 3. Database Reference Edge (Dashed, visible only when source DB node is selected)
-export const DatabaseRefEdge = (props: EdgeProps<BackendEdge>) => {
+export const DatabaseRefEdge = React.memo((props: EdgeProps<BackendEdge>) => {
   const {
     sourceX,
     sourceY,
@@ -190,10 +211,10 @@ export const DatabaseRefEdge = (props: EdgeProps<BackendEdge>) => {
       />
     </g>
   );
-};
+});
 
 // 1. HTTP/API Connection Edge (Blue/Teal)
-export const HTTPConnectionEdge = (props: EdgeProps<BackendEdge>) => {
+export const HTTPConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => {
   const targetType = useBackendCanvasStore((s) => s.nodes.find((n) => n.id === props.target)?.type);
   const sourceType = useBackendCanvasStore((s) => s.nodes.find((n) => n.id === props.source)?.type);
   const simulation = useSimulationEdgeState(props.id);
@@ -329,10 +350,10 @@ export const HTTPConnectionEdge = (props: EdgeProps<BackendEdge>) => {
       )}
     </g>
   );
-};
+});
 
 // 2. Messaging Edge (Purple/Lavender)
-export const MessagingEdge = (props: EdgeProps<BackendEdge>) => {
+export const MessagingEdge = React.memo((props: EdgeProps<BackendEdge>) => {
   const {
     sourceX,
     sourceY,
@@ -405,10 +426,10 @@ export const MessagingEdge = (props: EdgeProps<BackendEdge>) => {
       )}
     </g>
   );
-};
+});
 
 // 4. Identity Connection Edge (Emerald/Teal Dashed)
-export const IdentityConnectionEdge = (props: EdgeProps<BackendEdge>) => {
+export const IdentityConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => {
   const {
     sourceX,
     sourceY,
@@ -466,30 +487,12 @@ export const IdentityConnectionEdge = (props: EdgeProps<BackendEdge>) => {
       />
     </g>
   );
-};
+});
 
 // 5. Transformer Reference Edge (Invisible reference edge between master transformer and transformer_ref nodes)
-export const TransformerReferenceEdge = (props: EdgeProps<BackendEdge>) => {
+export const TransformerReferenceEdge = React.memo((props: EdgeProps<BackendEdge>) => {
   const isEdgeSelected = props.selected;
-  const isNodeSelected = useBackendCanvasStore((s) => {
-    const isSourceSelected = Boolean(s.nodes.find((n) => n.id === props.source)?.selected);
-    const isTargetSelected = Boolean(s.nodes.find((n) => n.id === props.target)?.selected);
-    const act = s.activeConfigItem;
-    const isConfigActive =
-      act?.nodeId === props.source ||
-      act?.id === props.source ||
-      act?.nodeId === props.target ||
-      act?.id === props.target;
-    const isUpstreamActive = Boolean(
-      act &&
-        s.edges.some(
-          (e) =>
-            e.target === props.source &&
-            (e.source === act.nodeId || e.source === act.id),
-        ),
-    );
-    return isSourceSelected || isTargetSelected || isConfigActive || isUpstreamActive;
-  });
+  const isNodeSelected = useIsReferenceEdgeActive(props.source, props.target);
 
   const isVisible = isEdgeSelected || isNodeSelected;
 
@@ -549,30 +552,12 @@ export const TransformerReferenceEdge = (props: EdgeProps<BackendEdge>) => {
       />
     </g>
   );
-};
+});
 
 // 5b. Storage Reference Edge (Invisible reference edge between bucket on StorageNode and StorageOperationRefNode header)
-export const StorageReferenceEdge = (props: EdgeProps<BackendEdge>) => {
+export const StorageReferenceEdge = React.memo((props: EdgeProps<BackendEdge>) => {
   const isEdgeSelected = props.selected;
-  const isNodeSelected = useBackendCanvasStore((s) => {
-    const isSourceSelected = Boolean(s.nodes.find((n) => n.id === props.source)?.selected);
-    const isTargetSelected = Boolean(s.nodes.find((n) => n.id === props.target)?.selected);
-    const act = s.activeConfigItem;
-    const isConfigActive =
-      act?.nodeId === props.source ||
-      act?.id === props.source ||
-      act?.nodeId === props.target ||
-      act?.id === props.target;
-    const isUpstreamActive = Boolean(
-      act &&
-        s.edges.some(
-          (e) =>
-            e.target === props.source &&
-            (e.source === act.nodeId || e.source === act.id),
-        ),
-    );
-    return isSourceSelected || isTargetSelected || isConfigActive || isUpstreamActive;
-  });
+  const isNodeSelected = useIsReferenceEdgeActive(props.source, props.target);
 
   const isVisible = isEdgeSelected || isNodeSelected;
 
@@ -631,12 +616,12 @@ export const StorageReferenceEdge = (props: EdgeProps<BackendEdge>) => {
       />
     </g>
   );
-};
+});
 
 export type TypeReferenceEdgeProps = EdgeProps<BackendEdge>;
 
 // 5. Type Reference Edge (Indigo dashed, conditionally visible when either connected node is selected, or always visible if extending a type)
-export const TypeReferenceEdge = (props: TypeReferenceEdgeProps) => {
+export const TypeReferenceEdge = React.memo((props: TypeReferenceEdgeProps) => {
   const {
     sourceX,
     sourceY,
@@ -738,31 +723,13 @@ export const TypeReferenceEdge = (props: TypeReferenceEdgeProps) => {
       )}
     </g>
   );
-};
+});
 
 
 // 5c. Page Reference Edge (Invisible reference edge between PageRef/LayoutRef node and target WebPage realtime connection)
-export const PageReferenceEdge = (props: EdgeProps<BackendEdge>) => {
+export const PageReferenceEdge = React.memo((props: EdgeProps<BackendEdge>) => {
   const isEdgeSelected = props.selected;
-  const isNodeSelected = useBackendCanvasStore((s) => {
-    const isSourceSelected = Boolean(s.nodes.find((n) => n.id === props.source)?.selected);
-    const isTargetSelected = Boolean(s.nodes.find((n) => n.id === props.target)?.selected);
-    const act = s.activeConfigItem;
-    const isConfigActive =
-      act?.nodeId === props.source ||
-      act?.id === props.source ||
-      act?.nodeId === props.target ||
-      act?.id === props.target;
-    const isUpstreamActive = Boolean(
-      act &&
-        s.edges.some(
-          (e) =>
-            e.target === props.source &&
-            (e.source === act.nodeId || e.source === act.id),
-        ),
-    );
-    return isSourceSelected || isTargetSelected || isConfigActive || isUpstreamActive;
-  });
+  const isNodeSelected = useIsReferenceEdgeActive(props.source, props.target);
 
   const isVisible = isEdgeSelected || isNodeSelected;
 
@@ -822,7 +789,7 @@ export const PageReferenceEdge = (props: EdgeProps<BackendEdge>) => {
       />
     </g>
   );
-};
+});
 
 export const canvasEdgeTypes = {
   "foreign-key": ForeignKeyEdge,

@@ -14,6 +14,7 @@ import { generateVerifyTokenHelper } from "../../../generators/auth-providers/be
 import { resolveServiceAuthContext } from "../../../generators/routeGenerator/handlers/authResolver";
 import { injectExpressPaymentsFiles } from "../../../generators/servicePaymentsGenerator";
 import { injectExpressEmailFiles } from "../../../generators/serviceEmailGenerator";
+import type { ServiceCompilerPrecompiledInfra } from "../../../compileServiceNode";
 import type { PipelineStep } from "@workspace/canvas/types";
 
 function hasAuthVerifyInSteps(steps?: PipelineStep[]): boolean {
@@ -53,6 +54,7 @@ export function compileExpressV4Service(
   allEndpoints: (Endpoint & { nodeId: string })[] = [],
   redisFunctions: ReusableFunction[] = [],
   storageFunctions: ReusableFunction[] = [],
+  precompiledInfra?: ServiceCompilerPrecompiledInfra,
 ): CompiledServiceResult {
   const serviceName = node.data?.label || node.id || "Service";
   const sanitizedName =
@@ -190,6 +192,7 @@ export function compileExpressV4Service(
       nodeConsumedEvents,
       allNodes,
       allEdges,
+      precompiledInfra,
     ),
     ...generateServiceUnitTests(serviceName, nodeEndpoints, testCases),
   ];

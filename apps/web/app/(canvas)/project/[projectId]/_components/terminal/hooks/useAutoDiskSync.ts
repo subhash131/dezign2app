@@ -13,6 +13,27 @@ interface UseAutoDiskSyncProps {
   enabled?: boolean;
 }
 
+function hashCompiledFiles(files: CompiledFile[], outputDir: string): string {
+  // Fast FNV-1a 32-bit hash over outputDir + filenames + contents
+  let h = 2166136261;
+  const mix = (str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+  };
+  mix(outputDir);
+  mix("|");
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i]!;
+    mix(f.filename);
+    mix(":");
+    mix(f.content);
+    mix("\0");
+  }
+  return `${files.length}_${(h >>> 0).toString(36)}`;
+}
+
 export function useAutoDiskSync({
   projectId,
   outputDir,
@@ -74,28 +95,42 @@ export function useAutoDiskSync({
       try {
         // Protect frontend page files from being overwritten during automatic background compilation sync
         // if they have been edited externally in another editor on disk (skipped when force re-syncing).
-        const safeTargetFiles: CompiledFile[] = [];
-        for (const file of targetFiles) {
-          const isFrontendPageFile =
-            (file.filename.endsWith("/page.tsx") || file.filename.endsWith("page.tsx")) &&
-            !file.filename.includes("_components");
-
-          if (!isForce && isFrontendPageFile && api.fs.readFile) {
-            try {
-              const diskCheck = await api.fs.readFile(outputDir, file.filename);
-              if (diskCheck?.success && typeof diskCheck.content === "string" && diskCheck.content.trim().length > 0) {
-                // If disk content differs from compiler output, preserve disk content during background auto-sync
-                if (diskCheck.content.trim() !== file.content.trim()) {
-                  safeTargetFiles.push({
-                    ...file,
-                    content: diskCheck.content,
-                  });
-                  continue;
-                }
-              }
-            } catch {}
+        let safeTargetFiles: CompiledFile[] = targetFiles;
+        if (!isForce && api.fs.readFile) {
+          const readFile = api.fs.readFile;
+          const pageIndices: number[] = [];
+          for (let i = 0; i < targetFiles.length; i++) {
+            const filename = targetFiles[i]!.filename;
+            if (
+              (filename.endsWith("/page.tsx") || filename.endsWith("page.tsx")) &&
+              !filename.includes("_components")
+            ) {
+              pageIndices.push(i);
+            }
           }
-          safeTargetFiles.push(file);
+          if (pageIndices.length > 0) {
+            safeTargetFiles = [...targetFiles];
+            const CONCURRENCY = 8;
+            for (let start = 0; start < pageIndices.length; start += CONCURRENCY) {
+              const batch = pageIndices.slice(start, start + CONCURRENCY);
+              await Promise.all(
+                batch.map(async (idx) => {
+                  const file = targetFiles[idx]!;
+                  try {
+                    const diskCheck = await readFile(outputDir, file.filename);
+                    if (
+                      diskCheck?.success &&
+                      typeof diskCheck.content === "string" &&
+                      diskCheck.content.trim().length > 0 &&
+                      diskCheck.content.trim() !== file.content.trim()
+                    ) {
+                      safeTargetFiles[idx] = { ...file, content: diskCheck.content };
+                    }
+                  } catch {}
+                }),
+              );
+            }
+          }
         }
 
         const result = await api.fs.writeProject(outputDir, safeTargetFiles, { cleanStale });
@@ -130,18 +165,21 @@ export function useAutoDiskSync({
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
+    lastSyncHashRef.current = hashCompiledFiles(files, outputDir);
     return executeSync(files, true, true);
-  }, [executeSync, files]);
+  }, [executeSync, files, outputDir]);
 
-  // Reactive debounced auto-sync whenever canvas files or outputDir change
+  // Reactive debounced auto-sync whenever compiled file contents or outputDir change
   useEffect(() => {
     if (!inElectron || !autoSyncEnabled || !outputDir || files.length === 0) {
       return;
     }
 
-    // Fast content signature to avoid spurious syncs if files didn't change
-    const signature = `${files.length}_${files.map((f) => f.filename).join(",")}_${outputDir}`;
-    
+    const signature = hashCompiledFiles(files, outputDir);
+    if (signature === lastSyncHashRef.current) {
+      return;
+    }
+
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
     }

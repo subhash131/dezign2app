@@ -7,7 +7,6 @@ export * from "./AgentAddStepToolbar";
 export * from "./AgentTerminalStateUpdates";
 export * from "./AgentAttachedComponentsSection";
 export * from "./AgentEventStreamingSection";
-export * from "./AgentIdentitySection";
 export * from "./AgentMiddlewareSection";
 export * from "./AgentStateUpdatesSection";
 export * from "./AgentStructuredOutputSection";

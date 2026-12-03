@@ -7,7 +7,26 @@ import {
   JSONObject,
 } from "@workspace/canvas/types";
 import { v4 as uuidv4, v5 as uuidv5, validate as uuidValidate } from "uuid";
+import {
+  toSqlIdentifier,
+  toVarName,
+  toPascalCase,
+  toTableName,
+  toEnvVarName,
+  toServiceBaseUrlEnvName,
+  toFolderName,
+} from "@workspace/canvas";
 import { parseRelaxedJson } from "./generators/routeGenerator/jsonInterpolation";
+
+export {
+  toSqlIdentifier,
+  toVarName,
+  toPascalCase,
+  toTableName,
+  toEnvVarName,
+  toServiceBaseUrlEnvName,
+  toFolderName,
+};
 
 export const UUID_NAMESPACE = "6ba7b810-9dad-11d1-80b4-00c04fd430c8";
 
@@ -166,45 +185,6 @@ export function parseSchemaJson(rawJson?: string): JSONValue {
   return (parsed as JSONValue) ?? null;
 }
 
-export function toSqlIdentifier(str: string, fallback = "item"): string {
-  if (!str) return fallback;
-  const clean = str
-    .replace(/[^a-zA-Z0-9_]/g, "_")
-    .replace(/_+/g, "_")
-    .replace(/^[^a-zA-Z_]+/, "");
-  return clean || fallback;
-}
-
-export function toVarName(str: string): string {
-  const safe = toSqlIdentifier(str, "item");
-  const hasLeadingUnderscore = safe.startsWith("_");
-  const core = hasLeadingUnderscore ? safe.slice(1) : safe;
-  const camel = core.replace(/_([a-z0-9])/gi, (_: string, char: string) => char.toUpperCase());
-  if (!camel) return hasLeadingUnderscore ? "_item" : "item";
-  const result = camel.charAt(0).toLowerCase() + camel.slice(1);
-  return hasLeadingUnderscore ? `_${result}` : result;
-}
-
-export function toPascalCase(str: string): string {
-  if (!str) return "Item";
-  const snake = str.replace(/([a-z0-9])([A-Z])/g, "$1_$2");
-  const safe = toSqlIdentifier(snake, "Item");
-  const hasLeadingUnderscore = safe.startsWith("_");
-  const core = hasLeadingUnderscore ? safe.slice(1) : safe;
-  const camel = core.replace(/_([a-z0-9])/gi, (_: string, char: string) => char.toUpperCase());
-  if (!camel) return hasLeadingUnderscore ? "_Item" : "Item";
-  const result = camel.charAt(0).toUpperCase() + camel.slice(1);
-  return hasLeadingUnderscore ? `_${result}` : result;
-}
-
-export function toTableName(str: string): string {
-  if (!str) return "table";
-  const trimmed = str.trim();
-  if (!trimmed) return "table";
-  const snake = trimmed.replace(/([a-z0-9])([A-Z])/g, "$1_$2");
-  return toSqlIdentifier(snake.toLowerCase(), "table");
-}
-
 /**
  * Returns true if `allNodes` contains another distinct relational entity table whose
  * singular/plural form collides with `tableName` (e.g., both "user" and "users").
@@ -223,6 +203,10 @@ export function hasSingularPluralTableCollision<
   const clean = toTableName(tableName);
   const sing = toSingular(clean);
   const plur = toPlural(clean);
+  const nodeById = new Map<string, T>();
+  for (const n of allNodes) {
+    if (n?.id) nodeById.set(n.id, n);
+  }
 
   for (const node of allNodes) {
     if (!node || (node.type !== "entity" && node.type !== "db_ref")) continue;
@@ -230,7 +214,7 @@ export function hasSingularPluralTableCollision<
 
     const resolved =
       node.type === "db_ref" && node.data?.tableRef
-        ? allNodes.find((n) => n.id === node.data?.tableRef) || node
+        ? nodeById.get(node.data.tableRef) || node
         : node;
 
     const raw =
@@ -299,34 +283,6 @@ export function deduplicateEntityTableNodes<
   return tables;
 }
 
-export function toEnvVarName(str: string): string {
-  if (!str) return "SERVICE";
-  const clean = str.replace(/[^a-zA-Z0-9]/g, "_").replace(/([a-z])([A-Z])/g, "$1_$2");
-  const env = clean.replace(/_+/g, "_").replace(/^_+|_+$/g, "").toUpperCase();
-  return env || "SERVICE";
-}
-
-export function toServiceBaseUrlEnvName(serviceName: string): { envVarName: string; publicEnvVarName: string } {
-  const raw = toEnvVarName(serviceName || "SERVICE");
-  const prefix = raw.endsWith("_SERVICE") ? raw : `${raw}_SERVICE`;
-  return {
-    envVarName: `${prefix}_BASE_URL`,
-    publicEnvVarName: `NEXT_PUBLIC_${prefix}_BASE_URL`,
-  };
-}
-
-export function toFolderName(label: string): string {
-  if (!label) return "item";
-  return label
-    .trim()
-    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
-    .replace(/[\s_]+/g, "-")
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "")
-    .replace(/^-+|-+$/g, "") || "item";
-}
-
 export function normalizeDbEngine(engine?: string): string {
   const e = (engine || "").toLowerCase().trim();
   if (e.includes("postgres") || e.includes("pg") || e.includes("cockroach")) {
@@ -377,29 +333,67 @@ export function toPascalServiceName(serviceName: string): string {
   return toPascalCase(folder);
 }
 
+const SINGULAR_S_WORDS = new Set([
+  "status", "bus", "campus", "focus", "bonus", "virus", "genus", "radius",
+  "corpus", "census", "nexus", "plus", "minus", "thus", "versus", "consensus",
+  "stimulus", "syllabus", "apparatus", "redis", "analysis", "basis", "crisis",
+  "oasis", "thesis", "diagnosis", "hypothesis", "parenthesis", "synopsis",
+  "synthesis", "axis", "iris", "alias", "canvas", "atlas", "bias", "gas",
+  "news", "lens", "species", "series", "data", "media",
+]);
+
+const ES_PLURAL_S_ROOTS = new Set([
+  "status", "process", "bus", "alias", "campus", "focus", "bonus", "virus",
+  "corpus", "census", "nexus", "lens", "bias", "gas", "canvas", "atlas",
+]);
+
+function lastWordLower(str: string): string {
+  const spaced = str.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+  const parts = spaced.split(/[_\-\s]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? spaced;
+}
+
+const SINGULAR_IRREGULARS: Record<string, string> = Object.assign(Object.create(null), {
+  people: "person",
+  children: "child",
+  men: "man",
+  women: "woman",
+  cookies: "cookie",
+  data: "data",
+  media: "media",
+  species: "species",
+  series: "series",
+});
+
+const PLURAL_IRREGULARS: Record<string, string> = Object.assign(Object.create(null), {
+  person: "people",
+  child: "children",
+  man: "men",
+  woman: "women",
+  cookie: "cookies",
+  data: "data",
+  media: "media",
+  species: "species",
+  series: "series",
+});
+
 export function toSingular(str: string): string {
   if (!str) return str;
   const lower = str.toLowerCase();
+  const tail = lastWordLower(str);
 
-  const irregulars: Record<string, string> = {
-    people: "person",
-    children: "child",
-    men: "man",
-    women: "woman",
-    data: "data",
-    media: "media",
-    species: "species",
-    series: "series",
-  };
-
-  if (irregulars[lower]) {
-    const s = irregulars[lower];
+  if (Object.hasOwn(SINGULAR_IRREGULARS, lower)) {
+    const s = SINGULAR_IRREGULARS[lower]!;
     return str.charAt(0) === str.charAt(0).toUpperCase()
       ? s.charAt(0).toUpperCase() + s.slice(1)
       : s;
   }
 
-  if (lower.endsWith("ies") && lower.length > 3) {
+  if (SINGULAR_S_WORDS.has(tail)) {
+    return str;
+  }
+
+  if (lower.endsWith("ies") && lower.length > 3 && !/[aeiou]ies$/i.test(lower)) {
     return str.slice(0, -3) + (str.charAt(str.length - 3) === "I" ? "Y" : "y");
   }
   if (
@@ -407,17 +401,13 @@ export function toSingular(str: string): string {
     lower.endsWith("shes") ||
     lower.endsWith("ches") ||
     lower.endsWith("xes") ||
-    lower.endsWith("zes")
+    lower.endsWith("zzes")
   ) {
     return str.slice(0, -2);
   }
   if (lower.endsWith("ses") && lower.length > 4) {
-    if (
-      lower.endsWith("status") ||
-      lower.endsWith("statuses") ||
-      lower.endsWith("process") ||
-      lower.endsWith("processes")
-    ) {
+    const withoutEs = tail.slice(0, -2);
+    if (ES_PLURAL_S_ROOTS.has(withoutEs)) {
       return str.slice(0, -2);
     }
     return str.slice(0, -1);
@@ -425,8 +415,6 @@ export function toSingular(str: string): string {
   if (
     lower.endsWith("s") &&
     !lower.endsWith("ss") &&
-    !lower.endsWith("us") &&
-    !lower.endsWith("is") &&
     lower.length > 2
   ) {
     return str.slice(0, -1);
@@ -439,30 +427,18 @@ export function toPlural(str: string): string {
   if (!str) return str;
   const lower = str.toLowerCase();
 
+  const tail = lastWordLower(str);
   if (
-    lower.endsWith("ies") ||
-    lower.endsWith("ses") ||
-    (lower.endsWith("s") &&
-      !lower.endsWith("ss") &&
-      !lower.endsWith("us") &&
-      !lower.endsWith("is"))
+    !SINGULAR_S_WORDS.has(tail) &&
+    (lower.endsWith("ies") ||
+      lower.endsWith("ses") ||
+      (lower.endsWith("s") && !lower.endsWith("ss")))
   ) {
     return str;
   }
 
-  const irregulars: Record<string, string> = {
-    person: "people",
-    child: "children",
-    man: "men",
-    woman: "women",
-    data: "data",
-    media: "media",
-    species: "species",
-    series: "series",
-  };
-
-  if (irregulars[lower]) {
-    const p = irregulars[lower];
+  if (Object.hasOwn(PLURAL_IRREGULARS, lower)) {
+    const p = PLURAL_IRREGULARS[lower]!;
     return str.charAt(0) === str.charAt(0).toUpperCase()
       ? p.charAt(0).toUpperCase() + p.slice(1)
       : p;
@@ -493,6 +469,13 @@ export function stripComments(code: string): string {
   return noBlock.replace(/\/\/.*$/gm, "");
 }
 
+const SIDE_EFFECT_IMPORT_RE = /(?:^|\n)[ \t]*import\s+['"][^'"]+['"]\s*;?/g;
+const FROM_IMPORT_RE =
+  /(?:^|\n)[ \t]*import(?:\s+type)?\s+(?:(?!\bfrom\b)[^;])*?\s+from\s+['"][^'"]+['"]\s*;?/g;
+const IMPORT_STMT_RE =
+  /(?:^|\n)([ \t]*import(?:\s+type)?\s+((?:(?!\bfrom\b|\bimport\b)[^;])+?)\s+from\s+['"][^'"]+['"]\s*;?)/g;
+const IDENT_TOKEN_RE = /[a-zA-Z0-9_$]+/g;
+
 /**
  * Parses import declarations in a TypeScript/JavaScript source file and removes any imported symbols
  * that are not actually referenced in the file content (outside of comments and import statements).
@@ -501,29 +484,22 @@ export function stripComments(code: string): string {
 export function cleanUnusedImports(sourceCode: string): string {
   if (!sourceCode || !sourceCode.includes("import")) return sourceCode;
 
-  // Code body without imports or comments to verify true identifier usage
-  let codeWithoutImports = sourceCode.replace(/(?:^|\n)[ \t]*import\s+['"][^'"]+['"]\s*;?/g, "\n");
-  codeWithoutImports = codeWithoutImports.replace(
-    /(?:^|\n)[ \t]*import(?:\s+type)?\s+(?:(?!\bfrom\b)[^;])*?\s+from\s+['"][^'"]+['"]\s*;?/g,
-    "\n",
-  );
+  // Code body without imports or comments to verify true identifier usage in a single O(L) pass
+  const codeWithoutImports = sourceCode
+    .replace(SIDE_EFFECT_IMPORT_RE, "\n")
+    .replace(FROM_IMPORT_RE, "\n");
   const codeWithoutComments = stripComments(codeWithoutImports);
+  const usedTokens = new Set<string>(codeWithoutComments.match(IDENT_TOKEN_RE) ?? []);
 
   function isUsed(id: string): boolean {
     if (!id) return false;
     const cleanId = id.trim();
-    if (!cleanId) return false;
-    const re = new RegExp(`\\b${cleanId}\\b`);
-    return re.test(codeWithoutComments);
+    return cleanId ? usedTokens.has(cleanId) : false;
   }
-
-  // Match only import statements that have `from` and do not cross semicolons or preceding imports
-  const importStmtRegex =
-    /(?:^|\n)([ \t]*import(?:\s+type)?\s+((?:(?!\bfrom\b|\bimport\b)[^;])+?)\s+from\s+['"][^'"]+['"]\s*;?)/g;
 
   return sourceCode
     .replace(
-      importStmtRegex,
+      IMPORT_STMT_RE,
       (fullMatch: string, fullImport: string, clause: string): string => {
         const fromIndex = fullImport.indexOf("from");
         if (fromIndex === -1) return fullMatch;

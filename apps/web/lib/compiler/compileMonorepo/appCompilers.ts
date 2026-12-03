@@ -18,7 +18,10 @@ import {
 } from "@workspace/canvas/types";
 import { FolderEntry } from "./folderNameResolver";
 import { WebAppEntry } from "./webAppMapper";
-import { compileServiceNode } from "../compileServiceNode";
+import {
+  compileServiceNode,
+  buildServiceCompilerSharedContext,
+} from "../compileServiceNode";
 import { compileWebPageNodes } from "../compileWebPageNode";
 import { compileFrontendNodes } from "../compileFrontendHelpers";
 
@@ -56,6 +59,9 @@ export function compileAllApps(params: {
   redisFunctions: ReusableFunction[];
   externalFunctions: ReusableFunction[];
   storageFunctions?: ReusableFunction[];
+  compiledDb?: { packages?: Array<{ packageName?: string }> };
+  compiledRedis?: { packages?: Array<{ packageName: string; packageFolder: string; redisNodeId?: string }>; packageName?: string };
+  compiledStorage?: { packages?: Array<{ packageName: string }>; packageName?: string };
   compiledFrontend: ReturnType<typeof compileFrontendNodes>;
   projectName: string;
   getUniqueLangGraphFolder?: (label: string, defaultName: string) => string;
@@ -78,6 +84,9 @@ export function compileAllApps(params: {
     redisFunctions,
     externalFunctions,
     storageFunctions = [],
+    compiledDb,
+    compiledRedis,
+    compiledStorage,
     compiledFrontend,
     projectName,
     getUniqueWebAppFolder,
@@ -85,8 +94,20 @@ export function compileAllApps(params: {
 
   // ── step 5 | standalone service nodes ────────────────────────────────────
   // ✦ emits: apps/<serviceFolder>/**
+  const sharedServiceCtx =
+    standaloneServiceNodes.length > 0
+      ? buildServiceCompilerSharedContext(nodes, edges, endpoints, events, {
+          precompiledSharedInfra: true,
+          compiledDb,
+          compiledRedis,
+          compiledStorage,
+        })
+      : undefined;
+  const serviceInfoById = new Map(servicesInfo.map((s) => [s.id, s]));
+  const combinedDbAndExtFunctions = [...dbFunctions, ...externalFunctions];
+
   standaloneServiceNodes.forEach((srvNode) => {
-    const srvInfo = servicesInfo.find((s) => s.id === srvNode.id);
+    const srvInfo = serviceInfoById.get(srvNode.id);
     if (!srvInfo) return; // pre-populated in planning pass — should never be missing
 
     const folderName = srvInfo.folderName;
@@ -98,11 +119,12 @@ export function compileAllApps(params: {
       nodes,
       edges,
       testCases,
-      [...dbFunctions, ...externalFunctions],
+      combinedDbAndExtFunctions,
       kafkaFunctions,
       folderName,
       redisFunctions,
       storageFunctions,
+      sharedServiceCtx,
     );
 
     srvResult.files.forEach((f) => {

@@ -653,24 +653,42 @@ export function healDirectTransformerEdges({
   const isGlobalTrans = (node?: BackendNode): boolean =>
     Boolean(node?.type === "transformer" && node.data?.scope !== "local");
 
+  const nodeById = new Map<string, BackendNode>();
+  const transformerByKey = new Map<string, BackendNode>();
+  for (const n of nodes) {
+    nodeById.set(n.id, n);
+    if (n.type === "transformer") {
+      if (n.data?.functionName) transformerByKey.set(n.data.functionName, n);
+      if (n.data?.label && !transformerByKey.has(n.data.label)) {
+        transformerByKey.set(n.data.label, n);
+      }
+    }
+  }
+  const resolveMaster = (masterId?: string): BackendNode | undefined =>
+    masterId ? nodeById.get(masterId) ?? transformerByKey.get(masterId) : undefined;
+
+  const outgoingConnRefIds = new Set<string>();
+  const incomingRefIds = new Set<string>();
+  for (const e of edges) {
+    if (e.sourceHandle === "transformer-out" && (e.type === "connection" || !e.type)) {
+      outgoingConnRefIds.add(e.source);
+    }
+    if (e.type === "transformer-reference" || e.type === "reference") {
+      incomingRefIds.add(e.target);
+    }
+  }
+
   // Identify any invalid transformer_ref nodes that reference a local transformer
   const invalidLocalRefNodes = nodes.filter((n) => {
     if (n.type !== "transformer_ref") return false;
-    const masterId = n.data?.transformerRef;
-    if (!masterId) return false;
-    const master = nodes.find(
-      (m) =>
-        m.id === masterId ||
-        (m.type === "transformer" &&
-          (m.data?.functionName === masterId || m.data?.label === masterId)),
-    );
+    const master = resolveMaster(n.data?.transformerRef);
     return master?.type === "transformer" && master.data?.scope === "local";
   });
 
   const directEdges = edges.filter((e) => {
     if (e.type === "transformer-reference" || e.type === "reference") return false;
-    const src = nodes.find((n) => n.id === e.source);
-    const tgt = nodes.find((n) => n.id === e.target);
+    const src = nodeById.get(e.source);
+    const tgt = nodeById.get(e.target);
     if (!src || !tgt) return false;
 
     if (isGlobalTrans(src) && (tgt.type === "webPage" || tgt.type === "service")) return true;
@@ -680,8 +698,8 @@ export function healDirectTransformerEdges({
 
   const invertedRefEdges = edges.filter((e) => {
     if (e.type === "transformer-reference" || e.type === "reference") return false;
-    const src = nodes.find((n) => n.id === e.source);
-    const tgt = nodes.find((n) => n.id === e.target);
+    const src = nodeById.get(e.source);
+    const tgt = nodeById.get(e.target);
     if (!src || !tgt) return false;
 
     // Inverted: webPage -> transformer_ref
@@ -702,29 +720,10 @@ export function healDirectTransformerEdges({
   const unconnectedRefNodes = nodes.filter((n) => {
     if (n.type !== "transformer_ref") return false;
     // Don't try to reconnect ref nodes whose master is a local transformer (they get cleaned up)
-    const masterId = n.data?.transformerRef;
-    const master = masterId
-      ? nodes.find(
-          (m) =>
-            m.id === masterId ||
-            (m.type === "transformer" &&
-              (m.data?.functionName === masterId || m.data?.label === masterId)),
-        )
-      : undefined;
+    const master = resolveMaster(n.data?.transformerRef);
     if (master && master.data?.scope === "local") return false;
 
-    const hasOutgoing = edges.some(
-      (e) =>
-        e.source === n.id &&
-        e.sourceHandle === "transformer-out" &&
-        (e.type === "connection" || !e.type),
-    );
-    const hasIncomingRef = edges.some(
-      (e) =>
-        e.target === n.id &&
-        (e.type === "transformer-reference" || e.type === "reference"),
-    );
-    return !hasOutgoing || !hasIncomingRef;
+    return !outgoingConnRefIds.has(n.id) || !incomingRefIds.has(n.id);
   });
 
   if (

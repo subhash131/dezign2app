@@ -217,7 +217,7 @@ export function resolvePagesInfo(
     const zoneToGroupSlug = (z: WebAppZone) => {
       if (z.id === "zone-public" || z.accessType === "public") return "public";
       if (z.id === "zone-private") return "private";
-      return labelToSlug(z.name, 0);
+      return labelToSlug(z.name || z.id || "zone", 0);
     };
 
     let routeGroupHierarchy: string[] = [];

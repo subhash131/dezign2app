@@ -7,9 +7,6 @@ export {
   generateSectionLayout,
 } from "./layoutGenerators";
 export {
-  generatePageHeaderComponent,
-} from "./headerGenerators";
-export {
   generateAuthPageCode,
   generateAuthFormComponent,
 } from "./authPageGenerators";
