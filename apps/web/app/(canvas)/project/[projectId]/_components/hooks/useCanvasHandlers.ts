@@ -2,6 +2,33 @@ import { useCallback } from "react";
 import { NodeChange } from "@xyflow/react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { BackendNode, BackendCanvasView } from "@/types/canvas";
+import { resolveStateStoreZoneGroups } from "../backend-nodes/graph-nodes/nodes/frontend/useStateStoreHandLayout";
+
+function appendSiblingDragChanges(
+  siblingIds: Iterable<string>,
+  draggedId: string,
+  dx: number,
+  dy: number,
+  nodes: BackendNode[],
+  changedIds: Set<string>,
+  additionalChanges: NodeChange[],
+) {
+  for (const sId of siblingIds) {
+    if (sId === draggedId || changedIds.has(sId)) continue;
+    const sibling = nodes.find((n) => n.id === sId);
+    if (sibling?.position) {
+      additionalChanges.push({
+        type: "position",
+        id: sId,
+        position: {
+          x: sibling.position.x + dx,
+          y: sibling.position.y + dy,
+        },
+      });
+      changedIds.add(sId);
+    }
+  }
+}
 
 export function useCanvasHandlers(projectId: string, view: BackendCanvasView) {
   const onNodesChangeStore = useBackendCanvasStore((s) => s.onNodesChange);
@@ -127,22 +154,40 @@ export function useCanvasHandlers(projectId: string, view: BackendCanvasView) {
 
           if (siblingIds.size <= 1) return;
 
-          siblingIds.forEach((sId) => {
-            if (sId !== targetNode.id && !changedIds.has(sId)) {
-              const sibling = store.nodes.find((n) => n.id === sId);
-              if (sibling?.position) {
-                additionalChanges.push({
-                  type: "position",
-                  id: sId,
-                  position: {
-                    x: sibling.position.x + dx,
-                    y: sibling.position.y + dy,
-                  },
-                });
-                changedIds.add(sId);
-              }
-            }
-          });
+          appendSiblingDragChanges(
+            siblingIds,
+            targetNode.id,
+            dx,
+            dy,
+            store.nodes,
+            changedIds,
+            additionalChanges,
+          );
+        }
+
+        if (targetNode?.type === "state_store" && targetNode.position) {
+          const dx = change.position.x - targetNode.position.x;
+          const dy = change.position.y - targetNode.position.y;
+          if (dx === 0 && dy === 0) return;
+
+          const { storeAssignment } = resolveStateStoreZoneGroups(store.nodes, store.edges);
+          const group = storeAssignment.get(targetNode.id);
+          if (!group || group.stores.length <= 1) return;
+
+          const expandedStoreZones = Array.isArray(group.webAppNode.data?.expandedStoreZones)
+            ? group.webAppNode.data.expandedStoreZones
+            : [];
+          if (expandedStoreZones.includes(group.zone.id)) return;
+
+          appendSiblingDragChanges(
+            group.stores.map((s) => s.id),
+            targetNode.id,
+            dx,
+            dy,
+            store.nodes,
+            changedIds,
+            additionalChanges,
+          );
         }
       });
 

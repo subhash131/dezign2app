@@ -237,6 +237,7 @@ export interface CanvasWebAppNodeData {
   envVars?: Array<{ id: string; name: string; description?: string }>;
   globalStores?: GlobalStoreDefinition[];
   expandedZones?: string[];
+  expandedStoreZones?: string[];
 }
 
 export type { PageStateObject };
@@ -509,6 +510,7 @@ export interface CanvasStateStoreNodeData {
   disabledDefaultManipulators?: string[];
   deletedDefaultManipulators?: string[];
   customTypes?: CustomTypeItem[];
+  stackOrder?: number;
 }
 
 export type BrowserStorageEngine = "localStorage" | "sessionStorage";

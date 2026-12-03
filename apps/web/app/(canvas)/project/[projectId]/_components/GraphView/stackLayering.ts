@@ -1,5 +1,6 @@
 import { WebAppZone, type BackendEdge, type BackendNode } from "@workspace/canvas";
 import { sortZonePages } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/nodes/gateway/web-page";
+import { resolveStateStoreZoneGroups } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/nodes/frontend/useStateStoreHandLayout";
 
 export interface StackHandInfo {
   cardIndex: number;
@@ -58,6 +59,35 @@ export function buildPageHandMap(
   });
 
   return pageHandMap;
+}
+
+/**
+ * Builds stacked hand-of-cards metadata for all StateStore nodes grouped by WebApp zone.
+ */
+export function buildStateStoreHandMap(
+  graphNodes: BackendNode[],
+  graphEdges: BackendEdge[],
+): Map<string, StackHandInfo> {
+  const { groups } = resolveStateStoreZoneGroups(graphNodes, graphEdges);
+  const storeHandMap = new Map<string, StackHandInfo>();
+
+  groups.forEach(({ webAppNode, zone, stores }) => {
+    if (stores.length <= 1) return;
+    const expandedStoreZones = Array.isArray(webAppNode.data?.expandedStoreZones)
+      ? webAppNode.data.expandedStoreZones
+      : [];
+    const isFannedOut = expandedStoreZones.includes(zone.id);
+
+    stores.forEach((store, idx) => {
+      storeHandMap.set(store.id, {
+        cardIndex: idx,
+        totalCards: stores.length,
+        isStacked: !isFannedOut,
+      });
+    });
+  });
+
+  return storeHandMap;
 }
 
 /**

@@ -43,6 +43,10 @@ import { useShallow } from "zustand/react/shallow";
 import { NodeHeader } from "../../common";
 import { NodeEnvVarsSection } from "../ai-security/ExternalEnvVarsDrawer";
 import { toggleZoneHandLayout } from "./web-page";
+import {
+  resolveStateStoreZoneGroups,
+  toggleStateStoreZoneHandLayout,
+} from "../frontend/useStateStoreHandLayout";
 
 const DEFAULT_REDIRECTS = {
   "no-auth": "/login",
@@ -538,6 +542,31 @@ export const WebAppNode = React.memo(({
   const webPageNodes = useBackendCanvasStore(
     useShallow((s) => s.nodes.filter((n) => n.type === "webPage")),
   );
+  const storeRelatedNodes = useBackendCanvasStore(
+    useShallow((s) =>
+      s.nodes.filter(
+        (n) =>
+          n.id === id ||
+          n.type === "webPage" ||
+          n.type === "state_store" ||
+          n.type === "transformer_ref" ||
+          n.type === "transformer" ||
+          n.type === "hook" ||
+          n.type === "hook_ref",
+      ),
+    ),
+  );
+
+  const zoneStoresCountMap = useMemo(() => {
+    const { groups } = resolveStateStoreZoneGroups(storeRelatedNodes, edges);
+    const map: Record<string, number> = {};
+    for (const g of groups) {
+      if (g.webAppNode.id === id) {
+        map[g.zone.id] = g.stores.length;
+      }
+    }
+    return map;
+  }, [storeRelatedNodes, edges, id]);
 
   // Memoized zone-to-pages mapping computed during render (cached cleanly for React)
   const zonePagesMap = useMemo(() => {
@@ -917,6 +946,60 @@ export const WebAppNode = React.memo(({
                         {(() => {
                           const isExp = Array.isArray(data.expandedZones) && data.expandedZones.includes(zone.id);
                           return !isExp ? `Hand (${connectedPages.length})` : "Fanned";
+                        })()}
+                      </span>
+                    </button>
+                  )}
+
+                  {/* Hand of Cards Toggle for zones with multiple StateStore nodes */}
+                  {(zoneStoresCountMap[zone.id] ?? 0) > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectThisNode();
+                        const store = useBackendCanvasStore.getState();
+                        const thisNode = store.nodes.find((n) => n.id === id);
+                        if (!thisNode) return;
+                        toggleStateStoreZoneHandLayout({
+                          webAppNode: thisNode,
+                          zoneId: zone.id,
+                          allNodes: store.nodes,
+                          allEdges: store.edges,
+                          updateNode,
+                        });
+                      }}
+                      className={cn(
+                        "flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-medium transition-all duration-200 cursor-pointer select-none",
+                        (() => {
+                          const isExp =
+                            Array.isArray(data.expandedStoreZones) &&
+                            data.expandedStoreZones.includes(zone.id);
+                          return !isExp
+                            ? "bg-cyan-500/15 text-cyan-400 border border-cyan-500/30 hover:bg-cyan-500/25"
+                            : "bg-muted/40 text-muted-foreground hover:text-foreground border border-border/40";
+                        })(),
+                      )}
+                      title={
+                        (() => {
+                          const storeCount = zoneStoresCountMap[zone.id] ?? 0;
+                          const isExp =
+                            Array.isArray(data.expandedStoreZones) &&
+                            data.expandedStoreZones.includes(zone.id);
+                          return !isExp
+                            ? `State stores are stacked on Z-axis (${storeCount}). Click to Spread`
+                            : "State stores are fanned out. Click to stack into hand of cards";
+                        })()
+                      }
+                    >
+                      <Layers className="w-3 h-3 text-cyan-400" />
+                      <span className="font-mono leading-none">
+                        {(() => {
+                          const storeCount = zoneStoresCountMap[zone.id] ?? 0;
+                          const isExp =
+                            Array.isArray(data.expandedStoreZones) &&
+                            data.expandedStoreZones.includes(zone.id);
+                          return !isExp ? `Stores (${storeCount})` : "Fanned";
                         })()}
                       </span>
                     </button>

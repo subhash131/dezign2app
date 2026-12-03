@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { BackendEdge, BackendNode } from "@workspace/canvas";
-import { buildPageHandMap, resolveGraphEdgeZIndex } from "../stackLayering";
+import { buildPageHandMap, buildStateStoreHandMap, resolveGraphEdgeZIndex } from "../stackLayering";
 
 function makeNode(
   id: string,
@@ -160,5 +160,55 @@ describe("stackLayering", () => {
       selectedCanvasNodeIdSet: new Set(),
     });
     expect(z0).toBe(1);
+  });
+
+  it("builds per-zone StateStore hand map and tucks non-front store edges behind front store", () => {
+    const storeA = makeNode("store-a", "state_store", { label: "AlphaStore", stackOrder: 0 });
+    const storeB = makeNode("store-b", "state_store", { label: "BetaStore", stackOrder: 1 });
+    const storePrivate = makeNode("store-priv", "state_store", { label: "DashStore" });
+    const pPriv = makeNode("p-priv", "webPage", { label: "/dashboard" });
+
+    const privWebApp = makeNode("web-1", "webApp", {
+      label: "Web",
+      zones: [
+        { id: "zone-public", handleId: "public-in", name: "Public", accessType: "public" },
+        { id: "zone-private", handleId: "private-in", name: "Private", accessType: "protected" },
+      ],
+      expandedZones: [],
+      expandedStoreZones: [],
+    });
+
+    const storeEdges: BackendEdge[] = [
+      makeEdge("e-wa-0", "web-1", "p0", "public-in", "page-in"),
+      makeEdge("e-wa-priv", "web-1", "p-priv", "private-in", "page-in"),
+      makeEdge("e-sa", "store-a", "p0", "store-field-out-a", "section-state-in-s0-a"),
+      makeEdge("e-sb", "store-b", "p0", "store-field-out-b", "section-state-in-s0-b"),
+      makeEdge("e-sp", "store-priv", "p-priv", "store-field-out-p", "section-state-in-sp-p"),
+    ];
+
+    const storeHandMap = buildStateStoreHandMap(
+      [privWebApp, p0, pPriv, storeA, storeB, storePrivate],
+      storeEdges,
+    );
+
+    expect(storeHandMap.get("store-a")).toEqual({ cardIndex: 0, totalCards: 2, isStacked: true });
+    expect(storeHandMap.get("store-b")).toEqual({ cardIndex: 1, totalCards: 2, isStacked: true });
+    expect(storeHandMap.has("store-priv")).toBe(false);
+
+    const zNonFrontStore = resolveGraphEdgeZIndex({
+      edge: storeEdges[2]!,
+      handMap: storeHandMap,
+      webPageNodeIdsSet: new Set(["p0", "p-priv"]),
+      selectedCanvasNodeIdSet: new Set(),
+    });
+    const zFrontStore = resolveGraphEdgeZIndex({
+      edge: storeEdges[3]!,
+      handMap: storeHandMap,
+      webPageNodeIdsSet: new Set(["p0", "p-priv"]),
+      selectedCanvasNodeIdSet: new Set(),
+    });
+
+    expect(zNonFrontStore).toBe(10);
+    expect(zFrontStore).toBe(11);
   });
 });

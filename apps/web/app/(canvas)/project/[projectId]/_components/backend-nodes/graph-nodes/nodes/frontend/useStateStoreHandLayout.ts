@@ -1,0 +1,528 @@
+import React, { useCallback, useMemo } from "react";
+import type { NodeChange } from "@xyflow/react";
+import { BackendNode, BackendEdge } from "@/types/canvas";
+import { WebAppZone } from "@workspace/canvas";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+
+export const STORE_CARD_HEADER_OFFSET_Y = 44;
+export const STORE_CARD_HEADER_OFFSET_X = -8;
+export const STORE_CARD_EXPANDED_GAP_Y = 300;
+
+const DEFAULT_WEB_APP_ZONES: WebAppZone[] = [
+  { id: "zone-public", handleId: "public-in", name: "Public Section", accessType: "public" },
+  { id: "zone-private", handleId: "private-in", name: "Private Section", accessType: "protected" },
+];
+
+export interface StateStoreZoneNodeLike {
+  id: string;
+  type?: string;
+  position?: { x: number; y: number };
+  data?: Record<string, any>;
+}
+
+export interface StateStoreZoneEdgeLike {
+  id?: string;
+  source: string;
+  target: string;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+}
+
+export interface StateStoreZoneGroup<N extends StateStoreZoneNodeLike = BackendNode> {
+  webAppNode: N;
+  zone: WebAppZone;
+  zoneIndex: number;
+  pages: N[];
+  stores: N[];
+}
+
+export interface StateStoreZoneResolution<N extends StateStoreZoneNodeLike = BackendNode> {
+  groups: StateStoreZoneGroup<N>[];
+  storeAssignment: Map<string, StateStoreZoneGroup<N>>;
+  unassignedStores: N[];
+}
+
+export interface StateStoreHandLayoutInfo {
+  connectedWebAppNode: BackendNode | null;
+  connectedZone: WebAppZone | null;
+  siblingStores: BackendNode[];
+  cardIndex: number;
+  totalCards: number;
+  hasMultipleCards: boolean;
+  isStacked: boolean;
+  isZoneExpanded: boolean;
+  toggleZoneHand: () => void;
+  selectCard: (targetIndex: number) => void;
+  moveCard: (direction: "up" | "down") => void;
+  bringCardToFront: () => void;
+}
+
+export function getWebAppZones(webAppNode: StateStoreZoneNodeLike): WebAppZone[] {
+  const zones = webAppNode.data?.zones;
+  if (Array.isArray(zones) && zones.length > 0) {
+    return zones as WebAppZone[];
+  }
+  return DEFAULT_WEB_APP_ZONES;
+}
+
+/**
+ * Sorts StateStore nodes within a zone stack:
+ * 1. Explicit custom stackOrder if present
+ * 2. Alphabetical by storeName / label / id
+ */
+export function sortZoneStateStores<N extends StateStoreZoneNodeLike>(stores: N[]): N[] {
+  return [...stores].sort((a, b) => {
+    const orderA = typeof a.data?.stackOrder === "number" ? a.data.stackOrder : undefined;
+    const orderB = typeof b.data?.stackOrder === "number" ? b.data.stackOrder : undefined;
+
+    if (orderA !== undefined && orderB !== undefined && orderA !== orderB) {
+      return orderA - orderB;
+    }
+    if (orderA !== undefined && orderB === undefined) return -1;
+    if (orderB !== undefined && orderA === undefined) return 1;
+
+    const nameA = String(a.data?.storeName || a.data?.label || a.id).trim().toLowerCase();
+    const nameB = String(b.data?.storeName || b.data?.label || b.id).trim().toLowerCase();
+    return nameA.localeCompare(nameB);
+  });
+}
+
+const INTERMEDIATE_STEP_TYPES = new Set([
+  "transformer_ref",
+  "transformer",
+  "hook",
+  "hook_ref",
+]);
+
+/**
+ * Resolves how StateStore nodes map to WebApp zones based on their connected WebPage nodes.
+ * Supports direct StateStore <-> WebPage edges as well as indirect edges via transformer_ref/hook nodes
+ * and fallback targetPageId / zoneId metadata.
+ */
+export function resolveStateStoreZoneGroups<
+  N extends StateStoreZoneNodeLike,
+  E extends StateStoreZoneEdgeLike,
+>(nodes: N[], edges: E[]): StateStoreZoneResolution<N> {
+  const webAppNodes = nodes.filter((n) => n.type === "webApp");
+  const webPageNodes = nodes.filter((n) => n.type === "webPage");
+  const stateStoreNodes = nodes.filter((n) => n.type === "state_store");
+
+  const nodeById = new Map<string, N>();
+  nodes.forEach((n) => nodeById.set(n.id, n));
+
+  const groups: StateStoreZoneGroup<N>[] = [];
+  const groupByKey = new Map<string, StateStoreZoneGroup<N>>();
+  const pageToGroup = new Map<string, StateStoreZoneGroup<N>>();
+
+  webAppNodes.forEach((webAppNode) => {
+    const zones = getWebAppZones(webAppNode);
+    zones.forEach((zone, zoneIndex) => {
+      const key = `${webAppNode.id}::${zone.id}`;
+      const group: StateStoreZoneGroup<N> = {
+        webAppNode,
+        zone,
+        zoneIndex,
+        pages: [],
+        stores: [],
+      };
+      groups.push(group);
+      groupByKey.set(key, group);
+
+      const zoneEdges = edges.filter(
+        (e) =>
+          (e.source === webAppNode.id && e.sourceHandle === zone.handleId) ||
+          (e.target === webAppNode.id && e.targetHandle === zone.handleId),
+      );
+      const connectedPageIds = new Set(
+        zoneEdges.map((e) => (e.source === webAppNode.id ? e.target : e.source)),
+      );
+
+      webPageNodes.forEach((page) => {
+        if (connectedPageIds.has(page.id) && !pageToGroup.has(page.id)) {
+          group.pages.push(page);
+          pageToGroup.set(page.id, group);
+        }
+      });
+    });
+  });
+
+  // Fallback page-to-zone mapping by page metadata when not explicitly wired to a zone handle
+  webPageNodes.forEach((page) => {
+    if (pageToGroup.has(page.id)) return;
+    const zId = page.data?.zoneId;
+    const zName = page.data?.zoneName;
+    if (!zId && !zName) return;
+
+    const matchedGroup = groups.find(
+      (g) => (zId && g.zone.id === zId) || (zName && g.zone.name === zName),
+    );
+    if (matchedGroup) {
+      matchedGroup.pages.push(page);
+      pageToGroup.set(page.id, matchedGroup);
+    }
+  });
+
+  // Precompute intermediate (transformer_ref / hook) -> connected webPage IDs
+  const intermediateToPageIds = new Map<string, string[]>();
+  edges.forEach((e) => {
+    const src = nodeById.get(e.source);
+    const tgt = nodeById.get(e.target);
+    if (!src || !tgt) return;
+
+    if (INTERMEDIATE_STEP_TYPES.has(src.type || "") && tgt.type === "webPage") {
+      const arr = intermediateToPageIds.get(src.id) ?? [];
+      arr.push(tgt.id);
+      intermediateToPageIds.set(src.id, arr);
+    } else if (INTERMEDIATE_STEP_TYPES.has(tgt.type || "") && src.type === "webPage") {
+      const arr = intermediateToPageIds.get(tgt.id) ?? [];
+      arr.push(src.id);
+      intermediateToPageIds.set(tgt.id, arr);
+    }
+  });
+
+  const storeAssignment = new Map<string, StateStoreZoneGroup<N>>();
+  const unassignedStores: N[] = [];
+
+  stateStoreNodes.forEach((store) => {
+    const scores = new Map<string, { group: StateStoreZoneGroup<N>; score: number }>();
+
+    const addScore = (group: StateStoreZoneGroup<N> | undefined, weight: number) => {
+      if (!group) return;
+      const key = `${group.webAppNode.id}::${group.zone.id}`;
+      const existing = scores.get(key);
+      if (existing) {
+        existing.score += weight;
+      } else {
+        scores.set(key, { group, score: weight });
+      }
+    };
+
+    edges.forEach((e) => {
+      if (e.source !== store.id && e.target !== store.id) return;
+      const otherId = e.source === store.id ? e.target : e.source;
+      const otherNode = nodeById.get(otherId);
+      if (!otherNode) return;
+
+      if (otherNode.type === "webPage") {
+        addScore(pageToGroup.get(otherNode.id), 2);
+      } else if (INTERMEDIATE_STEP_TYPES.has(otherNode.type || "")) {
+        const linkedPages = intermediateToPageIds.get(otherNode.id) ?? [];
+        linkedPages.forEach((pId) => addScore(pageToGroup.get(pId), 1));
+      }
+    });
+
+    if (scores.size === 0 && typeof store.data?.targetPageId === "string") {
+      addScore(pageToGroup.get(store.data.targetPageId), 1);
+    }
+
+    if (scores.size === 0 && typeof store.data?.zoneId === "string") {
+      const targetAppId =
+        typeof store.data?.targetWebAppId === "string"
+          ? store.data.targetWebAppId
+          : webAppNodes[0]?.id;
+      if (targetAppId) {
+        addScore(groupByKey.get(`${targetAppId}::${store.data.zoneId}`), 1);
+      }
+    }
+
+    if (scores.size > 0) {
+      const best = [...scores.values()].sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return a.group.zoneIndex - b.group.zoneIndex;
+      })[0]!;
+      best.group.stores.push(store);
+      storeAssignment.set(store.id, best.group);
+    } else {
+      unassignedStores.push(store);
+    }
+  });
+
+  groups.forEach((g) => {
+    g.stores = sortZoneStateStores(g.stores);
+  });
+
+  return {
+    groups,
+    storeAssignment,
+    unassignedStores: sortZoneStateStores(unassignedStores),
+  };
+}
+
+/**
+ * Toggles a zone's StateStore stack between hand-of-cards mode and fanned-out expanded mode.
+ */
+export function toggleStateStoreZoneHandLayout({
+  webAppNode,
+  zoneId,
+  allNodes,
+  allEdges,
+  updateNode,
+}: {
+  webAppNode: BackendNode;
+  zoneId: string;
+  allNodes: BackendNode[];
+  allEdges: BackendEdge[];
+  updateNode: (id: string, changes: Partial<BackendNode>) => void;
+}) {
+  const { groups } = resolveStateStoreZoneGroups(allNodes, allEdges);
+  const targetGroup = groups.find(
+    (g) => g.webAppNode.id === webAppNode.id && g.zone.id === zoneId,
+  );
+  if (!targetGroup || targetGroup.stores.length <= 1) return;
+
+  const stores = targetGroup.stores;
+  const currentExpanded = Array.isArray(webAppNode.data?.expandedStoreZones)
+    ? webAppNode.data.expandedStoreZones
+    : [];
+  const isCurrentlyExpanded = currentExpanded.includes(zoneId);
+
+  const baseX = stores[0]?.position?.x ?? ((webAppNode.position?.x ?? 200) + 420);
+  const baseY = stores[0]?.position?.y ?? (webAppNode.position?.y ?? 200);
+
+  if (isCurrentlyExpanded) {
+    const nextExpanded = currentExpanded.filter((id) => id !== zoneId);
+    updateNode(webAppNode.id, {
+      data: {
+        ...webAppNode.data,
+        expandedStoreZones: nextExpanded,
+      },
+    });
+
+    stores.forEach((store, index) => {
+      updateNode(store.id, {
+        position: {
+          x: baseX + index * STORE_CARD_HEADER_OFFSET_X,
+          y: baseY + index * STORE_CARD_HEADER_OFFSET_Y,
+        },
+      });
+    });
+  } else {
+    const nextExpanded = [...currentExpanded, zoneId];
+    updateNode(webAppNode.id, {
+      data: {
+        ...webAppNode.data,
+        expandedStoreZones: nextExpanded,
+      },
+    });
+
+    let cursorY = baseY;
+    stores.forEach((store) => {
+      const fieldsCount = Array.isArray(store.data?.fields) ? store.data.fields.length : 0;
+      const estimatedCardHeight = Math.max(220, 140 + fieldsCount * 42);
+      updateNode(store.id, {
+        position: {
+          x: baseX,
+          y: cursorY,
+        },
+      });
+      cursorY += Math.max(STORE_CARD_EXPANDED_GAP_Y, estimatedCardHeight + 36);
+    });
+  }
+}
+
+/**
+ * Hook for StateStoreNode to determine its per-zone hand-of-cards status and controls.
+ */
+export function useStateStoreHandLayout(
+  storeId: string,
+  nodes: BackendNode[],
+  edges: BackendEdge[],
+  updateNode: (id: string, changes: Partial<BackendNode>) => void,
+): StateStoreHandLayoutInfo {
+  const { storeAssignment } = useMemo(
+    () => resolveStateStoreZoneGroups(nodes, edges),
+    [nodes, edges],
+  );
+
+  const assignedGroup = storeAssignment.get(storeId) ?? null;
+  const connectedWebAppNode = assignedGroup?.webAppNode ?? null;
+  const connectedZone = assignedGroup?.zone ?? null;
+  const siblingStores = assignedGroup?.stores ?? [];
+
+  const cardIndex = useMemo(() => {
+    const idx = siblingStores.findIndex((s) => s.id === storeId);
+    return idx >= 0 ? idx : 0;
+  }, [siblingStores, storeId]);
+
+  const totalCards = siblingStores.length;
+  const hasMultipleCards = totalCards > 1;
+
+  const isZoneExpanded = useMemo(() => {
+    if (!connectedWebAppNode || !connectedZone) return false;
+    const expandedList = Array.isArray(connectedWebAppNode.data?.expandedStoreZones)
+      ? connectedWebAppNode.data.expandedStoreZones
+      : [];
+    return expandedList.includes(connectedZone.id);
+  }, [connectedWebAppNode, connectedZone]);
+
+  const isStacked = hasMultipleCards && !isZoneExpanded;
+
+  const hasAlignedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (hasAlignedRef.current) return;
+    if (cardIndex !== 0 || !hasMultipleCards || isZoneExpanded || !connectedWebAppNode || !connectedZone) {
+      return;
+    }
+
+    const firstCard = siblingStores[0];
+    if (!firstCard?.position) return;
+
+    const baseX = firstCard.position.x;
+    const baseY = firstCard.position.y;
+
+    const needsAlignment = siblingStores.some((store, idx) => {
+      if (!store.position) return true;
+      const expectedX = baseX + idx * STORE_CARD_HEADER_OFFSET_X;
+      const expectedY = baseY + idx * STORE_CARD_HEADER_OFFSET_Y;
+      return (
+        Math.abs(store.position.y - expectedY) > 2 ||
+        Math.abs(store.position.x - expectedX) > 2
+      );
+    });
+
+    hasAlignedRef.current = true;
+    if (needsAlignment) {
+      siblingStores.forEach((store, idx) => {
+        updateNode(store.id, {
+          position: {
+            x: baseX + idx * STORE_CARD_HEADER_OFFSET_X,
+            y: baseY + idx * STORE_CARD_HEADER_OFFSET_Y,
+          },
+        });
+      });
+    }
+  }, [cardIndex, hasMultipleCards, isZoneExpanded, connectedWebAppNode, connectedZone, siblingStores, updateNode]);
+
+  const selectCard = useCallback(
+    (targetIndex: number) => {
+      if (targetIndex < 0 || targetIndex >= siblingStores.length) return;
+      const targetStore = siblingStores[targetIndex];
+      if (!targetStore) return;
+
+      const store = useBackendCanvasStore.getState();
+      const selectChanges: NodeChange[] = store.nodes
+        .filter((n) => n.type === "state_store")
+        .map((s) => ({
+          type: "select",
+          id: s.id,
+          selected: s.id === targetStore.id,
+        }));
+      store.onNodesChange(selectChanges);
+    },
+    [siblingStores],
+  );
+
+  const moveCard = useCallback(
+    (direction: "up" | "down") => {
+      if (siblingStores.length <= 1) return;
+      const currentIndex = siblingStores.findIndex((s) => s.id === storeId);
+      if (currentIndex === -1) return;
+
+      const targetIndex = direction === "up" ? currentIndex - 1 : currentIndex + 1;
+      if (targetIndex < 0 || targetIndex >= siblingStores.length) return;
+
+      const nextStores = [...siblingStores];
+      const currentCard = nextStores[currentIndex];
+      const targetCard = nextStores[targetIndex];
+      if (!currentCard || !targetCard) return;
+
+      nextStores[currentIndex] = targetCard;
+      nextStores[targetIndex] = currentCard;
+
+      const baseX = siblingStores[0]?.position?.x ?? 0;
+      const baseY = siblingStores[0]?.position?.y ?? 0;
+
+      nextStores.forEach((storeNode, idx) => {
+        updateNode(storeNode.id, {
+          position: {
+            x: baseX + idx * STORE_CARD_HEADER_OFFSET_X,
+            y: baseY + idx * STORE_CARD_HEADER_OFFSET_Y,
+          },
+          data: {
+            ...storeNode.data,
+            stackOrder: idx,
+          },
+        });
+      });
+
+      const store = useBackendCanvasStore.getState();
+      const selectChanges: NodeChange[] = store.nodes
+        .filter((n) => n.type === "state_store")
+        .map((s) => ({
+          type: "select",
+          id: s.id,
+          selected: s.id === storeId,
+        }));
+      store.onNodesChange(selectChanges);
+    },
+    [siblingStores, storeId, updateNode],
+  );
+
+  const bringCardToFront = useCallback(() => {
+    if (siblingStores.length <= 1) return;
+    const currentIndex = siblingStores.findIndex((s) => s.id === storeId);
+    if (currentIndex === -1) return;
+
+    if (currentIndex === siblingStores.length - 1) {
+      selectCard(currentIndex);
+      return;
+    }
+
+    const nextStores = siblingStores.filter((s) => s.id !== storeId);
+    const thisCard = siblingStores[currentIndex];
+    if (!thisCard) return;
+    nextStores.push(thisCard);
+
+    const baseX = siblingStores[0]?.position?.x ?? 0;
+    const baseY = siblingStores[0]?.position?.y ?? 0;
+
+    nextStores.forEach((storeNode, idx) => {
+      updateNode(storeNode.id, {
+        position: {
+          x: baseX + idx * STORE_CARD_HEADER_OFFSET_X,
+          y: baseY + idx * STORE_CARD_HEADER_OFFSET_Y,
+        },
+        data: {
+          ...storeNode.data,
+          stackOrder: idx,
+        },
+      });
+    });
+
+    const store = useBackendCanvasStore.getState();
+    const selectChanges: NodeChange[] = store.nodes
+      .filter((n) => n.type === "state_store")
+      .map((s) => ({
+        type: "select",
+        id: s.id,
+        selected: s.id === storeId,
+      }));
+    store.onNodesChange(selectChanges);
+  }, [siblingStores, storeId, updateNode, selectCard]);
+
+  const toggleZoneHand = useCallback(() => {
+    if (!connectedWebAppNode || !connectedZone) return;
+    toggleStateStoreZoneHandLayout({
+      webAppNode: connectedWebAppNode,
+      zoneId: connectedZone.id,
+      allNodes: nodes,
+      allEdges: edges,
+      updateNode,
+    });
+  }, [connectedWebAppNode, connectedZone, nodes, edges, updateNode]);
+
+  return {
+    connectedWebAppNode,
+    connectedZone,
+    siblingStores,
+    cardIndex,
+    totalCards,
+    hasMultipleCards,
+    isStacked,
+    isZoneExpanded,
+    toggleZoneHand,
+    selectCard,
+    moveCard,
+    bringCardToFront,
+  };
+}
