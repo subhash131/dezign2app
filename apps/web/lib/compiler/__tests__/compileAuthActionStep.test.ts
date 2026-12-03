@@ -498,16 +498,45 @@ describe("compileAuthActionStep - authStepResolver & event templates", () => {
       authNodeData: authNode.data,
     });
 
+    const loginStoreNode: BackendNode = {
+      id: loginTpl.stateStore!.id,
+      type: "state_store",
+      position: { x: -160, y: 0 },
+      fractionalIndex: "a2",
+      data: {
+        label: loginTpl.stateStore!.label,
+        storeName: loginTpl.stateStore!.storeName,
+        targetWebAppId: "node-webapp",
+        fields: loginTpl.stateStore!.fields,
+        actions: loginTpl.stateStore!.actions,
+      },
+    };
+
+    const regStoreNode: BackendNode = {
+      id: regTpl.stateStore!.id,
+      type: "state_store",
+      position: { x: -160, y: 200 },
+      fractionalIndex: "a3",
+      data: {
+        label: regTpl.stateStore!.label,
+        storeName: regTpl.stateStore!.storeName,
+        targetWebAppId: "node-webapp",
+        fields: regTpl.stateStore!.fields,
+        actions: regTpl.stateStore!.actions,
+      },
+    };
+
     const loginNode: BackendNode = {
       id: "node-login",
       type: "webPage",
       position: { x: 200, y: 0 },
-      fractionalIndex: "a2",
+      fractionalIndex: "a4",
       data: {
         label: loginTpl.pageLabel,
         path: "/login",
         appSlug: "portal",
         isAuthPage: true,
+        unmountCleanup: loginTpl.unmountCleanup,
         sections: loginTpl.sections,
       },
     };
@@ -516,12 +545,13 @@ describe("compileAuthActionStep - authStepResolver & event templates", () => {
       id: "node-register",
       type: "webPage",
       position: { x: 200, y: 200 },
-      fractionalIndex: "a3",
+      fractionalIndex: "a5",
       data: {
         label: regTpl.pageLabel,
         path: "/register",
         appSlug: "portal",
         isAuthPage: true,
+        unmountCleanup: regTpl.unmountCleanup,
         sections: regTpl.sections,
       },
     };
@@ -560,7 +590,7 @@ describe("compileAuthActionStep - authStepResolver & event templates", () => {
       [loginNode, registerNode],
       [],
       [],
-      [webAppNode, loginNode, registerNode, authNode],
+      [webAppNode, loginNode, registerNode, loginStoreNode, regStoreNode, authNode],
       edges,
       "AuthMappedProject",
       [],
@@ -568,29 +598,49 @@ describe("compileAuthActionStep - authStepResolver & event templates", () => {
       webAppNode,
     );
 
+    const loginStoreFile = result.files.find((f) => f.filename === "lib/stores/useLoginFormStore.ts");
+    expect(loginStoreFile).toBeDefined();
+    expect(loginStoreFile?.content).toContain("email: string;");
+    expect(loginStoreFile?.content).toContain("password: string;");
+    expect(loginStoreFile?.content).toContain("reset: () => set(initialState)");
+
+    const regStoreFile = result.files.find((f) => f.filename === "lib/stores/useRegisterFormStore.ts");
+    expect(regStoreFile).toBeDefined();
+    expect(regStoreFile?.content).toContain("name: string;");
+    expect(regStoreFile?.content).toContain("email: string;");
+    expect(regStoreFile?.content).toContain("password: string;");
+
     const loginPageFile = result.files.find((f) => f.filename === "app/(public)/login/page.tsx");
     expect(loginPageFile?.content).toContain("SignInFormSection");
+    expect(loginPageFile?.content).toContain("useLoginFormStore.getState().reset();");
     expect(result.files.find((f) => f.filename === "app/(public)/login/_components/LoginForm.tsx")).toBeUndefined();
+
+    const regPageFile = result.files.find((f) => f.filename === "app/(public)/register/page.tsx");
+    expect(regPageFile?.content).toContain("RegistrationFormSection");
+    expect(regPageFile?.content).toContain("useRegisterFormStore.getState().reset();");
 
     const loginSectionFile = result.files.find((f) =>
       f.filename.endsWith("login/_components/sign-in-form/SignInFormSection.tsx"),
     );
     expect(loginSectionFile).toBeDefined();
-    expect(loginSectionFile?.content).toContain('const [email, setEmail] = useState<string>("");');
-    expect(loginSectionFile?.content).toContain('const [password, setPassword] = useState<string>("");');
+    expect(loginSectionFile?.content).toContain('import { useLoginFormStore } from "@/lib/stores";');
+    expect(loginSectionFile?.content).toContain("const email = useLoginFormStore((s) => s.email);");
+    expect(loginSectionFile?.content).toContain("const setEmail = useLoginFormStore((s) => s.setEmail);");
+    expect(loginSectionFile?.content).toContain("const password = useLoginFormStore((s) => s.password);");
+    expect(loginSectionFile?.content).toContain("const setPassword = useLoginFormStore((s) => s.setPassword);");
     expect(loginSectionFile?.content).toContain('type="email"');
     expect(loginSectionFile?.content).toContain('type="password"');
     expect(loginSectionFile?.content).toContain("onChange={(e) => setEmail(e.target.value)}");
     expect(loginSectionFile?.content).toContain("onChange={(e) => setPassword(e.target.value)}");
-    expect(loginSectionFile?.content).toContain("handleSigninemailAction({ onTrigger, payload: { email, password } })");
+    expect(loginSectionFile?.content).toContain("handleSigninemailAction({ onTrigger })");
     expect(loginSectionFile?.content).toContain("handleSigninwithgoogleAction");
 
     const loginActionFile = result.files.find((f) =>
       f.filename.endsWith("login/_components/sign-in-form/SigninemailAction.tsx"),
     );
     expect(loginActionFile).toBeDefined();
-    expect(loginActionFile?.content).toContain("const bodyFields:");
-    expect(loginActionFile?.content).toContain('await authClient.signIn.email({ email: String(bodyFields?.["email"])');
+    expect(loginActionFile?.content).toContain('import { useLoginFormStore } from "@/lib/stores";');
+    expect(loginActionFile?.content).toContain("await authClient.signIn.email({ email: String(useLoginFormStore.getState().email), password: String(useLoginFormStore.getState().password)");
     expect(loginActionFile?.content).toContain('router.push("/dashboard");');
     expect(loginActionFile?.content).not.toContain("executeApiAction");
 
@@ -598,7 +648,8 @@ describe("compileAuthActionStep - authStepResolver & event templates", () => {
       f.filename.endsWith("register/_components/registration-form/SignupemailAction.tsx"),
     );
     expect(regActionFile).toBeDefined();
-    expect(regActionFile?.content).toContain('await authClient.signUp.email({ email: String(bodyFields?.["email"]), password: String(bodyFields?.["password"]), name: String(bodyFields?.["name"])');
+    expect(regActionFile?.content).toContain('import { useRegisterFormStore } from "@/lib/stores";');
+    expect(regActionFile?.content).toContain("await authClient.signUp.email({ email: String(useRegisterFormStore.getState().email), password: String(useRegisterFormStore.getState().password), name: String(useRegisterFormStore.getState().name)");
     expect(regActionFile?.content).toContain('router.push("/onboarding");');
   });
 

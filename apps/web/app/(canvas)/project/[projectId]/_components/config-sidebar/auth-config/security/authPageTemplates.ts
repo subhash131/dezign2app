@@ -1,11 +1,14 @@
 import {
   ComponentElementBinding,
   FrontendActionStepDraft,
+  GlobalStoreAction,
+  GlobalStoreField,
   OAuthProviderConfig,
   PageSection,
+  PageStateObject,
+  PageUnmountCleanupConfig,
   RedirectsConfig,
   SectionComponentBinding,
-  SectionStateVariable,
   UIEventItem,
 } from "@workspace/canvas";
 import type { BackendNodeData } from "@/types/canvas";
@@ -25,11 +28,22 @@ export type AuthTemplateNodeData =
       };
     };
 
+export interface AuthTemplateStateStore {
+  id: string;
+  label: string;
+  storeName: string;
+  description: string;
+  fields: GlobalStoreField[];
+  actions: GlobalStoreAction[];
+}
+
 export interface AuthPageTemplateResult {
   pageLabel: string;
   description: string;
   isAuthPage?: boolean;
   sections: PageSection[];
+  stateStore?: AuthTemplateStateStore;
+  unmountCleanup?: PageUnmountCleanupConfig;
 }
 
 const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
@@ -118,52 +132,176 @@ function buildSocialAuthItems(
   return { actions, componentBindings };
 }
 
+interface ExistingStoreNodeLike {
+  type?: string;
+  data?: {
+    label?: string;
+    storeName?: string;
+  };
+}
+
+function resolveUniqueAuthStoreName(
+  baseName: string,
+  existingNodes: ExistingStoreNodeLike[] = [],
+): { storeName: string; label: string } {
+  const existingNames = new Set(
+    existingNodes
+      .filter((n) => n.type === "state_store")
+      .flatMap((n) => [
+        (n.data?.storeName || "").trim().toLowerCase(),
+        (n.data?.label || "").trim().toLowerCase(),
+      ])
+      .filter(Boolean),
+  );
+  const cleanBase = baseName.replace(/Store$/i, "");
+  let candidate = cleanBase;
+  let counter = 2;
+  while (
+    existingNames.has(candidate.toLowerCase()) ||
+    existingNames.has(`${candidate}Store`.toLowerCase())
+  ) {
+    candidate = `${cleanBase}${counter}`;
+    counter++;
+  }
+  return {
+    storeName: candidate,
+    label: `${candidate}Store`,
+  };
+}
+
+interface AuthInputFieldSpec {
+  name: "name" | "email" | "password";
+  elementName: string;
+  label: string;
+  placeholder: string;
+  inputType: "text" | "email" | "password";
+  description: string;
+}
+
 function buildCredentialsAuthSection(options: {
   mode: "signIn" | "signUp";
   redirectUrl: string;
   authNodeData?: AuthTemplateNodeData;
-}): PageSection {
-  const { mode, redirectUrl, authNodeData } = options;
+  existingNodes?: ExistingStoreNodeLike[];
+}): {
+  section: PageSection;
+  stateStore?: AuthTemplateStateStore;
+  unmountCleanup?: PageUnmountCleanupConfig;
+} {
+  const { mode, redirectUrl, authNodeData, existingNodes = [] } = options;
   const isSignUp = mode === "signUp";
   const suffix = createUniqueSuffix();
   const emailPasswordEnabled = authNodeData?.providers?.emailPassword?.enabled !== false;
   const oauthList = resolveOAuthProviders(authNodeData as Partial<BetterAuthV16NodeData>);
 
-  const states: SectionStateVariable[] = [];
+  const stateObjects: PageStateObject[] = [];
   const actions: UIEventItem[] = [];
   const componentBindings: SectionComponentBinding[] = [];
+  let stateStore: AuthTemplateStateStore | undefined;
+  let unmountCleanup: PageUnmountCleanupConfig | undefined;
 
   if (emailPasswordEnabled) {
-    const emailState: SectionStateVariable = {
-      id: `st-${suffix}-email`,
-      name: "email",
-      type: "string",
-      defaultValue: "",
-      description: "User email address",
-    };
-    const passwordState: SectionStateVariable = {
-      id: `st-${suffix}-password`,
-      name: "password",
-      type: "string",
-      defaultValue: "",
-      description: "User password",
-    };
+    const storeId = `store-${suffix}-${isSignUp ? "reg" : "login"}`;
+    const { storeName, label: storeLabel } = resolveUniqueAuthStoreName(
+      isSignUp ? "RegisterForm" : "LoginForm",
+      existingNodes,
+    );
 
-    if (isSignUp) {
-      const nameState: SectionStateVariable = {
-        id: `st-${suffix}-name`,
-        name: "name",
+    const fieldSpecs: AuthInputFieldSpec[] = [
+      ...(isSignUp
+        ? [
+            {
+              name: "name" as const,
+              elementName: "NameInput",
+              label: "Full Name",
+              placeholder: "John Doe",
+              inputType: "text" as const,
+              description: "User display name",
+            },
+          ]
+        : []),
+      {
+        name: "email",
+        elementName: "EmailInput",
+        label: "Email Address",
+        placeholder: "name@example.com",
+        inputType: "email",
+        description: "User email address",
+      },
+      {
+        name: "password",
+        elementName: "PasswordInput",
+        label: "Password",
+        placeholder: "••••••••",
+        inputType: "password",
+        description: "User password",
+      },
+    ];
+
+    const storeFields: GlobalStoreField[] = [];
+    const storeActions: GlobalStoreAction[] = [];
+    const stateObjByName = new Map<string, PageStateObject>();
+
+    fieldSpecs.forEach((spec) => {
+      const fieldId = `f-${suffix}-${spec.name}`;
+      const stateObjId = `st-obj-${suffix}-${spec.name}`;
+      storeFields.push({
+        id: fieldId,
+        name: spec.name,
         type: "string",
         defaultValue: "",
-        description: "User display name",
+        description: spec.description,
+        actions: ["set", "reset"],
+      });
+      storeActions.push({
+        id: `act-${suffix}-set-${spec.name}`,
+        name: `set${toPascalWord(spec.name)}`,
+        targetFieldName: spec.name,
+        targetFieldId: fieldId,
+        actionType: "set",
+        defaultManipulatorType: "setter",
+      });
+      const stateObj: PageStateObject = {
+        id: stateObjId,
+        name: spec.name,
+        type: "string",
+        defaultValue: "",
+        storeId,
+        storeName: storeLabel,
+        fieldId,
+        description: spec.description,
       };
-      states.push(nameState, emailState, passwordState);
-    } else {
-      states.push(emailState, passwordState);
-    }
+      stateObjects.push(stateObj);
+      stateObjByName.set(spec.name, stateObj);
+    });
+
+    stateStore = {
+      id: storeId,
+      label: storeLabel,
+      storeName,
+      description: isSignUp
+        ? "Zustand form state store for user registration inputs"
+        : "Zustand form state store for user sign-in inputs",
+      fields: storeFields,
+      actions: storeActions,
+    };
+
+    unmountCleanup = {
+      enabled: true,
+      resetStoreIds: [storeId],
+      resetFields: [],
+    };
 
     const actionId = `act-auth-${isSignUp ? "signup" : "signin"}-${suffix}`;
     const actionName = isSignUp ? "signUpEmail" : "signInEmail";
+
+    const makeStoreSource = (stateKey: "name" | "email" | "password") => ({
+      kind: "state_var" as const,
+      sourceType: "store" as const,
+      storeNodeId: storeId,
+      storeName: storeLabel,
+      stateKey,
+    });
 
     const authStep: FrontendActionStepDraft = {
       id: `step-${suffix}-auth`,
@@ -171,25 +309,9 @@ function buildCredentialsAuthSection(options: {
       type: "auth",
       name: isSignUp ? "Sign Up Email" : "Sign In Email",
       authOperation: isSignUp ? "signUpEmail" : "signInEmail",
-      ...(isSignUp
-        ? {
-            authNameSource: {
-              kind: "state_var",
-              stateKey: "name",
-              sourceType: "local",
-            },
-          }
-        : {}),
-      authEmailSource: {
-        kind: "state_var",
-        stateKey: "email",
-        sourceType: "local",
-      },
-      authPasswordSource: {
-        kind: "state_var",
-        stateKey: "password",
-        sourceType: "local",
-      },
+      ...(isSignUp ? { authNameSource: makeStoreSource("name") } : {}),
+      authEmailSource: makeStoreSource("email"),
+      authPasswordSource: makeStoreSource("password"),
       authCallbackUrl: redirectUrl,
       authOutputVariable: "authResult",
       enableOnError: true,
@@ -243,61 +365,24 @@ function buildCredentialsAuthSection(options: {
     });
 
     const formElements: ComponentElementBinding[] = [
-      ...(isSignUp
-        ? [
-            {
-              id: `el-${suffix}-name`,
-              name: "NameInput",
-              elementType: "input" as const,
-              label: "Full Name",
-              placeholder: "John Doe",
-              valueStateId: states[0]!.id,
-              valueStateName: "name",
-              valueSourceType: "local" as const,
-              triggerEvent: "change" as const,
-              propMappings: {
-                inputType: "text" as const,
-                placeholder: "John Doe",
-                onChangeMode: "two_way" as const,
-                valueBinding: "name",
-              },
-            },
-          ]
-        : []),
-      {
-        id: `el-${suffix}-email`,
-        name: "EmailInput",
+      ...fieldSpecs.map((spec) => ({
+        id: `el-${suffix}-${spec.name}`,
+        name: spec.elementName,
         elementType: "input" as const,
-        label: "Email Address",
-        placeholder: "name@example.com",
-        valueStateId: emailState.id,
-        valueStateName: "email",
-        valueSourceType: "local" as const,
+        label: spec.label,
+        placeholder: spec.placeholder,
+        valueStateId: stateObjByName.get(spec.name)!.id,
+        valueStateName: spec.name,
+        valueStoreName: storeLabel,
+        valueSourceType: "store" as const,
         triggerEvent: "change" as const,
         propMappings: {
-          inputType: "email" as const,
-          placeholder: "name@example.com",
+          inputType: spec.inputType,
+          placeholder: spec.placeholder,
           onChangeMode: "two_way" as const,
-          valueBinding: "email",
+          valueBinding: spec.name,
         },
-      },
-      {
-        id: `el-${suffix}-password`,
-        name: "PasswordInput",
-        elementType: "input" as const,
-        label: "Password",
-        placeholder: "••••••••",
-        valueStateId: passwordState.id,
-        valueStateName: "password",
-        valueSourceType: "local" as const,
-        triggerEvent: "change" as const,
-        propMappings: {
-          inputType: "password" as const,
-          placeholder: "••••••••",
-          onChangeMode: "two_way" as const,
-          valueBinding: "password",
-        },
-      },
+      })),
       {
         id: `el-${suffix}-submit`,
         name: isSignUp ? "SignUpButton" : "SignInButton",
@@ -332,13 +417,18 @@ function buildCredentialsAuthSection(options: {
   }
 
   return {
-    id: `sec-${suffix}-${isSignUp ? "reg" : "login"}`,
-    name: isSignUp ? "Registration Form" : "Sign In Form",
-    renderMode: "client",
-    loadStrategy: "eager",
-    states,
-    actions,
-    componentBindings,
+    section: {
+      id: `sec-${suffix}-${isSignUp ? "reg" : "login"}`,
+      name: isSignUp ? "Registration Form" : "Sign In Form",
+      renderMode: "client",
+      loadStrategy: "eager",
+      states: [],
+      stateObjects,
+      actions,
+      componentBindings,
+    },
+    stateStore,
+    unmountCleanup,
   };
 }
 
@@ -352,39 +442,44 @@ export function buildAuthPageTemplate(options: {
   pageKey?: "signIn" | "signUp" | "dashboard";
   redirects?: RedirectsConfig;
   authNodeData?: AuthTemplateNodeData;
+  existingNodes?: ExistingStoreNodeLike[];
 }): AuthPageTemplateResult {
-  const { cleanPath, isProtected, pageKey, redirects, authNodeData } = options;
+  const { cleanPath, isProtected, pageKey, redirects, authNodeData, existingNodes } = options;
   const lower = cleanPath.toLowerCase();
   const signInRedirectUrl = redirects?.signInRedirectUrl || "/dashboard";
   const signUpRedirectUrl = redirects?.signUpRedirectUrl || signInRedirectUrl;
 
   if (pageKey === "signIn" || lower === "/login" || lower === "/signin" || lower === "/sign-in") {
+    const built = buildCredentialsAuthSection({
+      mode: "signIn",
+      redirectUrl: signInRedirectUrl,
+      authNodeData,
+      existingNodes,
+    });
     return {
       pageLabel: cleanPath === "/signin" || cleanPath === "/sign-in" ? cleanPath : "/login",
       description: "User sign-in and authentication page",
       isAuthPage: true,
-      sections: [
-        buildCredentialsAuthSection({
-          mode: "signIn",
-          redirectUrl: signInRedirectUrl,
-          authNodeData,
-        }),
-      ],
+      sections: [built.section],
+      ...(built.stateStore ? { stateStore: built.stateStore } : {}),
+      ...(built.unmountCleanup ? { unmountCleanup: built.unmountCleanup } : {}),
     };
   }
 
   if (pageKey === "signUp" || lower === "/register" || lower === "/signup" || lower === "/sign-up") {
+    const built = buildCredentialsAuthSection({
+      mode: "signUp",
+      redirectUrl: signUpRedirectUrl,
+      authNodeData,
+      existingNodes,
+    });
     return {
       pageLabel: cleanPath === "/signup" || cleanPath === "/sign-up" ? cleanPath : "/register",
       description: "User registration and account creation page",
       isAuthPage: true,
-      sections: [
-        buildCredentialsAuthSection({
-          mode: "signUp",
-          redirectUrl: signUpRedirectUrl,
-          authNodeData,
-        }),
-      ],
+      sections: [built.section],
+      ...(built.stateStore ? { stateStore: built.stateStore } : {}),
+      ...(built.unmountCleanup ? { unmountCleanup: built.unmountCleanup } : {}),
     };
   }
 

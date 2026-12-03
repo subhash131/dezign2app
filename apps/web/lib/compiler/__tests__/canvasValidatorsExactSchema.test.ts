@@ -1862,8 +1862,10 @@ describe("Convex canvasValidators exact schema", () => {
       webPageConvexDataValidator,
       webPageEventConvexValidator,
       pageSectionConvexValidator,
+      pageStateObjectConvexValidator,
       sectionComponentBindingConvexValidator,
       componentElementBindingConvexValidator,
+      stateStoreConvexDataValidator,
     } = await import("../../../../../packages/backend/convex/schema/canvasValidators");
     const { buildAuthPageTemplate } = await import(
       "@/app/(canvas)/project/[projectId]/_components/config-sidebar/auth-config/security/authPageTemplates"
@@ -1886,15 +1888,33 @@ describe("Convex canvasValidators exact schema", () => {
       path: "/register",
       position: { x: 100, y: 200 },
       sections: tpl.sections,
+      unmountCleanup: tpl.unmountCleanup,
       useZoneDefault: true,
     };
 
     for (const key of Object.keys(nodeData)) {
       expect(webPageConvexDataValidator.fields).toHaveProperty(key);
     }
+    if (tpl.stateStore) {
+      const storeData = {
+        label: tpl.stateStore.label,
+        storeName: tpl.stateStore.storeName,
+        description: tpl.stateStore.description,
+        fields: tpl.stateStore.fields,
+        actions: tpl.stateStore.actions,
+      };
+      for (const key of Object.keys(storeData)) {
+        expect(stateStoreConvexDataValidator.fields).toHaveProperty(key);
+      }
+    }
     for (const sec of nodeData.sections) {
       for (const key of Object.keys(sec)) {
         expect(pageSectionConvexValidator.fields).toHaveProperty(key);
+      }
+      for (const stObj of sec.stateObjects || []) {
+        for (const key of Object.keys(stObj)) {
+          expect(pageStateObjectConvexValidator.fields).toHaveProperty(key);
+        }
       }
       for (const act of sec.actions) {
         for (const key of Object.keys(act)) {
