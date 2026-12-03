@@ -20,7 +20,7 @@ import {
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { toVarName } from "@/lib/compiler/utils";
 import { toast } from "sonner";
-import type { BackendNode, UIEventItem } from "@workspace/canvas";
+import type { BackendNode, Endpoint, UIEventItem } from "@workspace/canvas";
 import type {
   FrontendActionStepDraft,
   FrontendFieldSource,
@@ -28,8 +28,12 @@ import type {
   AvailablePath,
 } from "./types";
 import { ensureActionTransformerConnection } from "./actionStepCanvasSync";
-import { ActionFlowCombobox, ComboboxOption } from "./ActionFlowCombobox";
-import { ResponseFieldPicker } from "./ResponseFieldPicker";
+import { type ComboboxOption } from "./ActionFlowCombobox";
+import { FrontendFieldSourceInput } from "./FrontendFieldSourceInput";
+import {
+  autoMatchFieldSource,
+  extractPageMappingContext,
+} from "./fieldSourceUtils";
 import { inferReturnSchemaFromCode } from "@/lib/utils/inferReturnSchema";
 
 interface TransformerSchemaField {
@@ -39,20 +43,20 @@ interface TransformerSchemaField {
   required?: boolean;
 }
 
-interface StateStoreFieldItem {
-  name: string;
-  type?: string;
-}
-
 export interface TransformerStepProps {
   draft: FrontendActionStepDraft;
   allSteps: FrontendActionStepDraft[];
   stepIndex: number;
   allNodes: BackendNode[];
+  endpoints?: (Endpoint & { nodeId: string })[];
   webPageNodeId?: string;
   actionId?: string;
   actionItem?: UIEventItem;
   incomingPaths?: AvailablePath[];
+  isItemScoped?: boolean;
+  itemKeyField?: string;
+  itemSourceStateName?: string;
+  itemPropSuggestions?: ComboboxOption[];
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -61,23 +65,20 @@ export const TransformerStep: React.FC<TransformerStepProps> = ({
   allSteps,
   stepIndex,
   allNodes,
+  endpoints = [],
   webPageNodeId,
   actionId,
   incomingPaths = [],
+  isItemScoped = false,
+  itemKeyField,
+  itemSourceStateName,
+  itemPropSuggestions = [],
   onChange,
 }) => {
   const priorSteps = useMemo(() => allSteps.slice(0, stepIndex), [allSteps, stepIndex]);
 
-  const incomingFieldOptions = useMemo((): ComboboxOption[] => {
-    return (incomingPaths || []).map((ip) => ({
-      value: ip.path,
-      label: `${ip.path}${ip.type ? ` (${ip.type})` : ""}`,
-      type: ip.type || "string",
-    }));
-  }, [incomingPaths]);
-
-  const currentPageNode = useMemo(
-    () => allNodes.find((n) => n.id === webPageNodeId),
+  const mappingCtx = useMemo(
+    () => extractPageMappingContext(allNodes, webPageNodeId),
     [allNodes, webPageNodeId],
   );
 
@@ -362,78 +363,6 @@ export const TransformerStep: React.FC<TransformerStepProps> = ({
     });
   };
 
-  // State Stores & variables options
-  const stateStores = useMemo(
-    () => allNodes.filter((n) => n.type === "state_store"),
-    [allNodes],
-  );
-
-  const routeParamSuggestions = useMemo(() => {
-    const params = currentPageNode?.data?.pathParams || [];
-    return params.map((p) => ({
-      value: p.name,
-      label: p.name,
-      type: p.type || "string",
-    }));
-  }, [currentPageNode?.data?.pathParams]);
-
-  const queryParamSuggestions = useMemo(() => {
-    const queries = currentPageNode?.data?.queryParams || [];
-    return queries.map((q) => ({
-      value: q.name,
-      label: q.name,
-      type: q.type || "string",
-    }));
-  }, [currentPageNode?.data?.queryParams]);
-
-  const allStateVarOptions = useMemo(() => {
-    const list: Array<{ value: string; label: string; type?: string; storeName?: string; storeId?: string }> = [];
-    stateStores.forEach((s) => {
-      const storeFields: StateStoreFieldItem[] = s.data?.fields || [];
-      storeFields.forEach((f: StateStoreFieldItem) => {
-        list.push({
-          value: f.name,
-          label: `${s.data?.label || s.data?.storeName || "Store"}.${f.name}`,
-          type: f.type || "string",
-          storeName: s.data?.storeName || s.data?.label || "Store",
-          storeId: s.id,
-        });
-      });
-    });
-    const sections = currentPageNode?.data?.sections || [];
-    sections.forEach((sec) => {
-      (sec.states || []).forEach((st) => {
-        if (!list.some((existing) => existing.value === st.name)) {
-          list.push({
-            value: st.name,
-            label: `local.${st.name}`,
-            type: st.type,
-          });
-        }
-      });
-    });
-    return list;
-  }, [stateStores, currentPageNode]);
-
-  // Form input suggestions from currentPageNode sections
-  const inputSuggestions = useMemo(() => {
-    const sections = currentPageNode?.data?.sections || [];
-    const fields: string[] = [];
-    sections.forEach((sec) => {
-      (sec.componentBindings || []).forEach((comp) => {
-        if (comp.name && !fields.includes(comp.name)) {
-          fields.push(comp.name);
-        }
-        (comp.elements || []).forEach((el) => {
-          if (el.name && !fields.includes(el.name)) {
-            fields.push(el.name);
-          }
-        });
-      });
-    });
-    return fields;
-  }, [currentPageNode]);
-
   // Auto-map arguments to candidate sources
   const handleAutoMapArguments = () => {
     const currentBindings = draft.transformBindings || [];
@@ -450,95 +379,14 @@ export const TransformerStep: React.FC<TransformerStepProps> = ({
         return existing;
       }
 
-      const lower = arg.name.toLowerCase();
-
-      // 0. Check incoming realtime stream payload
-      if (incomingPaths && incomingPaths.length > 0) {
-        const matchedIncoming = incomingPaths.find(
-          (ip) => ip.path.toLowerCase() === lower,
-        );
-        if (matchedIncoming) {
-          return {
-            argName: arg.name,
-            source: {
-              kind: "realtime_payload",
-              fieldPath: matchedIncoming.path,
-            },
-          };
-        }
-        if (lower === "payload" || lower === "input" || lower === "data" || lower === "event") {
-          return {
-            argName: arg.name,
-            source: {
-              kind: "realtime_payload",
-              fieldPath: "",
-            },
-          };
-        }
-      }
-
-      // 1. Check prior steps
-      for (const pStep of [...priorSteps].reverse()) {
-        if (pStep.type === "api_call") {
-          return {
-            argName: arg.name,
-            source: {
-              kind: "prev_response",
-              stepId: pStep.id,
-              fieldPath: lower,
-            },
-          };
-        }
-      }
-
-      // 2. Check state variables
-      const matchedState = allStateVarOptions.find(
-        (st) => st.value.toLowerCase() === lower,
-      );
-      if (matchedState) {
-        return {
-          argName: arg.name,
-          source: {
-            kind: "state_var",
-            stateKey: matchedState.value,
-            storeNodeId: matchedState.storeId,
-            storeName: matchedState.storeName,
-          },
-        };
-      }
-
-      // 3. Check form inputs
-      const matchedInput = inputSuggestions.find(
-        (inp) => inp.toLowerCase() === lower,
-      );
-      if (matchedInput) {
-        return {
-          argName: arg.name,
-          source: {
-            kind: "user_input",
-            fieldName: matchedInput,
-          },
-        };
-      }
-
-      // 4. Check query params
-      const matchedQuery = queryParamSuggestions.find(
-        (q) => q.value.toLowerCase() === lower,
-      );
-      if (matchedQuery) {
-        return {
-          argName: arg.name,
-          source: {
-            kind: "query_param",
-            paramName: matchedQuery.value,
-          },
-        };
-      }
-
-      const defaultLiteral: FrontendFieldSource = { kind: "literal", value: "" };
-      return existing || {
+      return {
         argName: arg.name,
-        source: defaultLiteral,
+        source: autoMatchFieldSource(arg.name, mappingCtx, {
+          priorSteps,
+          incomingPaths,
+          itemPropSuggestions,
+          fallbackKind: "literal",
+        }),
       };
     });
 
@@ -828,264 +676,27 @@ export const TransformerStep: React.FC<TransformerStepProps> = ({
                   </div>
 
                   {/* Value source selector & input */}
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <Select
-                      value={src.kind}
-                      onValueChange={(val: string) => {
-                        let nextSource: FrontendFieldSource;
-                        if (val === "literal") {
-                          nextSource = { kind: "literal", value: "" };
-                        } else if (val === "prev_response") {
-                          nextSource = {
-                            kind: "prev_response",
-                            stepId: priorSteps[0]?.id || "",
-                            fieldPath: "",
-                          };
-                        } else if (val === "state_var") {
-                          nextSource = { kind: "state_var", stateKey: "" };
-                        } else if (val === "route_param") {
-                          nextSource = {
-                            kind: "route_param",
-                            paramName: routeParamSuggestions[0]?.value || "",
-                          };
-                        } else if (val === "query_param") {
-                          nextSource = {
-                            kind: "query_param",
-                            paramName: queryParamSuggestions[0]?.value || "",
-                          };
-                        } else if (val === "session_storage") {
-                          nextSource = { kind: "session_storage", key: "" };
-                        } else if (val === "local_storage") {
-                          nextSource = { kind: "local_storage", key: "" };
-                        } else if (val === "cookie") {
-                          nextSource = { kind: "cookie", cookieName: "" };
-                        } else if (val === "realtime_payload") {
-                          nextSource = {
-                            kind: "realtime_payload",
-                            fieldPath: incomingPaths && incomingPaths.length > 0 ? incomingPaths[0]?.path || "" : "",
-                          };
-                        } else {
-                          nextSource = { kind: "user_input", fieldName: "" };
-                        }
-                        handleBindingChange(binding.argName, nextSource);
-                      }}
-                    >
-                      <SelectTrigger className="h-6 text-[11px] bg-background">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="realtime_payload" className="text-violet-600 dark:text-violet-400 font-semibold">
-                          Incoming Stream Data
-                        </SelectItem>
-                        <SelectItem value="literal">Literal Value</SelectItem>
-                        <SelectItem value="prev_response">Prior Step Result</SelectItem>
-                        <SelectItem value="state_var">State Variable</SelectItem>
-                        <SelectItem value="user_input">User Form Input</SelectItem>
-                        <SelectItem value="route_param">Route Param</SelectItem>
-                        <SelectItem value="query_param">Query Param</SelectItem>
-                        <SelectItem value="session_storage">SessionStorage</SelectItem>
-                        <SelectItem value="local_storage">LocalStorage</SelectItem>
-                        <SelectItem value="cookie">Cookie</SelectItem>
-                      </SelectContent>
-                    </Select>
-
-                    {/* Source specific value input */}
-                    {src.kind === "realtime_payload" && (
-                      <ActionFlowCombobox
-                        value={src.fieldPath || ""}
-                        onChange={(val) =>
-                          handleBindingChange(binding.argName, {
-                            kind: "realtime_payload",
-                            fieldPath: val,
-                          })
-                        }
-                        placeholder="Select or type payload field..."
-                        headerLabel="Incoming Stream Payload Fields"
-                        options={[
-                          { value: "", label: "(Full Payload: incomingData)", type: "object" },
-                          ...incomingFieldOptions,
-                        ]}
-                      />
-                    )}
-
-                    {src.kind === "literal" && (
-                      <Input
-                        value={src.value || ""}
-                        onChange={(e) =>
-                          handleBindingChange(binding.argName, {
-                            kind: "literal",
-                            value: e.target.value,
-                          })
-                        }
-                        placeholder="literal value..."
-                        className="h-6 text-[11px] font-mono bg-background"
-                      />
-                    )}
-
-                    {src.kind === "prev_response" && (() => {
-                      const selStep = priorSteps.find((ps) => ps.id === src.stepId);
-                      return (
-                        <div className="flex gap-1 w-full items-center">
-                          <Select
-                            value={src.stepId || ""}
-                            onValueChange={(sid) =>
-                              handleBindingChange(binding.argName, {
-                                ...src,
-                                stepId: sid,
-                              })
-                            }
-                          >
-                            <SelectTrigger className="h-6 text-[10px] bg-background w-1/2">
-                              <SelectValue placeholder="Step..." />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {priorSteps.map((ps, pi) => (
-                                <SelectItem key={ps.id} value={ps.id} className="text-xs">
-                                  #{pi + 1} {ps.name || ps.type}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          <div className="w-1/2">
-                            <ResponseFieldPicker
-                              value={src.fieldPath || ""}
-                              onChange={(val) =>
-                                handleBindingChange(binding.argName, {
-                                  ...src,
-                                  fieldPath: val,
-                                })
-                              }
-                              step={selStep}
-                              allNodes={allNodes}
-                              placeholder="field.path"
-                            />
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                    {src.kind === "state_var" && (
-                      <ActionFlowCombobox
-                        value={src.stateKey || ""}
-                        onChange={(val) => {
-                          const matched = allStateVarOptions.find(
-                            (o) => o.value === val,
-                          );
-                          handleBindingChange(binding.argName, {
-                            kind: "state_var",
-                            stateKey: val,
-                            storeNodeId: matched?.storeId,
-                            storeName: matched?.storeName,
-                          });
-                        }}
-                        placeholder="State variable..."
-                        headerLabel="State Variables"
-                        options={allStateVarOptions}
-                      />
-                    )}
-
-                    {src.kind === "user_input" && (
-                      <Input
-                        value={src.fieldName || ""}
-                        onChange={(e) =>
-                          handleBindingChange(binding.argName, {
-                            kind: "user_input",
-                            fieldName: e.target.value,
-                          })
-                        }
-                        placeholder="form field name..."
-                        className="h-6 text-[11px] font-mono bg-background"
-                      />
-                    )}
-
-                    {src.kind === "route_param" && (
-                      <Select
-                        value={src.paramName || ""}
-                        onValueChange={(val) =>
-                          handleBindingChange(binding.argName, {
-                            kind: "route_param",
-                            paramName: val,
-                          })
-                        }
-                      >
-                        <SelectTrigger className="h-6 text-[11px] bg-background">
-                          <SelectValue placeholder="Select param..." />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {routeParamSuggestions.map((p) => (
-                            <SelectItem key={p.value} value={p.value} className="text-xs">
-                              {p.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-
-                    {src.kind === "query_param" && (
-                      <Select
-                        value={src.paramName || ""}
-                        onValueChange={(val) =>
-                          handleBindingChange(binding.argName, {
-                            kind: "query_param",
-                            paramName: val,
-                          })
-                        }
-                      >
-                        <SelectTrigger className="h-6 text-[11px] bg-background">
-                          <SelectValue placeholder="Select query param..." />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {queryParamSuggestions.map((q) => (
-                            <SelectItem key={q.value} value={q.value} className="text-xs">
-                              {q.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-
-                    {src.kind === "session_storage" && (
-                      <Input
-                        value={src.key || ""}
-                        onChange={(e) =>
-                          handleBindingChange(binding.argName, {
-                            kind: "session_storage",
-                            key: e.target.value,
-                          })
-                        }
-                        placeholder="storage key..."
-                        className="h-6 text-[11px] font-mono bg-background"
-                      />
-                    )}
-
-                    {src.kind === "local_storage" && (
-                      <Input
-                        value={src.key || ""}
-                        onChange={(e) =>
-                          handleBindingChange(binding.argName, {
-                            kind: "local_storage",
-                            key: e.target.value,
-                          })
-                        }
-                        placeholder="storage key..."
-                        className="h-6 text-[11px] font-mono bg-background"
-                      />
-                    )}
-
-                    {src.kind === "cookie" && (
-                      <Input
-                        value={src.cookieName || ""}
-                        onChange={(e) =>
-                          handleBindingChange(binding.argName, {
-                            kind: "cookie",
-                            cookieName: e.target.value,
-                          })
-                        }
-                        placeholder="cookie name..."
-                        className="h-6 text-[11px] font-mono bg-background"
-                      />
-                    )}
-                  </div>
+                  <FrontendFieldSourceInput
+                    source={src}
+                    onChange={(nextSource) =>
+                      handleBindingChange(binding.argName, nextSource)
+                    }
+                    allNodes={allNodes}
+                    allSteps={allSteps}
+                    stepIndex={stepIndex}
+                    endpoints={endpoints}
+                    webPageNodeId={webPageNodeId}
+                    incomingPaths={incomingPaths}
+                    isItemScoped={isItemScoped}
+                    itemKeyField={itemKeyField}
+                    itemSourceStateName={itemSourceStateName}
+                    itemPropSuggestions={itemPropSuggestions}
+                    defaultFieldName={binding.argName}
+                    literalPlaceholder="literal value..."
+                    userInputPlaceholder="form field name..."
+                    mappingContext={mappingCtx}
+                    compact
+                  />
                 </div>
               );
             })}

@@ -4,7 +4,34 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { AuthStep } from "../AuthStep";
 import { createDefaultFrontendStep } from "../frontendStepFactory";
 import { formatStepCodePreview } from "../FrontendStepRowHeader";
-import type { FrontendActionStepDraft } from "../types";
+import type { BackendNode, FrontendActionStepDraft } from "../types";
+
+vi.mock("@workspace/ui/components/popover", () => ({
+  Popover: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  PopoverTrigger: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  PopoverContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+}));
+
+vi.mock("@workspace/ui/components/switch", () => ({
+  Switch: ({
+    checked,
+    onCheckedChange,
+  }: {
+    checked?: boolean;
+    onCheckedChange?: (val: boolean) => void;
+  }) => (
+    <input
+      type="checkbox"
+      data-testid="mock-switch"
+      checked={Boolean(checked)}
+      onChange={(e) => onCheckedChange?.(e.target.checked)}
+    />
+  ),
+}));
+
+const MockSelectContext = React.createContext<{
+  onValueChange?: (val: string) => void;
+}>({});
 
 vi.mock("@workspace/ui/components/select", () => ({
   Select: ({
@@ -16,16 +43,24 @@ vi.mock("@workspace/ui/components/select", () => ({
     value?: string;
     onValueChange?: (val: string) => void;
   }) => (
-    <div
-      data-testid="mock-select"
-      data-value={value}
-      onClick={() => onValueChange?.("signInSocial")}
-    >
-      {children}
-    </div>
+    <MockSelectContext.Provider value={{ onValueChange }}>
+      <div
+        data-testid="mock-select"
+        data-value={value}
+        onClick={() => {
+          if (value === "signOut") {
+            onValueChange?.("signInSocial");
+          }
+        }}
+      >
+        {children}
+      </div>
+    </MockSelectContext.Provider>
   ),
   SelectTrigger: ({ children }: { children?: React.ReactNode }) => (
-    <button data-testid="select-trigger">{children}</button>
+    <button type="button" data-testid="select-trigger">
+      {children}
+    </button>
   ),
   SelectValue: ({ placeholder }: { placeholder?: string }) => (
     <span>{placeholder}</span>
@@ -39,7 +74,21 @@ vi.mock("@workspace/ui/components/select", () => ({
   }: {
     children?: React.ReactNode;
     value?: string;
-  }) => <div data-value={value}>{children}</div>,
+  }) => {
+    const ctx = React.useContext(MockSelectContext);
+    return (
+      <div
+        data-testid={`select-item-${value}`}
+        data-value={value}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (value !== undefined) ctx.onValueChange?.(value);
+        }}
+      >
+        {children}
+      </div>
+    );
+  },
 }));
 
 describe("AuthStep and frontendStepFactory", () => {
@@ -70,7 +119,7 @@ describe("AuthStep and frontendStepFactory", () => {
       authProvider: "github",
     };
     expect(formatStepCodePreview(socialStep, [], [])).toBe(
-      'await authClient.signIn.social({ provider: "github" })'
+      'await authClient.signIn.social({ provider: "github" })',
     );
 
     const emailStep: FrontendActionStepDraft = {
@@ -81,7 +130,20 @@ describe("AuthStep and frontendStepFactory", () => {
       authOperation: "signInEmail",
     };
     expect(formatStepCodePreview(emailStep, [], [])).toBe(
-      "await authClient.signIn.email({ email, password })"
+      "await authClient.signIn.email({ email, password })",
+    );
+
+    const mappedEmailStep: FrontendActionStepDraft = {
+      id: "s3b",
+      order: 1,
+      type: "auth",
+      name: "Email Login Mapped",
+      authOperation: "signInEmail",
+      authEmailSource: { kind: "state_var", sourceType: "local", stateKey: "email" },
+      authPasswordSource: { kind: "user_input", fieldName: "pass" },
+    };
+    expect(formatStepCodePreview(mappedEmailStep, [], [])).toBe(
+      "await authClient.signIn.email({ email: state.email, password: input.pass })",
     );
 
     const orgStep: FrontendActionStepDraft = {
@@ -92,7 +154,7 @@ describe("AuthStep and frontendStepFactory", () => {
       authOperation: "setActiveOrg",
     };
     expect(formatStepCodePreview(orgStep, [], [])).toBe(
-      "await authClient.organization.setActive({ organizationId })"
+      "await authClient.organization.setActive({ organizationId })",
     );
 
     const sessionStep: FrontendActionStepDraft = {
@@ -103,7 +165,7 @@ describe("AuthStep and frontendStepFactory", () => {
       authOperation: "getSession",
     };
     expect(formatStepCodePreview(sessionStep, [], [])).toBe(
-      "await authClient.getSession()"
+      "await authClient.getSession()",
     );
   });
 
@@ -123,16 +185,12 @@ describe("AuthStep and frontendStepFactory", () => {
         draft={step}
         onChange={onUpdate}
         allNodes={[]}
-      />
+      />,
     );
 
     expect(screen.getByText("Auth Operation")).toBeDefined();
-    expect(
-      screen.getByText(/Session Termination/i)
-    ).toBeDefined();
-    expect(
-      screen.getByText(/invalidate the server session/i)
-    ).toBeDefined();
+    expect(screen.getByText(/Session Termination/i)).toBeDefined();
+    expect(screen.getByText(/invalidate the server session/i)).toBeDefined();
   });
 
   it("renders social provider selector and callback URL for signInSocial", () => {
@@ -153,7 +211,7 @@ describe("AuthStep and frontendStepFactory", () => {
         draft={step}
         onChange={onUpdate}
         allNodes={[]}
-      />
+      />,
     );
 
     expect(screen.getByText("OAuth Social Provider")).toBeDefined();
@@ -166,8 +224,178 @@ describe("AuthStep and frontendStepFactory", () => {
     expect(onUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         authCallbackUrl: "/home",
-      })
+      }),
+    );
+  });
+
+  it("preserves and allows editing state_var, route_param, and prior step mappings for signUpEmail", () => {
+    const pageNode: BackendNode = {
+      id: "wp-signup",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Sign Up",
+        path: "/register",
+        sections: [
+          {
+            id: "sec-1",
+            name: "Auth",
+            states: [
+              { id: "st-name", name: "fullName", type: "string", defaultValue: "" },
+              { id: "st-email", name: "userEmail", type: "string", defaultValue: "" },
+            ],
+            actions: [],
+          },
+        ],
+      },
+    };
+
+    const storeNode: BackendNode = {
+      id: "store-auth",
+      type: "state_store",
+      position: { x: 100, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "AuthStore",
+        storeName: "AuthStore",
+        fields: [{ id: "f1", name: "password", type: "string" }],
+      },
+    };
+
+    const priorStep: FrontendActionStepDraft = {
+      id: "step-tr-1",
+      order: 1,
+      type: "transform",
+      outputVariable: "normalizedPayload",
+      transformerName: "normalize",
+    };
+
+    const signUpStep: FrontendActionStepDraft = {
+      id: "step-auth-signup",
+      order: 2,
+      type: "auth",
+      authOperation: "signUpEmail",
+      authNameSource: { kind: "state_var", sourceType: "local", stateKey: "fullName" },
+      authEmailSource: { kind: "state_var", sourceType: "local", stateKey: "userEmail" },
+      authPasswordSource: {
+        kind: "state_var",
+        sourceType: "store",
+        storeNodeId: "store-auth",
+        storeName: "AuthStore",
+        stateKey: "password",
+      },
+    };
+
+    const onUpdate = vi.fn();
+
+    render(
+      <AuthStep
+        draft={signUpStep}
+        allSteps={[priorStep, signUpStep]}
+        stepIndex={1}
+        allNodes={[pageNode, storeNode]}
+        webPageNodeId="wp-signup"
+        onChange={onUpdate}
+      />,
+    );
+
+    // Displays actual mapped state keys rather than overwriting them with hardcoded "name"/"email"
+    expect(screen.getByDisplayValue("fullName")).toBeDefined();
+    expect(screen.getByDisplayValue("userEmail")).toBeDefined();
+    expect(screen.getByDisplayValue("password")).toBeDefined();
+    expect(screen.getByText("state.fullName")).toBeDefined();
+    expect(screen.getByText("AuthStore.password")).toBeDefined();
+
+    // Update email state variable without losing state_var source kind
+    const emailInput = screen.getByDisplayValue("userEmail");
+    fireEvent.change(emailInput, { target: { value: "accountEmail" } });
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authEmailSource: {
+          kind: "state_var",
+          sourceType: "local",
+          stateKey: "accountEmail",
+        },
+      }),
+    );
+
+    // Switch name source kind to prev_response
+    const prevRespItems = screen.getAllByTestId("select-item-prev_response");
+    fireEvent.click(prevRespItems[0]!);
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authNameSource: {
+          kind: "prev_response",
+          stepId: "step-tr-1",
+          fieldPath: "",
+        },
+      }),
+    );
+  });
+
+  it("auto-maps auth inputs against page state, store fields, and form inputs", () => {
+    const pageNode: BackendNode = {
+      id: "wp-login",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Login",
+        path: "/login",
+        sections: [
+          {
+            id: "sec-1",
+            name: "LoginForm",
+            states: [{ id: "st-email", name: "email", type: "string", defaultValue: "" }],
+            actions: [],
+          },
+        ],
+      },
+    };
+
+    const storeNode: BackendNode = {
+      id: "store-1",
+      type: "state_store",
+      position: { x: 0, y: 100 },
+      fractionalIndex: "a1",
+      data: {
+        label: "SessionStore",
+        storeName: "SessionStore",
+        fields: [{ id: "f-pw", name: "password", type: "string" }],
+      },
+    };
+
+    const step: FrontendActionStepDraft = {
+      id: "step-auth-login",
+      order: 1,
+      type: "auth",
+      authOperation: "signInEmail",
+    };
+
+    const onUpdate = vi.fn();
+
+    render(
+      <AuthStep
+        draft={step}
+        allNodes={[pageNode, storeNode]}
+        webPageNodeId="wp-login"
+        onChange={onUpdate}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("Auto-map"));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authEmailSource: { kind: "state_var", sourceType: "local", stateKey: "email" },
+        authPasswordSource: {
+          kind: "state_var",
+          sourceType: "store",
+          storeNodeId: "store-1",
+          storeName: "SessionStore",
+          stateKey: "password",
+        },
+      }),
     );
   });
 });
-

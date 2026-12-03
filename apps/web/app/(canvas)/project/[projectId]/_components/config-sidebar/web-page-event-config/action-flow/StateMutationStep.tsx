@@ -19,6 +19,11 @@ import type {
 import { ResponseFieldPicker } from "./ResponseFieldPicker";
 import { ActionFlowCombobox, type ComboboxOption } from "./ActionFlowCombobox";
 import {
+  buildStateVarSource,
+  extractPageMappingContext,
+  normalizeFieldSourceForUi,
+} from "./fieldSourceUtils";
+import {
   getActionsForReducer,
   isValuelessAction,
   getActionMetadata,
@@ -64,46 +69,17 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
   const stateStores = allNodes.filter((n) => n.type === "state_store");
   const priorSteps = allSteps.slice(0, stepIndex);
 
-  const currentPageNode = React.useMemo(
-    () => allNodes.find((n) => n.id === webPageNodeId),
+  const mappingCtx = React.useMemo(
+    () => extractPageMappingContext(allNodes, webPageNodeId),
     [allNodes, webPageNodeId],
   );
-
-  const routeParamSuggestions = React.useMemo(() => {
-    const params = currentPageNode?.data?.pathParams || [];
-    return params.map((p) => ({
-      value: p.name,
-      label: p.name,
-      type: p.type || "string",
-    }));
-  }, [currentPageNode?.data?.pathParams]);
-
-  const queryParamSuggestions = React.useMemo(() => {
-    const queries = currentPageNode?.data?.queryParams || [];
-    return queries.map((q) => ({
-      value: q.name,
-      label: q.name,
-      type: q.type || "string",
-    }));
-  }, [currentPageNode?.data?.queryParams]);
-
-  const sectionStateVars = React.useMemo(() => {
-    const sections = currentPageNode?.data?.sections || [];
-    const list: Array<{ name: string; type?: string; storeName?: string; storeId?: string }> = [];
-    sections.forEach((sec) => {
-      (sec.stateObjects || []).forEach((st) => {
-        if (st.name && !list.some((existing) => existing.name === st.name)) {
-          list.push({ name: st.name, type: st.type, storeName: st.storeName, storeId: st.storeId });
-        }
-      });
-      (sec.states || []).forEach((st) => {
-        if (st.name && !list.some((existing) => existing.name === st.name)) {
-          list.push({ name: st.name, type: st.type });
-        }
-      });
-    });
-    return list;
-  }, [currentPageNode]);
+  const {
+    routeParamSuggestions,
+    queryParamSuggestions,
+    sectionStateVars,
+    allStateVarOptions,
+    formInputSuggestions,
+  } = mappingCtx;
 
   const selectedTargetStore = React.useMemo(() => {
     return stateStores.find((s) => s.id === draft.stateStoreNodeId);
@@ -127,23 +103,6 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
       type: f.type || "string",
     }));
   }, [selectedTargetStore]);
-
-  const allStateVarOptions = React.useMemo(() => {
-    return [
-      ...stateStores.flatMap((s) =>
-        (s.data?.fields || []).map((f) => ({
-          value: f.name,
-          label: `${s.data?.label || s.data?.storeName || "Store"}.${f.name}`,
-          type: f.type || "string",
-        })),
-      ),
-      ...sectionStateVars.map((v) => ({
-        value: v.name,
-        label: `Local: ${v.name}`,
-        type: v.type || "string",
-      })),
-    ];
-  }, [stateStores, sectionStateVars]);
 
   const targetKind = draft.stateTargetKind || "local";
   const stateKey = draft.stateKey || "";
@@ -301,10 +260,12 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
     });
   };
 
-  const valueSource = draft.stateValueSource || {
+  const rawValueSource = draft.stateValueSource || {
     kind: "literal",
     value: "",
   };
+  const valueSource =
+    normalizeFieldSourceForUi(rawValueSource) || rawValueSource;
 
   return (
     <div className="space-y-3 pt-1 text-xs">
@@ -439,7 +400,6 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
                 val:
                   | "literal"
                   | "state_var"
-                  | "user_input"
                   | "prev_response"
                   | "route_param"
                   | "query_param"
@@ -458,7 +418,7 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
                     fieldPath: incomingPaths?.[0]?.path || "",
                   };
                 } else if (val === "state_var") {
-                  nextSource = { kind: "state_var", stateKey: "" };
+                  nextSource = { kind: "state_var", sourceType: "local", stateKey: "" };
                 } else if (val === "route_param") {
                   nextSource = {
                     kind: "route_param",
@@ -481,10 +441,8 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
                   nextSource = { kind: "local_storage", key: "" };
                 } else if (val === "item_prop") {
                   nextSource = { kind: "item_prop", propPath: "id", fieldPath: "id" };
-                } else if (val === "cookie") {
-                  nextSource = { kind: "cookie", cookieName: "" };
                 } else {
-                  nextSource = { kind: "user_input", fieldName: "" };
+                  nextSource = { kind: "cookie", cookieName: "" };
                 }
                 onChange({ ...draft, stateValueSource: nextSource });
               }}
@@ -502,13 +460,12 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
                   Current Element Prop (Array Item)
                 </SelectItem>
                 <SelectItem value="literal">Static Literal</SelectItem>
-                <SelectItem value="user_input">User Form Input</SelectItem>
                 <SelectItem value="route_param">Page Route Param</SelectItem>
                 <SelectItem value="query_param">Page Query Param</SelectItem>
                 <SelectItem value="session_storage">Session Storage</SelectItem>
                 <SelectItem value="local_storage">Local Storage</SelectItem>
                 <SelectItem value="cookie">Browser Cookie</SelectItem>
-                <SelectItem value="state_var">Another State Var</SelectItem>
+                <SelectItem value="state_var">State Variable</SelectItem>
                 {priorSteps.length > 0 && (
                   <SelectItem value="prev_response">Prior Step Response</SelectItem>
                 )}
@@ -578,38 +535,6 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
             </div>
           )}
 
-          {valueSource.kind === "user_input" && (
-            <div className="space-y-1">
-              <Label className="text-[10px] text-muted-foreground">
-                Form Input Field Name
-              </Label>
-              <ActionFlowCombobox
-                value={valueSource.fieldName || ""}
-                onChange={(val) =>
-                  onChange({
-                    ...draft,
-                    stateValueSource: {
-                      kind: "user_input",
-                      fieldName: val,
-                    },
-                  })
-                }
-                placeholder="e.g. email, message, query"
-                headerLabel="Suggested Form Inputs"
-                options={[
-                  { value: "file", type: "file" },
-                  { value: "file.name", type: "string" },
-                  { value: "file.type", type: "string" },
-                  { value: "file.size", type: "number" },
-                  { value: "email", type: "string" },
-                  { value: "username", type: "string" },
-                  { value: "message", type: "string" },
-                  { value: "query", type: "string" },
-                ]}
-              />
-            </div>
-          )}
-
           {valueSource.kind === "route_param" && (
             <div className="space-y-1">
               <Label className="text-[10px] text-muted-foreground">
@@ -660,10 +585,7 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
                 onChange={(val) =>
                   onChange({
                     ...draft,
-                    stateValueSource: {
-                      kind: "state_var",
-                      stateKey: val,
-                    },
+                    stateValueSource: buildStateVarSource(val, mappingCtx),
                   })
                 }
                 placeholder="e.g. otherState"

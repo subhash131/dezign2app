@@ -6,6 +6,7 @@ export * from "./WebPageMembershipSection";
 export * from "./WebPageProtectionSection";
 export * from "./WebPageParametersSection";
 export * from "./WebPageDialogs";
+export * from "./WebPageUnmountCleanupSection";
 
 export * from "./hooks/useWebPageConnectedContext";
 export * from "./hooks/useWebPageApiParameters";

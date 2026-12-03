@@ -456,6 +456,40 @@ export function resolveActionStepEndpointLink(
   });
 }
 
+/**
+ * Resolves a LinkedEndpointInfo by endpoint ID across all service nodes.
+ */
+export function resolveEndpointById(
+  endpointId: string | undefined,
+  allNodes: BackendNode[],
+  allEndpoints: (Endpoint & { nodeId: string })[] = [],
+): LinkedEndpointInfo | null {
+  if (!endpointId) return null;
+  const matchedEndpoint = allEndpoints.find((e) => e.id === endpointId);
+  if (matchedEndpoint) {
+    const serviceNode = allNodes.find(
+      (n) => n.id === matchedEndpoint.nodeId && n.type === "service",
+    );
+    if (serviceNode) {
+      return buildServiceEndpointLink(serviceNode, matchedEndpoint, allNodes, {
+        defaultMethod: "POST",
+        defaultPath: "action",
+      });
+    }
+  }
+  for (const candidate of allNodes) {
+    if (candidate.type !== "service") continue;
+    const found = findEndpointOnServiceNode(candidate, endpointId, allEndpoints);
+    if (found) {
+      return buildServiceEndpointLink(candidate, found, allNodes, {
+        defaultMethod: "POST",
+        defaultPath: "action",
+      });
+    }
+  }
+  return null;
+}
+
 export interface LinkedPageRefInfo {
   targetNodeId: string;
   targetNodeName: string;

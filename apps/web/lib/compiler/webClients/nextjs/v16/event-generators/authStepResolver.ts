@@ -109,24 +109,24 @@ export function resolveAuthStepRequirements(steps: FrontendActionStepDraft[]): {
   let needsUseRouter = false;
   let needsToast = false;
 
+  const collectSourceReqs = (src?: FrontendActionStepDraft["authEmailSource"]) => {
+    if (!src) return;
+    if (src.kind === "state_var" && src.storeName) {
+      storeNames.add(src.storeName.replace(/Store$/i, ""));
+    } else if (src.kind === "route_param") {
+      needsUseParams = true;
+    } else if (src.kind === "query_param") {
+      needsUseSearchParams = true;
+    }
+  };
+
   for (const step of steps) {
-    const sources = [
+    [
       step.authEmailSource,
       step.authPasswordSource,
       step.authNameSource,
       step.authOrgIdSource,
-    ].filter(Boolean);
-
-    for (const src of sources) {
-      if (!src) continue;
-      if (src.kind === "state_var" && src.storeName) {
-        storeNames.add(src.storeName.replace(/Store$/i, ""));
-      } else if (src.kind === "route_param") {
-        needsUseParams = true;
-      } else if (src.kind === "query_param") {
-        needsUseSearchParams = true;
-      }
-    }
+    ].forEach(collectSourceReqs);
 
     const childSteps = [
       ...(step.enableOnSuccess ? step.onSuccessSteps || [] : []),
@@ -140,6 +140,13 @@ export function resolveAuthStepRequirements(steps: FrontendActionStepDraft[]): {
       if (child.type === "notification" && (!child.notifyType || child.notifyType === "toast")) {
         needsToast = true;
       }
+      collectSourceReqs(child.storageValueSource);
+      collectSourceReqs(child.stateValueSource);
+      collectSourceReqs(child.queryParamValueSource);
+      (child.pathParamBindings || []).forEach((b) => collectSourceReqs(b.source));
+      (child.queryParamBindings || []).forEach((b) => collectSourceReqs(b.source));
+      (child.transformBindings || []).forEach((b) => collectSourceReqs(b.source));
+      (child.queryParamsUpdates || []).forEach((u) => collectSourceReqs(u.valueSource));
     }
   }
 

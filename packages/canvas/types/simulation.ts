@@ -496,6 +496,7 @@ export type FrontendFieldSource =
       fieldPath?: string;
     }
   | { kind: "prev_response"; stepId: string; fieldPath: string }
+  /** @deprecated Kept for backwards compatibility with older saved flows; prefer `state_var` with `sourceType: "local"`. */
   | { kind: "user_input"; fieldName: string }
   | { kind: "route_param"; paramName: string }
   | { kind: "query_param"; paramName: string }
@@ -566,6 +567,9 @@ export type FrontendActionStepDraft = {
   fileSource?: {
     kind: "state_var" | "user_input";
     key: string;
+    sourceType?: "store" | "local";
+    storeNodeId?: string;
+    storeName?: string;
   };
   contentType?: string;
 
@@ -778,6 +782,8 @@ export type UIEventItem = {
   };
   effectConfig?: EffectConfig;
   unmountConfig?: {
+    scope?: "page" | "section";
+    keepalive?: boolean;
     resetStoreNodeIds?: string[];
     triggerEndpointId?: string;
   };

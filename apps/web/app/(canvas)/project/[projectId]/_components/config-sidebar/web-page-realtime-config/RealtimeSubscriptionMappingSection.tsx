@@ -68,7 +68,6 @@ type SourceKindOption =
   | "route_param"
   | "state_var"
   | "query_param"
-  | "user_input"
   | "literal"
   | "auth_token";
 
@@ -917,7 +916,7 @@ const SubscriptionParamRow: React.FC<SubscriptionParamRowProps> = ({
         <div className="flex flex-col gap-1">
           <Label className="text-[10px] text-muted-foreground">Source Type</Label>
           <Select
-            value={binding.source.kind}
+            value={binding.source.kind === "user_input" ? "state_var" : binding.source.kind}
             onValueChange={(val: SourceKindOption) => {
               let nextSource: FrontendFieldSource;
               if (val === "route_param") {
@@ -928,7 +927,8 @@ const SubscriptionParamRow: React.FC<SubscriptionParamRowProps> = ({
               } else if (val === "state_var") {
                 nextSource = {
                   kind: "state_var",
-                  stateKey: stateVarOptions[0]?.value || "",
+                  sourceType: stateVarOptions[0]?.storeId ? "store" : "local",
+                  stateKey: stateVarOptions[0]?.value || binding.targetField || "",
                   storeName: stateVarOptions[0]?.storeName,
                   storeNodeId: stateVarOptions[0]?.storeId,
                 };
@@ -939,8 +939,6 @@ const SubscriptionParamRow: React.FC<SubscriptionParamRowProps> = ({
                 };
               } else if (val === "auth_token") {
                 nextSource = { kind: "auth_token", tokenType: "session" };
-              } else if (val === "user_input") {
-                nextSource = { kind: "user_input", fieldName: binding.targetField };
               } else {
                 nextSource = { kind: "literal", value: "" };
               }
@@ -954,7 +952,6 @@ const SubscriptionParamRow: React.FC<SubscriptionParamRowProps> = ({
               <SelectItem value="route_param">Page Route Param</SelectItem>
               <SelectItem value="state_var">State Variable</SelectItem>
               <SelectItem value="query_param">Page Query Param</SelectItem>
-              <SelectItem value="user_input">User Form Input</SelectItem>
               <SelectItem value="literal">Static Literal</SelectItem>
               <SelectItem value="auth_token">Auth Token</SelectItem>
             </SelectContent>
@@ -979,15 +976,20 @@ const SubscriptionParamRow: React.FC<SubscriptionParamRowProps> = ({
             />
           )}
 
-          {binding.source.kind === "state_var" && (
+          {(binding.source.kind === "state_var" || binding.source.kind === "user_input") && (
             <ActionFlowCombobox
-              value={binding.source.stateKey || ""}
+              value={
+                binding.source.kind === "user_input"
+                  ? binding.source.fieldName
+                  : binding.source.stateKey || ""
+              }
               onChange={(val) => {
                 const opt = stateVarOptions.find((o) => o.value === val);
                 onUpdate((prev) => ({
                   ...prev,
                   source: {
                     kind: "state_var",
+                    sourceType: opt?.storeId ? "store" : "local",
                     stateKey: val,
                     storeName: opt?.storeName,
                     storeNodeId: opt?.storeId,
@@ -1012,20 +1014,6 @@ const SubscriptionParamRow: React.FC<SubscriptionParamRowProps> = ({
               placeholder="e.g. tab, room, id"
               headerLabel="Page Query Params"
               options={queryParamSuggestions}
-            />
-          )}
-
-          {binding.source.kind === "user_input" && (
-            <Input
-              value={binding.source.fieldName || ""}
-              onChange={(e) =>
-                onUpdate((prev) => ({
-                  ...prev,
-                  source: { kind: "user_input", fieldName: e.target.value },
-                }))
-              }
-              placeholder="input field name..."
-              className="h-7 text-xs bg-background font-mono"
             />
           )}
 

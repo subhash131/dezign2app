@@ -14,11 +14,13 @@ export interface ComboboxOption {
   label?: string;
   type?: string;
   description?: string;
+  group?: string;
 }
 
 export interface ActionFlowComboboxProps {
   value: string;
   onChange: (value: string) => void;
+  onSelectOption?: (option: ComboboxOption) => void;
   options: (string | ComboboxOption)[];
   placeholder?: string;
   headerLabel?: string;
@@ -30,6 +32,7 @@ export interface ActionFlowComboboxProps {
 export const ActionFlowCombobox: React.FC<ActionFlowComboboxProps> = ({
   value,
   onChange,
+  onSelectOption,
   options,
   placeholder,
   headerLabel,
@@ -59,9 +62,13 @@ export const ActionFlowCombobox: React.FC<ActionFlowComboboxProps> = ({
     onChange(val);
   };
 
-  const handleSelect = (val: string) => {
+  const handleSelect = (val: string, option?: ComboboxOption) => {
     setLocalValue(val);
-    onChange(val);
+    if (option && onSelectOption) {
+      onSelectOption(option);
+    } else {
+      onChange(val);
+    }
     setOpen(false);
   };
 
@@ -128,30 +135,38 @@ export const ActionFlowCombobox: React.FC<ActionFlowComboboxProps> = ({
               No suggestions available
             </div>
           ) : (
-            normalizedOptions.map((opt) => {
+            normalizedOptions.map((opt, idx) => {
               const isSelected = localValue === opt.value;
+              const prevGroup = idx > 0 ? normalizedOptions[idx - 1]?.group : undefined;
+              const showGroupHeader = Boolean(opt.group && opt.group !== prevGroup);
               return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={cn(
-                    "w-full text-left px-2 py-1 text-xs font-mono rounded hover:bg-accent text-foreground flex items-center justify-between transition-colors",
-                    isSelected && "bg-accent/60 font-medium text-primary",
+                <React.Fragment key={`${opt.group || "default"}-${opt.label || opt.value}-${idx}`}>
+                  {showGroupHeader && (
+                    <div className="px-2 pt-1.5 pb-0.5 text-[9px] font-semibold text-muted-foreground/80 uppercase tracking-wider">
+                      {opt.group}
+                    </div>
                   )}
-                  onClick={() => handleSelect(opt.value)}
-                >
-                  <span className="truncate flex items-center gap-1.5">
-                    {isSelected && (
-                      <Check size={11} className="text-primary shrink-0" />
+                  <button
+                    type="button"
+                    className={cn(
+                      "w-full text-left px-2 py-1 text-xs font-mono rounded hover:bg-accent text-foreground flex items-center justify-between transition-colors",
+                      isSelected && "bg-accent/60 font-medium text-primary",
                     )}
-                    <span>{opt.label || opt.value}</span>
-                  </span>
-                  {opt.type && (
-                    <span className="text-[9px] text-muted-foreground/60 px-1 py-0.2 rounded bg-muted/40 font-sans shrink-0 ml-1">
-                      {opt.type}
+                    onClick={() => handleSelect(opt.value, opt)}
+                  >
+                    <span className="truncate flex items-center gap-1.5">
+                      {isSelected && (
+                        <Check size={11} className="text-primary shrink-0" />
+                      )}
+                      <span>{opt.label || opt.value}</span>
                     </span>
-                  )}
-                </button>
+                    {opt.type && (
+                      <span className="text-[9px] text-muted-foreground/60 px-1 py-0.2 rounded bg-muted/40 font-sans shrink-0 ml-1">
+                        {opt.type}
+                      </span>
+                    )}
+                  </button>
+                </React.Fragment>
               );
             })
           )}

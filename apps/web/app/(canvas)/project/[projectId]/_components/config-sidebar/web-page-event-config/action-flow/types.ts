@@ -154,6 +154,11 @@ export interface BrowserStorageStepProps {
   webPageNodeId?: string;
   actionId?: string;
   actionItem?: UIEventItem;
+  incomingPaths?: AvailablePath[];
+  isItemScoped?: boolean;
+  itemKeyField?: string;
+  itemSourceStateName?: string;
+  itemPropSuggestions?: ComboboxOption[];
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 

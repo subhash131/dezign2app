@@ -42,11 +42,15 @@ import { ResponseFieldPicker } from "./ResponseFieldPicker";
 import { ActionFlowCombobox, ComboboxOption } from "./ActionFlowCombobox";
 import { ensureActionServiceConnection, cleanupActionStepEdge } from "./actionStepCanvasSync";
 import { isAuthHeaderName, buildInitialBindingsFromEndpoint, resolveItemPropsFromState } from "./utils";
+import {
+  buildStateVarSource,
+  extractPageMappingContext,
+  normalizeFieldSourceForUi,
+} from "./fieldSourceUtils";
 
 type SourceKindOption =
   | "auth_token"
   | "item_prop"
-  | "user_input"
   | "route_param"
   | "query_param"
   | "session_storage"
@@ -99,6 +103,7 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
   allNodes = [],
 }) => {
   const isAuth = binding.slot === "header" && isAuthHeaderName(binding.targetField);
+  const effectiveSource = normalizeFieldSourceForUi(binding.source) || binding.source;
 
   return (
     <div className="p-2.5 rounded-md border border-border/50 bg-card/60 hover:border-border/80 transition-colors space-y-2 text-xs">
@@ -166,7 +171,7 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
             Source Type
           </Label>
           <Select
-            value={binding.source.kind}
+            value={effectiveSource.kind}
             onValueChange={(val: SourceKindOption) => onKindChange(val)}
           >
             <SelectTrigger className="h-7 text-xs bg-background">
@@ -195,7 +200,6 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
               <SelectItem value="cookie">Browser Cookie</SelectItem>
               <SelectItem value="local_storage">Local Storage</SelectItem>
               <SelectItem value="session_storage">Session Storage</SelectItem>
-              <SelectItem value="user_input">User Form Input</SelectItem>
               <SelectItem value="route_param">Page Route Param</SelectItem>
               <SelectItem value="query_param">Page Query Param</SelectItem>
               <SelectItem value="state_var">State Variable</SelectItem>
@@ -307,13 +311,13 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
           </div>
         )}
 
-        {binding.source.kind === "literal" && (
+        {effectiveSource.kind === "literal" && (
           <div className="space-y-1">
             <Label className="text-[10px] text-muted-foreground">
               Literal Value
             </Label>
             <Input
-              value={binding.source.value}
+              value={effectiveSource.value}
               onChange={(e) =>
                 onUpdate((prev) => ({
                   ...prev,
@@ -326,44 +330,13 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
           </div>
         )}
 
-        {binding.source.kind === "user_input" && (
-          <div className="space-y-1">
-            <Label className="text-[10px] text-muted-foreground">
-              Form Input Field Name
-            </Label>
-            <ActionFlowCombobox
-              value={binding.source.fieldName}
-              onChange={(name) =>
-                onUpdate((prev) => ({
-                  ...prev,
-                  source: { kind: "user_input", fieldName: name },
-                }))
-              }
-              placeholder="e.g. email, password, query"
-              headerLabel="Suggested Form Inputs"
-              options={[
-                { value: "email", type: "string" },
-                { value: "username", type: "string" },
-                { value: "password", type: "string" },
-                { value: "file", type: "file" },
-                { value: "file.name", type: "string" },
-                { value: "file.type", type: "string" },
-                { value: "file.size", type: "number" },
-                { value: "query", type: "string" },
-                { value: "search", type: "string" },
-                ...(binding.targetField ? [{ value: binding.targetField, type: "field" }] : []),
-              ]}
-            />
-          </div>
-        )}
-
-        {binding.source.kind === "route_param" && (
+        {effectiveSource.kind === "route_param" && (
           <div className="space-y-1">
             <Label className="text-[10px] text-muted-foreground">
               Page Route Parameter Name
             </Label>
             <ActionFlowCombobox
-              value={binding.source.paramName}
+              value={effectiveSource.paramName}
               onChange={(name) =>
                 onUpdate((prev) => ({
                   ...prev,
@@ -454,8 +427,8 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
           </div>
         )}
 
-        {binding.source.kind === "state_var" && (() => {
-          const source = binding.source;
+        {effectiveSource.kind === "state_var" && (() => {
+          const source = effectiveSource;
           if (source.kind !== "state_var") return null;
 
           const currentStoreId = source.storeNodeId;
@@ -464,7 +437,8 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
             source.sourceType === "local" ||
             (!selectedStore &&
               !source.storeName &&
-              sectionStateVars.some((v) => v.name === source.stateKey));
+              (sectionStateVars.some((v) => v.name === source.stateKey) ||
+                binding.source.kind === "user_input"));
 
           // Determine the type of the currently selected field
           const selectedFieldType: string = (() => {
@@ -1223,7 +1197,14 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
         paramName: defaultTargetField || queryParamSuggestions[0]?.value || "",
       };
     } else {
-      defaultSource = { kind: "user_input", fieldName: defaultTargetField || "" };
+      const mappingCtx = extractPageMappingContext(allNodes, webPageNodeId);
+      defaultSource = defaultTargetField
+        ? buildStateVarSource(defaultTargetField, mappingCtx)
+        : {
+            kind: "state_var",
+            sourceType: "local",
+            stateKey: "",
+          };
     }
 
     const newBinding: FrontendRequestFieldBinding = {
@@ -1319,7 +1300,10 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
           fieldPath: incomingPaths?.[0]?.path || "",
         };
       } else {
-        nextSource = { kind: "user_input", fieldName: b.targetField || "" };
+        const mappingCtx = extractPageMappingContext(allNodes, webPageNodeId);
+        nextSource = b.targetField
+          ? buildStateVarSource(b.targetField, mappingCtx)
+          : { kind: "state_var", sourceType: "local", stateKey: "" };
       }
       return { ...b, source: nextSource };
     });

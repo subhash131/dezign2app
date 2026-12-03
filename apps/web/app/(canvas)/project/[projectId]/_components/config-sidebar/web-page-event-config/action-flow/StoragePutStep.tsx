@@ -13,6 +13,7 @@ import type { StoragePutStepProps } from "./types";
 import { ResponseFieldPicker } from "./ResponseFieldPicker";
 import { ActionFlowCombobox } from "./ActionFlowCombobox";
 import { ensureActionStorageConnection, cleanupActionStepEdge } from "./actionStepCanvasSync";
+import { extractPageMappingContext } from "./fieldSourceUtils";
 
 const COMMON_CONTENT_TYPES = [
   "application/octet-stream",
@@ -37,6 +38,10 @@ export const StoragePutStep: React.FC<StoragePutStepProps> = ({
   onChange,
 }) => {
   const priorSteps = allSteps.slice(0, stepIndex);
+  const mappingCtx = React.useMemo(
+    () => extractPageMappingContext(allNodes, webPageNodeId),
+    [allNodes, webPageNodeId],
+  );
 
   // Collect all available storage nodes & buckets on the canvas
   const storageNodes = allNodes.filter((n) => n.type === "storage");
@@ -129,10 +134,16 @@ export const StoragePutStep: React.FC<StoragePutStepProps> = ({
     fieldPath: "presignedUrl",
   };
 
-  const fileSource = draft.fileSource || {
-    kind: "user_input" as const,
-    key: "file",
+  const defaultFileSource: NonNullable<typeof draft.fileSource> = {
+    kind: "state_var",
+    sourceType: "local",
+    key: "selectedFile",
   };
+  const rawFileSource = draft.fileSource || defaultFileSource;
+  const fileSource: NonNullable<typeof draft.fileSource> =
+    rawFileSource.kind === "user_input"
+      ? { ...rawFileSource, kind: "state_var", sourceType: "local" }
+      : rawFileSource;
 
   const contentType = draft.contentType || "application/octet-stream";
 
@@ -271,16 +282,17 @@ export const StoragePutStep: React.FC<StoragePutStepProps> = ({
         <div className="grid grid-cols-2 gap-2 text-xs">
           <div className="space-y-1">
             <Label className="text-[10px] text-muted-foreground">
-              Source Kind
+              State Scope
             </Label>
             <Select
-              value={fileSource.kind}
-              onValueChange={(val: "user_input" | "state_var") => {
+              value={fileSource.sourceType || (fileSource.storeName ? "store" : "local")}
+              onValueChange={(val: "local" | "store") => {
                 onChange({
                   ...draft,
                   fileSource: {
                     ...fileSource,
-                    kind: val,
+                    kind: "state_var",
+                    sourceType: val,
                   },
                 });
               }}
@@ -289,15 +301,15 @@ export const StoragePutStep: React.FC<StoragePutStepProps> = ({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="user_input">User Form Input (File)</SelectItem>
-                <SelectItem value="state_var">Page State Variable</SelectItem>
+                <SelectItem value="local">Page / Section State</SelectItem>
+                <SelectItem value="store">Zustand Store Variable</SelectItem>
               </SelectContent>
             </Select>
           </div>
 
           <div className="space-y-1">
             <Label className="text-[10px] text-muted-foreground">
-              Input Name / State Key
+              State Variable Key
             </Label>
             <ActionFlowCombobox
               value={fileSource.key}
@@ -306,31 +318,28 @@ export const StoragePutStep: React.FC<StoragePutStepProps> = ({
                   ...draft,
                   fileSource: {
                     ...fileSource,
+                    kind: "state_var",
                     key: keyVal,
                   },
                 });
               }}
-              placeholder={fileSource.kind === "user_input" ? "e.g. file, avatar" : "e.g. selectedFile"}
-              headerLabel={fileSource.kind === "user_input" ? "Suggested File Inputs" : "Suggested State Keys"}
-              options={
-                fileSource.kind === "user_input"
-                  ? [
-                      { value: "file", type: "file" },
-                      { value: "avatar", type: "file" },
-                      { value: "image", type: "file" },
-                      { value: "document", type: "file" },
-                      { value: "attachment", type: "file" },
-                      { value: "file.name", type: "string" },
-                      { value: "file.type", type: "string" },
-                      { value: "file.size", type: "number" },
-                    ]
-                  : [
-                      { value: "selectedFile", type: "File" },
-                      { value: "uploadedFile", type: "File" },
-                      { value: "currentFile", type: "File" },
-                      { value: "file", type: "File" },
-                    ]
-              }
+              placeholder="e.g. selectedFile, file, avatar"
+              headerLabel="Available State Variables"
+              options={[
+                { value: "selectedFile", type: "File", group: "Suggested File State" },
+                { value: "uploadedFile", type: "File", group: "Suggested File State" },
+                { value: "currentFile", type: "File", group: "Suggested File State" },
+                { value: "file", type: "File", group: "Suggested File State" },
+                ...mappingCtx.allStateVarOptions.filter(
+                  (opt) =>
+                    ![
+                      "selectedFile",
+                      "uploadedFile",
+                      "currentFile",
+                      "file",
+                    ].includes(opt.value),
+                ),
+              ]}
             />
           </div>
         </div>

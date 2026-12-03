@@ -165,16 +165,25 @@ export function generateStoreUpdatesCode({
     const storeHookName = `use${rawStoreName.charAt(0).toUpperCase() + rawStoreName.slice(1)}Store`;
     const storeActionName = resolveStoreActionMethodName(b);
 
-    const src =
-      b.updateSource === "response_property" || hasApiUrl || lastTransformerOutputVar
-        ? b.updateSource || "response"
-        : b.updateSource === "static"
-        ? "static"
-        : b.updateSource === "payload" && (hasPayload || !payloadVar)
-        ? "payload"
-        : hasPayload
-        ? "payload"
-        : "direct";
+    const isResetWithoutSource =
+      !b.updateSource &&
+      !b.valuePath &&
+      !b.customValue &&
+      (b.actionType === "reset" ||
+        storeActionName === "reset" ||
+        storeActionName.startsWith("reset"));
+
+    const src = isResetWithoutSource
+      ? "direct"
+      : b.updateSource === "response_property" || hasApiUrl || lastTransformerOutputVar
+      ? b.updateSource || "response"
+      : b.updateSource === "static"
+      ? "static"
+      : b.updateSource === "payload" && (hasPayload || !payloadVar)
+      ? "payload"
+      : hasPayload
+      ? "payload"
+      : "direct";
 
     const vPath = b.valuePath?.trim();
     const cVal = b.customValue?.trim();

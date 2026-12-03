@@ -494,6 +494,31 @@ export function compileNextjsV16WebClient(
       }
     });
   });
+
+  // Ensure any field targeted by page unmountCleanup has "reset" manipulator enabled
+  enrichedWebClientNodes.forEach((p) => {
+    const cleanup = p.data?.unmountCleanup;
+    if (!cleanup || cleanup.enabled === false || !Array.isArray(cleanup.resetFields)) return;
+    cleanup.resetFields.forEach((rf) => {
+      if (!rf?.fieldName) return;
+      const rfStoreBase = toPascalCase((rf.storeName || "").replace(/Store$/i, ""));
+      const targetStore = allStores.find((st) => {
+        if (rf.storeId && st.id === rf.storeId) return true;
+        const stBase = toPascalCase((st.name || "").replace(/Store$/i, ""));
+        return Boolean(rfStoreBase && stBase === rfStoreBase);
+      });
+      if (!targetStore) return;
+      const matchedField = (targetStore.fields || []).find(
+        (f) => (rf.fieldId && f.id === rf.fieldId) || f.name === rf.fieldName,
+      );
+      if (matchedField) {
+        const acts = matchedField.actions || [];
+        if (!acts.includes("reset")) {
+          matchedField.actions = [...acts, "reset"];
+        }
+      }
+    });
+  });
   if (allStores.length > 0) {
     allStores.forEach((s) => {
       if (!s.customTypes || s.customTypes.length === 0) {
@@ -525,6 +550,9 @@ export function compileNextjsV16WebClient(
   });
 
   const hasBrowserStorageStepAnywhere = enrichedWebClientNodes.some((p) =>
+    (p.data?.unmountCleanup?.actionSteps || []).some(
+      (st) => st.type === "browser_storage",
+    ) ||
     (p.data?.sections || []).some((s) =>
       (s.actions || []).some((a) =>
         (a.actionSteps || []).some((st) => st.type === "browser_storage")
@@ -618,16 +646,23 @@ export function compileNextjsV16WebClient(
         ...rawSections.flatMap((s: PageSection) => s.actions || []),
         ...rawEvents,
       ];
-      return allActs.some((a: UIEventItem) =>
-        (a.actionSteps || []).some(
-          (s: FrontendActionStepDraft) =>
-            Boolean(s.transformerRefNodeId) ||
-            s.functionRef?.importPath === "@workspace/transformers" ||
-            Boolean(s.functionRef?.importPath?.startsWith("@workspace/transformers")) ||
-            (s.type === "transform" &&
-              s.functionRef?.isGlobal !== false &&
-              !s.functionRef?.importPath?.startsWith(".")),
-        ),
+      const unmountSteps: FrontendActionStepDraft[] = Array.isArray(
+        p.data?.unmountCleanup?.actionSteps,
+      )
+        ? p.data.unmountCleanup.actionSteps
+        : [];
+      const hasStepTransformer = (s: FrontendActionStepDraft) =>
+        Boolean(s.transformerRefNodeId) ||
+        s.functionRef?.importPath === "@workspace/transformers" ||
+        Boolean(s.functionRef?.importPath?.startsWith("@workspace/transformers")) ||
+        (s.type === "transform" &&
+          s.functionRef?.isGlobal !== false &&
+          !s.functionRef?.importPath?.startsWith("."));
+      return (
+        unmountSteps.some(hasStepTransformer) ||
+        allActs.some((a: UIEventItem) =>
+          (a.actionSteps || []).some(hasStepTransformer),
+        )
       );
     }) ||
     allNodes.some(

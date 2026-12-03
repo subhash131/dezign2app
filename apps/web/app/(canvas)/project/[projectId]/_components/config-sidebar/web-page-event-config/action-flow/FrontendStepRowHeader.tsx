@@ -7,8 +7,9 @@ import {
 } from "lucide-react";
 import type { DraggableProvidedDragHandleProps } from "@hello-pangea/dnd";
 import type { BackendNode, Endpoint } from "@workspace/canvas";
-import type { FrontendActionStepDraft, FrontendFieldSource } from "./types";
+import type { FrontendActionStepDraft } from "./types";
 import { FRONTEND_STEP_TYPE_META } from "./actionStepConstants";
+import { formatFieldSourceSummary } from "./fieldSourceUtils";
 
 export interface FrontendStepRowHeaderProps {
   step: FrontendActionStepDraft;
@@ -172,30 +173,7 @@ export function formatStepCodePreview(
       if (mode === "remove") return `queryParams.delete("${key}") (${nav})`;
       if (mode === "toggle") return `queryParams.toggle("${key}") (${nav})`;
 
-      const formatSource = (src?: FrontendFieldSource): string => {
-        if (!src) return "value";
-        if (src.kind === "literal") return `"${src.value || ""}"`;
-        if (src.kind === "state_var") return `state.${src.stateKey}`;
-        if (src.kind === "user_input") return `input.${src.fieldName}`;
-        if (src.kind === "prev_response") return `step.${src.fieldPath}`;
-        if (src.kind === "route_param") return `params.${src.paramName}`;
-        if (src.kind === "query_param") return `query.${src.paramName}`;
-        if (src.kind === "session_storage") return `sessionStorage.${src.key}`;
-        if (src.kind === "local_storage") return `localStorage.${src.key}`;
-        if (src.kind === "cookie") return `cookie.${src.cookieName}`;
-        if (src.kind === "item_prop") return `item.${src.propPath || src.fieldPath || "id"}`;
-        if (src.kind === "realtime_payload") return `stream.${src.fieldPath || "payload"}`;
-        if (src.kind === "auth_token") {
-          return src.tokenType === "cookie"
-            ? "cookie.session_token"
-            : src.tokenType === "local_storage"
-            ? "localStorage.auth_token"
-            : "auth.sessionToken";
-        }
-        return "value";
-      };
-
-      const val = formatSource(step.queryParamValueSource);
+      const val = formatFieldSourceSummary(step.queryParamValueSource);
       return `queryParams.set("${key}", ${val}) (${nav})`;
     }
 
@@ -206,18 +184,39 @@ export function formatStepCodePreview(
       if (op === "clear") return `${engine}.clear()`;
       if (op === "remove") return `${engine}.removeItem("${key}")`;
       if (op === "toggle") return `${engine}.toggle("${key}")`;
-      if (op === "append") return `${engine}.append("${key}", ...)`;
-      return `${engine}.setItem("${key}", ...)`;
+      if (op === "append") return `${engine}.append("${key}", ${formatFieldSourceSummary(step.storageValueSource, "...")})`;
+      return `${engine}.setItem("${key}", ${formatFieldSourceSummary(step.storageValueSource, "...")})`;
     }
 
     case "auth": {
       const op = step.authOperation || "signOut";
       if (op === "signOut") return "await authClient.signOut()";
       if (op === "signInSocial") return `await authClient.signIn.social({ provider: "${step.authProvider || "google"}" })`;
-      if (op === "signInEmail") return "await authClient.signIn.email({ email, password })";
-      if (op === "signUpEmail") return "await authClient.signUp.email({ email, password, name })";
-      if (op === "setActiveOrg") return "await authClient.organization.setActive({ organizationId })";
-      if (op === "leaveOrg") return "await authClient.organization.leave({ organizationId })";
+      if (op === "signInEmail") {
+        if (!step.authEmailSource && !step.authPasswordSource) {
+          return "await authClient.signIn.email({ email, password })";
+        }
+        const e = step.authEmailSource ? `email: ${formatFieldSourceSummary(step.authEmailSource)}` : "email";
+        const p = step.authPasswordSource ? `password: ${formatFieldSourceSummary(step.authPasswordSource)}` : "password";
+        return `await authClient.signIn.email({ ${e}, ${p} })`;
+      }
+      if (op === "signUpEmail") {
+        if (!step.authEmailSource && !step.authPasswordSource && !step.authNameSource) {
+          return "await authClient.signUp.email({ email, password, name })";
+        }
+        const e = step.authEmailSource ? `email: ${formatFieldSourceSummary(step.authEmailSource)}` : "email";
+        const p = step.authPasswordSource ? `password: ${formatFieldSourceSummary(step.authPasswordSource)}` : "password";
+        const n = step.authNameSource ? `name: ${formatFieldSourceSummary(step.authNameSource)}` : "name";
+        return `await authClient.signUp.email({ ${e}, ${p}, ${n} })`;
+      }
+      if (op === "setActiveOrg") {
+        if (!step.authOrgIdSource) return "await authClient.organization.setActive({ organizationId })";
+        return `await authClient.organization.setActive({ organizationId: ${formatFieldSourceSummary(step.authOrgIdSource)} })`;
+      }
+      if (op === "leaveOrg") {
+        if (!step.authOrgIdSource) return "await authClient.organization.leave({ organizationId })";
+        return `await authClient.organization.leave({ organizationId: ${formatFieldSourceSummary(step.authOrgIdSource)} })`;
+      }
       if (op === "getSession") return "await authClient.getSession()";
       return `await authClient.${op}()`;
     }

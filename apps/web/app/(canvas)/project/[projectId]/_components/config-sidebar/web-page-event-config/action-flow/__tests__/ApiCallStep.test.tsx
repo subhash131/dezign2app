@@ -141,11 +141,11 @@ describe("buildInitialBindingsFromEndpoint", () => {
     expect(queryBindings[0]?.source).toEqual({ kind: "query_param", paramName: "includeDetails" });
 
 
-    // 4. Body Fields: should include email and fullName mapped to user_input
+    // 4. Body Fields: should include email and fullName mapped to local state_var
     const bodyBindings = bindings.filter((b) => b.slot === "body");
     expect(bodyBindings.length).toBe(2);
-    expect(bodyBindings.some((b) => b.targetField === "email" && b.source.kind === "user_input")).toBe(true);
-    expect(bodyBindings.some((b) => b.targetField === "fullName" && b.source.kind === "user_input")).toBe(true);
+    expect(bodyBindings.some((b) => b.targetField === "email" && b.source.kind === "state_var")).toBe(true);
+    expect(bodyBindings.some((b) => b.targetField === "fullName" && b.source.kind === "state_var")).toBe(true);
   });
 
 

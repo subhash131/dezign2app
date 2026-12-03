@@ -10,6 +10,7 @@ import {
   Unlink,
   LayoutTemplate,
   Layers,
+  LogOut,
   Maximize2,
   ChevronUp,
   ChevronDown,
@@ -114,8 +115,8 @@ export const WebPageNode = React.memo(({
           Array.isArray(act.storeActionBindings) && act.storeActionBindings.length > 0
             ? act.storeActionBindings
             : act.storeActionBinding
-            ? [act.storeActionBinding]
-            : [];
+              ? [act.storeActionBinding]
+              : [];
 
         if (bindings.length === 0) return;
 
@@ -135,18 +136,18 @@ export const WebPageNode = React.memo(({
         const targetHandle = isPageLoad
           ? `pageload-in-${act.id}`
           : isUnmount
-          ? `unmount-in-${act.id}`
-          : isInterval
-          ? `interval-in-${act.id}`
-          : isEffect
-          ? `effect-in-${act.id}`
-          : isSse
-          ? `sse-in-${act.id}`
-          : isWebsocket
-          ? `websocket-in-${act.id}`
-          : isWebrtc
-          ? `webrtc-in-${act.id}`
-          : `event-in-${act.id}`;
+            ? `unmount-in-${act.id}`
+            : isInterval
+              ? `interval-in-${act.id}`
+              : isEffect
+                ? `effect-in-${act.id}`
+                : isSse
+                  ? `sse-in-${act.id}`
+                  : isWebsocket
+                    ? `websocket-in-${act.id}`
+                    : isWebrtc
+                      ? `webrtc-in-${act.id}`
+                      : `event-in-${act.id}`;
 
         bindings.forEach((b) => {
           if (!b.storeNodeId && !b.storeName) return;
@@ -248,18 +249,18 @@ export const WebPageNode = React.memo(({
         const targetHandle = isPageLoad
           ? `pageload-in-${act.id}`
           : isUnmount
-          ? `unmount-in-${act.id}`
-          : isInterval
-          ? `interval-in-${act.id}`
-          : isEffect
-          ? `effect-in-${act.id}`
-          : isSse
-          ? `sse-in-${act.id}`
-          : isWebsocket
-          ? `websocket-in-${act.id}`
-          : isWebrtc
-          ? `webrtc-in-${act.id}`
-          : `event-in-${act.id}`;
+            ? `unmount-in-${act.id}`
+            : isInterval
+              ? `interval-in-${act.id}`
+              : isEffect
+                ? `effect-in-${act.id}`
+                : isSse
+                  ? `sse-in-${act.id}`
+                  : isWebsocket
+                    ? `websocket-in-${act.id}`
+                    : isWebrtc
+                      ? `webrtc-in-${act.id}`
+                      : `event-in-${act.id}`;
 
         transSteps.forEach((step: FrontendActionStepDraft) => {
           let refNode: BackendNode | undefined = currentNodes.find(
@@ -453,10 +454,10 @@ export const WebPageNode = React.memo(({
 
   const connectedWebAppNode = incomingEdge
     ? webPageAndAppNodes.find(
-        (n) =>
-          n.type === "webApp" &&
-          (n.id === incomingEdge.source || n.id === incomingEdge.target),
-      )
+      (n) =>
+        n.type === "webApp" &&
+        (n.id === incomingEdge.source || n.id === incomingEdge.target),
+    )
     : null;
 
   const isDisconnected = !connectedWebAppNode;
@@ -536,9 +537,9 @@ export const WebPageNode = React.memo(({
         const isSecProtected = connectedWebAppNode
           ? isZoneProtected
           : Boolean(
-              connectedZoneName?.toLowerCase().includes("private") ||
-                connectedZoneName?.toLowerCase().includes("protect"),
-            );
+            connectedZoneName?.toLowerCase().includes("private") ||
+            connectedZoneName?.toLowerCase().includes("protect"),
+          );
         const defaultSections: PageSection[] = [
           {
             id: `sec-nav-${Date.now()}`,
@@ -548,49 +549,49 @@ export const WebPageNode = React.memo(({
             actions: [],
             componentBindings: isSecProtected
               ? [
-                  {
-                    id: `comp-sidebar-${Date.now()}`,
-                    name: "AppSidebar",
-                    label: "AppSidebar",
-                    componentType: "sidebar",
-                    variant: "default",
-                    propMappings: {
-                      sidebarTitle: connectedZoneName || "App Navigation",
-                      sidebarNavMode: "static",
-                      sidebarCollapsible: "icon",
-                      sidebarVariant: "sidebar",
-                      sidebarStaticItems: [
-                        { id: "nav-1", name: "Dashboard", link: "/dashboard" },
-                        { id: "nav-2", name: "Settings", link: "/settings" },
-                      ],
-                    },
+                {
+                  id: `comp-sidebar-${Date.now()}`,
+                  name: "AppSidebar",
+                  label: "AppSidebar",
+                  componentType: "sidebar",
+                  variant: "default",
+                  propMappings: {
+                    sidebarTitle: connectedZoneName || "App Navigation",
+                    sidebarNavMode: "static",
+                    sidebarCollapsible: "icon",
+                    sidebarVariant: "sidebar",
+                    sidebarStaticItems: [
+                      { id: "nav-1", name: "Dashboard", link: "/dashboard" },
+                      { id: "nav-2", name: "Settings", link: "/settings" },
+                    ],
                   },
-                ]
+                },
+              ]
               : [
-                  {
-                    id: `comp-topbar-${Date.now()}`,
-                    name: "AppTopbar",
-                    label: "AppTopbar",
-                    componentType: "topbar",
-                    variant: "default",
-                    propMappings: {
-                      topbarTitle: connectedZoneName || "Dezign App",
-                      topbarNavMode: "static",
-                      topbarSticky: true,
-                      showAuthButtons: true,
-                      signInText: "Sign In",
-                      signInLink: "/login",
-                      registerText: "Register",
-                      registerLink: "/register",
-                      topbarStaticItems: [
-                        { id: "nav-1", name: "Home", link: "/" },
-                        { id: "nav-2", name: "Features", link: "/features" },
-                        { id: "nav-3", name: "Pricing", link: "/pricing" },
-                        { id: "nav-4", name: "About", link: "/about" },
-                      ],
-                    },
+                {
+                  id: `comp-topbar-${Date.now()}`,
+                  name: "AppTopbar",
+                  label: "AppTopbar",
+                  componentType: "topbar",
+                  variant: "default",
+                  propMappings: {
+                    topbarTitle: connectedZoneName || "Dezign App",
+                    topbarNavMode: "static",
+                    topbarSticky: true,
+                    showAuthButtons: true,
+                    signInText: "Sign In",
+                    signInLink: "/login",
+                    registerText: "Register",
+                    registerLink: "/register",
+                    topbarStaticItems: [
+                      { id: "nav-1", name: "Home", link: "/" },
+                      { id: "nav-2", name: "Features", link: "/features" },
+                      { id: "nav-3", name: "Pricing", link: "/pricing" },
+                      { id: "nav-4", name: "About", link: "/about" },
+                    ],
                   },
-                ],
+                },
+              ],
           },
           {
             id: `sec-children-${Date.now()}`,
@@ -742,13 +743,13 @@ export const WebPageNode = React.memo(({
 
   const isProtected = isCustomOverride
     ? (data.accessType && data.accessType !== "public") ||
-      Boolean(data.protectionOverride)
+    Boolean(data.protectionOverride)
     : connectedWebAppNode
-    ? isZoneProtected
-    : Boolean(
+      ? isZoneProtected
+      : Boolean(
         connectedZoneName?.toLowerCase().includes("private") ||
-          connectedZoneName?.toLowerCase().includes("protected") ||
-          (data.accessType && data.accessType !== "public"),
+        connectedZoneName?.toLowerCase().includes("protected") ||
+        (data.accessType && data.accessType !== "public"),
       );
 
   // Auto-sanitize existing labels with spaces to valid Next.js route format (unless layout)
@@ -1005,10 +1006,10 @@ export const WebPageNode = React.memo(({
           .filter((n): n is BackendNode =>
             Boolean(
               n &&
-                n.id !== id &&
-                n.type === "webPage" &&
-                !n.data?.isLayout &&
-                n.data?.label?.trim().toLowerCase() !== "layout",
+              n.id !== id &&
+              n.type === "webPage" &&
+              !n.data?.isLayout &&
+              n.data?.label?.trim().toLowerCase() !== "layout",
             ),
           );
 
@@ -1073,9 +1074,9 @@ export const WebPageNode = React.memo(({
       const nextSections = data.sections.map((sec) =>
         sec.id === navSection.id
           ? {
-              ...sec,
-              componentBindings: [...existingBindings, sidebarBinding],
-            }
+            ...sec,
+            componentBindings: [...existingBindings, sidebarBinding],
+          }
           : sec,
       );
 
@@ -1134,10 +1135,10 @@ export const WebPageNode = React.memo(({
           .filter((n): n is BackendNode =>
             Boolean(
               n &&
-                n.id !== id &&
-                n.type === "webPage" &&
-                !n.data?.isLayout &&
-                n.data?.label?.trim().toLowerCase() !== "layout",
+              n.id !== id &&
+              n.type === "webPage" &&
+              !n.data?.isLayout &&
+              n.data?.label?.trim().toLowerCase() !== "layout",
             ),
           );
 
@@ -1181,9 +1182,9 @@ export const WebPageNode = React.memo(({
       const nextSections = data.sections.map((sec) =>
         sec.id === navSection.id
           ? {
-              ...sec,
-              componentBindings: [...existingBindings, topbarBinding],
-            }
+            ...sec,
+            componentBindings: [...existingBindings, topbarBinding],
+          }
           : sec,
       );
 
@@ -1293,20 +1294,20 @@ export const WebPageNode = React.memo(({
           ? "border-violet-500/80 ring-2 ring-violet-500/30"
           : isDisconnected
             ? cn(
+              "border-destructive/80 ring-1 ring-destructive/30 shadow-destructive/5",
+              selected && "ring-2 ring-destructive/60 border-destructive",
+            )
+            : isDuplicateRoute
+              ? cn(
                 "border-destructive/80 ring-1 ring-destructive/30 shadow-destructive/5",
                 selected && "ring-2 ring-destructive/60 border-destructive",
               )
-            : isDuplicateRoute
-              ? cn(
-                  "border-destructive/80 ring-1 ring-destructive/30 shadow-destructive/5",
-                  selected && "ring-2 ring-destructive/60 border-destructive",
-                )
-            : isLayout
-              ? cn(
+              : isLayout
+                ? cn(
                   "border-indigo-500/60 ring-1 ring-indigo-500/20",
                   selected && "ring-2 ring-indigo-500/60 border-indigo-500",
                 )
-              : borderClass,
+                : borderClass,
       )}
     >
       {/* Target handle from WebApp Section */}
@@ -1452,178 +1453,265 @@ export const WebPageNode = React.memo(({
         </div>
       )}
 
-          {/* Duplicate layout warning banner */}
-          {isDuplicateLayout && (
-            <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/25 flex items-center gap-1.5 text-[10px] text-amber-500 font-medium leading-tight nodrag">
-              <AlertCircle size={12} className="shrink-0 text-amber-500 animate-pulse" />
-              <span>Duplicate layout: Section already has layout.tsx</span>
-            </div>
-          )}
+      {/* Duplicate layout warning banner */}
+      {isDuplicateLayout && (
+        <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/25 flex items-center gap-1.5 text-[10px] text-amber-500 font-medium leading-tight nodrag">
+          <AlertCircle size={12} className="shrink-0 text-amber-500 animate-pulse" />
+          <span>Duplicate layout: Section already has layout.tsx</span>
+        </div>
+      )}
 
-          {/* Duplicate route warning banner */}
-          {isDuplicateRoute && (
-            <div className="px-3 py-1.5 bg-destructive/10 border-b border-destructive/25 flex items-center gap-1.5 text-[10px] text-destructive font-medium leading-tight nodrag">
-              <AlertCircle size={12} className="shrink-0 text-destructive animate-pulse" />
-              <span>Duplicate route: Route "{currentNormalizedRoute}" conflicts with "{duplicateRouteNodeLabel || "Page"}"</span>
-            </div>
-          )}
+      {/* Duplicate route warning banner */}
+      {isDuplicateRoute && (
+        <div className="px-3 py-1.5 bg-destructive/10 border-b border-destructive/25 flex items-center gap-1.5 text-[10px] text-destructive font-medium leading-tight nodrag">
+          <AlertCircle size={12} className="shrink-0 text-destructive animate-pulse" />
+          <span>Duplicate route: Route "{currentNormalizedRoute}" conflicts with "{duplicateRouteNodeLabel || "Page"}"</span>
+        </div>
+      )}
 
-          {/* Edit UI & Page settings button strip */}
-          <div className="px-3 py-1.5 border-b bg-muted/30 flex items-center justify-between nodrag">
-            <div className="flex items-center gap-1.5 min-w-0 flex-1 mr-2">
+      {/* Edit UI & Page settings button strip */}
+      <div className="px-3 py-1.5 border-b bg-muted/30 flex items-center justify-between nodrag">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1 mr-2">
+          <span
+            className="text-[10px] text-muted-foreground font-mono truncate"
+            title={`Route: ${displayRoute}`}
+          >
+            {displayRoute}
+          </span>
+          {Boolean(data.pathParams?.length) && !isLayout && (
+            <span
+              className="px-1 py-0.2 rounded text-[8px] font-mono font-bold bg-purple-500/15 text-purple-400 border border-purple-500/30 shrink-0"
+              title={`Dynamic route parameters: ${data.pathParams!.map((p) => `:${p.name}`).join(", ")}`}
+            >
+              DYNAMIC
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {/* Page Unmount State Cleanup shortcut */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setActiveConfigItem({ type: "webPageUnmountCleanup", id, nodeId: id });
+            }}
+            className="p-1 rounded text-muted-foreground hover:text-cyan-500 hover:bg-cyan-500/10 transition-colors cursor-pointer"
+            title="Page Unmount State Cleanup"
+          >
+            <Database size={12} />
+          </button>
+
+          {/* Page config / settings gear */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setActiveConfigItem({ type: "webPage", id, nodeId: id });
+            }}
+            className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors cursor-pointer"
+            title="Page settings & configuration"
+          >
+            <Settings size={12} />
+          </button>
+
+          {/* Edit UI (visual page editor) */}
+          <button
+            type="button"
+            disabled={isLocked}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (projectId) router.push(`/project/${projectId}/pages/${id}`);
+            }}
+            className={cn(
+              "flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium transition-all",
+              isLocked
+                ? "bg-muted text-muted-foreground border border-border cursor-not-allowed opacity-60"
+                : "bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-500 border border-indigo-500/20 cursor-pointer",
+            )}
+            title={isLocked ? "Locked: AI is actively editing this page" : "Open visual page editor"}
+          >
+            {isLocked ? <Lock size={10} /> : <Pencil size={10} />}
+            {isLocked ? "Locked" : "Edit UI"}
+          </button>
+        </div>
+      </div>
+
+      {/* Description */}
+      <div className="px-3 py-2 bg-secondary/5 border-b nodrag">
+        <LocalTextarea
+          className="min-h-[20px] text-xs bg-transparent border-none shadow-none p-1 resize-none focus-visible:ring-0 placeholder:text-muted-foreground/50 disabled:opacity-60"
+          placeholder="description"
+          disabled={isLocked}
+          value={data.description || ""}
+          debounceMs={150}
+          onChange={(e) =>
+            updateNode(id, { data: { ...data, description: e.target.value } })
+          }
+        />
+      </div>
+
+      {/* Parameters Strip */}
+      {(Boolean(data.headers?.length) ||
+        Boolean(data.queryParams?.length) ||
+        Boolean(data.pathParams?.length) ||
+        Boolean(data.requestBody?.rawJson || data.requestBody?.fields?.length)) && (
+          <div className="px-3 py-1 bg-secondary/15 border-b flex flex-wrap items-center gap-1.5 nodrag text-[9px]">
+            {Boolean(data.pathParams?.length) && (
               <span
-                className="text-[10px] text-muted-foreground font-mono truncate"
-                title={`Route: ${displayRoute}`}
+                className="px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-600 dark:text-purple-400 font-mono font-medium border border-purple-500/20 cursor-pointer hover:bg-purple-500/20 transition-colors"
+                title={`Path parameters: ${data.pathParams!.map((p) => `:${p.name}`).join(", ")}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveConfigItem({ type: "webPage", id, nodeId: id, initialTab: "parameters" });
+                }}
               >
-                {displayRoute}
+                {data.pathParams!.length} {data.pathParams!.length === 1 ? "path param" : "path params"}
               </span>
-              {Boolean(data.pathParams?.length) && !isLayout && (
-                <span
-                  className="px-1 py-0.2 rounded text-[8px] font-mono font-bold bg-purple-500/15 text-purple-400 border border-purple-500/30 shrink-0"
-                  title={`Dynamic route parameters: ${data.pathParams!.map((p) => `:${p.name}`).join(", ")}`}
-                >
-                  DYNAMIC
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              {/* Page State Store shortcut */}
-              <button
-                type="button"
+            )}
+            {Boolean(data.headers?.length) && (
+              <span
+                className="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 font-mono font-medium border border-blue-500/20 cursor-pointer hover:bg-blue-500/20 transition-colors"
+                title={`Headers: ${data.headers!.map((h) => h.name).join(", ")}`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setActiveConfigItem({ type: "webPage", id, nodeId: id, initialTab: "state" });
+                  setActiveConfigItem({ type: "webPage", id, nodeId: id, initialTab: "parameters" });
                 }}
-                className="p-1 rounded text-muted-foreground hover:text-cyan-500 hover:bg-cyan-500/10 transition-colors cursor-pointer"
-                title="Page State & Zustand stores"
               >
-                <Database size={12} />
-              </button>
-
-              {/* Page config / settings gear */}
-              <button
-                type="button"
+                {data.headers!.length} {data.headers!.length === 1 ? "header" : "headers"}
+              </span>
+            )}
+            {Boolean(data.queryParams?.length) && (
+              <span
+                className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-mono font-medium border border-indigo-500/20 cursor-pointer hover:bg-indigo-500/20 transition-colors"
+                title={`Query parameters: ${data.queryParams!.map((q) => `?${q.name}`).join(", ")}`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setActiveConfigItem({ type: "webPage", id, nodeId: id });
+                  setActiveConfigItem({ type: "webPage", id, nodeId: id, initialTab: "parameters" });
                 }}
-                className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors cursor-pointer"
-                title="Page settings & configuration"
               >
-                <Settings size={12} />
-              </button>
+                {data.queryParams!.length} {data.queryParams!.length === 1 ? "query param" : "query params"}
+              </span>
+            )}
+            {Boolean(data.requestBody?.rawJson || data.requestBody?.fields?.length) && (
+              <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-mono font-medium border border-emerald-500/20">
+                Body Schema
+              </span>
+            )}
+          </div>
+        )}
 
-              {/* Edit UI (visual page editor) */}
-              <button
-                type="button"
-                disabled={isLocked}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (projectId) router.push(`/project/${projectId}/pages/${id}`);
-                }}
-                className={cn(
-                  "flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium transition-all",
-                  isLocked
-                    ? "bg-muted text-muted-foreground border border-border cursor-not-allowed opacity-60"
-                    : "bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-500 border border-indigo-500/20 cursor-pointer",
+      {/* Sections & Actions (Each section contains Rendered State & Actions) */}
+      <SectionList
+        nodeId={id}
+        sections={data.sections}
+        updateNode={updateNode}
+        data={data}
+        onTriggerEvent={(triggerInfo) =>
+          useBackendCanvasStore.getState().setActiveConfigItem({
+            type: "eventTesting",
+            id: triggerInfo.event.id,
+            nodeId: id,
+            targetNodeId: triggerInfo.targetNode.id,
+            endpointId: triggerInfo.endpoint.id,
+            initialTab: "trigger",
+          })
+        }
+      />
+
+      {/* Real-Time Connections (SSE, WebSocket, WebRTC, Polling) */}
+      <RealtimeConnectionList
+        nodeId={id}
+        connections={data.realtimeConnections}
+        updateNode={updateNode}
+        data={data}
+      />
+
+      {/* Unmount State Cleanup */}
+      {(() => {
+        const cleanup = data.unmountCleanup;
+        const isCleanupEnabled = cleanup?.enabled !== false;
+        const resetStoreIds = cleanup?.resetStoreIds || [];
+        const resetFields = cleanup?.resetFields || [];
+        const unmountActionSteps = cleanup?.actionSteps || [];
+        const totalTargets =
+          resetStoreIds.length + resetFields.length + unmountActionSteps.length;
+
+        return (
+          <div className="nodrag">
+            <div
+              className="px-3 py-1 bg-secondary/40 border-t border-b text-[10px] font-bold text-muted-foreground uppercase tracking-wider flex justify-between items-center group cursor-pointer hover:bg-secondary/60 transition-colors"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveConfigItem({ type: "webPageUnmountCleanup", id, nodeId: id });
+              }}
+            >
+              <div className="flex items-center gap-1.5">
+                <LogOut size={11} className="text-rose-500/80" />
+                <span>Page Unmount Cleanup</span>
+                {totalTargets > 0 && isCleanupEnabled && (
+                  <span className="text-[9px] bg-rose-500/15 text-rose-500 px-1 rounded-full font-mono">
+                    {totalTargets}
+                  </span>
                 )}
-                title={isLocked ? "Locked: AI is actively editing this page" : "Open visual page editor"}
+              </div>
+              <span className="text-[9px] font-medium normal-case text-rose-500/80 group-hover:text-rose-500 transition-colors">
+                Configure
+              </span>
+            </div>
+
+            {totalTargets === 0 || !isCleanupEnabled ? (
+              <div
+                className="px-3 py-2 text-[10px] text-muted-foreground/60 italic cursor-pointer hover:bg-secondary/10 transition-colors"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveConfigItem({ type: "webPageUnmountCleanup", id, nodeId: id });
+                }}
               >
-                {isLocked ? <Lock size={10} /> : <Pencil size={10} />}
-                {isLocked ? "Locked" : "Edit UI"}
-              </button>
-            </div>
+                {!isCleanupEnabled && totalTargets > 0
+                  ? "Unmount cleanup paused. Click to resume or edit."
+                  : "No variables configured to reset on page unmount."}
+              </div>
+            ) : (
+              <div
+                className="px-3 py-2 flex flex-wrap gap-1 cursor-pointer hover:bg-secondary/10 transition-colors"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveConfigItem({ type: "webPageUnmountCleanup", id, nodeId: id });
+                }}
+              >
+                {resetStoreIds.map((storeId) => {
+                  const stNode = useBackendCanvasStore
+                    .getState()
+                    .nodes.find((n) => n.id === storeId);
+                  const storeName =
+                    stNode?.data?.storeName || stNode?.data?.label || storeId;
+                  return (
+                    <span
+                      key={storeId}
+                      className="px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25 font-mono text-[9.5px]"
+                    >
+                      {storeName}.reset()
+                    </span>
+                  );
+                })}
+                {resetFields.map((rf) => (
+                  <span
+                    key={`${rf.storeId}-${rf.fieldName}`}
+                    className="px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25 font-mono text-[9.5px]"
+                  >
+                    {rf.storeName}.{rf.fieldName}
+                  </span>
+                ))}
+                {unmountActionSteps.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25 font-mono text-[9.5px]">
+                    {unmountActionSteps.length} {unmountActionSteps.length === 1 ? "step" : "steps"}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
-
-          {/* Description */}
-          <div className="px-3 py-2 bg-secondary/5 border-b nodrag">
-            <LocalTextarea
-              className="min-h-[20px] text-xs bg-transparent border-none shadow-none p-1 resize-none focus-visible:ring-0 placeholder:text-muted-foreground/50 disabled:opacity-60"
-              placeholder="description"
-              disabled={isLocked}
-              value={data.description || ""}
-              debounceMs={150}
-              onChange={(e) =>
-                updateNode(id, { data: { ...data, description: e.target.value } })
-              }
-            />
-          </div>
-
-          {/* Parameters Strip */}
-          {(Boolean(data.headers?.length) ||
-            Boolean(data.queryParams?.length) ||
-            Boolean(data.pathParams?.length) ||
-            Boolean(data.requestBody?.rawJson || data.requestBody?.fields?.length)) && (
-            <div className="px-3 py-1 bg-secondary/15 border-b flex flex-wrap items-center gap-1.5 nodrag text-[9px]">
-              {Boolean(data.pathParams?.length) && (
-                <span
-                  className="px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-600 dark:text-purple-400 font-mono font-medium border border-purple-500/20 cursor-pointer hover:bg-purple-500/20 transition-colors"
-                  title={`Path parameters: ${data.pathParams!.map((p) => `:${p.name}`).join(", ")}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveConfigItem({ type: "webPage", id, nodeId: id, initialTab: "parameters" });
-                  }}
-                >
-                  {data.pathParams!.length} {data.pathParams!.length === 1 ? "path param" : "path params"}
-                </span>
-              )}
-              {Boolean(data.headers?.length) && (
-                <span
-                  className="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 font-mono font-medium border border-blue-500/20 cursor-pointer hover:bg-blue-500/20 transition-colors"
-                  title={`Headers: ${data.headers!.map((h) => h.name).join(", ")}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveConfigItem({ type: "webPage", id, nodeId: id, initialTab: "parameters" });
-                  }}
-                >
-                  {data.headers!.length} {data.headers!.length === 1 ? "header" : "headers"}
-                </span>
-              )}
-              {Boolean(data.queryParams?.length) && (
-                <span
-                  className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-mono font-medium border border-indigo-500/20 cursor-pointer hover:bg-indigo-500/20 transition-colors"
-                  title={`Query parameters: ${data.queryParams!.map((q) => `?${q.name}`).join(", ")}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveConfigItem({ type: "webPage", id, nodeId: id, initialTab: "parameters" });
-                  }}
-                >
-                  {data.queryParams!.length} {data.queryParams!.length === 1 ? "query param" : "query params"}
-                </span>
-              )}
-              {Boolean(data.requestBody?.rawJson || data.requestBody?.fields?.length) && (
-                <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-mono font-medium border border-emerald-500/20">
-                  Body Schema
-                </span>
-              )}
-            </div>
-          )}
-
-          {/* Sections & Actions (Each section contains Rendered State & Actions) */}
-          <SectionList
-            nodeId={id}
-            sections={data.sections}
-            updateNode={updateNode}
-            data={data}
-            onTriggerEvent={(triggerInfo) =>
-              useBackendCanvasStore.getState().setActiveConfigItem({
-                type: "eventTesting",
-                id: triggerInfo.event.id,
-                nodeId: id,
-                targetNodeId: triggerInfo.targetNode.id,
-                endpointId: triggerInfo.endpoint.id,
-                initialTab: "trigger",
-              })
-            }
-          />
-
-          {/* Real-Time Connections (SSE, WebSocket, WebRTC, Polling) */}
-          <RealtimeConnectionList
-            nodeId={id}
-            connections={data.realtimeConnections}
-            updateNode={updateNode}
-            data={data}
-          />
+        );
+      })()}
 
       {/* Page Rename / File Deletion Confirmation Dialog */}
       {pendingRename && (

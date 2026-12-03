@@ -490,6 +490,27 @@ export function extractStepFieldOptions(
     return results;
   }
 
+  // 6. Auth Step
+  if (step.type === "auth") {
+    addOption("data", "object");
+    addOption("data.user", "object");
+    addOption("data.user.id", "string");
+    addOption("data.user.email", "string");
+    addOption("data.user.name", "string");
+    addOption("data.user.image", "string");
+    addOption("data.session", "object");
+    addOption("data.session.id", "string");
+    addOption("data.session.token", "string");
+    addOption("data.session.userId", "string");
+    addOption("data.session.activeOrganizationId", "string");
+    addOption("user", "object");
+    addOption("session", "object");
+    addOption("error", "object");
+    addOption("error.message", "string");
+    addOption("error.code", "string");
+    return results;
+  }
+
   return results;
 }
 
@@ -647,7 +668,7 @@ export function buildInitialBindingsFromEndpoint(
       targetField: h.name,
       source: isAuth
         ? { kind: "auth_token", tokenType: "session" }
-        : { kind: "user_input", fieldName: h.name },
+        : { kind: "state_var", sourceType: "local", stateKey: h.name },
     });
   }
 
@@ -675,14 +696,14 @@ export function buildInitialBindingsFromEndpoint(
     });
   }
 
-  // 4. Body fields — default to user_input of same name
+  // 4. Body fields — default to state_var of same name
   for (const f of endpoint.requestBody?.fields ?? []) {
     if (!f.name) continue;
     result.push({
       id: `bind-b-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       slot: "body",
       targetField: f.name,
-      source: { kind: "user_input", fieldName: f.name },
+      source: { kind: "state_var", sourceType: "local", stateKey: f.name },
     });
   }
 
@@ -793,9 +814,10 @@ export function deriveStepsFromEdges(
       const presignedUrlSource =
         existingDraft?.presignedUrlSource || defaultPresignedUrlSource;
 
-      const defaultFileSource: { kind: "state_var" | "user_input"; key: string } = {
-        kind: "user_input",
-        key: "file",
+      const defaultFileSource: NonNullable<FrontendActionStepDraft["fileSource"]> = {
+        kind: "state_var",
+        sourceType: "local",
+        key: "selectedFile",
       };
       const fileSource = existingDraft?.fileSource || defaultFileSource;
 
@@ -873,7 +895,7 @@ export function formatFieldSource(src?: FrontendFieldSource): string {
         ? `${src.storeName}.${src.stateKey}`
         : `state.${src.stateKey}`)
     );
-  if (src.kind === "user_input") return `input.${src.fieldName}`;
+  if (src.kind === "user_input") return `state.${src.fieldName}`;
   if (src.kind === "prev_response") return `step.${src.fieldPath}`;
   if (src.kind === "route_param") return `params.${src.paramName}`;
   if (src.kind === "query_param") return `query.${src.paramName}`;

@@ -180,7 +180,11 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   webPageNodeId={webPageNodeId}
                   actionId={actionId}
                   actionItem={actionItem}
-
+                  incomingPaths={incomingPaths}
+                  isItemScoped={isItemScoped}
+                  itemKeyField={itemKeyField}
+                  itemSourceStateName={itemSourceStateName}
+                  itemPropSuggestions={itemPropSuggestions}
                   onChange={onChange}
                 />
               )}
@@ -220,11 +224,15 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   allSteps={allSteps}
                   stepIndex={index}
                   allNodes={allNodes}
+                  endpoints={endpoints}
                   webPageNodeId={webPageNodeId}
                   actionId={actionId}
                   actionItem={actionItem}
-
                   incomingPaths={incomingPaths}
+                  isItemScoped={isItemScoped}
+                  itemKeyField={itemKeyField}
+                  itemSourceStateName={itemSourceStateName}
+                  itemPropSuggestions={itemPropSuggestions}
                   onChange={onChange}
                 />
               )}

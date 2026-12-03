@@ -1,6 +1,6 @@
 export type { EventComponentMeta } from "./eventGenerators";
 export { generateEventComponent, hasTransformerActionSteps, hasGlobalTransformerActionSteps } from "./eventGenerators";
-export type { SectionMeta } from "./sectionGenerators";
+export type { SectionMeta, SectionUnmountHook, SectionUnmountOptions } from "./sectionGenerators";
 export { generateSectionComponent } from "./sectionGenerators";
 export {
   generateRootLayout,
@@ -13,6 +13,7 @@ export {
   generateAuthPageCode,
   generateAuthFormComponent,
 } from "./authPageGenerators";
+export type { PageUnmountHandlerCall } from "./pageGenerators";
 export {
   generatePageCode,
 } from "./pageGenerators";

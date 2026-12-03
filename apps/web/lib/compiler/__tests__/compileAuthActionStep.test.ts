@@ -601,4 +601,29 @@ describe("compileAuthActionStep - authStepResolver & event templates", () => {
     expect(regActionFile?.content).toContain('await authClient.signUp.email({ email: String(bodyFields?.["email"]), password: String(bodyFields?.["password"]), name: String(bodyFields?.["name"])');
     expect(regActionFile?.content).toContain('router.push("/onboarding");');
   });
+
+  it("wires useParams and useSearchParams in simpleButtonEventTemplate when auth inputs use route_param or query_param", () => {
+    const code = generateSimpleButtonEventTemplate({
+      componentName: "SwitchOrgButton",
+      eventName: "SwitchOrg",
+      eventType: "click",
+      url: "",
+      upperMethod: "POST",
+      typeDefs: ["export interface SwitchOrgButtonProps { onTrigger?: () => void; }"],
+      actionSteps: [
+        {
+          id: "step-org",
+          order: 1,
+          type: "auth",
+          authOperation: "setActiveOrg",
+          authOrgIdSource: { kind: "route_param", paramName: "orgId" },
+        },
+      ],
+    });
+
+    expect(code).toContain('import { useParams } from "next/navigation";');
+    expect(code).toContain("const routeParams = ctx.routeParams;");
+    expect(code).toContain("const routeParams = useParams();");
+    expect(code).toContain('await authClient.organization.setActive({ organizationId: String(routeParams?.["orgId"]) });');
+  });
 });
