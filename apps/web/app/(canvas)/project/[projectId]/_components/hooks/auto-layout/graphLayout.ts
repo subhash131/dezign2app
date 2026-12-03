@@ -765,6 +765,7 @@ export function performGraphLayout({
     hangingRefNodes,
     paymentsPluginEdges,
     hangingStateStoreEdges,
+    hangingStateStoreNodeIds: hangingStateStoreNodeIdSet,
     dimensionOverrides,
     stackHandleRatios,
     secondaryToLeadPageMap,
@@ -829,15 +830,18 @@ export function performGraphLayout({
     });
   });
 
-  // 6.69. Layout StateStore nodes directly on top of the WebApp node in the WebApp column
-  layoutHangingStateStoreNodes({
-    nodes: graphNodes,
-    positionsMap,
-    hangingStateStoreEdges,
-    hangingStateStoreNodes,
-    isHorizontal,
-    stackedZonesList,
-  });
+  // 6.69. Layout StateStore nodes between WebApp and WebPage, grouped & stacked per zone
+  const { stackedStoreDeckGroups = [] } =
+    layoutHangingStateStoreNodes({
+      nodes: graphNodes,
+      positionsMap,
+      hangingStateStoreEdges,
+      hangingStateStoreNodes,
+      allEdges: graphEdges,
+      hangingEdges,
+      isHorizontal,
+      stackedZonesList,
+    }) || {};
 
   // 6.70. Layout hanging transformer nodes in a dedicated column right before their connected service or webPage node
   layoutHangingTransformerNodes({
@@ -863,6 +867,14 @@ export function performGraphLayout({
     stackedZonesList.forEach(({ sortedPages }) => {
       sortedPages.forEach((p) => {
         stackByNodeId.set(p.id, sortedPages);
+      });
+    });
+    stackedStoreDeckGroups.forEach((groupIds) => {
+      const groupNodes = groupIds
+        .map((id) => graphNodes.find((n) => n.id === id))
+        .filter((n): n is LayoutNode => Boolean(n));
+      groupNodes.forEach((n) => {
+        stackByNodeId.set(n.id, groupNodes);
       });
     });
 
@@ -913,6 +925,12 @@ export function performGraphLayout({
             (group) => group.includes(nodeA.id) && group.includes(nodeB.id),
           );
           if (inSameRefDeck) continue;
+
+          // Skip StateStore cards that belong to the same stacked zone deck
+          const inSameStoreDeck = stackedStoreDeckGroups.some(
+            (group) => group.includes(nodeA.id) && group.includes(nodeB.id),
+          );
+          if (inSameStoreDeck) continue;
 
           const rawDimB = getNodeDimensions(nodeB);
           const dimB = rawDimB;

@@ -21,7 +21,7 @@ import { TestCaseDialogs } from "./TestCaseDialogs";
 import { GraphControls } from "./GraphControls";
 import { useSmoothWheelZoom } from "./useSmoothWheelZoom";
 import { useSmoothPan } from "./useSmoothPan";
-import { buildPageHandMap, resolveGraphEdgeZIndex } from "./stackLayering";
+import { buildPageHandMap, buildStateStoreHandMap, resolveGraphEdgeZIndex } from "./stackLayering";
 import { buildServiceStepHandMap } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common";
 import { healDirectTransformerEdges, resolveWebPageActionInboundHandle } from "@/lib/stores/backendCanvas/edge/handlers/transformerConnect";
 import { healOrphanedWebPageEdges } from "@/lib/stores/backendCanvas/edge/handlers/healOrphanedWebPageEdges";
@@ -397,14 +397,23 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     return sources;
   }, [edges, activeConfigItem]);
 
-  const { pageHandMap, stepHandMap, combinedHandMap } = React.useMemo(() => {
+  const { pageHandMap, stepHandMap, stateStoreHandMap, combinedHandMap } = React.useMemo(() => {
     const pHandMap = buildPageHandMap(graphNodes, graphEdges);
     const sHandMap = buildServiceStepHandMap(graphNodes, graphEdges);
+    const stHandMap = buildStateStoreHandMap(graphNodes, graphEdges);
     const combined = new Map(pHandMap);
     sHandMap.forEach((val, key) => {
       if (!combined.has(key)) combined.set(key, val);
     });
-    return { pageHandMap: pHandMap, stepHandMap: sHandMap, combinedHandMap: combined };
+    stHandMap.forEach((val, key) => {
+      if (!combined.has(key)) combined.set(key, val);
+    });
+    return {
+      pageHandMap: pHandMap,
+      stepHandMap: sHandMap,
+      stateStoreHandMap: stHandMap,
+      combinedHandMap: combined,
+    };
   }, [graphNodes, graphEdges]);
 
   const visualGraphEdges = React.useMemo(() => {
@@ -616,7 +625,7 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
       const isLastActive = node.id === lastActiveNodeId;
       const isActive = isSelected || isDragging || isLastActive;
 
-      const hand = pageHandMap.get(node.id) || stepHandMap.get(node.id);
+      const hand = pageHandMap.get(node.id) || stepHandMap.get(node.id) || stateStoreHandMap.get(node.id);
       let z = node.type === "webAppGroup" ? -1 : 1;
 
       if (hand?.isStacked) {
@@ -659,16 +668,16 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
       if (aIsActiveConfig && !bIsActiveConfig) return 1;
       if (!aIsActiveConfig && bIsActiveConfig) return -1;
 
-      // Tie-breaker for stacked cards within the same zone hand or service step hand:
-      const aHand = pageHandMap.get(a.id) || stepHandMap.get(a.id);
-      const bHand = pageHandMap.get(b.id) || stepHandMap.get(b.id);
+      // Tie-breaker for stacked cards within the same zone hand, store hand, or service step hand:
+      const aHand = pageHandMap.get(a.id) || stepHandMap.get(a.id) || stateStoreHandMap.get(a.id);
+      const bHand = pageHandMap.get(b.id) || stepHandMap.get(b.id) || stateStoreHandMap.get(b.id);
       if (aHand?.isStacked && bHand?.isStacked) {
         return aHand.cardIndex - bHand.cardIndex;
       }
 
       return 0;
     });
-  }, [graphNodes, pageHandMap, stepHandMap, activeConfigItem, lastActiveNodeId]);
+  }, [graphNodes, pageHandMap, stepHandMap, stateStoreHandMap, activeConfigItem, lastActiveNodeId]);
 
   const visualGraphNodes = React.useMemo(() => {
     const hasRun = simulationStatus !== "idle";

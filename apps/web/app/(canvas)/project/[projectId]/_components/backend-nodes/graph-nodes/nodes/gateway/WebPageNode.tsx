@@ -42,6 +42,7 @@ import {
 } from "@workspace/canvas";
 import { RealtimeConnection, ClientDeliveryProtocol, Endpoint, PageStateObject, PageSection, StoreActionBinding, SectionComponentBinding, FrontendActionStepDraft, UIEventItem } from "@workspace/canvas/types";
 import { SectionList, RealtimeConnectionList, useZoneHandLayout } from "./web-page";
+import { bringDominantStateStoreToFrontForPage } from "../frontend/useStateStoreHandLayout";
 import { NodeDeletionDialog } from "@/app/(canvas)/project/[projectId]/_components/NodeDeletionDialog";
 
 export const WebPageNode = React.memo(({
@@ -441,6 +442,23 @@ export const WebPageNode = React.memo(({
     moveCard,
     bringCardToFront,
   } = useZoneHandLayout(id, webPageAndAppNodes, edges, updateNode);
+
+  // When this WebPage transitions to selected (even if fanned out or selected externally),
+  // bring its dominant linked StateStore card to the front of its zone stack.
+  const prevSelectedRef = React.useRef(Boolean(selected));
+  React.useEffect(() => {
+    const isNowSelected = Boolean(selected);
+    if (isNowSelected && !prevSelectedRef.current) {
+      const store = useBackendCanvasStore.getState();
+      bringDominantStateStoreToFrontForPage({
+        pageId: id,
+        nodes: store.nodes,
+        edges: store.edges,
+        updateNode,
+      });
+    }
+    prevSelectedRef.current = isNowSelected;
+  }, [selected, id, updateNode]);
 
   // Find incoming WebApp edge connecting to this page
   const incomingEdge = edges.find((e) => {
