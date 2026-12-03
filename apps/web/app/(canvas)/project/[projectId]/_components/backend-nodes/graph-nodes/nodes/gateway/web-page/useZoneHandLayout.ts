@@ -3,6 +3,7 @@ import type { NodeChange } from "@xyflow/react";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { WebAppZone } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { bringDominantStateStoreToFrontForPage } from "../../frontend/useStateStoreHandLayout";
 
 export const CARD_HEADER_OFFSET_Y = 44;
 export const CARD_HEADER_OFFSET_X = -8;
@@ -306,6 +307,21 @@ export function useZoneHandLayout(
     }
   }, [cardIndex, hasMultipleCards, isZoneExpanded, connectedWebAppNode, connectedZone, siblingPages, updateNode]);
 
+  const syncDominantStoreToFront = useCallback(
+    (targetPageId: string) => {
+      const store = useBackendCanvasStore.getState();
+      const sourceNodes = store.nodes.length > 0 ? store.nodes : nodes;
+      const sourceEdges = store.edges.length > 0 ? store.edges : edges;
+      bringDominantStateStoreToFrontForPage({
+        pageId: targetPageId,
+        nodes: sourceNodes,
+        edges: sourceEdges,
+        updateNode,
+      });
+    },
+    [nodes, edges, updateNode],
+  );
+
   const selectCard = useCallback(
     (targetIndex: number) => {
       if (targetIndex < 0 || targetIndex >= siblingPages.length) return;
@@ -321,8 +337,9 @@ export function useZoneHandLayout(
           selected: p.id === targetPage.id,
         }));
       store.onNodesChange(selectChanges);
+      syncDominantStoreToFront(targetPage.id);
     },
-    [siblingPages],
+    [siblingPages, syncDominantStoreToFront],
   );
 
   const moveCard = useCallback(
@@ -371,12 +388,18 @@ export function useZoneHandLayout(
           selected: p.id === pageId,
         }));
       store.onNodesChange(selectChanges);
+      if (targetIndex === siblingPages.length - 1) {
+        syncDominantStoreToFront(pageId);
+      }
     },
-    [siblingPages, pageId, updateNode, nodes],
+    [siblingPages, pageId, updateNode, nodes, syncDominantStoreToFront],
   );
 
   const bringCardToFront = useCallback(() => {
-    if (siblingPages.length <= 1) return;
+    if (siblingPages.length <= 1) {
+      syncDominantStoreToFront(pageId);
+      return;
+    }
     const currentIndex = siblingPages.findIndex((p) => p.id === pageId);
     if (currentIndex === -1) return;
 
@@ -416,7 +439,8 @@ export function useZoneHandLayout(
         selected: p.id === pageId,
       }));
     store.onNodesChange(selectChanges);
-  }, [siblingPages, pageId, updateNode, nodes, selectCard]);
+    syncDominantStoreToFront(pageId);
+  }, [siblingPages, pageId, updateNode, nodes, selectCard, syncDominantStoreToFront]);
 
   const toggleZoneHand = useCallback(() => {
     if (!connectedWebAppNode || !connectedZone) return;

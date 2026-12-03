@@ -3,6 +3,8 @@ import { BackendEdge, BackendNode } from "@/types/canvas";
 import {
   resolveStateStoreZoneGroups,
   toggleStateStoreZoneHandLayout,
+  findDominantStateStoreForPage,
+  bringDominantStateStoreToFrontForPage,
   STORE_CARD_HEADER_OFFSET_X,
   STORE_CARD_HEADER_OFFSET_Y,
   STORE_CARD_EXPANDED_GAP_Y,
@@ -136,5 +138,86 @@ describe("useStateStoreHandLayout", () => {
         y: 100 + STORE_CARD_HEADER_OFFSET_Y,
       },
     });
+  });
+
+  it("picks the StateStore with the most linked variables/edges for a page and brings it to front", () => {
+    const updateNode = vi.fn();
+    const sessionStore = makeNode("store-session", "state_store", { label: "SessionStore", stackOrder: 1 }, { x: 442, y: 144 });
+    const backLoginStore = makeNode("store-login", "state_store", { label: "LoginForm", stackOrder: 0 }, { x: 450, y: 100 });
+    const frontRegStore = makeNode("store-reg", "state_store", { label: "RegisterForm", stackOrder: 2 }, { x: 434, y: 188 });
+
+    const multiLinkEdges: BackendEdge[] = [
+      makeEdge("e1", "web-1", "page-login", "public-in", "page-in"),
+      makeEdge("e2", "web-1", "page-register", "public-in", "page-in"),
+      // Login page links 1 var from SessionStore, 2 vars from LoginForm
+      makeEdge("e-l-sess", "store-session", "page-login", "store-field-out-token", "section-state-in-s1-token"),
+      makeEdge("e-l-email", "store-login", "page-login", "store-field-out-email", "section-state-in-s1-email"),
+      makeEdge("e-l-pass", "store-login", "page-login", "store-field-out-pass", "section-state-in-s1-pass"),
+      // Register page links 3 vars from RegisterForm
+      makeEdge("e-r-1", "store-reg", "page-register", "store-field-out-name", "section-state-in-s2-name"),
+      makeEdge("e-r-2", "store-reg", "page-register", "store-field-out-email", "section-state-in-s2-email"),
+      makeEdge("e-r-3", "store-reg", "page-register", "store-field-out-pass", "section-state-in-s2-pass"),
+    ];
+
+    const nodes = [webApp, loginPage, registerPage, backLoginStore, sessionStore, frontRegStore];
+
+    const dominant = findDominantStateStoreForPage("page-login", nodes, multiLinkEdges);
+    expect(dominant?.id).toBe("store-login");
+
+    bringDominantStateStoreToFrontForPage({
+      pageId: "page-login",
+      nodes,
+      edges: multiLinkEdges,
+      updateNode,
+    });
+
+    // Order becomes: store-session (0), store-reg (1), store-login (2 - front)
+    expect(updateNode).toHaveBeenCalledWith("store-session", {
+      position: { x: 450, y: 100 },
+      data: { ...sessionStore.data, stackOrder: 0 },
+    });
+    expect(updateNode).toHaveBeenCalledWith("store-reg", {
+      position: { x: 450 + STORE_CARD_HEADER_OFFSET_X, y: 100 + STORE_CARD_HEADER_OFFSET_Y },
+      data: { ...frontRegStore.data, stackOrder: 1 },
+    });
+    expect(updateNode).toHaveBeenCalledWith("store-login", {
+      position: { x: 450 + 2 * STORE_CARD_HEADER_OFFSET_X, y: 100 + 2 * STORE_CARD_HEADER_OFFSET_Y },
+      data: { ...backLoginStore.data, stackOrder: 2 },
+    });
+  });
+
+  it("no-ops when the dominant StateStore is already frontmost or its zone is spread", () => {
+    const updateNode = vi.fn();
+    const backLoginStore = makeNode("store-login", "state_store", { label: "LoginForm", stackOrder: 0 }, { x: 450, y: 100 });
+    const frontRegStore = makeNode("store-reg", "state_store", { label: "RegisterForm", stackOrder: 1 }, { x: 442, y: 144 });
+
+    // page-register's dominant store is store-reg, which is already frontmost (index 1)
+    bringDominantStateStoreToFrontForPage({
+      pageId: "page-register",
+      nodes: [webApp, loginPage, registerPage, backLoginStore, frontRegStore],
+      edges: [
+        makeEdge("e1", "web-1", "page-login", "public-in", "page-in"),
+        makeEdge("e2", "web-1", "page-register", "public-in", "page-in"),
+        makeEdge("e-l", "store-login", "page-login", "store-field-out-email", "section-state-in-s1-email"),
+        makeEdge("e-r", "store-reg", "page-register", "store-field-out-email", "section-state-in-s2-email"),
+      ],
+      updateNode,
+    });
+    expect(updateNode).not.toHaveBeenCalled();
+
+    // When zone is expanded (spread), do not reorder positions
+    const expandedApp = { ...webApp, data: { ...webApp.data, expandedStoreZones: ["zone-public"] } };
+    bringDominantStateStoreToFrontForPage({
+      pageId: "page-login",
+      nodes: [expandedApp, loginPage, registerPage, backLoginStore, frontRegStore],
+      edges: [
+        makeEdge("e1", "web-1", "page-login", "public-in", "page-in"),
+        makeEdge("e2", "web-1", "page-register", "public-in", "page-in"),
+        makeEdge("e-l", "store-login", "page-login", "store-field-out-email", "section-state-in-s1-email"),
+        makeEdge("e-r", "store-reg", "page-register", "store-field-out-email", "section-state-in-s2-email"),
+      ],
+      updateNode,
+    });
+    expect(updateNode).not.toHaveBeenCalled();
   });
 });

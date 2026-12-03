@@ -249,6 +249,190 @@ export function resolveStateStoreZoneGroups<
 }
 
 /**
+ * Finds the StateStore node most strongly linked to `pageId` (counting direct variable/action
+ * edges, indirect transformer/hook edges, and fallback section state/action references).
+ * On an exact tie, prefers a store that is already frontmost in its zone stack to avoid churn.
+ */
+export function findDominantStateStoreForPage<
+  N extends StateStoreZoneNodeLike,
+  E extends StateStoreZoneEdgeLike,
+>(
+  pageId: string,
+  nodes: N[],
+  edges: E[],
+  resolution?: StateStoreZoneResolution<N>,
+): N | null {
+  const { storeAssignment } = resolution ?? resolveStateStoreZoneGroups(nodes, edges);
+  const stateStores = nodes.filter((n) => n.type === "state_store");
+  if (stateStores.length === 0) return null;
+
+  const storeById = new Map<string, N>();
+  const storeIdByName = new Map<string, string>();
+  stateStores.forEach((s) => {
+    storeById.set(s.id, s);
+    const sName = String(s.data?.storeName || s.data?.label || "").trim().toLowerCase();
+    if (sName) storeIdByName.set(sName, s.id);
+  });
+
+  const nodeById = new Map<string, N>();
+  nodes.forEach((n) => nodeById.set(n.id, n));
+
+  const counts = new Map<string, number>();
+  const addCount = (storeId: string | undefined, delta = 1) => {
+    if (!storeId || !storeById.has(storeId)) return;
+    counts.set(storeId, (counts.get(storeId) ?? 0) + delta);
+  };
+
+  // 1. Direct edges between state_store and this webPage
+  const stepToStores = new Map<string, string[]>();
+  const pageSteps: string[] = [];
+
+  edges.forEach((e) => {
+    const srcNode = nodeById.get(e.source);
+    const tgtNode = nodeById.get(e.target);
+    if (!srcNode || !tgtNode) return;
+
+    if (e.source === pageId && tgtNode.type === "state_store") {
+      addCount(tgtNode.id, 1);
+    } else if (e.target === pageId && srcNode.type === "state_store") {
+      addCount(srcNode.id, 1);
+    } else if (e.source === pageId && INTERMEDIATE_STEP_TYPES.has(tgtNode.type || "")) {
+      pageSteps.push(tgtNode.id);
+    } else if (e.target === pageId && INTERMEDIATE_STEP_TYPES.has(srcNode.type || "")) {
+      pageSteps.push(srcNode.id);
+    } else if (srcNode.type === "state_store" && INTERMEDIATE_STEP_TYPES.has(tgtNode.type || "")) {
+      const arr = stepToStores.get(tgtNode.id) ?? [];
+      arr.push(srcNode.id);
+      stepToStores.set(tgtNode.id, arr);
+    } else if (tgtNode.type === "state_store" && INTERMEDIATE_STEP_TYPES.has(srcNode.type || "")) {
+      const arr = stepToStores.get(srcNode.id) ?? [];
+      arr.push(tgtNode.id);
+      stepToStores.set(srcNode.id, arr);
+    }
+  });
+
+  // 2. Indirect edges through transformer_ref / hook nodes connected to this page
+  pageSteps.forEach((stepId) => {
+    (stepToStores.get(stepId) ?? []).forEach((storeId) => addCount(storeId, 1));
+  });
+
+  // 3. Fallback section metadata when edges are not yet synced
+  const pageNode = nodeById.get(pageId);
+  if (pageNode && Array.isArray(pageNode.data?.sections)) {
+    const metadataCounts = new Map<string, number>();
+    const addMeta = (storeId?: string, storeName?: string) => {
+      const resolvedId =
+        (storeId && storeById.has(storeId) ? storeId : undefined) ||
+        (storeName ? storeIdByName.get(storeName.trim().toLowerCase()) : undefined);
+      if (!resolvedId) return;
+      metadataCounts.set(resolvedId, (metadataCounts.get(resolvedId) ?? 0) + 1);
+    };
+
+    pageNode.data.sections.forEach((sec: any) => {
+      (sec?.stateObjects || []).forEach((st: any) => {
+        addMeta(st?.storeId || st?.storeNodeId, st?.storeName);
+      });
+      (sec?.actions || []).forEach((act: any) => {
+        const bindings = Array.isArray(act?.storeActionBindings) && act.storeActionBindings.length > 0
+          ? act.storeActionBindings
+          : act?.storeActionBinding
+            ? [act.storeActionBinding]
+            : [];
+        bindings.forEach((b: any) => addMeta(b?.storeNodeId || b?.storeId, b?.storeName));
+        (act?.actionSteps || []).forEach((step: any) => {
+          if (step?.type === "state_mutation") {
+            addMeta(step?.stateStoreNodeId, step?.storeName);
+          }
+        });
+      });
+    });
+
+    metadataCounts.forEach((metaCount, storeId) => {
+      if ((counts.get(storeId) ?? 0) === 0) {
+        counts.set(storeId, metaCount);
+      }
+    });
+  }
+
+  let bestStore: N | null = null;
+  let bestScore = 0;
+  let bestIsFront = false;
+
+  counts.forEach((score, storeId) => {
+    if (score <= 0) return;
+    const storeNode = storeById.get(storeId);
+    if (!storeNode) return;
+
+    const group = storeAssignment.get(storeId);
+    const isFront = Boolean(
+      group && group.stores.length > 0 && group.stores[group.stores.length - 1]?.id === storeId,
+    );
+
+    if (score > bestScore || (score === bestScore && isFront && !bestIsFront)) {
+      bestStore = storeNode;
+      bestScore = score;
+      bestIsFront = isFront;
+    }
+  });
+
+  return bestStore;
+}
+
+/**
+ * Brings the dominant StateStore linked to `pageId` to the front of its stacked zone deck
+ * (without altering node selection). No-op if the store is unstacked or already in front.
+ */
+export function bringDominantStateStoreToFrontForPage({
+  pageId,
+  nodes,
+  edges,
+  updateNode,
+}: {
+  pageId: string;
+  nodes: BackendNode[];
+  edges: BackendEdge[];
+  updateNode: (id: string, changes: Partial<BackendNode>) => void;
+}): BackendNode | null {
+  const resolution = resolveStateStoreZoneGroups(nodes, edges);
+  const dominantStore = findDominantStateStoreForPage(pageId, nodes, edges, resolution);
+  if (!dominantStore) return null;
+
+  const group = resolution.storeAssignment.get(dominantStore.id);
+  if (!group || group.stores.length <= 1) return dominantStore;
+
+  const expandedStoreZones = Array.isArray(group.webAppNode.data?.expandedStoreZones)
+    ? group.webAppNode.data.expandedStoreZones
+    : [];
+  if (expandedStoreZones.includes(group.zone.id)) return dominantStore;
+
+  const currentIndex = group.stores.findIndex((s) => s.id === dominantStore.id);
+  if (currentIndex === -1 || currentIndex === group.stores.length - 1) {
+    return dominantStore;
+  }
+
+  const nextStores = group.stores.filter((s) => s.id !== dominantStore.id);
+  nextStores.push(dominantStore);
+
+  const baseX = group.stores[0]?.position?.x ?? 0;
+  const baseY = group.stores[0]?.position?.y ?? 0;
+
+  nextStores.forEach((storeNode, idx) => {
+    updateNode(storeNode.id, {
+      position: {
+        x: baseX + idx * STORE_CARD_HEADER_OFFSET_X,
+        y: baseY + idx * STORE_CARD_HEADER_OFFSET_Y,
+      },
+      data: {
+        ...storeNode.data,
+        stackOrder: idx,
+      },
+    });
+  });
+
+  return dominantStore;
+}
+
+/**
  * Toggles a zone's StateStore stack between hand-of-cards mode and fanned-out expanded mode.
  */
 export function toggleStateStoreZoneHandLayout({
