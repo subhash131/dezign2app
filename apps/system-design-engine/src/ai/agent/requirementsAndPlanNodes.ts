@@ -9,7 +9,7 @@ import {
 } from "../state";
 import { getConvexClient } from "../utils";
 import { api } from "@workspace/backend/_generated/api";
-import { sanitizeMessages, parseRequirementsWithRetry } from "./utils";
+import { invokeTextOnlyLLM, sanitizeMessages, parseRequirementsWithRetry } from "./utils";
 import { SupportedChatModel } from "../llmFactory";
 
 export function createRequirementsAndPlanNodes(llm: SupportedChatModel) {
@@ -115,7 +115,7 @@ Ask 2-4 crisp, platform-specific questions covering ONLY the new Phase ${activeP
 1. New pages/routes and their access gate (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, or \`payment-gated\`) + zone guard mode (\`middleware\` vs \`server-guard\`).
 2. Auth/RBAC/Organization changes (BetterAuth v1.6 only: OAuth providers, global RBAC roles, \`organization.enabled\` + org roles) or Creem billing plans if applicable.
 3. Data/service/LangGraph additions (if any).
-Remain calm and professional even if the user is terse or rude. Do not re-ask about covered items, and do not propose the full blueprint yet.`
+Remain calm and professional even if the user is terse or rude. Do not re-ask about covered items. Reply concisely in plain markdown text only.`
         : `You are the Dezign2App Capability & Security Architect designing Phase ${activePhase} to match our actual canvas capabilities (SchemaView, GraphView, and LangGraphStudioView).
 Even if the user's message is terse, vague, or rude, stay calm, skip filler, and guide them through the exact security & design choices we support before generating a blueprint:
 
@@ -127,11 +127,12 @@ Even if the user's message is terse, vague, or rude, stay calm, skip filler, and
    - Organizations / Multi-tenancy (\`organization.enabled\`, org-level roles like \`owner\`, \`admin\`, \`member\`, teams/invitations)
 4. **Core Purpose / Data (optional quick note)**: Briefly ask what main domain data or AI workflow (if any) the app handles, and mention they can reply **"use defaults"** if they want a standard protected setup.
 
-Keep it scannable (bulleted, under 180 words). Do NOT propose a blueprint or call tools yet.`,
+Keep it scannable (bulleted, under 180 words). Reply in plain markdown text only.`,
     );
 
     console.log("[DEBUG] Node: requirementsAgent invoking LLM");
-    const response = await llm.invoke(
+    const response = await invokeTextOnlyLLM(
+      llm,
       [prompt, ...sanitizeMessages(state.messages)],
       config,
     );
@@ -164,8 +165,7 @@ Keep it scannable (bulleted, under 180 words). Do NOT propose a blueprint or cal
         isRevision
           ? `Revise the previously proposed Phase ${activePhase} implementation plan based on the user's latest feedback, keeping everything they did not object to.`
           : `Propose an implementation plan for Phase ${activePhase} review.`
-      } ${incrementalDirective}This is a chat message a user will skim on their phone before approving — do NOT
-call any tools, just describe it.
+      } ${incrementalDirective}This is a chat message a user will skim on their phone before approving — reply in plain markdown text only.
 
 Phase ${activePhase} Confirmed Requirements:
 Functional: ${req.functional.join("; ") || "none"}
@@ -223,7 +223,8 @@ restate the requirements back to them.`,
     );
 
     console.log("[DEBUG] Node: planAgent invoking LLM");
-    const response = await llm.invoke(
+    const response = await invokeTextOnlyLLM(
+      llm,
       [prompt, ...sanitizeMessages(state.messages.slice(-8))],
       config,
     );

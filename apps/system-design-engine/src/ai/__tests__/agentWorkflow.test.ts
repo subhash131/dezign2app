@@ -22,6 +22,7 @@ vi.mock("../utils", async (importOriginal) => {
 
 import { auditCanvasInvariants, createAgentNodes } from "../agent/agentNodes";
 import { createRequirementsAndPlanNodes } from "../agent/requirementsAndPlanNodes";
+import { invokeTextOnlyLLM, sanitizeMessages } from "../agent/utils";
 import { routeAfterIntent } from "../agent/router";
 import { GraphAnnotation } from "../state";
 
@@ -119,7 +120,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     );
 
     expect(res.messages).toHaveLength(1);
-    expect(capturedSystemPrompt).toContain("Do NOT call or emit any tools");
+    expect(capturedSystemPrompt).toContain("Reply with plain markdown text only.");
     expect(capturedSystemPrompt).not.toContain("CRITICAL: Execute real tool calls");
     expect(
       capturedMessages.some(
@@ -179,5 +180,32 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     expect(warnings.some((w) => w.includes('redirects to "/login"'))).toBe(true);
     expect(warnings.some((w) => w.includes('wired to public zone "public"'))).toBe(true);
+  });
+
+  it("strips tool log noise and recovers from 400 Tool choice is none errors via invokeTextOnlyLLM", async () => {
+    const cleaned = sanitizeMessages([
+      new HumanMessage("create a web app"),
+      new AIMessage(
+        "*🔧 Tool used: `upsert_web_app`* created\nSorry, I encountered an error while designing the architecture: API request failed (500): Internal Server Error: 400 Tool choice is none, but model called a tool\nHere is what I need next.",
+      ),
+    ]);
+    expect(String(cleaned[1]?.content)).toBe("Here is what I need next.");
+
+    const boundInvoke = vi.fn(async () =>
+      new AIMessage({
+        content: "",
+        tool_calls: [{ id: "call_1", name: "deliver_response", args: { content: "Recovered response" } }],
+      }),
+    );
+    const mockLlm = {
+      invoke: vi.fn(async () => {
+        throw new Error("400 Tool choice is none, but model called a tool");
+      }),
+      bindTools: vi.fn(() => ({ invoke: boundInvoke })),
+    } as unknown as SupportedChatModel;
+
+    const result = await invokeTextOnlyLLM(mockLlm, [new HumanMessage("hi")]);
+    expect(String(result.content)).toBe("Recovered response");
+    expect(boundInvoke).toHaveBeenCalledTimes(1);
   });
 });

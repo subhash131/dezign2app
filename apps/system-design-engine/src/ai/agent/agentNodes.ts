@@ -26,7 +26,7 @@ import {
   formatCanvasState,
   getConvexClient,
 } from "../utils";
-import { sanitizeMessages } from "./utils";
+import { invokeTextOnlyLLM, sanitizeMessages } from "./utils";
 import { SupportedChatModel } from "../llmFactory";
 
 export function auditCanvasInvariants(
@@ -182,7 +182,7 @@ export function createAgentNodes(llm: SupportedChatModel) {
     const lastMessage = state.messages[state.messages.length - 1];
     if (!lastMessage || lastMessage.type !== "human") return {};
 
-    const conversationContext = state.messages
+    const conversationContext = sanitizeMessages(state.messages)
       .slice(-6)
       .map(
         (m: BaseMessage) =>
@@ -242,7 +242,7 @@ Recent Conversation Context:
 ${conversationContext}`,
     );
 
-    const response = await llm.invoke([intentPrompt], config);
+    const response = await invokeTextOnlyLLM(llm, [intentPrompt], config);
 
     let intent = "CHAT";
     let affectsRequirements = false;
@@ -361,9 +361,10 @@ ${conversationContext}`,
     config: RunnableConfig,
   ) => {
     const systemMsg = new SystemMessage(
-      `You are a concise system architecture assistant. Answer in 1-3 sentences max without calling tools. Base your answer on the live canvas state: ${state.canvasStateContext ?? "Canvas is empty."}`,
+      `You are a concise system architecture assistant. Answer in 1-3 sentences of plain text. Base your answer on the live canvas state: ${state.canvasStateContext ?? "Canvas is empty."}`,
     );
-    const response = await llm.invoke(
+    const response = await invokeTextOnlyLLM(
+      llm,
       [systemMsg, ...sanitizeMessages(state.messages)],
       config,
     );
@@ -535,8 +536,8 @@ ${recentToolMsgs.map((m) => m.content).join("\n")}${stageClosingInstruction}`,
       // Never pass tool-calling directives or raw tool_calls history when tools are unbound;
       // doing so triggers `400 Tool choice is none, but model called a tool`.
       const closingSystemMsg = new SystemMessage(
-        `You are a concise Dezign2App system architecture assistant summarizing the completed tool pass.
-Do NOT call or emit any tools. Base your summary strictly on the Current Canvas State below, highlight any remaining structural warnings, and tell the user what to review or confirm next.${stageClosingInstruction}
+        `You are a concise Dezign2App system architecture assistant summarizing the completed stage.
+Reply with plain markdown text only. Base your summary strictly on the Current Canvas State below, highlight any remaining structural warnings, and tell the user what to review or confirm next.${stageClosingInstruction}
 
 Current Canvas State:
 ${currentCanvasState}${auditBlock}`,
@@ -544,10 +545,11 @@ ${currentCanvasState}${auditBlock}`,
       const closingHumanMsg = new HumanMessage(
         `Summarize what was just built or updated for the current stage and ask the user how they would like to proceed.`,
       );
-      response = (await llm.invoke(
+      response = await invokeTextOnlyLLM(
+        llm,
         [closingSystemMsg, ...sanitizeMessages(state.messages), closingHumanMsg],
         config,
-      )) as AIMessage;
+      );
     }
 
     const update: {

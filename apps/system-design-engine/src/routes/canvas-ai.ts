@@ -147,10 +147,12 @@ canvasAiRouter.post("/", async (req, res) => {
         { version: "v2" },
       );
 
+      const streamedTextNodes = new Set<string>();
+
       for await (const event of graphStream) {
         if (clientDisconnected) break;
+        const nodeName = event.metadata?.langgraph_node;
         if (event.event === "on_chat_model_stream") {
-          const nodeName = event.metadata?.langgraph_node;
           if (
             nodeName &&
             ![
@@ -166,6 +168,7 @@ canvasAiRouter.post("/", async (req, res) => {
 
           const chunk = event.data.chunk;
           if (chunk.content) {
+            if (nodeName) streamedTextNodes.add(nodeName);
             res.write(
               JSON.stringify({ type: "text", content: chunk.content }) + "\n",
             );
@@ -173,6 +176,7 @@ canvasAiRouter.post("/", async (req, res) => {
           if (chunk.tool_calls && chunk.tool_calls.length > 0) {
             for (const call of chunk.tool_calls) {
               const name = call.name;
+              if (name === "deliver_response") continue;
               if (name !== "inspect_canvas_graph") {
                 emittedCanvasMutation = true;
               }
@@ -181,6 +185,26 @@ canvasAiRouter.post("/", async (req, res) => {
                 JSON.stringify({ type: "tool_call", name, message }) + "\n",
               );
             }
+          }
+        } else if (
+          event.event === "on_chain_end" &&
+          nodeName &&
+          ["chatAgent", "requirementsAgent", "planAgent", "reflectAgent"].includes(
+            nodeName,
+          ) &&
+          !streamedTextNodes.has(nodeName)
+        ) {
+          const outMessages = event.data?.output?.messages;
+          const lastOut = Array.isArray(outMessages)
+            ? outMessages[outMessages.length - 1]
+            : undefined;
+          const fallbackText =
+            typeof lastOut?.content === "string" ? lastOut.content : "";
+          if (fallbackText) {
+            streamedTextNodes.add(nodeName);
+            res.write(
+              JSON.stringify({ type: "text", content: fallbackText }) + "\n",
+            );
           }
         }
       }

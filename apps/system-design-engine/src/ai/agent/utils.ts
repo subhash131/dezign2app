@@ -1,22 +1,102 @@
 import { BaseMessage, AIMessage, SystemMessage } from "@langchain/core/messages";
 import { RunnableConfig } from "@langchain/core/runnables";
+import { tool } from "@langchain/core/tools";
+import { z } from "zod";
 import { requirementsSchema } from "../state";
 import { SupportedChatModel } from "../llmFactory";
+
+const TOOL_CHOICE_NONE_ERROR_RE = /tool choice is none|model called a tool/i;
+
+const deliverResponseFallbackTool = tool(
+  async ({ content }: { content: string }) => content,
+  {
+    name: "deliver_response",
+    description: "Deliver the final plain-text or JSON response.",
+    schema: z.object({
+      content: z.string().describe("The full response text or JSON string."),
+    }),
+  },
+);
+
+function stripToolLogNoise(raw: unknown): string {
+  const text = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
+  return text
+    .split("\n")
+    .filter(
+      (line) =>
+        !/^\s*\*?🔧\s*Tool used:/i.test(line) &&
+        !/API request failed \(\d+\)|Tool choice is none/i.test(line),
+    )
+    .join("\n")
+    .trim();
+}
 
 export const sanitizeMessages = (messages: BaseMessage[]) => {
   return messages
     .filter((m) => m.type !== "tool")
     .map((m) => {
-      if (
-        m.type === "ai" &&
-        (m as AIMessage).tool_calls &&
-        (m as AIMessage).tool_calls!.length > 0
-      ) {
-        return new AIMessage(m.content || "(System design updated)");
+      if (m.type === "ai") {
+        const cleaned = stripToolLogNoise(m.content);
+        if (
+          ((m as AIMessage).tool_calls && (m as AIMessage).tool_calls!.length > 0) ||
+          cleaned !== (typeof m.content === "string" ? m.content : "")
+        ) {
+          return new AIMessage(cleaned || "(System design updated)");
+        }
       }
       return m;
     });
 };
+
+/**
+ * Invokes an unbound LLM for text/JSON generation with automatic recovery if models
+ * like Groq `openai/gpt-oss-20b` hallucinate a tool call under `tool_choice: none`.
+ */
+export async function invokeTextOnlyLLM(
+  llm: SupportedChatModel,
+  messages: BaseMessage[],
+  config?: RunnableConfig,
+): Promise<AIMessage> {
+  try {
+    return (await llm.invoke(messages, config)) as AIMessage;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!TOOL_CHOICE_NONE_ERROR_RE.test(msg)) {
+      throw err;
+    }
+
+    // Retry 1: reinforce plain-text-only constraint with sanitized non-tool history
+    const plainReminder = new SystemMessage(
+      "Output ONLY plain text (or JSON if explicitly requested). Never emit function calls or tool syntax.",
+    );
+    const cleanedHistory = sanitizeMessages(messages);
+    try {
+      return (await llm.invoke([plainReminder, ...cleanedHistory], config)) as AIMessage;
+    } catch (retryErr) {
+      const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+      if (!TOOL_CHOICE_NONE_ERROR_RE.test(retryMsg) || !llm.bindTools) {
+        throw retryErr;
+      }
+
+      // Retry 2: bind a single `deliver_response` sink tool without streaming callbacks
+      // so `deliver_response` chunks aren't leaked as canvas tool_call logs.
+      const fallbackModel = llm.bindTools([deliverResponseFallbackTool]);
+      const toolRes = (await fallbackModel.invoke([
+        plainReminder,
+        ...cleanedHistory,
+      ])) as AIMessage;
+      const firstCall = toolRes.tool_calls?.[0];
+      if (firstCall && firstCall.args && typeof firstCall.args.content === "string") {
+        return new AIMessage(firstCall.args.content);
+      }
+      return new AIMessage(
+        typeof toolRes.content === "string"
+          ? toolRes.content
+          : JSON.stringify(toolRes.content ?? ""),
+      );
+    }
+  }
+}
 
 export const parseRequirementsWithRetry = async (
   llm: SupportedChatModel,
@@ -32,7 +112,8 @@ export const parseRequirementsWithRetry = async (
     console.log(
       `[DEBUG] Helper: parseRequirementsWithRetry invoking LLM (attempt ${i})`,
     );
-    const response = await llm.invoke(
+    const response = await invokeTextOnlyLLM(
+      llm,
       [new SystemMessage(prompt + suffix)],
       config,
     );
