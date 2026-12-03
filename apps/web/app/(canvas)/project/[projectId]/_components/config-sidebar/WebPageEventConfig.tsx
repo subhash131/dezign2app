@@ -82,8 +82,8 @@ const EVENT_TRIGGER_DESCRIPTIONS: Record<string, EventTriggerExplanation> = {
     description: "Triggers on initial page load to fetch initial data and populate stores.",
   },
   unmount: {
-    title: "On Component Unmount",
-    description: "Triggers when navigating away or when the section is unmounted. Ideal for resetting store state or cleanup.",
+    title: "On Unmount",
+    description: "Triggers inside the React useEffect cleanup when leaving the page (default) or when this section component unmounts. Supports functions, API calls, storage cleanup, and store mutations.",
   },
 
   // Reactive Effects
@@ -319,8 +319,10 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
   const [mountConfig, setMountConfig] = useState<MountConfig>(
     item?.mountConfig || { strategy: "client", cacheMode: "no-store" },
   );
-  const [unmountConfig, setUnmountConfig] = useState(
-    item?.unmountConfig || { resetStoreNodeIds: [] },
+  const [unmountConfig, setUnmountConfig] = useState<
+    NonNullable<UIEventItem["unmountConfig"]>
+  >(
+    item?.unmountConfig || { scope: "page", keepalive: true, resetStoreNodeIds: [] },
   );
   const [itemKeyField, setItemKeyField] = useState(
     item?.itemContextFields?.[0] || "id",
@@ -347,7 +349,7 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
       setParamChangeConfig(item.paramChangeConfig || { watchPathParams: [], watchQueryParams: [] });
       setEffectConfig(item.effectConfig || { dependencies: [], debounceMs: 0 });
       setMountConfig(item.mountConfig || { strategy: "client", cacheMode: "no-store" });
-      setUnmountConfig(item.unmountConfig || { resetStoreNodeIds: [] });
+      setUnmountConfig(item.unmountConfig || { scope: "page", keepalive: true, resetStoreNodeIds: [] });
       setItemKeyField(item.itemContextFields?.[0] || "id");
       setSelectedStateId(item.itemSourceStateId || "");
     }
@@ -1316,13 +1318,73 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
               <span className="flex items-center gap-2">
                 <LogOut size={14} /> Unmount &amp; Teardown Cleanup
               </span>
+              <Badge
+                variant="outline"
+                className="text-[9px] font-mono border-rose-500/30 text-rose-500 ml-auto mr-2"
+              >
+                {unmountConfig.scope === "section" ? "section" : "page"}
+              </Badge>
             </AccordionTrigger>
             <AccordionContent className="px-4 pb-4 pt-1 space-y-3">
-              <div className="text-[11px] text-muted-foreground leading-relaxed">
-                Executes inside the cleanup return function of the page <code className="text-rose-400 font-mono">useEffect()</code> when the user navigates away or the page unmounts.
+              <div className="space-y-1.5">
+                <Label className="text-xs">Run Cleanup On</Label>
+                <Select
+                  value={unmountConfig.scope === "section" ? "section" : "page"}
+                  onValueChange={(val) => {
+                    const nextScope: "page" | "section" =
+                      val === "section" ? "section" : "page";
+                    const next = { ...unmountConfig, scope: nextScope };
+                    setUnmountConfig(next);
+                    updateActionInParent({ unmountConfig: next });
+                  }}
+                >
+                  <SelectTrigger className="h-8 text-xs bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="page" className="text-xs">
+                      Page Unmount (when navigating away from page)
+                    </SelectItem>
+                    <SelectItem value="section" className="text-xs">
+                      Section / Component Unmount (when this section unmounts)
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  {unmountConfig.scope === "section"
+                    ? "Runs inside this section component's own useEffect() cleanup return — ideal for conditionally rendered sections, tabs, or local section teardown."
+                    : "Runs inside the page-level useEffect() cleanup return when navigating away from the route."}
+                </p>
               </div>
+
+              <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-rose-500/20 bg-background cursor-pointer">
+                <Checkbox
+                  checked={unmountConfig.keepalive !== false}
+                  onCheckedChange={(checked) => {
+                    const next = {
+                      ...unmountConfig,
+                      keepalive: Boolean(checked),
+                    };
+                    setUnmountConfig(next);
+                    updateActionInParent({ unmountConfig: next });
+                  }}
+                  className="mt-0.5"
+                />
+                <div className="space-y-0.5">
+                  <div className="text-xs font-medium text-foreground">
+                    Use fetch keepalive for unmount API calls
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    Ensures outgoing API steps finish even during page navigation or tab close.
+                  </p>
+                </div>
+              </label>
+
               <div className="p-2.5 rounded-lg border border-rose-500/20 bg-background text-[11px] text-muted-foreground leading-relaxed">
-                Connect this action to State Stores to automatically invoke <code className="font-mono text-rose-400">useStore.getState().reset()</code> on unmount.
+                Configure functions, API calls, browser storage, or store mutations in{" "}
+                <span className="font-medium text-foreground">Pipeline Steps</span> above.
+                For quick store/variable resets without creating an action, use{" "}
+                <span className="font-medium text-foreground">WebPageNode → Unmount State Cleanup</span>.
               </div>
             </AccordionContent>
           </AccordionItem>

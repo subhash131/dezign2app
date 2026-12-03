@@ -110,8 +110,9 @@ describe("Frontend Action Flow: deriveStepsFromEdges", () => {
       fieldPath: "presignedUrl",
     });
     expect(draft2.fileSource).toEqual({
-      kind: "user_input",
-      key: "file",
+      kind: "state_var",
+      sourceType: "local",
+      key: "selectedFile",
     });
     expect(draft2.contentType).toBe("application/octet-stream");
   });

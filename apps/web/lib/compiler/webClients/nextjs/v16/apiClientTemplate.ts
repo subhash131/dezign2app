@@ -21,6 +21,7 @@ ${hasAuth ? `import { getAuthBearerToken } from "./auth-token";\n` : ""}export i
   queryParams?: Record<string, string>;
   requestBody?: TBody;
   emitLog?: boolean;
+  keepalive?: boolean;
   logId?: string;
   onStream?: (streamResult: ApiStreamResult) => void;
   onStreamStart?: (info: { threadId?: string }) => void;
@@ -74,6 +75,7 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
     queryParams,
     requestBody,
     emitLog = true,
+    keepalive = false,
     logId: providedLogId,
     onStream,
     onStreamStart,
@@ -152,6 +154,7 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
       method: method || "POST",
       headers,
       credentials: "include",
+      ...(keepalive ? { keepalive: true } : {}),
     };
 
     if (

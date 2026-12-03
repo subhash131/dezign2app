@@ -20,6 +20,7 @@ import { AuthConfig } from "./config-sidebar/AuthConfig";
 import { ServiceConfig } from "./config-sidebar/ServiceConfig";
 import { WebAppConfig } from "./config-sidebar/WebAppConfig";
 import { WebPageConfig } from "./config-sidebar/WebPageConfig";
+import { WebPageUnmountCleanupConfig } from "./config-sidebar/web-page-config";
 import { WebPageSectionConfig } from "./config-sidebar/WebPageSectionConfig";
 import { PaymentsConfig } from "./config-sidebar/PaymentsConfig";
 import { PaymentsProductConfig } from "./config-sidebar/PaymentsProductConfig";
@@ -230,7 +231,9 @@ export const ConfigSidebar = () => {
                         ? "Configure identity provider."
                         : type === "database"
                           ? "Configure database connection properties."
-                          : type === "storage"
+                          : type === "webPageUnmountCleanup"
+                            ? "Configure state variables to reset when leaving this page."
+                            : type === "storage"
                             ? "Configure storage provider connection and buckets."
                             : "Configure event and messaging properties."}
             </SheetDescription>
@@ -270,6 +273,8 @@ export const ConfigSidebar = () => {
             <WebAppConfig id={id} nodeId={nodeId} />
           ) : type === "webPage" ? (
             <WebPageConfig id={id} nodeId={nodeId} />
+          ) : type === "webPageUnmountCleanup" ? (
+            <WebPageUnmountCleanupConfig nodeId={nodeId} />
           ) : type === "pageSection" ? (
             <WebPageSectionConfig id={id} nodeId={nodeId} />
           ) : type === "pageState" ? (

@@ -749,6 +749,8 @@ export const webPageEventConvexValidator = v.object({
   effectConfig: v.optional(effectConfigConvexValidator),
   unmountConfig: v.optional(
     v.object({
+      scope: v.optional(v.union(v.literal("page"), v.literal("section"))),
+      keepalive: v.optional(v.boolean()),
       resetStoreNodeIds: v.optional(v.array(v.string())),
       triggerEndpointId: v.optional(v.string()),
     }),
@@ -1050,6 +1052,24 @@ export const webPageConvexDataValidator = v.object({
   ),
   autoGeneratePresignEndpoint: v.optional(v.boolean()),
   presignEndpointId: v.optional(v.string()),
+  unmountCleanup: v.optional(
+    v.object({
+      enabled: v.optional(v.boolean()),
+      resetStoreIds: v.optional(v.array(v.string())),
+      resetFields: v.optional(
+        v.array(
+          v.object({
+            storeId: v.string(),
+            storeName: v.string(),
+            fieldId: v.optional(v.string()),
+            fieldName: v.string(),
+          }),
+        ),
+      ),
+      actionSteps: v.optional(v.array(v.any())),
+      keepalive: v.optional(v.boolean()),
+    }),
+  ),
 
   // UI state tracking & routes
   endpoints: v.optional(v.array(v.any())),

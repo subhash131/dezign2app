@@ -16,6 +16,7 @@ import {
   resolveTransformerImports,
   renderTransformerInvocationList,
   renderActionStepNavigation,
+  resolveApiRequestBindings,
 } from "../transformerStepResolver";
 import {
   partitionAuthSteps,
@@ -144,6 +145,11 @@ export function generateInteractiveFormEventTemplate({
     ? actionSteps.find((s) => s.type === "api_call")
     : undefined;
 
+  const apiBindings = resolveApiRequestBindings(apiStep, stepOutputMap, {
+    hasTriggerResult: false,
+    payloadVar: "bodyFields",
+  });
+
   if (hasApiUrl) {
     if (apiStep?.id) {
       stepOutputMap.set(apiStep.id, "resData");
@@ -187,6 +193,7 @@ export function generateInteractiveFormEventTemplate({
       ...transImports.uniqueStoreNames,
       ...authReqs.storeNames,
       ...navResult.storeNames,
+      ...apiBindings.storeNames,
     ]),
   );
 
@@ -200,7 +207,7 @@ export function generateInteractiveFormEventTemplate({
           .join("\n") + "\n"
       : "";
 
-  const hasPayload = hasBodyFields || hasRawJson;
+  const hasPayload = hasBodyFields || hasRawJson || apiBindings.hasBodyBindings;
   const storeSnippet = generateStoreUpdatesCode({
     bindings,
     hasApiUrl,
@@ -216,8 +223,8 @@ export function generateInteractiveFormEventTemplate({
 
   const navImports = new Set<string>();
   if (navResult.needsUseRouter || authReqs.needsUseRouter) navImports.add("useRouter");
-  if (hasPathParams || transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams) navImports.add("useParams");
-  if (hasQueryParams || transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams) navImports.add("useSearchParams");
+  if (hasPathParams || transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams) navImports.add("useParams");
+  if (hasQueryParams || transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams) navImports.add("useSearchParams");
 
   const navImportLines =
     navImports.size > 0
@@ -253,12 +260,12 @@ ${fallbackResponseTypeDecl}export interface ${componentName}ActionContext {
 
 export async function handle${componentName}(ctx: ${componentName}ActionContext = {}) {
   const onTrigger = ctx.onTrigger;
-${navResult.needsUseRouter || authReqs.needsUseRouter ? `  const routerContext = ctx.router;\n  const router = { push: (url: string) => { if (routerContext) { routerContext.push(url); } else if (typeof window !== "undefined") { window.location.href = url; } }, replace: (url: string) => { if (routerContext?.replace) { routerContext.replace(url); } else if (typeof window !== "undefined") { window.location.replace(url); } } };\n` : ""}${hasPathParams || transImports.needsUseParams || navResult.needsUseParams ? `  const routeParams = ctx.routeParams;\n` : ""}${hasQueryParams || transImports.needsUseSearchParams || navResult.needsUseSearchParams ? `  const routeSearchParams = ctx.routeSearchParams;\n` : ""}  const pathParams: Record<string, string> = { ...(${pathParamsDefault}), ...(ctx.pathParams || {}) };
+${navResult.needsUseRouter || authReqs.needsUseRouter ? `  const routerContext = ctx.router;\n  const router = { push: (url: string) => { if (routerContext) { routerContext.push(url); } else if (typeof window !== "undefined") { window.location.href = url; } }, replace: (url: string) => { if (routerContext?.replace) { routerContext.replace(url); } else if (typeof window !== "undefined") { window.location.replace(url); } } };\n` : ""}${hasPathParams || transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams ? `  const routeParams = ctx.routeParams;\n` : ""}${hasQueryParams || transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams ? `  const routeSearchParams = ctx.routeSearchParams;\n` : ""}  const pathParams: Record<string, string> = { ...(${pathParamsDefault}), ...(ctx.pathParams || {}) };
   const queryParams: Record<string, string> = { ...(${queryParamsDefault}), ...(ctx.queryParams || {}) };
   const customHeaders: Record<string, string> = { ...(${headersDefault}), ...(ctx.headers || {}) };
   const bodyFields: Record<string, string | number | boolean | null | undefined> = { ...(${bodyFieldsDefault}), ...(ctx.bodyFields || ctx.payload || {}) };
   const rawJsonBody: string = ctx.rawJsonBody !== undefined ? ctx.rawJsonBody : ${defaultRawJsonString};
-
+${apiBindings.hasPathBindings ? apiBindings.pathAssignments.map((a) => `  ${a}\n`).join("") : ""}${apiBindings.hasQueryBindings ? apiBindings.queryAssignments.map((a) => `  ${a}\n`).join("") : ""}${apiBindings.hasHeaderBindings ? apiBindings.headerAssignments.map((a) => `  ${a}\n`).join("") : ""}
   const computeFinalUrl = (): string => {
     let currentUrl = "${url}";
     let origin = "";
@@ -268,12 +275,12 @@ ${navResult.needsUseRouter || authReqs.needsUseRouter ? `  const routerContext =
       origin = ${urlInfo.hasBaseUrl ? `(process.env.${urlInfo.publicEnvVarName} || process.env.${urlInfo.envVarName} || matchOrigin[1] || "").replace(/\\/$/, "")` : `matchOrigin[1] || ""`};
       pathnameAndRest = matchOrigin[2] || "";
     }
-${hasPathParams ? `    Object.entries(pathParams).forEach(([key, val]) => {
+${hasPathParams || apiBindings.hasPathBindings ? `    Object.entries(pathParams).forEach(([key, val]) => {
       if (val !== undefined && val !== "") {
         pathnameAndRest = pathnameAndRest.replace(new RegExp(":" + key + "\\\\b|\\\\{" + key + "\\\\}", "g"), encodeURIComponent(String(val)));
       }
     });\n` : ""}    let finalUrl = origin + pathnameAndRest;
-${hasQueryParams ? `    const search = new URLSearchParams();
+${hasQueryParams || apiBindings.hasQueryBindings ? `    const search = new URLSearchParams();
     Object.entries(queryParams).forEach(([key, val]) => {
       if (val !== undefined && val !== "") {
         search.append(key, String(val));
@@ -285,19 +292,19 @@ ${hasQueryParams ? `    const search = new URLSearchParams();
     }\n` : ""}    return finalUrl;
   };
 
-  const finalUrl = computeFinalUrl();${hasBodyFields || hasRawJson ? `  let payloadBody: Record<string, string | number | boolean | null | undefined> | undefined = undefined;\n` : ""}${hasBodyFields ? `  payloadBody = { ...bodyFields };\n` : ""}${hasRawJson ? `  if (rawJsonBody.trim()) {
+  const finalUrl = computeFinalUrl();${hasBodyFields || hasRawJson || apiBindings.hasBodyBindings ? `  let payloadBody: Record<string, string | number | boolean | null | undefined> | undefined = ${apiBindings.hasBodyBindings && !hasBodyFields && !hasRawJson ? "{}" : "undefined"};\n` : ""}${hasBodyFields ? `  payloadBody = { ...bodyFields };\n` : ""}${hasRawJson ? `  if (rawJsonBody.trim()) {
     try {
       const parsed = JSON.parse(rawJsonBody);
       payloadBody = typeof parsed === "object" && parsed !== null ? parsed : undefined;
     } catch {
       // programmatic trigger continues with raw/undefined
     }
-  }\n` : ""}${preAuthCode}${preStepsCode}${storeSnippet.preTrigger}${hasApiUrl ? `  const result = await executeApiAction<${apiResponseType}>({\n    eventName: "${eventName}",\n    eventType: "${eventType}",\n    url: finalUrl,\n    method: "${upperMethod}",\n    requireAuth: ${Boolean(requireAuth)},\n    customHeaders: ${hasHeaders ? "Object.keys(customHeaders).length > 0 ? customHeaders : undefined" : "undefined"},\n    queryParams: ${hasQueryParams ? "Object.keys(queryParams).length > 0 ? queryParams : undefined" : "undefined"},\n    requestBody: ${hasBodyFields || hasRawJson ? "payloadBody" : "undefined"},\n  });\n  const resData = result.data;\n` : ""}
+  }\n` : ""}${apiBindings.hasBodyBindings ? `  payloadBody = payloadBody || {};\n${apiBindings.bodyAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${preAuthCode}${preStepsCode}${storeSnippet.preTrigger}${hasApiUrl ? `  const result = await executeApiAction<${apiResponseType}>({\n    eventName: "${eventName}",\n    eventType: "${eventType}",\n    url: finalUrl,\n    method: "${upperMethod}",\n    requireAuth: ${Boolean(requireAuth)},\n    customHeaders: ${hasHeaders || apiBindings.hasHeaderBindings ? "Object.keys(customHeaders).length > 0 ? customHeaders : undefined" : "undefined"},\n    queryParams: ${hasQueryParams || apiBindings.hasQueryBindings ? "Object.keys(queryParams).length > 0 ? queryParams : undefined" : "undefined"},\n    requestBody: ${hasBodyFields || hasRawJson || apiBindings.hasBodyBindings ? "payloadBody" : "undefined"},\n  });\n  const resData = result.data;\n` : ""}
 ${postAuthCode}${postStepsCode}${storeSnippet.postTrigger}${navResult.navigationCode ? `${navResult.navigationCode}\n` : ""}${hasApiUrl ? "  return resData;\n" : ""}}
 
 export function ${componentName}({ onTrigger }: ${componentName}Props) {
   const [isSubmitting, setIsSubmitting] = useState(false);
-${navResult.needsUseRouter ? `  const router = useRouter();\n` : ""}${hasPathParams || transImports.needsUseParams || navResult.needsUseParams ? `  const routeParams = useParams();\n` : ""}${hasQueryParams || transImports.needsUseSearchParams || navResult.needsUseSearchParams ? `  const routeSearchParams = useSearchParams();\n` : ""}${hasPathParams ? `  const [pathParams, setPathParams] = useState<Record<string, string>>(${pathParamsDefault});\n` : ""}${hasQueryParams ? `  const [queryParams, setQueryParams] = useState<Record<string, string>>(${queryParamsDefault});\n` : ""}${hasHeaders ? `  const [customHeaders, setCustomHeaders] = useState<Record<string, string>>(${headersDefault});\n` : ""}${hasBodyFields ? `  const [bodyFields, setBodyFields] = useState<Record<string, string | number | boolean | null | undefined>>(${bodyFieldsDefault});\n` : ""}${hasRawJson ? `  const [rawJsonBody, setRawJsonBody] = useState<string>(${defaultRawJsonString});\n  const [jsonError, setJsonError] = useState<string | null>(null);\n` : ""}
+${navResult.needsUseRouter || authReqs.needsUseRouter ? `  const router = useRouter();\n` : ""}${hasPathParams || transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams ? `  const routeParams = useParams();\n` : ""}${hasQueryParams || transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams ? `  const routeSearchParams = useSearchParams();\n` : ""}${hasPathParams ? `  const [pathParams, setPathParams] = useState<Record<string, string>>(${pathParamsDefault});\n` : ""}${hasQueryParams ? `  const [queryParams, setQueryParams] = useState<Record<string, string>>(${queryParamsDefault});\n` : ""}${hasHeaders ? `  const [customHeaders, setCustomHeaders] = useState<Record<string, string>>(${headersDefault});\n` : ""}${hasBodyFields ? `  const [bodyFields, setBodyFields] = useState<Record<string, string | number | boolean | null | undefined>>(${bodyFieldsDefault});\n` : ""}${hasRawJson ? `  const [rawJsonBody, setRawJsonBody] = useState<string>(${defaultRawJsonString});\n  const [jsonError, setJsonError] = useState<string | null>(null);\n` : ""}
 ${hasPathParams ? `  useEffect(() => {
     if (routeParams) {
       setPathParams((prev) => {
@@ -334,7 +341,7 @@ ${hasRawJson ? `    if (rawJsonBody && rawJsonBody.trim()) {
     try {
       await handle${componentName}({
         onTrigger,
-${navResult.needsUseRouter ? `        router,\n` : ""}${hasPathParams || transImports.needsUseParams || navResult.needsUseParams ? `        routeParams: routeParams ? Object.fromEntries(Object.entries(routeParams).map(([k, v]) => [k, Array.isArray(v) ? v.join("/") : String(v)])) : undefined,\n` : ""}${hasQueryParams || transImports.needsUseSearchParams || navResult.needsUseSearchParams ? `        routeSearchParams,\n` : ""}${hasPathParams ? `        pathParams,\n` : ""}${hasQueryParams ? `        queryParams,\n` : ""}${hasHeaders ? `        headers: customHeaders,\n` : ""}${hasBodyFields ? `        bodyFields,\n` : ""}${hasRawJson ? `        rawJsonBody,\n` : ""}      });
+${navResult.needsUseRouter || authReqs.needsUseRouter ? `        router,\n` : ""}${hasPathParams || transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams ? `        routeParams: routeParams ? Object.fromEntries(Object.entries(routeParams).map(([k, v]) => [k, Array.isArray(v) ? v.join("/") : String(v)])) : undefined,\n` : ""}${hasQueryParams || transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams ? `        routeSearchParams,\n` : ""}${hasPathParams ? `        pathParams,\n` : ""}${hasQueryParams ? `        queryParams,\n` : ""}${hasHeaders ? `        headers: customHeaders,\n` : ""}${hasBodyFields ? `        bodyFields,\n` : ""}${hasRawJson ? `        rawJsonBody,\n` : ""}      });
     } finally {
       setIsSubmitting(false);
     }

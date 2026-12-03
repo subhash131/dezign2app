@@ -27,6 +27,13 @@ import {
 import type { AuthStepProps } from "./types";
 import type { FrontendFieldSource } from "@workspace/canvas";
 import { SubActionStepList } from "./SubActionStepList";
+import { ActionFlowCombobox } from "./ActionFlowCombobox";
+import { FrontendFieldSourceInput } from "./FrontendFieldSourceInput";
+import {
+  autoMatchFieldSource,
+  extractPageMappingContext,
+  formatFieldSourceSummary,
+} from "./fieldSourceUtils";
 
 const AUTH_OPERATIONS = [
   {
@@ -84,6 +91,8 @@ const SOCIAL_PROVIDERS = [
 
 export const AuthStep: React.FC<AuthStepProps> = ({
   draft,
+  allSteps = [],
+  stepIndex = 0,
   allNodes = [],
   serviceNodes = [],
   endpoints = [],
@@ -104,6 +113,15 @@ export const AuthStep: React.FC<AuthStepProps> = ({
 
   const operation = draft.authOperation || "signOut";
   const outputVariable = draft.authOutputVariable || "authResult";
+
+  const mappingCtx = React.useMemo(
+    () => extractPageMappingContext(allNodes, webPageNodeId),
+    [allNodes, webPageNodeId],
+  );
+  const priorSteps = React.useMemo(
+    () => allSteps.slice(0, stepIndex),
+    [allSteps, stepIndex],
+  );
 
   const handleOperationChange = (op: typeof operation) => {
     const nextDraft = {
@@ -226,100 +244,200 @@ export const AuthStep: React.FC<AuthStepProps> = ({
 
           <div className="space-y-1">
             <Label className="text-[10.5px] text-muted-foreground">Post-Login Callback URL</Label>
-            <Input
+            <ActionFlowCombobox
               value={draft.authCallbackUrl ?? "/dashboard"}
-              onChange={(e) => onChange({ ...draft, authCallbackUrl: e.target.value })}
+              onChange={(val) => onChange({ ...draft, authCallbackUrl: val })}
               placeholder="/dashboard"
-              className="h-7 text-xs bg-background font-mono"
+              headerLabel="Configured Page Routes"
+              options={
+                mappingCtx.pageRouteOptions.length > 0
+                  ? mappingCtx.pageRouteOptions
+                  : [
+                      { value: "/dashboard", label: "/dashboard", type: "route" },
+                      { value: "/", label: "/", type: "route" },
+                    ]
+              }
             />
           </div>
         </div>
       )}
 
-      {(operation === "signInEmail" || operation === "signUpEmail") && (
-        <div className="space-y-3 p-3 rounded-lg border border-border/60 bg-muted/20">
-          {operation === "signUpEmail" && (
-            <div className="space-y-1">
-              <Label className="text-[10.5px] text-muted-foreground">User Display Name Field</Label>
-              <Input
-                value={
-                  draft.authNameSource?.kind === "user_input"
-                    ? draft.authNameSource.fieldName
-                    : "name"
-                }
-                onChange={(e) =>
-                  onChange({
-                    ...draft,
-                    authNameSource: { kind: "user_input", fieldName: e.target.value },
-                  })
-                }
-                placeholder="name"
-                className="h-7 text-xs bg-background font-mono"
-              />
+      {(operation === "signInEmail" ||
+        operation === "signUpEmail" ||
+        operation === "setActiveOrg" ||
+        operation === "leaveOrg") && (() => {
+        type AuthFieldKey =
+          | "authNameSource"
+          | "authEmailSource"
+          | "authPasswordSource"
+          | "authOrgIdSource";
+
+        const fieldSpecs: Array<{
+          key: AuthFieldKey;
+          argName: string;
+          label: string;
+          placeholder: string;
+          defaultUserField: string;
+        }> =
+          operation === "signUpEmail"
+            ? [
+                {
+                  key: "authNameSource",
+                  argName: "name",
+                  label: "User Display Name",
+                  placeholder: "e.g. name, fullName",
+                  defaultUserField: "name",
+                },
+                {
+                  key: "authEmailSource",
+                  argName: "email",
+                  label: "Email Input",
+                  placeholder: "e.g. email",
+                  defaultUserField: "email",
+                },
+                {
+                  key: "authPasswordSource",
+                  argName: "password",
+                  label: "Password Input",
+                  placeholder: "e.g. password",
+                  defaultUserField: "password",
+                },
+              ]
+            : operation === "signInEmail"
+            ? [
+                {
+                  key: "authEmailSource",
+                  argName: "email",
+                  label: "Email Input",
+                  placeholder: "e.g. email",
+                  defaultUserField: "email",
+                },
+                {
+                  key: "authPasswordSource",
+                  argName: "password",
+                  label: "Password Input",
+                  placeholder: "e.g. password",
+                  defaultUserField: "password",
+                },
+              ]
+            : [
+                {
+                  key: "authOrgIdSource",
+                  argName: "organizationId",
+                  label: "Target Organization ID",
+                  placeholder: "e.g. organizationId, orgId",
+                  defaultUserField: "organizationId",
+                },
+              ];
+
+        const handleAutoMapAuthInputs = () => {
+          const updates: Partial<typeof draft> = {};
+          fieldSpecs.forEach((spec) => {
+            updates[spec.key] = autoMatchFieldSource(spec.argName, mappingCtx, {
+              priorSteps,
+              incomingPaths,
+              itemPropSuggestions,
+              fallbackKind: "state_var",
+            });
+          });
+          onChange({ ...draft, ...updates });
+        };
+
+        return (
+          <div className="space-y-2.5 p-3 rounded-lg border border-border/60 bg-muted/20">
+            <div className="flex items-center justify-between">
+              <Label className="text-[10.5px] font-medium text-foreground">
+                Input Argument Mapping
+              </Label>
+              <button
+                type="button"
+                onClick={handleAutoMapAuthInputs}
+                className="flex items-center gap-1 px-1.5 py-0.5 text-[9.5px] font-medium rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/25 border border-indigo-500/30 transition-colors cursor-pointer select-none"
+                title="Automatically map auth parameters to matching page state, store fields, form inputs, or params"
+              >
+                <Sparkles size={10} />
+                <span>Auto-map</span>
+              </button>
             </div>
-          )}
 
-          <div className="space-y-1">
-            <Label className="text-[10.5px] text-muted-foreground">Email Input Field</Label>
-            <Input
-              value={
-                draft.authEmailSource?.kind === "user_input"
-                  ? draft.authEmailSource.fieldName
-                  : "email"
-              }
-              onChange={(e) =>
-                onChange({
-                  ...draft,
-                  authEmailSource: { kind: "user_input", fieldName: e.target.value },
-                })
-              }
-              placeholder="email"
-              className="h-7 text-xs bg-background font-mono"
-            />
+            <div className="space-y-2">
+              {fieldSpecs.map((spec) => {
+                const currentSource: FrontendFieldSource = draft[spec.key] || {
+                  kind: "state_var",
+                  sourceType: "local",
+                  stateKey: spec.defaultUserField,
+                };
+                return (
+                  <div
+                    key={spec.key}
+                    className="p-2 rounded-md border border-border/50 bg-background/60 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                          {spec.argName}
+                        </span>
+                        <span className="text-[10px] text-muted-foreground">
+                          ({spec.label})
+                        </span>
+                      </div>
+                      <span className="text-[9.5px] font-mono text-muted-foreground/80 truncate max-w-[140px]">
+                        {formatFieldSourceSummary(currentSource)}
+                      </span>
+                    </div>
+
+                    <FrontendFieldSourceInput
+                      source={currentSource}
+                      onChange={(nextSource) =>
+                        onChange({
+                          ...draft,
+                          [spec.key]: nextSource,
+                        })
+                      }
+                      allNodes={allNodes}
+                      allSteps={allSteps}
+                      stepIndex={stepIndex}
+                      endpoints={endpoints}
+                      webPageNodeId={webPageNodeId}
+                      incomingPaths={incomingPaths}
+                      isItemScoped={isItemScoped}
+                      itemKeyField={itemKeyField}
+                      itemSourceStateName={itemSourceStateName}
+                      itemPropSuggestions={itemPropSuggestions}
+                      defaultFieldName={spec.defaultUserField}
+                      userInputPlaceholder={spec.placeholder}
+                      literalPlaceholder={`Static ${spec.argName}...`}
+                      mappingContext={mappingCtx}
+                      compact
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            {(operation === "signInEmail" || operation === "signUpEmail") && (
+              <div className="space-y-1 pt-1 border-t border-border/40">
+                <Label className="text-[10px] text-muted-foreground">
+                  Optional Post-Auth Callback URL
+                </Label>
+                <ActionFlowCombobox
+                  value={draft.authCallbackUrl ?? ""}
+                  onChange={(val) =>
+                    onChange({
+                      ...draft,
+                      authCallbackUrl: val || undefined,
+                    })
+                  }
+                  placeholder="(optional, e.g. /dashboard)"
+                  headerLabel="Configured Page Routes"
+                  options={mappingCtx.pageRouteOptions}
+                  className="h-6 text-[11px]"
+                />
+              </div>
+            )}
           </div>
-
-          <div className="space-y-1">
-            <Label className="text-[10.5px] text-muted-foreground">Password Input Field</Label>
-            <Input
-              value={
-                draft.authPasswordSource?.kind === "user_input"
-                  ? draft.authPasswordSource.fieldName
-                  : "password"
-              }
-              onChange={(e) =>
-                onChange({
-                  ...draft,
-                  authPasswordSource: { kind: "user_input", fieldName: e.target.value },
-                })
-              }
-              placeholder="password"
-              type="text"
-              className="h-7 text-xs bg-background font-mono"
-            />
-          </div>
-        </div>
-      )}
-
-      {(operation === "setActiveOrg" || operation === "leaveOrg") && (
-        <div className="space-y-2 p-3 rounded-lg border border-border/60 bg-muted/20">
-          <Label className="text-[10.5px] text-muted-foreground">Target Organization ID Field</Label>
-          <Input
-            value={
-              draft.authOrgIdSource?.kind === "user_input"
-                ? draft.authOrgIdSource.fieldName
-                : "organizationId"
-            }
-            onChange={(e) =>
-              onChange({
-                ...draft,
-                authOrgIdSource: { kind: "user_input", fieldName: e.target.value },
-              })
-            }
-            placeholder="organizationId"
-            className="h-7 text-xs bg-background font-mono"
-          />
-        </div>
-      )}
+        );
+      })()}
 
       {operation === "getSession" && (
         <div className="p-3 rounded-lg border border-border/60 bg-muted/20 space-y-1 text-[11px]">

@@ -1,8 +1,7 @@
 import React from "react";
-import { HardDrive, ShieldCheck, Clock, KeyRound, Sparkles, ArrowRight } from "lucide-react";
+import { HardDrive, ShieldCheck } from "lucide-react";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
-import { Badge } from "@workspace/ui/components/badge";
 import {
   Select,
   SelectContent,
@@ -12,8 +11,8 @@ import {
 } from "@workspace/ui/components/select";
 import type { BrowserStorageStepProps } from "./types";
 import type { FrontendFieldSource, BrowserStorageKey } from "@workspace/canvas";
-import { ResponseFieldPicker } from "./ResponseFieldPicker";
-import { ActionFlowCombobox } from "./ActionFlowCombobox";
+import { FrontendFieldSourceInput } from "./FrontendFieldSourceInput";
+import { extractPageMappingContext } from "./fieldSourceUtils";
 
 export const BrowserStorageStep: React.FC<BrowserStorageStepProps> = ({
   draft,
@@ -22,9 +21,13 @@ export const BrowserStorageStep: React.FC<BrowserStorageStepProps> = ({
   allNodes = [],
   endpoints = [],
   webPageNodeId,
+  incomingPaths,
+  isItemScoped,
+  itemKeyField,
+  itemSourceStateName,
+  itemPropSuggestions,
   onChange,
 }) => {
-  const priorSteps = allSteps.slice(0, stepIndex);
   const browserStorageNodes = allNodes.filter((n) => n.type === "browser_storage");
 
   // Selected browser storage node
@@ -41,49 +44,10 @@ export const BrowserStorageStep: React.FC<BrowserStorageStepProps> = ({
     value: "",
   };
 
-  const currentPageNode = React.useMemo(
-    () => allNodes.find((n) => n.id === webPageNodeId),
+  const mappingCtx = React.useMemo(
+    () => extractPageMappingContext(allNodes, webPageNodeId),
     [allNodes, webPageNodeId],
   );
-
-  const routeParamSuggestions = React.useMemo(() => {
-    const params = currentPageNode?.data?.pathParams || [];
-    return params.map((p) => ({
-      value: p.name,
-      label: p.name,
-      type: p.type || "string",
-    }));
-  }, [currentPageNode?.data?.pathParams]);
-
-  const queryParamSuggestions = React.useMemo(() => {
-    const queries = currentPageNode?.data?.queryParams || [];
-    return queries.map((q) => ({
-      value: q.name,
-      label: q.name,
-      type: q.type || "string",
-    }));
-  }, [currentPageNode?.data?.queryParams]);
-
-  const stateStores = allNodes.filter((n) => n.type === "state_store");
-  const allStateVarOptions = React.useMemo(() => {
-    return stateStores.flatMap((s) =>
-      (s.data?.fields || []).map((f) => ({
-        value: f.name,
-        label: `${s.data?.label || s.data?.storeName || "Store"}.${f.name}`,
-        type: f.type || "string",
-      })),
-    );
-  }, [stateStores]);
-
-  const targetPriorStep = React.useMemo(() => {
-    if (valueSource.kind !== "prev_response") return undefined;
-    return priorSteps.find((s) => s.id === valueSource.stepId);
-  }, [priorSteps, valueSource]);
-
-  const targetEndpoint = React.useMemo(() => {
-    if (!targetPriorStep || targetPriorStep.type !== "api_call") return undefined;
-    return endpoints.find((e) => e.id === targetPriorStep.endpointId);
-  }, [targetPriorStep, endpoints]);
 
   return (
     <div className="space-y-3 font-sans">
@@ -225,167 +189,28 @@ export const BrowserStorageStep: React.FC<BrowserStorageStepProps> = ({
 
       {/* Value Source (Only needed for set and append) */}
       {(operation === "set" || operation === "append") && (
-        <div className="space-y-2 p-2.5 rounded-lg border border-border/50 bg-muted/20">
-          <div className="space-y-1">
-            <Label className="text-[10px] text-muted-foreground">Value Source</Label>
-            <Select
-              value={valueSource.kind}
-              onValueChange={(
-                val:
-                  | "literal"
-                  | "prev_response"
-                  | "user_input"
-                  | "state_var"
-                  | "route_param"
-                  | "query_param",
-              ) => {
-                let nextSource: FrontendFieldSource;
-                if (val === "literal") {
-                  nextSource = { kind: "literal", value: "" };
-                } else if (val === "prev_response") {
-                  nextSource = {
-                    kind: "prev_response",
-                    stepId: priorSteps[0]?.id || "",
-                    fieldPath: "",
-                  };
-                } else if (val === "user_input") {
-                  nextSource = { kind: "user_input", fieldName: "" };
-                } else if (val === "state_var") {
-                  nextSource = { kind: "state_var", stateKey: "" };
-                } else if (val === "route_param") {
-                  nextSource = {
-                    kind: "route_param",
-                    paramName: routeParamSuggestions[0]?.value || "",
-                  };
-                } else {
-                  nextSource = {
-                    kind: "query_param",
-                    paramName: queryParamSuggestions[0]?.value || "",
-                  };
-                }
-                onChange({ ...draft, storageValueSource: nextSource });
-              }}
-            >
-              <SelectTrigger className="h-7 text-xs bg-background">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="literal">Static Literal / Constant</SelectItem>
-                {priorSteps.length > 0 && (
-                  <SelectItem value="prev_response">Prior Step Response (e.g. res.token)</SelectItem>
-                )}
-                <SelectItem value="user_input">User Form Input</SelectItem>
-                <SelectItem value="state_var">State Store Variable</SelectItem>
-                {routeParamSuggestions.length > 0 && (
-                  <SelectItem value="route_param">Route Parameter</SelectItem>
-                )}
-                {queryParamSuggestions.length > 0 && (
-                  <SelectItem value="query_param">Query Parameter</SelectItem>
-                )}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Literal Input */}
-          {valueSource.kind === "literal" && (
-            <div className="space-y-1">
-              <Label className="text-[10px] text-muted-foreground">Static Value</Label>
-              <Input
-                value={valueSource.value}
-                onChange={(e) =>
-                  onChange({
-                    ...draft,
-                    storageValueSource: { kind: "literal", value: e.target.value },
-                  })
-                }
-                placeholder="Value to write..."
-                className="h-7 text-xs font-mono"
-              />
-            </div>
-          )}
-
-          {/* User Form Input */}
-          {valueSource.kind === "user_input" && (
-            <div className="space-y-1">
-              <Label className="text-[10px] text-muted-foreground">Form Field Name</Label>
-              <Input
-                value={valueSource.fieldName}
-                onChange={(e) =>
-                  onChange({
-                    ...draft,
-                    storageValueSource: { kind: "user_input", fieldName: e.target.value },
-                  })
-                }
-                placeholder="e.g. email, token, rememberMe"
-                className="h-7 text-xs font-mono"
-              />
-            </div>
-          )}
-
-          {/* Prior API Response Field Picker */}
-          {valueSource.kind === "prev_response" && (
-            <div className="space-y-2">
-              <div className="space-y-1">
-                <Label className="text-[10px] text-muted-foreground">Source Step</Label>
-                <Select
-                  value={valueSource.stepId}
-                  onValueChange={(val) =>
-                    onChange({
-                      ...draft,
-                      storageValueSource: { ...valueSource, stepId: val },
-                    })
-                  }
-                >
-                  <SelectTrigger className="h-7 text-xs bg-background">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {priorSteps.map((s, idx) => (
-                      <SelectItem key={s.id} value={s.id}>
-                        Step {idx + 1}: {s.name || s.type}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1">
-                <Label className="text-[10px] text-muted-foreground">Field Path</Label>
-                <ResponseFieldPicker
-                  value={valueSource.fieldPath}
-                  onChange={(val) =>
-                    onChange({
-                      ...draft,
-                      storageValueSource: { ...valueSource, fieldPath: val },
-                    })
-                  }
-                  step={targetPriorStep}
-                  allNodes={allNodes}
-                  endpoints={endpoints}
-                  endpoint={targetEndpoint}
-                  placeholder="e.g. token, data.id, session.user.id"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* State Variable Combobox */}
-          {valueSource.kind === "state_var" && (
-            <div className="space-y-1">
-              <Label className="text-[10px] text-muted-foreground">State Variable</Label>
-              <ActionFlowCombobox
-                value={valueSource.stateKey}
-                onChange={(val) =>
-                  onChange({
-                    ...draft,
-                    storageValueSource: { kind: "state_var", stateKey: val },
-                  })
-                }
-                placeholder="Select state variable..."
-                options={allStateVarOptions}
-              />
-            </div>
-          )}
+        <div className="space-y-1.5 p-2.5 rounded-lg border border-border/50 bg-muted/20">
+          <Label className="text-[10px] text-muted-foreground">Value Source</Label>
+          <FrontendFieldSourceInput
+            source={valueSource}
+            onChange={(nextSource) =>
+              onChange({ ...draft, storageValueSource: nextSource })
+            }
+            allNodes={allNodes}
+            allSteps={allSteps}
+            stepIndex={stepIndex}
+            endpoints={endpoints}
+            webPageNodeId={webPageNodeId}
+            incomingPaths={incomingPaths}
+            isItemScoped={isItemScoped}
+            itemKeyField={itemKeyField}
+            itemSourceStateName={itemSourceStateName}
+            itemPropSuggestions={itemPropSuggestions}
+            defaultFieldName={currentKey}
+            literalPlaceholder="Value to write..."
+            userInputPlaceholder="e.g. email, token, rememberMe"
+            mappingContext={mappingCtx}
+          />
         </div>
       )}
     </div>
