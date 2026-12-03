@@ -3,7 +3,7 @@ import { BackendNode, BackendEdge, BackendNodeData } from "@/types/canvas";
 import { RedirectsConfig, WebAppZone, arePageRoutesEqual } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { MissingAuthPage } from "./types";
-import { buildAuthPageTemplate } from "./authPageTemplates";
+import { AuthPageTemplateResult, buildAuthPageTemplate } from "./authPageTemplates";
 
 interface UseAuthPageCreationProps {
   allNodes: BackendNode[];
@@ -65,6 +65,92 @@ export function useAuthPageCreation({
     (e) => targetWebApp && (e.source === targetWebApp.id || e.target === targetWebApp.id),
   ).length;
 
+  const instantiateAuthPageNodes = (params: {
+    newPageId: string;
+    cleanPath: string;
+    zoneHandleId: string;
+    template: AuthPageTemplateResult;
+    position: { x: number; y: number };
+  }): BackendNode[] => {
+    const { newPageId, cleanPath, zoneHandleId, template, position } = params;
+    const createdNodes: BackendNode[] = [];
+
+    if (template.stateStore) {
+      const storeNode: BackendNode = {
+        id: template.stateStore.id,
+        type: "state_store",
+        fractionalIndex: "a0",
+        position: {
+          x: position.x - 360,
+          y: position.y,
+        },
+        data: {
+          label: template.stateStore.label,
+          storeName: template.stateStore.storeName,
+          ...(targetWebApp?.id ? { targetWebAppId: targetWebApp.id } : {}),
+          description: template.stateStore.description,
+          fields: template.stateStore.fields,
+          actions: template.stateStore.actions,
+        },
+      };
+      addNode(storeNode);
+      createdNodes.push(storeNode);
+    }
+
+    const newPageNode: BackendNode = {
+      id: newPageId,
+      type: "webPage",
+      fractionalIndex: "a0",
+      position,
+      data: {
+        label: template.pageLabel,
+        path: cleanPath,
+        appSlug: targetWebApp?.data?.appSlug || "web-app",
+        description: template.description,
+        useZoneDefault: true,
+        ...(template.isAuthPage ? { isAuthPage: true } : {}),
+        ...(template.unmountCleanup ? { unmountCleanup: template.unmountCleanup } : {}),
+        sections: template.sections,
+      },
+    };
+
+    addNode(newPageNode);
+    createdNodes.push(newPageNode);
+
+    if (targetWebApp) {
+      const newEdgeId = `edge-${targetWebApp.id}-${zoneHandleId}-${newPageId}-page-in`;
+      addEdge({
+        id: newEdgeId,
+        source: targetWebApp.id,
+        sourceHandle: zoneHandleId,
+        target: newPageId,
+        targetHandle: "page-in",
+        type: "connection",
+      });
+    }
+
+    (template.sections || []).forEach((sec) => {
+      (sec.stateObjects || []).forEach((st) => {
+        if (!st.storeId || !st.fieldId) return;
+        addEdge({
+          id: `edge-state-${st.storeId}-${st.fieldId}-${newPageId}-${sec.id}-${st.id}`,
+          source: st.storeId,
+          target: newPageId,
+          sourceHandle: `store-field-out-${st.fieldId}`,
+          targetHandle: `section-state-in-${sec.id}-${st.id}`,
+          type: "connection",
+          data: {
+            isStateSubscription: true,
+            storeName: st.storeName,
+            fieldName: st.name,
+          },
+        });
+      });
+    });
+
+    return createdNodes;
+  };
+
   // Helper to create a single WebPageNode on demand
   const handleCreateWebPageNode = (
     targetRoute: string,
@@ -125,40 +211,19 @@ export function useAuthPageCreation({
       pageKey,
       redirects,
       authNodeData: authNode?.data,
+      existingNodes: allNodes,
     });
 
-    const newPageNode: BackendNode = {
-      id: newPageId,
-      type: "webPage",
-      fractionalIndex: "a0",
+    instantiateAuthPageNodes({
+      newPageId,
+      cleanPath,
+      zoneHandleId,
+      template,
       position: {
         x: baseX + 380,
         y: baseY + (connectedEdgesCount + 1) * 150,
       },
-      data: {
-        label: template.pageLabel,
-        path: cleanPath,
-        appSlug: targetWebApp?.data?.appSlug || "web-app",
-        description: template.description,
-        useZoneDefault: true,
-        ...(template.isAuthPage ? { isAuthPage: true } : {}),
-        sections: template.sections,
-      },
-    };
-
-    addNode(newPageNode);
-
-    if (targetWebApp) {
-      const newEdgeId = `edge-${targetWebApp.id}-${zoneHandleId}-${newPageId}-page-in`;
-      addEdge({
-        id: newEdgeId,
-        source: targetWebApp.id,
-        sourceHandle: zoneHandleId,
-        target: newPageId,
-        targetHandle: "page-in",
-        type: "connection",
-      });
-    }
+    });
 
     if (fieldPrefix) {
       updateData({
@@ -240,6 +305,7 @@ export function useAuthPageCreation({
   const handleCreateAllMissingAuthPages = () => {
     const updatedRedirects = { ...redirects };
     const createdLabels: string[] = [];
+    const createdNodes: BackendNode[] = [];
     let currentOffset = connectedEdgesCount;
 
     missingPages.forEach((item) => {
@@ -282,6 +348,7 @@ export function useAuthPageCreation({
         pageKey: item.key,
         redirects,
         authNodeData: authNode?.data,
+        existingNodes: [...allNodes, ...createdNodes],
       });
 
       if (item.key === "signIn") {
@@ -295,38 +362,17 @@ export function useAuthPageCreation({
         updatedRedirects.signInRedirectNodeId = newPageId;
       }
 
-      const newPageNode: BackendNode = {
-        id: newPageId,
-        type: "webPage",
-        fractionalIndex: "a0",
+      const nodesForPage = instantiateAuthPageNodes({
+        newPageId,
+        cleanPath,
+        zoneHandleId,
+        template,
         position: {
           x: baseX + 380,
           y: baseY + (currentOffset + 1) * 150,
         },
-        data: {
-          label: template.pageLabel,
-          path: cleanPath,
-          appSlug: targetWebApp?.data?.appSlug || "web-app",
-          description: template.description,
-          useZoneDefault: true,
-          ...(template.isAuthPage ? { isAuthPage: true } : {}),
-          sections: template.sections,
-        },
-      };
-
-      addNode(newPageNode);
-
-      if (targetWebApp) {
-        const newEdgeId = `edge-${targetWebApp.id}-${zoneHandleId}-${newPageId}-page-in`;
-        addEdge({
-          id: newEdgeId,
-          source: targetWebApp.id,
-          sourceHandle: zoneHandleId,
-          target: newPageId,
-          targetHandle: "page-in",
-          type: "connection",
-        });
-      }
+      });
+      createdNodes.push(...nodesForPage);
 
       createdLabels.push(template.pageLabel);
       currentOffset++;
