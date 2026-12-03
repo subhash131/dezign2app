@@ -33,6 +33,7 @@ function classifyToolCategory(toolName: string): ToolCategory {
     return "gateway";
   }
   if (
+    toolName === "configure_auth" ||
     toolName === "upsert_auth_node" ||
     toolName === "upsert_payments_node" ||
     toolName === "upsert_email_node"
@@ -192,10 +193,50 @@ export function isPlanApprovalPrompt(content: string): boolean {
   const normalized = content.toLowerCase();
   return (
     normalized.includes("approve or say what to change") ||
+    normalized.includes("approve this plan") ||
+    normalized.includes("approve to build") ||
+    normalized.includes("approve to proceed") ||
+    normalized.includes("approve and proceed") ||
     normalized.includes("proceed to stage") ||
     normalized.includes("confirm before proceeding") ||
     normalized.includes("let me know if you'd like any changes") ||
+    normalized.includes("say what to change") ||
     normalized.includes("ready for me to build") ||
     normalized.includes("review before final wiring")
   );
+}
+
+/**
+ * Determines whether the "Approve Design & Build / Revise" action chips belong
+ * on a specific assistant message — preventing them from showing on greetings,
+ * general Q&A, or error messages even when the project's planStatus is "proposed".
+ */
+export function shouldShowPlanActionChips(params: {
+  content: string;
+  planStatus: string;
+  isReqConfirmed: boolean;
+  hasTools: boolean;
+}): boolean {
+  const { content, planStatus, isReqConfirmed, hasTools } = params;
+  if (!isReqConfirmed || isDiscoveryPrompt(content) || isConfirmedDiscoveryPrompt(content)) {
+    return false;
+  }
+  if (/sorry, i encountered an error|api request failed/i.test(content)) {
+    return false;
+  }
+  if (isPlanApprovalPrompt(content)) {
+    return true;
+  }
+  if ((planStatus === "schema_built" || planStatus === "nodes_built") && hasTools) {
+    return true;
+  }
+  if (planStatus === "proposed") {
+    const normalized = content.toLowerCase();
+    return (
+      normalized.includes("**architecture**") ||
+      normalized.includes("**schemaview") ||
+      normalized.includes("**graphview")
+    );
+  }
+  return false;
 }

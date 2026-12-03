@@ -18,7 +18,7 @@ const deliverResponseFallbackTool = tool(
   },
 );
 
-function stripToolLogNoise(raw: unknown): string {
+function stripToolLogNoise(raw: BaseMessage["content"]): string {
   const text = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
   return text
     .replace(/<!--\s*(DISCOVERY_CARD|CONFIRMED_DISCOVERY)\s*-->/g, "")
@@ -36,10 +36,14 @@ export const sanitizeMessages = (messages: BaseMessage[]) => {
   return messages
     .filter((m) => m.type !== "tool")
     .map((m) => {
-      if (m.type === "ai") {
+      if (m instanceof AIMessage || m.type === "ai") {
         const cleaned = stripToolLogNoise(m.content);
+        const hasToolCalls =
+          "tool_calls" in m &&
+          Array.isArray(m.tool_calls) &&
+          m.tool_calls.length > 0;
         if (
-          ((m as AIMessage).tool_calls && (m as AIMessage).tool_calls!.length > 0) ||
+          hasToolCalls ||
           cleaned !== (typeof m.content === "string" ? m.content : "")
         ) {
           return new AIMessage(cleaned || "(System design updated)");
@@ -57,9 +61,9 @@ export async function invokeTextOnlyLLM(
   llm: SupportedChatModel,
   messages: BaseMessage[],
   config?: RunnableConfig,
-): Promise<AIMessage> {
+): Promise<BaseMessage> {
   try {
-    return (await llm.invoke(messages, config)) as AIMessage;
+    return await llm.invoke(messages, config);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (!TOOL_CHOICE_NONE_ERROR_RE.test(msg)) {
@@ -72,7 +76,7 @@ export async function invokeTextOnlyLLM(
     );
     const cleanedHistory = sanitizeMessages(messages);
     try {
-      return (await llm.invoke([plainReminder, ...cleanedHistory], config)) as AIMessage;
+      return await llm.invoke([plainReminder, ...cleanedHistory], config);
     } catch (retryErr) {
       const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
       if (!TOOL_CHOICE_NONE_ERROR_RE.test(retryMsg) || !llm.bindTools) {
@@ -82,10 +86,10 @@ export async function invokeTextOnlyLLM(
       // Retry 2: bind a single `deliver_response` sink tool without streaming callbacks
       // so `deliver_response` chunks aren't leaked as canvas tool_call logs.
       const fallbackModel = llm.bindTools([deliverResponseFallbackTool]);
-      const toolRes = (await fallbackModel.invoke([
+      const toolRes = await fallbackModel.invoke([
         plainReminder,
         ...cleanedHistory,
-      ])) as AIMessage;
+      ]);
       const firstCall = toolRes.tool_calls?.[0];
       if (firstCall && firstCall.args && typeof firstCall.args.content === "string") {
         return new AIMessage(firstCall.args.content);

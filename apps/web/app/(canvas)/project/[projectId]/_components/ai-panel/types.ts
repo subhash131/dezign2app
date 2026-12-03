@@ -9,7 +9,7 @@ export interface AiPanelProps {
 }
 
 export interface Message {
-  id?: string;
+  id?: Id<"project_chat_messages">;
   role: "user" | "assistant";
   content: string;
   isStreaming?: boolean;

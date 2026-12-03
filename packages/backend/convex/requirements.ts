@@ -122,6 +122,31 @@ export const upsertPlan = mutation({
   },
 });
 
+export const clearPlan = mutation({
+  args: {
+    projectId: v.string(),
+    phase: v.optional(v.number()),
+  },
+  handler: async (ctx, { projectId, phase }) => {
+    await assertActiveSubscriptionForProject(
+      ctx,
+      projectId as Id<"projects">,
+    );
+
+    const targetPhase = normalizePhase(phase);
+    const docs = await ctx.db
+      .query("projectPlans")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect();
+
+    for (const doc of docs) {
+      if (normalizePhase(doc.phase) === targetPhase) {
+        await ctx.db.delete(doc._id);
+      }
+    }
+  },
+});
+
 export const listPhases = query({
   args: { projectId: v.string() },
   handler: async (ctx, { projectId }) => {

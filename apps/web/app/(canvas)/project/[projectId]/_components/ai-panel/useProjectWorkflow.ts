@@ -39,6 +39,7 @@ export function useProjectWorkflow({ projectId }: UseProjectWorkflowOptions) {
 
   const upsertRequirementsMutation = useMutation(api.requirements.upsert);
   const upsertPlanMutation = useMutation(api.requirements.upsertPlan);
+  const clearPlanMutation = useMutation(api.requirements.clearPlan);
   const createPhaseMutation = useMutation(api.requirements.createPhase);
   const renamePhaseMutation = useMutation(api.requirements.renamePhase);
 
@@ -246,6 +247,25 @@ export function useProjectWorkflow({ projectId }: UseProjectWorkflowOptions) {
     ],
   );
 
+  const clearPlan = useCallback(async (): Promise<boolean> => {
+    if (!projectId) return false;
+    setIsSavingSpecs(true);
+    try {
+      await clearPlanMutation({
+        projectId,
+        phase: activePhase,
+      });
+      toast.success(`Cleared Phase ${activePhase} architecture design`);
+      return true;
+    } catch (err) {
+      console.error("[useProjectWorkflow] Failed to clear design plan:", err);
+      toast.error("Failed to delete design plan");
+      return false;
+    } finally {
+      setIsSavingSpecs(false);
+    }
+  }, [projectId, activePhase, clearPlanMutation]);
+
   return {
     activeTab,
     setActiveTab,
@@ -262,5 +282,6 @@ export function useProjectWorkflow({ projectId }: UseProjectWorkflowOptions) {
     isSavingSpecs,
     saveRequirements,
     savePlan,
+    clearPlan,
   };
 }

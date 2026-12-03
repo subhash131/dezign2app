@@ -46,6 +46,7 @@ Return the FULL updated requirements as JSON only:
 { "functional": string[], "nonFunctional": string[], "assumptions": string[] }
 Keep "functional" focused on user-facing pages/screens, external clients, and inbound webhook consumers (NOT backend servers, databases, or caches):
 - Page format: "[Page /route | Page Name | public OR one or more '+'-joined gates: private + role-gated: role1, role2 + org-gated: owner, member + payment-gated: pro] Should be able to <what users do on this page>"
+  (Ignore empty template placeholder lines like "(add private pages here)" / "(add public pages here)", and convert grouped \`private (logged in)\` / \`public\` items + numbered \`Auth Redirects\` cleanly.)
 - External client format (CLI, SDK, desktop, browser extension, IoT, etc.): "[Client cli|sdk|desktop|extension|iot|other | Client Name] <capability>"
 - Webhook consumer format (inbound events from Stripe, GitHub, Slack, etc.): "[Webhook stripe|github|slack|sendgrid|twilio|shopify|linear|custom | Consumer Name] event1, event2"
 Put scale, user count, latency, concurrency, realtime targets, zone protection mode (\`middleware\` vs \`server-guard\`), BetterAuth v1.6 config (email/password, OAuth providers, magicLink/passkey, global RBAC roles, multi-tenant \`organization\` + org roles), and Creem paid subscriptions in "nonFunctional".
@@ -122,9 +123,10 @@ Even if the user's message is terse, vague, or rude, stay calm, skip filler, and
 1. **App Security Posture**: Ask whether they want a **Public / Unsecured** app (defaults to \`/\` + \`/not-found\`) OR a **Protected / Hybrid** app.
 2. **Pages & Access Matrix**: Note that \`/\` (landing) and \`/not-found\` are included by default (plus BetterAuth auth pages \`/login\`, \`/register\`, and redirect targets like \`/dashboard\`, \`/unauthorized\`, \`/pricing\` when protected). Ask for their custom **public pages** and **protected pages** (\`private\`, \`role-gated\`, \`org-gated\`, or \`payment-gated\`) and zone guard mode (\`middleware\` vs \`server-guard\`).
 3. **Authentication Implementation (BetterAuth v1.6 only)**: Explicitly tell them we currently support **BetterAuth (v1.6)** and list the configurable options to pick from if the app is protected:
-   - Sign-in methods: Email & Password (with optional email verification), OAuth (e.g. Google, GitHub), Magic Link, Passkey
+   - Sign-in methods: Email & Password (with optional email verification), OAuth (e.g. Google, GitHub), Magic Link, Passkey, Two-Factor (2FA)
    - Global RBAC roles (e.g. \`user\`, \`admin\`)
    - Organizations / Multi-tenancy (\`organization.enabled\`, org-level roles like \`owner\`, \`admin\`, \`member\`, teams/invitations)
+   - Auth Redirect Routing: Sign-In (\`/login\`), Sign-Up (\`/register\`), **Sign-In Success** (\`/dashboard\`), **Sign-Up Success** (\`/onboarding\`), **Sign-Out** (\`/\` or \`/login\`), **403 Unauthorized** (\`/unauthorized\`), **Pricing** (\`/pricing\`), and OAuth callback base (\`/api/auth/callback\`).
 4. **Core Purpose / Data (optional quick note)**: Briefly ask what main domain data or AI workflow (if any) the app handles, and mention they can reply **"use defaults"** if they want a standard protected setup.
 
 Keep it scannable (bulleted, under 180 words). Reply in plain markdown text only.`,
@@ -217,7 +219,7 @@ CONTENT — cover only what applies, each as terse bullets mapped 1-to-1 to Dezi
 - **GraphView Cluster 1 — WebApp, Pages & Security**:
   - \`webApp\`: Next.js v16 app, routing/security \`zones\` (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, \`payment-gated\`) + \`protectionMode\` (\`middleware\` or \`server-guard\`) + redirect targets (e.g. \`/login\`).
   - \`webPage\` & Client State: routes per zone (plus zone \`layout\`s), Zustand \`state_store\`, \`browser_storage\`, and interactive page actions.
-  - \`auth\` (when protected): **BetterAuth v1.6** — providers (email/password, OAuth, magicLink, passkey), global \`rbac\` roles, \`organization\` config (enabled, org-level roles, teams), \`serviceAuthStrategy\`.
+  - \`auth\` (when protected): **BetterAuth v1.6** — providers (email/password, OAuth, magicLink, passkey, twoFactor), global \`rbac\` roles, \`organization\` config (enabled, org-level roles, teams), \`serviceAuthStrategy\`, and redirect routing (\`signInPageUrl\`, \`signUpPageUrl\`, \`signInRedirectUrl\`, \`signUpRedirectUrl\`, \`signOutRedirectUrl\`, \`unauthorizedUrl\`, \`pricingUrl\`, \`callbackUrl\`).
   - \`payments\` (when paid): **Creem** billing mode (\`better_auth_plugin\` vs \`standalone_sdk\`), plans/credits.
 - **GraphView Clusters 2-4 — Services, Pipelines & Transforms**: each Service node, tech stack, 2-4 representative "METHOD /path" endpoints with \`requireAuth\` (default true; explicit false for public) and ownership guards on \`:id\` routes, DB/Redis/Storage refs, and reusable Transformers.
 - **Messaging & External APIs** (only if needed): Kafka topics + event payloads; external 3rd-party HTTP API calls; inbound webhook verification/handlers and API-key/token endpoints for external clients.

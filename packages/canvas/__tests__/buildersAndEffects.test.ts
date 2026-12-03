@@ -27,6 +27,7 @@ import {
   buildVectorDbRefData,
   buildWebAppData,
   buildWebPageData,
+  planBetterAuthSchemaTables,
   planWebAppAndPagesBundle,
   databaseDataSchema,
   dbRefDataSchema,
@@ -825,10 +826,45 @@ describe("@workspace/canvas builders & effects", () => {
     );
     const privateZone = hybridBundle.webAppData.zones.find((z) => z.id === "private");
     expect(privateZone?.protectionMode).toBe("server-guard");
-    // Auto-adds /not-found, /login, and /register so default & auth redirects never dangle
+    // Auto-adds /not-found, /login, /register, and /unauthorized for role/org zones
     expect(hybridBundle.pages.some((p) => !p.data.isLayout && p.data.route === "/not-found")).toBe(true);
     expect(hybridBundle.pages.some((p) => !p.data.isLayout && p.data.route === "/login")).toBe(true);
     expect(hybridBundle.pages.some((p) => !p.data.isLayout && p.data.route === "/register")).toBe(true);
+    expect(hybridBundle.pages.some((p) => !p.data.isLayout && p.data.route === "/unauthorized")).toBe(true);
     expect(hybridBundle.pages.some((p) => p.data.isLayout && p.zoneId === "private")).toBe(true);
+  });
+
+  it("plans canonical BetterAuth SchemaView tables, indexes, and FKs for Postgres and SQLite", () => {
+    const pgPlan = planBetterAuthSchemaTables({
+      databaseId: "db-pg",
+      dbEngine: "postgres",
+      isOrgEnabled: true,
+      teamsEnabled: true,
+      enabledPlugins: ["bearer", "jwt", "organization", "admin", "passkey", "twoFactor"],
+      providers: { passkey: true },
+    });
+
+    expect(pgPlan.tableMappings.userEntityId).toBeDefined();
+    expect(pgPlan.tableMappings.orgEntityId).toBeDefined();
+    expect(pgPlan.tableMappings.teamEntityId).toBeDefined();
+    expect(pgPlan.tableMappings.passkeyEntityId).toBeDefined();
+    expect(pgPlan.tableMappings.twoFactorEntityId).toBeDefined();
+    expect(pgPlan.tableMappings.jwksEntityId).toBeDefined();
+
+    const pgUser = pgPlan.entities.find((e) => e.tableName === "user");
+    expect(pgUser?.columns.find((c) => c.name === "id")?.type).toBe("UUID");
+    expect(pgUser?.indexes.length).toBeGreaterThan(0);
+    expect(pgPlan.foreignKeys.some((fk) => fk.targetTable === "session" && fk.sourceTable === "user")).toBe(true);
+    expect(pgPlan.foreignKeys.some((fk) => fk.targetTable === "member" && fk.sourceTable === "organization")).toBe(true);
+
+    const sqlitePlan = planBetterAuthSchemaTables({
+      databaseId: "db-sqlite",
+      dbEngine: "sqlite",
+      isOrgEnabled: false,
+      enabledPlugins: ["bearer"],
+    });
+    const sqliteUser = sqlitePlan.entities.find((e) => e.tableName === "user");
+    expect(sqliteUser?.columns.find((c) => c.name === "id")?.type).toBe("TEXT");
+    expect(sqlitePlan.tableMappings.orgEntityId).toBeUndefined();
   });
 });

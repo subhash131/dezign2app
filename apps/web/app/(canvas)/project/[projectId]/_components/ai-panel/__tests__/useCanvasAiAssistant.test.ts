@@ -8,6 +8,7 @@ import {
   isDiscoveryPrompt,
   isPlanApprovalPrompt,
   parseAssistantMessageSegments,
+  shouldShowPlanActionChips,
 } from "../aiMessageUtils";
 import {
   extractPageSpecsFromCanvasNodes,
@@ -16,6 +17,7 @@ import {
   serializeRequirementsModel,
   togglePageAccessLevel,
 } from "../requirementsUtils";
+import { parseDesignDoc, serializeDesignDoc } from "../designDocUtils";
 
 describe("serializeBackendCanvasForAI", () => {
   it("serializes modern Cluster 1-5 GraphView nodes, handles, and normalized endpoints", () => {
@@ -198,6 +200,26 @@ describe("aiMessageUtils", () => {
     expect(isDiscoveryPrompt(confirmed)).toBe(false);
     expect(isConfirmedDiscoveryPrompt(confirmed)).toBe(true);
     expect(isPlanApprovalPrompt(confirmed)).toBe(false);
+
+    // Greeting / general chat never shows Approve Design & Build chips even if planStatus is "proposed"
+    expect(
+      shouldShowPlanActionChips({
+        content: "Hello! How can I help you design or analyze a system architecture today?",
+        planStatus: "proposed",
+        isReqConfirmed: true,
+        hasTools: false,
+      }),
+    ).toBe(false);
+
+    // Real blueprint or explicit approval prompt does show chips when specs are confirmed
+    expect(
+      shouldShowPlanActionChips({
+        content: "- **Architecture**: Monolith\n- **SchemaView**: Postgres\nApprove to build or say what to change.",
+        planStatus: "proposed",
+        isReqConfirmed: true,
+        hasTools: false,
+      }),
+    ).toBe(true);
   });
 });
 
@@ -541,5 +563,42 @@ describe("requirementsUtils", () => {
       "[Webhook stripe | Billing Events] payment.succeeded, subscription.cancelled",
       "[Webhook github | Repo Sync] push, pull_request",
     ]);
+  });
+});
+
+describe("designDocUtils", () => {
+  it("parses markdown architecture plans into visual sections and round-trips edits/deletions", () => {
+    const markdown = [
+      "**Phase 1 – Simple Chat App Architecture**",
+      "",
+      "**Architecture**",
+      "- Monolith (Next.js v16 + Node.js API) – hybrid protected",
+      "",
+      "**SchemaView (Data Storage & Auth Tables)**",
+      "- PostgreSQL: BetterAuth core tables + chats, messages",
+      "- Redis: pub/sub for real-time messaging",
+      "",
+      "- **GraphView Cluster 1 – WebApp, Pages & Security**:",
+      "  - webApp: Next.js app",
+      "  - Zones: public (/), private (/dashboard)",
+    ].join("\n");
+
+    const parsed = parseDesignDoc(markdown);
+    expect(parsed.title).toBe("Phase 1 – Simple Chat App Architecture");
+    expect(parsed.sections).toHaveLength(3);
+    expect(parsed.sections[0]?.category).toBe("architecture");
+    expect(parsed.sections[1]?.category).toBe("schema");
+    expect(parsed.sections[1]?.itemCount).toBe(2);
+    expect(parsed.sections[2]?.category).toBe("frontend");
+
+    // Delete middle section and serialize
+    const remaining = serializeDesignDoc({
+      ...parsed,
+      sections: parsed.sections.filter((_, idx) => idx !== 1),
+    });
+    expect(remaining).toContain("## Phase 1 – Simple Chat App Architecture");
+    expect(remaining).toContain("### Architecture");
+    expect(remaining).not.toContain("SchemaView");
+    expect(remaining).toContain("### GraphView Cluster 1 – WebApp, Pages & Security");
   });
 });

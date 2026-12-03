@@ -116,6 +116,7 @@ vi.mock("convex/browser", () => {
 
 import {
   allTools,
+  configureAuthTool,
   connectGraphNodesTool,
   designWebAppAndPagesTool,
   inspectCanvasGraphTool,
@@ -569,5 +570,108 @@ describe("system-design-engine modern canvas AI tools", () => {
       (e) => e.source === authId && e.target === webAppId && e.sourceHandle === AUTH_OUT_HANDLE,
     );
     expect(authEdge).toBeDefined();
+  });
+
+  it("configures BetterAuth canonical SchemaView tables, FKs, and links all 8 redirect pages", async () => {
+    const authRes = parseToolResult(
+      await configureAuthTool.invoke(
+        {
+          label: "SaaS Auth",
+          oauthProviders: ["google"],
+          passkey: true,
+          twoFactor: true,
+          rbac: { roles: ["user", "admin"], defaultRole: "user", adminRoles: ["admin"] },
+          organization: { enabled: true, roles: ["owner", "admin", "member"], teams: true },
+          redirects: {
+            signInPageUrl: "/login",
+            signUpPageUrl: "/register",
+            signInRedirectUrl: "/dashboard",
+            signUpRedirectUrl: "/onboarding",
+            signOutRedirectUrl: "/",
+            unauthorizedUrl: "/unauthorized",
+            pricingUrl: "/pricing",
+            callbackUrl: "/api/auth/callback",
+          },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(authRes.ok).toBe(true);
+    const authId = String(authRes.nodeId);
+
+    const entityNames = Array.from(mockStore.nodes.values())
+      .filter((n) => n.type === "entity")
+      .map((n) => (n.data as { tableName?: string }).tableName);
+    expect(entityNames).toEqual(
+      expect.arrayContaining([
+        "user",
+        "session",
+        "account",
+        "verification",
+        "organization",
+        "member",
+        "invitation",
+        "team",
+        "teamMember",
+        "passkey",
+        "twoFactor",
+        "jwks",
+      ]),
+    );
+    const fkEdges = Array.from(mockStore.edges.values()).filter((e) => e.type === "foreign-key");
+    expect(fkEdges.length).toBeGreaterThanOrEqual(4);
+
+    // Build WebApp + pages and verify AuthNode redirects.*NodeId auto-link to created pages
+    const appRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Protected Portal",
+          authNodeId: authId,
+          securityPosture: "hybrid",
+          redirects: {
+            signInPageUrl: "/login",
+            signUpPageUrl: "/register",
+            signInRedirectUrl: "/dashboard",
+            signUpRedirectUrl: "/onboarding",
+            signOutRedirectUrl: "/",
+            unauthorizedUrl: "/unauthorized",
+            pricingUrl: "/pricing",
+          },
+          pages: [
+            { route: "/", label: "Landing", accessType: "public" },
+            { route: "/dashboard", label: "Dashboard", accessType: "private" },
+            { route: "/admin", label: "Admin", accessType: "role-gated", allowedRoles: ["admin"] },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(appRes.ok).toBe(true);
+    const routes = (appRes.pages as Array<{ route?: string; isLayout: boolean }>)
+      .filter((p) => !p.isLayout)
+      .map((p) => p.route);
+    expect(routes).toEqual(
+      expect.arrayContaining([
+        "/",
+        "/not-found",
+        "/login",
+        "/register",
+        "/dashboard",
+        "/onboarding",
+        "/unauthorized",
+        "/pricing",
+        "/admin",
+      ]),
+    );
+
+    const updatedAuth = mockStore.nodes.get(authId)?.data as {
+      redirects?: Record<string, string | undefined>;
+    };
+    expect(updatedAuth.redirects?.signInPageNodeId).toBeDefined();
+    expect(updatedAuth.redirects?.signUpPageNodeId).toBeDefined();
+    expect(updatedAuth.redirects?.signInRedirectNodeId).toBeDefined();
+    expect(updatedAuth.redirects?.signUpRedirectNodeId).toBeDefined();
+    expect(updatedAuth.redirects?.unauthorizedNodeId).toBeDefined();
+    expect(updatedAuth.redirects?.pricingNodeId).toBeDefined();
   });
 });

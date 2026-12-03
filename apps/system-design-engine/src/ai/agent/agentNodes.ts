@@ -29,6 +29,40 @@ import {
 import { invokeTextOnlyLLM, sanitizeMessages } from "./utils";
 import { SupportedChatModel } from "../llmFactory";
 
+interface ParsedZoneInfo {
+  id: string;
+  handleId?: string;
+  accessType: string;
+  redirects?: Record<string, string>;
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readZonesFromData(raw: unknown): ParsedZoneInfo[] {
+  if (!Array.isArray(raw)) return [];
+  const zones: ParsedZoneInfo[] = [];
+  for (const item of raw) {
+    if (!isObjectRecord(item) || typeof item.id !== "string" || typeof item.accessType !== "string") {
+      continue;
+    }
+    const redirects: Record<string, string> = {};
+    if (isObjectRecord(item.rule) && isObjectRecord(item.rule.redirects)) {
+      for (const [k, v] of Object.entries(item.rule.redirects)) {
+        if (typeof v === "string") redirects[k] = v;
+      }
+    }
+    zones.push({
+      id: item.id,
+      handleId: typeof item.handleId === "string" ? item.handleId : undefined,
+      accessType: item.accessType,
+      redirects: Object.keys(redirects).length > 0 ? redirects : undefined,
+    });
+  }
+  return zones;
+}
+
 export function auditCanvasInvariants(
   snapshot: Awaited<ReturnType<typeof fetchCanvasElements>>,
 ): string[] {
@@ -52,13 +86,7 @@ export function auditCanvasInvariants(
 
   // 2. Check WebApp protected zones without AuthNode
   for (const app of nodes.filter((n) => n.type === "webApp")) {
-    const zones =
-      (app.data?.zones as Array<{
-        id: string;
-        handleId?: string;
-        accessType: string;
-        rule?: { redirects?: Record<string, string> };
-      }> | undefined) || [];
+    const zones = readZonesFromData(app.data?.zones);
     const hasProtectedZone = zones.some((z) => z.accessType === "protected");
     const hasAuthEdge = edges.some(
       (e) =>
@@ -86,10 +114,9 @@ export function auditCanvasInvariants(
     );
 
     for (const z of zones) {
-      const redirects = z.rule?.redirects;
-      if (redirects && typeof redirects === "object") {
-        for (const targetRoute of Object.values(redirects)) {
-          if (typeof targetRoute === "string" && targetRoute.startsWith("/")) {
+      if (z.redirects) {
+        for (const targetRoute of Object.values(z.redirects)) {
+          if (targetRoute.startsWith("/")) {
             const exists =
               definedRoutes.has(targetRoute.trim()) ||
               Array.from(definedRoutes).some((def) => {
@@ -123,6 +150,55 @@ export function auditCanvasInvariants(
       if (pageProtected && zone.accessType === "public") {
         warnings.push(
           `Protected WebPage "${page.id}" (${page.data?.route || page.data?.label}) is wired to public zone "${zone.id}"; wire it to a protected zone handle instead.`,
+        );
+      }
+    }
+
+    // 2d. Check BetterAuth RBAC / Organization / Schema table alignment
+    const authEdge = edges.find(
+      (e) =>
+        (e.target === app.id && nodes.find((n) => n.id === e.source)?.type === "auth") ||
+        (e.source === app.id && nodes.find((n) => n.id === e.target)?.type === "auth"),
+    );
+    const connectedAuth = authEdge
+      ? nodes.find(
+          (n) => n.id === (authEdge.source === app.id ? authEdge.target : authEdge.source),
+        )
+      : app.data?.authNodeId
+        ? nodes.find((n) => n.id === app.data?.authNodeId && n.type === "auth")
+        : undefined;
+
+    if (connectedAuth) {
+      const hasRoleGatedPage = appPages.some(
+        (p) => String(p.data?.accessType || "") === "role-gated",
+      );
+      const hasOrgGatedPage = appPages.some(
+        (p) => String(p.data?.accessType || "") === "org-gated",
+      );
+      const authRbac = isObjectRecord(connectedAuth.data?.rbac)
+        ? connectedAuth.data.rbac
+        : undefined;
+      const authOrg = isObjectRecord(connectedAuth.data?.organization)
+        ? connectedAuth.data.organization
+        : undefined;
+      const authTableMappings = isObjectRecord(connectedAuth.data?.tableMappings)
+        ? connectedAuth.data.tableMappings
+        : undefined;
+
+      const rbacRoles = authRbac && Array.isArray(authRbac.roles) ? authRbac.roles : [];
+      if (hasRoleGatedPage && rbacRoles.length === 0) {
+        warnings.push(
+          `WebApp "${app.id}" has role-gated pages, but AuthNode "${connectedAuth.id}" has no \`rbac.roles\` configured.`,
+        );
+      }
+      if (hasOrgGatedPage && authOrg?.enabled !== true) {
+        warnings.push(
+          `WebApp "${app.id}" has org-gated pages, but AuthNode "${connectedAuth.id}" has \`organization.enabled\` disabled.`,
+        );
+      }
+      if (typeof authTableMappings?.userEntityId !== "string" || !authTableMappings.userEntityId) {
+        warnings.push(
+          `AuthNode "${connectedAuth.id}" has no mapped \`user\` entity in SchemaView (\`tableMappings.userEntityId\`).`,
         );
       }
     }
@@ -192,9 +268,12 @@ export function createAgentNodes(llm: SupportedChatModel) {
 
     const existing = state.requirements ?? DEFAULT_REQUIREMENTS;
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
+    const hasPriorAssistantTurns = state.messages.some((m) => m.type === "ai");
 
     const gateContext =
-      existing.status !== "confirmed"
+      !hasPriorAssistantTurns
+        ? `This is the FIRST message in a brand-new chat (the assistant has not asked discovery questions or proposed a plan in this chat yet). If the user is asking to design or build an app/system (e.g. "help me build a simple chat app"), set "intent": "CREATE_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable".`
+        : existing.status !== "confirmed"
         ? `The assistant is currently gathering requirements and may have just asked clarifying
 questions. Determine "readyForRequirementsSync": true if the user's latest message
 sufficiently answers those questions, or explicitly says to proceed / use assumptions.
@@ -306,6 +385,17 @@ ${conversationContext}`,
     const hasPriorAssistantQuestions = state.messages.some(
       (m) => m.type === "ai" && typeof m.content === "string" && m.content.includes("?"),
     );
+    const isCanvasEmpty =
+      !state.canvasStateContext ||
+      /canvas is empty|no backend nodes/i.test(state.canvasStateContext);
+    const isFreshChatBuildStart =
+      !hasPriorAssistantTurns &&
+      !isUiDesignTrigger &&
+      !isConfirmedCardSubmission &&
+      !hasExplicitDefaultsCommand &&
+      !(isAwaitingApproval && isExplicitApproval) &&
+      (intent === "CREATE_SYSTEM" ||
+        (intent === "EDIT_SYSTEM" && (isCanvasEmpty || hasDummyOrEmptySpecs)));
 
     if (isConfirmedCardSubmission) {
       readyForRequirementsSync = true;
@@ -313,6 +403,8 @@ ${conversationContext}`,
       if (intent === "CHAT") {
         intent = "CREATE_SYSTEM";
       }
+    } else if (isFreshChatBuildStart) {
+      readyForRequirementsSync = false;
     } else if (
       existing.status !== "confirmed" &&
       readyForRequirementsSync &&
@@ -339,8 +431,41 @@ ${conversationContext}`,
       update.requirements = { ...existing, status: "pending" };
       update.implementationPlan = { ...plan, status: "none" };
       update.readyForRequirementsSync = true;
+    } else if (isFreshChatBuildStart) {
+      // Starting a build in a brand-new chat must pause at the editable Discovery Card,
+      // even if an earlier chat in this project left confirmed specs or a proposed plan in Convex.
+      const keepExistingForIncrementalCanvas =
+        intent === "EDIT_SYSTEM" && !isCanvasEmpty && !hasDummyOrEmptySpecs;
+      update.requirements = {
+        functional: keepExistingForIncrementalCanvas
+          ? existing.functional.filter(
+              (f) => !/architecture defined via approved design specification/i.test(f),
+            )
+          : [],
+        nonFunctional: keepExistingForIncrementalCanvas ? existing.nonFunctional : [],
+        assumptions: keepExistingForIncrementalCanvas ? existing.assumptions : [],
+        status: "pending",
+      };
+      update.implementationPlan = { content: "", status: "none" };
+      update.readyForRequirementsSync = false;
+      if (state.projectId && state.convexUrl) {
+        try {
+          const convex = getConvexClient(state);
+          await convex.mutation(api.requirements.upsert, {
+            projectId: state.projectId,
+            phase: state.phase ?? 1,
+            functional: existing.functional.filter(
+              (f) => !/architecture defined via approved design specification/i.test(f),
+            ),
+            nonFunctional: existing.nonFunctional,
+            assumptions: existing.assumptions,
+            status: "pending",
+          });
+        } catch {
+          // Non-fatal if persistence fails during fresh discovery reset
+        }
+      }
     } else if (
-      plan.status === "none" &&
       existing.status === "confirmed" &&
       hasDummyOrEmptySpecs &&
       !isUiDesignTrigger &&
@@ -355,6 +480,7 @@ ${conversationContext}`,
         status: "pending" as const,
       };
       update.requirements = resetRequirements;
+      update.implementationPlan = { content: "", status: "none" };
       update.readyForRequirementsSync = false;
       if (state.projectId && state.convexUrl) {
         try {
@@ -378,6 +504,7 @@ ${conversationContext}`,
     ) {
       update.requirements = { ...existing, status: "pending" };
       update.implementationPlan = { ...plan, status: "none" };
+      update.readyForRequirementsSync = hasExplicitDefaultsCommand;
       if (state.projectId && state.convexUrl) {
         try {
           const convex = getConvexClient(state);
@@ -558,7 +685,7 @@ ${recentToolMsgs.map((m) => m.content).join("\n")}${stageClosingInstruction}`,
     ).length;
     const allowMoreToolCalls = aiMessagesWithToolsCount < 3;
 
-    let response: AIMessage;
+    let response: BaseMessage;
     if (allowMoreToolCalls) {
       const model = bindStageModel(plan.status);
       const systemMsg = new SystemMessage(
@@ -570,10 +697,10 @@ ${recentToolMsgs.map((m) => m.content).join("\n")}${stageClosingInstruction}`,
           state.priorPhasesContext,
         ),
       );
-      response = (await model.invoke(
+      response = await model.invoke(
         [systemMsg, ...state.messages, reflectionPrompt],
         config,
-      )) as AIMessage;
+      );
     } else {
       // Never pass tool-calling directives or raw tool_calls history when tools are unbound;
       // doing so triggers `400 Tool choice is none, but model called a tool`.

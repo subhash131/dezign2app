@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { AIMessage, HumanMessage } from "@langchain/core/messages";
+import { AIMessage, AIMessageChunk, BaseMessage, HumanMessage } from "@langchain/core/messages";
+import { ChatGroq } from "@langchain/groq";
 import type { SupportedChatModel } from "../llmFactory";
 
 vi.mock("../utils", async (importOriginal) => {
@@ -24,39 +25,71 @@ import { auditCanvasInvariants, createAgentNodes } from "../agent/agentNodes";
 import { createRequirementsAndPlanNodes } from "../agent/requirementsAndPlanNodes";
 import { invokeTextOnlyLLM, sanitizeMessages } from "../agent/utils";
 import { routeAfterIntent } from "../agent/router";
-import { GraphAnnotation } from "../state";
+import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation } from "../state";
+
+function makeTestState(
+  overrides: Partial<typeof GraphAnnotation.State>,
+): typeof GraphAnnotation.State {
+  return {
+    messages: [],
+    projectId: "proj_1",
+    convexUrl: "https://mock.convex.cloud",
+    token: "tok_test",
+    viewportCenter: { x: 0, y: 0 },
+    intent: "CHAT",
+    canvasStateContext: "",
+    phase: 1,
+    priorPhasesContext: "",
+    toolCallCount: 0,
+    requirements: DEFAULT_REQUIREMENTS,
+    implementationPlan: DEFAULT_PLAN,
+    readyForRequirementsSync: false,
+    planDecision: "not_applicable",
+    ...overrides,
+  };
+}
+
+function createStubChatModel(): SupportedChatModel {
+  return new ChatGroq({ apiKey: "test-groq-key", model: "openai/gpt-oss-20b" });
+}
+
+function extractMessagesArray(input: unknown): BaseMessage[] {
+  if (Array.isArray(input)) {
+    return input.filter((item): item is BaseMessage => item instanceof BaseMessage);
+  }
+  return [];
+}
 
 describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
   it("routes terse/rude web app requests to capability discovery even if dummy specs exist", async () => {
     const invokedPrompts: string[] = [];
-    const mockLlm = {
-      bindTools: vi.fn(() => mockLlm),
-      invoke: vi.fn(async (messages: Array<{ content: unknown }>) => {
-        const sys = String(messages[0]?.content ?? "");
-        invokedPrompts.push(sys);
-        if (sys.includes("Analyze the user's latest message")) {
-          return new AIMessage(
-            JSON.stringify({
-              intent: "CREATE_SYSTEM",
-              affectsRequirements: false,
-              readyForRequirementsSync: true,
-              planDecision: "not_applicable",
-            }),
-          );
-        }
-        return new AIMessage(
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      invokedPrompts.push(sys);
+      if (sys.includes("Analyze the user's latest message")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            intent: "CREATE_SYSTEM",
+            affectsRequirements: false,
+            readyForRequirementsSync: true,
+            planDecision: "not_applicable",
+          }),
+        });
+      }
+      return new AIMessageChunk({
+        content:
           "1. Public/unsecured or Protected? 2. Public & private pages? 3. BetterAuth v1.6 options.",
-        );
-      }),
-    } as unknown as SupportedChatModel;
+      });
+    });
 
     const agentNodes = createAgentNodes(mockLlm);
     const reqNodes = createRequirementsAndPlanNodes(mockLlm);
 
     // Simulate stale dummy fallback specs + vague/rude user messages
-    const baseState = {
-      projectId: "proj_1",
-      convexUrl: "https://mock.convex.cloud",
+    const baseState = makeTestState({
       messages: [
         new HumanMessage("hey create a web app"),
         new HumanMessage("boss"),
@@ -66,10 +99,10 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         functional: ["Phase 1 architecture defined via approved design specification"],
         nonFunctional: [],
         assumptions: [],
-        status: "confirmed" as const,
+        status: "confirmed",
       },
-      implementationPlan: { content: "", status: "none" as const },
-    } as unknown as typeof GraphAnnotation.State;
+      implementationPlan: { content: "", status: "none" },
+    });
 
     const intentUpdate = await agentNodes.intentIdentifier(baseState, {});
     expect(intentUpdate.readyForRequirementsSync).toBe(false);
@@ -89,7 +122,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     // Submitting Confirmed Design Input from the editable card routes to syncRequirements -> planAgent
     const confirmUpdate = await agentNodes.intentIdentifier(
-      {
+      makeTestState({
         ...mergedState,
         messages: [
           new HumanMessage("Confirmed Design Input:\nSecurity: Protected\nPages:\n- / | Home | public"),
@@ -98,9 +131,9 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
           functional: [],
           nonFunctional: [],
           assumptions: [],
-          status: "confirmed" as const,
+          status: "confirmed",
         },
-      } as unknown as typeof GraphAnnotation.State,
+      }),
       {},
     );
     expect(confirmUpdate.readyForRequirementsSync).toBe(true);
@@ -110,17 +143,19 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
   it("closes reflectAgent cleanly without tool-calling directives when tool limit is reached", async () => {
     let capturedSystemPrompt = "";
-    let capturedMessages: Array<{ type?: string; tool_calls?: unknown }> = [];
-    const mockLlm = {
-      bindTools: vi.fn(() => {
-        throw new Error("bindTools should not be called when allowMoreToolCalls is false");
-      }),
-      invoke: vi.fn(async (messages: Array<{ type?: string; content: unknown; tool_calls?: unknown }>) => {
-        capturedSystemPrompt = String(messages[0]?.content ?? "");
-        capturedMessages = messages;
-        return new AIMessage("Built WebApp and pages cleanly. Ready for your review.");
-      }),
-    } as unknown as SupportedChatModel;
+    let capturedMessages: BaseMessage[] = [];
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => {
+      throw new Error("bindTools should not be called when allowMoreToolCalls is false");
+    });
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      capturedSystemPrompt = String(msgs[0]?.content ?? "");
+      capturedMessages = msgs;
+      return new AIMessageChunk({
+        content: "Built WebApp and pages cleanly. Ready for your review.",
+      });
+    });
 
     const agentNodes = createAgentNodes(mockLlm);
     const threeToolTurns = [
@@ -131,12 +166,10 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     ];
 
     const res = await agentNodes.reflectAgent(
-      {
-        projectId: "proj_1",
-        convexUrl: "https://mock.convex.cloud",
+      makeTestState({
         messages: threeToolTurns,
         implementationPlan: { content: "Plan", status: "schema_approved" },
-      } as unknown as typeof GraphAnnotation.State,
+      }),
       {},
     );
 
@@ -145,7 +178,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(capturedSystemPrompt).not.toContain("CRITICAL: Execute real tool calls");
     expect(
       capturedMessages.some(
-        (m) => Array.isArray(m.tool_calls) && m.tool_calls.length > 0,
+        (m) => "tool_calls" in m && Array.isArray(m.tool_calls) && m.tool_calls.length > 0,
       ),
     ).toBe(false);
     expect(res.implementationPlan?.status).toBe("nodes_built");
@@ -212,21 +245,130 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     ]);
     expect(String(cleaned[1]?.content)).toBe("Here is what I need next.");
 
-    const boundInvoke = vi.fn(async () =>
-      new AIMessage({
+    const fallbackLlm = createStubChatModel();
+    const boundInvokeSpy = vi.spyOn(fallbackLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
         content: "",
         tool_calls: [{ id: "call_1", name: "deliver_response", args: { content: "Recovered response" } }],
       }),
     );
-    const mockLlm = {
-      invoke: vi.fn(async () => {
-        throw new Error("400 Tool choice is none, but model called a tool");
-      }),
-      bindTools: vi.fn(() => ({ invoke: boundInvoke })),
-    } as unknown as SupportedChatModel;
 
-    const result = await invokeTextOnlyLLM(mockLlm, [new HumanMessage("hi")]);
+    const primaryLlm = createStubChatModel();
+    vi.spyOn(primaryLlm, "invoke").mockRejectedValue(
+      new Error("400 Tool choice is none, but model called a tool"),
+    );
+    vi.spyOn(primaryLlm, "bindTools").mockImplementation(() => fallbackLlm);
+
+    const result = await invokeTextOnlyLLM(primaryLlm, [new HumanMessage("hi")]);
     expect(String(result.content)).toBe("Recovered response");
-    expect(boundInvoke).toHaveBeenCalledTimes(1);
+    expect(boundInvokeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("audits BetterAuth RBAC, organization.enabled, and SchemaView tableMappings alignment", () => {
+    const warnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "auth_1",
+          type: "auth",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "BetterAuth",
+            rbac: { roles: [] },
+            organization: { enabled: false },
+            tableMappings: {},
+          },
+        },
+        {
+          nodeId: "app_1",
+          type: "webApp",
+          position: { x: 300, y: 0 },
+          data: {
+            label: "Portal",
+            authNodeId: "auth_1",
+            zones: [
+              { id: "public", handleId: "public-in", accessType: "public" },
+              { id: "roles", handleId: "roles-in", accessType: "protected" },
+              { id: "org", handleId: "org-in", accessType: "protected" },
+            ],
+          },
+        },
+        {
+          nodeId: "page_admin",
+          type: "webPage",
+          position: { x: 600, y: 0 },
+          data: { label: "Admin", route: "/admin", accessType: "role-gated", requireAuth: true },
+        },
+        {
+          nodeId: "page_org",
+          type: "webPage",
+          position: { x: 600, y: 120 },
+          data: { label: "Org", route: "/org", accessType: "org-gated", requireAuth: true },
+        },
+      ],
+      rawEdges: [
+        { edgeId: "e1", source: "auth_1", target: "app_1", type: "identity-connection", sourceHandle: "auth-out", targetHandle: "auth-in" },
+        { edgeId: "e2", source: "app_1", target: "page_admin", type: "connection", sourceHandle: "roles-in", targetHandle: "page-in" },
+        { edgeId: "e3", source: "app_1", target: "page_org", type: "connection", sourceHandle: "org-in", targetHandle: "page-in" },
+      ],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+
+    expect(warnings.some((w) => w.includes("rbac.roles"))).toBe(true);
+    expect(warnings.some((w) => w.includes("organization.enabled"))).toBe(true);
+    expect(warnings.some((w) => w.includes("tableMappings.userEntityId"))).toBe(true);
+  });
+
+  it("forces fresh chat build requests to editable Discovery Card even when prior chat left confirmed specs & proposed plan", async () => {
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Analyze the user's latest message")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            intent: "CREATE_SYSTEM",
+            affectsRequirements: false,
+            readyForRequirementsSync: true,
+            planDecision: "not_applicable",
+          }),
+        });
+      }
+      return new AIMessageChunk({
+        content: "1. Public or Protected? 2. Pages? 3. BetterAuth v1.6 options.",
+      });
+    });
+
+    const agentNodes = createAgentNodes(mockLlm);
+    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
+
+    const freshChatState = makeTestState({
+      messages: [new HumanMessage("help me build a simple chat app")],
+      requirements: {
+        functional: ["[Page /tasks | Tasks | private] Manage tasks"],
+        nonFunctional: ["BetterAuth email/password"],
+        assumptions: ["MVP scale"],
+        status: "confirmed",
+      },
+      implementationPlan: {
+        content: "## Previous Proposed Plan",
+        status: "proposed",
+      },
+    });
+
+    const intentUpdate = await agentNodes.intentIdentifier(freshChatState, {});
+    expect(intentUpdate.readyForRequirementsSync).toBe(false);
+    expect(intentUpdate.requirements?.status).toBe("pending");
+    expect(intentUpdate.requirements?.functional).toEqual([]);
+    expect(intentUpdate.implementationPlan?.status).toBe("none");
+
+    const mergedState = { ...freshChatState, ...intentUpdate };
+    expect(routeAfterIntent(mergedState)).toBe("requirementsAgent");
+
+    const reqRes = await reqNodes.requirementsAgent(mergedState, {});
+    expect(String(reqRes.messages[0]?.content)).toContain("<!-- DISCOVERY_CARD -->");
   });
 });

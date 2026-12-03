@@ -1,6 +1,7 @@
 import { inspectCanvasGraphTool, patchNodeDataTool, removeGraphElementTool } from "./nodes";
 import { connectGraphNodesTool, deleteEdgeTool } from "./edges";
 import {
+  configureAuthTool,
   designWebAppAndPagesTool,
   manageWebAppZoneTool,
   upsertAuthNodeTool,
@@ -52,6 +53,7 @@ export const SCHEMA_FOUNDATION_TOOLS = [
 
 export const CLUSTER1_FRONTEND_AND_AUTH_TOOLS = [
   designWebAppAndPagesTool,
+  configureAuthTool,
   upsertAuthNodeTool,
   upsertPaymentsNodeTool,
   upsertEmailNodeTool,
@@ -96,6 +98,7 @@ export const allTools = [
   upsertDatabaseAndEntityTool,
   upsertRedisInstanceAndSchemaTool,
   upsertTypesNodeTool,
+  configureAuthTool,
   upsertAuthNodeTool,
   upsertPaymentsNodeTool,
   upsertEmailNodeTool,
@@ -142,6 +145,7 @@ export function selectToolsForPlanStatus(planStatus?: string) {
       upsertWebPageSectionTool,
       upsertServiceEndpointTool,
       upsertStateStoreTool,
+      configureAuthTool,
       upsertAuthNodeTool,
       upsertPaymentsNodeTool,
       upsertEmailNodeTool,

@@ -1,7 +1,10 @@
 import { getDefaultNodeEnvVars } from "../constants/envVars";
 import {
+  BETTER_AUTH_TABLE_DEFINITIONS,
   DEFAULT_CREEM_VERSION,
   DEFAULT_PAYMENT_PROVIDER,
+  isBetterAuthTableRequired,
+  resolveBetterAuthTableColumns,
 } from "../constants/auth";
 import {
   DEFAULT_EMAIL_PROVIDER,
@@ -279,6 +282,8 @@ export function buildAuthData(input: BuildAuthInput = {}) {
       signUpPageUrl: "/register",
       signInRedirectUrl: "/dashboard",
       signOutRedirectUrl: "/",
+      unauthorizedUrl: "/unauthorized",
+      callbackUrl: "/api/auth/callback",
     },
     trustedOrigins: input.trustedOrigins || ["http://localhost:3000"],
     organization: input.organization || {
@@ -758,6 +763,197 @@ export function buildHookRefData(input: {
   };
 }
 
+export interface PlannedBetterAuthEntity {
+  key: string;
+  entityId: string;
+  tableName: string;
+  description: string;
+  columns: ReturnType<typeof resolveBetterAuthTableColumns>;
+  indexes: Array<{ name: string; columns: string; isUnique?: boolean }>;
+  isExisting: boolean;
+}
+
+export interface PlannedBetterAuthForeignKey {
+  sourceEntityId: string;
+  targetEntityId: string;
+  sourceColIdx: number;
+  targetColIdx: number;
+  sourceTable: string;
+  targetTable: string;
+  columnName: string;
+}
+
+type BetterAuthColumn = ReturnType<typeof resolveBetterAuthTableColumns>[number];
+type BetterAuthIndex = { name: string; columns: string; isUnique?: boolean };
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
+function readEntityColumns(raw: unknown): BetterAuthColumn[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BetterAuthColumn[] = [];
+  for (const item of raw) {
+    if (!isPlainRecord(item) || typeof item.name !== "string" || typeof item.type !== "string") {
+      continue;
+    }
+    const col: BetterAuthColumn = {
+      name: item.name,
+      type: item.type,
+      ...(typeof item.isPrimaryKey === "boolean" ? { isPrimaryKey: item.isPrimaryKey } : {}),
+      ...(typeof item.isForeignKey === "boolean" ? { isForeignKey: item.isForeignKey } : {}),
+      ...(typeof item.isNotNull === "boolean" ? { isNotNull: item.isNotNull } : {}),
+      ...(typeof item.isUnique === "boolean" ? { isUnique: item.isUnique } : {}),
+      ...(typeof item.defaultValue === "string" ? { defaultValue: item.defaultValue } : {}),
+      ...(typeof item.description === "string" ? { description: item.description } : {}),
+      ...(isPlainRecord(item.references) &&
+      typeof item.references.table === "string" &&
+      typeof item.references.column === "string"
+        ? {
+            references: {
+              table: item.references.table,
+              column: item.references.column,
+            },
+          }
+        : {}),
+    };
+    out.push(col);
+  }
+  return out;
+}
+
+function readEntityIndexes(raw: unknown): BetterAuthIndex[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BetterAuthIndex[] = [];
+  for (const item of raw) {
+    if (!isPlainRecord(item) || typeof item.name !== "string" || typeof item.columns !== "string") {
+      continue;
+    }
+    out.push({
+      name: item.name,
+      columns: item.columns,
+      ...(typeof item.isUnique === "boolean" ? { isUnique: item.isUnique } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * Canonical BetterAuth SchemaView table, index, and foreign-key planner powered
+ * by `BETTER_AUTH_TABLE_DEFINITIONS` and `resolveBetterAuthTableColumns`.
+ */
+export function planBetterAuthSchemaTables(input: {
+  databaseId: string;
+  dbEngine?: string;
+  existingEntities?: readonly NodeLike[];
+  existingTableMappings?: Record<string, string | undefined>;
+  isOrgEnabled?: boolean;
+  teamsEnabled?: boolean;
+  enabledPlugins?: string[];
+  providers?: AuthNodeData["providers"];
+}): {
+  tableMappings: Record<string, string>;
+  entities: PlannedBetterAuthEntity[];
+  foreignKeys: PlannedBetterAuthForeignKey[];
+} {
+  const existingEntities = (input.existingEntities || []).filter((n) => n.type === "entity");
+  const tableMappings: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input.existingTableMappings || {})) {
+    if (v) tableMappings[k] = v;
+  }
+
+  const targetDefs = BETTER_AUTH_TABLE_DEFINITIONS.filter((def) =>
+    isBetterAuthTableRequired(def, {
+      isOrgEnabled: input.isOrgEnabled ?? false,
+      teamsEnabled: input.teamsEnabled,
+      enabledPlugins: input.enabledPlugins || [],
+      tableMappings,
+      providers: input.providers,
+    }),
+  );
+
+  const entities: PlannedBetterAuthEntity[] = [];
+  const entityByTableName = new Map<string, PlannedBetterAuthEntity>();
+
+  for (const def of targetDefs) {
+    const mappedId = tableMappings[def.key];
+    const match = mappedId
+      ? existingEntities.find((e) => e.id === mappedId)
+      : existingEntities.find((e) => {
+          const tbl = String(e.data?.tableName || "").toLowerCase();
+          const lbl = toFolderName(String(e.data?.label || "")).toLowerCase();
+          const defLower = def.name.toLowerCase();
+          return tbl === defLower || lbl === defLower || lbl === toFolderName(def.name).toLowerCase();
+        });
+
+    const entityId = match?.id || generateCanvasId("entity");
+    tableMappings[def.key] = entityId;
+
+    const canonicalCols = resolveBetterAuthTableColumns(def.defaultColumns, input.dbEngine);
+    const existingCols = readEntityColumns(match?.data?.columns);
+
+    // Merge canonical columns with any extra user-defined columns on existing entity
+    const mergedCols = [...canonicalCols];
+    for (const col of existingCols) {
+      if (!mergedCols.some((c) => c.name.toLowerCase() === col.name.toLowerCase())) {
+        mergedCols.push(col);
+      }
+    }
+
+    const existingIndexes = readEntityIndexes(match?.data?.indexes);
+    const mergedIndexes = [...existingIndexes];
+    for (const reqIdx of def.defaultIndexes || []) {
+      const exists = mergedIndexes.some(
+        (i) =>
+          i.name.toLowerCase() === reqIdx.name.toLowerCase() ||
+          i.columns.replace(/\s+/g, "").toLowerCase() ===
+            reqIdx.columns.replace(/\s+/g, "").toLowerCase(),
+      );
+      if (!exists) mergedIndexes.push({ ...reqIdx });
+    }
+
+    const planned: PlannedBetterAuthEntity = {
+      key: def.key,
+      entityId,
+      tableName: def.name,
+      description: def.description,
+      columns: mergedCols,
+      indexes: mergedIndexes,
+      isExisting: Boolean(match),
+    };
+    entities.push(planned);
+    entityByTableName.set(def.name.toLowerCase(), planned);
+  }
+
+  const foreignKeys: PlannedBetterAuthForeignKey[] = [];
+  for (const ent of entities) {
+    ent.columns.forEach((col, colIdx) => {
+      if (!col.isForeignKey || !col.references?.table) return;
+      const targetRef = entityByTableName.get(col.references.table.toLowerCase());
+      if (!targetRef || targetRef.entityId === ent.entityId) return;
+      const sourceColIdx = Math.max(
+        0,
+        targetRef.columns.findIndex(
+          (c) =>
+            c.name.toLowerCase() === (col.references?.column || "id").toLowerCase() ||
+            Boolean(c.isPrimaryKey),
+        ),
+      );
+      foreignKeys.push({
+        sourceEntityId: targetRef.entityId,
+        targetEntityId: ent.entityId,
+        sourceColIdx,
+        targetColIdx: colIdx,
+        sourceTable: targetRef.tableName,
+        targetTable: ent.tableName,
+        columnName: col.name,
+      });
+    });
+  }
+
+  return { tableMappings, entities, foreignKeys };
+}
+
 export interface DesignWebAppPageSpec {
   route: string;
   label: string;
@@ -780,6 +976,7 @@ export interface PlanWebAppAndPagesInput {
   protectionMode?: "middleware" | "server-guard";
   defaultLoginRoute?: string;
   defaultRegisterRoute?: string;
+  redirects?: AuthNodeData["redirects"];
   authNodeId?: string;
   includeZoneLayouts?: boolean;
   zones?: BuildWebAppZoneInput[];
@@ -803,8 +1000,27 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
   pages: PlannedWebPageEntry[];
 } {
   const protectionMode = input.protectionMode || "middleware";
-  const loginRoute = normalizePageRoute(input.defaultLoginRoute || "/login");
-  const registerRoute = normalizePageRoute(input.defaultRegisterRoute || "/register");
+  const loginRoute = normalizePageRoute(
+    input.redirects?.signInPageUrl || input.defaultLoginRoute || "/login",
+  );
+  const registerRoute = normalizePageRoute(
+    input.redirects?.signUpPageUrl || input.defaultRegisterRoute || "/register",
+  );
+  const signInRedirectRoute = input.redirects?.signInRedirectUrl
+    ? normalizePageRoute(input.redirects.signInRedirectUrl)
+    : undefined;
+  const signUpRedirectRoute = input.redirects?.signUpRedirectUrl
+    ? normalizePageRoute(input.redirects.signUpRedirectUrl)
+    : undefined;
+  const signOutRedirectRoute = input.redirects?.signOutRedirectUrl
+    ? normalizePageRoute(input.redirects.signOutRedirectUrl)
+    : undefined;
+  const explicitUnauthorizedRoute = input.redirects?.unauthorizedUrl
+    ? normalizePageRoute(input.redirects.unauthorizedUrl)
+    : undefined;
+  const explicitPricingRoute = input.redirects?.pricingUrl
+    ? normalizePageRoute(input.redirects.pricingUrl)
+    : undefined;
 
   const rawPages = input.pages.length > 0
     ? input.pages
@@ -861,7 +1077,19 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
     });
   }
 
-  // Protected/hybrid BetterAuth apps ensure both Sign In (/login) and Sign Up (/register) exist
+  // Protected/hybrid BetterAuth apps ensure both Sign In (/login), Sign Up (/register),
+  // and configured auth redirect target pages exist so no redirect dangles.
+  const hasRoleOrOrgPages = dedupedPages.some(
+    (p) => p.accessType === "role-gated" || p.accessType === "org-gated",
+  );
+  const hasPaymentPages = dedupedPages.some(
+    (p) => p.accessType === "payment-gated",
+  );
+  const effectiveUnauthorizedRoute =
+    explicitUnauthorizedRoute || (hasRoleOrOrgPages ? "/unauthorized" : undefined);
+  const effectivePricingRoute =
+    explicitPricingRoute || (hasPaymentPages ? "/pricing" : undefined);
+
   if (securityPosture !== "public") {
     if (!seenRoutes.has(loginRoute)) {
       seenRoutes.add(loginRoute);
@@ -881,6 +1109,56 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
         accessType: "public",
         zoneId: "public",
         description: "BetterAuth registration page",
+      });
+    }
+    if (signInRedirectRoute && !seenRoutes.has(signInRedirectRoute)) {
+      seenRoutes.add(signInRedirectRoute);
+      dedupedPages.push({
+        route: signInRedirectRoute,
+        label: "Dashboard",
+        accessType: "private",
+        zoneId: "private",
+        description: "Post sign-in destination",
+      });
+    }
+    if (signUpRedirectRoute && !seenRoutes.has(signUpRedirectRoute)) {
+      seenRoutes.add(signUpRedirectRoute);
+      dedupedPages.push({
+        route: signUpRedirectRoute,
+        label: "Onboarding",
+        accessType: "private",
+        zoneId: "private",
+        description: "Post sign-up onboarding page",
+      });
+    }
+    if (signOutRedirectRoute && !seenRoutes.has(signOutRedirectRoute)) {
+      seenRoutes.add(signOutRedirectRoute);
+      dedupedPages.push({
+        route: signOutRedirectRoute,
+        label: "Signed Out",
+        accessType: "public",
+        zoneId: "public",
+        description: "Post sign-out destination",
+      });
+    }
+    if (effectiveUnauthorizedRoute && !seenRoutes.has(effectiveUnauthorizedRoute)) {
+      seenRoutes.add(effectiveUnauthorizedRoute);
+      dedupedPages.push({
+        route: effectiveUnauthorizedRoute,
+        label: "Unauthorized",
+        accessType: "public",
+        zoneId: "public",
+        description: "403 Forbidden / Unauthorized access page",
+      });
+    }
+    if (effectivePricingRoute && !seenRoutes.has(effectivePricingRoute)) {
+      seenRoutes.add(effectivePricingRoute);
+      dedupedPages.push({
+        route: effectivePricingRoute,
+        label: "Pricing",
+        accessType: "public",
+        zoneId: "public",
+        description: "Subscription plans & upgrade page",
       });
     }
   }
@@ -925,6 +1203,13 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
 
     const addProtectedZone = (id: string, name: string) => {
       if (zoneMap.has(id)) return;
+      const zoneRedirects: Record<string, string> = { unauthenticated: loginRoute };
+      if ((id === "roles" || id === "org") && effectiveUnauthorizedRoute) {
+        zoneRedirects.forbidden = effectiveUnauthorizedRoute;
+      }
+      if (id === "billing" && effectivePricingRoute) {
+        zoneRedirects.payment_required = effectivePricingRoute;
+      }
       zoneMap.set(id, {
         id,
         name,
@@ -934,7 +1219,7 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
         rule: {
           id: `rule-${id}`,
           scope: "zone",
-          redirects: { unauthenticated: loginRoute },
+          redirects: zoneRedirects,
         },
       });
     };

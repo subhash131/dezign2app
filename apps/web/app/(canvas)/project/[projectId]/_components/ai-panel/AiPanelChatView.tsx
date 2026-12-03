@@ -51,8 +51,8 @@ import {
   CONFIRMED_DISCOVERY_MARKER,
   isConfirmedDiscoveryPrompt,
   isDiscoveryPrompt,
-  isPlanApprovalPrompt,
   parseAssistantMessageSegments,
+  shouldShowPlanActionChips,
   stripDiscoveryMarkers,
   ToolActivityItem,
   ToolCategory,
@@ -77,7 +77,7 @@ interface AiPanelChatViewProps {
   onUpdateMessage?: (args: {
     messageId: Id<"project_chat_messages">;
     content: string;
-  }) => Promise<unknown>;
+  }) => Promise<null | void>;
   onSelectWorkflowTab?: (tab: AiWorkflowTab) => void;
   onAutoLayout?: () => void;
   onSubmit: (e?: React.FormEvent | React.KeyboardEvent, promptOverride?: string) => void;
@@ -223,6 +223,7 @@ const AUTH_PROVIDER_OPTIONS = [
   { id: "github", label: "GitHub" },
   { id: "magicLink", label: "Magic Link" },
   { id: "passkey", label: "Passkey" },
+  { id: "twoFactor", label: "Two-Factor (2FA)" },
 ] as const;
 
 function buildDiscoveryTemplate(opts: {
@@ -236,45 +237,77 @@ function buildDiscoveryTemplate(opts: {
   if (opts.posture === "public") {
     const pagesBlock =
       opts.existingPagesBlock ||
-      `- / | Landing | public\n- /not-found | Not Found | public`;
+      [
+        "  - public:",
+        "      -- / | Landing",
+        "      -- /not-found | Not Found",
+        "      -- (add public pages here)",
+      ].join("\n");
     return [
       "Security: Public / Unsecured (no authentication)",
+      "",
       "Pages:",
       pagesBlock,
     ].join("\n");
   }
 
-  const defaultProtectedPages = [
-    "- / | Landing | public",
-    "- /not-found | Not Found | public",
-    "- /login | Sign In | public",
-    "- /register | Sign Up | public",
-    "- /dashboard | Dashboard | private",
-    ...(opts.globalRbac ? ["- /admin | Admin | role-gated: admin"] : []),
-    ...(opts.orgEnabled ? ["- /org | Organization | org-gated: owner, admin, member"] : []),
+  const protectedPagesLines = [
+    "  - private (logged in):",
+    "      -- /dashboard | Dashboard",
+    ...(opts.globalRbac ? ["      -- /admin | Admin (role-gated: admin)"] : []),
+    ...(opts.orgEnabled
+      ? ["      -- /org | Organization (org-gated: owner, admin, member)"]
+      : []),
+    "      -- (add private pages here)",
+    "",
+    "  - public:",
+    "      -- / | Landing",
+    "      -- /not-found | Not Found",
+    "      -- /login | Sign In",
+    "      -- /register | Sign Up",
+    ...(opts.globalRbac || opts.orgEnabled
+      ? ["      -- /unauthorized | Unauthorized"]
+      : []),
+    "      -- (add public pages here)",
   ].join("\n");
 
-  const pagesBlock = opts.existingPagesBlock || defaultProtectedPages;
+  const pagesBlock = opts.existingPagesBlock || protectedPagesLines;
   const providerList =
     opts.providers.length > 0 ? opts.providers.join(", ") : "Email/Password";
   const rolesParts: string[] = [];
   if (opts.globalRbac) rolesParts.push("Global RBAC (user, admin)");
   if (opts.orgEnabled) rolesParts.push("Organizations (owner, admin, member)");
   const rolesLine = rolesParts.length > 0 ? rolesParts.join(" + ") : "none";
+  const authRedirects = [
+    "  1. signIn = /login",
+    "  2. signUp = /register",
+    "  3. onSignIn = /dashboard",
+    "  4. onSignUp = /onboarding",
+    "  5. onSignOut = /login",
+    ...(opts.globalRbac || opts.orgEnabled ? ["  6. on403 = /unauthorized"] : []),
+  ].join("\n");
 
   return [
     `Security: Protected / Hybrid (BetterAuth v1.6, ${opts.protectionMode})`,
+    "",
     "Pages:",
     pagesBlock,
+    "",
     `Auth Providers: ${providerList}`,
+    "",
+    "Auth Redirects:",
+    authRedirects,
+    "",
     `Roles / Org: ${rolesLine}`,
   ].join("\n");
 }
 
 function extractPagesBlock(text: string): string | undefined {
-  const match = text.match(/Pages:\s*\n([\s\S]*?)(?:\n(?:Auth Providers|Roles \/ Org):|$)/i);
-  const block = match?.[1]?.trim();
-  return block || undefined;
+  const match = text.match(
+    /Pages:\s*\n([\s\S]*?)(?:\n+(?:Auth Providers|Auth Redirects|Roles \/ Org):|$)/i,
+  );
+  const block = match?.[1]?.replace(/\s+$/g, "");
+  return block?.trim() ? block : undefined;
 }
 
 function DiscoveryInputCard({
@@ -519,7 +552,7 @@ function DiscoveryInputCard({
           disabled={isDisabled}
           rows={8}
           className="w-full min-h-[150px] overflow-hidden rounded-lg border border-sidebar-border/90 bg-background/80 dark:bg-sidebar/90 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-sidebar-foreground focus:outline-none focus:ring-2 focus:ring-ring/30 resize-y"
-          placeholder="List your routes (e.g. / | Landing | public, /dashboard | Dashboard | private) and auth/data requirements..."
+          placeholder="Group your routes under private (logged in) and public, and list numbered Auth Redirects..."
         />
       </div>
 
@@ -878,13 +911,12 @@ export function AiPanelChatView({
             msg.role === "assistant" &&
             isLast &&
             !isLoading &&
-            isReqConfirmed &&
-            !isDiscovery &&
-            !isConfirmedDiscovery &&
-            (planStatus === "proposed" ||
-              planStatus === "schema_built" ||
-              planStatus === "nodes_built" ||
-              isPlanApprovalPrompt(msg.content));
+            shouldShowPlanActionChips({
+              content: msg.content,
+              planStatus,
+              isReqConfirmed,
+              hasTools,
+            });
           const showLayoutChip =
             msg.role === "assistant" &&
             isLast &&
@@ -971,7 +1003,7 @@ export function AiPanelChatView({
                       );
                       if (msg.id && onUpdateMessage) {
                         await onUpdateMessage({
-                          messageId: msg.id as Id<"project_chat_messages">,
+                          messageId: msg.id,
                           content: nextContent,
                         }).catch(console.error);
                       }
@@ -986,7 +1018,7 @@ export function AiPanelChatView({
                       );
                       if (msg.id && onUpdateMessage) {
                         await onUpdateMessage({
-                          messageId: msg.id as Id<"project_chat_messages">,
+                          messageId: msg.id,
                           content: nextContent,
                         }).catch(console.error);
                       }
