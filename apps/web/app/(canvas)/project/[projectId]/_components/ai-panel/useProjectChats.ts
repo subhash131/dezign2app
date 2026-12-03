@@ -50,15 +50,24 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
   useEffect(() => {
     if (convexMessages) {
       if (convexMessages.length > 0) {
-        setMessages(
-          convexMessages.map((m) => ({
+        setMessages((prev) => {
+          const mapped = convexMessages.map((m) => ({
             role: m.role as "user" | "assistant",
             content: m.content,
             timestamp: new Date(m.createdAt || m._creationTime),
-          })),
-        );
+          }));
+          const streamingTail = prev.find(
+            (m) => m.role === "assistant" && m.isStreaming,
+          );
+          return streamingTail ? [...mapped, streamingTail] : mapped;
+        });
       } else {
-        setMessages([]);
+        setMessages((prev) => {
+          const streamingTail = prev.find(
+            (m) => m.role === "assistant" && m.isStreaming,
+          );
+          return streamingTail ? [streamingTail] : [];
+        });
       }
     } else if (!activeChatId) {
       setMessages([]);

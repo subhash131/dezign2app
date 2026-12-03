@@ -60,8 +60,13 @@ export function useCanvasAiAssistant({
     }
     setIsLoading(false);
     setStreamingStatus("");
+    setMessages((prev) =>
+      prev
+        .filter((m) => !(m.role === "assistant" && m.isStreaming && !m.content.trim()))
+        .map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)),
+    );
     toast.info("AI generation stopped");
-  }, []);
+  }, [setMessages]);
 
   const handleSubmit = useCallback(
     async (
@@ -115,7 +120,13 @@ export function useCanvasAiAssistant({
         content: userMessage,
         timestamp: new Date(),
       };
-      setMessages((prev) => [...prev, userMsgObj]);
+      const streamingPlaceholder: Message = {
+        role: "assistant",
+        content: "",
+        isStreaming: true,
+        timestamp: new Date(),
+      };
+      setMessages((prev) => [...prev, userMsgObj, streamingPlaceholder]);
 
       await addMessage({
         chatId: currentChatId,
@@ -179,15 +190,21 @@ export function useCanvasAiAssistant({
         let ndjsonBuffer = "";
         let shouldRunAutoLayout = false;
 
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: "assistant",
-            content: "",
-            isStreaming: true,
-            timestamp: new Date(),
-          },
-        ]);
+        setMessages((prev) => {
+          const last = prev[prev.length - 1];
+          if (last && last.role === "assistant" && last.isStreaming) {
+            return prev;
+          }
+          return [
+            ...prev,
+            {
+              role: "assistant",
+              content: "",
+              isStreaming: true,
+              timestamp: new Date(),
+            },
+          ];
+        });
 
         const processStreamLine = (line: string) => {
           const trimmed = line.trim();
@@ -291,14 +308,29 @@ export function useCanvasAiAssistant({
         console.error("[useCanvasAiAssistant] Submission error:", error);
         const errorMessage =
           error instanceof Error ? error.message : "Unknown error";
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: "assistant",
-            content: `Sorry, I encountered an error while designing the architecture: ${errorMessage}`,
-            timestamp: new Date(),
-          },
-        ]);
+        const errorContent = `Sorry, I encountered an error while designing the architecture: ${errorMessage}`;
+        setMessages((prev) => {
+          const last = prev[prev.length - 1];
+          if (last && last.role === "assistant" && last.isStreaming && !last.content.trim()) {
+            return [
+              ...prev.slice(0, -1),
+              {
+                role: "assistant",
+                content: errorContent,
+                isStreaming: false,
+                timestamp: new Date(),
+              },
+            ];
+          }
+          return [
+            ...prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)),
+            {
+              role: "assistant",
+              content: errorContent,
+              timestamp: new Date(),
+            },
+          ];
+        });
       } finally {
         setIsLoading(false);
         setStreamingStatus("");
