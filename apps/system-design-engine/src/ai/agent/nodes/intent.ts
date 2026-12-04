@@ -35,6 +35,9 @@ async function persistPendingRequirements(
   }
 }
 
+export const TRIVIAL_GREETING_RE =
+  /^(?:hi|hello|hey|yo|hiya|howdy|good\s+(?:morning|afternoon|evening)|thanks?|thank\s+you|thx|cool|nice)[!.\s]*$/i;
+
 export function createIntentIdentifierNode(llm: SupportedChatModel) {
   const intentIdentifier = async (
     state: typeof GraphAnnotation.State,
@@ -43,50 +46,9 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     const lastMessage = state.messages[state.messages.length - 1];
     if (!lastMessage || lastMessage.type !== "human") return {};
 
-    const conversationContext = sanitizeMessages(state.messages)
-      .slice(-6)
-      .map(
-        (m: BaseMessage) =>
-          `${m.type.toUpperCase()}: ${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}`,
-      )
-      .join("\n\n");
-
     const existing = state.requirements ?? DEFAULT_REQUIREMENTS;
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     const hasPriorAssistantTurns = state.messages.some((m) => m.type === "ai");
-
-    const intentPrompt = new SystemMessage(
-      buildIntentIdentifierPrompt({
-        hasPriorAssistantTurns,
-        existing,
-        plan,
-        conversationContext,
-        canvasStateContext: state.canvasStateContext,
-      }),
-    );
-
-    const response = await invokeTextOnlyLLM(llm, [intentPrompt], config);
-
-    let intent = "CHAT";
-    let affectsRequirements = false;
-    let readyForRequirementsSync = false;
-    let planDecision: "approve" | "revise" | "not_applicable" = "not_applicable";
-    try {
-      const cleaned = response.content
-        .toString()
-        .replace(/```json|```/g, "")
-        .trim();
-      const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
-      const parsed = JSON.parse(jsonText);
-      intent = parsed.intent ?? "CHAT";
-      affectsRequirements = Boolean(parsed.affectsRequirements);
-      readyForRequirementsSync = Boolean(parsed.readyForRequirementsSync);
-      if (parsed.planDecision === "approve" || parsed.planDecision === "revise") {
-        planDecision = parsed.planDecision;
-      }
-    } catch {
-      intent = response.content.toString().trim();
-    }
 
     const userText = (
       typeof lastMessage.content === "string"
@@ -94,6 +56,15 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
         : JSON.stringify(lastMessage.content)
     ).trim();
     const firstLine = (userText.split("\n")[0] ?? userText).trim();
+
+    if (userText.length <= 40 && TRIVIAL_GREETING_RE.test(userText)) {
+      return {
+        intent: "CHAT",
+        readyForRequirementsSync: false,
+        planDecision: "not_applicable" as const,
+      };
+    }
+
     const isConfirmedDesignSpecSubmission =
       /^(Confirmed|Approved) Design Spec:/i.test(userText);
     const isStageExecutionCommand =
@@ -117,24 +88,8 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
         !/\b(revise|change|instead|except|but|remove|delete|don't)\b/i.test(
           firstLine,
         ));
-
     const isExplicitStageRevision =
       isAwaitingApproval && /^Revise current stage:/i.test(firstLine);
-
-    if (isAwaitingApproval && isExplicitApproval) {
-      planDecision = "approve";
-      affectsRequirements = false;
-      if (intent === "CHAT") {
-        intent = "EDIT_SYSTEM";
-      }
-    } else if (isExplicitStageRevision) {
-      planDecision = "revise";
-      affectsRequirements = false;
-      if (intent === "CHAT") {
-        intent = "EDIT_SYSTEM";
-      }
-    }
-
     const isUiDesignTrigger =
       /^Propose the (complete|incremental Phase \d+) architecture design plan/i.test(
         userText,
@@ -162,11 +117,80 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
           /\b(confirmed\s+(?:requirements?|specs?)|our\s+(?:requirements?|specs?)|existing\s+(?:requirements?|specs?)|from\s+(?:the\s+)?(?:requirements?|specs?)|based\s+on\s+(?:our\s+|the\s+)?(?:requirements?|specs?))\b/i.test(
             userText,
           )));
+    const isConfirmedCardSubmission = /^Confirmed Design Input:/i.test(userText);
+
+    const canBypassIntentLlm =
+      isConfirmedCardSubmission ||
+      isConfirmedDesignSpecSubmission ||
+      isStageExecutionCommand ||
+      (isAwaitingApproval && isExplicitApproval) ||
+      isExplicitStageRevision ||
+      (isDesignPlanFromConfirmedReq &&
+        existing.status === "confirmed" &&
+        !hasDummyOrEmptySpecs);
+
+    let intent = "CHAT";
+    let affectsRequirements = false;
+    let readyForRequirementsSync = false;
+    let planDecision: "approve" | "revise" | "not_applicable" = "not_applicable";
+
+    if (!canBypassIntentLlm) {
+      const conversationContext = sanitizeMessages(state.messages)
+        .slice(-6)
+        .map(
+          (m: BaseMessage) =>
+            `${m.type.toUpperCase()}: ${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}`,
+        )
+        .join("\n\n");
+
+      const intentPrompt = new SystemMessage(
+        buildIntentIdentifierPrompt({
+          hasPriorAssistantTurns,
+          existing,
+          plan,
+          conversationContext,
+          canvasStateContext: state.canvasStateContext,
+        }),
+      );
+
+      const response = await invokeTextOnlyLLM(llm, [intentPrompt], config);
+
+      try {
+        const cleaned = response.content
+          .toString()
+          .replace(/```json|```/g, "")
+          .trim();
+        const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
+        const parsed = JSON.parse(jsonText);
+        intent = parsed.intent ?? "CHAT";
+        affectsRequirements = Boolean(parsed.affectsRequirements);
+        readyForRequirementsSync = Boolean(parsed.readyForRequirementsSync);
+        if (parsed.planDecision === "approve" || parsed.planDecision === "revise") {
+          planDecision = parsed.planDecision;
+        }
+      } catch {
+        intent = response.content.toString().trim();
+      }
+    }
+
+    if (isAwaitingApproval && isExplicitApproval) {
+      planDecision = "approve";
+      affectsRequirements = false;
+      if (intent === "CHAT") {
+        intent = "EDIT_SYSTEM";
+      }
+    } else if (isExplicitStageRevision) {
+      planDecision = "revise";
+      affectsRequirements = false;
+      if (intent === "CHAT") {
+        intent = "EDIT_SYSTEM";
+      }
+    }
+
     const hasExplicitDefaultsCommand =
       /\b(use defaults|use sensible defaults|you decide|default setup|just build|skip questions)\b/i.test(
         userText,
       );
-    const isConfirmedCardSubmission = /^Confirmed Design Input:/i.test(userText);
     const hasPriorAssistantQuestions = state.messages.some(
       (m) => m.type === "ai" && typeof m.content === "string" && m.content.includes("?"),
     );

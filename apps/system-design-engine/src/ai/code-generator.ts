@@ -1,5 +1,73 @@
 import { ChatGroq } from "@langchain/groq";
 import { SystemMessage, HumanMessage } from "@langchain/core/messages";
+import { recordLangChainInvokeUsage, type UsageTrackingContext } from "./usageTracker";
+import type { AiUsageFeature } from "@workspace/backend/ai/usageUtils";
+
+async function invokeGroqWithUsage(params: {
+  systemPrompt: SystemMessage;
+  humanPrompt: HumanMessage;
+  feature: AiUsageFeature;
+  operation: string;
+  trackingCtx: UsageTrackingContext;
+}): Promise<string | null> {
+  const apiKeyStr = process.env.GROQ_API_KEY;
+  const initialModel = process.env.GROQ_LLM_MODEL || "openai/gpt-oss-120b";
+  const apiKeys = apiKeyStr
+    ? apiKeyStr
+        .split(",")
+        .map((k) => k.trim())
+        .filter((k) => k.length > 0)
+    : [];
+
+  const modelsToTry = [initialModel, "openai/gpt-oss-120b", "openai/gpt-oss-20b"].filter(
+    (m, idx, arr) => arr.indexOf(m) === idx,
+  );
+
+  for (const apiKey of apiKeys) {
+    for (const model of modelsToTry) {
+      const startedAt = Date.now();
+      try {
+        const llm = new ChatGroq({ apiKey, model, temperature: 0.1, maxTokens: 1500 });
+        const response = await llm.invoke([params.systemPrompt, params.humanPrompt]);
+
+        await recordLangChainInvokeUsage({
+          ctx: params.trackingCtx,
+          feature: params.feature,
+          operation: params.operation,
+          defaultModel: model,
+          defaultProvider: "groq",
+          output: response,
+          latencyMs: Date.now() - startedAt,
+          status: "success",
+        });
+
+        const content = response.content.toString();
+        const cleaned = content
+          .replace(/^```(typescript|ts)?/gi, "")
+          .replace(/```$/g, "")
+          .trim();
+
+        if (cleaned) {
+          return cleaned;
+        }
+      } catch (err) {
+        await recordLangChainInvokeUsage({
+          ctx: params.trackingCtx,
+          feature: params.feature,
+          operation: params.operation,
+          defaultModel: model,
+          defaultProvider: "groq",
+          latencyMs: Date.now() - startedAt,
+          status: "error",
+          error: err,
+        });
+        console.warn(`System design engine Groq attempt failed for model ${model}:`, err);
+      }
+    }
+  }
+
+  return null;
+}
 
 export interface GenerateCodeParams {
   prompt?: string;
@@ -17,22 +85,13 @@ export interface GenerateCodeParams {
     fields?: Array<{ name: string; type?: string; required?: boolean }>;
     rawJson?: string;
   };
+  convexUrl?: string;
+  token?: string;
+  projectId?: string;
+  nodeId?: string;
 }
 
 export async function generateBusinessLogicCode(params: GenerateCodeParams): Promise<string> {
-  const apiKeyStr = process.env.GROQ_API_KEY;
-  const initialModel = process.env.GROQ_LLM_MODEL || "openai/gpt-oss-120b";
-
-  const apiKeys = apiKeyStr
-    ? apiKeyStr
-        .split(",")
-        .map((k) => k.trim())
-        .filter((k) => k.length > 0)
-    : [];
-
-  const modelsToTry = [initialModel, "openai/gpt-oss-120b", "openai/gpt-oss-20b"].filter(
-    (m, idx, arr) => arr.indexOf(m) === idx
-  );
 
   const method = (params.endpointMethod || "POST").toUpperCase();
   const path = params.endpointPath || "/";
@@ -104,25 +163,21 @@ Strict Rules for Output:
     `Generate the business logic code snippet for ${method} ${path}.`,
   );
 
-  for (const apiKey of apiKeys) {
-    for (const model of modelsToTry) {
-      try {
-        const llm = new ChatGroq({ apiKey, model, temperature: 0.1, maxTokens: 1500 });
-        const response = await llm.invoke([systemPrompt, humanPrompt]);
-        const content = response.content.toString();
+  const generated = await invokeGroqWithUsage({
+    systemPrompt,
+    humanPrompt,
+    feature: "code_generator",
+    operation: "generate_endpoint_code",
+    trackingCtx: {
+      convexUrl: params.convexUrl,
+      token: params.token,
+      projectId: params.projectId,
+      nodeId: params.nodeId,
+    },
+  });
 
-        const cleaned = content
-          .replace(/^```(typescript|ts)?/gi, "")
-          .replace(/```$/g, "")
-          .trim();
-
-        if (cleaned) {
-          return cleaned;
-        }
-      } catch (err) {
-        console.warn(`System design engine Groq attempt failed for model ${model}:`, err);
-      }
-    }
+  if (generated) {
+    return generated;
   }
 
   // Fallback string if all AI calls fail
@@ -156,6 +211,10 @@ export interface GenerateDbOperationParams {
     columns?: Array<{ name: string; type?: string }>;
     indexes?: Array<{ name: string; columns: string; isUnique?: boolean }>;
   }>;
+  convexUrl?: string;
+  token?: string;
+  projectId?: string;
+  nodeId?: string;
   operation?: {
     id?: string;
     name?: string;
@@ -174,19 +233,6 @@ export interface GenerateDbOperationParams {
 }
 
 export async function generateDbOperationCode(params: GenerateDbOperationParams): Promise<string> {
-  const apiKeyStr = process.env.GROQ_API_KEY;
-  const initialModel = process.env.GROQ_LLM_MODEL || "openai/gpt-oss-120b";
-
-  const apiKeys = apiKeyStr
-    ? apiKeyStr
-        .split(",")
-        .map((k) => k.trim())
-        .filter((k) => k.length > 0)
-    : [];
-
-  const modelsToTry = [initialModel, "openai/gpt-oss-120b", "openai/gpt-oss-20b"].filter(
-    (m, idx, arr) => arr.indexOf(m) === idx
-  );
 
   const dbType = (params.dbType || "sqlite").toLowerCase();
   const rawTableName = params.tableName || params.tableSchema?.name || "table";
@@ -330,25 +376,21 @@ ${promptText || `Implement standard ${opKind} query for table ${tableName}`}
 - Directives: ${promptText || `Implement query for ${tableName}`}`
   );
 
-  for (const apiKey of apiKeys) {
-    for (const model of modelsToTry) {
-      try {
-        const llm = new ChatGroq({ apiKey, model, temperature: 0.1, maxTokens: 1500 });
-        const response = await llm.invoke([systemPrompt, humanPrompt]);
-        const content = response.content.toString();
+  const generated = await invokeGroqWithUsage({
+    systemPrompt,
+    humanPrompt,
+    feature: "db_code_generator",
+    operation: "generate_db_operation_code",
+    trackingCtx: {
+      convexUrl: params.convexUrl,
+      token: params.token,
+      projectId: params.projectId,
+      nodeId: params.nodeId,
+    },
+  });
 
-        const cleaned = content
-          .replace(/^```(typescript|ts)?/gi, "")
-          .replace(/```$/g, "")
-          .trim();
-
-        if (cleaned) {
-          return cleaned;
-        }
-      } catch (err) {
-        console.warn(`System design engine Groq DB attempt failed for model ${model}:`, err);
-      }
-    }
+  if (generated) {
+    return generated;
   }
 
   // Fallback deterministic function signature

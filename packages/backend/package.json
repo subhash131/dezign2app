@@ -9,6 +9,7 @@
   },
   "exports": {
     "./auth.config": "./convex/auth.config.ts",
+    "./ai/*": "./convex/ai/*.ts",
     "./convex/*": "./convex/*",
     "./_generated/*": "./convex/_generated/*.js"
   },

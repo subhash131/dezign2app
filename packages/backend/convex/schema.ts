@@ -4,6 +4,7 @@ import { workflowTables } from "./schema/workflows";
 import { featureTables } from "./schema/features";
 import { requirementsTables } from "./schema/requirements";
 import { langgraphTables } from "./schema/langgraph";
+import { aiUsageTables } from "./schema/aiUsage";
 
 export default defineSchema({
   ...authTables,
@@ -11,4 +12,5 @@ export default defineSchema({
   ...featureTables,
   ...requirementsTables,
   ...langgraphTables,
+  ...aiUsageTables,
 });
