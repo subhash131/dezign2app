@@ -135,12 +135,17 @@ export function extractUsageFromLangChainOutput(
     asNumber(metaUsage?.completion_tokens) ??
     0;
 
-  const totalTokens =
+  const rawTotalTokens =
     asNumber(usageMeta?.total_tokens) ??
     asNumber(lcTokenUsage?.totalTokens) ??
     asNumber(rawUsage?.total_tokens) ??
-    asNumber(metaUsage?.total_tokens) ??
-    promptTokens + completionTokens;
+    asNumber(metaUsage?.total_tokens);
+
+  // @langchain/groq streaming merges two chunks into response_metadata.usage
+  // (`{ input_tokens, output_tokens, total_tokens }` + `{ prompt_tokens, completion_tokens, total_tokens }`),
+  // which causes LangChain's _mergeDicts to double `total_tokens` to 2 * (prompt + completion).
+  const sumTokens = promptTokens + completionTokens;
+  const totalTokens = sumTokens > 0 ? sumTokens : (rawTotalTokens ?? 0);
 
   const inputDetails = asRecord(usageMeta?.input_token_details);
   const promptDetails = asRecord(rawUsage?.prompt_tokens_details);

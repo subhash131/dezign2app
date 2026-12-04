@@ -36,6 +36,32 @@ describe("AI Usage Tracking Helpers", () => {
     });
   });
 
+  it("avoids double-counted total_tokens from merged @langchain/groq streaming chunks", () => {
+    const extracted = extractUsageFromLangChainOutput({
+      response_metadata: {
+        usage: {
+          input_tokens: 728,
+          output_tokens: 56,
+          prompt_tokens: 728,
+          completion_tokens: 56,
+          total_tokens: 1568,
+          completion_tokens_details: { reasoning_tokens: 33 },
+        },
+        model_name: "openai/gpt-oss-20b",
+      },
+    });
+
+    expect(extracted).toEqual({
+      promptTokens: 728,
+      completionTokens: 56,
+      totalTokens: 784,
+      cachedTokens: undefined,
+      reasoningTokens: 33,
+      model: "openai/gpt-oss-20b",
+      provider: "groq",
+    });
+  });
+
   it("extracts tokens from Groq SDK completion and streaming x_groq chunks", () => {
     const completionUsage = extractUsageFromGroqSdkPayload({
       model: "openai/gpt-oss-20b",
