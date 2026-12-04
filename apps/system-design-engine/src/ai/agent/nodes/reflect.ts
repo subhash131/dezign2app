@@ -28,6 +28,7 @@ import {
   invokeTextOnlyLLM,
   invokeWithToolsRecovery,
   sanitizeMessages,
+  sliceCurrentTurnMessages,
 } from "../utils";
 import { auditCanvasInvariants } from "./audit";
 
@@ -117,7 +118,7 @@ export function createReflectNode(llm: SupportedChatModel) {
       response = await invokeWithToolsRecovery(
         llm,
         selectToolsForPlanStatus(plan.status),
-        [systemMsg, ...state.messages, reflectionPrompt],
+        [systemMsg, ...sliceCurrentTurnMessages(state.messages), reflectionPrompt],
         config,
       );
     } else {
@@ -135,7 +136,7 @@ export function createReflectNode(llm: SupportedChatModel) {
       );
       response = await invokeTextOnlyLLM(
         llm,
-        [closingSystemMsg, ...sanitizeMessages(state.messages), closingHumanMsg],
+        [closingSystemMsg, ...sanitizeMessages(state.messages).slice(-6), closingHumanMsg],
         config,
       );
     }

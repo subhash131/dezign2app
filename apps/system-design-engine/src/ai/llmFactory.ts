@@ -7,10 +7,47 @@ let groqKeyIndex = 0;
 // export type SupportedChatModel = ChatGoogleGenerativeAI | ChatGroq;
 export type SupportedChatModel = ChatGroq;
 
+export type AiModelRole = "router" | "chat" | "verifier" | "planner" | "builder";
+
 export interface CreateChatModelOptions {
   temperature?: number;
   maxTokens?: number;
   streaming?: boolean;
+  role?: AiModelRole;
+  model?: string;
+}
+
+export interface TieredChatModels {
+  router: SupportedChatModel;
+  chat: SupportedChatModel;
+  verifier: SupportedChatModel;
+  planner: SupportedChatModel;
+  builder: SupportedChatModel;
+}
+
+const FAST_ROLES = new Set<AiModelRole>(["router", "chat", "verifier"]);
+
+function resolveModelForRole(role?: AiModelRole, explicitModel?: string): string {
+  if (explicitModel) return explicitModel;
+  if (role && FAST_ROLES.has(role) && process.env.GROQ_FAST_LLM_MODEL) {
+    return process.env.GROQ_FAST_LLM_MODEL;
+  }
+  return process.env.GROQ_LLM_MODEL || "openai/gpt-oss-20b";
+}
+
+function resolveDefaultMaxTokens(role?: AiModelRole): number {
+  switch (role) {
+    case "router":
+      return 512;
+    case "chat":
+    case "verifier":
+      return 1024;
+    case "planner":
+      return 4096;
+    case "builder":
+    default:
+      return 8192;
+  }
 }
 
 export function getConfiguredModelInfo(): { provider: string; model: string } {
@@ -25,7 +62,13 @@ export function getConfiguredModelInfo(): { provider: string; model: string } {
  * Gemini initialization is commented out.
  */
 export function createChatModel(options: CreateChatModelOptions = {}): SupportedChatModel {
-  const { temperature = 0.2, maxTokens = 8192, streaming = true } = options;
+  const {
+    role,
+    model: explicitModel,
+    temperature = 0.2,
+    maxTokens = resolveDefaultMaxTokens(role),
+    streaming = true,
+  } = options;
 
   /*
   // 1. Check for Gemini / Google API Key
@@ -74,8 +117,8 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
     const apiKey = groqKeys[groqKeyIndex % groqKeys.length];
     groqKeyIndex = (groqKeyIndex + 1) % groqKeys.length;
 
-    let modelName = process.env.GROQ_LLM_MODEL || "openai/gpt-oss-20b";
-    console.log(`[llmFactory] Initializing Groq model: ${modelName}`);
+    const modelName = resolveModelForRole(role, explicitModel);
+    console.log(`[llmFactory] Initializing Groq model: ${modelName}${role ? ` (role=${role})` : ""}`);
 
     try {
       return new ChatGroq({
@@ -96,4 +139,18 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
   const errorMsg = "No AI API key found. Please set GROQ_API_KEY in .env";
   console.error(`[llmFactory] ${errorMsg}`);
   throw new Error(errorMsg);
+}
+
+/**
+ * Creates role-tuned chat model instances so lightweight routing, chat, and verification
+ * do not burn heavy reasoning tokens or large output budgets.
+ */
+export function createTieredModels(): TieredChatModels {
+  return {
+    router: createChatModel({ role: "router", temperature: 0, maxTokens: 512 }),
+    chat: createChatModel({ role: "chat", temperature: 0.2, maxTokens: 1024 }),
+    verifier: createChatModel({ role: "verifier", temperature: 0, maxTokens: 1024 }),
+    planner: createChatModel({ role: "planner", temperature: 0, maxTokens: 4096 }),
+    builder: createChatModel({ role: "builder", temperature: 0, maxTokens: 8192 }),
+  };
 }

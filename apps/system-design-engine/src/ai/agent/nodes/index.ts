@@ -1,4 +1,4 @@
-import { SupportedChatModel } from "../../llmFactory";
+import { SupportedChatModel, TieredChatModels } from "../../llmFactory";
 import { createCanvasBuilderNodes } from "./canvasBuilders";
 import { createChatNode } from "./chat";
 import { createIntentIdentifierNode } from "./intent";
@@ -36,20 +36,41 @@ export const FALLBACK_TEXT_NODES = new Set([
   "verifyAgent",
 ]);
 
-export function createAgentNodes(llm: SupportedChatModel) {
+function normalizeModels(
+  llmOrModels: SupportedChatModel | TieredChatModels,
+): TieredChatModels {
+  if ("router" in llmOrModels && "builder" in llmOrModels) {
+    return llmOrModels;
+  }
   return {
-    ...createToolExecutorNode(),
-    ...createIntentIdentifierNode(llm),
-    ...createChatNode(llm),
-    ...createCanvasBuilderNodes(llm),
-    ...createReflectNode(llm),
-    ...createVerifyNode(llm),
+    router: llmOrModels,
+    chat: llmOrModels,
+    verifier: llmOrModels,
+    planner: llmOrModels,
+    builder: llmOrModels,
   };
 }
 
-export function createRequirementsAndPlanNodes(llm: SupportedChatModel) {
+export function createAgentNodes(
+  llmOrModels: SupportedChatModel | TieredChatModels,
+) {
+  const models = normalizeModels(llmOrModels);
   return {
-    ...createRequirementsNodes(llm),
-    ...createPlanNodes(llm),
+    ...createToolExecutorNode(),
+    ...createIntentIdentifierNode(models.router),
+    ...createChatNode(models.chat),
+    ...createCanvasBuilderNodes(models.builder),
+    ...createReflectNode(models.builder),
+    ...createVerifyNode(models.verifier),
+  };
+}
+
+export function createRequirementsAndPlanNodes(
+  llmOrModels: SupportedChatModel | TieredChatModels,
+) {
+  const models = normalizeModels(llmOrModels);
+  return {
+    ...createRequirementsNodes(models.planner),
+    ...createPlanNodes(models.planner),
   };
 }

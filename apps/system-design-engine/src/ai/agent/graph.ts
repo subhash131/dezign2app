@@ -12,13 +12,13 @@ import {
   shouldContinueReflect,
   routeAfterVerify,
 } from "./router";
-import { createChatModel } from "../llmFactory";
+import { createTieredModels } from "../llmFactory";
 
 export function createGraph() {
-  const llm = createChatModel({ temperature: 0, maxTokens: 8192 });
+  const models = createTieredModels();
 
-  const agentNodes = createAgentNodes(llm);
-  const reqPlanNodes = createRequirementsAndPlanNodes(llm);
+  const agentNodes = createAgentNodes(models);
+  const reqPlanNodes = createRequirementsAndPlanNodes(models);
 
   const workflow = new StateGraph(GraphAnnotation)
     .addNode("intentIdentifier", agentNodes.intentIdentifier)

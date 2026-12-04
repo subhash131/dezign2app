@@ -1,5 +1,16 @@
 import { ImplementationPlanState, RequirementsState } from "../state";
-import { hasLiveCanvasState } from "./canvasContext";
+import { formatLiveCanvasBlock, hasLiveCanvasState } from "./canvasContext";
+
+function summarizeSpecsForIntent(items: string[], maxItems = 8, maxChars = 600): string {
+  if (items.length === 0) return "none yet";
+  const selected = items.slice(0, maxItems);
+  let joined = selected.join("; ");
+  if (joined.length > maxChars) {
+    joined = `${joined.slice(0, maxChars)}...`;
+  }
+  const remaining = items.length - selected.length;
+  return remaining > 0 ? `${joined} (+${remaining} more)` : joined;
+}
 
 export function buildIntentIdentifierPrompt(params: {
   hasPriorAssistantTurns: boolean;
@@ -16,7 +27,7 @@ export function buildIntentIdentifierPrompt(params: {
     canvasStateContext,
   } = params;
   const liveCanvasSummary = hasLiveCanvasState(canvasStateContext)
-    ? canvasStateContext!.trim().slice(0, 1500)
+    ? canvasStateContext!.trim().slice(0, 800)
     : "Canvas is empty.";
 
   const gateContext =
@@ -55,8 +66,8 @@ Answers to clarifying questions or plan-approval replies are also false.
 ${gateContext}
 
 Confirmed Requirements So Far:
-Functional: ${existing.functional.join("; ") || "none yet"}
-Non-Functional: ${existing.nonFunctional.join("; ") || "none yet"}
+Functional: ${summarizeSpecsForIntent(existing.functional)}
+Non-Functional: ${summarizeSpecsForIntent(existing.nonFunctional, 6, 400)}
 
 Live Canvas State (Current Codebase):
 ${liveCanvasSummary}
@@ -74,7 +85,10 @@ ${conversationContext}`;
 }
 
 export function buildChatAssistantPrompt(canvasStateContext?: string): string {
-  return `You are a concise system architecture assistant. Answer in 1-3 sentences of plain text. Base your answer on the live canvas state: ${canvasStateContext ?? "Canvas is empty."}`;
+  const canvasBlock =
+    formatLiveCanvasBlock(canvasStateContext, "Live Canvas State", 1500) ||
+    "\n\nLive Canvas State: Canvas is empty.";
+  return `You are a concise system architecture assistant. Answer in 1-3 sentences of plain text based on the live canvas state.${canvasBlock}`;
 }
 
 export function getStageClosingInstruction(planStatus: ImplementationPlanState["status"]): string {

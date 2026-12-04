@@ -6,7 +6,16 @@ import { uiPlannerPrompt, uiCodeGeneratorPrompt, uiRepairPrompt } from "./prompt
 import { validateTsxCode } from "./validator";
 import { SupportedChatModel } from "../llmFactory";
 
-export function createUiEditorNodes(llm: SupportedChatModel) {
+export interface UiEditorModels {
+  planner: SupportedChatModel;
+  generator: SupportedChatModel;
+}
+
+export function createUiEditorNodes(llmOrModels: SupportedChatModel | UiEditorModels) {
+  const plannerLlm =
+    "planner" in llmOrModels ? llmOrModels.planner : llmOrModels;
+  const generatorLlm =
+    "generator" in llmOrModels ? llmOrModels.generator : llmOrModels;
   /**
    * 1. Planner Node: Formulates the UI component hierarchy, layout, and state requirements.
    */
@@ -30,7 +39,7 @@ export function createUiEditorNodes(llm: SupportedChatModel) {
     ];
 
     try {
-      const response = await llm.invoke(messages, config);
+      const response = await plannerLlm.invoke(messages, config);
       const planContent = typeof response.content === "string" ? response.content : "";
       console.log(`[ui-agent:uiPlanner] Planning completed in ${Date.now() - start}ms. Plan length: ${planContent.length} chars`);
 
@@ -76,7 +85,7 @@ export function createUiEditorNodes(llm: SupportedChatModel) {
     ];
 
     try {
-      const response = await llm.invoke(messages, config);
+      const response = await generatorLlm.invoke(messages, config);
       const rawContent = typeof response.content === "string" ? response.content : "";
 
       const cleanCode = rawContent
@@ -141,7 +150,7 @@ export function createUiEditorNodes(llm: SupportedChatModel) {
     ];
 
     try {
-      const response = await llm.invoke(messages, config);
+      const response = await generatorLlm.invoke(messages, config);
       const rawContent = typeof response.content === "string" ? response.content : "";
 
       const cleanCode = rawContent

@@ -33,7 +33,7 @@ import {
   hasLiveCanvasState,
 } from "../prompts";
 import { convexUpsertNode, formatCanvasState } from "../utils";
-import { invokeTextOnlyLLM, sanitizeMessages } from "../agent/utils";
+import { invokeTextOnlyLLM, sanitizeMessages, sliceCurrentTurnMessages } from "../agent/utils";
 import {
   afterTools,
   routeAfterIntent,
@@ -1349,5 +1349,87 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(phase1PlanPrompt).toContain("Existing Live Canvas Topology (CURRENT CODEBASE STATE");
     expect(phase1PlanPrompt).toContain("svc_orders");
     expect(phase1PlanPrompt).toContain("reusing their exact IDs, table names, routes, and endpoints");
+  });
+
+  it("bypasses LLM calls for trivial greetings and deterministic stage triggers while compressing large specs and tool history", async () => {
+    const routerModel = createStubChatModel();
+    const chatModel = createStubChatModel();
+    const verifierModel = createStubChatModel();
+    const plannerModel = createStubChatModel();
+    const builderModel = createStubChatModel();
+
+    const routerSpy = vi.spyOn(routerModel, "invoke");
+    const chatSpy = vi.spyOn(chatModel, "invoke");
+
+    const tieredNodes = createAgentNodes({
+      router: routerModel,
+      chat: chatModel,
+      verifier: verifierModel,
+      planner: plannerModel,
+      builder: builderModel,
+    });
+
+    const manySpecs = Array.from({ length: 26 }, (_, idx) => `[Page /p${idx} | Page ${idx} | private] Feature ${idx}`);
+    const hiState = makeTestState({
+      messages: [new HumanMessage("hi")],
+      requirements: {
+        functional: manySpecs,
+        nonFunctional: ["Protected / Hybrid"],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: { content: "Design", status: "edges_built" },
+    });
+
+    const hiIntent = await tieredNodes.intentIdentifier(hiState, {});
+    expect(hiIntent.intent).toBe("CHAT");
+    expect(routerSpy).not.toHaveBeenCalled();
+
+    const hiChat = await tieredNodes.chatAgent({ ...hiState, ...hiIntent }, {});
+    expect(String(hiChat.messages[0]?.content)).toContain("Hello!");
+    expect(chatSpy).not.toHaveBeenCalled();
+
+    // Deterministic stage approval & plan proposal also skip intentIdentifier LLM
+    const approvalIntent = await tieredNodes.intentIdentifier(
+      makeTestState({
+        messages: [new HumanMessage("Approve Schema and execute Stage 2")],
+        requirements: { functional: manySpecs, nonFunctional: [], assumptions: [], status: "confirmed" },
+        implementationPlan: { content: "Design", status: "schema_built" },
+      }),
+      {},
+    );
+    expect(approvalIntent.planDecision).toBe("approve");
+    expect(approvalIntent.intent).toBe("EDIT_SYSTEM");
+    expect(routerSpy).not.toHaveBeenCalled();
+
+    // Oversized spec lists are compacted in buildIntentIdentifierPrompt
+    const compactIntentPrompt = buildIntentIdentifierPrompt({
+      hasPriorAssistantTurns: false,
+      existing: { functional: manySpecs, nonFunctional: [], assumptions: [], status: "confirmed" },
+      plan: DEFAULT_PLAN,
+      conversationContext: "HUMAN: what is on the canvas?",
+    });
+    expect(compactIntentPrompt).toContain("(+18 more)");
+    expect(compactIntentPrompt).not.toContain("/p25");
+
+    // sliceCurrentTurnMessages drops old ToolMessages and truncates superseded tool outputs while keeping latest batch
+    const hugePayload = "x".repeat(600);
+    const sliced = sliceCurrentTurnMessages([
+      new HumanMessage("Turn 1"),
+      new AIMessage({ content: "", tool_calls: [{ id: "old_tc", name: "old_tool", args: {} }] }),
+      new ToolMessage({ content: hugePayload, tool_call_id: "old_tc", name: "old_tool" }),
+      new AIMessage("Turn 1 done"),
+      new HumanMessage("Turn 2"),
+      new AIMessage({ content: "", tool_calls: [{ id: "tc_1", name: "tool_1", args: {} }] }),
+      new ToolMessage({ content: hugePayload, tool_call_id: "tc_1", name: "tool_1" }),
+      new AIMessage({ content: "", tool_calls: [{ id: "tc_2", name: "tool_2", args: {} }] }),
+      new ToolMessage({ content: hugePayload, tool_call_id: "tc_2", name: "tool_2" }),
+    ]);
+
+    expect(sliced.some((m) => m.type === "tool" && (m as ToolMessage).tool_call_id === "old_tc")).toBe(false);
+    const supersededTool = sliced.find((m) => m.type === "tool" && (m as ToolMessage).tool_call_id === "tc_1");
+    expect(String(supersededTool?.content)).toContain("[truncated; see Live Canvas State]");
+    const latestTool = sliced.find((m) => m.type === "tool" && (m as ToolMessage).tool_call_id === "tc_2");
+    expect(String(latestTool?.content)).toBe(hugePayload);
   });
 });
