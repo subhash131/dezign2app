@@ -1,16 +1,13 @@
 import { RunnableConfig } from "@langchain/core/runnables";
 import {
-  AIMessage,
   BaseMessage,
   HumanMessage,
   SystemMessage,
 } from "@langchain/core/messages";
 import { findAndRemoveOrphanedGraphEdges } from "@workspace/canvas";
-import { api } from "@workspace/backend/_generated/api";
 import {
   DEFAULT_PLAN,
   GraphAnnotation,
-  ImplementationPlanState,
 } from "../../state";
 import { selectToolsForPlanStatus, snapshotToCanvasRecords } from "../../tools";
 import {
@@ -124,63 +121,7 @@ export function createReflectNode(llm: SupportedChatModel) {
       );
     }
 
-    const update: {
-      messages: BaseMessage[];
-      implementationPlan?: ImplementationPlanState;
-      activeBuilder: string;
-    } = { messages: [response], activeBuilder: "reflectAgent" };
-
-    const hasNewToolCalls =
-      allowMoreToolCalls && getMessageToolCalls(response).length > 0;
-    if (!hasNewToolCalls) {
-      type ValidStatus =
-        | "proposed"
-        | "approved"
-        | "schema_built"
-        | "schema_approved"
-        | "nodes_built"
-        | "nodes_approved"
-        | "edges_built";
-      let nextStatus: ValidStatus | "none" = plan.status;
-
-      if (plan.status === "approved") nextStatus = "schema_built";
-      else if (plan.status === "schema_approved") nextStatus = "nodes_built";
-      else if (plan.status === "nodes_approved") nextStatus = "edges_built";
-
-      if (nextStatus === "schema_built" || nextStatus === "nodes_built") {
-        const rawText =
-          typeof response.content === "string"
-            ? response.content
-            : JSON.stringify(response.content ?? "");
-        const cleanText = rawText
-          .replace(/<!--\s*(STAGE_APPROVAL_CARD|CONFIRMED_STAGE_APPROVAL)\s*-->/g, "")
-          .trim();
-        update.messages = [
-          new AIMessage(`<!-- STAGE_APPROVAL_CARD -->\n${cleanText}`),
-        ];
-      }
-
-      if (nextStatus !== plan.status && nextStatus !== "none") {
-        const nextPlan: ImplementationPlanState = { ...plan, status: nextStatus };
-        update.implementationPlan = nextPlan;
-        if (state.projectId && state.convexUrl) {
-          try {
-            await convex.mutation(api.requirements.upsertPlan, {
-              projectId: state.projectId,
-              phase: state.phase ?? 1,
-              content: nextPlan.content,
-              status: nextStatus,
-            });
-          } catch (error) {
-            const reason = error instanceof Error ? error.message : String(error);
-            console.error(`[DEBUG] Error upserting plan (${nextStatus}):`, reason);
-            throw new Error(`Failed to advance design stage (${nextStatus}): ${reason}`);
-          }
-        }
-      }
-    }
-
-    return update;
+    return { messages: [response], activeBuilder: "reflectAgent" };
   };
 
   return { reflectAgent };

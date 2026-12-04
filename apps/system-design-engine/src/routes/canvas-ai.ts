@@ -180,7 +180,11 @@ canvasAiRouter.post("/", async (req, res) => {
             );
           }
         } else if (event.event === "on_chat_model_end") {
-          if (nodeName && !STREAMING_TEXT_NODES.has(nodeName)) {
+          if (
+            nodeName &&
+            !STREAMING_TEXT_NODES.has(nodeName) &&
+            nodeName !== "reflectAgent"
+          ) {
             continue;
           }
           const output = event.data?.output;
@@ -217,7 +221,7 @@ canvasAiRouter.post("/", async (req, res) => {
               );
             }
           } else if (
-            nodeName === "reflectAgent" &&
+            nodeName === "verifyAgent" &&
             fallbackText.includes("<!-- STAGE_APPROVAL_CARD -->")
           ) {
             res.write(

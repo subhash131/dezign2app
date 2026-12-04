@@ -53,6 +53,17 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
       }
     }
 
+    const verification = state.verificationResult;
+    const verificationDirective =
+      verification &&
+      !verification.passed &&
+      verification.missingItems.length > 0
+        ? `\n\nVERIFICATION FEEDBACK (fix ONLY these missing/broken items from the previous pass):\n- ${verification.missingItems.join("\n- ")}`
+        : "";
+    const combinedFocusDirective =
+      [opts.focusDirective, verificationDirective].filter(Boolean).join("") ||
+      undefined;
+
     const systemMsg = new SystemMessage(
       systemPromptTemplate(
         liveCanvasContext,
@@ -60,7 +71,7 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
         plan,
         state.phase,
         state.priorPhasesContext,
-        opts.focusDirective,
+        combinedFocusDirective,
       ),
     );
     const response = await model.invoke([systemMsg, ...state.messages], config);

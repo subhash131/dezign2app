@@ -30,7 +30,9 @@ import { invokeTextOnlyLLM, sanitizeMessages } from "../agent/utils";
 import {
   afterTools,
   routeAfterIntent,
+  routeAfterVerify,
   shouldContinueFrontend,
+  shouldContinueReflect,
 } from "../agent/router";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation } from "../state";
 
@@ -53,6 +55,14 @@ function makeTestState(
     readyForRequirementsSync: false,
     planDecision: "not_applicable",
     activeBuilder: "",
+    verifyRetries: 0,
+    verificationResult: {
+      passed: false,
+      canRetry: false,
+      missingItems: [],
+      auditWarnings: [],
+      summary: "",
+    },
     ...overrides,
   };
 }
@@ -191,7 +201,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         (m) => "tool_calls" in m && Array.isArray(m.tool_calls) && m.tool_calls.length > 0,
       ),
     ).toBe(false);
-    expect(res.implementationPlan?.status).toBe("nodes_built");
+    expect((res as { implementationPlan?: { status: string } }).implementationPlan).toBeUndefined();
   });
 
   it("audits dangling zone redirect routes and protected pages wired to public zones", () => {
@@ -473,7 +483,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(stage1Update.implementationPlan).toBeUndefined();
     expect(routeAfterIntent({ ...stage1ExecState, ...stage1Update })).toBe("schemaBuilder");
 
-    // 4. reflectAgent emits <!-- STAGE_APPROVAL_CARD --> at schema_built, and "Revise current stage:" routes back to schemaBuilder
+    // 4. reflectAgent hands off via shouldContinueReflect -> verifyAgent, which emits <!-- STAGE_APPROVAL_CARD --> at schema_built, and "Revise current stage:" routes back to schemaBuilder
     const reflectRes = await agentNodes.reflectAgent(
       makeTestState({
         messages: [
@@ -486,8 +496,37 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       }),
       {},
     );
-    expect(reflectRes.implementationPlan?.status).toBe("schema_built");
-    expect(String(reflectRes.messages[0]?.content)).toContain("<!-- STAGE_APPROVAL_CARD -->");
+    expect((reflectRes as { implementationPlan?: { status: string } }).implementationPlan).toBeUndefined();
+    expect(
+      shouldContinueReflect(
+        makeTestState({
+          messages: reflectRes.messages,
+        }),
+      ),
+    ).toBe("verifyAgent");
+
+    const verifyPassLlm = createStubChatModel();
+    vi.spyOn(verifyPassLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          passed: true,
+          missingItems: [],
+          summary: "SchemaView tables verified against Stage 1.",
+        }),
+      }),
+    );
+    const verifyPassNodes = createAgentNodes(verifyPassLlm);
+    const verifyRes = await verifyPassNodes.verifyAgent(
+      makeTestState({
+        messages: [new HumanMessage("Approve design and execute Stage 1")],
+        implementationPlan: { content: "Plan", status: "approved" },
+      }),
+      {},
+    );
+    expect(verifyRes.implementationPlan?.status).toBe("schema_built");
+    expect(verifyRes.verificationResult.passed).toBe(true);
+    expect(String(verifyRes.messages[0]?.content)).toContain("<!-- STAGE_APPROVAL_CARD -->");
+    expect(routeAfterVerify(makeTestState(verifyRes))).toBe("__end__");
 
     const reviseStageState = makeTestState({
       messages: [
@@ -544,5 +583,68 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         implementationPlan: { content: "## GraphView", status: "nodes_approved" },
       }),
     ).toBe("wiringBuilder");
+  });
+
+  it("verifyAgent compares user request vs canvas implementation and loops back on gaps until retries exhaust", async () => {
+    const failingLlm = createStubChatModel();
+    vi.spyOn(failingLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          passed: false,
+          missingItems: ["Missing WebPage /billing requested by user"],
+          summary: "The /billing page requested by the user is not on the canvas.",
+        }),
+      }),
+    );
+
+    const nodes = createAgentNodes(failingLlm);
+
+    // First failure -> canRetry = true, does not advance status, routes back to canvasAgent
+    const firstFail = await nodes.verifyAgent(
+      makeTestState({
+        messages: [new HumanMessage("Add a /billing page with Stripe checkout")],
+        implementationPlan: { content: "## GraphView", status: "schema_approved" },
+        verifyRetries: 0,
+      }),
+      {},
+    );
+    expect(firstFail.verificationResult.passed).toBe(false);
+    expect(firstFail.verificationResult.canRetry).toBe(true);
+    expect(firstFail.verifyRetries).toBe(1);
+    expect(firstFail.messages).toHaveLength(0);
+    expect((firstFail as { implementationPlan?: unknown }).implementationPlan).toBeUndefined();
+    expect(
+      routeAfterVerify(
+        makeTestState({
+          implementationPlan: { content: "## GraphView", status: "schema_approved" },
+          verificationResult: firstFail.verificationResult,
+          verifyRetries: 1,
+        }),
+      ),
+    ).toBe("canvasAgent");
+
+    // Exhausted retries -> canRetry = false, emits gap report, does not advance status, ends
+    const exhaustedFail = await nodes.verifyAgent(
+      makeTestState({
+        messages: [new HumanMessage("Add a /billing page with Stripe checkout")],
+        implementationPlan: { content: "## GraphView", status: "schema_approved" },
+        verifyRetries: 2,
+      }),
+      {},
+    );
+    expect(exhaustedFail.verificationResult.passed).toBe(false);
+    expect(exhaustedFail.verificationResult.canRetry).toBe(false);
+    expect((exhaustedFail as { implementationPlan?: unknown }).implementationPlan).toBeUndefined();
+    expect(String(exhaustedFail.messages[0]?.content)).toContain("Missing WebPage /billing requested by user");
+    expect(String(exhaustedFail.messages[0]?.content)).not.toContain("<!-- STAGE_APPROVAL_CARD -->");
+    expect(
+      routeAfterVerify(
+        makeTestState({
+          implementationPlan: { content: "## GraphView", status: "schema_approved" },
+          verificationResult: exhaustedFail.verificationResult,
+          verifyRetries: 2,
+        }),
+      ),
+    ).toBe("__end__");
   });
 });

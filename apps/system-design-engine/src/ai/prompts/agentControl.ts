@@ -121,3 +121,79 @@ Reply with plain markdown text only. Base your summary strictly on the Current C
 Current Canvas State:
 ${currentCanvasState}${auditBlock}`;
 }
+
+export function buildVerificationPrompt(params: {
+  latestUserMessage: string;
+  functionalRequirements: string[];
+  nonFunctionalRequirements: string[];
+  assumptions: string[];
+  planStatus: ImplementationPlanState["status"];
+  approvedPlanContent: string;
+  currentCanvasState: string;
+  recentToolOutput: string;
+  auditWarnings: string[];
+}): string {
+  const {
+    latestUserMessage,
+    functionalRequirements,
+    nonFunctionalRequirements,
+    assumptions,
+    planStatus,
+    approvedPlanContent,
+    currentCanvasState,
+    recentToolOutput,
+    auditWarnings,
+  } = params;
+
+  const stageExpectation =
+    planStatus === "approved"
+      ? "STAGE 1 SCOPE ONLY (SchemaView & shared Types): Verify that all required database entities, columns, relations, Redis schemas, and shared Types nodes requested by the user / Stage 1 of the plan exist in SchemaView. Do NOT fail for GraphView nodes (WebApp, WebPages, Auth, Services, Edges) yet."
+      : planStatus === "schema_approved"
+        ? "STAGE 2 SCOPE ONLY (GraphView Nodes): Verify that all required Auth, Payments, Email, WebApp zones/layouts, WebPages/sections/actions, StateStores, Backend Services + Endpoints, DB/Redis/Vector/Storage refs, Kafka, External APIs, and LangGraph nodes from the user request & Stage 2 of the plan exist on the canvas. Do NOT fail solely for cross-node edges reserved for Stage 3."
+        : planStatus === "nodes_approved" || planStatus === "edges_built"
+          ? "STAGE 3 & FULL SYSTEM SCOPE (Wiring + End-to-End): Verify that all WebPages, Services, Auth, DB/Redis/Kafka connections and structural invariants are complete and aligned with the user request, requirements, and approved plan."
+          : "INCREMENTAL / EDIT SCOPE: Verify that the specific changes requested in the user's latest message are accurately reflected in the live Canvas State without regressions.";
+
+  const auditSection =
+    auditWarnings.length > 0
+      ? auditWarnings.map((w) => `- ${w}`).join("\n")
+      : "None (0 structural invariant warnings)";
+
+  return `You are a strict System Architecture Verification Agent.
+Compare the USER'S MESSAGE, CONFIRMED REQUIREMENTS, and APPROVED PLAN against the ACTUAL LIVE CANVAS IMPLEMENTATION and TOOL RESULTS.
+
+${stageExpectation}
+
+Latest User Message:
+${latestUserMessage || "(none)"}
+
+Confirmed Requirements:
+- Functional: ${functionalRequirements.join("; ") || "none"}
+- Non-Functional: ${nonFunctionalRequirements.join("; ") || "none"}
+- Assumptions: ${assumptions.join("; ") || "none"}
+
+Approved Implementation Plan (${planStatus}):
+${approvedPlanContent || "(none)"}
+
+Actual Live Canvas State:
+${currentCanvasState || "(empty)"}
+
+Recent Tool Execution Results:
+${recentToolOutput || "(none)"}
+
+Deterministic Structural Audit Warnings:
+${auditSection}
+
+Rules:
+1. Mark "passed": false if ANY required entity, page, endpoint, service, auth/zone rule, or connection within the current stage scope is missing, broken, contradicted by a failed tool result, or flagged by a structural audit warning.
+2. Mark "passed": true ONLY if the live Canvas State satisfies the user's message and current stage requirements with 0 unresolved gaps.
+3. Keep "missingItems" specific and actionable (naming exact missing/broken nodes, endpoints, tables, or edges) so a builder agent can fix them.
+4. Write "summary" as concise user-facing markdown summarizing what is verified on the canvas (and what gaps remain if passed is false).
+
+Return ONLY valid JSON, no markdown fences, no extra prose:
+{
+  "passed": boolean,
+  "missingItems": string[],
+  "summary": string
+}`;
+}

@@ -10,6 +10,7 @@ import {
   shouldContinueFrontend,
   afterTools,
   shouldContinueReflect,
+  routeAfterVerify,
 } from "./router";
 import { createChatModel } from "../llmFactory";
 
@@ -35,6 +36,7 @@ export function createGraph() {
     .addNode("canvasAgent", agentNodes.canvasAgent)
     .addNode("tools", agentNodes.customToolNode)
     .addNode("reflectAgent", agentNodes.reflectAgent)
+    .addNode("verifyAgent", agentNodes.verifyAgent)
 
     .addEdge("__start__", "intentIdentifier")
     .addConditionalEdges("intentIdentifier", routeAfterIntent)
@@ -53,7 +55,8 @@ export function createGraph() {
     .addConditionalEdges("wiringBuilder", shouldContinue)
     .addConditionalEdges("canvasAgent", shouldContinue)
     .addConditionalEdges("tools", afterTools)
-    .addConditionalEdges("reflectAgent", shouldContinueReflect);
+    .addConditionalEdges("reflectAgent", shouldContinueReflect)
+    .addConditionalEdges("verifyAgent", routeAfterVerify);
 
   return workflow.compile();
 }

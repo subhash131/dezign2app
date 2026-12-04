@@ -114,5 +114,26 @@ export const shouldContinueReflect = (
   if (hasMessageToolCalls(state)) {
     return "tools";
   }
+  return "verifyAgent";
+};
+
+function selectRepairBuilderForState(state: typeof GraphAnnotation.State): string {
+  const status = state.implementationPlan?.status;
+  if (status === "approved") {
+    return "schemaBuilder";
+  }
+  if (status === "nodes_approved" || status === "edges_built") {
+    return "wiringBuilder";
+  }
+  return "canvasAgent";
+}
+
+export const routeAfterVerify = (
+  state: typeof GraphAnnotation.State,
+) => {
+  const verification = state.verificationResult;
+  if (verification && !verification.passed && verification.canRetry) {
+    return selectRepairBuilderForState(state);
+  }
   return "__end__";
 };

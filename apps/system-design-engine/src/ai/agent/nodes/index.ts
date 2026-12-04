@@ -6,6 +6,7 @@ import { createPlanNodes } from "./plan";
 import { createReflectNode } from "./reflect";
 import { createRequirementsNodes } from "./requirements";
 import { createToolExecutorNode } from "./tools";
+import { createVerifyNode } from "./verify";
 
 export { auditCanvasInvariants } from "./audit";
 export { createCanvasBuilderNodes } from "./canvasBuilders";
@@ -15,12 +16,12 @@ export { createPlanNodes } from "./plan";
 export { createReflectNode } from "./reflect";
 export { createRequirementsNodes } from "./requirements";
 export { createToolExecutorNode } from "./tools";
+export { createVerifyNode, MAX_VERIFY_RETRIES } from "./verify";
 
 export const STREAMING_TEXT_NODES = new Set([
   "chatAgent",
   "requirementsAgent",
   "planAgent",
-  "reflectAgent",
   "schemaBuilder",
   "frontendAuthBuilder",
   "backendBuilder",
@@ -32,7 +33,7 @@ export const FALLBACK_TEXT_NODES = new Set([
   "chatAgent",
   "requirementsAgent",
   "planAgent",
-  "reflectAgent",
+  "verifyAgent",
 ]);
 
 export function createAgentNodes(llm: SupportedChatModel) {
@@ -42,6 +43,7 @@ export function createAgentNodes(llm: SupportedChatModel) {
     ...createChatNode(llm),
     ...createCanvasBuilderNodes(llm),
     ...createReflectNode(llm),
+    ...createVerifyNode(llm),
   };
 }
 
