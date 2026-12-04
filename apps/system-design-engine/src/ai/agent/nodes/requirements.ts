@@ -37,6 +37,7 @@ export function createRequirementsNodes(llm: SupportedChatModel) {
     const prompt = buildSyncRequirementsPrompt({
       existing,
       conversation,
+      canvasStateContext: state.canvasStateContext,
     });
 
     const parsed = await parseRequirementsWithRetry(llm, prompt, config);
@@ -85,6 +86,7 @@ export function createRequirementsNodes(llm: SupportedChatModel) {
         req,
         hasBaseline,
         priorPhasesContext: state.priorPhasesContext,
+        canvasStateContext: state.canvasStateContext,
       }),
     );
 

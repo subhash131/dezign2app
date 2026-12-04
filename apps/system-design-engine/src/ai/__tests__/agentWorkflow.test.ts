@@ -26,7 +26,12 @@ import {
   createAgentNodes,
   createRequirementsAndPlanNodes,
 } from "../agent/nodes";
-import { buildArchitecturePlanPrompt, buildIntentIdentifierPrompt, buildVerificationPrompt } from "../prompts";
+import {
+  buildArchitecturePlanPrompt,
+  buildIntentIdentifierPrompt,
+  buildVerificationPrompt,
+  hasLiveCanvasState,
+} from "../prompts";
 import { convexUpsertNode, formatCanvasState } from "../utils";
 import { invokeTextOnlyLLM, sanitizeMessages } from "../agent/utils";
 import {
@@ -1258,5 +1263,91 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         "checkpoint_migrations",
       ]),
     );
+  });
+
+  it("incorporates existing live canvas nodes into intent, requirements discovery/sync, and Phase 1 design planning", async () => {
+    expect(hasLiveCanvasState("")).toBe(false);
+    expect(hasLiveCanvasState("The canvas is currently EMPTY (0 nodes, 0 edges).")).toBe(false);
+
+    const liveCanvas = `### EXISTING CANVAS NODES (3)
+- **Orders DB** [id: \`db_orders\`, type: \`database\`]
+- **Orders Service** [id: \`svc_orders\`, type: \`service\`]
+- **Orders Page** [id: \`page_orders\`, type: \`webPage\`] route=/orders, access=private`;
+    expect(hasLiveCanvasState(liveCanvas)).toBe(true);
+
+    const invokedPrompts: string[] = [];
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      invokedPrompts.push(sys);
+      if (sys.includes("Analyze the user's latest message")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            intent: "EDIT_SYSTEM",
+            affectsRequirements: true,
+            readyForRequirementsSync: false,
+            planDecision: "not_applicable",
+          }),
+        });
+      }
+      if (sys.includes("Return the FULL updated requirements as JSON only")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            functional: [
+              "[Page /orders | Orders Page | private] View and manage orders",
+              "[Page /analytics | Analytics | private] View order analytics",
+            ],
+            nonFunctional: ["Protected / Hybrid"],
+            assumptions: [],
+          }),
+        });
+      }
+      return new AIMessageChunk({
+        content: "Questions about analytics?\n<!-- DISCOVERY_DRAFT -->\nPages:\n  private (logged in):\n    - /orders (Orders Page)\n    - /analytics (Analytics)\n<!-- /DISCOVERY_DRAFT -->",
+      });
+    });
+
+    const agentNodes = createAgentNodes(mockLlm);
+    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
+
+    const baseState = makeTestState({
+      phase: 1,
+      canvasStateContext: liveCanvas,
+      messages: [new HumanMessage("Add an analytics page on top of our orders system")],
+      requirements: DEFAULT_REQUIREMENTS,
+      implementationPlan: DEFAULT_PLAN,
+    });
+
+    const intentUpdate = await agentNodes.intentIdentifier(baseState, {});
+    expect(invokedPrompts[0]).toContain("Live Canvas State (Current Codebase):");
+    expect(invokedPrompts[0]).toContain("svc_orders");
+
+    const mergedState = { ...baseState, ...intentUpdate };
+    expect(routeAfterIntent(mergedState)).toBe("requirementsAgent");
+
+    await reqNodes.requirementsAgent(mergedState, {});
+    const reqPrompt = invokedPrompts[1] ?? "";
+    expect(reqPrompt).toContain("Existing Live Canvas State (CURRENT CODEBASE STATE");
+    expect(reqPrompt).toContain("svc_orders");
+    expect(reqPrompt).toContain("route=/orders");
+
+    const syncRes = await reqNodes.syncRequirements(mergedState, {});
+    const syncPrompt = invokedPrompts[2] ?? "";
+    expect(syncPrompt).toContain("Existing Live Canvas State (CURRENT CODEBASE STATE");
+    expect(syncPrompt).toContain("db_orders");
+    expect(syncRes.requirements?.status).toBe("confirmed");
+
+    const phase1PlanPrompt = buildArchitecturePlanPrompt({
+      activePhase: 1,
+      req: syncRes.requirements ?? DEFAULT_REQUIREMENTS,
+      priorPlan: DEFAULT_PLAN,
+      isRevision: false,
+      canvasStateContext: liveCanvas,
+    });
+    expect(phase1PlanPrompt).toContain("Existing Live Canvas Topology (CURRENT CODEBASE STATE");
+    expect(phase1PlanPrompt).toContain("svc_orders");
+    expect(phase1PlanPrompt).toContain("reusing their exact IDs, table names, routes, and endpoints");
   });
 });
