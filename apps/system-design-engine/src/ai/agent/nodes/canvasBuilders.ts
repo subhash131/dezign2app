@@ -20,10 +20,10 @@ import {
 import { SupportedChatModel } from "../../llmFactory";
 
 const CLUSTER1_FOCUS =
-  "Focus THIS pass strictly on **Cluster 1 (Auth, Payments, Email, WebApp, WebPages, Sections/Actions, StateStores, BrowserStorage, CustomHooks)**. Do NOT create backend Services, DB Refs, Kafka, or LangGraph nodes yet — the backend builder pass runs right after this.";
+  "Focus THIS pass strictly on **Cluster 1 (Auth, Payments, Email, WebApp, WebPages, Sections/Actions, StateStores, BrowserStorage, CustomHooks)**. Create the Next.js v16 `webApp` (`WebAppNode` via `design_web_app_and_pages` / `upsert_web_app`) and all `webPage`s in this pass alongside `configure_auth`. Do NOT create backend Services (`upsert_service`), DB Refs, Kafka, or LangGraph nodes yet — the backend builder pass runs right after this.";
 
 const BACKEND_CLUSTERS_FOCUS =
-  "Cluster 1 nodes (Auth, WebApp, WebPages) are now on the canvas above. Focus THIS pass strictly on **Clusters 2–5 (Backend Services, Service Endpoints with businessLogic & pipelineSteps, DB/Redis/Vector/Storage Refs, Transformers, Kafka, External APIs, and LangGraph Agents)** matching the endpoints referenced by Cluster 1 WebPages.";
+  "Cluster 1 nodes (Auth, WebApp, WebPages) belong to Cluster 1. Focus THIS pass strictly on **Clusters 2–5 (Backend API Services via `upsert_service`, Service Endpoints with businessLogic & pipelineSteps, DB/Redis/Vector/Storage Refs, Transformers, Kafka, External APIs, and LangGraph Agents)** matching the endpoints referenced by Cluster 1 WebPages. NEVER call `upsert_service` to create or represent the Next.js `webApp` (or a node named `webApp` / describing public & private zones) — if a `webApp` node is missing, leave it for reflection instead of creating a `service` node.";
 
 export function createCanvasBuilderNodes(llm: SupportedChatModel) {
   if (!llm.bindTools) {

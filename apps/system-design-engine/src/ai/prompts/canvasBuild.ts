@@ -59,7 +59,7 @@ SchemaView foundations already exist. Now create ALL GraphView nodes and rich su
   3. \`upsert_web_page_section\` for interactive pages: include \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` with \`actionSteps[]\` (\`{ type: "api_call", method, route }\`) explicitly documenting which backend endpoints each page hits!
   4. \`upsert_state_store\`, \`upsert_browser_storage\`, \`upsert_custom_hook\`, and \`upsert_page_ref\` where needed.
 - **Clusters 2-5 (Servers, Endpoints w/ Pseudo Code, Data Refs, Messaging, AI Agents)**:
-  1. \`upsert_service\` for each backend server, then call \`upsert_service_endpoint\` for EVERY endpoint it exposes. For every endpoint, populate \`requestBodyFields\`, \`responseBodyFields\`, \`summary\`, \`businessLogic\` (clear step-by-step pseudo-code of auth check, validation, DB/cache ops, side effects, and return), AND structured \`pipelineSteps[]\`.
+  1. \`upsert_service\` for each backend API server (Express/FastAPI/Go/standalone Next.js API microservice — NEVER use \`upsert_service\` for the frontend \`webApp\`), then call \`upsert_service_endpoint\` for EVERY endpoint it exposes. For every endpoint, populate \`requestBodyFields\`, \`responseBodyFields\`, \`summary\`, \`businessLogic\` (clear step-by-step pseudo-code of auth check, validation, DB/cache ops, side effects, and return), AND structured \`pipelineSteps[]\`.
   2. \`upsert_db_ref\` (projecting SchemaView entities), \`upsert_redis_cache_ref\`, \`upsert_vector_db_ref\`, \`upsert_storage_and_op_ref\`.
   3. \`upsert_transformer\`, \`upsert_kafka_and_events\`, \`upsert_external_api\`, \`upsert_langgraph_agent\` where applicable.`;
   } else if (plan.status === "nodes_approved") {
@@ -95,6 +95,10 @@ STRICT HANDLE & SCHEMA RULES:
 3. Every non-trivial Service endpoint should declare schema fields (\`requestBodyFields\`, \`responseBodyFields\`) AND structured \`pipelineSteps[]\`.
 4. Do NOT duplicate existing nodes already visible in Current Canvas State — update existing nodes by passing \`nodeId\` instead!
 5. Never put global \`transformer\` edges directly to \`service\`/\`webPage\` manually — pass through \`upsert_transformer\` or \`connect_graph_nodes\` which auto-spawns \`transformer_ref\`.
+6. **WebAppNode (\`type: "webApp"\`) vs ServiceNode (\`type: "service"\`) — NEVER CONFUSE THESE TWO**:
+   - \`webApp\` (\`WebAppNode\`, port \`3000\`, created ONLY via \`design_web_app_and_pages\` or \`upsert_web_app\`): The Next.js v16 frontend web application with routing/security \`zones\` (\`public\`, \`private\`, etc.) hosting \`webPage\` nodes.
+   - \`service\` (\`ServiceNode\`, port \`3001+\`, created via \`upsert_service\`): A backend API server / microservice (Express, FastAPI, Go, or a standalone headless Next.js API-only backend) with REST \`endpoints\`, \`pipelineSteps\`, and Kafka events.
+   - NEVER call \`upsert_service\` to create or represent the Next.js \`webApp\` (never pass label \`"webApp"\`, port \`3000\`, or zone descriptions to \`upsert_service\`).
 
 ${requirementsBlock}
 

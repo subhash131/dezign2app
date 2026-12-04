@@ -189,6 +189,7 @@ Rules:
 2. Mark "passed": true ONLY if the live Canvas State satisfies the user's message and current stage requirements with 0 unresolved gaps.
 3. Keep "missingItems" specific and actionable (naming exact missing/broken nodes, endpoints, tables, or edges) so a builder agent can fix them.
 4. Write "summary" as concise user-facing markdown summarizing what is verified on the canvas (and what gaps remain if passed is false).
+5. Fail verification ("passed": false) if a backend \`service\` node (ServiceNode) was mistakenly created to represent the frontend Next.js \`webApp\` (e.g. labeled \`webApp\`, on port \`3000\` as Next.js, or describing public/private zones instead of a real \`webApp\` node).
 
 Return ONLY valid JSON, no markdown fences, no extra prose:
 {

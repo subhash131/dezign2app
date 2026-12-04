@@ -105,6 +105,20 @@ export const upsertWebAppTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes } = snapshotToCanvasRecords(snapshot);
 
+    if (input.nodeId) {
+      const matchedNode = nodes.find((n) => n.id === input.nodeId);
+      if (matchedNode && matchedNode.type !== "webApp") {
+        return JSON.stringify({
+          ok: false,
+          error: "node_type_mismatch",
+          message:
+            matchedNode.type === "service"
+              ? `Node "${input.nodeId}" is a backend ServiceNode (type: "service"), not a WebAppNode. Use \`upsert_service\` to update it, or omit \`nodeId\` to create a new \`webApp\`.`
+              : `Node "${input.nodeId}" has type "${matchedNode.type}", not "webApp".`,
+        });
+      }
+    }
+
     const existing = input.nodeId
       ? nodes.find((n) => n.id === input.nodeId && n.type === "webApp")
       : undefined;
@@ -143,7 +157,7 @@ export const upsertWebAppTool = tool(
   {
     name: "upsert_web_app",
     description:
-      "Create or update a Next.js v16 WebApp node with routing/security zones (public & protected/role/org/payment gated), port, appSlug, defaultLoginRoute, and envVars. Always returns exact zone handleIds (`public-in`, `private-in`, `<zoneId>-in`) to wire WebPage nodes.",
+      "Create or update the Next.js v16 WebAppNode (`type: 'webApp'`, port 3000) with routing/security zones (public & protected/role/org/payment gated), appSlug, defaultLoginRoute, and envVars. Use this (or `design_web_app_and_pages`) for the Next.js web application — NEVER `upsert_service`. Always returns exact zone handleIds (`public-in`, `private-in`, `<zoneId>-in`) to wire WebPage nodes.",
     schema: z.object({
       nodeId: z.string().optional().describe("Existing webApp nodeId to update, or omit to create new"),
       label: z.string().describe("Display name of the Web App (e.g. 'Customer Portal')"),
@@ -1281,6 +1295,17 @@ export const designWebAppAndPagesTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
+    if (input.webAppNodeId) {
+      const matchedNode = nodes.find((n) => n.id === input.webAppNodeId);
+      if (matchedNode && matchedNode.type !== "webApp") {
+        return JSON.stringify({
+          ok: false,
+          error: "node_type_mismatch",
+          message: `Node "${input.webAppNodeId}" has type "${matchedNode.type}", not "webApp". Omit \`webAppNodeId\` to create or reuse the real \`webApp\` node.`,
+        });
+      }
+    }
+
     const existingWebApp = input.webAppNodeId
       ? nodes.find((n) => n.id === input.webAppNodeId && n.type === "webApp")
       : nodes.find((n) => n.type === "webApp");
@@ -1464,7 +1489,7 @@ export const designWebAppAndPagesTool = tool(
   {
     name: "design_web_app_and_pages",
     description:
-      "High-level coordinator that creates/updates a Next.js v16 WebApp node, synthesizes public/protected security zones (`middleware` or `server-guard`), adds zone layouts and deduplicated WebPage nodes, prevents dangling `/login` redirects, and wires every page to its zone handle (plus `auth -> webApp` if an AuthNode exists).",
+      "High-level coordinator that creates/updates the Next.js v16 WebAppNode (`type: 'webApp'`, port 3000 — distinct from backend ServiceNodes), synthesizes public/protected security zones (`middleware` or `server-guard`), adds zone layouts and deduplicated WebPage nodes, prevents dangling `/login` redirects, and wires every page to its zone handle (plus `auth -> webApp` if an AuthNode exists).",
     schema: z.object({
       webAppNodeId: z.string().optional().describe("Existing WebApp nodeId to update"),
       appName: z.string().describe("Display name of the Web App"),

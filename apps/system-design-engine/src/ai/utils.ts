@@ -449,7 +449,7 @@ export function formatCanvasState(
 
     if (type === "webApp") {
       lines.push(
-        `  port=${data.port ?? "3000"}, slug=${data.appSlug ?? ""}, authNodeId=${data.authNodeId ?? "none"}, authMode=${data.authMode ?? "none"}`,
+        `  [WebAppNode - Next.js v16 Frontend] port=${data.port ?? "3000"}, slug=${data.appSlug ?? ""}, authNodeId=${data.authNodeId ?? "none"}, authMode=${data.authMode ?? "none"}`,
       );
       const zones =
         (data.zones as Array<{
@@ -569,7 +569,9 @@ export function formatCanvasState(
         `  hookName=${data.hookName ?? ""}, scope=${data.scope ?? "global"}, hookRef=${data.hookRef ?? ""}; handles=\`hook-in\`, \`hook-out\``,
       );
     } else if (type === "service") {
-      lines.push(`  port=${data.port ?? ""}, tech=${data.techStack ?? "express"}; target=\`types-in\``);
+      lines.push(
+        `  [ServiceNode - Backend API] port=${data.port ?? ""}, tech=${data.techStack ?? "express"}${data.techVersion ? `@${data.techVersion}` : ""}; target=\`types-in\``,
+      );
       const nodeEps = endpoints.filter((e) => e.nodeId === nid);
       if (nodeEps.length > 0) {
         lines.push(
@@ -649,4 +651,42 @@ export function formatCanvasState(
   }
 
   return lines.join("\n");
+}
+
+const WEB_APP_CONFUSED_LABEL_RE =
+  /^(web[-_\s]*app|next\.?js\s*web\s*app|frontend\s*app)$/i;
+const WEB_APP_CONFUSED_DESC_RE =
+  /(public|private|protected)\s+(and\s+(public|private|protected)\s+)?zones|routing\/security\s+zones|web\s+application\s+with\s+.*zones/i;
+const BACKEND_SERVICE_QUALIFIER_RE =
+  /\b(api|service|backend|server|bff|microservice|worker|gateway)\b/i;
+
+/**
+ * Returns a human-readable reason if `service` node parameters/data look like a
+ * Next.js WebApp (`webApp` / WebAppNode) mistakenly modeled as a `ServiceNode`.
+ */
+export function detectWebAppServiceConfusion(params: {
+  label?: string;
+  description?: string;
+  techStack?: string;
+  port?: number | string;
+}): string | null {
+  const label = (params.label || "").trim();
+  const description = (params.description || "").trim();
+  const techStack = (params.techStack || "").trim().toLowerCase();
+  const portNum = params.port !== undefined && params.port !== "" ? Number(params.port) : NaN;
+
+  if (label && WEB_APP_CONFUSED_LABEL_RE.test(label)) {
+    return `Label "${label}" refers to a WebAppNode (\`type: "webApp"\`), not a backend ServiceNode (\`type: "service"\`).`;
+  }
+  if (description && WEB_APP_CONFUSED_DESC_RE.test(description)) {
+    return `Description ("${description}") describes WebApp routing/security zones, which belong on a WebAppNode (\`type: "webApp"\`), not a ServiceNode.`;
+  }
+  if (
+    techStack === "nextjs" &&
+    portNum === 3000 &&
+    !BACKEND_SERVICE_QUALIFIER_RE.test(label)
+  ) {
+    return `Next.js on port 3000 ("${label || "untitled"}") is a WebAppNode (\`type: "webApp"\`), whereas backend ServiceNodes start at port 3001+.`;
+  }
+  return null;
 }

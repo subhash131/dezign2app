@@ -731,4 +731,77 @@ describe("system-design-engine modern canvas AI tools", () => {
       "Removing edge edge_1",
     );
   });
+
+  it("rejects WebApp-vs-Service confusion across upsert_service, upsert_web_app, and design_web_app_and_pages", async () => {
+    const confusedServiceRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        {
+          label: "webApp",
+          description: "Next.js v16 web application with public and private zones",
+          techStack: "nextjs",
+          techVersion: "16.x",
+          port: 3000,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(confusedServiceRes.ok).toBe(false);
+    expect(confusedServiceRes.error).toBe("wrong_node_type_for_webapp");
+    expect(Array.from(mockStore.nodes.values()).filter((n) => n.type === "service")).toHaveLength(0);
+
+    // Legitimate standalone Next.js API backend service still succeeds
+    const validApiServiceRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        {
+          label: "Orders API",
+          description: "REST API service for order processing",
+          techStack: "nextjs",
+          techVersion: "16.x",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(validApiServiceRes.ok).toBe(true);
+    const serviceId = String(validApiServiceRes.nodeId);
+
+    // Create real WebApp node
+    const webAppRes = parseToolResult(
+      await upsertWebAppTool.invoke({ label: "Customer Portal" }, RUN_CONFIG),
+    );
+    expect(webAppRes.ok).toBe(true);
+    const webAppId = String(webAppRes.nodeId);
+
+    // Passing webApp nodeId to upsert_service fails with node_type_mismatch
+    const mismatchSvcRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        { nodeId: webAppId, label: "Orders API" },
+        RUN_CONFIG,
+      ),
+    );
+    expect(mismatchSvcRes.ok).toBe(false);
+    expect(mismatchSvcRes.error).toBe("node_type_mismatch");
+
+    // Passing service nodeId to upsert_web_app or design_web_app_and_pages fails with node_type_mismatch
+    const mismatchAppRes = parseToolResult(
+      await upsertWebAppTool.invoke(
+        { nodeId: serviceId, label: "Customer Portal" },
+        RUN_CONFIG,
+      ),
+    );
+    expect(mismatchAppRes.ok).toBe(false);
+    expect(mismatchAppRes.error).toBe("node_type_mismatch");
+
+    const mismatchBundleRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          webAppNodeId: serviceId,
+          appName: "Customer Portal",
+          pages: [{ route: "/", label: "Landing" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(mismatchBundleRes.ok).toBe(false);
+    expect(mismatchBundleRes.error).toBe("node_type_mismatch");
+  });
 });

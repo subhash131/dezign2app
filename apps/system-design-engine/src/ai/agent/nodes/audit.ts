@@ -1,5 +1,5 @@
 import { snapshotToCanvasRecords } from "../../tools";
-import { fetchCanvasElements } from "../../utils";
+import { detectWebAppServiceConfusion, fetchCanvasElements } from "../../utils";
 
 interface ParsedZoneInfo {
   id: string;
@@ -186,7 +186,14 @@ export function auditCanvasInvariants(
   }
 
   // 3. Check disconnected WebPages (not connected to any WebApp)
-  for (const page of nodes.filter((n) => n.type === "webPage")) {
+  const webPages = nodes.filter((n) => n.type === "webPage");
+  const webApps = nodes.filter((n) => n.type === "webApp");
+  if (webPages.length > 0 && webApps.length === 0) {
+    warnings.push(
+      `Canvas has ${webPages.length} WebPage node(s) but no \`webApp\` node (WebAppNode); create one with \`design_web_app_and_pages\` or \`upsert_web_app\`.`,
+    );
+  }
+  for (const page of webPages) {
     const connected = edges.some(
       (e) =>
         (e.target === page.id && nodes.find((n) => n.id === e.source)?.type === "webApp") ||
@@ -195,6 +202,26 @@ export function auditCanvasInvariants(
     if (!connected) {
       warnings.push(
         `WebPage "${page.id}" (${page.data?.label || page.data?.route || ""}) is not connected to any WebApp zone handle.`,
+      );
+    }
+  }
+
+  // 4. Detect backend ServiceNodes mistakenly created as a Next.js WebApp
+  for (const svc of nodes.filter((n) => n.type === "service")) {
+    const confusion = detectWebAppServiceConfusion({
+      label: typeof svc.data?.label === "string" ? svc.data.label : undefined,
+      description:
+        typeof svc.data?.description === "string" ? svc.data.description : undefined,
+      techStack:
+        typeof svc.data?.techStack === "string" ? svc.data.techStack : undefined,
+      port:
+        typeof svc.data?.port === "string" || typeof svc.data?.port === "number"
+          ? svc.data.port
+          : undefined,
+    });
+    if (confusion) {
+      warnings.push(
+        `Service node "${svc.id}" (${svc.data?.label || "Service"}) is a misconfigured WebApp: ${confusion} Remove it with \`remove_graph_element\` and use \`design_web_app_and_pages\` or \`upsert_web_app\`.`,
       );
     }
   }

@@ -647,4 +647,50 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       ),
     ).toBe("__end__");
   });
+
+  it("audits ServiceNodes masquerading as WebApps and WebPages missing a WebApp node", () => {
+    const warnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "service_bad",
+          type: "service",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "webApp",
+            description: "Next.js v16 web application with public and private zones",
+            techStack: "nextjs",
+            techVersion: "16.x",
+            port: "3000",
+          },
+        },
+        {
+          nodeId: "service_ok",
+          type: "service",
+          position: { x: 0, y: 200 },
+          data: {
+            label: "Orders API",
+            description: "Backend API endpoints for orders",
+            techStack: "nextjs",
+            techVersion: "16.x",
+            port: "3001",
+          },
+        },
+        {
+          nodeId: "page_home",
+          type: "webPage",
+          position: { x: 300, y: 0 },
+          data: { label: "Home", route: "/" },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+
+    expect(warnings.some((w) => w.includes('Service node "service_bad"') && w.includes("misconfigured WebApp"))).toBe(true);
+    expect(warnings.some((w) => w.includes("service_ok"))).toBe(false);
+    expect(warnings.some((w) => w.includes("no `webApp` node"))).toBe(true);
+  });
 });
