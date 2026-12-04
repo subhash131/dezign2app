@@ -97,8 +97,13 @@ describe("EntityNode read-only protection for BetterAuth tables", () => {
       <EntityNode {...nodeProps} />,
     );
 
-    // System badge and lock indicator are shown
+    // System badge, lock indicator, and fixed-schema warning banner are shown
     expect(getByText("auth")).toBeDefined();
+    expect(
+      getByText(
+        "Fixed BetterAuth schema — do not alter columns or indexes or execution will fail.",
+      ),
+    ).toBeDefined();
     expect(
       queryByTitle("Auth schema is fixed by BetterAuth (Read-only)"),
     ).not.toBeNull();

@@ -695,11 +695,11 @@ export function AiPanelDesignView({
                         {sec.category === "schema" &&
                           editingSchemaSplit &&
                           editingSchemaSplit.lockedAuthLines.length > 0 && (
-                            <div className="rounded-md border border-sky-500/30 bg-sky-500/[0.05] p-2 space-y-1">
-                              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-sky-600 dark:text-sky-400">
+                            <div className="rounded-md border border-amber-500/35 bg-amber-500/10 p-2 space-y-1">
+                              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                                 <Lock className="w-3 h-3 shrink-0" />
                                 <span>
-                                  Fixed Auth Schema (BetterAuth — Read-only)
+                                  Warning: Fixed Auth Schema (BetterAuth — Read-only, do not alter or execution will fail)
                                 </span>
                               </div>
                               <pre className="text-[10px] font-mono text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">

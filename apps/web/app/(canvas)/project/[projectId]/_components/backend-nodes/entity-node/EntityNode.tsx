@@ -663,6 +663,17 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
         />
       </div>
 
+      {isReadOnly && (
+        <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/20 flex items-start gap-1.5 text-[10px] leading-snug text-amber-700 dark:text-amber-300 nodrag">
+          <AlertTriangle size={12} className="shrink-0 mt-0.5 text-amber-500" />
+          <span>
+            {isCanonicalAuthEntity
+              ? "Fixed BetterAuth schema — do not alter columns or indexes or execution will fail."
+              : "Fixed system schema — do not alter columns or indexes."}
+          </span>
+        </div>
+      )}
+
       {/* Vector Collection Settings */}
       {isVector && (
         <VectorConfig id={id} data={data} updateNode={updateNode} />

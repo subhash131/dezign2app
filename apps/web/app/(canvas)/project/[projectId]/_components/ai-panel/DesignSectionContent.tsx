@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { ChevronRight, Database, KeyRound, Lock, ShieldCheck, Zap } from "lucide-react";
+import { AlertTriangle, ChevronRight, Database, KeyRound, Lock, ShieldCheck, Zap } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Badge } from "@workspace/ui/components/badge";
@@ -160,14 +160,18 @@ function SchemaTableCard({ table }: { table: SchemaTableSpec }) {
               {table.category}
             </Badge>
           )}
-          {isFixedAuthTable && (
+          {table.isCanonicalAuthOrBilling && (
             <Badge
               variant="outline"
-              className="text-[9px] px-1.5 py-0 h-4 border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400 font-normal gap-0.5 shrink-0"
-              title="Fixed BetterAuth schema (Read-only)"
+              className="text-[9px] px-1.5 py-0 h-4 border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-normal gap-0.5 shrink-0"
+              title={
+                isFixedAuthTable
+                  ? "Fixed BetterAuth schema — do not alter or execution will fail"
+                  : "Fixed Creem billing schema — do not alter or execution will fail"
+              }
             >
               <Lock className="w-2.5 h-2.5" />
-              Fixed
+              {isFixedAuthTable ? "Fixed · Auth" : "Fixed · Billing"}
             </Badge>
           )}
         </div>
@@ -318,15 +322,23 @@ function SchemaStoreGroupView({
             </Badge>
           </div>
         </CollapsibleTrigger>
-        <div className="px-2.5 pb-2 flex flex-wrap gap-1 border-t border-sidebar-border/40 pt-1.5">
-          {group.tables.map((t) => (
-            <code
-              key={`${group.id}-pill-${t.name}`}
-              className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-sidebar-accent/70 border border-sidebar-border/60 text-sidebar-foreground/90"
-            >
-              {t.name}
-            </code>
-          ))}
+        <div className="px-2.5 pb-2 space-y-2 border-t border-sidebar-border/40 pt-1.5">
+          <div className="flex items-start gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-snug text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-500" />
+            <span>
+              <strong>Do not alter these tables:</strong> Auth schemas are fixed by BetterAuth v1.6 and billing tables (<code className="font-mono">subscription</code>, <code className="font-mono">webhook_event</code>) are fixed by Creem. Editing them will cause execution to fail.
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {group.tables.map((t) => (
+              <code
+                key={`${group.id}-pill-${t.name}`}
+                className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-sidebar-accent/70 border border-sidebar-border/60 text-sidebar-foreground/90"
+              >
+                {t.name}
+              </code>
+            ))}
+          </div>
         </div>
         <CollapsibleContent className="border-t border-sidebar-border/60 p-2 space-y-1.5">
           {group.tables.map((table, idx) => (
@@ -396,15 +408,23 @@ function SchemaStoreGroupView({
                 </Badge>
               </div>
             </CollapsibleTrigger>
-            <div className="px-2.5 pb-1.5 flex flex-wrap gap-1 border-t border-sidebar-border/40 pt-1.5">
-              {authBillingTables.map((t) => (
-                <code
-                  key={`${group.id}-authpill-${t.name}`}
-                  className="font-mono text-[9.5px] px-1.5 py-0 rounded bg-sidebar-accent/70 border border-sidebar-border/60 text-muted-foreground"
-                >
-                  {t.name}
-                </code>
-              ))}
+            <div className="px-2.5 pb-1.5 space-y-1.5 border-t border-sidebar-border/40 pt-1.5">
+              <div className="flex items-start gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-snug text-amber-700 dark:text-amber-300">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-500" />
+                <span>
+                  <strong>Do not alter these tables:</strong> Auth schemas are fixed by BetterAuth v1.6 and billing tables (<code className="font-mono">subscription</code>, <code className="font-mono">webhook_event</code>) are fixed by Creem. Editing them will cause execution to fail.
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {authBillingTables.map((t) => (
+                  <code
+                    key={`${group.id}-authpill-${t.name}`}
+                    className="font-mono text-[9.5px] px-1.5 py-0 rounded bg-sidebar-accent/70 border border-sidebar-border/60 text-muted-foreground"
+                  >
+                    {t.name}
+                  </code>
+                ))}
+              </div>
             </div>
             <CollapsibleContent className="border-t border-sidebar-border/60 p-2 space-y-1.5">
               {authBillingTables.map((table, idx) => (
