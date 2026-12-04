@@ -64,6 +64,14 @@ export const GraphAnnotation = Annotation.Root({
     reducer: (_, y) => y,
     default: () => "",
   }),
+  frontendToolTurns: Annotation<number>({
+    reducer: (x, y) => x + y,
+    default: () => 0,
+  }),
+  backendToolTurns: Annotation<number>({
+    reducer: (x, y) => x + y,
+    default: () => 0,
+  }),
   verifyRetries: Annotation<number>({
     reducer: (x, y) => x + y,
     default: () => 0,

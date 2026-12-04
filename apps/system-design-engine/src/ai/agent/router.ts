@@ -101,10 +101,57 @@ export const shouldContinueFrontend = (state: typeof GraphAnnotation.State) => {
   return "backendBuilder";
 };
 
+function getLatestToolBatchCallNames(
+  messages: typeof GraphAnnotation.State["messages"],
+): string[] {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg) continue;
+    if (msg.type === "tool") continue;
+    if (msg.type === "ai") {
+      return getMessageToolCalls(msg)
+        .map((c) => c.name)
+        .filter((n): n is string => Boolean(n));
+    }
+    break;
+  }
+  return [];
+}
+
 export const afterTools = (state: typeof GraphAnnotation.State) => {
+  const latestTools = getLatestToolBatchCallNames(state.messages);
+
   if (state.activeBuilder === "frontendAuthBuilder") {
+    const createdPages =
+      latestTools.includes("design_web_app_and_pages") ||
+      latestTools.includes("upsert_web_page");
+    const populatedSections = latestTools.includes("upsert_web_page_section");
+    if (
+      (state.frontendToolTurns ?? 0) < 2 &&
+      createdPages &&
+      !populatedSections
+    ) {
+      return "frontendAuthBuilder";
+    }
     return "backendBuilder";
   }
+
+  if (state.activeBuilder === "backendBuilder") {
+    const createdServices = latestTools.includes("upsert_service");
+    const createdEndpoints = latestTools.includes("upsert_service_endpoint");
+    const createdRefs =
+      latestTools.includes("upsert_db_ref") ||
+      latestTools.includes("upsert_redis_cache_ref");
+    if (
+      (state.backendToolTurns ?? 0) < 3 &&
+      ((createdServices && !createdEndpoints) ||
+        (createdEndpoints && !createdRefs))
+    ) {
+      return "backendBuilder";
+    }
+    return "reflectAgent";
+  }
+
   return "reflectAgent";
 };
 

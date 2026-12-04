@@ -803,6 +803,153 @@ const authInputSchema = z.object({
   autoProvisionAuthTables: z.boolean().optional(),
 });
 
+export interface EnsureBetterAuthSchemaParams {
+  convex: Parameters<typeof convexUpsertNode>[0];
+  projectId: string;
+  nodes: NodeLike[];
+  edges: Array<{
+    id: string;
+    source: string;
+    target: string;
+    type?: string;
+    sourceHandle?: string | null;
+    targetHandle?: string | null;
+  }>;
+  databaseId?: string;
+  tableMappings?: Record<string, string>;
+  isOrgEnabled?: boolean;
+  teamsEnabled?: boolean;
+  enabledPlugins?: string[];
+  providers?: Parameters<typeof planBetterAuthSchemaTables>[0]["providers"];
+}
+
+/**
+ * Deterministically ensures the primary SQL database and canonical BetterAuth v1.6
+ * SchemaView entities, database-connection edges, and foreign-key edges exist.
+ */
+export async function ensureBetterAuthSchemaTablesOnCanvas(
+  params: EnsureBetterAuthSchemaParams,
+): Promise<{
+  databaseId: string;
+  tableMappings: Record<string, string>;
+  entityCount: number;
+}> {
+  const { convex, projectId, nodes, edges } = params;
+  let databaseId = params.databaseId;
+  let dbNode = databaseId
+    ? nodes.find((n) => n.id === databaseId && n.type === "database")
+    : nodes.find(
+        (n) =>
+          n.type === "database" &&
+          n.data?.dbEngine !== "redis" &&
+          n.data?.dbType !== "vector",
+      );
+
+  if (!dbNode) {
+    const dbId = generateCanvasId("db");
+    const dbPos = computeNextTierPosition(nodes, "database", { isSchemaView: true });
+    const dbData = buildDatabaseData({ label: "Primary PostgreSQL DB", dbEngine: "postgres" });
+    await convexUpsertNode(convex, projectId, dbId, "database", dbPos, dbData);
+    dbNode = { id: dbId, type: "database", position: dbPos, data: dbData };
+    nodes.push(dbNode);
+  }
+  databaseId = dbNode.id;
+
+  const plannedSchema = planBetterAuthSchemaTables({
+    databaseId,
+    dbEngine: String(dbNode.data?.dbEngine || "postgres"),
+    existingEntities: nodes,
+    existingTableMappings: params.tableMappings || {},
+    isOrgEnabled: Boolean(params.isOrgEnabled),
+    teamsEnabled: Boolean(params.teamsEnabled),
+    enabledPlugins: params.enabledPlugins || ["bearer", "jwt"],
+    providers: params.providers,
+  });
+
+  for (const ent of plannedSchema.entities) {
+    const existingNode = nodes.find((n) => n.id === ent.entityId);
+    const entPos =
+      existingNode?.position ||
+      computeNextTierPosition(nodes, "entity", { isSchemaView: true });
+    const entData = buildEntityData({
+      label: ent.tableName,
+      tableName: ent.tableName,
+      description: ent.description,
+      databaseId,
+      dbType: "relational",
+      columns: ent.columns,
+      indexes: ent.indexes,
+    });
+    await convexUpsertNode(convex, projectId, ent.entityId, "entity", entPos, entData);
+    if (!existingNode) {
+      nodes.push({ id: ent.entityId, type: "entity", position: entPos, data: entData });
+    } else {
+      existingNode.data = entData;
+    }
+
+    const hasDbConn = edges.some(
+      (e) =>
+        e.type === "database-connection" &&
+        e.source === databaseId &&
+        e.target === ent.entityId,
+    );
+    if (!hasDbConn) {
+      const edgeId = generateCanvasId("edge");
+      await convexUpsertEdge(convex, projectId, {
+        edgeId,
+        source: databaseId,
+        target: ent.entityId,
+        type: "database-connection",
+        sourceHandle: "database-source",
+        targetHandle: "database-entity-target",
+      });
+      edges.push({
+        id: edgeId,
+        source: databaseId,
+        target: ent.entityId,
+        type: "database-connection",
+        sourceHandle: "database-source",
+        targetHandle: "database-entity-target",
+      });
+    }
+  }
+
+  for (const fk of plannedSchema.foreignKeys) {
+    const fkExists = edges.some(
+      (e) =>
+        e.type === "foreign-key" &&
+        e.source === fk.sourceEntityId &&
+        e.target === fk.targetEntityId &&
+        e.targetHandle === `target-${fk.targetColIdx}`,
+    );
+    if (!fkExists) {
+      const edgeId = generateCanvasId("fk");
+      await convexUpsertEdge(convex, projectId, {
+        edgeId,
+        source: fk.sourceEntityId,
+        target: fk.targetEntityId,
+        type: "foreign-key",
+        sourceHandle: `source-${fk.sourceColIdx}`,
+        targetHandle: `target-${fk.targetColIdx}`,
+      });
+      edges.push({
+        id: edgeId,
+        source: fk.sourceEntityId,
+        target: fk.targetEntityId,
+        type: "foreign-key",
+        sourceHandle: `source-${fk.sourceColIdx}`,
+        targetHandle: `target-${fk.targetColIdx}`,
+      });
+    }
+  }
+
+  return {
+    databaseId,
+    tableMappings: plannedSchema.tableMappings,
+    entityCount: plannedSchema.entities.length,
+  };
+}
+
 async function runUpsertAuth(
   input: z.infer<typeof authInputSchema>,
   config: Parameters<typeof resolveToolContext>[0],
@@ -867,33 +1014,16 @@ async function runUpsertAuth(
   };
 
   if (input.autoProvisionAuthTables !== false && input.framework !== "custom") {
-    let dbNode = databaseId
-      ? nodes.find((n) => n.id === databaseId && n.type === "database")
-      : nodes.find(
-          (n) =>
-            n.type === "database" &&
-            n.data?.dbEngine !== "redis" &&
-            n.data?.dbType !== "vector",
-        );
-
-    if (!dbNode) {
-      const dbId = generateCanvasId("db");
-      const dbPos = computeNextTierPosition(nodes, "database", { isSchemaView: true });
-      const dbData = buildDatabaseData({ label: "Primary PostgreSQL DB", dbEngine: "postgres" });
-      await convexUpsertNode(convex, projectId, dbId, "database", dbPos, dbData);
-      dbNode = { id: dbId, type: "database", position: dbPos, data: dbData };
-      nodes.push(dbNode);
-    }
-    databaseId = dbNode.id;
-
     const existingOrg = isPlainObject(existing?.data?.organization)
       ? existing.data.organization
       : undefined;
-    const plannedSchema = planBetterAuthSchemaTables({
+    const provisioned = await ensureBetterAuthSchemaTablesOnCanvas({
+      convex,
+      projectId,
+      nodes,
+      edges,
       databaseId,
-      dbEngine: String(dbNode.data?.dbEngine || "postgres"),
-      existingEntities: nodes,
-      existingTableMappings: tableMappings,
+      tableMappings,
       isOrgEnabled: Boolean(
         input.organization?.enabled ?? readOptionalBoolean(existingOrg, "enabled"),
       ),
@@ -903,85 +1033,8 @@ async function runUpsertAuth(
       enabledPlugins: pluginList,
       providers: providersObj,
     });
-
-    tableMappings = plannedSchema.tableMappings;
-
-    for (const ent of plannedSchema.entities) {
-      const existingNode = nodes.find((n) => n.id === ent.entityId);
-      const entPos =
-        existingNode?.position ||
-        computeNextTierPosition(nodes, "entity", { isSchemaView: true });
-      const entData = buildEntityData({
-        label: ent.tableName,
-        tableName: ent.tableName,
-        description: ent.description,
-        databaseId,
-        dbType: "relational",
-        columns: ent.columns,
-        indexes: ent.indexes,
-      });
-      await convexUpsertNode(convex, projectId, ent.entityId, "entity", entPos, entData);
-      if (!existingNode) {
-        nodes.push({ id: ent.entityId, type: "entity", position: entPos, data: entData });
-      } else {
-        existingNode.data = entData;
-      }
-
-      const hasDbConn = edges.some(
-        (e) =>
-          e.type === "database-connection" &&
-          e.source === databaseId &&
-          e.target === ent.entityId,
-      );
-      if (!hasDbConn) {
-        const edgeId = generateCanvasId("edge");
-        await convexUpsertEdge(convex, projectId, {
-          edgeId,
-          source: databaseId,
-          target: ent.entityId,
-          type: "database-connection",
-          sourceHandle: "database-source",
-          targetHandle: "database-entity-target",
-        });
-        edges.push({
-          id: edgeId,
-          source: databaseId,
-          target: ent.entityId,
-          type: "database-connection",
-          sourceHandle: "database-source",
-          targetHandle: "database-entity-target",
-        });
-      }
-    }
-
-    for (const fk of plannedSchema.foreignKeys) {
-      const fkExists = edges.some(
-        (e) =>
-          e.type === "foreign-key" &&
-          e.source === fk.sourceEntityId &&
-          e.target === fk.targetEntityId &&
-          e.targetHandle === `target-${fk.targetColIdx}`,
-      );
-      if (!fkExists) {
-        const edgeId = generateCanvasId("fk");
-        await convexUpsertEdge(convex, projectId, {
-          edgeId,
-          source: fk.sourceEntityId,
-          target: fk.targetEntityId,
-          type: "foreign-key",
-          sourceHandle: `source-${fk.sourceColIdx}`,
-          targetHandle: `target-${fk.targetColIdx}`,
-        });
-        edges.push({
-          id: edgeId,
-          source: fk.sourceEntityId,
-          target: fk.targetEntityId,
-          type: "foreign-key",
-          sourceHandle: `source-${fk.sourceColIdx}`,
-          targetHandle: `target-${fk.targetColIdx}`,
-        });
-      }
-    }
+    databaseId = provisioned.databaseId;
+    tableMappings = provisioned.tableMappings;
   }
 
   const baseRedirects = {

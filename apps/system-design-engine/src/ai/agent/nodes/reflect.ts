@@ -85,10 +85,23 @@ export function createReflectNode(llm: SupportedChatModel) {
       }),
     );
 
-    const aiMessagesWithToolsCount = state.messages.filter(
-      (m) => getMessageToolCalls(m).length > 0,
-    ).length;
-    const allowMoreToolCalls = aiMessagesWithToolsCount < 3;
+    let toolCallsSinceLastHuman = 0;
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+      const msg = state.messages[i];
+      if (!msg) continue;
+      if (msg.type === "human") break;
+      if (getMessageToolCalls(msg).length > 0) {
+        toolCallsSinceLastHuman += 1;
+      }
+    }
+    const priorStage2BuilderTurns =
+      (state.frontendToolTurns ?? 0) + (state.backendToolTurns ?? 0);
+    const effectiveReflectTurns = Math.max(
+      0,
+      toolCallsSinceLastHuman - priorStage2BuilderTurns,
+    );
+    const maxAllowedToolTurns = 3 + (state.verifyRetries ?? 0) * 2;
+    const allowMoreToolCalls = effectiveReflectTurns < maxAllowedToolTurns;
 
     let response: BaseMessage;
     if (allowMoreToolCalls) {

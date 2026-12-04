@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { AIMessage, AIMessageChunk, BaseMessage, HumanMessage } from "@langchain/core/messages";
+import { AIMessage, AIMessageChunk, BaseMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
 import { ChatGroq } from "@langchain/groq";
 import type { SupportedChatModel } from "../llmFactory";
 
@@ -26,8 +26,8 @@ import {
   createAgentNodes,
   createRequirementsAndPlanNodes,
 } from "../agent/nodes";
-import { buildArchitecturePlanPrompt, buildIntentIdentifierPrompt } from "../prompts";
-import { formatCanvasState } from "../utils";
+import { buildArchitecturePlanPrompt, buildIntentIdentifierPrompt, buildVerificationPrompt } from "../prompts";
+import { convexUpsertNode, formatCanvasState } from "../utils";
 import { invokeTextOnlyLLM, sanitizeMessages } from "../agent/utils";
 import {
   afterTools,
@@ -57,6 +57,8 @@ function makeTestState(
     readyForRequirementsSync: false,
     planDecision: "not_applicable",
     activeBuilder: "",
+    frontendToolTurns: 0,
+    backendToolTurns: 0,
     verifyRetries: 0,
     verificationResult: {
       passed: false,
@@ -932,5 +934,215 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(res.messages).toHaveLength(1);
     const firstMsg = res.messages[0] as AIMessage;
     expect(firstMsg.tool_calls?.[0]?.name).toBe("upsert_database_and_entity");
+  });
+
+  it("enforces full requirement-to-table/endpoint traceability in plan and verification prompts", () => {
+    const planPrompt = buildArchitecturePlanPrompt({
+      activePhase: 1,
+      req: {
+        functional: [
+          "[Page /feed | Feed | private] View followed posts, like and comment on posts",
+          "[Page /projects | Projects | org-gated: owner, admin] Create and archive team projects",
+        ],
+        nonFunctional: ["Protected / Hybrid", "BetterAuth: Email/Password", "Organizations / Multi-Tenant"],
+        assumptions: [],
+        status: "confirmed",
+      },
+      priorPlan: DEFAULT_PLAN,
+      isRevision: false,
+    });
+
+    expect(planPrompt).toContain("REQUIREMENTS-TO-DESIGN TRACEABILITY");
+    expect(planPrompt).toContain("PostgreSQL — App Tables");
+    expect(planPrompt).not.toContain("2-4 representative");
+
+    const stage1Verify = buildVerificationPrompt({
+      latestUserMessage: "Execute Stage 1",
+      functionalRequirements: ["[Page /projects | Projects | private] Create and archive projects"],
+      nonFunctionalRequirements: ["Protected / Hybrid"],
+      assumptions: [],
+      planStatus: "approved",
+      approvedPlanContent: "## SchemaView",
+      currentCanvasState: "",
+      recentToolOutput: "",
+      auditWarnings: [],
+    });
+    expect(stage1Verify).toContain("Fail if only auth/billing tables were created");
+
+    const stage2Verify = buildVerificationPrompt({
+      latestUserMessage: "Execute Stage 2",
+      functionalRequirements: ["[Page /projects | Projects | private] Create and archive projects"],
+      nonFunctionalRequirements: ["Protected / Hybrid"],
+      assumptions: [],
+      planStatus: "schema_approved",
+      approvedPlanContent: "## GraphView",
+      currentCanvasState: "",
+      recentToolOutput: "",
+      auditWarnings: [],
+    });
+    expect(stage2Verify).toContain("sections` with `actions`");
+    expect(stage2Verify).toContain("not just `/health`");
+  });
+
+  it("loops frontendAuthBuilder for page sections and backendBuilder across service->endpoint->db_ref without starving reflectAgent", async () => {
+    // 1. frontendAuthBuilder loops once after design_web_app_and_pages to populate upsert_web_page_section
+    const afterWebAppCreate = afterTools(
+      makeTestState({
+        activeBuilder: "frontendAuthBuilder",
+        frontendToolTurns: 1,
+        messages: [
+          new HumanMessage("Execute Stage 2"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "c1", name: "design_web_app_and_pages", args: {} }],
+          }),
+          new ToolMessage({ content: '{"ok":true}', tool_call_id: "c1" }),
+        ],
+      }),
+    );
+    expect(afterWebAppCreate).toBe("frontendAuthBuilder");
+
+    const afterSectionsPopulated = afterTools(
+      makeTestState({
+        activeBuilder: "frontendAuthBuilder",
+        frontendToolTurns: 2,
+        messages: [
+          new HumanMessage("Execute Stage 2"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "c2", name: "upsert_web_page_section", args: {} }],
+          }),
+          new ToolMessage({ content: '{"ok":true}', tool_call_id: "c2" }),
+        ],
+      }),
+    );
+    expect(afterSectionsPopulated).toBe("backendBuilder");
+
+    // 2. backendBuilder loops across upsert_service -> upsert_service_endpoint -> upsert_db_ref
+    const afterServiceCreate = afterTools(
+      makeTestState({
+        activeBuilder: "backendBuilder",
+        backendToolTurns: 1,
+        messages: [
+          new HumanMessage("Execute Stage 2"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "b1", name: "upsert_service", args: {} }],
+          }),
+          new ToolMessage({ content: '{"ok":true}', tool_call_id: "b1" }),
+        ],
+      }),
+    );
+    expect(afterServiceCreate).toBe("backendBuilder");
+
+    const afterEndpointsCreate = afterTools(
+      makeTestState({
+        activeBuilder: "backendBuilder",
+        backendToolTurns: 2,
+        messages: [
+          new HumanMessage("Execute Stage 2"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "b2", name: "upsert_service_endpoint", args: {} }],
+          }),
+          new ToolMessage({ content: '{"ok":true}', tool_call_id: "b2" }),
+        ],
+      }),
+    );
+    expect(afterEndpointsCreate).toBe("backendBuilder");
+
+    const afterRefsCreate = afterTools(
+      makeTestState({
+        activeBuilder: "backendBuilder",
+        backendToolTurns: 3,
+        messages: [
+          new HumanMessage("Execute Stage 2"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "b3", name: "upsert_db_ref", args: {} }],
+          }),
+          new ToolMessage({ content: '{"ok":true}', tool_call_id: "b3" }),
+        ],
+      }),
+    );
+    expect(afterRefsCreate).toBe("reflectAgent");
+
+    // 3. reflectAgent still gets tool-calling turns even after frontendToolTurns + backendToolTurns >= 3
+    let bindToolsCalled = false;
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => {
+      bindToolsCalled = true;
+      return mockLlm;
+    });
+    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({ content: "All Stage 2 nodes and sections verified." }),
+    );
+
+    const agentNodes = createAgentNodes(mockLlm);
+    await agentNodes.reflectAgent(
+      makeTestState({
+        frontendToolTurns: 2,
+        backendToolTurns: 2,
+        implementationPlan: { content: "Plan", status: "schema_approved" },
+        messages: [
+          new HumanMessage("Execute Stage 2"),
+          new AIMessage({ content: "", tool_calls: [{ id: "f1", name: "design_web_app_and_pages", args: {} }] }),
+          new AIMessage({ content: "", tool_calls: [{ id: "f2", name: "upsert_web_page_section", args: {} }] }),
+          new AIMessage({ content: "", tool_calls: [{ id: "b1", name: "upsert_service", args: {} }] }),
+          new AIMessage({ content: "", tool_calls: [{ id: "b2", name: "upsert_service_endpoint", args: {} }] }),
+        ],
+      }),
+      {},
+    );
+    expect(bindToolsCalled).toBe(true);
+  });
+
+  it("deterministically pre-provisions BetterAuth SchemaView tables in Stage 1 schemaBuilder before LLM domain table calls", async () => {
+    const upsertedNodes: Array<{ nodeId: string; type: string; data: Record<string, unknown> }> = [];
+    const mockUtils = await import("../utils");
+    vi.spyOn(mockUtils, "convexUpsertNode").mockImplementation(
+      async (_convex, _projectId, nodeId, type, _pos, data) => {
+        upsertedNodes.push({ nodeId, type, data });
+      },
+    );
+    vi.spyOn(mockUtils, "convexUpsertEdge").mockImplementation(async () => {});
+
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "call_domain",
+            name: "upsert_database_and_entity",
+            args: { dbEngine: "postgres", entities: [{ label: "projects", columns: [] }] },
+          },
+        ],
+      }),
+    );
+
+    const agentNodes = createAgentNodes(mockLlm);
+    await agentNodes.schemaBuilder(
+      makeTestState({
+        messages: [new HumanMessage("Approve design and execute Stage 1")],
+        requirements: {
+          functional: ["[Page /projects | Projects | org-gated: owner] Manage projects"],
+          nonFunctional: ["Protected / Hybrid", "BetterAuth: Email/Password", "Organizations / Multi-Tenant"],
+          assumptions: [],
+          status: "confirmed",
+        },
+        implementationPlan: { content: "## SchemaView\n- projects", status: "approved" },
+      }),
+      {},
+    );
+
+    const entityTables = upsertedNodes
+      .filter((n) => n.type === "entity")
+      .map((n) => String(n.data.tableName || n.data.label));
+    expect(entityTables).toEqual(
+      expect.arrayContaining(["user", "session", "account", "verification", "organization", "member", "invitation"]),
+    );
+    void convexUpsertNode;
   });
 });
