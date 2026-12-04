@@ -17,7 +17,7 @@ import type {
   EventLikeRecord,
   NodeLike,
 } from "../builders/types";
-import { buildTransformerRefData } from "../builders/cluster2345Builders";
+import { buildTransformerRefData } from "../builders/serviceAndTypesBuilders";
 import {
   AUTH_OUT_HANDLE,
   EMAIL_PLUGIN_IN_HANDLE,

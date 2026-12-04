@@ -16,6 +16,7 @@ import {
   Hammer,
   Layers,
   Loader2,
+  Lock,
   Pencil,
   Plus,
   Server,
@@ -23,6 +24,7 @@ import {
   Trash2,
   Workflow,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import {
@@ -35,8 +37,13 @@ import { Textarea } from "@workspace/ui/components/textarea";
 import { DesignSectionContent, MarkdownContent } from "./DesignSectionContent";
 import {
   DesignDocCategory,
+  enforceCanonicalAuthSchemaInMarkdown,
+  mergeSchemaBodyAfterEditing,
   parseDesignDoc,
+  schemaSectionHasLockedAuthTables,
   serializeDesignDoc,
+  splitSchemaBodyForEditing,
+  type SplitSchemaBodyResult,
 } from "./designDocUtils";
 import { ProjectPlanStatus } from "./types";
 
@@ -92,6 +99,8 @@ export function DesignSpecCard({
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [sectionDraftTitle, setSectionDraftTitle] = useState("");
   const [sectionDraftBody, setSectionDraftBody] = useState("");
+  const [editingSchemaSplit, setEditingSchemaSplit] =
+    useState<SplitSchemaBodyResult | null>(null);
   const [isAddingSection, setIsAddingSection] = useState(false);
   const [newSectionTitle, setNewSectionTitle] = useState("");
   const [newSectionBody, setNewSectionBody] = useState("");
@@ -149,18 +158,33 @@ export function DesignSpecCard({
   const isDirty = draft.trim() !== lastInitialRef.current;
   const canStartBuild = planStatus === "none" || planStatus === "proposed";
 
-  const persistDraftUpdate = async (nextMarkdown: string) => {
+  const persistDraftUpdate = async (nextMarkdown: string): Promise<string> => {
     const trimmed = nextMarkdown.trim();
-    if (!trimmed) return;
-    setDraft(trimmed);
-    lastInitialRef.current = trimmed;
-    await onSaveDraft(trimmed);
+    if (!trimmed) return "";
+    const baseline = lastInitialRef.current || initialMarkdown.trim();
+    const { markdown: protectedMarkdown, restoredTables } =
+      enforceCanonicalAuthSchemaInMarkdown(trimmed, baseline);
+    if (restoredTables.length > 0) {
+      toast.warning(
+        `Auth node schema (${restoredTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
+      );
+    }
+    setDraft(protectedMarkdown);
+    lastInitialRef.current = protectedMarkdown;
+    await onSaveDraft(protectedMarkdown);
+    return protectedMarkdown;
   };
 
   const handleSaveSectionEdit = async (sectionId: string) => {
     const cleanTitle = sectionDraftTitle.trim();
-    if (!cleanTitle && !sectionDraftBody.trim()) {
+    const targetSec = parsedDoc.sections.find((s) => s.id === sectionId);
+    const mergedBody =
+      targetSec?.category === "schema" && editingSchemaSplit
+        ? mergeSchemaBodyAfterEditing(sectionDraftBody, editingSchemaSplit)
+        : sectionDraftBody.trim();
+    if (!cleanTitle && !mergedBody) {
       setEditingSectionId(null);
+      setEditingSchemaSplit(null);
       return;
     }
     const nextSections = parsedDoc.sections.map((sec) =>
@@ -168,7 +192,7 @@ export function DesignSpecCard({
         ? {
             ...sec,
             title: cleanTitle || sec.title,
-            body: sectionDraftBody.trim(),
+            body: mergedBody,
           }
         : sec,
     );
@@ -177,10 +201,21 @@ export function DesignSpecCard({
       sections: nextSections,
     });
     setEditingSectionId(null);
+    setEditingSchemaSplit(null);
     await persistDraftUpdate(nextMarkdown);
   };
 
   const handleDeleteSection = async (sectionId: string) => {
+    const targetSec = parsedDoc.sections.find((s) => s.id === sectionId);
+    if (
+      targetSec?.category === "schema" &&
+      schemaSectionHasLockedAuthTables(targetSec.body)
+    ) {
+      toast.warning(
+        "SchemaView contains fixed BetterAuth tables and cannot be deleted.",
+      );
+      return;
+    }
     const nextSections = parsedDoc.sections.filter((sec) => sec.id !== sectionId);
     if (nextSections.length === 0) return;
     const nextMarkdown = serializeDesignDoc({
@@ -189,6 +224,7 @@ export function DesignSpecCard({
     });
     if (editingSectionId === sectionId) {
       setEditingSectionId(null);
+      setEditingSchemaSplit(null);
     }
     await persistDraftUpdate(nextMarkdown);
   };
@@ -372,6 +408,9 @@ export function DesignSpecCard({
 
           {parsedDoc.sections.map((sec, idx) => {
             const isEditingThis = editingSectionId === sec.id;
+            const hasLockedAuth =
+              sec.category === "schema" &&
+              schemaSectionHasLockedAuthTables(sec.body);
             return (
               <Collapsible
                 key={sec.id}
@@ -404,10 +443,18 @@ export function DesignSpecCard({
                       onClick={() => {
                         if (isEditingThis) {
                           setEditingSectionId(null);
+                          setEditingSchemaSplit(null);
                         } else {
                           setEditingSectionId(sec.id);
                           setSectionDraftTitle(sec.title);
-                          setSectionDraftBody(sec.body);
+                          if (sec.category === "schema") {
+                            const split = splitSchemaBodyForEditing(sec.body);
+                            setEditingSchemaSplit(split);
+                            setSectionDraftBody(split.editableBody);
+                          } else {
+                            setEditingSchemaSplit(null);
+                            setSectionDraftBody(sec.body);
+                          }
                         }
                       }}
                       className={`p-1 rounded transition-colors cursor-pointer ${
@@ -420,7 +467,7 @@ export function DesignSpecCard({
                     >
                       <Pencil className="w-3 h-3" />
                     </button>
-                    {parsedDoc.sections.length > 1 && (
+                    {parsedDoc.sections.length > 1 && !hasLockedAuth && (
                       <button
                         type="button"
                         disabled={isDisabled || isSaving}
@@ -451,12 +498,30 @@ export function DesignSpecCard({
                         placeholder="- Add bullets for tables, routes, services, or endpoints..."
                         className="w-full text-[11px] font-mono bg-sidebar border border-sidebar-border rounded-md p-2 resize-y min-h-[100px]"
                       />
+                      {sec.category === "schema" &&
+                        editingSchemaSplit &&
+                        editingSchemaSplit.lockedAuthLines.length > 0 && (
+                          <div className="rounded-md border border-sky-500/30 bg-sky-500/[0.05] p-2 space-y-1">
+                            <div className="flex items-center gap-1.5 text-[10px] font-semibold text-sky-600 dark:text-sky-400">
+                              <Lock className="w-3 h-3 shrink-0" />
+                              <span>
+                                Fixed Auth Schema (BetterAuth — Read-only)
+                              </span>
+                            </div>
+                            <pre className="text-[10px] font-mono text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
+                              {editingSchemaSplit.lockedAuthBody}
+                            </pre>
+                          </div>
+                        )}
                       <div className="flex items-center justify-end gap-1.5">
                         <Button
                           type="button"
                           size="sm"
                           variant="ghost"
-                          onClick={() => setEditingSectionId(null)}
+                          onClick={() => {
+                            setEditingSectionId(null);
+                            setEditingSchemaSplit(null);
+                          }}
                           className="h-6 px-2 text-[10px]"
                         >
                           Cancel
@@ -558,9 +623,19 @@ export function DesignSpecCard({
               className="h-6 text-[11px] px-2.5 rounded-md gap-1"
               onClick={async () => {
                 setEditingSectionId(null);
+                setEditingSchemaSplit(null);
                 setIsAddingSection(false);
                 setIsEditingConfirmed(false);
-                await onApproveAndBuild(draft.trim());
+                const baseline = lastInitialRef.current || initialMarkdown.trim();
+                const { markdown: protectedMarkdown, restoredTables } =
+                  enforceCanonicalAuthSchemaInMarkdown(draft.trim(), baseline);
+                if (restoredTables.length > 0) {
+                  toast.warning(
+                    `Auth node schema (${restoredTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
+                  );
+                  setDraft(protectedMarkdown);
+                }
+                await onApproveAndBuild(protectedMarkdown);
               }}
             >
               {isSaving ? (

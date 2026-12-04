@@ -398,12 +398,19 @@ export function useBetterAuthTableSync({
       const colResult = repairEntityColumns(currentCols, def.defaultColumns, targetEngine);
       const idxResult = repairEntityIndexes(currentIdxs, def.defaultIndexes ?? []);
 
-      if (colResult.changed || idxResult.changed) {
+      if (
+        colResult.changed ||
+        idxResult.changed ||
+        !matchingEntity.data?.readOnly ||
+        matchingEntity.data?.systemBadge !== "auth"
+      ) {
         updateNode(matchingEntity.id, {
           data: {
             ...matchingEntity.data,
             columns: colResult.cols,
             indexes: idxResult.indexes,
+            systemBadge: matchingEntity.data?.systemBadge || "auth",
+            readOnly: true,
           },
         });
       }
@@ -444,10 +451,13 @@ export function useBetterAuthTableSync({
         position: { x: baseX, y: baseY },
         data: {
           label: def.name,
+          tableName: def.name,
           description: def.description,
           columns: resolvedCols,
           indexes: def.defaultIndexes ? [...def.defaultIndexes] : [],
           databaseId: dbId,
+          systemBadge: "auth",
+          readOnly: true,
         },
       });
 
@@ -519,6 +529,8 @@ export function useBetterAuthTableSync({
         ...entityNode.data,
         columns: colResult.cols,
         indexes: idxResult.indexes,
+        systemBadge: entityNode.data?.systemBadge || "auth",
+        readOnly: true,
       },
     });
 
@@ -620,12 +632,19 @@ export function useBetterAuthTableSync({
         const colResult = repairEntityColumns(currentCols, def.defaultColumns, targetEngine);
         const idxResult = repairEntityIndexes(currentIdxs, def.defaultIndexes ?? []);
 
-        if (colResult.changed || idxResult.changed) {
+        if (
+          colResult.changed ||
+          idxResult.changed ||
+          !matchingEntity.data?.readOnly ||
+          matchingEntity.data?.systemBadge !== "auth"
+        ) {
           updateNode(matchingEntity.id, {
             data: {
               ...matchingEntity.data,
               columns: colResult.cols,
               indexes: idxResult.indexes,
+              systemBadge: matchingEntity.data?.systemBadge || "auth",
+              readOnly: true,
             },
           });
           syncedCount++;
@@ -645,10 +664,13 @@ export function useBetterAuthTableSync({
           position: { x: baseX, y: posY },
           data: {
             label: def.name,
+            tableName: def.name,
             description: def.description,
             columns: resolvedCols,
             indexes: def.defaultIndexes ? [...def.defaultIndexes] : [],
             databaseId: dbId,
+            systemBadge: "auth",
+            readOnly: true,
           },
         });
 

@@ -10,12 +10,14 @@ import {
   Hammer,
   LayoutGrid,
   Loader2,
+  Lock,
   Pencil,
   Plus,
   Sparkles,
   Trash2,
   X,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import {
@@ -27,8 +29,13 @@ import { Input } from "@workspace/ui/components/input";
 import { Textarea } from "@workspace/ui/components/textarea";
 import { DesignSectionContent, MarkdownContent } from "./DesignSectionContent";
 import {
+  enforceCanonicalAuthSchemaInMarkdown,
+  mergeSchemaBodyAfterEditing,
   parseDesignDoc,
+  schemaSectionHasLockedAuthTables,
   serializeDesignDoc,
+  splitSchemaBodyForEditing,
+  type SplitSchemaBodyResult,
 } from "./designDocUtils";
 import { DesignCategoryIcon } from "./DesignSpecCard";
 import {
@@ -77,6 +84,8 @@ export function AiPanelDesignView({
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [sectionDraftTitle, setSectionDraftTitle] = useState("");
   const [sectionDraftBody, setSectionDraftBody] = useState("");
+  const [editingSchemaSplit, setEditingSchemaSplit] =
+    useState<SplitSchemaBodyResult | null>(null);
   const [isAddingSection, setIsAddingSection] = useState(false);
   const [newSectionTitle, setNewSectionTitle] = useState("");
   const [newSectionBody, setNewSectionBody] = useState("");
@@ -94,9 +103,17 @@ export function AiPanelDesignView({
       const trimmed = contentValue.trim();
       setHasPendingSave(false);
       if (!trimmed || trimmed === lastSyncedRef.current.trim()) return;
-      lastSubmittedRef.current = trimmed;
+      const { markdown: protectedMarkdown, restoredTables } =
+        enforceCanonicalAuthSchemaInMarkdown(trimmed, lastSyncedRef.current);
+      if (restoredTables.length > 0) {
+        toast.warning(
+          `Auth node schema (${restoredTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
+        );
+        setDraftContent(protectedMarkdown);
+      }
+      lastSubmittedRef.current = protectedMarkdown;
       void onSavePlan({
-        content: trimmed,
+        content: protectedMarkdown,
         status: plan.status === "none" ? "proposed" : plan.status,
         ensureRequirementsConfirmed: true,
       });
@@ -206,11 +223,19 @@ export function AiPanelDesignView({
       return;
     }
 
-    lastSubmittedRef.current = trimmed;
-    lastSyncedRef.current = trimmed;
-    setDraftContent(trimmed);
+    const { markdown: protectedMarkdown, restoredTables } =
+      enforceCanonicalAuthSchemaInMarkdown(trimmed, lastSyncedRef.current);
+    if (restoredTables.length > 0) {
+      toast.warning(
+        `Auth node schema (${restoredTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
+      );
+    }
+
+    lastSubmittedRef.current = protectedMarkdown;
+    lastSyncedRef.current = protectedMarkdown;
+    setDraftContent(protectedMarkdown);
     await onSavePlan({
-      content: trimmed,
+      content: protectedMarkdown,
       status: plan.status === "none" ? "proposed" : plan.status,
       ensureRequirementsConfirmed: true,
     });
@@ -231,8 +256,14 @@ export function AiPanelDesignView({
 
   const handleSaveSectionEdit = async (sectionId: string) => {
     const cleanTitle = sectionDraftTitle.trim();
-    if (!cleanTitle && !sectionDraftBody.trim()) {
+    const targetSec = parsedDoc.sections.find((s) => s.id === sectionId);
+    const mergedBody =
+      targetSec?.category === "schema" && editingSchemaSplit
+        ? mergeSchemaBodyAfterEditing(sectionDraftBody, editingSchemaSplit)
+        : sectionDraftBody.trim();
+    if (!cleanTitle && !mergedBody) {
       setEditingSectionId(null);
+      setEditingSchemaSplit(null);
       return;
     }
     const nextSections = parsedDoc.sections.map((sec) =>
@@ -240,7 +271,7 @@ export function AiPanelDesignView({
         ? {
           ...sec,
           title: cleanTitle || sec.title,
-          body: sectionDraftBody.trim(),
+          body: mergedBody,
         }
         : sec,
     );
@@ -249,10 +280,21 @@ export function AiPanelDesignView({
       sections: nextSections,
     });
     setEditingSectionId(null);
+    setEditingSchemaSplit(null);
     await applyDocUpdate(nextMarkdown);
   };
 
   const handleDeleteSection = async (sectionId: string) => {
+    const targetSec = parsedDoc.sections.find((s) => s.id === sectionId);
+    if (
+      targetSec?.category === "schema" &&
+      schemaSectionHasLockedAuthTables(targetSec.body)
+    ) {
+      toast.warning(
+        "SchemaView contains fixed BetterAuth tables and cannot be deleted.",
+      );
+      return;
+    }
     const nextSections = parsedDoc.sections.filter((sec) => sec.id !== sectionId);
     const nextMarkdown = serializeDesignDoc({
       ...parsedDoc,
@@ -260,6 +302,7 @@ export function AiPanelDesignView({
     });
     if (editingSectionId === sectionId) {
       setEditingSectionId(null);
+      setEditingSchemaSplit(null);
     }
     await applyDocUpdate(nextMarkdown);
   };
@@ -560,6 +603,9 @@ export function AiPanelDesignView({
 
             {parsedDoc.sections.map((sec, idx) => {
               const isEditingThis = editingSectionId === sec.id;
+              const hasLockedAuth =
+                sec.category === "schema" &&
+                schemaSectionHasLockedAuthTables(sec.body);
               return (
                 <Collapsible
                   key={sec.id}
@@ -592,10 +638,18 @@ export function AiPanelDesignView({
                         onClick={() => {
                           if (isEditingThis) {
                             setEditingSectionId(null);
+                            setEditingSchemaSplit(null);
                           } else {
                             setEditingSectionId(sec.id);
                             setSectionDraftTitle(sec.title);
-                            setSectionDraftBody(sec.body);
+                            if (sec.category === "schema") {
+                              const split = splitSchemaBodyForEditing(sec.body);
+                              setEditingSchemaSplit(split);
+                              setSectionDraftBody(split.editableBody);
+                            } else {
+                              setEditingSchemaSplit(null);
+                              setSectionDraftBody(sec.body);
+                            }
                           }
                         }}
                         className={`p-1 rounded transition-colors cursor-pointer ${isEditingThis
@@ -607,16 +661,18 @@ export function AiPanelDesignView({
                       >
                         <Pencil className="w-3 h-3" />
                       </button>
-                      <button
-                        type="button"
-                        disabled={isSaving || isLoadingChat}
-                        onClick={() => void handleDeleteSection(sec.id)}
-                        className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-sidebar transition-colors cursor-pointer"
-                        title={`Delete "${sec.title}"`}
-                        aria-label={`Delete ${sec.title}`}
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
+                      {!hasLockedAuth && (
+                        <button
+                          type="button"
+                          disabled={isSaving || isLoadingChat}
+                          onClick={() => void handleDeleteSection(sec.id)}
+                          className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-sidebar transition-colors cursor-pointer"
+                          title={`Delete "${sec.title}"`}
+                          aria-label={`Delete ${sec.title}`}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
                     </div>
                   </div>
                   <CollapsibleContent className="border-t border-sidebar-border/60 bg-sidebar/40 px-3 py-2">
@@ -636,12 +692,30 @@ export function AiPanelDesignView({
                           placeholder="- Add bullets for tables, routes, services, or endpoints..."
                           className="w-full text-[11px] font-mono bg-sidebar border border-sidebar-border rounded-md p-2 resize-y min-h-[110px]"
                         />
+                        {sec.category === "schema" &&
+                          editingSchemaSplit &&
+                          editingSchemaSplit.lockedAuthLines.length > 0 && (
+                            <div className="rounded-md border border-sky-500/30 bg-sky-500/[0.05] p-2 space-y-1">
+                              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-sky-600 dark:text-sky-400">
+                                <Lock className="w-3 h-3 shrink-0" />
+                                <span>
+                                  Fixed Auth Schema (BetterAuth — Read-only)
+                                </span>
+                              </div>
+                              <pre className="text-[10px] font-mono text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
+                                {editingSchemaSplit.lockedAuthBody}
+                              </pre>
+                            </div>
+                          )}
                         <div className="flex items-center justify-end gap-1.5">
                           <Button
                             type="button"
                             size="sm"
                             variant="ghost"
-                            onClick={() => setEditingSectionId(null)}
+                            onClick={() => {
+                              setEditingSectionId(null);
+                              setEditingSchemaSplit(null);
+                            }}
                             className="h-6 px-2 text-[10px]"
                           >
                             Cancel

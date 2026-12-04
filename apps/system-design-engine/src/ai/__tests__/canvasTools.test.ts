@@ -122,6 +122,7 @@ import {
   designWebAppAndPagesTool,
   inspectCanvasGraphTool,
   manageWebAppZoneTool,
+  patchNodeDataTool,
   selectToolsForPlanStatus,
   upsertAuthNodeTool,
   upsertDatabaseAndEntityTool,
@@ -963,5 +964,65 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(epSteps[0]!.type).toBe("db_operation");
     expect(epSteps[0]!.dbRefNodeId).toBe(dbRefWire.nodeId);
     expect(epSteps[1]!.type).toBe("return_response");
+  });
+
+  it("enforces fixed read-only schema on canonical BetterAuth entities across auth provisioning, db tools, and patch_node_data", async () => {
+    const authRes = parseToolResult(
+      await configureAuthTool.invoke(
+        {
+          label: "Auth",
+          autoProvisionAuthTables: true,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(authRes.ok).toBe(true);
+
+    const userNode = Array.from(mockStore.nodes.values()).find(
+      (n) => n.type === "entity" && (n.data as { tableName?: string }).tableName === "user",
+    )!;
+    expect(userNode).toBeDefined();
+    expect((userNode.data as { readOnly?: boolean }).readOnly).toBe(true);
+    expect((userNode.data as { systemBadge?: string }).systemBadge).toBe("auth");
+    const canonicalUserColCount = ((userNode.data as { columns?: unknown[] }).columns || []).length;
+
+    // Attempting to overwrite `user` with custom columns via upsert_database_and_entity keeps canonical schema
+    const dbOverwrite = parseToolResult(
+      await upsertDatabaseAndEntityTool.invoke(
+        {
+          dbEngine: "postgres",
+          entities: [
+            {
+              label: "user",
+              tableName: "user",
+              columns: [{ name: "id", type: "TEXT", isPrimaryKey: true }],
+              indexes: [{ name: "idx_bad", columns: "id" }],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dbOverwrite.ok).toBe(true);
+    const userNodeId = String(userNode.nodeId);
+    const afterOverwrite = mockStore.nodes.get(userNodeId)!;
+    expect(((afterOverwrite.data as { columns?: unknown[] }).columns || []).length).toBe(canonicalUserColCount);
+    expect((afterOverwrite.data as { readOnly?: boolean }).readOnly).toBe(true);
+    expect((afterOverwrite.data as { systemBadge?: string }).systemBadge).toBe("auth");
+
+    // Attempting to mutate columns via patch_node_data is rejected
+    const patchRes = parseToolResult(
+      await patchNodeDataTool.invoke(
+        {
+          nodeId: userNodeId,
+          dataPatch: {
+            columns: [{ name: "id", type: "TEXT", isPrimaryKey: true }],
+          },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(patchRes.ok).toBe(false);
+    expect(patchRes.error).toBe("readonly_system_entity");
   });
 });

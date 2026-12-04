@@ -36,18 +36,21 @@ export interface ColumnRowProps {
   isVector: boolean;
   nameError: boolean;
   setNameError: (err: boolean) => void;
+  readOnly?: boolean;
 }
 
 interface ForeignKeyTargetSelectsProps {
   col: ColumnItem;
   index: number;
   handleUpdate: (index: number, changes: Partial<ColumnItem>) => void;
+  disabled?: boolean;
 }
 
 const ForeignKeyTargetSelects = ({
   col,
   index,
   handleUpdate,
+  disabled,
 }: ForeignKeyTargetSelectsProps) => {
   // Only subscribed while this specific column's FK dropdown is expanded
   const entitySchemaKey = useBackendCanvasStore((s) =>
@@ -107,6 +110,7 @@ const ForeignKeyTargetSelects = ({
     <div className="flex items-center gap-1 mt-1">
       <Select
         value={col.references?.table || ""}
+        disabled={disabled}
         onValueChange={(newTable) => {
           const targetSummary = entitySummaries.find((e) => e.label === newTable);
           const targetCols = targetSummary?.columns || [];
@@ -146,7 +150,7 @@ const ForeignKeyTargetSelects = ({
 
       <Select
         value={col.references?.column || ""}
-        disabled={!col.references?.table || availableColumns.length === 0}
+        disabled={disabled || !col.references?.table || availableColumns.length === 0}
         onValueChange={(newCol) => {
           handleUpdate(index, {
             references: {
@@ -192,6 +196,7 @@ export const ColumnRow = React.memo(({
   isVector,
   nameError,
   setNameError,
+  readOnly,
 }: ColumnRowProps) => {
   const [expanded, setExpanded] = useState(false);
   const [isSelectOpen, setIsSelectOpen] = useState(false);
@@ -245,7 +250,7 @@ export const ColumnRow = React.memo(({
         )}
       />
 
-      {isEditing ? (
+      {isEditing && !readOnly ? (
         <div
           className="flex items-center gap-1 w-full nodrag"
           onBlur={(e) => {
@@ -307,13 +312,20 @@ export const ColumnRow = React.memo(({
         </div>
       ) : (
         <div
-          className="flex items-center justify-between w-full cursor-pointer"
-          onClick={() => {
-            setEditingIndex(index);
-            setEditingName(col.name);
-            setEditingType(col.type || "TEXT");
-            setNameError(false);
-          }}
+          className={cn(
+            "flex items-center justify-between w-full",
+            !readOnly && "cursor-pointer",
+          )}
+          onClick={
+            readOnly
+              ? undefined
+              : () => {
+                  setEditingIndex(index);
+                  setEditingName(col.name);
+                  setEditingType(col.type || "TEXT");
+                  setNameError(false);
+                }
+          }
         >
           <div className="flex items-center gap-2 overflow-hidden">
             {col.isPrimaryKey && (
@@ -358,7 +370,7 @@ export const ColumnRow = React.memo(({
             )}
             <div className="flex items-center gap-1">
               <div
-                className="p-0.5 rounded hover:bg-secondary text-muted-foreground hover:text-foreground"
+                className="p-0.5 rounded hover:bg-secondary text-muted-foreground hover:text-foreground cursor-pointer"
                 onClick={(e) => {
                   e.stopPropagation();
                   setExpanded(!expanded);
@@ -366,16 +378,18 @@ export const ColumnRow = React.memo(({
               >
                 {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               </div>
-              <div
-                className="p-0.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setDeleteDialogOpen(true);
-                }}
-                title="Delete Column"
-              >
-                <Trash size={14} />
-              </div>
+              {!readOnly && (
+                <div
+                  className="p-0.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDeleteDialogOpen(true);
+                  }}
+                  title="Delete Column"
+                >
+                  <Trash size={14} />
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -392,7 +406,9 @@ export const ColumnRow = React.memo(({
             </Label>
             <Switch
               checked={!!col.isPrimaryKey}
+              disabled={readOnly}
               onCheckedChange={(val) => {
+                if (readOnly) return;
                 handleUpdate(index, { isPrimaryKey: val });
               }}
               className="scale-75 origin-right"
@@ -404,7 +420,11 @@ export const ColumnRow = React.memo(({
             </Label>
             <Switch
               checked={!!col.isNotNull}
-              onCheckedChange={(val) => handleUpdate(index, { isNotNull: val })}
+              disabled={readOnly}
+              onCheckedChange={(val) => {
+                if (readOnly) return;
+                handleUpdate(index, { isNotNull: val });
+              }}
               className="scale-75 origin-right"
             />
           </div>
@@ -414,7 +434,11 @@ export const ColumnRow = React.memo(({
             </Label>
             <Switch
               checked={!!col.isUnique}
-              onCheckedChange={(val) => handleUpdate(index, { isUnique: val })}
+              disabled={readOnly}
+              onCheckedChange={(val) => {
+                if (readOnly) return;
+                handleUpdate(index, { isUnique: val });
+              }}
               className="scale-75 origin-right"
             />
           </div>
@@ -425,7 +449,9 @@ export const ColumnRow = React.memo(({
               </Label>
               <Switch
                 checked={!!col.isForeignKey}
+                disabled={readOnly}
                 onCheckedChange={(val) => {
+                  if (readOnly) return;
                   if (val) {
                     let refTable = col.references?.table || "";
                     let refCol = col.references?.column || "";
@@ -469,6 +495,7 @@ export const ColumnRow = React.memo(({
                 col={col}
                 index={index}
                 handleUpdate={handleUpdate}
+                disabled={readOnly}
               />
             )}
           </div>

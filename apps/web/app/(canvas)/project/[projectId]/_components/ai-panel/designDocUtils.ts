@@ -1,5 +1,7 @@
 import {
   BETTER_AUTH_TABLE_DEFINITIONS,
+  getBetterAuthTableDefinition,
+  isCanonicalBetterAuthEntityName,
   PAYMENTS_CREDIT_ACCOUNT_TABLE_DEFINITION,
   PAYMENTS_CREDIT_LEDGER_TABLE_DEFINITION,
   PAYMENTS_LICENSE_TABLE_DEFINITION,
@@ -602,7 +604,11 @@ function parseSchemaTableLine(
   line: string,
   allowSimpleTableWithoutIndexes: boolean,
 ): SchemaTableSpec | null {
-  const withoutBullet = line.trim().replace(/^[-*]\s+/, "").trim();
+  const withoutBullet = line
+    .trim()
+    .replace(/^[-*]\s+/, "")
+    .replace(/^\*\*(`?[a-zA-Z_][a-zA-Z0-9_-]*`?)\*\*/, "$1")
+    .trim();
   if (!withoutBullet) return null;
 
   const hasPipeIndexes = /\s*\|\s*Index(?:es)?:\s*/i.test(withoutBullet);
@@ -765,3 +771,295 @@ export function parseSchemaSection(body: string): SchemaStoreGroup[] {
 
   return groups.filter((g) => g.tables.length > 0 || g.notes.length > 0);
 }
+
+function getLockedAuthTableKey(line: string): string | null {
+  const parsed = parseSchemaTableLine(line, true);
+  if (!parsed) return null;
+  const def = getBetterAuthTableDefinition(parsed.name);
+  return def ? def.name.toLowerCase() : null;
+}
+
+export interface SplitSchemaBodyResult {
+  editableBody: string;
+  lockedAuthBody: string;
+  lockedAuthLines: string[];
+  hadDedicatedAuthHeading: boolean;
+}
+
+/**
+ * Splits a SchemaView section body into user-editable lines (App Tables, Billing, Redis)
+ * and fixed BetterAuth lines so the Auth node schema cannot be edited in the UI.
+ */
+export function splitSchemaBodyForEditing(body: string): SplitSchemaBodyResult {
+  const rawLines = body.split("\n");
+  const editableLines: string[] = [];
+  const lockedAuthLines: string[] = [];
+  let hadDedicatedAuthHeading = false;
+
+  // Group lines by subheading so we can tell if an Auth heading only has locked lines
+  interface SubBlock {
+    headingLine?: string;
+    isAuthHeading: boolean;
+    lines: string[];
+  }
+  const blocks: SubBlock[] = [];
+  let current: SubBlock = { isAuthHeading: false, lines: [] };
+
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    const isSubheading =
+      /^#{1,4}\s+/.test(trimmed) || /^\*\*[^*]+?\*\*:?\s*$/.test(trimmed);
+    if (isSubheading) {
+      if (current.headingLine !== undefined || current.lines.length > 0) {
+        blocks.push(current);
+      }
+      current = {
+        headingLine: rawLine,
+        isAuthHeading: /auth|betterauth/i.test(trimmed),
+        lines: [],
+      };
+    } else {
+      current.lines.push(rawLine);
+    }
+  }
+  if (current.headingLine !== undefined || current.lines.length > 0) {
+    blocks.push(current);
+  }
+
+  const lockedPreviewChunks: string[] = [];
+
+  for (const block of blocks) {
+    const blockLocked: string[] = [];
+    const blockEditable: string[] = [];
+    for (const line of block.lines) {
+      if (getLockedAuthTableKey(line)) {
+        blockLocked.push(line);
+        lockedAuthLines.push(line);
+      } else {
+        blockEditable.push(line);
+      }
+    }
+
+    const hasNonEmptyEditable = blockEditable.some((l) => l.trim().length > 0);
+    if (blockLocked.length > 0) {
+      if (block.headingLine && !hasNonEmptyEditable && block.isAuthHeading) {
+        hadDedicatedAuthHeading = true;
+        lockedPreviewChunks.push(block.headingLine, ...blockLocked, "");
+      } else {
+        if (block.headingLine) {
+          editableLines.push(block.headingLine);
+        }
+        editableLines.push(...blockEditable);
+        if (block.headingLine && block.isAuthHeading) {
+          lockedPreviewChunks.push(block.headingLine, ...blockLocked, "");
+        } else {
+          lockedPreviewChunks.push(...blockLocked);
+        }
+      }
+    } else {
+      if (block.headingLine) editableLines.push(block.headingLine);
+      editableLines.push(...blockEditable);
+    }
+  }
+
+  return {
+    editableBody: editableLines.join("\n").replace(/\n{3,}/g, "\n\n").trim(),
+    lockedAuthBody: lockedPreviewChunks.join("\n").replace(/\n{3,}/g, "\n\n").trim(),
+    lockedAuthLines,
+    hadDedicatedAuthHeading,
+  };
+}
+
+/**
+ * Recombines user-edited SchemaView body with the locked BetterAuth table lines,
+ * preserving placement inside any Auth & Billing subsection or before Redis.
+ */
+export function mergeSchemaBodyAfterEditing(
+  editableBody: string,
+  splitResult: SplitSchemaBodyResult,
+): string {
+  const { lockedAuthLines, lockedAuthBody, hadDedicatedAuthHeading } = splitResult;
+  if (lockedAuthLines.length === 0) {
+    return editableBody.trim();
+  }
+
+  const cleanEditable = editableBody.trim();
+  if (!cleanEditable) {
+    return lockedAuthBody;
+  }
+
+  const lines = cleanEditable.split("\n");
+
+  if (!hadDedicatedAuthHeading) {
+    const authHeadingIdx = lines.findIndex((l) => {
+      const t = l.trim();
+      return (
+        (/^#{1,4}\s+/.test(t) || /^\*\*[^*]+?\*\*:?\s*$/.test(t)) &&
+        /auth|betterauth/i.test(t)
+      );
+    });
+    if (authHeadingIdx >= 0) {
+      const before = lines.slice(0, authHeadingIdx + 1);
+      const after = lines.slice(authHeadingIdx + 1);
+      return [...before, ...lockedAuthLines, ...after]
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    }
+  }
+
+  const redisHeadingIdx = lines.findIndex((l) => {
+    const t = l.trim();
+    return (
+      (/^#{1,4}\s+/.test(t) || /^\*\*[^*]+?\*\*:?\s*$/.test(t)) &&
+      /redis|upstash|cache/i.test(t)
+    );
+  });
+
+  if (redisHeadingIdx >= 0) {
+    const before = lines.slice(0, redisHeadingIdx);
+    const after = lines.slice(redisHeadingIdx);
+    return [...before, "", lockedAuthBody, "", ...after]
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  return `${cleanEditable}\n\n${lockedAuthBody}`.trim();
+}
+
+export function schemaSectionHasLockedAuthTables(body: string): boolean {
+  return body.split("\n").some((line) => Boolean(getLockedAuthTableKey(line)));
+}
+
+/**
+ * Ensures canonical BetterAuth table lines from `baselineMarkdown` cannot be altered
+ * or removed when a user edits raw markdown or saves the Design Spec.
+ */
+export function enforceCanonicalAuthSchemaInMarkdown(
+  nextMarkdown: string,
+  baselineMarkdown: string,
+): { markdown: string; restoredTables: string[] } {
+  const baselineParsed = parseDesignDoc(baselineMarkdown);
+  const baselineSchemaSec = baselineParsed.sections.find((s) => s.category === "schema");
+  if (!baselineSchemaSec) {
+    return { markdown: nextMarkdown, restoredTables: [] };
+  }
+
+  const baselineAuthLines = new Map<string, { displayName: string; line: string }>();
+  for (const line of baselineSchemaSec.body.split("\n")) {
+    const parsed = parseSchemaTableLine(line, true);
+    if (!parsed) continue;
+    const def = getBetterAuthTableDefinition(parsed.name);
+    if (def && !baselineAuthLines.has(def.name.toLowerCase())) {
+      baselineAuthLines.set(def.name.toLowerCase(), {
+        displayName: def.name,
+        line,
+      });
+    }
+  }
+
+  if (baselineAuthLines.size === 0) {
+    return { markdown: nextMarkdown, restoredTables: [] };
+  }
+
+  const nextParsed = parseDesignDoc(nextMarkdown);
+  const nextSchemaIdx = nextParsed.sections.findIndex((s) => s.category === "schema");
+  const restoredSet = new Set<string>();
+
+  if (nextSchemaIdx < 0) {
+    // User deleted the entire SchemaView section; restore the baseline SchemaView section
+    const restoredSec = { ...baselineSchemaSec };
+    const nextSections = [...nextParsed.sections];
+    const insertIdx = Math.min(1, nextSections.length);
+    nextSections.splice(insertIdx, 0, restoredSec);
+    for (const entry of baselineAuthLines.values()) {
+      restoredSet.add(entry.displayName);
+    }
+    return {
+      markdown: serializeDesignDoc({ ...nextParsed, sections: nextSections }),
+      restoredTables: Array.from(restoredSet),
+    };
+  }
+
+  const nextSchemaSec = nextParsed.sections[nextSchemaIdx]!;
+  const seenKeys = new Set<string>();
+  const updatedBodyLines = nextSchemaSec.body.split("\n").map((line) => {
+    const key = getLockedAuthTableKey(line);
+    if (!key) return line;
+    const baseline = baselineAuthLines.get(key);
+    if (!baseline) return line;
+    seenKeys.add(key);
+    if (line.trim() !== baseline.line.trim()) {
+      restoredSet.add(baseline.displayName);
+      return baseline.line;
+    }
+    return line;
+  });
+
+  const missingEntries: Array<{ displayName: string; line: string }> = [];
+  for (const [key, entry] of baselineAuthLines.entries()) {
+    if (!seenKeys.has(key)) {
+      missingEntries.push(entry);
+      restoredSet.add(entry.displayName);
+    }
+  }
+
+  if (restoredSet.size === 0) {
+    return { markdown: nextMarkdown, restoredTables: [] };
+  }
+
+  let nextBody = updatedBodyLines.join("\n");
+  if (missingEntries.length > 0) {
+    const missingLines = missingEntries.map((e) => e.line);
+    const lines = nextBody.split("\n");
+    const authHeadingIdx = lines.findIndex((l) => {
+      const t = l.trim();
+      return (
+        (/^#{1,4}\s+/.test(t) || /^\*\*[^*]+?\*\*:?\s*$/.test(t)) &&
+        /auth|betterauth/i.test(t)
+      );
+    });
+    if (authHeadingIdx >= 0) {
+      const before = lines.slice(0, authHeadingIdx + 1);
+      const after = lines.slice(authHeadingIdx + 1);
+      nextBody = [...before, ...missingLines, ...after].join("\n");
+    } else {
+      const redisHeadingIdx = lines.findIndex((l) => {
+        const t = l.trim();
+        return (
+          (/^#{1,4}\s+/.test(t) || /^\*\*[^*]+?\*\*:?\s*$/.test(t)) &&
+          /redis|upstash|cache/i.test(t)
+        );
+      });
+      const block = ["### PostgreSQL — Auth & Billing Tables", ...missingLines];
+      if (redisHeadingIdx >= 0) {
+        nextBody = [
+          ...lines.slice(0, redisHeadingIdx),
+          "",
+          ...block,
+          "",
+          ...lines.slice(redisHeadingIdx),
+        ].join("\n");
+      } else {
+        nextBody = `${nextBody.trim()}\n\n${block.join("\n")}`;
+      }
+    }
+  }
+
+  const nextSections = nextParsed.sections.map((sec, idx) =>
+    idx === nextSchemaIdx
+      ? {
+          ...sec,
+          body: nextBody.replace(/\n{3,}/g, "\n\n").trim(),
+        }
+      : sec,
+  );
+
+  return {
+    markdown: serializeDesignDoc({ ...nextParsed, sections: nextSections }),
+    restoredTables: Array.from(restoredSet),
+  };
+}
+
+export { isCanonicalBetterAuthEntityName };

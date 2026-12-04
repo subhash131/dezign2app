@@ -2,10 +2,10 @@ import { RunnableConfig } from "@langchain/core/runnables";
 import { SystemMessage } from "@langchain/core/messages";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation, RequirementsState } from "../../state";
 import {
-  CLUSTER1_FRONTEND_AND_AUTH_TOOLS,
-  CLUSTER2_TO_5_BACKEND_TOOLS,
+  BACKEND_AND_INFRA_TOOLS,
   connectGraphNodesTool,
   ensureBetterAuthSchemaTablesOnCanvas,
+  FRONTEND_AND_AUTH_TOOLS,
   patchNodeDataTool,
   removeGraphElementTool,
   SCHEMA_FOUNDATION_TOOLS,
@@ -22,11 +22,11 @@ import {
 import { SupportedChatModel } from "../../llmFactory";
 import { getMessageToolCalls, invokeWithToolsRecovery } from "../utils";
 
-const CLUSTER1_TURN0_FOCUS =
-  "Focus THIS pass strictly on **Cluster 1 Step A (Auth, Payments, Email, WebApp, WebPages)**: call `configure_auth`, `upsert_payments_node` / `upsert_email_node` (if needed), and `design_web_app_and_pages` to create the Next.js v16 `webApp` (`WebAppNode`) and all `webPage` routes. Do NOT create backend Services (`upsert_service`), DB Refs, Kafka, or LangGraph nodes yet.";
+const FRONTEND_AUTH_INITIAL_FOCUS =
+  "Focus THIS pass strictly on **Frontend & Auth Step A (Auth, Payments, Email, WebApp, WebPages)**: call `configure_auth`, `upsert_payments_node` / `upsert_email_node` (if needed), and `design_web_app_and_pages` to create the Next.js v16 `webApp` (`WebAppNode`) and all `webPage` routes. Do NOT create backend Services (`upsert_service`), DB Refs, Kafka, or LangGraph nodes yet.";
 
-const CLUSTER1_SECTIONS_FOCUS =
-  "Focus THIS pass strictly on **Cluster 1 Step B (Page Functionalities, Events, Actions & Client State)**: Inspect the `webPage` node IDs already on the canvas and call `upsert_web_page_section` for EVERY interactive non-auth `webPage` (skipping layouts and `/not-found`). Include `stateObjects[]`, `componentBindings[]`, and `actions[]` with explicit `event` triggers (`onMount`, `submit`, `click`, `change`, `sse`, `websocket`) and ordered declarative `actionSteps[]` (`api_call` with `method`/`route`/`requestBindings`, `state_mutation`, `navigation`, `notification`, `browser_storage`, `storage_put`, `auth`, `transform` — NO `custom_code`) covering EVERY capability in Confirmed Requirements, plus `upsert_state_store` / `upsert_browser_storage` / `upsert_custom_hook` as needed. Do NOT create backend Services yet.";
+const FRONTEND_SECTIONS_FOCUS =
+  "Focus THIS pass strictly on **Frontend Step B (Page Functionalities, Events, Actions & Client State)**: Inspect the `webPage` node IDs already on the canvas and call `upsert_web_page_section` for EVERY interactive non-auth `webPage` (skipping layouts and `/not-found`). Include `stateObjects[]`, `componentBindings[]`, and `actions[]` with explicit `event` triggers (`onMount`, `submit`, `click`, `change`, `sse`, `websocket`) and ordered declarative `actionSteps[]` (`api_call` with `method`/`route`/`requestBindings`, `state_mutation`, `navigation`, `notification`, `browser_storage`, `storage_put`, `auth`, `transform` — NO `custom_code`) covering EVERY capability in Confirmed Requirements, plus `upsert_state_store` / `upsert_browser_storage` / `upsert_custom_hook` as needed. Do NOT create backend Services yet.";
 
 const BACKEND_SERVICES_FOCUS =
   "Cluster 1 nodes belong to Cluster 1. Focus THIS pass strictly on **Clusters 2–5 Step A (Backend API Services & Infra)**: create backend API `service` nodes via `upsert_service` (plus `upsert_storage_and_op_ref`, `upsert_kafka_and_events`, `upsert_external_api`, `upsert_langgraph_agent` where applicable). NEVER call `upsert_service` to represent the Next.js `webApp`.";
@@ -223,13 +223,13 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
     runCanvasBuilder(state, config, {
       nodeName: "frontendAuthBuilder",
       tools: [
-        ...CLUSTER1_FRONTEND_AND_AUTH_TOOLS,
+        ...FRONTEND_AND_AUTH_TOOLS,
         ...UNIVERSAL_WIRING_AND_EDIT_TOOLS,
       ],
       focusDirective:
         (state.frontendToolTurns ?? 0) >= 1
-          ? CLUSTER1_SECTIONS_FOCUS
-          : CLUSTER1_TURN0_FOCUS,
+          ? FRONTEND_SECTIONS_FOCUS
+          : FRONTEND_AUTH_INITIAL_FOCUS,
     });
 
   const backendBuilder = (
@@ -246,7 +246,7 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
     return runCanvasBuilder(state, config, {
       nodeName: "backendBuilder",
       tools: [
-        ...CLUSTER2_TO_5_BACKEND_TOOLS,
+        ...BACKEND_AND_INFRA_TOOLS,
         ...UNIVERSAL_WIRING_AND_EDIT_TOOLS,
       ],
       focusDirective,

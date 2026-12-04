@@ -16,6 +16,7 @@ export interface IndexListProps {
   columns?: ColumnItem[];
   data: BackendNode["data"];
   updateNode: (id: string, changes: Partial<BackendNode>) => void;
+  readOnly?: boolean;
 }
 
 interface IndexEditRowProps {
@@ -268,6 +269,7 @@ interface IndexViewRowProps {
     item: NonNullable<BackendNode["data"]["indexes"]>[0],
   ) => void;
   tableNames: Set<string>;
+  readOnly?: boolean;
 }
 
 const IndexViewRow = ({
@@ -275,6 +277,7 @@ const IndexViewRow = ({
   onStartEdit,
   onDeleteRequest,
   tableNames,
+  readOnly,
 }: IndexViewRowProps) => {
   const nameTrimmed = (idxObj.name || "").trim();
   const conflictsWithTable = Boolean(
@@ -284,8 +287,11 @@ const IndexViewRow = ({
   return (
     <div className="flex flex-col px-3 py-1.5 border-b last:border-b-0 text-xs relative group/row hover:bg-secondary/20 nodrag">
       <div
-        className="flex flex-col w-full cursor-pointer nodrag"
-        onClick={onStartEdit}
+        className={cn(
+          "flex flex-col w-full nodrag",
+          !readOnly && "cursor-pointer",
+        )}
+        onClick={readOnly ? undefined : onStartEdit}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 overflow-hidden">
@@ -307,16 +313,18 @@ const IndexViewRow = ({
                 UQ
               </span>
             )}
-            <div
-              className="opacity-0 group-hover/row:opacity-100 flex items-center justify-center p-0.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-all cursor-pointer"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDeleteRequest(idxObj);
-              }}
-              title="Delete Index"
-            >
-              <Trash size={12} />
-            </div>
+            {!readOnly && (
+              <div
+                className="opacity-0 group-hover/row:opacity-100 flex items-center justify-center p-0.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-all cursor-pointer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteRequest(idxObj);
+                }}
+                title="Delete Index"
+              >
+                <Trash size={12} />
+              </div>
+            )}
           </div>
         </div>
         <div className="text-[10px] text-muted-foreground truncate w-full mt-0.5">
@@ -333,7 +341,9 @@ export const IndexList = React.memo(({
   columns = [],
   data,
   updateNode,
+  readOnly,
 }: IndexListProps) => {
+  const isReadOnly = Boolean(readOnly || data?.readOnly);
   // Select a primitive key of entity table names so node dragging never re-renders IndexList
   const entityNamesKey = useBackendCanvasStore((s) =>
     s.nodes
@@ -375,6 +385,7 @@ export const IndexList = React.memo(({
   };
 
   const addIndex = () => {
+    if (isReadOnly) return;
     const latestNodes = useBackendCanvasStore.getState().nodes;
     const latestNode = latestNodes.find((n) => n.id === id);
     const currIdxs = latestNode?.data?.indexes || indexes;
@@ -426,16 +437,18 @@ export const IndexList = React.memo(({
     <>
       <div className="px-3 py-1 bg-secondary/40 border-t border-b text-[10px] font-bold text-muted-foreground uppercase tracking-wider flex justify-between items-center group">
         Indexes
-        <div
-          className="opacity-0 group-hover:opacity-100 cursor-pointer text-muted-foreground hover:text-foreground transition-all"
-          onClick={addIndex}
-        >
-          <Plus size={12} />
-        </div>
+        {!isReadOnly && (
+          <div
+            className="opacity-0 group-hover:opacity-100 cursor-pointer text-muted-foreground hover:text-foreground transition-all"
+            onClick={addIndex}
+          >
+            <Plus size={12} />
+          </div>
+        )}
       </div>
       <div className="flex flex-col">
         {indexes.map((idxObj, i) => {
-          const isEditing = editingIndex === i;
+          const isEditing = !isReadOnly && editingIndex === i;
           return isEditing ? (
             <IndexEditRow
               key={`edit-${i}`}
@@ -454,11 +467,14 @@ export const IndexList = React.memo(({
               key={`view-${i}`}
               index={i}
               idxObj={idxObj}
-              onStartEdit={() => setEditingIndex(i)}
-              onDeleteRequest={(item) =>
-                setIndexToDelete({ index: i, item })
-              }
+              onStartEdit={() => {
+                if (!isReadOnly) setEditingIndex(i);
+              }}
+              onDeleteRequest={(item) => {
+                if (!isReadOnly) setIndexToDelete({ index: i, item });
+              }}
               tableNames={tableNames}
+              readOnly={isReadOnly}
             />
           );
         })}

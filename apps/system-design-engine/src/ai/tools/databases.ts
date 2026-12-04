@@ -9,7 +9,9 @@ import {
   buildStorageOperationRefData,
   buildVectorDbRefData,
   generateCanvasId,
+  getBetterAuthTableDefinition,
   getStorageBucketOutHandle,
+  resolveBetterAuthTableColumns,
   STORAGE_REF_HEADER_HANDLE,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../layout/tierLayout";
@@ -114,27 +116,41 @@ export const upsertDatabaseAndEntityTool = tool(
         existingEnt?.position ||
         computeNextTierPosition(nodes, "entity", { isSchemaView: true });
       const resolvedTableName = ent.tableName || ent.label;
-      const resolvedIndexes = ensureEntityIndexes(
-        resolvedTableName,
-        ent.columns || [],
-        ent.indexes || [],
-      );
-      const entData = buildEntityData({
-        label: ent.label,
-        tableName: ent.tableName,
-        description: ent.description,
-        databaseId: dbId,
-        dbType:
-          ent.dbType ||
-          (input.dbEngine === "pinecone" || input.dbEngine === "qdrant"
-            ? "vector"
-            : "relational"),
-        columns: ent.columns,
-        indexes: resolvedIndexes,
-        embeddingModel: ent.embeddingModel,
-        dimensions: ent.dimensions,
-        metric: ent.metric,
-      });
+      const canonicalAuthDef = getBetterAuthTableDefinition(resolvedTableName);
+      const dbEngine = String(dbNode.data?.dbEngine || input.dbEngine || "postgres");
+      const entData = canonicalAuthDef
+        ? buildEntityData({
+            label: canonicalAuthDef.name,
+            tableName: canonicalAuthDef.name,
+            description: canonicalAuthDef.description,
+            databaseId: dbId,
+            dbType: "relational",
+            columns: resolveBetterAuthTableColumns(canonicalAuthDef.defaultColumns, dbEngine),
+            indexes: (canonicalAuthDef.defaultIndexes || []).map((idx) => ({ ...idx })),
+            systemBadge: "auth",
+            readOnly: true,
+          })
+        : buildEntityData({
+            label: ent.label,
+            tableName: ent.tableName,
+            description: ent.description,
+            databaseId: dbId,
+            dbType:
+              ent.dbType ||
+              (input.dbEngine === "pinecone" || input.dbEngine === "qdrant"
+                ? "vector"
+                : "relational"),
+            columns: ent.columns,
+            indexes: ensureEntityIndexes(
+              resolvedTableName,
+              ent.columns || [],
+              ent.indexes || [],
+            ),
+            embeddingModel: ent.embeddingModel,
+            dimensions: ent.dimensions,
+            metric: ent.metric,
+          });
+      const resolvedIndexes = entData.indexes || [];
 
       await convexUpsertNode(convex, projectId, entId, "entity", entPos, {
         ...(existingEnt?.data || {}),

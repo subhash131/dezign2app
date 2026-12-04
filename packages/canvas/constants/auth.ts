@@ -663,6 +663,29 @@ export function isBetterAuthTableName(name?: string): boolean {
   return false;
 }
 
+/**
+ * Matches a table name against canonical BetterAuth v1.6 table definitions
+ * (e.g. "user", "session", "account", "verification", "organization",
+ * "member", "invitation", "team", "teamMember", "passkey", "twoFactor", "jwks", "rateLimit").
+ */
+export function getBetterAuthTableDefinition(
+  name?: string,
+): BetterAuthTableDefinition | undefined {
+  if (!name) return undefined;
+  const clean = name.trim().toLowerCase().replace(/[-_\s]/g, "");
+  if (!clean) return undefined;
+  return BETTER_AUTH_TABLE_DEFINITIONS.find(
+    (def) => def.name.toLowerCase().replace(/[-_\s]/g, "") === clean,
+  );
+}
+
+/**
+ * Returns true if the given table name is one of BetterAuth's fixed canonical tables.
+ */
+export function isCanonicalBetterAuthEntityName(name?: string): boolean {
+  return Boolean(getBetterAuthTableDefinition(name));
+}
+
 // ─── Better Auth Table Definitions ───────────────────────────────────────────
 // createdAt / updatedAt rules (verified against Better Auth v1.6 source):
 //   - Core tables (user, session, account, verification): BOTH createdAt AND updatedAt — Better Auth

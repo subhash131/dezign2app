@@ -25,7 +25,7 @@ import { DbOperationsList } from "./DbOperationsList";
 import { EntityAffectedTypesBanner } from "./EntityAffectedTypesBanner";
 import { EntityDbSyncBanner } from "./EntityDbSyncBanner";
 import { EntityGroupSelect } from "./EntityGroupSelect";
-import { getUniqueNodeLabel, isBetterAuthTableName, BETTER_AUTH_TABLE_DEFINITIONS } from "@workspace/canvas";
+import { getUniqueNodeLabel, isBetterAuthTableName, isCanonicalBetterAuthEntityName, BETTER_AUTH_TABLE_DEFINITIONS } from "@workspace/canvas";
 import { NodeHeader } from "../graph-nodes/common";
 import { EntityRenameDialog } from "./EntityRenameDialog";
 import { renameDbTable } from "@/lib/services/databaseService";
@@ -57,6 +57,13 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
   const columns = data.columns || [];
   const indexes = data.indexes || [];
   const isVector = data.dbType === "vector";
+  const isCanonicalAuthEntity =
+    !isVector &&
+    (data.systemBadge === "auth" ||
+      isCanonicalBetterAuthEntityName(data.tableName || data.label));
+  const isReadOnly = Boolean(data.readOnly || isCanonicalAuthEntity);
+  const effectiveSystemBadge =
+    data.systemBadge || (isCanonicalAuthEntity ? "auth" : undefined);
 
   // Ensure default columns for relational tables, and sanitize Better Auth entities
   const hasInitializedColumnsRef = useRef(false);
@@ -434,20 +441,21 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
         }
         placeholder={isVector ? "Enter vector collection name..." : "Enter table name..."}
         selected={selected}
-        onSave={data.readOnly ? undefined : handleSaveName}
+        readOnly={isReadOnly}
+        onSave={isReadOnly ? undefined : handleSaveName}
         badges={
-          data.systemBadge ? (
+          effectiveSystemBadge ? (
             <Badge
               variant="outline"
               className="text-[9px] px-1.5 py-0 font-mono bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30 flex items-center gap-1 uppercase"
             >
               <Lock size={9} />
-              <span>{data.systemBadge}</span>
+              <span>{effectiveSystemBadge}</span>
             </Badge>
           ) : undefined
         }
         rightElement={
-          data.readOnly ? (
+          isReadOnly ? (
             <div className="flex items-center gap-0.5 mr-1">
               <div
                 className="opacity-0 group-hover:opacity-100 flex items-center justify-center p-1 rounded hover:bg-secondary text-muted-foreground hover:text-amber-500 transition-all cursor-pointer"
@@ -461,7 +469,11 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
               </div>
               <div
                 className="flex items-center text-muted-foreground mr-1 p-1"
-                title="System-managed table (Read-only)"
+                title={
+                  isCanonicalAuthEntity
+                    ? "Auth schema is fixed by BetterAuth (Read-only)"
+                    : "System-managed table (Read-only)"
+                }
               >
                 <Lock size={13} className="text-sky-500" />
               </div>
@@ -537,10 +549,10 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
               }}
             >
               <SelectTrigger
-                disabled={data.readOnly}
+                disabled={isReadOnly}
                 className={cn(
                   "h-5 text-[10px] font-semibold bg-background/60 hover:bg-background border-border/40 px-1.5 py-0 shadow-none",
-                  data.readOnly && "opacity-70 cursor-not-allowed",
+                  isReadOnly && "opacity-70 cursor-not-allowed",
                 )}
               >
                 <SelectValue placeholder="Unattached" />
@@ -621,7 +633,7 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
             nodeId={id}
             variant="button"
             size="sm"
-            readOnly={data.readOnly}
+            readOnly={isReadOnly}
           />
         </div>
       </div>
@@ -629,15 +641,24 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
       {/* Description */}
       <div className="px-3 py-2 bg-secondary/5 border-b nodrag">
         <Textarea
-          readOnly={data.readOnly}
+          readOnly={isReadOnly}
           className={cn(
             "min-h-[20px] text-xs bg-transparent border-none shadow-none p-1 resize-none focus-visible:ring-0 placeholder:text-muted-foreground/50",
-            data.readOnly && "cursor-default",
+            isReadOnly && "cursor-default",
           )}
-          placeholder={data.readOnly ? "System-managed entity" : "description"}
+          placeholder={
+            isCanonicalAuthEntity
+              ? "Fixed BetterAuth schema (Read-only)"
+              : isReadOnly
+                ? "System-managed entity"
+                : "description"
+          }
           value={data.description || ""}
-          onChange={(e) =>
-            updateNode(id, { data: { ...data, description: e.target.value } })
+          onChange={
+            isReadOnly
+              ? undefined
+              : (e) =>
+                  updateNode(id, { data: { ...data, description: e.target.value } })
           }
         />
       </div>
@@ -679,6 +700,7 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
         updateNode={updateNode}
         data={data}
         isVector={isVector}
+        readOnly={isReadOnly}
       />
 
       {/* Index List for Relational */}
@@ -689,6 +711,7 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
           columns={columns}
           data={data}
           updateNode={updateNode}
+          readOnly={isReadOnly}
         />
       )}
 

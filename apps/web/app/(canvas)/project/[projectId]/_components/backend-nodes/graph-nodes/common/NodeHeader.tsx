@@ -168,6 +168,7 @@ export interface NodeHeaderProps {
   rightElement?: React.ReactNode;
   badges?: React.ReactNode;
   placeholder?: string;
+  readOnly?: boolean;
   onSave?: (newLabel: string) => void;
   onDelete?: () => void;
 }
@@ -186,6 +187,7 @@ export const NodeHeader = React.memo(({
   rightElement,
   badges,
   placeholder,
+  readOnly,
   onSave,
   onDelete,
 }: NodeHeaderProps) => {
@@ -208,7 +210,10 @@ export const NodeHeader = React.memo(({
         ? toTableName(data.label)
         : data.label;
 
-  const [isEditing, setIsEditing] = useState(!data.label || data.label.trim() === "");
+  const isReadOnly = Boolean(readOnly || data?.readOnly);
+  const [isEditing, setIsEditing] = useState(
+    !isReadOnly && (!data.label || data.label.trim() === ""),
+  );
   const [name, setName] = useState(resolvedDisplayLabel);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const skipBlurSaveRef = React.useRef(false);
@@ -222,10 +227,12 @@ export const NodeHeader = React.memo(({
 
   React.useEffect(() => {
     setName(resolvedDisplayLabel);
-    if (!data.label || data.label.trim() === "") {
+    if (isReadOnly) {
+      setIsEditing(false);
+    } else if (!data.label || data.label.trim() === "") {
       setIsEditing(true);
     }
-  }, [data.label, resolvedDisplayLabel]);
+  }, [data.label, resolvedDisplayLabel, isReadOnly]);
 
   React.useEffect(() => {
     if (isEditing) {
@@ -453,12 +460,19 @@ export const NodeHeader = React.memo(({
             </div>
           ) : (
             <div
-              className="flex flex-col cursor-pointer flex-1 min-w-0"
-              onClick={() => {
-                skipBlurSaveRef.current = false;
-                setName(resolvedDisplayLabel);
-                setIsEditing(true);
-              }}
+              className={cn(
+                "flex flex-col flex-1 min-w-0",
+                !isReadOnly && "cursor-pointer",
+              )}
+              onClick={
+                isReadOnly
+                  ? undefined
+                  : () => {
+                      skipBlurSaveRef.current = false;
+                      setName(resolvedDisplayLabel);
+                      setIsEditing(true);
+                    }
+              }
             >
               <div className="flex items-center gap-1.5 flex-wrap">
                 {title && (
@@ -500,20 +514,22 @@ export const NodeHeader = React.memo(({
           )}
         </div>
         {rightElement}
-        <div
-          className="opacity-0 group-hover:opacity-100 flex items-center justify-center p-1 rounded hover:bg-black/10 transition-all cursor-pointer ml-1 shrink-0"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (onDelete) {
-              onDelete();
-            } else {
-              requestDeleteNode(id);
-            }
-          }}
-          title="Delete Node"
-        >
-          <Trash size={14} />
-        </div>
+        {!isReadOnly && (
+          <div
+            className="opacity-0 group-hover:opacity-100 flex items-center justify-center p-1 rounded hover:bg-black/10 transition-all cursor-pointer ml-1 shrink-0"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onDelete) {
+                onDelete();
+              } else {
+                requestDeleteNode(id);
+              }
+            }}
+            title="Delete Node"
+          >
+            <Trash size={14} />
+          </div>
+        )}
       </div>
 
       {techOptions && (

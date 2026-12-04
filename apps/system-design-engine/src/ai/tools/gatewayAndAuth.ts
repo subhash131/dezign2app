@@ -940,6 +940,8 @@ export async function ensureBetterAuthSchemaTablesOnCanvas(
       dbType: "relational",
       columns: ent.columns,
       indexes: ent.indexes,
+      systemBadge: "auth",
+      readOnly: true,
     });
     await convexUpsertNode(convex, projectId, ent.entityId, "entity", entPos, entData);
     if (!existingNode) {

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { ChevronRight, Database, KeyRound, ShieldCheck, Zap } from "lucide-react";
+import { ChevronRight, Database, KeyRound, Lock, ShieldCheck, Zap } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Badge } from "@workspace/ui/components/badge";
@@ -12,6 +12,7 @@ import {
 } from "@workspace/ui/components/collapsible";
 import {
   DesignDocCategory,
+  isCanonicalBetterAuthEntityName,
   parseSchemaSection,
   SchemaStoreGroup,
   SchemaTableSpec,
@@ -131,6 +132,7 @@ export function MarkdownContent({ content, className = "" }: MarkdownContentProp
 }
 
 function SchemaTableCard({ table }: { table: SchemaTableSpec }) {
+  const isFixedAuthTable = isCanonicalBetterAuthEntityName(table.name);
   const countParts: string[] = [];
   if (table.columns.length > 0) {
     countParts.push(
@@ -156,6 +158,16 @@ function SchemaTableCard({ table }: { table: SchemaTableSpec }) {
               className="text-[9px] px-1.5 py-0 h-4 border-sidebar-border/80 bg-sidebar-accent/50 text-muted-foreground font-normal shrink-0"
             >
               {table.category}
+            </Badge>
+          )}
+          {isFixedAuthTable && (
+            <Badge
+              variant="outline"
+              className="text-[9px] px-1.5 py-0 h-4 border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400 font-normal gap-0.5 shrink-0"
+              title="Fixed BetterAuth schema (Read-only)"
+            >
+              <Lock className="w-2.5 h-2.5" />
+              Fixed
             </Badge>
           )}
         </div>
@@ -289,12 +301,22 @@ function SchemaStoreGroupView({
               {group.title}
             </span>
           </div>
-          <Badge
-            variant="secondary"
-            className="text-[9.5px] px-1.5 py-0 h-4 tabular-nums shrink-0"
-          >
-            {group.tables.length} tables
-          </Badge>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Badge
+              variant="outline"
+              className="text-[9px] px-1.5 py-0 h-4 border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400 font-normal gap-0.5 shrink-0"
+              title="BetterAuth schema is fixed and read-only"
+            >
+              <Lock className="w-2.5 h-2.5" />
+              Fixed
+            </Badge>
+            <Badge
+              variant="secondary"
+              className="text-[9.5px] px-1.5 py-0 h-4 tabular-nums shrink-0"
+            >
+              {group.tables.length} tables
+            </Badge>
+          </div>
         </CollapsibleTrigger>
         <div className="px-2.5 pb-2 flex flex-wrap gap-1 border-t border-sidebar-border/40 pt-1.5">
           {group.tables.map((t) => (
@@ -357,12 +379,22 @@ function SchemaStoreGroupView({
                   Auth &amp; Billing Tables (BetterAuth / Creem)
                 </span>
               </div>
-              <Badge
-                variant="secondary"
-                className="text-[9px] px-1.5 py-0 h-4 tabular-nums shrink-0"
-              >
-                {authBillingTables.length}
-              </Badge>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Badge
+                  variant="outline"
+                  className="text-[9px] px-1.5 py-0 h-4 border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400 font-normal gap-0.5 shrink-0"
+                  title="BetterAuth schema is fixed and read-only"
+                >
+                  <Lock className="w-2.5 h-2.5" />
+                  Fixed
+                </Badge>
+                <Badge
+                  variant="secondary"
+                  className="text-[9px] px-1.5 py-0 h-4 tabular-nums shrink-0"
+                >
+                  {authBillingTables.length}
+                </Badge>
+              </div>
             </CollapsibleTrigger>
             <div className="px-2.5 pb-1.5 flex flex-wrap gap-1 border-t border-sidebar-border/40 pt-1.5">
               {authBillingTables.map((t) => (

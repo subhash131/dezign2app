@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   Sparkles,
   AlertTriangle,
+  Lock,
 } from "lucide-react";
 import { CanvasEntityColumn } from "@workspace/canvas";
 import { BetterAuthTableRowProps } from "./types";
@@ -45,9 +46,18 @@ export const BetterAuthTableRow: React.FC<BetterAuthTableRowProps> = ({
     <div className="flex flex-col gap-1.5">
       <div className="grid grid-cols-12 gap-2 items-center p-2 rounded bg-background border border-border/50 text-xs">
         <div className="col-span-3 flex flex-col gap-0.5">
-          <span className="font-mono font-bold text-foreground capitalize">
-            {def.name}
-          </span>
+          <div className="flex items-center gap-1">
+            <span className="font-mono font-bold text-foreground capitalize">
+              {def.name}
+            </span>
+            <span
+              className="inline-flex items-center gap-0.5 text-[9px] font-mono px-1 py-0 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30"
+              title="Fixed BetterAuth schema (Read-only)"
+            >
+              <Lock className="w-2.5 h-2.5" />
+              Fixed
+            </span>
+          </div>
           <span className="text-[10px] text-muted-foreground truncate">
             {def.description}
           </span>
