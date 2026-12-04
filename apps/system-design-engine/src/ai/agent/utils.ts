@@ -6,6 +6,8 @@ import { requirementsSchema } from "../state";
 import { SupportedChatModel } from "../llmFactory";
 
 const TOOL_CHOICE_NONE_ERROR_RE = /tool choice is none|model called a tool/i;
+const TOOL_CALL_ARGS_ERROR_RE =
+  /failed to parse tool call arguments as json|tool_use_failed|failed to call a function|tool call validation failed/i;
 
 const deliverResponseFallbackTool = tool(
   async ({ content }: { content: string }) => content,
@@ -110,6 +112,65 @@ export async function invokeTextOnlyLLM(
         typeof toolRes.content === "string"
           ? toolRes.content
           : JSON.stringify(toolRes.content ?? ""),
+      );
+    }
+  }
+}
+
+/**
+ * Invokes a tool-bound LLM with automatic retry/recovery when providers like Groq
+ * fail to parse oversized or malformed tool-call JSON arguments (`400 Failed to parse tool call arguments as JSON`).
+ */
+export async function invokeWithToolsRecovery(
+  llm: SupportedChatModel,
+  tools: Parameters<NonNullable<SupportedChatModel["bindTools"]>>[0],
+  messages: BaseMessage[],
+  config?: RunnableConfig,
+): Promise<BaseMessage> {
+  if (!llm.bindTools) {
+    throw new Error("Configured LLM model does not support tool calling.");
+  }
+
+  const model = llm.bindTools(tools);
+  try {
+    return await model.invoke(messages, config);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!TOOL_CALL_ARGS_ERROR_RE.test(msg)) {
+      throw err;
+    }
+
+    console.warn(
+      `[invokeWithToolsRecovery] Tool-call JSON parse error (${msg}); retrying with compact batch guidance...`,
+    );
+
+    const recoveryDirective = new SystemMessage(
+      "IMPORTANT RECOVERY: Your previous tool call failed JSON argument parsing (oversized payload or malformed JSON). " +
+        "Emit STRICTLY valid, compact JSON for every tool call: escape all quotes and newlines properly, omit optional verbose fields where unnecessary, " +
+        "and split large batches into smaller calls (e.g., max 4–5 tables per `upsert_database_and_entity` call, or 1–2 endpoints per call).",
+    );
+
+    const systemHead = messages[0]?.type === "system" ? [messages[0]] : [];
+    const restMessages = messages[0]?.type === "system" ? messages.slice(1) : messages;
+
+    try {
+      return await model.invoke(
+        [...systemHead, recoveryDirective, ...restMessages],
+        config,
+      );
+    } catch (retryErr) {
+      const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+      if (!TOOL_CALL_ARGS_ERROR_RE.test(retryMsg)) {
+        throw retryErr;
+      }
+
+      console.warn(
+        `[invokeWithToolsRecovery] Retry 1 failed (${retryMsg}); retrying with trimmed sanitized history...`,
+      );
+      const compactHistory = sanitizeMessages(restMessages).slice(-6);
+      return await model.invoke(
+        [...systemHead, recoveryDirective, ...compactHistory],
+        config,
       );
     }
   }

@@ -18,6 +18,7 @@ import {
   getConvexClient,
 } from "../../utils";
 import { SupportedChatModel } from "../../llmFactory";
+import { invokeWithToolsRecovery } from "../utils";
 
 const CLUSTER1_FOCUS =
   "Focus THIS pass strictly on **Cluster 1 (Auth, Payments, Email, WebApp, WebPages, Sections/Actions, StateStores, BrowserStorage, CustomHooks)**. Create the Next.js v16 `webApp` (`WebAppNode` via `design_web_app_and_pages` / `upsert_web_app`) and all `webPage`s in this pass alongside `configure_auth`. Do NOT create backend Services (`upsert_service`), DB Refs, Kafka, or LangGraph nodes yet — the backend builder pass runs right after this.";
@@ -40,7 +41,6 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
     },
   ) {
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
-    const model = llm.bindTools!(opts.tools);
 
     let liveCanvasContext = state.canvasStateContext ?? "";
     if (state.projectId && state.convexUrl) {
@@ -74,7 +74,12 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
         combinedFocusDirective,
       ),
     );
-    const response = await model.invoke([systemMsg, ...state.messages], config);
+    const response = await invokeWithToolsRecovery(
+      llm,
+      opts.tools,
+      [systemMsg, ...state.messages],
+      config,
+    );
     return { messages: [response], activeBuilder: opts.nodeName };
   }
 

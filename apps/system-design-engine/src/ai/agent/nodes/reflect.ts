@@ -23,7 +23,12 @@ import {
   getConvexClient,
 } from "../../utils";
 import { SupportedChatModel } from "../../llmFactory";
-import { getMessageToolCalls, invokeTextOnlyLLM, sanitizeMessages } from "../utils";
+import {
+  getMessageToolCalls,
+  invokeTextOnlyLLM,
+  invokeWithToolsRecovery,
+  sanitizeMessages,
+} from "../utils";
 import { auditCanvasInvariants } from "./audit";
 
 export function createReflectNode(llm: SupportedChatModel) {
@@ -87,7 +92,6 @@ export function createReflectNode(llm: SupportedChatModel) {
 
     let response: BaseMessage;
     if (allowMoreToolCalls) {
-      const model = llm.bindTools!(selectToolsForPlanStatus(plan.status));
       const systemMsg = new SystemMessage(
         systemPromptTemplate(
           currentCanvasState,
@@ -97,7 +101,9 @@ export function createReflectNode(llm: SupportedChatModel) {
           state.priorPhasesContext,
         ),
       );
-      response = await model.invoke(
+      response = await invokeWithToolsRecovery(
+        llm,
+        selectToolsForPlanStatus(plan.status),
         [systemMsg, ...state.messages, reflectionPrompt],
         config,
       );

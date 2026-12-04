@@ -891,4 +891,46 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       confirmedRequirements.nonFunctional,
     );
   });
+
+  it("recovers automatically in schemaBuilder when Groq returns 400 Failed to parse tool call arguments as JSON", async () => {
+    let attempts = 0;
+    const capturedPrompts: string[] = [];
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      attempts += 1;
+      const msgs = extractMessagesArray(input);
+      capturedPrompts.push(msgs.map((m) => String(m.content)).join("\n---\n"));
+      if (attempts <= 2) {
+        throw new Error("400 Failed to parse tool call arguments as JSON");
+      }
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "call_ok",
+            name: "upsert_database_and_entity",
+            args: { dbEngine: "postgres", entities: [{ label: "user", columns: [] }] },
+          },
+        ],
+      });
+    });
+
+    const agentNodes = createAgentNodes(mockLlm);
+    const res = await agentNodes.schemaBuilder(
+      makeTestState({
+        messages: [new HumanMessage("Approve design and execute Stage 1")],
+        implementationPlan: { content: "## SchemaView\n- user", status: "approved" },
+      }),
+      {},
+    );
+
+    expect(attempts).toBe(3);
+    expect(capturedPrompts[1]).toContain("IMPORTANT RECOVERY");
+    expect(capturedPrompts[2]).toContain("IMPORTANT RECOVERY");
+    expect(res.activeBuilder).toBe("schemaBuilder");
+    expect(res.messages).toHaveLength(1);
+    const firstMsg = res.messages[0] as AIMessage;
+    expect(firstMsg.tool_calls?.[0]?.name).toBe("upsert_database_and_entity");
+  });
 });
