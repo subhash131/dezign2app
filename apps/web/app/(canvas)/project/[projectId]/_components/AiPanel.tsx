@@ -251,6 +251,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             input={input}
             setInput={setInput}
             isLoading={isLoading}
+            isSavingSpecs={isSavingSpecs}
             streamingStatus={streamingStatus}
             nodeCount={nodes.length}
             edgeCount={edges.length}

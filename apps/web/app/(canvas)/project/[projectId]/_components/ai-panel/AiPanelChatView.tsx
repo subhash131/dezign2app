@@ -3,19 +3,8 @@
 import React, { useRef, useEffect, useState } from "react";
 import {
   Send,
-  Loader2,
-  Square,
   Sparkles,
-  Bot,
-  Database,
-  Server,
-  Globe,
-  ShieldCheck,
-  Boxes,
-  GitBranch,
-  Workflow,
-  ChevronDown,
-  ChevronRight,
+  Square,
   CheckCircle2,
   Copy,
   Check,
@@ -25,6 +14,7 @@ import {
   Hammer,
   ArrowRight,
   Pencil,
+  ShieldCheck,
 } from "lucide-react";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
@@ -48,15 +38,26 @@ import {
   ProjectRequirementsData,
 } from "./types";
 import {
+  CONFIRMED_DESIGN_SPEC_MARKER,
   CONFIRMED_DISCOVERY_MARKER,
+  CONFIRMED_STAGE_APPROVAL_MARKER,
+  DESIGN_SPEC_CARD_MARKER,
+  isConfirmedDesignSpecPrompt,
   isConfirmedDiscoveryPrompt,
+  isConfirmedStageApprovalPrompt,
+  isDesignSpecPrompt,
   isDiscoveryPrompt,
+  isStageApprovalPrompt,
   parseAssistantMessageSegments,
   shouldShowPlanActionChips,
+  splitStageApprovalContent,
+  stripDesignSpecMarkers,
   stripDiscoveryMarkers,
-  ToolActivityItem,
-  ToolCategory,
+  STAGE_APPROVAL_NOTES_MARKER,
 } from "./aiMessageUtils";
+import { DesignSpecCard } from "./DesignSpecCard";
+import { StageApprovalCard } from "./StageApprovalCard";
+import { ToolActivityGroup } from "./ToolActivityGroup";
 
 interface AiPanelChatViewProps {
   messages: Message[];
@@ -64,6 +65,7 @@ interface AiPanelChatViewProps {
   input: string;
   setInput: (value: string) => void;
   isLoading: boolean;
+  isSavingSpecs?: boolean;
   streamingStatus: string;
   nodeCount?: number;
   edgeCount?: number;
@@ -82,90 +84,6 @@ interface AiPanelChatViewProps {
   onAutoLayout?: () => void;
   onSubmit: (e?: React.FormEvent | React.KeyboardEvent, promptOverride?: string) => void;
   onStop: () => void;
-}
-
-function ToolCategoryIcon({ category }: { category: ToolCategory }) {
-  switch (category) {
-    case "gateway":
-      return <Globe className="w-3 h-3 text-sky-400 shrink-0" />;
-    case "auth":
-      return <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />;
-    case "state":
-      return <Boxes className="w-3 h-3 text-violet-400 shrink-0" />;
-    case "service":
-      return <Server className="w-3 h-3 text-blue-400 shrink-0" />;
-    case "data":
-      return <Database className="w-3 h-3 text-amber-400 shrink-0" />;
-    case "messaging":
-      return <Workflow className="w-3 h-3 text-orange-400 shrink-0" />;
-    case "agent":
-      return <Bot className="w-3 h-3 text-emerald-400 shrink-0" />;
-    case "wire":
-      return <GitBranch className="w-3 h-3 text-pink-400 shrink-0" />;
-    default:
-      return <Sparkles className="w-3 h-3 text-muted-foreground shrink-0" />;
-  }
-}
-
-function ToolActivityGroup({
-  items,
-  isStreaming,
-}: {
-  items: ToolActivityItem[];
-  isStreaming?: boolean;
-}) {
-  const [expanded, setExpanded] = useState(Boolean(isStreaming));
-
-  useEffect(() => {
-    setExpanded(Boolean(isStreaming));
-  }, [isStreaming]);
-
-  const latest = items[items.length - 1];
-
-  return (
-    <div className="my-1.5 rounded-lg border border-sidebar-border/80 bg-sidebar/70 overflow-hidden">
-      <button
-        type="button"
-        onClick={() => setExpanded((prev) => !prev)}
-        className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] text-sidebar-foreground hover:bg-sidebar-accent/70 transition-colors select-none"
-      >
-        <div className="flex items-center gap-1.5 min-w-0">
-          {isStreaming ? (
-            <Loader2 className="w-3 h-3 animate-spin text-primary shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
-          )}
-          <span className="font-medium truncate">
-            {isStreaming && latest
-              ? `Applying ${latest.summary}...`
-              : `Applied ${items.length} canvas ${items.length === 1 ? "change" : "changes"}`}
-          </span>
-        </div>
-        <div className="flex items-center gap-1 shrink-0 text-muted-foreground">
-          <span className="text-[10px] tabular-nums">{items.length}</span>
-          {expanded ? (
-            <ChevronDown className="w-3 h-3" />
-          ) : (
-            <ChevronRight className="w-3 h-3" />
-          )}
-        </div>
-      </button>
-
-      {expanded && (
-        <div className="border-t border-sidebar-border/60 px-2.5 py-1.5 space-y-1 max-h-44 overflow-y-auto bg-sidebar/40">
-          {items.map((item, idx) => (
-            <div
-              key={`${item.name}-${idx}`}
-              className="flex items-center gap-1.5 text-[11px] text-muted-foreground leading-tight"
-            >
-              <ToolCategoryIcon category={item.category} />
-              <span className="text-sidebar-foreground/90 truncate">{item.summary}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 function AssistantThinkingIndicator({ status }: { status: string }) {
@@ -601,6 +519,7 @@ export function AiPanelChatView({
   input,
   setInput,
   isLoading,
+  isSavingSpecs = false,
   streamingStatus,
   nodeCount = 0,
   edgeCount = 0,
@@ -636,32 +555,45 @@ export function AiPanelChatView({
     lastMessage?.role === "assistant" && lastMessage?.isStreaming,
   );
 
-  const handleApproveStage = async (fallbackPlanContent?: string) => {
+  const handleApproveStage = async (
+    explicitPlanContent?: string,
+    editedNotes?: string,
+  ): Promise<boolean> => {
     const nextStatus: PersistedPlanStatus =
       planStatus === "schema_built"
         ? "schema_approved"
         : planStatus === "nodes_built"
           ? "nodes_approved"
           : "approved";
-    const prompt =
+    const basePrompt =
       planStatus === "schema_built"
         ? "Approve Schema and build Stage 2 GraphView nodes"
         : planStatus === "nodes_built"
           ? "Approve Nodes and complete Stage 3 wiring"
           : "Approve design and execute Stage 1: build SchemaView databases, entity tables, Redis structures, and shared Types nodes.";
+    const prompt = editedNotes?.trim()
+      ? `${basePrompt}\n\n${editedNotes.trim()}`
+      : basePrompt;
 
+    const isStageAdvance =
+      planStatus === "schema_built" || planStatus === "nodes_built";
+    const cleanExplicit =
+      !isStageAdvance && explicitPlanContent
+        ? stripDesignSpecMarkers(explicitPlanContent)
+        : "";
     const contentToPersist =
-      plan?.content?.trim() || fallbackPlanContent?.trim() || "";
+      cleanExplicit || plan?.content?.trim() || "";
     if (onSavePlan && contentToPersist) {
       const ok = await onSavePlan({
         content: contentToPersist,
         status: nextStatus,
         ensureRequirementsConfirmed: true,
       });
-      if (!ok) return;
+      if (!ok) return false;
     }
 
     onSubmit(undefined, prompt);
+    return true;
   };
 
   const composerPlaceholder = isLoading
@@ -902,15 +834,39 @@ export function AiPanelChatView({
             msg.role === "assistant" &&
             !msg.isStreaming &&
             isConfirmedDiscoveryPrompt(msg.content);
+          const isDesignSpec =
+            msg.role === "assistant" &&
+            !msg.isStreaming &&
+            isDesignSpecPrompt(msg.content);
+          const isConfirmedDesignSpec =
+            msg.role === "assistant" &&
+            !msg.isStreaming &&
+            isConfirmedDesignSpecPrompt(msg.content);
           const segments =
             msg.role === "assistant"
               ? parseAssistantMessageSegments(msg.content)
               : [];
           const hasTools = segments.some((s) => s.kind === "tools");
+          const isStageApproval =
+            msg.role === "assistant" &&
+            !msg.isStreaming &&
+            isStageApprovalPrompt({
+              content: msg.content,
+              planStatus,
+              isReqConfirmed,
+              hasTools,
+              isLast,
+            });
+          const isConfirmedStageApproval =
+            msg.role === "assistant" &&
+            !msg.isStreaming &&
+            isConfirmedStageApprovalPrompt(msg.content);
           const showPlanChips =
             msg.role === "assistant" &&
             isLast &&
             !isLoading &&
+            !isStageApproval &&
+            !isConfirmedStageApproval &&
             shouldShowPlanActionChips({
               content: msg.content,
               planStatus,
@@ -921,6 +877,8 @@ export function AiPanelChatView({
             msg.role === "assistant" &&
             isLast &&
             !isLoading &&
+            !isStageApproval &&
+            !isConfirmedStageApproval &&
             hasTools &&
             Boolean(onAutoLayout);
 
@@ -1025,6 +983,153 @@ export function AiPanelChatView({
                       onSubmit(undefined, `Confirmed Design Input:\n${defaultText}`);
                     }}
                   />
+                ) : isDesignSpec || isConfirmedDesignSpec ? (
+                  <DesignSpecCard
+                    initialMarkdown={stripDesignSpecMarkers(msg.content)}
+                    livePlanContent={plan?.content}
+                    planStatus={planStatus}
+                    isConfirmed={isConfirmedDesignSpec}
+                    isEditable={isLast || planStatus === "proposed" || planStatus === "none"}
+                    isDisabled={isLoading}
+                    isSaving={isSavingSpecs}
+                    onOpenDesignTab={
+                      onSelectWorkflowTab
+                        ? () => onSelectWorkflowTab("design")
+                        : undefined
+                    }
+                    onSaveDraft={async (nextMarkdown) => {
+                      const clean = stripDesignSpecMarkers(nextMarkdown);
+                      if (!clean) return false;
+                      const marker = isConfirmedDesignSpec
+                        ? CONFIRMED_DESIGN_SPEC_MARKER
+                        : DESIGN_SPEC_CARD_MARKER;
+                      const nextContent = `${marker}\n${clean}`;
+                      setMessages?.((prev) =>
+                        prev.map((m, mIdx) =>
+                          mIdx === idx ? { ...m, content: nextContent } : m,
+                        ),
+                      );
+                      if (msg.id && onUpdateMessage) {
+                        await onUpdateMessage({
+                          messageId: msg.id,
+                          content: nextContent,
+                        }).catch(console.error);
+                      }
+                      if (onSavePlan) {
+                        return onSavePlan({
+                          content: clean,
+                          status: planStatus === "none" ? "proposed" : planStatus,
+                          ensureRequirementsConfirmed: true,
+                        });
+                      }
+                      return true;
+                    }}
+                    onApproveAndBuild={async (finalMarkdown) => {
+                      const clean = stripDesignSpecMarkers(finalMarkdown);
+                      if (!clean) return false;
+                      if (onSavePlan) {
+                        const ok = await onSavePlan({
+                          content: clean,
+                          status: "approved",
+                          ensureRequirementsConfirmed: true,
+                        });
+                        if (!ok) return false;
+                      }
+                      const nextContent = `${CONFIRMED_DESIGN_SPEC_MARKER}\n${clean}`;
+                      setMessages?.((prev) =>
+                        prev.map((m, mIdx) =>
+                          mIdx === idx ? { ...m, content: nextContent } : m,
+                        ),
+                      );
+                      if (msg.id && onUpdateMessage) {
+                        await onUpdateMessage({
+                          messageId: msg.id,
+                          content: nextContent,
+                        }).catch(console.error);
+                      }
+                      onSubmit(
+                        undefined,
+                        "Approve design and execute Stage 1: build SchemaView databases, entity tables, Redis structures, and shared Types nodes.",
+                      );
+                      return true;
+                    }}
+                    onReviseWithAi={async (currentMarkdown) => {
+                      const clean = stripDesignSpecMarkers(currentMarkdown);
+                      const initialClean = stripDesignSpecMarkers(msg.content);
+                      if (clean && clean !== initialClean) {
+                        const nextContent = `${DESIGN_SPEC_CARD_MARKER}\n${clean}`;
+                        setMessages?.((prev) =>
+                          prev.map((m, mIdx) =>
+                            mIdx === idx ? { ...m, content: nextContent } : m,
+                          ),
+                        );
+                        if (msg.id && onUpdateMessage) {
+                          await onUpdateMessage({
+                            messageId: msg.id,
+                            content: nextContent,
+                          }).catch(console.error);
+                        }
+                        if (onSavePlan) {
+                          await onSavePlan({
+                            content: clean,
+                            status: planStatus === "none" ? "proposed" : planStatus,
+                            ensureRequirementsConfirmed: true,
+                          });
+                        }
+                      }
+                      setInput("Revise: ");
+                      textareaRef.current?.focus();
+                    }}
+                  />
+                ) : isStageApproval || isConfirmedStageApproval ? (
+                  (() => {
+                    const { summaryContent, notes } = splitStageApprovalContent(
+                      msg.content,
+                    );
+                    return (
+                      <StageApprovalCard
+                        summaryContent={summaryContent}
+                        initialNotes={notes || undefined}
+                        planStatus={planStatus}
+                        isConfirmed={isConfirmedStageApproval}
+                        isEditable={isLast}
+                        isDisabled={isLoading}
+                        isSaving={isSavingSpecs}
+                        onAutoLayout={onAutoLayout}
+                        onOpenDesignTab={
+                          onSelectWorkflowTab
+                            ? () => onSelectWorkflowTab("design")
+                            : undefined
+                        }
+                        onApprove={async (editedNotes) => {
+                          const ok = await handleApproveStage(
+                            undefined,
+                            editedNotes,
+                          );
+                          if (!ok) return false;
+                          const nextContent = `${CONFIRMED_STAGE_APPROVAL_MARKER}\n${summaryContent}\n${STAGE_APPROVAL_NOTES_MARKER}\n${editedNotes}`;
+                          setMessages?.((prev) =>
+                            prev.map((m, mIdx) =>
+                              mIdx === idx ? { ...m, content: nextContent } : m,
+                            ),
+                          );
+                          if (msg.id && onUpdateMessage) {
+                            await onUpdateMessage({
+                              messageId: msg.id,
+                              content: nextContent,
+                            }).catch(console.error);
+                          }
+                          return true;
+                        }}
+                        onReviseStage={async (editedNotes) => {
+                          onSubmit(
+                            undefined,
+                            `Revise current stage:\n${editedNotes}`,
+                          );
+                        }}
+                      />
+                    );
+                  })()
                 ) : (
                   <div className="space-y-1.5">
                     {segments.map((seg, sIdx) =>

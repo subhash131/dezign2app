@@ -173,6 +173,10 @@ canvasAiRouter.post("/", async (req, res) => {
                 res.write(
                   JSON.stringify({ type: "text", content: "<!-- DISCOVERY_CARD -->\n" }) + "\n",
                 );
+              } else if (nodeName === "planAgent" && !streamedTextNodes.has(nodeName)) {
+                res.write(
+                  JSON.stringify({ type: "text", content: "<!-- DESIGN_SPEC_CARD -->\n" }) + "\n",
+                );
               }
               streamedTextNodes.add(nodeName);
             }
@@ -198,8 +202,7 @@ canvasAiRouter.post("/", async (req, res) => {
           nodeName &&
           ["chatAgent", "requirementsAgent", "planAgent", "reflectAgent"].includes(
             nodeName,
-          ) &&
-          !streamedTextNodes.has(nodeName)
+          )
         ) {
           const outMessages = event.data?.output?.messages;
           const lastOut = Array.isArray(outMessages)
@@ -207,10 +210,22 @@ canvasAiRouter.post("/", async (req, res) => {
             : undefined;
           const fallbackText =
             typeof lastOut?.content === "string" ? lastOut.content : "";
-          if (fallbackText) {
-            streamedTextNodes.add(nodeName);
+          if (!streamedTextNodes.has(nodeName)) {
+            if (fallbackText) {
+              streamedTextNodes.add(nodeName);
+              res.write(
+                JSON.stringify({ type: "text", content: fallbackText }) + "\n",
+              );
+            }
+          } else if (
+            nodeName === "reflectAgent" &&
+            fallbackText.includes("<!-- STAGE_APPROVAL_CARD -->")
+          ) {
             res.write(
-              JSON.stringify({ type: "text", content: fallbackText }) + "\n",
+              JSON.stringify({
+                type: "text",
+                content: "\n<!-- STAGE_APPROVAL_CARD -->",
+              }) + "\n",
             );
           }
         }

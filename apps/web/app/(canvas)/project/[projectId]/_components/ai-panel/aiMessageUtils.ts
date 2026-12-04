@@ -101,7 +101,13 @@ export function parseAssistantMessageSegments(content: string): MessageSegment[]
   let toolBuffer: ToolActivityItem[] = [];
 
   const flushText = () => {
-    const joined = textBuffer.join("\n").trim();
+    const joined = textBuffer
+      .join("\n")
+      .replace(
+        /<!--\s*(DISCOVERY_CARD|CONFIRMED_DISCOVERY|DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC|STAGE_APPROVAL_CARD|CONFIRMED_STAGE_APPROVAL|STAGE_APPROVAL_NOTES)\s*-->/g,
+        "",
+      )
+      .trim();
     if (joined) {
       segments.push({ kind: "text", content: joined });
     }
@@ -139,9 +145,22 @@ export function parseAssistantMessageSegments(content: string): MessageSegment[]
 
 export const DISCOVERY_CARD_MARKER = "<!-- DISCOVERY_CARD -->";
 export const CONFIRMED_DISCOVERY_MARKER = "<!-- CONFIRMED_DISCOVERY -->";
+export const DESIGN_SPEC_CARD_MARKER = "<!-- DESIGN_SPEC_CARD -->";
+export const CONFIRMED_DESIGN_SPEC_MARKER = "<!-- CONFIRMED_DESIGN_SPEC -->";
+export const STAGE_APPROVAL_CARD_MARKER = "<!-- STAGE_APPROVAL_CARD -->";
+export const CONFIRMED_STAGE_APPROVAL_MARKER = "<!-- CONFIRMED_STAGE_APPROVAL -->";
+export const STAGE_APPROVAL_NOTES_MARKER = "<!-- STAGE_APPROVAL_NOTES -->";
 
 export function isConfirmedDiscoveryPrompt(content: string): boolean {
   return content.includes(CONFIRMED_DISCOVERY_MARKER);
+}
+
+export function isConfirmedDesignSpecPrompt(content: string): boolean {
+  return content.includes(CONFIRMED_DESIGN_SPEC_MARKER);
+}
+
+export function isConfirmedStageApprovalPrompt(content: string): boolean {
+  return content.includes(CONFIRMED_STAGE_APPROVAL_MARKER);
 }
 
 /**
@@ -183,6 +202,118 @@ export function stripDiscoveryMarkers(content: string): string {
 }
 
 /**
+ * Detects whether an assistant message is an Architecture Design Spec proposal
+ * from planAgent (marked or structured blueprint) ready for inline editing & approval.
+ */
+export function isDesignSpecPrompt(content: string): boolean {
+  if (
+    !content ||
+    isConfirmedDesignSpecPrompt(content) ||
+    isDiscoveryPrompt(content) ||
+    isConfirmedDiscoveryPrompt(content)
+  ) {
+    return false;
+  }
+  if (/\*🔧 Tool used:/i.test(content)) {
+    return false;
+  }
+  if (/sorry, i encountered an error|api request failed/i.test(content)) {
+    return false;
+  }
+  if (content.includes(DESIGN_SPEC_CARD_MARKER)) {
+    return true;
+  }
+
+  const normalized = content.toLowerCase();
+  const hasArchitectureSection = /(\*\*architecture\*\*|#{1,3}\s*architecture)/i.test(
+    content,
+  );
+  const hasCanvasSection =
+    /(schemaview|graphview|cluster 1|cluster 2|services,\s*pipelines|messaging|langgraphstudioview)/i.test(
+      normalized,
+    );
+  const looksLikeStageBuildSummary =
+    /(schema\s*built|nodes\s*built|stage\s*[123]\s*(complete|finished|built))/i.test(
+      normalized,
+    );
+
+  if (hasArchitectureSection && hasCanvasSection && !looksLikeStageBuildSummary) {
+    return true;
+  }
+  if (
+    isPlanApprovalPrompt(content) &&
+    hasCanvasSection &&
+    !looksLikeStageBuildSummary &&
+    content.length > 120
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function stripDesignSpecMarkers(content: string): string {
+  return content
+    .replace(DESIGN_SPEC_CARD_MARKER, "")
+    .replace(CONFIRMED_DESIGN_SPEC_MARKER, "")
+    .trim();
+}
+
+export function splitStageApprovalContent(content: string): {
+  summaryContent: string;
+  notes: string;
+} {
+  const cleaned = content
+    .replace(STAGE_APPROVAL_CARD_MARKER, "")
+    .replace(CONFIRMED_STAGE_APPROVAL_MARKER, "")
+    .trim();
+  const markerIdx = cleaned.indexOf(STAGE_APPROVAL_NOTES_MARKER);
+  if (markerIdx === -1) {
+    return { summaryContent: cleaned, notes: "" };
+  }
+  return {
+    summaryContent: cleaned.slice(0, markerIdx).trim(),
+    notes: cleaned
+      .slice(markerIdx + STAGE_APPROVAL_NOTES_MARKER.length)
+      .trim(),
+  };
+}
+
+export function isStageApprovalPrompt(params: {
+  content: string;
+  planStatus: string;
+  isReqConfirmed: boolean;
+  hasTools: boolean;
+  isLast: boolean;
+}): boolean {
+  const { content, planStatus, isReqConfirmed, hasTools, isLast } = params;
+  if (
+    !content ||
+    isConfirmedStageApprovalPrompt(content) ||
+    isDiscoveryPrompt(content) ||
+    isConfirmedDiscoveryPrompt(content) ||
+    isDesignSpecPrompt(content) ||
+    isConfirmedDesignSpecPrompt(content)
+  ) {
+    return false;
+  }
+  if (/sorry, i encountered an error|api request failed/i.test(content)) {
+    return false;
+  }
+  if (content.includes(STAGE_APPROVAL_CARD_MARKER)) {
+    return true;
+  }
+  return (
+    isLast &&
+    shouldShowPlanActionChips({
+      content,
+      planStatus,
+      isReqConfirmed,
+      hasTools,
+    })
+  );
+}
+
+/**
  * Detects whether an assistant message is explicitly asking the user to approve
  * or confirm a proposed architecture plan or build stage.
  */
@@ -218,7 +349,13 @@ export function shouldShowPlanActionChips(params: {
   hasTools: boolean;
 }): boolean {
   const { content, planStatus, isReqConfirmed, hasTools } = params;
-  if (!isReqConfirmed || isDiscoveryPrompt(content) || isConfirmedDiscoveryPrompt(content)) {
+  if (
+    !isReqConfirmed ||
+    isDiscoveryPrompt(content) ||
+    isConfirmedDiscoveryPrompt(content) ||
+    isDesignSpecPrompt(content) ||
+    isConfirmedDesignSpecPrompt(content)
+  ) {
     return false;
   }
   if (/sorry, i encountered an error|api request failed/i.test(content)) {

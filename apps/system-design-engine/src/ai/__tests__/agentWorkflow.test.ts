@@ -371,4 +371,132 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const reqRes = await reqNodes.requirementsAgent(mergedState, {});
     expect(String(reqRes.messages[0]?.content)).toContain("<!-- DISCOVERY_CARD -->");
   });
+
+  it("emits DESIGN_SPEC_CARD marker from planAgent and routes edited/approved design specs to canvasAgent", async () => {
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Analyze the user's latest message")) {
+        // Simulate LLM mistakenly returning CHAT + affectsRequirements: true on a long spec submission
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            intent: "CHAT",
+            affectsRequirements: true,
+            readyForRequirementsSync: false,
+            planDecision: "not_applicable",
+          }),
+        });
+      }
+      return new AIMessageChunk({
+        content:
+          "## Architecture\n- Monolith (Next.js + Express)\n\n## SchemaView\n- PostgreSQL: users, tasks",
+      });
+    });
+
+    const agentNodes = createAgentNodes(mockLlm);
+    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
+
+    // 1. planAgent emits <!-- DESIGN_SPEC_CARD --> in message while keeping implementationPlan.content clean
+    const planRes = await reqNodes.planAgent(
+      makeTestState({
+        messages: [new HumanMessage("Confirmed Design Input:\nSecurity: Public")],
+        requirements: {
+          functional: ["[Page / | Home | public] Landing"],
+          nonFunctional: [],
+          assumptions: [],
+          status: "confirmed",
+        },
+      }),
+      {},
+    );
+    expect(String(planRes.messages[0]?.content)).toContain("<!-- DESIGN_SPEC_CARD -->");
+    expect(planRes.implementationPlan?.status).toBe("proposed");
+    expect(planRes.implementationPlan?.content).not.toContain("<!-- DESIGN_SPEC_CARD -->");
+
+    // 2. Submitting an edited design spec containing words like "delete" / "change" approves and routes to approvePlan
+    const editedSpecState = makeTestState({
+      messages: [
+        new AIMessage("<!-- DESIGN_SPEC_CARD -->\n## Architecture\n- Monolith"),
+        new HumanMessage(
+          "Confirmed Design Spec:\n## Architecture\n- Monolith\n## Services\n- DELETE /api/tasks/:id\n- POST /api/change-password",
+        ),
+      ],
+      requirements: {
+        functional: ["Phase 1 architecture defined via approved design specification"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: {
+        content: "## Architecture\n- Monolith",
+        status: "proposed",
+      },
+    });
+    const confirmUpdate = await agentNodes.intentIdentifier(editedSpecState, {});
+    expect(confirmUpdate.planDecision).toBe("approve");
+    expect(confirmUpdate.implementationPlan?.content).toContain("DELETE /api/tasks/:id");
+    expect(routeAfterIntent({ ...editedSpecState, ...confirmUpdate })).toBe("approvePlan");
+
+    // 3. Stage 1 execution command after UI persisted status: "approved" with dummy specs does NOT reset to Discovery
+    const stage1ExecState = makeTestState({
+      messages: [
+        new AIMessage("<!-- CONFIRMED_DESIGN_SPEC -->\n## Architecture\n- Monolith"),
+        new HumanMessage(
+          "Approve design and execute Stage 1: build SchemaView databases, entity tables, Redis structures, and shared Types nodes.",
+        ),
+      ],
+      requirements: {
+        functional: ["Phase 1 architecture defined via approved design specification"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: {
+        content: "## Architecture\n- Monolith",
+        status: "approved",
+      },
+    });
+    const stage1Update = await agentNodes.intentIdentifier(stage1ExecState, {});
+    expect(stage1Update.requirements).toBeUndefined();
+    expect(stage1Update.implementationPlan).toBeUndefined();
+    expect(routeAfterIntent({ ...stage1ExecState, ...stage1Update })).toBe("canvasAgent");
+
+    // 4. reflectAgent emits <!-- STAGE_APPROVAL_CARD --> at schema_built, and "Revise current stage:" routes back to canvasAgent
+    const reflectRes = await agentNodes.reflectAgent(
+      makeTestState({
+        messages: [
+          new HumanMessage("Approve design and execute Stage 1"),
+          new AIMessage({ content: "", tool_calls: [{ id: "1", name: "t1", args: {} }] }),
+          new AIMessage({ content: "", tool_calls: [{ id: "2", name: "t2", args: {} }] }),
+          new AIMessage({ content: "", tool_calls: [{ id: "3", name: "t3", args: {} }] }),
+        ],
+        implementationPlan: { content: "Plan", status: "approved" },
+      }),
+      {},
+    );
+    expect(reflectRes.implementationPlan?.status).toBe("schema_built");
+    expect(String(reflectRes.messages[0]?.content)).toContain("<!-- STAGE_APPROVAL_CARD -->");
+
+    const reviseStageState = makeTestState({
+      messages: [
+        new AIMessage("<!-- STAGE_APPROVAL_CARD -->\nSchemaView built."),
+        new HumanMessage("Revise current stage:\nAdd created_at index to tasks table"),
+      ],
+      requirements: {
+        functional: ["[Page / | Home | public] Landing"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: {
+        content: "## SchemaView\n- PostgreSQL",
+        status: "schema_built",
+      },
+    });
+    const reviseStageUpdate = await agentNodes.intentIdentifier(reviseStageState, {});
+    expect(reviseStageUpdate.planDecision).toBe("revise");
+    expect(routeAfterIntent({ ...reviseStageState, ...reviseStageUpdate })).toBe("canvasAgent");
+  });
 });

@@ -2,13 +2,24 @@ import { describe, expect, it } from "vitest";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
 import { serializeBackendCanvasForAI } from "../serializeCanvasForAI";
 import {
+  CONFIRMED_DESIGN_SPEC_MARKER,
   CONFIRMED_DISCOVERY_MARKER,
+  CONFIRMED_STAGE_APPROVAL_MARKER,
+  DESIGN_SPEC_CARD_MARKER,
   DISCOVERY_CARD_MARKER,
+  isConfirmedDesignSpecPrompt,
   isConfirmedDiscoveryPrompt,
+  isConfirmedStageApprovalPrompt,
+  isDesignSpecPrompt,
   isDiscoveryPrompt,
   isPlanApprovalPrompt,
+  isStageApprovalPrompt,
   parseAssistantMessageSegments,
   shouldShowPlanActionChips,
+  splitStageApprovalContent,
+  STAGE_APPROVAL_CARD_MARKER,
+  STAGE_APPROVAL_NOTES_MARKER,
+  stripDesignSpecMarkers,
 } from "../aiMessageUtils";
 import {
   extractPageSpecsFromCanvasNodes,
@@ -211,15 +222,82 @@ describe("aiMessageUtils", () => {
       }),
     ).toBe(false);
 
-    // Real blueprint or explicit approval prompt does show chips when specs are confirmed
+    // Proposed design spec blueprint renders as editable DesignSpecCard instead of loose action chips
+    const blueprint =
+      "- **Architecture**: Monolith\n- **SchemaView**: Postgres\nApprove to build or say what to change.";
+    expect(isDesignSpecPrompt(blueprint)).toBe(true);
     expect(
       shouldShowPlanActionChips({
-        content: "- **Architecture**: Monolith\n- **SchemaView**: Postgres\nApprove to build or say what to change.",
+        content: blueprint,
         planStatus: "proposed",
         isReqConfirmed: true,
         hasTools: false,
       }),
+    ).toBe(false);
+
+    // Explicit stage-build closing approval prompt (schema_built / nodes_built) shows stage action chips
+    expect(
+      shouldShowPlanActionChips({
+        content: "SchemaView foundations are complete. Approve to proceed to stage 2.",
+        planStatus: "schema_built",
+        isReqConfirmed: true,
+        hasTools: true,
+      }),
     ).toBe(true);
+
+    // Marked & confirmed design spec cards
+    const markedDesign = `${DESIGN_SPEC_CARD_MARKER}\n### Architecture\n- Monolith`;
+    expect(isDesignSpecPrompt(markedDesign)).toBe(true);
+    expect(isConfirmedDesignSpecPrompt(markedDesign)).toBe(false);
+    expect(stripDesignSpecMarkers(markedDesign)).toBe("### Architecture\n- Monolith");
+    expect(parseAssistantMessageSegments(markedDesign)).toEqual([
+      { kind: "text", content: "### Architecture\n- Monolith" },
+    ]);
+
+    const confirmedDesign = `${CONFIRMED_DESIGN_SPEC_MARKER}\n### Architecture\n- Monolith`;
+    expect(isDesignSpecPrompt(confirmedDesign)).toBe(false);
+    expect(isConfirmedDesignSpecPrompt(confirmedDesign)).toBe(true);
+    expect(stripDesignSpecMarkers(confirmedDesign)).toBe("### Architecture\n- Monolith");
+    expect(
+      shouldShowPlanActionChips({
+        content: confirmedDesign,
+        planStatus: "approved",
+        isReqConfirmed: true,
+        hasTools: false,
+      }),
+    ).toBe(false);
+
+    // Stage approval cards (schema_built / nodes_built) & confirmed stage cards
+    const markedStage = `${STAGE_APPROVAL_CARD_MARKER}\nSchemaView built. Ready for Stage 2?`;
+    expect(
+      isStageApprovalPrompt({
+        content: markedStage,
+        planStatus: "schema_built",
+        isReqConfirmed: true,
+        hasTools: true,
+        isLast: true,
+      }),
+    ).toBe(true);
+    expect(splitStageApprovalContent(markedStage)).toEqual({
+      summaryContent: "SchemaView built. Ready for Stage 2?",
+      notes: "",
+    });
+
+    const confirmedStage = `${CONFIRMED_STAGE_APPROVAL_MARKER}\nSchemaView built.\n${STAGE_APPROVAL_NOTES_MARKER}\nUse /home for dashboard`;
+    expect(isConfirmedStageApprovalPrompt(confirmedStage)).toBe(true);
+    expect(
+      isStageApprovalPrompt({
+        content: confirmedStage,
+        planStatus: "schema_approved",
+        isReqConfirmed: true,
+        hasTools: true,
+        isLast: true,
+      }),
+    ).toBe(false);
+    expect(splitStageApprovalContent(confirmedStage)).toEqual({
+      summaryContent: "SchemaView built.",
+      notes: "Use /home for dashboard",
+    });
   });
 });
 

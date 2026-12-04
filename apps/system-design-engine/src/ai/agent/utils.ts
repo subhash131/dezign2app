@@ -21,7 +21,10 @@ const deliverResponseFallbackTool = tool(
 function stripToolLogNoise(raw: BaseMessage["content"]): string {
   const text = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
   return text
-    .replace(/<!--\s*(DISCOVERY_CARD|CONFIRMED_DISCOVERY)\s*-->/g, "")
+    .replace(
+      /<!--\s*(DISCOVERY_CARD|CONFIRMED_DISCOVERY|DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC|STAGE_APPROVAL_CARD|CONFIRMED_STAGE_APPROVAL)\s*-->/g,
+      "",
+    )
     .split("\n")
     .filter(
       (line) =>

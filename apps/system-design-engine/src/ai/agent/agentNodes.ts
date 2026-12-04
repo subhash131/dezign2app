@@ -349,20 +349,42 @@ ${conversationContext}`,
         ? lastMessage.content
         : JSON.stringify(lastMessage.content)
     ).trim();
+    const firstLine = (userText.split("\n")[0] ?? userText).trim();
+    const isConfirmedDesignSpecSubmission =
+      /^(Confirmed|Approved) Design Spec:/i.test(userText);
+    const isStageExecutionCommand =
+      /^Approve (design|Schema|Nodes) and (execute|build|complete)/i.test(
+        firstLine,
+      ) || /^Execute Stage [123]:/i.test(firstLine);
+    const isActiveStageExecution =
+      plan.status === "approved" ||
+      plan.status === "schema_approved" ||
+      plan.status === "nodes_approved";
     const isAwaitingApproval =
       plan.status === "proposed" ||
       plan.status === "schema_built" ||
       plan.status === "nodes_built";
     const isExplicitApproval =
-      /^(approve|approved|looks good|lgtm|proceed|go ahead|yes|ok|okay|start build|build it)\b/i.test(
-        userText,
+      isConfirmedDesignSpecSubmission ||
+      isStageExecutionCommand ||
+      (/^(approve|approved|looks good|lgtm|proceed|go ahead|yes|ok|okay|start build|build it)\b/i.test(
+        firstLine,
       ) &&
-      !/\b(revise|change|instead|except|but|remove|delete|don't)\b/i.test(
-        userText,
-      );
+        !/\b(revise|change|instead|except|but|remove|delete|don't)\b/i.test(
+          firstLine,
+        ));
+
+    const isExplicitStageRevision =
+      isAwaitingApproval && /^Revise current stage:/i.test(firstLine);
 
     if (isAwaitingApproval && isExplicitApproval) {
       planDecision = "approve";
+      affectsRequirements = false;
+      if (intent === "CHAT") {
+        intent = "EDIT_SYSTEM";
+      }
+    } else if (isExplicitStageRevision) {
+      planDecision = "revise";
       affectsRequirements = false;
       if (intent === "CHAT") {
         intent = "EDIT_SYSTEM";
@@ -392,6 +414,9 @@ ${conversationContext}`,
       !hasPriorAssistantTurns &&
       !isUiDesignTrigger &&
       !isConfirmedCardSubmission &&
+      !isConfirmedDesignSpecSubmission &&
+      !isStageExecutionCommand &&
+      !isActiveStageExecution &&
       !hasExplicitDefaultsCommand &&
       !(isAwaitingApproval && isExplicitApproval) &&
       (intent === "CREATE_SYSTEM" ||
@@ -402,6 +427,12 @@ ${conversationContext}`,
       affectsRequirements = false;
       if (intent === "CHAT") {
         intent = "CREATE_SYSTEM";
+      }
+    } else if (isConfirmedDesignSpecSubmission || isStageExecutionCommand) {
+      readyForRequirementsSync = false;
+      affectsRequirements = false;
+      if (intent === "CHAT") {
+        intent = "EDIT_SYSTEM";
       }
     } else if (isFreshChatBuildStart) {
       readyForRequirementsSync = false;
@@ -431,6 +462,22 @@ ${conversationContext}`,
       update.requirements = { ...existing, status: "pending" };
       update.implementationPlan = { ...plan, status: "none" };
       update.readyForRequirementsSync = true;
+    } else if (isConfirmedDesignSpecSubmission) {
+      const submittedSpec = userText
+        .replace(/^(Confirmed|Approved) Design Spec:\s*/i, "")
+        .trim();
+      if (plan.status === "none" || plan.status === "proposed") {
+        update.planDecision = "approve";
+        update.implementationPlan = {
+          content: submittedSpec || plan.content,
+          status: "proposed",
+        };
+      } else if (submittedSpec) {
+        update.implementationPlan = {
+          ...plan,
+          content: submittedSpec,
+        };
+      }
     } else if (isFreshChatBuildStart) {
       // Starting a build in a brand-new chat must pause at the editable Discovery Card,
       // even if an earlier chat in this project left confirmed specs or a proposed plan in Convex.
@@ -470,7 +517,11 @@ ${conversationContext}`,
       hasDummyOrEmptySpecs &&
       !isUiDesignTrigger &&
       !hasExplicitDefaultsCommand &&
-      !isConfirmedCardSubmission
+      !isConfirmedCardSubmission &&
+      !isConfirmedDesignSpecSubmission &&
+      !isStageExecutionCommand &&
+      !isActiveStageExecution &&
+      !(isAwaitingApproval && isExplicitApproval)
     ) {
       const resetRequirements = {
         ...existing,
@@ -500,7 +551,9 @@ ${conversationContext}`,
     } else if (
       affectsRequirements &&
       planDecision !== "approve" &&
-      existing.status === "confirmed"
+      existing.status === "confirmed" &&
+      !isStageExecutionCommand &&
+      !isActiveStageExecution
     ) {
       update.requirements = { ...existing, status: "pending" };
       update.implementationPlan = { ...plan, status: "none" };
@@ -745,6 +798,19 @@ ${currentCanvasState}${auditBlock}`,
       if (plan.status === "approved") nextStatus = "schema_built";
       else if (plan.status === "schema_approved") nextStatus = "nodes_built";
       else if (plan.status === "nodes_approved") nextStatus = "edges_built";
+
+      if (nextStatus === "schema_built" || nextStatus === "nodes_built") {
+        const rawText =
+          typeof response.content === "string"
+            ? response.content
+            : JSON.stringify(response.content ?? "");
+        const cleanText = rawText
+          .replace(/<!--\s*(STAGE_APPROVAL_CARD|CONFIRMED_STAGE_APPROVAL)\s*-->/g, "")
+          .trim();
+        update.messages = [
+          new AIMessage(`<!-- STAGE_APPROVAL_CARD -->\n${cleanText}`),
+        ];
+      }
 
       if (nextStatus !== plan.status && nextStatus !== "none") {
         const nextPlan: ImplementationPlanState = { ...plan, status: nextStatus };

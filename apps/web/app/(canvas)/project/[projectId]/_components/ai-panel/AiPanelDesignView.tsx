@@ -2,25 +2,18 @@
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
-  Bot,
   Check,
   ChevronRight,
   Compass,
-  Database,
   Edit3,
   Eye,
-  FileText,
-  Globe,
   Hammer,
-  Layers,
   LayoutGrid,
   Loader2,
   Pencil,
   Plus,
-  Server,
   Sparkles,
   Trash2,
-  Workflow,
   X,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -35,10 +28,10 @@ import {
 import { Input } from "@workspace/ui/components/input";
 import { Textarea } from "@workspace/ui/components/textarea";
 import {
-  DesignDocCategory,
   parseDesignDoc,
   serializeDesignDoc,
 } from "./designDocUtils";
+import { DesignCategoryIcon } from "./DesignSpecCard";
 import {
   PersistedPlanStatus,
   ProjectPlanData,
@@ -61,25 +54,6 @@ interface AiPanelDesignViewProps {
   onTriggerChatAction: (prompt: string) => void;
   onRequestRevision: () => void;
   onAutoLayout?: () => void;
-}
-
-function DesignCategoryIcon({ category }: { category: DesignDocCategory }) {
-  switch (category) {
-    case "schema":
-      return <Database className="w-3.5 h-3.5 text-amber-400 shrink-0" />;
-    case "frontend":
-      return <Globe className="w-3.5 h-3.5 text-sky-400 shrink-0" />;
-    case "backend":
-      return <Server className="w-3.5 h-3.5 text-violet-400 shrink-0" />;
-    case "messaging":
-      return <Workflow className="w-3.5 h-3.5 text-orange-400 shrink-0" />;
-    case "agent":
-      return <Bot className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
-    case "architecture":
-      return <Layers className="w-3.5 h-3.5 text-primary shrink-0" />;
-    default:
-      return <FileText className="w-3.5 h-3.5 text-muted-foreground shrink-0" />;
-  }
 }
 
 export function AiPanelDesignView({

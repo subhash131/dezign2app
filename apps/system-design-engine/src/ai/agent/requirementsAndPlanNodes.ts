@@ -237,15 +237,22 @@ restate the requirements back to them.`,
       [prompt, ...sanitizeMessages(state.messages.slice(-8))],
       config,
     );
-    const content = response.content.toString();
+    const rawContent =
+      typeof response.content === "string"
+        ? response.content
+        : JSON.stringify(response.content ?? "");
+    const cleanContent = rawContent
+      .replace(/<!--\s*(DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC)\s*-->/g, "")
+      .trim();
     const implementationPlan: ImplementationPlanState = {
-      content,
+      content: cleanContent,
       status: "proposed",
     };
 
-    await persistPlanStatus(state, "proposed", content);
+    await persistPlanStatus(state, "proposed", cleanContent);
 
-    return { messages: [response], implementationPlan };
+    const markedContent = `<!-- DESIGN_SPEC_CARD -->\n${cleanContent}`;
+    return { messages: [new AIMessage(markedContent)], implementationPlan };
   };
 
   async function persistPlanStatus(
@@ -276,10 +283,13 @@ restate the requirements back to them.`,
     for (let i = state.messages.length - 1; i >= 0; i--) {
       const msg = state.messages[i];
       if (msg?.type !== "ai") continue;
-      const text =
+      const text = (
         typeof msg.content === "string"
-          ? msg.content.trim()
-          : JSON.stringify(msg.content);
+          ? msg.content
+          : JSON.stringify(msg.content)
+      )
+        .replace(/<!--\s*(DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC)\s*-->/g, "")
+        .trim();
       if (text.length > 40) return text;
     }
     return "";
