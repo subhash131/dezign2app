@@ -44,7 +44,7 @@ import {
   togglePageAccessLevel,
   toggleScaleTierInNfr,
 } from "../requirementsUtils";
-import { parseDesignDoc, serializeDesignDoc } from "../designDocUtils";
+import { parseDesignDoc, parseSchemaSection, serializeDesignDoc } from "../designDocUtils";
 
 describe("serializeBackendCanvasForAI", () => {
   it("serializes modern Cluster 1-5 GraphView nodes, handles, and normalized endpoints", () => {
@@ -961,6 +961,73 @@ describe("designDocUtils", () => {
     expect(parsedMd.sections[1]?.title).toBe("SchemaView (Data Storage & Auth Tables)");
     expect(parsedMd.sections[1]?.body).toContain("### PostgreSQL");
     expect(parsedMd.sections[1]?.body).toContain("`users` (id PK)");
+  });
+
+  it("parses flat and grouped SchemaView bodies into structured stores, columns, and index pills", () => {
+    const flatBody = [
+      "**Engine**: PostgreSQL",
+      "user | Indexes: idx_user_email(email, unique)",
+      "session | Indexes: idx_session_userId(userId), idx_session_token(token, unique),",
+      "idx_session_activeOrganizationId(activeOrganizationId)",
+      "`projects` (id PK, ownerId FK->user.id, name) | Indexes: idx_projects_ownerId(ownerId)",
+    ].join("\n");
+
+    const flatGroups = parseSchemaSection(flatBody);
+    expect(flatGroups).toHaveLength(1);
+    expect(flatGroups[0]?.title).toBe("PostgreSQL");
+    expect(flatGroups[0]?.kind).toBe("relational");
+    expect(flatGroups[0]?.tables).toHaveLength(3);
+    expect(flatGroups[0]?.tables[0]).toMatchObject({
+      name: "user",
+      isCanonicalAuthOrBilling: true,
+      columnsSource: "canonical",
+      indexes: [{ name: "idx_user_email", columns: "email", isUnique: true }],
+    });
+    expect(flatGroups[0]?.tables[0]?.columns.some((c) => c.name === "email" && c.isUnique)).toBe(true);
+    expect(flatGroups[0]?.tables[0]?.columns.some((c) => c.name === "id" && c.isPrimaryKey)).toBe(true);
+    expect(flatGroups[0]?.tables[1]?.indexes).toEqual([
+      { name: "idx_session_userId", columns: "userId", isUnique: false },
+      { name: "idx_session_token", columns: "token", isUnique: true },
+      { name: "idx_session_activeOrganizationId", columns: "activeOrganizationId", isUnique: false },
+    ]);
+    expect(flatGroups[0]?.tables[1]?.columnsSource).toBe("canonical");
+    expect(
+      flatGroups[0]?.tables[1]?.columns.some(
+        (c) => c.name === "userId" && c.isForeignKey && c.references === "user.id",
+      ),
+    ).toBe(true);
+    expect(flatGroups[0]?.tables[2]).toMatchObject({
+      name: "projects",
+      columnsSource: "explicit",
+      columnsSummary: "id PK, ownerId FK->user.id, name",
+      isCanonicalAuthOrBilling: false,
+    });
+    expect(flatGroups[0]?.tables[2]?.columns).toEqual([
+      { name: "id", type: undefined, isPrimaryKey: true, isForeignKey: false, isUnique: false, references: undefined },
+      { name: "ownerId", type: undefined, isPrimaryKey: false, isForeignKey: true, isUnique: false, references: "user.id" },
+      { name: "name", type: undefined, isPrimaryKey: false, isForeignKey: false, isUnique: false, references: undefined },
+    ]);
+
+    const groupedBody = [
+      "### PostgreSQL — App Tables",
+      "- `messages` (id PK, channelId FK->channel.id, body) | Indexes: idx_messages_channelId(channelId)",
+      "",
+      "### PostgreSQL — Auth & Billing Tables",
+      "- `user` [core]: id (PK), email (UQ) | Indexes: idx_user_email(email, unique)",
+      "",
+      "### Redis",
+      "- `channel:{id}` pub/sub stream for live updates",
+    ].join("\n");
+
+    const multiGroups = parseSchemaSection(groupedBody);
+    expect(multiGroups).toHaveLength(3);
+    expect(multiGroups[0]?.title).toBe("PostgreSQL — App Tables");
+    expect(multiGroups[0]?.tables[0]?.isCanonicalAuthOrBilling).toBe(false);
+    expect(multiGroups[1]?.title).toBe("PostgreSQL — Auth & Billing Tables");
+    expect(multiGroups[1]?.tables[0]?.category).toBe("core");
+    expect(multiGroups[1]?.tables[0]?.isCanonicalAuthOrBilling).toBe(true);
+    expect(multiGroups[2]?.kind).toBe("redis");
+    expect(multiGroups[2]?.notes).toHaveLength(1);
   });
 });
 

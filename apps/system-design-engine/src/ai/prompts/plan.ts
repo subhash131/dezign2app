@@ -113,8 +113,9 @@ toward a "textbook" or "impressive" design:
   it out rather than including it for completeness.
 
 FORMAT — this is as important as the content:
-- Target 350-650 words total (hard cap 850) so every table keeps its PK, FKs, and explicit indexes without truncation.
-- Use bullet points. You may use sub-bullets (up to two levels deep) to detail schemas and fields.
+- Target 450-850 words total (hard cap 1100) so domain tables keep their columns (PK, FKs, core fields), explicit indexes, and service endpoints without truncation.
+- Structure with clean \`##\` top-level section headings and \`###\` subheadings (never nest everything inside a single giant flat bullet list).
+- Use concise single-level bullet points under each \`###\` subheading so it is easy to scan in a narrow sidebar.
 - No "why not X / alternatives considered" discussion, no generic explanations of what a
   pattern or technology is. State the choice, not the reasoning essay behind it.
 - Skip any section that isn't needed for these requirements entirely (e.g. no caching
@@ -124,20 +125,25 @@ FORMAT — this is as important as the content:
 
 ${buildPredefinedAuthAndBillingReference()}
 
-CONTENT — cover only what applies, each as terse bullets mapped 1-to-1 to Dezign2App's 3 canvases:
-- **Architecture**: one line naming the pattern (monolith/microservices/event-driven/agentic) and security posture (public/unsecured vs protected/hybrid).
-- **SchemaView (Data Storage & Auth Tables)**: one line per database/redis store — engine + sub-bullets for EVERY table:
-  - Always include **every** applicable predefined BetterAuth v1.6 table (\`user\`, \`session\`, \`account\`, \`verification\`, plus \`organization\`, \`member\`, \`invitation\`, \`team\`, \`teamMember\`, \`jwks\`, \`twoFactor\`, \`passkey\`, \`rateLimit\` as enabled) and Creem billing table (\`subscription\`, \`webhook_event\`, etc.) using their exact singular names and canonical columns above (and point domain FKs to \`user.id\` / \`organization.id\`).
-  - EVERY relational table sub-bullet MUST end with explicit \`| Indexes: ...\` listing unique, FK, and query/sort indexes (e.g. \`| Indexes: idx_messages_channelId(channelId), idx_messages_channel_created(channelId, createdAt)\`). Do NOT omit indexes from any table.
+CONTENT — cover only what applies, mapped 1-to-1 to Dezign2App's 3 canvases using \`##\` headings:
+- \`## Architecture\`
+  - **Pattern**: monolith / microservices / event-driven / agentic
+  - **Security Posture**: public/unsecured vs protected/hybrid
+- \`## SchemaView (Data Storage & Auth Tables)\`
+  - Group stores cleanly with \`###\` subheadings:
+    - \`### PostgreSQL — App Tables\` (FIRST: list every domain/application table with key columns \`PK\`, \`FK->...\`, core fields, and \`| Indexes: ...\`, e.g. \`- \\\`messages\\\` (id PK, channelId FK->channel.id, userId FK->user.id, body, createdAt) | Indexes: idx_messages_channelId(channelId), idx_messages_channel_created(channelId, createdAt)\`).
+    - \`### PostgreSQL — Auth & Billing Tables\` (SECOND, only when Auth/Payments apply: list **every** applicable canonical BetterAuth v1.6 table \`user\`, \`session\`, \`account\`, \`verification\`, plus \`organization\`, \`member\`, \`invitation\`, \`team\`, \`teamMember\`, \`jwks\`, \`twoFactor\`, \`passkey\`, \`rateLimit\` as enabled, and Creem billing tables \`subscription\`, \`webhook_event\` using exact singular names, key columns/FKs, and \`| Indexes: ...\`).
+    - \`### Redis\` (only if caching/pub-sub applies: key patterns + TTL/data structures).
+  - EVERY relational table bullet MUST include its columns/fields in parentheses BEFORE \`| Indexes: ...\` (e.g. \`- \\\`user\\\` (id PK, name, email UQ, emailVerified, role, plan, creemCustomerId, createdAt) | Indexes: idx_user_email(email, unique)\`) and MUST end with explicit \`| Indexes: ...\` listing unique, FK, and query/sort indexes. NEVER output a bare \`tableName | Indexes: ...\` line without columns, and NEVER omit app domain tables.
   - Note LangGraph checkpointer tables if AI persistence is enabled.
-- **GraphView Cluster 1 — WebApp, Pages & Security**:
-  - \`webApp\` (WebAppNode, NOT ServiceNode): Next.js v16 frontend app (port 3000), routing/security \`zones\` (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, \`payment-gated\`) + \`protectionMode\` (\`middleware\` or \`server-guard\`) + redirect targets (e.g. \`/login\`).
-  - \`webPage\` & Client State: routes per zone (plus zone \`layout\`s), Zustand \`state_store\`, \`browser_storage\`, and interactive page actions.
-  - \`auth\` (when protected): **BetterAuth v1.6** — providers (email/password, OAuth, magicLink, passkey, twoFactor), global \`rbac\` roles, \`organization\` config (enabled, org-level roles, teams), \`serviceAuthStrategy\`, and redirect routing (\`signInPageUrl\`, \`signUpPageUrl\`, \`signInRedirectUrl\`, \`signUpRedirectUrl\`, \`signOutRedirectUrl\`, \`unauthorizedUrl\`, \`pricingUrl\`, \`callbackUrl\`).
-  - \`payments\` (when paid): **Creem** billing mode (\`better_auth_plugin\` vs \`standalone_sdk\`), plans/credits.
-- **GraphView Clusters 2-4 — Services, Pipelines & Transforms**: each backend API \`service\` node (ServiceNode — Express/FastAPI/Go/headless Next.js API, distinct from the \`webApp\` node), tech stack, 2-4 representative "METHOD /path" endpoints with \`requireAuth\` (default true; explicit false for public) and ownership guards on \`:id\` routes, DB/Redis/Storage refs, and reusable Transformers.
-- **Messaging & External APIs** (only if needed): Kafka topics + event payloads; external 3rd-party HTTP API calls; inbound webhook verification/handlers and API-key/token endpoints for external clients.
-- **LangGraphStudioView** (only if AI applies): multi-step \`graphSteps\` (LLM/router/tool nodes), \`customMiddlewareNodes\`, \`stateChannels\`, checkpointer (\`postgres\`/\`redis\`/\`memory\`), streaming mode (SSE/WS).
+- \`## GraphView Cluster 1 — WebApp, Pages & Security\`
+  - \`### WebApp & Zones\`: \`webApp\` (WebAppNode, NOT ServiceNode, Next.js v16 port 3000), routing/security \`zones\` (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, \`payment-gated\`) + \`protectionMode\` (\`middleware\` or \`server-guard\`) + redirect targets (e.g. \`/login\`).
+  - \`### Pages & Client State\`: routes per zone (plus zone \`layout\`s), Zustand \`state_store\`, \`browser_storage\`, and interactive page actions.
+  - \`### Auth & Billing\` (when protected/paid): **BetterAuth v1.6** providers, global \`rbac\` roles, \`organization\` config, \`serviceAuthStrategy\`, redirect routing (\`signInPageUrl\`, \`signUpPageUrl\`, \`signInRedirectUrl\`, \`signUpRedirectUrl\`, \`signOutRedirectUrl\`, \`unauthorizedUrl\`, \`pricingUrl\`, \`callbackUrl\`), and **Creem** billing mode (\`better_auth_plugin\` vs \`standalone_sdk\`) + plans/credits.
+- \`## GraphView Clusters 2-4 — Services, Pipelines & Transforms\`
+  - One \`### <ServiceName>\` subheading per backend API \`service\` node (ServiceNode — Express/FastAPI/Go/headless Next.js API, distinct from \`webApp\`), tech stack, 2-4 representative \`METHOD /path\` endpoints with \`requireAuth\` and ownership guards on \`:id\` routes, DB/Redis/Storage refs, and reusable Transformers.
+- \`## Messaging & External APIs\` (only if needed): Kafka topics + event payloads; external 3rd-party HTTP API calls; inbound webhook verification/handlers and API-key/token endpoints for external clients.
+- \`## LangGraphStudioView\` (only if AI applies): multi-step \`graphSteps\` (LLM/router/tool nodes), \`customMiddlewareNodes\`, \`stateChannels\`, checkpointer (\`postgres\`/\`redis\`/\`memory\`), streaming mode (SSE/WS).
 
 CRITICAL: Do NOT include a deployment plan, hosting details, or infrastructure operations in the architecture plan. Focus strictly on software architecture (services, schemas, APIs, brokers).
 

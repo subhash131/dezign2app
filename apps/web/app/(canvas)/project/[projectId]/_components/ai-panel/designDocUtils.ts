@@ -1,3 +1,13 @@
+import {
+  BETTER_AUTH_TABLE_DEFINITIONS,
+  PAYMENTS_CREDIT_ACCOUNT_TABLE_DEFINITION,
+  PAYMENTS_CREDIT_LEDGER_TABLE_DEFINITION,
+  PAYMENTS_LICENSE_TABLE_DEFINITION,
+  PAYMENTS_ORDER_TABLE_DEFINITION,
+  PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION,
+  PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION,
+} from "@workspace/canvas";
+
 export type DesignDocCategory =
   | "architecture"
   | "schema"
@@ -281,4 +291,477 @@ export function serializeDesignDoc(doc: ParsedDesignDoc): string {
     }
   }
   return parts.join("\n\n").trim();
+}
+
+export interface SchemaIndexSpec {
+  name: string;
+  columns: string;
+  isUnique: boolean;
+}
+
+export interface SchemaColumnSpec {
+  name: string;
+  type?: string;
+  isPrimaryKey?: boolean;
+  isForeignKey?: boolean;
+  isUnique?: boolean;
+  references?: string;
+}
+
+export interface SchemaTableSpec {
+  name: string;
+  category?: string;
+  description?: string;
+  columns: SchemaColumnSpec[];
+  columnsSource: "explicit" | "canonical" | "none";
+  columnsSummary?: string;
+  indexes: SchemaIndexSpec[];
+  isCanonicalAuthOrBilling: boolean;
+}
+
+export interface SchemaStoreGroup {
+  id: string;
+  title: string;
+  kind: "relational" | "redis" | "other";
+  tables: SchemaTableSpec[];
+  notes: string[];
+}
+
+const CANONICAL_TABLE_DEFINITIONS = [
+  ...BETTER_AUTH_TABLE_DEFINITIONS,
+  PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION,
+  PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION,
+  PAYMENTS_ORDER_TABLE_DEFINITION,
+  PAYMENTS_LICENSE_TABLE_DEFINITION,
+  PAYMENTS_CREDIT_ACCOUNT_TABLE_DEFINITION,
+  PAYMENTS_CREDIT_LEDGER_TABLE_DEFINITION,
+];
+
+const CANONICAL_TABLE_LOOKUP = new Map<
+  string,
+  {
+    category: string;
+    description: string;
+    columns: SchemaColumnSpec[];
+  }
+>(
+  CANONICAL_TABLE_DEFINITIONS.map((def) => [
+    def.name.trim().toLowerCase(),
+    {
+      category: def.category,
+      description: def.description,
+      columns: def.defaultColumns.map((c) => ({
+        name: c.name,
+        type: c.type,
+        isPrimaryKey: Boolean(c.isPrimaryKey),
+        isForeignKey: Boolean(c.isForeignKey || c.references),
+        isUnique: Boolean(c.isUnique),
+        references: c.references
+          ? `${c.references.table}.${c.references.column}`
+          : undefined,
+      })),
+    },
+  ]),
+);
+
+function isCanonicalTableName(name: string): boolean {
+  return CANONICAL_TABLE_LOOKUP.has(name.trim().toLowerCase());
+}
+
+function splitCommaTopLevel(raw: string): string[] {
+  const chunks: string[] = [];
+  let current = "";
+  let depth = 0;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (ch === "(") {
+      depth += 1;
+      current += ch;
+    } else if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+      current += ch;
+    } else if (ch === "," && depth === 0) {
+      if (current.trim()) chunks.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) chunks.push(current.trim());
+  return chunks;
+}
+
+function parseColumnsSummary(summary: string): SchemaColumnSpec[] {
+  return splitCommaTopLevel(summary)
+    .map((rawToken): SchemaColumnSpec | null => {
+      const cleaned = rawToken.replace(/`/g, "").trim();
+      if (!cleaned) return null;
+
+      let work = cleaned;
+      let isPrimaryKey = false;
+      let isForeignKey = false;
+      let isUnique = false;
+      let references: string | undefined;
+
+      // Extract FK->table.col or FK -> table.col
+      const fkRefMatch = work.match(
+        /\bFK\s*(?:->|→)\s*([a-zA-Z_][a-zA-Z0-9_.]*)/i,
+      );
+      if (fkRefMatch) {
+        isForeignKey = true;
+        references = fkRefMatch[1];
+        work = work.replace(fkRefMatch[0], " ");
+      }
+
+      if (/\bPK\b/i.test(work)) {
+        isPrimaryKey = true;
+        work = work.replace(/\bPK\b/gi, " ");
+      }
+      if (/\bFK\b/i.test(work)) {
+        isForeignKey = true;
+        work = work.replace(/\bFK\b/gi, " ");
+      }
+      if (/\b(?:UQ|UNIQUE)\b/i.test(work)) {
+        isUnique = true;
+        work = work.replace(/\b(?:UQ|UNIQUE)\b/gi, " ");
+      }
+      work = work.replace(/\bNOT\s+NULL\b/gi, " ");
+
+      // Clean empty parens left after extracting flags e.g. "id ()"
+      work = work
+        .replace(/\(\s*,*\s*\)/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+      // Match "colName: type" or "colName (type)" or "colName type" or "colName"
+      const colonMatch = work.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.+)$/);
+      if (colonMatch) {
+        return {
+          name: colonMatch[1]!,
+          type: colonMatch[2]!.replace(/[()]/g, "").trim() || undefined,
+          isPrimaryKey,
+          isForeignKey,
+          isUnique,
+          references,
+        };
+      }
+
+      const parenTypeMatch = work.match(
+        /^([a-zA-Z_][a-zA-Z0-9_]*)\s*\(([^)]+)\)$/,
+      );
+      if (parenTypeMatch) {
+        return {
+          name: parenTypeMatch[1]!,
+          type: parenTypeMatch[2]!.trim() || undefined,
+          isPrimaryKey,
+          isForeignKey,
+          isUnique,
+          references,
+        };
+      }
+
+      const spaceParts = work.replace(/[()]/g, "").trim().split(/\s+/);
+      const colName = spaceParts[0];
+      if (!colName) return null;
+      const colType =
+        spaceParts.length > 1 ? spaceParts.slice(1).join(" ") : undefined;
+
+      return {
+        name: colName,
+        type: colType,
+        isPrimaryKey,
+        isForeignKey,
+        isUnique,
+        references,
+      };
+    })
+    .filter((item): item is SchemaColumnSpec => item !== null);
+}
+
+function buildSchemaTableSpec(params: {
+  name: string;
+  category?: string;
+  columnsSummary?: string;
+  indexes: SchemaIndexSpec[];
+}): SchemaTableSpec {
+  const { name, category, columnsSummary, indexes } = params;
+  const canonical = CANONICAL_TABLE_LOOKUP.get(name.trim().toLowerCase());
+  const parsedExplicitCols = columnsSummary
+    ? parseColumnsSummary(columnsSummary)
+    : [];
+
+  if (parsedExplicitCols.length > 0) {
+    return {
+      name,
+      category: category ?? canonical?.category,
+      description: canonical?.description,
+      columns: parsedExplicitCols,
+      columnsSource: "explicit",
+      columnsSummary,
+      indexes,
+      isCanonicalAuthOrBilling: Boolean(canonical),
+    };
+  }
+
+  if (canonical) {
+    return {
+      name,
+      category: category ?? canonical.category,
+      description: canonical.description,
+      columns: canonical.columns,
+      columnsSource: "canonical",
+      columnsSummary,
+      indexes,
+      isCanonicalAuthOrBilling: true,
+    };
+  }
+
+  return {
+    name,
+    category,
+    columns: [],
+    columnsSource: "none",
+    columnsSummary,
+    indexes,
+    isCanonicalAuthOrBilling: false,
+  };
+}
+
+function inferStoreKind(title: string): "relational" | "redis" | "other" {
+  const lower = title.toLowerCase();
+  if (/redis|upstash|cache|pub\/sub/.test(lower)) return "redis";
+  if (
+    /postgres|postgresql|mysql|sqlite|mariadb|relational|sql|auth|billing|app tables|domain tables/.test(
+      lower,
+    )
+  ) {
+    return "relational";
+  }
+  return "other";
+}
+
+function splitIndexesList(raw: string): SchemaIndexSpec[] {
+  const chunks: string[] = [];
+  let current = "";
+  let depth = 0;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (ch === "(") {
+      depth += 1;
+      current += ch;
+    } else if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+      current += ch;
+    } else if (ch === "," && depth === 0) {
+      if (current.trim()) chunks.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) chunks.push(current.trim());
+
+  return chunks
+    .map((chunk): SchemaIndexSpec | null => {
+      const cleaned = chunk.replace(/^`|`$/g, "").trim();
+      if (!cleaned) return null;
+      const parenMatch = cleaned.match(/^([^(]+?)\s*\(([^)]+)\)\s*$/);
+      if (!parenMatch) {
+        return {
+          name: cleaned,
+          columns: "",
+          isUnique: /\bunique\b/i.test(cleaned),
+        };
+      }
+      const idxName = parenMatch[1]!.trim();
+      const insideParts = parenMatch[2]!
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean);
+      let isUnique = false;
+      const colParts: string[] = [];
+      for (const part of insideParts) {
+        if (/^unique$/i.test(part)) {
+          isUnique = true;
+        } else {
+          colParts.push(part);
+        }
+      }
+      return {
+        name: idxName,
+        columns: colParts.join(", "),
+        isUnique,
+      };
+    })
+    .filter((item): item is SchemaIndexSpec => item !== null);
+}
+
+function parseSchemaTableLine(
+  line: string,
+  allowSimpleTableWithoutIndexes: boolean,
+): SchemaTableSpec | null {
+  const withoutBullet = line.trim().replace(/^[-*]\s+/, "").trim();
+  if (!withoutBullet) return null;
+
+  const hasPipeIndexes = /\s*\|\s*Index(?:es)?:\s*/i.test(withoutBullet);
+  if (hasPipeIndexes) {
+    const [leftRaw = "", rightRaw = ""] = withoutBullet.split(
+      /\s*\|\s*Index(?:es)?:\s*/i,
+    );
+    const leftTrimmed = leftRaw.trim();
+    const tableMatch = leftTrimmed.match(
+      /^`?([a-zA-Z_][a-zA-Z0-9_-]*)`?(?:\s*\[([^\]]+)\])?(?:\s*\((.+)\)|\s*:\s*(.+))?$/,
+    );
+    if (!tableMatch) return null;
+    const name = tableMatch[1]!.trim();
+    if (/^engine$/i.test(name)) return null;
+    const category = tableMatch[2]?.trim();
+    const columnsSummary = (tableMatch[3] ?? tableMatch[4])?.trim() || undefined;
+    const indexes = rightRaw ? splitIndexesList(rightRaw) : [];
+
+    return buildSchemaTableSpec({
+      name,
+      category,
+      columnsSummary,
+      indexes,
+    });
+  }
+
+  if (!allowSimpleTableWithoutIndexes) return null;
+
+  const backtickTableMatch = withoutBullet.match(
+    /^`([a-zA-Z_][a-zA-Z0-9_-]*)`(?:\s*\[([^\]]+)\])?(?:\s*\((.+)\)|\s*:\s*(.+))?$/,
+  );
+  if (backtickTableMatch) {
+    const name = backtickTableMatch[1]!.trim();
+    if (/^engine$/i.test(name)) return null;
+    const category = backtickTableMatch[2]?.trim();
+    const columnsSummary =
+      (backtickTableMatch[3] ?? backtickTableMatch[4])?.trim() || undefined;
+    return buildSchemaTableSpec({
+      name,
+      category,
+      columnsSummary,
+      indexes: [],
+    });
+  }
+
+  const typedPlainTableMatch = withoutBullet.match(
+    /^([a-zA-Z_][a-zA-Z0-9_-]*)\s+\(([^)]*\b(?:PK|FK|UQ|UUID|TEXT|INT|SERIAL|BOOLEAN|TIMESTAMP|JSONB|VARCHAR)\b[^)]*)\)$/,
+  );
+  if (typedPlainTableMatch) {
+    const name = typedPlainTableMatch[1]!.trim();
+    if (/^engine$/i.test(name)) return null;
+    return buildSchemaTableSpec({
+      name,
+      columnsSummary: typedPlainTableMatch[2]!.trim(),
+      indexes: [],
+    });
+  }
+
+  return null;
+}
+
+/**
+ * Parses a SchemaView markdown body into store groups (PostgreSQL, Redis, etc.)
+ * with structured table + index records so UI cards render cleanly instead of flat text.
+ */
+export function parseSchemaSection(body: string): SchemaStoreGroup[] {
+  const rawLines = body.split("\n");
+  // Rejoin soft-wrapped index continuation lines (e.g. lines ending with "," followed by "idx_...")
+  const lines: string[] = [];
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    const prev = lines.length > 0 ? lines[lines.length - 1]! : "";
+    const looksLikeIndexContinuation =
+      trimmed.length > 0 &&
+      !/^([-*]|\d+\.|#{1,4})\s/.test(trimmed) &&
+      !trimmed.includes("|") &&
+      (/(?:^|\s)(?:u?idx_[a-zA-Z0-9_]+)\s*\(/.test(trimmed) &&
+        (/,\s*$/.test(prev.trim()) || /\|\s*Index(?:es)?:/i.test(prev)));
+
+    if (looksLikeIndexContinuation && lines.length > 0) {
+      lines[lines.length - 1] = `${prev.trimEnd()} ${trimmed}`;
+    } else {
+      lines.push(rawLine);
+    }
+  }
+
+  const groups: SchemaStoreGroup[] = [];
+  let activeGroup: SchemaStoreGroup | null = null;
+
+  const ensureGroup = (title: string): SchemaStoreGroup => {
+    const cleanTitle = title.trim() || "Database Schema";
+    const group: SchemaStoreGroup = {
+      id: `schema-grp-${groups.length}-${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "store"}`,
+      title: cleanTitle,
+      kind: inferStoreKind(cleanTitle),
+      tables: [],
+      notes: [],
+    };
+    groups.push(group);
+    activeGroup = group;
+    return group;
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+
+    // 1. Markdown heading (### PostgreSQL — App Tables)
+    const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+    if (headingMatch) {
+      ensureGroup(headingMatch[1]!);
+      continue;
+    }
+
+    // 2. Engine: PostgreSQL / **Engine**: PostgreSQL
+    const engineMatch = trimmed.match(
+      /^(?:[-*]\s+)?(?:\*\*Engine\*\*|Engine)\s*:\s*(.+)$/i,
+    );
+    if (engineMatch) {
+      ensureGroup(engineMatch[1]!.replace(/\*\*/g, "").trim());
+      continue;
+    }
+
+    // 3. Standalone bold store heading: - **PostgreSQL** or **Redis**
+    const storeHeaderOnlyMatch = trimmed.match(
+      /^(?:[-*]\s+)?\*\*([^*]+?)\*\*:?\s*$/,
+    );
+    if (storeHeaderOnlyMatch) {
+      const candidate = storeHeaderOnlyMatch[1]!.trim();
+      if (
+        /postgres|postgresql|mysql|sqlite|mongo|redis|upstash|storage|table|schema|cache|billing|auth/i.test(
+          candidate,
+        )
+      ) {
+        ensureGroup(candidate);
+        continue;
+      }
+    }
+
+    // 4. Inline store + note: - **Redis**: session cache & pub/sub
+    const inlineStoreMatch = trimmed.match(
+      /^(?:[-*]\s+)?\*\*(Redis|Upstash[^*]*|PostgreSQL|Postgres|MySQL|SQLite|MongoDB)\*\*\s*:\s*(.+)$/i,
+    );
+    if (inlineStoreMatch) {
+      const grp = ensureGroup(inlineStoreMatch[1]!.trim());
+      const rest = inlineStoreMatch[2]!.trim();
+      if (rest) grp.notes.push(`- ${rest}`);
+      continue;
+    }
+
+    const currentGroup = activeGroup ?? ensureGroup("Database Schema");
+    const allowSimple = currentGroup.kind === "relational" || currentGroup.tables.length > 0;
+    const parsedTable = parseSchemaTableLine(rawLine, allowSimple);
+    if (parsedTable) {
+      currentGroup.tables.push(parsedTable);
+    } else {
+      currentGroup.notes.push(rawLine);
+    }
+  }
+
+  return groups.filter((g) => g.tables.length > 0 || g.notes.length > 0);
 }

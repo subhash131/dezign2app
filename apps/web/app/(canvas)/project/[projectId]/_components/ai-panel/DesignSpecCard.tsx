@@ -23,8 +23,6 @@ import {
   Trash2,
   Workflow,
 } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import {
@@ -34,6 +32,7 @@ import {
 } from "@workspace/ui/components/collapsible";
 import { Input } from "@workspace/ui/components/input";
 import { Textarea } from "@workspace/ui/components/textarea";
+import { DesignSectionContent, MarkdownContent } from "./DesignSectionContent";
 import {
   DesignDocCategory,
   parseDesignDoc,
@@ -283,8 +282,8 @@ export function DesignSpecCard({
         </button>
 
         {showConfirmedFull && (
-          <div className="max-h-60 overflow-y-auto rounded-lg border border-sidebar-border/70 bg-sidebar/60 p-2.5 prose prose-xs dark:prose-invert max-w-none text-sidebar-foreground/90 prose-p:leading-relaxed prose-code:text-[11px] prose-code:bg-sidebar-accent prose-code:px-1 prose-code:py-0.5 prose-code:rounded">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{draft}</ReactMarkdown>
+          <div className="max-h-60 overflow-y-auto rounded-lg border border-sidebar-border/70 bg-sidebar/60 p-2.5">
+            <MarkdownContent content={draft} />
           </div>
         )}
       </div>
@@ -366,10 +365,8 @@ export function DesignSpecCard({
       ) : (
         <div className="space-y-1.5">
           {parsedDoc.intro && (
-            <div className="rounded-lg border border-sidebar-border/70 bg-sidebar/60 px-2.5 py-1.5 prose prose-xs dark:prose-invert max-w-none text-muted-foreground">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                {parsedDoc.intro}
-              </ReactMarkdown>
+            <div className="rounded-lg border border-sidebar-border/70 bg-sidebar/60 px-2.5 py-2">
+              <MarkdownContent content={parsedDoc.intro} className="text-muted-foreground" />
             </div>
           )}
 
@@ -477,11 +474,7 @@ export function DesignSpecCard({
                       </div>
                     </div>
                   ) : sec.body ? (
-                    <div className="prose prose-xs dark:prose-invert max-w-none text-sidebar-foreground/95 prose-p:leading-relaxed prose-code:text-[11px] prose-code:bg-sidebar-accent prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-ul:my-1 prose-li:my-0.5">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                        {sec.body}
-                      </ReactMarkdown>
-                    </div>
+                    <DesignSectionContent body={sec.body} category={sec.category} />
                   ) : (
                     <div className="text-[10px] text-muted-foreground italic">
                       Empty section — click edit to add details.

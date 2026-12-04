@@ -11,11 +11,10 @@ import {
   Pencil,
   RotateCcw,
 } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import { Textarea } from "@workspace/ui/components/textarea";
+import { MarkdownContent } from "./DesignSectionContent";
 import { parseAssistantMessageSegments } from "./aiMessageUtils";
 import { ToolActivityGroup } from "./ToolActivityGroup";
 import { ProjectPlanStatus } from "./types";
@@ -166,14 +165,7 @@ export function StageApprovalCard({
                   seg.kind === "tools" ? (
                     <ToolActivityGroup key={`tools-${sIdx}`} items={seg.items} />
                   ) : (
-                    <div
-                      key={`text-${sIdx}`}
-                      className="prose prose-xs dark:prose-invert max-w-none text-sidebar-foreground/90 prose-p:leading-relaxed prose-code:text-[11px] prose-code:bg-sidebar-accent prose-code:px-1 prose-code:py-0.5 prose-code:rounded"
-                    >
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                        {seg.content}
-                      </ReactMarkdown>
-                    </div>
+                    <MarkdownContent key={`text-${sIdx}`} content={seg.content} />
                   ),
                 )}
               </div>
@@ -219,14 +211,7 @@ export function StageApprovalCard({
             seg.kind === "tools" ? (
               <ToolActivityGroup key={`tools-${sIdx}`} items={seg.items} />
             ) : (
-              <div
-                key={`text-${sIdx}`}
-                className="prose prose-xs dark:prose-invert max-w-none text-sidebar-foreground/95 prose-p:leading-relaxed prose-code:text-[11px] prose-code:bg-sidebar-accent prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-ul:my-1 prose-li:my-0.5"
-              >
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                  {seg.content}
-                </ReactMarkdown>
-              </div>
+              <MarkdownContent key={`text-${sIdx}`} content={seg.content} />
             ),
           )}
         </div>

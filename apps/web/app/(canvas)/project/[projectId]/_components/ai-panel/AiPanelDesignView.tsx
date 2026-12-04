@@ -16,8 +16,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import {
@@ -27,6 +25,7 @@ import {
 } from "@workspace/ui/components/collapsible";
 import { Input } from "@workspace/ui/components/input";
 import { Textarea } from "@workspace/ui/components/textarea";
+import { DesignSectionContent, MarkdownContent } from "./DesignSectionContent";
 import {
   parseDesignDoc,
   serializeDesignDoc,
@@ -554,11 +553,7 @@ export function AiPanelDesignView({
                   </div>
                 )}
                 {parsedDoc.intro && (
-                  <div className="prose prose-xs dark:prose-invert max-w-none text-muted-foreground">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                      {parsedDoc.intro}
-                    </ReactMarkdown>
-                  </div>
+                  <MarkdownContent content={parsedDoc.intro} className="text-muted-foreground" />
                 )}
               </div>
             )}
@@ -664,11 +659,7 @@ export function AiPanelDesignView({
                         </div>
                       </div>
                     ) : sec.body ? (
-                      <div className="prose prose-xs dark:prose-invert max-w-none text-sidebar-foreground/95 prose-p:leading-relaxed prose-code:text-[11px] prose-code:bg-sidebar-accent prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-ul:my-1 prose-li:my-0.5">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {sec.body}
-                        </ReactMarkdown>
-                      </div>
+                      <DesignSectionContent body={sec.body} category={sec.category} />
                     ) : (
                       <div className="text-[10px] text-muted-foreground italic">
                         Empty section — click edit to add details.
