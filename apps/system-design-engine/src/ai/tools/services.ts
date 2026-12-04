@@ -15,6 +15,7 @@ import {
   convexPatchNodeData,
   convexUpsertEndpoint,
   convexUpsertNode,
+  detectWebAppServiceConfusion,
   fetchCanvasElements,
 } from "../utils";
 import {
@@ -30,6 +31,34 @@ export const upsertServiceTool = tool(
     const { projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes } = snapshotToCanvasRecords(snapshot);
+
+    if (input.nodeId) {
+      const matchedNode = nodes.find((n) => n.id === input.nodeId);
+      if (matchedNode && matchedNode.type !== "service") {
+        return JSON.stringify({
+          ok: false,
+          error: "node_type_mismatch",
+          message:
+            matchedNode.type === "webApp"
+              ? `Node "${input.nodeId}" is a WebAppNode (type: "webApp"), not a ServiceNode. Use \`upsert_web_app\` or \`design_web_app_and_pages\` instead.`
+              : `Node "${input.nodeId}" has type "${matchedNode.type}", not "service".`,
+        });
+      }
+    }
+
+    const confusionReason = detectWebAppServiceConfusion({
+      label: input.label,
+      description: input.description,
+      techStack: input.techStack,
+      port: input.port,
+    });
+    if (confusionReason) {
+      return JSON.stringify({
+        ok: false,
+        error: "wrong_node_type_for_webapp",
+        message: `${confusionReason} Use \`design_web_app_and_pages\` or \`upsert_web_app\` to create/update a Next.js \`webApp\` node (port 3000 with routing/security zones), NOT \`upsert_service\`.`,
+      });
+    }
 
     const existing = input.nodeId
       ? nodes.find((n) => n.id === input.nodeId && n.type === "service")
@@ -73,14 +102,19 @@ export const upsertServiceTool = tool(
   {
     name: "upsert_service",
     description:
-      "Create or update a backend Service node (Express, FastAPI, Next.js API, Go) with automatic unique port allocation and optional default `/health` endpoint.",
+      "Create or update a backend API ServiceNode (`type: 'service'`: Express, FastAPI, Go, or a standalone headless Next.js API server) with automatic unique port allocation (3001+) and optional default `/health` endpoint. NEVER use this for the Next.js v16 WebApp frontend with public/private routing zones or WebPages — use `design_web_app_and_pages` or `upsert_web_app` (`type: 'webApp'`, port 3000) instead.",
     schema: z.object({
       nodeId: z.string().optional(),
-      label: z.string(),
+      label: z
+        .string()
+        .describe("Backend API/microservice name (e.g. 'API Server', 'Orders Service'). Never 'webApp'."),
       description: z.string().optional(),
-      techStack: z.enum(["express", "fastapi", "nextjs", "go"]).optional(),
+      techStack: z
+        .enum(["express", "fastapi", "nextjs", "go"])
+        .optional()
+        .describe("Backend runtime. 'nextjs' here means a standalone Next.js API-only backend server, NOT a WebAppNode."),
       techVersion: z.enum(["4.x", "0.110.x", "16.x", "1.23"]).optional(),
-      port: z.number().optional(),
+      port: z.number().optional().describe("Backend HTTP port (auto-allocated from 3001+ if omitted)"),
       interServiceProtocol: z.enum(["http", "grpc"]).optional(),
       cors: z.boolean().optional(),
       enableWebSocket: z.boolean().optional(),

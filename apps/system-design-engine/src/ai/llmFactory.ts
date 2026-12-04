@@ -1,11 +1,11 @@
-import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
+// import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatGroq } from "@langchain/groq";
-import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 
-let geminiKeyIndex = 0;
+// let geminiKeyIndex = 0;
 let groqKeyIndex = 0;
 
-export type SupportedChatModel = ChatGoogleGenerativeAI | ChatGroq;
+// export type SupportedChatModel = ChatGoogleGenerativeAI | ChatGroq;
+export type SupportedChatModel = ChatGroq;
 
 export interface CreateChatModelOptions {
   temperature?: number;
@@ -14,13 +14,13 @@ export interface CreateChatModelOptions {
 }
 
 /**
- * Creates a configured chat model instance.
- * Prioritizes Google Gemini (GEMINI_API_KEY / GOOGLE_API_KEY),
- * and falls back to Groq (GROQ_API_KEY) if Gemini is not configured.
+ * Creates a configured chat model instance using Groq (GROQ_API_KEY).
+ * Gemini initialization is commented out.
  */
 export function createChatModel(options: CreateChatModelOptions = {}): SupportedChatModel {
   const { temperature = 0.2, maxTokens = 8192, streaming = true } = options;
 
+  /*
   // 1. Check for Gemini / Google API Key
   const geminiKeyStr = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "";
   const geminiKeys = geminiKeyStr
@@ -54,8 +54,9 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
       throw err;
     }
   }
+  */
 
-  // 2. Fallback to Groq
+  // Groq LLM
   const groqKeyStr = process.env.GROQ_API_KEY || "";
   const groqKeys = groqKeyStr
     .split(",")
@@ -85,7 +86,7 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
     }
   }
 
-  const errorMsg = "No AI API key found. Please set GEMINI_API_KEY (or GOOGLE_API_KEY) or GROQ_API_KEY in .env";
+  const errorMsg = "No AI API key found. Please set GROQ_API_KEY in .env";
   console.error(`[llmFactory] ${errorMsg}`);
   throw new Error(errorMsg);
 }

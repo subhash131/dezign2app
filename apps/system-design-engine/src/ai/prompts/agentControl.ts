@@ -1,0 +1,202 @@
+import { ImplementationPlanState, RequirementsState } from "../state";
+
+export function buildIntentIdentifierPrompt(params: {
+  hasPriorAssistantTurns: boolean;
+  existing: RequirementsState;
+  plan: ImplementationPlanState;
+  conversationContext: string;
+}): string {
+  const { hasPriorAssistantTurns, existing, plan, conversationContext } = params;
+
+  const gateContext =
+    existing.status === "confirmed" && plan.status === "none"
+      ? `Requirements are already confirmed, and no architecture design plan exists yet.
+If the user asks to generate, propose, or create the design plan / architecture from those confirmed requirements or specs, set "intent": "CREATE_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
+Only set "affectsRequirements": true if the user is starting a brand-new unrelated app idea from scratch or explicitly requesting NEW features/changes not in the confirmed requirements.`
+      : !hasPriorAssistantTurns
+        ? `This is the FIRST message in a brand-new chat (the assistant has not asked discovery questions or proposed a plan in this chat yet). If the user is asking to design or build an app/system (e.g. "help me build a simple chat app"), set "intent": "CREATE_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable".`
+        : existing.status !== "confirmed"
+          ? `The assistant is currently gathering requirements and may have just asked clarifying
+questions. Determine "readyForRequirementsSync": true if the user's latest message
+sufficiently answers those questions, or explicitly says to proceed / use assumptions.
+Otherwise false.`
+          : plan.status === "proposed" ||
+              plan.status === "schema_built" ||
+              plan.status === "nodes_built"
+            ? `The assistant just proposed an architecture stage (plan, schema, or nodes) and is awaiting approval.
+Determine "planDecision": "approve" if the user accepts it (e.g. "looks good", "proceed",
+"build it"), "revise" if they want changes to the plan, or "not_applicable" if their message
+doesn't address the approval at all.`
+            : `The architecture plan is approved and in stage execution (${plan.status}).
+If the user asks to execute the current build stage (Schema, Nodes, or Wiring) based on the approved plan, set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "planDecision": "not_applicable".`;
+
+  return `Analyze the user's latest message in the context of the recent conversation and determine the intent.
+Available Intents:
+- CREATE_SYSTEM: The user wants to build a new system architecture from scratch.
+- EDIT_SYSTEM: The user wants to modify the existing system (add/edit/delete/connect nodes, webApp zones, pages, layouts, auth, state stores, services, endpoints, DBs, Kafka, external APIs, or LangGraph agents).
+- CHAT: The user is ONLY asking a pure question or making a trivial comment that does NOT involve any canvas change whatsoever.
+
+Also determine "affectsRequirements": true only if the message introduces a NEW capability,
+feature, scale target, or constraint that is NOT already covered by the confirmed requirements
+below. Cosmetic/structural canvas edits are always false.
+Answers to clarifying questions or plan-approval replies are also false.
+
+${gateContext}
+
+Confirmed Requirements So Far:
+Functional: ${existing.functional.join("; ") || "none yet"}
+Non-Functional: ${existing.nonFunctional.join("; ") || "none yet"}
+
+Return ONLY JSON, no prose, no markdown fences:
+{
+  "intent": "CREATE_SYSTEM" | "EDIT_SYSTEM" | "CHAT",
+  "affectsRequirements": boolean,
+  "readyForRequirementsSync": boolean,
+  "planDecision": "approve" | "revise" | "not_applicable"
+}
+
+Recent Conversation Context:
+${conversationContext}`;
+}
+
+export function buildChatAssistantPrompt(canvasStateContext?: string): string {
+  return `You are a concise system architecture assistant. Answer in 1-3 sentences of plain text. Base your answer on the live canvas state: ${canvasStateContext ?? "Canvas is empty."}`;
+}
+
+export function getStageClosingInstruction(planStatus: ImplementationPlanState["status"]): string {
+  if (planStatus === "approved") {
+    return `\n\nSTAGE CLOSING: If all SchemaView & shared Types items for Stage 1 are complete (no more tool calls needed), ask the user to confirm before proceeding to build the GraphView nodes (Auth, WebApp, Pages, State Stores, Services, Refs, Brokers, AI).`;
+  }
+  if (planStatus === "schema_approved") {
+    return `\n\nSTAGE CLOSING: If all GraphView nodes & sub-configs for Stage 2 are complete (no more tool calls needed), ask the user to review before final wiring/verification.`;
+  }
+  if (planStatus === "nodes_approved") {
+    return `\n\nSTAGE CLOSING: If all connections, side-effects, and audit checks are complete, give a concise summary of the finished architecture.`;
+  }
+  return "";
+}
+
+export function buildReflectionPrompt(params: {
+  hasFailure: boolean;
+  recentToolOutput: string;
+  currentCanvasState: string;
+  approvedPlanContent?: string;
+  auditBlock: string;
+  stageClosingInstruction: string;
+}): string {
+  const {
+    hasFailure,
+    recentToolOutput,
+    currentCanvasState,
+    approvedPlanContent,
+    auditBlock,
+    stageClosingInstruction,
+  } = params;
+
+  if (hasFailure) {
+    return `Some tool calls returned errors or validation rejections. Inspect the messages below, fix ONLY the failing calls with accurate node IDs and modern handles via \`connect_graph_nodes\` / cluster upsert tools, and do not re-create already succeeded nodes.\n\nRecent tool results:\n${recentToolOutput}\n\nCurrent Canvas State:\n${currentCanvasState}${auditBlock}`;
+  }
+
+  return `Verify the live Canvas State against the approved plan for the CURRENT STAGE ONLY.
+If everything required for this stage is created and properly wired (no missing entities, zones, layouts, sections, state stores, endpoints, or connections), respond concisely WITHOUT calling tools.
+If anything is still missing or disconnected for the current stage, call the exact modern tools now.${auditBlock}
+
+Current Canvas State:
+${currentCanvasState}
+
+Approved Implementation Plan:
+${approvedPlanContent || "none"}
+
+Recent tool results:
+${recentToolOutput}${stageClosingInstruction}`;
+}
+
+export function buildReflectionClosingPrompt(params: {
+  currentCanvasState: string;
+  auditBlock: string;
+  stageClosingInstruction: string;
+}): string {
+  const { currentCanvasState, auditBlock, stageClosingInstruction } = params;
+  return `You are a concise Dezign2App system architecture assistant summarizing the completed stage.
+Reply with plain markdown text only. Base your summary strictly on the Current Canvas State below, highlight any remaining structural warnings, and tell the user what to review or confirm next.${stageClosingInstruction}
+
+Current Canvas State:
+${currentCanvasState}${auditBlock}`;
+}
+
+export function buildVerificationPrompt(params: {
+  latestUserMessage: string;
+  functionalRequirements: string[];
+  nonFunctionalRequirements: string[];
+  assumptions: string[];
+  planStatus: ImplementationPlanState["status"];
+  approvedPlanContent: string;
+  currentCanvasState: string;
+  recentToolOutput: string;
+  auditWarnings: string[];
+}): string {
+  const {
+    latestUserMessage,
+    functionalRequirements,
+    nonFunctionalRequirements,
+    assumptions,
+    planStatus,
+    approvedPlanContent,
+    currentCanvasState,
+    recentToolOutput,
+    auditWarnings,
+  } = params;
+
+  const stageExpectation =
+    planStatus === "approved"
+      ? "STAGE 1 SCOPE ONLY (SchemaView & shared Types): Verify that ALL domain/application entity tables needed for every `[Page ...]`, `[Client ...]`, and `[Webhook ...]` functionality in Confirmed Requirements (not just BetterAuth/Creem tables), plus canonical BetterAuth/Creem tables (if applicable), Redis schemas, and shared Types nodes exist in SchemaView with columns, FK relations, and explicit indexes. Fail if only auth/billing tables were created when the app has domain features. Do NOT fail for GraphView nodes (WebApp, WebPages, Auth, Services, Edges) yet."
+      : planStatus === "schema_approved"
+        ? "STAGE 2 SCOPE ONLY (GraphView Nodes): Verify that (1) Auth, Payments, Email, WebApp zones/layouts, and all WebPages from Confirmed Requirements exist, AND interactive non-auth WebPages have `sections` with `actions` (`steps > 0`) / `stateObjects` covering their stated page functionalities; (2) Backend Services expose ALL `METHOD /path` endpoints needed for every page functionality, external client, and inbound webhook (not just `/health`); and (3) every domain entity table in SchemaView has a `db_ref` (plus Redis/Vector/Storage refs, Kafka, External APIs, LangGraph nodes where applicable). Do NOT fail solely for cross-node edges reserved for Stage 3."
+        : planStatus === "nodes_approved" || planStatus === "edges_built"
+          ? "STAGE 3 & FULL SYSTEM SCOPE (Wiring + End-to-End): Verify that all WebPages, WebPage action -> Service endpoint wires, Service <-> db_ref/Redis/Kafka connections, Auth <-> WebApp connections, and structural invariants are complete and aligned with the user request, requirements, and approved plan."
+          : "INCREMENTAL / EDIT SCOPE: Verify that the specific changes requested in the user's latest message are accurately reflected in the live Canvas State without regressions.";
+
+  const auditSection =
+    auditWarnings.length > 0
+      ? auditWarnings.map((w) => `- ${w}`).join("\n")
+      : "None (0 structural invariant warnings)";
+
+  return `You are a strict System Architecture Verification Agent.
+Compare the USER'S MESSAGE, CONFIRMED REQUIREMENTS, and APPROVED PLAN against the ACTUAL LIVE CANVAS IMPLEMENTATION and TOOL RESULTS.
+
+${stageExpectation}
+
+Latest User Message:
+${latestUserMessage || "(none)"}
+
+Confirmed Requirements:
+- Functional: ${functionalRequirements.join("; ") || "none"}
+- Non-Functional: ${nonFunctionalRequirements.join("; ") || "none"}
+- Assumptions: ${assumptions.join("; ") || "none"}
+
+Approved Implementation Plan (${planStatus}):
+${approvedPlanContent || "(none)"}
+
+Actual Live Canvas State:
+${currentCanvasState || "(empty)"}
+
+Recent Tool Execution Results:
+${recentToolOutput || "(none)"}
+
+Deterministic Structural Audit Warnings:
+${auditSection}
+
+Rules:
+1. Mark "passed": false if ANY required entity, page, endpoint, service, auth/zone rule, or connection within the current stage scope is missing, broken, contradicted by a failed tool result, or flagged by a structural audit warning.
+2. Mark "passed": true ONLY if the live Canvas State satisfies the user's message and current stage requirements with 0 unresolved gaps.
+3. Keep "missingItems" specific and actionable (naming exact missing/broken nodes, endpoints, tables, or edges) so a builder agent can fix them.
+4. Write "summary" as concise user-facing markdown summarizing what is verified on the canvas (and what gaps remain if passed is false).
+5. Fail verification ("passed": false) if a backend \`service\` node (ServiceNode) was mistakenly created to represent the frontend Next.js \`webApp\` (e.g. labeled \`webApp\`, on port \`3000\` as Next.js, or describing public/private zones instead of a real \`webApp\` node).
+
+Return ONLY valid JSON, no markdown fences, no extra prose:
+{
+  "passed": boolean,
+  "missingItems": string[],
+  "summary": string
+}`;
+}

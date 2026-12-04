@@ -112,15 +112,218 @@ export const ACCESS_MODEL_CHIPS = [
   "Paid Subscriptions",
 ] as const;
 
-export const SCALE_NFR_CHIPS = [
+export const SECURITY_POSTURE_CHIPS = [
+  "Protected / Hybrid",
+  "Public / Unsecured",
+] as const;
+
+export const BETTER_AUTH_PROVIDER_CHIPS = [
+  { label: "Email/Password", value: "BetterAuth: Email/Password" },
+  { label: "Google", value: "BetterAuth: Google" },
+  { label: "GitHub", value: "BetterAuth: GitHub" },
+  { label: "Magic Link", value: "BetterAuth: Magic Link" },
+  { label: "Passkey", value: "BetterAuth: Passkey" },
+  { label: "Two-Factor (2FA)", value: "BetterAuth: Two-Factor (2FA)" },
+] as const;
+
+export const ZONE_GUARD_CHIPS = [
+  { mode: "middleware" as const, value: "Zone Guard: middleware" },
+  { mode: "server-guard" as const, value: "Zone Guard: server-guard" },
+] as const;
+
+export const SCALE_TIER_CHIPS = [
   "~1k DAU (MVP)",
   "10k–100k DAU",
   "1M+ Users",
+] as const;
+
+export const SCALE_WORKLOAD_CHIPS = [
   "High Read/Write Load",
   "Realtime Updates (<1s)",
   "Low Latency (<100ms)",
   "File / Media Heavy",
 ] as const;
+
+export const SCALE_NFR_CHIPS = [
+  ...SCALE_TIER_CHIPS,
+  ...SCALE_WORKLOAD_CHIPS,
+] as const;
+
+const STRUCTURED_SECURITY_NFR_SET = new Set(
+  [
+    ...ACCESS_MODEL_CHIPS,
+    ...SECURITY_POSTURE_CHIPS,
+    ...BETTER_AUTH_PROVIDER_CHIPS.map((p) => p.value),
+    ...ZONE_GUARD_CHIPS.map((g) => g.value),
+  ].map((s) => s.toLowerCase()),
+);
+
+export function isStructuredSecurityNfrItem(item: string): boolean {
+  return STRUCTURED_SECURITY_NFR_SET.has(item.trim().toLowerCase());
+}
+
+function providerMatchesText(text: string, label: string): boolean {
+  const lower = text.toLowerCase();
+  if (label === "Two-Factor (2FA)") {
+    return /\b(two-?factor|2fa)\b/i.test(lower);
+  }
+  return lower.includes(label.toLowerCase());
+}
+
+export function parseSecuritySpecState(
+  nonFunctional: readonly string[],
+  hasProtectedPages = false,
+): {
+  posture: "public" | "protected";
+  providers: string[];
+  guardMode: "middleware" | "server-guard";
+} {
+  const joined = nonFunctional.join(" | ");
+  const hasExplicitPublic = nonFunctional.some((item) =>
+    /^(?:security:\s*)?public\s*\/\s*unsecured$/i.test(item.trim()),
+  );
+  const hasExplicitProtected = nonFunctional.some((item) =>
+    /^(?:security:\s*)?protected\s*\/\s*hybrid/i.test(item.trim()),
+  );
+
+  const providers = BETTER_AUTH_PROVIDER_CHIPS.filter((chip) =>
+    nonFunctional.some(
+      (item) =>
+        item.trim().toLowerCase() === chip.value.toLowerCase() ||
+        providerMatchesText(item, chip.label),
+    ),
+  ).map((chip) => chip.label);
+
+  const guardMode: "middleware" | "server-guard" = /\bserver-guard\b/i.test(joined)
+    ? "server-guard"
+    : "middleware";
+
+  const hasAuthSignals =
+    hasExplicitProtected ||
+    hasProtectedPages ||
+    providers.length > 0 ||
+    /\b(betterauth|role-based\s*access|rbac|organizations?|multi-tenant|paid\s*subscriptions|zone\s*guard)\b/i.test(
+      joined,
+    );
+
+  const posture: "public" | "protected" =
+    hasExplicitPublic && !hasExplicitProtected
+      ? "public"
+      : hasAuthSignals
+        ? "protected"
+        : "public";
+
+  return { posture, providers, guardMode };
+}
+
+export function setSecurityPostureInNfr(
+  nonFunctional: readonly string[],
+  posture: "public" | "protected",
+): string[] {
+  const cleaned = nonFunctional.filter((item) => {
+    const t = item.trim();
+    if (/^(?:security:\s*)?(public\s*\/\s*unsecured|protected\s*\/\s*hybrid)/i.test(t)) {
+      return false;
+    }
+    if (
+      posture === "public" &&
+      (/^(?:betterauth|zone\s*guard)\s*:/i.test(t) ||
+        STRUCTURED_SECURITY_NFR_SET.has(t.toLowerCase()) &&
+          (t.toLowerCase().startsWith("betterauth:") || t.toLowerCase().startsWith("zone guard:")))
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  if (posture === "public") {
+    return ["Public / Unsecured", ...cleaned];
+  }
+
+  const next = ["Protected / Hybrid", ...cleaned];
+  const hasProvider = BETTER_AUTH_PROVIDER_CHIPS.some((chip) =>
+    next.some((item) => providerMatchesText(item, chip.label)),
+  );
+  if (!hasProvider) {
+    next.push("BetterAuth: Email/Password");
+  }
+  const hasGuard = next.some((item) => /\b(middleware|server-guard)\b/i.test(item));
+  if (!hasGuard) {
+    next.push("Zone Guard: middleware");
+  }
+  return next;
+}
+
+export function toggleBetterAuthProviderInNfr(
+  nonFunctional: readonly string[],
+  providerLabel: string,
+): string[] {
+  const chip = BETTER_AUTH_PROVIDER_CHIPS.find(
+    (c) => c.label.toLowerCase() === providerLabel.toLowerCase(),
+  );
+  if (!chip) return [...nonFunctional];
+
+  const isActive = nonFunctional.some(
+    (item) =>
+      item.trim().toLowerCase() === chip.value.toLowerCase() ||
+      providerMatchesText(item, chip.label),
+  );
+
+  if (isActive) {
+    return nonFunctional.filter(
+      (item) =>
+        item.trim().toLowerCase() !== chip.value.toLowerCase() &&
+        !providerMatchesText(item, chip.label),
+    );
+  }
+
+  const withoutPublic = nonFunctional.filter(
+    (item) => !/^(?:security:\s*)?public\s*\/\s*unsecured$/i.test(item.trim()),
+  );
+  const hasProtected = withoutPublic.some((item) =>
+    /^(?:security:\s*)?protected\s*\/\s*hybrid/i.test(item.trim()),
+  );
+  return [
+    ...(hasProtected ? [] : ["Protected / Hybrid"]),
+    ...withoutPublic,
+    chip.value,
+  ];
+}
+
+export function setZoneGuardInNfr(
+  nonFunctional: readonly string[],
+  mode: "middleware" | "server-guard",
+): string[] {
+  const cleaned = nonFunctional.filter(
+    (item) =>
+      !/^(?:zone\s*guard\s*:|guard\s*:)/i.test(item.trim()) &&
+      !/^(?:security:\s*)?public\s*\/\s*unsecured$/i.test(item.trim()),
+  );
+  const hasProtected = cleaned.some((item) =>
+    /^(?:security:\s*)?protected\s*\/\s*hybrid/i.test(item.trim()),
+  );
+  return [
+    ...(hasProtected ? [] : ["Protected / Hybrid"]),
+    ...cleaned,
+    `Zone Guard: ${mode}`,
+  ];
+}
+
+export function toggleScaleTierInNfr(
+  nonFunctional: readonly string[],
+  tier: string,
+): string[] {
+  const isActive = nonFunctional.some(
+    (item) => item.trim().toLowerCase() === tier.toLowerCase(),
+  );
+  const withoutTiers = nonFunctional.filter(
+    (item) =>
+      !SCALE_TIER_CHIPS.some(
+        (t) => t.toLowerCase() === item.trim().toLowerCase(),
+      ),
+  );
+  return isActive ? withoutTiers : [...withoutTiers, tier];
+}
 
 const PAGE_ENTRY_REGEX =
   /^\[Page\s+([^|\]]+?)(?:\s*\|\s*([^|\]]+?))?(?:\s*\|\s*([^\]]+?))?\]\s*(.*)$/i;

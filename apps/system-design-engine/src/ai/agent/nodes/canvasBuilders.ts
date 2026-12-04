@@ -1,0 +1,283 @@
+import { RunnableConfig } from "@langchain/core/runnables";
+import { SystemMessage } from "@langchain/core/messages";
+import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation, RequirementsState } from "../../state";
+import {
+  CLUSTER1_FRONTEND_AND_AUTH_TOOLS,
+  CLUSTER2_TO_5_BACKEND_TOOLS,
+  connectGraphNodesTool,
+  ensureBetterAuthSchemaTablesOnCanvas,
+  patchNodeDataTool,
+  removeGraphElementTool,
+  SCHEMA_FOUNDATION_TOOLS,
+  selectToolsForPlanStatus,
+  snapshotToCanvasRecords,
+  UNIVERSAL_WIRING_AND_EDIT_TOOLS,
+} from "../../tools";
+import { systemPromptTemplate } from "../../prompts";
+import {
+  fetchCanvasElements,
+  formatSnapshotCanvasState,
+  getConvexClient,
+} from "../../utils";
+import { SupportedChatModel } from "../../llmFactory";
+import { getMessageToolCalls, invokeWithToolsRecovery } from "../utils";
+
+const CLUSTER1_TURN0_FOCUS =
+  "Focus THIS pass strictly on **Cluster 1 Step A (Auth, Payments, Email, WebApp, WebPages)**: call `configure_auth`, `upsert_payments_node` / `upsert_email_node` (if needed), and `design_web_app_and_pages` to create the Next.js v16 `webApp` (`WebAppNode`) and all `webPage` routes. Do NOT create backend Services (`upsert_service`), DB Refs, Kafka, or LangGraph nodes yet.";
+
+const CLUSTER1_SECTIONS_FOCUS =
+  "Focus THIS pass strictly on **Cluster 1 Step B (Page Functionalities & Client State)**: Inspect the `webPage` node IDs already on the canvas and call `upsert_web_page_section` for EVERY interactive non-auth `webPage` (skipping layouts and `/not-found`). Include `stateObjects[]`, `componentBindings[]`, and `actions[]` with `actionSteps: [{ type: 'api_call', method, route }]` covering EVERY capability listed in Confirmed Requirements, plus `upsert_state_store` / `upsert_browser_storage` / `upsert_custom_hook` as needed. Do NOT create backend Services yet.";
+
+const BACKEND_SERVICES_FOCUS =
+  "Cluster 1 nodes belong to Cluster 1. Focus THIS pass strictly on **Clusters 2–5 Step A (Backend API Services & Infra)**: create backend API `service` nodes via `upsert_service` (plus `upsert_storage_and_op_ref`, `upsert_kafka_and_events`, `upsert_external_api`, `upsert_langgraph_agent` where applicable). NEVER call `upsert_service` to represent the Next.js `webApp`.";
+
+const BACKEND_ENDPOINTS_FOCUS =
+  "Focus THIS pass strictly on **Clusters 2–5 Step B (ALL Server Endpoints)**: Using the `service` nodeId(s) already on the canvas, call `upsert_service_endpoint` for **EVERY** `METHOD /path` endpoint needed to fulfill ALL WebPage actions, external clients, and inbound webhooks in Confirmed Requirements and the Design Plan (not just `/health`). Populate `requestBodyFields`, `responseBodyFields`, `summary`, `businessLogic`, and `pipelineSteps[]` on every endpoint.";
+
+const BACKEND_REFS_FOCUS =
+  "Focus THIS pass strictly on **Clusters 2–5 Step C (DB / Cache Refs & Wiring)**: Using the SchemaView `entity` IDs and Service `endpointId`s already on the canvas, call `upsert_db_ref` (with `wireToService`) for EVERY domain entity table used by your endpoints, plus `upsert_redis_cache_ref` and `upsert_transformer` where needed. If all endpoints and refs are already created, reply briefly without tool calls.";
+
+function detectBetterAuthConfigFromSpecs(
+  requirements: RequirementsState | undefined,
+  planContent: string,
+): {
+  enabled: boolean;
+  isOrgEnabled: boolean;
+  teamsEnabled: boolean;
+  plugins: string[];
+  hasPasskey: boolean;
+  hasMagicLink: boolean;
+  hasTwoFactor: boolean;
+} {
+  const req = requirements ?? DEFAULT_REQUIREMENTS;
+  const combined = [
+    ...req.functional,
+    ...req.nonFunctional,
+    ...req.assumptions,
+    planContent,
+  ].join("\n");
+  const nfrJoined = req.nonFunctional.join(" | ");
+  const explicitlyPublic =
+    /\bpublic\s*\/\s*unsecured\b/i.test(nfrJoined) &&
+    !/\bprotected\s*\/\s*hybrid\b/i.test(nfrJoined) &&
+    !/\bbetterauth\b/i.test(nfrJoined);
+
+  const hasAuthSignals =
+    !explicitlyPublic &&
+    (/\b(betterauth|better_auth|protected\s*\/\s*hybrid|role-based\s*access|rbac|organizations?\s*\/\s*multi-tenant|two-?factor|2fa|passkey|magic\s*link|oauth)\b/i.test(
+      combined,
+    ) ||
+      /\|\s*(?:private|role-gated|org-gated|payment-gated)\b/i.test(
+        req.functional.join("\n"),
+      ));
+
+  const isOrgEnabled =
+    /\b(organizations?\s*\/\s*multi-tenant|org-gated|organization\.enabled|\borganization\b[^.\n]*\bmember\b)\b/i.test(
+      combined,
+    );
+  const teamsEnabled = /\b(teamMember|\bteams\b)\b/i.test(combined);
+  const hasRbac = /\b(role-based\s*access|rbac|role-gated)\b/i.test(combined);
+  const hasPasskey = /\bpasskey\b/i.test(combined);
+  const hasMagicLink = /\bmagic\s*link\b/i.test(combined);
+  const hasTwoFactor = /\b(two-?factor|2fa|twoFactor)\b/i.test(combined);
+
+  const plugins = ["bearer", "jwt"];
+  if (isOrgEnabled) plugins.push("organization");
+  if (hasRbac) plugins.push("admin");
+  if (hasPasskey) plugins.push("passkey");
+  if (hasMagicLink) plugins.push("magicLink");
+  if (hasTwoFactor) plugins.push("twoFactor");
+
+  return {
+    enabled: hasAuthSignals,
+    isOrgEnabled,
+    teamsEnabled,
+    plugins,
+    hasPasskey,
+    hasMagicLink,
+    hasTwoFactor,
+  };
+}
+
+export function createCanvasBuilderNodes(llm: SupportedChatModel) {
+  if (!llm.bindTools) {
+    throw new Error("Configured LLM model does not support tool calling.");
+  }
+
+  async function runCanvasBuilder(
+    state: typeof GraphAnnotation.State,
+    config: RunnableConfig,
+    opts: {
+      nodeName: string;
+      tools: ReturnType<typeof selectToolsForPlanStatus>;
+      focusDirective?: string;
+    },
+  ) {
+    const plan = state.implementationPlan ?? DEFAULT_PLAN;
+
+    let liveCanvasContext = state.canvasStateContext ?? "";
+    if (state.projectId && state.convexUrl) {
+      try {
+        const convex = getConvexClient(state);
+        let snapshot = await fetchCanvasElements(convex, state.projectId);
+
+        // In Stage 1, deterministically provision canonical BetterAuth tables upfront
+        // so FK targets (`user.id`, `organization.id`) exist immediately and LLM turns
+        // focus on domain/application tables.
+        if (opts.nodeName === "schemaBuilder" && plan.status === "approved") {
+          const authCfg = detectBetterAuthConfigFromSpecs(
+            state.requirements,
+            plan.content,
+          );
+          if (authCfg.enabled) {
+            const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+            const hasUserEntity = nodes.some(
+              (n) =>
+                n.type === "entity" &&
+                String(n.data?.tableName || n.data?.label || "").toLowerCase() === "user",
+            );
+            if (!hasUserEntity) {
+              await ensureBetterAuthSchemaTablesOnCanvas({
+                convex,
+                projectId: state.projectId,
+                nodes,
+                edges,
+                isOrgEnabled: authCfg.isOrgEnabled,
+                teamsEnabled: authCfg.teamsEnabled,
+                enabledPlugins: authCfg.plugins,
+                providers: {
+                  emailPassword: { enabled: true, requireVerification: false, minLength: 8 },
+                  magicLink: authCfg.hasMagicLink,
+                  passkey: authCfg.hasPasskey,
+                },
+              });
+              snapshot = await fetchCanvasElements(convex, state.projectId);
+            }
+          }
+        }
+
+        liveCanvasContext = formatSnapshotCanvasState(snapshot);
+      } catch {
+        // Fallback to initial context
+      }
+    }
+
+    const verification = state.verificationResult;
+    const verificationDirective =
+      verification &&
+      !verification.passed &&
+      verification.missingItems.length > 0
+        ? `\n\nVERIFICATION FEEDBACK (fix ONLY these missing/broken items from the previous pass):\n- ${verification.missingItems.join("\n- ")}`
+        : "";
+    const combinedFocusDirective =
+      [opts.focusDirective, verificationDirective].filter(Boolean).join("") ||
+      undefined;
+
+    const systemMsg = new SystemMessage(
+      systemPromptTemplate(
+        liveCanvasContext,
+        state.requirements,
+        plan,
+        state.phase,
+        state.priorPhasesContext,
+        combinedFocusDirective,
+      ),
+    );
+    const response = await invokeWithToolsRecovery(
+      llm,
+      opts.tools,
+      [systemMsg, ...state.messages],
+      config,
+    );
+    const hasTools = getMessageToolCalls(response).length > 0;
+    return {
+      messages: [response],
+      activeBuilder: opts.nodeName,
+      ...(opts.nodeName === "frontendAuthBuilder" && hasTools
+        ? { frontendToolTurns: 1 }
+        : {}),
+      ...(opts.nodeName === "backendBuilder" && hasTools
+        ? { backendToolTurns: 1 }
+        : {}),
+    };
+  }
+
+  const schemaBuilder = (
+    state: typeof GraphAnnotation.State,
+    config: RunnableConfig,
+  ) =>
+    runCanvasBuilder(state, config, {
+      nodeName: "schemaBuilder",
+      tools: [
+        ...SCHEMA_FOUNDATION_TOOLS,
+        connectGraphNodesTool,
+        patchNodeDataTool,
+        removeGraphElementTool,
+      ],
+    });
+
+  const frontendAuthBuilder = (
+    state: typeof GraphAnnotation.State,
+    config: RunnableConfig,
+  ) =>
+    runCanvasBuilder(state, config, {
+      nodeName: "frontendAuthBuilder",
+      tools: [
+        ...CLUSTER1_FRONTEND_AND_AUTH_TOOLS,
+        ...UNIVERSAL_WIRING_AND_EDIT_TOOLS,
+      ],
+      focusDirective:
+        (state.frontendToolTurns ?? 0) >= 1
+          ? CLUSTER1_SECTIONS_FOCUS
+          : CLUSTER1_TURN0_FOCUS,
+    });
+
+  const backendBuilder = (
+    state: typeof GraphAnnotation.State,
+    config: RunnableConfig,
+  ) => {
+    const turn = state.backendToolTurns ?? 0;
+    const focusDirective =
+      turn === 0
+        ? BACKEND_SERVICES_FOCUS
+        : turn === 1
+          ? BACKEND_ENDPOINTS_FOCUS
+          : BACKEND_REFS_FOCUS;
+    return runCanvasBuilder(state, config, {
+      nodeName: "backendBuilder",
+      tools: [
+        ...CLUSTER2_TO_5_BACKEND_TOOLS,
+        ...UNIVERSAL_WIRING_AND_EDIT_TOOLS,
+      ],
+      focusDirective,
+    });
+  };
+
+  const wiringBuilder = (
+    state: typeof GraphAnnotation.State,
+    config: RunnableConfig,
+  ) =>
+    runCanvasBuilder(state, config, {
+      nodeName: "wiringBuilder",
+      tools: selectToolsForPlanStatus("nodes_approved"),
+    });
+
+  const canvasAgent = (
+    state: typeof GraphAnnotation.State,
+    config: RunnableConfig,
+  ) => {
+    const plan = state.implementationPlan ?? DEFAULT_PLAN;
+    return runCanvasBuilder(state, config, {
+      nodeName: "canvasAgent",
+      tools: selectToolsForPlanStatus(plan.status),
+    });
+  };
+
+  return {
+    schemaBuilder,
+    frontendAuthBuilder,
+    backendBuilder,
+    wiringBuilder,
+    canvasAgent,
+  };
+}

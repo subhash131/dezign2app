@@ -1,5 +1,20 @@
-import { AIMessage } from "@langchain/core/messages";
 import { GraphAnnotation, DEFAULT_REQUIREMENTS, DEFAULT_PLAN } from "../state";
+import { getMessageToolCalls } from "./utils";
+
+function selectBuilderForPlanStatus(status: string): string {
+  switch (status) {
+    case "approved":
+    case "schema_built":
+      return "schemaBuilder";
+    case "schema_approved":
+      return "frontendAuthBuilder";
+    case "nodes_approved":
+    case "edges_built":
+      return "wiringBuilder";
+    default:
+      return "canvasAgent";
+  }
+}
 
 export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
   const req = state.requirements ?? DEFAULT_REQUIREMENTS;
@@ -35,7 +50,7 @@ export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
     if (state.intent === "CHAT" && state.planDecision === "not_applicable") {
       return "chatAgent";
     }
-    return "canvasAgent";
+    return "schemaBuilder";
   }
 
   if (plan.status === "nodes_built") {
@@ -52,24 +67,23 @@ export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
     if (state.intent !== "CREATE_SYSTEM" && state.intent !== "EDIT_SYSTEM") {
       return "chatAgent";
     }
-    return "canvasAgent";
+    return "wiringBuilder";
   }
 
   if (state.intent !== "CREATE_SYSTEM" && state.intent !== "EDIT_SYSTEM") {
     return "chatAgent";
   }
 
-  return "canvasAgent";
+  return selectBuilderForPlanStatus(plan.status);
 };
 
-export const shouldContinue = (state: typeof GraphAnnotation.State) => {
+function hasMessageToolCalls(state: typeof GraphAnnotation.State): boolean {
   const lastMessage = state.messages[state.messages.length - 1];
-  const hasToolCalls =
-    lastMessage &&
-    "tool_calls" in lastMessage &&
-    Array.isArray((lastMessage as AIMessage).tool_calls) &&
-    (lastMessage as AIMessage).tool_calls!.length > 0;
-  if (hasToolCalls) return "tools";
+  return getMessageToolCalls(lastMessage).length > 0;
+}
+
+export const shouldContinue = (state: typeof GraphAnnotation.State) => {
+  if (hasMessageToolCalls(state)) return "tools";
 
   const status = state.implementationPlan?.status;
   if (
@@ -82,21 +96,91 @@ export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   return "__end__";
 };
 
+export const shouldContinueFrontend = (state: typeof GraphAnnotation.State) => {
+  if (hasMessageToolCalls(state)) return "tools";
+  return "backendBuilder";
+};
+
+function getLatestToolBatchCallNames(
+  messages: typeof GraphAnnotation.State["messages"],
+): string[] {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg) continue;
+    if (msg.type === "tool") continue;
+    if (msg.type === "ai") {
+      return getMessageToolCalls(msg)
+        .map((c) => c.name)
+        .filter((n): n is string => Boolean(n));
+    }
+    break;
+  }
+  return [];
+}
+
 export const afterTools = (state: typeof GraphAnnotation.State) => {
+  const latestTools = getLatestToolBatchCallNames(state.messages);
+
+  if (state.activeBuilder === "frontendAuthBuilder") {
+    const createdPages =
+      latestTools.includes("design_web_app_and_pages") ||
+      latestTools.includes("upsert_web_page");
+    const populatedSections = latestTools.includes("upsert_web_page_section");
+    if (
+      (state.frontendToolTurns ?? 0) < 2 &&
+      createdPages &&
+      !populatedSections
+    ) {
+      return "frontendAuthBuilder";
+    }
+    return "backendBuilder";
+  }
+
+  if (state.activeBuilder === "backendBuilder") {
+    const createdServices = latestTools.includes("upsert_service");
+    const createdEndpoints = latestTools.includes("upsert_service_endpoint");
+    const createdRefs =
+      latestTools.includes("upsert_db_ref") ||
+      latestTools.includes("upsert_redis_cache_ref");
+    if (
+      (state.backendToolTurns ?? 0) < 3 &&
+      ((createdServices && !createdEndpoints) ||
+        (createdEndpoints && !createdRefs))
+    ) {
+      return "backendBuilder";
+    }
+    return "reflectAgent";
+  }
+
   return "reflectAgent";
 };
 
 export const shouldContinueReflect = (
   state: typeof GraphAnnotation.State,
 ) => {
-  const lastMessage = state.messages[state.messages.length - 1];
-  if (
-    lastMessage &&
-    "tool_calls" in lastMessage &&
-    Array.isArray((lastMessage as AIMessage).tool_calls) &&
-    (lastMessage as AIMessage).tool_calls!.length > 0
-  ) {
+  if (hasMessageToolCalls(state)) {
     return "tools";
+  }
+  return "verifyAgent";
+};
+
+function selectRepairBuilderForState(state: typeof GraphAnnotation.State): string {
+  const status = state.implementationPlan?.status;
+  if (status === "approved") {
+    return "schemaBuilder";
+  }
+  if (status === "nodes_approved" || status === "edges_built") {
+    return "wiringBuilder";
+  }
+  return "canvasAgent";
+}
+
+export const routeAfterVerify = (
+  state: typeof GraphAnnotation.State,
+) => {
+  const verification = state.verificationResult;
+  if (verification && !verification.passed && verification.canRetry) {
+    return selectRepairBuilderForState(state);
   }
   return "__end__";
 };

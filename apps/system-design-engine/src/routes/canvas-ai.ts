@@ -2,7 +2,11 @@ import { Router, type Router as ExpressRouter } from "express";
 import { HumanMessage, AIMessage } from "@langchain/core/messages";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
-import { createGraph } from "../ai/agent";
+import {
+  createGraph,
+  FALLBACK_TEXT_NODES,
+  STREAMING_TEXT_NODES,
+} from "../ai/agent";
 import { formatToolCallLog, formatCanvasState } from "../ai/utils";
 
 export const canvasAiRouter: ExpressRouter = Router();
@@ -147,48 +151,124 @@ canvasAiRouter.post("/", async (req, res) => {
         { version: "v2" },
       );
 
+      const streamedTextNodes = new Set<string>();
+
       for await (const event of graphStream) {
         if (clientDisconnected) break;
+        const nodeName = event.metadata?.langgraph_node;
         if (event.event === "on_chat_model_stream") {
-          const nodeName = event.metadata?.langgraph_node;
-          if (
-            nodeName &&
-            ![
-              "chatAgent",
-              "canvasAgent",
-              "reflectAgent",
-              "requirementsAgent",
-              "planAgent",
-            ].includes(nodeName)
-          ) {
+          if (nodeName && !STREAMING_TEXT_NODES.has(nodeName)) {
             continue;
           }
 
           const chunk = event.data.chunk;
           if (chunk.content) {
+            if (nodeName) {
+              if (nodeName === "requirementsAgent" && !streamedTextNodes.has(nodeName)) {
+                res.write(
+                  JSON.stringify({ type: "text", content: "<!-- DISCOVERY_CARD -->\n" }) + "\n",
+                );
+              } else if (nodeName === "planAgent" && !streamedTextNodes.has(nodeName)) {
+                res.write(
+                  JSON.stringify({ type: "text", content: "<!-- DESIGN_SPEC_CARD -->\n" }) + "\n",
+                );
+              }
+              streamedTextNodes.add(nodeName);
+            }
             res.write(
               JSON.stringify({ type: "text", content: chunk.content }) + "\n",
             );
           }
-          if (chunk.tool_calls && chunk.tool_calls.length > 0) {
-            for (const call of chunk.tool_calls) {
-              const name = call.name;
-              if (name !== "inspect_canvas_graph") {
-                emittedCanvasMutation = true;
-              }
-              const message = formatToolCallLog(name, call.args);
+        } else if (event.event === "on_chat_model_end") {
+          if (
+            nodeName &&
+            !STREAMING_TEXT_NODES.has(nodeName) &&
+            nodeName !== "reflectAgent"
+          ) {
+            continue;
+          }
+          const output = event.data?.output;
+          const toolCalls = Array.isArray(output?.tool_calls)
+            ? output.tool_calls
+            : [];
+          for (const call of toolCalls) {
+            const name = call?.name;
+            if (!name || name === "deliver_response") continue;
+            if (name !== "inspect_canvas_graph") {
+              emittedCanvasMutation = true;
+            }
+            const message = formatToolCallLog(name, call.args);
+            res.write(
+              JSON.stringify({ type: "tool_call", name, message }) + "\n",
+            );
+          }
+        } else if (
+          event.event === "on_chain_end" &&
+          nodeName &&
+          FALLBACK_TEXT_NODES.has(nodeName)
+        ) {
+          const outMessages = event.data?.output?.messages;
+          const lastOut = Array.isArray(outMessages)
+            ? outMessages[outMessages.length - 1]
+            : undefined;
+          const fallbackText =
+            typeof lastOut?.content === "string" ? lastOut.content : "";
+          if (!streamedTextNodes.has(nodeName)) {
+            if (fallbackText) {
+              streamedTextNodes.add(nodeName);
               res.write(
-                JSON.stringify({ type: "tool_call", name, message }) + "\n",
+                JSON.stringify({ type: "text", content: fallbackText }) + "\n",
               );
             }
+          } else if (
+            nodeName === "verifyAgent" &&
+            fallbackText.includes("<!-- STAGE_APPROVAL_CARD -->")
+          ) {
+            res.write(
+              JSON.stringify({
+                type: "text",
+                content: "\n<!-- STAGE_APPROVAL_CARD -->",
+              }) + "\n",
+            );
           }
         }
       }
     };
 
-    const initialPlan = existingPlan ?? { content: "", status: "none" as const };
+    const inferPendingDesignFromMessages = (): {
+      content: string;
+      status: "proposed";
+    } | null => {
+      for (let i = messages.length - 1; i >= 0; i--) {
+        const msg = messages[i];
+        if (!msg || msg.role !== "assistant") continue;
+        if (msg.content.includes("<!-- CONFIRMED_DESIGN_SPEC -->")) {
+          return null;
+        }
+        if (msg.content.includes("<!-- DISCOVERY_CARD -->")) {
+          return null;
+        }
+        if (msg.content.includes("<!-- DESIGN_SPEC_CARD -->")) {
+          const clean = msg.content
+            .replace(/<!--\s*(DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC)\s*-->/g, "")
+            .trim();
+          return clean ? { content: clean, status: "proposed" } : null;
+        }
+      }
+      return null;
+    };
+
+    const initialPlan =
+      existingPlan ??
+      inferPendingDesignFromMessages() ?? {
+        content: "",
+        status: "none" as const,
+      };
+    // Pause after Stage 1 (`schema_built`) and Stage 2 (`nodes_built`) by default so the user
+    // can inspect SchemaView & GraphView nodes before advancing. Auto-chain only when explicitly requested.
     const shouldAutoChainStages =
-      initialPlan.status === "proposed" || initialPlan.status === "approved";
+      Boolean(body.buildAllStages) &&
+      (initialPlan.status === "proposed" || initialPlan.status === "approved");
 
     await runGraphPass(formattedMessages, backendCanvasState, initialPlan);
 

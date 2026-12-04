@@ -16,6 +16,7 @@ import {
   AiPanelDesignView,
   AiPanelHistory,
   AiPanelChatView,
+  isDesignSpecPrompt,
 } from "./ai-panel";
 
 export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
@@ -24,7 +25,6 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
   const setAiPanelOpen = useSidebarStore((s) => s.setAiPanelOpen);
   const nodes = useBackendCanvasStore((s) => s.nodes);
   const edges = useBackendCanvasStore((s) => s.edges);
-  const endpoints = useBackendCanvasStore((s) => s.endpoints);
   const canvasView = useBackendCanvasStore((s) => s.canvasView);
   const [isResizing, setIsResizing] = useState(false);
 
@@ -54,6 +54,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     handleClearHistory,
     createChat,
     addMessage,
+    updateMessage,
     updateChatTitleMutation,
   } = useProjectChats({ projectId });
 
@@ -73,6 +74,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     isSavingSpecs,
     saveRequirements,
     savePlan,
+    clearPlan,
   } = useProjectWorkflow({ projectId });
 
   // 3. Hook: Manage canvas AI streaming, tool calls & submission
@@ -95,6 +97,13 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     updateChatTitleMutation,
     setView,
   });
+
+  const hasPendingDesignInChat = messages.some(
+    (m) =>
+      m.role === "assistant" &&
+      !m.isStreaming &&
+      isDesignSpecPrompt(m.content),
+  );
 
   const handleSelectWorkflowTab = useCallback(
     (tab: typeof activeTab) => {
@@ -233,14 +242,14 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
           <AiPanelDesignView
             requirements={requirements}
             plan={plan}
+            hasPendingDesignInChat={hasPendingDesignInChat}
             activePhase={activePhase}
-            nodes={nodes}
-            edges={edges}
-            endpoints={endpoints}
             isSaving={isSavingSpecs}
             isLoadingChat={isLoading}
             onSavePlan={savePlan}
+            onClearPlan={clearPlan}
             onGoToRequirements={() => setActiveTab("requirements")}
+            onGoToChat={() => setActiveTab("implement")}
             onTriggerChatAction={handleTriggerInBuildChat}
             onRequestRevision={handleRequestRevision}
             onAutoLayout={handleAutoLayout}
@@ -248,15 +257,18 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
         ) : (
           <AiPanelChatView
             messages={messages}
+            setMessages={setMessages}
             input={input}
             setInput={setInput}
             isLoading={isLoading}
+            isSavingSpecs={isSavingSpecs}
             streamingStatus={streamingStatus}
             nodeCount={nodes.length}
             edgeCount={edges.length}
             requirements={requirements}
             plan={plan}
             onSavePlan={savePlan}
+            onUpdateMessage={updateMessage}
             onSelectWorkflowTab={handleSelectWorkflowTab}
             onAutoLayout={handleAutoLayout}
             onSubmit={handleSubmit}

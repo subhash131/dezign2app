@@ -1,0 +1,159 @@
+import {
+  BETTER_AUTH_TABLE_DEFINITIONS,
+  PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION,
+  PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION,
+} from "@workspace/canvas";
+import { ImplementationPlanState, RequirementsState } from "../state";
+
+function formatPredefinedTableLine(def: {
+  name: string;
+  category?: string;
+  defaultColumns: Array<{
+    name: string;
+    isPrimaryKey?: boolean;
+    isUnique?: boolean;
+    isForeignKey?: boolean;
+    references?: { table: string; column: string };
+  }>;
+  defaultIndexes?: Array<{ name: string; columns: string; isUnique?: boolean }>;
+}): string {
+  const cols = def.defaultColumns
+    .map((c) => {
+      const flags: string[] = [];
+      if (c.isPrimaryKey) flags.push("PK");
+      if (c.isUnique) flags.push("UQ");
+      if (c.isForeignKey && c.references) {
+        flags.push(`FK->${c.references.table}.${c.references.column}`);
+      }
+      return flags.length > 0 ? `${c.name} (${flags.join(", ")})` : c.name;
+    })
+    .join(", ");
+  const idxs = (def.defaultIndexes || [])
+    .map((i) => `${i.name}(${i.columns}${i.isUnique ? ", unique" : ""})`)
+    .join(", ");
+  return `  - \`${def.name}\` [${def.category || "core"}]: ${cols}${idxs ? ` | Indexes: ${idxs}` : ""}`;
+}
+
+function buildPredefinedAuthAndBillingReference(): string {
+  const authLines = BETTER_AUTH_TABLE_DEFINITIONS.map((def) =>
+    formatPredefinedTableLine(def),
+  );
+  const billingLines = [
+    PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION,
+    PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION,
+  ].map((def) => formatPredefinedTableLine(def));
+
+  return `CANONICAL PREDEFINED TABLES (use these EXACT singular table names, columns, FKs, and indexes whenever Auth / Payments apply — NEVER invent \`users\`, \`sessions\`, \`organizations\`, \`org_members\`, \`password_hash\`, \`avatar_url\`, \`2fa_enabled\`, or \`organizations.owner_id\`):
+- BetterAuth v1.6 (core \`user\`, \`session\`, \`account\`, \`verification\` ALWAYS required; \`organization\`, \`member\`, \`invitation\` when orgs enabled; \`team\`, \`teamMember\` when teams enabled; \`jwks\` when \`jwt\`/\`bearer\` enabled [AuthNode default]; \`twoFactor\` when 2FA enabled; \`passkey\` when passkey enabled; \`rateLimit\` if DB-backed rate limit):
+${authLines.join("\n")}
+- Creem Payments (when paid/subscriptions apply, plus \`user.plan\` & \`user.creemCustomerId\`):
+${billingLines.join("\n")}`;
+}
+
+export function buildArchitecturePlanPrompt(params: {
+  activePhase: number;
+  req: RequirementsState;
+  priorPlan: ImplementationPlanState;
+  isRevision: boolean;
+  priorPhasesContext?: string;
+  canvasStateContext?: string;
+}): string {
+  const {
+    activePhase,
+    req,
+    priorPlan,
+    isRevision,
+    priorPhasesContext,
+    canvasStateContext,
+  } = params;
+
+  const priorContextBlock = priorPhasesContext?.trim()
+    ? `\nPrior Phases Baseline (already designed/built — build Phase ${activePhase} incrementally on top of this):\n${priorPhasesContext}`
+    : "";
+  const liveCanvasSnippet =
+    activePhase > 1 && canvasStateContext?.trim()
+      ? `\nExisting Live Canvas Topology (reuse existing DBs/services/webApp/auth IDs cleanly without recreating from scratch):\n${canvasStateContext.slice(0, 2200)}`
+      : "";
+  const incrementalDirective =
+    activePhase > 1
+      ? `This is **Phase ${activePhase}** (an iterative milestone on an existing project). Design ONLY the **incremental changes and additions** (new tables/columns, new routes/zones, Auth/Billing updates, Redis/Kafka/AI extensions, service endpoints, and rewiring) needed on top of the existing canvas and earlier phases.\n`
+      : "";
+
+  return `You are a senior software architect. ${
+    isRevision
+      ? `Revise the previously proposed Phase ${activePhase} implementation plan based on the user's latest feedback, keeping everything they did not object to.`
+      : `Propose an implementation plan for Phase ${activePhase} review.`
+  } ${incrementalDirective}This is a chat message a user will skim on their phone before approving — reply in plain markdown text only.
+
+Phase ${activePhase} Confirmed Requirements:
+Functional: ${req.functional.join("; ") || "none"}
+Non-Functional: ${req.nonFunctional.join("; ") || "none"}
+Assumptions: ${req.assumptions.join("; ") || "none"}${priorContextBlock}${liveCanvasSnippet}
+
+${isRevision ? `Previously Proposed Plan:\n${priorPlan.content}` : ""}
+
+SCALE THE ARCHITECTURE TO THE STATED REQUIREMENTS — this overrides any default instinct
+toward a "textbook" or "impressive" design:
+- Infer an approximate scale tier from the requirements (e.g. DAU/traffic figures, read/write
+  ratio, number of features). If no scale is given, assume small/MVP scale rather than defaulting
+  to enterprise-scale patterns.
+- For small scale (roughly hundreds to low tens-of-thousands of users, or whenever the
+  requirements don't call for independent scaling of separate concerns): prefer a single
+  monolithic service over microservices. Only split into multiple services if the
+  requirements name distinct domains that need to scale, deploy, or fail independently.
+- Only introduce container orchestration (Kubernetes) if the stated scale or requirements
+  explicitly justify it (e.g. multi-region, elastic autoscaling, many independently-scaled
+  services). Otherwise prefer a single container/VM/managed platform deployment.
+- Only introduce a caching layer (Redis, CDN edge cache, etc.) if the requirements name a
+  latency target or read volume that a plain database query wouldn't satisfy. Do not add
+  caching "just in case."
+- Only introduce message brokers/queues if the requirements involve asynchronous processing,
+  fan-out, or decoupled services. Do not add messaging infra for a simple synchronous CRUD flow.
+- If you are unsure whether a piece of infrastructure is justified by the requirements, leave
+  it out rather than including it for completeness.
+
+REQUIREMENTS-TO-DESIGN TRACEABILITY (CRITICAL — DO NOT SKIP DOMAIN LOGIC):
+- Auth/Billing tables are only the security foundation; the main design MUST fully model the app's actual product functionality.
+- Trace EVERY \`[Page /route | Name | ...]\` capability, \`[Client ...]\` capability, and \`[Webhook ...]\` event in Confirmed Requirements to:
+  1. Every **domain/application PostgreSQL table** (plus Redis structures / Object Storage / Vector collections if needed) required to persist and query that feature.
+  2. Every **backend API endpoint** (\`METHOD /path\`) required to power every page action, form submission, query/filter, external client capability, and inbound webhook handler.
+  3. Every **WebPage section & interactive action** showing which endpoint (\`action -> METHOD /path\`) and client state store it uses.
+
+FORMAT — this is as important as the content:
+- Target 650-1300 words total (hard cap 1650) so ALL domain tables (with full columns, PK, FKs, explicit indexes), page actions, and ALL required service endpoints fit without truncation.
+- Structure with clean \`##\` top-level section headings and \`###\` subheadings (never nest everything inside a single giant flat bullet list).
+- Use concise single-level bullet points under each \`###\` subheading so it is easy to scan in a narrow sidebar.
+- No "why not X / alternatives considered" discussion, no generic explanations of what a
+  pattern or technology is. State the choice, not the reasoning essay behind it.
+- Skip any section that isn't needed for these requirements entirely (e.g. no caching
+  section if nothing warrants a cache).
+- Name real, specific technologies (e.g. "PostgreSQL", "Kafka"), never vague terms like
+  "a suitable database".
+
+${buildPredefinedAuthAndBillingReference()}
+
+CONTENT — cover only what applies, mapped 1-to-1 to Dezign2App's 3 canvases using \`##\` headings:
+- \`## Architecture\`
+  - **Pattern**: monolith / microservices / event-driven / agentic
+  - **Security Posture**: public/unsecured vs protected/hybrid
+- \`## SchemaView (Data Storage & Auth Tables)\`
+  - Group stores cleanly with \`###\` subheadings:
+    - \`### PostgreSQL — App Tables\` (FIRST — REQUIRED for every app feature: list **every** domain/application table needed for all page functionalities, external clients, and webhooks, with key columns \`PK\`, \`FK->...\` referencing \`user.id\` / \`organization.id\` / parent domain tables, core fields, and \`| Indexes: ...\`, e.g. \`- \\\`messages\\\` (id PK, channelId FK->channel.id, userId FK->user.id, body, createdAt) | Indexes: idx_messages_channelId(channelId), idx_messages_channel_created(channelId, createdAt)\`).
+    - \`### PostgreSQL — Auth & Billing Tables\` (SECOND, only when Auth/Payments apply: list **every** applicable canonical BetterAuth v1.6 table \`user\`, \`session\`, \`account\`, \`verification\`, plus \`organization\`, \`member\`, \`invitation\`, \`team\`, \`teamMember\`, \`jwks\`, \`twoFactor\`, \`passkey\`, \`rateLimit\` as enabled, and Creem billing tables \`subscription\`, \`webhook_event\` using exact singular names and \`| Indexes: ...\`. Keep canonical BetterAuth/Creem lines compact—e.g. \`- \\\`session\\\` [auth] | Indexes: idx_session_token(token, unique), idx_session_userId(userId)\`—or list only custom domain columns added to \`user\` so word budget stays focused on App Tables).
+    - \`### Redis\` (only if caching/pub-sub applies: key patterns + TTL/data structures).
+  - EVERY domain/app table bullet MUST include its columns/fields in parentheses BEFORE \`| Indexes: ...\` and MUST end with explicit \`| Indexes: ...\` listing unique, FK, and query/sort indexes. NEVER omit app domain tables.
+  - Note LangGraph checkpointer tables if AI persistence is enabled.
+- \`## GraphView Cluster 1 — WebApp, Pages & Security\`
+  - \`### WebApp & Zones\`: \`webApp\` (WebAppNode, NOT ServiceNode, Next.js v16 port 3000), routing/security \`zones\` (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, \`payment-gated\`) + \`protectionMode\` (\`middleware\` or \`server-guard\`) + redirect targets (e.g. \`/login\`).
+  - \`### Pages & Client State\`: list EVERY route from requirements per zone (plus zone \`layout\`s), its UI sections and interactive actions mapped to endpoints (e.g. \`/orders\`: Orders Table -> \`GET /api/orders\`, Create Order Modal -> \`POST /api/orders\`), plus Zustand \`state_store\` and \`browser_storage\`.
+  - \`### Auth & Billing\` (when protected/paid): **BetterAuth v1.6** providers, global \`rbac\` roles, \`organization\` config, \`serviceAuthStrategy\`, redirect routing (\`signInPageUrl\`, \`signUpPageUrl\`, \`signInRedirectUrl\`, \`signUpRedirectUrl\`, \`signOutRedirectUrl\`, \`unauthorizedUrl\`, \`pricingUrl\`, \`callbackUrl\`), and **Creem** billing mode (\`better_auth_plugin\` vs \`standalone_sdk\`) + plans/credits.
+- \`## GraphView Clusters 2-4 — Services, Pipelines & Transforms\`
+  - One \`### <ServiceName>\` subheading per backend API \`service\` node (ServiceNode — Express/FastAPI/Go/headless Next.js API, distinct from \`webApp\`), tech stack, and **EVERY** \`METHOD /path\` endpoint needed to fulfill ALL page actions, external clients, and inbound webhooks (never omit endpoints for brevity — include \`requireAuth\`, role/org/ownership guards on \`:id\` routes, target DB tables/Redis/Storage refs, and reusable Transformers).
+- \`## Messaging & External APIs\` (only if needed): Kafka topics + event payloads; external 3rd-party HTTP API calls; inbound webhook verification/handlers and API-key/token endpoints for external clients.
+- \`## LangGraphStudioView\` (only if AI applies): multi-step \`graphSteps\` (LLM/router/tool nodes), \`customMiddlewareNodes\`, \`stateChannels\`, checkpointer (\`postgres\`/\`redis\`/\`memory\`), streaming mode (SSE/WS).
+
+CRITICAL: Do NOT include a deployment plan, hosting details, or infrastructure operations in the architecture plan. Focus strictly on software architecture (services, schemas, APIs, brokers).
+
+End with a single short line asking the user to approve or say what to change. Do not
+restate the requirements back to them.`;
+}

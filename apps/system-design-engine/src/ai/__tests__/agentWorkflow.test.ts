@@ -1,0 +1,1148 @@
+import { describe, expect, it, vi } from "vitest";
+import { AIMessage, AIMessageChunk, BaseMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
+import { ChatGroq } from "@langchain/groq";
+import type { SupportedChatModel } from "../llmFactory";
+
+vi.mock("../utils", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../utils")>();
+  return {
+    ...actual,
+    getConvexClient: vi.fn(() => ({
+      mutation: vi.fn(async () => null),
+    })),
+    fetchCanvasElements: vi.fn(async () => ({
+      rawNodes: [],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    })),
+  };
+});
+
+import {
+  auditCanvasInvariants,
+  createAgentNodes,
+  createRequirementsAndPlanNodes,
+} from "../agent/nodes";
+import { buildArchitecturePlanPrompt, buildIntentIdentifierPrompt, buildVerificationPrompt } from "../prompts";
+import { convexUpsertNode, formatCanvasState } from "../utils";
+import { invokeTextOnlyLLM, sanitizeMessages } from "../agent/utils";
+import {
+  afterTools,
+  routeAfterIntent,
+  routeAfterVerify,
+  shouldContinueFrontend,
+  shouldContinueReflect,
+} from "../agent/router";
+import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation } from "../state";
+
+function makeTestState(
+  overrides: Partial<typeof GraphAnnotation.State>,
+): typeof GraphAnnotation.State {
+  return {
+    messages: [],
+    projectId: "proj_1",
+    convexUrl: "https://mock.convex.cloud",
+    token: "tok_test",
+    viewportCenter: { x: 0, y: 0 },
+    intent: "CHAT",
+    canvasStateContext: "",
+    phase: 1,
+    priorPhasesContext: "",
+    toolCallCount: 0,
+    requirements: DEFAULT_REQUIREMENTS,
+    implementationPlan: DEFAULT_PLAN,
+    readyForRequirementsSync: false,
+    planDecision: "not_applicable",
+    activeBuilder: "",
+    frontendToolTurns: 0,
+    backendToolTurns: 0,
+    verifyRetries: 0,
+    verificationResult: {
+      passed: false,
+      canRetry: false,
+      missingItems: [],
+      auditWarnings: [],
+      summary: "",
+    },
+    ...overrides,
+  };
+}
+
+function createStubChatModel(): SupportedChatModel {
+  return new ChatGroq({ apiKey: "test-groq-key", model: "openai/gpt-oss-20b" });
+}
+
+function extractMessagesArray(input: unknown): BaseMessage[] {
+  if (Array.isArray(input)) {
+    return input.filter((item): item is BaseMessage => item instanceof BaseMessage);
+  }
+  return [];
+}
+
+describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
+  it("routes terse/rude web app requests to capability discovery even if dummy specs exist", async () => {
+    const invokedPrompts: string[] = [];
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      invokedPrompts.push(sys);
+      if (sys.includes("Analyze the user's latest message")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            intent: "CREATE_SYSTEM",
+            affectsRequirements: false,
+            readyForRequirementsSync: true,
+            planDecision: "not_applicable",
+          }),
+        });
+      }
+      return new AIMessageChunk({
+        content:
+          "1. Public/unsecured or Protected? 2. Public & private pages? 3. BetterAuth v1.6 options.",
+      });
+    });
+
+    const agentNodes = createAgentNodes(mockLlm);
+    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
+
+    // Simulate stale dummy fallback specs + vague/rude user messages
+    const baseState = makeTestState({
+      messages: [
+        new HumanMessage("hey create a web app"),
+        new HumanMessage("boss"),
+        new HumanMessage("you are dumb"),
+      ],
+      requirements: {
+        functional: ["Phase 1 architecture defined via approved design specification"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: { content: "", status: "none" },
+    });
+
+    const intentUpdate = await agentNodes.intentIdentifier(baseState, {});
+    expect(intentUpdate.readyForRequirementsSync).toBe(false);
+    expect(intentUpdate.requirements?.status).toBe("pending");
+
+    const mergedState = { ...baseState, ...intentUpdate };
+    expect(routeAfterIntent(mergedState)).toBe("requirementsAgent");
+
+    const reqRes = await reqNodes.requirementsAgent(mergedState, {});
+    expect(reqRes.messages).toHaveLength(1);
+    expect(String(reqRes.messages[0]?.content)).toContain("<!-- DISCOVERY_CARD -->");
+    const interviewPrompt = invokedPrompts[1] ?? "";
+    expect(interviewPrompt).toContain("Public / Unsecured");
+    expect(interviewPrompt).toContain("scale of the project");
+    expect(interviewPrompt).toContain("functionality of each page");
+    expect(interviewPrompt).toContain("BetterAuth (v1.6)");
+    expect(interviewPrompt).toContain("Global RBAC");
+    expect(interviewPrompt).toContain("Organizations");
+    expect(interviewPrompt).toContain("<!-- DISCOVERY_DRAFT -->");
+    expect(interviewPrompt).toContain("<!-- /DISCOVERY_DRAFT -->");
+    expect(interviewPrompt).toContain("STRICT ROUTE CONSISTENCY");
+
+    // Submitting Confirmed Design Input from the editable card routes to syncRequirements -> planAgent
+    const confirmUpdate = await agentNodes.intentIdentifier(
+      makeTestState({
+        ...mergedState,
+        messages: [
+          new HumanMessage("Confirmed Design Input:\nSecurity: Protected\nPages:\n- / | Home | public"),
+        ],
+        requirements: {
+          functional: [],
+          nonFunctional: [],
+          assumptions: [],
+          status: "confirmed",
+        },
+      }),
+      {},
+    );
+    expect(confirmUpdate.readyForRequirementsSync).toBe(true);
+    expect(confirmUpdate.requirements?.status).toBe("pending");
+    expect(routeAfterIntent({ ...mergedState, ...confirmUpdate })).toBe("syncRequirements");
+  });
+
+  it("closes reflectAgent cleanly without tool-calling directives when tool limit is reached", async () => {
+    let capturedSystemPrompt = "";
+    let capturedMessages: BaseMessage[] = [];
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => {
+      throw new Error("bindTools should not be called when allowMoreToolCalls is false");
+    });
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      capturedSystemPrompt = String(msgs[0]?.content ?? "");
+      capturedMessages = msgs;
+      return new AIMessageChunk({
+        content: "Built WebApp and pages cleanly. Ready for your review.",
+      });
+    });
+
+    const agentNodes = createAgentNodes(mockLlm);
+    const threeToolTurns = [
+      new HumanMessage("Build app"),
+      new AIMessage({ content: "", tool_calls: [{ id: "1", name: "t1", args: {} }] }),
+      new AIMessage({ content: "", tool_calls: [{ id: "2", name: "t2", args: {} }] }),
+      new AIMessage({ content: "", tool_calls: [{ id: "3", name: "t3", args: {} }] }),
+    ];
+
+    const res = await agentNodes.reflectAgent(
+      makeTestState({
+        messages: threeToolTurns,
+        implementationPlan: { content: "Plan", status: "schema_approved" },
+      }),
+      {},
+    );
+
+    expect(res.messages).toHaveLength(1);
+    expect(capturedSystemPrompt).toContain("Reply with plain markdown text only.");
+    expect(capturedSystemPrompt).not.toContain("CRITICAL: Execute real tool calls");
+    expect(
+      capturedMessages.some(
+        (m) => "tool_calls" in m && Array.isArray(m.tool_calls) && m.tool_calls.length > 0,
+      ),
+    ).toBe(false);
+    expect((res as { implementationPlan?: { status: string } }).implementationPlan).toBeUndefined();
+  });
+
+  it("audits dangling zone redirect routes and protected pages wired to public zones", () => {
+    const warnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "app_1",
+          type: "webApp",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "WebApp",
+            zones: [
+              { id: "public", handleId: "public-in", accessType: "public" },
+              {
+                id: "private",
+                handleId: "private-in",
+                accessType: "protected",
+                rule: { redirects: { unauthenticated: "/login" } },
+              },
+            ],
+          },
+        },
+        {
+          nodeId: "page_dash",
+          type: "webPage",
+          position: { x: 200, y: 0 },
+          data: {
+            label: "Dashboard",
+            route: "/dashboard",
+            accessType: "private",
+            requireAuth: true,
+          },
+        },
+      ],
+      rawEdges: [
+        {
+          edgeId: "e_bad",
+          source: "app_1",
+          target: "page_dash",
+          type: "connection",
+          sourceHandle: "public-in",
+          targetHandle: "page-in",
+        },
+      ],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+
+    expect(warnings.some((w) => w.includes('redirects to "/login"'))).toBe(true);
+    expect(warnings.some((w) => w.includes('wired to public zone "public"'))).toBe(true);
+  });
+
+  it("strips tool log noise and recovers from 400 Tool choice is none errors via invokeTextOnlyLLM", async () => {
+    const cleaned = sanitizeMessages([
+      new HumanMessage("create a web app"),
+      new AIMessage(
+        "*🔧 Tool used: `upsert_web_app`* created\nSorry, I encountered an error while designing the architecture: API request failed (500): Internal Server Error: 400 Tool choice is none, but model called a tool\nHere is what I need next.",
+      ),
+    ]);
+    expect(String(cleaned[1]?.content)).toBe("Here is what I need next.");
+
+    const fallbackLlm = createStubChatModel();
+    const boundInvokeSpy = vi.spyOn(fallbackLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: "",
+        tool_calls: [{ id: "call_1", name: "deliver_response", args: { content: "Recovered response" } }],
+      }),
+    );
+
+    const primaryLlm = createStubChatModel();
+    vi.spyOn(primaryLlm, "invoke").mockRejectedValue(
+      new Error("400 Tool choice is none, but model called a tool"),
+    );
+    vi.spyOn(primaryLlm, "bindTools").mockImplementation(() => fallbackLlm);
+
+    const result = await invokeTextOnlyLLM(primaryLlm, [new HumanMessage("hi")]);
+    expect(String(result.content)).toBe("Recovered response");
+    expect(boundInvokeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("audits BetterAuth RBAC, organization.enabled, and SchemaView tableMappings alignment", () => {
+    const warnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "auth_1",
+          type: "auth",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "BetterAuth",
+            rbac: { roles: [] },
+            organization: { enabled: false },
+            tableMappings: {},
+          },
+        },
+        {
+          nodeId: "app_1",
+          type: "webApp",
+          position: { x: 300, y: 0 },
+          data: {
+            label: "Portal",
+            authNodeId: "auth_1",
+            zones: [
+              { id: "public", handleId: "public-in", accessType: "public" },
+              { id: "roles", handleId: "roles-in", accessType: "protected" },
+              { id: "org", handleId: "org-in", accessType: "protected" },
+            ],
+          },
+        },
+        {
+          nodeId: "page_admin",
+          type: "webPage",
+          position: { x: 600, y: 0 },
+          data: { label: "Admin", route: "/admin", accessType: "role-gated", requireAuth: true },
+        },
+        {
+          nodeId: "page_org",
+          type: "webPage",
+          position: { x: 600, y: 120 },
+          data: { label: "Org", route: "/org", accessType: "org-gated", requireAuth: true },
+        },
+      ],
+      rawEdges: [
+        { edgeId: "e1", source: "auth_1", target: "app_1", type: "identity-connection", sourceHandle: "auth-out", targetHandle: "auth-in" },
+        { edgeId: "e2", source: "app_1", target: "page_admin", type: "connection", sourceHandle: "roles-in", targetHandle: "page-in" },
+        { edgeId: "e3", source: "app_1", target: "page_org", type: "connection", sourceHandle: "org-in", targetHandle: "page-in" },
+      ],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+
+    expect(warnings.some((w) => w.includes("rbac.roles"))).toBe(true);
+    expect(warnings.some((w) => w.includes("organization.enabled"))).toBe(true);
+    expect(warnings.some((w) => w.includes("tableMappings.userEntityId"))).toBe(true);
+  });
+
+  it("forces fresh chat build requests to editable Discovery Card even when prior chat left confirmed specs & proposed plan", async () => {
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Analyze the user's latest message")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            intent: "CREATE_SYSTEM",
+            affectsRequirements: false,
+            readyForRequirementsSync: true,
+            planDecision: "not_applicable",
+          }),
+        });
+      }
+      return new AIMessageChunk({
+        content: "1. Public or Protected? 2. Pages? 3. BetterAuth v1.6 options.",
+      });
+    });
+
+    const agentNodes = createAgentNodes(mockLlm);
+    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
+
+    const freshChatState = makeTestState({
+      messages: [new HumanMessage("help me build a simple chat app")],
+      requirements: {
+        functional: ["[Page /tasks | Tasks | private] Manage tasks"],
+        nonFunctional: ["BetterAuth email/password"],
+        assumptions: ["MVP scale"],
+        status: "confirmed",
+      },
+      implementationPlan: {
+        content: "## Previous Proposed Plan",
+        status: "proposed",
+      },
+    });
+
+    const intentUpdate = await agentNodes.intentIdentifier(freshChatState, {});
+    expect(intentUpdate.readyForRequirementsSync).toBe(false);
+    expect(intentUpdate.requirements?.status).toBe("pending");
+    expect(intentUpdate.requirements?.functional).toEqual([]);
+    expect(intentUpdate.implementationPlan?.status).toBe("none");
+
+    const mergedState = { ...freshChatState, ...intentUpdate };
+    expect(routeAfterIntent(mergedState)).toBe("requirementsAgent");
+
+    const reqRes = await reqNodes.requirementsAgent(mergedState, {});
+    expect(String(reqRes.messages[0]?.content)).toContain("<!-- DISCOVERY_CARD -->");
+  });
+
+  it("emits DESIGN_SPEC_CARD marker from planAgent and routes edited/approved design specs to canvasAgent", async () => {
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Analyze the user's latest message")) {
+        // Simulate LLM mistakenly returning CHAT + affectsRequirements: true on a long spec submission
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            intent: "CHAT",
+            affectsRequirements: true,
+            readyForRequirementsSync: false,
+            planDecision: "not_applicable",
+          }),
+        });
+      }
+      return new AIMessageChunk({
+        content:
+          "## Architecture\n- Monolith (Next.js + Express)\n\n## SchemaView\n- PostgreSQL: users, tasks",
+      });
+    });
+
+    const agentNodes = createAgentNodes(mockLlm);
+    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
+
+    // 1. planAgent emits <!-- DESIGN_SPEC_CARD --> in message while keeping implementationPlan.content clean
+    const planRes = await reqNodes.planAgent(
+      makeTestState({
+        messages: [new HumanMessage("Confirmed Design Input:\nSecurity: Public")],
+        requirements: {
+          functional: ["[Page / | Home | public] Landing"],
+          nonFunctional: [],
+          assumptions: [],
+          status: "confirmed",
+        },
+      }),
+      {},
+    );
+    expect(String(planRes.messages[0]?.content)).toContain("<!-- DESIGN_SPEC_CARD -->");
+    expect(planRes.implementationPlan?.status).toBe("proposed");
+    expect(planRes.implementationPlan?.content).not.toContain("<!-- DESIGN_SPEC_CARD -->");
+
+    // 2. Submitting an edited design spec containing words like "delete" / "change" approves and routes to approvePlan
+    const editedSpecState = makeTestState({
+      messages: [
+        new AIMessage("<!-- DESIGN_SPEC_CARD -->\n## Architecture\n- Monolith"),
+        new HumanMessage(
+          "Confirmed Design Spec:\n## Architecture\n- Monolith\n## Services\n- DELETE /api/tasks/:id\n- POST /api/change-password",
+        ),
+      ],
+      requirements: {
+        functional: ["Phase 1 architecture defined via approved design specification"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: {
+        content: "## Architecture\n- Monolith",
+        status: "proposed",
+      },
+    });
+    const confirmUpdate = await agentNodes.intentIdentifier(editedSpecState, {});
+    expect(confirmUpdate.planDecision).toBe("approve");
+    expect(confirmUpdate.implementationPlan?.content).toContain("DELETE /api/tasks/:id");
+    expect(routeAfterIntent({ ...editedSpecState, ...confirmUpdate })).toBe("approvePlan");
+
+    // 3. Stage 1 execution command after UI persisted status: "approved" with dummy specs does NOT reset to Discovery
+    const stage1ExecState = makeTestState({
+      messages: [
+        new AIMessage("<!-- CONFIRMED_DESIGN_SPEC -->\n## Architecture\n- Monolith"),
+        new HumanMessage(
+          "Approve design and execute Stage 1: build SchemaView databases, entity tables, Redis structures, and shared Types nodes.",
+        ),
+      ],
+      requirements: {
+        functional: ["Phase 1 architecture defined via approved design specification"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: {
+        content: "## Architecture\n- Monolith",
+        status: "approved",
+      },
+    });
+    const stage1Update = await agentNodes.intentIdentifier(stage1ExecState, {});
+    expect(stage1Update.requirements).toBeUndefined();
+    expect(stage1Update.implementationPlan).toBeUndefined();
+    expect(routeAfterIntent({ ...stage1ExecState, ...stage1Update })).toBe("schemaBuilder");
+
+    // 4. reflectAgent hands off via shouldContinueReflect -> verifyAgent, which emits <!-- STAGE_APPROVAL_CARD --> at schema_built, and "Revise current stage:" routes back to schemaBuilder
+    const reflectRes = await agentNodes.reflectAgent(
+      makeTestState({
+        messages: [
+          new HumanMessage("Approve design and execute Stage 1"),
+          new AIMessage({ content: "", tool_calls: [{ id: "1", name: "t1", args: {} }] }),
+          new AIMessage({ content: "", tool_calls: [{ id: "2", name: "t2", args: {} }] }),
+          new AIMessage({ content: "", tool_calls: [{ id: "3", name: "t3", args: {} }] }),
+        ],
+        implementationPlan: { content: "Plan", status: "approved" },
+      }),
+      {},
+    );
+    expect((reflectRes as { implementationPlan?: { status: string } }).implementationPlan).toBeUndefined();
+    expect(
+      shouldContinueReflect(
+        makeTestState({
+          messages: reflectRes.messages,
+        }),
+      ),
+    ).toBe("verifyAgent");
+
+    const verifyPassLlm = createStubChatModel();
+    vi.spyOn(verifyPassLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          passed: true,
+          missingItems: [],
+          summary: "SchemaView tables verified against Stage 1.",
+        }),
+      }),
+    );
+    const verifyPassNodes = createAgentNodes(verifyPassLlm);
+    const verifyRes = await verifyPassNodes.verifyAgent(
+      makeTestState({
+        messages: [new HumanMessage("Approve design and execute Stage 1")],
+        implementationPlan: { content: "Plan", status: "approved" },
+      }),
+      {},
+    );
+    expect(verifyRes.implementationPlan?.status).toBe("schema_built");
+    expect(verifyRes.verificationResult.passed).toBe(true);
+    expect(String(verifyRes.messages[0]?.content)).toContain("<!-- STAGE_APPROVAL_CARD -->");
+    expect(routeAfterVerify(makeTestState(verifyRes))).toBe("__end__");
+
+    const reviseStageState = makeTestState({
+      messages: [
+        new AIMessage("<!-- STAGE_APPROVAL_CARD -->\nSchemaView built."),
+        new HumanMessage("Revise current stage:\nAdd created_at index to tasks table"),
+      ],
+      requirements: {
+        functional: ["[Page / | Home | public] Landing"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: {
+        content: "## SchemaView\n- PostgreSQL",
+        status: "schema_built",
+      },
+    });
+    const reviseStageUpdate = await agentNodes.intentIdentifier(reviseStageState, {});
+    expect(reviseStageUpdate.planDecision).toBe("revise");
+    expect(routeAfterIntent({ ...reviseStageState, ...reviseStageUpdate })).toBe("schemaBuilder");
+
+    // 5. Stage 2 (schema_approved) chains frontendAuthBuilder -> backendBuilder -> reflectAgent
+    const stage2State = makeTestState({
+      intent: "EDIT_SYSTEM",
+      requirements: {
+        functional: ["[Page / | Home | public] Landing"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: {
+        content: "## GraphView",
+        status: "schema_approved",
+      },
+    });
+    expect(routeAfterIntent(stage2State)).toBe("frontendAuthBuilder");
+    expect(
+      shouldContinueFrontend({
+        ...stage2State,
+        messages: [new AIMessage({ content: "", tool_calls: [{ id: "1", name: "configure_auth", args: {} }] })],
+      }),
+    ).toBe("tools");
+    expect(
+      shouldContinueFrontend({
+        ...stage2State,
+        messages: [new AIMessage("Cluster 1 already built")],
+      }),
+    ).toBe("backendBuilder");
+    expect(afterTools({ ...stage2State, activeBuilder: "frontendAuthBuilder" })).toBe("backendBuilder");
+    expect(afterTools({ ...stage2State, activeBuilder: "backendBuilder" })).toBe("reflectAgent");
+    expect(
+      routeAfterIntent({
+        ...stage2State,
+        implementationPlan: { content: "## GraphView", status: "nodes_approved" },
+      }),
+    ).toBe("wiringBuilder");
+  });
+
+  it("verifyAgent compares user request vs canvas implementation and loops back on gaps until retries exhaust", async () => {
+    const failingLlm = createStubChatModel();
+    vi.spyOn(failingLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          passed: false,
+          missingItems: ["Missing WebPage /billing requested by user"],
+          summary: "The /billing page requested by the user is not on the canvas.",
+        }),
+      }),
+    );
+
+    const nodes = createAgentNodes(failingLlm);
+
+    // First failure -> canRetry = true, does not advance status, routes back to canvasAgent
+    const firstFail = await nodes.verifyAgent(
+      makeTestState({
+        messages: [new HumanMessage("Add a /billing page with Stripe checkout")],
+        implementationPlan: { content: "## GraphView", status: "schema_approved" },
+        verifyRetries: 0,
+      }),
+      {},
+    );
+    expect(firstFail.verificationResult.passed).toBe(false);
+    expect(firstFail.verificationResult.canRetry).toBe(true);
+    expect(firstFail.verifyRetries).toBe(1);
+    expect(firstFail.messages).toHaveLength(0);
+    expect((firstFail as { implementationPlan?: unknown }).implementationPlan).toBeUndefined();
+    expect(
+      routeAfterVerify(
+        makeTestState({
+          implementationPlan: { content: "## GraphView", status: "schema_approved" },
+          verificationResult: firstFail.verificationResult,
+          verifyRetries: 1,
+        }),
+      ),
+    ).toBe("canvasAgent");
+
+    // Exhausted retries -> canRetry = false, emits gap report, does not advance status, ends
+    const exhaustedFail = await nodes.verifyAgent(
+      makeTestState({
+        messages: [new HumanMessage("Add a /billing page with Stripe checkout")],
+        implementationPlan: { content: "## GraphView", status: "schema_approved" },
+        verifyRetries: 2,
+      }),
+      {},
+    );
+    expect(exhaustedFail.verificationResult.passed).toBe(false);
+    expect(exhaustedFail.verificationResult.canRetry).toBe(false);
+    expect((exhaustedFail as { implementationPlan?: unknown }).implementationPlan).toBeUndefined();
+    expect(String(exhaustedFail.messages[0]?.content)).toContain("Missing WebPage /billing requested by user");
+    expect(String(exhaustedFail.messages[0]?.content)).not.toContain("<!-- STAGE_APPROVAL_CARD -->");
+    expect(
+      routeAfterVerify(
+        makeTestState({
+          implementationPlan: { content: "## GraphView", status: "schema_approved" },
+          verificationResult: exhaustedFail.verificationResult,
+          verifyRetries: 2,
+        }),
+      ),
+    ).toBe("__end__");
+  });
+
+  it("audits ServiceNodes masquerading as WebApps and WebPages missing a WebApp node", () => {
+    const warnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "service_bad",
+          type: "service",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "webApp",
+            description: "Next.js v16 web application with public and private zones",
+            techStack: "nextjs",
+            techVersion: "16.x",
+            port: "3000",
+          },
+        },
+        {
+          nodeId: "service_ok",
+          type: "service",
+          position: { x: 0, y: 200 },
+          data: {
+            label: "Orders API",
+            description: "Backend API endpoints for orders",
+            techStack: "nextjs",
+            techVersion: "16.x",
+            port: "3001",
+          },
+        },
+        {
+          nodeId: "page_home",
+          type: "webPage",
+          position: { x: 300, y: 0 },
+          data: { label: "Home", route: "/" },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+
+    expect(warnings.some((w) => w.includes('Service node "service_bad"') && w.includes("misconfigured WebApp"))).toBe(true);
+    expect(warnings.some((w) => w.includes("service_ok"))).toBe(false);
+    expect(warnings.some((w) => w.includes("no `webApp` node"))).toBe(true);
+  });
+
+  it("includes canonical BetterAuth/Creem tables and explicit per-table index rules in design spec prompt and canvas formatter", () => {
+    const prompt = buildArchitecturePlanPrompt({
+      activePhase: 1,
+      req: {
+        functional: ["[Page /channels | Channels | org-gated: owner, admin, member] Chat"],
+        nonFunctional: ["BetterAuth v1.6 with twoFactor and organizations", "Creem subscriptions"],
+        assumptions: [],
+        status: "confirmed",
+      },
+      priorPlan: DEFAULT_PLAN,
+      isRevision: false,
+    });
+
+    for (const table of [
+      "`user`",
+      "`session`",
+      "`account`",
+      "`verification`",
+      "`organization`",
+      "`member`",
+      "`invitation`",
+      "`jwks`",
+      "`twoFactor`",
+      "`subscription`",
+      "`webhook_event`",
+    ]) {
+      expect(prompt).toContain(table);
+    }
+    expect(prompt).toContain("| Indexes:");
+    expect(prompt).toContain("idx_account_provider_account");
+    expect(prompt).toContain("idx_member_org_user");
+
+    const formatted = formatCanvasState({
+      nodes: [
+        {
+          nodeId: "ent_1",
+          type: "entity",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "member",
+            tableName: "member",
+            databaseId: "db_1",
+            dbType: "relational",
+            columns: [
+              { name: "id", type: "UUID", isPrimaryKey: true },
+              { name: "organizationId", type: "UUID", isForeignKey: true, references: { table: "organization", column: "id" } },
+              { name: "userId", type: "UUID", isForeignKey: true, references: { table: "user", column: "id" } },
+            ],
+            indexes: [
+              { name: "idx_member_org_user", columns: "organizationId, userId", isUnique: true },
+            ],
+          },
+        },
+      ],
+    });
+    expect(formatted).toContain("FK->organization.id");
+    expect(formatted).toContain("FK->user.id");
+    expect(formatted).toContain("indexes=[idx_member_org_user(organizationId, userId,unique)]");
+  });
+
+  it("preserves confirmed requirements and routes to planAgent when proposing design plan from confirmed requirements (even in a fresh chat)", async () => {
+    const confirmedRequirements = {
+      functional: [
+        "[Page / | Landing | public] Product overview and CTA",
+        "[Page /channels | Channels | private] Real-time messaging and voice channels",
+      ],
+      nonFunctional: [
+        "Scale: ~1k DAU (MVP), Realtime Updates (<1s)",
+        "Security: Protected / Hybrid (BetterAuth v1.6, middleware)",
+      ],
+      assumptions: ["Email/Password auth"],
+      status: "confirmed" as const,
+    };
+
+    const freshPrompt = buildIntentIdentifierPrompt({
+      hasPriorAssistantTurns: false,
+      existing: confirmedRequirements,
+      plan: DEFAULT_PLAN,
+      conversationContext:
+        "HUMAN: Propose the complete architecture design plan from our confirmed requirements.",
+    });
+    expect(freshPrompt).toContain("Requirements are already confirmed");
+    expect(freshPrompt).toContain('"affectsRequirements": false');
+
+    const capturedPlanSystemPrompts: string[] = [];
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Analyze the user's latest message")) {
+        // Even if the LLM mistakenly returns affectsRequirements: true, deterministic guard must protect confirmed specs
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            intent: "CREATE_SYSTEM",
+            affectsRequirements: true,
+            readyForRequirementsSync: false,
+            planDecision: "not_applicable",
+          }),
+        });
+      }
+      capturedPlanSystemPrompts.push(sys);
+      return new AIMessageChunk({
+        content: "## Architecture\n- Monolith (Next.js + Express)",
+      });
+    });
+
+    const agentNodes = createAgentNodes(mockLlm);
+    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
+
+    // 1. Fresh chat "Generate Design Plan" trigger from Chat/Design view
+    const freshChatTriggerState = makeTestState({
+      messages: [
+        new HumanMessage(
+          "Propose the complete architecture design plan from our confirmed requirements.",
+        ),
+      ],
+      requirements: confirmedRequirements,
+      implementationPlan: { content: "", status: "none" },
+    });
+    const freshTriggerUpdate = await agentNodes.intentIdentifier(freshChatTriggerState, {});
+    expect(freshTriggerUpdate.requirements).toBeUndefined();
+    expect(freshTriggerUpdate.readyForRequirementsSync).toBe(false);
+    const freshTriggerMerged = { ...freshChatTriggerState, ...freshTriggerUpdate };
+    expect(routeAfterIntent(freshTriggerMerged)).toBe("planAgent");
+
+    const planRes = await reqNodes.planAgent(freshTriggerMerged, {});
+    expect(String(planRes.messages[0]?.content)).toContain("<!-- DESIGN_SPEC_CARD -->");
+    expect(capturedPlanSystemPrompts[0]).toContain("[Page /channels | Channels | private]");
+
+    // 2. Fresh chat "Confirm & Generate Design" trigger from 1. Specs tab
+    const confirmSpecsTriggerState = makeTestState({
+      messages: [
+        new HumanMessage(
+          "Requirements are confirmed. Propose the complete system architecture design in 2. Design (Databases & Schemas, Auth/Organizations & Billing, WebApp & WebPages, Backend Services, Caching, Storage, Brokers, AI Agents) scaled to the Non-Functional scale targets.\n\nPhase 1 Functionalities:\n- [Page /channels | Channels | private] Real-time messaging",
+        ),
+      ],
+      requirements: confirmedRequirements,
+      implementationPlan: { content: "", status: "none" },
+    });
+    const confirmSpecsUpdate = await agentNodes.intentIdentifier(confirmSpecsTriggerState, {});
+    expect(confirmSpecsUpdate.requirements).toBeUndefined();
+    expect(confirmSpecsUpdate.readyForRequirementsSync).toBe(false);
+    expect(routeAfterIntent({ ...confirmSpecsTriggerState, ...confirmSpecsUpdate })).toBe(
+      "planAgent",
+    );
+
+    // 3. Existing chat with prior assistant turns
+    const existingChatTriggerState = makeTestState({
+      messages: [
+        new AIMessage("Let me know when your requirements are ready."),
+        new HumanMessage(
+          "Propose the complete architecture design plan from our confirmed requirements.",
+        ),
+      ],
+      requirements: confirmedRequirements,
+      implementationPlan: { content: "", status: "none" },
+    });
+    const existingTriggerUpdate = await agentNodes.intentIdentifier(
+      existingChatTriggerState,
+      {},
+    );
+    expect(existingTriggerUpdate.requirements).toBeUndefined();
+    expect(routeAfterIntent({ ...existingChatTriggerState, ...existingTriggerUpdate })).toBe(
+      "planAgent",
+    );
+
+    // 4. Natural-language "Generate design plan" in a fresh chat when requirements are confirmed & plan is none
+    const naturalTriggerState = makeTestState({
+      messages: [new HumanMessage("Generate the design plan")],
+      requirements: confirmedRequirements,
+      implementationPlan: { content: "", status: "none" },
+    });
+    const naturalUpdate = await agentNodes.intentIdentifier(naturalTriggerState, {});
+    expect(naturalUpdate.requirements).toBeUndefined();
+    expect(routeAfterIntent({ ...naturalTriggerState, ...naturalUpdate })).toBe("planAgent");
+
+    // 5. Draft specs (status: "pending") in a fresh chat are preserved rather than wiped to []
+    const draftSpecsState = makeTestState({
+      messages: [new HumanMessage("add voice channels")],
+      requirements: {
+        ...confirmedRequirements,
+        status: "pending",
+      },
+      implementationPlan: { content: "", status: "none" },
+    });
+    const draftUpdate = await agentNodes.intentIdentifier(draftSpecsState, {});
+    expect(draftUpdate.requirements?.functional).toEqual(confirmedRequirements.functional);
+    expect(draftUpdate.requirements?.nonFunctional).toEqual(
+      confirmedRequirements.nonFunctional,
+    );
+  });
+
+  it("recovers automatically in schemaBuilder when Groq returns 400 Failed to parse tool call arguments as JSON", async () => {
+    let attempts = 0;
+    const capturedPrompts: string[] = [];
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      attempts += 1;
+      const msgs = extractMessagesArray(input);
+      capturedPrompts.push(msgs.map((m) => String(m.content)).join("\n---\n"));
+      if (attempts <= 2) {
+        throw new Error("400 Failed to parse tool call arguments as JSON");
+      }
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "call_ok",
+            name: "upsert_database_and_entity",
+            args: { dbEngine: "postgres", entities: [{ label: "user", columns: [] }] },
+          },
+        ],
+      });
+    });
+
+    const agentNodes = createAgentNodes(mockLlm);
+    const res = await agentNodes.schemaBuilder(
+      makeTestState({
+        messages: [new HumanMessage("Approve design and execute Stage 1")],
+        implementationPlan: { content: "## SchemaView\n- user", status: "approved" },
+      }),
+      {},
+    );
+
+    expect(attempts).toBe(3);
+    expect(capturedPrompts[1]).toContain("IMPORTANT RECOVERY");
+    expect(capturedPrompts[2]).toContain("IMPORTANT RECOVERY");
+    expect(res.activeBuilder).toBe("schemaBuilder");
+    expect(res.messages).toHaveLength(1);
+    const firstMsg = res.messages[0] as AIMessage;
+    expect(firstMsg.tool_calls?.[0]?.name).toBe("upsert_database_and_entity");
+  });
+
+  it("enforces full requirement-to-table/endpoint traceability in plan and verification prompts", () => {
+    const planPrompt = buildArchitecturePlanPrompt({
+      activePhase: 1,
+      req: {
+        functional: [
+          "[Page /feed | Feed | private] View followed posts, like and comment on posts",
+          "[Page /projects | Projects | org-gated: owner, admin] Create and archive team projects",
+        ],
+        nonFunctional: ["Protected / Hybrid", "BetterAuth: Email/Password", "Organizations / Multi-Tenant"],
+        assumptions: [],
+        status: "confirmed",
+      },
+      priorPlan: DEFAULT_PLAN,
+      isRevision: false,
+    });
+
+    expect(planPrompt).toContain("REQUIREMENTS-TO-DESIGN TRACEABILITY");
+    expect(planPrompt).toContain("PostgreSQL — App Tables");
+    expect(planPrompt).not.toContain("2-4 representative");
+
+    const stage1Verify = buildVerificationPrompt({
+      latestUserMessage: "Execute Stage 1",
+      functionalRequirements: ["[Page /projects | Projects | private] Create and archive projects"],
+      nonFunctionalRequirements: ["Protected / Hybrid"],
+      assumptions: [],
+      planStatus: "approved",
+      approvedPlanContent: "## SchemaView",
+      currentCanvasState: "",
+      recentToolOutput: "",
+      auditWarnings: [],
+    });
+    expect(stage1Verify).toContain("Fail if only auth/billing tables were created");
+
+    const stage2Verify = buildVerificationPrompt({
+      latestUserMessage: "Execute Stage 2",
+      functionalRequirements: ["[Page /projects | Projects | private] Create and archive projects"],
+      nonFunctionalRequirements: ["Protected / Hybrid"],
+      assumptions: [],
+      planStatus: "schema_approved",
+      approvedPlanContent: "## GraphView",
+      currentCanvasState: "",
+      recentToolOutput: "",
+      auditWarnings: [],
+    });
+    expect(stage2Verify).toContain("sections` with `actions`");
+    expect(stage2Verify).toContain("not just `/health`");
+  });
+
+  it("loops frontendAuthBuilder for page sections and backendBuilder across service->endpoint->db_ref without starving reflectAgent", async () => {
+    // 1. frontendAuthBuilder loops once after design_web_app_and_pages to populate upsert_web_page_section
+    const afterWebAppCreate = afterTools(
+      makeTestState({
+        activeBuilder: "frontendAuthBuilder",
+        frontendToolTurns: 1,
+        messages: [
+          new HumanMessage("Execute Stage 2"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "c1", name: "design_web_app_and_pages", args: {} }],
+          }),
+          new ToolMessage({ content: '{"ok":true}', tool_call_id: "c1" }),
+        ],
+      }),
+    );
+    expect(afterWebAppCreate).toBe("frontendAuthBuilder");
+
+    const afterSectionsPopulated = afterTools(
+      makeTestState({
+        activeBuilder: "frontendAuthBuilder",
+        frontendToolTurns: 2,
+        messages: [
+          new HumanMessage("Execute Stage 2"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "c2", name: "upsert_web_page_section", args: {} }],
+          }),
+          new ToolMessage({ content: '{"ok":true}', tool_call_id: "c2" }),
+        ],
+      }),
+    );
+    expect(afterSectionsPopulated).toBe("backendBuilder");
+
+    // 2. backendBuilder loops across upsert_service -> upsert_service_endpoint -> upsert_db_ref
+    const afterServiceCreate = afterTools(
+      makeTestState({
+        activeBuilder: "backendBuilder",
+        backendToolTurns: 1,
+        messages: [
+          new HumanMessage("Execute Stage 2"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "b1", name: "upsert_service", args: {} }],
+          }),
+          new ToolMessage({ content: '{"ok":true}', tool_call_id: "b1" }),
+        ],
+      }),
+    );
+    expect(afterServiceCreate).toBe("backendBuilder");
+
+    const afterEndpointsCreate = afterTools(
+      makeTestState({
+        activeBuilder: "backendBuilder",
+        backendToolTurns: 2,
+        messages: [
+          new HumanMessage("Execute Stage 2"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "b2", name: "upsert_service_endpoint", args: {} }],
+          }),
+          new ToolMessage({ content: '{"ok":true}', tool_call_id: "b2" }),
+        ],
+      }),
+    );
+    expect(afterEndpointsCreate).toBe("backendBuilder");
+
+    const afterRefsCreate = afterTools(
+      makeTestState({
+        activeBuilder: "backendBuilder",
+        backendToolTurns: 3,
+        messages: [
+          new HumanMessage("Execute Stage 2"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "b3", name: "upsert_db_ref", args: {} }],
+          }),
+          new ToolMessage({ content: '{"ok":true}', tool_call_id: "b3" }),
+        ],
+      }),
+    );
+    expect(afterRefsCreate).toBe("reflectAgent");
+
+    // 3. reflectAgent still gets tool-calling turns even after frontendToolTurns + backendToolTurns >= 3
+    let bindToolsCalled = false;
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => {
+      bindToolsCalled = true;
+      return mockLlm;
+    });
+    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({ content: "All Stage 2 nodes and sections verified." }),
+    );
+
+    const agentNodes = createAgentNodes(mockLlm);
+    await agentNodes.reflectAgent(
+      makeTestState({
+        frontendToolTurns: 2,
+        backendToolTurns: 2,
+        implementationPlan: { content: "Plan", status: "schema_approved" },
+        messages: [
+          new HumanMessage("Execute Stage 2"),
+          new AIMessage({ content: "", tool_calls: [{ id: "f1", name: "design_web_app_and_pages", args: {} }] }),
+          new AIMessage({ content: "", tool_calls: [{ id: "f2", name: "upsert_web_page_section", args: {} }] }),
+          new AIMessage({ content: "", tool_calls: [{ id: "b1", name: "upsert_service", args: {} }] }),
+          new AIMessage({ content: "", tool_calls: [{ id: "b2", name: "upsert_service_endpoint", args: {} }] }),
+        ],
+      }),
+      {},
+    );
+    expect(bindToolsCalled).toBe(true);
+  });
+
+  it("deterministically pre-provisions BetterAuth SchemaView tables in Stage 1 schemaBuilder before LLM domain table calls", async () => {
+    const upsertedNodes: Array<{ nodeId: string; type: string; data: Record<string, unknown> }> = [];
+    const mockUtils = await import("../utils");
+    vi.spyOn(mockUtils, "convexUpsertNode").mockImplementation(
+      async (_convex, _projectId, nodeId, type, _pos, data) => {
+        upsertedNodes.push({ nodeId, type, data });
+      },
+    );
+    vi.spyOn(mockUtils, "convexUpsertEdge").mockImplementation(async () => {});
+
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "call_domain",
+            name: "upsert_database_and_entity",
+            args: { dbEngine: "postgres", entities: [{ label: "projects", columns: [] }] },
+          },
+        ],
+      }),
+    );
+
+    const agentNodes = createAgentNodes(mockLlm);
+    await agentNodes.schemaBuilder(
+      makeTestState({
+        messages: [new HumanMessage("Approve design and execute Stage 1")],
+        requirements: {
+          functional: ["[Page /projects | Projects | org-gated: owner] Manage projects"],
+          nonFunctional: ["Protected / Hybrid", "BetterAuth: Email/Password", "Organizations / Multi-Tenant"],
+          assumptions: [],
+          status: "confirmed",
+        },
+        implementationPlan: { content: "## SchemaView\n- projects", status: "approved" },
+      }),
+      {},
+    );
+
+    const entityTables = upsertedNodes
+      .filter((n) => n.type === "entity")
+      .map((n) => String(n.data.tableName || n.data.label));
+    expect(entityTables).toEqual(
+      expect.arrayContaining(["user", "session", "account", "verification", "organization", "member", "invitation"]),
+    );
+    void convexUpsertNode;
+  });
+});
