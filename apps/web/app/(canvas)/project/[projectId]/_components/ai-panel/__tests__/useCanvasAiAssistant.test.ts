@@ -46,10 +46,13 @@ import {
 } from "../requirementsUtils";
 import {
   enforceCanonicalAuthSchemaInMarkdown,
+  enforceCanonicalSystemSchemaInMarkdown,
+  ensureCanonicalLangGraphSchemaInMarkdown,
   mergeSchemaBodyAfterEditing,
   parseDesignDoc,
   parseSchemaSection,
   schemaSectionHasLockedAuthTables,
+  schemaSectionHasLockedSystemTables,
   serializeDesignDoc,
   splitSchemaBodyForEditing,
 } from "../designDocUtils";
@@ -1175,5 +1178,68 @@ describe("designDocUtils fixed BetterAuth schema protection", () => {
     expect(enforced).toContain("- **`user`** [auth] | Indexes: idx_user_email(email, unique)");
     expect(enforced).toContain("- **`session`** [auth] | Indexes: idx_session_userId(userId), idx_session_token(token, unique)");
     expect(enforced).not.toContain("idx_user_username");
+  });
+
+  it("auto-populates, splits, merges, and protects canonical LangGraph checkpointer DB schema config just like BetterAuth", () => {
+    const designWithLangGraphOnly = [
+      "## Architecture",
+      "- **Pattern**: Agentic monolith",
+      "",
+      "## SchemaView (Data Storage & Auth Tables)",
+      "",
+      "### PostgreSQL — App Tables",
+      "- `conversations` (id PK, userId FK->user.id, title) | Indexes: idx_conversations_userId(userId)",
+      "",
+      "## LangGraphStudioView",
+      "- AI Agent (`SupportCopilot`) with `postgres` checkpointer",
+    ].join("\n");
+
+    const ensured = ensureCanonicalLangGraphSchemaInMarkdown(designWithLangGraphOnly);
+    expect(ensured.addedTables).toEqual([
+      "checkpoints",
+      "checkpoint_blobs",
+      "checkpoint_writes",
+      "checkpoint_migrations",
+    ]);
+    expect(ensured.markdown).toContain("### PostgreSQL — LangGraph Checkpointer Tables");
+    expect(ensured.markdown).toContain("- **`checkpoints`** [langgraph]");
+
+    const parsed = parseDesignDoc(ensured.markdown);
+    const schemaSec = parsed.sections.find((s) => s.category === "schema")!;
+    expect(schemaSectionHasLockedSystemTables(schemaSec.body)).toBe(true);
+
+    const groups = parseSchemaSection(schemaSec.body);
+    const lgGroup = groups.find((g) => /langgraph/i.test(g.title))!;
+    expect(lgGroup).toBeDefined();
+    expect(lgGroup.tables.map((t) => t.name)).toEqual([
+      "checkpoints",
+      "checkpoint_blobs",
+      "checkpoint_writes",
+      "checkpoint_migrations",
+    ]);
+    expect(lgGroup.tables[0]?.isCanonicalLangGraph).toBe(true);
+    expect(lgGroup.tables[0]?.columnsSource).toBe("canonical");
+    expect(lgGroup.tables[0]?.columns.some((c) => c.name === "thread_id" && c.isPrimaryKey)).toBe(true);
+
+    const split = splitSchemaBodyForEditing(schemaSec.body);
+    expect(split.editableBody).toContain("`conversations`");
+    expect(split.editableBody).not.toContain("`checkpoints`");
+    expect(split.lockedLangGraphLines).toHaveLength(4);
+    expect(split.lockedLangGraphBody).toContain("`checkpoints`");
+
+    const merged = mergeSchemaBodyAfterEditing(split.editableBody, split);
+    expect(merged).toContain("`conversations`");
+    expect(merged).toContain("`checkpoints`");
+    expect(merged).toContain("`checkpoint_migrations`");
+
+    const tampered = ensured.markdown.replace(
+      /^- \*\*`checkpoints`\*\*.*$/m,
+      "- **`checkpoints`** (id PK, custom_col) | Indexes: idx_custom(custom_col)",
+    );
+    const { markdown: restored, restoredLangGraphTables } =
+      enforceCanonicalSystemSchemaInMarkdown(tampered, ensured.markdown);
+    expect(restoredLangGraphTables).toContain("checkpoints");
+    expect(restored).not.toContain("idx_custom");
+    expect(restored).toContain("idx_checkpoints_thread_id");
   });
 });

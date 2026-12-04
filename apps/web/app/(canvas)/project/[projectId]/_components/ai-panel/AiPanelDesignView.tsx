@@ -29,10 +29,11 @@ import { Input } from "@workspace/ui/components/input";
 import { Textarea } from "@workspace/ui/components/textarea";
 import { DesignSectionContent, MarkdownContent } from "./DesignSectionContent";
 import {
-  enforceCanonicalAuthSchemaInMarkdown,
+  enforceCanonicalSystemSchemaInMarkdown,
+  ensureCanonicalLangGraphSchemaInMarkdown,
   mergeSchemaBodyAfterEditing,
   parseDesignDoc,
-  schemaSectionHasLockedAuthTables,
+  schemaSectionHasLockedSystemTables,
   serializeDesignDoc,
   splitSchemaBodyForEditing,
   type SplitSchemaBodyResult,
@@ -98,17 +99,41 @@ export function AiPanelDesignView({
   const lastSubmittedRef = useRef<string | null>(null);
   const lastSyncedRef = useRef<string>(plan.content);
 
+  const reqLangGraphContext = useMemo(
+    () =>
+      [
+        ...requirements.functional,
+        ...requirements.nonFunctional,
+        ...requirements.assumptions,
+      ].join("\n"),
+    [requirements.assumptions, requirements.functional, requirements.nonFunctional],
+  );
+
   const persistPlanContent = useCallback(
     (contentValue: string) => {
       const trimmed = contentValue.trim();
       setHasPendingSave(false);
       if (!trimmed || trimmed === lastSyncedRef.current.trim()) return;
-      const { markdown: protectedMarkdown, restoredTables } =
-        enforceCanonicalAuthSchemaInMarkdown(trimmed, lastSyncedRef.current);
-      if (restoredTables.length > 0) {
+      const {
+        markdown: protectedMarkdown,
+        restoredAuthTables,
+        restoredLangGraphTables,
+      } = enforceCanonicalSystemSchemaInMarkdown(
+        trimmed,
+        lastSyncedRef.current,
+        reqLangGraphContext,
+      );
+      if (restoredAuthTables.length > 0) {
         toast.warning(
-          `Auth node schema (${restoredTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
+          `Auth node schema (${restoredAuthTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
         );
+      }
+      if (restoredLangGraphTables.length > 0) {
+        toast.warning(
+          `LangGraph checkpointer schema (${restoredLangGraphTables.join(", ")}) is fixed and cannot be edited.`,
+        );
+      }
+      if (protectedMarkdown !== trimmed) {
         setDraftContent(protectedMarkdown);
       }
       lastSubmittedRef.current = protectedMarkdown;
@@ -118,7 +143,7 @@ export function AiPanelDesignView({
         ensureRequirementsConfirmed: true,
       });
     },
-    [onSavePlan, plan.status],
+    [onSavePlan, plan.status, reqLangGraphContext],
   );
 
   useEffect(() => {
@@ -223,11 +248,23 @@ export function AiPanelDesignView({
       return;
     }
 
-    const { markdown: protectedMarkdown, restoredTables } =
-      enforceCanonicalAuthSchemaInMarkdown(trimmed, lastSyncedRef.current);
-    if (restoredTables.length > 0) {
+    const {
+      markdown: protectedMarkdown,
+      restoredAuthTables,
+      restoredLangGraphTables,
+    } = enforceCanonicalSystemSchemaInMarkdown(
+      trimmed,
+      lastSyncedRef.current,
+      reqLangGraphContext,
+    );
+    if (restoredAuthTables.length > 0) {
       toast.warning(
-        `Auth node schema (${restoredTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
+        `Auth node schema (${restoredAuthTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
+      );
+    }
+    if (restoredLangGraphTables.length > 0) {
+      toast.warning(
+        `LangGraph checkpointer schema (${restoredLangGraphTables.join(", ")}) is fixed and cannot be edited.`,
       );
     }
 
@@ -246,11 +283,18 @@ export function AiPanelDesignView({
   const isAwaitingChatApproval =
     plan.status === "proposed" ||
     (plan.status === "none" && hasPendingDesignInChat);
+  const effectiveDraftContent = useMemo(() => {
+    if (!isDesignApproved || !draftContent.trim()) return "";
+    return ensureCanonicalLangGraphSchemaInMarkdown(
+      draftContent,
+      reqLangGraphContext,
+    ).markdown;
+  }, [draftContent, isDesignApproved, reqLangGraphContext]);
   const parsedDoc = useMemo(
-    () => parseDesignDoc(isDesignApproved ? draftContent : ""),
-    [draftContent, isDesignApproved],
+    () => parseDesignDoc(effectiveDraftContent),
+    [effectiveDraftContent],
   );
-  const hasPlan = isDesignApproved && draftContent.trim().length > 0;
+  const hasPlan = isDesignApproved && effectiveDraftContent.trim().length > 0;
   const hasConfirmedReq = requirements.status === "confirmed";
   const wiringDone = plan.status === "edges_built";
 
@@ -288,10 +332,10 @@ export function AiPanelDesignView({
     const targetSec = parsedDoc.sections.find((s) => s.id === sectionId);
     if (
       targetSec?.category === "schema" &&
-      schemaSectionHasLockedAuthTables(targetSec.body)
+      schemaSectionHasLockedSystemTables(targetSec.body)
     ) {
       toast.warning(
-        "SchemaView contains fixed BetterAuth tables and cannot be deleted.",
+        "SchemaView contains fixed BetterAuth or LangGraph checkpointer tables and cannot be deleted.",
       );
       return;
     }
@@ -388,7 +432,7 @@ export function AiPanelDesignView({
         disabled: isSaving || isLoadingChat,
         onClick: async () => {
           const ok = await onSavePlan({
-            content: draftContent.trim(),
+            content: effectiveDraftContent.trim() || draftContent.trim(),
             status: "schema_approved",
             ensureRequirementsConfirmed: true,
           });
@@ -416,7 +460,7 @@ export function AiPanelDesignView({
         disabled: isSaving || isLoadingChat,
         onClick: async () => {
           const ok = await onSavePlan({
-            content: draftContent.trim(),
+            content: effectiveDraftContent.trim() || draftContent.trim(),
             status: "nodes_approved",
             ensureRequirementsConfirmed: true,
           });
@@ -603,9 +647,9 @@ export function AiPanelDesignView({
 
             {parsedDoc.sections.map((sec, idx) => {
               const isEditingThis = editingSectionId === sec.id;
-              const hasLockedAuth =
+              const hasLockedSystem =
                 sec.category === "schema" &&
-                schemaSectionHasLockedAuthTables(sec.body);
+                schemaSectionHasLockedSystemTables(sec.body);
               return (
                 <Collapsible
                   key={sec.id}
@@ -661,7 +705,7 @@ export function AiPanelDesignView({
                       >
                         <Pencil className="w-3 h-3" />
                       </button>
-                      {!hasLockedAuth && (
+                      {!hasLockedSystem && (
                         <button
                           type="button"
                           disabled={isSaving || isLoadingChat}
@@ -704,6 +748,21 @@ export function AiPanelDesignView({
                               </div>
                               <pre className="text-[10px] font-mono text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
                                 {editingSchemaSplit.lockedAuthBody}
+                              </pre>
+                            </div>
+                          )}
+                        {sec.category === "schema" &&
+                          editingSchemaSplit &&
+                          editingSchemaSplit.lockedLangGraphLines.length > 0 && (
+                            <div className="rounded-md border border-amber-500/35 bg-amber-500/10 p-2 space-y-1">
+                              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                <Lock className="w-3 h-3 shrink-0" />
+                                <span>
+                                  Warning: Fixed LangGraph Checkpointer Schema (Read-only, do not alter or execution will fail)
+                                </span>
+                              </div>
+                              <pre className="text-[10px] font-mono text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
+                                {editingSchemaSplit.lockedLangGraphBody}
                               </pre>
                             </div>
                           )}

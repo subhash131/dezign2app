@@ -1,5 +1,7 @@
 import {
   BETTER_AUTH_TABLE_DEFINITIONS,
+  LANGGRAPH_POSTGRES_TABLE_DEFINITIONS,
+  LANGGRAPH_REDIS_SCHEMA_DEFINITIONS,
   PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION,
   PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION,
 } from "@workspace/canvas";
@@ -8,16 +10,27 @@ import { ImplementationPlanState, RequirementsState } from "../state";
 function formatPredefinedTableLine(def: {
   name: string;
   category?: string;
-  defaultColumns: Array<{
+  defaultColumns?: Array<{
     name: string;
     isPrimaryKey?: boolean;
     isUnique?: boolean;
     isForeignKey?: boolean;
     references?: { table: string; column: string };
   }>;
+  columns?: Array<{
+    name: string;
+    type?: string;
+    isPrimaryKey?: boolean;
+    isUnique?: boolean;
+    isForeignKey?: boolean;
+    references?: { table: string; column: string };
+  }>;
   defaultIndexes?: Array<{ name: string; columns: string; isUnique?: boolean }>;
+  indexes?: Array<{ name: string; columns: string; isUnique?: boolean }>;
 }): string {
-  const cols = def.defaultColumns
+  const colsList = def.defaultColumns ?? def.columns ?? [];
+  const idxList = def.defaultIndexes ?? def.indexes ?? [];
+  const cols = colsList
     .map((c) => {
       const flags: string[] = [];
       if (c.isPrimaryKey) flags.push("PK");
@@ -28,7 +41,7 @@ function formatPredefinedTableLine(def: {
       return flags.length > 0 ? `${c.name} (${flags.join(", ")})` : c.name;
     })
     .join(", ");
-  const idxs = (def.defaultIndexes || [])
+  const idxs = idxList
     .map((i) => `${i.name}(${i.columns}${i.isUnique ? ", unique" : ""})`)
     .join(", ");
   return `  - \`${def.name}\` [${def.category || "core"}]: ${cols}${idxs ? ` | Indexes: ${idxs}` : ""}`;
@@ -42,12 +55,24 @@ function buildPredefinedAuthAndBillingReference(): string {
     PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION,
     PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION,
   ].map((def) => formatPredefinedTableLine(def));
+  const langgraphPgLines = LANGGRAPH_POSTGRES_TABLE_DEFINITIONS.map((def) =>
+    formatPredefinedTableLine({ ...def, category: "langgraph" }),
+  );
+  const langgraphRedisLines = LANGGRAPH_REDIS_SCHEMA_DEFINITIONS.map((def) => {
+    const cols = def.columns.map((c) => `${c.name} (${c.type})`).join(", ");
+    return `  - \`${def.name}\` [langgraph, ${def.redisDataStructure}] (${def.keyTemplate}): ${cols}`;
+  });
 
-  return `CANONICAL PREDEFINED TABLES (FIXED & READ-ONLY SCHEMA — use these EXACT singular table names, columns, FKs, and indexes whenever Auth / Payments apply; NEVER alter their columns/types/indexes and NEVER invent \`users\`, \`sessions\`, \`organizations\`, \`org_members\`, \`password_hash\`, \`avatar_url\`, \`2fa_enabled\`, or \`organizations.owner_id\`; put any custom app user fields in separate App Tables like \`user_settings\` or \`profiles\` with \`userId FK->user.id\`):
+  return `CANONICAL PREDEFINED TABLES (FIXED & READ-ONLY SCHEMA — use these EXACT singular table names, columns, FKs, and indexes whenever Auth / Payments / LangGraph AI Agent apply; NEVER alter their columns/types/indexes and NEVER invent \`users\`, \`sessions\`, \`organizations\`, \`org_members\`, \`password_hash\`, \`avatar_url\`, \`2fa_enabled\`, \`organizations.owner_id\`, \`agent_checkpoints\`, or \`chat_checkpoints\`; put any custom app user/thread fields in separate App Tables like \`user_settings\` or \`conversations\` with \`userId FK->user.id\`):
 - BetterAuth v1.6 (FIXED read-only schema managed by AuthNode — core \`user\`, \`session\`, \`account\`, \`verification\` ALWAYS required; \`organization\`, \`member\`, \`invitation\` when orgs enabled; \`team\`, \`teamMember\` when teams enabled; \`jwks\` when \`jwt\`/\`bearer\` enabled [AuthNode default]; \`twoFactor\` when 2FA enabled; \`passkey\` when passkey enabled; \`rateLimit\` if DB-backed rate limit):
 ${authLines.join("\n")}
 - Creem Payments (when paid/subscriptions apply, plus \`user.plan\` & \`user.creemCustomerId\`):
-${billingLines.join("\n")}`;
+${billingLines.join("\n")}
+- LangGraph AI Agent Checkpointer (FIXED read-only schema managed by LangGraph — ALWAYS required when an AI Agent / LangGraph workflow uses \`postgres\` [default persistent checkpointer] or \`redis\` checkpointer; composite PKs with NO physical foreign keys):
+  - PostgreSQL (\`PostgresSaver\`, default):
+${langgraphPgLines.join("\n")}
+  - Redis (\`RedisSaver\`, when Redis checkpointer is selected):
+${langgraphRedisLines.join("\n")}`;
 }
 
 export function buildArchitecturePlanPrompt(params: {
@@ -140,9 +165,9 @@ CONTENT — cover only what applies, mapped 1-to-1 to Dezign2App's 3 canvases us
   - Group stores cleanly with \`###\` subheadings:
     - \`### PostgreSQL — App Tables\` (FIRST — REQUIRED for every app feature: list **every** domain/application table needed for all page functionalities, external clients, and webhooks, with key columns \`PK\`, \`FK->...\` referencing \`user.id\` / \`organization.id\` / parent domain tables, core fields, and \`| Indexes: ...\`, e.g. \`- \\\`messages\\\` (id PK, channelId FK->channel.id, userId FK->user.id, body, createdAt) | Indexes: idx_messages_channelId(channelId), idx_messages_channel_created(channelId, createdAt)\`).
     - \`### PostgreSQL — Auth & Billing Tables\` (SECOND, only when Auth/Payments apply: list **every** applicable canonical BetterAuth v1.6 table \`user\`, \`session\`, \`account\`, \`verification\`, plus \`organization\`, \`member\`, \`invitation\`, \`team\`, \`teamMember\`, \`jwks\`, \`twoFactor\`, \`passkey\`, \`rateLimit\` as enabled, and Creem billing tables \`subscription\`, \`webhook_event\` using exact singular names and \`| Indexes: ...\`. The BetterAuth schema is **fixed and read-only** — keep canonical lines compact, e.g. \`- \\\`session\\\` [auth] | Indexes: idx_session_token(token, unique), idx_session_userId(userId)\`, and NEVER add, remove, or rename BetterAuth columns; model app-specific user attributes in App Tables referencing \`user.id\`).
-    - \`### Redis\` (only if caching/pub-sub applies: key patterns + TTL/data structures).
+    - \`### PostgreSQL — LangGraph Checkpointer Tables\` (THIRD, whenever an AI Agent / LangGraph workflow is selected with \`postgres\` checkpointer [default for persistent AI Agents]: list ALL 4 canonical fixed read-only tables \`checkpoints\`, \`checkpoint_blobs\`, \`checkpoint_writes\`, \`checkpoint_migrations\` with \`[langgraph]\` and \`| Indexes: ...\` — e.g. \`- \\\`checkpoints\\\` [langgraph] | Indexes: idx_checkpoints_thread_id(thread_id), idx_checkpoints_thread_ns(thread_id, checkpoint_ns), idx_checkpoints_parent(parent_checkpoint_id)\` — and NEVER add, remove, or rename their columns/PKs/indexes).
+    - \`### Redis\` (if caching/pub-sub OR LangGraph \`redis\` checkpointer applies: key patterns + TTL/data structures, plus canonical \`langgraph_checkpoints\`, \`langgraph_checkpoint_writes\`, \`langgraph_checkpoint_blobs\` \`[langgraph]\` entries when \`RedisSaver\` is selected).
   - EVERY domain/app table bullet MUST include its columns/fields in parentheses BEFORE \`| Indexes: ...\` and MUST end with explicit \`| Indexes: ...\` listing unique, FK, and query/sort indexes. NEVER omit app domain tables.
-  - Note LangGraph checkpointer tables if AI persistence is enabled.
 - \`## GraphView Cluster 1 — WebApp, Pages & Security\`
   - \`### WebApp & Zones\`: \`webApp\` (WebAppNode, NOT ServiceNode, Next.js v16 port 3000), routing/security \`zones\` (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, \`payment-gated\`) + \`protectionMode\` (\`middleware\` or \`server-guard\`) + redirect targets (e.g. \`/login\`).
   - \`### Pages & Client State\`: list EVERY route from requirements per zone (plus zone \`layout\`s), its sections, \`stateObjects\` / Zustand \`state_store\` / \`browser_storage\`, and **every \`WebPageNode\` event + action flow** (e.g. \`/orders\`: Orders Table [\`onMount\` -> \`api_call GET /api/orders\` -> \`state_mutation orders\`], Create Order Form [\`submit\` -> \`api_call POST /api/orders\` -> \`state_mutation orders\` + \`notification\`]).

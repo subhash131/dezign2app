@@ -128,4 +128,62 @@ describe("EntityNode read-only protection for BetterAuth tables", () => {
 
     expect(updateNodeSpy).not.toHaveBeenCalled();
   });
+
+  it("locks canonical LangGraph checkpointer entity read-only with fixed-schema warning", () => {
+    const checkpointEntity: BackendNode = {
+      id: "entity-checkpoints-1",
+      type: "entity",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "checkpoints",
+        tableName: "checkpoints",
+        dbType: "relational",
+        columns: [
+          { name: "thread_id", type: "TEXT", isPrimaryKey: true, isNotNull: true },
+          { name: "checkpoint", type: "JSON", isNotNull: true },
+        ],
+        indexes: [{ name: "idx_checkpoints_thread_id", columns: "thread_id" }],
+      },
+    };
+
+    useBackendCanvasStore.setState({
+      nodes: [checkpointEntity],
+      edges: [],
+    });
+
+    const nodeProps = {
+      id: checkpointEntity.id,
+      type: "entity",
+      data: checkpointEntity.data,
+      selected: false,
+      isConnectable: true,
+      zIndex: 1,
+      positionAbsoluteX: 0,
+      positionAbsoluteY: 0,
+      dragging: false,
+      deletable: true,
+      selectable: true,
+      draggable: true,
+    } as unknown as NodeProps<BackendNode>;
+
+    const { container, queryByTitle, getByText } = render(
+      <EntityNode {...nodeProps} />,
+    );
+
+    expect(getByText("langgraph")).toBeDefined();
+    expect(
+      getByText(
+        "Fixed LangGraph checkpointer schema — do not alter columns or indexes or execution will fail.",
+      ),
+    ).toBeDefined();
+    expect(
+      queryByTitle("Checkpointer schema is fixed by LangGraph (Read-only)"),
+    ).not.toBeNull();
+    expect(queryByTitle("Delete Node")).toBeNull();
+    expect(queryByTitle("Add Column")).toBeNull();
+
+    fireEvent.click(getByText("checkpoints"));
+    expect(container.querySelector("input")).toBeNull();
+  });
 });

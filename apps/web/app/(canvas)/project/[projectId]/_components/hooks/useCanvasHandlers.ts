@@ -1,6 +1,9 @@
 import { useCallback } from "react";
 import { NodeChange } from "@xyflow/react";
-import { isCanonicalBetterAuthEntityName } from "@workspace/canvas";
+import {
+  isCanonicalBetterAuthEntityName,
+  isCanonicalLangGraphEntityName,
+} from "@workspace/canvas";
 import { toast } from "sonner";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { BackendNode, BackendCanvasView } from "@/types/canvas";
@@ -68,10 +71,12 @@ export function useCanvasHandlers(projectId: string, view: BackendCanvasView) {
             (n.type === "entity" || n.type === "redis_schema") &&
             (Boolean(n.data?.readOnly) ||
               n.data?.systemBadge === "auth" ||
-              isCanonicalBetterAuthEntityName(n.data?.tableName || n.data?.label)),
+              n.data?.systemBadge === "langgraph" ||
+              isCanonicalBetterAuthEntityName(n.data?.tableName || n.data?.label) ||
+              isCanonicalLangGraphEntityName(n.data?.tableName || n.data?.label)),
         );
         if (protectedNodes.length > 0) {
-          toast.warning("Auth and system-managed tables have a fixed schema and cannot be deleted directly.");
+          toast.warning("Auth and system-managed tables (BetterAuth / LangGraph) have a fixed schema and cannot be deleted directly.");
         }
         const protectedIds = new Set(protectedNodes.map((n) => n.id));
         const nodesToConfirm = selectedRemovals.filter((n) => !protectedIds.has(n.id));

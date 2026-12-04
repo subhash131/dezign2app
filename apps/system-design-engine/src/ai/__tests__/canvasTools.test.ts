@@ -1025,4 +1025,69 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(patchRes.ok).toBe(false);
     expect(patchRes.error).toBe("readonly_system_entity");
   });
+
+  it("auto-provisions and locks canonical LangGraph checkpointer SchemaView tables just like BetterAuth", async () => {
+    const lgRes = parseToolResult(
+      await upsertLangGraphAgentTool.invoke(
+        {
+          label: "Support Agent",
+          provider: "groq",
+          checkpointer: "postgres",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(lgRes.ok).toBe(true);
+    expect(lgRes.checkpointer).toBe("postgres");
+    expect(lgRes.checkpointerNodeId).toBeDefined();
+
+    const entityTables = Array.from(mockStore.nodes.values())
+      .filter((n) => n.type === "entity")
+      .map((n) => (n.data as { tableName?: string }).tableName);
+    expect(entityTables).toEqual(
+      expect.arrayContaining([
+        "checkpoints",
+        "checkpoint_blobs",
+        "checkpoint_writes",
+        "checkpoint_migrations",
+      ]),
+    );
+
+    const checkpointsNode = Array.from(mockStore.nodes.values()).find(
+      (n) => n.type === "entity" && (n.data as { tableName?: string }).tableName === "checkpoints",
+    )!;
+    expect((checkpointsNode.data as { readOnly?: boolean }).readOnly).toBe(true);
+    expect((checkpointsNode.data as { systemBadge?: string }).systemBadge).toBe("langgraph");
+    const canonicalColCount = ((checkpointsNode.data as { columns?: unknown[] }).columns || []).length;
+
+    // Attempting to overwrite `checkpoints` via upsert_database_and_entity keeps canonical schema
+    await upsertDatabaseAndEntityTool.invoke(
+      {
+        dbEngine: "postgres",
+        entities: [
+          {
+            label: "checkpoints",
+            tableName: "checkpoints",
+            columns: [{ name: "id", type: "TEXT", isPrimaryKey: true }],
+          },
+        ],
+      },
+      RUN_CONFIG,
+    );
+    const afterOverwrite = mockStore.nodes.get(String(checkpointsNode.nodeId))!;
+    expect(((afterOverwrite.data as { columns?: unknown[] }).columns || []).length).toBe(canonicalColCount);
+    expect((afterOverwrite.data as { systemBadge?: string }).systemBadge).toBe("langgraph");
+
+    const patchRes = parseToolResult(
+      await patchNodeDataTool.invoke(
+        {
+          nodeId: String(checkpointsNode.nodeId),
+          dataPatch: { columns: [{ name: "id", type: "TEXT", isPrimaryKey: true }] },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(patchRes.ok).toBe(false);
+    expect(patchRes.error).toBe("readonly_system_entity");
+  });
 });

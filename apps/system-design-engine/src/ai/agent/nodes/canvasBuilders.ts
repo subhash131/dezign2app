@@ -1,10 +1,12 @@
 import { RunnableConfig } from "@langchain/core/runnables";
 import { SystemMessage } from "@langchain/core/messages";
+import { detectLangGraphCheckpointerInText } from "@workspace/canvas";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation, RequirementsState } from "../../state";
 import {
   BACKEND_AND_INFRA_TOOLS,
   connectGraphNodesTool,
   ensureBetterAuthSchemaTablesOnCanvas,
+  ensureLangGraphSchemaTablesOnCanvas,
   FRONTEND_AND_AUTH_TOOLS,
   patchNodeDataTool,
   removeGraphElementTool,
@@ -99,6 +101,20 @@ function detectBetterAuthConfigFromSpecs(
   };
 }
 
+function detectLangGraphConfigFromSpecs(
+  requirements: RequirementsState | undefined,
+  planContent: string,
+): { enabled: boolean; checkpointer: "postgres" | "redis" | "memory" } {
+  const req = requirements ?? DEFAULT_REQUIREMENTS;
+  const combined = [
+    ...req.functional,
+    ...req.nonFunctional,
+    ...req.assumptions,
+    planContent,
+  ].join("\n");
+  return detectLangGraphCheckpointerInText(combined);
+}
+
 export function createCanvasBuilderNodes(llm: SupportedChatModel) {
   if (!llm.bindTools) {
     throw new Error("Configured LLM model does not support tool calling.");
@@ -121,8 +137,8 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
         const convex = getConvexClient(state);
         let snapshot = await fetchCanvasElements(convex, state.projectId);
 
-        // In Stage 1, deterministically provision canonical BetterAuth tables upfront
-        // so FK targets (`user.id`, `organization.id`) exist immediately and LLM turns
+        // In Stage 1, deterministically provision canonical BetterAuth and LangGraph checkpointer
+        // tables upfront so FK targets and system schemas exist immediately and LLM turns
         // focus on domain/application tables.
         if (opts.nodeName === "schemaBuilder" && plan.status === "approved") {
           const authCfg = detectBetterAuthConfigFromSpecs(
@@ -150,6 +166,37 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
                   magicLink: authCfg.hasMagicLink,
                   passkey: authCfg.hasPasskey,
                 },
+              });
+              snapshot = await fetchCanvasElements(convex, state.projectId);
+            }
+          }
+
+          const lgCfg = detectLangGraphConfigFromSpecs(
+            state.requirements,
+            plan.content,
+          );
+          if (
+            lgCfg.enabled &&
+            (lgCfg.checkpointer === "postgres" || lgCfg.checkpointer === "redis")
+          ) {
+            const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+            const targetName =
+              lgCfg.checkpointer === "redis"
+                ? "langgraph_checkpoints"
+                : "checkpoints";
+            const hasCheckpointerEntity = nodes.some(
+              (n) =>
+                (n.type === "entity" || n.type === "redis_schema") &&
+                String(n.data?.tableName || n.data?.label || "").toLowerCase() ===
+                  targetName,
+            );
+            if (!hasCheckpointerEntity) {
+              await ensureLangGraphSchemaTablesOnCanvas({
+                convex,
+                projectId: state.projectId,
+                nodes,
+                edges,
+                checkpointerType: lgCfg.checkpointer,
               });
               snapshot = await fetchCanvasElements(convex, state.projectId);
             }

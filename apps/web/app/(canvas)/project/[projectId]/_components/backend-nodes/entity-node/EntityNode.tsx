@@ -25,7 +25,7 @@ import { DbOperationsList } from "./DbOperationsList";
 import { EntityAffectedTypesBanner } from "./EntityAffectedTypesBanner";
 import { EntityDbSyncBanner } from "./EntityDbSyncBanner";
 import { EntityGroupSelect } from "./EntityGroupSelect";
-import { getUniqueNodeLabel, isBetterAuthTableName, isCanonicalBetterAuthEntityName, BETTER_AUTH_TABLE_DEFINITIONS } from "@workspace/canvas";
+import { getUniqueNodeLabel, isBetterAuthTableName, isCanonicalBetterAuthEntityName, isCanonicalLangGraphEntityName, BETTER_AUTH_TABLE_DEFINITIONS } from "@workspace/canvas";
 import { NodeHeader } from "../graph-nodes/common";
 import { EntityRenameDialog } from "./EntityRenameDialog";
 import { renameDbTable } from "@/lib/services/databaseService";
@@ -61,9 +61,16 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
     !isVector &&
     (data.systemBadge === "auth" ||
       isCanonicalBetterAuthEntityName(data.tableName || data.label));
-  const isReadOnly = Boolean(data.readOnly || isCanonicalAuthEntity);
+  const isCanonicalLangGraphEntity =
+    !isVector &&
+    (data.systemBadge === "langgraph" ||
+      isCanonicalLangGraphEntityName(data.tableName || data.label));
+  const isReadOnly = Boolean(
+    data.readOnly || isCanonicalAuthEntity || isCanonicalLangGraphEntity,
+  );
   const effectiveSystemBadge =
-    data.systemBadge || (isCanonicalAuthEntity ? "auth" : undefined);
+    data.systemBadge ||
+    (isCanonicalAuthEntity ? "auth" : isCanonicalLangGraphEntity ? "langgraph" : undefined);
 
   // Ensure default columns for relational tables, and sanitize Better Auth entities
   const hasInitializedColumnsRef = useRef(false);
@@ -472,7 +479,9 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
                 title={
                   isCanonicalAuthEntity
                     ? "Auth schema is fixed by BetterAuth (Read-only)"
-                    : "System-managed table (Read-only)"
+                    : isCanonicalLangGraphEntity
+                      ? "Checkpointer schema is fixed by LangGraph (Read-only)"
+                      : "System-managed table (Read-only)"
                 }
               >
                 <Lock size={13} className="text-sky-500" />
@@ -649,9 +658,11 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
           placeholder={
             isCanonicalAuthEntity
               ? "Fixed BetterAuth schema (Read-only)"
-              : isReadOnly
-                ? "System-managed entity"
-                : "description"
+              : isCanonicalLangGraphEntity
+                ? "Fixed LangGraph checkpointer schema (Read-only)"
+                : isReadOnly
+                  ? "System-managed entity"
+                  : "description"
           }
           value={data.description || ""}
           onChange={
@@ -669,7 +680,9 @@ export const EntityNode = React.memo(({ id, data, selected }: NodeProps<BackendN
           <span>
             {isCanonicalAuthEntity
               ? "Fixed BetterAuth schema — do not alter columns or indexes or execution will fail."
-              : "Fixed system schema — do not alter columns or indexes."}
+              : isCanonicalLangGraphEntity
+                ? "Fixed LangGraph checkpointer schema — do not alter columns or indexes or execution will fail."
+                : "Fixed system schema — do not alter columns or indexes."}
           </span>
         </div>
       )}

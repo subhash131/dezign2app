@@ -27,7 +27,10 @@ import {
   buildVectorDbRefData,
   buildWebAppData,
   buildWebPageData,
+  ensureCanonicalLangGraphSchemaInMarkdown,
+  isCanonicalLangGraphEntityName,
   planBetterAuthSchemaTables,
+  planLangGraphSchemaTables,
   planWebAppAndPagesBundle,
   databaseDataSchema,
   dbRefDataSchema,
@@ -979,5 +982,69 @@ describe("@workspace/canvas builders & effects", () => {
     expect(patchedPipeline[1]!.dbRefNodeId).toBe("dbref-orders");
     expect(patchedPipeline[1]!.databaseId).toBe("db-1");
     expect(patchedPipeline[1]!.outputVariable).toBe("createdOrder");
+  });
+
+  it("plans canonical LangGraph checkpointer SchemaView tables and injects predefined DB schema config in Design Docs", () => {
+    expect(isCanonicalLangGraphEntityName("checkpoints")).toBe(true);
+    expect(isCanonicalLangGraphEntityName("checkpoint_blobs")).toBe(true);
+    expect(isCanonicalLangGraphEntityName("checkpoint_writes")).toBe(true);
+    expect(isCanonicalLangGraphEntityName("checkpoint_migrations")).toBe(true);
+    expect(isCanonicalLangGraphEntityName("langgraph_checkpoints")).toBe(true);
+    expect(isCanonicalLangGraphEntityName("messages")).toBe(false);
+
+    const pgPlan = planLangGraphSchemaTables({
+      databaseId: "db-pg",
+      checkpointerType: "postgres",
+    });
+    expect(pgPlan.checkpointerType).toBe("postgres");
+    expect(pgPlan.entities.map((e) => e.tableName)).toEqual([
+      "checkpoints",
+      "checkpoint_blobs",
+      "checkpoint_writes",
+      "checkpoint_migrations",
+    ]);
+    expect(pgPlan.entities[0]?.nodeType).toBe("entity");
+    expect(pgPlan.entities[0]?.indexes.length).toBeGreaterThan(0);
+
+    const redisPlan = planLangGraphSchemaTables({
+      databaseId: "redis-1",
+      checkpointerType: "redis",
+    });
+    expect(redisPlan.checkpointerType).toBe("redis");
+    expect(redisPlan.entities.map((e) => e.tableName)).toEqual([
+      "langgraph_checkpoints",
+      "langgraph_checkpoint_writes",
+      "langgraph_checkpoint_blobs",
+    ]);
+    expect(redisPlan.entities[0]?.nodeType).toBe("redis_schema");
+
+    const rawPlan = [
+      "## Architecture",
+      "- **Pattern**: Agentic monolith",
+      "",
+      "## SchemaView (Data Storage & Auth Tables)",
+      "### PostgreSQL — App Tables",
+      "- `conversations` (id PK, userId FK->user.id, title) | Indexes: idx_conversations_userId(userId)",
+      "",
+      "## LangGraphStudioView",
+      "- Agent Graph (`SupportAgent`): LLM reasoning + tool calls, checkpointer: `postgres`",
+    ].join("\n");
+
+    const ensured = ensureCanonicalLangGraphSchemaInMarkdown(rawPlan);
+    expect(ensured.checkpointer).toBe("postgres");
+    expect(ensured.addedTables).toEqual([
+      "checkpoints",
+      "checkpoint_blobs",
+      "checkpoint_writes",
+      "checkpoint_migrations",
+    ]);
+    expect(ensured.markdown).toContain("### PostgreSQL — LangGraph Checkpointer Tables");
+    expect(ensured.markdown).toContain("- **`checkpoints`** [langgraph]");
+    expect(ensured.markdown).toContain("- **`checkpoint_migrations`** [langgraph]");
+
+    const memoryPlan = rawPlan.replace("checkpointer: `postgres`", "checkpointer: `memory`");
+    const memoryResult = ensureCanonicalLangGraphSchemaInMarkdown(memoryPlan);
+    expect(memoryResult.checkpointer).toBe("memory");
+    expect(memoryResult.addedTables).toEqual([]);
   });
 });

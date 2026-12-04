@@ -1,6 +1,9 @@
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
-import { isCanonicalBetterAuthEntityName } from "@workspace/canvas";
+import {
+  isCanonicalBetterAuthEntityName,
+  isCanonicalLangGraphEntityName,
+} from "@workspace/canvas";
 import {
   convexPatchNodeData,
   convexRemoveEdge,
@@ -69,6 +72,9 @@ export const patchNodeDataTool = tool(
         data.systemBadge === "auth" ||
         data.systemBadge === "langgraph" ||
         isCanonicalBetterAuthEntityName(
+          String(data.tableName || data.label || ""),
+        ) ||
+        isCanonicalLangGraphEntityName(
           String(data.tableName || data.label || ""),
         );
       if (isProtectedEntity) {

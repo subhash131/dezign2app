@@ -37,10 +37,11 @@ import { Textarea } from "@workspace/ui/components/textarea";
 import { DesignSectionContent, MarkdownContent } from "./DesignSectionContent";
 import {
   DesignDocCategory,
-  enforceCanonicalAuthSchemaInMarkdown,
+  enforceCanonicalSystemSchemaInMarkdown,
+  ensureCanonicalLangGraphSchemaInMarkdown,
   mergeSchemaBodyAfterEditing,
   parseDesignDoc,
-  schemaSectionHasLockedAuthTables,
+  schemaSectionHasLockedSystemTables,
   serializeDesignDoc,
   splitSchemaBodyForEditing,
   type SplitSchemaBodyResult,
@@ -154,19 +155,31 @@ export function DesignSpecCard({
     el.style.height = `${Math.min(Math.max(el.scrollHeight + 4, 180), 360)}px`;
   }, [draft, viewMode, isEditingConfirmed]);
 
-  const parsedDoc = useMemo(() => parseDesignDoc(draft), [draft]);
-  const isDirty = draft.trim() !== lastInitialRef.current;
+  const effectiveDraft = useMemo(
+    () => ensureCanonicalLangGraphSchemaInMarkdown(draft).markdown,
+    [draft],
+  );
+  const parsedDoc = useMemo(() => parseDesignDoc(effectiveDraft), [effectiveDraft]);
+  const isDirty = effectiveDraft.trim() !== lastInitialRef.current;
   const canStartBuild = planStatus === "none" || planStatus === "proposed";
 
   const persistDraftUpdate = async (nextMarkdown: string): Promise<string> => {
     const trimmed = nextMarkdown.trim();
     if (!trimmed) return "";
     const baseline = lastInitialRef.current || initialMarkdown.trim();
-    const { markdown: protectedMarkdown, restoredTables } =
-      enforceCanonicalAuthSchemaInMarkdown(trimmed, baseline);
-    if (restoredTables.length > 0) {
+    const {
+      markdown: protectedMarkdown,
+      restoredAuthTables,
+      restoredLangGraphTables,
+    } = enforceCanonicalSystemSchemaInMarkdown(trimmed, baseline);
+    if (restoredAuthTables.length > 0) {
       toast.warning(
-        `Auth node schema (${restoredTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
+        `Auth node schema (${restoredAuthTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
+      );
+    }
+    if (restoredLangGraphTables.length > 0) {
+      toast.warning(
+        `LangGraph checkpointer schema (${restoredLangGraphTables.join(", ")}) is fixed and cannot be edited.`,
       );
     }
     setDraft(protectedMarkdown);
@@ -209,10 +222,10 @@ export function DesignSpecCard({
     const targetSec = parsedDoc.sections.find((s) => s.id === sectionId);
     if (
       targetSec?.category === "schema" &&
-      schemaSectionHasLockedAuthTables(targetSec.body)
+      schemaSectionHasLockedSystemTables(targetSec.body)
     ) {
       toast.warning(
-        "SchemaView contains fixed BetterAuth tables and cannot be deleted.",
+        "SchemaView contains fixed BetterAuth or LangGraph checkpointer tables and cannot be deleted.",
       );
       return;
     }
@@ -408,9 +421,9 @@ export function DesignSpecCard({
 
           {parsedDoc.sections.map((sec, idx) => {
             const isEditingThis = editingSectionId === sec.id;
-            const hasLockedAuth =
+            const hasLockedSystem =
               sec.category === "schema" &&
-              schemaSectionHasLockedAuthTables(sec.body);
+              schemaSectionHasLockedSystemTables(sec.body);
             return (
               <Collapsible
                 key={sec.id}
@@ -467,7 +480,7 @@ export function DesignSpecCard({
                     >
                       <Pencil className="w-3 h-3" />
                     </button>
-                    {parsedDoc.sections.length > 1 && !hasLockedAuth && (
+                    {parsedDoc.sections.length > 1 && !hasLockedSystem && (
                       <button
                         type="button"
                         disabled={isDisabled || isSaving}
@@ -510,6 +523,21 @@ export function DesignSpecCard({
                             </div>
                             <pre className="text-[10px] font-mono text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
                               {editingSchemaSplit.lockedAuthBody}
+                            </pre>
+                          </div>
+                        )}
+                      {sec.category === "schema" &&
+                        editingSchemaSplit &&
+                        editingSchemaSplit.lockedLangGraphLines.length > 0 && (
+                          <div className="rounded-md border border-amber-500/35 bg-amber-500/10 p-2 space-y-1">
+                            <div className="flex items-center gap-1.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                              <Lock className="w-3 h-3 shrink-0" />
+                              <span>
+                                Warning: Fixed LangGraph Checkpointer Schema (Read-only, do not alter or execution will fail)
+                              </span>
+                            </div>
+                            <pre className="text-[10px] font-mono text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
+                              {editingSchemaSplit.lockedLangGraphBody}
                             </pre>
                           </div>
                         )}
@@ -627,12 +655,22 @@ export function DesignSpecCard({
                 setIsAddingSection(false);
                 setIsEditingConfirmed(false);
                 const baseline = lastInitialRef.current || initialMarkdown.trim();
-                const { markdown: protectedMarkdown, restoredTables } =
-                  enforceCanonicalAuthSchemaInMarkdown(draft.trim(), baseline);
-                if (restoredTables.length > 0) {
+                const {
+                  markdown: protectedMarkdown,
+                  restoredAuthTables,
+                  restoredLangGraphTables,
+                } = enforceCanonicalSystemSchemaInMarkdown(draft.trim(), baseline);
+                if (restoredAuthTables.length > 0) {
                   toast.warning(
-                    `Auth node schema (${restoredTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
+                    `Auth node schema (${restoredAuthTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
                   );
+                }
+                if (restoredLangGraphTables.length > 0) {
+                  toast.warning(
+                    `LangGraph checkpointer schema (${restoredLangGraphTables.join(", ")}) is fixed and cannot be edited.`,
+                  );
+                }
+                if (protectedMarkdown !== draft.trim()) {
                   setDraft(protectedMarkdown);
                 }
                 await onApproveAndBuild(protectedMarkdown);
