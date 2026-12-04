@@ -6,6 +6,7 @@ import {
   PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION,
 } from "@workspace/canvas";
 import { ImplementationPlanState, RequirementsState } from "../state";
+import { formatLiveCanvasBlock, hasLiveCanvasState } from "./canvasContext";
 
 function formatPredefinedTableLine(def: {
   name: string;
@@ -95,14 +96,18 @@ export function buildArchitecturePlanPrompt(params: {
   const priorContextBlock = priorPhasesContext?.trim()
     ? `\nPrior Phases Baseline (already designed/built — build Phase ${activePhase} incrementally on top of this):\n${priorPhasesContext}`
     : "";
-  const liveCanvasSnippet =
-    activePhase > 1 && canvasStateContext?.trim()
-      ? `\nExisting Live Canvas Topology (reuse existing DBs/services/webApp/auth IDs cleanly without recreating from scratch):\n${canvasStateContext.slice(0, 2200)}`
-      : "";
+  const hasLiveCanvas = hasLiveCanvasState(canvasStateContext);
+  const liveCanvasSnippet = formatLiveCanvasBlock(
+    canvasStateContext,
+    "Existing Live Canvas Topology (CURRENT CODEBASE STATE — reuse existing DBs/tables/services/endpoints/webApp/pages/auth/LangGraph node IDs cleanly and build on top of or extend them without recreating from scratch)",
+    4500,
+  ).replace(/^\n\n/, "\n");
   const incrementalDirective =
     activePhase > 1
       ? `This is **Phase ${activePhase}** (an iterative milestone on an existing project). Design ONLY the **incremental changes and additions** (new tables/columns, new routes/zones, Auth/Billing updates, Redis/Kafka/AI extensions, service endpoints, and rewiring) needed on top of the existing canvas and earlier phases.\n`
-      : "";
+      : hasLiveCanvas
+        ? `The live canvas already contains existing nodes/schemas/pages/services representing the current codebase state. Your Phase ${activePhase} architecture plan MUST account for and preserve those existing components (reusing their exact IDs, table names, routes, and endpoints) while designing any extensions, modifications, or wiring needed.\n`
+        : "";
 
   return `You are a senior software architect. ${isRevision
     ? `Revise the previously proposed Phase ${activePhase} implementation plan based on the user's latest feedback, keeping everything they did not object to.`

@@ -1,12 +1,23 @@
 import { ImplementationPlanState, RequirementsState } from "../state";
+import { hasLiveCanvasState } from "./canvasContext";
 
 export function buildIntentIdentifierPrompt(params: {
   hasPriorAssistantTurns: boolean;
   existing: RequirementsState;
   plan: ImplementationPlanState;
   conversationContext: string;
+  canvasStateContext?: string;
 }): string {
-  const { hasPriorAssistantTurns, existing, plan, conversationContext } = params;
+  const {
+    hasPriorAssistantTurns,
+    existing,
+    plan,
+    conversationContext,
+    canvasStateContext,
+  } = params;
+  const liveCanvasSummary = hasLiveCanvasState(canvasStateContext)
+    ? canvasStateContext!.trim().slice(0, 1500)
+    : "Canvas is empty.";
 
   const gateContext =
     existing.status === "confirmed" && plan.status === "none"
@@ -46,6 +57,9 @@ ${gateContext}
 Confirmed Requirements So Far:
 Functional: ${existing.functional.join("; ") || "none yet"}
 Non-Functional: ${existing.nonFunctional.join("; ") || "none yet"}
+
+Live Canvas State (Current Codebase):
+${liveCanvasSummary}
 
 Return ONLY JSON, no prose, no markdown fences:
 {

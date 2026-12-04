@@ -1,17 +1,26 @@
 import { RequirementsState } from "../state";
+import { formatLiveCanvasBlock, hasLiveCanvasState } from "./canvasContext";
 
 export function buildSyncRequirementsPrompt(params: {
   existing: Pick<RequirementsState, "functional" | "nonFunctional" | "assumptions">;
   conversation: string;
+  canvasStateContext?: string;
 }): string {
-  const { existing, conversation } = params;
+  const { existing, conversation, canvasStateContext } = params;
+  const liveCanvasBlock = formatLiveCanvasBlock(
+    canvasStateContext,
+    "Existing Live Canvas State (CURRENT CODEBASE STATE — pages, auth, databases/tables, services, and AI graphs already present on the canvas)",
+  );
+  const liveCanvasRule = liveCanvasBlock
+    ? `\nAlso inspect the Existing Live Canvas State above: preserve and reflect any already-implemented user-facing pages/routes, auth providers/RBAC/orgs/zone-guard posture, external clients, webhooks, or LangGraph AI agents present on the canvas unless the user explicitly asked to remove or replace them.`
+    : "";
 
   return `Existing confirmed requirements (may be empty on a first-time build):
 ${JSON.stringify({
   functional: existing.functional,
   nonFunctional: existing.nonFunctional,
   assumptions: existing.assumptions,
-})}
+})}${liveCanvasBlock}
 
 Recent conversation (may include a clarifying Q&A about a new addition):
 ${conversation}
@@ -35,7 +44,7 @@ Put scale, user count, latency, concurrency, realtime targets, and security/auth
 If the user explicitly says "use defaults" / "you decide" / "default setup", synthesize a clean hybrid protected web app tailored to the app/domain in the conversation (using any proposed routes from the assistant's discovery draft if present, plus BetterAuth \`/login\` + \`/register\` and \`middleware\` protection; only fall back to \`/\`, \`/login\`, \`/dashboard\` if no domain or routes were discussed) and note those choices in "assumptions".
 Keep everything from the existing requirements that is still valid — do not drop items the
 user didn't contradict. Add whatever new functional/non-functional needs or assumptions the
-user just confirmed. Only remove or modify an item if the user explicitly contradicted it.
+user just confirmed. Only remove or modify an item if the user explicitly contradicted it.${liveCanvasRule}
 
 IMPORTANT — EXCLUDE the following categories entirely; do NOT add them to any field:
 - Deployment/hosting details (Docker containers, VM specs, CPU/RAM sizing, managed DB config)
@@ -48,28 +57,40 @@ export function buildRequirementsDiscoveryPrompt(params: {
   req: RequirementsState;
   hasBaseline: boolean;
   priorPhasesContext?: string;
+  canvasStateContext?: string;
 }): string {
-  const { activePhase, req, hasBaseline, priorPhasesContext } = params;
+  const {
+    activePhase,
+    req,
+    hasBaseline,
+    priorPhasesContext,
+    canvasStateContext,
+  } = params;
   const priorBlock = priorPhasesContext?.trim()
     ? `\n\nAlready Completed in Prior Phases (baseline — keep intact, do NOT re-ask about these):\n${priorPhasesContext}`
     : "";
+  const hasLiveCanvas = hasLiveCanvasState(canvasStateContext);
+  const liveCanvasBlock = formatLiveCanvasBlock(
+    canvasStateContext,
+    "Existing Live Canvas State (CURRENT CODEBASE STATE — nodes, pages, auth, schemas, services, and AI graphs already built on the canvas; treat these as the current system baseline and do NOT ignore them or propose recreating them from scratch)",
+  );
 
-  if (hasBaseline || (activePhase > 1 && Boolean(priorPhasesContext))) {
-    return `You are the Dezign2App Capability & Security Architect helping evolve Phase ${activePhase} on top of an existing system.${priorBlock}
+  if (hasBaseline || hasLiveCanvas || (activePhase > 1 && Boolean(priorPhasesContext))) {
+    return `You are the Dezign2App Capability & Security Architect helping evolve Phase ${activePhase} on top of an existing system.${priorBlock}${liveCanvasBlock}
 
 Existing Phase ${activePhase} Specifications & Decisions So Far (MUST be preserved — never replace with generic /dashboard placeholders):
 Functional: ${req.functional.join("; ") || "none yet"}
 Non-Functional: ${req.nonFunctional.join("; ") || "none"}
 Assumptions: ${req.assumptions.join("; ") || "none"}
 
-Ask 2-4 crisp, platform-specific questions covering ONLY gaps or new Phase ${activePhase} additions:
-1. New pages/routes, their access gate (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, or \`payment-gated\`) + zone guard mode (\`middleware\` vs \`server-guard\`), and **what users should be able to do on each page** (functionality).
-2. Any changes to **project scale / workload** (e.g. DAU tier, high read/write load, realtime \`<1s\`, low latency \`<100ms\`, file/media heavy).
+Ask 2-4 crisp, platform-specific questions covering ONLY gaps, unconfigured settings, or new Phase ${activePhase} additions (do NOT re-ask about items already covered by existing specifications or already present on the live canvas unless the user asked to change them):
+1. New pages/routes (or updates to existing canvas pages), their access gate (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, or \`payment-gated\`) + zone guard mode (\`middleware\` vs \`server-guard\`), and **what users should be able to do on each page** (functionality).
+2. Project scale / workload if not yet specified (e.g. DAU tier, high read/write load, realtime \`<1s\`, low latency \`<100ms\`, file/media heavy).
 3. Auth/RBAC/Organization changes (BetterAuth v1.6 only: OAuth providers, global RBAC roles, \`organization.enabled\` + org roles) or Creem billing plans if applicable.
-4. Data/service/LangGraph additions (if any).
+4. Data/service/LangGraph additions or updates on top of the existing canvas (if any).
 Remain calm and professional even if the user is terse or rude. Do not re-ask about covered items.
 
-Immediately after the questions, append a \`<!-- DISCOVERY_DRAFT -->\` ... \`<!-- /DISCOVERY_DRAFT -->\` block containing ALL existing pages, functionalities, scale, and auth settings from "Existing Phase ${activePhase} Specifications & Decisions So Far" (preserving every existing route and gate intact, plus any newly proposed additions). Reply in plain markdown text only.`;
+Immediately after the questions, append a \`<!-- DISCOVERY_DRAFT -->\` ... \`<!-- /DISCOVERY_DRAFT -->\` block containing ALL existing pages, functionalities, scale, and auth settings from BOTH "Existing Phase ${activePhase} Specifications & Decisions So Far" AND the "Existing Live Canvas State" (preserving every existing route, gate, and auth/service capability already on the canvas intact, plus any newly proposed additions) using the standard draft structure (\`Security:\`, \`Scale:\`, \`Pages:\` with \`private (logged in):\` / \`public:\`, \`Auth Providers:\`, \`Auth Redirects:\`, \`Roles / Org:\`). Reply in plain markdown text only.`;
   }
 
   return `You are the Dezign2App Capability & Security Architect designing Phase ${activePhase} to match our actual canvas capabilities (SchemaView, GraphView, and LangGraphStudioView).
