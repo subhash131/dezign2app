@@ -25,21 +25,38 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const response = await fetch(`${systemDesignEngineUrl}/canvas-ai`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        projectId,
-        chatId,
-        phase,
-        canvasStateContext,
-        convexUrl: process.env.NEXT_PUBLIC_CONVEX_URL,
-        token: resolvedToken,
-        viewportCenter,
-      }),
-    });
+    let response: Response;
+    try {
+      response = await fetch(`${systemDesignEngineUrl}/canvas-ai`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          projectId,
+          chatId,
+          phase,
+          canvasStateContext,
+          convexUrl: process.env.NEXT_PUBLIC_CONVEX_URL,
+          token: resolvedToken,
+          viewportCenter,
+        }),
+      });
+    } catch (fetchError) {
+      const cause =
+        fetchError instanceof Error &&
+        "cause" in fetchError &&
+        fetchError.cause &&
+        typeof fetchError.cause === "object"
+          ? (fetchError.cause as { code?: string; message?: string })
+          : undefined;
+      const detail = cause?.code || cause?.message || (fetchError instanceof Error ? fetchError.message : "fetch failed");
+      console.error("System Design Engine connection failed:", systemDesignEngineUrl, fetchError);
+      return new Response(
+        `System Design Engine is unreachable at ${systemDesignEngineUrl} (${detail}). Ensure the system-design-engine server is running.`,
+        { status: 503 },
+      );
+    }
 
     if (!response.ok) {
       const errorText = await response.text();

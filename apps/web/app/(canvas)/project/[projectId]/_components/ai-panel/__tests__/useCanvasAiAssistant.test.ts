@@ -44,7 +44,18 @@ import {
   togglePageAccessLevel,
   toggleScaleTierInNfr,
 } from "../requirementsUtils";
-import { parseDesignDoc, parseSchemaSection, serializeDesignDoc } from "../designDocUtils";
+import {
+  enforceCanonicalAuthSchemaInMarkdown,
+  enforceCanonicalSystemSchemaInMarkdown,
+  ensureCanonicalLangGraphSchemaInMarkdown,
+  mergeSchemaBodyAfterEditing,
+  parseDesignDoc,
+  parseSchemaSection,
+  schemaSectionHasLockedAuthTables,
+  schemaSectionHasLockedSystemTables,
+  serializeDesignDoc,
+  splitSchemaBodyForEditing,
+} from "../designDocUtils";
 
 describe("serializeBackendCanvasForAI", () => {
   it("serializes modern Cluster 1-5 GraphView nodes, handles, and normalized endpoints", () => {
@@ -1101,5 +1112,134 @@ describe("buildDiscoveryDraftFromRequirements", () => {
     expect(publicNfr).not.toContain("Protected / Hybrid");
     expect(publicNfr).not.toContain("BetterAuth: Google");
     expect(parseSecuritySpecState(publicNfr, false).posture).toBe("public");
+  });
+});
+
+describe("designDocUtils fixed BetterAuth schema protection", () => {
+  const sampleDesign = [
+    "## Architecture",
+    "- **Pattern**: Monolithic service",
+    "",
+    "## SchemaView (Data Storage & Auth Tables)",
+    "",
+    "### PostgreSQL — App Tables",
+    "- `conversations` (id PK, userId FK->user.id, title) | Indexes: idx_conversations_userId(userId)",
+    "",
+    "### PostgreSQL — Auth & Billing Tables",
+    "- **`user`** [auth] | Indexes: idx_user_email(email, unique)",
+    "- **`session`** [auth] | Indexes: idx_session_userId(userId), idx_session_token(token, unique)",
+    "- **`subscription`** [payments] | Indexes: idx_subscription_userId(userId)",
+    "",
+    "### Redis",
+    "- Pub/Sub: `chat:{conversationId}:messages`",
+  ].join("\n");
+
+  it("splits canonical BetterAuth tables out of editable SchemaView body and merges them back intact", () => {
+    const parsed = parseDesignDoc(sampleDesign);
+    const schemaSec = parsed.sections.find((s) => s.category === "schema")!;
+    expect(schemaSectionHasLockedAuthTables(schemaSec.body)).toBe(true);
+
+    const split = splitSchemaBodyForEditing(schemaSec.body);
+    expect(split.editableBody).toContain("`conversations`");
+    expect(split.editableBody).toContain("`subscription`");
+    expect(split.editableBody).not.toContain("`user`");
+    expect(split.editableBody).not.toContain("`session`");
+    expect(split.lockedAuthLines).toHaveLength(2);
+    expect(split.lockedAuthBody).toContain("`user`");
+    expect(split.lockedAuthBody).toContain("`session`");
+
+    // User adds a new app table in editableBody
+    const editedBody = split.editableBody.replace(
+      "- `conversations` (id PK, userId FK->user.id, title) | Indexes: idx_conversations_userId(userId)",
+      "- `conversations` (id PK, userId FK->user.id, title) | Indexes: idx_conversations_userId(userId)\n- `messages` (id PK, conversationId FK->conversations.id, body) | Indexes: idx_messages_conversationId(conversationId)",
+    );
+    const merged = mergeSchemaBodyAfterEditing(editedBody, split);
+    expect(merged).toContain("`messages`");
+    expect(merged).toContain("- **`user`** [auth] | Indexes: idx_user_email(email, unique)");
+    expect(merged).toContain("- **`session`** [auth] | Indexes: idx_session_userId(userId), idx_session_token(token, unique)");
+    expect(merged).toContain("- **`subscription`** [payments]");
+  });
+
+  it("restores modified or deleted canonical BetterAuth tables when saving raw markdown", () => {
+    const tampered = sampleDesign
+      .replace(
+        "- **`user`** [auth] | Indexes: idx_user_email(email, unique)",
+        "- **`user`** (id PK, username) | Indexes: idx_user_username(username)",
+      )
+      .replace(
+        "- **`session`** [auth] | Indexes: idx_session_userId(userId), idx_session_token(token, unique)\n",
+        "",
+      );
+
+    const { markdown: enforced, restoredTables } =
+      enforceCanonicalAuthSchemaInMarkdown(tampered, sampleDesign);
+
+    expect(restoredTables).toEqual(expect.arrayContaining(["user", "session"]));
+    expect(enforced).toContain("- **`user`** [auth] | Indexes: idx_user_email(email, unique)");
+    expect(enforced).toContain("- **`session`** [auth] | Indexes: idx_session_userId(userId), idx_session_token(token, unique)");
+    expect(enforced).not.toContain("idx_user_username");
+  });
+
+  it("auto-populates, splits, merges, and protects canonical LangGraph checkpointer DB schema config just like BetterAuth", () => {
+    const designWithLangGraphOnly = [
+      "## Architecture",
+      "- **Pattern**: Agentic monolith",
+      "",
+      "## SchemaView (Data Storage & Auth Tables)",
+      "",
+      "### PostgreSQL — App Tables",
+      "- `conversations` (id PK, userId FK->user.id, title) | Indexes: idx_conversations_userId(userId)",
+      "",
+      "## LangGraphStudioView",
+      "- AI Agent (`SupportCopilot`) with `postgres` checkpointer",
+    ].join("\n");
+
+    const ensured = ensureCanonicalLangGraphSchemaInMarkdown(designWithLangGraphOnly);
+    expect(ensured.addedTables).toEqual([
+      "checkpoints",
+      "checkpoint_blobs",
+      "checkpoint_writes",
+      "checkpoint_migrations",
+    ]);
+    expect(ensured.markdown).toContain("### PostgreSQL — LangGraph Checkpointer Tables");
+    expect(ensured.markdown).toContain("- **`checkpoints`** [langgraph]");
+
+    const parsed = parseDesignDoc(ensured.markdown);
+    const schemaSec = parsed.sections.find((s) => s.category === "schema")!;
+    expect(schemaSectionHasLockedSystemTables(schemaSec.body)).toBe(true);
+
+    const groups = parseSchemaSection(schemaSec.body);
+    const lgGroup = groups.find((g) => /langgraph/i.test(g.title))!;
+    expect(lgGroup).toBeDefined();
+    expect(lgGroup.tables.map((t) => t.name)).toEqual([
+      "checkpoints",
+      "checkpoint_blobs",
+      "checkpoint_writes",
+      "checkpoint_migrations",
+    ]);
+    expect(lgGroup.tables[0]?.isCanonicalLangGraph).toBe(true);
+    expect(lgGroup.tables[0]?.columnsSource).toBe("canonical");
+    expect(lgGroup.tables[0]?.columns.some((c) => c.name === "thread_id" && c.isPrimaryKey)).toBe(true);
+
+    const split = splitSchemaBodyForEditing(schemaSec.body);
+    expect(split.editableBody).toContain("`conversations`");
+    expect(split.editableBody).not.toContain("`checkpoints`");
+    expect(split.lockedLangGraphLines).toHaveLength(4);
+    expect(split.lockedLangGraphBody).toContain("`checkpoints`");
+
+    const merged = mergeSchemaBodyAfterEditing(split.editableBody, split);
+    expect(merged).toContain("`conversations`");
+    expect(merged).toContain("`checkpoints`");
+    expect(merged).toContain("`checkpoint_migrations`");
+
+    const tampered = ensured.markdown.replace(
+      /^- \*\*`checkpoints`\*\*.*$/m,
+      "- **`checkpoints`** (id PK, custom_col) | Indexes: idx_custom(custom_col)",
+    );
+    const { markdown: restored, restoredLangGraphTables } =
+      enforceCanonicalSystemSchemaInMarkdown(tampered, ensured.markdown);
+    expect(restoredLangGraphTables).toContain("checkpoints");
+    expect(restored).not.toContain("idx_custom");
+    expect(restored).toContain("idx_checkpoints_thread_id");
   });
 });

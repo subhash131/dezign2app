@@ -16,6 +16,7 @@ import {
   Hammer,
   Layers,
   Loader2,
+  Lock,
   Pencil,
   Plus,
   Server,
@@ -23,6 +24,7 @@ import {
   Trash2,
   Workflow,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import {
@@ -35,8 +37,14 @@ import { Textarea } from "@workspace/ui/components/textarea";
 import { DesignSectionContent, MarkdownContent } from "./DesignSectionContent";
 import {
   DesignDocCategory,
+  enforceCanonicalSystemSchemaInMarkdown,
+  ensureCanonicalLangGraphSchemaInMarkdown,
+  mergeSchemaBodyAfterEditing,
   parseDesignDoc,
+  schemaSectionHasLockedSystemTables,
   serializeDesignDoc,
+  splitSchemaBodyForEditing,
+  type SplitSchemaBodyResult,
 } from "./designDocUtils";
 import { ProjectPlanStatus } from "./types";
 
@@ -92,6 +100,8 @@ export function DesignSpecCard({
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [sectionDraftTitle, setSectionDraftTitle] = useState("");
   const [sectionDraftBody, setSectionDraftBody] = useState("");
+  const [editingSchemaSplit, setEditingSchemaSplit] =
+    useState<SplitSchemaBodyResult | null>(null);
   const [isAddingSection, setIsAddingSection] = useState(false);
   const [newSectionTitle, setNewSectionTitle] = useState("");
   const [newSectionBody, setNewSectionBody] = useState("");
@@ -145,22 +155,49 @@ export function DesignSpecCard({
     el.style.height = `${Math.min(Math.max(el.scrollHeight + 4, 180), 360)}px`;
   }, [draft, viewMode, isEditingConfirmed]);
 
-  const parsedDoc = useMemo(() => parseDesignDoc(draft), [draft]);
-  const isDirty = draft.trim() !== lastInitialRef.current;
+  const effectiveDraft = useMemo(
+    () => ensureCanonicalLangGraphSchemaInMarkdown(draft).markdown,
+    [draft],
+  );
+  const parsedDoc = useMemo(() => parseDesignDoc(effectiveDraft), [effectiveDraft]);
+  const isDirty = effectiveDraft.trim() !== lastInitialRef.current;
   const canStartBuild = planStatus === "none" || planStatus === "proposed";
 
-  const persistDraftUpdate = async (nextMarkdown: string) => {
+  const persistDraftUpdate = async (nextMarkdown: string): Promise<string> => {
     const trimmed = nextMarkdown.trim();
-    if (!trimmed) return;
-    setDraft(trimmed);
-    lastInitialRef.current = trimmed;
-    await onSaveDraft(trimmed);
+    if (!trimmed) return "";
+    const baseline = lastInitialRef.current || initialMarkdown.trim();
+    const {
+      markdown: protectedMarkdown,
+      restoredAuthTables,
+      restoredLangGraphTables,
+    } = enforceCanonicalSystemSchemaInMarkdown(trimmed, baseline);
+    if (restoredAuthTables.length > 0) {
+      toast.warning(
+        `Auth node schema (${restoredAuthTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
+      );
+    }
+    if (restoredLangGraphTables.length > 0) {
+      toast.warning(
+        `LangGraph checkpointer schema (${restoredLangGraphTables.join(", ")}) is fixed and cannot be edited.`,
+      );
+    }
+    setDraft(protectedMarkdown);
+    lastInitialRef.current = protectedMarkdown;
+    await onSaveDraft(protectedMarkdown);
+    return protectedMarkdown;
   };
 
   const handleSaveSectionEdit = async (sectionId: string) => {
     const cleanTitle = sectionDraftTitle.trim();
-    if (!cleanTitle && !sectionDraftBody.trim()) {
+    const targetSec = parsedDoc.sections.find((s) => s.id === sectionId);
+    const mergedBody =
+      targetSec?.category === "schema" && editingSchemaSplit
+        ? mergeSchemaBodyAfterEditing(sectionDraftBody, editingSchemaSplit)
+        : sectionDraftBody.trim();
+    if (!cleanTitle && !mergedBody) {
       setEditingSectionId(null);
+      setEditingSchemaSplit(null);
       return;
     }
     const nextSections = parsedDoc.sections.map((sec) =>
@@ -168,7 +205,7 @@ export function DesignSpecCard({
         ? {
             ...sec,
             title: cleanTitle || sec.title,
-            body: sectionDraftBody.trim(),
+            body: mergedBody,
           }
         : sec,
     );
@@ -177,10 +214,21 @@ export function DesignSpecCard({
       sections: nextSections,
     });
     setEditingSectionId(null);
+    setEditingSchemaSplit(null);
     await persistDraftUpdate(nextMarkdown);
   };
 
   const handleDeleteSection = async (sectionId: string) => {
+    const targetSec = parsedDoc.sections.find((s) => s.id === sectionId);
+    if (
+      targetSec?.category === "schema" &&
+      schemaSectionHasLockedSystemTables(targetSec.body)
+    ) {
+      toast.warning(
+        "SchemaView contains fixed BetterAuth or LangGraph checkpointer tables and cannot be deleted.",
+      );
+      return;
+    }
     const nextSections = parsedDoc.sections.filter((sec) => sec.id !== sectionId);
     if (nextSections.length === 0) return;
     const nextMarkdown = serializeDesignDoc({
@@ -189,6 +237,7 @@ export function DesignSpecCard({
     });
     if (editingSectionId === sectionId) {
       setEditingSectionId(null);
+      setEditingSchemaSplit(null);
     }
     await persistDraftUpdate(nextMarkdown);
   };
@@ -372,6 +421,9 @@ export function DesignSpecCard({
 
           {parsedDoc.sections.map((sec, idx) => {
             const isEditingThis = editingSectionId === sec.id;
+            const hasLockedSystem =
+              sec.category === "schema" &&
+              schemaSectionHasLockedSystemTables(sec.body);
             return (
               <Collapsible
                 key={sec.id}
@@ -404,10 +456,18 @@ export function DesignSpecCard({
                       onClick={() => {
                         if (isEditingThis) {
                           setEditingSectionId(null);
+                          setEditingSchemaSplit(null);
                         } else {
                           setEditingSectionId(sec.id);
                           setSectionDraftTitle(sec.title);
-                          setSectionDraftBody(sec.body);
+                          if (sec.category === "schema") {
+                            const split = splitSchemaBodyForEditing(sec.body);
+                            setEditingSchemaSplit(split);
+                            setSectionDraftBody(split.editableBody);
+                          } else {
+                            setEditingSchemaSplit(null);
+                            setSectionDraftBody(sec.body);
+                          }
                         }
                       }}
                       className={`p-1 rounded transition-colors cursor-pointer ${
@@ -420,7 +480,7 @@ export function DesignSpecCard({
                     >
                       <Pencil className="w-3 h-3" />
                     </button>
-                    {parsedDoc.sections.length > 1 && (
+                    {parsedDoc.sections.length > 1 && !hasLockedSystem && (
                       <button
                         type="button"
                         disabled={isDisabled || isSaving}
@@ -451,12 +511,45 @@ export function DesignSpecCard({
                         placeholder="- Add bullets for tables, routes, services, or endpoints..."
                         className="w-full text-[11px] font-mono bg-sidebar border border-sidebar-border rounded-md p-2 resize-y min-h-[100px]"
                       />
+                      {sec.category === "schema" &&
+                        editingSchemaSplit &&
+                        editingSchemaSplit.lockedAuthLines.length > 0 && (
+                          <div className="rounded-md border border-amber-500/35 bg-amber-500/10 p-2 space-y-1">
+                            <div className="flex items-center gap-1.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                              <Lock className="w-3 h-3 shrink-0" />
+                              <span>
+                                Warning: Fixed Auth Schema (BetterAuth — Read-only, do not alter or execution will fail)
+                              </span>
+                            </div>
+                            <pre className="text-[10px] font-mono text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
+                              {editingSchemaSplit.lockedAuthBody}
+                            </pre>
+                          </div>
+                        )}
+                      {sec.category === "schema" &&
+                        editingSchemaSplit &&
+                        editingSchemaSplit.lockedLangGraphLines.length > 0 && (
+                          <div className="rounded-md border border-amber-500/35 bg-amber-500/10 p-2 space-y-1">
+                            <div className="flex items-center gap-1.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                              <Lock className="w-3 h-3 shrink-0" />
+                              <span>
+                                Warning: Fixed LangGraph Checkpointer Schema (Read-only, do not alter or execution will fail)
+                              </span>
+                            </div>
+                            <pre className="text-[10px] font-mono text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
+                              {editingSchemaSplit.lockedLangGraphBody}
+                            </pre>
+                          </div>
+                        )}
                       <div className="flex items-center justify-end gap-1.5">
                         <Button
                           type="button"
                           size="sm"
                           variant="ghost"
-                          onClick={() => setEditingSectionId(null)}
+                          onClick={() => {
+                            setEditingSectionId(null);
+                            setEditingSchemaSplit(null);
+                          }}
                           className="h-6 px-2 text-[10px]"
                         >
                           Cancel
@@ -558,9 +651,29 @@ export function DesignSpecCard({
               className="h-6 text-[11px] px-2.5 rounded-md gap-1"
               onClick={async () => {
                 setEditingSectionId(null);
+                setEditingSchemaSplit(null);
                 setIsAddingSection(false);
                 setIsEditingConfirmed(false);
-                await onApproveAndBuild(draft.trim());
+                const baseline = lastInitialRef.current || initialMarkdown.trim();
+                const {
+                  markdown: protectedMarkdown,
+                  restoredAuthTables,
+                  restoredLangGraphTables,
+                } = enforceCanonicalSystemSchemaInMarkdown(draft.trim(), baseline);
+                if (restoredAuthTables.length > 0) {
+                  toast.warning(
+                    `Auth node schema (${restoredAuthTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
+                  );
+                }
+                if (restoredLangGraphTables.length > 0) {
+                  toast.warning(
+                    `LangGraph checkpointer schema (${restoredLangGraphTables.join(", ")}) is fixed and cannot be edited.`,
+                  );
+                }
+                if (protectedMarkdown !== draft.trim()) {
+                  setDraft(protectedMarkdown);
+                }
+                await onApproveAndBuild(protectedMarkdown);
               }}
             >
               {isSaving ? (

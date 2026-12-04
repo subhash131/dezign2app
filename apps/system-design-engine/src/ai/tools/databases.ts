@@ -9,7 +9,11 @@ import {
   buildStorageOperationRefData,
   buildVectorDbRefData,
   generateCanvasId,
+  getBetterAuthTableDefinition,
+  getLangGraphPostgresTableDefinition,
+  getLangGraphRedisSchemaDefinition,
   getStorageBucketOutHandle,
+  resolveBetterAuthTableColumns,
   STORAGE_REF_HEADER_HANDLE,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../layout/tierLayout";
@@ -114,27 +118,57 @@ export const upsertDatabaseAndEntityTool = tool(
         existingEnt?.position ||
         computeNextTierPosition(nodes, "entity", { isSchemaView: true });
       const resolvedTableName = ent.tableName || ent.label;
-      const resolvedIndexes = ensureEntityIndexes(
+      const canonicalAuthDef = getBetterAuthTableDefinition(resolvedTableName);
+      const canonicalLangGraphDef = getLangGraphPostgresTableDefinition(
         resolvedTableName,
-        ent.columns || [],
-        ent.indexes || [],
+        true,
       );
-      const entData = buildEntityData({
-        label: ent.label,
-        tableName: ent.tableName,
-        description: ent.description,
-        databaseId: dbId,
-        dbType:
-          ent.dbType ||
-          (input.dbEngine === "pinecone" || input.dbEngine === "qdrant"
-            ? "vector"
-            : "relational"),
-        columns: ent.columns,
-        indexes: resolvedIndexes,
-        embeddingModel: ent.embeddingModel,
-        dimensions: ent.dimensions,
-        metric: ent.metric,
-      });
+      const dbEngine = String(dbNode.data?.dbEngine || input.dbEngine || "postgres");
+      const entData = canonicalAuthDef
+        ? buildEntityData({
+            label: canonicalAuthDef.name,
+            tableName: canonicalAuthDef.name,
+            description: canonicalAuthDef.description,
+            databaseId: dbId,
+            dbType: "relational",
+            columns: resolveBetterAuthTableColumns(canonicalAuthDef.defaultColumns, dbEngine),
+            indexes: (canonicalAuthDef.defaultIndexes || []).map((idx) => ({ ...idx })),
+            systemBadge: "auth",
+            readOnly: true,
+          })
+        : canonicalLangGraphDef
+          ? buildEntityData({
+              label: canonicalLangGraphDef.name,
+              tableName: canonicalLangGraphDef.name,
+              description: canonicalLangGraphDef.description,
+              databaseId: dbId,
+              dbType: "relational",
+              columns: canonicalLangGraphDef.columns.map((c) => ({ ...c })),
+              indexes: (canonicalLangGraphDef.indexes || []).map((idx) => ({ ...idx })),
+              systemBadge: "langgraph",
+              readOnly: true,
+            })
+          : buildEntityData({
+            label: ent.label,
+            tableName: ent.tableName,
+            description: ent.description,
+            databaseId: dbId,
+            dbType:
+              ent.dbType ||
+              (input.dbEngine === "pinecone" || input.dbEngine === "qdrant"
+                ? "vector"
+                : "relational"),
+            columns: ent.columns,
+            indexes: ensureEntityIndexes(
+              resolvedTableName,
+              ent.columns || [],
+              ent.indexes || [],
+            ),
+            embeddingModel: ent.embeddingModel,
+            dimensions: ent.dimensions,
+            metric: ent.metric,
+          });
+      const resolvedIndexes = entData.indexes || [];
 
       await convexUpsertNode(convex, projectId, entId, "entity", entPos, {
         ...(existingEnt?.data || {}),
@@ -316,14 +350,29 @@ export const upsertRedisInstanceAndSchemaTool = tool(
 
     const schemaId = input.schemaNodeId || generateCanvasId("rschema");
     const pos = computeNextTierPosition(nodes, "redis_schema", { isSchemaView: true });
-    const schemaData = buildEntityData({
-      label: input.schemaLabel,
-      databaseId: instId,
-      dbType: "redis",
-      redisDataStructure: input.redisDataStructure || "hash",
-      keyTemplate: input.keyTemplate || `${input.schemaLabel.toLowerCase()}:{id}`,
-      columns: input.columns || [{ name: "value", type: "string" }],
-    });
+    const canonicalRedisLg = getLangGraphRedisSchemaDefinition(input.schemaLabel);
+    const schemaData = canonicalRedisLg
+      ? buildEntityData({
+          label: canonicalRedisLg.name,
+          tableName: canonicalRedisLg.name,
+          description: canonicalRedisLg.description,
+          databaseId: instId,
+          dbType: "redis",
+          redisDataStructure: canonicalRedisLg.redisDataStructure,
+          keyTemplate: canonicalRedisLg.keyTemplate,
+          columns: canonicalRedisLg.columns.map((c) => ({ ...c })),
+          indexes: (canonicalRedisLg.indexes || []).map((idx) => ({ ...idx })),
+          systemBadge: "langgraph",
+          readOnly: true,
+        })
+      : buildEntityData({
+          label: input.schemaLabel,
+          databaseId: instId,
+          dbType: "redis",
+          redisDataStructure: input.redisDataStructure || "hash",
+          keyTemplate: input.keyTemplate || `${input.schemaLabel.toLowerCase()}:{id}`,
+          columns: input.columns || [{ name: "value", type: "string" }],
+        });
     await convexUpsertNode(convex, projectId, schemaId, "redis_schema", pos, schemaData);
 
     return JSON.stringify({

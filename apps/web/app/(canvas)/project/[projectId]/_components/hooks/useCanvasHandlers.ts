@@ -1,5 +1,10 @@
 import { useCallback } from "react";
 import { NodeChange } from "@xyflow/react";
+import {
+  isCanonicalBetterAuthEntityName,
+  isCanonicalLangGraphEntityName,
+} from "@workspace/canvas";
+import { toast } from "sonner";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { BackendNode, BackendCanvasView } from "@/types/canvas";
 import { resolveStateStoreZoneGroups } from "../backend-nodes/graph-nodes/nodes/frontend/useStateStoreHandLayout";
@@ -60,10 +65,30 @@ export function useCanvasHandlers(projectId: string, view: BackendCanvasView) {
 
       if (removals.length > 0) {
         const removedIdsSet = new Set(removals.map((r) => r.id));
-        const nodesToConfirm = store.nodes.filter((n) => removedIdsSet.has(n.id));
+        const selectedRemovals = store.nodes.filter((n) => removedIdsSet.has(n.id));
+        const protectedNodes = selectedRemovals.filter(
+          (n) =>
+            (n.type === "entity" || n.type === "redis_schema") &&
+            (Boolean(n.data?.readOnly) ||
+              n.data?.systemBadge === "auth" ||
+              n.data?.systemBadge === "langgraph" ||
+              isCanonicalBetterAuthEntityName(n.data?.tableName || n.data?.label) ||
+              isCanonicalLangGraphEntityName(n.data?.tableName || n.data?.label)),
+        );
+        if (protectedNodes.length > 0) {
+          toast.warning("Auth and system-managed tables (BetterAuth / LangGraph) have a fixed schema and cannot be deleted directly.");
+        }
+        const protectedIds = new Set(protectedNodes.map((n) => n.id));
+        const nodesToConfirm = selectedRemovals.filter((n) => !protectedIds.has(n.id));
 
         if (nodesToConfirm.length > 0) {
           store.setNodesPendingDeletion(nodesToConfirm);
+          if (otherChanges.length > 0) {
+            onNodesChangeStore(otherChanges);
+          }
+          return;
+        }
+        if (protectedNodes.length > 0) {
           if (otherChanges.length > 0) {
             onNodesChangeStore(otherChanges);
           }

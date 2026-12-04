@@ -10,12 +10,14 @@ import {
   Hammer,
   LayoutGrid,
   Loader2,
+  Lock,
   Pencil,
   Plus,
   Sparkles,
   Trash2,
   X,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import {
@@ -27,8 +29,14 @@ import { Input } from "@workspace/ui/components/input";
 import { Textarea } from "@workspace/ui/components/textarea";
 import { DesignSectionContent, MarkdownContent } from "./DesignSectionContent";
 import {
+  enforceCanonicalSystemSchemaInMarkdown,
+  ensureCanonicalLangGraphSchemaInMarkdown,
+  mergeSchemaBodyAfterEditing,
   parseDesignDoc,
+  schemaSectionHasLockedSystemTables,
   serializeDesignDoc,
+  splitSchemaBodyForEditing,
+  type SplitSchemaBodyResult,
 } from "./designDocUtils";
 import { DesignCategoryIcon } from "./DesignSpecCard";
 import {
@@ -77,6 +85,8 @@ export function AiPanelDesignView({
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [sectionDraftTitle, setSectionDraftTitle] = useState("");
   const [sectionDraftBody, setSectionDraftBody] = useState("");
+  const [editingSchemaSplit, setEditingSchemaSplit] =
+    useState<SplitSchemaBodyResult | null>(null);
   const [isAddingSection, setIsAddingSection] = useState(false);
   const [newSectionTitle, setNewSectionTitle] = useState("");
   const [newSectionBody, setNewSectionBody] = useState("");
@@ -89,19 +99,51 @@ export function AiPanelDesignView({
   const lastSubmittedRef = useRef<string | null>(null);
   const lastSyncedRef = useRef<string>(plan.content);
 
+  const reqLangGraphContext = useMemo(
+    () =>
+      [
+        ...requirements.functional,
+        ...requirements.nonFunctional,
+        ...requirements.assumptions,
+      ].join("\n"),
+    [requirements.assumptions, requirements.functional, requirements.nonFunctional],
+  );
+
   const persistPlanContent = useCallback(
     (contentValue: string) => {
       const trimmed = contentValue.trim();
       setHasPendingSave(false);
       if (!trimmed || trimmed === lastSyncedRef.current.trim()) return;
-      lastSubmittedRef.current = trimmed;
+      const {
+        markdown: protectedMarkdown,
+        restoredAuthTables,
+        restoredLangGraphTables,
+      } = enforceCanonicalSystemSchemaInMarkdown(
+        trimmed,
+        lastSyncedRef.current,
+        reqLangGraphContext,
+      );
+      if (restoredAuthTables.length > 0) {
+        toast.warning(
+          `Auth node schema (${restoredAuthTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
+        );
+      }
+      if (restoredLangGraphTables.length > 0) {
+        toast.warning(
+          `LangGraph checkpointer schema (${restoredLangGraphTables.join(", ")}) is fixed and cannot be edited.`,
+        );
+      }
+      if (protectedMarkdown !== trimmed) {
+        setDraftContent(protectedMarkdown);
+      }
+      lastSubmittedRef.current = protectedMarkdown;
       void onSavePlan({
-        content: trimmed,
+        content: protectedMarkdown,
         status: plan.status === "none" ? "proposed" : plan.status,
         ensureRequirementsConfirmed: true,
       });
     },
-    [onSavePlan, plan.status],
+    [onSavePlan, plan.status, reqLangGraphContext],
   );
 
   useEffect(() => {
@@ -206,11 +248,31 @@ export function AiPanelDesignView({
       return;
     }
 
-    lastSubmittedRef.current = trimmed;
-    lastSyncedRef.current = trimmed;
-    setDraftContent(trimmed);
+    const {
+      markdown: protectedMarkdown,
+      restoredAuthTables,
+      restoredLangGraphTables,
+    } = enforceCanonicalSystemSchemaInMarkdown(
+      trimmed,
+      lastSyncedRef.current,
+      reqLangGraphContext,
+    );
+    if (restoredAuthTables.length > 0) {
+      toast.warning(
+        `Auth node schema (${restoredAuthTables.join(", ")}) is fixed by BetterAuth and cannot be edited.`,
+      );
+    }
+    if (restoredLangGraphTables.length > 0) {
+      toast.warning(
+        `LangGraph checkpointer schema (${restoredLangGraphTables.join(", ")}) is fixed and cannot be edited.`,
+      );
+    }
+
+    lastSubmittedRef.current = protectedMarkdown;
+    lastSyncedRef.current = protectedMarkdown;
+    setDraftContent(protectedMarkdown);
     await onSavePlan({
-      content: trimmed,
+      content: protectedMarkdown,
       status: plan.status === "none" ? "proposed" : plan.status,
       ensureRequirementsConfirmed: true,
     });
@@ -221,18 +283,31 @@ export function AiPanelDesignView({
   const isAwaitingChatApproval =
     plan.status === "proposed" ||
     (plan.status === "none" && hasPendingDesignInChat);
+  const effectiveDraftContent = useMemo(() => {
+    if (!isDesignApproved || !draftContent.trim()) return "";
+    return ensureCanonicalLangGraphSchemaInMarkdown(
+      draftContent,
+      reqLangGraphContext,
+    ).markdown;
+  }, [draftContent, isDesignApproved, reqLangGraphContext]);
   const parsedDoc = useMemo(
-    () => parseDesignDoc(isDesignApproved ? draftContent : ""),
-    [draftContent, isDesignApproved],
+    () => parseDesignDoc(effectiveDraftContent),
+    [effectiveDraftContent],
   );
-  const hasPlan = isDesignApproved && draftContent.trim().length > 0;
+  const hasPlan = isDesignApproved && effectiveDraftContent.trim().length > 0;
   const hasConfirmedReq = requirements.status === "confirmed";
   const wiringDone = plan.status === "edges_built";
 
   const handleSaveSectionEdit = async (sectionId: string) => {
     const cleanTitle = sectionDraftTitle.trim();
-    if (!cleanTitle && !sectionDraftBody.trim()) {
+    const targetSec = parsedDoc.sections.find((s) => s.id === sectionId);
+    const mergedBody =
+      targetSec?.category === "schema" && editingSchemaSplit
+        ? mergeSchemaBodyAfterEditing(sectionDraftBody, editingSchemaSplit)
+        : sectionDraftBody.trim();
+    if (!cleanTitle && !mergedBody) {
       setEditingSectionId(null);
+      setEditingSchemaSplit(null);
       return;
     }
     const nextSections = parsedDoc.sections.map((sec) =>
@@ -240,7 +315,7 @@ export function AiPanelDesignView({
         ? {
           ...sec,
           title: cleanTitle || sec.title,
-          body: sectionDraftBody.trim(),
+          body: mergedBody,
         }
         : sec,
     );
@@ -249,10 +324,21 @@ export function AiPanelDesignView({
       sections: nextSections,
     });
     setEditingSectionId(null);
+    setEditingSchemaSplit(null);
     await applyDocUpdate(nextMarkdown);
   };
 
   const handleDeleteSection = async (sectionId: string) => {
+    const targetSec = parsedDoc.sections.find((s) => s.id === sectionId);
+    if (
+      targetSec?.category === "schema" &&
+      schemaSectionHasLockedSystemTables(targetSec.body)
+    ) {
+      toast.warning(
+        "SchemaView contains fixed BetterAuth or LangGraph checkpointer tables and cannot be deleted.",
+      );
+      return;
+    }
     const nextSections = parsedDoc.sections.filter((sec) => sec.id !== sectionId);
     const nextMarkdown = serializeDesignDoc({
       ...parsedDoc,
@@ -260,6 +346,7 @@ export function AiPanelDesignView({
     });
     if (editingSectionId === sectionId) {
       setEditingSectionId(null);
+      setEditingSchemaSplit(null);
     }
     await applyDocUpdate(nextMarkdown);
   };
@@ -345,7 +432,7 @@ export function AiPanelDesignView({
         disabled: isSaving || isLoadingChat,
         onClick: async () => {
           const ok = await onSavePlan({
-            content: draftContent.trim(),
+            content: effectiveDraftContent.trim() || draftContent.trim(),
             status: "schema_approved",
             ensureRequirementsConfirmed: true,
           });
@@ -373,7 +460,7 @@ export function AiPanelDesignView({
         disabled: isSaving || isLoadingChat,
         onClick: async () => {
           const ok = await onSavePlan({
-            content: draftContent.trim(),
+            content: effectiveDraftContent.trim() || draftContent.trim(),
             status: "nodes_approved",
             ensureRequirementsConfirmed: true,
           });
@@ -560,6 +647,9 @@ export function AiPanelDesignView({
 
             {parsedDoc.sections.map((sec, idx) => {
               const isEditingThis = editingSectionId === sec.id;
+              const hasLockedSystem =
+                sec.category === "schema" &&
+                schemaSectionHasLockedSystemTables(sec.body);
               return (
                 <Collapsible
                   key={sec.id}
@@ -592,10 +682,18 @@ export function AiPanelDesignView({
                         onClick={() => {
                           if (isEditingThis) {
                             setEditingSectionId(null);
+                            setEditingSchemaSplit(null);
                           } else {
                             setEditingSectionId(sec.id);
                             setSectionDraftTitle(sec.title);
-                            setSectionDraftBody(sec.body);
+                            if (sec.category === "schema") {
+                              const split = splitSchemaBodyForEditing(sec.body);
+                              setEditingSchemaSplit(split);
+                              setSectionDraftBody(split.editableBody);
+                            } else {
+                              setEditingSchemaSplit(null);
+                              setSectionDraftBody(sec.body);
+                            }
                           }
                         }}
                         className={`p-1 rounded transition-colors cursor-pointer ${isEditingThis
@@ -607,16 +705,18 @@ export function AiPanelDesignView({
                       >
                         <Pencil className="w-3 h-3" />
                       </button>
-                      <button
-                        type="button"
-                        disabled={isSaving || isLoadingChat}
-                        onClick={() => void handleDeleteSection(sec.id)}
-                        className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-sidebar transition-colors cursor-pointer"
-                        title={`Delete "${sec.title}"`}
-                        aria-label={`Delete ${sec.title}`}
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
+                      {!hasLockedSystem && (
+                        <button
+                          type="button"
+                          disabled={isSaving || isLoadingChat}
+                          onClick={() => void handleDeleteSection(sec.id)}
+                          className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-sidebar transition-colors cursor-pointer"
+                          title={`Delete "${sec.title}"`}
+                          aria-label={`Delete ${sec.title}`}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
                     </div>
                   </div>
                   <CollapsibleContent className="border-t border-sidebar-border/60 bg-sidebar/40 px-3 py-2">
@@ -636,12 +736,45 @@ export function AiPanelDesignView({
                           placeholder="- Add bullets for tables, routes, services, or endpoints..."
                           className="w-full text-[11px] font-mono bg-sidebar border border-sidebar-border rounded-md p-2 resize-y min-h-[110px]"
                         />
+                        {sec.category === "schema" &&
+                          editingSchemaSplit &&
+                          editingSchemaSplit.lockedAuthLines.length > 0 && (
+                            <div className="rounded-md border border-amber-500/35 bg-amber-500/10 p-2 space-y-1">
+                              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                <Lock className="w-3 h-3 shrink-0" />
+                                <span>
+                                  Warning: Fixed Auth Schema (BetterAuth — Read-only, do not alter or execution will fail)
+                                </span>
+                              </div>
+                              <pre className="text-[10px] font-mono text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
+                                {editingSchemaSplit.lockedAuthBody}
+                              </pre>
+                            </div>
+                          )}
+                        {sec.category === "schema" &&
+                          editingSchemaSplit &&
+                          editingSchemaSplit.lockedLangGraphLines.length > 0 && (
+                            <div className="rounded-md border border-amber-500/35 bg-amber-500/10 p-2 space-y-1">
+                              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                <Lock className="w-3 h-3 shrink-0" />
+                                <span>
+                                  Warning: Fixed LangGraph Checkpointer Schema (Read-only, do not alter or execution will fail)
+                                </span>
+                              </div>
+                              <pre className="text-[10px] font-mono text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
+                                {editingSchemaSplit.lockedLangGraphBody}
+                              </pre>
+                            </div>
+                          )}
                         <div className="flex items-center justify-end gap-1.5">
                           <Button
                             type="button"
                             size="sm"
                             variant="ghost"
-                            onClick={() => setEditingSectionId(null)}
+                            onClick={() => {
+                              setEditingSectionId(null);
+                              setEditingSchemaSplit(null);
+                            }}
                             className="h-6 px-2 text-[10px]"
                           >
                             Cancel

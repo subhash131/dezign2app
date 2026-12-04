@@ -51,7 +51,7 @@ export const SCHEMA_FOUNDATION_TOOLS = [
   upsertTypesNodeTool,
 ];
 
-export const CLUSTER1_FRONTEND_AND_AUTH_TOOLS = [
+export const FRONTEND_AND_AUTH_TOOLS = [
   designWebAppAndPagesTool,
   configureAuthTool,
   upsertAuthNodeTool,
@@ -67,7 +67,7 @@ export const CLUSTER1_FRONTEND_AND_AUTH_TOOLS = [
   upsertCustomHookTool,
 ];
 
-export const CLUSTER2_TO_5_BACKEND_TOOLS = [
+export const BACKEND_AND_INFRA_TOOLS = [
   upsertServiceTool,
   upsertServiceEndpointTool,
   upsertTransformerTool,

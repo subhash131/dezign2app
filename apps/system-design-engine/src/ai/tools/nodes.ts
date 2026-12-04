@@ -1,6 +1,10 @@
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
 import {
+  isCanonicalBetterAuthEntityName,
+  isCanonicalLangGraphEntityName,
+} from "@workspace/canvas";
+import {
   convexPatchNodeData,
   convexRemoveEdge,
   convexRemoveNode,
@@ -44,9 +48,48 @@ export const inspectCanvasGraphTool = tool(
   },
 );
 
+const READONLY_ENTITY_PROTECTED_KEYS = new Set([
+  "label",
+  "tableName",
+  "columns",
+  "indexes",
+  "readOnly",
+  "isReadOnly",
+  "systemBadge",
+  "databaseId",
+  "dbType",
+]);
+
 export const patchNodeDataTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const targetNode = snapshot.rawNodes.find((n) => n.nodeId === input.nodeId);
+    if (targetNode?.type === "entity") {
+      const data = (targetNode.data || {}) as Record<string, unknown>;
+      const isProtectedEntity =
+        data.readOnly === true ||
+        data.systemBadge === "auth" ||
+        data.systemBadge === "langgraph" ||
+        isCanonicalBetterAuthEntityName(
+          String(data.tableName || data.label || ""),
+        ) ||
+        isCanonicalLangGraphEntityName(
+          String(data.tableName || data.label || ""),
+        );
+      if (isProtectedEntity) {
+        const blockedKeys = Object.keys(input.dataPatch || {}).filter((k) =>
+          READONLY_ENTITY_PROTECTED_KEYS.has(k),
+        );
+        if (blockedKeys.length > 0) {
+          return JSON.stringify({
+            ok: false,
+            error: "readonly_system_entity",
+            message: `Entity "${String(data.tableName || data.label || input.nodeId)}" has a fixed system schema and cannot modify [${blockedKeys.join(", ")}].`,
+          });
+        }
+      }
+    }
     await convexPatchNodeData(convex, projectId, input.nodeId, input.dataPatch);
     return JSON.stringify({
       ok: true,
