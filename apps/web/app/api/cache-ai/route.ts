@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getAuthToken } from "@/lib/auth-server";
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { description } = body;
+    const { description, projectId, nodeId } = body;
 
     if (!description) {
       return NextResponse.json(
@@ -23,6 +24,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const token = await getAuthToken();
+
     const response = await fetch(
       `${systemDesignEngineUrl}/generate-cache-config`,
       {
@@ -30,7 +33,13 @@ export async function POST(req: NextRequest) {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ description }),
+        body: JSON.stringify({
+          description,
+          projectId,
+          nodeId,
+          token,
+          convexUrl: process.env.NEXT_PUBLIC_CONVEX_URL,
+        }),
       },
     );
 

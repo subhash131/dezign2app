@@ -1,4 +1,4 @@
-import { BaseMessage, AIMessage, SystemMessage, isAIMessage } from "@langchain/core/messages";
+import { BaseMessage, AIMessage, SystemMessage, ToolMessage, isAIMessage } from "@langchain/core/messages";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
@@ -66,6 +66,66 @@ export const sanitizeMessages = (messages: BaseMessage[]) => {
       return m;
     });
 };
+
+/**
+ * Keeps up to `maxPriorTextTurns` sanitized non-tool messages from before the
+ * latest HumanMessage, preserves the current turn's tool-call chains intact,
+ * and compacts oversized older ToolMessage payloads from earlier turns in the
+ * same run (since live canvas state is injected in the system prompt).
+ */
+export function sliceCurrentTurnMessages(
+  messages: BaseMessage[],
+  maxPriorTextTurns = 4,
+): BaseMessage[] {
+  let lastHumanIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.type === "human") {
+      lastHumanIdx = i;
+      break;
+    }
+  }
+
+  if (lastHumanIdx === -1) {
+    return sanitizeMessages(messages).slice(-maxPriorTextTurns);
+  }
+
+  const priorHistory =
+    lastHumanIdx > 0
+      ? sanitizeMessages(messages.slice(0, lastHumanIdx)).slice(-maxPriorTextTurns)
+      : [];
+
+  const currentTurn = messages.slice(lastHumanIdx);
+
+  // Find index of the latest AI message with tool calls so we keep the most recent tool batch verbatim
+  let lastToolCallAiIdx = -1;
+  for (let i = currentTurn.length - 1; i >= 0; i--) {
+    const msg = currentTurn[i];
+    if (msg && msg.type === "ai" && getMessageToolCalls(msg).length > 0) {
+      lastToolCallAiIdx = i;
+      break;
+    }
+  }
+
+  const compactedTurn = currentTurn.map((msg, idx) => {
+    if (msg.type === "tool" && idx < lastToolCallAiIdx) {
+      const contentStr =
+        typeof msg.content === "string"
+          ? msg.content
+          : JSON.stringify(msg.content ?? "");
+      if (contentStr.length > 350) {
+        const tm = msg as ToolMessage;
+        return new ToolMessage({
+          content: `${contentStr.slice(0, 350)}... [truncated; see Live Canvas State]`,
+          tool_call_id: tm.tool_call_id,
+          name: tm.name,
+        });
+      }
+    }
+    return msg;
+  });
+
+  return [...priorHistory, ...compactedTurn];
+}
 
 /**
  * Invokes an unbound LLM for text/JSON generation with automatic recovery if models

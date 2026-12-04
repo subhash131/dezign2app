@@ -1,7 +1,11 @@
 import { ChatGroq } from "@langchain/groq";
 import { SystemMessage, HumanMessage } from "@langchain/core/messages";
+import { recordLangChainInvokeUsage, type UsageTrackingContext } from "./usageTracker";
 
-export async function generateCacheConfig(description: string) {
+export async function generateCacheConfig(
+  description: string,
+  trackingCtx: UsageTrackingContext = {},
+) {
   const apiKeyStr = process.env.GROQ_API_KEY;
   const model = process.env.GROQ_LLM_MODEL || "openai/gpt-oss-120b";
 
@@ -42,7 +46,33 @@ export async function generateCacheConfig(description: string) {
 
   const humanMessage = new HumanMessage(`Description: ${description}`);
 
-  const response = await llm.invoke([prompt, humanMessage]);
+  const startedAt = Date.now();
+  let response;
+  try {
+    response = await llm.invoke([prompt, humanMessage]);
+    await recordLangChainInvokeUsage({
+      ctx: trackingCtx,
+      feature: "cache_generator",
+      operation: "generate_cache_config",
+      defaultModel: model,
+      defaultProvider: "groq",
+      output: response,
+      latencyMs: Date.now() - startedAt,
+      status: "success",
+    });
+  } catch (err) {
+    await recordLangChainInvokeUsage({
+      ctx: trackingCtx,
+      feature: "cache_generator",
+      operation: "generate_cache_config",
+      defaultModel: model,
+      defaultProvider: "groq",
+      latencyMs: Date.now() - startedAt,
+      status: "error",
+      error: err,
+    });
+    throw err;
+  }
 
   try {
     const cleaned = response.content

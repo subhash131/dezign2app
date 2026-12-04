@@ -9,13 +9,20 @@ import { createChatModel } from "../llmFactory";
  * Uses Google Gemini (or Groq fallback) via createChatModel.
  */
 export function createUiEditorGraph() {
-  const llm = createChatModel({
+  const planner = createChatModel({
+    role: "planner",
+    temperature: 0.2,
+    maxTokens: 2048,
+    streaming: true,
+  });
+  const generator = createChatModel({
+    role: "builder",
     temperature: 0.2,
     maxTokens: 8192,
     streaming: true,
   });
 
-  const nodes = createUiEditorNodes(llm);
+  const nodes = createUiEditorNodes({ planner, generator });
 
   const workflow = new StateGraph(UiEditorAnnotation)
     .addNode("uiPlanner", nodes.uiPlanner)

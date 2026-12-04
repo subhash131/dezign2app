@@ -7,6 +7,8 @@ import {
   FALLBACK_TEXT_NODES,
   STREAMING_TEXT_NODES,
 } from "../ai/agent";
+import { getConfiguredModelInfo } from "../ai/llmFactory";
+import { createRequestUsageCollector } from "../ai/usageTracker";
 import { formatToolCallLog, formatCanvasState } from "../ai/utils";
 
 export const canvasAiRouter: ExpressRouter = Router();
@@ -130,6 +132,14 @@ canvasAiRouter.post("/", async (req, res) => {
 
     let emittedCanvasMutation = false;
 
+    const modelInfo = getConfiguredModelInfo();
+    const usageCollector = createRequestUsageCollector({
+      ctx: { convexUrl, token, projectId, chatId },
+      feature: "canvas_ai",
+      defaultModel: modelInfo.model,
+      defaultProvider: modelInfo.provider,
+    });
+
     const runGraphPass = async (
       passMessages: Array<AIMessage | HumanMessage>,
       passCanvasState: string,
@@ -153,8 +163,10 @@ canvasAiRouter.post("/", async (req, res) => {
 
       const streamedTextNodes = new Set<string>();
 
-      for await (const event of graphStream) {
-        if (clientDisconnected) break;
+      try {
+        for await (const event of graphStream) {
+          usageCollector.handleEvent(event);
+          if (clientDisconnected) break;
         const nodeName = event.metadata?.langgraph_node;
         if (event.event === "on_chat_model_stream") {
           if (nodeName && !STREAMING_TEXT_NODES.has(nodeName)) {
@@ -232,6 +244,9 @@ canvasAiRouter.post("/", async (req, res) => {
             );
           }
         }
+      }
+      } finally {
+        await usageCollector.flush();
       }
     };
 

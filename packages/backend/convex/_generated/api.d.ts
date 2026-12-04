@@ -10,6 +10,8 @@
 
 import type * as ai_conversations from "../ai/conversations.js";
 import type * as ai_messages from "../ai/messages.js";
+import type * as ai_usage from "../ai/usage.js";
+import type * as ai_usageUtils from "../ai/usageUtils.js";
 import type * as api_keys from "../api_keys.js";
 import type * as auth from "../auth.js";
 import type * as auth_guards from "../auth_guards.js";
@@ -30,6 +32,7 @@ import type * as logger from "../logger.js";
 import type * as project_chat from "../project_chat.js";
 import type * as projects from "../projects.js";
 import type * as requirements from "../requirements.js";
+import type * as schema_aiUsage from "../schema/aiUsage.js";
 import type * as schema_auth from "../schema/auth.js";
 import type * as schema_canvasValidators from "../schema/canvasValidators.js";
 import type * as schema_canvasVersionsValidator from "../schema/canvasVersionsValidator.js";
@@ -54,6 +57,8 @@ import type {
 declare const fullApi: ApiFromModules<{
   "ai/conversations": typeof ai_conversations;
   "ai/messages": typeof ai_messages;
+  "ai/usage": typeof ai_usage;
+  "ai/usageUtils": typeof ai_usageUtils;
   api_keys: typeof api_keys;
   auth: typeof auth;
   auth_guards: typeof auth_guards;
@@ -74,6 +79,7 @@ declare const fullApi: ApiFromModules<{
   project_chat: typeof project_chat;
   projects: typeof projects;
   requirements: typeof requirements;
+  "schema/aiUsage": typeof schema_aiUsage;
   "schema/auth": typeof schema_auth;
   "schema/canvasValidators": typeof schema_canvasValidators;
   "schema/canvasVersionsValidator": typeof schema_canvasVersionsValidator;

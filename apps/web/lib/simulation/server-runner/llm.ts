@@ -1,6 +1,7 @@
 import Groq from "groq-sdk";
 import type { LangGraphAgentResponseFormatConfig } from "@workspace/canvas";
 import type { ServerLLMProvider, ServerLLMResult, ServerLLMStreamBatch } from "./types";
+import { recordGroqSdkUsage } from "@/lib/ai/usageTracker";
 
 export interface CallServerLLMParams {
   provider: ServerLLMProvider;
@@ -37,6 +38,7 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
 
   // 1. Groq (streaming & non-streaming)
   if (provider === "groq") {
+    const usingPlatformKey = !apiKey;
     const key = apiKey || process.env.GROQ_API_KEY;
     if (!key) {
       throw new Error(
@@ -44,6 +46,7 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
       );
     }
     const groq = new Groq({ apiKey: key });
+    const resolvedModel = modelName || "openai/gpt-oss-120b";
     const promptMessages = [
       { role: "system" as const, content: effectiveSystemPrompt },
       ...messages.map((m) => ({
@@ -53,13 +56,25 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
     ];
 
     if (!streamEnabled) {
+      const startedAt = Date.now();
       const completion = await groq.chat.completions.create({
-        model: modelName || "openai/gpt-oss-120b",
+        model: resolvedModel,
         messages: promptMessages,
         temperature: isStructured ? 0.2 : 0.7,
         stream: false,
         ...(isStructured ? { response_format: { type: "json_object" as const } } : {}),
       });
+      if (usingPlatformKey) {
+        void recordGroqSdkUsage({
+          ctx: {},
+          feature: "langgraph_simulation",
+          operation: "server_runner_non_stream",
+          defaultModel: resolvedModel,
+          payload: completion,
+          latencyMs: Date.now() - startedAt,
+          status: "success",
+        });
+      }
       const text =
         "choices" in completion
           ? completion.choices[0]?.message?.content || ""
@@ -68,8 +83,9 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
     }
 
     try {
+      const startedAt = Date.now();
       const stream = await groq.chat.completions.create({
-        model: modelName || "openai/gpt-oss-120b",
+        model: resolvedModel,
         messages: promptMessages,
         temperature: isStructured ? 0.2 : 0.7,
         stream: true,
@@ -79,8 +95,17 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
       const streamBatches: ServerLLMStreamBatch[] = [];
       let fullText = "";
       let idx = 0;
+      let finalUsagePayload: unknown = null;
 
       for await (const chunk of stream) {
+        const chunkObj = chunk as unknown as Record<string, unknown>;
+        const xGroq =
+          chunkObj.x_groq && typeof chunkObj.x_groq === "object"
+            ? (chunkObj.x_groq as Record<string, unknown>)
+            : undefined;
+        if (chunkObj.usage || xGroq?.usage) {
+          finalUsagePayload = chunk;
+        }
         const delta = chunk.choices[0]?.delta?.content || "";
         if (delta) {
           fullText += delta;
@@ -94,16 +119,40 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
         });
       }
 
+      if (usingPlatformKey) {
+        void recordGroqSdkUsage({
+          ctx: {},
+          feature: "langgraph_simulation",
+          operation: "server_runner_stream",
+          defaultModel: resolvedModel,
+          payload: finalUsagePayload,
+          latencyMs: Date.now() - startedAt,
+          status: "success",
+        });
+      }
+
       return { text: fullText, streamBatches };
     } catch {
       // Fallback to non-streaming if stream mode encountered an issue
+      const startedAt = Date.now();
       const completion = await groq.chat.completions.create({
-        model: modelName || "openai/gpt-oss-120b",
+        model: resolvedModel,
         messages: promptMessages,
         temperature: isStructured ? 0.2 : 0.7,
         stream: false,
         ...(isStructured ? { response_format: { type: "json_object" as const } } : {}),
       });
+      if (usingPlatformKey) {
+        void recordGroqSdkUsage({
+          ctx: {},
+          feature: "langgraph_simulation",
+          operation: "server_runner_fallback",
+          defaultModel: resolvedModel,
+          payload: completion,
+          latencyMs: Date.now() - startedAt,
+          status: "success",
+        });
+      }
       const text =
         "choices" in completion
           ? completion.choices[0]?.message?.content || ""

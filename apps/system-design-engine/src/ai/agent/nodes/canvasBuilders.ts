@@ -22,7 +22,7 @@ import {
   getConvexClient,
 } from "../../utils";
 import { SupportedChatModel } from "../../llmFactory";
-import { getMessageToolCalls, invokeWithToolsRecovery } from "../utils";
+import { getMessageToolCalls, invokeWithToolsRecovery, sliceCurrentTurnMessages } from "../utils";
 
 const FRONTEND_AUTH_INITIAL_FOCUS =
   "Focus THIS pass strictly on **Frontend & Auth Step A (Auth, Payments, Email, WebApp, WebPages)**: call `configure_auth`, `upsert_payments_node` / `upsert_email_node` (if needed), and `design_web_app_and_pages` to create the Next.js v16 `webApp` (`WebAppNode`) and all `webPage` routes. Do NOT create backend Services (`upsert_service`), DB Refs, Kafka, or LangGraph nodes yet.";
@@ -233,7 +233,7 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
     const response = await invokeWithToolsRecovery(
       llm,
       opts.tools,
-      [systemMsg, ...state.messages],
+      [systemMsg, ...sliceCurrentTurnMessages(state.messages)],
       config,
     );
     const hasTools = getMessageToolCalls(response).length > 0;
