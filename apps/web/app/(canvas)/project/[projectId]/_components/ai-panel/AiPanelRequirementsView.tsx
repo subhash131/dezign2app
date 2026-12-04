@@ -32,17 +32,25 @@ import {
 } from "./types";
 import {
   ACCESS_MODEL_CHIPS,
+  BETTER_AUTH_PROVIDER_CHIPS,
   defaultPageNameFromRoute,
   extractPageSpecsFromCanvasNodes,
+  isStructuredSecurityNfrItem,
   normalizeAccessLevels,
   normalizeRouteInput,
   PAGE_ACCESS_OPTIONS,
   PageAccessLevel,
   PageRequirementSpec,
   parseRequirementsModel,
-  SCALE_NFR_CHIPS,
+  parseSecuritySpecState,
+  SCALE_TIER_CHIPS,
+  SCALE_WORKLOAD_CHIPS,
   serializeRequirementsModel,
+  setSecurityPostureInNfr,
+  setZoneGuardInNfr,
+  toggleBetterAuthProviderInNfr,
   togglePageAccessLevel,
+  toggleScaleTierInNfr,
   ExternalClientSpec,
   WebhookConsumerSpec,
 } from "./requirementsUtils";
@@ -1077,6 +1085,13 @@ export function AiPanelRequirementsView({
     levels: readonly PageAccessLevel[],
   ): string[] => {
     let next = currentNfr;
+    const hasNonPublic = levels.some((lvl) => lvl !== "public");
+    if (
+      hasNonPublic &&
+      next.some((item) => /^(?:security:\s*)?public\s*\/\s*unsecured$/i.test(item.trim()))
+    ) {
+      next = setSecurityPostureInNfr(next, "protected");
+    }
     for (const access of levels) {
       const chip =
         access === "org-gated"
@@ -1175,21 +1190,25 @@ export function AiPanelRequirementsView({
     applyDraftUpdate(Array.from(existingByRoute.values()), clients, webhooks, nextNfr, true);
   };
 
-  const accessChipKeys = useMemo(
-    () => new Set(ACCESS_MODEL_CHIPS.map((chip) => chip.toLowerCase())),
-    [],
+  const hasProtectedPages = useMemo(
+    () =>
+      pages.some((p) => !(p.access.length === 1 && p.access[0] === "public")),
+    [pages],
   );
 
-  const accessScopeItems = useMemo(
-    () =>
-      nonFunctional.filter((item) => accessChipKeys.has(item.toLowerCase())),
-    [nonFunctional, accessChipKeys],
+  const securityState = useMemo(
+    () => parseSecuritySpecState(nonFunctional, hasProtectedPages),
+    [nonFunctional, hasProtectedPages],
+  );
+
+  const structuredSecurityItems = useMemo(
+    () => nonFunctional.filter((item) => isStructuredSecurityNfrItem(item)),
+    [nonFunctional],
   );
 
   const scaleNfrItems = useMemo(
-    () =>
-      nonFunctional.filter((item) => !accessChipKeys.has(item.toLowerCase())),
-    [nonFunctional, accessChipKeys],
+    () => nonFunctional.filter((item) => !isStructuredSecurityNfrItem(item)),
+    [nonFunctional],
   );
 
   const handleAddClient = () => {
@@ -1221,14 +1240,17 @@ export function AiPanelRequirementsView({
   };
 
   const handleScaleItemsChange = (nextScaleItems: string[], immediate = false) => {
-    const activeAccessKeys = new Set(
-      accessScopeItems.map((item) => item.toLowerCase()),
-    );
     const filteredScale = nextScaleItems.filter((item) => {
-      const key = item.trim().toLowerCase();
-      return !key || !activeAccessKeys.has(key);
+      const trimmed = item.trim();
+      return !trimmed || !isStructuredSecurityNfrItem(trimmed);
     });
-    applyDraftUpdate(pages, clients, webhooks, [...accessScopeItems, ...filteredScale], immediate);
+    applyDraftUpdate(
+      pages,
+      clients,
+      webhooks,
+      [...structuredSecurityItems, ...filteredScale],
+      immediate,
+    );
   };
 
   const toggleNfrChip = (chip: string) => {
@@ -1390,37 +1412,136 @@ export function AiPanelRequirementsView({
           </div>
         )}
 
-        {/* Section 1: Accounts, Orgs & Access (pinned at TOP before Pages) */}
+        {/* Section 1: Security, Auth & Access (pinned at TOP before Pages) */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
               <Building2 className="w-3.5 h-3.5 text-violet-400 shrink-0" />
-              <span>Accounts, Orgs &amp; Access</span>
+              <span>Security, Auth &amp; Access</span>
             </div>
-            <span className="text-[10px] text-muted-foreground tabular-nums">
-              {accessScopeItems.length}
+            <span className="text-[10px] text-muted-foreground">
+              {securityState.posture === "public" ? "Public" : "Protected"}
             </span>
           </div>
 
-          <div className="flex flex-wrap gap-1">
-            {ACCESS_MODEL_CHIPS.map((chip) => {
-              const active = nonFunctional.some(
-                (item) => item.toLowerCase() === chip.toLowerCase(),
-              );
-              return (
-                <button
-                  key={chip}
-                  type="button"
-                  onClick={() => toggleNfrChip(chip)}
-                  className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${active
-                    ? "border-primary/60 bg-primary/15 text-sidebar-foreground"
-                    : "border-sidebar-border/80 bg-sidebar-accent/35 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent"
-                    }`}
-                >
-                  {active ? `✓ ${chip}` : `+ ${chip}`}
-                </button>
-              );
-            })}
+          <div className="space-y-2 rounded-lg border border-sidebar-border/80 bg-sidebar-accent/30 p-2">
+            {/* Posture */}
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[10px] font-medium text-muted-foreground mr-1">
+                Posture:
+              </span>
+              {(["public", "protected"] as const).map((mode) => {
+                const active = securityState.posture === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() =>
+                      applyDraftUpdate(
+                        pages,
+                        clients,
+                        webhooks,
+                        setSecurityPostureInNfr(nonFunctional, mode),
+                        true,
+                      )
+                    }
+                    className={`text-[10px] px-2 py-0.5 rounded-md border transition-colors ${active
+                      ? "border-primary bg-primary text-primary-foreground font-medium"
+                      : "border-sidebar-border/80 bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                      }`}
+                  >
+                    {mode === "public" ? "Public / Unsecured" : "Protected / Hybrid"}
+                  </button>
+                );
+              })}
+            </div>
+
+            {securityState.posture === "protected" && (
+              <>
+                {/* BetterAuth v1.6 Providers */}
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[10px] font-medium text-muted-foreground mr-1">
+                    BetterAuth v1.6:
+                  </span>
+                  {BETTER_AUTH_PROVIDER_CHIPS.map((provider) => {
+                    const active = securityState.providers.includes(provider.label);
+                    return (
+                      <button
+                        key={provider.value}
+                        type="button"
+                        onClick={() =>
+                          applyDraftUpdate(
+                            pages,
+                            clients,
+                            webhooks,
+                            toggleBetterAuthProviderInNfr(nonFunctional, provider.label),
+                            true,
+                          )
+                        }
+                        className={`text-[10px] px-1.5 py-0.5 rounded border transition-colors ${active
+                          ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-medium"
+                          : "border-sidebar-border/80 bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                          }`}
+                      >
+                        {provider.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Access & Guard */}
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[10px] font-medium text-muted-foreground mr-1">
+                    Access &amp; Guard:
+                  </span>
+                  {ACCESS_MODEL_CHIPS.map((chip) => {
+                    const active = nonFunctional.some(
+                      (item) => item.toLowerCase() === chip.toLowerCase(),
+                    );
+                    const shortLabel =
+                      chip === "Role-Based Access (RBAC)"
+                        ? "Global RBAC"
+                        : chip === "Organizations / Multi-Tenant"
+                          ? "Organizations"
+                          : chip;
+                    return (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => toggleNfrChip(chip)}
+                        className={`text-[10px] px-1.5 py-0.5 rounded border transition-colors ${active
+                          ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-medium"
+                          : "border-sidebar-border/80 bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                          }`}
+                      >
+                        {shortLabel}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyDraftUpdate(
+                        pages,
+                        clients,
+                        webhooks,
+                        setZoneGuardInNfr(
+                          nonFunctional,
+                          securityState.guardMode === "middleware"
+                            ? "server-guard"
+                            : "middleware",
+                        ),
+                        true,
+                      )
+                    }
+                    className="text-[10px] px-1.5 py-0.5 rounded border border-sidebar-border/80 bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                    title="Toggle zone protection mode (middleware vs server-guard)"
+                  >
+                    Guard: {securityState.guardMode}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -1650,7 +1771,33 @@ export function AiPanelRequirementsView({
           </div>
 
           <div className="flex flex-wrap gap-1">
-            {SCALE_NFR_CHIPS.map((chip) => {
+            {SCALE_TIER_CHIPS.map((chip) => {
+              const active = nonFunctional.some(
+                (item) => item.toLowerCase() === chip.toLowerCase(),
+              );
+              return (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() =>
+                    applyDraftUpdate(
+                      pages,
+                      clients,
+                      webhooks,
+                      toggleScaleTierInNfr(nonFunctional, chip),
+                      true,
+                    )
+                  }
+                  className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${active
+                    ? "border-primary/60 bg-primary/15 text-sidebar-foreground"
+                    : "border-sidebar-border/80 bg-sidebar-accent/35 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent"
+                    }`}
+                >
+                  {active ? `✓ ${chip}` : `+ ${chip}`}
+                </button>
+              );
+            })}
+            {SCALE_WORKLOAD_CHIPS.map((chip) => {
               const active = nonFunctional.some(
                 (item) => item.toLowerCase() === chip.toLowerCase(),
               );

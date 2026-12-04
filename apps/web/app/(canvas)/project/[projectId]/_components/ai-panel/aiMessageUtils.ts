@@ -1,4 +1,10 @@
-import { SCALE_TIER_CHIPS, SCALE_WORKLOAD_CHIPS } from "./requirementsUtils";
+import {
+  formatPageAccessClause,
+  parseRequirementsModel,
+  parseSecuritySpecState,
+  SCALE_TIER_CHIPS,
+  SCALE_WORKLOAD_CHIPS,
+} from "./requirementsUtils";
 
 export type MessageSegment =
   | { kind: "text"; content: string }
@@ -900,4 +906,172 @@ export function parseDiscoveryTemplateState(text?: string): {
     globalRbac,
     orgEnabled,
   };
+}
+
+/**
+ * Converts existing structured project requirements (from `1. Specs` / Convex)
+ * into an editable Discovery Card draft so defined pages, access gates, and scale
+ * are never replaced by generic `/dashboard` placeholders.
+ */
+export function buildDiscoveryDraftFromRequirements(req: {
+  functional: string[];
+  nonFunctional: string[];
+  assumptions?: string[];
+}): string | undefined {
+  const meaningfulFunctional = req.functional.filter(
+    (f) => !/architecture defined via approved design specification/i.test(f),
+  );
+  if (meaningfulFunctional.length === 0 && req.nonFunctional.length === 0) {
+    return undefined;
+  }
+
+  const model = parseRequirementsModel({
+    functional: meaningfulFunctional,
+    nonFunctional: req.nonFunctional,
+  });
+
+  if (
+    model.pages.length === 0 &&
+    model.clients.length === 0 &&
+    model.webhooks.length === 0 &&
+    model.nonFunctional.length === 0
+  ) {
+    return undefined;
+  }
+
+  const nfrJoined = req.nonFunctional.join(" | ");
+  const hasRoleGatedPage = model.pages.some((p) => p.access.includes("role-gated"));
+  const hasOrgGatedPage = model.pages.some((p) => p.access.includes("org-gated"));
+  const globalRbac =
+    hasRoleGatedPage || /\b(global\s*rbac|role-based\s*access|rbac)\b/i.test(nfrJoined);
+  const orgEnabled =
+    hasOrgGatedPage || /\b(organizations?|multi-tenant)\b/i.test(nfrJoined);
+
+  const publicPages = model.pages.filter(
+    (p) => p.access.length === 1 && p.access[0] === "public",
+  );
+  const privatePages = model.pages.filter(
+    (p) => !(p.access.length === 1 && p.access[0] === "public"),
+  );
+
+  const secState = parseSecuritySpecState(
+    req.nonFunctional,
+    privatePages.length > 0,
+  );
+  const posture: "public" | "protected" = secState.posture;
+  const protectionMode = secState.guardMode;
+
+  const matchedTier =
+    SCALE_TIER_CHIPS.find((tier) =>
+      nfrJoined.toLowerCase().includes(tier.toLowerCase()),
+    ) ?? SCALE_TIER_CHIPS[0];
+  const matchedTraits = SCALE_WORKLOAD_CHIPS.filter((trait) =>
+    nfrJoined.toLowerCase().includes(trait.toLowerCase()),
+  );
+  const scaleLine = formatDiscoveryScaleLine(matchedTier, matchedTraits);
+
+  const formatPageLines = (page: (typeof model.pages)[number]): string[] => {
+    const clause = formatPageAccessClause(page);
+    const gateSuffix =
+      clause && clause !== "public" && clause !== "private" ? `, ${clause}` : "";
+    const title = page.name || page.route;
+    const feats =
+      page.features.length > 0 ? page.features : ["Page interactions & views"];
+    return [
+      `    - ${page.route} (${title}${gateSuffix})`,
+      ...feats.map((feat) => `      - ${feat}`),
+    ];
+  };
+
+  if (posture === "public") {
+    const publicLines =
+      publicPages.length > 0
+        ? publicPages.flatMap(formatPageLines)
+        : [
+            "    - / (Landing)",
+            "      - Product overview & CTA",
+            "    - /not-found (Not Found)",
+            "      - 404 fallback page",
+          ];
+    return [
+      "Security: Public / Unsecured (no authentication)",
+      "",
+      `Scale: ${scaleLine}`,
+      "",
+      "Pages:",
+      "  public:",
+      ...publicLines,
+    ].join("\n");
+  }
+
+  const providerList =
+    secState.providers.length > 0
+      ? secState.providers.join(", ")
+      : "Email/Password";
+
+  const rolesParts: string[] = [];
+  if (globalRbac) rolesParts.push("Global RBAC (user, admin)");
+  if (orgEnabled) rolesParts.push("Organizations (owner, admin, member)");
+  const rolesLine = rolesParts.length > 0 ? rolesParts.join(" + ") : "none";
+
+  const privateLines =
+    privatePages.length > 0
+      ? privatePages.flatMap(formatPageLines)
+      : ["    - /dashboard (Dashboard)", "      - Primary authenticated view"];
+  const publicLines =
+    publicPages.length > 0
+      ? publicPages.flatMap(formatPageLines)
+      : [
+          "    - / (Landing)",
+          "      - Product overview & CTA",
+          "    - /login (Sign In)",
+          "      - Sign-in form & auth provider buttons",
+          "    - /register (Sign Up)",
+          "      - Account registration & post-signup redirect",
+        ];
+
+  const primaryPrivateRoute =
+    privatePages.find(
+      (p) =>
+        p.route !== "/admin" &&
+        p.route !== "/org" &&
+        p.route !== "/onboarding",
+    )?.route ??
+    privatePages[0]?.route ??
+    "/dashboard";
+  const signUpRoute = privatePages.some((p) => p.route === "/onboarding")
+    ? "/onboarding"
+    : primaryPrivateRoute;
+  const hasUnauthorized = publicPages.some((p) => p.route === "/unauthorized");
+
+  const redirectLines = [
+    "  1. signIn = /login",
+    "  2. signUp = /register",
+    `  3. onSignIn = ${primaryPrivateRoute}`,
+    `  4. onSignUp = ${signUpRoute}`,
+    "  5. onSignOut = /login",
+    ...(hasUnauthorized || globalRbac || orgEnabled
+      ? ["  6. on403 = /unauthorized"]
+      : []),
+  ];
+
+  return [
+    `Security: Protected / Hybrid (BetterAuth v1.6, ${protectionMode})`,
+    "",
+    `Scale: ${scaleLine}`,
+    "",
+    "Pages:",
+    "  private (logged in):",
+    ...privateLines,
+    "",
+    "  public:",
+    ...publicLines,
+    "",
+    `Auth Providers: ${providerList}`,
+    "",
+    "Auth Redirects:",
+    ...redirectLines,
+    "",
+    `Roles / Org: ${rolesLine}`,
+  ].join("\n");
 }

@@ -39,6 +39,7 @@ import {
 } from "./types";
 import {
   AUTH_PROVIDER_OPTIONS,
+  buildDiscoveryDraftFromRequirements,
   buildDiscoveryTemplate,
   CONFIRMED_DESIGN_SPEC_MARKER,
   CONFIRMED_DISCOVERY_MARKER,
@@ -977,7 +978,12 @@ export function AiPanelChatView({
                 ) : isDiscovery || isConfirmedDiscovery ? (
                   <DiscoveryInputCard
                     promptMarkdown={discoveryContent?.promptMarkdown ?? ""}
-                    suggestedDraft={discoveryContent?.suggestedDraft}
+                    suggestedDraft={
+                      discoveryContent?.suggestedDraft ??
+                      (!isConfirmedDiscovery && requirements
+                        ? buildDiscoveryDraftFromRequirements(requirements)
+                        : undefined)
+                    }
                     initialDraft={
                       isConfirmedDiscovery
                         ? stripDiscoveryMarkers(msg.content)

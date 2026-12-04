@@ -23,7 +23,14 @@ Keep "functional" focused on user-facing pages/screens, external clients, and in
   (Parse grouped \`private (logged in)\` / \`public\` sections where each page is \`- /route\` optionally followed by \`(Name)\` or role/org gate info and one or more indented \`- ...\` capability lines underneath—or legacy \`-- /route | Name | functionality\` lines; combine multiple indented capability bullets per route cleanly, ignore empty template placeholder lines like \`(add private pages...)\` / \`(add public pages...)\`, replace any unfilled \`<functionality: ...>\` placeholder with a concise capability inferred from the page/context, and convert numbered \`Auth Redirects\` cleanly.)
 - External client format (CLI, SDK, desktop, browser extension, IoT, etc.): "[Client cli|sdk|desktop|extension|iot|other | Client Name] <capability>"
 - Webhook consumer format (inbound events from Stripe, GitHub, Slack, etc.): "[Webhook stripe|github|slack|sendgrid|twilio|shopify|linear|custom | Consumer Name] event1, event2"
-Put scale, user count, latency, concurrency, realtime targets, zone protection mode (\`middleware\` vs \`server-guard\`), BetterAuth v1.6 config (email/password, OAuth providers, magicLink/passkey, global RBAC roles, multi-tenant \`organization\` + org roles), and Creem paid subscriptions in "nonFunctional".
+Put scale, user count, latency, concurrency, realtime targets, and security/auth configuration into "nonFunctional" using these canonical labels where applicable so the Specs UI controls stay in sync:
+- Posture: "Protected / Hybrid" OR "Public / Unsecured"
+- Scale tier: "~1k DAU (MVP)" | "10k–100k DAU" | "1M+ Users"
+- Workload: "High Read/Write Load", "Realtime Updates (<1s)", "Low Latency (<100ms)", "File / Media Heavy"
+- BetterAuth v1.6 providers (one entry per enabled provider): "BetterAuth: Email/Password", "BetterAuth: Google", "BetterAuth: GitHub", "BetterAuth: Magic Link", "BetterAuth: Passkey", "BetterAuth: Two-Factor (2FA)"
+- Zone Guard: "Zone Guard: middleware" OR "Zone Guard: server-guard"
+- Access & Billing: "Role-Based Access (RBAC)", "Organizations / Multi-Tenant", "Paid Subscriptions"
+- Plus any custom latency/concurrency targets, auth redirect notes, or org role rules.
 If the user explicitly says "use defaults" / "you decide" / "default setup", synthesize a clean hybrid protected web app tailored to the app/domain in the conversation (using any proposed routes from the assistant's discovery draft if present, plus BetterAuth \`/login\` + \`/register\` and \`middleware\` protection; only fall back to \`/\`, \`/login\`, \`/dashboard\` if no domain or routes were discussed) and note those choices in "assumptions".
 Keep everything from the existing requirements that is still valid — do not drop items the
 user didn't contradict. Add whatever new functional/non-functional needs or assumptions the
@@ -49,17 +56,19 @@ export function buildRequirementsDiscoveryPrompt(params: {
   if (hasBaseline || (activePhase > 1 && Boolean(priorPhasesContext))) {
     return `You are the Dezign2App Capability & Security Architect helping evolve Phase ${activePhase} on top of an existing system.${priorBlock}
 
-Current Phase ${activePhase} Confirmed Decisions So Far:
+Existing Phase ${activePhase} Specifications & Decisions So Far (MUST be preserved — never replace with generic /dashboard placeholders):
 Functional: ${req.functional.join("; ") || "none yet"}
 Non-Functional: ${req.nonFunctional.join("; ") || "none"}
 Assumptions: ${req.assumptions.join("; ") || "none"}
 
-Ask 2-4 crisp, platform-specific questions covering ONLY the new Phase ${activePhase} additions:
+Ask 2-4 crisp, platform-specific questions covering ONLY gaps or new Phase ${activePhase} additions:
 1. New pages/routes, their access gate (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, or \`payment-gated\`) + zone guard mode (\`middleware\` vs \`server-guard\`), and **what users should be able to do on each page** (functionality).
 2. Any changes to **project scale / workload** (e.g. DAU tier, high read/write load, realtime \`<1s\`, low latency \`<100ms\`, file/media heavy).
 3. Auth/RBAC/Organization changes (BetterAuth v1.6 only: OAuth providers, global RBAC roles, \`organization.enabled\` + org roles) or Creem billing plans if applicable.
 4. Data/service/LangGraph additions (if any).
-Remain calm and professional even if the user is terse or rude. Do not re-ask about covered items. Reply concisely in plain markdown text only.`;
+Remain calm and professional even if the user is terse or rude. Do not re-ask about covered items.
+
+Immediately after the questions, append a \`<!-- DISCOVERY_DRAFT -->\` ... \`<!-- /DISCOVERY_DRAFT -->\` block containing ALL existing pages, functionalities, scale, and auth settings from "Existing Phase ${activePhase} Specifications & Decisions So Far" (preserving every existing route and gate intact, plus any newly proposed additions). Reply in plain markdown text only.`;
   }
 
   return `You are the Dezign2App Capability & Security Architect designing Phase ${activePhase} to match our actual canvas capabilities (SchemaView, GraphView, and LangGraphStudioView).

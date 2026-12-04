@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
 import { serializeBackendCanvasForAI } from "../serializeCanvasForAI";
 import {
+  buildDiscoveryDraftFromRequirements,
   buildDiscoveryTemplate,
   CONFIRMED_DESIGN_SPEC_MARKER,
   CONFIRMED_DISCOVERY_MARKER,
@@ -32,10 +33,16 @@ import {
 } from "../aiMessageUtils";
 import {
   extractPageSpecsFromCanvasNodes,
+  isStructuredSecurityNfrItem,
   normalizeRouteInput,
   parseRequirementsModel,
+  parseSecuritySpecState,
   serializeRequirementsModel,
+  setSecurityPostureInNfr,
+  setZoneGuardInNfr,
+  toggleBetterAuthProviderInNfr,
   togglePageAccessLevel,
+  toggleScaleTierInNfr,
 } from "../requirementsUtils";
 import { parseDesignDoc, serializeDesignDoc } from "../designDocUtils";
 
@@ -954,5 +961,78 @@ describe("designDocUtils", () => {
     expect(parsedMd.sections[1]?.title).toBe("SchemaView (Data Storage & Auth Tables)");
     expect(parsedMd.sections[1]?.body).toContain("### PostgreSQL");
     expect(parsedMd.sections[1]?.body).toContain("`users` (id PK)");
+  });
+});
+
+describe("buildDiscoveryDraftFromRequirements", () => {
+  it("preserves defined routes, access gates, and scale from requirements instead of falling back to generic /dashboard", () => {
+    const draft = buildDiscoveryDraftFromRequirements({
+      functional: [
+        "[Page /login | Sign In | public] Sign in with credentials",
+        "[Page /register | Sign Up | public] Create a new account",
+        "[Page /unauthorized | Unauthorized | public] Access denied page",
+        "[Page /dashboard | User Dashboard | private] View joined servers and friends",
+        "[Page /servers | Server List | private] Browse or create servers",
+        "[Page /servers/id | Server Home | private + org-gated: owner, admin, member] View channels and members",
+        "[Page /servers/id/channels/channelId | Channel | private + org-gated: owner, admin, member] Send real-time messages",
+        "[Page /servers/id/voice | Voice Channel | private + org-gated: owner, admin, member] Join live voice room",
+        "[Page /profile | User Profile | private] Edit display name and avatar",
+        "[Page /settings | Account Settings | private] Configure notifications and security",
+      ],
+      nonFunctional: [
+        "10k–100k DAU",
+        "Realtime Updates (<1s)",
+        "BetterAuth v1.6 (Email/Password, Google)",
+        "Organizations / Multi-Tenant",
+      ],
+    });
+
+    expect(draft).toBeDefined();
+    expect(draft).toContain("Scale: 10k–100k DAU, Realtime Updates (<1s)");
+    expect(draft).toContain("- /servers (Server List)");
+    expect(draft).toContain(
+      "- /servers/id (Server Home, private + org-gated: owner, admin, member)",
+    );
+    expect(draft).toContain(
+      "- /servers/id/channels/channelid (Channel, private + org-gated: owner, admin, member)",
+    );
+    expect(draft).toContain(
+      "- /servers/id/voice (Voice Channel, private + org-gated: owner, admin, member)",
+    );
+    expect(draft).toContain("- /profile (User Profile)");
+    expect(draft).toContain("- /settings (Account Settings)");
+    expect(draft).toContain("- /unauthorized (Unauthorized)");
+    expect(draft).toContain("Auth Providers: Email/Password, Google");
+    expect(draft).toContain("6. on403 = /unauthorized");
+    expect(draft).toContain("Organizations (owner, admin, member)");
+    expect(draft).not.toContain("<functionality:");
+  });
+
+  it("persists and toggles Security Posture, BetterAuth v1.6 providers, Zone Guard, and Scale Tier cleanly in nonFunctional", () => {
+    let nfr = setSecurityPostureInNfr([], "protected");
+    expect(nfr).toContain("Protected / Hybrid");
+    expect(nfr).toContain("BetterAuth: Email/Password");
+    expect(nfr).toContain("Zone Guard: middleware");
+
+    nfr = toggleBetterAuthProviderInNfr(nfr, "Google");
+    nfr = toggleBetterAuthProviderInNfr(nfr, "Two-Factor (2FA)");
+    nfr = setZoneGuardInNfr(nfr, "server-guard");
+    nfr = toggleScaleTierInNfr(nfr, "10k–100k DAU");
+    nfr = toggleScaleTierInNfr(nfr, "1M+ Users");
+
+    const parsed = parseSecuritySpecState(nfr, true);
+    expect(parsed.posture).toBe("protected");
+    expect(parsed.providers).toEqual(["Email/Password", "Google", "Two-Factor (2FA)"]);
+    expect(parsed.guardMode).toBe("server-guard");
+    expect(nfr).toContain("1M+ Users");
+    expect(nfr).not.toContain("10k–100k DAU");
+    expect(isStructuredSecurityNfrItem("BetterAuth: Google")).toBe(true);
+    expect(isStructuredSecurityNfrItem("1M+ Users")).toBe(false);
+
+    const publicNfr = setSecurityPostureInNfr(nfr, "public");
+    expect(publicNfr).toContain("Public / Unsecured");
+    expect(publicNfr).not.toContain("Protected / Hybrid");
+    expect(publicNfr).not.toContain("BetterAuth: Google");
+    expect(parseSecuritySpecState(publicNfr, false).posture).toBe("public");
   });
 });

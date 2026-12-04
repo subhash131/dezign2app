@@ -134,12 +134,30 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     const isUiDesignTrigger =
       /^Propose the (complete|incremental Phase \d+) architecture design plan/i.test(
         userText,
+      ) ||
+      /^(?:Phase \d+ )?requirements are confirmed\.\s*Propose the (?:complete|incremental) system architecture design/i.test(
+        userText,
+      );
+    const isConfirmAndGenerateTrigger =
+      /^(?:Phase \d+ )?requirements are confirmed\.\s*Propose the (?:complete|incremental) system architecture design/i.test(
+        userText,
       );
     const hasDummyOrEmptySpecs =
       existing.functional.length === 0 ||
       existing.functional.every((f) =>
         /architecture defined via approved design specification/i.test(f),
       );
+    const isDesignPlanFromConfirmedReq =
+      isUiDesignTrigger ||
+      (existing.status === "confirmed" &&
+        !hasDummyOrEmptySpecs &&
+        /\b(propose|generate|create|draft)\b[\s\S]{0,80}\b(architecture(?:\s+design)?(?:\s*plan)?|design\s*plan|system\s*design)\b/i.test(
+          userText,
+        ) &&
+        (plan.status === "none" ||
+          /\b(confirmed\s+(?:requirements?|specs?)|our\s+(?:requirements?|specs?)|existing\s+(?:requirements?|specs?)|from\s+(?:the\s+)?(?:requirements?|specs?)|based\s+on\s+(?:our\s+|the\s+)?(?:requirements?|specs?))\b/i.test(
+            userText,
+          )));
     const hasExplicitDefaultsCommand =
       /\b(use defaults|use sensible defaults|you decide|default setup|just build|skip questions)\b/i.test(
         userText,
@@ -153,7 +171,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       /canvas is empty|no backend nodes/i.test(state.canvasStateContext);
     const isFreshChatBuildStart =
       !hasPriorAssistantTurns &&
-      !isUiDesignTrigger &&
+      !isDesignPlanFromConfirmedReq &&
       !isConfirmedCardSubmission &&
       !isConfirmedDesignSpecSubmission &&
       !isStageExecutionCommand &&
@@ -174,6 +192,17 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       affectsRequirements = false;
       if (intent === "CHAT") {
         intent = "EDIT_SYSTEM";
+      }
+    } else if (
+      isDesignPlanFromConfirmedReq &&
+      existing.status === "confirmed" &&
+      !hasDummyOrEmptySpecs
+    ) {
+      readyForRequirementsSync = false;
+      affectsRequirements = false;
+      planDecision = "not_applicable";
+      if (intent === "CHAT") {
+        intent = "CREATE_SYSTEM";
       }
     } else if (isFreshChatBuildStart) {
       readyForRequirementsSync = false;
@@ -197,6 +226,16 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       readyForRequirementsSync,
       planDecision,
     };
+
+    if (
+      isConfirmAndGenerateTrigger &&
+      existing.status === "confirmed" &&
+      !hasDummyOrEmptySpecs &&
+      plan.status !== "none" &&
+      plan.status !== "proposed"
+    ) {
+      update.implementationPlan = { content: plan.content, status: "none" };
+    }
 
     if (isConfirmedCardSubmission) {
       // Re-route through syncRequirements -> planAgent so edited specs update 1. Specs only on user confirm
@@ -223,7 +262,8 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       // Starting a build in a brand-new chat must pause at the editable Discovery Card,
       // even if an earlier chat in this project left confirmed specs or a proposed plan in Convex.
       const keepExistingForIncrementalCanvas =
-        intent === "EDIT_SYSTEM" && !isCanvasEmpty && !hasDummyOrEmptySpecs;
+        (intent === "EDIT_SYSTEM" && !isCanvasEmpty && !hasDummyOrEmptySpecs) ||
+        (existing.status === "pending" && !hasDummyOrEmptySpecs);
       const filteredFunctional = existing.functional.filter(
         (f) => !/architecture defined via approved design specification/i.test(f),
       );

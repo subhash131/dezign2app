@@ -8,24 +8,26 @@ export function buildIntentIdentifierPrompt(params: {
 }): string {
   const { hasPriorAssistantTurns, existing, plan, conversationContext } = params;
 
-  const gateContext = !hasPriorAssistantTurns
-    ? `This is the FIRST message in a brand-new chat (the assistant has not asked discovery questions or proposed a plan in this chat yet). If the user is asking to design or build an app/system (e.g. "help me build a simple chat app"), set "intent": "CREATE_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable".`
-    : existing.status !== "confirmed"
-      ? `The assistant is currently gathering requirements and may have just asked clarifying
+  const gateContext =
+    existing.status === "confirmed" && plan.status === "none"
+      ? `Requirements are already confirmed, and no architecture design plan exists yet.
+If the user asks to generate, propose, or create the design plan / architecture from those confirmed requirements or specs, set "intent": "CREATE_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
+Only set "affectsRequirements": true if the user is starting a brand-new unrelated app idea from scratch or explicitly requesting NEW features/changes not in the confirmed requirements.`
+      : !hasPriorAssistantTurns
+        ? `This is the FIRST message in a brand-new chat (the assistant has not asked discovery questions or proposed a plan in this chat yet). If the user is asking to design or build an app/system (e.g. "help me build a simple chat app"), set "intent": "CREATE_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable".`
+        : existing.status !== "confirmed"
+          ? `The assistant is currently gathering requirements and may have just asked clarifying
 questions. Determine "readyForRequirementsSync": true if the user's latest message
 sufficiently answers those questions, or explicitly says to proceed / use assumptions.
 Otherwise false.`
-      : plan.status === "none"
-        ? `Requirements are already confirmed, and no architecture design plan exists yet.
-If the user asks to generate, propose, or create the design plan / architecture from confirmed requirements, set "intent": "CREATE_SYSTEM", "affectsRequirements": false, "planDecision": "not_applicable".`
-        : plan.status === "proposed" ||
-            plan.status === "schema_built" ||
-            plan.status === "nodes_built"
-          ? `The assistant just proposed an architecture stage (plan, schema, or nodes) and is awaiting approval.
+          : plan.status === "proposed" ||
+              plan.status === "schema_built" ||
+              plan.status === "nodes_built"
+            ? `The assistant just proposed an architecture stage (plan, schema, or nodes) and is awaiting approval.
 Determine "planDecision": "approve" if the user accepts it (e.g. "looks good", "proceed",
 "build it"), "revise" if they want changes to the plan, or "not_applicable" if their message
 doesn't address the approval at all.`
-          : `The architecture plan is approved and in stage execution (${plan.status}).
+            : `The architecture plan is approved and in stage execution (${plan.status}).
 If the user asks to execute the current build stage (Schema, Nodes, or Wiring) based on the approved plan, set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "planDecision": "not_applicable".`;
 
   return `Analyze the user's latest message in the context of the recent conversation and determine the intent.

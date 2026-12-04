@@ -26,7 +26,7 @@ import {
   createAgentNodes,
   createRequirementsAndPlanNodes,
 } from "../agent/nodes";
-import { buildArchitecturePlanPrompt } from "../prompts";
+import { buildArchitecturePlanPrompt, buildIntentIdentifierPrompt } from "../prompts";
 import { formatCanvasState } from "../utils";
 import { invokeTextOnlyLLM, sanitizeMessages } from "../agent/utils";
 import {
@@ -757,5 +757,138 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(formatted).toContain("FK->organization.id");
     expect(formatted).toContain("FK->user.id");
     expect(formatted).toContain("indexes=[idx_member_org_user(organizationId, userId,unique)]");
+  });
+
+  it("preserves confirmed requirements and routes to planAgent when proposing design plan from confirmed requirements (even in a fresh chat)", async () => {
+    const confirmedRequirements = {
+      functional: [
+        "[Page / | Landing | public] Product overview and CTA",
+        "[Page /channels | Channels | private] Real-time messaging and voice channels",
+      ],
+      nonFunctional: [
+        "Scale: ~1k DAU (MVP), Realtime Updates (<1s)",
+        "Security: Protected / Hybrid (BetterAuth v1.6, middleware)",
+      ],
+      assumptions: ["Email/Password auth"],
+      status: "confirmed" as const,
+    };
+
+    const freshPrompt = buildIntentIdentifierPrompt({
+      hasPriorAssistantTurns: false,
+      existing: confirmedRequirements,
+      plan: DEFAULT_PLAN,
+      conversationContext:
+        "HUMAN: Propose the complete architecture design plan from our confirmed requirements.",
+    });
+    expect(freshPrompt).toContain("Requirements are already confirmed");
+    expect(freshPrompt).toContain('"affectsRequirements": false');
+
+    const capturedPlanSystemPrompts: string[] = [];
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Analyze the user's latest message")) {
+        // Even if the LLM mistakenly returns affectsRequirements: true, deterministic guard must protect confirmed specs
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            intent: "CREATE_SYSTEM",
+            affectsRequirements: true,
+            readyForRequirementsSync: false,
+            planDecision: "not_applicable",
+          }),
+        });
+      }
+      capturedPlanSystemPrompts.push(sys);
+      return new AIMessageChunk({
+        content: "## Architecture\n- Monolith (Next.js + Express)",
+      });
+    });
+
+    const agentNodes = createAgentNodes(mockLlm);
+    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
+
+    // 1. Fresh chat "Generate Design Plan" trigger from Chat/Design view
+    const freshChatTriggerState = makeTestState({
+      messages: [
+        new HumanMessage(
+          "Propose the complete architecture design plan from our confirmed requirements.",
+        ),
+      ],
+      requirements: confirmedRequirements,
+      implementationPlan: { content: "", status: "none" },
+    });
+    const freshTriggerUpdate = await agentNodes.intentIdentifier(freshChatTriggerState, {});
+    expect(freshTriggerUpdate.requirements).toBeUndefined();
+    expect(freshTriggerUpdate.readyForRequirementsSync).toBe(false);
+    const freshTriggerMerged = { ...freshChatTriggerState, ...freshTriggerUpdate };
+    expect(routeAfterIntent(freshTriggerMerged)).toBe("planAgent");
+
+    const planRes = await reqNodes.planAgent(freshTriggerMerged, {});
+    expect(String(planRes.messages[0]?.content)).toContain("<!-- DESIGN_SPEC_CARD -->");
+    expect(capturedPlanSystemPrompts[0]).toContain("[Page /channels | Channels | private]");
+
+    // 2. Fresh chat "Confirm & Generate Design" trigger from 1. Specs tab
+    const confirmSpecsTriggerState = makeTestState({
+      messages: [
+        new HumanMessage(
+          "Requirements are confirmed. Propose the complete system architecture design in 2. Design (Databases & Schemas, Auth/Organizations & Billing, WebApp & WebPages, Backend Services, Caching, Storage, Brokers, AI Agents) scaled to the Non-Functional scale targets.\n\nPhase 1 Functionalities:\n- [Page /channels | Channels | private] Real-time messaging",
+        ),
+      ],
+      requirements: confirmedRequirements,
+      implementationPlan: { content: "", status: "none" },
+    });
+    const confirmSpecsUpdate = await agentNodes.intentIdentifier(confirmSpecsTriggerState, {});
+    expect(confirmSpecsUpdate.requirements).toBeUndefined();
+    expect(confirmSpecsUpdate.readyForRequirementsSync).toBe(false);
+    expect(routeAfterIntent({ ...confirmSpecsTriggerState, ...confirmSpecsUpdate })).toBe(
+      "planAgent",
+    );
+
+    // 3. Existing chat with prior assistant turns
+    const existingChatTriggerState = makeTestState({
+      messages: [
+        new AIMessage("Let me know when your requirements are ready."),
+        new HumanMessage(
+          "Propose the complete architecture design plan from our confirmed requirements.",
+        ),
+      ],
+      requirements: confirmedRequirements,
+      implementationPlan: { content: "", status: "none" },
+    });
+    const existingTriggerUpdate = await agentNodes.intentIdentifier(
+      existingChatTriggerState,
+      {},
+    );
+    expect(existingTriggerUpdate.requirements).toBeUndefined();
+    expect(routeAfterIntent({ ...existingChatTriggerState, ...existingTriggerUpdate })).toBe(
+      "planAgent",
+    );
+
+    // 4. Natural-language "Generate design plan" in a fresh chat when requirements are confirmed & plan is none
+    const naturalTriggerState = makeTestState({
+      messages: [new HumanMessage("Generate the design plan")],
+      requirements: confirmedRequirements,
+      implementationPlan: { content: "", status: "none" },
+    });
+    const naturalUpdate = await agentNodes.intentIdentifier(naturalTriggerState, {});
+    expect(naturalUpdate.requirements).toBeUndefined();
+    expect(routeAfterIntent({ ...naturalTriggerState, ...naturalUpdate })).toBe("planAgent");
+
+    // 5. Draft specs (status: "pending") in a fresh chat are preserved rather than wiped to []
+    const draftSpecsState = makeTestState({
+      messages: [new HumanMessage("add voice channels")],
+      requirements: {
+        ...confirmedRequirements,
+        status: "pending",
+      },
+      implementationPlan: { content: "", status: "none" },
+    });
+    const draftUpdate = await agentNodes.intentIdentifier(draftSpecsState, {});
+    expect(draftUpdate.requirements?.functional).toEqual(confirmedRequirements.functional);
+    expect(draftUpdate.requirements?.nonFunctional).toEqual(
+      confirmedRequirements.nonFunctional,
+    );
   });
 });
