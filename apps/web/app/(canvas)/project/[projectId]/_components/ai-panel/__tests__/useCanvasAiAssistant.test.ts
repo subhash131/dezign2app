@@ -340,18 +340,18 @@ describe("aiMessageUtils", () => {
 
     expect(protectedDraft).toContain("Security: Protected / Hybrid (BetterAuth v1.6, server-guard)");
     expect(protectedDraft).toContain("Scale: 10k–100k DAU, Realtime Updates (<1s), Low Latency (<100ms)");
-    expect(protectedDraft).toContain("Pages (route | name | functionality):");
-    expect(protectedDraft).toContain("-- /dashboard | Dashboard | <functionality:");
-    expect(protectedDraft).toContain("-- /admin | Admin (role-gated: admin) | <functionality:");
-    expect(protectedDraft).toContain("-- /org | Organization (org-gated: owner, admin, member) | <functionality:");
-    expect(protectedDraft).toContain("-- / | Landing | <functionality:");
+    expect(protectedDraft).toContain("Pages:\n  private (logged in):");
+    expect(protectedDraft).toContain("- /dashboard (Dashboard)\n      - <functionality:");
+    expect(protectedDraft).toContain("- /admin (Admin, role-gated: admin)\n      - <functionality:");
+    expect(protectedDraft).toContain("- /org (Organization, org-gated: owner, admin, member)\n      - <functionality:");
+    expect(protectedDraft).toContain("- / (Landing)\n      - <functionality:");
     expect(protectedDraft).toContain("Roles / Org: Global RBAC (user, admin) + Organizations (owner, admin, member)");
 
     expect(extractScaleLine(protectedDraft)).toBe(
       "10k–100k DAU, Realtime Updates (<1s), Low Latency (<100ms)",
     );
     const pagesBlock = extractPagesBlock(protectedDraft);
-    expect(pagesBlock).toContain("-- /dashboard | Dashboard");
+    expect(pagesBlock).toContain("- /dashboard (Dashboard)");
     expect(pagesBlock).not.toContain("Auth Providers:");
 
     const parsedState = parseDiscoveryTemplateState(protectedDraft);
@@ -376,7 +376,7 @@ describe("aiMessageUtils", () => {
     });
     expect(publicDraft).toContain("Security: Public / Unsecured (no authentication)");
     expect(publicDraft).toContain("Scale: ~1k DAU (MVP)");
-    expect(publicDraft).toContain("-- / | Landing | <functionality:");
+    expect(publicDraft).toContain("- / (Landing)\n      - <functionality:");
     expect(parseDiscoveryTemplateState(publicDraft).posture).toBe("public");
   });
 });

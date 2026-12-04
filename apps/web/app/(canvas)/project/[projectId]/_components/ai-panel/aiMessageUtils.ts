@@ -447,45 +447,57 @@ export function buildDiscoveryTemplate(opts: DiscoveryTemplateOptions): string {
     const pagesBlock =
       opts.existingPagesBlock ||
       [
-        "  - public:",
-        "      -- / | Landing | <functionality: e.g. hero overview, features & CTA>",
-        "      -- /not-found | Not Found | 404 fallback page",
-        "      -- (add public pages: -- /route | Name | functionality)",
+        "  public:",
+        "    - / (Landing)",
+        "      - <functionality: e.g. hero overview, features & CTA>",
+        "    - /not-found (Not Found)",
+        "      - 404 fallback page",
+        "    - (add public pages: - /route followed by indented - functionality lines)",
       ].join("\n");
     return [
       "Security: Public / Unsecured (no authentication)",
       "",
       `Scale: ${scaleLine}`,
       "",
-      "Pages (route | name | functionality):",
+      "Pages:",
       pagesBlock,
     ].join("\n");
   }
 
   const protectedPagesLines = [
-    "  - private (logged in):",
-    "      -- /dashboard | Dashboard | <functionality: e.g. view KPIs, manage workspace items>",
+    "  private (logged in):",
+    "    - /dashboard (Dashboard)",
+    "      - <functionality: e.g. view KPIs, manage workspace items>",
     ...(opts.globalRbac
       ? [
-          "      -- /admin | Admin (role-gated: admin) | <functionality: e.g. manage users, roles & audit logs>",
+          "    - /admin (Admin, role-gated: admin)",
+          "      - <functionality: e.g. manage users, roles & audit logs>",
         ]
       : []),
     ...(opts.orgEnabled
       ? [
-          "      -- /org | Organization (org-gated: owner, admin, member) | <functionality: e.g. manage members, teams & invites>",
+          "    - /org (Organization, org-gated: owner, admin, member)",
+          "      - <functionality: e.g. manage members, teams & invites>",
         ]
       : []),
-    "      -- (add private pages: -- /route | Name | functionality)",
+    "    - (add private pages: - /route followed by indented - functionality lines)",
     "",
-    "  - public:",
-    "      -- / | Landing | <functionality: e.g. hero overview, features & CTA>",
-    "      -- /not-found | Not Found | 404 fallback page",
-    "      -- /login | Sign In | Sign-in form & auth provider buttons",
-    "      -- /register | Sign Up | Account registration & onboarding redirect",
+    "  public:",
+    "    - / (Landing)",
+    "      - <functionality: e.g. hero overview, features & CTA>",
+    "    - /not-found (Not Found)",
+    "      - 404 fallback page",
+    "    - /login (Sign In)",
+    "      - Sign-in form & auth provider buttons",
+    "    - /register (Sign Up)",
+    "      - Account registration & onboarding redirect",
     ...(opts.globalRbac || opts.orgEnabled
-      ? ["      -- /unauthorized | Unauthorized | 403 access denied page & return link"]
+      ? [
+          "    - /unauthorized (Unauthorized)",
+          "      - 403 access denied page & return link",
+        ]
       : []),
-    "      -- (add public pages: -- /route | Name | functionality)",
+    "    - (add public pages: - /route followed by indented - functionality lines)",
   ].join("\n");
 
   const pagesBlock = opts.existingPagesBlock || protectedPagesLines;
@@ -509,7 +521,7 @@ export function buildDiscoveryTemplate(opts: DiscoveryTemplateOptions): string {
     "",
     `Scale: ${scaleLine}`,
     "",
-    "Pages (route | name | functionality):",
+    "Pages:",
     pagesBlock,
     "",
     `Auth Providers: ${providerList}`,
