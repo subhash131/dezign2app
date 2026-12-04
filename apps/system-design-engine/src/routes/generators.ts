@@ -6,12 +6,17 @@ export const generatorsRouter: ExpressRouter = Router();
 
 generatorsRouter.post("/generate-cache-config", async (req, res) => {
   try {
-    const { description } = req.body;
+    const { description, convexUrl, token, projectId, nodeId } = req.body;
     if (!description) {
       res.status(400).json({ error: "Missing description" });
       return;
     }
-    const config = await generateCacheConfig(description);
+    const config = await generateCacheConfig(description, {
+      convexUrl,
+      token,
+      projectId,
+      nodeId,
+    });
     res.json(config);
   } catch (error) {
     console.error("Generate cache config error:", error);

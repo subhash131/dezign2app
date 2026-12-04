@@ -1,5 +1,6 @@
 import Groq from "groq-sdk";
 import { CanvasOperation, CanvasAdapter } from "@/types/canvas";
+import { recordGroqSdkUsage } from "@/lib/ai/usageTracker";
 
 // Instantiate Groq client lazily to avoid build-time errors when GROQ_API_KEY is not set
 let groq: Groq;
@@ -203,8 +204,10 @@ ${canvasStateContext}
 Be concise in your textual responses. Prefer using tools to update the canvas to match the user's intent.`;
 
   const client = getGroqClient();
+  const model = "openai/gpt-oss-20b";
+  const startedAt = Date.now();
   const response = await client.chat.completions.create({
-    model: "openai/gpt-oss-20b",
+    model,
     messages: [{ role: "system", content: systemPrompt }, ...messages],
     tools,
     tool_choice: "auto",
@@ -213,8 +216,19 @@ Be concise in your textual responses. Prefer using tools to update the canvas to
 
   let functionCallName = "";
   let functionCallArguments = "";
+  let finalUsagePayload: unknown = null;
 
+  try {
   for await (const chunk of response) {
+    const chunkObj = chunk as unknown as Record<string, unknown>;
+    const xGroq =
+      chunkObj.x_groq && typeof chunkObj.x_groq === "object"
+        ? (chunkObj.x_groq as Record<string, unknown>)
+        : undefined;
+    if (chunkObj.usage || xGroq?.usage) {
+      finalUsagePayload = chunk;
+    }
+
     const delta = chunk.choices[0]?.delta;
     if (!delta) continue;
 
@@ -281,5 +295,16 @@ Be concise in your textual responses. Prefer using tools to update the canvas to
         console.error("Failed to parse tool call arguments", err);
       }
     }
+  }
+  } finally {
+    void recordGroqSdkUsage({
+      ctx: {},
+      feature: "canvas_ai",
+      operation: "stream_canvas_ai_legacy",
+      defaultModel: model,
+      payload: finalUsagePayload,
+      latencyMs: Date.now() - startedAt,
+      status: "success",
+    });
   }
 }

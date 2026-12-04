@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import Groq from "groq-sdk";
 import { log } from "@/lib/logger";
+import { getAuthToken } from "@/lib/auth-server";
+import { recordGroqSdkUsage } from "@/lib/ai/usageTracker";
+import type { AiUsageFeature } from "@workspace/backend/ai/usageUtils";
 import {
   generateSyncedEndpointCode,
   generateSyncedDbOperationCode,
@@ -8,6 +11,8 @@ import {
 } from "@/app/(canvas)/project/[projectId]/_components/shared/business-logic-block/generator";
 
 export interface GenerateCodeRequestBody extends GenerateEndpointCodeParams {
+  projectId?: string;
+  nodeId?: string;
   endpoint?: {
     id: string;
     name?: string;
@@ -17,7 +22,16 @@ export interface GenerateCodeRequestBody extends GenerateEndpointCodeParams {
   };
 }
 
-async function generateCodeWithGroq(body: GenerateCodeRequestBody): Promise<string | null> {
+async function invokeDirectGroqCodeGen(params: {
+  systemPrompt: string;
+  userPrompt: string;
+  feature: AiUsageFeature;
+  operation: string;
+  token?: string;
+  projectId?: string;
+  nodeId?: string;
+  logPrefix: string;
+}): Promise<string | null> {
   const apiKeyStr = process.env.GROQ_API_KEY;
   if (!apiKeyStr || apiKeyStr === "dummy_key") {
     console.warn("[GENERATE_CODE_API] GROQ_API_KEY is missing or set to dummy_key in environment.");
@@ -37,6 +51,79 @@ async function generateCodeWithGroq(body: GenerateCodeRequestBody): Promise<stri
   const model = process.env.GROQ_LLM_MODEL || "openai/gpt-oss-120b";
   const fallbackModels = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"];
 
+  for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
+    const apiKey = apiKeys[keyIdx];
+    if (!apiKey) continue;
+    const maskedKey = `${apiKey.slice(0, 4)}...${apiKey.slice(-4)}`;
+    for (const m of [model, ...fallbackModels.filter((fm) => fm !== model)]) {
+      const startedAt = Date.now();
+      try {
+        log(`[GENERATE_CODE_API] ${params.logPrefix} with key index ${keyIdx} (${maskedKey}) on model=${m}`);
+        const groq = new Groq({ apiKey });
+        const completion = await groq.chat.completions.create({
+          messages: [
+            { role: "system", content: params.systemPrompt },
+            { role: "user", content: params.userPrompt },
+          ],
+          model: m,
+          temperature: 0.1,
+          max_tokens: 1500,
+        });
+
+        await recordGroqSdkUsage({
+          ctx: {
+            token: params.token,
+            projectId: params.projectId,
+            nodeId: params.nodeId,
+          },
+          feature: params.feature,
+          operation: params.operation,
+          defaultModel: m,
+          payload: completion,
+          latencyMs: Date.now() - startedAt,
+          status: "success",
+        });
+
+        const content = completion.choices[0]?.message?.content;
+        if (content) {
+          const cleaned = content
+            .replace(/^```(typescript|ts)?/gi, "")
+            .replace(/```$/g, "")
+            .trim();
+          if (cleaned) {
+            log(`[GENERATE_CODE_API] Successfully generated code via Groq model=${m} (length=${cleaned.length} chars)`);
+            return cleaned;
+          }
+        }
+      } catch (err) {
+        await recordGroqSdkUsage({
+          ctx: {
+            token: params.token,
+            projectId: params.projectId,
+            nodeId: params.nodeId,
+          },
+          feature: params.feature,
+          operation: params.operation,
+          defaultModel: m,
+          latencyMs: Date.now() - startedAt,
+          status: "error",
+          error: err,
+        });
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn(`[GENERATE_CODE_API] Groq attempt failed with key index ${keyIdx} (${maskedKey}) on model=${m}: ${message}`);
+      }
+    }
+  }
+
+  console.warn("[GENERATE_CODE_API] All Groq API key/model combinations exhausted without returning code.");
+  return null;
+}
+
+async function generateCodeWithGroq(
+  body: GenerateCodeRequestBody,
+  token?: string,
+): Promise<string | null> {
+
   const method = (body.endpointMethod || "POST").toUpperCase();
   const path = body.endpointPath || "/";
   const promptText = body.prompt || "";
@@ -44,7 +131,7 @@ async function generateCodeWithGroq(body: GenerateCodeRequestBody): Promise<stri
   const publishedEvents = body.publishedEvents || [];
   const tableNodes = body.availableTableNodes || [];
 
-  log(`[GENERATE_CODE_API] Starting direct Groq generation with ${apiKeys.length} key(s). Target method=${method}, path=${path}, model=${model}`);
+  log(`[GENERATE_CODE_API] Starting direct Groq generation. Target method=${method}, path=${path}`);
 
   const tableNames = crudList.map((c) => {
     const tableObj = tableNodes.find((t) => t.id === c.tableNodeId);
@@ -107,65 +194,22 @@ Strict Rules for Output:
 - Return an HTTP response with res.status(statusCode).json({ ... }).
 - Use clean, modern TypeScript syntax. Do not output prose or comments explaining the rules.`;
 
-  for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
-    const apiKey = apiKeys[keyIdx];
-    if (!apiKey) continue;
-    const maskedKey = `${apiKey.slice(0, 4)}...${apiKey.slice(-4)}`;
-    for (const m of [model, ...fallbackModels.filter((fm) => fm !== model)]) {
-      try {
-        log(`[GENERATE_CODE_API] Invoking Groq SDK with key index ${keyIdx} (${maskedKey}) on model=${m}`);
-        const groq = new Groq({ apiKey });
-        const completion = await groq.chat.completions.create({
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: `Generate the business logic code snippet for ${method} ${path}.` },
-          ],
-          model: m,
-          temperature: 0.1,
-          max_tokens: 1500,
-        });
-
-        const content = completion.choices[0]?.message?.content;
-        if (content) {
-          const cleaned = content
-            .replace(/^```(typescript|ts)?/gi, "")
-            .replace(/```$/g, "")
-            .trim();
-          if (cleaned) {
-            log(`[GENERATE_CODE_API] Successfully generated code via Groq model=${m} (length=${cleaned.length} chars)`);
-            return cleaned;
-          }
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        console.warn(`[GENERATE_CODE_API] Groq attempt failed with key index ${keyIdx} (${maskedKey}) on model=${m}: ${message}`);
-      }
-    }
-  }
-
-  console.warn("[GENERATE_CODE_API] All Groq API key/model combinations exhausted without returning code.");
-  return null;
+  return invokeDirectGroqCodeGen({
+    systemPrompt,
+    userPrompt: `Generate the business logic code snippet for ${method} ${path}.`,
+    feature: "code_generator",
+    operation: "generate_endpoint_code",
+    token,
+    projectId: body.projectId,
+    nodeId: body.nodeId ?? body.endpoint?.id,
+    logPrefix: "Invoking Groq SDK",
+  });
 }
 
-async function generateDbOperationCodeWithGroq(body: GenerateCodeRequestBody): Promise<string | null> {
-  const apiKeyStr = process.env.GROQ_API_KEY;
-  if (!apiKeyStr || apiKeyStr === "dummy_key") {
-    console.warn("[GENERATE_CODE_API] GROQ_API_KEY is missing or set to dummy_key in environment.");
-    return null;
-  }
-
-  const apiKeys = apiKeyStr
-    .split(",")
-    .map((k) => k.trim())
-    .filter((k) => k.length > 0);
-
-  if (apiKeys.length === 0) {
-    console.warn("[GENERATE_CODE_API] GROQ_API_KEY provided no valid non-empty keys.");
-    return null;
-  }
-
-  const model = process.env.GROQ_LLM_MODEL || "openai/gpt-oss-120b";
-  const fallbackModels = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"];
+async function generateDbOperationCodeWithGroq(
+  body: GenerateCodeRequestBody,
+  token?: string,
+): Promise<string | null> {
 
   const dbType = (body.dbType || "sqlite").toLowerCase();
   const rawTableName = body.tableName || body.tableSchema?.name || "table";
@@ -349,57 +393,27 @@ ${promptText || `Implement standard ${opKind} query for table ${tableName}`}
        }
        \`\`\``;
 
-  for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
-    const apiKey = apiKeys[keyIdx];
-    if (!apiKey) continue;
-    const maskedKey = `${apiKey.slice(0, 4)}...${apiKey.slice(-4)}`;
-    for (const m of [model, ...fallbackModels.filter((fm) => fm !== model)]) {
-      try {
-        log(`[GENERATE_CODE_API] Invoking Groq SDK for DB operation with key index ${keyIdx} (${maskedKey}) on model=${m}`);
-        const groq = new Groq({ apiKey });
-        const completion = await groq.chat.completions.create({
-          messages: [
-            { role: "system", content: systemPrompt },
-            {
-              role: "user",
-              content: `Generate the standalone TypeScript database query function "${opName}" for table "${tableName}" (${dbType.toUpperCase()}) based on:
+  return invokeDirectGroqCodeGen({
+    systemPrompt,
+    userPrompt: `Generate the standalone TypeScript database query function "${opName}" for table "${tableName}" (${dbType.toUpperCase()}) based on:
 - Function Name: ${opName}
 - Parameters: ${formattedParams}
 - Expected Return Type: ${effectiveReturnType}
 - Directives: ${promptText || `Implement query for ${tableName}`}`,
-            },
-          ],
-          model: m,
-          temperature: 0.1,
-          max_tokens: 1500,
-        });
-
-        const content = completion.choices[0]?.message?.content;
-        if (content) {
-          const cleaned = content
-            .replace(/^```(typescript|ts)?/gi, "")
-            .replace(/```$/g, "")
-            .trim();
-          if (cleaned) {
-            log(`[GENERATE_CODE_API] Successfully generated DB operation code via Groq model=${m} (length=${cleaned.length} chars)`);
-            return cleaned;
-          }
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        console.warn(`[GENERATE_CODE_API] Groq DB attempt failed with key index ${keyIdx} (${maskedKey}) on model=${m}: ${message}`);
-      }
-    }
-  }
-
-  console.warn("[GENERATE_CODE_API] All Groq API key/model combinations exhausted for DB operation.");
-  return null;
+    feature: "db_code_generator",
+    operation: "generate_db_operation_code",
+    token,
+    projectId: body.projectId,
+    nodeId: body.nodeId,
+    logPrefix: "Invoking Groq SDK for DB operation",
+  });
 }
 
 export async function POST(req: NextRequest) {
   log(`[GENERATE_CODE_API] Incoming POST request to /api/generate-code`);
   try {
     const body: GenerateCodeRequestBody = await req.json();
+    const token = await getAuthToken();
     const isDbOperation =
       body.contextType === "db_operation" ||
       Boolean(body.dbType) ||
@@ -413,7 +427,7 @@ export async function POST(req: NextRequest) {
     // Branch 1: Database operation code generation (DO NOT forward to microservice engine)
     if (isDbOperation) {
       log(`[GENERATE_CODE_API] Processing database operation code generation...`);
-      const dbCode = await generateDbOperationCodeWithGroq(body);
+      const dbCode = await generateDbOperationCodeWithGroq(body, token);
       if (dbCode) {
         return NextResponse.json({ code: dbCode, source: "groq-db" });
       }
@@ -437,7 +451,11 @@ export async function POST(req: NextRequest) {
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify(body),
+          body: JSON.stringify({
+            ...body,
+            token,
+            convexUrl: process.env.NEXT_PUBLIC_CONVEX_URL,
+          }),
           signal: AbortSignal.timeout(5000),
         });
 
@@ -464,7 +482,7 @@ export async function POST(req: NextRequest) {
 
     // Branch 2: Standard microservice endpoint code generation
     log(`[GENERATE_CODE_API] Attempting direct Groq endpoint generation in Next.js route handler...`);
-    const aiCode = await generateCodeWithGroq(body);
+    const aiCode = await generateCodeWithGroq(body, token);
     if (aiCode) {
       return NextResponse.json({ code: aiCode, source: "groq" });
     }

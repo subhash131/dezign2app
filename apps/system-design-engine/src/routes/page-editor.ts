@@ -2,6 +2,8 @@ import { Router, type Router as ExpressRouter } from "express";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
 import { createUiEditorGraph } from "../ai/ui-agent";
+import { getConfiguredModelInfo } from "../ai/llmFactory";
+import { createRequestUsageCollector } from "../ai/usageTracker";
 import {
   pageEditorRequestBodySchema,
   type PageEditorStreamEvent,
@@ -334,12 +336,28 @@ pageEditorRouter.post("/", async (req, res) => {
     res.write(JSON.stringify({ type: "status", message: "Planning UI architecture & components..." }) + "\n");
 
     console.log("[page-editor] Starting LangGraph streamEvents (v2)...");
+    const modelInfo = getConfiguredModelInfo();
+    const usageCollector = createRequestUsageCollector({
+      ctx: {
+        convexUrl,
+        token,
+        projectId,
+        conversationId: activeConversationId || undefined,
+        nodeId,
+      },
+      feature: "page_editor",
+      defaultModel: modelInfo.model,
+      defaultProvider: modelInfo.provider,
+    });
+
     const graphStream = await graph.streamEvents(initialState, {
       version: "v2",
       signal: abortController.signal,
     });
 
+    try {
     for await (const event of graphStream) {
+      usageCollector.handleEvent(event);
       if (isClientDisconnected || abortController.signal.aborted) {
         console.log(`🛑 [page-editor] LangGraph event stream STOPPED immediately on abort signal (Node: "${nodeId}")`);
         break;
@@ -412,6 +430,9 @@ pageEditorRouter.post("/", async (req, res) => {
           }
         }
       }
+    }
+    } finally {
+      await usageCollector.flush();
     }
 
     if (isClientDisconnected || abortController.signal.aborted) {

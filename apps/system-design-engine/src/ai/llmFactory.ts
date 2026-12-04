@@ -13,6 +13,13 @@ export interface CreateChatModelOptions {
   streaming?: boolean;
 }
 
+export function getConfiguredModelInfo(): { provider: string; model: string } {
+  return {
+    provider: "groq",
+    model: process.env.GROQ_LLM_MODEL || "openai/gpt-oss-20b",
+  };
+}
+
 /**
  * Creates a configured chat model instance using Groq (GROQ_API_KEY).
  * Gemini initialization is commented out.
