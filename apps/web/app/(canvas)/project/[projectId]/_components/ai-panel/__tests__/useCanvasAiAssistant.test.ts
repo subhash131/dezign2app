@@ -2,16 +2,49 @@ import { describe, expect, it } from "vitest";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
 import { serializeBackendCanvasForAI } from "../serializeCanvasForAI";
 import {
+  buildDiscoveryDraftFromRequirements,
+  buildDiscoveryTemplate,
+  CONFIRMED_DESIGN_SPEC_MARKER,
+  CONFIRMED_DISCOVERY_MARKER,
+  CONFIRMED_STAGE_APPROVAL_MARKER,
+  DESIGN_SPEC_CARD_MARKER,
+  DISCOVERY_CARD_MARKER,
+  DISCOVERY_DRAFT_END_MARKER,
+  DISCOVERY_DRAFT_START_MARKER,
+  extractAuthRedirectsBlock,
+  extractPagesBlock,
+  extractScaleLine,
+  isConfirmedDesignSpecPrompt,
+  isConfirmedDiscoveryPrompt,
+  isConfirmedStageApprovalPrompt,
+  isDesignSpecPrompt,
+  isDiscoveryPrompt,
   isPlanApprovalPrompt,
+  isStageApprovalPrompt,
   parseAssistantMessageSegments,
+  parseDiscoveryTemplateState,
+  shouldShowPlanActionChips,
+  splitDiscoveryContent,
+  splitStageApprovalContent,
+  STAGE_APPROVAL_CARD_MARKER,
+  STAGE_APPROVAL_NOTES_MARKER,
+  stripDesignSpecMarkers,
+  stripDiscoveryMarkers,
 } from "../aiMessageUtils";
 import {
   extractPageSpecsFromCanvasNodes,
+  isStructuredSecurityNfrItem,
   normalizeRouteInput,
   parseRequirementsModel,
+  parseSecuritySpecState,
   serializeRequirementsModel,
+  setSecurityPostureInNfr,
+  setZoneGuardInNfr,
+  toggleBetterAuthProviderInNfr,
   togglePageAccessLevel,
+  toggleScaleTierInNfr,
 } from "../requirementsUtils";
+import { parseDesignDoc, parseSchemaSection, serializeDesignDoc } from "../designDocUtils";
 
 describe("serializeBackendCanvasForAI", () => {
   it("serializes modern Cluster 1-5 GraphView nodes, handles, and normalized endpoints", () => {
@@ -173,6 +206,287 @@ describe("aiMessageUtils", () => {
     });
     expect(isPlanApprovalPrompt(content)).toBe(true);
     expect(isPlanApprovalPrompt("Added PostgreSQL orders table.")).toBe(false);
+
+    // Consecutive tool calls separated by blank lines still group into one block and clean trailing colons
+    const spacedTools = [
+      "*🔧 Tool used: `upsert_database_and_entity`*Schema DB/Entity:",
+      "",
+      "*🔧 Tool used: `upsert_database_and_entity`*Schema DB/Entity: Core DB (users)",
+      "",
+      "*🔧 Tool used: `upsert_types_node`*Types: SharedTypes",
+      "",
+      "Stage 1 Summary",
+    ].join("\n");
+    const spacedSegments = parseAssistantMessageSegments(spacedTools);
+    expect(spacedSegments).toEqual([
+      {
+        kind: "tools",
+        items: [
+          { name: "upsert_database_and_entity", summary: "Schema DB/Entity", category: "data" },
+          { name: "upsert_database_and_entity", summary: "Schema DB/Entity: Core DB (users)", category: "data" },
+          { name: "upsert_types_node", summary: "Types: SharedTypes", category: "state" },
+        ],
+      },
+      { kind: "text", content: "Stage 1 Summary" },
+    ]);
+  });
+
+  it("identifies discovery questionnaires and confirmed summaries without showing plan approval chips", () => {
+    const legacyDiscovery = [
+      "Next Steps – Please Confirm",
+      "1. Pages & Zones – List the routes you need (e.g. /, /login, /dashboard) and whether each is public or private.",
+      "2. Auth Methods – Which BetterAuth providers do you want?",
+      "Once you provide those details, I'll generate the exact architecture plan.",
+    ].join("\n");
+
+    expect(isDiscoveryPrompt(legacyDiscovery)).toBe(true);
+    expect(isPlanApprovalPrompt(legacyDiscovery)).toBe(false);
+
+    const markedDiscovery = `${DISCOVERY_CARD_MARKER}\n1. Public or Protected?\n2. Pages?`;
+    expect(isDiscoveryPrompt(markedDiscovery)).toBe(true);
+    expect(isPlanApprovalPrompt(markedDiscovery)).toBe(false);
+
+    const confirmed = `${CONFIRMED_DISCOVERY_MARKER}\nSecurity: Protected\nPages:\n- / | Home | public`;
+    expect(isDiscoveryPrompt(confirmed)).toBe(false);
+    expect(isConfirmedDiscoveryPrompt(confirmed)).toBe(true);
+    expect(isPlanApprovalPrompt(confirmed)).toBe(false);
+
+    // Greeting / general chat never shows Approve Design & Build chips even if planStatus is "proposed"
+    expect(
+      shouldShowPlanActionChips({
+        content: "Hello! How can I help you design or analyze a system architecture today?",
+        planStatus: "proposed",
+        isReqConfirmed: true,
+        hasTools: false,
+      }),
+    ).toBe(false);
+
+    // Proposed design spec blueprint renders as editable DesignSpecCard instead of loose action chips
+    const blueprint =
+      "- **Architecture**: Monolith\n- **SchemaView**: Postgres\nApprove to build or say what to change.";
+    expect(isDesignSpecPrompt(blueprint)).toBe(true);
+    expect(
+      shouldShowPlanActionChips({
+        content: blueprint,
+        planStatus: "proposed",
+        isReqConfirmed: true,
+        hasTools: false,
+      }),
+    ).toBe(false);
+
+    // Explicit stage-build closing approval prompt (schema_built / nodes_built) shows stage action chips
+    expect(
+      shouldShowPlanActionChips({
+        content: "SchemaView foundations are complete. Approve to proceed to stage 2.",
+        planStatus: "schema_built",
+        isReqConfirmed: true,
+        hasTools: true,
+      }),
+    ).toBe(true);
+
+    // Marked & confirmed design spec cards
+    const markedDesign = `${DESIGN_SPEC_CARD_MARKER}\n### Architecture\n- Monolith`;
+    expect(isDesignSpecPrompt(markedDesign)).toBe(true);
+    expect(isConfirmedDesignSpecPrompt(markedDesign)).toBe(false);
+    expect(stripDesignSpecMarkers(markedDesign)).toBe("### Architecture\n- Monolith");
+    expect(parseAssistantMessageSegments(markedDesign)).toEqual([
+      { kind: "text", content: "### Architecture\n- Monolith" },
+    ]);
+
+    const confirmedDesign = `${CONFIRMED_DESIGN_SPEC_MARKER}\n### Architecture\n- Monolith`;
+    expect(isDesignSpecPrompt(confirmedDesign)).toBe(false);
+    expect(isConfirmedDesignSpecPrompt(confirmedDesign)).toBe(true);
+    expect(stripDesignSpecMarkers(confirmedDesign)).toBe("### Architecture\n- Monolith");
+    expect(
+      shouldShowPlanActionChips({
+        content: confirmedDesign,
+        planStatus: "approved",
+        isReqConfirmed: true,
+        hasTools: false,
+      }),
+    ).toBe(false);
+
+    // Stage approval cards (schema_built / nodes_built) & confirmed stage cards
+    const markedStage = `${STAGE_APPROVAL_CARD_MARKER}\nSchemaView built. Ready for Stage 2?`;
+    expect(
+      isStageApprovalPrompt({
+        content: markedStage,
+        planStatus: "schema_built",
+        isReqConfirmed: true,
+        hasTools: true,
+        isLast: true,
+      }),
+    ).toBe(true);
+    expect(splitStageApprovalContent(markedStage)).toEqual({
+      summaryContent: "SchemaView built. Ready for Stage 2?",
+      notes: "",
+    });
+
+    const confirmedStage = `${CONFIRMED_STAGE_APPROVAL_MARKER}\nSchemaView built.\n${STAGE_APPROVAL_NOTES_MARKER}\nUse /home for dashboard`;
+    expect(isConfirmedStageApprovalPrompt(confirmedStage)).toBe(true);
+    expect(
+      isStageApprovalPrompt({
+        content: confirmedStage,
+        planStatus: "schema_approved",
+        isReqConfirmed: true,
+        hasTools: true,
+        isLast: true,
+      }),
+    ).toBe(false);
+    expect(splitStageApprovalContent(confirmedStage)).toEqual({
+      summaryContent: "SchemaView built.",
+      notes: "Use /home for dashboard",
+    });
+  });
+
+  it("builds and parses discovery templates including project scale and per-page functionality slots", () => {
+    const protectedDraft = buildDiscoveryTemplate({
+      posture: "protected",
+      protectionMode: "server-guard",
+      scaleTier: "10k–100k DAU",
+      scaleTraits: ["Realtime Updates (<1s)", "Low Latency (<100ms)"],
+      providers: ["Email/Password", "Google", "GitHub"],
+      globalRbac: true,
+      orgEnabled: true,
+    });
+
+    expect(protectedDraft).toContain("Security: Protected / Hybrid (BetterAuth v1.6, server-guard)");
+    expect(protectedDraft).toContain("Scale: 10k–100k DAU, Realtime Updates (<1s), Low Latency (<100ms)");
+    expect(protectedDraft).toContain("Pages:\n  private (logged in):");
+    expect(protectedDraft).toContain("- /dashboard (Dashboard)\n      - <functionality:");
+    expect(protectedDraft).toContain("- /admin (Admin, role-gated: admin)\n      - <functionality:");
+    expect(protectedDraft).toContain("- /org (Organization, org-gated: owner, admin, member)\n      - <functionality:");
+    expect(protectedDraft).toContain("- / (Landing)\n      - <functionality:");
+    expect(protectedDraft).toContain("Roles / Org: Global RBAC (user, admin) + Organizations (owner, admin, member)");
+
+    expect(extractScaleLine(protectedDraft)).toBe(
+      "10k–100k DAU, Realtime Updates (<1s), Low Latency (<100ms)",
+    );
+    const pagesBlock = extractPagesBlock(protectedDraft);
+    expect(pagesBlock).toContain("- /dashboard (Dashboard)");
+    expect(pagesBlock).not.toContain("Auth Providers:");
+
+    const parsedState = parseDiscoveryTemplateState(protectedDraft);
+    expect(parsedState).toEqual({
+      posture: "protected",
+      protectionMode: "server-guard",
+      scaleTier: "10k–100k DAU",
+      scaleTraits: ["Realtime Updates (<1s)", "Low Latency (<100ms)"],
+      providers: ["Email/Password", "Google", "GitHub"],
+      globalRbac: true,
+      orgEnabled: true,
+    });
+
+    const publicDraft = buildDiscoveryTemplate({
+      posture: "public",
+      protectionMode: "middleware",
+      scaleTier: "~1k DAU (MVP)",
+      scaleTraits: [],
+      providers: [],
+      globalRbac: false,
+      orgEnabled: false,
+    });
+    expect(publicDraft).toContain("Security: Public / Unsecured (no authentication)");
+    expect(publicDraft).toContain("Scale: ~1k DAU (MVP)");
+    expect(publicDraft).toContain("- / (Landing)\n      - <functionality:");
+    expect(parseDiscoveryTemplateState(publicDraft).posture).toBe("public");
+  });
+
+  it("extracts domain-tailored DISCOVERY_DRAFT blocks and preserves custom pages/redirects across chip toggles", () => {
+    const twitterDiscovery = [
+      DISCOVERY_CARD_MARKER,
+      "To design your Twitter-like app, confirm scale, routes, and auth below:",
+      "",
+      DISCOVERY_DRAFT_START_MARKER,
+      "Security: Protected / Hybrid (BetterAuth v1.6, middleware)",
+      "",
+      "Scale: 10k–100k DAU, High Read/Write Load, Realtime Updates (<1s)",
+      "",
+      "Pages:",
+      "  private (logged in):",
+      "    - /home (Home Feed)",
+      "      - View chronological/ranked feed of followed posts, like, repost & reply",
+      "    - /compose (Compose Post)",
+      "      - Create text and media posts",
+      "",
+      "  public:",
+      "    - / (Landing)",
+      "      - Product overview & sign-in CTAs",
+      "    - /explore (Explore)",
+      "      - Search public posts & trending hashtags",
+      "    - /login (Sign In)",
+      "      - Sign-in form & auth provider buttons",
+      "",
+      "Auth Providers: Email/Password, Google",
+      "",
+      "Auth Redirects:",
+      "  1. signIn = /login",
+      "  2. signUp = /register",
+      "  3. onSignIn = /home",
+      "  4. onSignUp = /onboarding",
+      "  5. onSignOut = /login",
+      "  6. on403 = /unauthorized",
+      "",
+      "Roles / Org: none",
+      DISCOVERY_DRAFT_END_MARKER,
+    ].join("\n");
+
+    expect(isDiscoveryPrompt(twitterDiscovery)).toBe(true);
+    const split = splitDiscoveryContent(twitterDiscovery);
+    expect(split.promptMarkdown).toBe(
+      "To design your Twitter-like app, confirm scale, routes, and auth below:",
+    );
+    expect(split.suggestedDraft).toContain("- /home (Home Feed)");
+    expect(split.suggestedDraft).toContain("- /explore (Explore)");
+    // Reconciles missing redirect targets into Pages and drops spurious on403 when Roles / Org is none
+    expect(split.suggestedDraft).toContain("- /onboarding (Onboarding)");
+    expect(split.suggestedDraft).toContain("- /register (Sign Up)");
+    expect(split.suggestedDraft).not.toContain("on403 = /unauthorized");
+    expect(stripDiscoveryMarkers(twitterDiscovery)).toBe(split.promptMarkdown);
+
+    // Partial streaming DISCOVERY_DRAFT hides raw draft block until closing marker arrives
+    const streamingPartial = [
+      DISCOVERY_CARD_MARKER,
+      "Confirm scale and routes:",
+      DISCOVERY_DRAFT_START_MARKER,
+      "Security: Protected / Hybrid",
+    ].join("\n");
+    expect(splitDiscoveryContent(streamingPartial)).toEqual({
+      promptMarkdown: "Confirm scale and routes:",
+    });
+
+    // Toggling RBAC preserves custom Twitter pages, keeps onSignIn=/home, and adds /admin + /unauthorized + on403
+    const toggledDraft = buildDiscoveryTemplate({
+      posture: "protected",
+      protectionMode: "middleware",
+      scaleTier: "1M+ Users",
+      scaleTraits: ["High Read/Write Load", "Realtime Updates (<1s)"],
+      providers: ["Email/Password", "Google"],
+      globalRbac: true,
+      orgEnabled: false,
+      existingPagesBlock: extractPagesBlock(split.suggestedDraft ?? ""),
+      existingAuthRedirects: extractAuthRedirectsBlock(split.suggestedDraft ?? ""),
+    });
+    expect(toggledDraft).toContain("- /home (Home Feed)");
+    expect(toggledDraft).toContain("- /explore (Explore)");
+    expect(toggledDraft).toContain("- /admin (Admin, role-gated: admin)");
+    expect(toggledDraft).toContain("- /unauthorized (Unauthorized)");
+    expect(toggledDraft).toContain("3. onSignIn = /home");
+    expect(toggledDraft).toContain("6. on403 = /unauthorized");
+
+    // Default template never references /onboarding when /onboarding is not in default Pages
+    const defaultTemplate = buildDiscoveryTemplate({
+      posture: "protected",
+      protectionMode: "middleware",
+      scaleTier: "~1k DAU (MVP)",
+      scaleTraits: [],
+      providers: ["Email/Password"],
+      globalRbac: false,
+      orgEnabled: false,
+    });
+    expect(defaultTemplate).toContain("4. onSignUp = /dashboard");
+    expect(defaultTemplate).not.toContain("/onboarding");
+    expect(defaultTemplate).not.toContain("on403");
   });
 });
 
@@ -516,5 +830,276 @@ describe("requirementsUtils", () => {
       "[Webhook stripe | Billing Events] payment.succeeded, subscription.cancelled",
       "[Webhook github | Repo Sync] push, pull_request",
     ]);
+  });
+});
+
+describe("designDocUtils", () => {
+  it("parses markdown architecture plans into visual sections and round-trips edits/deletions", () => {
+    const markdown = [
+      "**Phase 1 – Simple Chat App Architecture**",
+      "",
+      "**Architecture**",
+      "- Monolith (Next.js v16 + Node.js API) – hybrid protected",
+      "",
+      "**SchemaView (Data Storage & Auth Tables)**",
+      "- PostgreSQL: BetterAuth core tables + chats, messages",
+      "- Redis: pub/sub for real-time messaging",
+      "",
+      "- **GraphView Cluster 1 – WebApp, Pages & Security**:",
+      "  - webApp: Next.js app",
+      "  - Zones: public (/), private (/dashboard)",
+    ].join("\n");
+
+    const parsed = parseDesignDoc(markdown);
+    expect(parsed.title).toBe("Phase 1 – Simple Chat App Architecture");
+    expect(parsed.sections).toHaveLength(3);
+    expect(parsed.sections[0]?.category).toBe("architecture");
+    expect(parsed.sections[1]?.category).toBe("schema");
+    expect(parsed.sections[1]?.itemCount).toBe(2);
+    expect(parsed.sections[2]?.category).toBe("frontend");
+
+    // Delete middle section and serialize
+    const remaining = serializeDesignDoc({
+      ...parsed,
+      sections: parsed.sections.filter((_, idx) => idx !== 1),
+    });
+    expect(remaining).toContain("## Phase 1 – Simple Chat App Architecture");
+    expect(remaining).toContain("### Architecture");
+    expect(remaining).not.toContain("SchemaView");
+    expect(remaining).toContain("### GraphView Cluster 1 – WebApp, Pages & Security");
+  });
+
+  it("keeps nested bold subheadings like PostgreSQL/Redis and AuthService inside their parent section", () => {
+    const markdown = [
+      "**Architecture**",
+      "- Monolith / Hybrid (BetterAuth v1.6 + server-guard)",
+      "",
+      "**SchemaView (Data Storage & Auth Tables)**",
+      "**PostgreSQL**",
+      "- users (id, email)",
+      "- orgs (id, name)",
+      "**Redis**",
+      "- session cache",
+      "",
+      "**GraphView Clusters 2-4 — Services, Pipelines & Transforms**",
+      "**AuthService**",
+      "- POST /api/auth/login",
+      "**UsersService**",
+      "- GET /api/users/me",
+    ].join("\n");
+
+    const parsed = parseDesignDoc(markdown);
+    expect(parsed.sections).toHaveLength(3);
+    expect(parsed.sections[0]?.title).toBe("Architecture");
+    expect(parsed.sections[1]?.title).toBe("SchemaView (Data Storage & Auth Tables)");
+    expect(parsed.sections[1]?.body).toContain("**PostgreSQL**");
+    expect(parsed.sections[1]?.body).toContain("**Redis**");
+    expect(parsed.sections[1]?.itemCount).toBe(3);
+    expect(parsed.sections[2]?.title).toBe(
+      "GraphView Clusters 2-4 — Services, Pipelines & Transforms",
+    );
+    expect(parsed.sections[2]?.body).toContain("**AuthService**");
+    expect(parsed.sections[2]?.body).toContain("**UsersService**");
+  });
+
+  it("keeps unindented bullet subheadings like '- **PostgreSQL**' inside SchemaView instead of leaving SchemaView empty", () => {
+    const markdown = [
+      "**Architecture**",
+      "Monolith / Hybrid (public & protected zones, server-guard)",
+      "",
+      "**SchemaView (Data Storage & Auth Tables)**  ",
+      "- **PostgreSQL**  ",
+      "  - `users` (id PK, email, password_hash, created_at)  ",
+      "  - `organizations` (id PK, name, created_at)  ",
+      "  - `org_members` (id PK, user_id FK -> users.id, org_id FK -> organizations.id, role enum('owner','admin','member'), joined_at)  ",
+      "  - `sessions` (id PK, user_id FK, token, expires_at)  ",
+      "  - `payments` (id PK, user_id FK, plan, status, started_at, ended_at)  ",
+      "  - *BetterAuth v1.6* auto-provisioned tables (`auth_users`, `auth_sessions`, `auth_organizations`, etc.)  ",
+      "  - *LangGraph checkpointer* tables auto-provisioned if enabled",
+      "- **Redis**",
+      "  - session cache",
+      "",
+      "**GraphView Cluster 1 — WebApp, Pages & Security**",
+      "- `webApp`: Next.js v16 app",
+    ].join("\n");
+
+    const parsed = parseDesignDoc(markdown);
+    expect(parsed.sections).toHaveLength(3);
+    expect(parsed.sections[0]?.title).toBe("Architecture");
+    expect(parsed.sections[1]?.title).toBe("SchemaView (Data Storage & Auth Tables)");
+    expect(parsed.sections[1]?.body).toContain("- **PostgreSQL**");
+    expect(parsed.sections[1]?.body).toContain("`users` (id PK");
+    expect(parsed.sections[1]?.body).toContain("- **Redis**");
+    expect(parsed.sections[1]?.itemCount).toBe(10);
+    expect(parsed.sections[2]?.title).toBe("GraphView Cluster 1 — WebApp, Pages & Security");
+  });
+
+  it("does not swallow SchemaView as a doc banner and nests deeper ### subheadings under ## sections", () => {
+    const boldOnly = [
+      "**SchemaView (Data Storage & Auth Tables)**",
+      "- **PostgreSQL**",
+      "  - `users` (id PK)",
+    ].join("\n");
+
+    const parsedBold = parseDesignDoc(boldOnly);
+    expect(parsedBold.title).toBeUndefined();
+    expect(parsedBold.sections).toHaveLength(1);
+    expect(parsedBold.sections[0]?.title).toBe("SchemaView (Data Storage & Auth Tables)");
+    expect(parsedBold.sections[0]?.body).toContain("- **PostgreSQL**");
+
+    const markdownHeadings = [
+      "## Architecture",
+      "- Monolith",
+      "",
+      "## SchemaView (Data Storage & Auth Tables)",
+      "### PostgreSQL",
+      "- `users` (id PK)",
+    ].join("\n");
+
+    const parsedMd = parseDesignDoc(markdownHeadings);
+    expect(parsedMd.sections).toHaveLength(2);
+    expect(parsedMd.sections[1]?.title).toBe("SchemaView (Data Storage & Auth Tables)");
+    expect(parsedMd.sections[1]?.body).toContain("### PostgreSQL");
+    expect(parsedMd.sections[1]?.body).toContain("`users` (id PK)");
+  });
+
+  it("parses flat and grouped SchemaView bodies into structured stores, columns, and index pills", () => {
+    const flatBody = [
+      "**Engine**: PostgreSQL",
+      "user | Indexes: idx_user_email(email, unique)",
+      "session | Indexes: idx_session_userId(userId), idx_session_token(token, unique),",
+      "idx_session_activeOrganizationId(activeOrganizationId)",
+      "`projects` (id PK, ownerId FK->user.id, name) | Indexes: idx_projects_ownerId(ownerId)",
+    ].join("\n");
+
+    const flatGroups = parseSchemaSection(flatBody);
+    expect(flatGroups).toHaveLength(1);
+    expect(flatGroups[0]?.title).toBe("PostgreSQL");
+    expect(flatGroups[0]?.kind).toBe("relational");
+    expect(flatGroups[0]?.tables).toHaveLength(3);
+    expect(flatGroups[0]?.tables[0]).toMatchObject({
+      name: "user",
+      isCanonicalAuthOrBilling: true,
+      columnsSource: "canonical",
+      indexes: [{ name: "idx_user_email", columns: "email", isUnique: true }],
+    });
+    expect(flatGroups[0]?.tables[0]?.columns.some((c) => c.name === "email" && c.isUnique)).toBe(true);
+    expect(flatGroups[0]?.tables[0]?.columns.some((c) => c.name === "id" && c.isPrimaryKey)).toBe(true);
+    expect(flatGroups[0]?.tables[1]?.indexes).toEqual([
+      { name: "idx_session_userId", columns: "userId", isUnique: false },
+      { name: "idx_session_token", columns: "token", isUnique: true },
+      { name: "idx_session_activeOrganizationId", columns: "activeOrganizationId", isUnique: false },
+    ]);
+    expect(flatGroups[0]?.tables[1]?.columnsSource).toBe("canonical");
+    expect(
+      flatGroups[0]?.tables[1]?.columns.some(
+        (c) => c.name === "userId" && c.isForeignKey && c.references === "user.id",
+      ),
+    ).toBe(true);
+    expect(flatGroups[0]?.tables[2]).toMatchObject({
+      name: "projects",
+      columnsSource: "explicit",
+      columnsSummary: "id PK, ownerId FK->user.id, name",
+      isCanonicalAuthOrBilling: false,
+    });
+    expect(flatGroups[0]?.tables[2]?.columns).toEqual([
+      { name: "id", type: undefined, isPrimaryKey: true, isForeignKey: false, isUnique: false, references: undefined },
+      { name: "ownerId", type: undefined, isPrimaryKey: false, isForeignKey: true, isUnique: false, references: "user.id" },
+      { name: "name", type: undefined, isPrimaryKey: false, isForeignKey: false, isUnique: false, references: undefined },
+    ]);
+
+    const groupedBody = [
+      "### PostgreSQL — App Tables",
+      "- `messages` (id PK, channelId FK->channel.id, body) | Indexes: idx_messages_channelId(channelId)",
+      "",
+      "### PostgreSQL — Auth & Billing Tables",
+      "- `user` [core]: id (PK), email (UQ) | Indexes: idx_user_email(email, unique)",
+      "",
+      "### Redis",
+      "- `channel:{id}` pub/sub stream for live updates",
+    ].join("\n");
+
+    const multiGroups = parseSchemaSection(groupedBody);
+    expect(multiGroups).toHaveLength(3);
+    expect(multiGroups[0]?.title).toBe("PostgreSQL — App Tables");
+    expect(multiGroups[0]?.tables[0]?.isCanonicalAuthOrBilling).toBe(false);
+    expect(multiGroups[1]?.title).toBe("PostgreSQL — Auth & Billing Tables");
+    expect(multiGroups[1]?.tables[0]?.category).toBe("core");
+    expect(multiGroups[1]?.tables[0]?.isCanonicalAuthOrBilling).toBe(true);
+    expect(multiGroups[2]?.kind).toBe("redis");
+    expect(multiGroups[2]?.notes).toHaveLength(1);
+  });
+});
+
+describe("buildDiscoveryDraftFromRequirements", () => {
+  it("preserves defined routes, access gates, and scale from requirements instead of falling back to generic /dashboard", () => {
+    const draft = buildDiscoveryDraftFromRequirements({
+      functional: [
+        "[Page /login | Sign In | public] Sign in with credentials",
+        "[Page /register | Sign Up | public] Create a new account",
+        "[Page /unauthorized | Unauthorized | public] Access denied page",
+        "[Page /dashboard | User Dashboard | private] View joined servers and friends",
+        "[Page /servers | Server List | private] Browse or create servers",
+        "[Page /servers/id | Server Home | private + org-gated: owner, admin, member] View channels and members",
+        "[Page /servers/id/channels/channelId | Channel | private + org-gated: owner, admin, member] Send real-time messages",
+        "[Page /servers/id/voice | Voice Channel | private + org-gated: owner, admin, member] Join live voice room",
+        "[Page /profile | User Profile | private] Edit display name and avatar",
+        "[Page /settings | Account Settings | private] Configure notifications and security",
+      ],
+      nonFunctional: [
+        "10k–100k DAU",
+        "Realtime Updates (<1s)",
+        "BetterAuth v1.6 (Email/Password, Google)",
+        "Organizations / Multi-Tenant",
+      ],
+    });
+
+    expect(draft).toBeDefined();
+    expect(draft).toContain("Scale: 10k–100k DAU, Realtime Updates (<1s)");
+    expect(draft).toContain("- /servers (Server List)");
+    expect(draft).toContain(
+      "- /servers/id (Server Home, private + org-gated: owner, admin, member)",
+    );
+    expect(draft).toContain(
+      "- /servers/id/channels/channelid (Channel, private + org-gated: owner, admin, member)",
+    );
+    expect(draft).toContain(
+      "- /servers/id/voice (Voice Channel, private + org-gated: owner, admin, member)",
+    );
+    expect(draft).toContain("- /profile (User Profile)");
+    expect(draft).toContain("- /settings (Account Settings)");
+    expect(draft).toContain("- /unauthorized (Unauthorized)");
+    expect(draft).toContain("Auth Providers: Email/Password, Google");
+    expect(draft).toContain("6. on403 = /unauthorized");
+    expect(draft).toContain("Organizations (owner, admin, member)");
+    expect(draft).not.toContain("<functionality:");
+  });
+
+  it("persists and toggles Security Posture, BetterAuth v1.6 providers, Zone Guard, and Scale Tier cleanly in nonFunctional", () => {
+    let nfr = setSecurityPostureInNfr([], "protected");
+    expect(nfr).toContain("Protected / Hybrid");
+    expect(nfr).toContain("BetterAuth: Email/Password");
+    expect(nfr).toContain("Zone Guard: middleware");
+
+    nfr = toggleBetterAuthProviderInNfr(nfr, "Google");
+    nfr = toggleBetterAuthProviderInNfr(nfr, "Two-Factor (2FA)");
+    nfr = setZoneGuardInNfr(nfr, "server-guard");
+    nfr = toggleScaleTierInNfr(nfr, "10k–100k DAU");
+    nfr = toggleScaleTierInNfr(nfr, "1M+ Users");
+
+    const parsed = parseSecuritySpecState(nfr, true);
+    expect(parsed.posture).toBe("protected");
+    expect(parsed.providers).toEqual(["Email/Password", "Google", "Two-Factor (2FA)"]);
+    expect(parsed.guardMode).toBe("server-guard");
+    expect(nfr).toContain("1M+ Users");
+    expect(nfr).not.toContain("10k–100k DAU");
+    expect(isStructuredSecurityNfrItem("BetterAuth: Google")).toBe(true);
+    expect(isStructuredSecurityNfrItem("1M+ Users")).toBe(false);
+
+    const publicNfr = setSecurityPostureInNfr(nfr, "public");
+    expect(publicNfr).toContain("Public / Unsecured");
+    expect(publicNfr).not.toContain("Protected / Hybrid");
+    expect(publicNfr).not.toContain("BetterAuth: Google");
+    expect(parseSecuritySpecState(publicNfr, false).posture).toBe("public");
   });
 });

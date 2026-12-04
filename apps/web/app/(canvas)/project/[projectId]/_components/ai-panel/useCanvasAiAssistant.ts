@@ -230,7 +230,9 @@ export function useCanvasAiAssistant({
             });
           } else if (data.type === "tool_call") {
             const argsStr = data.message || "";
-            assistantContent += `\n*🔧 Tool used: \`${data.name}\`*${argsStr}\n`;
+            const prefix =
+              assistantContent && !assistantContent.endsWith("\n") ? "\n" : "";
+            assistantContent += `${prefix}*🔧 Tool used: \`${data.name}\`*${argsStr}\n`;
             setStreamingStatus(`Applying: ${data.name}...`);
 
             if (setView) {

@@ -1,6 +1,8 @@
 import { inspectCanvasGraphTool, patchNodeDataTool, removeGraphElementTool } from "./nodes";
 import { connectGraphNodesTool, deleteEdgeTool } from "./edges";
 import {
+  configureAuthTool,
+  designWebAppAndPagesTool,
   manageWebAppZoneTool,
   upsertAuthNodeTool,
   upsertEmailNodeTool,
@@ -50,6 +52,8 @@ export const SCHEMA_FOUNDATION_TOOLS = [
 ];
 
 export const CLUSTER1_FRONTEND_AND_AUTH_TOOLS = [
+  designWebAppAndPagesTool,
+  configureAuthTool,
   upsertAuthNodeTool,
   upsertPaymentsNodeTool,
   upsertEmailNodeTool,
@@ -94,6 +98,7 @@ export const allTools = [
   upsertDatabaseAndEntityTool,
   upsertRedisInstanceAndSchemaTool,
   upsertTypesNodeTool,
+  configureAuthTool,
   upsertAuthNodeTool,
   upsertPaymentsNodeTool,
   upsertEmailNodeTool,
@@ -107,6 +112,7 @@ export const allTools = [
   upsertKafkaAndEventsTool,
   upsertExternalApiTool,
   upsertLangGraphAgentTool,
+  designWebAppAndPagesTool,
   upsertWebAppTool,
   manageWebAppZoneTool,
   upsertWebPageTool,
@@ -135,9 +141,11 @@ export function selectToolsForPlanStatus(planStatus?: string) {
   if (planStatus === "nodes_approved" || planStatus === "edges_built") {
     return [
       ...UNIVERSAL_WIRING_AND_EDIT_TOOLS,
+      designWebAppAndPagesTool,
       upsertWebPageSectionTool,
       upsertServiceEndpointTool,
       upsertStateStoreTool,
+      configureAuthTool,
       upsertAuthNodeTool,
       upsertPaymentsNodeTool,
       upsertEmailNodeTool,

@@ -3,19 +3,8 @@
 import React, { useRef, useEffect, useState } from "react";
 import {
   Send,
-  Loader2,
-  Square,
   Sparkles,
-  Bot,
-  Database,
-  Server,
-  Globe,
-  ShieldCheck,
-  Boxes,
-  GitBranch,
-  Workflow,
-  ChevronDown,
-  ChevronRight,
+  Square,
   CheckCircle2,
   Copy,
   Check,
@@ -24,6 +13,8 @@ import {
   Compass,
   Hammer,
   ArrowRight,
+  Pencil,
+  ShieldCheck,
 } from "lucide-react";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
@@ -38,6 +29,7 @@ import { Skeleton } from "@workspace/ui/components/skeleton";
 import { Spinner } from "@workspace/ui/components/spinner";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
   AiWorkflowTab,
   Message,
@@ -46,17 +38,43 @@ import {
   ProjectRequirementsData,
 } from "./types";
 import {
-  isPlanApprovalPrompt,
+  AUTH_PROVIDER_OPTIONS,
+  buildDiscoveryDraftFromRequirements,
+  buildDiscoveryTemplate,
+  CONFIRMED_DESIGN_SPEC_MARKER,
+  CONFIRMED_DISCOVERY_MARKER,
+  CONFIRMED_STAGE_APPROVAL_MARKER,
+  DESIGN_SPEC_CARD_MARKER,
+  extractAuthRedirectsBlock,
+  extractPagesBlock,
+  extractScaleLine,
+  isConfirmedDesignSpecPrompt,
+  isConfirmedDiscoveryPrompt,
+  isConfirmedStageApprovalPrompt,
+  isDesignSpecPrompt,
+  isDiscoveryPrompt,
+  isStageApprovalPrompt,
   parseAssistantMessageSegments,
-  ToolActivityItem,
-  ToolCategory,
+  parseDiscoveryTemplateState,
+  shouldShowPlanActionChips,
+  splitDiscoveryContent,
+  splitStageApprovalContent,
+  stripDesignSpecMarkers,
+  stripDiscoveryMarkers,
+  STAGE_APPROVAL_NOTES_MARKER,
 } from "./aiMessageUtils";
+import { SCALE_TIER_CHIPS, SCALE_WORKLOAD_CHIPS } from "./requirementsUtils";
+import { DesignSpecCard } from "./DesignSpecCard";
+import { StageApprovalCard } from "./StageApprovalCard";
+import { ToolActivityGroup } from "./ToolActivityGroup";
 
 interface AiPanelChatViewProps {
   messages: Message[];
+  setMessages?: React.Dispatch<React.SetStateAction<Message[]>>;
   input: string;
   setInput: (value: string) => void;
   isLoading: boolean;
+  isSavingSpecs?: boolean;
   streamingStatus: string;
   nodeCount?: number;
   edgeCount?: number;
@@ -67,94 +85,14 @@ interface AiPanelChatViewProps {
     status: PersistedPlanStatus;
     ensureRequirementsConfirmed?: boolean;
   }) => Promise<boolean>;
+  onUpdateMessage?: (args: {
+    messageId: Id<"project_chat_messages">;
+    content: string;
+  }) => Promise<null | void>;
   onSelectWorkflowTab?: (tab: AiWorkflowTab) => void;
   onAutoLayout?: () => void;
   onSubmit: (e?: React.FormEvent | React.KeyboardEvent, promptOverride?: string) => void;
   onStop: () => void;
-}
-
-function ToolCategoryIcon({ category }: { category: ToolCategory }) {
-  switch (category) {
-    case "gateway":
-      return <Globe className="w-3 h-3 text-sky-400 shrink-0" />;
-    case "auth":
-      return <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />;
-    case "state":
-      return <Boxes className="w-3 h-3 text-violet-400 shrink-0" />;
-    case "service":
-      return <Server className="w-3 h-3 text-blue-400 shrink-0" />;
-    case "data":
-      return <Database className="w-3 h-3 text-amber-400 shrink-0" />;
-    case "messaging":
-      return <Workflow className="w-3 h-3 text-orange-400 shrink-0" />;
-    case "agent":
-      return <Bot className="w-3 h-3 text-emerald-400 shrink-0" />;
-    case "wire":
-      return <GitBranch className="w-3 h-3 text-pink-400 shrink-0" />;
-    default:
-      return <Sparkles className="w-3 h-3 text-muted-foreground shrink-0" />;
-  }
-}
-
-function ToolActivityGroup({
-  items,
-  isStreaming,
-}: {
-  items: ToolActivityItem[];
-  isStreaming?: boolean;
-}) {
-  const [expanded, setExpanded] = useState(Boolean(isStreaming));
-
-  useEffect(() => {
-    setExpanded(Boolean(isStreaming));
-  }, [isStreaming]);
-
-  const latest = items[items.length - 1];
-
-  return (
-    <div className="my-1.5 rounded-lg border border-sidebar-border/80 bg-sidebar/70 overflow-hidden">
-      <button
-        type="button"
-        onClick={() => setExpanded((prev) => !prev)}
-        className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] text-sidebar-foreground hover:bg-sidebar-accent/70 transition-colors select-none"
-      >
-        <div className="flex items-center gap-1.5 min-w-0">
-          {isStreaming ? (
-            <Loader2 className="w-3 h-3 animate-spin text-primary shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
-          )}
-          <span className="font-medium truncate">
-            {isStreaming && latest
-              ? `Applying ${latest.summary}...`
-              : `Applied ${items.length} canvas ${items.length === 1 ? "change" : "changes"}`}
-          </span>
-        </div>
-        <div className="flex items-center gap-1 shrink-0 text-muted-foreground">
-          <span className="text-[10px] tabular-nums">{items.length}</span>
-          {expanded ? (
-            <ChevronDown className="w-3 h-3" />
-          ) : (
-            <ChevronRight className="w-3 h-3" />
-          )}
-        </div>
-      </button>
-
-      {expanded && (
-        <div className="border-t border-sidebar-border/60 px-2.5 py-1.5 space-y-1 max-h-44 overflow-y-auto bg-sidebar/40">
-          {items.map((item, idx) => (
-            <div
-              key={`${item.name}-${idx}`}
-              className="flex items-center gap-1.5 text-[11px] text-muted-foreground leading-tight"
-            >
-              <ToolCategoryIcon category={item.category} />
-              <span className="text-sidebar-foreground/90 truncate">{item.summary}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 function AssistantThinkingIndicator({ status }: { status: string }) {
@@ -206,17 +144,422 @@ function CopyMessageButton({ text }: { text: string }) {
   );
 }
 
+function DiscoveryInputCard({
+  promptMarkdown,
+  suggestedDraft,
+  initialDraft,
+  isConfirmed,
+  isEditable,
+  isDisabled,
+  onConfirm,
+  onUseDefaults,
+}: {
+  promptMarkdown: string;
+  suggestedDraft?: string;
+  initialDraft?: string;
+  isConfirmed: boolean;
+  isEditable: boolean;
+  isDisabled: boolean;
+  onConfirm: (finalText: string) => Promise<void> | void;
+  onUseDefaults: (defaultText: string) => Promise<void> | void;
+}) {
+  const effectiveInitialDraft = initialDraft?.trim() || suggestedDraft?.trim();
+  const initialState = parseDiscoveryTemplateState(effectiveInitialDraft);
+  const [posture, setPosture] = useState<"public" | "protected">(initialState.posture);
+  const [protectionMode, setProtectionMode] = useState<"middleware" | "server-guard">(
+    initialState.protectionMode,
+  );
+  const [scaleTier, setScaleTier] = useState<string>(initialState.scaleTier);
+  const [scaleTraits, setScaleTraits] = useState<string[]>(initialState.scaleTraits);
+  const [providers, setProviders] = useState<string[]>(initialState.providers);
+  const [globalRbac, setGlobalRbac] = useState(initialState.globalRbac);
+  const [orgEnabled, setOrgEnabled] = useState(initialState.orgEnabled);
+  const [isEditingConfirmed, setIsEditingConfirmed] = useState(!isConfirmed);
+  const hasEditedDraftRef = useRef(false);
+  const draftTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const [draft, setDraft] = useState<string>(
+    () =>
+      effectiveInitialDraft ||
+      buildDiscoveryTemplate({
+        posture: initialState.posture,
+        protectionMode: initialState.protectionMode,
+        scaleTier: initialState.scaleTier,
+        scaleTraits: initialState.scaleTraits,
+        providers: initialState.providers,
+        globalRbac: initialState.globalRbac,
+        orgEnabled: initialState.orgEnabled,
+      }),
+  );
+
+  useEffect(() => {
+    setIsEditingConfirmed(!isConfirmed);
+    if (initialDraft?.trim()) {
+      hasEditedDraftRef.current = false;
+      const parsed = parseDiscoveryTemplateState(initialDraft);
+      setPosture(parsed.posture);
+      setProtectionMode(parsed.protectionMode);
+      setScaleTier(parsed.scaleTier);
+      setScaleTraits(parsed.scaleTraits);
+      setProviders(parsed.providers);
+      setGlobalRbac(parsed.globalRbac);
+      setOrgEnabled(parsed.orgEnabled);
+      setDraft(initialDraft.trim());
+    }
+  }, [isConfirmed, initialDraft]);
+
+  useEffect(() => {
+    if (
+      !isConfirmed &&
+      !initialDraft?.trim() &&
+      suggestedDraft?.trim() &&
+      !hasEditedDraftRef.current
+    ) {
+      const parsed = parseDiscoveryTemplateState(suggestedDraft);
+      setPosture(parsed.posture);
+      setProtectionMode(parsed.protectionMode);
+      setScaleTier(parsed.scaleTier);
+      setScaleTraits(parsed.scaleTraits);
+      setProviders(parsed.providers);
+      setGlobalRbac(parsed.globalRbac);
+      setOrgEnabled(parsed.orgEnabled);
+      setDraft(suggestedDraft.trim());
+    }
+  }, [isConfirmed, initialDraft, suggestedDraft]);
+
+  useEffect(() => {
+    const el = draftTextareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(el.scrollHeight + 4, 150)}px`;
+  }, [draft, isEditingConfirmed, posture]);
+
+  const applyToggleUpdate = (next: {
+    posture?: "public" | "protected";
+    protectionMode?: "middleware" | "server-guard";
+    scaleTier?: string;
+    scaleTraits?: string[];
+    providers?: string[];
+    globalRbac?: boolean;
+    orgEnabled?: boolean;
+  }) => {
+    hasEditedDraftRef.current = true;
+    const scaleChanged =
+      next.scaleTier !== undefined || next.scaleTraits !== undefined;
+    const merged = {
+      posture: next.posture ?? posture,
+      protectionMode: next.protectionMode ?? protectionMode,
+      scaleTier: next.scaleTier ?? scaleTier,
+      scaleTraits: next.scaleTraits ?? scaleTraits,
+      providers: next.providers ?? providers,
+      globalRbac: next.globalRbac ?? globalRbac,
+      orgEnabled: next.orgEnabled ?? orgEnabled,
+    };
+    setPosture(merged.posture);
+    setProtectionMode(merged.protectionMode);
+    setScaleTier(merged.scaleTier);
+    setScaleTraits(merged.scaleTraits);
+    setProviders(merged.providers);
+    setGlobalRbac(merged.globalRbac);
+    setOrgEnabled(merged.orgEnabled);
+    setDraft((prev) =>
+      buildDiscoveryTemplate({
+        ...merged,
+        existingScaleLine: scaleChanged ? undefined : extractScaleLine(prev),
+        existingPagesBlock:
+          merged.posture === posture ? extractPagesBlock(prev) : undefined,
+        existingAuthRedirects:
+          merged.posture === posture ? extractAuthRedirectsBlock(prev) : undefined,
+      }),
+    );
+  };
+
+  if (isConfirmed && !isEditingConfirmed) {
+    return (
+      <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.04] p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Confirmed Design Input</span>
+          </div>
+          {isEditable && !isDisabled && (
+            <button
+              type="button"
+              onClick={() => setIsEditingConfirmed(true)}
+              className="text-[10px] text-muted-foreground hover:text-sidebar-foreground underline-offset-2 hover:underline"
+            >
+              Edit
+            </button>
+          )}
+        </div>
+        <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-sidebar-foreground/90 bg-sidebar/60 border border-sidebar-border/70 rounded-lg p-2.5">
+          {draft}
+        </pre>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-primary/35 bg-primary/[0.04] p-3 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sidebar-foreground">
+          <ShieldCheck className="w-3.5 h-3.5 text-primary shrink-0" />
+          <span>Design &amp; Security Input</span>
+        </div>
+        <Badge
+          variant="outline"
+          className="text-[10px] px-1.5 py-0 h-4 border-primary/30 bg-primary/10 text-primary font-normal"
+        >
+          Action Needed
+        </Badge>
+      </div>
+
+      {promptMarkdown && (
+        <div className="prose prose-xs dark:prose-invert max-w-none text-sidebar-foreground/90 prose-p:leading-relaxed prose-code:text-[11px] prose-code:bg-sidebar-accent prose-code:px-1 prose-code:py-0.5 prose-code:rounded">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{promptMarkdown}</ReactMarkdown>
+        </div>
+      )}
+
+      {/* Quick Posture & BetterAuth Controls */}
+      <div className="space-y-2 rounded-lg border border-sidebar-border/80 bg-sidebar/70 p-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] font-medium text-muted-foreground mr-1">
+            Posture:
+          </span>
+          <button
+            type="button"
+            disabled={isDisabled}
+            onClick={() => applyToggleUpdate({ posture: "public" })}
+            className={`px-2 py-0.5 rounded-md text-[10px] border transition-colors ${posture === "public"
+              ? "border-primary bg-primary text-primary-foreground font-medium"
+              : "border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+              }`}
+          >
+            Public / Unsecured
+          </button>
+          <button
+            type="button"
+            disabled={isDisabled}
+            onClick={() => applyToggleUpdate({ posture: "protected" })}
+            className={`px-2 py-0.5 rounded-md text-[10px] border transition-colors ${posture === "protected"
+              ? "border-primary bg-primary text-primary-foreground font-medium"
+              : "border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+              }`}
+          >
+            Protected / Hybrid
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] font-medium text-muted-foreground mr-1">
+            Project Scale:
+          </span>
+          {SCALE_TIER_CHIPS.map((tier) => {
+            const active = scaleTier === tier;
+            return (
+              <button
+                key={tier}
+                type="button"
+                disabled={isDisabled}
+                onClick={() => applyToggleUpdate({ scaleTier: tier })}
+                className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${active
+                  ? "border-primary bg-primary text-primary-foreground font-medium"
+                  : "border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                  }`}
+              >
+                {tier}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] font-medium text-muted-foreground mr-1">
+            Workload:
+          </span>
+          {SCALE_WORKLOAD_CHIPS.map((trait) => {
+            const active = scaleTraits.includes(trait);
+            return (
+              <button
+                key={trait}
+                type="button"
+                disabled={isDisabled}
+                onClick={() => {
+                  const nextTraits = active
+                    ? scaleTraits.filter((t) => t !== trait)
+                    : [...scaleTraits, trait];
+                  applyToggleUpdate({ scaleTraits: nextTraits });
+                }}
+                className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${active
+                  ? "border-sky-500/50 bg-sky-500/15 text-sky-600 dark:text-sky-400 font-medium"
+                  : "border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                  }`}
+              >
+                {trait}
+              </button>
+            );
+          })}
+        </div>
+
+        {posture === "protected" && (
+          <>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-medium text-muted-foreground mr-1">
+                BetterAuth v1.6:
+              </span>
+              {AUTH_PROVIDER_OPTIONS.map((opt) => {
+                const active = providers.includes(opt.label);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => {
+                      const nextProviders = active
+                        ? providers.filter((p) => p !== opt.label)
+                        : [...providers, opt.label];
+                      applyToggleUpdate({ providers: nextProviders });
+                    }}
+                    className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${active
+                      ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-medium"
+                      : "border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                      }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-medium text-muted-foreground mr-1">
+                Access &amp; Guard:
+              </span>
+              <button
+                type="button"
+                disabled={isDisabled}
+                onClick={() => applyToggleUpdate({ globalRbac: !globalRbac })}
+                className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${globalRbac
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-medium"
+                  : "border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                  }`}
+              >
+                Global RBAC
+              </button>
+              <button
+                type="button"
+                disabled={isDisabled}
+                onClick={() => applyToggleUpdate({ orgEnabled: !orgEnabled })}
+                className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${orgEnabled
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-medium"
+                  : "border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                  }`}
+              >
+                Organizations
+              </button>
+              <button
+                type="button"
+                disabled={isDisabled}
+                onClick={() =>
+                  applyToggleUpdate({
+                    protectionMode:
+                      protectionMode === "middleware" ? "server-guard" : "middleware",
+                  })
+                }
+                className="px-1.5 py-0.5 rounded text-[10px] border border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                title="Toggle zone protection mode"
+              >
+                Guard: {protectionMode}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Inline Editable Requirements Space */}
+      <div className="space-y-1">
+        <label className="inline-flex items-center gap-1.5 text-[10px] font-medium text-muted-foreground">
+          <span>Edit scale, routes, page functionalities &amp; security specs directly:</span>
+          <Pencil className="size-4 shrink-0" />
+        </label>
+        <textarea
+          ref={draftTextareaRef}
+          value={draft}
+          onChange={(e) => {
+            hasEditedDraftRef.current = true;
+            setDraft(e.target.value);
+          }}
+          disabled={isDisabled}
+          rows={8}
+          className="w-full min-h-[150px] overflow-hidden rounded-lg border border-sidebar-border/90 bg-background/80 dark:bg-sidebar/90 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-sidebar-foreground focus:outline-none focus:ring-2 focus:ring-ring/30 resize-y"
+          placeholder="Set project Scale, list each page's functionality under private/public, and configure Auth Redirects..."
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+        <Button
+          type="button"
+          size="sm"
+          disabled={isDisabled || !draft.trim()}
+          className="h-6 text-[11px] px-2.5 rounded-md"
+          onClick={async () => {
+            setIsEditingConfirmed(false);
+            await onConfirm(draft.trim());
+          }}
+        >
+          Confirm &amp; Generate Design
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={isDisabled}
+          className="h-6 text-[11px] px-2 border-sidebar-border/80 bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground rounded-md"
+          onClick={async () => {
+            const defaultDraft =
+              suggestedDraft?.trim() ||
+              buildDiscoveryTemplate({
+                posture: "protected",
+                protectionMode: "middleware",
+                scaleTier: SCALE_TIER_CHIPS[0],
+                scaleTraits: [],
+                providers: ["Email/Password"],
+                globalRbac: false,
+                orgEnabled: false,
+              });
+            const parsedDefaults = parseDiscoveryTemplateState(defaultDraft);
+            setPosture(parsedDefaults.posture);
+            setProtectionMode(parsedDefaults.protectionMode);
+            setScaleTier(parsedDefaults.scaleTier);
+            setScaleTraits(parsedDefaults.scaleTraits);
+            setProviders(parsedDefaults.providers);
+            setGlobalRbac(parsedDefaults.globalRbac);
+            setOrgEnabled(parsedDefaults.orgEnabled);
+            setDraft(defaultDraft);
+            setIsEditingConfirmed(false);
+            await onUseDefaults(defaultDraft);
+          }}
+        >
+          Use Defaults
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function AiPanelChatView({
   messages,
+  setMessages,
   input,
   setInput,
   isLoading,
+  isSavingSpecs = false,
   streamingStatus,
   nodeCount = 0,
   edgeCount = 0,
   requirements,
   plan,
   onSavePlan,
+  onUpdateMessage,
   onSelectWorkflowTab,
   onAutoLayout,
   onSubmit,
@@ -245,32 +588,45 @@ export function AiPanelChatView({
     lastMessage?.role === "assistant" && lastMessage?.isStreaming,
   );
 
-  const handleApproveStage = async (fallbackPlanContent?: string) => {
+  const handleApproveStage = async (
+    explicitPlanContent?: string,
+    editedNotes?: string,
+  ): Promise<boolean> => {
     const nextStatus: PersistedPlanStatus =
       planStatus === "schema_built"
         ? "schema_approved"
         : planStatus === "nodes_built"
           ? "nodes_approved"
           : "approved";
-    const prompt =
+    const basePrompt =
       planStatus === "schema_built"
         ? "Approve Schema and build Stage 2 GraphView nodes"
         : planStatus === "nodes_built"
           ? "Approve Nodes and complete Stage 3 wiring"
           : "Approve design and execute Stage 1: build SchemaView databases, entity tables, Redis structures, and shared Types nodes.";
+    const prompt = editedNotes?.trim()
+      ? `${basePrompt}\n\n${editedNotes.trim()}`
+      : basePrompt;
 
+    const isStageAdvance =
+      planStatus === "schema_built" || planStatus === "nodes_built";
+    const cleanExplicit =
+      !isStageAdvance && explicitPlanContent
+        ? stripDesignSpecMarkers(explicitPlanContent)
+        : "";
     const contentToPersist =
-      plan?.content?.trim() || fallbackPlanContent?.trim() || "";
+      cleanExplicit || plan?.content?.trim() || "";
     if (onSavePlan && contentToPersist) {
       const ok = await onSavePlan({
         content: contentToPersist,
         status: nextStatus,
         ensureRequirementsConfirmed: true,
       });
-      if (!ok) return;
+      if (!ok) return false;
     }
 
     onSubmit(undefined, prompt);
+    return true;
   };
 
   const composerPlaceholder = isLoading
@@ -325,11 +681,10 @@ export function AiPanelChatView({
             {/* Phase 1: Requirements */}
             <Card
               size="sm"
-              className={`ring-0 rounded-xl py-2.5 gap-1.5 border transition-colors ${
-                !isReqConfirmed
-                  ? "border-primary/35 bg-primary/[0.04]"
-                  : "border-sidebar-border/80 bg-sidebar-accent/20"
-              }`}
+              className={`ring-0 rounded-xl py-2.5 gap-1.5 border transition-colors ${!isReqConfirmed
+                ? "border-primary/35 bg-primary/[0.04]"
+                : "border-sidebar-border/80 bg-sidebar-accent/20"
+                }`}
             >
               <CardContent className="px-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -386,11 +741,10 @@ export function AiPanelChatView({
             {/* Phase 2: Design */}
             <Card
               size="sm"
-              className={`ring-0 rounded-xl py-2.5 gap-1.5 border transition-colors ${
-                isReqConfirmed && (planStatus === "none" || planStatus === "proposed")
-                  ? "border-primary/35 bg-primary/[0.04]"
-                  : "border-sidebar-border/80 bg-sidebar-accent/20"
-              }`}
+              className={`ring-0 rounded-xl py-2.5 gap-1.5 border transition-colors ${isReqConfirmed && (planStatus === "none" || planStatus === "proposed")
+                ? "border-primary/35 bg-primary/[0.04]"
+                : "border-sidebar-border/80 bg-sidebar-accent/20"
+                }`}
             >
               <CardContent className="px-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -448,13 +802,12 @@ export function AiPanelChatView({
             {/* Phase 3: Implementation */}
             <Card
               size="sm"
-              className={`ring-0 rounded-xl py-2.5 gap-1.5 border transition-colors ${
-                planStatus === "approved" ||
+              className={`ring-0 rounded-xl py-2.5 gap-1.5 border transition-colors ${planStatus === "approved" ||
                 planStatus === "schema_approved" ||
                 planStatus === "nodes_approved"
-                  ? "border-primary/35 bg-primary/[0.04]"
-                  : "border-sidebar-border/80 bg-sidebar-accent/20"
-              }`}
+                ? "border-primary/35 bg-primary/[0.04]"
+                : "border-sidebar-border/80 bg-sidebar-accent/20"
+                }`}
             >
               <CardContent className="px-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -506,23 +859,62 @@ export function AiPanelChatView({
 
         {messages.map((msg, idx) => {
           const isLast = idx === messages.length - 1;
+          const isDiscovery =
+            msg.role === "assistant" &&
+            !msg.isStreaming &&
+            isDiscoveryPrompt(msg.content);
+          const isConfirmedDiscovery =
+            msg.role === "assistant" &&
+            !msg.isStreaming &&
+            isConfirmedDiscoveryPrompt(msg.content);
+          const discoveryContent = isDiscovery
+            ? splitDiscoveryContent(msg.content)
+            : null;
+          const isDesignSpec =
+            msg.role === "assistant" &&
+            !msg.isStreaming &&
+            isDesignSpecPrompt(msg.content);
+          const isConfirmedDesignSpec =
+            msg.role === "assistant" &&
+            !msg.isStreaming &&
+            isConfirmedDesignSpecPrompt(msg.content);
           const segments =
             msg.role === "assistant"
               ? parseAssistantMessageSegments(msg.content)
               : [];
           const hasTools = segments.some((s) => s.kind === "tools");
+          const isStageApproval =
+            msg.role === "assistant" &&
+            !msg.isStreaming &&
+            isStageApprovalPrompt({
+              content: msg.content,
+              planStatus,
+              isReqConfirmed,
+              hasTools,
+              isLast,
+            });
+          const isConfirmedStageApproval =
+            msg.role === "assistant" &&
+            !msg.isStreaming &&
+            isConfirmedStageApprovalPrompt(msg.content);
           const showPlanChips =
             msg.role === "assistant" &&
             isLast &&
             !isLoading &&
-            (planStatus === "proposed" ||
-              planStatus === "schema_built" ||
-              planStatus === "nodes_built" ||
-              isPlanApprovalPrompt(msg.content));
+            !isStageApproval &&
+            !isConfirmedStageApproval &&
+            shouldShowPlanActionChips({
+              content: msg.content,
+              planStatus,
+              isReqConfirmed,
+              hasTools,
+            });
           const showLayoutChip =
             msg.role === "assistant" &&
             isLast &&
             !isLoading &&
+            !isStageApproval &&
+            !isConfirmedStageApproval &&
             hasTools &&
             Boolean(onAutoLayout);
 
@@ -583,6 +975,209 @@ export function AiPanelChatView({
               <div className="pl-7 space-y-2">
                 {msg.isStreaming && segments.length === 0 ? (
                   <AssistantThinkingIndicator status={streamingStatus} />
+                ) : isDiscovery || isConfirmedDiscovery ? (
+                  <DiscoveryInputCard
+                    promptMarkdown={discoveryContent?.promptMarkdown ?? ""}
+                    suggestedDraft={
+                      discoveryContent?.suggestedDraft ??
+                      (!isConfirmedDiscovery && requirements
+                        ? buildDiscoveryDraftFromRequirements(requirements)
+                        : undefined)
+                    }
+                    initialDraft={
+                      isConfirmedDiscovery
+                        ? stripDiscoveryMarkers(msg.content)
+                        : undefined
+                    }
+                    isConfirmed={isConfirmedDiscovery}
+                    isEditable={isLast}
+                    isDisabled={isLoading}
+                    onConfirm={async (finalText) => {
+                      const nextContent = `${CONFIRMED_DISCOVERY_MARKER}\n${finalText}`;
+                      setMessages?.((prev) =>
+                        prev.map((m, mIdx) =>
+                          mIdx === idx ? { ...m, content: nextContent } : m,
+                        ),
+                      );
+                      if (msg.id && onUpdateMessage) {
+                        await onUpdateMessage({
+                          messageId: msg.id,
+                          content: nextContent,
+                        }).catch(console.error);
+                      }
+                      onSubmit(undefined, `Confirmed Design Input:\n${finalText}`);
+                    }}
+                    onUseDefaults={async (defaultText) => {
+                      const nextContent = `${CONFIRMED_DISCOVERY_MARKER}\n${defaultText}`;
+                      setMessages?.((prev) =>
+                        prev.map((m, mIdx) =>
+                          mIdx === idx ? { ...m, content: nextContent } : m,
+                        ),
+                      );
+                      if (msg.id && onUpdateMessage) {
+                        await onUpdateMessage({
+                          messageId: msg.id,
+                          content: nextContent,
+                        }).catch(console.error);
+                      }
+                      onSubmit(undefined, `Confirmed Design Input:\n${defaultText}`);
+                    }}
+                  />
+                ) : isDesignSpec || isConfirmedDesignSpec ? (
+                  <DesignSpecCard
+                    initialMarkdown={stripDesignSpecMarkers(msg.content)}
+                    livePlanContent={plan?.content}
+                    planStatus={planStatus}
+                    isConfirmed={isConfirmedDesignSpec}
+                    isEditable={isLast || planStatus === "proposed" || planStatus === "none"}
+                    isDisabled={isLoading}
+                    isSaving={isSavingSpecs}
+                    onOpenDesignTab={
+                      isConfirmedDesignSpec && onSelectWorkflowTab
+                        ? () => onSelectWorkflowTab("design")
+                        : undefined
+                    }
+                    onSaveDraft={async (nextMarkdown) => {
+                      const clean = stripDesignSpecMarkers(nextMarkdown);
+                      if (!clean) return false;
+                      const marker = isConfirmedDesignSpec
+                        ? CONFIRMED_DESIGN_SPEC_MARKER
+                        : DESIGN_SPEC_CARD_MARKER;
+                      const nextContent = `${marker}\n${clean}`;
+                      setMessages?.((prev) =>
+                        prev.map((m, mIdx) =>
+                          mIdx === idx ? { ...m, content: nextContent } : m,
+                        ),
+                      );
+                      if (msg.id && onUpdateMessage) {
+                        await onUpdateMessage({
+                          messageId: msg.id,
+                          content: nextContent,
+                        }).catch(console.error);
+                      }
+                      if (
+                        onSavePlan &&
+                        planStatus !== "none" &&
+                        planStatus !== "proposed"
+                      ) {
+                        return onSavePlan({
+                          content: clean,
+                          status: planStatus,
+                          ensureRequirementsConfirmed: true,
+                        });
+                      }
+                      return true;
+                    }}
+                    onApproveAndBuild={async (finalMarkdown) => {
+                      const clean = stripDesignSpecMarkers(finalMarkdown);
+                      if (!clean) return false;
+                      if (onSavePlan) {
+                        const ok = await onSavePlan({
+                          content: clean,
+                          status: "approved",
+                          ensureRequirementsConfirmed: true,
+                        });
+                        if (!ok) return false;
+                      }
+                      const nextContent = `${CONFIRMED_DESIGN_SPEC_MARKER}\n${clean}`;
+                      setMessages?.((prev) =>
+                        prev.map((m, mIdx) =>
+                          mIdx === idx ? { ...m, content: nextContent } : m,
+                        ),
+                      );
+                      if (msg.id && onUpdateMessage) {
+                        await onUpdateMessage({
+                          messageId: msg.id,
+                          content: nextContent,
+                        }).catch(console.error);
+                      }
+                      onSubmit(
+                        undefined,
+                        "Approve design and execute Stage 1: build SchemaView databases, entity tables, Redis structures, and shared Types nodes.",
+                      );
+                      return true;
+                    }}
+                    onReviseWithAi={async (currentMarkdown) => {
+                      const clean = stripDesignSpecMarkers(currentMarkdown);
+                      const initialClean = stripDesignSpecMarkers(msg.content);
+                      if (clean && clean !== initialClean) {
+                        const nextContent = `${DESIGN_SPEC_CARD_MARKER}\n${clean}`;
+                        setMessages?.((prev) =>
+                          prev.map((m, mIdx) =>
+                            mIdx === idx ? { ...m, content: nextContent } : m,
+                          ),
+                        );
+                        if (msg.id && onUpdateMessage) {
+                          await onUpdateMessage({
+                            messageId: msg.id,
+                            content: nextContent,
+                          }).catch(console.error);
+                        }
+                        if (
+                          onSavePlan &&
+                          planStatus !== "none" &&
+                          planStatus !== "proposed"
+                        ) {
+                          await onSavePlan({
+                            content: clean,
+                            status: planStatus,
+                            ensureRequirementsConfirmed: true,
+                          });
+                        }
+                      }
+                      setInput("Revise: ");
+                      textareaRef.current?.focus();
+                    }}
+                  />
+                ) : isStageApproval || isConfirmedStageApproval ? (
+                  (() => {
+                    const { summaryContent, notes } = splitStageApprovalContent(
+                      msg.content,
+                    );
+                    return (
+                      <StageApprovalCard
+                        summaryContent={summaryContent}
+                        initialNotes={notes || undefined}
+                        planStatus={planStatus}
+                        isConfirmed={isConfirmedStageApproval}
+                        isEditable={isLast}
+                        isDisabled={isLoading}
+                        isSaving={isSavingSpecs}
+                        onAutoLayout={onAutoLayout}
+                        onOpenDesignTab={
+                          onSelectWorkflowTab
+                            ? () => onSelectWorkflowTab("design")
+                            : undefined
+                        }
+                        onApprove={async (editedNotes) => {
+                          const ok = await handleApproveStage(
+                            undefined,
+                            editedNotes,
+                          );
+                          if (!ok) return false;
+                          const nextContent = `${CONFIRMED_STAGE_APPROVAL_MARKER}\n${summaryContent}\n${STAGE_APPROVAL_NOTES_MARKER}\n${editedNotes}`;
+                          setMessages?.((prev) =>
+                            prev.map((m, mIdx) =>
+                              mIdx === idx ? { ...m, content: nextContent } : m,
+                            ),
+                          );
+                          if (msg.id && onUpdateMessage) {
+                            await onUpdateMessage({
+                              messageId: msg.id,
+                              content: nextContent,
+                            }).catch(console.error);
+                          }
+                          return true;
+                        }}
+                        onReviseStage={async (editedNotes) => {
+                          onSubmit(
+                            undefined,
+                            `Revise current stage:\n${editedNotes}`,
+                          );
+                        }}
+                      />
+                    );
+                  })()
                 ) : (
                   <div className="space-y-1.5">
                     {segments.map((seg, sIdx) =>

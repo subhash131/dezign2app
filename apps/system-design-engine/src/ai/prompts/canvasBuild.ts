@@ -3,7 +3,7 @@ import {
   ImplementationPlanState,
   DEFAULT_REQUIREMENTS,
   DEFAULT_PLAN,
-} from "./state";
+} from "../state";
 
 export const systemPromptTemplate = (
   canvasStateContext: string,
@@ -11,6 +11,7 @@ export const systemPromptTemplate = (
   implementationPlan?: ImplementationPlanState,
   phase?: number,
   priorPhasesContext?: string,
+  focusDirective?: string,
 ) => {
   const activePhase = typeof phase === "number" && phase >= 1 ? phase : 1;
   const req = requirements ?? DEFAULT_REQUIREMENTS;
@@ -41,10 +42,12 @@ Confirmed Phase ${activePhase} Requirements:
   let stageBlock = "";
   if (plan.status === "approved") {
     stageBlock = `STAGE 1: SCHEMA & DB DESIGN (FK MAPPING + INDEXES).
-Build SchemaView foundations FIRST in a single thorough batch:
-- Call \`upsert_database_and_entity\` with ALL database tables in \`entities[]\`:
+Build SchemaView foundations FIRST cleanly (call \`upsert_database_and_entity\` one call at a time in batches of 4–6 tables — parent/referenced tables like \`user\` and \`organization\` first, then ALL dependent domain/application tables — so JSON tool arguments stay compact and all tables share one database node):
+- Call \`upsert_database_and_entity\` for **every** domain/application table needed to support ALL page functionalities, external clients, and webhooks in Confirmed Requirements and \`## SchemaView\` (\`PostgreSQL — App Tables\`), as well as required BetterAuth/Creem tables:
   - Include full \`columns[]\` with \`isPrimaryKey\`, \`isNotNull\`, \`isUnique\`, and \`isForeignKey: true\` + \`references: { table, column }\` for every relationship.
   - Include explicit \`indexes[]\` on every table (for foreign keys, unique fields, and common lookup/sort columns, e.g. \`{ name: "idx_orders_user_id", columns: "user_id" }\`).
+  - When BetterAuth v1.6 applies, use its exact canonical singular table names (\`user\`, \`session\`, \`account\`, \`verification\`, plus \`organization\`, \`member\`, \`invitation\`, \`team\`, \`teamMember\`, \`jwks\`, \`twoFactor\`, \`passkey\`, \`rateLimit\` as enabled) and Creem tables (\`subscription\`, \`webhook_event\`) — NEVER create plural/custom auth tables like \`users\`, \`sessions\`, \`organizations\`, or \`org_members\`, and point all domain FKs to \`user.id\` / \`organization.id\`.
+  - NEVER stop after creating only BetterAuth/Creem tables — every domain table from \`PostgreSQL — App Tables\` and Confirmed Requirements MUST be created in Stage 1.
   - The tool automatically creates \`database-connection\` edges and \`foreign-key\` mapping edges from \`references\`.
 - Use \`upsert_redis_instance_and_schema\` for Redis data structures if caching is required.
 - Use \`upsert_types_node\` for shared custom TypeScript interfaces/enums if needed across frontend & backend.
@@ -53,14 +56,13 @@ DO NOT build \`webApp\`, \`webPage\`, \`auth\`, \`service\`, or \`db_ref\` nodes
     stageBlock = `STAGE 2: GRAPHVIEW NODES, WEB PAGES + ENDPOINTS HIT, & SERVERS + ENDPOINTS WITH PSEUDO CODE.
 SchemaView foundations already exist. Now create ALL GraphView nodes and rich sub-configs:
 - **Cluster 1 (Auth, Payments, WebApp, Pages, State)**:
-  1. \`upsert_auth_node\` (BetterAuth v1.6, email/OAuth/RBAC/org), \`upsert_payments_node\` (Creem plans, if billing needed), and \`upsert_email_node\` (Resend outbound, incoming mails & mailbox, if email/mailbox needed).
-  2. \`upsert_web_app\` (Next.js v16 app, unique port >= 3000, routing/security \`zones\` \`public\` + \`protected\` with \`protectionMode\` & \`redirects\`).
-  3. \`upsert_web_page\` for each route (e.g. \`/\`, \`/login\`, \`/dashboard\`) AND 1 zone layout page (\`isLayout: true\`, \`label: "layout"\`) per zone when shared navigation applies. Always pass \`webAppNodeId\` + \`zoneId\`.
-  4. \`upsert_web_page_section\` for EVERY page: include \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` with \`actionSteps[]\` (\`{ type: "api_call", method, route }\`) explicitly documenting which backend endpoints each page hits!
-  5. \`upsert_state_store\`, \`upsert_browser_storage\`, \`upsert_custom_hook\`, and \`upsert_page_ref\` where needed.
+  1. Prefer \`configure_auth\` (BetterAuth v1.6: email/password, OAuth, magicLink, passkey, twoFactor, global \`rbac\`, \`organization\`, \`serviceAuthStrategy\`, and all 8 \`redirects\` routes — auto-provisions canonical SchemaView BetterAuth tables/FKs/indexes), \`upsert_payments_node\` (Creem plans, if billing needed), and \`upsert_email_node\` (Resend outbound, incoming mails & mailbox, if email/mailbox needed).
+  2. Prefer \`design_web_app_and_pages\` to create/update the Next.js v16 \`webApp\`, security \`zones\` (\`public\`, \`private\`, \`roles\`, \`org\`, \`billing\` with \`protectionMode\`: \`middleware\` | \`server-guard\`), zone layouts, and deduplicated \`webPage\` routes + zone wiring + \`AuthNode\` redirect linking in a single deterministic call (use \`upsert_web_app\` / \`upsert_web_page\` only for targeted single-item tweaks).
+  3. **REQUIRED FOR PAGE FUNCTIONALITY**: Call \`upsert_web_page_section\` for EVERY interactive \`webPage\` created above (skipping layouts and \`/not-found\`) using the \`nodeId\`s returned by \`design_web_app_and_pages\`! Populate \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` with \`actionSteps[]\` (\`{ type: "api_call", method, route }\`) explicitly covering EVERY capability listed for that route in Confirmed Requirements and \`## GraphView Cluster 1\`.
+  4. \`upsert_state_store\`, \`upsert_browser_storage\`, \`upsert_custom_hook\`, and \`upsert_page_ref\` where needed.
 - **Clusters 2-5 (Servers, Endpoints w/ Pseudo Code, Data Refs, Messaging, AI Agents)**:
-  1. \`upsert_service\` for each backend server, then call \`upsert_service_endpoint\` for EVERY endpoint it exposes. For every endpoint, populate \`requestBodyFields\`, \`responseBodyFields\`, \`summary\`, \`businessLogic\` (clear step-by-step pseudo-code of auth check, validation, DB/cache ops, side effects, and return), AND structured \`pipelineSteps[]\`.
-  2. \`upsert_db_ref\` (projecting SchemaView entities), \`upsert_redis_cache_ref\`, \`upsert_vector_db_ref\`, \`upsert_storage_and_op_ref\`.
+  1. \`upsert_service\` for each backend API server (Express/FastAPI/Go/standalone Next.js API microservice — NEVER use \`upsert_service\` for the frontend \`webApp\`), then call \`upsert_service_endpoint\` for **EVERY** \`METHOD /path\` endpoint needed by ALL WebPage actions, external clients, and inbound webhooks (NOT just \`/health\`). For every endpoint, populate \`requestBodyFields\`, \`responseBodyFields\`, \`summary\`, \`businessLogic\` (clear step-by-step pseudo-code of auth check, validation, DB/cache ops, side effects, and return), AND structured \`pipelineSteps[]\`.
+  2. Call \`upsert_db_ref\` for **EVERY** domain entity table in SchemaView and wire (\`wireToService\`) to the Service endpoints that read/write it, plus \`upsert_redis_cache_ref\`, \`upsert_vector_db_ref\`, \`upsert_storage_and_op_ref\`.
   3. \`upsert_transformer\`, \`upsert_kafka_and_events\`, \`upsert_external_api\`, \`upsert_langgraph_agent\` where applicable.`;
   } else if (plan.status === "nodes_approved") {
     stageBlock = `STAGE 3: GRAPH WIRING & END-TO-END VERIFICATION.
@@ -95,6 +97,10 @@ STRICT HANDLE & SCHEMA RULES:
 3. Every non-trivial Service endpoint should declare schema fields (\`requestBodyFields\`, \`responseBodyFields\`) AND structured \`pipelineSteps[]\`.
 4. Do NOT duplicate existing nodes already visible in Current Canvas State — update existing nodes by passing \`nodeId\` instead!
 5. Never put global \`transformer\` edges directly to \`service\`/\`webPage\` manually — pass through \`upsert_transformer\` or \`connect_graph_nodes\` which auto-spawns \`transformer_ref\`.
+6. **WebAppNode (\`type: "webApp"\`) vs ServiceNode (\`type: "service"\`) — NEVER CONFUSE THESE TWO**:
+   - \`webApp\` (\`WebAppNode\`, port \`3000\`, created ONLY via \`design_web_app_and_pages\` or \`upsert_web_app\`): The Next.js v16 frontend web application with routing/security \`zones\` (\`public\`, \`private\`, etc.) hosting \`webPage\` nodes.
+   - \`service\` (\`ServiceNode\`, port \`3001+\`, created via \`upsert_service\`): A backend API server / microservice (Express, FastAPI, Go, or a standalone headless Next.js API-only backend) with REST \`endpoints\`, \`pipelineSteps\`, and Kafka events.
+   - NEVER call \`upsert_service\` to create or represent the Next.js \`webApp\` (never pass label \`"webApp"\`, port \`3000\`, or zone descriptions to \`upsert_service\`).
 
 ${requirementsBlock}
 
@@ -102,7 +108,7 @@ ${planBlock}
 
 ${stageBlock}
 
-Current Canvas State:
+${focusDirective ? `BUILDER PASS FOCUS:\n${focusDirective}\n\n` : ""}Current Canvas State:
 ${canvasStateContext}
 
 CRITICAL: Execute real tool calls to construct/update the canvas cleanly; keep conversational output very concise.`;

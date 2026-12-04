@@ -114,9 +114,12 @@ vi.mock("convex/browser", () => {
   return { ConvexHttpClient: MockConvexHttpClient };
 });
 
+import { formatToolCallLog } from "../utils";
 import {
   allTools,
+  configureAuthTool,
   connectGraphNodesTool,
+  designWebAppAndPagesTool,
   inspectCanvasGraphTool,
   manageWebAppZoneTool,
   selectToolsForPlanStatus,
@@ -507,5 +510,298 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(getWebPageActionOutHandle("act_1")).toBe("events-act_1");
     expect(getSectionStateInHandle("sec_1", "st_1")).toBe("section-state-in-sec_1-st_1");
     expect(WEB_PAGE_IN_HANDLE).toBe("page-in");
+  });
+
+  it("coordinates WebApp, zones, layouts, and deduplicated WebPages via design_web_app_and_pages", async () => {
+    const publicRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Marketing Site",
+          securityPosture: "public",
+          pages: [
+            { route: "/", label: "Landing", accessType: "public" },
+            { route: "/pricing", label: "Pricing", accessType: "public" },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(publicRes.ok).toBe(true);
+    expect(publicRes.securityPosture).toBe("public");
+    expect((publicRes.zones as Array<{ id: string }>).map((z) => z.id)).toEqual(["public"]);
+    const webAppId = String(publicRes.webAppNodeId);
+
+    // Upgrade same WebApp to hybrid protected app with server-guard and auto-wired AuthNode
+    const authRes = parseToolResult(
+      await upsertAuthNodeTool.invoke(
+        { label: "BetterAuth", autoProvisionAuthTables: false },
+        RUN_CONFIG,
+      ),
+    );
+    const authId = String(authRes.nodeId);
+
+    const hybridRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          appName: "Marketing Site",
+          securityPosture: "hybrid",
+          protectionMode: "server-guard",
+          authNodeId: authId,
+          pages: [
+            { route: "/", label: "Landing", accessType: "public" },
+            { route: "/pricing", label: "Pricing", accessType: "public" },
+            { route: "/dashboard", label: "Dashboard", accessType: "private" },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(hybridRes.ok).toBe(true);
+    expect(hybridRes.securityPosture).toBe("hybrid");
+    const routes = (hybridRes.pages as Array<{ route?: string; isLayout: boolean }>)
+      .filter((p) => !p.isLayout)
+      .map((p) => p.route);
+    expect(routes).toEqual(
+      expect.arrayContaining(["/", "/not-found", "/pricing", "/login", "/register", "/dashboard"]),
+    );
+
+    // Auth -> WebApp edge auto-wired
+    const authEdge = Array.from(mockStore.edges.values()).find(
+      (e) => e.source === authId && e.target === webAppId && e.sourceHandle === AUTH_OUT_HANDLE,
+    );
+    expect(authEdge).toBeDefined();
+  });
+
+  it("configures BetterAuth canonical SchemaView tables, FKs, and links all 8 redirect pages", async () => {
+    const authRes = parseToolResult(
+      await configureAuthTool.invoke(
+        {
+          label: "SaaS Auth",
+          oauthProviders: ["google"],
+          passkey: true,
+          twoFactor: true,
+          rbac: { roles: ["user", "admin"], defaultRole: "user", adminRoles: ["admin"] },
+          organization: { enabled: true, roles: ["owner", "admin", "member"], teams: true },
+          redirects: {
+            signInPageUrl: "/login",
+            signUpPageUrl: "/register",
+            signInRedirectUrl: "/dashboard",
+            signUpRedirectUrl: "/onboarding",
+            signOutRedirectUrl: "/",
+            unauthorizedUrl: "/unauthorized",
+            pricingUrl: "/pricing",
+            callbackUrl: "/api/auth/callback",
+          },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(authRes.ok).toBe(true);
+    const authId = String(authRes.nodeId);
+
+    const entityNames = Array.from(mockStore.nodes.values())
+      .filter((n) => n.type === "entity")
+      .map((n) => (n.data as { tableName?: string }).tableName);
+    expect(entityNames).toEqual(
+      expect.arrayContaining([
+        "user",
+        "session",
+        "account",
+        "verification",
+        "organization",
+        "member",
+        "invitation",
+        "team",
+        "teamMember",
+        "passkey",
+        "twoFactor",
+        "jwks",
+      ]),
+    );
+    const fkEdges = Array.from(mockStore.edges.values()).filter((e) => e.type === "foreign-key");
+    expect(fkEdges.length).toBeGreaterThanOrEqual(4);
+
+    // Build WebApp + pages and verify AuthNode redirects.*NodeId auto-link to created pages
+    const appRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Protected Portal",
+          authNodeId: authId,
+          securityPosture: "hybrid",
+          redirects: {
+            signInPageUrl: "/login",
+            signUpPageUrl: "/register",
+            signInRedirectUrl: "/dashboard",
+            signUpRedirectUrl: "/onboarding",
+            signOutRedirectUrl: "/",
+            unauthorizedUrl: "/unauthorized",
+            pricingUrl: "/pricing",
+          },
+          pages: [
+            { route: "/", label: "Landing", accessType: "public" },
+            { route: "/dashboard", label: "Dashboard", accessType: "private" },
+            { route: "/admin", label: "Admin", accessType: "role-gated", allowedRoles: ["admin"] },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(appRes.ok).toBe(true);
+    const routes = (appRes.pages as Array<{ route?: string; isLayout: boolean }>)
+      .filter((p) => !p.isLayout)
+      .map((p) => p.route);
+    expect(routes).toEqual(
+      expect.arrayContaining([
+        "/",
+        "/not-found",
+        "/login",
+        "/register",
+        "/dashboard",
+        "/onboarding",
+        "/unauthorized",
+        "/pricing",
+        "/admin",
+      ]),
+    );
+
+    const updatedAuth = mockStore.nodes.get(authId)?.data as {
+      redirects?: Record<string, string | undefined>;
+    };
+    expect(updatedAuth.redirects?.signInPageNodeId).toBeDefined();
+    expect(updatedAuth.redirects?.signUpPageNodeId).toBeDefined();
+    expect(updatedAuth.redirects?.signInRedirectNodeId).toBeDefined();
+    expect(updatedAuth.redirects?.signUpRedirectNodeId).toBeDefined();
+    expect(updatedAuth.redirects?.unauthorizedNodeId).toBeDefined();
+    expect(updatedAuth.redirects?.pricingNodeId).toBeDefined();
+  });
+
+  it("formats human-readable summaries for all schema, gateway, and service tool arguments", () => {
+    expect(
+      formatToolCallLog("upsert_database_and_entity", {
+        databaseLabel: "Core DB",
+        dbEngine: "postgres",
+        entities: [{ label: "Users", tableName: "users" }, { label: "Tasks" }],
+      }),
+    ).toBe("Schema DB/Entity: Core DB (Users, Tasks)");
+
+    expect(
+      formatToolCallLog("upsert_database_and_entity", {
+        dbEngine: "postgres",
+        entities: [{ tableName: "orders" }],
+      }),
+    ).toBe("Schema DB/Entity: POSTGRES (orders)");
+
+    expect(formatToolCallLog("upsert_database_and_entity", {})).toBe(
+      "Schema DB/Entity: Database",
+    );
+
+    expect(
+      formatToolCallLog("upsert_redis_instance_and_schema", {
+        instanceLabel: "Session Cache",
+        schemaLabel: "UserSession",
+      }),
+    ).toBe("Schema Redis: UserSession");
+
+    expect(
+      formatToolCallLog("upsert_service_endpoint", {
+        method: "POST",
+        route: "/api/tasks",
+      }),
+    ).toBe("Endpoint: POST /api/tasks");
+
+    expect(
+      formatToolCallLog("upsert_custom_hook", {
+        hookName: "useTaskStream",
+      }),
+    ).toBe("Hook: useTaskStream");
+
+    expect(
+      formatToolCallLog("design_web_app_and_pages", {
+        appName: "TaskFlow",
+        pages: [{ route: "/" }, { route: "/dashboard" }],
+      }),
+    ).toBe("WebApp & Pages: TaskFlow (2 pages)");
+
+    expect(formatToolCallLog("configure_auth", { label: "Auth" })).toBe(
+      "Auth Server: Auth",
+    );
+
+    expect(formatToolCallLog("delete_graph_edge", { edgeId: "edge_1" })).toBe(
+      "Removing edge edge_1",
+    );
+  });
+
+  it("rejects WebApp-vs-Service confusion across upsert_service, upsert_web_app, and design_web_app_and_pages", async () => {
+    const confusedServiceRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        {
+          label: "webApp",
+          description: "Next.js v16 web application with public and private zones",
+          techStack: "nextjs",
+          techVersion: "16.x",
+          port: 3000,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(confusedServiceRes.ok).toBe(false);
+    expect(confusedServiceRes.error).toBe("wrong_node_type_for_webapp");
+    expect(Array.from(mockStore.nodes.values()).filter((n) => n.type === "service")).toHaveLength(0);
+
+    // Legitimate standalone Next.js API backend service still succeeds
+    const validApiServiceRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        {
+          label: "Orders API",
+          description: "REST API service for order processing",
+          techStack: "nextjs",
+          techVersion: "16.x",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(validApiServiceRes.ok).toBe(true);
+    const serviceId = String(validApiServiceRes.nodeId);
+
+    // Create real WebApp node
+    const webAppRes = parseToolResult(
+      await upsertWebAppTool.invoke({ label: "Customer Portal" }, RUN_CONFIG),
+    );
+    expect(webAppRes.ok).toBe(true);
+    const webAppId = String(webAppRes.nodeId);
+
+    // Passing webApp nodeId to upsert_service fails with node_type_mismatch
+    const mismatchSvcRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        { nodeId: webAppId, label: "Orders API" },
+        RUN_CONFIG,
+      ),
+    );
+    expect(mismatchSvcRes.ok).toBe(false);
+    expect(mismatchSvcRes.error).toBe("node_type_mismatch");
+
+    // Passing service nodeId to upsert_web_app or design_web_app_and_pages fails with node_type_mismatch
+    const mismatchAppRes = parseToolResult(
+      await upsertWebAppTool.invoke(
+        { nodeId: serviceId, label: "Customer Portal" },
+        RUN_CONFIG,
+      ),
+    );
+    expect(mismatchAppRes.ok).toBe(false);
+    expect(mismatchAppRes.error).toBe("node_type_mismatch");
+
+    const mismatchBundleRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          webAppNodeId: serviceId,
+          appName: "Customer Portal",
+          pages: [{ route: "/", label: "Landing" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(mismatchBundleRes.ok).toBe(false);
+    expect(mismatchBundleRes.error).toBe("node_type_mismatch");
   });
 });

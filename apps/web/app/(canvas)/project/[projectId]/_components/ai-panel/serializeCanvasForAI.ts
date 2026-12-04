@@ -30,6 +30,8 @@ export const SCHEMA_TOOL_NAMES = new Set([
 ]);
 
 export const GRAPH_TOOL_NAMES = new Set([
+  "design_web_app_and_pages",
+  "configure_auth",
   "upsert_web_app",
   "manage_web_app_zone",
   "upsert_web_page",

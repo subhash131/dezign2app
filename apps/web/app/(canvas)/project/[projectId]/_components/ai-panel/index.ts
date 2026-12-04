@@ -8,5 +8,8 @@ export * from "./AiPanelHeader";
 export * from "./AiPanelWorkflowBar";
 export * from "./AiPanelRequirementsView";
 export * from "./AiPanelDesignView";
+export * from "./DesignSpecCard";
+export * from "./StageApprovalCard";
+export * from "./ToolActivityGroup";
 export * from "./AiPanelHistory";
 export * from "./AiPanelChatView";

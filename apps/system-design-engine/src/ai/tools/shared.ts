@@ -54,8 +54,8 @@ export function snapshotToCanvasRecords(
       type: e.type,
       data: e.data,
     })),
-    endpoints: snapshot.endpoints as EndpointLikeRecord[],
-    events: snapshot.events as EventLikeRecord[],
+    endpoints: snapshot.endpoints,
+    events: snapshot.events,
   };
 }
 

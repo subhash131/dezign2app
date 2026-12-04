@@ -1,22 +1,180 @@
-import { BaseMessage, AIMessage, SystemMessage } from "@langchain/core/messages";
+import { BaseMessage, AIMessage, SystemMessage, isAIMessage } from "@langchain/core/messages";
 import { RunnableConfig } from "@langchain/core/runnables";
+import { tool } from "@langchain/core/tools";
+import { z } from "zod";
 import { requirementsSchema } from "../state";
 import { SupportedChatModel } from "../llmFactory";
+
+const TOOL_CHOICE_NONE_ERROR_RE = /tool choice is none|model called a tool/i;
+const TOOL_CALL_ARGS_ERROR_RE =
+  /failed to parse tool call arguments as json|tool_use_failed|failed to call a function|tool call validation failed/i;
+
+const deliverResponseFallbackTool = tool(
+  async ({ content }: { content: string }) => content,
+  {
+    name: "deliver_response",
+    description: "Deliver the final plain-text or JSON response.",
+    schema: z.object({
+      content: z.string().describe("The full response text or JSON string."),
+    }),
+  },
+);
+
+function stripToolLogNoise(raw: BaseMessage["content"]): string {
+  const text = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
+  return text
+    .replace(
+      /<!--\s*(DISCOVERY_CARD|CONFIRMED_DISCOVERY|DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC|STAGE_APPROVAL_CARD|CONFIRMED_STAGE_APPROVAL)\s*-->/g,
+      "",
+    )
+    .split("\n")
+    .filter(
+      (line) =>
+        !/^\s*\*?🔧\s*Tool used:/i.test(line) &&
+        !/API request failed \(\d+\)|Tool choice is none/i.test(line),
+    )
+    .join("\n")
+    .trim();
+}
+
+export function getMessageToolCalls(
+  message: BaseMessage | undefined,
+): NonNullable<AIMessage["tool_calls"]> {
+  if (message && isAIMessage(message) && Array.isArray(message.tool_calls)) {
+    return message.tool_calls;
+  }
+  return [];
+}
 
 export const sanitizeMessages = (messages: BaseMessage[]) => {
   return messages
     .filter((m) => m.type !== "tool")
     .map((m) => {
-      if (
-        m.type === "ai" &&
-        (m as AIMessage).tool_calls &&
-        (m as AIMessage).tool_calls!.length > 0
-      ) {
-        return new AIMessage(m.content || "(System design updated)");
+      if (m instanceof AIMessage || m.type === "ai") {
+        const cleaned = stripToolLogNoise(m.content);
+        const hasToolCalls =
+          "tool_calls" in m &&
+          Array.isArray(m.tool_calls) &&
+          m.tool_calls.length > 0;
+        if (
+          hasToolCalls ||
+          cleaned !== (typeof m.content === "string" ? m.content : "")
+        ) {
+          return new AIMessage(cleaned || "(System design updated)");
+        }
       }
       return m;
     });
 };
+
+/**
+ * Invokes an unbound LLM for text/JSON generation with automatic recovery if models
+ * like Groq `openai/gpt-oss-20b` hallucinate a tool call under `tool_choice: none`.
+ */
+export async function invokeTextOnlyLLM(
+  llm: SupportedChatModel,
+  messages: BaseMessage[],
+  config?: RunnableConfig,
+): Promise<BaseMessage> {
+  try {
+    return await llm.invoke(messages, config);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!TOOL_CHOICE_NONE_ERROR_RE.test(msg)) {
+      throw err;
+    }
+
+    // Retry 1: reinforce plain-text-only constraint with sanitized non-tool history
+    const plainReminder = new SystemMessage(
+      "Output ONLY plain text (or JSON if explicitly requested). Never emit function calls or tool syntax.",
+    );
+    const cleanedHistory = sanitizeMessages(messages);
+    try {
+      return await llm.invoke([plainReminder, ...cleanedHistory], config);
+    } catch (retryErr) {
+      const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+      if (!TOOL_CHOICE_NONE_ERROR_RE.test(retryMsg) || !llm.bindTools) {
+        throw retryErr;
+      }
+
+      // Retry 2: bind a single `deliver_response` sink tool without streaming callbacks
+      // so `deliver_response` chunks aren't leaked as canvas tool_call logs.
+      const fallbackModel = llm.bindTools([deliverResponseFallbackTool]);
+      const toolRes = await fallbackModel.invoke([
+        plainReminder,
+        ...cleanedHistory,
+      ]);
+      const firstCall = toolRes.tool_calls?.[0];
+      if (firstCall && firstCall.args && typeof firstCall.args.content === "string") {
+        return new AIMessage(firstCall.args.content);
+      }
+      return new AIMessage(
+        typeof toolRes.content === "string"
+          ? toolRes.content
+          : JSON.stringify(toolRes.content ?? ""),
+      );
+    }
+  }
+}
+
+/**
+ * Invokes a tool-bound LLM with automatic retry/recovery when providers like Groq
+ * fail to parse oversized or malformed tool-call JSON arguments (`400 Failed to parse tool call arguments as JSON`).
+ */
+export async function invokeWithToolsRecovery(
+  llm: SupportedChatModel,
+  tools: Parameters<NonNullable<SupportedChatModel["bindTools"]>>[0],
+  messages: BaseMessage[],
+  config?: RunnableConfig,
+): Promise<BaseMessage> {
+  if (!llm.bindTools) {
+    throw new Error("Configured LLM model does not support tool calling.");
+  }
+
+  const model = llm.bindTools(tools);
+  try {
+    return await model.invoke(messages, config);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!TOOL_CALL_ARGS_ERROR_RE.test(msg)) {
+      throw err;
+    }
+
+    console.warn(
+      `[invokeWithToolsRecovery] Tool-call JSON parse error (${msg}); retrying with compact batch guidance...`,
+    );
+
+    const recoveryDirective = new SystemMessage(
+      "IMPORTANT RECOVERY: Your previous tool call failed JSON argument parsing (oversized payload or malformed JSON). " +
+        "Emit STRICTLY valid, compact JSON for every tool call: escape all quotes and newlines properly, omit optional verbose fields where unnecessary, " +
+        "and split large batches into smaller calls (e.g., max 4–5 tables per `upsert_database_and_entity` call, or 1–2 endpoints per call).",
+    );
+
+    const systemHead = messages[0]?.type === "system" ? [messages[0]] : [];
+    const restMessages = messages[0]?.type === "system" ? messages.slice(1) : messages;
+
+    try {
+      return await model.invoke(
+        [...systemHead, recoveryDirective, ...restMessages],
+        config,
+      );
+    } catch (retryErr) {
+      const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+      if (!TOOL_CALL_ARGS_ERROR_RE.test(retryMsg)) {
+        throw retryErr;
+      }
+
+      console.warn(
+        `[invokeWithToolsRecovery] Retry 1 failed (${retryMsg}); retrying with trimmed sanitized history...`,
+      );
+      const compactHistory = sanitizeMessages(restMessages).slice(-6);
+      return await model.invoke(
+        [...systemHead, recoveryDirective, ...compactHistory],
+        config,
+      );
+    }
+  }
+}
 
 export const parseRequirementsWithRetry = async (
   llm: SupportedChatModel,
@@ -32,7 +190,8 @@ export const parseRequirementsWithRetry = async (
     console.log(
       `[DEBUG] Helper: parseRequirementsWithRetry invoking LLM (attempt ${i})`,
     );
-    const response = await llm.invoke(
+    const response = await invokeTextOnlyLLM(
+      llm,
       [new SystemMessage(prompt + suffix)],
       config,
     );

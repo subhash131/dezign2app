@@ -59,6 +59,32 @@ export async function fetchCanvasElements(
   };
 }
 
+export function formatSnapshotCanvasState(
+  snapshot: Awaited<ReturnType<typeof fetchCanvasElements>>,
+): string {
+  return formatCanvasState({
+    nodes: snapshot.rawNodes.map((n) => ({
+      id: n.nodeId,
+      nodeId: n.nodeId,
+      type: n.type,
+      data: n.data,
+      position: n.position,
+    })),
+    edges: snapshot.rawEdges.map((e) => ({
+      id: e.edgeId,
+      edgeId: e.edgeId,
+      source: e.source,
+      target: e.target,
+      type: e.type,
+      sourceHandle: e.sourceHandle,
+      targetHandle: e.targetHandle,
+    })),
+    endpoints: snapshot.endpoints,
+    events: snapshot.events,
+    identityProviders: snapshot.identityProviders,
+  });
+}
+
 export async function convexUpsertNode(
   convex: ConvexHttpClient,
   projectId: string,
@@ -191,10 +217,30 @@ export interface ToolCallLogArgs {
   targetNodeId?: string;
   storeName?: string;
   route?: string;
+  method?: string;
   name?: string;
   edgeId?: string;
   nodeId?: string;
+  endpointId?: string;
   functionName?: string;
+  databaseNodeId?: string;
+  databaseLabel?: string;
+  dbEngine?: string;
+  entities?: Array<{ label?: string; tableName?: string }>;
+  instanceLabel?: string;
+  schemaLabel?: string;
+  appName?: string;
+  pages?: Array<{ route?: string; label?: string }>;
+  zoneId?: string;
+  hookName?: string;
+  storageName?: string;
+  storageEngine?: string;
+  storageProvider?: string;
+  entityNodeId?: string;
+  redisSchemaNodeId?: string;
+  collectionEntityId?: string;
+  targetPageId?: string;
+  topics?: Array<{ name?: string }>;
 }
 
 export function formatToolCallLog(
@@ -205,56 +251,104 @@ export function formatToolCallLog(
   switch (toolName) {
     case "inspect_canvas_graph":
       return "Inspecting live canvas architecture";
-    case "upsert_database_and_entity":
-      return `Schema DB/Entity: ${safeArgs.label || safeArgs.name || ""}`.trim();
-    case "upsert_redis_instance_and_schema":
-      return `Schema Redis: ${safeArgs.label || ""}`.trim();
+    case "upsert_database_and_entity": {
+      const entityNames = Array.isArray(safeArgs.entities)
+        ? safeArgs.entities
+            .map((e) => e?.label || e?.tableName)
+            .filter((v): v is string => Boolean(v))
+        : [];
+      const dbTarget =
+        safeArgs.databaseLabel ||
+        safeArgs.label ||
+        safeArgs.name ||
+        (safeArgs.dbEngine ? safeArgs.dbEngine.toUpperCase() : "") ||
+        safeArgs.databaseNodeId ||
+        "";
+      if (dbTarget && entityNames.length > 0) {
+        return `Schema DB/Entity: ${dbTarget} (${entityNames.join(", ")})`;
+      }
+      if (entityNames.length > 0) {
+        return `Schema DB/Entity: ${entityNames.join(", ")}`;
+      }
+      return `Schema DB/Entity: ${dbTarget || "Database"}`;
+    }
+    case "upsert_redis_instance_and_schema": {
+      const target =
+        safeArgs.schemaLabel ||
+        safeArgs.instanceLabel ||
+        safeArgs.label ||
+        "Redis";
+      return `Schema Redis: ${target}`;
+    }
+    case "design_web_app_and_pages": {
+      const appName = safeArgs.appName || safeArgs.label || "WebApp";
+      const pageCount = Array.isArray(safeArgs.pages) ? safeArgs.pages.length : 0;
+      return pageCount > 0
+        ? `WebApp & Pages: ${appName} (${pageCount} ${pageCount === 1 ? "page" : "pages"})`
+        : `WebApp & Pages: ${appName}`;
+    }
     case "upsert_web_app":
-      return `WebApp: ${safeArgs.label || ""}`.trim();
+      return `WebApp: ${safeArgs.label || safeArgs.nodeId || "WebApp"}`;
     case "manage_web_app_zone":
-      return `WebApp Zone: ${safeArgs.name || safeArgs.label || ""}`.trim();
+      return `WebApp Zone: ${safeArgs.name || safeArgs.zoneId || safeArgs.label || "Zone"}`;
     case "upsert_web_page":
-      return `WebPage: ${safeArgs.label || ""} (${safeArgs.route || ""})`.trim();
+      return `WebPage: ${safeArgs.label || "Page"}${safeArgs.route ? ` (${safeArgs.route})` : ""}`;
     case "upsert_web_page_section":
-      return `Page Section: ${safeArgs.name || safeArgs.label || ""}`.trim();
+      return `Page Section: ${safeArgs.name || safeArgs.label || "Section"}`;
+    case "configure_auth":
     case "upsert_auth_node":
-      return `Auth Server: ${safeArgs.label || "BetterAuth"}`.trim();
+      return `Auth Server: ${safeArgs.label || "BetterAuth"}`;
     case "upsert_payments_node":
-      return `Payments Plugin: ${safeArgs.label || "Creem"}`.trim();
+      return `Payments Plugin: ${safeArgs.label || "Creem"}`;
     case "upsert_email_node":
-      return `Email & Mailbox: ${safeArgs.label || "Resend"}`.trim();
+      return `Email & Mailbox: ${safeArgs.label || "Resend"}`;
     case "upsert_state_store":
-      return `State Store: ${safeArgs.storeName || safeArgs.label || ""}`.trim();
+      return `State Store: ${safeArgs.storeName || safeArgs.label || "State Store"}`;
     case "upsert_browser_storage":
-      return `Browser Storage: ${safeArgs.label || ""}`.trim();
+      return `Browser Storage: ${safeArgs.label || safeArgs.storageName || safeArgs.storageEngine || "Browser Storage"}`;
     case "upsert_custom_hook":
-      return `Hook: ${safeArgs.label || safeArgs.name || ""}`.trim();
+      return `Hook: ${safeArgs.label || safeArgs.hookName || safeArgs.name || "Hook"}`;
     case "upsert_page_ref":
-      return `Page Ref: ${safeArgs.label || ""}`.trim();
+      return `Page Ref: ${safeArgs.label || safeArgs.targetPageId || "Page Ref"}`;
     case "upsert_service":
-      return `Service: ${safeArgs.label || ""}`.trim();
-    case "upsert_service_endpoint":
-      return `Endpoint: ${safeArgs.name || ""}`.trim();
+      return `Service: ${safeArgs.label || safeArgs.nodeId || "Service"}`;
+    case "upsert_service_endpoint": {
+      const endpointLabel =
+        [safeArgs.method, safeArgs.route].filter(Boolean).join(" ") ||
+        safeArgs.name ||
+        safeArgs.endpointId ||
+        "Endpoint";
+      return `Endpoint: ${endpointLabel}`;
+    }
     case "upsert_transformer":
-      return `Transformer: ${safeArgs.functionName || safeArgs.label || ""}`.trim();
+      return `Transformer: ${safeArgs.functionName || safeArgs.label || "Transformer"}`;
     case "upsert_types_node":
-      return `Types: ${safeArgs.label || ""}`.trim();
+      return `Types: ${safeArgs.label || safeArgs.nodeId || "Shared Types"}`;
     case "upsert_db_ref":
-      return `DB Table Ref: ${safeArgs.label || ""}`.trim();
+      return `DB Table Ref: ${safeArgs.label || safeArgs.entityNodeId || "Table Ref"}`;
     case "upsert_redis_cache_ref":
-      return `Redis Cache Ref: ${safeArgs.label || ""}`.trim();
+      return `Redis Cache Ref: ${safeArgs.label || safeArgs.redisSchemaNodeId || "Redis Cache"}`;
     case "upsert_vector_db_ref":
-      return `Vector DB Ref: ${safeArgs.label || ""}`.trim();
+      return `Vector DB Ref: ${safeArgs.label || safeArgs.collectionEntityId || "Vector DB"}`;
     case "upsert_storage_and_op_ref":
-      return `Object Storage: ${safeArgs.label || ""}`.trim();
-    case "upsert_kafka_and_events":
-      return `Kafka / Events: ${safeArgs.label || ""}`.trim();
+      return `Object Storage: ${safeArgs.label || safeArgs.storageProvider || "Storage"}`;
+    case "upsert_kafka_and_events": {
+      const topicNames = Array.isArray(safeArgs.topics)
+        ? safeArgs.topics
+            .map((t) => t?.name)
+            .filter((v): v is string => Boolean(v))
+            .join(", ")
+        : "";
+      return `Kafka / Events: ${safeArgs.label || topicNames || "Kafka"}`;
+    }
     case "upsert_external_api":
-      return `External API: ${safeArgs.label || ""}`.trim();
+      return `External API: ${safeArgs.label || safeArgs.functionName || "External API"}`;
     case "upsert_langgraph_agent":
-      return `LangGraph Agent: ${safeArgs.label || ""}`.trim();
+      return `LangGraph Agent: ${safeArgs.label || "Agent"}`;
     case "connect_graph_nodes":
       return `Wiring ${safeArgs.sourceNodeId || safeArgs.source || ""} -> ${safeArgs.targetNodeId || safeArgs.target || ""}`.trim();
+    case "delete_graph_edge":
+      return `Removing edge ${safeArgs.edgeId || ""}`.trim();
     case "patch_node_data":
       return `Patching node ${safeArgs.nodeId || ""}`.trim();
     case "remove_graph_element":
@@ -355,7 +449,7 @@ export function formatCanvasState(
 
     if (type === "webApp") {
       lines.push(
-        `  port=${data.port ?? "3000"}, slug=${data.appSlug ?? ""}, authNodeId=${data.authNodeId ?? "none"}, authMode=${data.authMode ?? "none"}`,
+        `  [WebAppNode - Next.js v16 Frontend] port=${data.port ?? "3000"}, slug=${data.appSlug ?? ""}, authNodeId=${data.authNodeId ?? "none"}, authMode=${data.authMode ?? "none"}`,
       );
       const zones =
         (data.zones as Array<{
@@ -475,7 +569,9 @@ export function formatCanvasState(
         `  hookName=${data.hookName ?? ""}, scope=${data.scope ?? "global"}, hookRef=${data.hookRef ?? ""}; handles=\`hook-in\`, \`hook-out\``,
       );
     } else if (type === "service") {
-      lines.push(`  port=${data.port ?? ""}, tech=${data.techStack ?? "express"}; target=\`types-in\``);
+      lines.push(
+        `  [ServiceNode - Backend API] port=${data.port ?? ""}, tech=${data.techStack ?? "express"}${data.techVersion ? `@${data.techVersion}` : ""}; target=\`types-in\``,
+      );
       const nodeEps = endpoints.filter((e) => e.nodeId === nid);
       if (nodeEps.length > 0) {
         lines.push(
@@ -507,9 +603,42 @@ export function formatCanvasState(
     } else if (type === "database" || type === "redis_instance") {
       lines.push(`  [SchemaView] engine=${data.dbEngine || "postgres"}, type=${data.dbType || "relational"}`);
     } else if (type === "entity" || type === "redis_schema") {
-      const cols = (data.columns as Array<{ name: string; type: string; isPrimaryKey?: boolean }> | undefined) || [];
+      const cols =
+        (data.columns as
+          | Array<{
+              name: string;
+              type: string;
+              isPrimaryKey?: boolean;
+              isUnique?: boolean;
+              isForeignKey?: boolean;
+              references?: { table?: string; column?: string };
+            }>
+          | undefined) || [];
+      const idxs =
+        (data.indexes as
+          | Array<{ name?: string; columns?: string; isUnique?: boolean }>
+          | undefined) || [];
+      const colStr = cols
+        .map((c) => {
+          const tags: string[] = [];
+          if (c.isPrimaryKey) tags.push("PK");
+          if (c.isUnique) tags.push("UQ");
+          if (c.isForeignKey && c.references?.table) {
+            tags.push(`FK->${c.references.table}.${c.references.column || "id"}`);
+          } else if (c.isForeignKey) {
+            tags.push("FK");
+          }
+          return `${c.name}:${c.type}${tags.length > 0 ? `(${tags.join(",")})` : ""}`;
+        })
+        .join(", ");
+      const idxStr = idxs
+        .map(
+          (i) =>
+            `${i.name || "idx"}(${i.columns || ""}${i.isUnique ? ",unique" : ""})`,
+        )
+        .join(", ");
       lines.push(
-        `  [SchemaView] dbId=${data.databaseId ?? "none"}, dbType=${data.dbType ?? "relational"}, cols=[${cols.map((c) => `${c.name}:${c.type}${c.isPrimaryKey ? "(PK)" : ""}`).join(", ")}]`,
+        `  [SchemaView] dbId=${data.databaseId ?? "none"}, table=${data.tableName ?? label}, dbType=${data.dbType ?? "relational"}, cols=[${colStr}]${idxStr ? `, indexes=[${idxStr}]` : ", indexes=[]"}`,
       );
     } else if (type === "db_ref") {
       lines.push(`  tableRef=${data.tableRef ?? "none"}, dbId=${data.databaseId ?? "none"}`);
@@ -555,4 +684,42 @@ export function formatCanvasState(
   }
 
   return lines.join("\n");
+}
+
+const WEB_APP_CONFUSED_LABEL_RE =
+  /^(web[-_\s]*app|next\.?js\s*web\s*app|frontend\s*app)$/i;
+const WEB_APP_CONFUSED_DESC_RE =
+  /(public|private|protected)\s+(and\s+(public|private|protected)\s+)?zones|routing\/security\s+zones|web\s+application\s+with\s+.*zones/i;
+const BACKEND_SERVICE_QUALIFIER_RE =
+  /\b(api|service|backend|server|bff|microservice|worker|gateway)\b/i;
+
+/**
+ * Returns a human-readable reason if `service` node parameters/data look like a
+ * Next.js WebApp (`webApp` / WebAppNode) mistakenly modeled as a `ServiceNode`.
+ */
+export function detectWebAppServiceConfusion(params: {
+  label?: string;
+  description?: string;
+  techStack?: string;
+  port?: number | string;
+}): string | null {
+  const label = (params.label || "").trim();
+  const description = (params.description || "").trim();
+  const techStack = (params.techStack || "").trim().toLowerCase();
+  const portNum = params.port !== undefined && params.port !== "" ? Number(params.port) : NaN;
+
+  if (label && WEB_APP_CONFUSED_LABEL_RE.test(label)) {
+    return `Label "${label}" refers to a WebAppNode (\`type: "webApp"\`), not a backend ServiceNode (\`type: "service"\`).`;
+  }
+  if (description && WEB_APP_CONFUSED_DESC_RE.test(description)) {
+    return `Description ("${description}") describes WebApp routing/security zones, which belong on a WebAppNode (\`type: "webApp"\`), not a ServiceNode.`;
+  }
+  if (
+    techStack === "nextjs" &&
+    portNum === 3000 &&
+    !BACKEND_SERVICE_QUALIFIER_RE.test(label)
+  ) {
+    return `Next.js on port 3000 ("${label || "untitled"}") is a WebAppNode (\`type: "webApp"\`), whereas backend ServiceNodes start at port 3001+.`;
+  }
+  return null;
 }

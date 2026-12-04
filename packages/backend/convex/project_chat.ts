@@ -59,6 +59,24 @@ export const addMessage = mutation({
   },
 });
 
+export const updateMessage = mutation({
+  args: {
+    messageId: v.id("project_chat_messages"),
+    content: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const msg = await ctx.db.get(args.messageId);
+    if (!msg) throw new ConvexError("Message not found");
+    const chat = await ctx.db.get(msg.chatId);
+    if (!chat) throw new ConvexError("Chat not found");
+    await assertActiveSubscriptionForProject(ctx, chat.projectId);
+
+    await ctx.db.patch(args.messageId, {
+      content: args.content,
+    });
+  },
+});
+
 export const updateChatTitle = mutation({
   args: {
     chatId: v.id("project_chats"),

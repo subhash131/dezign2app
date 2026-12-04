@@ -1,7 +1,10 @@
 import { getDefaultNodeEnvVars } from "../constants/envVars";
 import {
+  BETTER_AUTH_TABLE_DEFINITIONS,
   DEFAULT_CREEM_VERSION,
   DEFAULT_PAYMENT_PROVIDER,
+  isBetterAuthTableRequired,
+  resolveBetterAuthTableColumns,
 } from "../constants/auth";
 import {
   DEFAULT_EMAIL_PROVIDER,
@@ -10,7 +13,7 @@ import {
 } from "../constants/email";
 import { getWebAppZoneHandleId } from "../handles";
 import { generateCanvasId, toFolderName } from "../naming";
-import { parseRouteWithQueryParams } from "../utils";
+import { normalizePageRoute, parseRouteWithQueryParams } from "../utils";
 import type { AuthNodeData } from "../schemas/nodes/auth";
 import type { ConditionNode } from "../types/auth";
 import type { NodeLike } from "./types";
@@ -276,9 +279,11 @@ export function buildAuthData(input: BuildAuthInput = {}) {
     },
     redirects: input.redirects || {
       signInPageUrl: "/login",
-      signUpPageUrl: "/signup",
+      signUpPageUrl: "/register",
       signInRedirectUrl: "/dashboard",
       signOutRedirectUrl: "/",
+      unauthorizedUrl: "/unauthorized",
+      callbackUrl: "/api/auth/callback",
     },
     trustedOrigins: input.trustedOrigins || ["http://localhost:3000"],
     organization: input.organization || {
@@ -755,5 +760,585 @@ export function buildHookRefData(input: {
     ...(input.targetWebAppId ? { targetWebAppId: input.targetWebAppId } : {}),
     ...(input.targetPageId ? { targetPageId: input.targetPageId } : {}),
     ...(input.targetPageIds ? { targetPageIds: input.targetPageIds } : {}),
+  };
+}
+
+export interface PlannedBetterAuthEntity {
+  key: string;
+  entityId: string;
+  tableName: string;
+  description: string;
+  columns: ReturnType<typeof resolveBetterAuthTableColumns>;
+  indexes: Array<{ name: string; columns: string; isUnique?: boolean }>;
+  isExisting: boolean;
+}
+
+export interface PlannedBetterAuthForeignKey {
+  sourceEntityId: string;
+  targetEntityId: string;
+  sourceColIdx: number;
+  targetColIdx: number;
+  sourceTable: string;
+  targetTable: string;
+  columnName: string;
+}
+
+type BetterAuthColumn = ReturnType<typeof resolveBetterAuthTableColumns>[number];
+type BetterAuthIndex = { name: string; columns: string; isUnique?: boolean };
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
+function readEntityColumns(raw: unknown): BetterAuthColumn[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BetterAuthColumn[] = [];
+  for (const item of raw) {
+    if (!isPlainRecord(item) || typeof item.name !== "string" || typeof item.type !== "string") {
+      continue;
+    }
+    const col: BetterAuthColumn = {
+      name: item.name,
+      type: item.type,
+      ...(typeof item.isPrimaryKey === "boolean" ? { isPrimaryKey: item.isPrimaryKey } : {}),
+      ...(typeof item.isForeignKey === "boolean" ? { isForeignKey: item.isForeignKey } : {}),
+      ...(typeof item.isNotNull === "boolean" ? { isNotNull: item.isNotNull } : {}),
+      ...(typeof item.isUnique === "boolean" ? { isUnique: item.isUnique } : {}),
+      ...(typeof item.defaultValue === "string" ? { defaultValue: item.defaultValue } : {}),
+      ...(typeof item.description === "string" ? { description: item.description } : {}),
+      ...(isPlainRecord(item.references) &&
+      typeof item.references.table === "string" &&
+      typeof item.references.column === "string"
+        ? {
+            references: {
+              table: item.references.table,
+              column: item.references.column,
+            },
+          }
+        : {}),
+    };
+    out.push(col);
+  }
+  return out;
+}
+
+function readEntityIndexes(raw: unknown): BetterAuthIndex[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BetterAuthIndex[] = [];
+  for (const item of raw) {
+    if (!isPlainRecord(item) || typeof item.name !== "string" || typeof item.columns !== "string") {
+      continue;
+    }
+    out.push({
+      name: item.name,
+      columns: item.columns,
+      ...(typeof item.isUnique === "boolean" ? { isUnique: item.isUnique } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * Canonical BetterAuth SchemaView table, index, and foreign-key planner powered
+ * by `BETTER_AUTH_TABLE_DEFINITIONS` and `resolveBetterAuthTableColumns`.
+ */
+export function planBetterAuthSchemaTables(input: {
+  databaseId: string;
+  dbEngine?: string;
+  existingEntities?: readonly NodeLike[];
+  existingTableMappings?: Record<string, string | undefined>;
+  isOrgEnabled?: boolean;
+  teamsEnabled?: boolean;
+  enabledPlugins?: string[];
+  providers?: AuthNodeData["providers"];
+}): {
+  tableMappings: Record<string, string>;
+  entities: PlannedBetterAuthEntity[];
+  foreignKeys: PlannedBetterAuthForeignKey[];
+} {
+  const existingEntities = (input.existingEntities || []).filter((n) => n.type === "entity");
+  const tableMappings: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input.existingTableMappings || {})) {
+    if (v) tableMappings[k] = v;
+  }
+
+  const targetDefs = BETTER_AUTH_TABLE_DEFINITIONS.filter((def) =>
+    isBetterAuthTableRequired(def, {
+      isOrgEnabled: input.isOrgEnabled ?? false,
+      teamsEnabled: input.teamsEnabled,
+      enabledPlugins: input.enabledPlugins || [],
+      tableMappings,
+      providers: input.providers,
+    }),
+  );
+
+  const entities: PlannedBetterAuthEntity[] = [];
+  const entityByTableName = new Map<string, PlannedBetterAuthEntity>();
+
+  for (const def of targetDefs) {
+    const mappedId = tableMappings[def.key];
+    const match = mappedId
+      ? existingEntities.find((e) => e.id === mappedId)
+      : existingEntities.find((e) => {
+          const tbl = String(e.data?.tableName || "").toLowerCase();
+          const lbl = toFolderName(String(e.data?.label || "")).toLowerCase();
+          const defLower = def.name.toLowerCase();
+          return tbl === defLower || lbl === defLower || lbl === toFolderName(def.name).toLowerCase();
+        });
+
+    const entityId = match?.id || generateCanvasId("entity");
+    tableMappings[def.key] = entityId;
+
+    const canonicalCols = resolveBetterAuthTableColumns(def.defaultColumns, input.dbEngine);
+    const existingCols = readEntityColumns(match?.data?.columns);
+
+    // Merge canonical columns with any extra user-defined columns on existing entity
+    const mergedCols = [...canonicalCols];
+    for (const col of existingCols) {
+      if (!mergedCols.some((c) => c.name.toLowerCase() === col.name.toLowerCase())) {
+        mergedCols.push(col);
+      }
+    }
+
+    const existingIndexes = readEntityIndexes(match?.data?.indexes);
+    const mergedIndexes = [...existingIndexes];
+    for (const reqIdx of def.defaultIndexes || []) {
+      const exists = mergedIndexes.some(
+        (i) =>
+          i.name.toLowerCase() === reqIdx.name.toLowerCase() ||
+          i.columns.replace(/\s+/g, "").toLowerCase() ===
+            reqIdx.columns.replace(/\s+/g, "").toLowerCase(),
+      );
+      if (!exists) mergedIndexes.push({ ...reqIdx });
+    }
+
+    const planned: PlannedBetterAuthEntity = {
+      key: def.key,
+      entityId,
+      tableName: def.name,
+      description: def.description,
+      columns: mergedCols,
+      indexes: mergedIndexes,
+      isExisting: Boolean(match),
+    };
+    entities.push(planned);
+    entityByTableName.set(def.name.toLowerCase(), planned);
+  }
+
+  const foreignKeys: PlannedBetterAuthForeignKey[] = [];
+  for (const ent of entities) {
+    ent.columns.forEach((col, colIdx) => {
+      if (!col.isForeignKey || !col.references?.table) return;
+      const targetRef = entityByTableName.get(col.references.table.toLowerCase());
+      if (!targetRef || targetRef.entityId === ent.entityId) return;
+      const sourceColIdx = Math.max(
+        0,
+        targetRef.columns.findIndex(
+          (c) =>
+            c.name.toLowerCase() === (col.references?.column || "id").toLowerCase() ||
+            Boolean(c.isPrimaryKey),
+        ),
+      );
+      foreignKeys.push({
+        sourceEntityId: targetRef.entityId,
+        targetEntityId: ent.entityId,
+        sourceColIdx,
+        targetColIdx: colIdx,
+        sourceTable: targetRef.tableName,
+        targetTable: ent.tableName,
+        columnName: col.name,
+      });
+    });
+  }
+
+  return { tableMappings, entities, foreignKeys };
+}
+
+export interface DesignWebAppPageSpec {
+  route: string;
+  label: string;
+  description?: string;
+  zoneId?: string;
+  accessType?: "public" | "private" | "role-gated" | "payment-gated" | "org-gated";
+  allowedRoles?: string[];
+  allowedOrgRoles?: string[];
+  requiredPlans?: string[];
+  renderMode?: "server" | "client";
+  uiPrompt?: string;
+}
+
+export interface PlanWebAppAndPagesInput {
+  appName: string;
+  description?: string;
+  appSlug?: string;
+  port?: number | string;
+  securityPosture?: "public" | "protected" | "hybrid";
+  protectionMode?: "middleware" | "server-guard";
+  defaultLoginRoute?: string;
+  defaultRegisterRoute?: string;
+  redirects?: AuthNodeData["redirects"];
+  authNodeId?: string;
+  includeZoneLayouts?: boolean;
+  zones?: BuildWebAppZoneInput[];
+  pages: DesignWebAppPageSpec[];
+  existingNodes?: readonly NodeLike[];
+}
+
+export interface PlannedWebPageEntry {
+  zoneId: string;
+  zoneHandleId: string;
+  data: ReturnType<typeof buildWebPageData>;
+}
+
+/**
+ * Deterministically plans a Next.js WebApp node, its routing/security zones,
+ * zone layouts, and normalized WebPage definitions with zero dangling login redirects.
+ */
+export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
+  securityPosture: "public" | "protected" | "hybrid";
+  webAppData: ReturnType<typeof buildWebAppData>;
+  pages: PlannedWebPageEntry[];
+} {
+  const protectionMode = input.protectionMode || "middleware";
+  const loginRoute = normalizePageRoute(
+    input.redirects?.signInPageUrl || input.defaultLoginRoute || "/login",
+  );
+  const registerRoute = normalizePageRoute(
+    input.redirects?.signUpPageUrl || input.defaultRegisterRoute || "/register",
+  );
+  const signInRedirectRoute = input.redirects?.signInRedirectUrl
+    ? normalizePageRoute(input.redirects.signInRedirectUrl)
+    : undefined;
+  const signUpRedirectRoute = input.redirects?.signUpRedirectUrl
+    ? normalizePageRoute(input.redirects.signUpRedirectUrl)
+    : undefined;
+  const signOutRedirectRoute = input.redirects?.signOutRedirectUrl
+    ? normalizePageRoute(input.redirects.signOutRedirectUrl)
+    : undefined;
+  const explicitUnauthorizedRoute = input.redirects?.unauthorizedUrl
+    ? normalizePageRoute(input.redirects.unauthorizedUrl)
+    : undefined;
+  const explicitPricingRoute = input.redirects?.pricingUrl
+    ? normalizePageRoute(input.redirects.pricingUrl)
+    : undefined;
+
+  const rawPages = input.pages.length > 0
+    ? input.pages
+    : [{ route: "/", label: "Landing", accessType: "public" as const }];
+
+  const hasProtectedPages = rawPages.some(
+    (p) => p.accessType !== undefined && p.accessType !== "public",
+  );
+  const hasPublicPages = rawPages.some(
+    (p) => p.accessType === undefined || p.accessType === "public",
+  );
+
+  const securityPosture: "public" | "protected" | "hybrid" =
+    input.securityPosture ||
+    (hasProtectedPages && hasPublicPages
+      ? "hybrid"
+      : hasProtectedPages || Boolean(input.authNodeId)
+        ? "protected"
+        : "public");
+
+  const dedupedPages: DesignWebAppPageSpec[] = [];
+  const seenRoutes = new Set<string>();
+  for (const page of rawPages) {
+    const normalizedRoute = normalizePageRoute(page.route || "/");
+    if (seenRoutes.has(normalizedRoute)) continue;
+    seenRoutes.add(normalizedRoute);
+    dedupedPages.push({
+      ...page,
+      route: normalizedRoute,
+      accessType:
+        securityPosture === "public" ? "public" : (page.accessType || "public"),
+    });
+  }
+
+  // Every WebApp includes default `/` (landing) and `/not-found` (404) public pages
+  if (!seenRoutes.has("/")) {
+    seenRoutes.add("/");
+    dedupedPages.unshift({
+      route: "/",
+      label: "Landing",
+      accessType: "public",
+      zoneId: "public",
+      description: "Default landing page",
+    });
+  }
+  if (!seenRoutes.has("/not-found")) {
+    seenRoutes.add("/not-found");
+    dedupedPages.push({
+      route: "/not-found",
+      label: "/not-found",
+      accessType: "public",
+      zoneId: "public",
+      description: "Default 404 not found page",
+    });
+  }
+
+  // Protected/hybrid BetterAuth apps ensure both Sign In (/login), Sign Up (/register),
+  // and configured auth redirect target pages exist so no redirect dangles.
+  const hasRoleOrOrgPages = dedupedPages.some(
+    (p) => p.accessType === "role-gated" || p.accessType === "org-gated",
+  );
+  const hasPaymentPages = dedupedPages.some(
+    (p) => p.accessType === "payment-gated",
+  );
+  const effectiveUnauthorizedRoute =
+    explicitUnauthorizedRoute || (hasRoleOrOrgPages ? "/unauthorized" : undefined);
+  const effectivePricingRoute =
+    explicitPricingRoute || (hasPaymentPages ? "/pricing" : undefined);
+
+  if (securityPosture !== "public") {
+    if (!seenRoutes.has(loginRoute)) {
+      seenRoutes.add(loginRoute);
+      dedupedPages.push({
+        route: loginRoute,
+        label: "Sign In",
+        accessType: "public",
+        zoneId: "public",
+        description: "BetterAuth sign-in page",
+      });
+    }
+    if (!seenRoutes.has(registerRoute) && !seenRoutes.has("/signup")) {
+      seenRoutes.add(registerRoute);
+      dedupedPages.push({
+        route: registerRoute,
+        label: "Sign Up",
+        accessType: "public",
+        zoneId: "public",
+        description: "BetterAuth registration page",
+      });
+    }
+    if (signInRedirectRoute && !seenRoutes.has(signInRedirectRoute)) {
+      seenRoutes.add(signInRedirectRoute);
+      dedupedPages.push({
+        route: signInRedirectRoute,
+        label: "Dashboard",
+        accessType: "private",
+        zoneId: "private",
+        description: "Post sign-in destination",
+      });
+    }
+    if (signUpRedirectRoute && !seenRoutes.has(signUpRedirectRoute)) {
+      seenRoutes.add(signUpRedirectRoute);
+      dedupedPages.push({
+        route: signUpRedirectRoute,
+        label: "Onboarding",
+        accessType: "private",
+        zoneId: "private",
+        description: "Post sign-up onboarding page",
+      });
+    }
+    if (signOutRedirectRoute && !seenRoutes.has(signOutRedirectRoute)) {
+      seenRoutes.add(signOutRedirectRoute);
+      dedupedPages.push({
+        route: signOutRedirectRoute,
+        label: "Signed Out",
+        accessType: "public",
+        zoneId: "public",
+        description: "Post sign-out destination",
+      });
+    }
+    if (effectiveUnauthorizedRoute && !seenRoutes.has(effectiveUnauthorizedRoute)) {
+      seenRoutes.add(effectiveUnauthorizedRoute);
+      dedupedPages.push({
+        route: effectiveUnauthorizedRoute,
+        label: "Unauthorized",
+        accessType: "public",
+        zoneId: "public",
+        description: "403 Forbidden / Unauthorized access page",
+      });
+    }
+    if (effectivePricingRoute && !seenRoutes.has(effectivePricingRoute)) {
+      seenRoutes.add(effectivePricingRoute);
+      dedupedPages.push({
+        route: effectivePricingRoute,
+        label: "Pricing",
+        accessType: "public",
+        zoneId: "public",
+        description: "Subscription plans & upgrade page",
+      });
+    }
+  }
+
+  const defaultZoneForAccess = (
+    access: DesignWebAppPageSpec["accessType"],
+  ): string => {
+    switch (access) {
+      case "role-gated":
+        return "roles";
+      case "org-gated":
+        return "org";
+      case "payment-gated":
+        return "billing";
+      case "private":
+        return "private";
+      default:
+        return "public";
+    }
+  };
+
+  let zoneInputs: BuildWebAppZoneInput[];
+  if (input.zones && input.zones.length > 0) {
+    zoneInputs = input.zones;
+  } else if (securityPosture === "public") {
+    zoneInputs = [
+      {
+        id: "public",
+        name: "Public Routes",
+        handleId: "public-in",
+        accessType: "public",
+      },
+    ];
+  } else {
+    const zoneMap = new Map<string, BuildWebAppZoneInput>();
+    zoneMap.set("public", {
+      id: "public",
+      name: "Public Routes",
+      handleId: "public-in",
+      accessType: "public",
+    });
+
+    const addProtectedZone = (id: string, name: string) => {
+      if (zoneMap.has(id)) return;
+      const zoneRedirects: Record<string, string> = { unauthenticated: loginRoute };
+      if ((id === "roles" || id === "org") && effectiveUnauthorizedRoute) {
+        zoneRedirects.forbidden = effectiveUnauthorizedRoute;
+      }
+      if (id === "billing" && effectivePricingRoute) {
+        zoneRedirects.payment_required = effectivePricingRoute;
+      }
+      zoneMap.set(id, {
+        id,
+        name,
+        handleId: getWebAppZoneHandleId(id),
+        accessType: "protected",
+        protectionMode,
+        rule: {
+          id: `rule-${id}`,
+          scope: "zone",
+          redirects: zoneRedirects,
+        },
+      });
+    };
+
+    for (const page of dedupedPages) {
+      if (page.accessType === "public" && !page.zoneId) continue;
+      const zId = page.zoneId || defaultZoneForAccess(page.accessType);
+      if (zId === "public") continue;
+      const zName =
+        zId === "roles"
+          ? "Role-Gated Routes"
+          : zId === "org"
+            ? "Organization Routes"
+            : zId === "billing"
+              ? "Paid Plan Routes"
+              : "Protected Routes";
+      addProtectedZone(zId, zName);
+    }
+
+    if (zoneMap.size === 1) {
+      addProtectedZone("private", "Protected Routes");
+    }
+    zoneInputs = Array.from(zoneMap.values());
+  }
+
+  const webAppData = buildWebAppData({
+    label: input.appName,
+    description: input.description,
+    appSlug: input.appSlug,
+    port: input.port,
+    authNodeId: securityPosture === "public" ? undefined : input.authNodeId,
+    authMode:
+      securityPosture === "public"
+        ? "none"
+        : input.authNodeId
+          ? "better_auth"
+          : "connected_auth_node",
+    defaultLoginRoute: loginRoute,
+    skipDefaultPages: true,
+    zones: zoneInputs,
+    existingNodes: input.existingNodes,
+  });
+
+  const validZoneIds = new Set(webAppData.zones.map((z) => z.id));
+  const shouldIncludeLayouts =
+    input.includeZoneLayouts ?? dedupedPages.length >= 2;
+  const pagesByZone = new Map<string, DesignWebAppPageSpec[]>();
+
+  for (const page of dedupedPages) {
+    const requestedZone = page.zoneId || defaultZoneForAccess(page.accessType);
+    const resolvedZoneId = validZoneIds.has(requestedZone)
+      ? requestedZone
+      : page.accessType && page.accessType !== "public"
+        ? webAppData.zones.find((z) => z.accessType === "protected")?.id || "public"
+        : "public";
+    const list = pagesByZone.get(resolvedZoneId) || [];
+    list.push(page);
+    pagesByZone.set(resolvedZoneId, list);
+  }
+
+  const plannedPages: PlannedWebPageEntry[] = [];
+  for (const zone of webAppData.zones) {
+    const zonePages = pagesByZone.get(zone.id) || [];
+    if (zonePages.length === 0) continue;
+
+    const zoneHandleId = zone.handleId || getWebAppZoneHandleId(zone.id);
+    let stackOrder = 0;
+
+    if (shouldIncludeLayouts) {
+      plannedPages.push({
+        zoneId: zone.id,
+        zoneHandleId,
+        data: buildWebPageData({
+          label: "layout",
+          isLayout: true,
+          zoneId: zone.id,
+          accessType: zone.accessType === "protected" ? "private" : "public",
+          requireAuth: zone.accessType === "protected",
+          authNodeId: securityPosture === "public" ? undefined : input.authNodeId,
+          appSlug: webAppData.appSlug,
+          layoutSidebarInitialized: zone.accessType === "protected",
+          layoutTopbarInitialized: true,
+          stackOrder: stackOrder++,
+        }),
+      });
+    }
+
+    for (const p of zonePages) {
+      const accessType =
+        securityPosture === "public" ? "public" : p.accessType || "public";
+      plannedPages.push({
+        zoneId: zone.id,
+        zoneHandleId,
+        data: buildWebPageData({
+          label: p.label,
+          route: p.route,
+          description: p.description,
+          zoneId: zone.id,
+          accessType,
+          requireAuth: accessType !== "public",
+          allowedRoles: p.allowedRoles,
+          allowedOrgRoles: p.allowedOrgRoles,
+          requiredPlans: p.requiredPlans,
+          authNodeId:
+            accessType !== "public" && securityPosture !== "public"
+              ? input.authNodeId
+              : undefined,
+          appSlug: webAppData.appSlug,
+          renderMode: p.renderMode,
+          uiPrompt: p.uiPrompt,
+          stackOrder: stackOrder++,
+        }),
+      });
+    }
+  }
+
+  return {
+    securityPosture,
+    webAppData,
+    pages: plannedPages,
   };
 }

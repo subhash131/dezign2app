@@ -60,6 +60,38 @@ export const GraphAnnotation = Annotation.Root({
     reducer: (_, y) => y,
     default: () => "not_applicable",
   }),
+  activeBuilder: Annotation<string>({
+    reducer: (_, y) => y,
+    default: () => "",
+  }),
+  frontendToolTurns: Annotation<number>({
+    reducer: (x, y) => x + y,
+    default: () => 0,
+  }),
+  backendToolTurns: Annotation<number>({
+    reducer: (x, y) => x + y,
+    default: () => 0,
+  }),
+  verifyRetries: Annotation<number>({
+    reducer: (x, y) => x + y,
+    default: () => 0,
+  }),
+  verificationResult: Annotation<{
+    passed: boolean;
+    canRetry: boolean;
+    missingItems: string[];
+    auditWarnings: string[];
+    summary: string;
+  }>({
+    reducer: (_, y) => y,
+    default: () => ({
+      passed: false,
+      canRetry: false,
+      missingItems: [],
+      auditWarnings: [],
+      summary: "",
+    }),
+  }),
 });
 
 export const requirementsSchema = z.object({
