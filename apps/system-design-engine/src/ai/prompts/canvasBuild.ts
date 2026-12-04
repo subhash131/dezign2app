@@ -46,6 +46,7 @@ Build SchemaView foundations FIRST in a single thorough batch:
 - Call \`upsert_database_and_entity\` with ALL database tables in \`entities[]\`:
   - Include full \`columns[]\` with \`isPrimaryKey\`, \`isNotNull\`, \`isUnique\`, and \`isForeignKey: true\` + \`references: { table, column }\` for every relationship.
   - Include explicit \`indexes[]\` on every table (for foreign keys, unique fields, and common lookup/sort columns, e.g. \`{ name: "idx_orders_user_id", columns: "user_id" }\`).
+  - When BetterAuth v1.6 applies, use its exact canonical singular table names (\`user\`, \`session\`, \`account\`, \`verification\`, plus \`organization\`, \`member\`, \`invitation\`, \`team\`, \`teamMember\`, \`jwks\`, \`twoFactor\`, \`passkey\`, \`rateLimit\` as enabled) and Creem tables (\`subscription\`, \`webhook_event\`) — NEVER create plural/custom auth tables like \`users\`, \`sessions\`, \`organizations\`, or \`org_members\`, and point all domain FKs to \`user.id\` / \`organization.id\`.
   - The tool automatically creates \`database-connection\` edges and \`foreign-key\` mapping edges from \`references\`.
 - Use \`upsert_redis_instance_and_schema\` for Redis data structures if caching is required.
 - Use \`upsert_types_node\` for shared custom TypeScript interfaces/enums if needed across frontend & backend.

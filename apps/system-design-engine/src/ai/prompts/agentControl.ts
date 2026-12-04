@@ -147,7 +147,7 @@ export function buildVerificationPrompt(params: {
 
   const stageExpectation =
     planStatus === "approved"
-      ? "STAGE 1 SCOPE ONLY (SchemaView & shared Types): Verify that all required database entities, columns, relations, Redis schemas, and shared Types nodes requested by the user / Stage 1 of the plan exist in SchemaView. Do NOT fail for GraphView nodes (WebApp, WebPages, Auth, Services, Edges) yet."
+      ? "STAGE 1 SCOPE ONLY (SchemaView & shared Types): Verify that all required database entities, columns, FK relations, explicit indexes, canonical BetterAuth/Creem tables (if applicable), Redis schemas, and shared Types nodes requested by the user / Stage 1 of the plan exist in SchemaView. Do NOT fail for GraphView nodes (WebApp, WebPages, Auth, Services, Edges) yet."
       : planStatus === "schema_approved"
         ? "STAGE 2 SCOPE ONLY (GraphView Nodes): Verify that all required Auth, Payments, Email, WebApp zones/layouts, WebPages/sections/actions, StateStores, Backend Services + Endpoints, DB/Redis/Vector/Storage refs, Kafka, External APIs, and LangGraph nodes from the user request & Stage 2 of the plan exist on the canvas. Do NOT fail solely for cross-node edges reserved for Stage 3."
         : planStatus === "nodes_approved" || planStatus === "edges_built"

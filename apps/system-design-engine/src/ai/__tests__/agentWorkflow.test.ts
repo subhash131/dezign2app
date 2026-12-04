@@ -26,6 +26,8 @@ import {
   createAgentNodes,
   createRequirementsAndPlanNodes,
 } from "../agent/nodes";
+import { buildArchitecturePlanPrompt } from "../prompts";
+import { formatCanvasState } from "../utils";
 import { invokeTextOnlyLLM, sanitizeMessages } from "../agent/utils";
 import {
   afterTools,
@@ -695,5 +697,65 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(warnings.some((w) => w.includes('Service node "service_bad"') && w.includes("misconfigured WebApp"))).toBe(true);
     expect(warnings.some((w) => w.includes("service_ok"))).toBe(false);
     expect(warnings.some((w) => w.includes("no `webApp` node"))).toBe(true);
+  });
+
+  it("includes canonical BetterAuth/Creem tables and explicit per-table index rules in design spec prompt and canvas formatter", () => {
+    const prompt = buildArchitecturePlanPrompt({
+      activePhase: 1,
+      req: {
+        functional: ["[Page /channels | Channels | org-gated: owner, admin, member] Chat"],
+        nonFunctional: ["BetterAuth v1.6 with twoFactor and organizations", "Creem subscriptions"],
+        assumptions: [],
+        status: "confirmed",
+      },
+      priorPlan: DEFAULT_PLAN,
+      isRevision: false,
+    });
+
+    for (const table of [
+      "`user`",
+      "`session`",
+      "`account`",
+      "`verification`",
+      "`organization`",
+      "`member`",
+      "`invitation`",
+      "`jwks`",
+      "`twoFactor`",
+      "`subscription`",
+      "`webhook_event`",
+    ]) {
+      expect(prompt).toContain(table);
+    }
+    expect(prompt).toContain("| Indexes:");
+    expect(prompt).toContain("idx_account_provider_account");
+    expect(prompt).toContain("idx_member_org_user");
+
+    const formatted = formatCanvasState({
+      nodes: [
+        {
+          nodeId: "ent_1",
+          type: "entity",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "member",
+            tableName: "member",
+            databaseId: "db_1",
+            dbType: "relational",
+            columns: [
+              { name: "id", type: "UUID", isPrimaryKey: true },
+              { name: "organizationId", type: "UUID", isForeignKey: true, references: { table: "organization", column: "id" } },
+              { name: "userId", type: "UUID", isForeignKey: true, references: { table: "user", column: "id" } },
+            ],
+            indexes: [
+              { name: "idx_member_org_user", columns: "organizationId, userId", isUnique: true },
+            ],
+          },
+        },
+      ],
+    });
+    expect(formatted).toContain("FK->organization.id");
+    expect(formatted).toContain("FK->user.id");
+    expect(formatted).toContain("indexes=[idx_member_org_user(organizationId, userId,unique)]");
   });
 });

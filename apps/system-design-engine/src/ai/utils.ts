@@ -603,9 +603,42 @@ export function formatCanvasState(
     } else if (type === "database" || type === "redis_instance") {
       lines.push(`  [SchemaView] engine=${data.dbEngine || "postgres"}, type=${data.dbType || "relational"}`);
     } else if (type === "entity" || type === "redis_schema") {
-      const cols = (data.columns as Array<{ name: string; type: string; isPrimaryKey?: boolean }> | undefined) || [];
+      const cols =
+        (data.columns as
+          | Array<{
+              name: string;
+              type: string;
+              isPrimaryKey?: boolean;
+              isUnique?: boolean;
+              isForeignKey?: boolean;
+              references?: { table?: string; column?: string };
+            }>
+          | undefined) || [];
+      const idxs =
+        (data.indexes as
+          | Array<{ name?: string; columns?: string; isUnique?: boolean }>
+          | undefined) || [];
+      const colStr = cols
+        .map((c) => {
+          const tags: string[] = [];
+          if (c.isPrimaryKey) tags.push("PK");
+          if (c.isUnique) tags.push("UQ");
+          if (c.isForeignKey && c.references?.table) {
+            tags.push(`FK->${c.references.table}.${c.references.column || "id"}`);
+          } else if (c.isForeignKey) {
+            tags.push("FK");
+          }
+          return `${c.name}:${c.type}${tags.length > 0 ? `(${tags.join(",")})` : ""}`;
+        })
+        .join(", ");
+      const idxStr = idxs
+        .map(
+          (i) =>
+            `${i.name || "idx"}(${i.columns || ""}${i.isUnique ? ",unique" : ""})`,
+        )
+        .join(", ");
       lines.push(
-        `  [SchemaView] dbId=${data.databaseId ?? "none"}, dbType=${data.dbType ?? "relational"}, cols=[${cols.map((c) => `${c.name}:${c.type}${c.isPrimaryKey ? "(PK)" : ""}`).join(", ")}]`,
+        `  [SchemaView] dbId=${data.databaseId ?? "none"}, table=${data.tableName ?? label}, dbType=${data.dbType ?? "relational"}, cols=[${colStr}]${idxStr ? `, indexes=[${idxStr}]` : ", indexes=[]"}`,
       );
     } else if (type === "db_ref") {
       lines.push(`  tableRef=${data.tableRef ?? "none"}, dbId=${data.databaseId ?? "none"}`);

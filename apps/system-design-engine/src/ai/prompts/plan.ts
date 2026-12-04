@@ -1,4 +1,54 @@
+import {
+  BETTER_AUTH_TABLE_DEFINITIONS,
+  PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION,
+  PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION,
+} from "@workspace/canvas";
 import { ImplementationPlanState, RequirementsState } from "../state";
+
+function formatPredefinedTableLine(def: {
+  name: string;
+  category?: string;
+  defaultColumns: Array<{
+    name: string;
+    isPrimaryKey?: boolean;
+    isUnique?: boolean;
+    isForeignKey?: boolean;
+    references?: { table: string; column: string };
+  }>;
+  defaultIndexes?: Array<{ name: string; columns: string; isUnique?: boolean }>;
+}): string {
+  const cols = def.defaultColumns
+    .map((c) => {
+      const flags: string[] = [];
+      if (c.isPrimaryKey) flags.push("PK");
+      if (c.isUnique) flags.push("UQ");
+      if (c.isForeignKey && c.references) {
+        flags.push(`FK->${c.references.table}.${c.references.column}`);
+      }
+      return flags.length > 0 ? `${c.name} (${flags.join(", ")})` : c.name;
+    })
+    .join(", ");
+  const idxs = (def.defaultIndexes || [])
+    .map((i) => `${i.name}(${i.columns}${i.isUnique ? ", unique" : ""})`)
+    .join(", ");
+  return `  - \`${def.name}\` [${def.category || "core"}]: ${cols}${idxs ? ` | Indexes: ${idxs}` : ""}`;
+}
+
+function buildPredefinedAuthAndBillingReference(): string {
+  const authLines = BETTER_AUTH_TABLE_DEFINITIONS.map((def) =>
+    formatPredefinedTableLine(def),
+  );
+  const billingLines = [
+    PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION,
+    PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION,
+  ].map((def) => formatPredefinedTableLine(def));
+
+  return `CANONICAL PREDEFINED TABLES (use these EXACT singular table names, columns, FKs, and indexes whenever Auth / Payments apply — NEVER invent \`users\`, \`sessions\`, \`organizations\`, \`org_members\`, \`password_hash\`, \`avatar_url\`, \`2fa_enabled\`, or \`organizations.owner_id\`):
+- BetterAuth v1.6 (core \`user\`, \`session\`, \`account\`, \`verification\` ALWAYS required; \`organization\`, \`member\`, \`invitation\` when orgs enabled; \`team\`, \`teamMember\` when teams enabled; \`jwks\` when \`jwt\`/\`bearer\` enabled [AuthNode default]; \`twoFactor\` when 2FA enabled; \`passkey\` when passkey enabled; \`rateLimit\` if DB-backed rate limit):
+${authLines.join("\n")}
+- Creem Payments (when paid/subscriptions apply, plus \`user.plan\` & \`user.creemCustomerId\`):
+${billingLines.join("\n")}`;
+}
 
 export function buildArchitecturePlanPrompt(params: {
   activePhase: number;
@@ -63,7 +113,7 @@ toward a "textbook" or "impressive" design:
   it out rather than including it for completeness.
 
 FORMAT — this is as important as the content:
-- Target 200-400 words total. Hard cap 500.
+- Target 350-650 words total (hard cap 850) so every table keeps its PK, FKs, and explicit indexes without truncation.
 - Use bullet points. You may use sub-bullets (up to two levels deep) to detail schemas and fields.
 - No "why not X / alternatives considered" discussion, no generic explanations of what a
   pattern or technology is. State the choice, not the reasoning essay behind it.
@@ -72,9 +122,14 @@ FORMAT — this is as important as the content:
 - Name real, specific technologies (e.g. "PostgreSQL", "Kafka"), never vague terms like
   "a suitable database".
 
+${buildPredefinedAuthAndBillingReference()}
+
 CONTENT — cover only what applies, each as terse bullets mapped 1-to-1 to Dezign2App's 3 canvases:
 - **Architecture**: one line naming the pattern (monolith/microservices/event-driven/agentic) and security posture (public/unsecured vs protected/hybrid).
-- **SchemaView (Data Storage & Auth Tables)**: one line per database/redis store — engine + sub-bullets detailing entity tables, PK/FK/indexes (noting BetterAuth v1.6 core/org tables and LangGraph checkpointer tables are auto-provisioned when enabled).
+- **SchemaView (Data Storage & Auth Tables)**: one line per database/redis store — engine + sub-bullets for EVERY table:
+  - Always include **every** applicable predefined BetterAuth v1.6 table (\`user\`, \`session\`, \`account\`, \`verification\`, plus \`organization\`, \`member\`, \`invitation\`, \`team\`, \`teamMember\`, \`jwks\`, \`twoFactor\`, \`passkey\`, \`rateLimit\` as enabled) and Creem billing table (\`subscription\`, \`webhook_event\`, etc.) using their exact singular names and canonical columns above (and point domain FKs to \`user.id\` / \`organization.id\`).
+  - EVERY relational table sub-bullet MUST end with explicit \`| Indexes: ...\` listing unique, FK, and query/sort indexes (e.g. \`| Indexes: idx_messages_channelId(channelId), idx_messages_channel_created(channelId, createdAt)\`). Do NOT omit indexes from any table.
+  - Note LangGraph checkpointer tables if AI persistence is enabled.
 - **GraphView Cluster 1 — WebApp, Pages & Security**:
   - \`webApp\` (WebAppNode, NOT ServiceNode): Next.js v16 frontend app (port 3000), routing/security \`zones\` (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, \`payment-gated\`) + \`protectionMode\` (\`middleware\` or \`server-guard\`) + redirect targets (e.g. \`/login\`).
   - \`webPage\` & Client State: routes per zone (plus zone \`layout\`s), Zustand \`state_store\`, \`browser_storage\`, and interactive page actions.
