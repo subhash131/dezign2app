@@ -732,6 +732,9 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(prompt).toContain("| Indexes:");
     expect(prompt).toContain("idx_account_provider_account");
     expect(prompt).toContain("idx_member_org_user");
+    expect(prompt).toContain("NO implementation code");
+    expect(prompt).toContain("WebPageNode");
+    expect(prompt).toContain("pipelineSteps");
 
     const formatted = formatCanvasState({
       nodes: [

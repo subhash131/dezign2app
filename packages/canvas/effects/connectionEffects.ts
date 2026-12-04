@@ -591,6 +591,64 @@ export function resolveConnectionSideEffects({
       });
     };
 
+    const upsertApiCallActionStep = (
+      stepPatch: Record<string, unknown>,
+      epMethod: string,
+      epRoute: string,
+      epId: string,
+      extraActionPatch?: Record<string, unknown>,
+    ) => {
+      const normRoute = (v: unknown) =>
+        typeof v === "string" ? v.trim().replace(/\/+$/, "") || "/" : "";
+      const normMethod = (v: unknown) =>
+        typeof v === "string" ? v.trim().toUpperCase() : "";
+      const targetNormRoute = normRoute(epRoute);
+      const targetNormMethod = normMethod(epMethod);
+
+      const updatedSections = sections.map((sec) => ({
+        ...sec,
+        actions: (sec.actions || []).map((act) => {
+          if (act.id !== actionId) return act;
+          const prevSteps = (act.actionSteps as Array<Record<string, unknown>> | undefined) || [];
+          const matchIdx = prevSteps.findIndex((s) => {
+            if (s.type !== "api_call") return false;
+            if (s.endpointId === epId || s.targetEndpointId === epId) return true;
+            const sRoute = normRoute(s.route ?? s.url);
+            const sMethod = normMethod(s.method) || "GET";
+            return Boolean(sRoute) && sRoute === targetNormRoute && sMethod === targetNormMethod;
+          });
+          const nextSteps =
+            matchIdx >= 0
+              ? prevSteps.map((s, idx) =>
+                  idx === matchIdx
+                    ? {
+                        ...s,
+                        ...stepPatch,
+                        id: s.id || stepPatch.id,
+                        order: typeof s.order === "number" ? s.order : idx + 1,
+                      }
+                    : s,
+                )
+              : [
+                  ...prevSteps,
+                  {
+                    ...stepPatch,
+                    order: prevSteps.length + 1,
+                  },
+                ];
+          return {
+            ...act,
+            ...(extraActionPatch || {}),
+            actionSteps: nextSteps,
+          };
+        }),
+      }));
+      nodePatches.push({
+        nodeId: sourceNode.id,
+        dataPatch: { sections: updatedSections },
+      });
+    };
+
     if (tType === "service" && effTargetHandle?.startsWith("endpoint-in-")) {
       const epId = effTargetHandle.replace("endpoint-in-", "");
       const ep = endpoints.find((e) => e.id === epId && e.nodeId === targetNode.id);
@@ -598,17 +656,23 @@ export function resolveConnectionSideEffects({
         (targetNode.data?.label as string | undefined) || targetNode.id,
       );
       if (ep) {
-        appendActionStep(
+        upsertApiCallActionStep(
           {
             id: generateCanvasId("astep"),
             type: "api_call",
             name: `${ep.type} ${ep.name}`,
             method: ep.type,
             url: ep.name,
+            route: ep.name,
+            serviceNodeId: targetNode.id,
+            endpointId: ep.id,
             targetNodeId: targetNode.id,
             targetEndpointId: ep.id,
             endpointEnvVarName: publicEnvVarName,
           },
+          ep.type,
+          ep.name,
+          ep.id,
           {
             targetNodeId: targetNode.id,
             targetEndpointId: ep.id,
@@ -782,26 +846,45 @@ export function resolveConnectionSideEffects({
       const opName = dbRefHandle?.replace(/^(?:func-out-|func-)/, "") || "queryRecords";
       const existingSteps =
         (endpoint.pipelineSteps as Array<Record<string, unknown>> | undefined) || [];
-      const hasStep = existingSteps.some(
+      const hasLinkedStep = existingSteps.some(
         (s) => s.type === "db_operation" && s.dbRefNodeId === dbRefNode.id,
       );
-      if (!hasStep) {
-        const dbStep = {
-          id: generateCanvasId("step-db"),
-          name: opName,
-          type: "db_operation",
-          enabled: true,
-          databaseId: dbRefNode.data?.databaseId,
-          tableNodeId: dbRefNode.data?.tableRef,
-          dbRefNodeId: dbRefNode.id,
-          operationId: opName,
-          outputVariable: `${opName}Result`,
-          inputBindings: [],
-        };
-        const returnIdx = existingSteps.findIndex((s) => s.type === "return_response");
+      if (!hasLinkedStep) {
+        const unlinkedMatchIdx = existingSteps.findIndex(
+          (s) =>
+            s.type === "db_operation" &&
+            !s.dbRefNodeId &&
+            ((dbRefNode.data?.tableRef && s.tableNodeId === dbRefNode.data.tableRef) ||
+              s.operationId === opName ||
+              s.name === opName),
+        );
         const nextSteps = [...existingSteps];
-        if (returnIdx >= 0) nextSteps.splice(returnIdx, 0, dbStep);
-        else nextSteps.push(dbStep);
+        if (unlinkedMatchIdx >= 0) {
+          const existingStep = nextSteps[unlinkedMatchIdx]!;
+          nextSteps[unlinkedMatchIdx] = {
+            ...existingStep,
+            databaseId: existingStep.databaseId ?? dbRefNode.data?.databaseId,
+            tableNodeId: existingStep.tableNodeId ?? dbRefNode.data?.tableRef,
+            dbRefNodeId: dbRefNode.id,
+            operationId: existingStep.operationId || opName,
+          };
+        } else {
+          const dbStep = {
+            id: generateCanvasId("step-db"),
+            name: opName,
+            type: "db_operation",
+            enabled: true,
+            databaseId: dbRefNode.data?.databaseId,
+            tableNodeId: dbRefNode.data?.tableRef,
+            dbRefNodeId: dbRefNode.id,
+            operationId: opName,
+            outputVariable: `${opName}Result`,
+            inputBindings: [],
+          };
+          const returnIdx = existingSteps.findIndex((s) => s.type === "return_response");
+          if (returnIdx >= 0) nextSteps.splice(returnIdx, 0, dbStep);
+          else nextSteps.push(dbStep);
+        }
 
         const prevDbIds = (endpoint.databaseNodeIds as string[] | undefined) || [];
         const targetDbId = dbRefNode.data?.databaseId as string | undefined;

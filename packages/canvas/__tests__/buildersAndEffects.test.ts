@@ -867,4 +867,117 @@ describe("@workspace/canvas builders & effects", () => {
     expect(sqliteUser?.columns.find((c) => c.name === "id")?.type).toBe("TEXT");
     expect(sqlitePlan.tableMappings.orgEntityId).toBeUndefined();
   });
+
+  it("enriches existing api_call actionSteps and db_operation pipelineSteps without duplicating on edge connection", () => {
+    const pageNode = {
+      id: "page-orders",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "Orders",
+        route: "/orders",
+        sections: [
+          {
+            id: "sec-1",
+            name: "Create Order Form",
+            actions: [
+              {
+                id: "act-submit",
+                name: "submitOrder",
+                event: "submit",
+                actionSteps: [
+                  { id: "astep-1", order: 1, type: "api_call", method: "POST", route: "/api/orders" },
+                  { id: "astep-2", order: 2, type: "state_mutation", stateTargetKind: "local", stateKey: "orders" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const serviceNode = {
+      id: "srv-orders",
+      type: "service",
+      position: { x: 400, y: 0 },
+      data: { label: "Orders Service", port: "3001" },
+    };
+    const dbRefNode = {
+      id: "dbref-orders",
+      type: "db_ref",
+      position: { x: 800, y: 0 },
+      data: { label: "Order", tableRef: "ent-orders", databaseId: "db-1" },
+    };
+    const endpoints = [
+      {
+        id: "ep-create-order",
+        nodeId: "srv-orders",
+        name: "/api/orders",
+        type: "POST",
+        pipelineSteps: [
+          {
+            id: "step-auth",
+            name: "Verify Session",
+            type: "auth_verify",
+            enabled: true,
+            outputVariable: "session",
+          },
+          {
+            id: "step-db-1",
+            name: "createOrder",
+            type: "db_operation",
+            enabled: true,
+            tableNodeId: "ent-orders",
+            operationId: "createOrder",
+            outputVariable: "createdOrder",
+            inputBindings: [{ argName: "total", source: { kind: "req_body", field: "total" } }],
+          },
+          {
+            id: "step-ret",
+            name: "Return Created Order",
+            type: "return_response",
+            enabled: true,
+            statusCode: 201,
+          },
+        ],
+      },
+    ];
+
+    const pageToService = resolveConnectionSideEffects({
+      nodes: [pageNode, serviceNode],
+      edges: [],
+      endpoints,
+      sourceNode: pageNode,
+      targetNode: serviceNode,
+      sourceHandle: "events-act-submit",
+      targetHandle: "endpoint-in-ep-create-order",
+    });
+    expect(pageToService.valid).toBe(true);
+    const patchedSections = pageToService.nodePatches.find((p) => p.nodeId === "page-orders")?.dataPatch
+      .sections as Array<{ actions: Array<{ actionSteps: Array<Record<string, unknown>> }> }>;
+    const updatedActionSteps = patchedSections[0]!.actions[0]!.actionSteps;
+    expect(updatedActionSteps).toHaveLength(2);
+    expect(updatedActionSteps[0]!.id).toBe("astep-1");
+    expect(updatedActionSteps[0]!.endpointId).toBe("ep-create-order");
+    expect(updatedActionSteps[0]!.serviceNodeId).toBe("srv-orders");
+    expect(updatedActionSteps[1]!.type).toBe("state_mutation");
+
+    const dbToService = resolveConnectionSideEffects({
+      nodes: [dbRefNode, serviceNode],
+      edges: [],
+      endpoints,
+      sourceNode: dbRefNode,
+      targetNode: serviceNode,
+      sourceHandle: "func-out-createOrder",
+      targetHandle: "endpoint-in-ep-create-order",
+    });
+    expect(dbToService.valid).toBe(true);
+    const patchedPipeline = dbToService.endpointPatches[0]?.patch.pipelineSteps as Array<
+      Record<string, unknown>
+    >;
+    expect(patchedPipeline).toHaveLength(3);
+    expect(patchedPipeline[1]!.id).toBe("step-db-1");
+    expect(patchedPipeline[1]!.dbRefNodeId).toBe("dbref-orders");
+    expect(patchedPipeline[1]!.databaseId).toBe("db-1");
+    expect(patchedPipeline[1]!.outputVariable).toBe("createdOrder");
+  });
 });

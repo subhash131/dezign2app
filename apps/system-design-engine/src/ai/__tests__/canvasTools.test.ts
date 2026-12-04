@@ -804,4 +804,164 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(mismatchBundleRes.ok).toBe(false);
     expect(mismatchBundleRes.error).toBe("node_type_mismatch");
   });
+
+  it("persists declarative WebPageNode events/actionSteps and ServiceNode pipelineSteps without code and wires cleanly without duplicates", async () => {
+    const dbRes = parseToolResult(
+      await upsertDatabaseAndEntityTool.invoke(
+        {
+          dbEngine: "postgres",
+          entities: [
+            {
+              label: "Task",
+              tableName: "tasks",
+              columns: [
+                { name: "id", type: "uuid", isPrimaryKey: true, isNotNull: true },
+                { name: "title", type: "text", isNotNull: true },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const taskEntityId = String((dbRes.entities as Array<{ id: string }>)[0]!.id);
+
+    const bundleRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Tasks App",
+          securityPosture: "public",
+          pages: [{ route: "/tasks", label: "Tasks", accessType: "public" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const tasksPageId = String(
+      (bundleRes.pages as Array<{ nodeId: string; route: string }>).find((p) => p.route === "/tasks")!.nodeId,
+    );
+
+    const secRes = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: tasksPageId,
+          name: "Task Creator",
+          stateObjects: [
+            { name: "title", type: "string", defaultValue: "" },
+            { name: "tasks", type: "Task[]", isArray: true },
+          ],
+          actions: [
+            {
+              name: "createTask",
+              event: "submit",
+              actionSteps: [
+                {
+                  type: "api_call",
+                  method: "POST",
+                  route: "/api/tasks",
+                  requestBindings: [
+                    { slot: "body", targetField: "title", source: { kind: "state_var", stateKey: "title" } },
+                  ],
+                },
+                {
+                  type: "state_mutation",
+                  stateTargetKind: "local",
+                  stateKey: "tasks",
+                  stateUpdateType: "append",
+                },
+                {
+                  type: "notification",
+                  notifyType: "toast",
+                  notifyLevel: "success",
+                  notifyMessage: "Task created",
+                },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(secRes.ok).toBe(true);
+    const actionId = String((secRes.actions as Array<{ id: string }>)[0]!.id);
+
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke({ label: "Tasks Service", techStack: "express" }, RUN_CONFIG),
+    );
+    const serviceId = String(svcRes.nodeId);
+
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "POST",
+          route: "/api/tasks",
+          requestBodyFields: [{ name: "title", type: "string", required: true }],
+          responseBodyFields: [{ name: "id", type: "string" }, { name: "title", type: "string" }],
+          pipelineSteps: [
+            {
+              name: "createTaskRecord",
+              type: "db_operation",
+              tableNodeId: taskEntityId,
+              operationId: "createTask",
+              outputVariable: "createdTask",
+              inputBindings: [{ argName: "title", source: { kind: "req_body", field: "title" } }],
+            },
+            {
+              name: "returnCreated",
+              type: "return_response",
+              statusCode: 201,
+              inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "createTaskRecord" } }],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(epRes.ok).toBe(true);
+    const endpointId = String(epRes.endpointId);
+
+    // Wire WebPage action -> Service endpoint and db_ref -> Service endpoint
+    const pageWire = parseToolResult(
+      await connectGraphNodesTool.invoke(
+        {
+          sourceNodeId: tasksPageId,
+          targetNodeId: serviceId,
+          sourceHandle: getWebPageActionOutHandle(actionId),
+          targetHandle: getEndpointInHandle(endpointId),
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(pageWire.ok).toBe(true);
+
+    const dbRefWire = parseToolResult(
+      await upsertDbRefTool.invoke(
+        {
+          entityNodeId: taskEntityId,
+          databaseId: String(dbRes.databaseId),
+          wireToService: { serviceNodeId: serviceId, endpointId, operationName: "createTask" },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dbRefWire.ok).toBe(true);
+
+    const pageSections = (mockStore.nodes.get(tasksPageId)?.data as {
+      sections?: Array<{ name?: string; actions: Array<{ event: string; actionSteps: Array<Record<string, unknown>> }> }>;
+    }).sections!;
+    const creatorSection = pageSections.find((s) => s.name === "Task Creator")!;
+    const createAction = creatorSection.actions[0]!;
+    expect(createAction.event).toBe("submit");
+    expect(createAction.actionSteps).toHaveLength(3);
+    expect(createAction.actionSteps[0]!.order).toBe(1);
+    expect(createAction.actionSteps[0]!.endpointId).toBe(endpointId);
+
+    const epSteps = (mockStore.endpoints.get(`${serviceId}::${endpointId}`)?.pipelineSteps as Array<
+      Record<string, unknown>
+    >)!;
+    expect(epSteps).toHaveLength(2);
+    expect(epSteps[0]!.type).toBe("db_operation");
+    expect(epSteps[0]!.dbRefNodeId).toBe(dbRefWire.nodeId);
+    expect(epSteps[1]!.type).toBe("return_response");
+  });
 });
