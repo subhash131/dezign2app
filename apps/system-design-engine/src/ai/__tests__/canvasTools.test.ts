@@ -122,6 +122,7 @@ import {
   designWebAppAndPagesTool,
   inspectCanvasGraphTool,
   manageWebAppZoneTool,
+  patchNodeDataTool,
   selectToolsForPlanStatus,
   upsertAuthNodeTool,
   upsertDatabaseAndEntityTool,
@@ -803,5 +804,290 @@ describe("system-design-engine modern canvas AI tools", () => {
     );
     expect(mismatchBundleRes.ok).toBe(false);
     expect(mismatchBundleRes.error).toBe("node_type_mismatch");
+  });
+
+  it("persists declarative WebPageNode events/actionSteps and ServiceNode pipelineSteps without code and wires cleanly without duplicates", async () => {
+    const dbRes = parseToolResult(
+      await upsertDatabaseAndEntityTool.invoke(
+        {
+          dbEngine: "postgres",
+          entities: [
+            {
+              label: "Task",
+              tableName: "tasks",
+              columns: [
+                { name: "id", type: "uuid", isPrimaryKey: true, isNotNull: true },
+                { name: "title", type: "text", isNotNull: true },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const taskEntityId = String((dbRes.entities as Array<{ id: string }>)[0]!.id);
+
+    const bundleRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Tasks App",
+          securityPosture: "public",
+          pages: [{ route: "/tasks", label: "Tasks", accessType: "public" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const tasksPageId = String(
+      (bundleRes.pages as Array<{ nodeId: string; route: string }>).find((p) => p.route === "/tasks")!.nodeId,
+    );
+
+    const secRes = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: tasksPageId,
+          name: "Task Creator",
+          stateObjects: [
+            { name: "title", type: "string", defaultValue: "" },
+            { name: "tasks", type: "Task[]", isArray: true },
+          ],
+          actions: [
+            {
+              name: "createTask",
+              event: "submit",
+              actionSteps: [
+                {
+                  type: "api_call",
+                  method: "POST",
+                  route: "/api/tasks",
+                  requestBindings: [
+                    { slot: "body", targetField: "title", source: { kind: "state_var", stateKey: "title" } },
+                  ],
+                },
+                {
+                  type: "state_mutation",
+                  stateTargetKind: "local",
+                  stateKey: "tasks",
+                  stateUpdateType: "append",
+                },
+                {
+                  type: "notification",
+                  notifyType: "toast",
+                  notifyLevel: "success",
+                  notifyMessage: "Task created",
+                },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(secRes.ok).toBe(true);
+    const actionId = String((secRes.actions as Array<{ id: string }>)[0]!.id);
+
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke({ label: "Tasks Service", techStack: "express" }, RUN_CONFIG),
+    );
+    const serviceId = String(svcRes.nodeId);
+
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "POST",
+          route: "/api/tasks",
+          requestBodyFields: [{ name: "title", type: "string", required: true }],
+          responseBodyFields: [{ name: "id", type: "string" }, { name: "title", type: "string" }],
+          pipelineSteps: [
+            {
+              name: "createTaskRecord",
+              type: "db_operation",
+              tableNodeId: taskEntityId,
+              operationId: "createTask",
+              outputVariable: "createdTask",
+              inputBindings: [{ argName: "title", source: { kind: "req_body", field: "title" } }],
+            },
+            {
+              name: "returnCreated",
+              type: "return_response",
+              statusCode: 201,
+              inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "createTaskRecord" } }],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(epRes.ok).toBe(true);
+    const endpointId = String(epRes.endpointId);
+
+    // Wire WebPage action -> Service endpoint and db_ref -> Service endpoint
+    const pageWire = parseToolResult(
+      await connectGraphNodesTool.invoke(
+        {
+          sourceNodeId: tasksPageId,
+          targetNodeId: serviceId,
+          sourceHandle: getWebPageActionOutHandle(actionId),
+          targetHandle: getEndpointInHandle(endpointId),
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(pageWire.ok).toBe(true);
+
+    const dbRefWire = parseToolResult(
+      await upsertDbRefTool.invoke(
+        {
+          entityNodeId: taskEntityId,
+          databaseId: String(dbRes.databaseId),
+          wireToService: { serviceNodeId: serviceId, endpointId, operationName: "createTask" },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dbRefWire.ok).toBe(true);
+
+    const pageSections = (mockStore.nodes.get(tasksPageId)?.data as {
+      sections?: Array<{ name?: string; actions: Array<{ event: string; actionSteps: Array<Record<string, unknown>> }> }>;
+    }).sections!;
+    const creatorSection = pageSections.find((s) => s.name === "Task Creator")!;
+    const createAction = creatorSection.actions[0]!;
+    expect(createAction.event).toBe("submit");
+    expect(createAction.actionSteps).toHaveLength(3);
+    expect(createAction.actionSteps[0]!.order).toBe(1);
+    expect(createAction.actionSteps[0]!.endpointId).toBe(endpointId);
+
+    const epSteps = (mockStore.endpoints.get(`${serviceId}::${endpointId}`)?.pipelineSteps as Array<
+      Record<string, unknown>
+    >)!;
+    expect(epSteps).toHaveLength(2);
+    expect(epSteps[0]!.type).toBe("db_operation");
+    expect(epSteps[0]!.dbRefNodeId).toBe(dbRefWire.nodeId);
+    expect(epSteps[1]!.type).toBe("return_response");
+  });
+
+  it("enforces fixed read-only schema on canonical BetterAuth entities across auth provisioning, db tools, and patch_node_data", async () => {
+    const authRes = parseToolResult(
+      await configureAuthTool.invoke(
+        {
+          label: "Auth",
+          autoProvisionAuthTables: true,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(authRes.ok).toBe(true);
+
+    const userNode = Array.from(mockStore.nodes.values()).find(
+      (n) => n.type === "entity" && (n.data as { tableName?: string }).tableName === "user",
+    )!;
+    expect(userNode).toBeDefined();
+    expect((userNode.data as { readOnly?: boolean }).readOnly).toBe(true);
+    expect((userNode.data as { systemBadge?: string }).systemBadge).toBe("auth");
+    const canonicalUserColCount = ((userNode.data as { columns?: unknown[] }).columns || []).length;
+
+    // Attempting to overwrite `user` with custom columns via upsert_database_and_entity keeps canonical schema
+    const dbOverwrite = parseToolResult(
+      await upsertDatabaseAndEntityTool.invoke(
+        {
+          dbEngine: "postgres",
+          entities: [
+            {
+              label: "user",
+              tableName: "user",
+              columns: [{ name: "id", type: "TEXT", isPrimaryKey: true }],
+              indexes: [{ name: "idx_bad", columns: "id" }],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dbOverwrite.ok).toBe(true);
+    const userNodeId = String(userNode.nodeId);
+    const afterOverwrite = mockStore.nodes.get(userNodeId)!;
+    expect(((afterOverwrite.data as { columns?: unknown[] }).columns || []).length).toBe(canonicalUserColCount);
+    expect((afterOverwrite.data as { readOnly?: boolean }).readOnly).toBe(true);
+    expect((afterOverwrite.data as { systemBadge?: string }).systemBadge).toBe("auth");
+
+    // Attempting to mutate columns via patch_node_data is rejected
+    const patchRes = parseToolResult(
+      await patchNodeDataTool.invoke(
+        {
+          nodeId: userNodeId,
+          dataPatch: {
+            columns: [{ name: "id", type: "TEXT", isPrimaryKey: true }],
+          },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(patchRes.ok).toBe(false);
+    expect(patchRes.error).toBe("readonly_system_entity");
+  });
+
+  it("auto-provisions and locks canonical LangGraph checkpointer SchemaView tables just like BetterAuth", async () => {
+    const lgRes = parseToolResult(
+      await upsertLangGraphAgentTool.invoke(
+        {
+          label: "Support Agent",
+          provider: "groq",
+          checkpointer: "postgres",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(lgRes.ok).toBe(true);
+    expect(lgRes.checkpointer).toBe("postgres");
+    expect(lgRes.checkpointerNodeId).toBeDefined();
+
+    const entityTables = Array.from(mockStore.nodes.values())
+      .filter((n) => n.type === "entity")
+      .map((n) => (n.data as { tableName?: string }).tableName);
+    expect(entityTables).toEqual(
+      expect.arrayContaining([
+        "checkpoints",
+        "checkpoint_blobs",
+        "checkpoint_writes",
+        "checkpoint_migrations",
+      ]),
+    );
+
+    const checkpointsNode = Array.from(mockStore.nodes.values()).find(
+      (n) => n.type === "entity" && (n.data as { tableName?: string }).tableName === "checkpoints",
+    )!;
+    expect((checkpointsNode.data as { readOnly?: boolean }).readOnly).toBe(true);
+    expect((checkpointsNode.data as { systemBadge?: string }).systemBadge).toBe("langgraph");
+    const canonicalColCount = ((checkpointsNode.data as { columns?: unknown[] }).columns || []).length;
+
+    // Attempting to overwrite `checkpoints` via upsert_database_and_entity keeps canonical schema
+    await upsertDatabaseAndEntityTool.invoke(
+      {
+        dbEngine: "postgres",
+        entities: [
+          {
+            label: "checkpoints",
+            tableName: "checkpoints",
+            columns: [{ name: "id", type: "TEXT", isPrimaryKey: true }],
+          },
+        ],
+      },
+      RUN_CONFIG,
+    );
+    const afterOverwrite = mockStore.nodes.get(String(checkpointsNode.nodeId))!;
+    expect(((afterOverwrite.data as { columns?: unknown[] }).columns || []).length).toBe(canonicalColCount);
+    expect((afterOverwrite.data as { systemBadge?: string }).systemBadge).toBe("langgraph");
+
+    const patchRes = parseToolResult(
+      await patchNodeDataTool.invoke(
+        {
+          nodeId: String(checkpointsNode.nodeId),
+          dataPatch: { columns: [{ name: "id", type: "TEXT", isPrimaryKey: true }] },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(patchRes.ok).toBe(false);
+    expect(patchRes.error).toBe("readonly_system_entity");
   });
 });

@@ -30,6 +30,7 @@ Put scale, user count, latency, concurrency, realtime targets, and security/auth
 - BetterAuth v1.6 providers (one entry per enabled provider): "BetterAuth: Email/Password", "BetterAuth: Google", "BetterAuth: GitHub", "BetterAuth: Magic Link", "BetterAuth: Passkey", "BetterAuth: Two-Factor (2FA)"
 - Zone Guard: "Zone Guard: middleware" OR "Zone Guard: server-guard"
 - Access & Billing: "Role-Based Access (RBAC)", "Organizations / Multi-Tenant", "Paid Subscriptions"
+- AI Agent (when an AI agent / LangGraph workflow is requested): "AI Agent: LangGraph (postgres)" OR "AI Agent: LangGraph (redis)" OR "AI Agent: LangGraph (memory)"
 - Plus any custom latency/concurrency targets, auth redirect notes, or org role rules.
 If the user explicitly says "use defaults" / "you decide" / "default setup", synthesize a clean hybrid protected web app tailored to the app/domain in the conversation (using any proposed routes from the assistant's discovery draft if present, plus BetterAuth \`/login\` + \`/register\` and \`middleware\` protection; only fall back to \`/\`, \`/login\`, \`/dashboard\` if no domain or routes were discussed) and note those choices in "assumptions".
 Keep everything from the existing requirements that is still valid — do not drop items the

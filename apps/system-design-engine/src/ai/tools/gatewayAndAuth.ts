@@ -426,9 +426,10 @@ export const upsertWebPageSectionTool = tool(
 
     const builtActions = (input.actions || []).map((act) => {
       const id = act.id || generateCanvasId("act");
-      const builtSteps = (act.actionSteps || []).map((st) => ({
-        id: generateCanvasId("astep"),
+      const builtSteps = (act.actionSteps || []).map((st, idx) => ({
         ...st,
+        id: typeof st.id === "string" && st.id ? st.id : generateCanvasId("astep"),
+        order: typeof st.order === "number" ? st.order : idx + 1,
       }));
       return {
         id,
@@ -578,7 +579,67 @@ export const upsertWebPageSectionTool = tool(
               .array(
                 z
                   .object({
-                    type: z.string().describe("'api_call' | 'auth' | 'transform' | 'navigation' | 'state_mutation' | 'browser_storage' | 'storage_put'"),
+                    id: z.string().optional(),
+                    order: z.number().optional(),
+                    type: z
+                      .enum([
+                        "api_call",
+                        "auth",
+                        "state_mutation",
+                        "navigation",
+                        "notification",
+                        "reset_form",
+                        "update_query_params",
+                        "transform",
+                        "browser_storage",
+                        "storage_put",
+                        "condition",
+                      ])
+                      .describe("Declarative WebPageNode action step type (no custom_code)"),
+                    name: z.string().optional(),
+                    description: z.string().optional(),
+                    serviceNodeId: z.string().optional(),
+                    endpointId: z.string().optional(),
+                    method: z.string().optional(),
+                    route: z.string().optional(),
+                    requestBindings: z
+                      .array(
+                        z.object({
+                          id: z.string().optional(),
+                          slot: z.enum(["header", "path_param", "query_param", "body"]),
+                          targetField: z.string(),
+                          source: z.object({ kind: z.string() }).passthrough(),
+                        }),
+                      )
+                      .optional(),
+                    stateTargetKind: z.enum(["local", "store"]).optional(),
+                    stateStoreNodeId: z.string().optional(),
+                    stateKey: z.string().optional(),
+                    stateUpdateType: z.string().optional(),
+                    stateValueSource: z.object({ kind: z.string() }).passthrough().optional(),
+                    navType: z.enum(["route", "page"]).optional(),
+                    targetRoute: z.string().optional(),
+                    targetPageId: z.string().optional(),
+                    navCondition: z.enum(["direct", "on_success", "on_error"]).optional(),
+                    notifyType: z.enum(["toast", "alert"]).optional(),
+                    notifyMessage: z.string().optional(),
+                    notifyLevel: z.enum(["success", "error", "info", "warning"]).optional(),
+                    authOperation: z
+                      .enum([
+                        "signOut",
+                        "signInEmail",
+                        "signUpEmail",
+                        "signInSocial",
+                        "setActiveOrg",
+                        "leaveOrg",
+                        "getSession",
+                      ])
+                      .optional(),
+                    authProvider: z.string().optional(),
+                    storageEngine: z.enum(["localStorage", "sessionStorage"]).optional(),
+                    storageOperation: z.enum(["set", "remove", "clear", "toggle", "append"]).optional(),
+                    storageKey: z.string().optional(),
+                    conditionExpr: z.string().optional(),
                   })
                   .passthrough(),
               )
@@ -879,6 +940,8 @@ export async function ensureBetterAuthSchemaTablesOnCanvas(
       dbType: "relational",
       columns: ent.columns,
       indexes: ent.indexes,
+      systemBadge: "auth",
+      readOnly: true,
     });
     await convexUpsertNode(convex, projectId, ent.entityId, "entity", entPos, entData);
     if (!existingNode) {

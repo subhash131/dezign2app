@@ -153,10 +153,10 @@ export const upsertServiceEndpointTool = tool(
       }));
 
     const pipelineSteps = (input.pipelineSteps || []).map((s) => ({
+      ...s,
       id: s.id || generateCanvasId("step"),
       enabled: s.enabled ?? true,
       inputBindings: s.inputBindings || [],
-      ...s,
     }));
 
     const endpointData = {
@@ -238,10 +238,58 @@ export const upsertServiceEndpointTool = tool(
             .object({
               id: z.string().optional(),
               name: z.string(),
-              type: z.string(),
+              type: z
+                .enum([
+                  "auth_verify",
+                  "variable",
+                  "condition",
+                  "try_catch",
+                  "switch",
+                  "parallel",
+                  "loop",
+                  "early_return",
+                  "db_operation",
+                  "redis_operation",
+                  "storage_operation",
+                  "transform",
+                  "payments_operation",
+                  "email_send",
+                  "kafka_publish",
+                  "service_call",
+                  "external_call",
+                  "langgraph_invoke",
+                  "push_to_client",
+                  "return_response",
+                ])
+                .describe("Declarative EndpointConfig pipeline step type (no custom_code)"),
+              description: z.string().optional(),
               enabled: z.boolean().optional(),
               outputVariable: z.string().optional(),
-              inputBindings: z.array(z.any()).optional(),
+              statusCode: z.number().optional(),
+              responseMode: z.string().optional(),
+              databaseId: z.string().optional(),
+              tableNodeId: z.string().optional(),
+              dbRefNodeId: z.string().optional(),
+              operationId: z.string().optional(),
+              authVerifyAuthNodeId: z.string().optional(),
+              authVerifyMode: z.enum(["auto", "jwks", "better_auth_session"]).optional(),
+              authVerifyRequiredRoles: z.array(z.string()).optional(),
+              authVerifyRequiredOrgRoles: z.array(z.string()).optional(),
+              paymentsAction: z.string().optional(),
+              storageNodeId: z.string().optional(),
+              bucketId: z.string().optional(),
+              brokerNodeId: z.string().optional(),
+              messagingResourceId: z.string().optional(),
+              clientDeliveryProtocol: z.enum(["SSE", "WEBSOCKET", "WEBRTC", "API_PUSH"]).optional(),
+              clientDeliveryEventName: z.string().optional(),
+              inputBindings: z
+                .array(
+                  z.object({
+                    argName: z.string(),
+                    source: z.object({ kind: z.string() }).passthrough(),
+                  }),
+                )
+                .optional(),
             })
             .passthrough(),
         )

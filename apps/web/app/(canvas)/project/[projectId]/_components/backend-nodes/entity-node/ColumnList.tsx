@@ -20,6 +20,7 @@ export interface ColumnListProps {
   defaultCollapsed?: boolean;
   title?: string;
   badge?: string;
+  readOnly?: boolean;
 }
 
 export const ColumnList = React.memo(({
@@ -31,7 +32,9 @@ export const ColumnList = React.memo(({
   defaultCollapsed = false,
   title,
   badge,
+  readOnly,
 }: ColumnListProps) => {
+  const isReadOnly = Boolean(readOnly || data?.readOnly);
   const parentDbData = useBackendCanvasStore((s) =>
     data.databaseId
       ? s.nodes.find((n) => n.id === data.databaseId)?.data
@@ -77,6 +80,7 @@ export const ColumnList = React.memo(({
   };
 
   const handleAdd = () => {
+    if (isReadOnly) return;
     setIsCollapsed(false);
     const newItems = [...items, { name: "", type: "TEXT" }];
     updateNode(nodeId, { data: syncNodeData(newItems) });
@@ -99,6 +103,7 @@ export const ColumnList = React.memo(({
 
   const handleAddTimestamps = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (isReadOnly) return;
     const toAdd: ColumnItem[] = [];
     if (!hasCreatedAt) toAdd.push({ name: "created_at", type: "TIMESTAMPTZ" });
     if (!hasUpdatedAt) toAdd.push({ name: "updated_at", type: "TIMESTAMPTZ" });
@@ -141,6 +146,7 @@ export const ColumnList = React.memo(({
   };
 
   const handleUpdate = (index: number, changes: Partial<ColumnItem>) => {
+    if (isReadOnly) return;
     let newCols = [...items];
     const oldCol = items[index];
     const oldColName = oldCol?.name?.trim();
@@ -224,6 +230,7 @@ export const ColumnList = React.memo(({
   };
 
   const handleDelete = (index: number) => {
+    if (isReadOnly) return;
     let newCols = [...items];
     const deletedCol = newCols[index];
     newCols.splice(index, 1);
@@ -259,7 +266,7 @@ export const ColumnList = React.memo(({
             </span>
           )}
         </div>
-        {!data?.readOnly && (
+        {!isReadOnly && (
           <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-all">
             {missingTimestamps && (
               <div
@@ -302,6 +309,7 @@ export const ColumnList = React.memo(({
               isVector={isVector}
               nameError={nameError && editingIndex === i}
               setNameError={setNameError}
+              readOnly={isReadOnly}
             />
           ))}
         </div>

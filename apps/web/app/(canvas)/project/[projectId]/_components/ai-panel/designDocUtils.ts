@@ -1,5 +1,14 @@
 import {
   BETTER_AUTH_TABLE_DEFINITIONS,
+  detectLangGraphCheckpointerInText,
+  ensureCanonicalLangGraphSchemaInMarkdown,
+  getBetterAuthTableDefinition,
+  getLangGraphPostgresTableDefinition,
+  getLangGraphRedisSchemaDefinition,
+  isCanonicalBetterAuthEntityName,
+  isCanonicalLangGraphEntityName,
+  LANGGRAPH_POSTGRES_TABLE_DEFINITIONS,
+  LANGGRAPH_REDIS_SCHEMA_DEFINITIONS,
   PAYMENTS_CREDIT_ACCOUNT_TABLE_DEFINITION,
   PAYMENTS_CREDIT_LEDGER_TABLE_DEFINITION,
   PAYMENTS_LICENSE_TABLE_DEFINITION,
@@ -317,6 +326,7 @@ export interface SchemaTableSpec {
   columnsSummary?: string;
   indexes: SchemaIndexSpec[];
   isCanonicalAuthOrBilling: boolean;
+  isCanonicalLangGraph?: boolean;
 }
 
 export interface SchemaStoreGroup {
@@ -327,39 +337,104 @@ export interface SchemaStoreGroup {
   notes: string[];
 }
 
-const CANONICAL_TABLE_DEFINITIONS = [
-  ...BETTER_AUTH_TABLE_DEFINITIONS,
-  PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION,
-  PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION,
-  PAYMENTS_ORDER_TABLE_DEFINITION,
-  PAYMENTS_LICENSE_TABLE_DEFINITION,
-  PAYMENTS_CREDIT_ACCOUNT_TABLE_DEFINITION,
-  PAYMENTS_CREDIT_LEDGER_TABLE_DEFINITION,
+type CanonicalLookupKind = "auth" | "billing" | "langgraph";
+
+const CANONICAL_TABLE_ENTRIES: Array<{
+  name: string;
+  kind: CanonicalLookupKind;
+  category: string;
+  description: string;
+  columns: SchemaColumnSpec[];
+}> = [
+  ...BETTER_AUTH_TABLE_DEFINITIONS.map((def) => ({
+    name: def.name,
+    kind: "auth" as const,
+    category: def.category,
+    description: def.description,
+    columns: def.defaultColumns.map((c) => ({
+      name: c.name,
+      type: c.type,
+      isPrimaryKey: Boolean(c.isPrimaryKey),
+      isForeignKey: Boolean(c.isForeignKey || c.references),
+      isUnique: Boolean(c.isUnique),
+      references: c.references
+        ? `${c.references.table}.${c.references.column}`
+        : undefined,
+    })),
+  })),
+  ...[
+    PAYMENTS_SUBSCRIPTION_TABLE_DEFINITION,
+    PAYMENTS_WEBHOOK_EVENT_TABLE_DEFINITION,
+    PAYMENTS_ORDER_TABLE_DEFINITION,
+    PAYMENTS_LICENSE_TABLE_DEFINITION,
+    PAYMENTS_CREDIT_ACCOUNT_TABLE_DEFINITION,
+    PAYMENTS_CREDIT_LEDGER_TABLE_DEFINITION,
+  ].map((def) => ({
+    name: def.name,
+    kind: "billing" as const,
+    category: def.category,
+    description: def.description,
+    columns: def.defaultColumns.map((c) => ({
+      name: c.name,
+      type: c.type,
+      isPrimaryKey: Boolean(c.isPrimaryKey),
+      isForeignKey: Boolean(c.isForeignKey || c.references),
+      isUnique: Boolean(c.isUnique),
+      references: c.references
+        ? `${c.references.table}.${c.references.column}`
+        : undefined,
+    })),
+  })),
+  ...LANGGRAPH_POSTGRES_TABLE_DEFINITIONS.map((def) => ({
+    name: def.name,
+    kind: "langgraph" as const,
+    category: "langgraph",
+    description: def.description,
+    columns: def.columns.map((c) => ({
+      name: c.name,
+      type: c.type,
+      isPrimaryKey: Boolean(c.isPrimaryKey),
+      isForeignKey: Boolean(c.isForeignKey || c.references),
+      isUnique: Boolean(c.isUnique),
+      references: c.references
+        ? `${c.references.table}.${c.references.column}`
+        : undefined,
+    })),
+  })),
+  ...LANGGRAPH_REDIS_SCHEMA_DEFINITIONS.map((def) => ({
+    name: def.name,
+    kind: "langgraph" as const,
+    category: "langgraph",
+    description: `${def.description} (${def.keyTemplate})`,
+    columns: def.columns.map((c) => ({
+      name: c.name,
+      type: c.type,
+      isPrimaryKey: Boolean(c.isPrimaryKey),
+      isForeignKey: Boolean(c.isForeignKey || c.references),
+      isUnique: Boolean(c.isUnique),
+      references: c.references
+        ? `${c.references.table}.${c.references.column}`
+        : undefined,
+    })),
+  })),
 ];
 
 const CANONICAL_TABLE_LOOKUP = new Map<
   string,
   {
+    kind: CanonicalLookupKind;
     category: string;
     description: string;
     columns: SchemaColumnSpec[];
   }
 >(
-  CANONICAL_TABLE_DEFINITIONS.map((def) => [
-    def.name.trim().toLowerCase(),
+  CANONICAL_TABLE_ENTRIES.map((entry) => [
+    entry.name.trim().toLowerCase(),
     {
-      category: def.category,
-      description: def.description,
-      columns: def.defaultColumns.map((c) => ({
-        name: c.name,
-        type: c.type,
-        isPrimaryKey: Boolean(c.isPrimaryKey),
-        isForeignKey: Boolean(c.isForeignKey || c.references),
-        isUnique: Boolean(c.isUnique),
-        references: c.references
-          ? `${c.references.table}.${c.references.column}`
-          : undefined,
-      })),
+      kind: entry.kind,
+      category: entry.category,
+      description: entry.description,
+      columns: entry.columns,
     },
   ]),
 );
@@ -491,6 +566,10 @@ function buildSchemaTableSpec(params: {
     ? parseColumnsSummary(columnsSummary)
     : [];
 
+  const isCanonicalAuthOrBilling =
+    canonical?.kind === "auth" || canonical?.kind === "billing";
+  const isCanonicalLangGraph = canonical?.kind === "langgraph";
+
   if (parsedExplicitCols.length > 0) {
     return {
       name,
@@ -500,7 +579,8 @@ function buildSchemaTableSpec(params: {
       columnsSource: "explicit",
       columnsSummary,
       indexes,
-      isCanonicalAuthOrBilling: Boolean(canonical),
+      isCanonicalAuthOrBilling,
+      isCanonicalLangGraph,
     };
   }
 
@@ -513,7 +593,8 @@ function buildSchemaTableSpec(params: {
       columnsSource: "canonical",
       columnsSummary,
       indexes,
-      isCanonicalAuthOrBilling: true,
+      isCanonicalAuthOrBilling,
+      isCanonicalLangGraph,
     };
   }
 
@@ -525,6 +606,7 @@ function buildSchemaTableSpec(params: {
     columnsSummary,
     indexes,
     isCanonicalAuthOrBilling: false,
+    isCanonicalLangGraph: false,
   };
 }
 
@@ -602,7 +684,11 @@ function parseSchemaTableLine(
   line: string,
   allowSimpleTableWithoutIndexes: boolean,
 ): SchemaTableSpec | null {
-  const withoutBullet = line.trim().replace(/^[-*]\s+/, "").trim();
+  const withoutBullet = line
+    .trim()
+    .replace(/^[-*]\s+/, "")
+    .replace(/^\*\*(`?[a-zA-Z_][a-zA-Z0-9_-]*`?)\*\*/, "$1")
+    .trim();
   if (!withoutBullet) return null;
 
   const hasPipeIndexes = /\s*\|\s*Index(?:es)?:\s*/i.test(withoutBullet);
@@ -765,3 +851,581 @@ export function parseSchemaSection(body: string): SchemaStoreGroup[] {
 
   return groups.filter((g) => g.tables.length > 0 || g.notes.length > 0);
 }
+
+function getLockedAuthTableKey(line: string): string | null {
+  const parsed = parseSchemaTableLine(line, true);
+  if (!parsed) return null;
+  const def = getBetterAuthTableDefinition(parsed.name);
+  return def ? def.name.toLowerCase() : null;
+}
+
+function getLockedLangGraphTableKey(line: string): string | null {
+  const parsed = parseSchemaTableLine(line, true);
+  if (!parsed) return null;
+  const def =
+    getLangGraphRedisSchemaDefinition(parsed.name) ||
+    getLangGraphPostgresTableDefinition(parsed.name, true);
+  return def ? def.name.toLowerCase() : null;
+}
+
+export interface SplitSchemaBodyResult {
+  editableBody: string;
+  lockedAuthBody: string;
+  lockedAuthLines: string[];
+  hadDedicatedAuthHeading: boolean;
+  lockedLangGraphBody: string;
+  lockedLangGraphLines: string[];
+  hadDedicatedLangGraphHeading: boolean;
+}
+
+/**
+ * Splits a SchemaView section body into user-editable lines (App Tables, Billing, Redis)
+ * and fixed BetterAuth / LangGraph checkpointer lines so system schemas cannot be edited in the UI.
+ */
+export function splitSchemaBodyForEditing(body: string): SplitSchemaBodyResult {
+  const rawLines = body.split("\n");
+  const editableLines: string[] = [];
+  const lockedAuthLines: string[] = [];
+  const lockedLangGraphLines: string[] = [];
+  let hadDedicatedAuthHeading = false;
+  let hadDedicatedLangGraphHeading = false;
+
+  // Group lines by subheading so we can tell if an Auth/LangGraph heading only has locked lines
+  interface SubBlock {
+    headingLine?: string;
+    isAuthHeading: boolean;
+    isLangGraphHeading: boolean;
+    lines: string[];
+  }
+  const blocks: SubBlock[] = [];
+  let current: SubBlock = {
+    isAuthHeading: false,
+    isLangGraphHeading: false,
+    lines: [],
+  };
+
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    const isSubheading =
+      /^#{1,4}\s+/.test(trimmed) || /^\*\*[^*]+?\*\*:?\s*$/.test(trimmed);
+    if (isSubheading) {
+      if (current.headingLine !== undefined || current.lines.length > 0) {
+        blocks.push(current);
+      }
+      current = {
+        headingLine: rawLine,
+        isAuthHeading: /auth|betterauth/i.test(trimmed),
+        isLangGraphHeading: /langgraph|checkpointer/i.test(trimmed),
+        lines: [],
+      };
+    } else {
+      current.lines.push(rawLine);
+    }
+  }
+  if (current.headingLine !== undefined || current.lines.length > 0) {
+    blocks.push(current);
+  }
+
+  const lockedAuthPreviewChunks: string[] = [];
+  const lockedLangGraphPreviewChunks: string[] = [];
+
+  for (const block of blocks) {
+    const blockLockedAuth: string[] = [];
+    const blockLockedLangGraph: string[] = [];
+    const blockEditable: string[] = [];
+    for (const line of block.lines) {
+      if (getLockedAuthTableKey(line)) {
+        blockLockedAuth.push(line);
+        lockedAuthLines.push(line);
+      } else if (getLockedLangGraphTableKey(line)) {
+        blockLockedLangGraph.push(line);
+        lockedLangGraphLines.push(line);
+      } else {
+        blockEditable.push(line);
+      }
+    }
+
+    const hasNonEmptyEditable = blockEditable.some((l) => l.trim().length > 0);
+    const hasOnlyAuthLocked =
+      blockLockedAuth.length > 0 &&
+      blockLockedLangGraph.length === 0 &&
+      !hasNonEmptyEditable &&
+      block.isAuthHeading;
+    const hasOnlyLangGraphLocked =
+      blockLockedLangGraph.length > 0 &&
+      blockLockedAuth.length === 0 &&
+      !hasNonEmptyEditable &&
+      block.isLangGraphHeading;
+
+    if (hasOnlyAuthLocked && block.headingLine) {
+      hadDedicatedAuthHeading = true;
+      lockedAuthPreviewChunks.push(block.headingLine, ...blockLockedAuth, "");
+    } else if (hasOnlyLangGraphLocked && block.headingLine) {
+      hadDedicatedLangGraphHeading = true;
+      lockedLangGraphPreviewChunks.push(
+        block.headingLine,
+        ...blockLockedLangGraph,
+        "",
+      );
+    } else {
+      if (block.headingLine) {
+        editableLines.push(block.headingLine);
+      }
+      editableLines.push(...blockEditable);
+      if (blockLockedAuth.length > 0) {
+        if (block.headingLine && block.isAuthHeading) {
+          lockedAuthPreviewChunks.push(block.headingLine, ...blockLockedAuth, "");
+        } else {
+          lockedAuthPreviewChunks.push(...blockLockedAuth);
+        }
+      }
+      if (blockLockedLangGraph.length > 0) {
+        if (block.headingLine && block.isLangGraphHeading) {
+          lockedLangGraphPreviewChunks.push(
+            block.headingLine,
+            ...blockLockedLangGraph,
+            "",
+          );
+        } else {
+          lockedLangGraphPreviewChunks.push(...blockLockedLangGraph);
+        }
+      }
+    }
+  }
+
+  return {
+    editableBody: editableLines.join("\n").replace(/\n{3,}/g, "\n\n").trim(),
+    lockedAuthBody: lockedAuthPreviewChunks
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim(),
+    lockedAuthLines,
+    hadDedicatedAuthHeading,
+    lockedLangGraphBody: lockedLangGraphPreviewChunks
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim(),
+    lockedLangGraphLines,
+    hadDedicatedLangGraphHeading,
+  };
+}
+
+function insertLockedBlockIntoBody(
+  body: string,
+  lockedLines: string[],
+  lockedBlock: string,
+  hadDedicatedHeading: boolean,
+  headingRegex: RegExp,
+  placeBeforeRedis: boolean,
+): string {
+  if (lockedLines.length === 0) return body;
+  const cleanBody = body.trim();
+  if (!cleanBody) return lockedBlock;
+
+  const lines = cleanBody.split("\n");
+  if (!hadDedicatedHeading) {
+    const headingIdx = lines.findIndex((l) => {
+      const t = l.trim();
+      return (
+        (/^#{1,4}\s+/.test(t) || /^\*\*[^*]+?\*\*:?\s*$/.test(t)) &&
+        headingRegex.test(t)
+      );
+    });
+    if (headingIdx >= 0) {
+      const before = lines.slice(0, headingIdx + 1);
+      const after = lines.slice(headingIdx + 1);
+      return [...before, ...lockedLines, ...after]
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    }
+  }
+
+  if (placeBeforeRedis) {
+    const redisHeadingIdx = lines.findIndex((l) => {
+      const t = l.trim();
+      return (
+        (/^#{1,4}\s+/.test(t) || /^\*\*[^*]+?\*\*:?\s*$/.test(t)) &&
+        /redis|upstash|cache/i.test(t)
+      );
+    });
+    if (redisHeadingIdx >= 0) {
+      const before = lines.slice(0, redisHeadingIdx);
+      const after = lines.slice(redisHeadingIdx);
+      return [...before, "", lockedBlock, "", ...after]
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    }
+  }
+
+  return `${cleanBody}\n\n${lockedBlock}`.trim();
+}
+
+/**
+ * Recombines user-edited SchemaView body with locked BetterAuth and LangGraph checkpointer lines,
+ * preserving placement inside their subsections or before Redis.
+ */
+export function mergeSchemaBodyAfterEditing(
+  editableBody: string,
+  splitResult: SplitSchemaBodyResult,
+): string {
+  const {
+    lockedAuthLines,
+    lockedAuthBody,
+    hadDedicatedAuthHeading,
+    lockedLangGraphLines,
+    lockedLangGraphBody,
+    hadDedicatedLangGraphHeading,
+  } = splitResult;
+
+  let merged = editableBody.trim();
+  merged = insertLockedBlockIntoBody(
+    merged,
+    lockedAuthLines,
+    lockedAuthBody,
+    hadDedicatedAuthHeading,
+    /auth|betterauth/i,
+    true,
+  );
+  const isRedisCheckpointer = lockedLangGraphLines.some((l) =>
+    /langgraph_checkpoints/i.test(l),
+  );
+  merged = insertLockedBlockIntoBody(
+    merged,
+    lockedLangGraphLines,
+    lockedLangGraphBody,
+    hadDedicatedLangGraphHeading,
+    isRedisCheckpointer ? /\bredis\b|langgraph|checkpointer/i : /langgraph|checkpointer/i,
+    !isRedisCheckpointer,
+  );
+  return merged;
+}
+
+export function schemaSectionHasLockedAuthTables(body: string): boolean {
+  return body.split("\n").some((line) => Boolean(getLockedAuthTableKey(line)));
+}
+
+export function schemaSectionHasLockedLangGraphTables(body: string): boolean {
+  return body.split("\n").some((line) => Boolean(getLockedLangGraphTableKey(line)));
+}
+
+export function schemaSectionHasLockedSystemTables(body: string): boolean {
+  return (
+    schemaSectionHasLockedAuthTables(body) ||
+    schemaSectionHasLockedLangGraphTables(body)
+  );
+}
+
+interface BaselineLockedEntry {
+  displayName: string;
+  line: string;
+  kind: "auth" | "langgraph";
+}
+
+function collectBaselineLockedEntries(
+  schemaBody: string,
+  includeLangGraph: boolean,
+): Map<string, BaselineLockedEntry> {
+  const entries = new Map<string, BaselineLockedEntry>();
+  for (const line of schemaBody.split("\n")) {
+    const parsed = parseSchemaTableLine(line, true);
+    if (!parsed) continue;
+    const authDef = getBetterAuthTableDefinition(parsed.name);
+    if (authDef && !entries.has(`auth:${authDef.name.toLowerCase()}`)) {
+      entries.set(`auth:${authDef.name.toLowerCase()}`, {
+        displayName: authDef.name,
+        line,
+        kind: "auth",
+      });
+      continue;
+    }
+    if (includeLangGraph) {
+      const lgDef =
+        getLangGraphRedisSchemaDefinition(parsed.name) ||
+        getLangGraphPostgresTableDefinition(parsed.name, true);
+      if (lgDef && !entries.has(`lg:${lgDef.name.toLowerCase()}`)) {
+        entries.set(`lg:${lgDef.name.toLowerCase()}`, {
+          displayName: lgDef.name,
+          line,
+          kind: "langgraph",
+        });
+      }
+    }
+  }
+  return entries;
+}
+
+/**
+ * Ensures canonical BetterAuth and LangGraph checkpointer table lines cannot be altered
+ * or removed when a user edits raw markdown or saves the Design Spec.
+ */
+export function enforceCanonicalSystemSchemaInMarkdown(
+  nextMarkdown: string,
+  baselineMarkdown: string,
+  extraContext?: string,
+): {
+  markdown: string;
+  restoredAuthTables: string[];
+  restoredLangGraphTables: string[];
+  restoredTables: string[];
+} {
+  const ensured = ensureCanonicalLangGraphSchemaInMarkdown(
+    nextMarkdown,
+    extraContext,
+  );
+  const workingMarkdown = ensured.markdown;
+
+  const baselineParsed = parseDesignDoc(baselineMarkdown);
+  const baselineSchemaSec = baselineParsed.sections.find(
+    (s) => s.category === "schema",
+  );
+  if (!baselineSchemaSec) {
+    return {
+      markdown: workingMarkdown,
+      restoredAuthTables: [],
+      restoredLangGraphTables: [],
+      restoredTables: [],
+    };
+  }
+
+  const lgState = detectLangGraphCheckpointerInText(workingMarkdown);
+  const shouldLockLangGraph =
+    lgState.enabled &&
+    (lgState.checkpointer === "postgres" || lgState.checkpointer === "redis");
+  const baselineEntries = collectBaselineLockedEntries(
+    baselineSchemaSec.body,
+    shouldLockLangGraph,
+  );
+  if (baselineEntries.size === 0) {
+    return {
+      markdown: workingMarkdown,
+      restoredAuthTables: [],
+      restoredLangGraphTables: [],
+      restoredTables: [],
+    };
+  }
+
+  const nextParsed = parseDesignDoc(workingMarkdown);
+  const nextSchemaIdx = nextParsed.sections.findIndex((s) => s.category === "schema");
+  const restoredAuthSet = new Set<string>();
+  const restoredLgSet = new Set<string>();
+
+  const recordRestored = (entry: BaselineLockedEntry) => {
+    if (entry.kind === "auth") restoredAuthSet.add(entry.displayName);
+    else restoredLgSet.add(entry.displayName);
+  };
+
+  if (nextSchemaIdx < 0) {
+    const restoredSec = { ...baselineSchemaSec };
+    const nextSections = [...nextParsed.sections];
+    const insertIdx = Math.min(1, nextSections.length);
+    nextSections.splice(insertIdx, 0, restoredSec);
+    for (const entry of baselineEntries.values()) {
+      recordRestored(entry);
+    }
+    const restoredAuthTables = Array.from(restoredAuthSet);
+    const restoredLangGraphTables = Array.from(restoredLgSet);
+    return {
+      markdown: serializeDesignDoc({ ...nextParsed, sections: nextSections }),
+      restoredAuthTables,
+      restoredLangGraphTables,
+      restoredTables: [...restoredAuthTables, ...restoredLangGraphTables],
+    };
+  }
+
+  const nextSchemaSec = nextParsed.sections[nextSchemaIdx]!;
+  const seenKeys = new Set<string>();
+  const updatedBodyLines = nextSchemaSec.body.split("\n").map((line) => {
+    const authKey = getLockedAuthTableKey(line);
+    if (authKey) {
+      const mapKey = `auth:${authKey}`;
+      const baseline = baselineEntries.get(mapKey);
+      if (!baseline) return line;
+      seenKeys.add(mapKey);
+      if (line.trim() !== baseline.line.trim()) {
+        recordRestored(baseline);
+        return baseline.line;
+      }
+      return line;
+    }
+
+    const lgKey = getLockedLangGraphTableKey(line);
+    if (lgKey) {
+      const mapKey = `lg:${lgKey}`;
+      const baseline = baselineEntries.get(mapKey);
+      if (!baseline) return line;
+      seenKeys.add(mapKey);
+      if (line.trim() !== baseline.line.trim()) {
+        recordRestored(baseline);
+        return baseline.line;
+      }
+      return line;
+    }
+
+    return line;
+  });
+
+  const missingAuth: BaselineLockedEntry[] = [];
+  const missingLg: BaselineLockedEntry[] = [];
+  for (const [key, entry] of baselineEntries.entries()) {
+    if (!seenKeys.has(key)) {
+      recordRestored(entry);
+      if (entry.kind === "auth") missingAuth.push(entry);
+      else missingLg.push(entry);
+    }
+  }
+
+  if (restoredAuthSet.size === 0 && restoredLgSet.size === 0) {
+    return {
+      markdown: workingMarkdown,
+      restoredAuthTables: [],
+      restoredLangGraphTables: [],
+      restoredTables: [],
+    };
+  }
+
+  let nextBody = updatedBodyLines.join("\n");
+  if (missingAuth.length > 0) {
+    nextBody = insertLockedBlockIntoBody(
+      nextBody,
+      missingAuth.map((e) => e.line),
+      ["### PostgreSQL — Auth & Billing Tables", ...missingAuth.map((e) => e.line)].join("\n"),
+      false,
+      /auth|betterauth/i,
+      true,
+    );
+  }
+  if (missingLg.length > 0) {
+    const isRedis = missingLg.some((e) => /langgraph_checkpoints/i.test(e.displayName));
+    nextBody = insertLockedBlockIntoBody(
+      nextBody,
+      missingLg.map((e) => e.line),
+      [
+        isRedis
+          ? "### Redis — LangGraph Checkpointer"
+          : "### PostgreSQL — LangGraph Checkpointer Tables",
+        ...missingLg.map((e) => e.line),
+      ].join("\n"),
+      false,
+      isRedis ? /\bredis\b|langgraph|checkpointer/i : /langgraph|checkpointer/i,
+      !isRedis,
+    );
+  }
+
+  const nextSections = nextParsed.sections.map((sec, idx) =>
+    idx === nextSchemaIdx
+      ? {
+          ...sec,
+          body: nextBody.replace(/\n{3,}/g, "\n\n").trim(),
+        }
+      : sec,
+  );
+
+  const restoredAuthTables = Array.from(restoredAuthSet);
+  const restoredLangGraphTables = Array.from(restoredLgSet);
+  return {
+    markdown: serializeDesignDoc({ ...nextParsed, sections: nextSections }),
+    restoredAuthTables,
+    restoredLangGraphTables,
+    restoredTables: [...restoredAuthTables, ...restoredLangGraphTables],
+  };
+}
+
+/**
+ * Ensures canonical BetterAuth table lines from `baselineMarkdown` cannot be altered
+ * or removed when a user edits raw markdown or saves the Design Spec.
+ */
+export function enforceCanonicalAuthSchemaInMarkdown(
+  nextMarkdown: string,
+  baselineMarkdown: string,
+): { markdown: string; restoredTables: string[] } {
+  const baselineParsed = parseDesignDoc(baselineMarkdown);
+  const baselineSchemaSec = baselineParsed.sections.find((s) => s.category === "schema");
+  if (!baselineSchemaSec) {
+    return { markdown: nextMarkdown, restoredTables: [] };
+  }
+
+  const baselineAuthLines = collectBaselineLockedEntries(baselineSchemaSec.body, false);
+  if (baselineAuthLines.size === 0) {
+    return { markdown: nextMarkdown, restoredTables: [] };
+  }
+
+  const nextParsed = parseDesignDoc(nextMarkdown);
+  const nextSchemaIdx = nextParsed.sections.findIndex((s) => s.category === "schema");
+  const restoredSet = new Set<string>();
+
+  if (nextSchemaIdx < 0) {
+    const restoredSec = { ...baselineSchemaSec };
+    const nextSections = [...nextParsed.sections];
+    const insertIdx = Math.min(1, nextSections.length);
+    nextSections.splice(insertIdx, 0, restoredSec);
+    for (const entry of baselineAuthLines.values()) {
+      restoredSet.add(entry.displayName);
+    }
+    return {
+      markdown: serializeDesignDoc({ ...nextParsed, sections: nextSections }),
+      restoredTables: Array.from(restoredSet),
+    };
+  }
+
+  const nextSchemaSec = nextParsed.sections[nextSchemaIdx]!;
+  const seenKeys = new Set<string>();
+  const updatedBodyLines = nextSchemaSec.body.split("\n").map((line) => {
+    const key = getLockedAuthTableKey(line);
+    if (!key) return line;
+    const mapKey = `auth:${key}`;
+    const baseline = baselineAuthLines.get(mapKey);
+    if (!baseline) return line;
+    seenKeys.add(mapKey);
+    if (line.trim() !== baseline.line.trim()) {
+      restoredSet.add(baseline.displayName);
+      return baseline.line;
+    }
+    return line;
+  });
+
+  const missingEntries: BaselineLockedEntry[] = [];
+  for (const [key, entry] of baselineAuthLines.entries()) {
+    if (!seenKeys.has(key)) {
+      missingEntries.push(entry);
+      restoredSet.add(entry.displayName);
+    }
+  }
+
+  if (restoredSet.size === 0) {
+    return { markdown: nextMarkdown, restoredTables: [] };
+  }
+
+  let nextBody = updatedBodyLines.join("\n");
+  if (missingEntries.length > 0) {
+    nextBody = insertLockedBlockIntoBody(
+      nextBody,
+      missingEntries.map((e) => e.line),
+      ["### PostgreSQL — Auth & Billing Tables", ...missingEntries.map((e) => e.line)].join("\n"),
+      false,
+      /auth|betterauth/i,
+      true,
+    );
+  }
+
+  const nextSections = nextParsed.sections.map((sec, idx) =>
+    idx === nextSchemaIdx
+      ? {
+          ...sec,
+          body: nextBody.replace(/\n{3,}/g, "\n\n").trim(),
+        }
+      : sec,
+  );
+
+  return {
+    markdown: serializeDesignDoc({ ...nextParsed, sections: nextSections }),
+    restoredTables: Array.from(restoredSet),
+  };
+}
+
+export {
+  ensureCanonicalLangGraphSchemaInMarkdown,
+  isCanonicalBetterAuthEntityName,
+  isCanonicalLangGraphEntityName,
+};

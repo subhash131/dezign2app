@@ -381,3 +381,49 @@ export const LANGGRAPH_REDIS_SCHEMA_DEFINITIONS: LangGraphRedisSchemaDefinition[
     ],
   },
 ];
+
+function normalizeLangGraphTableKey(name?: string): string {
+  return (name || "").trim().toLowerCase().replace(/[-\s]/g, "_");
+}
+
+/**
+ * Matches a table name against canonical LangGraph PostgreSQL checkpointer definitions
+ * (`checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`).
+ */
+export function getLangGraphPostgresTableDefinition(
+  name?: string,
+  allowLangGraphPrefix = false,
+): LangGraphTableDefinition | undefined {
+  const clean = normalizeLangGraphTableKey(name);
+  if (!clean) return undefined;
+  return LANGGRAPH_POSTGRES_TABLE_DEFINITIONS.find((def) => {
+    const defKey = normalizeLangGraphTableKey(def.name);
+    if (clean === defKey) return true;
+    return allowLangGraphPrefix && clean === `langgraph_${defKey}`;
+  });
+}
+
+/**
+ * Matches a schema name against canonical LangGraph Redis checkpointer definitions
+ * (`langgraph_checkpoints`, `langgraph_checkpoint_writes`, `langgraph_checkpoint_blobs`).
+ */
+export function getLangGraphRedisSchemaDefinition(
+  name?: string,
+): LangGraphRedisSchemaDefinition | undefined {
+  const clean = normalizeLangGraphTableKey(name);
+  if (!clean) return undefined;
+  return LANGGRAPH_REDIS_SCHEMA_DEFINITIONS.find(
+    (def) => normalizeLangGraphTableKey(def.name) === clean,
+  );
+}
+
+/**
+ * Returns true if the given table/schema name is one of LangGraph's fixed canonical checkpointer tables.
+ */
+export function isCanonicalLangGraphEntityName(name?: string): boolean {
+  return Boolean(
+    getLangGraphPostgresTableDefinition(name) ||
+      getLangGraphRedisSchemaDefinition(name),
+  );
+}
+

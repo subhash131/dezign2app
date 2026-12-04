@@ -1,5 +1,6 @@
 import { RunnableConfig } from "@langchain/core/runnables";
 import { AIMessage, SystemMessage } from "@langchain/core/messages";
+import { ensureCanonicalLangGraphSchemaInMarkdown } from "@workspace/canvas";
 import { api } from "@workspace/backend/_generated/api";
 import {
   DEFAULT_PLAN,
@@ -44,9 +45,18 @@ export function createPlanNodes(llm: SupportedChatModel) {
       typeof response.content === "string"
         ? response.content
         : JSON.stringify(response.content ?? "");
-    const cleanContent = rawContent
+    const rawCleanContent = rawContent
       .replace(/<!--\s*(DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC)\s*-->/g, "")
       .trim();
+    const reqContext = [
+      ...req.functional,
+      ...req.nonFunctional,
+      ...req.assumptions,
+    ].join("\n");
+    const { markdown: cleanContent } = ensureCanonicalLangGraphSchemaInMarkdown(
+      rawCleanContent,
+      reqContext,
+    );
     const implementationPlan: ImplementationPlanState = {
       content: cleanContent,
       status: "proposed",

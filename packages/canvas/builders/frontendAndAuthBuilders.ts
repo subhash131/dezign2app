@@ -783,61 +783,6 @@ export interface PlannedBetterAuthForeignKey {
   columnName: string;
 }
 
-type BetterAuthColumn = ReturnType<typeof resolveBetterAuthTableColumns>[number];
-type BetterAuthIndex = { name: string; columns: string; isUnique?: boolean };
-
-function isPlainRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null && !Array.isArray(val);
-}
-
-function readEntityColumns(raw: unknown): BetterAuthColumn[] {
-  if (!Array.isArray(raw)) return [];
-  const out: BetterAuthColumn[] = [];
-  for (const item of raw) {
-    if (!isPlainRecord(item) || typeof item.name !== "string" || typeof item.type !== "string") {
-      continue;
-    }
-    const col: BetterAuthColumn = {
-      name: item.name,
-      type: item.type,
-      ...(typeof item.isPrimaryKey === "boolean" ? { isPrimaryKey: item.isPrimaryKey } : {}),
-      ...(typeof item.isForeignKey === "boolean" ? { isForeignKey: item.isForeignKey } : {}),
-      ...(typeof item.isNotNull === "boolean" ? { isNotNull: item.isNotNull } : {}),
-      ...(typeof item.isUnique === "boolean" ? { isUnique: item.isUnique } : {}),
-      ...(typeof item.defaultValue === "string" ? { defaultValue: item.defaultValue } : {}),
-      ...(typeof item.description === "string" ? { description: item.description } : {}),
-      ...(isPlainRecord(item.references) &&
-      typeof item.references.table === "string" &&
-      typeof item.references.column === "string"
-        ? {
-            references: {
-              table: item.references.table,
-              column: item.references.column,
-            },
-          }
-        : {}),
-    };
-    out.push(col);
-  }
-  return out;
-}
-
-function readEntityIndexes(raw: unknown): BetterAuthIndex[] {
-  if (!Array.isArray(raw)) return [];
-  const out: BetterAuthIndex[] = [];
-  for (const item of raw) {
-    if (!isPlainRecord(item) || typeof item.name !== "string" || typeof item.columns !== "string") {
-      continue;
-    }
-    out.push({
-      name: item.name,
-      columns: item.columns,
-      ...(typeof item.isUnique === "boolean" ? { isUnique: item.isUnique } : {}),
-    });
-  }
-  return out;
-}
-
 /**
  * Canonical BetterAuth SchemaView table, index, and foreign-key planner powered
  * by `BETTER_AUTH_TABLE_DEFINITIONS` and `resolveBetterAuthTableColumns`.
@@ -890,35 +835,17 @@ export function planBetterAuthSchemaTables(input: {
     tableMappings[def.key] = entityId;
 
     const canonicalCols = resolveBetterAuthTableColumns(def.defaultColumns, input.dbEngine);
-    const existingCols = readEntityColumns(match?.data?.columns);
-
-    // Merge canonical columns with any extra user-defined columns on existing entity
-    const mergedCols = [...canonicalCols];
-    for (const col of existingCols) {
-      if (!mergedCols.some((c) => c.name.toLowerCase() === col.name.toLowerCase())) {
-        mergedCols.push(col);
-      }
-    }
-
-    const existingIndexes = readEntityIndexes(match?.data?.indexes);
-    const mergedIndexes = [...existingIndexes];
-    for (const reqIdx of def.defaultIndexes || []) {
-      const exists = mergedIndexes.some(
-        (i) =>
-          i.name.toLowerCase() === reqIdx.name.toLowerCase() ||
-          i.columns.replace(/\s+/g, "").toLowerCase() ===
-            reqIdx.columns.replace(/\s+/g, "").toLowerCase(),
-      );
-      if (!exists) mergedIndexes.push({ ...reqIdx });
-    }
+    // Canonical BetterAuth table schemas are fixed and read-only; do not allow custom column overrides.
+    const fixedCols = [...canonicalCols];
+    const fixedIndexes = (def.defaultIndexes || []).map((idx) => ({ ...idx }));
 
     const planned: PlannedBetterAuthEntity = {
       key: def.key,
       entityId,
       tableName: def.name,
       description: def.description,
-      columns: mergedCols,
-      indexes: mergedIndexes,
+      columns: fixedCols,
+      indexes: fixedIndexes,
       isExisting: Boolean(match),
     };
     entities.push(planned);

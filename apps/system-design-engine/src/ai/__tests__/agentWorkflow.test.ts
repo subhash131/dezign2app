@@ -732,6 +732,9 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(prompt).toContain("| Indexes:");
     expect(prompt).toContain("idx_account_provider_account");
     expect(prompt).toContain("idx_member_org_user");
+    expect(prompt).toContain("NO implementation code");
+    expect(prompt).toContain("WebPageNode");
+    expect(prompt).toContain("pipelineSteps");
 
     const formatted = formatCanvasState({
       nodes: [
@@ -1144,5 +1147,116 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       expect.arrayContaining(["user", "session", "account", "verification", "organization", "member", "invitation"]),
     );
     void convexUpsertNode;
+  });
+
+  it("includes canonical LangGraph checkpointer schema config in design prompt, planAgent output, and Stage 1 schemaBuilder", async () => {
+    const prompt = buildArchitecturePlanPrompt({
+      activePhase: 1,
+      req: {
+        functional: ["[Page /chat | AI Chat | private] Chat with AI Agent powered by LangGraph"],
+        nonFunctional: ["Protected / Hybrid", "AI Agent: LangGraph (postgres)"],
+        assumptions: [],
+        status: "confirmed",
+      },
+      priorPlan: DEFAULT_PLAN,
+      isRevision: false,
+    });
+
+    for (const table of [
+      "`checkpoints`",
+      "`checkpoint_blobs`",
+      "`checkpoint_writes`",
+      "`checkpoint_migrations`",
+      "`langgraph_checkpoints`",
+    ]) {
+      expect(prompt).toContain(table);
+    }
+
+    const upsertedNodes: Array<{ nodeId: string; type: string; data: Record<string, unknown> }> = [];
+    const mockUtils = await import("../utils");
+    vi.spyOn(mockUtils, "convexUpsertNode").mockImplementation(
+      async (_convex, _projectId, nodeId, type, _pos, data) => {
+        upsertedNodes.push({ nodeId, type, data });
+      },
+    );
+    vi.spyOn(mockUtils, "convexUpsertEdge").mockImplementation(async () => {});
+
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: [
+          "## Architecture",
+          "- **Pattern**: Agentic monolith",
+          "",
+          "## SchemaView (Data Storage & Auth Tables)",
+          "### PostgreSQL — App Tables",
+          "- `conversations` (id PK, userId FK->user.id, title) | Indexes: idx_conversations_userId(userId)",
+          "",
+          "## LangGraphStudioView",
+          "- Agent Graph (`SupportAgent`), checkpointer: `postgres`",
+        ].join("\n"),
+      }),
+    );
+
+    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
+    const planRes = await reqNodes.planAgent(
+      makeTestState({
+        messages: [new HumanMessage("Propose the architecture design plan")],
+        requirements: {
+          functional: ["[Page /chat | AI Chat | private] Chat with AI Agent"],
+          nonFunctional: ["Protected / Hybrid", "AI Agent: LangGraph (postgres)"],
+          assumptions: [],
+          status: "confirmed",
+        },
+      }),
+      {},
+    );
+    expect(planRes.implementationPlan?.content).toContain("### PostgreSQL — LangGraph Checkpointer Tables");
+    expect(planRes.implementationPlan?.content).toContain("- **`checkpoints`** [langgraph]");
+    expect(planRes.implementationPlan?.content).toContain("- **`checkpoint_migrations`** [langgraph]");
+
+    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "call_domain",
+            name: "upsert_database_and_entity",
+            args: { dbEngine: "postgres", entities: [{ label: "conversations", columns: [] }] },
+          },
+        ],
+      }),
+    );
+
+    const agentNodes = createAgentNodes(mockLlm);
+    await agentNodes.schemaBuilder(
+      makeTestState({
+        messages: [new HumanMessage("Execute Stage 1")],
+        requirements: {
+          functional: ["[Page /chat | AI Chat | private] Chat with AI Agent"],
+          nonFunctional: ["Protected / Hybrid", "AI Agent: LangGraph (postgres)"],
+          assumptions: [],
+          status: "confirmed",
+        },
+        implementationPlan: {
+          content: planRes.implementationPlan?.content || "",
+          status: "approved",
+        },
+      }),
+      {},
+    );
+
+    const entityTables = upsertedNodes
+      .filter((n) => n.type === "entity")
+      .map((n) => String(n.data.tableName || n.data.label));
+    expect(entityTables).toEqual(
+      expect.arrayContaining([
+        "checkpoints",
+        "checkpoint_blobs",
+        "checkpoint_writes",
+        "checkpoint_migrations",
+      ]),
+    );
   });
 });
