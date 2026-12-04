@@ -179,18 +179,24 @@ canvasAiRouter.post("/", async (req, res) => {
               JSON.stringify({ type: "text", content: chunk.content }) + "\n",
             );
           }
-          if (chunk.tool_calls && chunk.tool_calls.length > 0) {
-            for (const call of chunk.tool_calls) {
-              const name = call.name;
-              if (name === "deliver_response") continue;
-              if (name !== "inspect_canvas_graph") {
-                emittedCanvasMutation = true;
-              }
-              const message = formatToolCallLog(name, call.args);
-              res.write(
-                JSON.stringify({ type: "tool_call", name, message }) + "\n",
-              );
+        } else if (event.event === "on_chat_model_end") {
+          if (nodeName && !STREAMING_TEXT_NODES.has(nodeName)) {
+            continue;
+          }
+          const output = event.data?.output;
+          const toolCalls = Array.isArray(output?.tool_calls)
+            ? output.tool_calls
+            : [];
+          for (const call of toolCalls) {
+            const name = call?.name;
+            if (!name || name === "deliver_response") continue;
+            if (name !== "inspect_canvas_graph") {
+              emittedCanvasMutation = true;
             }
+            const message = formatToolCallLog(name, call.args);
+            res.write(
+              JSON.stringify({ type: "tool_call", name, message }) + "\n",
+            );
           }
         } else if (
           event.event === "on_chain_end" &&

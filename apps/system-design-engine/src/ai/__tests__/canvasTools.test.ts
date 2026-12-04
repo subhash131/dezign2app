@@ -114,6 +114,7 @@ vi.mock("convex/browser", () => {
   return { ConvexHttpClient: MockConvexHttpClient };
 });
 
+import { formatToolCallLog } from "../utils";
 import {
   allTools,
   configureAuthTool,
@@ -673,5 +674,61 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(updatedAuth.redirects?.signUpRedirectNodeId).toBeDefined();
     expect(updatedAuth.redirects?.unauthorizedNodeId).toBeDefined();
     expect(updatedAuth.redirects?.pricingNodeId).toBeDefined();
+  });
+
+  it("formats human-readable summaries for all schema, gateway, and service tool arguments", () => {
+    expect(
+      formatToolCallLog("upsert_database_and_entity", {
+        databaseLabel: "Core DB",
+        dbEngine: "postgres",
+        entities: [{ label: "Users", tableName: "users" }, { label: "Tasks" }],
+      }),
+    ).toBe("Schema DB/Entity: Core DB (Users, Tasks)");
+
+    expect(
+      formatToolCallLog("upsert_database_and_entity", {
+        dbEngine: "postgres",
+        entities: [{ tableName: "orders" }],
+      }),
+    ).toBe("Schema DB/Entity: POSTGRES (orders)");
+
+    expect(formatToolCallLog("upsert_database_and_entity", {})).toBe(
+      "Schema DB/Entity: Database",
+    );
+
+    expect(
+      formatToolCallLog("upsert_redis_instance_and_schema", {
+        instanceLabel: "Session Cache",
+        schemaLabel: "UserSession",
+      }),
+    ).toBe("Schema Redis: UserSession");
+
+    expect(
+      formatToolCallLog("upsert_service_endpoint", {
+        method: "POST",
+        route: "/api/tasks",
+      }),
+    ).toBe("Endpoint: POST /api/tasks");
+
+    expect(
+      formatToolCallLog("upsert_custom_hook", {
+        hookName: "useTaskStream",
+      }),
+    ).toBe("Hook: useTaskStream");
+
+    expect(
+      formatToolCallLog("design_web_app_and_pages", {
+        appName: "TaskFlow",
+        pages: [{ route: "/" }, { route: "/dashboard" }],
+      }),
+    ).toBe("WebApp & Pages: TaskFlow (2 pages)");
+
+    expect(formatToolCallLog("configure_auth", { label: "Auth" })).toBe(
+      "Auth Server: Auth",
+    );
+
+    expect(formatToolCallLog("delete_graph_edge", { edgeId: "edge_1" })).toBe(
+      "Removing edge edge_1",
+    );
   });
 });

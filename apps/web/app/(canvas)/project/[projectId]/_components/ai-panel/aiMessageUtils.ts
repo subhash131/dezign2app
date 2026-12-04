@@ -86,7 +86,10 @@ function classifyToolCategory(toolName: string): ToolCategory {
 }
 
 function cleanToolSummary(toolName: string, rawSuffix: string): string {
-  const cleaned = rawSuffix.replace(/^[\s:—-]+/, "").trim();
+  const cleaned = rawSuffix
+    .replace(/^[\s:—-]+/, "")
+    .replace(/:\s*$/, "")
+    .trim();
   if (cleaned) return cleaned;
   return toolName.replace(/_/g, " ");
 }
@@ -134,6 +137,9 @@ export function parseAssistantMessageSegments(content: string): MessageSegment[]
         summary: cleanToolSummary(toolName, rawSuffix),
         category: classifyToolCategory(toolName),
       });
+    } else if (toolBuffer.length > 0 && line.trim() === "") {
+      // Keep consecutive tool calls separated only by blank lines in one group
+      continue;
     } else {
       flushTools();
       textBuffer.push(line);

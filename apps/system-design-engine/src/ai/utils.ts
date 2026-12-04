@@ -217,10 +217,30 @@ export interface ToolCallLogArgs {
   targetNodeId?: string;
   storeName?: string;
   route?: string;
+  method?: string;
   name?: string;
   edgeId?: string;
   nodeId?: string;
+  endpointId?: string;
   functionName?: string;
+  databaseNodeId?: string;
+  databaseLabel?: string;
+  dbEngine?: string;
+  entities?: Array<{ label?: string; tableName?: string }>;
+  instanceLabel?: string;
+  schemaLabel?: string;
+  appName?: string;
+  pages?: Array<{ route?: string; label?: string }>;
+  zoneId?: string;
+  hookName?: string;
+  storageName?: string;
+  storageEngine?: string;
+  storageProvider?: string;
+  entityNodeId?: string;
+  redisSchemaNodeId?: string;
+  collectionEntityId?: string;
+  targetPageId?: string;
+  topics?: Array<{ name?: string }>;
 }
 
 export function formatToolCallLog(
@@ -231,56 +251,104 @@ export function formatToolCallLog(
   switch (toolName) {
     case "inspect_canvas_graph":
       return "Inspecting live canvas architecture";
-    case "upsert_database_and_entity":
-      return `Schema DB/Entity: ${safeArgs.label || safeArgs.name || ""}`.trim();
-    case "upsert_redis_instance_and_schema":
-      return `Schema Redis: ${safeArgs.label || ""}`.trim();
+    case "upsert_database_and_entity": {
+      const entityNames = Array.isArray(safeArgs.entities)
+        ? safeArgs.entities
+            .map((e) => e?.label || e?.tableName)
+            .filter((v): v is string => Boolean(v))
+        : [];
+      const dbTarget =
+        safeArgs.databaseLabel ||
+        safeArgs.label ||
+        safeArgs.name ||
+        (safeArgs.dbEngine ? safeArgs.dbEngine.toUpperCase() : "") ||
+        safeArgs.databaseNodeId ||
+        "";
+      if (dbTarget && entityNames.length > 0) {
+        return `Schema DB/Entity: ${dbTarget} (${entityNames.join(", ")})`;
+      }
+      if (entityNames.length > 0) {
+        return `Schema DB/Entity: ${entityNames.join(", ")}`;
+      }
+      return `Schema DB/Entity: ${dbTarget || "Database"}`;
+    }
+    case "upsert_redis_instance_and_schema": {
+      const target =
+        safeArgs.schemaLabel ||
+        safeArgs.instanceLabel ||
+        safeArgs.label ||
+        "Redis";
+      return `Schema Redis: ${target}`;
+    }
+    case "design_web_app_and_pages": {
+      const appName = safeArgs.appName || safeArgs.label || "WebApp";
+      const pageCount = Array.isArray(safeArgs.pages) ? safeArgs.pages.length : 0;
+      return pageCount > 0
+        ? `WebApp & Pages: ${appName} (${pageCount} ${pageCount === 1 ? "page" : "pages"})`
+        : `WebApp & Pages: ${appName}`;
+    }
     case "upsert_web_app":
-      return `WebApp: ${safeArgs.label || ""}`.trim();
+      return `WebApp: ${safeArgs.label || safeArgs.nodeId || "WebApp"}`;
     case "manage_web_app_zone":
-      return `WebApp Zone: ${safeArgs.name || safeArgs.label || ""}`.trim();
+      return `WebApp Zone: ${safeArgs.name || safeArgs.zoneId || safeArgs.label || "Zone"}`;
     case "upsert_web_page":
-      return `WebPage: ${safeArgs.label || ""} (${safeArgs.route || ""})`.trim();
+      return `WebPage: ${safeArgs.label || "Page"}${safeArgs.route ? ` (${safeArgs.route})` : ""}`;
     case "upsert_web_page_section":
-      return `Page Section: ${safeArgs.name || safeArgs.label || ""}`.trim();
+      return `Page Section: ${safeArgs.name || safeArgs.label || "Section"}`;
+    case "configure_auth":
     case "upsert_auth_node":
-      return `Auth Server: ${safeArgs.label || "BetterAuth"}`.trim();
+      return `Auth Server: ${safeArgs.label || "BetterAuth"}`;
     case "upsert_payments_node":
-      return `Payments Plugin: ${safeArgs.label || "Creem"}`.trim();
+      return `Payments Plugin: ${safeArgs.label || "Creem"}`;
     case "upsert_email_node":
-      return `Email & Mailbox: ${safeArgs.label || "Resend"}`.trim();
+      return `Email & Mailbox: ${safeArgs.label || "Resend"}`;
     case "upsert_state_store":
-      return `State Store: ${safeArgs.storeName || safeArgs.label || ""}`.trim();
+      return `State Store: ${safeArgs.storeName || safeArgs.label || "State Store"}`;
     case "upsert_browser_storage":
-      return `Browser Storage: ${safeArgs.label || ""}`.trim();
+      return `Browser Storage: ${safeArgs.label || safeArgs.storageName || safeArgs.storageEngine || "Browser Storage"}`;
     case "upsert_custom_hook":
-      return `Hook: ${safeArgs.label || safeArgs.name || ""}`.trim();
+      return `Hook: ${safeArgs.label || safeArgs.hookName || safeArgs.name || "Hook"}`;
     case "upsert_page_ref":
-      return `Page Ref: ${safeArgs.label || ""}`.trim();
+      return `Page Ref: ${safeArgs.label || safeArgs.targetPageId || "Page Ref"}`;
     case "upsert_service":
-      return `Service: ${safeArgs.label || ""}`.trim();
-    case "upsert_service_endpoint":
-      return `Endpoint: ${safeArgs.name || ""}`.trim();
+      return `Service: ${safeArgs.label || safeArgs.nodeId || "Service"}`;
+    case "upsert_service_endpoint": {
+      const endpointLabel =
+        [safeArgs.method, safeArgs.route].filter(Boolean).join(" ") ||
+        safeArgs.name ||
+        safeArgs.endpointId ||
+        "Endpoint";
+      return `Endpoint: ${endpointLabel}`;
+    }
     case "upsert_transformer":
-      return `Transformer: ${safeArgs.functionName || safeArgs.label || ""}`.trim();
+      return `Transformer: ${safeArgs.functionName || safeArgs.label || "Transformer"}`;
     case "upsert_types_node":
-      return `Types: ${safeArgs.label || ""}`.trim();
+      return `Types: ${safeArgs.label || safeArgs.nodeId || "Shared Types"}`;
     case "upsert_db_ref":
-      return `DB Table Ref: ${safeArgs.label || ""}`.trim();
+      return `DB Table Ref: ${safeArgs.label || safeArgs.entityNodeId || "Table Ref"}`;
     case "upsert_redis_cache_ref":
-      return `Redis Cache Ref: ${safeArgs.label || ""}`.trim();
+      return `Redis Cache Ref: ${safeArgs.label || safeArgs.redisSchemaNodeId || "Redis Cache"}`;
     case "upsert_vector_db_ref":
-      return `Vector DB Ref: ${safeArgs.label || ""}`.trim();
+      return `Vector DB Ref: ${safeArgs.label || safeArgs.collectionEntityId || "Vector DB"}`;
     case "upsert_storage_and_op_ref":
-      return `Object Storage: ${safeArgs.label || ""}`.trim();
-    case "upsert_kafka_and_events":
-      return `Kafka / Events: ${safeArgs.label || ""}`.trim();
+      return `Object Storage: ${safeArgs.label || safeArgs.storageProvider || "Storage"}`;
+    case "upsert_kafka_and_events": {
+      const topicNames = Array.isArray(safeArgs.topics)
+        ? safeArgs.topics
+            .map((t) => t?.name)
+            .filter((v): v is string => Boolean(v))
+            .join(", ")
+        : "";
+      return `Kafka / Events: ${safeArgs.label || topicNames || "Kafka"}`;
+    }
     case "upsert_external_api":
-      return `External API: ${safeArgs.label || ""}`.trim();
+      return `External API: ${safeArgs.label || safeArgs.functionName || "External API"}`;
     case "upsert_langgraph_agent":
-      return `LangGraph Agent: ${safeArgs.label || ""}`.trim();
+      return `LangGraph Agent: ${safeArgs.label || "Agent"}`;
     case "connect_graph_nodes":
       return `Wiring ${safeArgs.sourceNodeId || safeArgs.source || ""} -> ${safeArgs.targetNodeId || safeArgs.target || ""}`.trim();
+    case "delete_graph_edge":
+      return `Removing edge ${safeArgs.edgeId || ""}`.trim();
     case "patch_node_data":
       return `Patching node ${safeArgs.nodeId || ""}`.trim();
     case "remove_graph_element":

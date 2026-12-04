@@ -194,6 +194,29 @@ describe("aiMessageUtils", () => {
     });
     expect(isPlanApprovalPrompt(content)).toBe(true);
     expect(isPlanApprovalPrompt("Added PostgreSQL orders table.")).toBe(false);
+
+    // Consecutive tool calls separated by blank lines still group into one block and clean trailing colons
+    const spacedTools = [
+      "*🔧 Tool used: `upsert_database_and_entity`*Schema DB/Entity:",
+      "",
+      "*🔧 Tool used: `upsert_database_and_entity`*Schema DB/Entity: Core DB (users)",
+      "",
+      "*🔧 Tool used: `upsert_types_node`*Types: SharedTypes",
+      "",
+      "Stage 1 Summary",
+    ].join("\n");
+    const spacedSegments = parseAssistantMessageSegments(spacedTools);
+    expect(spacedSegments).toEqual([
+      {
+        kind: "tools",
+        items: [
+          { name: "upsert_database_and_entity", summary: "Schema DB/Entity", category: "data" },
+          { name: "upsert_database_and_entity", summary: "Schema DB/Entity: Core DB (users)", category: "data" },
+          { name: "upsert_types_node", summary: "Types: SharedTypes", category: "state" },
+        ],
+      },
+      { kind: "text", content: "Stage 1 Summary" },
+    ]);
   });
 
   it("identifies discovery questionnaires and confirmed summaries without showing plan approval chips", () => {
