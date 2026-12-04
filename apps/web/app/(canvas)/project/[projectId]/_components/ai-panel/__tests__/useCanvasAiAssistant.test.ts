@@ -679,4 +679,37 @@ describe("designDocUtils", () => {
     expect(remaining).not.toContain("SchemaView");
     expect(remaining).toContain("### GraphView Cluster 1 – WebApp, Pages & Security");
   });
+
+  it("keeps nested bold subheadings like PostgreSQL/Redis and AuthService inside their parent section", () => {
+    const markdown = [
+      "**Architecture**",
+      "- Monolith / Hybrid (BetterAuth v1.6 + server-guard)",
+      "",
+      "**SchemaView (Data Storage & Auth Tables)**",
+      "**PostgreSQL**",
+      "- users (id, email)",
+      "- orgs (id, name)",
+      "**Redis**",
+      "- session cache",
+      "",
+      "**GraphView Clusters 2-4 — Services, Pipelines & Transforms**",
+      "**AuthService**",
+      "- POST /api/auth/login",
+      "**UsersService**",
+      "- GET /api/users/me",
+    ].join("\n");
+
+    const parsed = parseDesignDoc(markdown);
+    expect(parsed.sections).toHaveLength(3);
+    expect(parsed.sections[0]?.title).toBe("Architecture");
+    expect(parsed.sections[1]?.title).toBe("SchemaView (Data Storage & Auth Tables)");
+    expect(parsed.sections[1]?.body).toContain("**PostgreSQL**");
+    expect(parsed.sections[1]?.body).toContain("**Redis**");
+    expect(parsed.sections[1]?.itemCount).toBe(3);
+    expect(parsed.sections[2]?.title).toBe(
+      "GraphView Clusters 2-4 — Services, Pipelines & Transforms",
+    );
+    expect(parsed.sections[2]?.body).toContain("**AuthService**");
+    expect(parsed.sections[2]?.body).toContain("**UsersService**");
+  });
 });

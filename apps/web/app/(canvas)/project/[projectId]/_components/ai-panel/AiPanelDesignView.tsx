@@ -41,6 +41,7 @@ import {
 interface AiPanelDesignViewProps {
   requirements: ProjectRequirementsData;
   plan: ProjectPlanData;
+  hasPendingDesignInChat?: boolean;
   activePhase?: number;
   isSaving: boolean;
   isLoadingChat: boolean;
@@ -51,6 +52,7 @@ interface AiPanelDesignViewProps {
   }) => Promise<boolean>;
   onClearPlan?: () => Promise<boolean>;
   onGoToRequirements: () => void;
+  onGoToChat?: () => void;
   onTriggerChatAction: (prompt: string) => void;
   onRequestRevision: () => void;
   onAutoLayout?: () => void;
@@ -59,12 +61,14 @@ interface AiPanelDesignViewProps {
 export function AiPanelDesignView({
   requirements,
   plan,
+  hasPendingDesignInChat = false,
   activePhase = 1,
   isSaving,
   isLoadingChat,
   onSavePlan,
   onClearPlan,
   onGoToRequirements,
+  onGoToChat,
   onTriggerChatAction,
   onRequestRevision,
   onAutoLayout,
@@ -131,7 +135,7 @@ export function AiPanelDesignView({
       }
       pendingFlushRef.current?.();
       pendingFlushRef.current = null;
-    setHasPendingSave(false);
+      setHasPendingSave(false);
     };
   }, [activePhase]);
 
@@ -166,13 +170,13 @@ export function AiPanelDesignView({
     }
     if (!isDirty) {
       pendingFlushRef.current = null;
-    setHasPendingSave(false);
+      setHasPendingSave(false);
       return;
     }
 
     const flush = () => {
       pendingFlushRef.current = null;
-    setHasPendingSave(false);
+      setHasPendingSave(false);
       persistPlanContent(nextContent);
     };
     pendingFlushRef.current = flush;
@@ -213,8 +217,16 @@ export function AiPanelDesignView({
     });
   };
 
-  const parsedDoc = useMemo(() => parseDesignDoc(draftContent), [draftContent]);
-  const hasPlan = draftContent.trim().length > 0;
+  const isDesignApproved =
+    plan.status !== "none" && plan.status !== "proposed";
+  const isAwaitingChatApproval =
+    plan.status === "proposed" ||
+    (plan.status === "none" && hasPendingDesignInChat);
+  const parsedDoc = useMemo(
+    () => parseDesignDoc(isDesignApproved ? draftContent : ""),
+    [draftContent, isDesignApproved],
+  );
+  const hasPlan = isDesignApproved && draftContent.trim().length > 0;
   const hasConfirmedReq = requirements.status === "confirmed";
   const wiringDone = plan.status === "edges_built";
 
@@ -227,10 +239,10 @@ export function AiPanelDesignView({
     const nextSections = parsedDoc.sections.map((sec) =>
       sec.id === sectionId
         ? {
-            ...sec,
-            title: cleanTitle || sec.title,
-            body: sectionDraftBody.trim(),
-          }
+          ...sec,
+          title: cleanTitle || sec.title,
+          body: sectionDraftBody.trim(),
+        }
         : sec,
     );
     const nextMarkdown = serializeDesignDoc({
@@ -284,6 +296,15 @@ export function AiPanelDesignView({
     disabled: boolean;
     onClick: () => void;
   } | null => {
+    if (isAwaitingChatApproval) {
+      return onGoToChat
+        ? {
+          label: "Review & Approve Design in Chat",
+          disabled: false,
+          onClick: onGoToChat,
+        }
+        : null;
+    }
     if (!hasPlan && !hasConfirmedReq) {
       return {
         label:
@@ -307,24 +328,6 @@ export function AiPanelDesignView({
               ? `Propose the incremental Phase ${activePhase} architecture design plan (updating/extending Databases & Schemas, Auth & Billing, WebApp/WebPages/State, Services, Caching, Storage, Brokers, and AI Agents on top of earlier phases and the live canvas).`
               : `Propose the complete architecture design plan (Databases & Schemas, Auth & Billing, WebApp/WebPages/State, Backend Services/Pipelines, Caching, Storage, Brokers, and AI Agents) based on our specs.`,
           ),
-      };
-    }
-    if (plan.status === "none" || plan.status === "proposed") {
-      return {
-        label: "Approve Design & Build Stage 1 (Schema)",
-        disabled: isSaving || isLoadingChat,
-        onClick: async () => {
-          const ok = await onSavePlan({
-            content: draftContent.trim(),
-            status: "approved",
-            ensureRequirementsConfirmed: true,
-          });
-          if (ok) {
-            onTriggerChatAction(
-              "Approve design and execute Stage 1: build SchemaView databases, entity tables, Redis structures, and shared Types nodes.",
-            );
-          }
-        },
       };
     }
     if (plan.status === "approved") {
@@ -420,104 +423,120 @@ export function AiPanelDesignView({
                 : "Architecture planning doc (DB, services, auth & UI notes for AI to track implementation)."}
             </p>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {isSaving ? (
-              <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                Saving
-              </span>
-            ) : hasPendingSave ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={flushPendingSave}
-                className="h-6 px-2 text-[10px] border-primary/40 bg-primary/10 text-primary hover:bg-primary/20 gap-1 shrink-0"
-                title="Save changes now (auto-saves 1.5s after typing)"
-              >
-                <Check className="w-3 h-3" />
-                Save
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                if (isEditing) {
-                  flushPendingSave();
-                }
-                setConfirmClearPlan(false);
-                setEditingSectionId(null);
-                setIsEditing((prev) => !prev);
-              }}
-              className="h-6 px-2 text-[10px] text-muted-foreground hover:text-sidebar-foreground gap-1 shrink-0"
-              title={isEditing ? "Switch to visual sections view" : "Edit raw Markdown"}
-            >
-              {isEditing ? (
-                <>
-                  <Eye className="w-3 h-3" /> Preview
-                </>
-              ) : (
-                <>
-                  <Edit3 className="w-3 h-3" /> Raw MD
-                </>
-              )}
-            </Button>
-            {onClearPlan &&
-              (hasPlan || plan.status !== "none") &&
-              (confirmClearPlan ? (
-                <div className="flex items-center gap-1 shrink-0">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="destructive"
-                    disabled={isSaving || isLoadingChat}
-                    onClick={async () => {
-                      const ok = await onClearPlan();
-                      if (ok) {
-                        lastSyncedRef.current = "";
-                        lastSubmittedRef.current = null;
-                        setDraftContent("");
-                        setIsEditing(false);
-                        setConfirmClearPlan(false);
-                      }
-                    }}
-                    className="h-6 px-2 text-[10px] gap-1"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    Confirm
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setConfirmClearPlan(false)}
-                    className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground"
-                    title="Cancel"
-                  >
-                    <X className="w-3 h-3" />
-                  </Button>
-                </div>
-              ) : (
+          {!isAwaitingChatApproval && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isSaving ? (
+                <span className="text-[10px] text-muted-foreground flex items-center gap-1">
+                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                  Saving
+                </span>
+              ) : hasPendingSave ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={flushPendingSave}
+                  className="h-6 px-2 text-[10px] border-primary/40 bg-primary/10 text-primary hover:bg-primary/20 gap-1 shrink-0"
+                  title="Save changes now (auto-saves 1.5s after typing)"
+                >
+                  <Check className="w-3 h-3" />
+                  Save
+                </Button>
+              ) : null}
+              {hasPlan && (
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
-                  disabled={isSaving || isLoadingChat}
-                  onClick={() => setConfirmClearPlan(true)}
-                  className="h-6 px-2 text-[10px] text-muted-foreground hover:text-destructive gap-1 shrink-0"
-                  title="Delete architecture design doc"
+                  onClick={() => {
+                    if (isEditing) {
+                      flushPendingSave();
+                    }
+                    setConfirmClearPlan(false);
+                    setEditingSectionId(null);
+                    setIsEditing((prev) => !prev);
+                  }}
+                  className="h-6 px-2 text-[10px] text-muted-foreground hover:text-sidebar-foreground gap-1 shrink-0"
+                  title={isEditing ? "Switch to visual sections view" : "Edit raw Markdown"}
                 >
-                  <Trash2 className="w-3 h-3" />
-                  Delete
+                  {isEditing ? (
+                    <>
+                      <Eye className="w-3 h-3" /> Preview
+                    </>
+                  ) : (
+                    <>
+                      <Edit3 className="w-3 h-3" /> Raw MD
+                    </>
+                  )}
                 </Button>
-              ))}
-          </div>
+              )}
+              {onClearPlan &&
+                hasPlan &&
+                (confirmClearPlan ? (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      disabled={isSaving || isLoadingChat}
+                      onClick={async () => {
+                        const ok = await onClearPlan();
+                        if (ok) {
+                          lastSyncedRef.current = "";
+                          lastSubmittedRef.current = null;
+                          setDraftContent("");
+                          setIsEditing(false);
+                          setConfirmClearPlan(false);
+                        }
+                      }}
+                      className="h-6 px-2 text-[10px] gap-1"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Confirm
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setConfirmClearPlan(false)}
+                      className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground"
+                      title="Cancel"
+                    >
+                      <X className="w-3 h-3" />
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={isSaving || isLoadingChat}
+                    onClick={() => setConfirmClearPlan(true)}
+                    className="h-6 px-2 text-[10px] text-muted-foreground hover:text-destructive gap-1 shrink-0"
+                    title="Delete architecture design doc"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Delete
+                  </Button>
+                ))}
+            </div>
+          )}
         </div>
 
         {/* Design Blueprint Content */}
-        {isEditing ? (
+        {isAwaitingChatApproval ? (
+          <div className="rounded-lg border border-dashed border-primary/35 bg-primary/[0.03] p-4 text-center space-y-2 text-muted-foreground">
+            <Compass className="w-5 h-5 mx-auto text-primary/80" />
+            <p className="text-xs font-medium text-sidebar-foreground">
+              Design proposal awaiting approval
+            </p>
+            <p className="text-[11px] leading-relaxed">
+              Review, edit, and approve the Design Specification card in{" "}
+              <span className="font-medium text-sidebar-foreground">3. AI Assitant</span>{" "}
+              chat. Once approved, the finalized design will appear here.
+            </p>
+          </div>
+        ) : isEditing ? (
           <Textarea
             value={draftContent}
             onChange={(e) => handleDraftContentChange(e.target.value)}
@@ -584,11 +603,10 @@ export function AiPanelDesignView({
                             setSectionDraftBody(sec.body);
                           }
                         }}
-                        className={`p-1 rounded transition-colors cursor-pointer ${
-                          isEditingThis
+                        className={`p-1 rounded transition-colors cursor-pointer ${isEditingThis
                             ? "text-primary bg-primary/10"
                             : "text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar"
-                        }`}
+                          }`}
                         title={`Edit "${sec.title}"`}
                         aria-label={`Edit ${sec.title}`}
                       >
@@ -760,19 +778,6 @@ export function AiPanelDesignView({
             </Button>
           )}
         </div>
-
-        {plan.status === "proposed" && (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            disabled={isLoadingChat}
-            onClick={onRequestRevision}
-            className="h-6 text-[10px] text-muted-foreground hover:text-sidebar-foreground"
-          >
-            Request Revisions in Chat
-          </Button>
-        )}
       </div>
     </div>
   );

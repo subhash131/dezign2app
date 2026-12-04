@@ -49,7 +49,6 @@ export function AiPanelWorkflowBar({
     requirements.nonFunctional.length;
   const isReqDone = requirements.status === "confirmed";
 
-  const isDesignReady = plan.content.trim().length > 0;
   const isDesignApproved =
     plan.status === "approved" ||
     plan.status === "schema_built" ||
@@ -86,9 +85,8 @@ export function AiPanelWorkflowBar({
       id: "design",
       num: "2",
       label: "Design",
-      meta: plan.status === "proposed" ? "Review" : undefined,
       done: isDesignApproved,
-      activeState: isDesignReady && !isDesignApproved,
+      activeState: false,
       icon: isDesignApproved ? (
         <Check className="w-3 h-3 text-emerald-500 shrink-0" />
       ) : (

@@ -249,8 +249,6 @@ restate the requirements back to them.`,
       status: "proposed",
     };
 
-    await persistPlanStatus(state, "proposed", cleanContent);
-
     const markedContent = `<!-- DESIGN_SPEC_CARD -->\n${cleanContent}`;
     return { messages: [new AIMessage(markedContent)], implementationPlan };
   };

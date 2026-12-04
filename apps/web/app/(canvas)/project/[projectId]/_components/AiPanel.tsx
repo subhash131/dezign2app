@@ -16,6 +16,7 @@ import {
   AiPanelDesignView,
   AiPanelHistory,
   AiPanelChatView,
+  isDesignSpecPrompt,
 } from "./ai-panel";
 
 export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
@@ -96,6 +97,13 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     updateChatTitleMutation,
     setView,
   });
+
+  const hasPendingDesignInChat = messages.some(
+    (m) =>
+      m.role === "assistant" &&
+      !m.isStreaming &&
+      isDesignSpecPrompt(m.content),
+  );
 
   const handleSelectWorkflowTab = useCallback(
     (tab: typeof activeTab) => {
@@ -234,12 +242,14 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
           <AiPanelDesignView
             requirements={requirements}
             plan={plan}
+            hasPendingDesignInChat={hasPendingDesignInChat}
             activePhase={activePhase}
             isSaving={isSavingSpecs}
             isLoadingChat={isLoading}
             onSavePlan={savePlan}
             onClearPlan={clearPlan}
             onGoToRequirements={() => setActiveTab("requirements")}
+            onGoToChat={() => setActiveTab("implement")}
             onTriggerChatAction={handleTriggerInBuildChat}
             onRequestRevision={handleRequestRevision}
             onAutoLayout={handleAutoLayout}

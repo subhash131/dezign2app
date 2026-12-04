@@ -232,7 +232,35 @@ canvasAiRouter.post("/", async (req, res) => {
       }
     };
 
-    const initialPlan = existingPlan ?? { content: "", status: "none" as const };
+    const inferPendingDesignFromMessages = (): {
+      content: string;
+      status: "proposed";
+    } | null => {
+      for (let i = messages.length - 1; i >= 0; i--) {
+        const msg = messages[i];
+        if (!msg || msg.role !== "assistant") continue;
+        if (msg.content.includes("<!-- CONFIRMED_DESIGN_SPEC -->")) {
+          return null;
+        }
+        if (msg.content.includes("<!-- DISCOVERY_CARD -->")) {
+          return null;
+        }
+        if (msg.content.includes("<!-- DESIGN_SPEC_CARD -->")) {
+          const clean = msg.content
+            .replace(/<!--\s*(DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC)\s*-->/g, "")
+            .trim();
+          return clean ? { content: clean, status: "proposed" } : null;
+        }
+      }
+      return null;
+    };
+
+    const initialPlan =
+      existingPlan ??
+      inferPendingDesignFromMessages() ?? {
+        content: "",
+        status: "none" as const,
+      };
     // Pause after Stage 1 (`schema_built`) and Stage 2 (`nodes_built`) by default so the user
     // can inspect SchemaView & GraphView nodes before advancing. Auto-chain only when explicitly requested.
     const shouldAutoChainStages =

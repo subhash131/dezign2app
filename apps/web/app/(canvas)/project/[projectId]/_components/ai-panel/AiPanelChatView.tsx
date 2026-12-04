@@ -993,7 +993,7 @@ export function AiPanelChatView({
                     isDisabled={isLoading}
                     isSaving={isSavingSpecs}
                     onOpenDesignTab={
-                      onSelectWorkflowTab
+                      isConfirmedDesignSpec && onSelectWorkflowTab
                         ? () => onSelectWorkflowTab("design")
                         : undefined
                     }
@@ -1015,10 +1015,14 @@ export function AiPanelChatView({
                           content: nextContent,
                         }).catch(console.error);
                       }
-                      if (onSavePlan) {
+                      if (
+                        onSavePlan &&
+                        planStatus !== "none" &&
+                        planStatus !== "proposed"
+                      ) {
                         return onSavePlan({
                           content: clean,
-                          status: planStatus === "none" ? "proposed" : planStatus,
+                          status: planStatus,
                           ensureRequirementsConfirmed: true,
                         });
                       }
@@ -1069,10 +1073,14 @@ export function AiPanelChatView({
                             content: nextContent,
                           }).catch(console.error);
                         }
-                        if (onSavePlan) {
+                        if (
+                          onSavePlan &&
+                          planStatus !== "none" &&
+                          planStatus !== "proposed"
+                        ) {
                           await onSavePlan({
                             content: clean,
-                            status: planStatus === "none" ? "proposed" : planStatus,
+                            status: planStatus,
                             ensureRequirementsConfirmed: true,
                           });
                         }

@@ -82,11 +82,19 @@ export function parseDesignDoc(markdown: string): ParsedDesignDoc {
   }
 
   const lines = trimmed.split("\n");
+  const hasMarkdownHeadings =
+    lines.filter((l) => /^#{1,3}\s+/.test(l.trim())).length >= 2;
+  const isMajorSectionTitle = (title: string): boolean =>
+    /^(architecture|overview|schema\s*view|graph\s*view|messaging|langgraph)/i.test(
+      title.trim(),
+    );
+
   let docTitle: string | undefined;
   const introLines: string[] = [];
   const rawSections: Array<{ title: string; lines: string[] }> = [];
   let activeSection: { title: string; lines: string[] } | null = null;
   let insideTopBulletSection = false;
+  let collectingSubsections = false;
 
   const flushActive = () => {
     if (!activeSection) return;
@@ -108,16 +116,30 @@ export function parseDesignDoc(markdown: string): ParsedDesignDoc {
     }
 
     const headingMatch = trimmedLine.match(/^#{1,3}\s+(.+)$/);
-    const boldHeadingMatch = !headingMatch
-      ? trimmedLine.match(/^\*\*([^*]+?)\*\*:?\s*$/)
-      : null;
+    const isIndented = rawLine.startsWith(" ") || rawLine.startsWith("\t");
+    const boldHeadingMatch =
+      !headingMatch && !hasMarkdownHeadings && !isIndented
+        ? trimmedLine.match(/^\*\*([^*]+?)\*\*:?\s*$/)
+        : null;
     const topBoldBulletMatch =
-      !headingMatch && !boldHeadingMatch && !rawLine.startsWith(" ") && !rawLine.startsWith("\t")
+      !headingMatch && !boldHeadingMatch && !isIndented && !hasMarkdownHeadings
         ? rawLine.match(/^[-*]\s+\*\*([^*]+?)\*\*:?\s*(.*)$/)
         : null;
 
     if (headingMatch || boldHeadingMatch) {
       const headingTitle = (headingMatch?.[1] ?? boldHeadingMatch?.[1] ?? "").trim();
+
+      if (
+        boldHeadingMatch &&
+        activeSection &&
+        !isMajorSectionTitle(headingTitle) &&
+        (collectingSubsections ||
+          activeSection.lines.every((l) => !l.trim()))
+      ) {
+        collectingSubsections = true;
+        activeSection.lines.push(rawLine);
+        continue;
+      }
 
       // If the very first heading has no body before a subsequent heading, treat it as a document title banner.
       let hasImmediateBodyBeforeNextHeading = false;
@@ -127,8 +149,9 @@ export function parseDesignDoc(markdown: string): ParsedDesignDoc {
         if (!nextTrimmed) continue;
         if (
           /^#{1,3}\s+/.test(nextTrimmed) ||
-          /^\*\*[^*]+?\*\*:?\s*$/.test(nextTrimmed) ||
-          /^[-*]\s+\*\*[^*]+?\*\*:?/.test(nextTrimmed)
+          (!hasMarkdownHeadings &&
+            (/^\*\*[^*]+?\*\*:?\s*$/.test(nextTrimmed) ||
+              /^[-*]\s+\*\*[^*]+?\*\*:?/.test(nextTrimmed)))
         ) {
           hasFollowingHeading = true;
           break;
@@ -151,6 +174,7 @@ export function parseDesignDoc(markdown: string): ParsedDesignDoc {
 
       flushActive();
       insideTopBulletSection = false;
+      collectingSubsections = false;
       activeSection = { title: headingTitle, lines: [] };
       continue;
     }
@@ -158,6 +182,7 @@ export function parseDesignDoc(markdown: string): ParsedDesignDoc {
     if (topBoldBulletMatch) {
       flushActive();
       insideTopBulletSection = true;
+      collectingSubsections = false;
       const title = (topBoldBulletMatch[1] ?? "").trim();
       const inlineTail = (topBoldBulletMatch[2] ?? "").trim();
       activeSection = {
