@@ -2,7 +2,11 @@ import { Router, type Router as ExpressRouter } from "express";
 import { HumanMessage, AIMessage } from "@langchain/core/messages";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
-import { createGraph } from "../ai/agent";
+import {
+  createGraph,
+  FALLBACK_TEXT_NODES,
+  STREAMING_TEXT_NODES,
+} from "../ai/agent";
 import { formatToolCallLog, formatCanvasState } from "../ai/utils";
 
 export const canvasAiRouter: ExpressRouter = Router();
@@ -153,16 +157,7 @@ canvasAiRouter.post("/", async (req, res) => {
         if (clientDisconnected) break;
         const nodeName = event.metadata?.langgraph_node;
         if (event.event === "on_chat_model_stream") {
-          if (
-            nodeName &&
-            ![
-              "chatAgent",
-              "canvasAgent",
-              "reflectAgent",
-              "requirementsAgent",
-              "planAgent",
-            ].includes(nodeName)
-          ) {
+          if (nodeName && !STREAMING_TEXT_NODES.has(nodeName)) {
             continue;
           }
 
@@ -200,9 +195,7 @@ canvasAiRouter.post("/", async (req, res) => {
         } else if (
           event.event === "on_chain_end" &&
           nodeName &&
-          ["chatAgent", "requirementsAgent", "planAgent", "reflectAgent"].includes(
-            nodeName,
-          )
+          FALLBACK_TEXT_NODES.has(nodeName)
         ) {
           const outMessages = event.data?.output?.messages;
           const lastOut = Array.isArray(outMessages)

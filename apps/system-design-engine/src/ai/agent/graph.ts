@@ -1,10 +1,13 @@
 import { StateGraph } from "@langchain/langgraph";
 import { GraphAnnotation } from "../state";
-import { createAgentNodes } from "./agentNodes";
-import { createRequirementsAndPlanNodes } from "./requirementsAndPlanNodes";
+import {
+  createAgentNodes,
+  createRequirementsAndPlanNodes,
+} from "./nodes";
 import {
   routeAfterIntent,
   shouldContinue,
+  shouldContinueFrontend,
   afterTools,
   shouldContinueReflect,
 } from "./router";
@@ -25,6 +28,10 @@ export function createGraph() {
     .addNode("approvePlan", reqPlanNodes.approvePlan)
     .addNode("approveSchema", reqPlanNodes.approveSchema)
     .addNode("approveNodes", reqPlanNodes.approveNodes)
+    .addNode("schemaBuilder", agentNodes.schemaBuilder)
+    .addNode("frontendAuthBuilder", agentNodes.frontendAuthBuilder)
+    .addNode("backendBuilder", agentNodes.backendBuilder)
+    .addNode("wiringBuilder", agentNodes.wiringBuilder)
     .addNode("canvasAgent", agentNodes.canvasAgent)
     .addNode("tools", agentNodes.customToolNode)
     .addNode("reflectAgent", agentNodes.reflectAgent)
@@ -36,10 +43,14 @@ export function createGraph() {
     .addEdge("requirementsAgent", "__end__")
     .addEdge("syncRequirements", "planAgent")
     .addEdge("planAgent", "__end__")
-    .addEdge("approvePlan", "canvasAgent")
-    .addEdge("approveSchema", "canvasAgent")
-    .addEdge("approveNodes", "canvasAgent")
+    .addEdge("approvePlan", "schemaBuilder")
+    .addEdge("approveSchema", "frontendAuthBuilder")
+    .addEdge("approveNodes", "wiringBuilder")
 
+    .addConditionalEdges("schemaBuilder", shouldContinue)
+    .addConditionalEdges("frontendAuthBuilder", shouldContinueFrontend)
+    .addConditionalEdges("backendBuilder", shouldContinue)
+    .addConditionalEdges("wiringBuilder", shouldContinue)
     .addConditionalEdges("canvasAgent", shouldContinue)
     .addConditionalEdges("tools", afterTools)
     .addConditionalEdges("reflectAgent", shouldContinueReflect);

@@ -1,4 +1,4 @@
-import { BaseMessage, AIMessage, SystemMessage } from "@langchain/core/messages";
+import { BaseMessage, AIMessage, SystemMessage, isAIMessage } from "@langchain/core/messages";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
@@ -33,6 +33,15 @@ function stripToolLogNoise(raw: BaseMessage["content"]): string {
     )
     .join("\n")
     .trim();
+}
+
+export function getMessageToolCalls(
+  message: BaseMessage | undefined,
+): NonNullable<AIMessage["tool_calls"]> {
+  if (message && isAIMessage(message) && Array.isArray(message.tool_calls)) {
+    return message.tool_calls;
+  }
+  return [];
 }
 
 export const sanitizeMessages = (messages: BaseMessage[]) => {

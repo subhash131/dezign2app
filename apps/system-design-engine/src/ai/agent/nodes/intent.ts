@@ -1,0 +1,282 @@
+import { RunnableConfig } from "@langchain/core/runnables";
+import { BaseMessage, SystemMessage } from "@langchain/core/messages";
+import { api } from "@workspace/backend/_generated/api";
+import {
+  DEFAULT_PLAN,
+  DEFAULT_REQUIREMENTS,
+  GraphAnnotation,
+  RequirementsState,
+} from "../../state";
+import { getConvexClient } from "../../utils";
+import { SupportedChatModel } from "../../llmFactory";
+import { buildIntentIdentifierPrompt } from "../../prompts";
+import { invokeTextOnlyLLM, sanitizeMessages } from "../utils";
+
+async function persistPendingRequirements(
+  state: typeof GraphAnnotation.State,
+  req: Pick<RequirementsState, "functional" | "nonFunctional" | "assumptions">,
+) {
+  if (!state.projectId || !state.convexUrl) return;
+  try {
+    const convex = getConvexClient(state);
+    await convex.mutation(api.requirements.upsert, {
+      projectId: state.projectId,
+      phase: state.phase ?? 1,
+      functional: req.functional,
+      nonFunctional: req.nonFunctional,
+      assumptions: req.assumptions,
+      status: "pending",
+    });
+  } catch {
+    // Non-fatal if persistence fails during intent reset
+  }
+}
+
+export function createIntentIdentifierNode(llm: SupportedChatModel) {
+  const intentIdentifier = async (
+    state: typeof GraphAnnotation.State,
+    config: RunnableConfig,
+  ) => {
+    const lastMessage = state.messages[state.messages.length - 1];
+    if (!lastMessage || lastMessage.type !== "human") return {};
+
+    const conversationContext = sanitizeMessages(state.messages)
+      .slice(-6)
+      .map(
+        (m: BaseMessage) =>
+          `${m.type.toUpperCase()}: ${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}`,
+      )
+      .join("\n\n");
+
+    const existing = state.requirements ?? DEFAULT_REQUIREMENTS;
+    const plan = state.implementationPlan ?? DEFAULT_PLAN;
+    const hasPriorAssistantTurns = state.messages.some((m) => m.type === "ai");
+
+    const intentPrompt = new SystemMessage(
+      buildIntentIdentifierPrompt({
+        hasPriorAssistantTurns,
+        existing,
+        plan,
+        conversationContext,
+      }),
+    );
+
+    const response = await invokeTextOnlyLLM(llm, [intentPrompt], config);
+
+    let intent = "CHAT";
+    let affectsRequirements = false;
+    let readyForRequirementsSync = false;
+    let planDecision: "approve" | "revise" | "not_applicable" = "not_applicable";
+    try {
+      const cleaned = response.content
+        .toString()
+        .replace(/```json|```/g, "")
+        .trim();
+      const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
+      const parsed = JSON.parse(jsonText);
+      intent = parsed.intent ?? "CHAT";
+      affectsRequirements = Boolean(parsed.affectsRequirements);
+      readyForRequirementsSync = Boolean(parsed.readyForRequirementsSync);
+      if (parsed.planDecision === "approve" || parsed.planDecision === "revise") {
+        planDecision = parsed.planDecision;
+      }
+    } catch {
+      intent = response.content.toString().trim();
+    }
+
+    const userText = (
+      typeof lastMessage.content === "string"
+        ? lastMessage.content
+        : JSON.stringify(lastMessage.content)
+    ).trim();
+    const firstLine = (userText.split("\n")[0] ?? userText).trim();
+    const isConfirmedDesignSpecSubmission =
+      /^(Confirmed|Approved) Design Spec:/i.test(userText);
+    const isStageExecutionCommand =
+      /^Approve (design|Schema|Nodes) and (execute|build|complete)/i.test(
+        firstLine,
+      ) || /^Execute Stage [123]:/i.test(firstLine);
+    const isActiveStageExecution =
+      plan.status === "approved" ||
+      plan.status === "schema_approved" ||
+      plan.status === "nodes_approved";
+    const isAwaitingApproval =
+      plan.status === "proposed" ||
+      plan.status === "schema_built" ||
+      plan.status === "nodes_built";
+    const isExplicitApproval =
+      isConfirmedDesignSpecSubmission ||
+      isStageExecutionCommand ||
+      (/^(approve|approved|looks good|lgtm|proceed|go ahead|yes|ok|okay|start build|build it)\b/i.test(
+        firstLine,
+      ) &&
+        !/\b(revise|change|instead|except|but|remove|delete|don't)\b/i.test(
+          firstLine,
+        ));
+
+    const isExplicitStageRevision =
+      isAwaitingApproval && /^Revise current stage:/i.test(firstLine);
+
+    if (isAwaitingApproval && isExplicitApproval) {
+      planDecision = "approve";
+      affectsRequirements = false;
+      if (intent === "CHAT") {
+        intent = "EDIT_SYSTEM";
+      }
+    } else if (isExplicitStageRevision) {
+      planDecision = "revise";
+      affectsRequirements = false;
+      if (intent === "CHAT") {
+        intent = "EDIT_SYSTEM";
+      }
+    }
+
+    const isUiDesignTrigger =
+      /^Propose the (complete|incremental Phase \d+) architecture design plan/i.test(
+        userText,
+      );
+    const hasDummyOrEmptySpecs =
+      existing.functional.length === 0 ||
+      existing.functional.every((f) =>
+        /architecture defined via approved design specification/i.test(f),
+      );
+    const hasExplicitDefaultsCommand =
+      /\b(use defaults|use sensible defaults|you decide|default setup|just build|skip questions)\b/i.test(
+        userText,
+      );
+    const isConfirmedCardSubmission = /^Confirmed Design Input:/i.test(userText);
+    const hasPriorAssistantQuestions = state.messages.some(
+      (m) => m.type === "ai" && typeof m.content === "string" && m.content.includes("?"),
+    );
+    const isCanvasEmpty =
+      !state.canvasStateContext ||
+      /canvas is empty|no backend nodes/i.test(state.canvasStateContext);
+    const isFreshChatBuildStart =
+      !hasPriorAssistantTurns &&
+      !isUiDesignTrigger &&
+      !isConfirmedCardSubmission &&
+      !isConfirmedDesignSpecSubmission &&
+      !isStageExecutionCommand &&
+      !isActiveStageExecution &&
+      !hasExplicitDefaultsCommand &&
+      !(isAwaitingApproval && isExplicitApproval) &&
+      (intent === "CREATE_SYSTEM" ||
+        (intent === "EDIT_SYSTEM" && (isCanvasEmpty || hasDummyOrEmptySpecs)));
+
+    if (isConfirmedCardSubmission) {
+      readyForRequirementsSync = true;
+      affectsRequirements = false;
+      if (intent === "CHAT") {
+        intent = "CREATE_SYSTEM";
+      }
+    } else if (isConfirmedDesignSpecSubmission || isStageExecutionCommand) {
+      readyForRequirementsSync = false;
+      affectsRequirements = false;
+      if (intent === "CHAT") {
+        intent = "EDIT_SYSTEM";
+      }
+    } else if (isFreshChatBuildStart) {
+      readyForRequirementsSync = false;
+    } else if (
+      existing.status !== "confirmed" &&
+      readyForRequirementsSync &&
+      !hasPriorAssistantQuestions &&
+      !hasExplicitDefaultsCommand
+    ) {
+      const mentionsSecurityAndPages =
+        /\b(public|unsecured|protected|private|login|auth|better\s*auth|rbac|org)\b/i.test(
+          userText,
+        ) && userText.length > 60;
+      if (!mentionsSecurityAndPages) {
+        readyForRequirementsSync = false;
+      }
+    }
+
+    const update: Partial<typeof GraphAnnotation.State> = {
+      intent,
+      readyForRequirementsSync,
+      planDecision,
+    };
+
+    if (isConfirmedCardSubmission) {
+      // Re-route through syncRequirements -> planAgent so edited specs update 1. Specs only on user confirm
+      update.requirements = { ...existing, status: "pending" };
+      update.implementationPlan = { ...plan, status: "none" };
+      update.readyForRequirementsSync = true;
+    } else if (isConfirmedDesignSpecSubmission) {
+      const submittedSpec = userText
+        .replace(/^(Confirmed|Approved) Design Spec:\s*/i, "")
+        .trim();
+      if (plan.status === "none" || plan.status === "proposed") {
+        update.planDecision = "approve";
+        update.implementationPlan = {
+          content: submittedSpec || plan.content,
+          status: "proposed",
+        };
+      } else if (submittedSpec) {
+        update.implementationPlan = {
+          ...plan,
+          content: submittedSpec,
+        };
+      }
+    } else if (isFreshChatBuildStart) {
+      // Starting a build in a brand-new chat must pause at the editable Discovery Card,
+      // even if an earlier chat in this project left confirmed specs or a proposed plan in Convex.
+      const keepExistingForIncrementalCanvas =
+        intent === "EDIT_SYSTEM" && !isCanvasEmpty && !hasDummyOrEmptySpecs;
+      const filteredFunctional = existing.functional.filter(
+        (f) => !/architecture defined via approved design specification/i.test(f),
+      );
+      update.requirements = {
+        functional: keepExistingForIncrementalCanvas ? filteredFunctional : [],
+        nonFunctional: keepExistingForIncrementalCanvas ? existing.nonFunctional : [],
+        assumptions: keepExistingForIncrementalCanvas ? existing.assumptions : [],
+        status: "pending",
+      };
+      update.implementationPlan = { content: "", status: "none" };
+      update.readyForRequirementsSync = false;
+      await persistPendingRequirements(state, {
+        functional: filteredFunctional,
+        nonFunctional: existing.nonFunctional,
+        assumptions: existing.assumptions,
+      });
+    } else if (
+      existing.status === "confirmed" &&
+      hasDummyOrEmptySpecs &&
+      !isUiDesignTrigger &&
+      !hasExplicitDefaultsCommand &&
+      !isConfirmedCardSubmission &&
+      !isConfirmedDesignSpecSubmission &&
+      !isStageExecutionCommand &&
+      !isActiveStageExecution &&
+      !(isAwaitingApproval && isExplicitApproval)
+    ) {
+      const resetRequirements = {
+        ...existing,
+        functional: existing.functional.filter(
+          (f) => !/architecture defined via approved design specification/i.test(f),
+        ),
+        status: "pending" as const,
+      };
+      update.requirements = resetRequirements;
+      update.implementationPlan = { content: "", status: "none" };
+      update.readyForRequirementsSync = false;
+      await persistPendingRequirements(state, resetRequirements);
+    } else if (
+      affectsRequirements &&
+      planDecision !== "approve" &&
+      existing.status === "confirmed" &&
+      !isStageExecutionCommand &&
+      !isActiveStageExecution
+    ) {
+      update.requirements = { ...existing, status: "pending" };
+      update.implementationPlan = { ...plan, status: "none" };
+      update.readyForRequirementsSync = hasExplicitDefaultsCommand;
+      await persistPendingRequirements(state, existing);
+    }
+
+    return update;
+  };
+
+  return { intentIdentifier };
+}

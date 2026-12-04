@@ -21,10 +21,17 @@ vi.mock("../utils", async (importOriginal) => {
   };
 });
 
-import { auditCanvasInvariants, createAgentNodes } from "../agent/agentNodes";
-import { createRequirementsAndPlanNodes } from "../agent/requirementsAndPlanNodes";
+import {
+  auditCanvasInvariants,
+  createAgentNodes,
+  createRequirementsAndPlanNodes,
+} from "../agent/nodes";
 import { invokeTextOnlyLLM, sanitizeMessages } from "../agent/utils";
-import { routeAfterIntent } from "../agent/router";
+import {
+  afterTools,
+  routeAfterIntent,
+  shouldContinueFrontend,
+} from "../agent/router";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation } from "../state";
 
 function makeTestState(
@@ -45,6 +52,7 @@ function makeTestState(
     implementationPlan: DEFAULT_PLAN,
     readyForRequirementsSync: false,
     planDecision: "not_applicable",
+    activeBuilder: "",
     ...overrides,
   };
 }
@@ -116,6 +124,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(String(reqRes.messages[0]?.content)).toContain("<!-- DISCOVERY_CARD -->");
     const interviewPrompt = invokedPrompts[1] ?? "";
     expect(interviewPrompt).toContain("Public / Unsecured");
+    expect(interviewPrompt).toContain("scale of the project");
+    expect(interviewPrompt).toContain("functionality of each page");
     expect(interviewPrompt).toContain("BetterAuth (v1.6)");
     expect(interviewPrompt).toContain("Global RBAC");
     expect(interviewPrompt).toContain("Organizations");
@@ -461,9 +471,9 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const stage1Update = await agentNodes.intentIdentifier(stage1ExecState, {});
     expect(stage1Update.requirements).toBeUndefined();
     expect(stage1Update.implementationPlan).toBeUndefined();
-    expect(routeAfterIntent({ ...stage1ExecState, ...stage1Update })).toBe("canvasAgent");
+    expect(routeAfterIntent({ ...stage1ExecState, ...stage1Update })).toBe("schemaBuilder");
 
-    // 4. reflectAgent emits <!-- STAGE_APPROVAL_CARD --> at schema_built, and "Revise current stage:" routes back to canvasAgent
+    // 4. reflectAgent emits <!-- STAGE_APPROVAL_CARD --> at schema_built, and "Revise current stage:" routes back to schemaBuilder
     const reflectRes = await agentNodes.reflectAgent(
       makeTestState({
         messages: [
@@ -497,6 +507,42 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     });
     const reviseStageUpdate = await agentNodes.intentIdentifier(reviseStageState, {});
     expect(reviseStageUpdate.planDecision).toBe("revise");
-    expect(routeAfterIntent({ ...reviseStageState, ...reviseStageUpdate })).toBe("canvasAgent");
+    expect(routeAfterIntent({ ...reviseStageState, ...reviseStageUpdate })).toBe("schemaBuilder");
+
+    // 5. Stage 2 (schema_approved) chains frontendAuthBuilder -> backendBuilder -> reflectAgent
+    const stage2State = makeTestState({
+      intent: "EDIT_SYSTEM",
+      requirements: {
+        functional: ["[Page / | Home | public] Landing"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: {
+        content: "## GraphView",
+        status: "schema_approved",
+      },
+    });
+    expect(routeAfterIntent(stage2State)).toBe("frontendAuthBuilder");
+    expect(
+      shouldContinueFrontend({
+        ...stage2State,
+        messages: [new AIMessage({ content: "", tool_calls: [{ id: "1", name: "configure_auth", args: {} }] })],
+      }),
+    ).toBe("tools");
+    expect(
+      shouldContinueFrontend({
+        ...stage2State,
+        messages: [new AIMessage("Cluster 1 already built")],
+      }),
+    ).toBe("backendBuilder");
+    expect(afterTools({ ...stage2State, activeBuilder: "frontendAuthBuilder" })).toBe("backendBuilder");
+    expect(afterTools({ ...stage2State, activeBuilder: "backendBuilder" })).toBe("reflectAgent");
+    expect(
+      routeAfterIntent({
+        ...stage2State,
+        implementationPlan: { content: "## GraphView", status: "nodes_approved" },
+      }),
+    ).toBe("wiringBuilder");
   });
 });

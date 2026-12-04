@@ -59,6 +59,32 @@ export async function fetchCanvasElements(
   };
 }
 
+export function formatSnapshotCanvasState(
+  snapshot: Awaited<ReturnType<typeof fetchCanvasElements>>,
+): string {
+  return formatCanvasState({
+    nodes: snapshot.rawNodes.map((n) => ({
+      id: n.nodeId,
+      nodeId: n.nodeId,
+      type: n.type,
+      data: n.data,
+      position: n.position,
+    })),
+    edges: snapshot.rawEdges.map((e) => ({
+      id: e.edgeId,
+      edgeId: e.edgeId,
+      source: e.source,
+      target: e.target,
+      type: e.type,
+      sourceHandle: e.sourceHandle,
+      targetHandle: e.targetHandle,
+    })),
+    endpoints: snapshot.endpoints,
+    events: snapshot.events,
+    identityProviders: snapshot.identityProviders,
+  });
+}
+
 export async function convexUpsertNode(
   convex: ConvexHttpClient,
   projectId: string,

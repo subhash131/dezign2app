@@ -60,6 +60,10 @@ export const GraphAnnotation = Annotation.Root({
     reducer: (_, y) => y,
     default: () => "not_applicable",
   }),
+  activeBuilder: Annotation<string>({
+    reducer: (_, y) => y,
+    default: () => "",
+  }),
 });
 
 export const requirementsSchema = z.object({

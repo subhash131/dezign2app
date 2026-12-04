@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
 import { serializeBackendCanvasForAI } from "../serializeCanvasForAI";
 import {
+  buildDiscoveryTemplate,
   CONFIRMED_DESIGN_SPEC_MARKER,
   CONFIRMED_DISCOVERY_MARKER,
   CONFIRMED_STAGE_APPROVAL_MARKER,
   DESIGN_SPEC_CARD_MARKER,
   DISCOVERY_CARD_MARKER,
+  extractPagesBlock,
+  extractScaleLine,
   isConfirmedDesignSpecPrompt,
   isConfirmedDiscoveryPrompt,
   isConfirmedStageApprovalPrompt,
@@ -15,6 +18,7 @@ import {
   isPlanApprovalPrompt,
   isStageApprovalPrompt,
   parseAssistantMessageSegments,
+  parseDiscoveryTemplateState,
   shouldShowPlanActionChips,
   splitStageApprovalContent,
   STAGE_APPROVAL_CARD_MARKER,
@@ -298,6 +302,59 @@ describe("aiMessageUtils", () => {
       summaryContent: "SchemaView built.",
       notes: "Use /home for dashboard",
     });
+  });
+
+  it("builds and parses discovery templates including project scale and per-page functionality slots", () => {
+    const protectedDraft = buildDiscoveryTemplate({
+      posture: "protected",
+      protectionMode: "server-guard",
+      scaleTier: "10k–100k DAU",
+      scaleTraits: ["Realtime Updates (<1s)", "Low Latency (<100ms)"],
+      providers: ["Email/Password", "Google", "GitHub"],
+      globalRbac: true,
+      orgEnabled: true,
+    });
+
+    expect(protectedDraft).toContain("Security: Protected / Hybrid (BetterAuth v1.6, server-guard)");
+    expect(protectedDraft).toContain("Scale: 10k–100k DAU, Realtime Updates (<1s), Low Latency (<100ms)");
+    expect(protectedDraft).toContain("Pages (route | name | functionality):");
+    expect(protectedDraft).toContain("-- /dashboard | Dashboard | <functionality:");
+    expect(protectedDraft).toContain("-- /admin | Admin (role-gated: admin) | <functionality:");
+    expect(protectedDraft).toContain("-- /org | Organization (org-gated: owner, admin, member) | <functionality:");
+    expect(protectedDraft).toContain("-- / | Landing | <functionality:");
+    expect(protectedDraft).toContain("Roles / Org: Global RBAC (user, admin) + Organizations (owner, admin, member)");
+
+    expect(extractScaleLine(protectedDraft)).toBe(
+      "10k–100k DAU, Realtime Updates (<1s), Low Latency (<100ms)",
+    );
+    const pagesBlock = extractPagesBlock(protectedDraft);
+    expect(pagesBlock).toContain("-- /dashboard | Dashboard");
+    expect(pagesBlock).not.toContain("Auth Providers:");
+
+    const parsedState = parseDiscoveryTemplateState(protectedDraft);
+    expect(parsedState).toEqual({
+      posture: "protected",
+      protectionMode: "server-guard",
+      scaleTier: "10k–100k DAU",
+      scaleTraits: ["Realtime Updates (<1s)", "Low Latency (<100ms)"],
+      providers: ["Email/Password", "Google", "GitHub"],
+      globalRbac: true,
+      orgEnabled: true,
+    });
+
+    const publicDraft = buildDiscoveryTemplate({
+      posture: "public",
+      protectionMode: "middleware",
+      scaleTier: "~1k DAU (MVP)",
+      scaleTraits: [],
+      providers: [],
+      globalRbac: false,
+      orgEnabled: false,
+    });
+    expect(publicDraft).toContain("Security: Public / Unsecured (no authentication)");
+    expect(publicDraft).toContain("Scale: ~1k DAU (MVP)");
+    expect(publicDraft).toContain("-- / | Landing | <functionality:");
+    expect(parseDiscoveryTemplateState(publicDraft).posture).toBe("public");
   });
 });
 
@@ -711,5 +768,66 @@ describe("designDocUtils", () => {
     );
     expect(parsed.sections[2]?.body).toContain("**AuthService**");
     expect(parsed.sections[2]?.body).toContain("**UsersService**");
+  });
+
+  it("keeps unindented bullet subheadings like '- **PostgreSQL**' inside SchemaView instead of leaving SchemaView empty", () => {
+    const markdown = [
+      "**Architecture**",
+      "Monolith / Hybrid (public & protected zones, server-guard)",
+      "",
+      "**SchemaView (Data Storage & Auth Tables)**  ",
+      "- **PostgreSQL**  ",
+      "  - `users` (id PK, email, password_hash, created_at)  ",
+      "  - `organizations` (id PK, name, created_at)  ",
+      "  - `org_members` (id PK, user_id FK -> users.id, org_id FK -> organizations.id, role enum('owner','admin','member'), joined_at)  ",
+      "  - `sessions` (id PK, user_id FK, token, expires_at)  ",
+      "  - `payments` (id PK, user_id FK, plan, status, started_at, ended_at)  ",
+      "  - *BetterAuth v1.6* auto-provisioned tables (`auth_users`, `auth_sessions`, `auth_organizations`, etc.)  ",
+      "  - *LangGraph checkpointer* tables auto-provisioned if enabled",
+      "- **Redis**",
+      "  - session cache",
+      "",
+      "**GraphView Cluster 1 — WebApp, Pages & Security**",
+      "- `webApp`: Next.js v16 app",
+    ].join("\n");
+
+    const parsed = parseDesignDoc(markdown);
+    expect(parsed.sections).toHaveLength(3);
+    expect(parsed.sections[0]?.title).toBe("Architecture");
+    expect(parsed.sections[1]?.title).toBe("SchemaView (Data Storage & Auth Tables)");
+    expect(parsed.sections[1]?.body).toContain("- **PostgreSQL**");
+    expect(parsed.sections[1]?.body).toContain("`users` (id PK");
+    expect(parsed.sections[1]?.body).toContain("- **Redis**");
+    expect(parsed.sections[1]?.itemCount).toBe(10);
+    expect(parsed.sections[2]?.title).toBe("GraphView Cluster 1 — WebApp, Pages & Security");
+  });
+
+  it("does not swallow SchemaView as a doc banner and nests deeper ### subheadings under ## sections", () => {
+    const boldOnly = [
+      "**SchemaView (Data Storage & Auth Tables)**",
+      "- **PostgreSQL**",
+      "  - `users` (id PK)",
+    ].join("\n");
+
+    const parsedBold = parseDesignDoc(boldOnly);
+    expect(parsedBold.title).toBeUndefined();
+    expect(parsedBold.sections).toHaveLength(1);
+    expect(parsedBold.sections[0]?.title).toBe("SchemaView (Data Storage & Auth Tables)");
+    expect(parsedBold.sections[0]?.body).toContain("- **PostgreSQL**");
+
+    const markdownHeadings = [
+      "## Architecture",
+      "- Monolith",
+      "",
+      "## SchemaView (Data Storage & Auth Tables)",
+      "### PostgreSQL",
+      "- `users` (id PK)",
+    ].join("\n");
+
+    const parsedMd = parseDesignDoc(markdownHeadings);
+    expect(parsedMd.sections).toHaveLength(2);
+    expect(parsedMd.sections[1]?.title).toBe("SchemaView (Data Storage & Auth Tables)");
+    expect(parsedMd.sections[1]?.body).toContain("### PostgreSQL");
+    expect(parsedMd.sections[1]?.body).toContain("`users` (id PK)");
   });
 });

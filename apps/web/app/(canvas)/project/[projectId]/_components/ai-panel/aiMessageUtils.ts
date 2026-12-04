@@ -1,3 +1,5 @@
+import { SCALE_TIER_CHIPS, SCALE_WORKLOAD_CHIPS } from "./requirementsUtils";
+
 export type MessageSegment =
   | { kind: "text"; content: string }
   | { kind: "tools"; items: ToolActivityItem[] };
@@ -376,4 +378,206 @@ export function shouldShowPlanActionChips(params: {
     );
   }
   return false;
+}
+
+export const AUTH_PROVIDER_OPTIONS = [
+  { id: "emailPassword", label: "Email/Password" },
+  { id: "google", label: "Google" },
+  { id: "github", label: "GitHub" },
+  { id: "magicLink", label: "Magic Link" },
+  { id: "passkey", label: "Passkey" },
+  { id: "twoFactor", label: "Two-Factor (2FA)" },
+] as const;
+
+export interface DiscoveryTemplateOptions {
+  posture: "public" | "protected";
+  protectionMode: "middleware" | "server-guard";
+  scaleTier?: string;
+  scaleTraits?: string[];
+  providers: string[];
+  globalRbac: boolean;
+  orgEnabled: boolean;
+  existingScaleLine?: string;
+  existingPagesBlock?: string;
+}
+
+export function formatDiscoveryScaleLine(
+  scaleTier?: string,
+  scaleTraits: readonly string[] = [],
+): string {
+  const parts: string[] = [];
+  if (scaleTier?.trim()) parts.push(scaleTier.trim());
+  for (const trait of scaleTraits) {
+    const clean = trait.trim();
+    if (clean && !parts.includes(clean)) parts.push(clean);
+  }
+  return parts.join(", ") || SCALE_TIER_CHIPS[0];
+}
+
+export function extractScaleLine(text: string): string | undefined {
+  const match = text.match(/^Scale:\s*(.+)$/im);
+  const value = match?.[1]?.trim();
+  return value || undefined;
+}
+
+export function extractPagesBlock(text: string): string | undefined {
+  const match = text.match(
+    /Pages(?:\s*\([^)]*\))?:\s*\n([\s\S]*?)(?:\n+(?:Scale|Auth Providers|Auth Redirects|Roles \/ Org):|$)/i,
+  );
+  const block = match?.[1]?.replace(/\s+$/g, "");
+  return block?.trim() ? block : undefined;
+}
+
+/**
+ * Builds the editable capability & security discovery specification template,
+ * prompting for project scale and each page's functionality alongside auth/access rules.
+ */
+export function buildDiscoveryTemplate(opts: DiscoveryTemplateOptions): string {
+  const scaleLine =
+    opts.existingScaleLine?.trim() ||
+    formatDiscoveryScaleLine(opts.scaleTier, opts.scaleTraits);
+
+  if (opts.posture === "public") {
+    const pagesBlock =
+      opts.existingPagesBlock ||
+      [
+        "  - public:",
+        "      -- / | Landing | <functionality: e.g. hero overview, features & CTA>",
+        "      -- /not-found | Not Found | 404 fallback page",
+        "      -- (add public pages: -- /route | Name | functionality)",
+      ].join("\n");
+    return [
+      "Security: Public / Unsecured (no authentication)",
+      "",
+      `Scale: ${scaleLine}`,
+      "",
+      "Pages (route | name | functionality):",
+      pagesBlock,
+    ].join("\n");
+  }
+
+  const protectedPagesLines = [
+    "  - private (logged in):",
+    "      -- /dashboard | Dashboard | <functionality: e.g. view KPIs, manage workspace items>",
+    ...(opts.globalRbac
+      ? [
+          "      -- /admin | Admin (role-gated: admin) | <functionality: e.g. manage users, roles & audit logs>",
+        ]
+      : []),
+    ...(opts.orgEnabled
+      ? [
+          "      -- /org | Organization (org-gated: owner, admin, member) | <functionality: e.g. manage members, teams & invites>",
+        ]
+      : []),
+    "      -- (add private pages: -- /route | Name | functionality)",
+    "",
+    "  - public:",
+    "      -- / | Landing | <functionality: e.g. hero overview, features & CTA>",
+    "      -- /not-found | Not Found | 404 fallback page",
+    "      -- /login | Sign In | Sign-in form & auth provider buttons",
+    "      -- /register | Sign Up | Account registration & onboarding redirect",
+    ...(opts.globalRbac || opts.orgEnabled
+      ? ["      -- /unauthorized | Unauthorized | 403 access denied page & return link"]
+      : []),
+    "      -- (add public pages: -- /route | Name | functionality)",
+  ].join("\n");
+
+  const pagesBlock = opts.existingPagesBlock || protectedPagesLines;
+  const providerList =
+    opts.providers.length > 0 ? opts.providers.join(", ") : "Email/Password";
+  const rolesParts: string[] = [];
+  if (opts.globalRbac) rolesParts.push("Global RBAC (user, admin)");
+  if (opts.orgEnabled) rolesParts.push("Organizations (owner, admin, member)");
+  const rolesLine = rolesParts.length > 0 ? rolesParts.join(" + ") : "none";
+  const authRedirects = [
+    "  1. signIn = /login",
+    "  2. signUp = /register",
+    "  3. onSignIn = /dashboard",
+    "  4. onSignUp = /onboarding",
+    "  5. onSignOut = /login",
+    ...(opts.globalRbac || opts.orgEnabled ? ["  6. on403 = /unauthorized"] : []),
+  ].join("\n");
+
+  return [
+    `Security: Protected / Hybrid (BetterAuth v1.6, ${opts.protectionMode})`,
+    "",
+    `Scale: ${scaleLine}`,
+    "",
+    "Pages (route | name | functionality):",
+    pagesBlock,
+    "",
+    `Auth Providers: ${providerList}`,
+    "",
+    "Auth Redirects:",
+    authRedirects,
+    "",
+    `Roles / Org: ${rolesLine}`,
+  ].join("\n");
+}
+
+/**
+ * Parses quick-control states (posture, scale tier/traits, BetterAuth providers, RBAC/Org, guard)
+ * from an existing discovery draft string so editing a confirmed card preserves its toggles.
+ */
+export function parseDiscoveryTemplateState(text?: string): {
+  posture: "public" | "protected";
+  protectionMode: "middleware" | "server-guard";
+  scaleTier: string;
+  scaleTraits: string[];
+  providers: string[];
+  globalRbac: boolean;
+  orgEnabled: boolean;
+} {
+  const raw = text?.trim() ?? "";
+  if (!raw) {
+    return {
+      posture: "protected",
+      protectionMode: "middleware",
+      scaleTier: SCALE_TIER_CHIPS[0],
+      scaleTraits: [],
+      providers: ["Email/Password"],
+      globalRbac: false,
+      orgEnabled: false,
+    };
+  }
+
+  const securityLine = raw.match(/^Security:\s*(.+)$/im)?.[1] ?? "";
+  const posture: "public" | "protected" = /\bpublic\s*\/\s*unsecured\b/i.test(
+    securityLine,
+  )
+    ? "public"
+    : "protected";
+  const protectionMode: "middleware" | "server-guard" = /server-guard/i.test(
+    securityLine,
+  )
+    ? "server-guard"
+    : "middleware";
+
+  const scaleLine = extractScaleLine(raw) ?? "";
+  const matchedTier =
+    SCALE_TIER_CHIPS.find((tier) =>
+      scaleLine.toLowerCase().includes(tier.toLowerCase()),
+    ) ?? SCALE_TIER_CHIPS[0];
+  const scaleTraits = SCALE_WORKLOAD_CHIPS.filter((trait) =>
+    scaleLine.toLowerCase().includes(trait.toLowerCase()),
+  );
+
+  const providersLine = raw.match(/^Auth Providers:\s*(.+)$/im)?.[1] ?? "";
+  const matchedProviders = AUTH_PROVIDER_OPTIONS.filter((opt) =>
+    providersLine.toLowerCase().includes(opt.label.toLowerCase()),
+  ).map((opt) => opt.label);
+
+  const rolesLine = raw.match(/^Roles \/ Org:\s*(.+)$/im)?.[1] ?? "";
+  const globalRbac = /global rbac/i.test(rolesLine);
+  const orgEnabled = /organizations/i.test(rolesLine);
+
+  return {
+    posture,
+    protectionMode,
+    scaleTier: matchedTier,
+    scaleTraits: [...scaleTraits],
+    providers: matchedProviders.length > 0 ? matchedProviders : ["Email/Password"],
+    globalRbac,
+    orgEnabled,
+  };
 }

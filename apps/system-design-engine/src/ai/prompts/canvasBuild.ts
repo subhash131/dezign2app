@@ -3,7 +3,7 @@ import {
   ImplementationPlanState,
   DEFAULT_REQUIREMENTS,
   DEFAULT_PLAN,
-} from "./state";
+} from "../state";
 
 export const systemPromptTemplate = (
   canvasStateContext: string,
@@ -11,6 +11,7 @@ export const systemPromptTemplate = (
   implementationPlan?: ImplementationPlanState,
   phase?: number,
   priorPhasesContext?: string,
+  focusDirective?: string,
 ) => {
   const activePhase = typeof phase === "number" && phase >= 1 ? phase : 1;
   const req = requirements ?? DEFAULT_REQUIREMENTS;
@@ -101,7 +102,7 @@ ${planBlock}
 
 ${stageBlock}
 
-Current Canvas State:
+${focusDirective ? `BUILDER PASS FOCUS:\n${focusDirective}\n\n` : ""}Current Canvas State:
 ${canvasStateContext}
 
 CRITICAL: Execute real tool calls to construct/update the canvas cleanly; keep conversational output very concise.`;

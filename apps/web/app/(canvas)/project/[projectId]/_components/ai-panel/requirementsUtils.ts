@@ -112,14 +112,22 @@ export const ACCESS_MODEL_CHIPS = [
   "Paid Subscriptions",
 ] as const;
 
-export const SCALE_NFR_CHIPS = [
+export const SCALE_TIER_CHIPS = [
   "~1k DAU (MVP)",
   "10k–100k DAU",
   "1M+ Users",
+] as const;
+
+export const SCALE_WORKLOAD_CHIPS = [
   "High Read/Write Load",
   "Realtime Updates (<1s)",
   "Low Latency (<100ms)",
   "File / Media Heavy",
+] as const;
+
+export const SCALE_NFR_CHIPS = [
+  ...SCALE_TIER_CHIPS,
+  ...SCALE_WORKLOAD_CHIPS,
 ] as const;
 
 const PAGE_ENTRY_REGEX =

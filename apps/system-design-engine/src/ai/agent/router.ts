@@ -1,5 +1,20 @@
-import { AIMessage } from "@langchain/core/messages";
 import { GraphAnnotation, DEFAULT_REQUIREMENTS, DEFAULT_PLAN } from "../state";
+import { getMessageToolCalls } from "./utils";
+
+function selectBuilderForPlanStatus(status: string): string {
+  switch (status) {
+    case "approved":
+    case "schema_built":
+      return "schemaBuilder";
+    case "schema_approved":
+      return "frontendAuthBuilder";
+    case "nodes_approved":
+    case "edges_built":
+      return "wiringBuilder";
+    default:
+      return "canvasAgent";
+  }
+}
 
 export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
   const req = state.requirements ?? DEFAULT_REQUIREMENTS;
@@ -35,7 +50,7 @@ export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
     if (state.intent === "CHAT" && state.planDecision === "not_applicable") {
       return "chatAgent";
     }
-    return "canvasAgent";
+    return "schemaBuilder";
   }
 
   if (plan.status === "nodes_built") {
@@ -52,24 +67,23 @@ export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
     if (state.intent !== "CREATE_SYSTEM" && state.intent !== "EDIT_SYSTEM") {
       return "chatAgent";
     }
-    return "canvasAgent";
+    return "wiringBuilder";
   }
 
   if (state.intent !== "CREATE_SYSTEM" && state.intent !== "EDIT_SYSTEM") {
     return "chatAgent";
   }
 
-  return "canvasAgent";
+  return selectBuilderForPlanStatus(plan.status);
 };
 
-export const shouldContinue = (state: typeof GraphAnnotation.State) => {
+function hasMessageToolCalls(state: typeof GraphAnnotation.State): boolean {
   const lastMessage = state.messages[state.messages.length - 1];
-  const hasToolCalls =
-    lastMessage &&
-    "tool_calls" in lastMessage &&
-    Array.isArray((lastMessage as AIMessage).tool_calls) &&
-    (lastMessage as AIMessage).tool_calls!.length > 0;
-  if (hasToolCalls) return "tools";
+  return getMessageToolCalls(lastMessage).length > 0;
+}
+
+export const shouldContinue = (state: typeof GraphAnnotation.State) => {
+  if (hasMessageToolCalls(state)) return "tools";
 
   const status = state.implementationPlan?.status;
   if (
@@ -82,20 +96,22 @@ export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   return "__end__";
 };
 
+export const shouldContinueFrontend = (state: typeof GraphAnnotation.State) => {
+  if (hasMessageToolCalls(state)) return "tools";
+  return "backendBuilder";
+};
+
 export const afterTools = (state: typeof GraphAnnotation.State) => {
+  if (state.activeBuilder === "frontendAuthBuilder") {
+    return "backendBuilder";
+  }
   return "reflectAgent";
 };
 
 export const shouldContinueReflect = (
   state: typeof GraphAnnotation.State,
 ) => {
-  const lastMessage = state.messages[state.messages.length - 1];
-  if (
-    lastMessage &&
-    "tool_calls" in lastMessage &&
-    Array.isArray((lastMessage as AIMessage).tool_calls) &&
-    (lastMessage as AIMessage).tool_calls!.length > 0
-  ) {
+  if (hasMessageToolCalls(state)) {
     return "tools";
   }
   return "__end__";

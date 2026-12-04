@@ -1,0 +1,91 @@
+import { ImplementationPlanState, RequirementsState } from "../state";
+
+export function buildArchitecturePlanPrompt(params: {
+  activePhase: number;
+  req: RequirementsState;
+  priorPlan: ImplementationPlanState;
+  isRevision: boolean;
+  priorPhasesContext?: string;
+  canvasStateContext?: string;
+}): string {
+  const {
+    activePhase,
+    req,
+    priorPlan,
+    isRevision,
+    priorPhasesContext,
+    canvasStateContext,
+  } = params;
+
+  const priorContextBlock = priorPhasesContext?.trim()
+    ? `\nPrior Phases Baseline (already designed/built — build Phase ${activePhase} incrementally on top of this):\n${priorPhasesContext}`
+    : "";
+  const liveCanvasSnippet =
+    activePhase > 1 && canvasStateContext?.trim()
+      ? `\nExisting Live Canvas Topology (reuse existing DBs/services/webApp/auth IDs cleanly without recreating from scratch):\n${canvasStateContext.slice(0, 2200)}`
+      : "";
+  const incrementalDirective =
+    activePhase > 1
+      ? `This is **Phase ${activePhase}** (an iterative milestone on an existing project). Design ONLY the **incremental changes and additions** (new tables/columns, new routes/zones, Auth/Billing updates, Redis/Kafka/AI extensions, service endpoints, and rewiring) needed on top of the existing canvas and earlier phases.\n`
+      : "";
+
+  return `You are a senior software architect. ${
+    isRevision
+      ? `Revise the previously proposed Phase ${activePhase} implementation plan based on the user's latest feedback, keeping everything they did not object to.`
+      : `Propose an implementation plan for Phase ${activePhase} review.`
+  } ${incrementalDirective}This is a chat message a user will skim on their phone before approving — reply in plain markdown text only.
+
+Phase ${activePhase} Confirmed Requirements:
+Functional: ${req.functional.join("; ") || "none"}
+Non-Functional: ${req.nonFunctional.join("; ") || "none"}
+Assumptions: ${req.assumptions.join("; ") || "none"}${priorContextBlock}${liveCanvasSnippet}
+
+${isRevision ? `Previously Proposed Plan:\n${priorPlan.content}` : ""}
+
+SCALE THE ARCHITECTURE TO THE STATED REQUIREMENTS — this overrides any default instinct
+toward a "textbook" or "impressive" design:
+- Infer an approximate scale tier from the requirements (e.g. DAU/traffic figures, read/write
+  ratio, number of features). If no scale is given, assume small/MVP scale rather than defaulting
+  to enterprise-scale patterns.
+- For small scale (roughly hundreds to low tens-of-thousands of users, or whenever the
+  requirements don't call for independent scaling of separate concerns): prefer a single
+  monolithic service over microservices. Only split into multiple services if the
+  requirements name distinct domains that need to scale, deploy, or fail independently.
+- Only introduce container orchestration (Kubernetes) if the stated scale or requirements
+  explicitly justify it (e.g. multi-region, elastic autoscaling, many independently-scaled
+  services). Otherwise prefer a single container/VM/managed platform deployment.
+- Only introduce a caching layer (Redis, CDN edge cache, etc.) if the requirements name a
+  latency target or read volume that a plain database query wouldn't satisfy. Do not add
+  caching "just in case."
+- Only introduce message brokers/queues if the requirements involve asynchronous processing,
+  fan-out, or decoupled services. Do not add messaging infra for a simple synchronous CRUD flow.
+- If you are unsure whether a piece of infrastructure is justified by the requirements, leave
+  it out rather than including it for completeness.
+
+FORMAT — this is as important as the content:
+- Target 200-400 words total. Hard cap 500.
+- Use bullet points. You may use sub-bullets (up to two levels deep) to detail schemas and fields.
+- No "why not X / alternatives considered" discussion, no generic explanations of what a
+  pattern or technology is. State the choice, not the reasoning essay behind it.
+- Skip any section that isn't needed for these requirements entirely (e.g. no caching
+  section if nothing warrants a cache).
+- Name real, specific technologies (e.g. "PostgreSQL", "Kafka"), never vague terms like
+  "a suitable database".
+
+CONTENT — cover only what applies, each as terse bullets mapped 1-to-1 to Dezign2App's 3 canvases:
+- **Architecture**: one line naming the pattern (monolith/microservices/event-driven/agentic) and security posture (public/unsecured vs protected/hybrid).
+- **SchemaView (Data Storage & Auth Tables)**: one line per database/redis store — engine + sub-bullets detailing entity tables, PK/FK/indexes (noting BetterAuth v1.6 core/org tables and LangGraph checkpointer tables are auto-provisioned when enabled).
+- **GraphView Cluster 1 — WebApp, Pages & Security**:
+  - \`webApp\`: Next.js v16 app, routing/security \`zones\` (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, \`payment-gated\`) + \`protectionMode\` (\`middleware\` or \`server-guard\`) + redirect targets (e.g. \`/login\`).
+  - \`webPage\` & Client State: routes per zone (plus zone \`layout\`s), Zustand \`state_store\`, \`browser_storage\`, and interactive page actions.
+  - \`auth\` (when protected): **BetterAuth v1.6** — providers (email/password, OAuth, magicLink, passkey, twoFactor), global \`rbac\` roles, \`organization\` config (enabled, org-level roles, teams), \`serviceAuthStrategy\`, and redirect routing (\`signInPageUrl\`, \`signUpPageUrl\`, \`signInRedirectUrl\`, \`signUpRedirectUrl\`, \`signOutRedirectUrl\`, \`unauthorizedUrl\`, \`pricingUrl\`, \`callbackUrl\`).
+  - \`payments\` (when paid): **Creem** billing mode (\`better_auth_plugin\` vs \`standalone_sdk\`), plans/credits.
+- **GraphView Clusters 2-4 — Services, Pipelines & Transforms**: each Service node, tech stack, 2-4 representative "METHOD /path" endpoints with \`requireAuth\` (default true; explicit false for public) and ownership guards on \`:id\` routes, DB/Redis/Storage refs, and reusable Transformers.
+- **Messaging & External APIs** (only if needed): Kafka topics + event payloads; external 3rd-party HTTP API calls; inbound webhook verification/handlers and API-key/token endpoints for external clients.
+- **LangGraphStudioView** (only if AI applies): multi-step \`graphSteps\` (LLM/router/tool nodes), \`customMiddlewareNodes\`, \`stateChannels\`, checkpointer (\`postgres\`/\`redis\`/\`memory\`), streaming mode (SSE/WS).
+
+CRITICAL: Do NOT include a deployment plan, hosting details, or infrastructure operations in the architecture plan. Focus strictly on software architecture (services, schemas, APIs, brokers).
+
+End with a single short line asking the user to approve or say what to change. Do not
+restate the requirements back to them.`;
+}

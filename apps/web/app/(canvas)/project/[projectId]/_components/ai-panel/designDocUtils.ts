@@ -85,14 +85,14 @@ export function parseDesignDoc(markdown: string): ParsedDesignDoc {
   const hasMarkdownHeadings =
     lines.filter((l) => /^#{1,3}\s+/.test(l.trim())).length >= 2;
   const isMajorSectionTitle = (title: string): boolean =>
-    /^(architecture|overview|schema\s*view|graph\s*view|messaging|langgraph)/i.test(
+    /^(architecture|overview|schema\s*view|graph\s*view|cluster\s*\d|messaging|langgraph)/i.test(
       title.trim(),
     );
 
   let docTitle: string | undefined;
   const introLines: string[] = [];
-  const rawSections: Array<{ title: string; lines: string[] }> = [];
-  let activeSection: { title: string; lines: string[] } | null = null;
+  const rawSections: Array<{ title: string; lines: string[]; headingLevel: number }> = [];
+  let activeSection: { title: string; lines: string[]; headingLevel: number } | null = null;
   let insideTopBulletSection = false;
   let collectingSubsections = false;
 
@@ -115,7 +115,7 @@ export function parseDesignDoc(markdown: string): ParsedDesignDoc {
       continue;
     }
 
-    const headingMatch = trimmedLine.match(/^#{1,3}\s+(.+)$/);
+    const headingMatch = trimmedLine.match(/^(#{1,3})\s+(.+)$/);
     const isIndented = rawLine.startsWith(" ") || rawLine.startsWith("\t");
     const boldHeadingMatch =
       !headingMatch && !hasMarkdownHeadings && !isIndented
@@ -127,15 +127,25 @@ export function parseDesignDoc(markdown: string): ParsedDesignDoc {
         : null;
 
     if (headingMatch || boldHeadingMatch) {
-      const headingTitle = (headingMatch?.[1] ?? boldHeadingMatch?.[1] ?? "").trim();
+      const headingLevel = headingMatch ? (headingMatch[1]?.length ?? 1) : 0;
+      const headingTitle = (headingMatch?.[2] ?? boldHeadingMatch?.[1] ?? "").trim();
 
-      if (
-        boldHeadingMatch &&
-        activeSection &&
+      const isDeeperMarkdownSubheading =
+        Boolean(headingMatch) &&
+        Boolean(activeSection) &&
+        (activeSection?.headingLevel ?? 0) > 0 &&
+        headingLevel > (activeSection?.headingLevel ?? 0) &&
+        !isMajorSectionTitle(headingTitle);
+
+      const isNestedBoldSubheading =
+        Boolean(boldHeadingMatch) &&
+        Boolean(activeSection) &&
+        activeSection?.headingLevel === 0 &&
         !isMajorSectionTitle(headingTitle) &&
         (collectingSubsections ||
-          activeSection.lines.every((l) => !l.trim()))
-      ) {
+          Boolean(activeSection?.lines.every((l) => !l.trim())));
+
+      if (activeSection && (isDeeperMarkdownSubheading || isNestedBoldSubheading)) {
         collectingSubsections = true;
         activeSection.lines.push(rawLine);
         continue;
@@ -164,6 +174,7 @@ export function parseDesignDoc(markdown: string): ParsedDesignDoc {
         !docTitle &&
         !activeSection &&
         rawSections.length === 0 &&
+        !isMajorSectionTitle(headingTitle) &&
         hasFollowingHeading &&
         !hasImmediateBodyBeforeNextHeading;
 
@@ -175,27 +186,41 @@ export function parseDesignDoc(markdown: string): ParsedDesignDoc {
       flushActive();
       insideTopBulletSection = false;
       collectingSubsections = false;
-      activeSection = { title: headingTitle, lines: [] };
+      activeSection = { title: headingTitle, lines: [], headingLevel };
       continue;
     }
 
     if (topBoldBulletMatch) {
+      const title = (topBoldBulletMatch[1] ?? "").trim();
+      const inlineTail = (topBoldBulletMatch[2] ?? "").trim();
+
+      if (
+        activeSection &&
+        activeSection.headingLevel === 0 &&
+        !isMajorSectionTitle(title) &&
+        (collectingSubsections || activeSection.lines.every((l) => !l.trim()))
+      ) {
+        collectingSubsections = true;
+        activeSection.lines.push(rawLine);
+        continue;
+      }
+
       flushActive();
       insideTopBulletSection = true;
       collectingSubsections = false;
-      const title = (topBoldBulletMatch[1] ?? "").trim();
-      const inlineTail = (topBoldBulletMatch[2] ?? "").trim();
       activeSection = {
         title,
         lines: inlineTail ? [`- ${inlineTail}`] : [],
+        headingLevel: 0,
       };
       continue;
     }
 
     if (activeSection) {
-      const normalizedLine = insideTopBulletSection
-        ? stripLeadingIndent(rawLine, 2)
-        : rawLine;
+      const normalizedLine =
+        insideTopBulletSection && !collectingSubsections
+          ? stripLeadingIndent(rawLine, 2)
+          : rawLine;
       activeSection.lines.push(normalizedLine);
     } else {
       introLines.push(rawLine);

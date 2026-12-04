@@ -38,10 +38,14 @@ import {
   ProjectRequirementsData,
 } from "./types";
 import {
+  AUTH_PROVIDER_OPTIONS,
+  buildDiscoveryTemplate,
   CONFIRMED_DESIGN_SPEC_MARKER,
   CONFIRMED_DISCOVERY_MARKER,
   CONFIRMED_STAGE_APPROVAL_MARKER,
   DESIGN_SPEC_CARD_MARKER,
+  extractPagesBlock,
+  extractScaleLine,
   isConfirmedDesignSpecPrompt,
   isConfirmedDiscoveryPrompt,
   isConfirmedStageApprovalPrompt,
@@ -49,12 +53,14 @@ import {
   isDiscoveryPrompt,
   isStageApprovalPrompt,
   parseAssistantMessageSegments,
+  parseDiscoveryTemplateState,
   shouldShowPlanActionChips,
   splitStageApprovalContent,
   stripDesignSpecMarkers,
   stripDiscoveryMarkers,
   STAGE_APPROVAL_NOTES_MARKER,
 } from "./aiMessageUtils";
+import { SCALE_TIER_CHIPS, SCALE_WORKLOAD_CHIPS } from "./requirementsUtils";
 import { DesignSpecCard } from "./DesignSpecCard";
 import { StageApprovalCard } from "./StageApprovalCard";
 import { ToolActivityGroup } from "./ToolActivityGroup";
@@ -135,99 +141,6 @@ function CopyMessageButton({ text }: { text: string }) {
   );
 }
 
-const AUTH_PROVIDER_OPTIONS = [
-  { id: "emailPassword", label: "Email/Password" },
-  { id: "google", label: "Google" },
-  { id: "github", label: "GitHub" },
-  { id: "magicLink", label: "Magic Link" },
-  { id: "passkey", label: "Passkey" },
-  { id: "twoFactor", label: "Two-Factor (2FA)" },
-] as const;
-
-function buildDiscoveryTemplate(opts: {
-  posture: "public" | "protected";
-  protectionMode: "middleware" | "server-guard";
-  providers: string[];
-  globalRbac: boolean;
-  orgEnabled: boolean;
-  existingPagesBlock?: string;
-}): string {
-  if (opts.posture === "public") {
-    const pagesBlock =
-      opts.existingPagesBlock ||
-      [
-        "  - public:",
-        "      -- / | Landing",
-        "      -- /not-found | Not Found",
-        "      -- (add public pages here)",
-      ].join("\n");
-    return [
-      "Security: Public / Unsecured (no authentication)",
-      "",
-      "Pages:",
-      pagesBlock,
-    ].join("\n");
-  }
-
-  const protectedPagesLines = [
-    "  - private (logged in):",
-    "      -- /dashboard | Dashboard",
-    ...(opts.globalRbac ? ["      -- /admin | Admin (role-gated: admin)"] : []),
-    ...(opts.orgEnabled
-      ? ["      -- /org | Organization (org-gated: owner, admin, member)"]
-      : []),
-    "      -- (add private pages here)",
-    "",
-    "  - public:",
-    "      -- / | Landing",
-    "      -- /not-found | Not Found",
-    "      -- /login | Sign In",
-    "      -- /register | Sign Up",
-    ...(opts.globalRbac || opts.orgEnabled
-      ? ["      -- /unauthorized | Unauthorized"]
-      : []),
-    "      -- (add public pages here)",
-  ].join("\n");
-
-  const pagesBlock = opts.existingPagesBlock || protectedPagesLines;
-  const providerList =
-    opts.providers.length > 0 ? opts.providers.join(", ") : "Email/Password";
-  const rolesParts: string[] = [];
-  if (opts.globalRbac) rolesParts.push("Global RBAC (user, admin)");
-  if (opts.orgEnabled) rolesParts.push("Organizations (owner, admin, member)");
-  const rolesLine = rolesParts.length > 0 ? rolesParts.join(" + ") : "none";
-  const authRedirects = [
-    "  1. signIn = /login",
-    "  2. signUp = /register",
-    "  3. onSignIn = /dashboard",
-    "  4. onSignUp = /onboarding",
-    "  5. onSignOut = /login",
-    ...(opts.globalRbac || opts.orgEnabled ? ["  6. on403 = /unauthorized"] : []),
-  ].join("\n");
-
-  return [
-    `Security: Protected / Hybrid (BetterAuth v1.6, ${opts.protectionMode})`,
-    "",
-    "Pages:",
-    pagesBlock,
-    "",
-    `Auth Providers: ${providerList}`,
-    "",
-    "Auth Redirects:",
-    authRedirects,
-    "",
-    `Roles / Org: ${rolesLine}`,
-  ].join("\n");
-}
-
-function extractPagesBlock(text: string): string | undefined {
-  const match = text.match(
-    /Pages:\s*\n([\s\S]*?)(?:\n+(?:Auth Providers|Auth Redirects|Roles \/ Org):|$)/i,
-  );
-  const block = match?.[1]?.replace(/\s+$/g, "");
-  return block?.trim() ? block : undefined;
-}
-
 function DiscoveryInputCard({
   promptMarkdown,
   initialDraft,
@@ -245,28 +158,43 @@ function DiscoveryInputCard({
   onConfirm: (finalText: string) => Promise<void> | void;
   onUseDefaults: (defaultText: string) => Promise<void> | void;
 }) {
-  const [posture, setPosture] = useState<"public" | "protected">("protected");
-  const [protectionMode, setProtectionMode] = useState<"middleware" | "server-guard">("middleware");
-  const [providers, setProviders] = useState<string[]>(["Email/Password"]);
-  const [globalRbac, setGlobalRbac] = useState(false);
-  const [orgEnabled, setOrgEnabled] = useState(false);
+  const initialState = parseDiscoveryTemplateState(initialDraft);
+  const [posture, setPosture] = useState<"public" | "protected">(initialState.posture);
+  const [protectionMode, setProtectionMode] = useState<"middleware" | "server-guard">(
+    initialState.protectionMode,
+  );
+  const [scaleTier, setScaleTier] = useState<string>(initialState.scaleTier);
+  const [scaleTraits, setScaleTraits] = useState<string[]>(initialState.scaleTraits);
+  const [providers, setProviders] = useState<string[]>(initialState.providers);
+  const [globalRbac, setGlobalRbac] = useState(initialState.globalRbac);
+  const [orgEnabled, setOrgEnabled] = useState(initialState.orgEnabled);
   const [isEditingConfirmed, setIsEditingConfirmed] = useState(!isConfirmed);
   const draftTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [draft, setDraft] = useState<string>(
     () =>
       initialDraft?.trim() ||
       buildDiscoveryTemplate({
-        posture: "protected",
-        protectionMode: "middleware",
-        providers: ["Email/Password"],
-        globalRbac: false,
-        orgEnabled: false,
+        posture: initialState.posture,
+        protectionMode: initialState.protectionMode,
+        scaleTier: initialState.scaleTier,
+        scaleTraits: initialState.scaleTraits,
+        providers: initialState.providers,
+        globalRbac: initialState.globalRbac,
+        orgEnabled: initialState.orgEnabled,
       }),
   );
 
   useEffect(() => {
     setIsEditingConfirmed(!isConfirmed);
     if (initialDraft?.trim()) {
+      const parsed = parseDiscoveryTemplateState(initialDraft);
+      setPosture(parsed.posture);
+      setProtectionMode(parsed.protectionMode);
+      setScaleTier(parsed.scaleTier);
+      setScaleTraits(parsed.scaleTraits);
+      setProviders(parsed.providers);
+      setGlobalRbac(parsed.globalRbac);
+      setOrgEnabled(parsed.orgEnabled);
       setDraft(initialDraft.trim());
     }
   }, [isConfirmed, initialDraft]);
@@ -281,25 +209,34 @@ function DiscoveryInputCard({
   const applyToggleUpdate = (next: {
     posture?: "public" | "protected";
     protectionMode?: "middleware" | "server-guard";
+    scaleTier?: string;
+    scaleTraits?: string[];
     providers?: string[];
     globalRbac?: boolean;
     orgEnabled?: boolean;
   }) => {
+    const scaleChanged =
+      next.scaleTier !== undefined || next.scaleTraits !== undefined;
     const merged = {
       posture: next.posture ?? posture,
       protectionMode: next.protectionMode ?? protectionMode,
+      scaleTier: next.scaleTier ?? scaleTier,
+      scaleTraits: next.scaleTraits ?? scaleTraits,
       providers: next.providers ?? providers,
       globalRbac: next.globalRbac ?? globalRbac,
       orgEnabled: next.orgEnabled ?? orgEnabled,
     };
     setPosture(merged.posture);
     setProtectionMode(merged.protectionMode);
+    setScaleTier(merged.scaleTier);
+    setScaleTraits(merged.scaleTraits);
     setProviders(merged.providers);
     setGlobalRbac(merged.globalRbac);
     setOrgEnabled(merged.orgEnabled);
     setDraft((prev) =>
       buildDiscoveryTemplate({
         ...merged,
+        existingScaleLine: scaleChanged ? undefined : extractScaleLine(prev),
         existingPagesBlock:
           merged.posture === posture ? extractPagesBlock(prev) : undefined,
       }),
@@ -382,6 +319,57 @@ function DiscoveryInputCard({
           </button>
         </div>
 
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] font-medium text-muted-foreground mr-1">
+            Project Scale:
+          </span>
+          {SCALE_TIER_CHIPS.map((tier) => {
+            const active = scaleTier === tier;
+            return (
+              <button
+                key={tier}
+                type="button"
+                disabled={isDisabled}
+                onClick={() => applyToggleUpdate({ scaleTier: tier })}
+                className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${active
+                  ? "border-primary bg-primary text-primary-foreground font-medium"
+                  : "border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                  }`}
+              >
+                {tier}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] font-medium text-muted-foreground mr-1">
+            Workload:
+          </span>
+          {SCALE_WORKLOAD_CHIPS.map((trait) => {
+            const active = scaleTraits.includes(trait);
+            return (
+              <button
+                key={trait}
+                type="button"
+                disabled={isDisabled}
+                onClick={() => {
+                  const nextTraits = active
+                    ? scaleTraits.filter((t) => t !== trait)
+                    : [...scaleTraits, trait];
+                  applyToggleUpdate({ scaleTraits: nextTraits });
+                }}
+                className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${active
+                  ? "border-sky-500/50 bg-sky-500/15 text-sky-600 dark:text-sky-400 font-medium"
+                  : "border-sidebar-border bg-sidebar text-muted-foreground hover:text-sidebar-foreground"
+                  }`}
+              >
+                {trait}
+              </button>
+            );
+          })}
+        </div>
+
         {posture === "protected" && (
           <>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -460,7 +448,7 @@ function DiscoveryInputCard({
       {/* Inline Editable Requirements Space */}
       <div className="space-y-1">
         <label className="inline-flex items-center gap-1.5 text-[10px] font-medium text-muted-foreground">
-          <span>Edit your routes, access gates &amp; specs directly:</span>
+          <span>Edit scale, routes, page functionalities &amp; security specs directly:</span>
           <Pencil className="size-4 shrink-0" />
         </label>
         <textarea
@@ -470,7 +458,7 @@ function DiscoveryInputCard({
           disabled={isDisabled}
           rows={8}
           className="w-full min-h-[150px] overflow-hidden rounded-lg border border-sidebar-border/90 bg-background/80 dark:bg-sidebar/90 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-sidebar-foreground focus:outline-none focus:ring-2 focus:ring-ring/30 resize-y"
-          placeholder="Group your routes under private (logged in) and public, and list numbered Auth Redirects..."
+          placeholder="Set project Scale, list each page's functionality under private/public, and configure Auth Redirects..."
         />
       </div>
 
@@ -497,10 +485,19 @@ function DiscoveryInputCard({
             const defaultDraft = buildDiscoveryTemplate({
               posture: "protected",
               protectionMode: "middleware",
+              scaleTier: SCALE_TIER_CHIPS[0],
+              scaleTraits: [],
               providers: ["Email/Password"],
               globalRbac: false,
               orgEnabled: false,
             });
+            setPosture("protected");
+            setProtectionMode("middleware");
+            setScaleTier(SCALE_TIER_CHIPS[0]);
+            setScaleTraits([]);
+            setProviders(["Email/Password"]);
+            setGlobalRbac(false);
+            setOrgEnabled(false);
             setDraft(defaultDraft);
             setIsEditingConfirmed(false);
             await onUseDefaults(defaultDraft);

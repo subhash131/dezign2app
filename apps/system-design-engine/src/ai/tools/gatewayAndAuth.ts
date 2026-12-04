@@ -38,6 +38,65 @@ import {
   snapshotToCanvasRecords,
 } from "./shared";
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readOptionalString(
+  obj: Record<string, unknown> | undefined,
+  key: string,
+): string | undefined {
+  const val = obj?.[key];
+  return typeof val === "string" ? val : undefined;
+}
+
+function readOptionalPort(
+  obj: Record<string, unknown> | undefined,
+  key: string,
+): number | string | undefined {
+  const val = obj?.[key];
+  return typeof val === "number" || typeof val === "string" ? val : undefined;
+}
+
+function readOptionalBoolean(
+  obj: Record<string, unknown> | undefined,
+  key: string,
+): boolean | undefined {
+  const val = obj?.[key];
+  return typeof val === "boolean" ? val : undefined;
+}
+
+function readStringRecord(value: unknown): Record<string, string> {
+  if (!isPlainObject(value)) return {};
+  const result: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (typeof v === "string") result[k] = v;
+  }
+  return result;
+}
+
+function readStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+function readPlainObjectArray(value: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isPlainObject);
+}
+
+function readSectionSummaries(
+  value: unknown,
+): Array<{ id: string; name: string }> {
+  const summaries: Array<{ id: string; name: string }> = [];
+  for (const item of readPlainObjectArray(value)) {
+    if (typeof item.id === "string" && typeof item.name === "string") {
+      summaries.push({ id: item.id, name: item.name });
+    }
+  }
+  return summaries;
+}
+
 // ─── 1. WebApp Tools ──────────────────────────────────────────────────────────
 
 export const upsertWebAppTool = tool(
@@ -55,8 +114,8 @@ export const upsertWebAppTool = tool(
       label: input.label,
       description: input.description,
       appSlug: input.appSlug,
-      port: input.port ?? (existing?.data?.port as string | undefined),
-      authNodeId: input.authNodeId ?? (existing?.data?.authNodeId as string | undefined),
+      port: input.port ?? readOptionalPort(existing?.data, "port"),
+      authNodeId: input.authNodeId ?? readOptionalString(existing?.data, "authNodeId"),
       defaultLoginRoute: input.defaultLoginRoute,
       skipDefaultPages: true,
       zones: input.zones,
@@ -120,7 +179,7 @@ export const manageWebAppZoneTool = tool(
       return `Error: webApp "${input.webAppNodeId}" not found.`;
     }
 
-    const currentZones = (webApp.data?.zones as Array<Record<string, unknown>> | undefined) || [];
+    const currentZones = readPlainObjectArray(webApp.data?.zones);
     const zoneHandleId = getWebAppZoneHandleId(input.zoneId);
     const builtZone = buildWebAppZones([
       {
@@ -148,7 +207,7 @@ export const manageWebAppZoneTool = tool(
         : [...currentZones, builtZone];
 
     const expanded = Array.from(
-      new Set([...((webApp.data?.expandedZones as string[] | undefined) || []), input.zoneId]),
+      new Set([...readStringArray(webApp.data?.expandedZones), input.zoneId]),
     );
 
     await convexPatchNodeData(convex, projectId, webApp.id, {
@@ -192,6 +251,7 @@ export const upsertWebPageTool = tool(
       : undefined;
     const nodeId = existing?.id || generateCanvasId("page");
 
+    const existingSections = readPlainObjectArray(existing?.data?.sections);
     const built = buildWebPageData({
       label: input.isLayout ? "layout" : input.label,
       route: input.route,
@@ -208,7 +268,7 @@ export const upsertWebPageTool = tool(
       layoutTopbarInitialized: input.layoutTopbarInitialized,
       renderMode: input.renderMode,
       uiPrompt: input.uiPrompt,
-      sections: existing?.data?.sections as Array<Record<string, unknown>> | undefined,
+      sections: existingSections.length > 0 ? existingSections : undefined,
     });
 
     const mergedData = existing ? { ...existing.data, ...built } : built;
@@ -225,7 +285,9 @@ export const upsertWebPageTool = tool(
       const targetZone = input.zoneId || "public";
       if (built.isLayout) {
         const conflictLayout = siblingPages.find(
-          (p) => Boolean(p.data?.isLayout) && ((p.data?.zoneId as string | undefined) || "public") === targetZone,
+          (p) =>
+            Boolean(p.data?.isLayout) &&
+            (readOptionalString(p.data, "zoneId") || "public") === targetZone,
         );
         if (conflictLayout) {
           return JSON.stringify({
@@ -236,7 +298,9 @@ export const upsertWebPageTool = tool(
       } else {
         const nextRoute = normalizePageRoute(built.route || "/");
         const conflictRoute = siblingPages.find(
-          (p) => !p.data?.isLayout && normalizePageRoute((p.data?.route as string | undefined) || "/") === nextRoute,
+          (p) =>
+            !p.data?.isLayout &&
+            normalizePageRoute(readOptionalString(p.data, "route") || "/") === nextRoute,
         );
         if (conflictRoute) {
           return JSON.stringify({
@@ -297,7 +361,7 @@ export const upsertWebPageTool = tool(
       }
     }
 
-    const sections = (mergedData.sections as Array<{ id: string; name: string }> | undefined) || [];
+    const sections = readSectionSummaries(mergedData.sections);
     return JSON.stringify({
       ok: true,
       nodeId,
@@ -407,8 +471,7 @@ export const upsertWebPageSectionTool = tool(
       await ensureCustomTypesOnGlobalNode({ convex, projectId, items: typesNeeded });
     }
 
-    const prevSections =
-      (page.data?.sections as Array<Record<string, unknown>> | undefined) || [];
+    const prevSections = readPlainObjectArray(page.data?.sections);
     const newSection = {
       id: sectionId,
       name: input.name,
@@ -466,7 +529,16 @@ export const upsertWebPageSectionTool = tool(
             name: z.string(),
             type: z.string().default("string"),
             isArray: z.boolean().optional(),
-            defaultValue: z.any().optional(),
+            defaultValue: z
+              .union([
+                z.string(),
+                z.number(),
+                z.boolean(),
+                z.null(),
+                z.array(z.string()),
+                z.record(z.string(), z.string()),
+              ])
+              .optional(),
             description: z.string().optional(),
             storeNodeId: z.string().optional(),
             storeName: z.string().optional(),
@@ -526,7 +598,12 @@ export const upsertWebPageSectionTool = tool(
             stateName: z.string().optional().describe("Matches stateObjects[].name in this section"),
             actionName: z.string().optional().describe("Matches actions[].name in this section"),
             description: z.string().optional(),
-            propMappings: z.record(z.any()).optional(),
+            propMappings: z
+              .record(
+                z.string(),
+                z.union([z.string(), z.number(), z.boolean(), z.null()]),
+              )
+              .optional(),
           }),
         )
         .optional(),
@@ -546,12 +623,13 @@ export const upsertPageRefTool = tool(
       : undefined;
     const nodeId = existing?.id || generateCanvasId("pageref");
 
-    const label = input.label || (targetPage?.data?.label as string | undefined) || "Page Ref";
+    const label =
+      input.label || readOptionalString(targetPage?.data, "label") || "Page Ref";
     const built = buildPageRefData({
       label,
       targetPageId: input.targetPageId,
-      targetPageLabel: (targetPage?.data?.label as string | undefined) || label,
-      targetPageSlug: targetPage?.data?.route as string | undefined,
+      targetPageLabel: readOptionalString(targetPage?.data, "label") || label,
+      targetPageSlug: readOptionalString(targetPage?.data, "route"),
       targetPageType: targetPage?.data?.isLayout ? "layout" : "page",
       description: input.description,
     });
@@ -587,29 +665,6 @@ export const upsertPageRefTool = tool(
 );
 
 // ─── 3. Auth & Payments Tools ─────────────────────────────────────────────────
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function readOptionalString(obj: Record<string, unknown> | undefined, key: string): string | undefined {
-  const val = obj?.[key];
-  return typeof val === "string" ? val : undefined;
-}
-
-function readOptionalBoolean(obj: Record<string, unknown> | undefined, key: string): boolean | undefined {
-  const val = obj?.[key];
-  return typeof val === "boolean" ? val : undefined;
-}
-
-function readStringRecord(value: unknown): Record<string, string> {
-  if (!isPlainObject(value)) return {};
-  const result: Record<string, string> = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (typeof v === "string") result[k] = v;
-  }
-  return result;
-}
 
 interface OAuthProviderEntry {
   id: string;
