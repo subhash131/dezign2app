@@ -9,7 +9,10 @@ import {
 } from "../../state";
 import { getConvexClient } from "../../utils";
 import { SupportedChatModel } from "../../llmFactory";
-import { buildIntentIdentifierPrompt } from "../../prompts";
+import {
+  buildIntentIdentifierPrompt,
+  hasLiveCanvasState,
+} from "../../prompts";
 import { invokeTextOnlyLLM, sanitizeMessages } from "../utils";
 
 async function persistPendingRequirements(
@@ -58,6 +61,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
         existing,
         plan,
         conversationContext,
+        canvasStateContext: state.canvasStateContext,
       }),
     );
 
@@ -166,9 +170,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     const hasPriorAssistantQuestions = state.messages.some(
       (m) => m.type === "ai" && typeof m.content === "string" && m.content.includes("?"),
     );
-    const isCanvasEmpty =
-      !state.canvasStateContext ||
-      /canvas is empty|no backend nodes/i.test(state.canvasStateContext);
+    const isCanvasEmpty = !hasLiveCanvasState(state.canvasStateContext);
     const isFreshChatBuildStart =
       !hasPriorAssistantTurns &&
       !isDesignPlanFromConfirmedReq &&
