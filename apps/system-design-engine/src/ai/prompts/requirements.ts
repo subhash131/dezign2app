@@ -24,7 +24,7 @@ Keep "functional" focused on user-facing pages/screens, external clients, and in
 - External client format (CLI, SDK, desktop, browser extension, IoT, etc.): "[Client cli|sdk|desktop|extension|iot|other | Client Name] <capability>"
 - Webhook consumer format (inbound events from Stripe, GitHub, Slack, etc.): "[Webhook stripe|github|slack|sendgrid|twilio|shopify|linear|custom | Consumer Name] event1, event2"
 Put scale, user count, latency, concurrency, realtime targets, zone protection mode (\`middleware\` vs \`server-guard\`), BetterAuth v1.6 config (email/password, OAuth providers, magicLink/passkey, global RBAC roles, multi-tenant \`organization\` + org roles), and Creem paid subscriptions in "nonFunctional".
-If the user explicitly says "use defaults" / "you decide" / "default setup", synthesize a clean default hybrid protected web app (\`/\` public, \`/login\` public, \`/dashboard\` private) with BetterAuth email/password + \`middleware\` protection and note those choices in "assumptions".
+If the user explicitly says "use defaults" / "you decide" / "default setup", synthesize a clean hybrid protected web app tailored to the app/domain in the conversation (using any proposed routes from the assistant's discovery draft if present, plus BetterAuth \`/login\` + \`/register\` and \`middleware\` protection; only fall back to \`/\`, \`/login\`, \`/dashboard\` if no domain or routes were discussed) and note those choices in "assumptions".
 Keep everything from the existing requirements that is still valid — do not drop items the
 user didn't contradict. Add whatever new functional/non-functional needs or assumptions the
 user just confirmed. Only remove or modify an item if the user explicitly contradicted it.
@@ -75,5 +75,46 @@ Even if the user's message is terse, vague, or rude, stay calm, skip filler, and
    - Auth Redirect Routing: Sign-In (\`/login\`), Sign-Up (\`/register\`), **Sign-In Success** (\`/dashboard\`), **Sign-Up Success** (\`/onboarding\`), **Sign-Out** (\`/\` or \`/login\`), **403 Unauthorized** (\`/unauthorized\`), **Pricing** (\`/pricing\`), and OAuth callback base (\`/api/auth/callback\`).
 5. **Core Purpose / Data (optional quick note)**: Briefly ask what main domain data or AI workflow (if any) the app handles, and mention they can reply **"use defaults"** if they want a standard protected setup.
 
-Keep it scannable (bulleted, under 200 words). Reply in plain markdown text only.`;
+Keep the questions above scannable (bulleted, under 150 words).
+
+Immediately after the questions, append a tailored pre-filled draft inside \`<!-- DISCOVERY_DRAFT -->\` and \`<!-- /DISCOVERY_DRAFT -->\` markers so the UI's editable Discovery Card starts with pages, functionalities, scale, and auth pre-customized for the user's requested app (never fall back to generic \`/dashboard\` KPI placeholders when the user named a specific app type like a social/Twitter-like app, marketplace, chat app, etc.):
+
+<!-- DISCOVERY_DRAFT -->
+Security: Protected / Hybrid (BetterAuth v1.6, middleware)
+
+Scale: <pick one tier: ~1k DAU (MVP) | 10k–100k DAU | 1M+ Users><optional comma-separated workload traits from: High Read/Write Load, Realtime Updates (<1s), Low Latency (<100ms), File / Media Heavy>
+
+Pages:
+  private (logged in):
+    - /<app-specific-private-route> (<Page Title>)
+      - <concrete functionality on this page for the user's app>
+    - (add private pages: - /route followed by indented - functionality lines)
+
+  public:
+    - / (Landing)
+      - <concrete landing overview/CTA tailored to the user's app>
+    - /<optional-app-specific-public-route> (<Page Title>)
+      - <concrete functionality on this page for the user's app>
+    - /not-found (Not Found)
+      - 404 fallback page
+    - /login (Sign In)
+      - Sign-in form & auth provider buttons
+    - /register (Sign Up)
+      - Account registration & post-signup redirect
+    - (add public pages: - /route followed by indented - functionality lines)
+
+Auth Providers: Email/Password<optional: , Google, GitHub, Magic Link, Passkey, Two-Factor (2FA)>
+
+Auth Redirects:
+  1. signIn = /login
+  2. signUp = /register
+  3. onSignIn = /<primary-authenticated-route>
+  4. onSignUp = /<primary-authenticated-route-or-onboarding>
+  5. onSignOut = /login
+
+Roles / Org: none
+<!-- /DISCOVERY_DRAFT -->
+
+STRICT ROUTE CONSISTENCY: Every route referenced under \`Auth Redirects\` (\`signIn\`, \`signUp\`, \`onSignIn\`, \`onSignUp\`, \`onSignOut\`, and \`on403\` when RBAC/Org is enabled) MUST exist as a route under \`Pages\`. Never put \`/onboarding\` in \`onSignUp\` unless \`- /onboarding (Onboarding)\` is listed in \`Pages: private (logged in):\`, and never include \`6. on403 = /unauthorized\` unless RBAC or Organizations are enabled and \`- /unauthorized (Unauthorized)\` is listed in \`Pages: public:\`.
+If the user explicitly asked for a public/unsecured app with no login, use \`Security: Public / Unsecured (no authentication)\` and omit \`private (logged in)\`, \`Auth Providers\`, \`Auth Redirects\`, and \`Roles / Org\`. Include \`/admin (Admin, role-gated: admin)\` or \`/org (Organization, org-gated: owner, admin, member)\` + \`/unauthorized\` and \`6. on403 = /unauthorized\` only if the user's app calls for RBAC or multi-tenant organizations. Reply in plain markdown text only.`;
 }

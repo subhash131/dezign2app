@@ -139,6 +139,9 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(interviewPrompt).toContain("BetterAuth (v1.6)");
     expect(interviewPrompt).toContain("Global RBAC");
     expect(interviewPrompt).toContain("Organizations");
+    expect(interviewPrompt).toContain("<!-- DISCOVERY_DRAFT -->");
+    expect(interviewPrompt).toContain("<!-- /DISCOVERY_DRAFT -->");
+    expect(interviewPrompt).toContain("STRICT ROUTE CONSISTENCY");
 
     // Submitting Confirmed Design Input from the editable card routes to syncRequirements -> planAgent
     const confirmUpdate = await agentNodes.intentIdentifier(

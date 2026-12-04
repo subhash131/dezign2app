@@ -8,6 +8,9 @@ import {
   CONFIRMED_STAGE_APPROVAL_MARKER,
   DESIGN_SPEC_CARD_MARKER,
   DISCOVERY_CARD_MARKER,
+  DISCOVERY_DRAFT_END_MARKER,
+  DISCOVERY_DRAFT_START_MARKER,
+  extractAuthRedirectsBlock,
   extractPagesBlock,
   extractScaleLine,
   isConfirmedDesignSpecPrompt,
@@ -20,10 +23,12 @@ import {
   parseAssistantMessageSegments,
   parseDiscoveryTemplateState,
   shouldShowPlanActionChips,
+  splitDiscoveryContent,
   splitStageApprovalContent,
   STAGE_APPROVAL_CARD_MARKER,
   STAGE_APPROVAL_NOTES_MARKER,
   stripDesignSpecMarkers,
+  stripDiscoveryMarkers,
 } from "../aiMessageUtils";
 import {
   extractPageSpecsFromCanvasNodes,
@@ -378,6 +383,103 @@ describe("aiMessageUtils", () => {
     expect(publicDraft).toContain("Scale: ~1k DAU (MVP)");
     expect(publicDraft).toContain("- / (Landing)\n      - <functionality:");
     expect(parseDiscoveryTemplateState(publicDraft).posture).toBe("public");
+  });
+
+  it("extracts domain-tailored DISCOVERY_DRAFT blocks and preserves custom pages/redirects across chip toggles", () => {
+    const twitterDiscovery = [
+      DISCOVERY_CARD_MARKER,
+      "To design your Twitter-like app, confirm scale, routes, and auth below:",
+      "",
+      DISCOVERY_DRAFT_START_MARKER,
+      "Security: Protected / Hybrid (BetterAuth v1.6, middleware)",
+      "",
+      "Scale: 10k–100k DAU, High Read/Write Load, Realtime Updates (<1s)",
+      "",
+      "Pages:",
+      "  private (logged in):",
+      "    - /home (Home Feed)",
+      "      - View chronological/ranked feed of followed posts, like, repost & reply",
+      "    - /compose (Compose Post)",
+      "      - Create text and media posts",
+      "",
+      "  public:",
+      "    - / (Landing)",
+      "      - Product overview & sign-in CTAs",
+      "    - /explore (Explore)",
+      "      - Search public posts & trending hashtags",
+      "    - /login (Sign In)",
+      "      - Sign-in form & auth provider buttons",
+      "",
+      "Auth Providers: Email/Password, Google",
+      "",
+      "Auth Redirects:",
+      "  1. signIn = /login",
+      "  2. signUp = /register",
+      "  3. onSignIn = /home",
+      "  4. onSignUp = /onboarding",
+      "  5. onSignOut = /login",
+      "  6. on403 = /unauthorized",
+      "",
+      "Roles / Org: none",
+      DISCOVERY_DRAFT_END_MARKER,
+    ].join("\n");
+
+    expect(isDiscoveryPrompt(twitterDiscovery)).toBe(true);
+    const split = splitDiscoveryContent(twitterDiscovery);
+    expect(split.promptMarkdown).toBe(
+      "To design your Twitter-like app, confirm scale, routes, and auth below:",
+    );
+    expect(split.suggestedDraft).toContain("- /home (Home Feed)");
+    expect(split.suggestedDraft).toContain("- /explore (Explore)");
+    // Reconciles missing redirect targets into Pages and drops spurious on403 when Roles / Org is none
+    expect(split.suggestedDraft).toContain("- /onboarding (Onboarding)");
+    expect(split.suggestedDraft).toContain("- /register (Sign Up)");
+    expect(split.suggestedDraft).not.toContain("on403 = /unauthorized");
+    expect(stripDiscoveryMarkers(twitterDiscovery)).toBe(split.promptMarkdown);
+
+    // Partial streaming DISCOVERY_DRAFT hides raw draft block until closing marker arrives
+    const streamingPartial = [
+      DISCOVERY_CARD_MARKER,
+      "Confirm scale and routes:",
+      DISCOVERY_DRAFT_START_MARKER,
+      "Security: Protected / Hybrid",
+    ].join("\n");
+    expect(splitDiscoveryContent(streamingPartial)).toEqual({
+      promptMarkdown: "Confirm scale and routes:",
+    });
+
+    // Toggling RBAC preserves custom Twitter pages, keeps onSignIn=/home, and adds /admin + /unauthorized + on403
+    const toggledDraft = buildDiscoveryTemplate({
+      posture: "protected",
+      protectionMode: "middleware",
+      scaleTier: "1M+ Users",
+      scaleTraits: ["High Read/Write Load", "Realtime Updates (<1s)"],
+      providers: ["Email/Password", "Google"],
+      globalRbac: true,
+      orgEnabled: false,
+      existingPagesBlock: extractPagesBlock(split.suggestedDraft ?? ""),
+      existingAuthRedirects: extractAuthRedirectsBlock(split.suggestedDraft ?? ""),
+    });
+    expect(toggledDraft).toContain("- /home (Home Feed)");
+    expect(toggledDraft).toContain("- /explore (Explore)");
+    expect(toggledDraft).toContain("- /admin (Admin, role-gated: admin)");
+    expect(toggledDraft).toContain("- /unauthorized (Unauthorized)");
+    expect(toggledDraft).toContain("3. onSignIn = /home");
+    expect(toggledDraft).toContain("6. on403 = /unauthorized");
+
+    // Default template never references /onboarding when /onboarding is not in default Pages
+    const defaultTemplate = buildDiscoveryTemplate({
+      posture: "protected",
+      protectionMode: "middleware",
+      scaleTier: "~1k DAU (MVP)",
+      scaleTraits: [],
+      providers: ["Email/Password"],
+      globalRbac: false,
+      orgEnabled: false,
+    });
+    expect(defaultTemplate).toContain("4. onSignUp = /dashboard");
+    expect(defaultTemplate).not.toContain("/onboarding");
+    expect(defaultTemplate).not.toContain("on403");
   });
 });
 

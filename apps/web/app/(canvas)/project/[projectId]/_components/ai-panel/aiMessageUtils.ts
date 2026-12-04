@@ -109,7 +109,7 @@ export function parseAssistantMessageSegments(content: string): MessageSegment[]
     const joined = textBuffer
       .join("\n")
       .replace(
-        /<!--\s*(DISCOVERY_CARD|CONFIRMED_DISCOVERY|DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC|STAGE_APPROVAL_CARD|CONFIRMED_STAGE_APPROVAL|STAGE_APPROVAL_NOTES)\s*-->/g,
+        /<!--\s*(DISCOVERY_CARD|CONFIRMED_DISCOVERY|DISCOVERY_DRAFT|\/DISCOVERY_DRAFT|DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC|STAGE_APPROVAL_CARD|CONFIRMED_STAGE_APPROVAL|STAGE_APPROVAL_NOTES)\s*-->/g,
         "",
       )
       .trim();
@@ -153,6 +153,8 @@ export function parseAssistantMessageSegments(content: string): MessageSegment[]
 
 export const DISCOVERY_CARD_MARKER = "<!-- DISCOVERY_CARD -->";
 export const CONFIRMED_DISCOVERY_MARKER = "<!-- CONFIRMED_DISCOVERY -->";
+export const DISCOVERY_DRAFT_START_MARKER = "<!-- DISCOVERY_DRAFT -->";
+export const DISCOVERY_DRAFT_END_MARKER = "<!-- /DISCOVERY_DRAFT -->";
 export const DESIGN_SPEC_CARD_MARKER = "<!-- DESIGN_SPEC_CARD -->";
 export const CONFIRMED_DESIGN_SPEC_MARKER = "<!-- CONFIRMED_DESIGN_SPEC -->";
 export const STAGE_APPROVAL_CARD_MARKER = "<!-- STAGE_APPROVAL_CARD -->";
@@ -202,11 +204,51 @@ export function isDiscoveryPrompt(content: string): boolean {
   return hasDiscoverySignals && (content.includes("?") || normalized.includes("please confirm"));
 }
 
-export function stripDiscoveryMarkers(content: string): string {
-  return content
+export function splitDiscoveryContent(content: string): {
+  promptMarkdown: string;
+  suggestedDraft?: string;
+} {
+  const withoutCardMarkers = content
     .replace(DISCOVERY_CARD_MARKER, "")
     .replace(CONFIRMED_DISCOVERY_MARKER, "")
     .trim();
+
+  const startIdx = withoutCardMarkers.indexOf(DISCOVERY_DRAFT_START_MARKER);
+  if (startIdx === -1) {
+    return {
+      promptMarkdown: withoutCardMarkers
+        .replace(/<!--\s*\/?DISCOVERY(?:_DRAFT)?[^>]*$/i, "")
+        .trim(),
+    };
+  }
+
+  const before = withoutCardMarkers.slice(0, startIdx);
+  const afterStartIdx = startIdx + DISCOVERY_DRAFT_START_MARKER.length;
+  const endIdx = withoutCardMarkers.indexOf(DISCOVERY_DRAFT_END_MARKER, afterStartIdx);
+
+  if (endIdx === -1) {
+    return {
+      promptMarkdown: before.trim(),
+    };
+  }
+
+  const rawDraft = withoutCardMarkers
+    .slice(afterStartIdx, endIdx)
+    .trim()
+    .replace(/^```[^\n]*\n?/i, "")
+    .replace(/\n?```$/i, "")
+    .trim();
+  const after = withoutCardMarkers.slice(endIdx + DISCOVERY_DRAFT_END_MARKER.length);
+  const promptMarkdown = `${before}\n${after}`.trim();
+
+  return {
+    promptMarkdown,
+    suggestedDraft: rawDraft ? reconcileDiscoveryDraft(rawDraft) : undefined,
+  };
+}
+
+export function stripDiscoveryMarkers(content: string): string {
+  return splitDiscoveryContent(content).promptMarkdown;
 }
 
 /**
@@ -405,6 +447,7 @@ export interface DiscoveryTemplateOptions {
   orgEnabled: boolean;
   existingScaleLine?: string;
   existingPagesBlock?: string;
+  existingAuthRedirects?: string;
 }
 
 export function formatDiscoveryScaleLine(
@@ -432,6 +475,256 @@ export function extractPagesBlock(text: string): string | undefined {
   );
   const block = match?.[1]?.replace(/\s+$/g, "");
   return block?.trim() ? block : undefined;
+}
+
+export function extractAuthRedirectsBlock(text: string): string | undefined {
+  const match = text.match(
+    /Auth Redirects:\s*\n([\s\S]*?)(?:\n+(?:Roles \/ Org|Scale|Pages|Auth Providers):|$)/i,
+  );
+  const block = match?.[1]?.replace(/\s+$/g, "");
+  return block?.trim() ? block : undefined;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function hasRouteInPagesBlock(pagesBlock: string, route: string): boolean {
+  const normalized = route.startsWith("/") ? route.trim() : `/${route.trim()}`;
+  const pattern = new RegExp(`^\\s*-\\s+${escapeRegExp(normalized)}(?:\\s|$|\\()`, "im");
+  return pattern.test(pagesBlock);
+}
+
+function insertPageIntoPagesBlock(
+  pagesBlock: string,
+  section: "private" | "public",
+  route: string,
+  pageLines: string[],
+): string {
+  if (hasRouteInPagesBlock(pagesBlock, route)) {
+    return pagesBlock;
+  }
+
+  const lines = pagesBlock.split("\n");
+  const sectionRegex =
+    section === "private" ? /^\s*private\b.*:/i : /^\s*public\b.*:/i;
+  const anySectionRegex = /^\s*(?:private|public)\b.*:/i;
+  const placeholderRegex =
+    section === "private"
+      ? /^\s*-\s*\(add\s+private\s+pages:/i
+      : /^\s*-\s*\(add\s+public\s+pages:/i;
+
+  const sectionIdx = lines.findIndex((line) => sectionRegex.test(line));
+  if (sectionIdx === -1) {
+    if (section === "private") {
+      return [
+        "  private (logged in):",
+        ...pageLines,
+        "",
+        pagesBlock,
+      ]
+        .join("\n")
+        .trimEnd();
+    }
+    return [
+      pagesBlock.trimEnd(),
+      "",
+      "  public:",
+      ...pageLines,
+    ].join("\n");
+  }
+
+  let sectionEndIdx = lines.length;
+  for (let i = sectionIdx + 1; i < lines.length; i++) {
+    if (anySectionRegex.test(lines[i] ?? "")) {
+      sectionEndIdx = i;
+      break;
+    }
+  }
+
+  for (let i = sectionIdx + 1; i < sectionEndIdx; i++) {
+    if (placeholderRegex.test(lines[i] ?? "")) {
+      lines.splice(i, 0, ...pageLines);
+      return lines.join("\n");
+    }
+  }
+
+  let insertAt = sectionEndIdx;
+  while (insertAt > sectionIdx + 1 && (lines[insertAt - 1] ?? "").trim() === "") {
+    insertAt--;
+  }
+  lines.splice(insertAt, 0, ...pageLines);
+  return lines.join("\n");
+}
+
+function defaultPageEntryForRoute(
+  route: string,
+  redirectKey?: string,
+): { section: "private" | "public"; lines: string[] } {
+  const normalized = route.startsWith("/") ? route.trim() : `/${route.trim()}`;
+  const lower = normalized.toLowerCase();
+
+  if (lower === "/") {
+    return {
+      section: "public",
+      lines: [
+        "    - / (Landing)",
+        "      - Product overview & sign-in / sign-up CTAs",
+      ],
+    };
+  }
+  if (lower === "/login") {
+    return {
+      section: "public",
+      lines: [
+        "    - /login (Sign In)",
+        "      - Sign-in form & auth provider buttons",
+      ],
+    };
+  }
+  if (lower === "/register") {
+    return {
+      section: "public",
+      lines: [
+        "    - /register (Sign Up)",
+        "      - Account registration & post-signup redirect",
+      ],
+    };
+  }
+  if (lower === "/unauthorized") {
+    return {
+      section: "public",
+      lines: [
+        "    - /unauthorized (Unauthorized)",
+        "      - 403 access denied page & return link",
+      ],
+    };
+  }
+  if (lower === "/onboarding") {
+    return {
+      section: "private",
+      lines: [
+        "    - /onboarding (Onboarding)",
+        "      - Complete initial profile setup & preferences after sign-up",
+      ],
+    };
+  }
+  if (lower === "/dashboard") {
+    return {
+      section: "private",
+      lines: [
+        "    - /dashboard (Dashboard)",
+        "      - <functionality: e.g. view KPIs, manage workspace items>",
+      ],
+    };
+  }
+
+  const lastSeg =
+    normalized
+      .split("/")
+      .filter(Boolean)
+      .pop()
+      ?.replace(/^\[(.+)\]$/, "$1")
+      .replace(/[-_]/g, " ") || "Page";
+  const title = lastSeg.charAt(0).toUpperCase() + lastSeg.slice(1);
+  const isPrivateRedirect =
+    redirectKey === "onSignIn" || redirectKey === "onSignUp";
+
+  return {
+    section: isPrivateRedirect ? "private" : "public",
+    lines: [
+      `    - ${normalized} (${title})`,
+      `      - ${isPrivateRedirect ? `Primary authenticated ${title.toLowerCase()} view` : `${title} view`}`,
+    ],
+  };
+}
+
+function reconcilePagesAndAuthRedirects(params: {
+  pagesBlock: string;
+  authRedirects: string;
+  globalRbac: boolean;
+  orgEnabled: boolean;
+}): { pagesBlock: string; authRedirects: string } {
+  let nextPagesBlock = params.pagesBlock;
+  let redirectLines = params.authRedirects
+    .split("\n")
+    .filter((line) => line.trim().length > 0);
+
+  if (params.globalRbac || params.orgEnabled) {
+    if (!redirectLines.some((line) => /\bon403\s*=/i.test(line))) {
+      redirectLines.push("  6. on403 = /unauthorized");
+    }
+  } else if (!hasRouteInPagesBlock(nextPagesBlock, "/unauthorized")) {
+    redirectLines = redirectLines.filter((line) => !/\bon403\s*=/i.test(line));
+  }
+
+  if (params.globalRbac) {
+    nextPagesBlock = insertPageIntoPagesBlock(nextPagesBlock, "private", "/admin", [
+      "    - /admin (Admin, role-gated: admin)",
+      "      - Manage users, roles & audit logs",
+    ]);
+  }
+  if (params.orgEnabled) {
+    nextPagesBlock = insertPageIntoPagesBlock(nextPagesBlock, "private", "/org", [
+      "    - /org (Organization, org-gated: owner, admin, member)",
+      "      - Manage members, teams & invites",
+    ]);
+  }
+
+  for (const line of redirectLines) {
+    const match = line.match(
+      /^\s*(?:[-*]|\d+\.)?\s*(signIn|signUp|onSignIn|onSignUp|onSignOut|on403)\s*=\s*(\/[^\s]*)/i,
+    );
+    if (!match) continue;
+    const key = match[1];
+    const route = match[2];
+    if (!route || hasRouteInPagesBlock(nextPagesBlock, route)) continue;
+    const entry = defaultPageEntryForRoute(route, key);
+    nextPagesBlock = insertPageIntoPagesBlock(
+      nextPagesBlock,
+      entry.section,
+      route,
+      entry.lines,
+    );
+  }
+
+  return {
+    pagesBlock: nextPagesBlock,
+    authRedirects: redirectLines.join("\n"),
+  };
+}
+
+/**
+ * Ensures every route referenced in `Auth Redirects:` exists in `Pages:` and strips
+ * spurious `on403` redirects when RBAC/Org are disabled and `/unauthorized` is absent.
+ */
+export function reconcileDiscoveryDraft(rawDraft: string): string {
+  const trimmed = rawDraft.trim();
+  if (!trimmed) return trimmed;
+
+  const parsed = parseDiscoveryTemplateState(trimmed);
+  if (parsed.posture === "public") return trimmed;
+
+  const pagesBlock = extractPagesBlock(trimmed);
+  const authRedirects = extractAuthRedirectsBlock(trimmed);
+  if (!pagesBlock || !authRedirects) return trimmed;
+
+  const reconciled = reconcilePagesAndAuthRedirects({
+    pagesBlock,
+    authRedirects,
+    globalRbac: parsed.globalRbac,
+    orgEnabled: parsed.orgEnabled,
+  });
+
+  return trimmed
+    .replace(
+      /(Pages(?:\s*\([^)]*\))?:\s*\n)([\s\S]*?)(\n+(?:Scale|Auth Providers|Auth Redirects|Roles \/ Org):|$)/i,
+      `$1${reconciled.pagesBlock}$3`,
+    )
+    .replace(
+      /(Auth Redirects:\s*\n)([\s\S]*?)(\n+(?:Roles \/ Org|Scale|Pages|Auth Providers):|$)/i,
+      `$1${reconciled.authRedirects}$3`,
+    );
 }
 
 /**
@@ -490,7 +783,7 @@ export function buildDiscoveryTemplate(opts: DiscoveryTemplateOptions): string {
     "    - /login (Sign In)",
     "      - Sign-in form & auth provider buttons",
     "    - /register (Sign Up)",
-    "      - Account registration & onboarding redirect",
+    "      - Account registration & post-signup redirect",
     ...(opts.globalRbac || opts.orgEnabled
       ? [
           "    - /unauthorized (Unauthorized)",
@@ -500,21 +793,30 @@ export function buildDiscoveryTemplate(opts: DiscoveryTemplateOptions): string {
     "    - (add public pages: - /route followed by indented - functionality lines)",
   ].join("\n");
 
-  const pagesBlock = opts.existingPagesBlock || protectedPagesLines;
+  const rawPagesBlock = opts.existingPagesBlock || protectedPagesLines;
   const providerList =
     opts.providers.length > 0 ? opts.providers.join(", ") : "Email/Password";
   const rolesParts: string[] = [];
   if (opts.globalRbac) rolesParts.push("Global RBAC (user, admin)");
   if (opts.orgEnabled) rolesParts.push("Organizations (owner, admin, member)");
   const rolesLine = rolesParts.length > 0 ? rolesParts.join(" + ") : "none";
-  const authRedirects = [
+  const defaultAuthRedirects = [
     "  1. signIn = /login",
     "  2. signUp = /register",
     "  3. onSignIn = /dashboard",
-    "  4. onSignUp = /onboarding",
+    "  4. onSignUp = /dashboard",
     "  5. onSignOut = /login",
     ...(opts.globalRbac || opts.orgEnabled ? ["  6. on403 = /unauthorized"] : []),
   ].join("\n");
+  const rawAuthRedirects = opts.existingAuthRedirects?.trim()
+    ? opts.existingAuthRedirects
+    : defaultAuthRedirects;
+  const { pagesBlock, authRedirects } = reconcilePagesAndAuthRedirects({
+    pagesBlock: rawPagesBlock,
+    authRedirects: rawAuthRedirects,
+    globalRbac: opts.globalRbac,
+    orgEnabled: opts.orgEnabled,
+  });
 
   return [
     `Security: Protected / Hybrid (BetterAuth v1.6, ${opts.protectionMode})`,

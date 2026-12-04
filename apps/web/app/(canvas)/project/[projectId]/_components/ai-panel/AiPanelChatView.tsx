@@ -44,6 +44,7 @@ import {
   CONFIRMED_DISCOVERY_MARKER,
   CONFIRMED_STAGE_APPROVAL_MARKER,
   DESIGN_SPEC_CARD_MARKER,
+  extractAuthRedirectsBlock,
   extractPagesBlock,
   extractScaleLine,
   isConfirmedDesignSpecPrompt,
@@ -55,6 +56,7 @@ import {
   parseAssistantMessageSegments,
   parseDiscoveryTemplateState,
   shouldShowPlanActionChips,
+  splitDiscoveryContent,
   splitStageApprovalContent,
   stripDesignSpecMarkers,
   stripDiscoveryMarkers,
@@ -143,6 +145,7 @@ function CopyMessageButton({ text }: { text: string }) {
 
 function DiscoveryInputCard({
   promptMarkdown,
+  suggestedDraft,
   initialDraft,
   isConfirmed,
   isEditable,
@@ -151,6 +154,7 @@ function DiscoveryInputCard({
   onUseDefaults,
 }: {
   promptMarkdown: string;
+  suggestedDraft?: string;
   initialDraft?: string;
   isConfirmed: boolean;
   isEditable: boolean;
@@ -158,7 +162,8 @@ function DiscoveryInputCard({
   onConfirm: (finalText: string) => Promise<void> | void;
   onUseDefaults: (defaultText: string) => Promise<void> | void;
 }) {
-  const initialState = parseDiscoveryTemplateState(initialDraft);
+  const effectiveInitialDraft = initialDraft?.trim() || suggestedDraft?.trim();
+  const initialState = parseDiscoveryTemplateState(effectiveInitialDraft);
   const [posture, setPosture] = useState<"public" | "protected">(initialState.posture);
   const [protectionMode, setProtectionMode] = useState<"middleware" | "server-guard">(
     initialState.protectionMode,
@@ -169,10 +174,11 @@ function DiscoveryInputCard({
   const [globalRbac, setGlobalRbac] = useState(initialState.globalRbac);
   const [orgEnabled, setOrgEnabled] = useState(initialState.orgEnabled);
   const [isEditingConfirmed, setIsEditingConfirmed] = useState(!isConfirmed);
+  const hasEditedDraftRef = useRef(false);
   const draftTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [draft, setDraft] = useState<string>(
     () =>
-      initialDraft?.trim() ||
+      effectiveInitialDraft ||
       buildDiscoveryTemplate({
         posture: initialState.posture,
         protectionMode: initialState.protectionMode,
@@ -187,6 +193,7 @@ function DiscoveryInputCard({
   useEffect(() => {
     setIsEditingConfirmed(!isConfirmed);
     if (initialDraft?.trim()) {
+      hasEditedDraftRef.current = false;
       const parsed = parseDiscoveryTemplateState(initialDraft);
       setPosture(parsed.posture);
       setProtectionMode(parsed.protectionMode);
@@ -198,6 +205,25 @@ function DiscoveryInputCard({
       setDraft(initialDraft.trim());
     }
   }, [isConfirmed, initialDraft]);
+
+  useEffect(() => {
+    if (
+      !isConfirmed &&
+      !initialDraft?.trim() &&
+      suggestedDraft?.trim() &&
+      !hasEditedDraftRef.current
+    ) {
+      const parsed = parseDiscoveryTemplateState(suggestedDraft);
+      setPosture(parsed.posture);
+      setProtectionMode(parsed.protectionMode);
+      setScaleTier(parsed.scaleTier);
+      setScaleTraits(parsed.scaleTraits);
+      setProviders(parsed.providers);
+      setGlobalRbac(parsed.globalRbac);
+      setOrgEnabled(parsed.orgEnabled);
+      setDraft(suggestedDraft.trim());
+    }
+  }, [isConfirmed, initialDraft, suggestedDraft]);
 
   useEffect(() => {
     const el = draftTextareaRef.current;
@@ -215,6 +241,7 @@ function DiscoveryInputCard({
     globalRbac?: boolean;
     orgEnabled?: boolean;
   }) => {
+    hasEditedDraftRef.current = true;
     const scaleChanged =
       next.scaleTier !== undefined || next.scaleTraits !== undefined;
     const merged = {
@@ -239,6 +266,8 @@ function DiscoveryInputCard({
         existingScaleLine: scaleChanged ? undefined : extractScaleLine(prev),
         existingPagesBlock:
           merged.posture === posture ? extractPagesBlock(prev) : undefined,
+        existingAuthRedirects:
+          merged.posture === posture ? extractAuthRedirectsBlock(prev) : undefined,
       }),
     );
   };
@@ -454,7 +483,10 @@ function DiscoveryInputCard({
         <textarea
           ref={draftTextareaRef}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            hasEditedDraftRef.current = true;
+            setDraft(e.target.value);
+          }}
           disabled={isDisabled}
           rows={8}
           className="w-full min-h-[150px] overflow-hidden rounded-lg border border-sidebar-border/90 bg-background/80 dark:bg-sidebar/90 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-sidebar-foreground focus:outline-none focus:ring-2 focus:ring-ring/30 resize-y"
@@ -482,22 +514,25 @@ function DiscoveryInputCard({
           disabled={isDisabled}
           className="h-6 text-[11px] px-2 border-sidebar-border/80 bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground rounded-md"
           onClick={async () => {
-            const defaultDraft = buildDiscoveryTemplate({
-              posture: "protected",
-              protectionMode: "middleware",
-              scaleTier: SCALE_TIER_CHIPS[0],
-              scaleTraits: [],
-              providers: ["Email/Password"],
-              globalRbac: false,
-              orgEnabled: false,
-            });
-            setPosture("protected");
-            setProtectionMode("middleware");
-            setScaleTier(SCALE_TIER_CHIPS[0]);
-            setScaleTraits([]);
-            setProviders(["Email/Password"]);
-            setGlobalRbac(false);
-            setOrgEnabled(false);
+            const defaultDraft =
+              suggestedDraft?.trim() ||
+              buildDiscoveryTemplate({
+                posture: "protected",
+                protectionMode: "middleware",
+                scaleTier: SCALE_TIER_CHIPS[0],
+                scaleTraits: [],
+                providers: ["Email/Password"],
+                globalRbac: false,
+                orgEnabled: false,
+              });
+            const parsedDefaults = parseDiscoveryTemplateState(defaultDraft);
+            setPosture(parsedDefaults.posture);
+            setProtectionMode(parsedDefaults.protectionMode);
+            setScaleTier(parsedDefaults.scaleTier);
+            setScaleTraits(parsedDefaults.scaleTraits);
+            setProviders(parsedDefaults.providers);
+            setGlobalRbac(parsedDefaults.globalRbac);
+            setOrgEnabled(parsedDefaults.orgEnabled);
             setDraft(defaultDraft);
             setIsEditingConfirmed(false);
             await onUseDefaults(defaultDraft);
@@ -831,6 +866,9 @@ export function AiPanelChatView({
             msg.role === "assistant" &&
             !msg.isStreaming &&
             isConfirmedDiscoveryPrompt(msg.content);
+          const discoveryContent = isDiscovery
+            ? splitDiscoveryContent(msg.content)
+            : null;
           const isDesignSpec =
             msg.role === "assistant" &&
             !msg.isStreaming &&
@@ -938,9 +976,8 @@ export function AiPanelChatView({
                   <AssistantThinkingIndicator status={streamingStatus} />
                 ) : isDiscovery || isConfirmedDiscovery ? (
                   <DiscoveryInputCard
-                    promptMarkdown={
-                      isDiscovery ? stripDiscoveryMarkers(msg.content) : ""
-                    }
+                    promptMarkdown={discoveryContent?.promptMarkdown ?? ""}
+                    suggestedDraft={discoveryContent?.suggestedDraft}
                     initialDraft={
                       isConfirmedDiscovery
                         ? stripDiscoveryMarkers(msg.content)
