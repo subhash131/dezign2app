@@ -25,6 +25,94 @@ import {
   type EndpointDataForBinding,
 } from "./dbOperationBindings";
 
+export function findMatchingServiceEndpointForApiCall(
+  step: Record<string, unknown>,
+  nodes: readonly NodeLike[],
+  endpoints: readonly EndpointLikeRecord[],
+): EndpointLikeRecord | undefined {
+  const serviceIds = new Set(
+    nodes.filter((n) => n.type === "service").map((n) => n.id),
+  );
+  const rawSvcId =
+    typeof step.serviceNodeId === "string" && step.serviceNodeId.trim()
+      ? step.serviceNodeId.trim()
+      : typeof step.targetNodeId === "string" && step.targetNodeId.trim()
+        ? step.targetNodeId.trim()
+        : undefined;
+  const rawEpId =
+    typeof step.endpointId === "string" && step.endpointId.trim()
+      ? step.endpointId.trim()
+      : typeof step.targetEndpointId === "string" && step.targetEndpointId.trim()
+        ? step.targetEndpointId.trim()
+        : undefined;
+  const method =
+    typeof step.method === "string" && step.method.trim()
+      ? step.method.trim().toUpperCase()
+      : undefined;
+  const rawRoute =
+    typeof step.route === "string" && step.route.trim()
+      ? step.route.trim()
+      : typeof step.url === "string" && step.url.trim()
+        ? step.url.trim()
+        : undefined;
+
+  const candidates = endpoints.filter(
+    (ep) => serviceIds.has(ep.nodeId) && (!rawSvcId || ep.nodeId === rawSvcId),
+  );
+
+  if (rawEpId) {
+    const byId = candidates.find((ep) => ep.id === rawEpId);
+    if (byId) return byId;
+  }
+
+  const pickBestMatch = (matches: readonly EndpointLikeRecord[]) => {
+    const withDb = matches.find(
+      (ep) =>
+        Array.isArray(ep.pipelineSteps) &&
+        ep.pipelineSteps.some(
+          (s) => (s as Record<string, unknown>).type === "db_operation",
+        ),
+    );
+    if (withDb) return withDb;
+    const withSteps = matches.find(
+      (ep) => Array.isArray(ep.pipelineSteps) && ep.pipelineSteps.length > 0,
+    );
+    return withSteps ?? matches[0];
+  };
+
+  if (rawRoute) {
+    const normRoute = (r: string) =>
+      `/${(r.trim().split("?")[0] || "").replace(/^\/+|\/+$/g, "")}`;
+    const targetRoute = normRoute(rawRoute);
+    const exactMatches = candidates.filter(
+      (ep) =>
+        normRoute(ep.name) === targetRoute &&
+        (!method || String(ep.type || "").toUpperCase() === method),
+    );
+    const sameServiceExact =
+      exactMatches.length > 0 &&
+      (Boolean(rawSvcId) || new Set(exactMatches.map((e) => e.nodeId)).size === 1);
+    if (exactMatches.length === 1 || sameServiceExact) {
+      return pickBestMatch(exactMatches);
+    }
+
+    const stripApi = (r: string) => r.replace(/^\/api(?=\/|$)/, "") || "/";
+    const prefixMatches = candidates.filter(
+      (ep) =>
+        stripApi(normRoute(ep.name)) === stripApi(targetRoute) &&
+        (!method || String(ep.type || "").toUpperCase() === method),
+    );
+    const sameServicePrefix =
+      prefixMatches.length > 0 &&
+      (Boolean(rawSvcId) || new Set(prefixMatches.map((e) => e.nodeId)).size === 1);
+    if (prefixMatches.length === 1 || sameServicePrefix) {
+      return pickBestMatch(prefixMatches);
+    }
+  }
+
+  return undefined;
+}
+
 export function resolveToolContext(config: { configurable?: Record<string, unknown> }) {
   const state = config.configurable?.state as typeof GraphAnnotation.State | undefined;
   if (!state?.projectId) {
@@ -120,6 +208,28 @@ export async function applyConnectionWithEffects({
   });
 
   if (!effects.valid) {
+    const existingEdge = edges.find(
+      (e) =>
+        (e.source === sourceNodeId &&
+          e.target === targetNodeId &&
+          (e.sourceHandle || null) === (effects.sourceHandle || null) &&
+          (e.targetHandle || null) === (effects.targetHandle || null)) ||
+        (e.source === targetNodeId &&
+          e.target === sourceNodeId &&
+          (e.sourceHandle || null) === (effects.targetHandle || null) &&
+          (e.targetHandle || null) === (effects.sourceHandle || null)),
+    );
+    if (existingEdge) {
+      return {
+        ok: true,
+        message: `Already connected ${sourceNodeId} (${effects.sourceHandle ?? "default"}) -> ${targetNodeId} (${effects.targetHandle ?? "default"}).`,
+        edgeId: existingEdge.id,
+        edgeType: existingEdge.type,
+        sourceHandle: effects.sourceHandle,
+        targetHandle: effects.targetHandle,
+        createdNodeIds: [],
+      };
+    }
     return {
       ok: false,
       message: `Invalid connection (${sourceNodeId} -> ${targetNodeId}): ${effects.reason || "Rule rejected"}`,

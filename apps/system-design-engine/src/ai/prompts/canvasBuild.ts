@@ -30,7 +30,7 @@ Confirmed Phase ${activePhase} Requirements:
     Assumptions: ${req.assumptions.join("; ") || "none"}${priorBlock}`;
 
   const planBlock = isDirectCanvasEdit
-    ? `DIRECT CANVAS EDIT MODE: Execute ONLY the user's requested canvas additions or edits using the appropriate tools (e.g. \`upsert_service\`, \`upsert_service_endpoint\`, \`upsert_database_and_entity\`, \`upsert_db_ref\`, \`upsert_web_page\`, \`connect_graph_nodes\`, \`patch_node_data\`, \`remove_graph_element\`). Preserve all unrelated existing nodes and edges, and do NOT rebuild an entire system or require an approved design plan.`
+    ? `DIRECT CANVAS EDIT MODE: Execute ONLY the user's requested canvas additions or edits immediately without asking for explicit confirmation, using the appropriate tools (e.g. \`upsert_web_page\`, \`upsert_web_page_section\`, \`upsert_service\`, \`upsert_service_endpoint\`, \`upsert_database_and_entity\`, \`upsert_db_ref\`, \`connect_graph_nodes\`, \`patch_node_data\`, \`remove_graph_element\`). Remember: endpoints live on \`service\` nodes (\`endpoint-in-<epId>\`), so connecting a WebPage action to a Service endpoint requires ONE edge (\`webPage\` \`events-<actId>\` -> \`service\` \`endpoint-in-<epId>\`). Preserve all unrelated existing nodes and edges, and do NOT rebuild an entire system or require an approved design plan.`
     : plan.status === "approved" ||
         plan.status === "schema_built" ||
         plan.status === "schema_approved" ||
@@ -103,7 +103,7 @@ STRICT HANDLE & SCHEMA RULES:
    - For every \`db_operation\` step, ALWAYS set \`tableNodeId\` (SchemaView \`entity\` ID), \`operationId\` (e.g. \`createConversation\`, \`findConversationById\`, \`findAllConversations\`), AND \`inputBindings[]\` mapping every required column/PK using \`{ argName: "<colOrParam>", source: { kind: "req_body" | "req_params" | "req_query" | "auth", field: "<field>" } }\` or \`{ kind: "step_output", stepId: "<priorStepId>", field: "<field>" }\`.
    - For \`return_response\`, bind \`inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "<prevStepId>" } }]\`.
    Similarly, every interactive WebPage action MUST declare an explicit \`event\` trigger and declarative \`actionSteps[]\` (\`api_call\`, \`state_mutation\`, \`navigation\`, \`notification\`, \`auth\`, etc.) — never \`custom_code\`.
-4. Do NOT duplicate existing nodes already visible in Current Canvas State — update existing nodes by passing \`nodeId\` instead!
+4. Do NOT duplicate existing nodes, endpoints, sections, or actions already visible in Current Canvas State — ALWAYS reuse existing \`nodeId\`, \`endpointId\`, and \`secId\`! Never call \`upsert_service_endpoint\` for an endpoint route+method that already exists on that service unless you are updating its \`endpointId\`.
 5. Never put global \`transformer\` edges directly to \`service\`/\`webPage\` manually — pass through \`upsert_transformer\` or \`connect_graph_nodes\` which auto-spawns \`transformer_ref\`.
 6. **WebAppNode (\`type: "webApp"\`) vs ServiceNode (\`type: "service"\`) — NEVER CONFUSE THESE TWO**:
    - \`webApp\` (\`WebAppNode\`, port \`3000\`, created ONLY via \`design_web_app_and_pages\` or \`upsert_web_app\`): The Next.js v16 frontend web application with routing/security \`zones\` (\`public\`, \`private\`, etc.) hosting \`webPage\` nodes.

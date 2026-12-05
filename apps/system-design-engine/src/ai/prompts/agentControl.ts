@@ -132,9 +132,12 @@ export function buildReflectionPrompt(params: {
   }
 
   if (isDirectCanvasEdit) {
-    return `Verify the live Canvas State against the user's latest direct edit request (do NOT rebuild unrelated parts of any prior plan).
-If the requested component(s) and their sub-configs are complete (for example, if the user asked to add a server/service for an action like creating a conversation, verify BOTH the \`service\` node via \`upsert_service\` AND its endpoint(s) via \`upsert_service_endpoint\` exist), respond concisely WITHOUT calling tools.
-If a requested endpoint, DB ref, or connection from the user's edit request is still missing, call the exact modern tools now.${auditBlock}
+    return `Verify the live Canvas State against the user's latest direct edit request (do NOT rebuild unrelated parts of any prior plan and do NOT ask for confirmation).
+If the requested component(s) and their sub-configs are complete — for example:
+- if the user asked to add a server/service for an action like creating a conversation, verify BOTH the \`service\` node (\`upsert_service\`) AND its endpoint(s) (\`upsert_service_endpoint\`) exist;
+- if the user asked to add an action on a page to invoke/call a service endpoint (or connect a page to an endpoint), verify BOTH the \`webPage\` section action with its \`api_call\` step (\`upsert_web_page_section\`, reusing the existing \`secId\` and existing \`endpointId\` — never duplicating an existing \`service\` endpoint or \`webPage\`) AND ONE edge in \`EXISTING CONNECTIONS\` connecting \`webPage\` (\`events-<actId>\`) to \`service\` (\`endpoint-in-<epId>\`) (\`connect_graph_nodes\`) exist —
+respond concisely WITHOUT calling tools.
+If a requested action, endpoint, DB ref, or connection from the user's edit request is still missing, call the exact modern tools now.${auditBlock}
 
 Current Canvas State:
 ${currentCanvasState}
@@ -196,7 +199,7 @@ export function buildVerificationPrompt(params: {
   } = params;
 
   const stageExpectation = isDirectCanvasEdit
-    ? "INCREMENTAL / EDIT SCOPE: Verify ONLY that the specific canvas additions/changes requested in the user's latest message (e.g. added server/service, endpoint(s), table, or edge) are accurately reflected in the live Canvas State without regressions. Do NOT fail for missing full-system components, Auth, WebApp, or unrelated sections of an earlier plan."
+    ? "INCREMENTAL / EDIT SCOPE: Verify ONLY that the specific canvas additions/changes requested in the user's latest message (e.g. added server/service, endpoint(s), table, WebPage action, or edge connecting a WebPage action to a Service endpoint) are accurately reflected in the live Canvas State without regressions. When the user asks to add an action on a page to invoke an endpoint/capability, verify BOTH that the WebPage section contains the action calling that endpoint AND that ONE edge in `EXISTING CONNECTIONS` connects that WebPage action to the Service endpoint. Do NOT fail for missing full-system components, Auth, WebApp, or unrelated sections of an earlier plan."
     : planStatus === "approved"
       ? "STAGE 1 SCOPE ONLY (SchemaView & shared Types): Verify that ALL domain/application entity tables needed for every `[Page ...]`, `[Client ...]`, and `[Webhook ...]` functionality in Confirmed Requirements (not just BetterAuth/Creem/LangGraph tables), plus canonical BetterAuth/Creem tables and LangGraph checkpointer tables (if applicable), Redis schemas, and shared Types nodes exist in SchemaView with columns, FK relations, and explicit indexes. Fail if only auth/billing tables were created (or only LangGraph checkpointer tables) when the app has domain features. Do NOT fail for GraphView nodes (WebApp, WebPages, Auth, Services, Edges) yet."
       : planStatus === "schema_approved"
@@ -241,6 +244,7 @@ Rules:
 3. Keep "missingItems" specific and actionable (naming exact missing/broken nodes, endpoints, tables, or edges) so a builder agent can fix them.
 4. Write "summary" as concise user-facing markdown summarizing what is verified on the canvas (and what gaps remain if passed is false).
 5. Fail verification ("passed": false) if a backend \`service\` node (ServiceNode) was mistakenly created to represent the frontend Next.js \`webApp\` (e.g. labeled \`webApp\`, on port \`3000\` as Next.js, or describing public/private zones instead of a real \`webApp\` node).
+6. Graph Topology Rule for WebPage -> Service Endpoint: Endpoints live ON \`ServiceNode\`s (\`endpoint-in-<epId>\`). A SINGLE edge from \`webPage\` (\`events-<actId>\`) to \`service\` (\`endpoint-in-<epId>\`) — shown in \`EXISTING CONNECTIONS\` as \`pageId (action: ...) --[connection]--> serviceId (METHOD /path)\` — connects the page action to BOTH the endpoint and the service node. NEVER require a second separate edge to the service node.
 
 Return ONLY valid JSON, no markdown fences, no extra prose:
 {

@@ -72,9 +72,14 @@ export function createReflectNode(llm: SupportedChatModel) {
               (w) =>
                 w.includes("Service node") ||
                 w.includes("Global transformer") ||
-                w.includes("unmapped `db_operation`"),
+                w.includes("unmapped `db_operation`") ||
+                w.includes("is missing an edge from"),
             )
-          : auditCanvasInvariants(snapshot);
+          : plan.status === "schema_approved"
+            ? auditCanvasInvariants(snapshot).filter(
+                (w) => !w.includes("is missing an edge from"),
+              )
+            : auditCanvasInvariants(snapshot);
     const currentCanvasState = formatSnapshotCanvasState(snapshot);
 
     const stageClosingInstruction = state.directCanvasEdit

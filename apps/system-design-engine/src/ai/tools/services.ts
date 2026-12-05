@@ -64,9 +64,16 @@ export const upsertServiceTool = tool(
       });
     }
 
-    const existing = input.nodeId
-      ? nodes.find((n) => n.id === input.nodeId && n.type === "service")
-      : undefined;
+    const normalizedInputLabel = input.label.trim().toLowerCase();
+    const existing =
+      (input.nodeId
+        ? nodes.find((n) => n.id === input.nodeId && n.type === "service")
+        : undefined) ??
+      nodes.find(
+        (n) =>
+          n.type === "service" &&
+          String(n.data?.label || "").trim().toLowerCase() === normalizedInputLabel,
+      );
     const nodeId = existing?.id || generateCanvasId("service");
 
     const built = buildServiceData({
@@ -148,17 +155,32 @@ export const upsertServiceEndpointTool = tool(
       return `Error: service node "${input.serviceNodeId}" not found.`;
     }
 
-    const matchedExisting = input.endpointId
+    const normalizeEpRoute = (r?: string) =>
+      `/${(r || "").trim().split("?")[0]!.replace(/^\/+|\/+$/g, "")}`;
+    const cleanedInputEpId = input.endpointId
+      ? input.endpointId.replace(/^(?:endpoint-in-|endpoint-out-|endpoints-in-|endpoints-out-)/, "")
+      : undefined;
+    const targetMethod = input.method.toUpperCase();
+    const targetNormRoute = normalizeEpRoute(input.route);
+
+    const matchedById = cleanedInputEpId
       ? snapshot.endpoints.find(
-          (e) => e.id === input.endpointId && e.nodeId === input.serviceNodeId,
+          (e) => e.id === cleanedInputEpId && e.nodeId === input.serviceNodeId,
         )
-      : snapshot.endpoints.find(
-          (e) =>
-            e.nodeId === input.serviceNodeId &&
-            String(e.type || "").toUpperCase() === input.method.toUpperCase() &&
-            e.name === input.route,
-        );
-    const endpointId = input.endpointId || matchedExisting?.id || generateCanvasId("ep");
+      : undefined;
+    const routeMatches = snapshot.endpoints.filter(
+      (e) =>
+        e.nodeId === input.serviceNodeId &&
+        String(e.type || "").toUpperCase() === targetMethod &&
+        normalizeEpRoute(e.name) === targetNormRoute,
+    );
+    const matchedByRoute =
+      routeMatches.find(
+        (e) => Array.isArray(e.pipelineSteps) && e.pipelineSteps.length > 0,
+      ) ?? routeMatches[0];
+    const matchedExisting = matchedById ?? matchedByRoute;
+    const endpointId =
+      matchedExisting?.id || cleanedInputEpId || generateCanvasId("ep");
     const existingEp = matchedExisting;
 
     const mapParams = (
@@ -178,31 +200,40 @@ export const upsertServiceEndpointTool = tool(
     )?.pipelineSteps;
     const existingSteps = Array.isArray(rawExistingSteps) ? rawExistingSteps : [];
 
-    const pipelineSteps = (input.pipelineSteps || []).map((s) => {
-      const priorMatch =
-        s.type === "db_operation" && !s.dbRefNodeId
-          ? existingSteps.find(
-              (es) =>
-                es.type === "db_operation" &&
-                typeof es.dbRefNodeId === "string" &&
-                ((s.id && es.id === s.id) ||
-                  (s.tableNodeId && es.tableNodeId === s.tableNodeId) ||
-                  (s.operationId && es.operationId === s.operationId)),
-            )
-          : undefined;
-      return {
-        ...s,
-        ...(priorMatch?.dbRefNodeId ? { dbRefNodeId: String(priorMatch.dbRefNodeId) } : {}),
-        id: s.id || generateCanvasId("step"),
-        name:
-          s.name?.trim() ||
-          s.outputVariable?.trim() ||
-          s.operationId?.trim() ||
-          s.type,
-        enabled: s.enabled ?? true,
-        inputBindings: s.inputBindings || [],
-      };
-    });
+    const pipelineSteps = input.pipelineSteps
+      ? input.pipelineSteps.map((s) => {
+          const priorMatch =
+            s.type === "db_operation" && !s.dbRefNodeId
+              ? existingSteps.find(
+                  (es) =>
+                    es.type === "db_operation" &&
+                    typeof es.dbRefNodeId === "string" &&
+                    ((s.id && es.id === s.id) ||
+                      (s.tableNodeId && es.tableNodeId === s.tableNodeId) ||
+                      (s.operationId && es.operationId === s.operationId)),
+                )
+              : undefined;
+          return {
+            ...s,
+            ...(priorMatch?.dbRefNodeId ? { dbRefNodeId: String(priorMatch.dbRefNodeId) } : {}),
+            id: s.id || generateCanvasId("step"),
+            name:
+              s.name?.trim() ||
+              s.outputVariable?.trim() ||
+              s.operationId?.trim() ||
+              s.type,
+            enabled: s.enabled ?? true,
+            inputBindings: s.inputBindings || [],
+          };
+        })
+      : existingSteps;
+
+    const existingReqBody = existingEp?.requestBody as
+      | { id?: string; fields?: Array<Record<string, unknown>> }
+      | undefined;
+    const existingResBody = existingEp?.responseBody as
+      | { id?: string; fields?: Array<Record<string, unknown>> }
+      | undefined;
 
     const rawEndpointData = {
       ...(existingEp ? (() => { const { nodeId: _drop, ...rest } = existingEp; return rest; })() : {}),
@@ -216,19 +247,41 @@ export const upsertServiceEndpointTool = tool(
             logicMode: "natural_language" as const,
           }
         : {}),
-      requireAuth: input.requireAuth ?? false,
+      requireAuth: input.requireAuth ?? (existingEp?.requireAuth as boolean | undefined) ?? false,
       ...(input.requiredRoles ? { requiredRoles: input.requiredRoles } : {}),
-      headers: mapParams(input.headers),
-      pathParams: mapParams(input.pathParams),
-      queryParams: mapParams(input.queryParams),
-      requestBody: {
-        id: generateCanvasId("req"),
-        fields: mapParams(input.requestBodyFields),
-      },
-      responseBody: {
-        id: generateCanvasId("res"),
-        fields: mapParams(input.responseBodyFields),
-      },
+      headers: input.headers
+        ? mapParams(input.headers)
+        : Array.isArray(existingEp?.headers)
+          ? existingEp.headers
+          : [],
+      pathParams: input.pathParams
+        ? mapParams(input.pathParams)
+        : Array.isArray(existingEp?.pathParams)
+          ? existingEp.pathParams
+          : [],
+      queryParams: input.queryParams
+        ? mapParams(input.queryParams)
+        : Array.isArray(existingEp?.queryParams)
+          ? existingEp.queryParams
+          : [],
+      requestBody: input.requestBodyFields
+        ? {
+            id: existingReqBody?.id || generateCanvasId("req"),
+            fields: mapParams(input.requestBodyFields),
+          }
+        : existingReqBody || {
+            id: generateCanvasId("req"),
+            fields: [],
+          },
+      responseBody: input.responseBodyFields
+        ? {
+            id: existingResBody?.id || generateCanvasId("res"),
+            fields: mapParams(input.responseBodyFields),
+          }
+        : existingResBody || {
+            id: generateCanvasId("res"),
+            fields: [],
+          },
       pipelineSteps,
     };
 

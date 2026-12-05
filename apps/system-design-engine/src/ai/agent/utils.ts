@@ -183,10 +183,34 @@ const CORE_RECOVERY_TOOL_NAMES = new Set([
   "upsert_service_endpoint",
   "upsert_database_and_entity",
   "upsert_db_ref",
+  "upsert_web_page_section",
   "connect_graph_nodes",
   "patch_node_data",
   "remove_graph_element",
 ]);
+
+function selectReducedCoreTools<T extends { name?: string }>(
+  tools: T[],
+  messages: BaseMessage[],
+): T[] {
+  const latestHuman = [...messages].reverse().find((m) => m.type === "human");
+  const text =
+    typeof latestHuman?.content === "string"
+      ? latestHuman.content.toLowerCase()
+      : "";
+  const isFrontendActionRequest = /\b(page|webpage|section|action|button|form|invoke)\b/.test(
+    text,
+  );
+  const droppedForFrontend = new Set(["upsert_database_and_entity", "upsert_db_ref"]);
+  const filtered = tools.filter((t) => {
+    const name = t.name || "";
+    if (!CORE_RECOVERY_TOOL_NAMES.has(name)) return false;
+    if (isFrontendActionRequest && droppedForFrontend.has(name)) return false;
+    if (!isFrontendActionRequest && name === "upsert_web_page_section") return false;
+    return true;
+  });
+  return filtered.slice(0, 8);
+}
 
 function bindToolsSequential(
   llm: SupportedChatModel,
@@ -279,8 +303,9 @@ export async function invokeWithToolsRecovery(
         console.warn(
           `[invokeWithToolsRecovery] Retry 2 failed (${retry2Msg}); retrying with reduced core toolset...`,
         );
-        const coreTools = tools.filter((t) =>
-          CORE_RECOVERY_TOOL_NAMES.has((t as { name?: string }).name || ""),
+        const coreTools = selectReducedCoreTools(
+          tools as Array<{ name?: string }>,
+          messages,
         );
         const reducedTools =
           coreTools.length > 0 && coreTools.length < tools.length

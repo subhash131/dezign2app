@@ -42,17 +42,24 @@ const PLAN_OR_REQUIREMENTS_TERM_RE =
   /\b(design\s*plan|design\s*spec|architecture\s*(?:plan|design|spec)|requirements?|discovery|revise\s+(?:the\s+)?(?:design|plan|spec)|from\s+scratch|entire\s+(?:app|system)|whole\s+(?:app|system))\b/i;
 
 const DIRECT_CANVAS_COMPONENT_EDIT_RE =
-  /\b(add|create|insert|put|make|spin\s*up|set\s*up|update|edit|modify|patch|rename|change|remove|delete|drop|connect|wire|link|disconnect|unwire)\b(?:\s+[^\s,;.!?]+){0,6}\s+(server|service|service\s*node|microservice|endpoint|api\s+endpoint|route|database|db|db\s*ref|table|entity|redis|cache|kafka|topic|broker|queue|storage|bucket|auth\s+node|payments?\s+node|email\s+node|webhook|transformer|state\s+store|browser\s+storage|custom\s+hook|langgraph\s+agent|external\s+api|node|edge|connection|wire)s?\b/i;
+  /\b(add|create|insert|put|make|spin\s*up|set\s*up|update|edit|modify|patch|rename|change|remove|delete|drop|connect|wire|link|bind|attach|hook\s*up|disconnect|unwire)\b(?:\s+[^\s,;.!?]+){0,6}\s+(server|service|service\s*node|microservice|endpoint|api\s+endpoint|route|database|db|db\s*ref|table|entity|redis|cache|kafka|topic|broker|queue|storage|bucket|auth\s+node|payments?\s+node|email\s+node|webhook|transformer|state\s+store|browser\s+storage|custom\s+hook|hook|langgraph\s+agent|external\s+api|page\s*section|section|ui\s*action|action|event|handler|button|form|api\s*call|node|edge|connection|wire)s?\b/i;
+
+const DIRECT_PAGE_TO_ENDPOINT_EDIT_RE =
+  /\b(invoke|call|trigger|hook\s*up|connect|wire|link|bind|attach|remove|delete|drop|rename|disconnect|unwire)\b[\s\S]{0,80}\b(web\s*page|webpage|page|endpoint|service|action)\b/i;
 
 /**
  * Returns true when the user is explicitly asking to add, modify, remove, or wire
- * a specific canvas component (e.g. "can you add a simple server? to create a conversation?")
+ * a specific canvas component (e.g. "can you add a simple server? to create a conversation?",
+ * "add an action on the page to invoke the create conversation")
  * rather than asking for discovery or a full Design Specification.
  */
 export function isDirectCanvasComponentEditRequest(userText: string): boolean {
   const trimmed = userText.trim();
   if (!trimmed || PLAN_OR_REQUIREMENTS_TERM_RE.test(trimmed)) return false;
-  return DIRECT_CANVAS_COMPONENT_EDIT_RE.test(trimmed);
+  return (
+    DIRECT_CANVAS_COMPONENT_EDIT_RE.test(trimmed) ||
+    DIRECT_PAGE_TO_ENDPOINT_EDIT_RE.test(trimmed)
+  );
 }
 
 export function createIntentIdentifierNode(llm: SupportedChatModel) {
@@ -97,12 +104,14 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       plan.status === "proposed" ||
       plan.status === "schema_built" ||
       plan.status === "nodes_built";
+    const matchesDirectEditPattern = isDirectCanvasComponentEditRequest(userText);
     const isExplicitApproval =
       isConfirmedDesignSpecSubmission ||
       isStageExecutionCommand ||
-      (/^(approve|approved|looks good|lgtm|proceed|go ahead|yes|ok|okay|start build|build it)\b/i.test(
-        firstLine,
-      ) &&
+      (!matchesDirectEditPattern &&
+        /^(approve|approved|looks good|lgtm|proceed|go ahead|yes|ok|okay|start build|build it)\b/i.test(
+          firstLine,
+        ) &&
         !/\b(revise|change|instead|except|but|remove|delete|don't)\b/i.test(
           firstLine,
         ));
@@ -144,7 +153,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       !isUiDesignTrigger &&
       !isDesignPlanFromConfirmedReq &&
       !(isAwaitingApproval && isExplicitApproval) &&
-      isDirectCanvasComponentEditRequest(userText);
+      matchesDirectEditPattern;
 
     const canBypassIntentLlm =
       isDirectComponentEdit ||

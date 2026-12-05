@@ -505,10 +505,32 @@ export function formatCanvasState(
         if (sec.actions?.length) {
           lines.push(
             `    actions: ${sec.actions
-              .map(
-                (a) =>
-                  `${a.name}[event=${a.event || "click"}](outHandle="${getWebPageActionOutHandle(a.id)}", inHandle="${getWebPageActionInHandle(a.id, a.event)}", steps=${a.actionSteps?.length ?? 0})`,
-              )
+              .map((a) => {
+                const steps = Array.isArray(a.actionSteps)
+                  ? (a.actionSteps as Array<Record<string, unknown>>)
+                  : [];
+                const flow = steps
+                  .map((st) => {
+                    const stType = typeof st.type === "string" ? st.type : "step";
+                    if (stType === "api_call") {
+                      const m =
+                        typeof st.method === "string" ? st.method.toUpperCase() : "";
+                      const r =
+                        typeof st.route === "string"
+                          ? st.route
+                          : typeof st.url === "string"
+                            ? st.url
+                            : "";
+                      return [stType, m, r].filter(Boolean).join(" ");
+                    }
+                    if (stType === "navigation" && typeof st.targetRoute === "string") {
+                      return `navigation ${st.targetRoute}`;
+                    }
+                    return stType;
+                  })
+                  .join(" -> ");
+                return `${a.name}[event=${a.event || "click"}](outHandle="${getWebPageActionOutHandle(a.id)}", inHandle="${getWebPageActionInHandle(a.id, a.event)}", steps=${steps.length}${flow ? `, flow=[${flow}]` : ""})`;
+              })
               .join(", ")}`,
           );
         }
@@ -604,7 +626,7 @@ export function formatCanvasState(
                 unmapped.length > 0
                   ? `, unmappedDbSteps=[${unmapped.join("; ")}]`
                   : "";
-              return `${ep.type} ${ep.name}(in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${steps.length}${unmappedSuffix})`;
+              return `${ep.type} ${ep.name}(id="${ep.id}", in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${steps.length}${unmappedSuffix})`;
             })
             .join("; ")}`,
         );

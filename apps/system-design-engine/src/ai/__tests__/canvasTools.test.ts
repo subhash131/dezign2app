@@ -1357,4 +1357,253 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect((finalDbSteps[0]!.functionRef as { name?: string })?.name).toBe("createConversation");
     expect(finalDbSteps[0]!.dbRefNodeId).toBe(wirePostWithoutOpName.nodeId);
   });
+
+  it("auto-wires WebPage section api_call actions to matching Service endpoints and keeps connect_graph_nodes idempotent", async () => {
+    const appRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Chat App",
+          securityPosture: "public",
+          pages: [{ route: "/conversations/new", label: "New Conversation", accessType: "public" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const pageId = String(
+      (appRes.pages as Array<{ nodeId: string; route: string }>).find(
+        (p) => p.route === "/conversations/new",
+      )!.nodeId,
+    );
+
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        { label: "Conversation Service", techStack: "express" },
+        RUN_CONFIG,
+      ),
+    );
+    const serviceId = String(svcRes.nodeId);
+
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "POST",
+          route: "/conversations",
+          requestBodyFields: [{ name: "title", type: "string", required: true }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const endpointId = String(epRes.endpointId);
+
+    // Adding an action referencing POST /conversations auto-wires the edge to the Service endpoint
+    const secRes = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: pageId,
+          name: "New Conversation Form",
+          actions: [
+            {
+              name: "createConversation",
+              event: "submit",
+              actionSteps: [
+                {
+                  type: "api_call",
+                  method: "POST",
+                  route: "/conversations",
+                },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(secRes.ok).toBe(true);
+    const sectionId = String(secRes.sectionId);
+    const actionId = String((secRes.actions as Array<{ id: string }>)[0]!.id);
+    expect(secRes.wiredEndpoints).toEqual([
+      expect.objectContaining({
+        actionId,
+        actionName: "createConversation",
+        serviceNodeId: serviceId,
+        endpointId,
+        method: "POST",
+        route: "/conversations",
+      }),
+    ]);
+
+    const matchingEdges = Array.from(mockStore.edges.values()).filter(
+      (e) =>
+        e.source === pageId &&
+        e.target === serviceId &&
+        e.sourceHandle === getWebPageActionOutHandle(actionId) &&
+        e.targetHandle === getEndpointInHandle(endpointId),
+    );
+    expect(matchingEdges).toHaveLength(1);
+
+    // Calling connect_graph_nodes again for the same edge is idempotent and does not duplicate or error
+    const repeatWire = parseToolResult(
+      await connectGraphNodesTool.invoke(
+        {
+          sourceNodeId: pageId,
+          targetNodeId: serviceId,
+          sourceHandle: getWebPageActionOutHandle(actionId),
+          targetHandle: getEndpointInHandle(endpointId),
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(repeatWire.ok).toBe(true);
+    expect(
+      Array.from(mockStore.edges.values()).filter(
+        (e) =>
+          e.source === pageId &&
+          e.target === serviceId &&
+          e.sourceHandle === getWebPageActionOutHandle(actionId) &&
+          e.targetHandle === getEndpointInHandle(endpointId),
+      ),
+    ).toHaveLength(1);
+
+    // Updating the same section without passing action.id preserves the existing action ID & edge
+    const secUpdateRes = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: pageId,
+          sectionId,
+          name: "New Conversation Form",
+          actions: [
+            {
+              name: "createConversation",
+              event: "submit",
+              actionSteps: [
+                {
+                  type: "api_call",
+                  method: "POST",
+                  route: "/conversations",
+                },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect((secUpdateRes.actions as Array<{ id: string }>)[0]!.id).toBe(actionId);
+  });
+
+  it("reuses existing service, endpoint, and page sections/actions instead of creating duplicates", async () => {
+    const svc1 = parseToolResult(
+      await upsertServiceTool.invoke(
+        { label: "Conversation Service", techStack: "express" },
+        RUN_CONFIG,
+      ),
+    );
+    const serviceId = String(svc1.nodeId);
+
+    // Calling upsert_service without nodeId but matching label reuses existing service node
+    const svc2 = parseToolResult(
+      await upsertServiceTool.invoke(
+        { label: "conversation service", techStack: "express" },
+        RUN_CONFIG,
+      ),
+    );
+    expect(svc2.nodeId).toBe(serviceId);
+    expect(Array.from(mockStore.nodes.values()).filter((n) => n.type === "service")).toHaveLength(1);
+
+    const ep1 = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "POST",
+          route: "/conversations",
+          requestBodyFields: [{ name: "title", type: "string", required: true }],
+          pipelineSteps: [
+            {
+              name: "createConv",
+              type: "db_operation",
+              operationId: "createConversation",
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const epId = String(ep1.endpointId);
+
+    // Calling upsert_service_endpoint with guessed endpointId and unnormalized route reuses existing endpoint and preserves pipelineSteps
+    const ep2 = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          endpointId: "guessed-create-conv",
+          method: "POST",
+          route: "conversations/",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(ep2.endpointId).toBe(epId);
+    const svcEndpoints = Array.from(mockStore.endpoints.values()).filter(
+      (e) => e.nodeId === serviceId && e.type === "POST",
+    );
+    expect(svcEndpoints).toHaveLength(1);
+    expect((svcEndpoints[0]!.pipelineSteps as unknown[]).length).toBe(1);
+
+    const appRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Chat App",
+          securityPosture: "public",
+          pages: [{ route: "/conversations/new", label: "New Conversation", accessType: "public" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const pageId = String(
+      (appRes.pages as Array<{ nodeId: string; route: string }>).find(
+        (p) => p.route === "/conversations/new",
+      )!.nodeId,
+    );
+
+    // First action reuses the empty default section instead of adding a second section
+    const sec1 = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: pageId,
+          name: "Conversation Form",
+          actions: [{ name: "loadTemplates", event: "onMount" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect((mockStore.nodes.get(pageId)?.data as { sections?: unknown[] }).sections).toHaveLength(1);
+
+    // Adding a second action to the same section (without sectionId) merges instead of replacing loadTemplates
+    const sec2 = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: pageId,
+          name: "Conversation Form",
+          actions: [
+            {
+              name: "createConversation",
+              event: "submit",
+              actionSteps: [{ type: "api_call", method: "POST", route: "/conversations" }],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(sec2.sectionId).toBe(sec1.sectionId);
+    const pageSections = (mockStore.nodes.get(pageId)?.data as {
+      sections: Array<{ actions: Array<{ name: string }> }>;
+    }).sections;
+    expect(pageSections).toHaveLength(1);
+    expect(pageSections[0]!.actions.map((a) => a.name)).toEqual([
+      "loadTemplates",
+      "createConversation",
+    ]);
+  });
 });

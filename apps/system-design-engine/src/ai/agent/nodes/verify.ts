@@ -122,9 +122,12 @@ export function createVerifyNode(llm: SupportedChatModel) {
             (w) =>
               w.includes("Service node") ||
               w.includes("Global transformer") ||
-              w.includes("unmapped `db_operation`"),
+              w.includes("unmapped `db_operation`") ||
+              w.includes("is missing an edge from"),
           )
-        : rawWarnings;
+        : plan.status === "schema_approved"
+          ? rawWarnings.filter((w) => !w.includes("is missing an edge from"))
+          : rawWarnings;
     }
 
     const verificationPrompt = new SystemMessage(

@@ -1,4 +1,8 @@
-import { snapshotToCanvasRecords } from "../../tools";
+import { getEndpointInHandle, getWebPageActionOutHandle } from "@workspace/canvas";
+import {
+  findMatchingServiceEndpointForApiCall,
+  snapshotToCanvasRecords,
+} from "../../tools";
 import {
   findUnmappedDbOperationArgs,
   type PipelineStepLike,
@@ -51,7 +55,7 @@ function readZonesFromData(raw: unknown): ParsedZoneInfo[] {
 export function auditCanvasInvariants(
   snapshot: Awaited<ReturnType<typeof fetchCanvasElements>>,
 ): string[] {
-  const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+  const { nodes, edges, endpoints } = snapshotToCanvasRecords(snapshot);
   const warnings: string[] = [];
 
   // 1. Check orphaned global transformers connected directly without transformer_ref
@@ -207,6 +211,37 @@ export function auditCanvasInvariants(
       warnings.push(
         `WebPage "${page.id}" (${page.data?.label || page.data?.route || ""}) is not connected to any WebApp zone handle.`,
       );
+    }
+
+    // 3b. Check WebPage action `api_call` steps that target an existing Service endpoint without an edge
+    const sections = Array.isArray(page.data?.sections) ? page.data.sections : [];
+    for (const sec of sections) {
+      if (!isObjectRecord(sec) || !Array.isArray(sec.actions)) continue;
+      for (const act of sec.actions) {
+        if (!isObjectRecord(act) || typeof act.id !== "string" || !Array.isArray(act.actionSteps)) {
+          continue;
+        }
+        const actLabel = typeof act.name === "string" && act.name ? act.name : act.id;
+        for (const step of act.actionSteps) {
+          if (!isObjectRecord(step) || step.type !== "api_call") continue;
+          const matchedEp = findMatchingServiceEndpointForApiCall(step, nodes, endpoints);
+          if (!matchedEp) continue;
+          const expectedSrcHandle = getWebPageActionOutHandle(act.id);
+          const expectedTgtHandle = getEndpointInHandle(matchedEp.id);
+          const hasEdge = edges.some(
+            (e) =>
+              e.source === page.id &&
+              e.target === matchedEp.nodeId &&
+              e.sourceHandle === expectedSrcHandle &&
+              e.targetHandle === expectedTgtHandle,
+          );
+          if (!hasEdge) {
+            warnings.push(
+              `WebPage "${page.id}" action "${actLabel}" (${act.id}) invokes ${matchedEp.type} ${matchedEp.name} on Service "${matchedEp.nodeId}" (\`${matchedEp.id}\`), but is missing an edge from \`${expectedSrcHandle}\` to \`${expectedTgtHandle}\`; call \`connect_graph_nodes\`.`,
+            );
+          }
+        }
+      }
     }
   }
 
