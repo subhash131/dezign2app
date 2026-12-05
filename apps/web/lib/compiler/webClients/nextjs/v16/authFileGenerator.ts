@@ -623,10 +623,19 @@ export async function requirePlan(requiredPlans: string[], redirectTo: string = 
         ) {
           pkgObj.dependencies["resend"] = "^6.21.0";
         }
-        pkgObj.devDependencies["@better-auth/cli"] = `^${semverVersion}`;
+        // @better-auth/cli was deprecated after v1.4/v1.5-beta and has no 1.6+ release;
+        // Better Auth v1.5+ bundles the CLI in `better-auth` itself.
+        const majorMinor = semverVersion.split(".").slice(0, 2).map(Number);
+        const isLegacyCli = (majorMinor[0] ?? 1) < 1 || ((majorMinor[0] ?? 1) === 1 && (majorMinor[1] ?? 6) < 5);
+        if (isLegacyCli) {
+          pkgObj.devDependencies["@better-auth/cli"] = `^${semverVersion}`;
+          pkgObj.scripts["db:migrate"] = "npx @better-auth/cli migrate -y";
+        } else {
+          delete pkgObj.devDependencies["@better-auth/cli"];
+          pkgObj.scripts["db:migrate"] = "npx better-auth migrate -y";
+        }
         pkgObj.dependencies["dotenv"] = "^16.4.5";
         pkgObj.dependencies["zod"] = "^3.24.2";
-        pkgObj.scripts["db:migrate"] = "npx @better-auth/cli migrate -y";
         delete pkgObj.scripts["predev"];
         delete pkgObj.scripts["prestart"];
 
