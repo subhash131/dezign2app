@@ -76,6 +76,15 @@ ${langgraphPgLines.join("\n")}
 ${langgraphRedisLines.join("\n")}`;
 }
 
+const SUPPORTED_PLATFORM_STACK_RULES = `SUPPORTED & IMPLEMENTED PLATFORM STACK ONLY (CRITICAL — NEVER recommend unimplemented/unsupported tech):
+- **Frontend (\`WebAppNode\` / \`WebPageNode\`)**: ONLY **Next.js v16** (\`nextjs 16.x\`), **Zustand** (\`state_store\`), \`localStorage\`/\`sessionStorage\` (\`browser_storage\`), and custom hooks (\`hook\`). NEVER suggest Vite, Remix, Astro, Vue, Svelte, tRPC, or GraphQL.
+- **Backend API (\`ServiceNode\`)**: ONLY **Express.js (\`4.x\`, default)**, **FastAPI (\`0.110.x\`)**, **Next.js API (\`16.x\`)**, or **Go Gin (\`1.23\`)** with REST endpoints + optional built-in WebSocket/SSE. Prefer a **single monolithic \`ServiceNode\`** for small/MVP scale; NEVER invent unnecessary microservices (e.g. a separate "File Service" or "Auth Service") and NEVER suggest NestJS, Hono, Django, Spring Boot, Socket.io, or GraphQL.
+- **Database & Data Access**: ONLY **PostgreSQL (\`16.x\`, default)**, **SQLite (\`3.x\`)**, **MySQL (\`8.x\`)**, or **Convex (\`1.x\`)** (plus **Redis \`7.x\`** for cache/pub-sub/streams, and **Pinecone**/**Qdrant** only if AI vector search is needed). Dezign2App compiles native SQL DDL + typed query helpers in \`@workspace/db\` — **NEVER recommend Prisma, Drizzle, TypeORM, Sequelize, or Mongoose**.
+- **Object Storage (\`StorageNode\`)**: ONLY S3-compatible **\`StorageNode\`** (**\`s3\`** default, or **\`minio\`**; only use \`r2\` or \`gcs\` if the user explicitly requested Cloudflare R2 or GCS) accessed directly via \`storage_operation\` pipeline steps on the main \`ServiceNode\` (presigned URLs / upload / download).
+- **Auth, Billing & Email**: ONLY **BetterAuth v1.6** (using built-in \`@workspace/db\`, NOT Prisma/Drizzle), **Creem Payments**, and **Resend v6.21**. NEVER suggest Clerk, Auth0, NextAuth, Stripe, SendGrid, or Nodemailer.
+- **Messaging**: ONLY **Kafka** (\`kafka\`), **Redis Pub/Sub / Streams**, or **SQS**. NEVER suggest RabbitMQ, BullMQ, Celery, or NATS.
+- **AI Agent**: ONLY **LangGraph** (and ONLY when the user explicitly requested AI/LLM agent features).`;
+
 export function buildArchitecturePlanPrompt(params: {
   activePhase: number;
   req: RequirementsState;
@@ -158,8 +167,10 @@ FORMAT — this is as important as the content:
   pattern or technology is. State the choice, not the reasoning essay behind it.
 - Skip any section that isn't needed for these requirements entirely (e.g. no caching
   section if nothing warrants a cache).
-- Name real, specific technologies (e.g. "PostgreSQL", "Kafka"), never vague terms like
+- Name real, specific technologies from the supported stack below, never vague terms like
   "a suitable database".
+
+${SUPPORTED_PLATFORM_STACK_RULES}
 
 ${buildPredefinedAuthAndBillingReference()}
 
@@ -234,12 +245,14 @@ export function buildSchemaPlanPrompt(params: {
   return `You are Dezign2App's Schema & Architecture Designer (Step 1 of 3).
 Output ONLY these two \`##\` sections — do NOT output GraphView, Services, or code:
 1. \`## Architecture\`
-   - **Pattern**, **Security Posture**, **Auth**, **Billing** (if paid), **AI** (ONLY if AI/LangGraph is explicitly requested), **Real-time**, **File Storage**, **Data Store**.
+   - **Pattern**, **Security Posture**, **Auth**, **Billing** (if paid), **AI** (ONLY if AI/LangGraph is explicitly requested), **Real-time**, **File Storage** (S3 / MinIO \`StorageNode\`, unless user explicitly requested R2/GCS), **Data Store** (native \`@workspace/db\` SQL/Convex — NO Prisma/Drizzle/Mongoose).
 2. \`## SchemaView (Data Storage & Auth Tables)\`
    - \`### PostgreSQL — App Tables\`: list EVERY domain/application table needed for all functional requirements with columns (\`PK\`, \`FK->...\`, core fields) and \`| Indexes: ...\`.
    - \`### PostgreSQL — Auth & Billing Tables\` (when Auth/Payments apply): compact canonical BetterAuth v1.6 & Creem tables with \`[auth]\` / \`[payments]\` and \`| Indexes: ...\`.
    - \`### PostgreSQL — LangGraph Checkpointer Tables\` (ONLY if AI/LangGraph with postgres checkpointer applies).
    - \`### Redis\` (only if caching/pub-sub/Redis checkpointer applies).
+
+${SUPPORTED_PLATFORM_STACK_RULES}
 
 ${buildPredefinedAuthAndBillingReference()}
 
@@ -257,6 +270,7 @@ export function buildWebAppPlanPrompt(params: {
 }): string {
   return `You are Dezign2App's WebApp & Page Designer (Step 2 of 3).
 Output ONLY \`## GraphView Cluster 1 — WebApp, Pages & Security\` — do NOT repeat Architecture or SchemaView, and do NOT output Services.
+Use ONLY supported platform tech: Next.js v16 (\`webApp\`), Zustand (\`state_store\`), \`browser_storage\`, BetterAuth v1.6, and Creem Payments.
 
 Include:
 - \`### WebApp & Zones\`: \`webApp\` (Next.js v16 port 3000), \`sections\`/layout regions (e.g. Navbar, Sidebar, Auth Guard), routing/security \`zones\` (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, \`payment-gated\`), \`protectionMode\` (\`middleware\` or \`server-guard\`), and redirect targets.
@@ -285,9 +299,10 @@ export function buildServicePlanPrompt(params: {
   return `You are Dezign2App's Backend Service & Pipeline Designer (Step 3 of 3).
 Output ONLY:
 1. \`## GraphView Clusters 2-4 — Services, Pipelines & Transforms\`
-   - One \`### <ServiceName>\` subheading per backend \`ServiceNode\` (Express/FastAPI/Go/headless Next.js API).
+   - One \`### <ServiceName>\` subheading per backend \`ServiceNode\` (ONLY supported runtimes: **Express 4.x**, **FastAPI 0.110.x**, **Next.js API 16.x**, or **Go Gin 1.23**; keep a **single monolithic ServiceNode** unless scale/domain boundaries clearly require splitting — do NOT invent separate File/Auth microservices).
    - List EVERY \`METHOD /path\` endpoint required to fulfill ALL \`api_call\`s from the WebApp & Pages draft, external clients, and inbound webhooks.
-   - For each endpoint: auth/role/ownership guards, exact request params/body & response fields, and **ordered \`pipelineSteps\`** (\`auth_verify -> condition -> db_operation(...) -> redis_operation -> kafka_publish -> langgraph_invoke -> return_response(status)\`).
+   - For each endpoint: auth/role/ownership guards, exact request params/body & response fields, and **ordered \`pipelineSteps\`** (\`auth_verify -> condition -> db_operation(...) -> redis_operation -> storage_operation(...) -> email_send -> payments_operation -> kafka_publish -> langgraph_invoke -> push_to_client -> return_response(status)\`).
+   - Use ONLY implemented Dezign2App tech: native \`@workspace/db\` helpers (NEVER Prisma/Drizzle/Mongoose), \`StorageNode\` (\`s3\`/\`minio\`, or \`r2\`/\`gcs\` only if explicitly requested) via \`storage_operation\`, \`Resend\` for email, \`Creem\` for payments, \`Kafka\`/\`Redis\` for messaging/cache.
 2. \`## Messaging & External APIs\` (only if Kafka/queues/3rd-party APIs/webhooks apply).
 3. \`## LangGraphStudioView\` (ONLY if the user explicitly requested an AI agent, LLM workflow, or LangGraph — NEVER include for non-AI apps).
 
