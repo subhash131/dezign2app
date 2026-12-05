@@ -50,6 +50,8 @@ import {
   getSectionStateInHandle,
   getStateStoreFieldOutHandle,
   getWebPageActionOutHandle,
+  getWebAppZoneHandleId,
+  WEB_PAGE_IN_HANDLE,
   validateEmailAddressInput,
   hookNodeDataSchema,
   hookRefDataSchema,
@@ -1046,5 +1048,72 @@ describe("@workspace/canvas builders & effects", () => {
     const memoryResult = ensureCanonicalLangGraphSchemaInMarkdown(memoryPlan);
     expect(memoryResult.checkpointer).toBe("memory");
     expect(memoryResult.addedTables).toEqual([]);
+  });
+
+  it("preserves granular role-gated, org-gated, and payment-gated accessType when wiring WebApp protected zones to WebPages", () => {
+    const appData = buildWebAppData({
+      label: "Portal",
+      zones: [
+        { id: "public", name: "Public", handleId: "public-in", accessType: "public" },
+        { id: "roles", name: "Roles", handleId: "roles-in", accessType: "protected" },
+      ],
+      existingNodes: [],
+    });
+    const rolePageData = buildWebPageData({
+      label: "Admin",
+      route: "/admin",
+      zoneId: "roles",
+      accessType: "role-gated",
+      allowedRoles: ["admin"],
+    });
+    const appNode = { id: "app-1", type: "webApp", position: { x: 0, y: 0 }, data: appData };
+    const rolePageNode = { id: "page-admin", type: "webPage", position: { x: 300, y: 0 }, data: rolePageData };
+
+    const effect = resolveConnectionSideEffects({
+      nodes: [appNode, rolePageNode],
+      edges: [],
+      sourceNode: appNode,
+      targetNode: rolePageNode,
+      sourceHandle: "roles-in",
+      targetHandle: WEB_PAGE_IN_HANDLE,
+    });
+    expect(effect.valid).toBe(true);
+    expect(effect.nodePatches[0]?.dataPatch.accessType).toBe("role-gated");
+    expect(effect.nodePatches[0]?.dataPatch.requireAuth).toBe(true);
+    expect(effect.nodePatches[0]?.dataPatch.useZoneDefault).toBe(false);
+
+    // UI-created zones use id="zone-public"/"zone-private" with handleId="public-in"/"private-in"
+    expect(getWebAppZoneHandleId("zone-public")).toBe("public-in");
+    expect(getWebAppZoneHandleId("zone-private")).toBe("private-in");
+
+    const uiAppNode = {
+      id: "app-ui",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "UI App",
+        zones: [
+          { id: "zone-public", handleId: "public-in", accessType: "public" },
+          { id: "zone-private", handleId: "private-in", accessType: "protected" },
+        ],
+      },
+    };
+    const settingsPage = {
+      id: "page-settings",
+      type: "webPage",
+      position: { x: 300, y: 0 },
+      data: buildWebPageData({ label: "Settings", route: "/settings", zoneId: "zone-private", accessType: "private" }),
+    };
+    const uiEffect = resolveConnectionSideEffects({
+      nodes: [uiAppNode, settingsPage],
+      edges: [],
+      sourceNode: uiAppNode,
+      targetNode: settingsPage,
+      sourceHandle: "zone-private-in",
+      targetHandle: WEB_PAGE_IN_HANDLE,
+    });
+    expect(uiEffect.valid).toBe(true);
+    expect(uiEffect.sourceHandle).toBe("private-in");
+    expect(uiEffect.nodePatches[0]?.dataPatch.accessType).toBe("private");
   });
 });

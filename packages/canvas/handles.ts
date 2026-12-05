@@ -11,8 +11,12 @@ export const WEB_PAGE_IN_HANDLE = "page-in" as const;
 
 export function getWebAppZoneHandleId(zoneId: string): string {
   const clean = (zoneId || "public").trim();
-  if (clean === "public" || clean === "public-in") return "public-in";
-  if (clean === "private" || clean === "private-in") return "private-in";
+  if (clean === "public" || clean === "zone-public" || clean === "public-in") {
+    return "public-in";
+  }
+  if (clean === "private" || clean === "zone-private" || clean === "private-in") {
+    return "private-in";
+  }
   return clean.endsWith("-in") ? clean : `${clean}-in`;
 }
 

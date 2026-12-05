@@ -596,14 +596,18 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
                 ...healedEdges,
                 ...newlyCreatedTypesEdges,
                 ...newlyCreatedFkEdges,
+                ...store.pendingEdgeUpserts,
               ];
               const existingFk = allEdgesPool.some(
                 (e) =>
-                  e.type === "foreign-key" &&
-                  e.source === refNode.id &&
-                  e.target === entity.id &&
-                  (e.sourceHandle === expectedSourceHandle || !e.sourceHandle) &&
-                  (e.targetHandle === expectedTargetHandle || !e.targetHandle),
+                  (e.source === refNode.id &&
+                    e.target === entity.id &&
+                    (e.sourceHandle === expectedSourceHandle || !e.sourceHandle) &&
+                    (e.targetHandle === expectedTargetHandle || !e.targetHandle)) ||
+                  (e.source === entity.id &&
+                    e.target === refNode.id &&
+                    e.sourceHandle === expectedTargetHandle &&
+                    e.targetHandle === expectedSourceHandle),
               );
               if (!existingFk) {
                 const lastEdgeIdx = getLastIndex(allEdgesPool);
