@@ -289,23 +289,23 @@ export function SchemaView({ projectId }: SchemaViewProps) {
   const controlsStyle = useMemo(
     () => ({
       bottom: terminalOpen ? `${terminalHeight + 14}px` : "16px",
-      left: paletteOpen ? `${paletteWidth + 14}px` : "16px",
+      left: isConfigOpen
+        ? `${effectiveConfigWidth + 14}px`
+        : paletteOpen
+          ? `${paletteWidth + 14}px`
+          : "16px",
       transition: "all 0.2s cubic-bezier(0.16,1,0.3,1)",
     }),
-    [terminalOpen, terminalHeight, paletteOpen, paletteWidth],
+    [terminalOpen, terminalHeight, isConfigOpen, effectiveConfigWidth, paletteOpen, paletteWidth],
   );
 
   const miniMapStyle = useMemo(
     () => ({
       bottom: terminalOpen ? `${terminalHeight + 14}px` : "16px",
-      right: isConfigOpen
-        ? `${effectiveConfigWidth + 16}px`
-        : aiPanelOpen
-          ? `${aiPanelWidth + 16}px`
-          : "16px",
+      right: aiPanelOpen ? `${aiPanelWidth + 16}px` : "16px",
       transition: "all 0.2s cubic-bezier(0.16,1,0.3,1)",
     }),
-    [terminalOpen, terminalHeight, isConfigOpen, effectiveConfigWidth, aiPanelOpen, aiPanelWidth],
+    [terminalOpen, terminalHeight, aiPanelOpen, aiPanelWidth],
   );
 
   return (

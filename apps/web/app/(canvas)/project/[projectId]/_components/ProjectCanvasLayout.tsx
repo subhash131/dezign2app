@@ -176,13 +176,20 @@ export function ProjectCanvasLayout({
           {/* Top spacer: matches toolbar height so sidebars start below the toolbar */}
           <div className="shrink-0 h-14" />
           <div className="flex-1 min-h-0 w-full flex overflow-hidden relative pointer-events-none">
-            {/* Left: Node Palette Sidebar in GraphView, or spacer matching ToolsSidebar (w-60 = 240px) in LangGraph */}
+            {/* Left: ConfigSidebar spacer (when open) or Node Palette Sidebar in GraphView, or spacer matching ToolsSidebar (w-60 = 240px) in LangGraph */}
             {!isLangGraph ? (
-              <NodePaletteSidebar
-                view={canvasView ?? "graph"}
-                isOpen={paletteOpen}
-                onToggle={() => setPaletteOpen(!paletteOpen)}
-              />
+              isConfigSidebarOpen ? (
+                <div
+                  style={{ width: `${effectiveConfigWidth}px` }}
+                  className="shrink-0 pointer-events-none"
+                />
+              ) : (
+                <NodePaletteSidebar
+                  view={canvasView ?? "graph"}
+                  isOpen={paletteOpen}
+                  onToggle={() => setPaletteOpen(!paletteOpen)}
+                />
+              )
             ) : (
               <div className="w-60 shrink-0 pointer-events-none" />
             )}
@@ -198,22 +205,14 @@ export function ProjectCanvasLayout({
               />
             </div>
 
-            {/* Right: AI Assistant Sidebar & ConfigSidebar spacer in GraphView, or spacer matching InspectorSidebar in LangGraph */}
+            {/* Right: AI Assistant Sidebar in GraphView, or spacer matching InspectorSidebar in LangGraph */}
             {!isLangGraph ? (
-              <>
-                {isConfigSidebarOpen && (
-                  <div
-                    style={{ width: `${effectiveConfigWidth}px` }}
-                    className="shrink-0 pointer-events-none"
-                  />
-                )}
-                <AiPanel
-                  projectId={projectId}
-                  isOpen={aiPanelOpen && !isConfigSidebarOpen}
-                  onClose={() => setAiPanelOpen(false)}
-                  setView={handleAiSetView}
-                />
-              </>
+              <AiPanel
+                projectId={projectId}
+                isOpen={aiPanelOpen}
+                onClose={() => setAiPanelOpen(false)}
+                setView={handleAiSetView}
+              />
             ) : (
               langGraphInspectorOpen && (
                 <div
