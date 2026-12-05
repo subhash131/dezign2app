@@ -32,6 +32,80 @@ type UsageEventInput = {
   createdAt?: number;
 };
 
+type UsageTotalsBucket = {
+  provider: string;
+  model: string;
+  totalCalls: number;
+  successfulCalls: number;
+  failedCalls: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cachedTokens: number;
+  reasoningTokens: number;
+  estimatedCostUsd: number;
+};
+
+function createEmptyTotalsBucket(provider: string, model: string): UsageTotalsBucket {
+  return {
+    provider,
+    model,
+    totalCalls: 0,
+    successfulCalls: 0,
+    failedCalls: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    cachedTokens: 0,
+    reasoningTokens: 0,
+    estimatedCostUsd: 0,
+  };
+}
+
+function accumulateTotals(
+  bucket: UsageTotalsBucket,
+  metrics: {
+    status: "success" | "error";
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+    cachedTokens?: number;
+    reasoningTokens?: number;
+    estimatedCostUsd: number;
+  },
+) {
+  bucket.totalCalls += 1;
+  if (metrics.status === "success") bucket.successfulCalls += 1;
+  else bucket.failedCalls += 1;
+  bucket.promptTokens += metrics.promptTokens;
+  bucket.completionTokens += metrics.completionTokens;
+  bucket.totalTokens += metrics.totalTokens;
+  bucket.cachedTokens += metrics.cachedTokens ?? 0;
+  bucket.reasoningTokens += metrics.reasoningTokens ?? 0;
+  bucket.estimatedCostUsd += metrics.estimatedCostUsd;
+}
+
+function buildMergedTotalsPatch(
+  existing: UsageTotalsBucket | null,
+  delta: UsageTotalsBucket,
+  now: number,
+) {
+  return {
+    totalCalls: (existing?.totalCalls ?? 0) + delta.totalCalls,
+    successfulCalls: (existing?.successfulCalls ?? 0) + delta.successfulCalls,
+    failedCalls: (existing?.failedCalls ?? 0) + delta.failedCalls,
+    promptTokens: (existing?.promptTokens ?? 0) + delta.promptTokens,
+    completionTokens: (existing?.completionTokens ?? 0) + delta.completionTokens,
+    totalTokens: (existing?.totalTokens ?? 0) + delta.totalTokens,
+    cachedTokens: (existing?.cachedTokens ?? 0) + delta.cachedTokens,
+    reasoningTokens: (existing?.reasoningTokens ?? 0) + delta.reasoningTokens,
+    estimatedCostUsd: Number(
+      ((existing?.estimatedCostUsd ?? 0) + delta.estimatedCostUsd).toFixed(8),
+    ),
+    updatedAt: now,
+  };
+}
+
 async function insertUsageEvents(
   ctx: MutationCtx,
   events: UsageEventInput[],
@@ -54,6 +128,11 @@ async function insertUsageEvents(
 
   const insertedIds = [];
   const now = Date.now();
+  const totalsByUserModel = new Map<
+    string,
+    UsageTotalsBucket & { userId: string; userEmail?: string }
+  >();
+  const totalsByModel = new Map<string, UsageTotalsBucket>();
 
   for (const ev of events) {
     const project = await resolveProject(ev.projectId);
@@ -63,6 +142,19 @@ async function insertUsageEvents(
       (typeof identity?.org_id === "string" && identity.org_id.length > 0
         ? identity.org_id
         : "personal");
+
+    const promptTokens = Math.max(0, Math.round(ev.promptTokens));
+    const completionTokens = Math.max(0, Math.round(ev.completionTokens));
+    const totalTokens = Math.max(0, Math.round(ev.totalTokens));
+    const cachedTokens =
+      ev.cachedTokens !== undefined
+        ? Math.max(0, Math.round(ev.cachedTokens))
+        : undefined;
+    const reasoningTokens =
+      ev.reasoningTokens !== undefined
+        ? Math.max(0, Math.round(ev.reasoningTokens))
+        : undefined;
+    const estimatedCostUsd = ev.estimatedCostUsd ?? 0;
 
     const id = await ctx.db.insert("ai_usage_events", {
       userId,
@@ -76,17 +168,11 @@ async function insertUsageEvents(
       operation: ev.operation,
       provider: ev.provider,
       model: ev.model,
-      promptTokens: Math.max(0, Math.round(ev.promptTokens)),
-      completionTokens: Math.max(0, Math.round(ev.completionTokens)),
-      totalTokens: Math.max(0, Math.round(ev.totalTokens)),
-      cachedTokens:
-        ev.cachedTokens !== undefined
-          ? Math.max(0, Math.round(ev.cachedTokens))
-          : undefined,
-      reasoningTokens:
-        ev.reasoningTokens !== undefined
-          ? Math.max(0, Math.round(ev.reasoningTokens))
-          : undefined,
+      promptTokens,
+      completionTokens,
+      totalTokens,
+      cachedTokens,
+      reasoningTokens,
       estimatedCostUsd: ev.estimatedCostUsd,
       latencyMs:
         ev.latencyMs !== undefined
@@ -97,6 +183,83 @@ async function insertUsageEvents(
       createdAt: ev.createdAt ?? now,
     });
     insertedIds.push(id);
+
+    const metrics = {
+      status: ev.status,
+      promptTokens,
+      completionTokens,
+      totalTokens,
+      cachedTokens,
+      reasoningTokens,
+      estimatedCostUsd,
+    };
+
+    const userModelKey = `${userId}\0${ev.provider}\0${ev.model}`;
+    const userModelAgg = totalsByUserModel.get(userModelKey) ?? {
+      userId,
+      userEmail: identity?.email,
+      ...createEmptyTotalsBucket(ev.provider, ev.model),
+    };
+    accumulateTotals(userModelAgg, metrics);
+    if (!userModelAgg.userEmail && identity?.email) {
+      userModelAgg.userEmail = identity.email;
+    }
+    totalsByUserModel.set(userModelKey, userModelAgg);
+
+    const modelKey = `${ev.provider}\0${ev.model}`;
+    const modelAgg =
+      totalsByModel.get(modelKey) ??
+      createEmptyTotalsBucket(ev.provider, ev.model);
+    accumulateTotals(modelAgg, metrics);
+    totalsByModel.set(modelKey, modelAgg);
+  }
+
+  for (const agg of totalsByUserModel.values()) {
+    const existing = await ctx.db
+      .query("ai_usage_user_model_totals")
+      .withIndex("by_user_provider_model", (q) =>
+        q
+          .eq("userId", agg.userId)
+          .eq("provider", agg.provider)
+          .eq("model", agg.model),
+      )
+      .first();
+
+    const merged = buildMergedTotalsPatch(existing, agg, now);
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        userEmail: agg.userEmail ?? existing.userEmail,
+        ...merged,
+      });
+    } else {
+      await ctx.db.insert("ai_usage_user_model_totals", {
+        userId: agg.userId,
+        userEmail: agg.userEmail,
+        provider: agg.provider,
+        model: agg.model,
+        ...merged,
+      });
+    }
+  }
+
+  for (const agg of totalsByModel.values()) {
+    const existing = await ctx.db
+      .query("ai_usage_model_totals")
+      .withIndex("by_provider_model", (q) =>
+        q.eq("provider", agg.provider).eq("model", agg.model),
+      )
+      .first();
+
+    const merged = buildMergedTotalsPatch(existing, agg, now);
+    if (existing) {
+      await ctx.db.patch(existing._id, merged);
+    } else {
+      await ctx.db.insert("ai_usage_model_totals", {
+        provider: agg.provider,
+        model: agg.model,
+        ...merged,
+      });
+    }
   }
 
   return insertedIds;
@@ -301,5 +464,48 @@ export const getProjectUsageSummary = query({
       .take(500);
 
     return summarizeUsageEvents(events);
+  },
+});
+
+export const getMyUsageByModel = query({
+  args: {
+    model: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return [];
+
+    const rows = args.model
+      ? await ctx.db
+          .query("ai_usage_user_model_totals")
+          .withIndex("by_user_model", (q) =>
+            q.eq("userId", identity.subject).eq("model", args.model!),
+          )
+          .collect()
+      : await ctx.db
+          .query("ai_usage_user_model_totals")
+          .withIndex("by_user", (q) => q.eq("userId", identity.subject))
+          .collect();
+
+    return rows.sort((a, b) => b.totalTokens - a.totalTokens);
+  },
+});
+
+export const getModelUsageTotals = query({
+  args: {
+    model: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return [];
+
+    const rows = args.model
+      ? await ctx.db
+          .query("ai_usage_model_totals")
+          .withIndex("by_model", (q) => q.eq("model", args.model!))
+          .collect()
+      : await ctx.db.query("ai_usage_model_totals").collect();
+
+    return rows.sort((a, b) => b.totalTokens - a.totalTokens);
   },
 });

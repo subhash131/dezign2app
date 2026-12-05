@@ -61,4 +61,41 @@ export const aiUsageTables = {
     .index("by_org", ["organizationId", "createdAt"])
     .index("by_project", ["projectId", "createdAt"])
     .index("by_feature", ["feature", "createdAt"]),
+
+  ai_usage_user_model_totals: defineTable({
+    userId: v.string(),
+    userEmail: v.optional(v.string()),
+    provider: v.string(),
+    model: v.string(),
+    totalCalls: v.number(),
+    successfulCalls: v.number(),
+    failedCalls: v.number(),
+    promptTokens: v.number(),
+    completionTokens: v.number(),
+    totalTokens: v.number(),
+    cachedTokens: v.number(),
+    reasoningTokens: v.number(),
+    estimatedCostUsd: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_user", ["userId"])
+    .index("by_user_model", ["userId", "model"])
+    .index("by_user_provider_model", ["userId", "provider", "model"]),
+
+  ai_usage_model_totals: defineTable({
+    provider: v.string(),
+    model: v.string(),
+    totalCalls: v.number(),
+    successfulCalls: v.number(),
+    failedCalls: v.number(),
+    promptTokens: v.number(),
+    completionTokens: v.number(),
+    totalTokens: v.number(),
+    cachedTokens: v.number(),
+    reasoningTokens: v.number(),
+    estimatedCostUsd: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_model", ["model"])
+    .index("by_provider_model", ["provider", "model"]),
 };
