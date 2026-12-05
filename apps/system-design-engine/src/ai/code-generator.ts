@@ -1,33 +1,36 @@
-import { ChatGroq } from "@langchain/groq";
 import { SystemMessage, HumanMessage } from "@langchain/core/messages";
+import { createChatModel, resolveLlmConfig } from "./llmFactory";
 import { recordLangChainInvokeUsage, type UsageTrackingContext } from "./usageTracker";
 import type { AiUsageFeature } from "@workspace/backend/ai/usageUtils";
 
-async function invokeGroqWithUsage(params: {
+async function invokeLlmWithUsage(params: {
   systemPrompt: SystemMessage;
   humanPrompt: HumanMessage;
   feature: AiUsageFeature;
   operation: string;
   trackingCtx: UsageTrackingContext;
 }): Promise<string | null> {
-  const apiKeyStr = process.env.GROQ_API_KEY;
-  const initialModel = process.env.GROQ_LLM_MODEL || "openai/gpt-oss-120b";
-  const apiKeys = apiKeyStr
-    ? apiKeyStr
-        .split(",")
-        .map((k) => k.trim())
-        .filter((k) => k.length > 0)
-    : [];
+  const config = resolveLlmConfig();
+  const extraFallbacks = (process.env.LLM_FALLBACK_MODELS || "")
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
 
-  const modelsToTry = [initialModel, "openai/gpt-oss-120b", "openai/gpt-oss-20b"].filter(
+  const modelsToTry = [config.model, ...extraFallbacks].filter(
     (m, idx, arr) => arr.indexOf(m) === idx,
   );
 
-  for (const apiKey of apiKeys) {
+  for (const apiKey of config.apiKeys) {
     for (const model of modelsToTry) {
       const startedAt = Date.now();
       try {
-        const llm = new ChatGroq({ apiKey, model, temperature: 0.1, maxTokens: 1500 });
+        const llm = createChatModel({
+          apiKey,
+          model,
+          temperature: 0.1,
+          maxTokens: 1500,
+          streaming: false,
+        });
         const response = await llm.invoke([params.systemPrompt, params.humanPrompt]);
 
         await recordLangChainInvokeUsage({
@@ -35,7 +38,7 @@ async function invokeGroqWithUsage(params: {
           feature: params.feature,
           operation: params.operation,
           defaultModel: model,
-          defaultProvider: "groq",
+          defaultProvider: config.provider,
           output: response,
           latencyMs: Date.now() - startedAt,
           status: "success",
@@ -56,12 +59,15 @@ async function invokeGroqWithUsage(params: {
           feature: params.feature,
           operation: params.operation,
           defaultModel: model,
-          defaultProvider: "groq",
+          defaultProvider: config.provider,
           latencyMs: Date.now() - startedAt,
           status: "error",
           error: err,
         });
-        console.warn(`System design engine Groq attempt failed for model ${model}:`, err);
+        console.warn(
+          `System design engine LLM attempt failed for model ${model} (${config.provider}):`,
+          err,
+        );
       }
     }
   }
@@ -163,7 +169,7 @@ Strict Rules for Output:
     `Generate the business logic code snippet for ${method} ${path}.`,
   );
 
-  const generated = await invokeGroqWithUsage({
+  const generated = await invokeLlmWithUsage({
     systemPrompt,
     humanPrompt,
     feature: "code_generator",
@@ -376,7 +382,7 @@ ${promptText || `Implement standard ${opKind} query for table ${tableName}`}
 - Directives: ${promptText || `Implement query for ${tableName}`}`
   );
 
-  const generated = await invokeGroqWithUsage({
+  const generated = await invokeLlmWithUsage({
     systemPrompt,
     humanPrompt,
     feature: "db_code_generator",

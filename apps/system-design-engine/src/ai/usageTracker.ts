@@ -71,7 +71,7 @@ export async function recordLangChainInvokeUsage(params: {
 
   const model = extracted.model || defaultModel;
   const provider =
-    extracted.provider || defaultProvider || inferProviderFromModel(model);
+    defaultProvider || extracted.provider || inferProviderFromModel(model);
 
   const errorMessage =
     status === "error"
@@ -127,7 +127,11 @@ export function createRequestUsageCollector(params: {
   };
 
   const flush = async () => {
-    const events = collector.drainEvents();
+    const events = collector.drainEvents().map((ev) =>
+      params.defaultProvider
+        ? { ...ev, provider: params.defaultProvider }
+        : ev,
+    );
     if (events.length > 0) {
       await persistUsageEvents(params.ctx, events);
     }
