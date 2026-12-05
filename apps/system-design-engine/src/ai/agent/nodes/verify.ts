@@ -15,7 +15,12 @@ import {
   getConvexClient,
 } from "../../utils";
 import { invokeTextOnlyLLM } from "../utils";
-import { auditCanvasInvariants } from "./audit";
+import {
+  auditCanvasInvariants,
+  filterAuditWarningsForDirectEdit,
+  isWebPageOrAuthToolBatch,
+} from "./audit";
+import { analyzeWebPageAdditionConversation } from "../webpageClarification";
 
 export const MAX_VERIFY_RETRIES = 2;
 
@@ -117,14 +122,14 @@ export function createVerifyNode(llm: SupportedChatModel) {
       currentCanvasState = formatSnapshotCanvasState(snapshot);
       const rawWarnings =
         plan.status === "approved" ? [] : auditCanvasInvariants(snapshot);
+      const recentToolNames = recentToolMsgs
+        .map((m) => (typeof m.name === "string" ? m.name : ""))
+        .filter(Boolean);
+      const isWebPageOrAuthEdit =
+        isWebPageOrAuthToolBatch(recentToolNames) ||
+        analyzeWebPageAdditionConversation(state.messages).status !== "not_applicable";
       auditWarnings = state.directCanvasEdit
-        ? rawWarnings.filter(
-            (w) =>
-              w.includes("Service node") ||
-              w.includes("Global transformer") ||
-              w.includes("unmapped `db_operation`") ||
-              w.includes("is missing an edge from"),
-          )
+        ? filterAuditWarningsForDirectEdit(rawWarnings, { isWebPageOrAuthEdit })
         : plan.status === "schema_approved"
           ? rawWarnings.filter((w) => !w.includes("is missing an edge from"))
           : rawWarnings;

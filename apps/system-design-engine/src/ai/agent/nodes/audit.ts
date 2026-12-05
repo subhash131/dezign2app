@@ -283,3 +283,38 @@ export function auditCanvasInvariants(
 
   return warnings;
 }
+
+const WEBPAGE_OR_AUTH_TOOL_RE =
+  /^(?:upsert_web_page|design_web_app_and_pages|upsert_web_app|manage_web_app_zone|configure_auth|upsert_auth_node|upsert_payments_node)$/;
+
+export function filterAuditWarningsForDirectEdit(
+  warnings: string[],
+  options: {
+    isWebPageOrAuthEdit: boolean;
+  },
+): string[] {
+  return warnings.filter((w) => {
+    if (
+      w.includes("Service node") ||
+      w.includes("Global transformer") ||
+      w.includes("unmapped `db_operation`") ||
+      w.includes("is missing an edge from")
+    ) {
+      return true;
+    }
+    if (!options.isWebPageOrAuthEdit) return false;
+    return (
+      w.includes("has protected zones") ||
+      w.includes("Protected WebPage") ||
+      w.includes("role-gated pages") ||
+      w.includes("org-gated pages") ||
+      w.includes("not connected to any WebApp zone handle") ||
+      w.includes("WebPage node(s) but no") ||
+      w.includes("redirects to")
+    );
+  });
+}
+
+export function isWebPageOrAuthToolBatch(toolNames: string[]): boolean {
+  return toolNames.some((name) => WEBPAGE_OR_AUTH_TOOL_RE.test(name));
+}

@@ -14,6 +14,11 @@ import {
   hasLiveCanvasState,
 } from "../../prompts";
 import { invokeTextOnlyLLM, sanitizeMessages } from "../utils";
+import {
+  isAddWebPageRequest,
+  isWebPageClarificationFollowUp,
+} from "../webpageClarification";
+import { isComponentClarificationFollowUp } from "../componentClarification";
 
 async function persistPendingRequirements(
   state: typeof GraphAnnotation.State,
@@ -42,7 +47,7 @@ const PLAN_OR_REQUIREMENTS_TERM_RE =
   /\b(design\s*plan|design\s*spec|architecture\s*(?:plan|design|spec)|requirements?|discovery|revise\s+(?:the\s+)?(?:design|plan|spec)|from\s+scratch|entire\s+(?:app|system)|whole\s+(?:app|system))\b/i;
 
 const DIRECT_CANVAS_COMPONENT_EDIT_RE =
-  /\b(add|create|insert|put|make|spin\s*up|set\s*up|update|edit|modify|patch|rename|change|remove|delete|drop|connect|wire|link|bind|attach|hook\s*up|disconnect|unwire)\b(?:\s+[^\s,;.!?]+){0,6}\s+(server|service|service\s*node|microservice|endpoint|api\s+endpoint|route|database|db|db\s*ref|table|entity|redis|cache|kafka|topic|broker|queue|storage|bucket|auth\s+node|payments?\s+node|email\s+node|webhook|transformer|state\s+store|browser\s+storage|custom\s+hook|hook|langgraph\s+agent|external\s+api|page\s*section|section|ui\s*action|action|event|handler|button|form|api\s*call|node|edge|connection|wire)s?\b/i;
+  /\b(add|create|insert|put|make|spin\s*up|set\s*up|update|edit|modify|patch|rename|change|remove|delete|drop|connect|wire|link|bind|attach|hook\s*up|disconnect|unwire)\b(?:\s+[^\s,;.!?]+){0,6}\s+(server|service|service\s*node|microservice|webapp|web\s*app|webapp\s*node|webappnode|endpoint|api\s+endpoint|route|database|db|db\s*node|dbnode|db\s*ref|table|entity|entity\s*node|entitynode|redis|cache|kafka|kafka\s*node|kafkanode|topic|broker|queue|storage|storage\s*node|bucket|auth|auth\s+node|authnode|payments?|payments?\s+node|email|email\s+node|webhook|transformer|state\s+store|browser\s+storage|custom\s+hook|hook|langgraph\s+agent|external\s+api|page\s*section|section|ui\s*action|action|event|handler|button|form|api\s*call|node|edge|connection|wire)s?\b/i;
 
 const DIRECT_PAGE_TO_ENDPOINT_EDIT_RE =
   /\b(invoke|call|trigger|hook\s*up|connect|wire|link|bind|attach|remove|delete|drop|rename|disconnect|unwire)\b[\s\S]{0,80}\b(web\s*page|webpage|page|endpoint|service|action)\b/i;
@@ -73,6 +78,18 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     const existing = state.requirements ?? DEFAULT_REQUIREMENTS;
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     const hasPriorAssistantTurns = state.messages.some((m) => m.type === "ai");
+    const isCanvasEmpty = !hasLiveCanvasState(state.canvasStateContext);
+
+    const prevAiMsg = [...state.messages]
+      .slice(0, -1)
+      .reverse()
+      .find((m) => m.type === "ai");
+    const prevAiText = prevAiMsg
+      ? (typeof prevAiMsg.content === "string"
+          ? prevAiMsg.content
+          : JSON.stringify(prevAiMsg.content ?? "")
+        ).trim()
+      : "";
 
     const userText = (
       typeof lastMessage.content === "string"
@@ -104,11 +121,28 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       plan.status === "proposed" ||
       plan.status === "schema_built" ||
       plan.status === "nodes_built";
-    const matchesDirectEditPattern = isDirectCanvasComponentEditRequest(userText);
+    const isWebPageClarificationReply = isWebPageClarificationFollowUp(
+      userText,
+      prevAiText,
+    );
+    const isComponentConflictReply = isComponentClarificationFollowUp(
+      userText,
+      prevAiText,
+    );
+    const isAddWebPageEdit =
+      isAddWebPageRequest(userText) &&
+      (existing.status === "confirmed" || isCanvasEmpty || hasPriorAssistantTurns);
+    const matchesDirectEditPattern =
+      isDirectCanvasComponentEditRequest(userText) ||
+      isAddWebPageEdit ||
+      isWebPageClarificationReply ||
+      isComponentConflictReply;
     const isExplicitApproval =
       isConfirmedDesignSpecSubmission ||
       isStageExecutionCommand ||
       (!matchesDirectEditPattern &&
+        !isWebPageClarificationReply &&
+        !isComponentConflictReply &&
         /^(approve|approved|looks good|lgtm|proceed|go ahead|yes|ok|okay|start build|build it)\b/i.test(
           firstLine,
         ) &&
@@ -231,7 +265,6 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     const hasPriorAssistantQuestions = state.messages.some(
       (m) => m.type === "ai" && typeof m.content === "string" && m.content.includes("?"),
     );
-    const isCanvasEmpty = !hasLiveCanvasState(state.canvasStateContext);
     const isPostDesignCanvasEdit =
       intent === "EDIT_SYSTEM" &&
       !affectsRequirements &&

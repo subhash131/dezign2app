@@ -16,14 +16,27 @@ import {
   snapshotToCanvasRecords,
   UNIVERSAL_WIRING_AND_EDIT_TOOLS,
 } from "../../tools";
-import { systemPromptTemplate } from "../../prompts";
+import { hasLiveCanvasState, systemPromptTemplate } from "../../prompts";
 import {
   fetchCanvasElements,
   formatSnapshotCanvasState,
   getConvexClient,
 } from "../../utils";
 import { SupportedChatModel } from "../../llmFactory";
-import { getMessageToolCalls, invokeWithToolsRecovery, sliceCurrentTurnMessages } from "../utils";
+import {
+  getMessageToolCalls,
+  invokeTextOnlyLLM,
+  invokeWithToolsRecovery,
+  sliceCurrentTurnMessages,
+} from "../utils";
+import {
+  analyzeWebPageAdditionConversationWithAI,
+  buildWebPageClarificationPrompt,
+} from "../webpageClarification";
+import {
+  analyzeDirectComponentConflictWithAI,
+  buildComponentConflictClarificationPrompt,
+} from "../componentClarification";
 
 const FRONTEND_AUTH_INITIAL_FOCUS =
   "Focus THIS pass strictly on **Frontend & Auth Step A (Auth, Payments, Email, WebApp, WebPages)**: call `configure_auth`, `upsert_payments_node` / `upsert_email_node` (if needed), and `design_web_app_and_pages` to create the Next.js v16 `webApp` (`WebAppNode`) and all `webPage` routes. Do NOT create backend Services (`upsert_service`), DB Refs, Kafka, or LangGraph nodes yet.";
@@ -41,7 +54,7 @@ const BACKEND_REFS_FOCUS =
   "Focus THIS pass strictly on **Clusters 2–5 Step C (DB / Cache Refs & Wiring)**: Using the SchemaView `entity` IDs and Service `endpointId`s already on the canvas, call `upsert_db_ref` (with `wireToService`) for EVERY domain entity table used by your endpoints, plus `upsert_redis_cache_ref` and `upsert_transformer` where needed. If all endpoints and refs are already created, reply briefly without tool calls.";
 
 const DIRECT_CANVAS_EDIT_FOCUS =
-  "Focus strictly on executing the user's targeted canvas edit request immediately using the modern canvas tools (`upsert_web_page`, `upsert_web_page_section`, `upsert_service`, `upsert_service_endpoint`, `upsert_database_and_entity`, `upsert_db_ref`, `upsert_redis_instance_and_schema`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). ALWAYS inspect `Current Canvas State` first and REUSE existing nodes, `endpointId`s, and `sectionId`s instead of creating duplicates: if a matching Service endpoint (e.g. `POST /conversations`) already exists, do NOT call `upsert_service` or `upsert_service_endpoint` to create a duplicate — wire to the existing endpoint instead; if the WebPage already has a section (`secId`), pass that `sectionId` to add/update the action in place. When the user asks to add an action on a WebPage to invoke/call a backend capability or endpoint, ensure the WebPage section has the action with an `api_call` step (`upsert_web_page_section`) AND ensure a single edge connects `webPage` (`events-<actionId>`) -> `service` (`endpoint-in-<endpointId>`) via `connect_graph_nodes` (do not ask for confirmation; leave unrelated existing nodes untouched).";
+  "Focus strictly on executing the user's targeted canvas edit request immediately using the modern canvas tools (`upsert_web_page`, `upsert_web_page_section`, `upsert_service`, `upsert_service_endpoint`, `upsert_database_and_entity`, `upsert_db_ref`, `upsert_redis_instance_and_schema`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). ALWAYS inspect `Current Canvas State` first and REUSE existing nodes, `endpointId`s, and `sectionId`s instead of creating duplicates: if a matching Service endpoint (e.g. `POST /conversations`) already exists, do NOT call `upsert_service` or `upsert_service_endpoint` to create a duplicate — wire to the existing endpoint instead; if the WebPage already has a section (`secId`), pass that `sectionId` to add/update the action in place. When adding a new endpoint via `upsert_service_endpoint` while an `AuthNode` (`auth`) already exists on the canvas, set `requireAuth: true` (and `auth_verify` step as needed) unless the user explicitly requested a public/unauthenticated endpoint. When the user asks to add an action on a WebPage to invoke/call a backend capability or endpoint, ensure the WebPage section has the action with an `api_call` step (`upsert_web_page_section`) AND ensure a single edge connects `webPage` (`events-<actionId>`) -> `service` (`endpoint-in-<endpointId>`) via `connect_graph_nodes`. When adding a new `webPage`, NEVER default it to `private` ignoring auth protection: respect the user's chosen visibility (`public` vs `private`) and access control (`private`, `role-gated`, `org-gated`, `payment-gated`), and ensure `AuthNode`, `auth -> webApp`, and protected zones are configured before adding protected pages (leave unrelated existing nodes untouched).";
 
 function detectBetterAuthConfigFromSpecs(
   requirements: RequirementsState | undefined,
@@ -119,7 +132,10 @@ function detectLangGraphConfigFromSpecs(
   return detectLangGraphCheckpointerInText(combined);
 }
 
-export function createCanvasBuilderNodes(llm: SupportedChatModel) {
+export function createCanvasBuilderNodes(
+  llm: SupportedChatModel,
+  semanticMatcherLlm?: SupportedChatModel,
+) {
   if (!llm.bindTools) {
     throw new Error("Configured LLM model does not support tool calling.");
   }
@@ -192,7 +208,7 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
               (n) =>
                 (n.type === "entity" || n.type === "redis_schema") &&
                 String(n.data?.tableName || n.data?.label || "").toLowerCase() ===
-                  targetName,
+                targetName,
             );
             if (!hasCheckpointerEntity) {
               await ensureLangGraphSchemaTablesOnCanvas({
@@ -207,7 +223,10 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
           }
         }
 
-        liveCanvasContext = formatSnapshotCanvasState(snapshot);
+        const fetchedState = formatSnapshotCanvasState(snapshot);
+        if (hasLiveCanvasState(fetchedState) || !hasLiveCanvasState(liveCanvasContext)) {
+          liveCanvasContext = fetchedState;
+        }
       } catch {
         // Fallback to initial context
       }
@@ -216,8 +235,8 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
     const verification = state.verificationResult;
     const verificationDirective =
       verification &&
-      !verification.passed &&
-      verification.missingItems.length > 0
+        !verification.passed &&
+        verification.missingItems.length > 0
         ? `\n\nVERIFICATION FEEDBACK (fix ONLY these missing/broken items from the previous pass):\n- ${verification.missingItems.join("\n- ")}`
         : "";
     const combinedFocusDirective =
@@ -238,7 +257,7 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
     const response = await invokeWithToolsRecovery(
       llm,
       opts.tools,
-      [systemMsg, ...sliceCurrentTurnMessages(state.messages)],
+      [systemMsg, ...sliceCurrentTurnMessages(state.messages, 6)],
       config,
     );
     const hasTools = getMessageToolCalls(response).length > 0;
@@ -314,15 +333,122 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
       tools: selectToolsForPlanStatus("nodes_approved"),
     });
 
-  const canvasAgent = (
+  const canvasAgent = async (
     state: typeof GraphAnnotation.State,
     config: RunnableConfig,
   ) => {
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
+
+    let liveCanvasContext = state.canvasStateContext ?? "";
+    if (state.directCanvasEdit && state.projectId && state.convexUrl) {
+      try {
+        const convex = getConvexClient(state);
+        const snapshot = await fetchCanvasElements(convex, state.projectId);
+        const fetchedState = formatSnapshotCanvasState(snapshot);
+        if (hasLiveCanvasState(fetchedState) || !hasLiveCanvasState(liveCanvasContext)) {
+          liveCanvasContext = fetchedState;
+        }
+      } catch {
+        // Fallback to state context
+      }
+    }
+
+    let focusDirective = state.directCanvasEdit ? DIRECT_CANVAS_EDIT_FOCUS : undefined;
+    if (state.directCanvasEdit) {
+      const webPageAnalysis = await analyzeWebPageAdditionConversationWithAI(
+        state.messages,
+        liveCanvasContext,
+        semanticMatcherLlm,
+      );
+      if (
+        webPageAnalysis.status === "existing_page_conflict" ||
+        webPageAnalysis.status === "needs_visibility" ||
+        webPageAnalysis.status === "needs_access_control"
+      ) {
+        const clarificationPrompt = new SystemMessage(
+          buildWebPageClarificationPrompt({
+            analysis: webPageAnalysis,
+            canvasStateContext: liveCanvasContext,
+          }),
+        );
+        const response = await invokeTextOnlyLLM(
+          llm,
+          [clarificationPrompt, ...sliceCurrentTurnMessages(state.messages, 6)],
+          config,
+        );
+        return {
+          messages: [response],
+          activeBuilder: "canvasAgent",
+        };
+      }
+
+      if (webPageAnalysis.status === "ready") {
+        const updateTargetNote =
+          webPageAnalysis.mode === "update_existing" && webPageAnalysis.existingPage
+            ? `\n- UPDATE EXISTING PAGE IN PLACE: reuse existing \`nodeId: "${webPageAnalysis.existingPage.id}"\` (\`route: "${webPageAnalysis.existingPage.route}"\`) instead of creating a duplicate node or route.`
+            : "";
+        const accessInstruction =
+          webPageAnalysis.visibility === "public"
+            ? `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):${updateTargetNote}\n- The user confirmed this webpage is **public** (\`accessType: "public"\`, \`requireAuth: false\`, \`zoneId: "public"\`).\n- Ensure a \`webApp\` exists (create one with \`upsert_web_app\` if missing), create/update and wire the \`webPage\` into the \`public\` zone (\`public-in\`), and call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). Keep your reply concise and scoped ONLY to this webpage.`
+            : `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):${updateTargetNote}\n- The user confirmed this webpage is **private** with access control: "${webPageAnalysis.accessControlSummary}" (target \`accessType: "${webPageAnalysis.suggestedAccessType}"\`).\n- MANDATORY AUTH PROTECTION CHECKLIST (never ignore auth protection):\n  1. Inspect Current Canvas State: if no \`auth\` node (\`AuthNode\`) exists on the canvas yet, FIRST call \`configure_auth\` (or \`upsert_auth_node\`) to configure BetterAuth v1.6 protection (plus \`rbac\` roles if \`role-gated\`, or \`organization.enabled: true\` if \`org-gated\`), and ensure \`/login\` + \`/register\` public pages exist on \`webApp\`.\n  2. If \`AuthNode\` already exists and lacks required \`rbac.roles\` (for \`role-gated\`) or \`organization.enabled\` (for \`org-gated\`), update it via \`configure_auth\` / \`upsert_auth_node\`.\n  3. If \`payment-gated\`, ensure a \`payments\` node (\`upsert_payments_node\`) with the required plans exists and is linked to \`AuthNode\`.\n  4. Ensure \`webApp\` has a matching protected zone (\`private\`, \`roles\`, \`org\`, or \`billing\` with \`accessType: "protected"\`) via \`upsert_web_app\` / \`manage_web_app_zone\`, and ensure \`auth -> webApp\` (\`auth-out -> auth-in\`) is connected.\n  5. Call \`upsert_web_page\` with \`webAppNodeId\`, the protected \`zoneId\`, \`accessType: "${webPageAnalysis.suggestedAccessType}"\`, \`requireAuth: true\`, and \`allowedRoles\` / \`allowedOrgRoles\` / \`requiredPlans\` as applicable, AND call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). Keep your reply concise and scoped ONLY to this webpage.`;
+        focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}${accessInstruction}`;
+      } else {
+        const componentConflict = await analyzeDirectComponentConflictWithAI(
+          state.messages,
+          liveCanvasContext,
+          semanticMatcherLlm,
+        );
+        if (
+          componentConflict.status === "existing_component_conflict" ||
+          componentConflict.status === "needs_service_details" ||
+          componentConflict.status === "needs_endpoint_details" ||
+          componentConflict.status === "needs_component_details"
+        ) {
+          const clarificationPrompt = new SystemMessage(
+            buildComponentConflictClarificationPrompt(
+              componentConflict,
+              liveCanvasContext,
+            ),
+          );
+          const response = await invokeTextOnlyLLM(
+            llm,
+            [clarificationPrompt, ...sliceCurrentTurnMessages(state.messages, 6)],
+            config,
+          );
+          return {
+            messages: [response],
+            activeBuilder: "canvasAgent",
+          };
+        }
+        if (componentConflict.status === "update_existing") {
+          const parentNote = componentConflict.parentServiceId
+            ? ` on parent service \`nodeId: "${componentConflict.parentServiceId}"\``
+            : "";
+          focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nUPDATE EXISTING COMPONENT IN PLACE:\n- The user chose to update the existing ${componentConflict.kind} (\`id: "${componentConflict.existingId}"\`, "${componentConflict.existingLabel}"${parentNote}) in place rather than creating a duplicate. Reuse that exact \`nodeId\` / \`endpointId\` / table name and leave unrelated nodes untouched.`;
+        } else if (componentConflict.status === "ready") {
+          if (componentConflict.kind === "service") {
+            const labelNote = componentConflict.targetLabel
+              ? ` (${componentConflict.targetLabel})`
+              : "";
+            focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED SERVICE REQUIREMENTS${labelNote}:\n- User requirements & config:\n${componentConflict.combinedDetails}\n- Call \`upsert_service\` applying the confirmed runtime (\`techStack\`), \`port\`, \`cors\`, \`enableWebSocket\`, \`enableSse\`, \`interServiceProtocol\`, and any additional config via \`patch_node_data\` (e.g. allowed origins / rate limits / env vars).\n- For EVERY endpoint requested by the user, call \`upsert_service_endpoint\` on that \`serviceNodeId\` with full \`requestBodyFields\`/\`responseBodyFields\`, \`requireAuth\` (protected vs public), \`requiredRoles\` if specified, concise \`businessLogic\`, and ordered \`pipelineSteps[]\`. Keep your reply concise and scoped ONLY to this service.`;
+          } else {
+            const epName =
+              [componentConflict.method, componentConflict.route].filter(Boolean).join(" ") ||
+              "requested endpoint";
+            const authDirective =
+              componentConflict.endpointVisibility === "public"
+                ? "- Route access confirmed **public** (`requireAuth: false`). Do NOT require auth verification on this route."
+                : `- Route access confirmed **protected**: "${componentConflict.accessControlSummary}" (\`requireAuth: true\`, include \`auth_verify\` at the start of \`pipelineSteps[]\`, and set \`requiredRoles\` if roles were specified). If no \`auth\` node (\`AuthNode\`) exists on the canvas yet, ensure \`configure_auth\` / \`upsert_auth_node\` configures auth protection first.`;
+            focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED ENDPOINT REQUIREMENTS (\`${epName}\`):\n- User requirements & detailed action:\n${componentConflict.combinedDetails}\n${authDirective}\n- Call \`upsert_service_endpoint\` on the appropriate \`serviceNodeId\` with complete \`pathParams\`/\`queryParams\`/\`requestBodyFields\`, \`responseBodyFields\`, concise \`businessLogic\`, and ordered declarative \`pipelineSteps[]\` implementing the detailed action. Keep your reply concise and scoped ONLY to this endpoint.`;
+          }
+        }
+      }
+    }
+
     return runCanvasBuilder(state, config, {
       nodeName: "canvasAgent",
       tools: state.directCanvasEdit ? allTools : selectToolsForPlanStatus(plan.status),
-      focusDirective: state.directCanvasEdit ? DIRECT_CANVAS_EDIT_FOCUS : undefined,
+      focusDirective,
     });
   };
 

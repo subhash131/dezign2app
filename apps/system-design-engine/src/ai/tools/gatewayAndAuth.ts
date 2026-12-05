@@ -28,6 +28,7 @@ import {
 import { computeNextTierPosition } from "../layout/tierLayout";
 import {
   convexPatchNodeData,
+  convexRemoveEdge,
   convexUpsertEdge,
   convexUpsertNode,
   fetchCanvasElements,
@@ -262,6 +263,28 @@ export const upsertWebPageTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
+    if (input.webAppNodeId) {
+      const matchedWebApp = nodes.find((n) => n.id === input.webAppNodeId);
+      if (!matchedWebApp) {
+        return JSON.stringify({
+          ok: false,
+          error: "webapp_not_found",
+          message: `WebApp "${input.webAppNodeId}" not found.`,
+        });
+      }
+      if (matchedWebApp.type !== "webApp") {
+        return JSON.stringify({
+          ok: false,
+          error: "node_type_mismatch",
+          message: `Node "${input.webAppNodeId}" has type "${matchedWebApp.type}", not "webApp".`,
+        });
+      }
+    }
+
+    const targetWebApp = input.webAppNodeId
+      ? nodes.find((n) => n.id === input.webAppNodeId && n.type === "webApp")
+      : nodes.find((n) => n.type === "webApp");
+
     const normalizedInputLabel = input.label.trim().toLowerCase();
     const normalizedInputRoute = !input.isLayout && input.route
       ? normalizePageRoute(input.route)
@@ -281,18 +304,182 @@ export const upsertWebPageTool = tool(
         : undefined);
     const nodeId = existing?.id || generateCanvasId("page");
 
+    const webAppZones = readPlainObjectArray(targetWebApp?.data?.zones).map((z) => ({
+      id: readOptionalString(z, "id") || "",
+      handleId: readOptionalString(z, "handleId") || "",
+      accessType: readOptionalString(z, "accessType") || "public",
+    }));
+    const requestedZone = input.zoneId
+      ? webAppZones.find((z) => z.id === input.zoneId)
+      : undefined;
+
+    const existingAccessType = readOptionalString(existing?.data, "accessType") as
+      | "public"
+      | "private"
+      | "role-gated"
+      | "payment-gated"
+      | "org-gated"
+      | undefined;
+    const inferredFromZone =
+      requestedZone?.accessType === "protected" ||
+      (input.zoneId !== undefined && input.zoneId !== "public" && input.zoneId !== "zone-public")
+        ? "private"
+        : undefined;
+    const effectiveAccessType =
+      input.accessType ??
+      (input.requireAuth === true ? "private" : undefined) ??
+      (inferredFromZone && existingAccessType && existingAccessType !== "public"
+        ? existingAccessType
+        : inferredFromZone) ??
+      (input.requireAuth === false ? "public" : existingAccessType) ??
+      "public";
+    const effectiveRequireAuth =
+      input.requireAuth ?? effectiveAccessType !== "public";
+    const isProtectedPage =
+      effectiveAccessType !== "public" ||
+      effectiveRequireAuth ||
+      requestedZone?.accessType === "protected";
+
+    if (
+      requestedZone?.accessType === "public" &&
+      (effectiveAccessType !== "public" || input.requireAuth === true)
+    ) {
+      return JSON.stringify({
+        ok: false,
+        error: "zone_access_mismatch",
+        message: `Cannot assign protected WebPage (${effectiveAccessType}) to public zone "${requestedZone.id}". Wire it to a protected zone instead.`,
+      });
+    }
+    if (requestedZone?.accessType === "protected" && input.accessType === "public") {
+      return JSON.stringify({
+        ok: false,
+        error: "zone_access_mismatch",
+        message: `Cannot assign public WebPage to protected zone "${requestedZone.id}". Use zoneId="public" instead.`,
+      });
+    }
+
+    let resolvedAuthNode: NodeLike | undefined;
+    if (isProtectedPage) {
+      resolvedAuthNode = (() => {
+        if (targetWebApp) {
+          const authEdge = edges.find(
+            (e) =>
+              (e.target === targetWebApp.id && nodes.find((n) => n.id === e.source)?.type === "auth") ||
+              (e.source === targetWebApp.id && nodes.find((n) => n.id === e.target)?.type === "auth"),
+          );
+          const linkedAuthId = authEdge
+            ? authEdge.source === targetWebApp.id
+              ? authEdge.target
+              : authEdge.source
+            : readOptionalString(targetWebApp.data, "authNodeId");
+          if (linkedAuthId) {
+            const found = nodes.find((n) => n.id === linkedAuthId && n.type === "auth");
+            if (found) return found;
+          }
+        }
+        return nodes.find((n) => n.type === "auth");
+      })();
+
+      if (!resolvedAuthNode) {
+        return JSON.stringify({
+          ok: false,
+          error: "auth_protection_missing",
+          message: `Cannot create protected WebPage (${effectiveAccessType}) because no AuthNode is configured on the canvas. Configure auth protection via \`configure_auth\` or \`upsert_auth_node\` first (or create a public page with accessType="public").`,
+        });
+      }
+
+      if (effectiveAccessType === "role-gated") {
+        const authRbac = isPlainObject(resolvedAuthNode.data?.rbac)
+          ? resolvedAuthNode.data.rbac
+          : undefined;
+        const rbacRoles = readStringArray(authRbac?.roles);
+        if (rbacRoles.length === 0) {
+          return JSON.stringify({
+            ok: false,
+            error: "rbac_not_configured",
+            message: `Cannot create role-gated WebPage because AuthNode "${resolvedAuthNode.id}" has no \`rbac.roles\` configured. Update AuthNode via \`configure_auth\` or \`upsert_auth_node\` first.`,
+          });
+        }
+        const effectiveAllowedRoles =
+          input.allowedRoles ?? readStringArray(existing?.data?.allowedRoles);
+        if (effectiveAllowedRoles.length === 0) {
+          return JSON.stringify({
+            ok: false,
+            error: "allowed_roles_missing",
+            message: `Role-gated WebPage requires non-empty \`allowedRoles\` (e.g. ["admin"]).`,
+          });
+        }
+      }
+
+      if (effectiveAccessType === "org-gated") {
+        const authOrg = isPlainObject(resolvedAuthNode.data?.organization)
+          ? resolvedAuthNode.data.organization
+          : undefined;
+        if (authOrg?.enabled !== true) {
+          return JSON.stringify({
+            ok: false,
+            error: "org_not_configured",
+            message: `Cannot create org-gated WebPage because AuthNode "${resolvedAuthNode.id}" does not have \`organization.enabled: true\`. Update AuthNode via \`configure_auth\` or \`upsert_auth_node\` first.`,
+          });
+        }
+      }
+
+      if (effectiveAccessType === "payment-gated") {
+        const hasPayments =
+          nodes.some((n) => n.type === "payments") ||
+          isPlainObject(resolvedAuthNode.data?.paymentsPlugin);
+        if (!hasPayments) {
+          return JSON.stringify({
+            ok: false,
+            error: "payments_not_configured",
+            message: `Cannot create payment-gated WebPage because no PaymentsNode is configured on the canvas. Call \`upsert_payments_node\` first.`,
+          });
+        }
+      }
+    }
+
+    const preferredProtectedZoneId =
+      effectiveAccessType === "role-gated"
+        ? "roles"
+        : effectiveAccessType === "org-gated"
+          ? "org"
+          : effectiveAccessType === "payment-gated"
+            ? "billing"
+            : "private";
+    const resolvedProtectedZone =
+      (input.zoneId && requestedZone?.accessType === "protected" ? requestedZone : undefined) ??
+      webAppZones.find((z) => z.id === preferredProtectedZoneId && z.accessType === "protected") ??
+      webAppZones.find((z) => z.accessType === "protected");
+
+    if (isProtectedPage && targetWebApp && webAppZones.length > 0 && !resolvedProtectedZone) {
+      return JSON.stringify({
+        ok: false,
+        error: "protected_zone_missing",
+        message: `WebApp "${targetWebApp.id}" has no protected zone. Create a protected zone via \`manage_web_app_zone\` (with accessType="protected") before adding a ${effectiveAccessType} WebPage.`,
+      });
+    }
+
+    const effectiveZoneId = isProtectedPage
+      ? resolvedProtectedZone?.id || input.zoneId || "private"
+      : requestedZone?.id ||
+        input.zoneId ||
+        webAppZones.find((z) => z.accessType === "public")?.id ||
+        "public";
+
     const existingSections = readPlainObjectArray(existing?.data?.sections);
     const built = buildWebPageData({
       label: input.isLayout ? "layout" : input.label,
       route: input.route,
       description: input.description,
-      zoneId: input.zoneId,
-      accessType: input.accessType,
-      requireAuth: input.requireAuth,
+      zoneId: effectiveZoneId,
+      accessType: effectiveAccessType,
+      requireAuth: effectiveRequireAuth,
       allowedRoles: input.allowedRoles,
       requiredPlans: input.requiredPlans,
       allowedOrgRoles: input.allowedOrgRoles,
       redirectTo: input.redirectTo,
+      authNodeId: isProtectedPage ? resolvedAuthNode?.id : undefined,
+      appSlug: readOptionalString(targetWebApp?.data, "appSlug"),
       isLayout: input.isLayout,
       layoutSidebarInitialized: input.layoutSidebarInitialized,
       layoutTopbarInitialized: input.layoutTopbarInitialized,
@@ -302,27 +489,27 @@ export const upsertWebPageTool = tool(
     });
 
     const mergedData = existing ? { ...existing.data, ...built } : built;
+    const effectiveWebAppId = input.webAppNodeId || targetWebApp?.id;
 
-    if (input.webAppNodeId) {
+    if (effectiveWebAppId) {
       const siblingPageIds = new Set(
         edges
-          .filter((e) => e.source === input.webAppNodeId && e.target !== nodeId)
+          .filter((e) => e.source === effectiveWebAppId && e.target !== nodeId)
           .map((e) => e.target),
       );
       const siblingPages = nodes.filter(
         (n) => n.type === "webPage" && siblingPageIds.has(n.id),
       );
-      const targetZone = input.zoneId || "public";
       if (built.isLayout) {
         const conflictLayout = siblingPages.find(
           (p) =>
             Boolean(p.data?.isLayout) &&
-            (readOptionalString(p.data, "zoneId") || "public") === targetZone,
+            (readOptionalString(p.data, "zoneId") || "public") === effectiveZoneId,
         );
         if (conflictLayout) {
           return JSON.stringify({
             ok: false,
-            message: `Zone "${targetZone}" on WebApp "${input.webAppNodeId}" already has layout "${conflictLayout.id}". Update that nodeId instead.`,
+            message: `Zone "${effectiveZoneId}" on WebApp "${effectiveWebAppId}" already has layout "${conflictLayout.id}". Update that nodeId instead.`,
           });
         }
       } else {
@@ -335,25 +522,25 @@ export const upsertWebPageTool = tool(
         if (conflictRoute) {
           return JSON.stringify({
             ok: false,
-            message: `Route "${nextRoute}" already exists on WebApp "${input.webAppNodeId}" (page "${conflictRoute.id}"). Choose a distinct route or pass nodeId to update.`,
+            message: `Route "${nextRoute}" already exists on WebApp "${effectiveWebAppId}" (page "${conflictRoute.id}"). Choose a distinct route or pass nodeId to update.`,
           });
         }
       }
     }
 
     // Position inside zone stack if webAppNodeId given
-    const zonePagesCount = input.webAppNodeId
+    const zonePagesCount = effectiveWebAppId
       ? edges.filter(
           (e) =>
-            e.source === input.webAppNodeId &&
-            (!input.zoneId || e.sourceHandle === getWebAppZoneHandleId(input.zoneId)),
+            e.source === effectiveWebAppId &&
+            e.sourceHandle === getWebAppZoneHandleId(effectiveZoneId),
         ).length
       : 0;
 
     const position =
       existing?.position ||
       computeNextTierPosition(nodes, "webPage", {
-        anchorNodeId: input.webAppNodeId,
+        anchorNodeId: effectiveWebAppId,
         offsetX: 430,
         offsetY: 0,
         stackOrder: built.isLayout ? 0 : Math.max(1, zonePagesCount),
@@ -361,21 +548,53 @@ export const upsertWebPageTool = tool(
 
     await convexUpsertNode(convex, projectId, nodeId, "webPage", position, mergedData);
 
-    // Connect automatically to WebApp zone if specified
+    // Ensure auth -> webApp is wired when adding a protected page and AuthNode exists
     let wiringMessage = "";
-    if (input.webAppNodeId) {
-      const zoneHandle = getWebAppZoneHandleId(input.zoneId || "public");
-      const alreadyWired = edges.some(
+    if (isProtectedPage && effectiveWebAppId && resolvedAuthNode) {
+      const authAlreadyWired = edges.some(
         (e) =>
-          e.source === input.webAppNodeId &&
+          (e.source === resolvedAuthNode.id && e.target === effectiveWebAppId) ||
+          (e.target === resolvedAuthNode.id && e.source === effectiveWebAppId),
+      );
+      if (!authAlreadyWired) {
+        const authWireRes = await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: resolvedAuthNode.id,
+          targetNodeId: effectiveWebAppId,
+          sourceHandle: "auth-out",
+          targetHandle: "auth-in",
+        });
+        if (authWireRes.ok) {
+          wiringMessage += ` Wired Auth ${resolvedAuthNode.id} -> WebApp ${effectiveWebAppId}.`;
+        }
+      }
+    }
+
+    // Connect automatically to WebApp zone if available
+    if (effectiveWebAppId) {
+      const matchedTargetZone = webAppZones.find((z) => z.id === effectiveZoneId);
+      const zoneHandle =
+        matchedTargetZone?.handleId || getWebAppZoneHandleId(effectiveZoneId);
+      const existingWebAppEdges = edges.filter(
+        (e) =>
+          e.source === effectiveWebAppId &&
           e.target === nodeId &&
           e.targetHandle === WEB_PAGE_IN_HANDLE,
       );
+      const alreadyWired = existingWebAppEdges.some(
+        (e) => e.sourceHandle === zoneHandle,
+      );
+      for (const staleEdge of existingWebAppEdges) {
+        if (staleEdge.sourceHandle !== zoneHandle) {
+          await convexRemoveEdge(convex, projectId, staleEdge.id);
+        }
+      }
       if (!alreadyWired) {
         const wireRes = await applyConnectionWithEffects({
           convex,
           projectId,
-          sourceNodeId: input.webAppNodeId,
+          sourceNodeId: effectiveWebAppId,
           targetNodeId: nodeId,
           sourceHandle: zoneHandle,
           targetHandle: WEB_PAGE_IN_HANDLE,
@@ -387,7 +606,7 @@ export const upsertWebPageTool = tool(
             message: `Page created/updated (${nodeId}) but failed to wire to WebApp zone "${zoneHandle}": ${wireRes.message}`,
           });
         }
-        wiringMessage = ` Wired to WebApp ${input.webAppNodeId} (${zoneHandle} -> page-in).`;
+        wiringMessage += ` Wired to WebApp ${effectiveWebAppId} (${zoneHandle} -> page-in).`;
       }
     }
 
@@ -396,9 +615,11 @@ export const upsertWebPageTool = tool(
       ok: true,
       nodeId,
       route: built.route,
+      accessType: built.accessType,
+      zoneId: effectiveZoneId,
       isLayout: built.isLayout,
       defaultSectionId: sections[0]?.id,
-      message: `${existing ? "Updated" : "Created"} WebPage "${built.label}" (${built.isLayout ? "Zone Layout" : built.route}) [id=${nodeId}, sectionId=${sections[0]?.id}].${wiringMessage}`,
+      message: `${existing ? "Updated" : "Created"} WebPage "${built.label}" (${built.isLayout ? "Zone Layout" : built.route}, access=${built.accessType}) [id=${nodeId}, sectionId=${sections[0]?.id}].${wiringMessage}`,
     });
   },
   {
