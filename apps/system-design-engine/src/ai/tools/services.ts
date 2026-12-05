@@ -24,9 +24,10 @@ import {
   snapshotToCanvasRecords,
 } from "./shared";
 import {
-  enrichEndpointDbOperationSteps,
   type EndpointDataForBinding,
+  type PipelineStepLike,
 } from "./dbOperationBindings";
+import { enrichEndpointPipelineSteps } from "./pipelineStepConfig";
 
 // ─── 1. Service Node & Normalized Endpoints ───────────────────────────────────
 
@@ -216,7 +217,6 @@ export const upsertServiceEndpointTool = tool(
           return {
             ...s,
             ...(priorMatch?.dbRefNodeId ? { dbRefNodeId: String(priorMatch.dbRefNodeId) } : {}),
-            id: s.id || generateCanvasId("step"),
             name:
               s.name?.trim() ||
               s.outputVariable?.trim() ||
@@ -285,9 +285,13 @@ export const upsertServiceEndpointTool = tool(
       pipelineSteps,
     };
 
-    const endpointData = enrichEndpointDbOperationSteps(
+    const endpointData = enrichEndpointPipelineSteps(
       rawEndpointData as EndpointDataForBinding,
       nodes,
+      {
+        existingSteps: existingSteps as PipelineStepLike[],
+        serviceNode,
+      },
     );
 
     await convexUpsertEndpoint(convex, projectId, serviceNode.id, endpointId, endpointData);
