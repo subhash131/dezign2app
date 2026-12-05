@@ -76,6 +76,15 @@ ${langgraphPgLines.join("\n")}
 ${langgraphRedisLines.join("\n")}`;
 }
 
+const SUPPORTED_PLATFORM_STACK_RULES = `SUPPORTED & IMPLEMENTED PLATFORM STACK ONLY (CRITICAL — NEVER recommend unimplemented/unsupported tech):
+- **Frontend (\`WebAppNode\` / \`WebPageNode\`)**: ONLY **Next.js v16** (\`nextjs 16.x\`), **Zustand** (\`state_store\`), \`localStorage\`/\`sessionStorage\` (\`browser_storage\`), and custom hooks (\`hook\`). NEVER suggest Vite, Remix, Astro, Vue, Svelte, tRPC, or GraphQL.
+- **Backend API (\`ServiceNode\`)**: ONLY **Express.js (\`4.x\`, default)**, **FastAPI (\`0.110.x\`)**, **Next.js API (\`16.x\`)**, or **Go Gin (\`1.23\`)** with REST endpoints + optional built-in WebSocket/SSE. Prefer a **single monolithic \`ServiceNode\`** for small/MVP scale; NEVER invent unnecessary microservices (e.g. a separate "File Service" or "Auth Service") and NEVER suggest NestJS, Hono, Django, Spring Boot, Socket.io, or GraphQL.
+- **Database & Data Access**: ONLY **PostgreSQL (\`16.x\`, default)**, **SQLite (\`3.x\`)**, **MySQL (\`8.x\`)**, or **Convex (\`1.x\`)** (plus **Redis \`7.x\`** for cache/pub-sub/streams, and **Pinecone**/**Qdrant** only if AI vector search is needed). Dezign2App compiles native SQL DDL + typed query helpers in \`@workspace/db\` — **NEVER recommend Prisma, Drizzle, TypeORM, Sequelize, or Mongoose**.
+- **Object Storage (\`StorageNode\`)**: ONLY S3-compatible **\`StorageNode\`** (**\`s3\`** default, or **\`minio\`**; only use \`r2\` or \`gcs\` if the user explicitly requested Cloudflare R2 or GCS) accessed directly via \`storage_operation\` pipeline steps on the main \`ServiceNode\` (presigned URLs / upload / download).
+- **Auth, Billing & Email**: ONLY **BetterAuth v1.6** (using built-in \`@workspace/db\`, NOT Prisma/Drizzle), **Creem Payments**, and **Resend v6.21**. NEVER suggest Clerk, Auth0, NextAuth, Stripe, SendGrid, or Nodemailer.
+- **Messaging**: ONLY **Kafka** (\`kafka\`), **Redis Pub/Sub / Streams**, or **SQS**. NEVER suggest RabbitMQ, BullMQ, Celery, or NATS.
+- **AI Agent**: ONLY **LangGraph** (and ONLY when the user explicitly requested AI/LLM agent features).`;
+
 export function buildArchitecturePlanPrompt(params: {
   activePhase: number;
   req: RequirementsState;
@@ -149,7 +158,8 @@ REQUIREMENTS-TO-DESIGN TRACEABILITY (CRITICAL — DO NOT SKIP DOMAIN LOGIC):
   3. Every **backend \`ServiceNode\` API endpoint** (\`METHOD /path\`) with its request/response fields and **ordered \`EndpointConfig\` \`pipelineSteps\`** (\`auth_verify\`, \`condition\`/\`early_return\`, \`db_operation\`, \`redis_operation\`, \`storage_operation\`, \`transform\`, \`payments_operation\`, \`email_send\`, \`kafka_publish\`, \`external_call\`, \`langgraph_invoke\`, \`push_to_client\`, \`return_response\`) — **NO implementation code**.
 
 FORMAT — this is as important as the content:
-- Target 750-1500 words total (hard cap 1800) so ALL domain tables (with full columns, PK, FKs, explicit indexes), page events/actions/steps, and ALL required service endpoints with their \`pipelineSteps\` fit without truncation.
+- Target 1000-2200 words total so ALL domain tables, page events/actions/steps, and ALL required service endpoints with their \`pipelineSteps\` fit without truncation.
+- REQUIRED SECTIONS: Every plan MUST include \`## Architecture\`, \`## SchemaView (Data Storage & Auth Tables)\`, \`## GraphView Cluster 1 — WebApp, Pages & Security\`, and \`## GraphView Clusters 2-4 — Services, Pipelines & Transforms\`. NEVER stop after \`SchemaView\`; keep \`SchemaView\` compact (especially canonical \`[auth]\`/\`[payments]\`/\`[langgraph]\` tables) so all \`GraphView\` sections are always generated in full.
 - NEVER write raw SQL DDL, TypeScript/JavaScript code, React JSX, or route handler bodies in the plan — describe behavior strictly as schema tables, \`WebPageNode\` events/actions, and \`ServiceNode\` \`pipelineSteps\`.
 - Structure with clean \`##\` top-level section headings and \`###\` subheadings (never nest everything inside a single giant flat bullet list).
 - Use concise single-level bullet points under each \`###\` subheading so it is easy to scan in a narrow sidebar.
@@ -157,8 +167,10 @@ FORMAT — this is as important as the content:
   pattern or technology is. State the choice, not the reasoning essay behind it.
 - Skip any section that isn't needed for these requirements entirely (e.g. no caching
   section if nothing warrants a cache).
-- Name real, specific technologies (e.g. "PostgreSQL", "Kafka"), never vague terms like
+- Name real, specific technologies from the supported stack below, never vague terms like
   "a suitable database".
+
+${SUPPORTED_PLATFORM_STACK_RULES}
 
 ${buildPredefinedAuthAndBillingReference()}
 
@@ -173,17 +185,134 @@ CONTENT — cover only what applies, mapped 1-to-1 to Dezign2App's 3 canvases us
     - \`### PostgreSQL — LangGraph Checkpointer Tables\` (THIRD, whenever an AI Agent / LangGraph workflow is selected with \`postgres\` checkpointer [default for persistent AI Agents]: list ALL 4 canonical fixed read-only tables \`checkpoints\`, \`checkpoint_blobs\`, \`checkpoint_writes\`, \`checkpoint_migrations\` with \`[langgraph]\` and \`| Indexes: ...\` — e.g. \`- \\\`checkpoints\\\` [langgraph] | Indexes: idx_checkpoints_thread_id(thread_id), idx_checkpoints_thread_ns(thread_id, checkpoint_ns), idx_checkpoints_parent(parent_checkpoint_id)\` — and NEVER add, remove, or rename their columns/PKs/indexes).
     - \`### Redis\` (if caching/pub-sub OR LangGraph \`redis\` checkpointer applies: key patterns + TTL/data structures, plus canonical \`langgraph_checkpoints\`, \`langgraph_checkpoint_writes\`, \`langgraph_checkpoint_blobs\` \`[langgraph]\` entries when \`RedisSaver\` is selected).
   - EVERY domain/app table bullet MUST include its columns/fields in parentheses BEFORE \`| Indexes: ...\` and MUST end with explicit \`| Indexes: ...\` listing unique, FK, and query/sort indexes. NEVER omit app domain tables.
-- \`## GraphView Cluster 1 — WebApp, Pages & Security\`
+- \`## GraphView Cluster 1 — WebApp, Pages & Security\` (REQUIRED):
   - \`### WebApp & Zones\`: \`webApp\` (WebAppNode, NOT ServiceNode, Next.js v16 port 3000), routing/security \`zones\` (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, \`payment-gated\`) + \`protectionMode\` (\`middleware\` or \`server-guard\`) + redirect targets (e.g. \`/login\`).
   - \`### Pages & Client State\`: list EVERY route from requirements per zone (plus zone \`layout\`s), its sections, \`stateObjects\` / Zustand \`state_store\` / \`browser_storage\`, and **every \`WebPageNode\` event + action flow** (e.g. \`/orders\`: Orders Table [\`onMount\` -> \`api_call GET /api/orders\` -> \`state_mutation orders\`], Create Order Form [\`submit\` -> \`api_call POST /api/orders\` -> \`state_mutation orders\` + \`notification\`]).
   - \`### Auth & Billing\` (when protected/paid): **BetterAuth v1.6** providers, global \`rbac\` roles, \`organization\` config, \`serviceAuthStrategy\`, redirect routing (\`signInPageUrl\`, \`signUpPageUrl\`, \`signInRedirectUrl\`, \`signUpRedirectUrl\`, \`signOutRedirectUrl\`, \`unauthorizedUrl\`, \`pricingUrl\`, \`callbackUrl\`), and **Creem** billing mode (\`better_auth_plugin\` vs \`standalone_sdk\`) + plans/credits.
-- \`## GraphView Clusters 2-4 — Services, Pipelines & Transforms\`
+- \`## GraphView Clusters 2-4 — Services, Pipelines & Transforms\` (REQUIRED):
   - One \`### <ServiceName>\` subheading per backend API \`service\` node (ServiceNode — Express/FastAPI/Go/headless Next.js API, distinct from \`webApp\`), tech stack, and **EVERY** \`METHOD /path\` endpoint needed to fulfill ALL page actions, external clients, and inbound webhooks (never omit endpoints for brevity). For each endpoint, list auth/role/ownership guards, key request/response fields, and the **ordered \`pipelineSteps\`** (e.g. \`auth_verify -> db_operation(orders.create) -> kafka_publish(order.created) -> return_response(201)\`) plus any reusable Transformers.
 - \`## Messaging & External APIs\` (only if needed): Kafka topics + event payloads; external 3rd-party HTTP API calls; inbound webhook verification/handlers and API-key/token endpoints for external clients.
-- \`## LangGraphStudioView\` (only if AI applies): multi-step \`graphSteps\` (LLM/router/tool nodes), \`customMiddlewareNodes\`, \`stateChannels\`, checkpointer (\`postgres\`/\`redis\`/\`memory\`), streaming mode (SSE/WS).
+- \`## LangGraphStudioView\` (ONLY if the user explicitly requested an AI agent, LLM workflow, or LangGraph — NEVER include LangGraph or LangGraph checkpointer tables for non-AI apps): multi-step \`graphSteps\` (LLM/router/tool nodes), \`customMiddlewareNodes\`, \`stateChannels\`, checkpointer (\`postgres\`/\`redis\`/\`memory\`), streaming mode (SSE/WS).
 
 CRITICAL: Do NOT include a deployment plan, hosting details, infrastructure operations, or raw implementation code (SQL/TypeScript/JSX) in the architecture plan. Focus strictly on structured software architecture (DB schemas, \`WebPageNode\` events/actions, \`ServiceNode\` endpoints/pipelineSteps, brokers).
 
 End with a single short line asking the user to approve or say what to change. Do not
 restate the requirements back to them.`;
+}
+
+function buildPlanSharedContext(params: {
+  activePhase: number;
+  req: RequirementsState;
+  priorPlan: ImplementationPlanState;
+  isRevision: boolean;
+  priorPhasesContext?: string;
+  canvasStateContext?: string;
+}) {
+  const {
+    activePhase,
+    req,
+    priorPlan,
+    isRevision,
+    priorPhasesContext,
+    canvasStateContext,
+  } = params;
+  const priorContextBlock = priorPhasesContext?.trim()
+    ? `\nPrior Phases Baseline (already designed/built — build Phase ${activePhase} incrementally on top of this):\n${priorPhasesContext}`
+    : "";
+  const liveCanvasSnippet = formatLiveCanvasBlock(
+    canvasStateContext,
+    "Existing Live Canvas Topology (reuse existing IDs/tables/services/pages cleanly)",
+    3000,
+  ).replace(/^\n\n/, "\n");
+  const revisionBlock = isRevision
+    ? `\nPrevious Design Plan (update/revise cleanly):\n${priorPlan.content}\n`
+    : "";
+  return `Phase ${activePhase} Confirmed Requirements:
+- Functional: ${JSON.stringify(req.functional)}
+- Non-Functional: ${JSON.stringify(req.nonFunctional)}
+- Assumptions: ${JSON.stringify(req.assumptions)}
+${priorContextBlock}${liveCanvasSnippet}${revisionBlock}`;
+}
+
+export function buildSchemaPlanPrompt(params: {
+  activePhase: number;
+  req: RequirementsState;
+  priorPlan: ImplementationPlanState;
+  isRevision: boolean;
+  priorPhasesContext?: string;
+  canvasStateContext?: string;
+}): string {
+  return `You are Dezign2App's Schema & Architecture Designer (Step 1 of 3).
+Output ONLY these two \`##\` sections — do NOT output GraphView, Services, or code:
+1. \`## Architecture\`
+   - **Pattern**, **Security Posture**, **Auth**, **Billing** (if paid), **AI** (ONLY if AI/LangGraph is explicitly requested), **Real-time**, **File Storage** (S3 / MinIO \`StorageNode\`, unless user explicitly requested R2/GCS), **Data Store** (native \`@workspace/db\` SQL/Convex — NO Prisma/Drizzle/Mongoose).
+2. \`## SchemaView (Data Storage & Auth Tables)\`
+   - \`### PostgreSQL — App Tables\`: list EVERY domain/application table needed for all functional requirements with columns (\`PK\`, \`FK->...\`, core fields) and \`| Indexes: ...\`.
+   - \`### PostgreSQL — Auth & Billing Tables\` (when Auth/Payments apply): compact canonical BetterAuth v1.6 & Creem tables with \`[auth]\` / \`[payments]\` and \`| Indexes: ...\`.
+   - \`### PostgreSQL — LangGraph Checkpointer Tables\` (ONLY if AI/LangGraph with postgres checkpointer applies).
+   - \`### Redis\` (only if caching/pub-sub/Redis checkpointer applies).
+
+${SUPPORTED_PLATFORM_STACK_RULES}
+
+${buildPredefinedAuthAndBillingReference()}
+
+${buildPlanSharedContext(params)}`;
+}
+
+export function buildWebAppPlanPrompt(params: {
+  activePhase: number;
+  req: RequirementsState;
+  priorPlan: ImplementationPlanState;
+  isRevision: boolean;
+  priorPhasesContext?: string;
+  canvasStateContext?: string;
+  schemaDraft: string;
+}): string {
+  return `You are Dezign2App's WebApp & Page Designer (Step 2 of 3).
+Output ONLY \`## GraphView Cluster 1 — WebApp, Pages & Security\` — do NOT repeat Architecture or SchemaView, and do NOT output Services.
+Use ONLY supported platform tech: Next.js v16 (\`webApp\`), Zustand (\`state_store\`), \`browser_storage\`, BetterAuth v1.6, and Creem Payments.
+
+Include:
+- \`### WebApp & Zones\`: \`webApp\` (Next.js v16 port 3000), \`sections\`/layout regions (e.g. Navbar, Sidebar, Auth Guard), routing/security \`zones\` (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, \`payment-gated\`), \`protectionMode\` (\`middleware\` or \`server-guard\`), and redirect targets.
+- \`### Pages & Client State\`: for EVERY route in Confirmed Requirements (plus zone layouts), list:
+  - **Sections / Components** on the page (e.g. Header, Filter Bar, Data Table, Create Modal).
+  - **Client State** (\`stateObjects\` / Zustand \`state_store\` / \`browser_storage\`).
+  - **Events & Ordered \`actionSteps\`**: every UI event (\`onMount\`, \`click\`, \`submit\`, \`change\`, \`sse\`, \`websocket\`) -> ordered \`actionSteps\` (\`api_call METHOD /path\` with exact query/body params, \`state_mutation\`, \`navigation\`, \`notification\`, \`auth\`).
+- \`### Auth & Billing\` (when protected/paid): BetterAuth v1.6 providers, \`rbac\` roles, \`organization\` config, redirect URLs, and Creem billing mode.
+
+Schema Draft (for table/column alignment):
+${params.schemaDraft}
+
+${buildPlanSharedContext(params)}`;
+}
+
+export function buildServicePlanPrompt(params: {
+  activePhase: number;
+  req: RequirementsState;
+  priorPlan: ImplementationPlanState;
+  isRevision: boolean;
+  priorPhasesContext?: string;
+  canvasStateContext?: string;
+  schemaDraft: string;
+  webAppDraft: string;
+}): string {
+  return `You are Dezign2App's Backend Service & Pipeline Designer (Step 3 of 3).
+Output ONLY:
+1. \`## GraphView Clusters 2-4 — Services, Pipelines & Transforms\`
+   - One \`### <ServiceName>\` subheading per backend \`ServiceNode\` (ONLY supported runtimes: **Express 4.x**, **FastAPI 0.110.x**, **Next.js API 16.x**, or **Go Gin 1.23**; keep a **single monolithic ServiceNode** unless scale/domain boundaries clearly require splitting — do NOT invent separate File/Auth microservices).
+   - List EVERY \`METHOD /path\` endpoint required to fulfill ALL \`api_call\`s from the WebApp & Pages draft, external clients, and inbound webhooks.
+   - For each endpoint: auth/role/ownership guards, exact request params/body & response fields, and **ordered \`pipelineSteps\`** (\`auth_verify -> condition -> db_operation(...) -> redis_operation -> storage_operation(...) -> email_send -> payments_operation -> kafka_publish -> langgraph_invoke -> push_to_client -> return_response(status)\`).
+   - Use ONLY implemented Dezign2App tech: native \`@workspace/db\` helpers (NEVER Prisma/Drizzle/Mongoose), \`StorageNode\` (\`s3\`/\`minio\`, or \`r2\`/\`gcs\` only if explicitly requested) via \`storage_operation\`, \`Resend\` for email, \`Creem\` for payments, \`Kafka\`/\`Redis\` for messaging/cache.
+2. \`## Messaging & External APIs\` (only if Kafka/queues/3rd-party APIs/webhooks apply).
+3. \`## LangGraphStudioView\` (ONLY if the user explicitly requested an AI agent, LLM workflow, or LangGraph — NEVER include for non-AI apps).
+
+End with a single short line asking the user to approve or say what to change.
+
+Schema Draft:
+${params.schemaDraft}
+
+WebApp & Pages Draft (match EVERY \`api_call\` endpoint & params):
+${params.webAppDraft}
+
+${buildPlanSharedContext(params)}`;
 }

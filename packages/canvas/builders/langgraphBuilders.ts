@@ -271,7 +271,7 @@ export function detectLangGraphCheckpointerInText(
     .replace(/\blanggraph\s*[:=-]\s*(?:none|n\/a|disabled|false)\b/gi, "");
   const lower = sanitized.toLowerCase();
   const hasLangGraphSignal =
-    /\blanggraph\b|\blanggraphstudioview\b|\blanggraph_invoke\b|\bpostgressaver\b|\bredissaver\b|\bmemorysaver\b|\bcheckpoints\b|\bcheckpoint_blobs\b|\bcheckpoint_writes\b|\blanggraph_checkpoints\b/i.test(
+    /\blanggraph\b|\blanggraphstudioview\b|\blanggraph_invoke\b|\bpostgressaver\b|\bredissaver\b|\bmemorysaver\b|\bcheckpoint_blobs\b|\bcheckpoint_writes\b|\blanggraph_checkpoints\b/i.test(
       lower,
     );
   if (!hasLangGraphSignal) {
