@@ -1849,4 +1849,42 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(wiredEdge?.sourceHandle).toBe("private-in");
     expect(wiredEdge?.targetHandle).toBe(WEB_PAGE_IN_HANDLE);
   });
+
+  it("forces created_at/updated_at timestamp columns to isNotNull: false when creating entity nodes", async () => {
+    const dbRes = parseToolResult(
+      await upsertDatabaseAndEntityTool.invoke(
+        {
+          dbEngine: "postgres",
+          entities: [
+            {
+              label: "Tasks",
+              tableName: "tasks",
+              columns: [
+                { name: "id", type: "uuid", isPrimaryKey: true, isNotNull: true },
+                { name: "title", type: "text", isNotNull: true },
+                { name: "created_at", type: "timestamptz", isNotNull: true },
+                { name: "updated_at", type: "timestamptz", isNotNull: true },
+                { name: "createdAt", type: "timestamptz", isNotNull: true },
+                { name: "updatedAt", type: "timestamptz", isNotNull: true },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dbRes.ok).toBe(true);
+    const entityId = String((dbRes.entities as Array<{ id: string }>)[0]!.id);
+    const entityNode = mockStore.nodes.get(entityId);
+    const entityData = entityNode?.data as
+      | { columns?: Array<{ name: string; isNotNull?: boolean }> }
+      | undefined;
+    const cols = entityData?.columns || [];
+    expect(cols.find((c) => c.name === "id")?.isNotNull).toBe(true);
+    expect(cols.find((c) => c.name === "title")?.isNotNull).toBe(true);
+    expect(cols.find((c) => c.name === "created_at")?.isNotNull).toBe(false);
+    expect(cols.find((c) => c.name === "updated_at")?.isNotNull).toBe(false);
+    expect(cols.find((c) => c.name === "createdAt")?.isNotNull).toBe(false);
+    expect(cols.find((c) => c.name === "updatedAt")?.isNotNull).toBe(false);
+  });
 });
