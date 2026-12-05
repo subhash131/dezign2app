@@ -25,7 +25,9 @@ import {
 } from "./shared";
 import {
   enrichEndpointDbOperationSteps,
+  getAvailableEntityDbOperations,
   normalizeIdentifier,
+  resolveDbOperationForEntity,
   type EndpointDataForBinding,
   type PipelineStepLike,
 } from "./dbOperationBindings";
@@ -443,7 +445,49 @@ export const upsertDbRefTool = tool(
 
     let wireNote = "";
     if (input.wireToService) {
-      const opName = input.wireToService.operationName || `findAll${built.label}`;
+      const targetEp = snapshot.endpoints.find(
+        (e) =>
+          e.id === input.wireToService!.endpointId &&
+          e.nodeId === input.wireToService!.serviceNodeId,
+      );
+      let opName = input.wireToService.operationName?.trim();
+      if (!opName) {
+        const rawEpSteps = (targetEp as { pipelineSteps?: PipelineStepLike[] } | undefined)?.pipelineSteps;
+        const epSteps = Array.isArray(rawEpSteps) ? rawEpSteps : [];
+        const existingDbStep = epSteps.find(
+          (s) =>
+            s.type === "db_operation" &&
+            (!s.tableNodeId ||
+              s.tableNodeId === entity.id ||
+              normalizeIdentifier(s.tableNodeId) ===
+                normalizeIdentifier(String(entity.data?.tableName || entity.data?.label || ""))),
+        );
+        const existingResolved = existingDbStep
+          ? resolveDbOperationForEntity(existingDbStep, entity)
+          : undefined;
+        if (existingResolved) {
+          opName = existingResolved.name;
+        } else {
+          const availableOps = getAvailableEntityDbOperations(entity);
+          const method = String(targetEp?.type || "GET").toUpperCase();
+          const route = String(targetEp?.name || "");
+          const hasRouteParam = /:[a-zA-Z0-9_]+/.test(route);
+          const desiredKind =
+            method === "POST"
+              ? "create"
+              : method === "PUT" || method === "PATCH"
+                ? "update"
+                : method === "DELETE"
+                  ? "delete"
+                  : hasRouteParam
+                    ? "findById"
+                    : "findAll";
+          opName =
+            availableOps.find((o) => o.kind === desiredKind)?.name ||
+            availableOps[0]?.name ||
+            `findAll${built.label}`;
+        }
+      }
       const res = await applyConnectionWithEffects({
         convex,
         projectId,

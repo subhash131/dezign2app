@@ -1655,4 +1655,38 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     };
     expect(auditCanvasInvariants({ ...baseSnapshot, endpoints: [mappedEndpoint] })).toEqual([]);
   });
+
+  it("recovers via sequential reduced core toolset when full toolset repeatedly hits JSON parse errors", async () => {
+    let attempts = 0;
+    const boundToolCounts: number[] = [];
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation((boundTools) => {
+      boundToolCounts.push((boundTools as unknown[]).length);
+      return mockLlm;
+    });
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async () => {
+      attempts += 1;
+      if (attempts <= 3) {
+        throw new Error("Failed to parse tool call arguments as JSON");
+      }
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [{ id: "ok_1", name: "upsert_service", args: { label: "API" } }],
+      });
+    });
+
+    const nodes = createAgentNodes(mockLlm);
+    const res = await nodes.canvasAgent(
+      makeTestState({
+        messages: [new HumanMessage("add a simple server")],
+        directCanvasEdit: true,
+      }),
+      {},
+    );
+
+    expect(attempts).toBe(4);
+    expect(boundToolCounts[0]).toBeGreaterThan(20);
+    expect(boundToolCounts[boundToolCounts.length - 1]).toBeLessThanOrEqual(8);
+    expect((res.messages[0] as AIMessage).tool_calls?.[0]?.name).toBe("upsert_service");
+  });
 });

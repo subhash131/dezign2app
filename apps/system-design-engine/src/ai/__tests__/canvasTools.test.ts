@@ -1278,5 +1278,83 @@ describe("system-design-engine modern canvas AI tools", () => {
         { argName: "archivedBy", source: { kind: "req_body", field: "archivedBy" } },
       ]),
     );
+
+    // 4. pipelineSteps items omitting `name` are accepted by schema and receive sensible default names
+    const namelessStepsRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: svcId,
+          method: "POST",
+          route: "/api/conversations/quick",
+          pipelineSteps: [
+            { type: "auth_verify", outputVariable: "verifiedAuth" },
+            { type: "db_operation", tableNodeId: convEntityId, operationId: "createConversation" },
+            { type: "return_response", statusCode: 201 },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(namelessStepsRes.ok).toBe(true);
+    const namelessEp = mockStore.endpoints.get(`${svcId}::${namelessStepsRes.endpointId}`)!;
+    const namelessSteps = namelessEp.pipelineSteps as Array<{ name: string; type: string }>;
+    expect(namelessSteps.map((s) => s.name)).toEqual([
+      "verifiedAuth",
+      "createConversation",
+      "return_response",
+    ]);
+
+    // 5. Calling upsert_service_endpoint for same method+route reuses existing endpoint (no duplicate /health or POST /conversations)
+    //    and upsert_db_ref without operationName links the existing create step instead of adding findAllConversationsResult
+    const postAgainRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: svcId,
+          method: "POST",
+          route: "/api/conversations",
+          requireAuth: true,
+          requestBodyFields: [{ name: "title", type: "string", required: true }],
+          pipelineSteps: [
+            {
+              name: "newConversation",
+              type: "db_operation",
+              tableNodeId: convEntityId,
+              operationId: "createConversation",
+              outputVariable: "newConversation",
+            },
+            {
+              name: "Return Created",
+              type: "return_response",
+              statusCode: 201,
+              inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "newConversation" } }],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(postAgainRes.endpointId).toBe(createEpId);
+
+    const wirePostWithoutOpName = parseToolResult(
+      await upsertDbRefTool.invoke(
+        {
+          entityNodeId: convEntityId,
+          databaseId: String(dbRes.databaseId),
+          wireToService: {
+            serviceNodeId: svcId,
+            endpointId: createEpId,
+          },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(wirePostWithoutOpName.ok).toBe(true);
+    const finalPostEp = mockStore.endpoints.get(`${svcId}::${createEpId}`)!;
+    const finalDbSteps = (finalPostEp.pipelineSteps as Array<Record<string, unknown>>).filter(
+      (s) => s.type === "db_operation",
+    );
+    expect(finalDbSteps).toHaveLength(1);
+    expect((finalDbSteps[0]!.functionRef as { name?: string })?.name).toBe("createConversation");
+    expect(finalDbSteps[0]!.dbRefNodeId).toBe(wirePostWithoutOpName.nodeId);
   });
 });

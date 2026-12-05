@@ -99,6 +99,9 @@ export const ServiceNode = React.memo(({ id, data, selected }: NodeProps<Backend
   useEffect(() => {
     if (hasInitializedEndpointsRef.current) return;
     hasInitializedEndpointsRef.current = true;
+    // AI-created service nodes (`service-...`) provision /health server-side; skip client
+    // mount auto-creation so Convex subscription lag cannot insert a duplicate GET /health.
+    if (id.startsWith("service-")) return;
     const existing = useBackendCanvasStore
       .getState()
       .endpoints.filter((e) => e.nodeId === id);

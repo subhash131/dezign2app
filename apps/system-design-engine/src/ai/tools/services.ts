@@ -83,17 +83,26 @@ export const upsertServiceTool = tool(
     });
 
     const position = existing?.position || computeNextTierPosition(nodes, "service");
+
+    let healthEpId: string | undefined;
+    const hasHealthAlready = snapshot.endpoints.some(
+      (e) =>
+        e.nodeId === nodeId &&
+        String(e.type || "").toUpperCase() === "GET" &&
+        e.name === "/health",
+    );
+    if (!existing && input.includeHealthEndpoint !== false && !hasHealthAlready) {
+      const health = buildDefaultHealthEndpoint(nodeId);
+      // Persist /health endpoint BEFORE the node so live UI subscribers don't mount
+      // ServiceNode with 0 endpoints and auto-create a duplicate GET /health.
+      await convexUpsertEndpoint(convex, projectId, nodeId, health.id, health.data);
+      healthEpId = health.id;
+    }
+
     await convexUpsertNode(convex, projectId, nodeId, "service", position, {
       ...(existing?.data || {}),
       ...built,
     });
-
-    let healthEpId: string | undefined;
-    if (!existing && input.includeHealthEndpoint !== false) {
-      const health = buildDefaultHealthEndpoint(nodeId);
-      await convexUpsertEndpoint(convex, projectId, nodeId, health.id, health.data);
-      healthEpId = health.id;
-    }
 
     return JSON.stringify({
       ok: true,
@@ -139,10 +148,18 @@ export const upsertServiceEndpointTool = tool(
       return `Error: service node "${input.serviceNodeId}" not found.`;
     }
 
-    const endpointId = input.endpointId || generateCanvasId("ep");
-    const existingEp = snapshot.endpoints.find(
-      (e) => e.id === endpointId && e.nodeId === input.serviceNodeId,
-    );
+    const matchedExisting = input.endpointId
+      ? snapshot.endpoints.find(
+          (e) => e.id === input.endpointId && e.nodeId === input.serviceNodeId,
+        )
+      : snapshot.endpoints.find(
+          (e) =>
+            e.nodeId === input.serviceNodeId &&
+            String(e.type || "").toUpperCase() === input.method.toUpperCase() &&
+            e.name === input.route,
+        );
+    const endpointId = input.endpointId || matchedExisting?.id || generateCanvasId("ep");
+    const existingEp = matchedExisting;
 
     const mapParams = (
       arr?: Array<{ id?: string; name: string; type?: string; required?: boolean; defaultValue?: string; description?: string }>,
@@ -156,12 +173,36 @@ export const upsertServiceEndpointTool = tool(
         ...(p.description ? { description: p.description } : {}),
       }));
 
-    const pipelineSteps = (input.pipelineSteps || []).map((s) => ({
-      ...s,
-      id: s.id || generateCanvasId("step"),
-      enabled: s.enabled ?? true,
-      inputBindings: s.inputBindings || [],
-    }));
+    const rawExistingSteps = (
+      existingEp as { pipelineSteps?: Array<Record<string, unknown>> } | undefined
+    )?.pipelineSteps;
+    const existingSteps = Array.isArray(rawExistingSteps) ? rawExistingSteps : [];
+
+    const pipelineSteps = (input.pipelineSteps || []).map((s) => {
+      const priorMatch =
+        s.type === "db_operation" && !s.dbRefNodeId
+          ? existingSteps.find(
+              (es) =>
+                es.type === "db_operation" &&
+                typeof es.dbRefNodeId === "string" &&
+                ((s.id && es.id === s.id) ||
+                  (s.tableNodeId && es.tableNodeId === s.tableNodeId) ||
+                  (s.operationId && es.operationId === s.operationId)),
+            )
+          : undefined;
+      return {
+        ...s,
+        ...(priorMatch?.dbRefNodeId ? { dbRefNodeId: String(priorMatch.dbRefNodeId) } : {}),
+        id: s.id || generateCanvasId("step"),
+        name:
+          s.name?.trim() ||
+          s.outputVariable?.trim() ||
+          s.operationId?.trim() ||
+          s.type,
+        enabled: s.enabled ?? true,
+        inputBindings: s.inputBindings || [],
+      };
+    });
 
     const rawEndpointData = {
       ...(existingEp ? (() => { const { nodeId: _drop, ...rest } = existingEp; return rest; })() : {}),
@@ -249,7 +290,10 @@ export const upsertServiceEndpointTool = tool(
           z
             .object({
               id: z.string().optional(),
-              name: z.string(),
+              name: z
+                .string()
+                .optional()
+                .describe("Step label (e.g. 'Verify Auth', 'Create Conversation', 'Return 201')"),
               type: z
                 .enum([
                   "auth_verify",
