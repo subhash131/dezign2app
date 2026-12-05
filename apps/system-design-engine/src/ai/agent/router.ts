@@ -17,6 +17,10 @@ function selectBuilderForPlanStatus(status: string): string {
 }
 
 export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
+  if (state.directCanvasEdit) {
+    return "canvasAgent";
+  }
+
   const req = state.requirements ?? DEFAULT_REQUIREMENTS;
   if (req.status !== "confirmed") {
     return state.readyForRequirementsSync
@@ -39,6 +43,9 @@ export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
     }
     if (state.intent === "CHAT" && state.planDecision === "not_applicable") {
       return "chatAgent";
+    }
+    if (state.intent === "EDIT_SYSTEM" && state.planDecision === "not_applicable") {
+      return "canvasAgent";
     }
     return "planAgent";
   }
@@ -67,7 +74,7 @@ export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
     if (state.intent !== "CREATE_SYSTEM" && state.intent !== "EDIT_SYSTEM") {
       return "chatAgent";
     }
-    return "wiringBuilder";
+    return "canvasAgent";
   }
 
   if (state.intent !== "CREATE_SYSTEM" && state.intent !== "EDIT_SYSTEM") {
@@ -165,11 +172,14 @@ export const shouldContinueReflect = (
 };
 
 function selectRepairBuilderForState(state: typeof GraphAnnotation.State): string {
+  if (state.directCanvasEdit) {
+    return "canvasAgent";
+  }
   const status = state.implementationPlan?.status;
   if (status === "approved") {
     return "schemaBuilder";
   }
-  if (status === "nodes_approved" || status === "edges_built") {
+  if (status === "nodes_approved") {
     return "wiringBuilder";
   }
   return "canvasAgent";

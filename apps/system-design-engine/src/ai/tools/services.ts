@@ -23,6 +23,10 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
+import {
+  enrichEndpointDbOperationSteps,
+  type EndpointDataForBinding,
+} from "./dbOperationBindings";
 
 // ─── 1. Service Node & Normalized Endpoints ───────────────────────────────────
 
@@ -159,7 +163,7 @@ export const upsertServiceEndpointTool = tool(
       inputBindings: s.inputBindings || [],
     }));
 
-    const endpointData = {
+    const rawEndpointData = {
       ...(existingEp ? (() => { const { nodeId: _drop, ...rest } = existingEp; return rest; })() : {}),
       id: endpointId,
       name: input.route,
@@ -187,6 +191,11 @@ export const upsertServiceEndpointTool = tool(
       pipelineSteps,
     };
 
+    const endpointData = enrichEndpointDbOperationSteps(
+      rawEndpointData as EndpointDataForBinding,
+      nodes,
+    );
+
     await convexUpsertEndpoint(convex, projectId, serviceNode.id, endpointId, endpointData);
 
     return JSON.stringify({
@@ -197,12 +206,15 @@ export const upsertServiceEndpointTool = tool(
       route: input.route,
       inHandle: getEndpointInHandle(endpointId),
       outHandle: getEndpointOutHandle(endpointId),
+      pipelineStepsCount: Array.isArray(endpointData.pipelineSteps)
+        ? endpointData.pipelineSteps.length
+        : 0,
     });
   },
   {
     name: "upsert_service_endpoint",
     description:
-      "Create or update a normalized backend Endpoint on a ServiceNode (`endpoint-in-<epId>`, `endpoint-out-<epId>`), including request/response schemas, `businessLogic` pseudo-code, and ordered `pipelineSteps[]` (`auth_verify`, `db_operation`, `redis_operation`, `storage_operation`, `transform`, `external_call`, `kafka_publish`, `langgraph_invoke`, `push_to_client`, `return_response`).",
+      "Create or update a normalized backend Endpoint on a ServiceNode (`endpoint-in-<epId>`, `endpoint-out-<epId>`), including request/response schemas, `businessLogic` pseudo-code, and ordered `pipelineSteps[]` (`auth_verify`, `db_operation`, `redis_operation`, `storage_operation`, `transform`, `external_call`, `kafka_publish`, `langgraph_invoke`, `push_to_client`, `return_response`). Always include `tableNodeId`, `operationId`, and `inputBindings[]` on `db_operation` steps.",
     schema: z.object({
       serviceNodeId: z.string(),
       endpointId: z.string().optional(),
@@ -268,9 +280,15 @@ export const upsertServiceEndpointTool = tool(
               statusCode: z.number().optional(),
               responseMode: z.string().optional(),
               databaseId: z.string().optional(),
-              tableNodeId: z.string().optional(),
+              tableNodeId: z
+                .string()
+                .optional()
+                .describe("SchemaView entity ID for `db_operation` steps"),
               dbRefNodeId: z.string().optional(),
-              operationId: z.string().optional(),
+              operationId: z
+                .string()
+                .optional()
+                .describe("DB operation name e.g. 'createConversation', 'findConversationById', 'findAllConversations'"),
               authVerifyAuthNodeId: z.string().optional(),
               authVerifyMode: z.enum(["auto", "jwks", "better_auth_session"]).optional(),
               authVerifyRequiredRoles: z.array(z.string()).optional(),
@@ -285,11 +303,21 @@ export const upsertServiceEndpointTool = tool(
               inputBindings: z
                 .array(
                   z.object({
-                    argName: z.string(),
-                    source: z.object({ kind: z.string() }).passthrough(),
+                    argName: z
+                      .string()
+                      .describe("Target column/PK/parameter name (e.g. 'title', 'userId', 'id', 'body')"),
+                    source: z
+                      .object({ kind: z.string() })
+                      .passthrough()
+                      .describe(
+                        "Source descriptor: { kind: 'req_body'|'req_params'|'req_query'|'req_headers'|'auth', field: '<name>' }, { kind: 'step_output', stepId: '<priorStepId>', field?: '<name>' }, or { kind: 'inline', value: <literal> }",
+                      ),
                   }),
                 )
-                .optional(),
+                .optional()
+                .describe(
+                  "Input variable mappings for step arguments (required for db_operation columns/PK and return_response body)",
+                ),
             })
             .passthrough(),
         )

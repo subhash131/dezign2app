@@ -14,6 +14,11 @@ import {
 } from "@workspace/canvas";
 import { buildGraph } from "../graph/engine/builder";
 import { resolveHandleLabel } from "../graph/engine/formatters";
+import {
+  findUnmappedDbOperationArgs,
+  getAvailableEntityDbOperations,
+  type PipelineStepLike,
+} from "./tools/dbOperationBindings";
 import { GraphAnnotation } from "./state";
 
 let fractionalSeq = 0;
@@ -574,12 +579,33 @@ export function formatCanvasState(
       );
       const nodeEps = endpoints.filter((e) => e.nodeId === nid);
       if (nodeEps.length > 0) {
+        const formatNodes = rawNodes.map((n) => ({
+          id: n.nodeId || n.id || "unknown",
+          type: n.type,
+          position: n.position,
+          data: n.data || {},
+        }));
         lines.push(
           `  endpoints: ${nodeEps
-            .map(
-              (ep) =>
-                `${ep.type} ${ep.name}(in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${Array.isArray(ep.pipelineSteps) ? ep.pipelineSteps.length : 0})`,
-            )
+            .map((ep) => {
+              const steps = Array.isArray(ep.pipelineSteps)
+                ? (ep.pipelineSteps as PipelineStepLike[])
+                : [];
+              const unmapped = steps
+                .filter((s) => s.enabled !== false && s.type === "db_operation")
+                .map((s) => {
+                  const missing = findUnmappedDbOperationArgs(s, formatNodes);
+                  return missing.length > 0
+                    ? `${s.name}(missing=[${missing.join(",")}])`
+                    : null;
+                })
+                .filter((v): v is string => Boolean(v));
+              const unmappedSuffix =
+                unmapped.length > 0
+                  ? `, unmappedDbSteps=[${unmapped.join("; ")}]`
+                  : "";
+              return `${ep.type} ${ep.name}(in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${steps.length}${unmappedSuffix})`;
+            })
             .join("; ")}`,
         );
       }
@@ -637,11 +663,44 @@ export function formatCanvasState(
             `${i.name || "idx"}(${i.columns || ""}${i.isUnique ? ",unique" : ""})`,
         )
         .join(", ");
+      const ops =
+        type === "entity"
+          ? getAvailableEntityDbOperations({
+              id: nid,
+              type,
+              position: rawNode.position || { x: 0, y: 0 },
+              data,
+            })
+          : [];
+      const opsStr =
+        ops.length > 0
+          ? `, ops=[${ops
+              .map(
+                (o) =>
+                  `${o.name}(${o.args.map((a) => `${a.name}${a.required ? "" : "?"}`).join(",")})`,
+              )
+              .join(", ")}]`
+          : "";
       lines.push(
-        `  [SchemaView] dbId=${data.databaseId ?? "none"}, table=${data.tableName ?? label}, dbType=${data.dbType ?? "relational"}, cols=[${colStr}]${idxStr ? `, indexes=[${idxStr}]` : ", indexes=[]"}`,
+        `  [SchemaView] dbId=${data.databaseId ?? "none"}, table=${data.tableName ?? label}, dbType=${data.dbType ?? "relational"}, cols=[${colStr}]${idxStr ? `, indexes=[${idxStr}]` : ", indexes=[]"}${opsStr}`,
       );
     } else if (type === "db_ref") {
-      lines.push(`  tableRef=${data.tableRef ?? "none"}, dbId=${data.databaseId ?? "none"}`);
+      const targetEntity = rawNodes.find(
+        (n) => (n.nodeId || n.id) === data.tableRef && n.type === "entity",
+      );
+      const refOps = targetEntity
+        ? getAvailableEntityDbOperations({
+            id: targetEntity.nodeId || targetEntity.id || "unknown",
+            type: targetEntity.type,
+            position: targetEntity.position || { x: 0, y: 0 },
+            data: targetEntity.data || {},
+          })
+        : [];
+      const refOpsStr =
+        refOps.length > 0
+          ? `; ops=[${refOps.map((o) => o.name).join(", ")}]`
+          : "";
+      lines.push(`  tableRef=${data.tableRef ?? "none"}, dbId=${data.databaseId ?? "none"}${refOpsStr}`);
     } else if (type === "redis-cache") {
       lines.push(`  schemaRef=${data.schemaRef ?? "none"}, dbId=${data.databaseId ?? "none"}; target=\`database-target\``);
     } else if (type === "vector_db_ref") {

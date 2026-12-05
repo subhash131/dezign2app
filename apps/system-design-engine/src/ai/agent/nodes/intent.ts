@@ -38,6 +38,23 @@ async function persistPendingRequirements(
 export const TRIVIAL_GREETING_RE =
   /^(?:hi|hello|hey|yo|hiya|howdy|good\s+(?:morning|afternoon|evening)|thanks?|thank\s+you|thx|cool|nice)[!.\s]*$/i;
 
+const PLAN_OR_REQUIREMENTS_TERM_RE =
+  /\b(design\s*plan|design\s*spec|architecture\s*(?:plan|design|spec)|requirements?|discovery|revise\s+(?:the\s+)?(?:design|plan|spec)|from\s+scratch|entire\s+(?:app|system)|whole\s+(?:app|system))\b/i;
+
+const DIRECT_CANVAS_COMPONENT_EDIT_RE =
+  /\b(add|create|insert|put|make|spin\s*up|set\s*up|update|edit|modify|patch|rename|change|remove|delete|drop|connect|wire|link|disconnect|unwire)\b(?:\s+[^\s,;.!?]+){0,6}\s+(server|service|service\s*node|microservice|endpoint|api\s+endpoint|route|database|db|db\s*ref|table|entity|redis|cache|kafka|topic|broker|queue|storage|bucket|auth\s+node|payments?\s+node|email\s+node|webhook|transformer|state\s+store|browser\s+storage|custom\s+hook|langgraph\s+agent|external\s+api|node|edge|connection|wire)s?\b/i;
+
+/**
+ * Returns true when the user is explicitly asking to add, modify, remove, or wire
+ * a specific canvas component (e.g. "can you add a simple server? to create a conversation?")
+ * rather than asking for discovery or a full Design Specification.
+ */
+export function isDirectCanvasComponentEditRequest(userText: string): boolean {
+  const trimmed = userText.trim();
+  if (!trimmed || PLAN_OR_REQUIREMENTS_TERM_RE.test(trimmed)) return false;
+  return DIRECT_CANVAS_COMPONENT_EDIT_RE.test(trimmed);
+}
+
 export function createIntentIdentifierNode(llm: SupportedChatModel) {
   const intentIdentifier = async (
     state: typeof GraphAnnotation.State,
@@ -62,6 +79,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
         intent: "CHAT",
         readyForRequirementsSync: false,
         planDecision: "not_applicable" as const,
+        directCanvasEdit: false,
       };
     }
 
@@ -118,8 +136,18 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
             userText,
           )));
     const isConfirmedCardSubmission = /^Confirmed Design Input:/i.test(userText);
+    const isDirectComponentEdit =
+      !isConfirmedCardSubmission &&
+      !isConfirmedDesignSpecSubmission &&
+      !isStageExecutionCommand &&
+      !isExplicitStageRevision &&
+      !isUiDesignTrigger &&
+      !isDesignPlanFromConfirmedReq &&
+      !(isAwaitingApproval && isExplicitApproval) &&
+      isDirectCanvasComponentEditRequest(userText);
 
     const canBypassIntentLlm =
+      isDirectComponentEdit ||
       isConfirmedCardSubmission ||
       isConfirmedDesignSpecSubmission ||
       isStageExecutionCommand ||
@@ -129,7 +157,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
         existing.status === "confirmed" &&
         !hasDummyOrEmptySpecs);
 
-    let intent = "CHAT";
+    let intent = isDirectComponentEdit ? "EDIT_SYSTEM" : "CHAT";
     let affectsRequirements = false;
     let readyForRequirementsSync = false;
     let planDecision: "approve" | "revise" | "not_applicable" = "not_applicable";
@@ -195,7 +223,24 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       (m) => m.type === "ai" && typeof m.content === "string" && m.content.includes("?"),
     );
     const isCanvasEmpty = !hasLiveCanvasState(state.canvasStateContext);
+    const isPostDesignCanvasEdit =
+      intent === "EDIT_SYSTEM" &&
+      !affectsRequirements &&
+      planDecision === "not_applicable" &&
+      !isDesignPlanFromConfirmedReq &&
+      !isUiDesignTrigger &&
+      !isConfirmedCardSubmission &&
+      !isConfirmedDesignSpecSubmission &&
+      !isStageExecutionCommand &&
+      !isActiveStageExecution &&
+      existing.status === "confirmed" &&
+      (plan.status === "none" ||
+        plan.status === "proposed" ||
+        plan.status === "edges_built");
+    const directCanvasEdit = isDirectComponentEdit || isPostDesignCanvasEdit;
+
     const isFreshChatBuildStart =
+      !directCanvasEdit &&
       !hasPriorAssistantTurns &&
       !isDesignPlanFromConfirmedReq &&
       !isConfirmedCardSubmission &&
@@ -203,11 +248,16 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       !isStageExecutionCommand &&
       !isActiveStageExecution &&
       !hasExplicitDefaultsCommand &&
-      !(isAwaitingApproval && isExplicitApproval) &&
+      !(isAwaitingApproval && (isExplicitApproval || planDecision === "revise")) &&
       (intent === "CREATE_SYSTEM" ||
         (intent === "EDIT_SYSTEM" && (isCanvasEmpty || hasDummyOrEmptySpecs)));
 
-    if (isConfirmedCardSubmission) {
+    if (directCanvasEdit) {
+      intent = "EDIT_SYSTEM";
+      affectsRequirements = false;
+      readyForRequirementsSync = false;
+      planDecision = "not_applicable";
+    } else if (isConfirmedCardSubmission) {
       readyForRequirementsSync = true;
       affectsRequirements = false;
       if (intent === "CHAT") {
@@ -251,7 +301,12 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       intent,
       readyForRequirementsSync,
       planDecision,
+      directCanvasEdit,
     };
+
+    if (directCanvasEdit) {
+      return update;
+    }
 
     if (
       isConfirmAndGenerateTrigger &&

@@ -20,6 +20,10 @@ import {
   fetchCanvasElements,
   getConvexClient,
 } from "../utils";
+import {
+  enrichEndpointDbOperationSteps,
+  type EndpointDataForBinding,
+} from "./dbOperationBindings";
 
 export function resolveToolContext(config: { configurable?: Record<string, unknown> }) {
   const state = config.configurable?.state as typeof GraphAnnotation.State | undefined;
@@ -147,10 +151,23 @@ export async function applyConnectionWithEffects({
     );
     if (existingEp) {
       const { nodeId: _drop, ...cleanBase } = existingEp;
-      await convexUpsertEndpoint(convex, projectId, epPatch.nodeId, epPatch.endpointId, {
+      const mergedEndpoint = {
         ...cleanBase,
         ...epPatch.patch,
-      });
+      };
+      const enrichedEndpoint = Array.isArray(mergedEndpoint.pipelineSteps)
+        ? enrichEndpointDbOperationSteps(
+            mergedEndpoint as EndpointDataForBinding,
+            nodes,
+          )
+        : mergedEndpoint;
+      await convexUpsertEndpoint(
+        convex,
+        projectId,
+        epPatch.nodeId,
+        epPatch.endpointId,
+        enrichedEndpoint,
+      );
     }
   }
 

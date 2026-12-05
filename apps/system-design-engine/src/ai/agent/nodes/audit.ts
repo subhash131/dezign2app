@@ -1,4 +1,8 @@
 import { snapshotToCanvasRecords } from "../../tools";
+import {
+  findUnmappedDbOperationArgs,
+  type PipelineStepLike,
+} from "../../tools/dbOperationBindings";
 import { detectWebAppServiceConfusion, fetchCanvasElements } from "../../utils";
 
 interface ParsedZoneInfo {
@@ -223,6 +227,22 @@ export function auditCanvasInvariants(
       warnings.push(
         `Service node "${svc.id}" (${svc.data?.label || "Service"}) is a misconfigured WebApp: ${confusion} Remove it with \`remove_graph_element\` and use \`design_web_app_and_pages\` or \`upsert_web_app\`.`,
       );
+    }
+
+    // 5. Check db_operation steps with missing or unconfigured inputBindings
+    const svcEndpoints = (snapshot.endpoints || []).filter((ep) => ep.nodeId === svc.id);
+    for (const ep of svcEndpoints) {
+      const steps =
+        (ep.pipelineSteps as PipelineStepLike[] | undefined) || [];
+      for (const step of steps) {
+        if (step.enabled === false || step.type !== "db_operation") continue;
+        const missingArgs = findUnmappedDbOperationArgs(step, nodes);
+        if (missingArgs.length > 0) {
+          warnings.push(
+            `Service "${svc.id}" endpoint ${ep.type} ${ep.name} (\`${ep.id}\`) step "${step.name}" has unmapped \`db_operation\` input variables (${missingArgs.join(", ")}); call \`upsert_service_endpoint\` with \`tableNodeId\`, \`operationId\`, and \`inputBindings[]\`.`,
+          );
+        }
+      }
     }
   }
 

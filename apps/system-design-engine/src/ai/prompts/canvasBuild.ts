@@ -12,6 +12,7 @@ export const systemPromptTemplate = (
   phase?: number,
   priorPhasesContext?: string,
   focusDirective?: string,
+  isDirectCanvasEdit?: boolean,
 ) => {
   const activePhase = typeof phase === "number" && phase >= 1 ? phase : 1;
   const req = requirements ?? DEFAULT_REQUIREMENTS;
@@ -28,19 +29,22 @@ Confirmed Phase ${activePhase} Requirements:
     Non-Functional: ${req.nonFunctional.join("; ") || "none"}
     Assumptions: ${req.assumptions.join("; ") || "none"}${priorBlock}`;
 
-  const planBlock =
-    plan.status === "approved" ||
-    plan.status === "schema_built" ||
-    plan.status === "schema_approved" ||
-    plan.status === "nodes_built" ||
-    plan.status === "nodes_approved" ||
-    plan.status === "edges_built"
+  const planBlock = isDirectCanvasEdit
+    ? `DIRECT CANVAS EDIT MODE: Execute ONLY the user's requested canvas additions or edits using the appropriate tools (e.g. \`upsert_service\`, \`upsert_service_endpoint\`, \`upsert_database_and_entity\`, \`upsert_db_ref\`, \`upsert_web_page\`, \`connect_graph_nodes\`, \`patch_node_data\`, \`remove_graph_element\`). Preserve all unrelated existing nodes and edges, and do NOT rebuild an entire system or require an approved design plan.`
+    : plan.status === "approved" ||
+        plan.status === "schema_built" ||
+        plan.status === "schema_approved" ||
+        plan.status === "nodes_built" ||
+        plan.status === "nodes_approved" ||
+        plan.status === "edges_built"
       ? `Approved Implementation Plan — build the canvas to match this EXACTLY:
     ${plan.content}`
       : `No implementation plan has been approved yet. Do not use any tools.`;
 
   let stageBlock = "";
-  if (plan.status === "approved") {
+  if (isDirectCanvasEdit) {
+    stageBlock = "";
+  } else if (plan.status === "approved") {
     stageBlock = `STAGE 1: SCHEMA & DB DESIGN (FK MAPPING + INDEXES).
 Build SchemaView foundations FIRST cleanly (call \`upsert_database_and_entity\` one call at a time in batches of 4–6 tables — parent/referenced tables like \`user\` and \`organization\` first, then ALL dependent domain/application tables — so JSON tool arguments stay compact and all tables share one database node):
 - Call \`upsert_database_and_entity\` for **every** domain/application table needed to support ALL page functionalities, external clients, and webhooks in Confirmed Requirements and \`## SchemaView\` (\`PostgreSQL — App Tables\`), as well as required BetterAuth/Creem tables:
@@ -95,7 +99,10 @@ STRICT HANDLE & SCHEMA RULES:
    - WebPage sections: \`section-state-in-<sectionId>-<stateId>\` and \`events-<actionId>\`
    - StateStore: \`store-field-in-<fieldId>\`, \`store-field-out-<fieldId>\`
 2. Inspect exact node IDs, section IDs, action IDs, field IDs, and endpoint IDs from tool responses or \`inspect_canvas_graph\` before calling \`connect_graph_nodes\`.
-3. Every non-trivial Service endpoint MUST declare schema fields (\`requestBodyFields\`, \`responseBodyFields\`) AND declarative \`pipelineSteps[]\` (with \`inputBindings[]\` and \`outputVariable\`) — never use \`custom_code\` or emit raw TypeScript/SQL. Similarly, every interactive WebPage action MUST declare an explicit \`event\` trigger and declarative \`actionSteps[]\` (\`api_call\`, \`state_mutation\`, \`navigation\`, \`notification\`, \`auth\`, etc.) — never \`custom_code\`.
+3. Every non-trivial Service endpoint MUST declare schema fields (\`requestBodyFields\`, \`responseBodyFields\`) AND declarative \`pipelineSteps[]\` (with \`inputBindings[]\` and \`outputVariable\`) — never use \`custom_code\` or emit raw TypeScript/SQL.
+   - For every \`db_operation\` step, ALWAYS set \`tableNodeId\` (SchemaView \`entity\` ID), \`operationId\` (e.g. \`createConversation\`, \`findConversationById\`, \`findAllConversations\`), AND \`inputBindings[]\` mapping every required column/PK using \`{ argName: "<colOrParam>", source: { kind: "req_body" | "req_params" | "req_query" | "auth", field: "<field>" } }\` or \`{ kind: "step_output", stepId: "<priorStepId>", field: "<field>" }\`.
+   - For \`return_response\`, bind \`inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "<prevStepId>" } }]\`.
+   Similarly, every interactive WebPage action MUST declare an explicit \`event\` trigger and declarative \`actionSteps[]\` (\`api_call\`, \`state_mutation\`, \`navigation\`, \`notification\`, \`auth\`, etc.) — never \`custom_code\`.
 4. Do NOT duplicate existing nodes already visible in Current Canvas State — update existing nodes by passing \`nodeId\` instead!
 5. Never put global \`transformer\` edges directly to \`service\`/\`webPage\` manually — pass through \`upsert_transformer\` or \`connect_graph_nodes\` which auto-spawns \`transformer_ref\`.
 6. **WebAppNode (\`type: "webApp"\`) vs ServiceNode (\`type: "service"\`) — NEVER CONFUSE THESE TWO**:
