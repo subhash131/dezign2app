@@ -72,18 +72,32 @@ export function usePageAiEditor({
 
     // Explicitly notify the backend engine to terminate the LangGraph pipeline
     if (engineBaseUrl) {
-      fetch(`${engineBaseUrl}/page-editor/stop`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nodeId, projectId }),
-      })
-        .then((res) => res.json())
-        .then((data) => {
+      void (async () => {
+        try {
+          let token: string | undefined;
+          try {
+            const tokenRes = await fetch("/api/auth/token");
+            if (tokenRes.ok) {
+              const tokenData = await tokenRes.json();
+              token = tokenData.token;
+            }
+          } catch {
+            // Non-blocking token fetch
+          }
+          const res = await fetch(`${engineBaseUrl}/page-editor/stop`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ nodeId, projectId, token }),
+          });
+          const data = await res.json();
           log(`[PageEditor] ⏹️ Server response from /page-editor/stop:`, data);
-        })
-        .catch((err) => {
+        } catch (err) {
           log.warn("[PageEditor] Non-blocking /stop notify error:", err);
-        });
+        }
+      })();
     }
 
     setStreaming(false);
