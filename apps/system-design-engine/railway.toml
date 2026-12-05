@@ -1,0 +1,9 @@
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "apps/system-design-engine/Dockerfile"
+
+[deploy]
+startCommand = "node apps/system-design-engine/dist/index.js"
+healthcheckPath = "/"
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5
