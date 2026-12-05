@@ -248,7 +248,6 @@ GOOGLE_API_KEY=your-google-api-key
 GEMINI_LLM_MODEL=gemini-3.6-flash
 GROQ_API_KEY=your-groq-api-key
 GROQ_LLM_MODEL=openai/gpt-oss-20b
-SUPERMEMORY_API_KEY=your-supermemory-api-key
 ```
 
 ### 3. Installation
