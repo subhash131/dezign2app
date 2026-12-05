@@ -142,3 +142,42 @@ export function createRequestUsageCollector(params: {
     flush,
   };
 }
+
+export interface UserModelUsageTotal {
+  _id: string;
+  userId: string;
+  userEmail?: string;
+  provider: string;
+  model: string;
+  totalCalls: number;
+  successfulCalls: number;
+  failedCalls: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cachedTokens: number;
+  reasoningTokens: number;
+  estimatedCostUsd: number;
+  updatedAt: number;
+}
+
+/**
+ * Fetches the summed AI token usage per model for the authenticated user.
+ */
+export async function getUserModelUsage(
+  ctx: UsageTrackingContext,
+  model?: string,
+): Promise<UserModelUsageTotal[]> {
+  const client = resolveConvexClient(ctx);
+  if (!client) return [];
+
+  try {
+    return (await client.query(api.ai.usage.getMyUsageByModel, {
+      model,
+    })) as UserModelUsageTotal[];
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[usageTracker] Failed to query user model usage: ${msg}`);
+    return [];
+  }
+}
