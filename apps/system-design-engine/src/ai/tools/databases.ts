@@ -166,7 +166,13 @@ export const upsertDatabaseAndEntityTool = tool(
               (input.dbEngine === "pinecone" || input.dbEngine === "qdrant"
                 ? "vector"
                 : "relational"),
-            columns: ent.columns,
+            columns: ent.columns?.map((col) => {
+              const normCol = normalizeIdentifier(col.name);
+              if (normCol === "createdat" || normCol === "updatedat") {
+                return { ...col, isNotNull: false };
+              }
+              return col;
+            }),
             indexes: ensureEntityIndexes(
               resolvedTableName,
               ent.columns || [],
@@ -312,7 +318,10 @@ export const upsertDatabaseAndEntityTool = tool(
                   type: z.string(),
                   isPrimaryKey: z.boolean().optional(),
                   isForeignKey: z.boolean().optional(),
-                  isNotNull: z.boolean().optional(),
+                  isNotNull: z
+                    .boolean()
+                    .optional()
+                    .describe("Set false/omit for auto-managed timestamp columns like createdAt/updatedAt"),
                   isUnique: z.boolean().optional(),
                   references: z.object({ table: z.string(), column: z.string() }).optional(),
                 }),

@@ -91,7 +91,7 @@ export function buildEntityData(input: {
         }))
       : [
           { name: "id", type: "uuid", isPrimaryKey: true, isNotNull: true },
-          { name: "created_at", type: "timestamp", isNotNull: true },
+          { name: "createdAt", type: "timestamp", isNotNull: false },
         ];
 
   return {

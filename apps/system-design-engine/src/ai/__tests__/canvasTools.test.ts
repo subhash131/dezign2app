@@ -1849,4 +1849,203 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(wiredEdge?.sourceHandle).toBe("private-in");
     expect(wiredEdge?.targetHandle).toBe(WEB_PAGE_IN_HANDLE);
   });
+
+  it("forces created_at/updated_at timestamp columns to isNotNull: false when creating entity nodes", async () => {
+    const dbRes = parseToolResult(
+      await upsertDatabaseAndEntityTool.invoke(
+        {
+          dbEngine: "postgres",
+          entities: [
+            {
+              label: "Tasks",
+              tableName: "tasks",
+              columns: [
+                { name: "id", type: "uuid", isPrimaryKey: true, isNotNull: true },
+                { name: "title", type: "text", isNotNull: true },
+                { name: "created_at", type: "timestamptz", isNotNull: true },
+                { name: "updated_at", type: "timestamptz", isNotNull: true },
+                { name: "createdAt", type: "timestamptz", isNotNull: true },
+                { name: "updatedAt", type: "timestamptz", isNotNull: true },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dbRes.ok).toBe(true);
+    const entityId = String((dbRes.entities as Array<{ id: string }>)[0]!.id);
+    const entityNode = mockStore.nodes.get(entityId);
+    const entityData = entityNode?.data as
+      | { columns?: Array<{ name: string; isNotNull?: boolean }> }
+      | undefined;
+    const cols = entityData?.columns || [];
+    expect(cols.find((c) => c.name === "id")?.isNotNull).toBe(true);
+    expect(cols.find((c) => c.name === "title")?.isNotNull).toBe(true);
+    expect(cols.find((c) => c.name === "created_at")?.isNotNull).toBe(false);
+    expect(cols.find((c) => c.name === "updated_at")?.isNotNull).toBe(false);
+    expect(cols.find((c) => c.name === "createdAt")?.isNotNull).toBe(false);
+    expect(cols.find((c) => c.name === "updatedAt")?.isNotNull).toBe(false);
+  });
+
+  it("resolves step_output stepId references and step-specific configs in upsert_service_endpoint", async () => {
+    mockStore.nodes.set("auth-1", {
+      nodeId: "auth-1",
+      type: "auth",
+      position: { x: 0, y: 0 },
+      data: { label: "Auth", framework: "better_auth" },
+    });
+
+    const dbRes = parseToolResult(
+      await upsertDatabaseAndEntityTool.invoke(
+        {
+          dbEngine: "postgres",
+          entities: [
+            {
+              label: "Tasks",
+              tableName: "tasks",
+              columns: [
+                { name: "id", type: "uuid", isPrimaryKey: true, isNotNull: true },
+                { name: "user_id", type: "uuid", isNotNull: true },
+                { name: "title", type: "text", isNotNull: true },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dbRes.ok).toBe(true);
+
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke({ label: "Tasks API", techStack: "express" }, RUN_CONFIG),
+    );
+    const svcId = String(svcRes.nodeId);
+
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: svcId,
+          method: "POST",
+          route: "/api/tasks",
+          requestBodyFields: [{ name: "title", type: "string", required: true }],
+          pipelineSteps: [
+            {
+              name: "Verify Auth",
+              type: "auth_verify",
+            },
+            {
+              name: "insertTask",
+              type: "db_operation",
+              tableNodeId: "tasks",
+              operationId: "createTask",
+              outputVariable: "createdTask",
+            },
+            {
+              name: "Send Created",
+              type: "return_response",
+              inputBindings: [
+                {
+                  argName: "body",
+                  source: { kind: "step_output", stepId: "insertTask" },
+                },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(epRes.ok).toBe(true);
+    const epId = String(epRes.endpointId);
+    const ep = mockStore.endpoints.get(`${svcId}::${epId}`)!;
+    const steps = ep.pipelineSteps as Array<Record<string, unknown>>;
+    expect(steps).toHaveLength(3);
+
+    const authStep = steps[0]!;
+    expect(authStep.authVerifyAuthNodeId).toBe("auth-1");
+    expect(authStep.authVerifyMode).toBe("auto");
+    expect(authStep.outputVariable).toBe("authUser");
+    expect(authStep.inputBindings).toEqual([
+      { argName: "token", source: { kind: "req_headers", field: "Authorization" } },
+    ]);
+    expect(
+      (ep.headers as Array<{ name: string }>).some((h) => h.name === "Authorization"),
+    ).toBe(true);
+
+    const dbStep = steps[1]!;
+    expect(dbStep.inputBindings).toEqual(
+      expect.arrayContaining([
+        {
+          argName: "user_id",
+          source: { kind: "step_output", stepId: authStep.id, field: "userId" },
+        },
+        { argName: "title", source: { kind: "req_body", field: "title" } },
+      ]),
+    );
+
+    const retStep = steps[2]!;
+    expect(retStep.statusCode).toBe(201);
+    expect(retStep.responseMode).toBe("json");
+    expect(retStep.inputBindings).toEqual([
+      {
+        argName: "body",
+        source: { kind: "step_output", stepId: dbStep.id, field: "" },
+      },
+    ]);
+
+    // Re-updating without explicit step IDs preserves existing step IDs, resolves outputVariable refs,
+    // and strips accidental step-name/outputVariable values from `source.field`
+    const updateRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: svcId,
+          endpointId: epId,
+          method: "POST",
+          route: "/api/tasks",
+          pipelineSteps: [
+            { name: "Verify Auth", type: "auth_verify" },
+            {
+              name: "insertTask",
+              type: "db_operation",
+              tableNodeId: "tasks",
+              operationId: "createTask",
+              outputVariable: "createdTask",
+            },
+            {
+              name: "Send Created",
+              type: "return_response",
+              inputBindings: [
+                {
+                  argName: "body",
+                  source: { kind: "step_output", stepId: "createdTask", field: "insertTask" },
+                },
+                {
+                  argName: "id",
+                  source: { kind: "step_output", stepId: "createdTask", field: "createdTask" },
+                },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(updateRes.ok).toBe(true);
+    const updatedEp = mockStore.endpoints.get(`${svcId}::${epId}`)!;
+    const updatedSteps = updatedEp.pipelineSteps as Array<Record<string, unknown>>;
+    expect(updatedSteps[0]!.id).toBe(authStep.id);
+    expect(updatedSteps[1]!.id).toBe(dbStep.id);
+    expect(updatedSteps[2]!.id).toBe(retStep.id);
+    expect(updatedSteps[2]!.inputBindings).toEqual([
+      {
+        argName: "body",
+        source: { kind: "step_output", stepId: dbStep.id, field: "" },
+      },
+      {
+        argName: "id",
+        source: { kind: "step_output", stepId: dbStep.id, field: "id" },
+      },
+    ]);
+  });
 });
