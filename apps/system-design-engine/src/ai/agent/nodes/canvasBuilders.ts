@@ -30,11 +30,11 @@ import {
   sliceCurrentTurnMessages,
 } from "../utils";
 import {
-  analyzeWebPageAdditionConversation,
+  analyzeWebPageAdditionConversationWithAI,
   buildWebPageClarificationPrompt,
 } from "../webpageClarification";
 import {
-  analyzeDirectComponentConflict,
+  analyzeDirectComponentConflictWithAI,
   buildComponentConflictClarificationPrompt,
 } from "../componentClarification";
 
@@ -132,7 +132,10 @@ function detectLangGraphConfigFromSpecs(
   return detectLangGraphCheckpointerInText(combined);
 }
 
-export function createCanvasBuilderNodes(llm: SupportedChatModel) {
+export function createCanvasBuilderNodes(
+  llm: SupportedChatModel,
+  semanticMatcherLlm?: SupportedChatModel,
+) {
   if (!llm.bindTools) {
     throw new Error("Configured LLM model does not support tool calling.");
   }
@@ -352,9 +355,10 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
 
     let focusDirective = state.directCanvasEdit ? DIRECT_CANVAS_EDIT_FOCUS : undefined;
     if (state.directCanvasEdit) {
-      const webPageAnalysis = analyzeWebPageAdditionConversation(
+      const webPageAnalysis = await analyzeWebPageAdditionConversationWithAI(
         state.messages,
         liveCanvasContext,
+        semanticMatcherLlm,
       );
       if (
         webPageAnalysis.status === "existing_page_conflict" ||
@@ -389,13 +393,22 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
             : `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):${updateTargetNote}\n- The user confirmed this webpage is **private** with access control: "${webPageAnalysis.accessControlSummary}" (target \`accessType: "${webPageAnalysis.suggestedAccessType}"\`).\n- MANDATORY AUTH PROTECTION CHECKLIST (never ignore auth protection):\n  1. Inspect Current Canvas State: if no \`auth\` node (\`AuthNode\`) exists on the canvas yet, FIRST call \`configure_auth\` (or \`upsert_auth_node\`) to configure BetterAuth v1.6 protection (plus \`rbac\` roles if \`role-gated\`, or \`organization.enabled: true\` if \`org-gated\`), and ensure \`/login\` + \`/register\` public pages exist on \`webApp\`.\n  2. If \`AuthNode\` already exists and lacks required \`rbac.roles\` (for \`role-gated\`) or \`organization.enabled\` (for \`org-gated\`), update it via \`configure_auth\` / \`upsert_auth_node\`.\n  3. If \`payment-gated\`, ensure a \`payments\` node (\`upsert_payments_node\`) with the required plans exists and is linked to \`AuthNode\`.\n  4. Ensure \`webApp\` has a matching protected zone (\`private\`, \`roles\`, \`org\`, or \`billing\` with \`accessType: "protected"\`) via \`upsert_web_app\` / \`manage_web_app_zone\`, and ensure \`auth -> webApp\` (\`auth-out -> auth-in\`) is connected.\n  5. Call \`upsert_web_page\` with \`webAppNodeId\`, the protected \`zoneId\`, \`accessType: "${webPageAnalysis.suggestedAccessType}"\`, \`requireAuth: true\`, and \`allowedRoles\` / \`allowedOrgRoles\` / \`requiredPlans\` as applicable, AND call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). Keep your reply concise and scoped ONLY to this webpage.`;
         focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}${accessInstruction}`;
       } else {
-        const componentConflict = analyzeDirectComponentConflict(
+        const componentConflict = await analyzeDirectComponentConflictWithAI(
           state.messages,
           liveCanvasContext,
+          semanticMatcherLlm,
         );
-        if (componentConflict.status === "existing_component_conflict") {
+        if (
+          componentConflict.status === "existing_component_conflict" ||
+          componentConflict.status === "needs_service_details" ||
+          componentConflict.status === "needs_endpoint_details" ||
+          componentConflict.status === "needs_component_details"
+        ) {
           const clarificationPrompt = new SystemMessage(
-            buildComponentConflictClarificationPrompt(componentConflict),
+            buildComponentConflictClarificationPrompt(
+              componentConflict,
+              liveCanvasContext,
+            ),
           );
           const response = await invokeTextOnlyLLM(
             llm,
@@ -412,6 +425,22 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
             ? ` on parent service \`nodeId: "${componentConflict.parentServiceId}"\``
             : "";
           focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nUPDATE EXISTING COMPONENT IN PLACE:\n- The user chose to update the existing ${componentConflict.kind} (\`id: "${componentConflict.existingId}"\`, "${componentConflict.existingLabel}"${parentNote}) in place rather than creating a duplicate. Reuse that exact \`nodeId\` / \`endpointId\` / table name and leave unrelated nodes untouched.`;
+        } else if (componentConflict.status === "ready") {
+          if (componentConflict.kind === "service") {
+            const labelNote = componentConflict.targetLabel
+              ? ` (${componentConflict.targetLabel})`
+              : "";
+            focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED SERVICE REQUIREMENTS${labelNote}:\n- User requirements & config:\n${componentConflict.combinedDetails}\n- Call \`upsert_service\` applying the confirmed runtime (\`techStack\`), \`port\`, \`cors\`, \`enableWebSocket\`, \`enableSse\`, \`interServiceProtocol\`, and any additional config via \`patch_node_data\` (e.g. allowed origins / rate limits / env vars).\n- For EVERY endpoint requested by the user, call \`upsert_service_endpoint\` on that \`serviceNodeId\` with full \`requestBodyFields\`/\`responseBodyFields\`, \`requireAuth\` (protected vs public), \`requiredRoles\` if specified, concise \`businessLogic\`, and ordered \`pipelineSteps[]\`. Keep your reply concise and scoped ONLY to this service.`;
+          } else {
+            const epName =
+              [componentConflict.method, componentConflict.route].filter(Boolean).join(" ") ||
+              "requested endpoint";
+            const authDirective =
+              componentConflict.endpointVisibility === "public"
+                ? "- Route access confirmed **public** (`requireAuth: false`). Do NOT require auth verification on this route."
+                : `- Route access confirmed **protected**: "${componentConflict.accessControlSummary}" (\`requireAuth: true\`, include \`auth_verify\` at the start of \`pipelineSteps[]\`, and set \`requiredRoles\` if roles were specified). If no \`auth\` node (\`AuthNode\`) exists on the canvas yet, ensure \`configure_auth\` / \`upsert_auth_node\` configures auth protection first.`;
+            focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED ENDPOINT REQUIREMENTS (\`${epName}\`):\n- User requirements & detailed action:\n${componentConflict.combinedDetails}\n${authDirective}\n- Call \`upsert_service_endpoint\` on the appropriate \`serviceNodeId\` with complete \`pathParams\`/\`queryParams\`/\`requestBodyFields\`, \`responseBodyFields\`, concise \`businessLogic\`, and ordered declarative \`pipelineSteps[]\` implementing the detailed action. Keep your reply concise and scoped ONLY to this endpoint.`;
+          }
         }
       }
     }

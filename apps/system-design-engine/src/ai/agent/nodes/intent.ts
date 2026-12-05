@@ -18,7 +18,7 @@ import {
   isAddWebPageRequest,
   isWebPageClarificationFollowUp,
 } from "../webpageClarification";
-import { isExistingComponentConflictFollowUp } from "../componentClarification";
+import { isComponentClarificationFollowUp } from "../componentClarification";
 
 async function persistPendingRequirements(
   state: typeof GraphAnnotation.State,
@@ -47,7 +47,7 @@ const PLAN_OR_REQUIREMENTS_TERM_RE =
   /\b(design\s*plan|design\s*spec|architecture\s*(?:plan|design|spec)|requirements?|discovery|revise\s+(?:the\s+)?(?:design|plan|spec)|from\s+scratch|entire\s+(?:app|system)|whole\s+(?:app|system))\b/i;
 
 const DIRECT_CANVAS_COMPONENT_EDIT_RE =
-  /\b(add|create|insert|put|make|spin\s*up|set\s*up|update|edit|modify|patch|rename|change|remove|delete|drop|connect|wire|link|bind|attach|hook\s*up|disconnect|unwire)\b(?:\s+[^\s,;.!?]+){0,6}\s+(server|service|service\s*node|microservice|endpoint|api\s+endpoint|route|database|db|db\s*ref|table|entity|redis|cache|kafka|topic|broker|queue|storage|bucket|auth\s+node|payments?\s+node|email\s+node|webhook|transformer|state\s+store|browser\s+storage|custom\s+hook|hook|langgraph\s+agent|external\s+api|page\s*section|section|ui\s*action|action|event|handler|button|form|api\s*call|node|edge|connection|wire)s?\b/i;
+  /\b(add|create|insert|put|make|spin\s*up|set\s*up|update|edit|modify|patch|rename|change|remove|delete|drop|connect|wire|link|bind|attach|hook\s*up|disconnect|unwire)\b(?:\s+[^\s,;.!?]+){0,6}\s+(server|service|service\s*node|microservice|webapp|web\s*app|webapp\s*node|webappnode|endpoint|api\s+endpoint|route|database|db|db\s*node|dbnode|db\s*ref|table|entity|entity\s*node|entitynode|redis|cache|kafka|kafka\s*node|kafkanode|topic|broker|queue|storage|storage\s*node|bucket|auth|auth\s+node|authnode|payments?|payments?\s+node|email|email\s+node|webhook|transformer|state\s+store|browser\s+storage|custom\s+hook|hook|langgraph\s+agent|external\s+api|page\s*section|section|ui\s*action|action|event|handler|button|form|api\s*call|node|edge|connection|wire)s?\b/i;
 
 const DIRECT_PAGE_TO_ENDPOINT_EDIT_RE =
   /\b(invoke|call|trigger|hook\s*up|connect|wire|link|bind|attach|remove|delete|drop|rename|disconnect|unwire)\b[\s\S]{0,80}\b(web\s*page|webpage|page|endpoint|service|action)\b/i;
@@ -125,7 +125,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       userText,
       prevAiText,
     );
-    const isComponentConflictReply = isExistingComponentConflictFollowUp(
+    const isComponentConflictReply = isComponentClarificationFollowUp(
       userText,
       prevAiText,
     );

@@ -1,5 +1,15 @@
 import { BaseMessage } from "@langchain/core/messages";
+import type { SupportedChatModel } from "../llmFactory";
 import { hasLiveCanvasState } from "../prompts";
+import {
+  ALGO_MATCH_THRESHOLD,
+  normalizeComponentSlug,
+  scoreNameSimilarity,
+} from "./nameSimilarity";
+import {
+  resolveSemanticComponentMatchWithAI,
+  type SemanticMatchCandidate,
+} from "./semanticNodeMatcher";
 
 export type WebpageAccessType =
   | "public"
@@ -20,8 +30,11 @@ export type WebPageAdditionAnalysis =
   | { status: "not_applicable" }
   | {
       status: "existing_page_conflict";
+      matchKind?: "exact" | "similar";
       pageHint: string;
       existingPage: ExistingCanvasWebPageInfo;
+      similarityPercent?: number;
+      reason?: string;
     }
   | { status: "needs_visibility"; pageHint: string }
   | { status: "needs_access_control"; pageHint: string }
@@ -48,7 +61,7 @@ const PAGE_SUBELEMENT_ON_PAGE_RE =
   /\b(?:page\s*section|section|ui\s*action|action|event|handler|button|form|field|state|hook|api\s*call|endpoint|component|widget|table|modal|card)\b[\s\S]{0,45}\b(?:on|to|in|for|inside)\s+(?:the\s+|this\s+|that\s+|a\s+)?(?:[^\s,;.!?]+\s+){0,4}(?:web\s*page|webpage|page|route)s?\b/i;
 
 const NON_PAGE_COMPONENT_GAP_RE =
-  /\b(?:add|create|insert|put|make|build|need|want)\b(?:\s+[^\s,;.!?]+){0,4}\s+(?:server|service|microservice|endpoint|database|db|table|entity|redis|cache|kafka|topic|broker|queue|storage|bucket|auth|payments?|email|webhook|transformer|state\s*store|hook|page\s*section|section|ui\s*action|action|event|handler|button|form)\b/i;
+  /\b(?:add|create|insert|put|make|build|need|want)\b(?:\s+[^\s,;.!?]+){0,4}\s+(?:server|service|microservice|endpoint|database|db|table|entity|redis|cache|kafka|topic|broker|queue|storage|bucket|auth|payments?|email|webhook|transformer|state\s*store|hook|page\s*section|section|ui\s*action|action|event|handler|button|form)\b|\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/\S+|\b(?:api|backend)\s+routes?\b/i;
 
 const ADD_WEBPAGE_RE =
   /\b(?:add|create|insert|put|make|build|need|want)\b(?:\s+[^\s,;.!?]+){0,6}\s+(?:web\s*page|webpage|page|route)s?\b(?![\s-]*(?:section|action|ref|proxy))/i;
@@ -137,9 +150,11 @@ export function isWebPageAccessControlQuestion(aiText: string): boolean {
 export function isWebPageExistingConflictQuestion(aiText: string): boolean {
   const trimmed = aiText.trim();
   if (!trimmed || hasCardMarker(trimmed) || !trimmed.includes("?")) return false;
-  const mentionsExisting = /\balready\s+exists\b/i.test(trimmed);
+  const mentionsExisting =
+    /\balready\s+(?:exists?|on\s+the\s+canvas)\b/i.test(trimmed) ||
+    /\bsimilar\s+(?:web\s*page|webpage|page|route)\b/i.test(trimmed);
   const mentionsPage = /\b(?:web\s*page|webpage|page|route)\b/i.test(trimmed);
-  const asksChoice = /\b(?:update|existing|different\s+route|new\s+route|separate)\b/i.test(
+  const asksChoice = /\b(?:edit|update|existing|different\s+route|new\s+route|separate|new)\b/i.test(
     trimmed,
   );
   return mentionsExisting && mentionsPage && asksChoice;
@@ -268,14 +283,6 @@ function normalizeRoutePath(route: string): string {
   return `/${trimmed.replace(/^\/+|\/+$/g, "").toLowerCase()}`;
 }
 
-function slugifyPageName(text: string): string {
-  return text
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
 export function parseExistingWebPagesFromContext(
   canvasStateContext?: string,
 ): ExistingCanvasWebPageInfo[] {
@@ -284,12 +291,20 @@ export function parseExistingWebPagesFromContext(
   const pages: ExistingCanvasWebPageInfo[] = [];
 
   for (let i = 0; i < lines.length; i++) {
-    const headerMatch = lines[i]?.match(
+    const line = lines[i] ?? "";
+    const formattedMatch = line.match(
       /^-\s+\*\*(.+?)\*\*\s+\[id:\s*`?([^`,\]]+)`?,\s*type:\s*`?webPage`?\]/i,
     );
-    if (!headerMatch) continue;
-    const label = headerMatch[1]!.trim();
-    const id = headerMatch[2]!.trim();
+    const serializedMatch = !formattedMatch
+      ? line.match(/^-\s+\[webPage\]\s+id:\s*([^,]+),\s*label:\s*"([^"]*)"/i)
+      : null;
+    if (!formattedMatch && !serializedMatch) continue;
+    const label = formattedMatch
+      ? formattedMatch[1]!.trim()
+      : serializedMatch![2]!.trim();
+    const id = formattedMatch
+      ? formattedMatch[2]!.trim()
+      : serializedMatch![1]!.trim();
     let route = "/";
     let isLayout = label.toLowerCase() === "layout";
     let zoneId: string | undefined;
@@ -297,7 +312,9 @@ export function parseExistingWebPagesFromContext(
 
     for (let j = i + 1; j < lines.length; j++) {
       const sub = lines[j] ?? "";
-      if (!sub.trim() || sub.startsWith("- **") || sub.startsWith("###")) break;
+      if (!sub.trim() || sub.startsWith("- **") || /^-\s+\[/.test(sub) || sub.startsWith("###")) {
+        break;
+      }
       const routeMatch = sub.match(/\broute=([^\s,;]+)/i);
       if (routeMatch?.[1]) route = routeMatch[1].trim();
       if (/\bisLayout=true\b/i.test(sub)) isLayout = true;
@@ -342,34 +359,74 @@ function extractCandidatePageName(text: string): string | undefined {
   return cleaned;
 }
 
+function findShortlistedWebPagesStep1(
+  pageHint: string,
+  latestText: string,
+  canvasStateContext?: string,
+  isFollowUp?: boolean,
+): Array<{ page: ExistingCanvasWebPageInfo; algoScore: number }> {
+  const existingPages = parseExistingWebPagesFromContext(canvasStateContext);
+  if (existingPages.length === 0) return [];
+
+  const latestRoute = extractExplicitRoute(latestText);
+  if (latestRoute) {
+    const exact = existingPages.find((p) => p.route === latestRoute);
+    if (exact) return [{ page: exact, algoScore: 100 }];
+    // If user explicitly proposed a brand-new route after being asked about conflict,
+    // allow that distinct route without re-triggering similarity conflict.
+    if (isFollowUp) return [];
+  }
+
+  const hintRoute = !latestRoute ? extractExplicitRoute(pageHint) : undefined;
+  const candidateSlug = (() => {
+    const rawRoute = latestRoute ?? hintRoute;
+    if (rawRoute) return normalizeComponentSlug(rawRoute);
+    const candidateName = extractCandidatePageName(pageHint);
+    return candidateName ? normalizeComponentSlug(candidateName) : "";
+  })();
+
+  const matches: Array<{ page: ExistingCanvasWebPageInfo; algoScore: number }> = [];
+  for (const p of existingPages) {
+    if (hintRoute && p.route === hintRoute) {
+      matches.push({ page: p, algoScore: 100 });
+      continue;
+    }
+    if (!candidateSlug) continue;
+    const routeSlug = normalizeComponentSlug(p.route);
+    const labelSlug = normalizeComponentSlug(p.label);
+    const score = Math.max(
+      scoreNameSimilarity(candidateSlug, routeSlug, { allowTokenAndPrefix: true }),
+      scoreNameSimilarity(candidateSlug, labelSlug, { allowTokenAndPrefix: true }),
+    );
+    if (score >= ALGO_MATCH_THRESHOLD) {
+      matches.push({ page: p, algoScore: score });
+    }
+  }
+
+  return matches.sort((a, b) => b.algoScore - a.algoScore);
+}
+
 function findMatchingExistingWebPage(
   pageHint: string,
   latestText: string,
   canvasStateContext?: string,
-): ExistingCanvasWebPageInfo | undefined {
-  const existingPages = parseExistingWebPagesFromContext(canvasStateContext);
-  if (existingPages.length === 0) return undefined;
-
-  const latestRoute = extractExplicitRoute(latestText);
-  if (latestRoute) {
-    return existingPages.find((p) => p.route === latestRoute);
-  }
-
-  const hintRoute = extractExplicitRoute(pageHint);
-  if (hintRoute) {
-    return existingPages.find((p) => p.route === hintRoute);
-  }
-
-  const candidateName = extractCandidatePageName(pageHint);
-  if (!candidateName) return undefined;
-  const candidateSlug = slugifyPageName(candidateName);
-  if (!candidateSlug) return undefined;
-
-  return existingPages.find(
-    (p) =>
-      p.route === `/${candidateSlug}` ||
-      slugifyPageName(p.label) === candidateSlug,
+  isFollowUp?: boolean,
+):
+  | { page: ExistingCanvasWebPageInfo; matchKind: "exact" | "similar"; algoScore: number }
+  | undefined {
+  const shortlisted = findShortlistedWebPagesStep1(
+    pageHint,
+    latestText,
+    canvasStateContext,
+    isFollowUp,
   );
+  const top = shortlisted[0];
+  if (!top) return undefined;
+  return {
+    page: top.page,
+    algoScore: top.algoScore,
+    matchKind: top.algoScore >= 100 ? "exact" : "similar",
+  };
 }
 
 const UPDATE_EXISTING_PAGE_RE =
@@ -444,16 +501,19 @@ export function analyzeWebPageAdditionConversation(
   const combinedUserText = exchangeHumanTexts.join("\n");
   const pageHint = exchangeHumanTexts[0] || latestText;
   const prevAiAskedConflict = isWebPageExistingConflictQuestion(prevAiText);
-  const existingMatch = findMatchingExistingWebPage(
+  const existingResult = findMatchingExistingWebPage(
     pageHint,
     latestText,
     canvasStateContext,
+    isFollowUp || prevAiAskedConflict,
   );
+  const existingMatch = existingResult?.page;
 
   const wantsUpdateExisting =
     UPDATE_EXISTING_PAGE_RE.test(combinedUserText) ||
     (prevAiAskedConflict &&
-      /^(?:update|existing|yes|reuse|same)[!.\s]*$/i.test(latestText.trim()));
+      /\b(?:update|edit|modify|extend|reuse|same|existing)\b/i.test(latestText) &&
+      !/\b(?:new|separate|different|another)\b/i.test(latestText));
 
   if (existingMatch && wantsUpdateExisting) {
     const existingVis =
@@ -491,6 +551,7 @@ export function analyzeWebPageAdditionConversation(
   if (existingMatch && !hasDifferentRouteInFollowUp) {
     return {
       status: "existing_page_conflict",
+      matchKind: existingResult?.matchKind,
       pageHint,
       existingPage: existingMatch,
     };
@@ -548,6 +609,242 @@ export function analyzeWebPageAdditionConversation(
   };
 }
 
+function resolveWebPageNewFlow(
+  messages: BaseMessage[],
+  latestHumanIdx: number,
+  prevAiIdx: number,
+  latestText: string,
+  prevAiText: string,
+  pageHint: string,
+  isFollowUp: boolean,
+): WebPageAdditionAnalysis {
+  const exchangeHumanTexts: string[] = [latestText];
+  if (isFollowUp) {
+    let cursor = prevAiIdx - 1;
+    let steps = 0;
+    while (cursor >= 0 && steps < 6) {
+      const msg = messages[cursor];
+      if (!msg) break;
+      if (msg.type === "human") {
+        const text = messageText(msg);
+        exchangeHumanTexts.unshift(text);
+        if (isAddWebPageRequest(text)) break;
+        let priorAiText = "";
+        for (let j = cursor - 1; j >= 0; j--) {
+          if (messages[j]?.type === "ai") {
+            priorAiText = messageText(messages[j]);
+            break;
+          }
+        }
+        if (!isWebPageAccessClarificationPrompt(priorAiText)) break;
+      }
+      cursor -= 1;
+      steps += 1;
+    }
+  }
+  const combinedUserText = exchangeHumanTexts.join("\n");
+  let visibility: "public" | "private" | "unknown" = "unknown";
+  if (isFollowUp && PUBLIC_SIGNAL_RE.test(latestText) && !PRIVATE_SIGNAL_RE.test(latestText)) {
+    visibility = "public";
+  } else if (
+    isFollowUp &&
+    PRIVATE_SIGNAL_RE.test(latestText) &&
+    !PUBLIC_SIGNAL_RE.test(latestText)
+  ) {
+    visibility = "private";
+  } else if (PRIVATE_SIGNAL_RE.test(combinedUserText)) {
+    visibility = "private";
+  } else if (PUBLIC_SIGNAL_RE.test(combinedUserText)) {
+    visibility = "public";
+  }
+
+  if (visibility === "unknown") return { status: "needs_visibility", pageHint };
+  if (visibility === "public") {
+    return {
+      status: "ready",
+      mode: "create",
+      visibility: "public",
+      suggestedAccessType: "public",
+      accessControlSummary: "Public (no authentication required)",
+      pageHint,
+    };
+  }
+  const prevAiAskedAccessControl = isWebPageAccessControlQuestion(prevAiText);
+  const accessControl = resolveAccessControlFromText(
+    combinedUserText,
+    latestText,
+    prevAiAskedAccessControl,
+  );
+  if (!accessControl.specified) return { status: "needs_access_control", pageHint };
+  return {
+    status: "ready",
+    mode: "create",
+    visibility: "private",
+    suggestedAccessType: accessControl.suggestedAccessType,
+    accessControlSummary: accessControl.summary,
+    pageHint,
+  };
+}
+
+/**
+ * 2-step webpage similarity pipeline:
+ * Step 1: Algorithmic pattern match (`scoreNameSimilarity >= 50%`).
+ * Step 2: Push only `>= 50%` shortlisted page(s) to AI; if AI similarity > 50%,
+ *         ask the user for clarity; if <= 50%, treat as a new webpage.
+ */
+export async function analyzeWebPageAdditionConversationWithAI(
+  messages: BaseMessage[],
+  canvasStateContext?: string,
+  llm?: SupportedChatModel,
+): Promise<WebPageAdditionAnalysis> {
+  const deterministic = analyzeWebPageAdditionConversation(
+    messages,
+    canvasStateContext,
+  );
+  if (!llm || deterministic.status === "not_applicable") {
+    return deterministic;
+  }
+
+  const existingPages = parseExistingWebPagesFromContext(canvasStateContext);
+  if (existingPages.length === 0) return deterministic;
+
+  let latestHumanIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.type === "human") {
+      latestHumanIdx = i;
+      break;
+    }
+  }
+  if (latestHumanIdx === -1) return deterministic;
+
+  const latestText = messageText(messages[latestHumanIdx]);
+  let prevAiIdx = -1;
+  for (let i = latestHumanIdx - 1; i >= 0; i--) {
+    if (messages[i]?.type === "ai") {
+      prevAiIdx = i;
+      break;
+    }
+  }
+  const prevAiText = prevAiIdx >= 0 ? messageText(messages[prevAiIdx]) : "";
+
+  const prevWasVisibility = isWebPageVisibilityQuestion(prevAiText);
+  const prevWasAccess = isWebPageAccessControlQuestion(prevAiText);
+  const prevWasConflict = isWebPageExistingConflictQuestion(prevAiText);
+  if (prevWasVisibility || prevWasAccess) return deterministic;
+  if (prevWasConflict && extractExplicitRoute(latestText)) return deterministic;
+  if (deterministic.status === "ready" && deterministic.mode === "update_existing") {
+    return deterministic;
+  }
+
+  const isDirectAdd = isAddWebPageRequest(latestText);
+  const isFollowUp =
+    !isDirectAdd && isWebPageClarificationFollowUp(latestText, prevAiText);
+  const pageHint =
+    deterministic.status === "existing_page_conflict" ||
+    deterministic.status === "needs_visibility" ||
+    deterministic.status === "needs_access_control" ||
+    deterministic.status === "ready"
+      ? deterministic.pageHint
+      : latestText;
+
+  // Step 1: algorithmic pattern matching (>= 50%)
+  const shortlisted = findShortlistedWebPagesStep1(
+    pageHint,
+    latestText,
+    canvasStateContext,
+    isFollowUp || prevWasConflict,
+  );
+  if (shortlisted.length === 0) {
+    // Below 50% algorithmic match everywhere -> treat directly as a new webpage (zero AI calls)
+    return deterministic.status === "existing_page_conflict"
+      ? resolveWebPageNewFlow(
+          messages,
+          latestHumanIdx,
+          prevAiIdx,
+          latestText,
+          prevAiText,
+          pageHint,
+          isFollowUp,
+        )
+      : deterministic;
+  }
+
+  // Step 2: push only Step-1 >= 50% matching page(s) + user request to AI
+  const step2Candidates: SemanticMatchCandidate[] = shortlisted.map((s) => ({
+    id: s.page.id,
+    type: "webPage",
+    label: s.page.label,
+    detail: `route=${s.page.route}${s.page.access ? `, access=${s.page.access}` : ""}`,
+    algoScore: s.algoScore,
+  }));
+
+  const decision = await resolveSemanticComponentMatchWithAI({
+    llm,
+    requestedKind: "webPage",
+    userHint: pageHint,
+    latestText,
+    prevAiText: prevWasConflict ? prevAiText : undefined,
+    candidates: step2Candidates,
+  });
+
+  if (!decision) return deterministic;
+
+  if (decision.intent === "update_existing") {
+    const matchedPage =
+      existingPages.find((p) => p.id === decision.matchedCandidateId) ??
+      shortlisted[0]!.page;
+    const existingVis =
+      matchedPage.access && matchedPage.access !== "public" ? "private" : "public";
+    const desiredVisibility = PRIVATE_SIGNAL_RE.test(latestText)
+      ? "private"
+      : PUBLIC_SIGNAL_RE.test(latestText)
+        ? "public"
+        : existingVis;
+    return {
+      status: "ready",
+      mode: "update_existing",
+      existingPage: matchedPage,
+      visibility: desiredVisibility,
+      suggestedAccessType:
+        matchedPage.access === "role-gated" ||
+        matchedPage.access === "org-gated" ||
+        matchedPage.access === "payment-gated"
+          ? (matchedPage.access as WebpageAccessType)
+          : desiredVisibility,
+      accessControlSummary: `Update existing page ${matchedPage.route}`,
+      pageHint,
+    };
+  }
+
+  // Strictly > 50% similarity -> ask for clarity
+  if (decision.similarityPercent > 50 && decision.matchedCandidateId) {
+    const matchedPage = existingPages.find(
+      (p) => p.id === decision.matchedCandidateId,
+    );
+    if (matchedPage) {
+      return {
+        status: "existing_page_conflict",
+        matchKind: decision.similarityPercent >= 90 ? "exact" : "similar",
+        pageHint,
+        existingPage: matchedPage,
+        similarityPercent: decision.similarityPercent,
+        reason: decision.reason || undefined,
+      };
+    }
+  }
+
+  // <= 50% similarity -> treat as a new webpage
+  return resolveWebPageNewFlow(
+    messages,
+    latestHumanIdx,
+    prevAiIdx,
+    latestText,
+    prevAiText,
+    pageHint,
+    isFollowUp,
+  );
+}
+
 function summarizeCanvasAuthForWebPagePrompt(canvasStateContext?: string): string {
   if (!hasLiveCanvasState(canvasStateContext)) {
     return "No existing Auth node on canvas yet.";
@@ -579,16 +876,21 @@ export function buildWebPageClarificationPrompt(params: {
 
   if (analysis.status === "existing_page_conflict") {
     const ep = analysis.existingPage;
+    const reasonNote = analysis.reason ? ` (${analysis.reason})` : "";
+    const intro =
+      analysis.matchKind === "similar"
+        ? `a **similar** webpage **${ep.label}** (\`${ep.route}\`, id=\`${ep.id}\`${ep.access ? `, access=${ep.access}` : ""})${reasonNote} is already on the canvas`
+        : `a matching webpage **${ep.label}** (\`${ep.route}\`, id=\`${ep.id}\`${ep.access ? `, access=${ep.access}` : ""})${reasonNote} **already exists** on the canvas`;
     return `You are a concise Dezign2App assistant.
-The user asked ("${analysis.pageHint}"), but a matching webpage **${ep.label}** (\`${ep.route}\`, id=\`${ep.id}\`${ep.access ? `, access=${ep.access}` : ""}) **already exists** on the canvas.
+The user asked ("${analysis.pageHint}"), and ${intro}.
 Do NOT create a duplicate page or modify anything yet, and do NOT bring up unrelated full-system specs.
-Tell the user concisely:
-1. That \`${ep.route}\` (**${ep.label}**) already exists on the canvas${ep.access ? ` (${ep.access})` : ""}.
+Inform the user concisely:
+1. That ${analysis.matchKind === "similar" ? "a similar webpage " : ""}\`${ep.route}\` (**${ep.label}**) already exists on the canvas${ep.access ? ` (${ep.access})` : ""}.
 2. Ask whether they would like to:
-   - **Update the existing \`${ep.route}\` page** (and what sections, actions, or access changes to make), OR
-   - **Create a separate new page** with a different route (e.g. \`${ep.route}-v2\`), and whether that new page should be **public** or **private**.
+   - **Edit/update the existing \`${ep.route}\` page** (and what sections, actions, or access changes to make), OR
+   - **Add a new separate page** with a different route (e.g. \`${ep.route}-v2\`), and whether that new page should be **public** or **private**.
 
-Reply in plain markdown text only (must mention that the page already exists and include a \`?\`).`;
+Reply in plain markdown text only (must mention that a same/similar page already exists and include a \`?\`).`;
   }
 
   if (analysis.status === "needs_visibility") {

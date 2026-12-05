@@ -204,7 +204,16 @@ export function isDiscoveryPrompt(content: string): boolean {
         normalized.includes("this webpage"))) ||
     normalized.includes("public or private webpage") ||
     normalized.includes("already exists on the canvas") ||
-    normalized.includes("already exists in schemaview");
+    normalized.includes("already on the canvas") ||
+    normalized.includes("already exists in schemaview") ||
+    normalized.includes("similar service") ||
+    normalized.includes("similar webpage") ||
+    normalized.includes("similar component") ||
+    normalized.includes("distinct name") ||
+    (normalized.includes("endpoints & actions") && normalized.includes("server config")) ||
+    (normalized.includes("detailed action") &&
+      (normalized.includes("protected or public") ||
+        normalized.includes("public or protected")));
   if (isSingleComponentClarification) return false;
 
   const hasDiscoverySignals =

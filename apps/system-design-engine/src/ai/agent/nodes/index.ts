@@ -63,7 +63,7 @@ export function createAgentNodes(
     ...createToolExecutorNode(),
     ...createIntentIdentifierNode(models.router),
     ...createChatNode(models.chat),
-    ...createCanvasBuilderNodes(models.builder),
+    ...createCanvasBuilderNodes(models.builder, models.router),
     ...createReflectNode(models.builder),
     ...createVerifyNode(models.verifier),
   };
