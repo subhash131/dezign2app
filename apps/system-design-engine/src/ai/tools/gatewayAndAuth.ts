@@ -489,7 +489,7 @@ export const upsertWebPageTool = tool(
     });
 
     const mergedData = existing ? { ...existing.data, ...built } : built;
-    const effectiveWebAppId = input.webAppNodeId || (!existing ? targetWebApp?.id : undefined);
+    const effectiveWebAppId = input.webAppNodeId || targetWebApp?.id;
 
     if (effectiveWebAppId) {
       const siblingPageIds = new Set(

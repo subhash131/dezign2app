@@ -33,6 +33,10 @@ import {
   analyzeWebPageAdditionConversation,
   buildWebPageClarificationPrompt,
 } from "../webpageClarification";
+import {
+  analyzeDirectComponentConflict,
+  buildComponentConflictClarificationPrompt,
+} from "../componentClarification";
 
 const FRONTEND_AUTH_INITIAL_FOCUS =
   "Focus THIS pass strictly on **Frontend & Auth Step A (Auth, Payments, Email, WebApp, WebPages)**: call `configure_auth`, `upsert_payments_node` / `upsert_email_node` (if needed), and `design_web_app_and_pages` to create the Next.js v16 `webApp` (`WebAppNode`) and all `webPage` routes. Do NOT create backend Services (`upsert_service`), DB Refs, Kafka, or LangGraph nodes yet.";
@@ -50,7 +54,7 @@ const BACKEND_REFS_FOCUS =
   "Focus THIS pass strictly on **Clusters 2–5 Step C (DB / Cache Refs & Wiring)**: Using the SchemaView `entity` IDs and Service `endpointId`s already on the canvas, call `upsert_db_ref` (with `wireToService`) for EVERY domain entity table used by your endpoints, plus `upsert_redis_cache_ref` and `upsert_transformer` where needed. If all endpoints and refs are already created, reply briefly without tool calls.";
 
 const DIRECT_CANVAS_EDIT_FOCUS =
-  "Focus strictly on executing the user's targeted canvas edit request immediately using the modern canvas tools (`upsert_web_page`, `upsert_web_page_section`, `upsert_service`, `upsert_service_endpoint`, `upsert_database_and_entity`, `upsert_db_ref`, `upsert_redis_instance_and_schema`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). ALWAYS inspect `Current Canvas State` first and REUSE existing nodes, `endpointId`s, and `sectionId`s instead of creating duplicates: if a matching Service endpoint (e.g. `POST /conversations`) already exists, do NOT call `upsert_service` or `upsert_service_endpoint` to create a duplicate — wire to the existing endpoint instead; if the WebPage already has a section (`secId`), pass that `sectionId` to add/update the action in place. When the user asks to add an action on a WebPage to invoke/call a backend capability or endpoint, ensure the WebPage section has the action with an `api_call` step (`upsert_web_page_section`) AND ensure a single edge connects `webPage` (`events-<actionId>`) -> `service` (`endpoint-in-<endpointId>`) via `connect_graph_nodes`. When adding a new `webPage`, NEVER default it to `private` ignoring auth protection: respect the user's chosen visibility (`public` vs `private`) and access control (`private`, `role-gated`, `org-gated`, `payment-gated`), and ensure `AuthNode`, `auth -> webApp`, and protected zones are configured before adding protected pages (leave unrelated existing nodes untouched).";
+  "Focus strictly on executing the user's targeted canvas edit request immediately using the modern canvas tools (`upsert_web_page`, `upsert_web_page_section`, `upsert_service`, `upsert_service_endpoint`, `upsert_database_and_entity`, `upsert_db_ref`, `upsert_redis_instance_and_schema`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). ALWAYS inspect `Current Canvas State` first and REUSE existing nodes, `endpointId`s, and `sectionId`s instead of creating duplicates: if a matching Service endpoint (e.g. `POST /conversations`) already exists, do NOT call `upsert_service` or `upsert_service_endpoint` to create a duplicate — wire to the existing endpoint instead; if the WebPage already has a section (`secId`), pass that `sectionId` to add/update the action in place. When adding a new endpoint via `upsert_service_endpoint` while an `AuthNode` (`auth`) already exists on the canvas, set `requireAuth: true` (and `auth_verify` step as needed) unless the user explicitly requested a public/unauthenticated endpoint. When the user asks to add an action on a WebPage to invoke/call a backend capability or endpoint, ensure the WebPage section has the action with an `api_call` step (`upsert_web_page_section`) AND ensure a single edge connects `webPage` (`events-<actionId>`) -> `service` (`endpoint-in-<endpointId>`) via `connect_graph_nodes`. When adding a new `webPage`, NEVER default it to `private` ignoring auth protection: respect the user's chosen visibility (`public` vs `private`) and access control (`private`, `role-gated`, `org-gated`, `payment-gated`), and ensure `AuthNode`, `auth -> webApp`, and protected zones are configured before adding protected pages (leave unrelated existing nodes untouched).";
 
 function detectBetterAuthConfigFromSpecs(
   requirements: RequirementsState | undefined,
@@ -348,8 +352,12 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
 
     let focusDirective = state.directCanvasEdit ? DIRECT_CANVAS_EDIT_FOCUS : undefined;
     if (state.directCanvasEdit) {
-      const webPageAnalysis = analyzeWebPageAdditionConversation(state.messages);
+      const webPageAnalysis = analyzeWebPageAdditionConversation(
+        state.messages,
+        liveCanvasContext,
+      );
       if (
+        webPageAnalysis.status === "existing_page_conflict" ||
         webPageAnalysis.status === "needs_visibility" ||
         webPageAnalysis.status === "needs_access_control"
       ) {
@@ -371,11 +379,40 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
       }
 
       if (webPageAnalysis.status === "ready") {
+        const updateTargetNote =
+          webPageAnalysis.mode === "update_existing" && webPageAnalysis.existingPage
+            ? `\n- UPDATE EXISTING PAGE IN PLACE: reuse existing \`nodeId: "${webPageAnalysis.existingPage.id}"\` (\`route: "${webPageAnalysis.existingPage.route}"\`) instead of creating a duplicate node or route.`
+            : "";
         const accessInstruction =
           webPageAnalysis.visibility === "public"
-            ? `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):\n- The user confirmed this webpage is **public** (\`accessType: "public"\`, \`requireAuth: false\`, \`zoneId: "public"\`).\n- Ensure a \`webApp\` exists (create one with \`upsert_web_app\` if missing), create/wire the \`webPage\` into the \`public\` zone (\`public-in\`), and call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). Keep your reply concise and scoped ONLY to this webpage.`
-            : `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):\n- The user confirmed this webpage is **private** with access control: "${webPageAnalysis.accessControlSummary}" (target \`accessType: "${webPageAnalysis.suggestedAccessType}"\`).\n- MANDATORY AUTH PROTECTION CHECKLIST (never ignore auth protection):\n  1. Inspect Current Canvas State: if no \`auth\` node (\`AuthNode\`) exists on the canvas yet, FIRST call \`configure_auth\` (or \`upsert_auth_node\`) to configure BetterAuth v1.6 protection (plus \`rbac\` roles if \`role-gated\`, or \`organization.enabled: true\` if \`org-gated\`), and ensure \`/login\` + \`/register\` public pages exist on \`webApp\`.\n  2. If \`AuthNode\` already exists and lacks required \`rbac.roles\` (for \`role-gated\`) or \`organization.enabled\` (for \`org-gated\`), update it via \`configure_auth\` / \`upsert_auth_node\`.\n  3. If \`payment-gated\`, ensure a \`payments\` node (\`upsert_payments_node\`) with the required plans exists and is linked to \`AuthNode\`.\n  4. Ensure \`webApp\` has a matching protected zone (\`private\`, \`roles\`, \`org\`, or \`billing\` with \`accessType: "protected"\`) via \`upsert_web_app\` / \`manage_web_app_zone\`, and ensure \`auth -> webApp\` (\`auth-out -> auth-in\`) is connected.\n  5. Call \`upsert_web_page\` with \`webAppNodeId\`, the protected \`zoneId\`, \`accessType: "${webPageAnalysis.suggestedAccessType}"\`, \`requireAuth: true\`, and \`allowedRoles\` / \`allowedOrgRoles\` / \`requiredPlans\` as applicable, AND call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). Keep your reply concise and scoped ONLY to this webpage.`;
+            ? `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):${updateTargetNote}\n- The user confirmed this webpage is **public** (\`accessType: "public"\`, \`requireAuth: false\`, \`zoneId: "public"\`).\n- Ensure a \`webApp\` exists (create one with \`upsert_web_app\` if missing), create/update and wire the \`webPage\` into the \`public\` zone (\`public-in\`), and call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). Keep your reply concise and scoped ONLY to this webpage.`
+            : `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):${updateTargetNote}\n- The user confirmed this webpage is **private** with access control: "${webPageAnalysis.accessControlSummary}" (target \`accessType: "${webPageAnalysis.suggestedAccessType}"\`).\n- MANDATORY AUTH PROTECTION CHECKLIST (never ignore auth protection):\n  1. Inspect Current Canvas State: if no \`auth\` node (\`AuthNode\`) exists on the canvas yet, FIRST call \`configure_auth\` (or \`upsert_auth_node\`) to configure BetterAuth v1.6 protection (plus \`rbac\` roles if \`role-gated\`, or \`organization.enabled: true\` if \`org-gated\`), and ensure \`/login\` + \`/register\` public pages exist on \`webApp\`.\n  2. If \`AuthNode\` already exists and lacks required \`rbac.roles\` (for \`role-gated\`) or \`organization.enabled\` (for \`org-gated\`), update it via \`configure_auth\` / \`upsert_auth_node\`.\n  3. If \`payment-gated\`, ensure a \`payments\` node (\`upsert_payments_node\`) with the required plans exists and is linked to \`AuthNode\`.\n  4. Ensure \`webApp\` has a matching protected zone (\`private\`, \`roles\`, \`org\`, or \`billing\` with \`accessType: "protected"\`) via \`upsert_web_app\` / \`manage_web_app_zone\`, and ensure \`auth -> webApp\` (\`auth-out -> auth-in\`) is connected.\n  5. Call \`upsert_web_page\` with \`webAppNodeId\`, the protected \`zoneId\`, \`accessType: "${webPageAnalysis.suggestedAccessType}"\`, \`requireAuth: true\`, and \`allowedRoles\` / \`allowedOrgRoles\` / \`requiredPlans\` as applicable, AND call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). Keep your reply concise and scoped ONLY to this webpage.`;
         focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}${accessInstruction}`;
+      } else {
+        const componentConflict = analyzeDirectComponentConflict(
+          state.messages,
+          liveCanvasContext,
+        );
+        if (componentConflict.status === "existing_component_conflict") {
+          const clarificationPrompt = new SystemMessage(
+            buildComponentConflictClarificationPrompt(componentConflict),
+          );
+          const response = await invokeTextOnlyLLM(
+            llm,
+            [clarificationPrompt, ...sliceCurrentTurnMessages(state.messages, 6)],
+            config,
+          );
+          return {
+            messages: [response],
+            activeBuilder: "canvasAgent",
+          };
+        }
+        if (componentConflict.status === "update_existing") {
+          const parentNote = componentConflict.parentServiceId
+            ? ` on parent service \`nodeId: "${componentConflict.parentServiceId}"\``
+            : "";
+          focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nUPDATE EXISTING COMPONENT IN PLACE:\n- The user chose to update the existing ${componentConflict.kind} (\`id: "${componentConflict.existingId}"\`, "${componentConflict.existingLabel}"${parentNote}) in place rather than creating a duplicate. Reuse that exact \`nodeId\` / \`endpointId\` / table name and leave unrelated nodes untouched.`;
+        }
       }
     }
 

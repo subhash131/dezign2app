@@ -197,13 +197,15 @@ export function isDiscoveryPrompt(content: string): boolean {
     normalized.includes("proceed to stage");
   if (looksLikeBlueprint) return false;
 
-  const isSingleWebPageClarification =
+  const isSingleComponentClarification =
     (normalized.includes("access control") &&
       (normalized.includes("this private webpage") ||
         normalized.includes("this private page") ||
         normalized.includes("this webpage"))) ||
-    normalized.includes("public or private webpage");
-  if (isSingleWebPageClarification) return false;
+    normalized.includes("public or private webpage") ||
+    normalized.includes("already exists on the canvas") ||
+    normalized.includes("already exists in schemaview");
+  if (isSingleComponentClarification) return false;
 
   const hasDiscoverySignals =
     normalized.includes("pages & zones") ||

@@ -2107,4 +2107,339 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       filterAuditWarningsForDirectEdit(sampleWarnings, { isWebPageOrAuthEdit: true }),
     ).toHaveLength(3);
   });
+
+  it("detects when a requested webpage already exists on the canvas and asks whether to update it or use a new route", async () => {
+    const routerModel = createStubChatModel();
+    const builderModel = createStubChatModel();
+    let capturedPrompts: string[] = [];
+    let toolBindingCount = 0;
+
+    vi.spyOn(builderModel, "bindTools").mockImplementation(() => {
+      toolBindingCount += 1;
+      return builderModel;
+    });
+    vi.spyOn(builderModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      capturedPrompts.push(sys);
+      if (sys.includes("**already exists** on the canvas")) {
+        return new AIMessageChunk({
+          content:
+            "A **Settings** page (`/settings`, private) already exists on the canvas. Would you like to update the existing `/settings` page or create a new page with a different route (and should it be public or private)?",
+        });
+      }
+      if (sys.includes("NOT yet specified whether it should be **public** or **private**")) {
+        return new AIMessageChunk({
+          content: "Should `/account/settings` be a **public** or **private** webpage?",
+        });
+      }
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "tc_update_1",
+            name: "upsert_web_page",
+            args: { nodeId: "page_settings", label: "Settings", route: "/settings", accessType: "private" },
+          },
+        ],
+      });
+    });
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: routerModel,
+      verifier: routerModel,
+      planner: routerModel,
+      builder: builderModel,
+    });
+
+    const canvasWithSettings = [
+      "### EXISTING CANVAS NODES (3)",
+      "- **WebApp** [id: `webapp_1`, type: `webApp`]",
+      '  zones: public(handle="public-in", access=public); private(handle="private-in", access=protected)',
+      "- **Auth** [id: `auth_1`, type: `auth`]",
+      "- **Settings** [id: `page_settings`, type: `webPage`]",
+      "  route=/settings, isLayout=false, zoneId=private, access=private, renderMode=client",
+    ].join("\n");
+
+    const state = makeTestState({
+      canvasStateContext: canvasWithSettings,
+      requirements: {
+        functional: ["[Page /settings | Settings | private] Manage settings"],
+        nonFunctional: ["Protected / Hybrid"],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: { content: "## App", status: "edges_built" },
+    });
+
+    // 1. User says "add a new settings page" when /settings already exists -> asks update vs new route, NO tools bound
+    const turn1Messages = [new HumanMessage("add a new settings page")];
+    const turn1Intent = await nodes.intentIdentifier({ ...state, messages: turn1Messages }, {});
+    expect(turn1Intent.directCanvasEdit).toBe(true);
+    const turn1Res = await nodes.canvasAgent(
+      { ...state, ...turn1Intent, messages: turn1Messages },
+      {},
+    );
+    expect(toolBindingCount).toBe(0);
+    expect(String(turn1Res.messages[0]?.content)).toContain("already exists");
+    expect(capturedPrompts[0]).toContain("page_settings");
+
+    // 2a. User replies "update the existing one" -> updates page_settings in place with tools bound
+    const updateMessages = [
+      ...turn1Messages,
+      turn1Res.messages[0]!,
+      new HumanMessage("update the existing one"),
+    ];
+    const updateIntent = await nodes.intentIdentifier({ ...state, messages: updateMessages }, {});
+    expect(updateIntent.directCanvasEdit).toBe(true);
+    await nodes.canvasAgent({ ...state, ...updateIntent, messages: updateMessages }, {});
+    expect(toolBindingCount).toBe(1);
+    expect(capturedPrompts[capturedPrompts.length - 1]).toContain('nodeId: "page_settings"');
+
+    // 2b. User replies with a distinct new route "/account/settings" -> moves to public/private question for new route
+    toolBindingCount = 0;
+    const newRouteMessages = [
+      ...turn1Messages,
+      turn1Res.messages[0]!,
+      new HumanMessage("create a separate page at /account/settings"),
+    ];
+    const newRouteIntent = await nodes.intentIdentifier({ ...state, messages: newRouteMessages }, {});
+    expect(newRouteIntent.directCanvasEdit).toBe(true);
+    const newRouteRes = await nodes.canvasAgent(
+      { ...state, ...newRouteIntent, messages: newRouteMessages },
+      {},
+    );
+    expect(toolBindingCount).toBe(0);
+    expect(String(newRouteRes.messages[0]?.content)).toContain("public");
+    expect(String(newRouteRes.messages[0]?.content)).toContain("private");
+  });
+
+  it("asks update vs create new when adding a service that already exists, and handles both choices", async () => {
+    const routerModel = createStubChatModel();
+    const builderModel = createStubChatModel();
+    const capturedPrompts: string[] = [];
+    let toolBindingCount = 0;
+
+    vi.spyOn(builderModel, "bindTools").mockImplementation(() => {
+      toolBindingCount += 1;
+      return builderModel;
+    });
+    vi.spyOn(builderModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      capturedPrompts.push(sys);
+      if (sys.includes("**already exists** on the canvas") && sys.includes("svc_orders")) {
+        return new AIMessageChunk({
+          content:
+            "An **Orders API** service (`svc_orders`) already exists on the canvas. Would you like to update the existing `Orders API` service or create a separate new service (with a different name)?",
+        });
+      }
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "call_svc_1",
+            name: "upsert_service",
+            args: { nodeId: "svc_orders", label: "Orders API" },
+          },
+        ],
+      });
+    });
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: routerModel,
+      verifier: routerModel,
+      planner: routerModel,
+      builder: builderModel,
+    });
+    const state = makeTestState({
+      canvasStateContext: [
+        "### EXISTING CANVAS NODES (1)",
+        "- **Orders API** [id: `svc_orders`, type: `service`]",
+      ].join("\n"),
+      requirements: {
+        functional: ["Orders API"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: { content: "## App", status: "edges_built" },
+    });
+
+    // 1. User asks to add a matching orders service -> asks update vs create separate (no tools bound)
+    const turn1Messages = [new HumanMessage("add a new orders service")];
+    const turn1Intent = await nodes.intentIdentifier({ ...state, messages: turn1Messages }, {});
+    expect(turn1Intent.directCanvasEdit).toBe(true);
+    const turn1Res = await nodes.canvasAgent(
+      { ...state, ...turn1Intent, messages: turn1Messages },
+      {},
+    );
+    expect(toolBindingCount).toBe(0);
+    expect(String(turn1Res.messages[0]?.content)).toContain("already exists");
+    expect(capturedPrompts[0]).toContain("svc_orders");
+
+    // 2a. User replies "update the existing one" -> binds tools and instructs in-place update on svc_orders
+    const updateMessages = [
+      ...turn1Messages,
+      turn1Res.messages[0]!,
+      new HumanMessage("update the existing one"),
+    ];
+    const updateIntent = await nodes.intentIdentifier({ ...state, messages: updateMessages }, {});
+    expect(updateIntent.directCanvasEdit).toBe(true);
+    await nodes.canvasAgent({ ...state, ...updateIntent, messages: updateMessages }, {});
+    expect(toolBindingCount).toBe(1);
+    expect(capturedPrompts[capturedPrompts.length - 1]).toContain('id: "svc_orders"');
+
+    // 2b. User replies "create a separate service called Billing API" -> proceeds directly with tools bound
+    toolBindingCount = 0;
+    const separateMessages = [
+      ...turn1Messages,
+      turn1Res.messages[0]!,
+      new HumanMessage("create a separate service called Billing API"),
+    ];
+    const separateIntent = await nodes.intentIdentifier({ ...state, messages: separateMessages }, {});
+    expect(separateIntent.directCanvasEdit).toBe(true);
+    const separateRes = await nodes.canvasAgent(
+      { ...state, ...separateIntent, messages: separateMessages },
+      {},
+    );
+    expect(toolBindingCount).toBe(1);
+    expect((separateRes.messages[0] as AIMessage).tool_calls?.length).toBeGreaterThan(0);
+  });
+
+  it("asks update vs create new when adding an endpoint with matching method+route, while allowing a distinct method directly", async () => {
+    const routerModel = createStubChatModel();
+    const builderModel = createStubChatModel();
+    const capturedPrompts: string[] = [];
+    let toolBindingCount = 0;
+
+    vi.spyOn(builderModel, "bindTools").mockImplementation(() => {
+      toolBindingCount += 1;
+      return builderModel;
+    });
+    vi.spyOn(builderModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      capturedPrompts.push(sys);
+      if (sys.includes("**already exists** on the canvas") && sys.includes("ep_create_conv")) {
+        return new AIMessageChunk({
+          content:
+            "The endpoint `POST /conversations` (`ep_create_conv`) already exists on service `Conversations API` (`svc_conv`). Would you like to update the existing endpoint or create a separate one with a different route or method?",
+        });
+      }
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "call_ep_1",
+            name: "upsert_service_endpoint",
+            args: { nodeId: "svc_conv", method: "GET", route: "/conversations" },
+          },
+        ],
+      });
+    });
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: routerModel,
+      verifier: routerModel,
+      planner: routerModel,
+      builder: builderModel,
+    });
+    const state = makeTestState({
+      canvasStateContext: [
+        "### EXISTING CANVAS NODES (1)",
+        "- **Conversations API** [id: `svc_conv`, type: `service`]",
+        '  endpoints: POST /conversations(id="ep_create_conv")',
+      ].join("\n"),
+      requirements: {
+        functional: ["Conversations API"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: { content: "## App", status: "edges_built" },
+    });
+
+    // 1. Conflicting POST /conversations -> asks without binding tools
+    const conflictMessages = [new HumanMessage("add a POST /conversations endpoint")];
+    const conflictIntent = await nodes.intentIdentifier({ ...state, messages: conflictMessages }, {});
+    expect(conflictIntent.directCanvasEdit).toBe(true);
+    const conflictRes = await nodes.canvasAgent(
+      { ...state, ...conflictIntent, messages: conflictMessages },
+      {},
+    );
+    expect(toolBindingCount).toBe(0);
+    expect(String(conflictRes.messages[0]?.content)).toContain("already exists");
+    expect(capturedPrompts[0]).toContain("ep_create_conv");
+
+    // 2. Distinct method GET /conversations -> no conflict, proceeds immediately with tools bound
+    const distinctMessages = [new HumanMessage("add a GET /conversations endpoint")];
+    const distinctIntent = await nodes.intentIdentifier({ ...state, messages: distinctMessages }, {});
+    expect(distinctIntent.directCanvasEdit).toBe(true);
+    const distinctRes = await nodes.canvasAgent(
+      { ...state, ...distinctIntent, messages: distinctMessages },
+      {},
+    );
+    expect(toolBindingCount).toBe(1);
+    expect((distinctRes.messages[0] as AIMessage).tool_calls?.[0]?.name).toBe(
+      "upsert_service_endpoint",
+    );
+  });
+
+  it("asks update vs create separate when adding a SchemaView entity/table that already exists", async () => {
+    const routerModel = createStubChatModel();
+    const builderModel = createStubChatModel();
+    const capturedPrompts: string[] = [];
+    let toolBindingCount = 0;
+
+    vi.spyOn(builderModel, "bindTools").mockImplementation(() => {
+      toolBindingCount += 1;
+      return builderModel;
+    });
+    vi.spyOn(builderModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      capturedPrompts.push(sys);
+      return new AIMessageChunk({
+        content:
+          "An `orders` table (`ent_orders`) already exists in SchemaView. Would you like to update the existing `orders` table or create a separate new table (with a different name)?",
+      });
+    });
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: routerModel,
+      verifier: routerModel,
+      planner: routerModel,
+      builder: builderModel,
+    });
+    const state = makeTestState({
+      canvasStateContext: [
+        "### EXISTING CANVAS NODES (1)",
+        "- **orders** [id: `ent_orders`, type: `entity`]",
+        "  table=orders, columns: id(uuid, PK), total(integer)",
+      ].join("\n"),
+      requirements: {
+        functional: ["Orders management"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: { content: "## App", status: "edges_built" },
+    });
+
+    const turn1Messages = [new HumanMessage("add an orders table")];
+    const turn1Intent = await nodes.intentIdentifier({ ...state, messages: turn1Messages }, {});
+    expect(turn1Intent.directCanvasEdit).toBe(true);
+    const turn1Res = await nodes.canvasAgent(
+      { ...state, ...turn1Intent, messages: turn1Messages },
+      {},
+    );
+    expect(toolBindingCount).toBe(0);
+    expect(String(turn1Res.messages[0]?.content)).toContain("already exists");
+    expect(capturedPrompts[0]).toContain("ent_orders");
+  });
 });

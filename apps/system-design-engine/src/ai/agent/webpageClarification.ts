@@ -8,12 +8,27 @@ export type WebpageAccessType =
   | "org-gated"
   | "payment-gated";
 
+export interface ExistingCanvasWebPageInfo {
+  id: string;
+  label: string;
+  route: string;
+  access?: string;
+  zoneId?: string;
+}
+
 export type WebPageAdditionAnalysis =
   | { status: "not_applicable" }
+  | {
+      status: "existing_page_conflict";
+      pageHint: string;
+      existingPage: ExistingCanvasWebPageInfo;
+    }
   | { status: "needs_visibility"; pageHint: string }
   | { status: "needs_access_control"; pageHint: string }
   | {
       status: "ready";
+      mode: "create" | "update_existing";
+      existingPage?: ExistingCanvasWebPageInfo;
       visibility: "public" | "private";
       suggestedAccessType: WebpageAccessType;
       accessControlSummary: string;
@@ -119,8 +134,20 @@ export function isWebPageAccessControlQuestion(aiText: string): boolean {
   return mentionsAccessControl && mentionsPageOrPrivate;
 }
 
+export function isWebPageExistingConflictQuestion(aiText: string): boolean {
+  const trimmed = aiText.trim();
+  if (!trimmed || hasCardMarker(trimmed) || !trimmed.includes("?")) return false;
+  const mentionsExisting = /\balready\s+exists\b/i.test(trimmed);
+  const mentionsPage = /\b(?:web\s*page|webpage|page|route)\b/i.test(trimmed);
+  const asksChoice = /\b(?:update|existing|different\s+route|new\s+route|separate)\b/i.test(
+    trimmed,
+  );
+  return mentionsExisting && mentionsPage && asksChoice;
+}
+
 export function isWebPageAccessClarificationPrompt(aiText: string): boolean {
   return (
+    isWebPageExistingConflictQuestion(aiText) ||
     isWebPageVisibilityQuestion(aiText) ||
     isWebPageAccessControlQuestion(aiText)
   );
@@ -235,13 +262,127 @@ function resolveAccessControlFromText(
   };
 }
 
+function normalizeRoutePath(route: string): string {
+  const trimmed = route.trim().split("?")[0] || "/";
+  if (trimmed === "/") return "/";
+  return `/${trimmed.replace(/^\/+|\/+$/g, "").toLowerCase()}`;
+}
+
+function slugifyPageName(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function parseExistingWebPagesFromContext(
+  canvasStateContext?: string,
+): ExistingCanvasWebPageInfo[] {
+  if (!canvasStateContext || !hasLiveCanvasState(canvasStateContext)) return [];
+  const lines = canvasStateContext.split(/\r?\n/);
+  const pages: ExistingCanvasWebPageInfo[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const headerMatch = lines[i]?.match(
+      /^-\s+\*\*(.+?)\*\*\s+\[id:\s*`?([^`,\]]+)`?,\s*type:\s*`?webPage`?\]/i,
+    );
+    if (!headerMatch) continue;
+    const label = headerMatch[1]!.trim();
+    const id = headerMatch[2]!.trim();
+    let route = "/";
+    let isLayout = label.toLowerCase() === "layout";
+    let zoneId: string | undefined;
+    let access: string | undefined;
+
+    for (let j = i + 1; j < lines.length; j++) {
+      const sub = lines[j] ?? "";
+      if (!sub.trim() || sub.startsWith("- **") || sub.startsWith("###")) break;
+      const routeMatch = sub.match(/\broute=([^\s,;]+)/i);
+      if (routeMatch?.[1]) route = routeMatch[1].trim();
+      if (/\bisLayout=true\b/i.test(sub)) isLayout = true;
+      const zoneMatch = sub.match(/\bzoneId=([^\s,;]+)/i);
+      if (zoneMatch?.[1] && zoneMatch[1] !== "none") zoneId = zoneMatch[1].trim();
+      const accessMatch = sub.match(/\baccess=([^\s,;]+)/i);
+      if (accessMatch?.[1]) access = accessMatch[1].trim();
+    }
+
+    if (!isLayout) {
+      pages.push({
+        id,
+        label,
+        route: normalizeRoutePath(route),
+        access,
+        zoneId,
+      });
+    }
+  }
+
+  return pages;
+}
+
+function extractExplicitRoute(text: string): string | undefined {
+  const match = text.match(/(?:^|\s)(\/[a-z0-9_-]+(?:\/[a-z0-9_[\]-]+)*)/i);
+  return match?.[1] ? normalizeRoutePath(match[1]) : undefined;
+}
+
+function extractCandidatePageName(text: string): string | undefined {
+  const match = text.match(
+    /\b(?:add|create|insert|put|make|build|need|want)\b([\s\S]{0,60}?)\b(?:web\s*page|webpage|page|route)s?\b/i,
+  );
+  if (!match?.[1]) return undefined;
+  const cleaned = match[1]
+    .replace(
+      /\b(?:a|an|the|new|another|extra|custom|one|separate|public|private|protected|role[\s-]?gated|org[\s-]?gated|payment[\s-]?gated|for|called|named|to|on|in)\b/gi,
+      " ",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned || cleaned.startsWith("/")) return undefined;
+  return cleaned;
+}
+
+function findMatchingExistingWebPage(
+  pageHint: string,
+  latestText: string,
+  canvasStateContext?: string,
+): ExistingCanvasWebPageInfo | undefined {
+  const existingPages = parseExistingWebPagesFromContext(canvasStateContext);
+  if (existingPages.length === 0) return undefined;
+
+  const latestRoute = extractExplicitRoute(latestText);
+  if (latestRoute) {
+    return existingPages.find((p) => p.route === latestRoute);
+  }
+
+  const hintRoute = extractExplicitRoute(pageHint);
+  if (hintRoute) {
+    return existingPages.find((p) => p.route === hintRoute);
+  }
+
+  const candidateName = extractCandidatePageName(pageHint);
+  if (!candidateName) return undefined;
+  const candidateSlug = slugifyPageName(candidateName);
+  if (!candidateSlug) return undefined;
+
+  return existingPages.find(
+    (p) =>
+      p.route === `/${candidateSlug}` ||
+      slugifyPageName(p.label) === candidateSlug,
+  );
+}
+
+const UPDATE_EXISTING_PAGE_RE =
+  /\b(?:update|modify|edit|reuse|extend|keep|change)\s+(?:the\s+)?(?:existing|current|that|this|same)\b|\b(?:update\s+it|modify\s+it|edit\s+it|overwrite\s+it|use\s+(?:the\s+)?existing|add\s+(?:it|actions?|sections?)\s+to\s+(?:the\s+)?existing)\b/i;
+
 /**
  * Analyzes the current webpage-addition conversation turns to determine whether
- * the assistant must still ask (1) public vs private, or (2) access control for
- * a private page, or (3) has enough answers to build the webpage.
+ * the requested page already exists, or the assistant must ask (1) public vs
+ * private, or (2) access control for a private page, or (3) can build/update it.
  */
 export function analyzeWebPageAdditionConversation(
   messages: BaseMessage[],
+  canvasStateContext?: string,
 ): WebPageAdditionAnalysis {
   let latestHumanIdx = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -302,6 +443,58 @@ export function analyzeWebPageAdditionConversation(
 
   const combinedUserText = exchangeHumanTexts.join("\n");
   const pageHint = exchangeHumanTexts[0] || latestText;
+  const prevAiAskedConflict = isWebPageExistingConflictQuestion(prevAiText);
+  const existingMatch = findMatchingExistingWebPage(
+    pageHint,
+    latestText,
+    canvasStateContext,
+  );
+
+  const wantsUpdateExisting =
+    UPDATE_EXISTING_PAGE_RE.test(combinedUserText) ||
+    (prevAiAskedConflict &&
+      /^(?:update|existing|yes|reuse|same)[!.\s]*$/i.test(latestText.trim()));
+
+  if (existingMatch && wantsUpdateExisting) {
+    const existingVis =
+      existingMatch.access && existingMatch.access !== "public"
+        ? "private"
+        : "public";
+    const desiredVisibility = PRIVATE_SIGNAL_RE.test(latestText)
+      ? "private"
+      : PUBLIC_SIGNAL_RE.test(latestText)
+        ? "public"
+        : existingVis;
+    const accessType = (
+      existingMatch.access === "role-gated" ||
+      existingMatch.access === "org-gated" ||
+      existingMatch.access === "payment-gated"
+        ? existingMatch.access
+        : desiredVisibility
+    ) as WebpageAccessType;
+    return {
+      status: "ready",
+      mode: "update_existing",
+      existingPage: existingMatch,
+      visibility: desiredVisibility,
+      suggestedAccessType: accessType,
+      accessControlSummary: `Update existing page ${existingMatch.route}`,
+      pageHint,
+    };
+  }
+
+  const hasDifferentRouteInFollowUp =
+    isFollowUp &&
+    Boolean(extractExplicitRoute(latestText)) &&
+    !existingMatch;
+
+  if (existingMatch && !hasDifferentRouteInFollowUp) {
+    return {
+      status: "existing_page_conflict",
+      pageHint,
+      existingPage: existingMatch,
+    };
+  }
 
   // Determine public vs private visibility (latest explicit answer wins on follow-up)
   let visibility: "public" | "private" | "unknown" = "unknown";
@@ -326,6 +519,7 @@ export function analyzeWebPageAdditionConversation(
   if (visibility === "public") {
     return {
       status: "ready",
+      mode: "create",
       visibility: "public",
       suggestedAccessType: "public",
       accessControlSummary: "Public (no authentication required)",
@@ -346,6 +540,7 @@ export function analyzeWebPageAdditionConversation(
 
   return {
     status: "ready",
+    mode: "create",
     visibility: "private",
     suggestedAccessType: accessControl.suggestedAccessType,
     accessControlSummary: accessControl.summary,
@@ -376,11 +571,25 @@ function summarizeCanvasAuthForWebPagePrompt(canvasStateContext?: string): strin
 export function buildWebPageClarificationPrompt(params: {
   analysis: Extract<
     WebPageAdditionAnalysis,
-    { status: "needs_visibility" | "needs_access_control" }
+    { status: "existing_page_conflict" | "needs_visibility" | "needs_access_control" }
   >;
   canvasStateContext?: string;
 }): string {
   const { analysis, canvasStateContext } = params;
+
+  if (analysis.status === "existing_page_conflict") {
+    const ep = analysis.existingPage;
+    return `You are a concise Dezign2App assistant.
+The user asked ("${analysis.pageHint}"), but a matching webpage **${ep.label}** (\`${ep.route}\`, id=\`${ep.id}\`${ep.access ? `, access=${ep.access}` : ""}) **already exists** on the canvas.
+Do NOT create a duplicate page or modify anything yet, and do NOT bring up unrelated full-system specs.
+Tell the user concisely:
+1. That \`${ep.route}\` (**${ep.label}**) already exists on the canvas${ep.access ? ` (${ep.access})` : ""}.
+2. Ask whether they would like to:
+   - **Update the existing \`${ep.route}\` page** (and what sections, actions, or access changes to make), OR
+   - **Create a separate new page** with a different route (e.g. \`${ep.route}-v2\`), and whether that new page should be **public** or **private**.
+
+Reply in plain markdown text only (must mention that the page already exists and include a \`?\`).`;
+  }
 
   if (analysis.status === "needs_visibility") {
     return `You are a concise Dezign2App assistant helping add ONE specific webpage.

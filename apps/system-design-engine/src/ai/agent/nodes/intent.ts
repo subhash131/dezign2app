@@ -18,6 +18,7 @@ import {
   isAddWebPageRequest,
   isWebPageClarificationFollowUp,
 } from "../webpageClarification";
+import { isExistingComponentConflictFollowUp } from "../componentClarification";
 
 async function persistPendingRequirements(
   state: typeof GraphAnnotation.State,
@@ -124,18 +125,24 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       userText,
       prevAiText,
     );
+    const isComponentConflictReply = isExistingComponentConflictFollowUp(
+      userText,
+      prevAiText,
+    );
     const isAddWebPageEdit =
       isAddWebPageRequest(userText) &&
       (existing.status === "confirmed" || isCanvasEmpty || hasPriorAssistantTurns);
     const matchesDirectEditPattern =
       isDirectCanvasComponentEditRequest(userText) ||
       isAddWebPageEdit ||
-      isWebPageClarificationReply;
+      isWebPageClarificationReply ||
+      isComponentConflictReply;
     const isExplicitApproval =
       isConfirmedDesignSpecSubmission ||
       isStageExecutionCommand ||
       (!matchesDirectEditPattern &&
         !isWebPageClarificationReply &&
+        !isComponentConflictReply &&
         /^(approve|approved|looks good|lgtm|proceed|go ahead|yes|ok|okay|start build|build it)\b/i.test(
           firstLine,
         ) &&
