@@ -131,7 +131,7 @@ export const ConfigSidebar = () => {
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       if (!isDragging.current) return;
-      const newWidth = window.innerWidth - e.clientX;
+      const newWidth = e.clientX;
       const minW = Math.max(360, Math.round(window.innerWidth * 0.18));
       const maxW = Math.round(window.innerWidth * 0.70);
       const clamped = Math.max(minW, Math.min(maxW, newWidth));
@@ -179,6 +179,7 @@ export const ConfigSidebar = () => {
       }}
     >
       <SheetContent
+        side="left"
         hideOverlay
         showCloseButton={false}
         onPointerDownOutside={(e) => {
@@ -187,12 +188,12 @@ export const ConfigSidebar = () => {
         onInteractOutside={(e) => {
           e.preventDefault();
         }}
-        className="p-0 bg-background/80 backdrop-blur-xl border-l border-border/50 shadow-2xl transition-none flex flex-col"
+        className="p-0 bg-background/80 backdrop-blur-xl border-r border-border/50 shadow-2xl transition-none flex flex-col"
         style={{ maxWidth: "70vw", width: effectiveWidth }}
       >
         {/* Resize handle */}
         <div
-          className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-primary/20 z-50 transition-colors"
+          className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-primary/20 z-50 transition-colors"
           onMouseDown={(e) => {
             e.preventDefault();
             isDragging.current = true;
@@ -200,10 +201,10 @@ export const ConfigSidebar = () => {
           }}
         />
 
-        {/* Close button — on the resize handle edge, translated left so it sits on the handle */}
+        {/* Close button — on the resize handle edge, translated right so it sits on the handle */}
         <button
           type="button"
-          className="absolute top-3.5 left-0 -translate-x-3.5 w-7 h-7 rounded-full bg-background/90 hover:bg-destructive/15 text-muted-foreground hover:text-destructive border border-border/50 shadow-md flex items-center justify-center transition-all cursor-pointer z-[60] hover:scale-110 active:scale-95"
+          className="absolute top-3.5 right-0 translate-x-3.5 w-7 h-7 rounded-full bg-background/90 hover:bg-destructive/15 text-muted-foreground hover:text-destructive border border-border/50 shadow-md flex items-center justify-center transition-all cursor-pointer z-[60] hover:scale-110 active:scale-95"
           onClick={() => {
             cleanupIfUnconfigured(activeConfigItem);
             setActiveConfigItem(null);

@@ -31,14 +31,14 @@ export function calculateVisibleCenterScreenPoint({
   windowHeight = 1080,
   toolbarHeight = 56,
 }: CalculateVisibleCenterScreenPointParams): { x: number; y: number } {
-  const left = paletteIsOpen ? paletteWidth : 0;
-  let right = windowWidth;
-
-  if (configSidebarOpen) {
-    right = Math.max(left + 100, right - configSidebarWidth);
-  } else if (aiPanelOpen) {
-    right = Math.max(left + 100, right - aiPanelWidth);
-  }
+  const left = configSidebarOpen
+    ? configSidebarWidth
+    : paletteIsOpen
+      ? paletteWidth
+      : 0;
+  const right = aiPanelOpen
+    ? Math.max(left + 100, windowWidth - aiPanelWidth)
+    : windowWidth;
 
   const top = toolbarHeight;
   const bottom = terminalOpen
