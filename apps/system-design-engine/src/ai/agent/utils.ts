@@ -177,6 +177,60 @@ export async function invokeTextOnlyLLM(
   }
 }
 
+const CORE_RECOVERY_TOOL_NAMES = new Set([
+  "inspect_canvas_graph",
+  "upsert_service",
+  "upsert_service_endpoint",
+  "upsert_database_and_entity",
+  "upsert_db_ref",
+  "upsert_web_page_section",
+  "connect_graph_nodes",
+  "patch_node_data",
+  "remove_graph_element",
+]);
+
+function selectReducedCoreTools<T extends { name?: string }>(
+  tools: T[],
+  messages: BaseMessage[],
+): T[] {
+  const latestHuman = [...messages].reverse().find((m) => m.type === "human");
+  const text =
+    typeof latestHuman?.content === "string"
+      ? latestHuman.content.toLowerCase()
+      : "";
+  const isFrontendActionRequest = /\b(page|webpage|section|action|button|form|invoke)\b/.test(
+    text,
+  );
+  const droppedForFrontend = new Set(["upsert_database_and_entity", "upsert_db_ref"]);
+  const filtered = tools.filter((t) => {
+    const name = t.name || "";
+    if (!CORE_RECOVERY_TOOL_NAMES.has(name)) return false;
+    if (isFrontendActionRequest && droppedForFrontend.has(name)) return false;
+    if (!isFrontendActionRequest && name === "upsert_web_page_section") return false;
+    return true;
+  });
+  return filtered.slice(0, 8);
+}
+
+function bindToolsSequential(
+  llm: SupportedChatModel,
+  tools: Parameters<NonNullable<SupportedChatModel["bindTools"]>>[0],
+) {
+  if (!llm.bindTools) {
+    throw new Error("Configured LLM model does not support tool calling.");
+  }
+  try {
+    return (
+      llm.bindTools as (
+        t: typeof tools,
+        opts?: Record<string, unknown>,
+      ) => ReturnType<NonNullable<SupportedChatModel["bindTools"]>>
+    )(tools, { parallel_tool_calls: false });
+  } catch {
+    return llm.bindTools(tools);
+  }
+}
+
 /**
  * Invokes a tool-bound LLM with automatic retry/recovery when providers like Groq
  * fail to parse oversized or malformed tool-call JSON arguments (`400 Failed to parse tool call arguments as JSON`).
@@ -204,17 +258,23 @@ export async function invokeWithToolsRecovery(
       `[invokeWithToolsRecovery] Tool-call JSON parse error (${msg}); retrying with compact batch guidance...`,
     );
 
+    const isSchemaValidationErr =
+      /did not match schema|missing properties|tool call validation failed/i.test(msg);
     const recoveryDirective = new SystemMessage(
-      "IMPORTANT RECOVERY: Your previous tool call failed JSON argument parsing (oversized payload or malformed JSON). " +
-        "Emit STRICTLY valid, compact JSON for every tool call: escape all quotes and newlines properly, omit optional verbose fields where unnecessary, " +
-        "and split large batches into smaller calls (e.g., max 4–5 tables per `upsert_database_and_entity` call, or 1–2 endpoints per call).",
+      isSchemaValidationErr
+        ? `IMPORTANT RECOVERY: Your previous tool call failed parameter schema validation (${msg.slice(0, 400)}). ` +
+            "Fix every missing or invalid parameter to match the tool schema exactly (for example, include `name` and `type` on every `pipelineSteps[]` item, emit ONLY ONE tool call at a time, and keep arguments valid compact JSON)."
+        : "IMPORTANT RECOVERY: Your previous tool call failed JSON argument parsing (oversized payload or malformed JSON). " +
+            "Call ONLY ONE tool at a time with strictly valid, compact single-line JSON: omit verbose optional fields like `businessLogic`, `summary`, and `description`, " +
+            "and split large batches into smaller calls (e.g., max 4–5 tables per `upsert_database_and_entity` call, or 1 endpoint per call).",
     );
 
+    const sequentialModel = bindToolsSequential(llm, tools);
     const systemHead = messages[0]?.type === "system" ? [messages[0]] : [];
     const restMessages = messages[0]?.type === "system" ? messages.slice(1) : messages;
 
     try {
-      return await model.invoke(
+      return await sequentialModel.invoke(
         [...systemHead, recoveryDirective, ...restMessages],
         config,
       );
@@ -228,10 +288,46 @@ export async function invokeWithToolsRecovery(
         `[invokeWithToolsRecovery] Retry 1 failed (${retryMsg}); retrying with trimmed sanitized history...`,
       );
       const compactHistory = sanitizeMessages(restMessages).slice(-6);
-      return await model.invoke(
-        [...systemHead, recoveryDirective, ...compactHistory],
-        config,
-      );
+      try {
+        return await sequentialModel.invoke(
+          [...systemHead, recoveryDirective, ...compactHistory],
+          config,
+        );
+      } catch (retry2Err) {
+        const retry2Msg =
+          retry2Err instanceof Error ? retry2Err.message : String(retry2Err);
+        if (!TOOL_CALL_ARGS_ERROR_RE.test(retry2Msg)) {
+          throw retry2Err;
+        }
+
+        console.warn(
+          `[invokeWithToolsRecovery] Retry 2 failed (${retry2Msg}); retrying with reduced core toolset...`,
+        );
+        const coreTools = selectReducedCoreTools(
+          tools as Array<{ name?: string }>,
+          messages,
+        );
+        const reducedTools =
+          coreTools.length > 0 && coreTools.length < tools.length
+            ? (coreTools as typeof tools)
+            : (tools.slice(0, 8) as typeof tools);
+        const reducedModel = bindToolsSequential(llm, reducedTools);
+        try {
+          return await reducedModel.invoke(
+            [...systemHead, recoveryDirective, ...compactHistory.slice(-2)],
+            config,
+          );
+        } catch (retry3Err) {
+          const retry3Msg =
+            retry3Err instanceof Error ? retry3Err.message : String(retry3Err);
+          if (!TOOL_CALL_ARGS_ERROR_RE.test(retry3Msg)) {
+            throw retry3Err;
+          }
+          return new AIMessage(
+            "I could not format that tool call cleanly for the current canvas update. Please try again or split the request into smaller steps (for example, add the server first, then add its endpoint).",
+          );
+        }
+      }
     }
   }
 }

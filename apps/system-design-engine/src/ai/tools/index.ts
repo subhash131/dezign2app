@@ -138,7 +138,7 @@ export function selectToolsForPlanStatus(planStatus?: string) {
       removeGraphElementTool,
     ];
   }
-  if (planStatus === "nodes_approved" || planStatus === "edges_built") {
+  if (planStatus === "nodes_approved") {
     return [
       ...UNIVERSAL_WIRING_AND_EDIT_TOOLS,
       designWebAppAndPagesTool,

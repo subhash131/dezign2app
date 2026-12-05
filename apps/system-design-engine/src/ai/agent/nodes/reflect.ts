@@ -9,7 +9,7 @@ import {
   DEFAULT_PLAN,
   GraphAnnotation,
 } from "../../state";
-import { selectToolsForPlanStatus, snapshotToCanvasRecords } from "../../tools";
+import { allTools, selectToolsForPlanStatus, snapshotToCanvasRecords } from "../../tools";
 import {
   buildReflectionClosingPrompt,
   buildReflectionPrompt,
@@ -65,10 +65,26 @@ export function createReflectNode(llm: SupportedChatModel) {
     }
 
     const auditWarnings =
-      plan.status === "approved" ? [] : auditCanvasInvariants(snapshot);
+      plan.status === "approved"
+        ? []
+        : state.directCanvasEdit
+          ? auditCanvasInvariants(snapshot).filter(
+              (w) =>
+                w.includes("Service node") ||
+                w.includes("Global transformer") ||
+                w.includes("unmapped `db_operation`") ||
+                w.includes("is missing an edge from"),
+            )
+          : plan.status === "schema_approved"
+            ? auditCanvasInvariants(snapshot).filter(
+                (w) => !w.includes("is missing an edge from"),
+              )
+            : auditCanvasInvariants(snapshot);
     const currentCanvasState = formatSnapshotCanvasState(snapshot);
 
-    const stageClosingInstruction = getStageClosingInstruction(plan.status);
+    const stageClosingInstruction = state.directCanvasEdit
+      ? ""
+      : getStageClosingInstruction(plan.status);
 
     const auditBlock =
       auditWarnings.length > 0
@@ -83,6 +99,7 @@ export function createReflectNode(llm: SupportedChatModel) {
         approvedPlanContent: plan.content,
         auditBlock,
         stageClosingInstruction,
+        isDirectCanvasEdit: state.directCanvasEdit,
       }),
     );
 
@@ -113,11 +130,13 @@ export function createReflectNode(llm: SupportedChatModel) {
           plan,
           state.phase,
           state.priorPhasesContext,
+          undefined,
+          state.directCanvasEdit,
         ),
       );
       response = await invokeWithToolsRecovery(
         llm,
-        selectToolsForPlanStatus(plan.status),
+        state.directCanvasEdit ? allTools : selectToolsForPlanStatus(plan.status),
         [systemMsg, ...sliceCurrentTurnMessages(state.messages), reflectionPrompt],
         config,
       );
@@ -132,7 +151,9 @@ export function createReflectNode(llm: SupportedChatModel) {
         }),
       );
       const closingHumanMsg = new HumanMessage(
-        `Summarize what was just built or updated for the current stage and ask the user how they would like to proceed.`,
+        state.directCanvasEdit
+          ? "Summarize the canvas updates just made."
+          : "Summarize what was just built or updated for the current stage and ask the user how they would like to proceed.",
       );
       response = await invokeTextOnlyLLM(
         llm,

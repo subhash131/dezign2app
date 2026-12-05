@@ -23,6 +23,10 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
+import {
+  enrichEndpointDbOperationSteps,
+  type EndpointDataForBinding,
+} from "./dbOperationBindings";
 
 // ─── 1. Service Node & Normalized Endpoints ───────────────────────────────────
 
@@ -60,9 +64,16 @@ export const upsertServiceTool = tool(
       });
     }
 
-    const existing = input.nodeId
-      ? nodes.find((n) => n.id === input.nodeId && n.type === "service")
-      : undefined;
+    const normalizedInputLabel = input.label.trim().toLowerCase();
+    const existing =
+      (input.nodeId
+        ? nodes.find((n) => n.id === input.nodeId && n.type === "service")
+        : undefined) ??
+      nodes.find(
+        (n) =>
+          n.type === "service" &&
+          String(n.data?.label || "").trim().toLowerCase() === normalizedInputLabel,
+      );
     const nodeId = existing?.id || generateCanvasId("service");
 
     const built = buildServiceData({
@@ -79,17 +90,26 @@ export const upsertServiceTool = tool(
     });
 
     const position = existing?.position || computeNextTierPosition(nodes, "service");
+
+    let healthEpId: string | undefined;
+    const hasHealthAlready = snapshot.endpoints.some(
+      (e) =>
+        e.nodeId === nodeId &&
+        String(e.type || "").toUpperCase() === "GET" &&
+        e.name === "/health",
+    );
+    if (!existing && input.includeHealthEndpoint !== false && !hasHealthAlready) {
+      const health = buildDefaultHealthEndpoint(nodeId);
+      // Persist /health endpoint BEFORE the node so live UI subscribers don't mount
+      // ServiceNode with 0 endpoints and auto-create a duplicate GET /health.
+      await convexUpsertEndpoint(convex, projectId, nodeId, health.id, health.data);
+      healthEpId = health.id;
+    }
+
     await convexUpsertNode(convex, projectId, nodeId, "service", position, {
       ...(existing?.data || {}),
       ...built,
     });
-
-    let healthEpId: string | undefined;
-    if (!existing && input.includeHealthEndpoint !== false) {
-      const health = buildDefaultHealthEndpoint(nodeId);
-      await convexUpsertEndpoint(convex, projectId, nodeId, health.id, health.data);
-      healthEpId = health.id;
-    }
 
     return JSON.stringify({
       ok: true,
@@ -135,10 +155,33 @@ export const upsertServiceEndpointTool = tool(
       return `Error: service node "${input.serviceNodeId}" not found.`;
     }
 
-    const endpointId = input.endpointId || generateCanvasId("ep");
-    const existingEp = snapshot.endpoints.find(
-      (e) => e.id === endpointId && e.nodeId === input.serviceNodeId,
+    const normalizeEpRoute = (r?: string) =>
+      `/${(r || "").trim().split("?")[0]!.replace(/^\/+|\/+$/g, "")}`;
+    const cleanedInputEpId = input.endpointId
+      ? input.endpointId.replace(/^(?:endpoint-in-|endpoint-out-|endpoints-in-|endpoints-out-)/, "")
+      : undefined;
+    const targetMethod = input.method.toUpperCase();
+    const targetNormRoute = normalizeEpRoute(input.route);
+
+    const matchedById = cleanedInputEpId
+      ? snapshot.endpoints.find(
+          (e) => e.id === cleanedInputEpId && e.nodeId === input.serviceNodeId,
+        )
+      : undefined;
+    const routeMatches = snapshot.endpoints.filter(
+      (e) =>
+        e.nodeId === input.serviceNodeId &&
+        String(e.type || "").toUpperCase() === targetMethod &&
+        normalizeEpRoute(e.name) === targetNormRoute,
     );
+    const matchedByRoute =
+      routeMatches.find(
+        (e) => Array.isArray(e.pipelineSteps) && e.pipelineSteps.length > 0,
+      ) ?? routeMatches[0];
+    const matchedExisting = matchedById ?? matchedByRoute;
+    const endpointId =
+      matchedExisting?.id || cleanedInputEpId || generateCanvasId("ep");
+    const existingEp = matchedExisting;
 
     const mapParams = (
       arr?: Array<{ id?: string; name: string; type?: string; required?: boolean; defaultValue?: string; description?: string }>,
@@ -152,14 +195,47 @@ export const upsertServiceEndpointTool = tool(
         ...(p.description ? { description: p.description } : {}),
       }));
 
-    const pipelineSteps = (input.pipelineSteps || []).map((s) => ({
-      ...s,
-      id: s.id || generateCanvasId("step"),
-      enabled: s.enabled ?? true,
-      inputBindings: s.inputBindings || [],
-    }));
+    const rawExistingSteps = (
+      existingEp as { pipelineSteps?: Array<Record<string, unknown>> } | undefined
+    )?.pipelineSteps;
+    const existingSteps = Array.isArray(rawExistingSteps) ? rawExistingSteps : [];
 
-    const endpointData = {
+    const pipelineSteps = input.pipelineSteps
+      ? input.pipelineSteps.map((s) => {
+          const priorMatch =
+            s.type === "db_operation" && !s.dbRefNodeId
+              ? existingSteps.find(
+                  (es) =>
+                    es.type === "db_operation" &&
+                    typeof es.dbRefNodeId === "string" &&
+                    ((s.id && es.id === s.id) ||
+                      (s.tableNodeId && es.tableNodeId === s.tableNodeId) ||
+                      (s.operationId && es.operationId === s.operationId)),
+                )
+              : undefined;
+          return {
+            ...s,
+            ...(priorMatch?.dbRefNodeId ? { dbRefNodeId: String(priorMatch.dbRefNodeId) } : {}),
+            id: s.id || generateCanvasId("step"),
+            name:
+              s.name?.trim() ||
+              s.outputVariable?.trim() ||
+              s.operationId?.trim() ||
+              s.type,
+            enabled: s.enabled ?? true,
+            inputBindings: s.inputBindings || [],
+          };
+        })
+      : existingSteps;
+
+    const existingReqBody = existingEp?.requestBody as
+      | { id?: string; fields?: Array<Record<string, unknown>> }
+      | undefined;
+    const existingResBody = existingEp?.responseBody as
+      | { id?: string; fields?: Array<Record<string, unknown>> }
+      | undefined;
+
+    const rawEndpointData = {
       ...(existingEp ? (() => { const { nodeId: _drop, ...rest } = existingEp; return rest; })() : {}),
       id: endpointId,
       name: input.route,
@@ -171,21 +247,48 @@ export const upsertServiceEndpointTool = tool(
             logicMode: "natural_language" as const,
           }
         : {}),
-      requireAuth: input.requireAuth ?? false,
+      requireAuth: input.requireAuth ?? (existingEp?.requireAuth as boolean | undefined) ?? false,
       ...(input.requiredRoles ? { requiredRoles: input.requiredRoles } : {}),
-      headers: mapParams(input.headers),
-      pathParams: mapParams(input.pathParams),
-      queryParams: mapParams(input.queryParams),
-      requestBody: {
-        id: generateCanvasId("req"),
-        fields: mapParams(input.requestBodyFields),
-      },
-      responseBody: {
-        id: generateCanvasId("res"),
-        fields: mapParams(input.responseBodyFields),
-      },
+      headers: input.headers
+        ? mapParams(input.headers)
+        : Array.isArray(existingEp?.headers)
+          ? existingEp.headers
+          : [],
+      pathParams: input.pathParams
+        ? mapParams(input.pathParams)
+        : Array.isArray(existingEp?.pathParams)
+          ? existingEp.pathParams
+          : [],
+      queryParams: input.queryParams
+        ? mapParams(input.queryParams)
+        : Array.isArray(existingEp?.queryParams)
+          ? existingEp.queryParams
+          : [],
+      requestBody: input.requestBodyFields
+        ? {
+            id: existingReqBody?.id || generateCanvasId("req"),
+            fields: mapParams(input.requestBodyFields),
+          }
+        : existingReqBody || {
+            id: generateCanvasId("req"),
+            fields: [],
+          },
+      responseBody: input.responseBodyFields
+        ? {
+            id: existingResBody?.id || generateCanvasId("res"),
+            fields: mapParams(input.responseBodyFields),
+          }
+        : existingResBody || {
+            id: generateCanvasId("res"),
+            fields: [],
+          },
       pipelineSteps,
     };
+
+    const endpointData = enrichEndpointDbOperationSteps(
+      rawEndpointData as EndpointDataForBinding,
+      nodes,
+    );
 
     await convexUpsertEndpoint(convex, projectId, serviceNode.id, endpointId, endpointData);
 
@@ -197,12 +300,15 @@ export const upsertServiceEndpointTool = tool(
       route: input.route,
       inHandle: getEndpointInHandle(endpointId),
       outHandle: getEndpointOutHandle(endpointId),
+      pipelineStepsCount: Array.isArray(endpointData.pipelineSteps)
+        ? endpointData.pipelineSteps.length
+        : 0,
     });
   },
   {
     name: "upsert_service_endpoint",
     description:
-      "Create or update a normalized backend Endpoint on a ServiceNode (`endpoint-in-<epId>`, `endpoint-out-<epId>`), including request/response schemas, `businessLogic` pseudo-code, and ordered `pipelineSteps[]` (`auth_verify`, `db_operation`, `redis_operation`, `storage_operation`, `transform`, `external_call`, `kafka_publish`, `langgraph_invoke`, `push_to_client`, `return_response`).",
+      "Create or update a normalized backend Endpoint on a ServiceNode (`endpoint-in-<epId>`, `endpoint-out-<epId>`), including request/response schemas, `businessLogic` pseudo-code, and ordered `pipelineSteps[]` (`auth_verify`, `db_operation`, `redis_operation`, `storage_operation`, `transform`, `external_call`, `kafka_publish`, `langgraph_invoke`, `push_to_client`, `return_response`). Always include `tableNodeId`, `operationId`, and `inputBindings[]` on `db_operation` steps.",
     schema: z.object({
       serviceNodeId: z.string(),
       endpointId: z.string().optional(),
@@ -237,7 +343,10 @@ export const upsertServiceEndpointTool = tool(
           z
             .object({
               id: z.string().optional(),
-              name: z.string(),
+              name: z
+                .string()
+                .optional()
+                .describe("Step label (e.g. 'Verify Auth', 'Create Conversation', 'Return 201')"),
               type: z
                 .enum([
                   "auth_verify",
@@ -268,9 +377,15 @@ export const upsertServiceEndpointTool = tool(
               statusCode: z.number().optional(),
               responseMode: z.string().optional(),
               databaseId: z.string().optional(),
-              tableNodeId: z.string().optional(),
+              tableNodeId: z
+                .string()
+                .optional()
+                .describe("SchemaView entity ID for `db_operation` steps"),
               dbRefNodeId: z.string().optional(),
-              operationId: z.string().optional(),
+              operationId: z
+                .string()
+                .optional()
+                .describe("DB operation name e.g. 'createConversation', 'findConversationById', 'findAllConversations'"),
               authVerifyAuthNodeId: z.string().optional(),
               authVerifyMode: z.enum(["auto", "jwks", "better_auth_session"]).optional(),
               authVerifyRequiredRoles: z.array(z.string()).optional(),
@@ -285,11 +400,21 @@ export const upsertServiceEndpointTool = tool(
               inputBindings: z
                 .array(
                   z.object({
-                    argName: z.string(),
-                    source: z.object({ kind: z.string() }).passthrough(),
+                    argName: z
+                      .string()
+                      .describe("Target column/PK/parameter name (e.g. 'title', 'userId', 'id', 'body')"),
+                    source: z
+                      .object({ kind: z.string() })
+                      .passthrough()
+                      .describe(
+                        "Source descriptor: { kind: 'req_body'|'req_params'|'req_query'|'req_headers'|'auth', field: '<name>' }, { kind: 'step_output', stepId: '<priorStepId>', field?: '<name>' }, or { kind: 'inline', value: <literal> }",
+                      ),
                   }),
                 )
-                .optional(),
+                .optional()
+                .describe(
+                  "Input variable mappings for step arguments (required for db_operation columns/PK and return_response body)",
+                ),
             })
             .passthrough(),
         )

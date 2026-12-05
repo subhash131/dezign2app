@@ -115,8 +115,19 @@ export function createVerifyNode(llm: SupportedChatModel) {
     if (convex && state.projectId) {
       const snapshot = await fetchCanvasElements(convex, state.projectId);
       currentCanvasState = formatSnapshotCanvasState(snapshot);
-      auditWarnings =
+      const rawWarnings =
         plan.status === "approved" ? [] : auditCanvasInvariants(snapshot);
+      auditWarnings = state.directCanvasEdit
+        ? rawWarnings.filter(
+            (w) =>
+              w.includes("Service node") ||
+              w.includes("Global transformer") ||
+              w.includes("unmapped `db_operation`") ||
+              w.includes("is missing an edge from"),
+          )
+        : plan.status === "schema_approved"
+          ? rawWarnings.filter((w) => !w.includes("is missing an edge from"))
+          : rawWarnings;
     }
 
     const verificationPrompt = new SystemMessage(
@@ -130,6 +141,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
         currentCanvasState,
         recentToolOutput,
         auditWarnings,
+        isDirectCanvasEdit: state.directCanvasEdit,
       }),
     );
 
@@ -196,16 +208,19 @@ export function createVerifyNode(llm: SupportedChatModel) {
 
     type ValidStatus = Exclude<ImplementationPlanState["status"], "none">;
     let nextStatus: ValidStatus | "none" = plan.status;
-    if (plan.status === "approved") nextStatus = "schema_built";
-    else if (plan.status === "schema_approved") nextStatus = "nodes_built";
-    else if (plan.status === "nodes_approved") nextStatus = "edges_built";
+    if (!state.directCanvasEdit) {
+      if (plan.status === "approved") nextStatus = "schema_built";
+      else if (plan.status === "schema_approved") nextStatus = "nodes_built";
+      else if (plan.status === "nodes_approved") nextStatus = "edges_built";
+    }
 
     const cleanSummary = summary
       .replace(/<!--\s*(STAGE_APPROVAL_CARD|CONFIRMED_STAGE_APPROVAL)\s*-->/g, "")
       .trim();
 
     const userFacingText =
-      nextStatus === "schema_built" || nextStatus === "nodes_built"
+      !state.directCanvasEdit &&
+      (nextStatus === "schema_built" || nextStatus === "nodes_built")
         ? `<!-- STAGE_APPROVAL_CARD -->\n${cleanSummary}`
         : cleanSummary;
 
