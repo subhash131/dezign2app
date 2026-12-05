@@ -25,7 +25,9 @@ import {
   auditCanvasInvariants,
   createAgentNodes,
   createRequirementsAndPlanNodes,
+  filterAuditWarningsForDirectEdit,
 } from "../agent/nodes";
+import { analyzeWebPageAdditionConversation } from "../agent/webpageClarification";
 import {
   buildArchitecturePlanPrompt,
   buildIntentIdentifierPrompt,
@@ -38,6 +40,7 @@ import {
   afterTools,
   routeAfterIntent,
   routeAfterVerify,
+  shouldContinue,
   shouldContinueFrontend,
   shouldContinueReflect,
 } from "../agent/router";
@@ -1907,5 +1910,198 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       ],
     });
     expect(connectedWarnings).toEqual([]);
+  });
+
+  it("asks public vs private first, then asks Access control when private, before adding a webpage", async () => {
+    const routerModel = createStubChatModel();
+    const routerSpy = vi.spyOn(routerModel, "invoke");
+    const builderModel = createStubChatModel();
+
+    let capturedPrompts: string[] = [];
+    let toolBindingCount = 0;
+    vi.spyOn(builderModel, "bindTools").mockImplementation(() => {
+      toolBindingCount += 1;
+      return builderModel;
+    });
+    vi.spyOn(builderModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      capturedPrompts.push(sys);
+
+      if (sys.includes("NOT yet specified whether the webpage should be **public** or **private**")) {
+        return new AIMessageChunk({
+          content: "Should the `/settings` webpage be **public** or **private**?",
+        });
+      }
+      if (sys.includes("MUST ask the **Access control** question")) {
+        return new AIMessageChunk({
+          content:
+            "Since `/settings` will be private, what **access control** should apply? (Any signed-in user, specific RBAC roles, organization roles, or a paid subscription plan?)",
+        });
+      }
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "tc_page_1",
+            name: "upsert_web_page",
+            args: { label: "Settings", route: "/settings", accessType: "role-gated", allowedRoles: ["admin"] },
+          },
+        ],
+      });
+    });
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: routerModel,
+      verifier: routerModel,
+      planner: routerModel,
+      builder: builderModel,
+    });
+
+    const baseAppState = makeTestState({
+      canvasStateContext: `### EXISTING CANVAS NODES (2)\n- **App** [id: \`webapp_1\`, type: \`webApp\`]\n  zones: public(handle="public-in", access=public)`,
+      requirements: {
+        functional: ["[Page / | Landing | public] Home"],
+        nonFunctional: ["Public / Unsecured"],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: { content: "## App", status: "edges_built" },
+    });
+
+    // Turn 1: User asks to add a webpage without specifying public vs private -> asks public or private, NO tools bound/called
+    const turn1Messages = [new HumanMessage("add a settings webpage")];
+    const turn1Intent = await nodes.intentIdentifier(
+      { ...baseAppState, messages: turn1Messages },
+      {},
+    );
+    expect(turn1Intent.directCanvasEdit).toBe(true);
+    expect(routeAfterIntent({ ...baseAppState, ...turn1Intent, messages: turn1Messages })).toBe("canvasAgent");
+
+    const turn1Res = await nodes.canvasAgent(
+      { ...baseAppState, ...turn1Intent, messages: turn1Messages },
+      {},
+    );
+    expect(toolBindingCount).toBe(0);
+    expect(String(turn1Res.messages[0]?.content)).toContain("public");
+    expect(String(turn1Res.messages[0]?.content)).toContain("private");
+    expect(
+      shouldContinue({
+        ...baseAppState,
+        ...turn1Intent,
+        messages: [...turn1Messages, ...turn1Res.messages],
+      }),
+    ).toBe("__end__");
+
+    // Turn 2a: User answers "public" -> ready immediately with public directive and tools bound
+    const turn2PublicMessages = [
+      ...turn1Messages,
+      turn1Res.messages[0]!,
+      new HumanMessage("public"),
+    ];
+    const turn2PublicIntent = await nodes.intentIdentifier(
+      { ...baseAppState, messages: turn2PublicMessages },
+      {},
+    );
+    expect(turn2PublicIntent.directCanvasEdit).toBe(true);
+    expect(turn2PublicIntent.intent).toBe("EDIT_SYSTEM");
+    expect(
+      routeAfterIntent({ ...baseAppState, ...turn2PublicIntent, messages: turn2PublicMessages }),
+    ).toBe("canvasAgent");
+
+    await nodes.canvasAgent(
+      { ...baseAppState, ...turn2PublicIntent, messages: turn2PublicMessages },
+      {},
+    );
+    expect(toolBindingCount).toBe(1);
+    expect(capturedPrompts[capturedPrompts.length - 1]).toContain('accessType: "public"');
+
+    // Turn 2b: User answers "private" -> MUST ask Access control question, still NO tools bound
+    toolBindingCount = 0;
+    const turn2PrivateMessages = [
+      ...turn1Messages,
+      turn1Res.messages[0]!,
+      new HumanMessage("private"),
+    ];
+    const turn2PrivateIntent = await nodes.intentIdentifier(
+      { ...baseAppState, messages: turn2PrivateMessages },
+      {},
+    );
+    expect(turn2PrivateIntent.directCanvasEdit).toBe(true);
+    const turn2PrivateRes = await nodes.canvasAgent(
+      { ...baseAppState, ...turn2PrivateIntent, messages: turn2PrivateMessages },
+      {},
+    );
+    expect(toolBindingCount).toBe(0);
+    expect(String(turn2PrivateRes.messages[0]?.content).toLowerCase()).toContain("access control");
+    expect(capturedPrompts[capturedPrompts.length - 1]).toContain("NO AuthNode / auth protection is configured");
+    expect(
+      shouldContinue({
+        ...baseAppState,
+        ...turn2PrivateIntent,
+        implementationPlan: { content: "## App", status: "nodes_approved" },
+        messages: [...turn2PrivateMessages, ...turn2PrivateRes.messages],
+      }),
+    ).toBe("__end__");
+
+    // Turn 3: User answers Access control ("only admin role") -> proceeds to build with Auth Protection checklist
+    const turn3Messages = [
+      ...turn2PrivateMessages,
+      turn2PrivateRes.messages[0]!,
+      new HumanMessage("only admin role"),
+    ];
+    const turn3Intent = await nodes.intentIdentifier(
+      { ...baseAppState, messages: turn3Messages },
+      {},
+    );
+    expect(turn3Intent.directCanvasEdit).toBe(true);
+    const turn3Res = await nodes.canvasAgent(
+      { ...baseAppState, ...turn3Intent, messages: turn3Messages },
+      {},
+    );
+    expect(toolBindingCount).toBe(1);
+    expect(capturedPrompts[capturedPrompts.length - 1]).toContain("MANDATORY AUTH PROTECTION CHECKLIST");
+    expect(capturedPrompts[capturedPrompts.length - 1]).toContain('accessType: "role-gated"');
+    expect((turn3Res.messages[0] as AIMessage).tool_calls?.[0]?.name).toBe("upsert_web_page");
+
+    // Saying "add a private settings webpage" directly skips Q1 and asks Access control immediately
+    const directPrivateAnalysis = analyzeWebPageAdditionConversation([
+      new HumanMessage("add a private settings webpage"),
+    ]);
+    expect(directPrivateAnalysis.status).toBe("needs_access_control");
+
+    // Adding an action on an existing page is NOT flagged as adding a new webpage
+    expect(
+      analyzeWebPageAdditionConversation([
+        new HumanMessage("yes please add an action on the page to invoke the create conversation"),
+      ]).status,
+    ).toBe("not_applicable");
+
+    // Replying "yes, private" when plan.status === "proposed" does NOT hijack as plan approval
+    const proposedApprovalGuard = await nodes.intentIdentifier(
+      makeTestState({
+        ...baseAppState,
+        implementationPlan: { content: "## App", status: "proposed" },
+        messages: [...turn1Messages, turn1Res.messages[0]!, new HumanMessage("yes, private")],
+      }),
+      {},
+    );
+    expect(proposedApprovalGuard.planDecision).toBe("not_applicable");
+    expect(proposedApprovalGuard.directCanvasEdit).toBe(true);
+    expect(routerSpy).not.toHaveBeenCalled();
+
+    // Direct-edit audit filter surfaces auth/zone warnings when editing webpages, hides them for unrelated backend edits
+    const sampleWarnings = [
+      'WebApp "app_1" has protected zones but no connected `auth` node (`auth-out` -> `auth-in`).',
+      'Protected WebPage "page_1" (/settings) is wired to public zone "public"; wire it to a protected zone handle instead.',
+      'Service node "svc_1" (webApp) is a misconfigured WebApp.',
+    ];
+    expect(
+      filterAuditWarningsForDirectEdit(sampleWarnings, { isWebPageOrAuthEdit: false }),
+    ).toEqual(['Service node "svc_1" (webApp) is a misconfigured WebApp.']);
+    expect(
+      filterAuditWarningsForDirectEdit(sampleWarnings, { isWebPageOrAuthEdit: true }),
+    ).toHaveLength(3);
   });
 });

@@ -1,0 +1,399 @@
+import { BaseMessage } from "@langchain/core/messages";
+import { hasLiveCanvasState } from "../prompts";
+
+export type WebpageAccessType =
+  | "public"
+  | "private"
+  | "role-gated"
+  | "org-gated"
+  | "payment-gated";
+
+export type WebPageAdditionAnalysis =
+  | { status: "not_applicable" }
+  | { status: "needs_visibility"; pageHint: string }
+  | { status: "needs_access_control"; pageHint: string }
+  | {
+      status: "ready";
+      visibility: "public" | "private";
+      suggestedAccessType: WebpageAccessType;
+      accessControlSummary: string;
+      pageHint: string;
+    };
+
+const PLAN_OR_WORKFLOW_TERM_RE =
+  /\b(design\s*plan|design\s*spec|architecture\s*(?:plan|design|spec)|requirements?|discovery|revise\s+(?:the\s+)?(?:design|plan|spec)|from\s+scratch|entire\s+(?:app|system)|whole\s+(?:app|system))\b/i;
+
+const WORKFLOW_COMMAND_RE =
+  /^(?:Confirmed Design Input:|Confirmed Design Spec:|Approved Design Spec:|Approve (?:design|Schema|Nodes)|Execute Stage [123]:|Propose the |Revise current stage:)/i;
+
+const CREATE_WEB_APP_RE =
+  /\b(?:add|create|make|build|spin\s*up|set\s*up)\b(?:\s+[^\s,;.!?]+){0,4}\s+(?:web\s*app|webapp|web\s*application)s?\b/i;
+
+const PAGE_SUBELEMENT_ON_PAGE_RE =
+  /\b(?:page\s*section|section|ui\s*action|action|event|handler|button|form|field|state|hook|api\s*call|endpoint|component|widget|table|modal|card)\b[\s\S]{0,45}\b(?:on|to|in|for|inside)\s+(?:the\s+|this\s+|that\s+|a\s+)?(?:[^\s,;.!?]+\s+){0,4}(?:web\s*page|webpage|page|route)s?\b/i;
+
+const NON_PAGE_COMPONENT_GAP_RE =
+  /\b(?:add|create|insert|put|make|build|need|want)\b(?:\s+[^\s,;.!?]+){0,4}\s+(?:server|service|microservice|endpoint|database|db|table|entity|redis|cache|kafka|topic|broker|queue|storage|bucket|auth|payments?|email|webhook|transformer|state\s*store|hook|page\s*section|section|ui\s*action|action|event|handler|button|form)\b/i;
+
+const ADD_WEBPAGE_RE =
+  /\b(?:add|create|insert|put|make|build|need|want)\b(?:\s+[^\s,;.!?]+){0,6}\s+(?:web\s*page|webpage|page|route)s?\b(?![\s-]*(?:section|action|ref|proxy))/i;
+
+const PUBLIC_SIGNAL_RE =
+  /\b(?:public|unauthenticated|unsecured|open\s+to\s+(?:everyone|all|anyone)|no\s+(?:auth|login)|without\s+(?:auth|login|signing\s+in))\b/i;
+
+const PRIVATE_SIGNAL_RE =
+  /\b(?:private|protected|authenticated|logged[\s-]?in|signed[\s-]?in|auth(?:entication)?\s+(?:required|protected|gated)|requires?\s+(?:auth|login)|role[\s-]?gated|org[\s-]?gated|payment[\s-]?gated|paid[\s-]?only|subscribers?\s+only|admin[\s-]?only|members?\s+only|only\s+(?:logged|signed|authenticated|admin|admins|owner|owners|member|members|paid|pro))\b/i;
+
+const ROLE_GATED_RE =
+  /\b(?:role[\s-]?gated|rbac|role[\s-]?based|specific\s+roles?|only\s+(?:admin|admins|moderator|moderators|editor|editors|staff|manager|managers|superadmin)s?|(?:admin|moderator|editor|staff|manager)\s+(?:role|roles|only)|roles?\s*:\s*\w+|allowedRoles)\b/i;
+
+const ORG_GATED_RE =
+  /\b(?:org[\s-]?gated|org(?:anization)?\s+(?:members?|roles?|only)|multi[\s-]?tenant|tenant\s+members?|(?:org\s+)?(?:owner|owners|member|members)\s+(?:only|role|roles)|allowedOrgRoles)\b/i;
+
+const PAYMENT_GATED_RE =
+  /\b(?:payment[\s-]?gated|paid\s+(?:users?|subscribers?|members?|plan|plans|tier|tiers|only)|subscription[\s-]?(?:gated|only|required)|(?:pro|enterprise|premium|plus|starter|team)\s+(?:plan|tier|subscribers?|only)|subscribers?\s+only|requiredPlans)\b/i;
+
+const ANY_AUTHENTICATED_USER_RE =
+  /\b(?:any\s+(?:authenticated|signed[\s-]?in|logged[\s-]?in|registered)\s+users?|all\s+(?:authenticated|signed[\s-]?in|logged[\s-]?in|registered)\s+users?|anyone\s+(?:signed|logged)\s+in|every\s+(?:authenticated|signed[\s-]?in|logged[\s-]?in)\s+user|just\s+(?:login|auth|authenticated|signed[\s-]?in)|basic\s+auth|standard\s+(?:auth|private)|no\s+(?:extra\s+)?roles?|no\s+rbac)\b/i;
+
+const SHORT_ANY_USER_ANSWER_RE =
+  /^(?:any\s+user|all\s+users|anyone|every\s+user|just\s+auth|standard|default|normal\s+users?|logged[\s-]?in\s+users?|signed[\s-]?in\s+users?|authenticated\s+users?)[!.\s]*$/i;
+
+const BARE_PRIVATE_ONLY_RE =
+  /^(?:yes|ok|okay|sure|yeah|yup|private|protected|private\s+page|make\s+it\s+private|keep\s+it\s+private)[!.\s]*$/i;
+
+const CANCEL_OR_PIVOT_RE =
+  /^(?:cancel|nevermind|never\s*mind|forget\s+it|stop|skip\s+that|no\s+thanks)[!.\s]*$/i;
+
+function messageText(msg: BaseMessage | undefined): string {
+  if (!msg) return "";
+  return (
+    typeof msg.content === "string"
+      ? msg.content
+      : JSON.stringify(msg.content ?? "")
+  ).trim();
+}
+
+function hasCardMarker(text: string): boolean {
+  return /<!--\s*(?:DISCOVERY_CARD|DESIGN_SPEC_CARD|STAGE_APPROVAL_CARD)\s*-->/i.test(
+    text,
+  );
+}
+
+/**
+ * Returns true when the user is asking to add/create a new webpage/route
+ * (as opposed to adding an action/section on an existing page, creating a full
+ * web app, or asking for a design plan / requirements discovery).
+ */
+export function isAddWebPageRequest(userText: string): boolean {
+  const trimmed = userText.trim();
+  if (!trimmed) return false;
+  if (WORKFLOW_COMMAND_RE.test(trimmed)) return false;
+  if (PLAN_OR_WORKFLOW_TERM_RE.test(trimmed)) return false;
+  if (CREATE_WEB_APP_RE.test(trimmed)) return false;
+  if (PAGE_SUBELEMENT_ON_PAGE_RE.test(trimmed)) return false;
+  if (NON_PAGE_COMPONENT_GAP_RE.test(trimmed)) return false;
+  return ADD_WEBPAGE_RE.test(trimmed);
+}
+
+export function isWebPageVisibilityQuestion(aiText: string): boolean {
+  const trimmed = aiText.trim();
+  if (!trimmed || hasCardMarker(trimmed) || !trimmed.includes("?")) return false;
+  const hasPublicAndPrivate =
+    /\bpublic\b[\s\S]{0,80}\bprivate\b|\bprivate\b[\s\S]{0,80}\bpublic\b/i.test(
+      trimmed,
+    );
+  const mentionsPage = /\b(?:web\s*page|webpage|page|route)\b/i.test(trimmed);
+  return hasPublicAndPrivate && mentionsPage;
+}
+
+export function isWebPageAccessControlQuestion(aiText: string): boolean {
+  const trimmed = aiText.trim();
+  if (!trimmed || hasCardMarker(trimmed) || !trimmed.includes("?")) return false;
+  const mentionsAccessControl =
+    /\b(?:access\s*control|who\s+(?:should|can)\s+(?:access|view)|role[\s-]?gated|org[\s-]?gated|payment[\s-]?gated|allowed\s+roles?|any\s+signed[\s-]?in\s+user)\b/i.test(
+      trimmed,
+    );
+  const mentionsPageOrPrivate =
+    /\b(?:web\s*page|webpage|page|route|private)\b/i.test(trimmed);
+  return mentionsAccessControl && mentionsPageOrPrivate;
+}
+
+export function isWebPageAccessClarificationPrompt(aiText: string): boolean {
+  return (
+    isWebPageVisibilityQuestion(aiText) ||
+    isWebPageAccessControlQuestion(aiText)
+  );
+}
+
+export function isWebPageClarificationFollowUp(
+  latestUserText: string,
+  prevAiText: string,
+): boolean {
+  const trimmed = latestUserText.trim();
+  if (!trimmed || !prevAiText.trim()) return false;
+  if (!isWebPageAccessClarificationPrompt(prevAiText)) return false;
+  if (WORKFLOW_COMMAND_RE.test(trimmed)) return false;
+  if (PLAN_OR_WORKFLOW_TERM_RE.test(trimmed)) return false;
+  if (CANCEL_OR_PIVOT_RE.test(trimmed)) return false;
+  if (NON_PAGE_COMPONENT_GAP_RE.test(trimmed)) return false;
+  if (
+    /^(?:hi|hello|hey|thanks?|thank\s+you|thx)[!.\s]*$/i.test(trimmed)
+  ) {
+    return false;
+  }
+  const looksLikeUnrelatedQuestion =
+    trimmed.includes("?") &&
+    /\b(?:what|why|how|list|show|explain)\b/i.test(trimmed) &&
+    !PUBLIC_SIGNAL_RE.test(trimmed) &&
+    !PRIVATE_SIGNAL_RE.test(trimmed) &&
+    !ROLE_GATED_RE.test(trimmed) &&
+    !ORG_GATED_RE.test(trimmed) &&
+    !PAYMENT_GATED_RE.test(trimmed);
+  return !looksLikeUnrelatedQuestion;
+}
+
+function resolveAccessControlFromText(
+  combinedText: string,
+  latestText: string,
+  prevAiAskedAccessControl: boolean,
+): {
+  specified: boolean;
+  suggestedAccessType: WebpageAccessType;
+  summary: string;
+} {
+  if (ROLE_GATED_RE.test(combinedText)) {
+    return {
+      specified: true,
+      suggestedAccessType: "role-gated",
+      summary: combinedText,
+    };
+  }
+  if (ORG_GATED_RE.test(combinedText)) {
+    return {
+      specified: true,
+      suggestedAccessType: "org-gated",
+      summary: combinedText,
+    };
+  }
+  if (PAYMENT_GATED_RE.test(combinedText)) {
+    return {
+      specified: true,
+      suggestedAccessType: "payment-gated",
+      summary: combinedText,
+    };
+  }
+  if (ANY_AUTHENTICATED_USER_RE.test(combinedText)) {
+    return {
+      specified: true,
+      suggestedAccessType: "private",
+      summary: "Any signed-in/authenticated user",
+    };
+  }
+  if (prevAiAskedAccessControl) {
+    const cleanLatest = latestText.trim();
+    if (SHORT_ANY_USER_ANSWER_RE.test(cleanLatest)) {
+      return {
+        specified: true,
+        suggestedAccessType: "private",
+        summary: cleanLatest,
+      };
+    }
+    if (/\b(?:admin|admins|moderator|editor|staff|manager)s?\b/i.test(cleanLatest)) {
+      return {
+        specified: true,
+        suggestedAccessType: "role-gated",
+        summary: cleanLatest,
+      };
+    }
+    if (/\b(?:org|organization|owner|member|tenant)s?\b/i.test(cleanLatest)) {
+      return {
+        specified: true,
+        suggestedAccessType: "org-gated",
+        summary: cleanLatest,
+      };
+    }
+    if (/\b(?:pro|paid|plan|subscription|subscriber|enterprise|tier)\b/i.test(cleanLatest)) {
+      return {
+        specified: true,
+        suggestedAccessType: "payment-gated",
+        summary: cleanLatest,
+      };
+    }
+    if (!BARE_PRIVATE_ONLY_RE.test(cleanLatest) && cleanLatest.length >= 3) {
+      return {
+        specified: true,
+        suggestedAccessType: "private",
+        summary: cleanLatest,
+      };
+    }
+  }
+  return {
+    specified: false,
+    suggestedAccessType: "private",
+    summary: "",
+  };
+}
+
+/**
+ * Analyzes the current webpage-addition conversation turns to determine whether
+ * the assistant must still ask (1) public vs private, or (2) access control for
+ * a private page, or (3) has enough answers to build the webpage.
+ */
+export function analyzeWebPageAdditionConversation(
+  messages: BaseMessage[],
+): WebPageAdditionAnalysis {
+  let latestHumanIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.type === "human") {
+      latestHumanIdx = i;
+      break;
+    }
+  }
+  if (latestHumanIdx === -1) return { status: "not_applicable" };
+
+  const latestText = messageText(messages[latestHumanIdx]);
+  let prevAiIdx = -1;
+  for (let i = latestHumanIdx - 1; i >= 0; i--) {
+    if (messages[i]?.type === "ai") {
+      prevAiIdx = i;
+      break;
+    }
+  }
+  const prevAiText = prevAiIdx >= 0 ? messageText(messages[prevAiIdx]) : "";
+
+  const isDirectAdd = isAddWebPageRequest(latestText);
+  const isFollowUp =
+    !isDirectAdd && isWebPageClarificationFollowUp(latestText, prevAiText);
+
+  if (!isDirectAdd && !isFollowUp) {
+    return { status: "not_applicable" };
+  }
+
+  // Collect the active webpage-addition exchange turns backwards
+  const exchangeHumanTexts: string[] = [latestText];
+  if (isFollowUp) {
+    let cursor = prevAiIdx - 1;
+    let steps = 0;
+    while (cursor >= 0 && steps < 6) {
+      const msg = messages[cursor];
+      if (!msg) break;
+      if (msg.type === "human") {
+        const text = messageText(msg);
+        exchangeHumanTexts.unshift(text);
+        if (isAddWebPageRequest(text)) {
+          break;
+        }
+        let priorAiText = "";
+        for (let j = cursor - 1; j >= 0; j--) {
+          if (messages[j]?.type === "ai") {
+            priorAiText = messageText(messages[j]);
+            break;
+          }
+        }
+        if (!isWebPageAccessClarificationPrompt(priorAiText)) {
+          break;
+        }
+      }
+      cursor -= 1;
+      steps += 1;
+    }
+  }
+
+  const combinedUserText = exchangeHumanTexts.join("\n");
+  const pageHint = exchangeHumanTexts[0] || latestText;
+
+  // Determine public vs private visibility (latest explicit answer wins on follow-up)
+  let visibility: "public" | "private" | "unknown" = "unknown";
+  if (isFollowUp && PUBLIC_SIGNAL_RE.test(latestText) && !PRIVATE_SIGNAL_RE.test(latestText)) {
+    visibility = "public";
+  } else if (
+    isFollowUp &&
+    PRIVATE_SIGNAL_RE.test(latestText) &&
+    !PUBLIC_SIGNAL_RE.test(latestText)
+  ) {
+    visibility = "private";
+  } else if (PRIVATE_SIGNAL_RE.test(combinedUserText)) {
+    visibility = "private";
+  } else if (PUBLIC_SIGNAL_RE.test(combinedUserText)) {
+    visibility = "public";
+  }
+
+  if (visibility === "unknown") {
+    return { status: "needs_visibility", pageHint };
+  }
+
+  if (visibility === "public") {
+    return {
+      status: "ready",
+      visibility: "public",
+      suggestedAccessType: "public",
+      accessControlSummary: "Public (no authentication required)",
+      pageHint,
+    };
+  }
+
+  const prevAiAskedAccessControl = isWebPageAccessControlQuestion(prevAiText);
+  const accessControl = resolveAccessControlFromText(
+    combinedUserText,
+    latestText,
+    prevAiAskedAccessControl,
+  );
+
+  if (!accessControl.specified) {
+    return { status: "needs_access_control", pageHint };
+  }
+
+  return {
+    status: "ready",
+    visibility: "private",
+    suggestedAccessType: accessControl.suggestedAccessType,
+    accessControlSummary: accessControl.summary,
+    pageHint,
+  };
+}
+
+export function buildWebPageClarificationPrompt(params: {
+  analysis: Extract<
+    WebPageAdditionAnalysis,
+    { status: "needs_visibility" | "needs_access_control" }
+  >;
+  canvasStateContext?: string;
+}): string {
+  const { analysis, canvasStateContext } = params;
+  const hasCanvas = hasLiveCanvasState(canvasStateContext);
+  const canvasSummary = hasCanvas
+    ? `\n\nLive Canvas State:\n${canvasStateContext!.trim().slice(0, 2500)}`
+    : "\n\nLive Canvas State: Canvas is currently empty.";
+
+  if (analysis.status === "needs_visibility") {
+    return `You are a concise Dezign2App system architecture assistant.
+The user asked to add a webpage ("${analysis.pageHint}"), and has NOT yet specified whether the webpage should be **public** or **private**.
+Do NOT claim any nodes were created yet.
+Ask the user in 2-3 short lines:
+1. Whether this webpage should be **public** (accessible to anyone without signing in) or **private** (protected by authentication).
+2. If they haven't specified the page name/route (e.g. \`/settings\`) or main purpose yet, briefly invite them to share that too.
+
+Reply in plain markdown text only (must include the words \`public\`, \`private\`, \`webpage\`, and a \`?\`).${canvasSummary}`;
+  }
+
+  const hasAuthOnCanvas = Boolean(
+    canvasStateContext && /type:\s*`?auth`?/i.test(canvasStateContext),
+  );
+  const authNote = hasAuthOnCanvas
+    ? "An AuthNode is already present on the canvas — mention any existing RBAC roles, organizations, or payment plans visible in Live Canvas State if relevant."
+    : "Note briefly that NO AuthNode / auth protection is configured on the canvas yet, so choosing a private page will also set up BetterAuth v1.6 protection (and ask if they have preferred sign-in/guard preferences like `middleware` vs `server-guard`, or if defaults are fine).";
+
+  return `You are a concise Dezign2App system architecture assistant.
+The user wants to add a **private** webpage ("${analysis.pageHint}"), and now you MUST ask the **Access control** question before creating anything.
+Do NOT claim any nodes were created yet.
+Ask clearly:
+1. **Access control**: Who should be able to access this private webpage?
+   - **Any signed-in user** (\`private\`)
+   - **Specific user roles / RBAC** (\`role-gated\` — ask which roles, e.g. \`admin\`, \`editor\`)
+   - **Organization / multi-tenant roles** (\`org-gated\` — ask which org roles, e.g. \`owner\`, \`admin\`, \`member\`)
+   - **Paid subscription plan** (\`payment-gated\` — ask which plan(s), e.g. \`pro\`, \`enterprise\`)
+2. ${authNote}
+
+Reply in plain markdown text only (must include the phrase \`access control\` and a \`?\`).${canvasSummary}`;
+}

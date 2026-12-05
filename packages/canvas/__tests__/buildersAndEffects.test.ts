@@ -50,6 +50,7 @@ import {
   getSectionStateInHandle,
   getStateStoreFieldOutHandle,
   getWebPageActionOutHandle,
+  WEB_PAGE_IN_HANDLE,
   validateEmailAddressInput,
   hookNodeDataSchema,
   hookRefDataSchema,
@@ -1046,5 +1047,38 @@ describe("@workspace/canvas builders & effects", () => {
     const memoryResult = ensureCanonicalLangGraphSchemaInMarkdown(memoryPlan);
     expect(memoryResult.checkpointer).toBe("memory");
     expect(memoryResult.addedTables).toEqual([]);
+  });
+
+  it("preserves granular role-gated, org-gated, and payment-gated accessType when wiring WebApp protected zones to WebPages", () => {
+    const appData = buildWebAppData({
+      label: "Portal",
+      zones: [
+        { id: "public", name: "Public", handleId: "public-in", accessType: "public" },
+        { id: "roles", name: "Roles", handleId: "roles-in", accessType: "protected" },
+      ],
+      existingNodes: [],
+    });
+    const rolePageData = buildWebPageData({
+      label: "Admin",
+      route: "/admin",
+      zoneId: "roles",
+      accessType: "role-gated",
+      allowedRoles: ["admin"],
+    });
+    const appNode = { id: "app-1", type: "webApp", position: { x: 0, y: 0 }, data: appData };
+    const rolePageNode = { id: "page-admin", type: "webPage", position: { x: 300, y: 0 }, data: rolePageData };
+
+    const effect = resolveConnectionSideEffects({
+      nodes: [appNode, rolePageNode],
+      edges: [],
+      sourceNode: appNode,
+      targetNode: rolePageNode,
+      sourceHandle: "roles-in",
+      targetHandle: WEB_PAGE_IN_HANDLE,
+    });
+    expect(effect.valid).toBe(true);
+    expect(effect.nodePatches[0]?.dataPatch.accessType).toBe("role-gated");
+    expect(effect.nodePatches[0]?.dataPatch.requireAuth).toBe(true);
+    expect(effect.nodePatches[0]?.dataPatch.useZoneDefault).toBe(false);
   });
 });

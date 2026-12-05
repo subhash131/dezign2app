@@ -14,6 +14,10 @@ import {
   hasLiveCanvasState,
 } from "../../prompts";
 import { invokeTextOnlyLLM, sanitizeMessages } from "../utils";
+import {
+  isAddWebPageRequest,
+  isWebPageClarificationFollowUp,
+} from "../webpageClarification";
 
 async function persistPendingRequirements(
   state: typeof GraphAnnotation.State,
@@ -73,6 +77,18 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     const existing = state.requirements ?? DEFAULT_REQUIREMENTS;
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     const hasPriorAssistantTurns = state.messages.some((m) => m.type === "ai");
+    const isCanvasEmpty = !hasLiveCanvasState(state.canvasStateContext);
+
+    const prevAiMsg = [...state.messages]
+      .slice(0, -1)
+      .reverse()
+      .find((m) => m.type === "ai");
+    const prevAiText = prevAiMsg
+      ? (typeof prevAiMsg.content === "string"
+          ? prevAiMsg.content
+          : JSON.stringify(prevAiMsg.content ?? "")
+        ).trim()
+      : "";
 
     const userText = (
       typeof lastMessage.content === "string"
@@ -104,11 +120,22 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       plan.status === "proposed" ||
       plan.status === "schema_built" ||
       plan.status === "nodes_built";
-    const matchesDirectEditPattern = isDirectCanvasComponentEditRequest(userText);
+    const isWebPageClarificationReply = isWebPageClarificationFollowUp(
+      userText,
+      prevAiText,
+    );
+    const isAddWebPageEdit =
+      isAddWebPageRequest(userText) &&
+      (existing.status === "confirmed" || isCanvasEmpty || hasPriorAssistantTurns);
+    const matchesDirectEditPattern =
+      isDirectCanvasComponentEditRequest(userText) ||
+      isAddWebPageEdit ||
+      isWebPageClarificationReply;
     const isExplicitApproval =
       isConfirmedDesignSpecSubmission ||
       isStageExecutionCommand ||
       (!matchesDirectEditPattern &&
+        !isWebPageClarificationReply &&
         /^(approve|approved|looks good|lgtm|proceed|go ahead|yes|ok|okay|start build|build it)\b/i.test(
           firstLine,
         ) &&
@@ -231,7 +258,6 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     const hasPriorAssistantQuestions = state.messages.some(
       (m) => m.type === "ai" && typeof m.content === "string" && m.content.includes("?"),
     );
-    const isCanvasEmpty = !hasLiveCanvasState(state.canvasStateContext);
     const isPostDesignCanvasEdit =
       intent === "EDIT_SYSTEM" &&
       !affectsRequirements &&

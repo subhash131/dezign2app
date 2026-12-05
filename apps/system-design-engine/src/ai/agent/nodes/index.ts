@@ -8,7 +8,11 @@ import { createRequirementsNodes } from "./requirements";
 import { createToolExecutorNode } from "./tools";
 import { createVerifyNode } from "./verify";
 
-export { auditCanvasInvariants } from "./audit";
+export {
+  auditCanvasInvariants,
+  filterAuditWarningsForDirectEdit,
+  isWebPageOrAuthToolBatch,
+} from "./audit";
 export { createCanvasBuilderNodes } from "./canvasBuilders";
 export { createChatNode } from "./chat";
 export { createIntentIdentifierNode } from "./intent";

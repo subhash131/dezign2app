@@ -477,12 +477,22 @@ export function resolveConnectionSideEffects({
       }
     }
 
-    const accessType = matchedZone?.accessType === "protected" ? "private" : "public";
+    const existingAccess = targetNode.data?.accessType as string | undefined;
+    const isGranularProtected =
+      existingAccess === "role-gated" ||
+      existingAccess === "org-gated" ||
+      existingAccess === "payment-gated";
+    const accessType =
+      matchedZone?.accessType === "protected"
+        ? isGranularProtected
+          ? existingAccess
+          : "private"
+        : "public";
     nodePatches.push({
       nodeId: targetNode.id,
       dataPatch: {
         zoneId: matchedZone?.id || "public",
-        useZoneDefault: true,
+        useZoneDefault: accessType === "public" || !isGranularProtected,
         accessType,
         requireAuth: accessType !== "public",
         ...(sourceNode.data?.authNodeId ? { authNodeId: sourceNode.data.authNodeId } : {}),

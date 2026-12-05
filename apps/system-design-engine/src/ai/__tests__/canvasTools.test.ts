@@ -1606,4 +1606,203 @@ describe("system-design-engine modern canvas AI tools", () => {
       "createConversation",
     ]);
   });
+
+  it("enforces auth protection and zone/RBAC/Org/Payments prerequisites in upsert_web_page", async () => {
+    // Public-only WebApp with no AuthNode
+    const appRes = parseToolResult(
+      await upsertWebAppTool.invoke(
+        {
+          label: "Marketing Portal",
+          zones: [{ id: "public", name: "Public", accessType: "public" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(appRes.ok).toBe(true);
+    const webAppId = String(appRes.nodeId);
+
+    // Adding a private page without AuthNode fails with auth_protection_missing
+    const noAuthPrivateRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          label: "Settings",
+          route: "/settings",
+          accessType: "private",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(noAuthPrivateRes.ok).toBe(false);
+    expect(noAuthPrivateRes.error).toBe("auth_protection_missing");
+
+    // Adding a public page succeeds cleanly
+    const publicRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          label: "About",
+          route: "/about",
+          accessType: "public",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(publicRes.ok).toBe(true);
+    expect(publicRes.accessType).toBe("public");
+
+    // Configure AuthNode with empty RBAC roles and Org disabled first
+    const authRes = parseToolResult(
+      await upsertAuthNodeTool.invoke(
+        { label: "BetterAuth", rbac: { roles: [] }, autoProvisionAuthTables: false },
+        RUN_CONFIG,
+      ),
+    );
+    expect(authRes.ok).toBe(true);
+    const authId = String(authRes.nodeId);
+
+    // Private page on a WebApp that has NO protected zone fails with protected_zone_missing
+    const noZonePrivateRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          label: "Settings",
+          route: "/settings",
+          accessType: "private",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(noZonePrivateRes.ok).toBe(false);
+    expect(noZonePrivateRes.error).toBe("protected_zone_missing");
+
+    // Add a protected zone
+    const zoneRes = parseToolResult(
+      await manageWebAppZoneTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          zoneId: "private",
+          name: "Protected Routes",
+          accessType: "protected",
+          protectionMode: "middleware",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(zoneRes.ok).toBe(true);
+
+    // Role-gated page fails when AuthNode has no rbac.roles configured
+    const noRbacRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          label: "Admin",
+          route: "/admin",
+          accessType: "role-gated",
+          allowedRoles: ["admin"],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(noRbacRes.ok).toBe(false);
+    expect(noRbacRes.error).toBe("rbac_not_configured");
+
+    // Org-gated page fails when AuthNode has organization disabled
+    const noOrgRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          label: "Team",
+          route: "/team",
+          accessType: "org-gated",
+          allowedOrgRoles: ["owner", "admin"],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(noOrgRes.ok).toBe(false);
+    expect(noOrgRes.error).toBe("org_not_configured");
+
+    // Payment-gated page fails when no PaymentsNode is configured
+    const noPayRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          label: "Pro",
+          route: "/pro",
+          accessType: "payment-gated",
+          requiredPlans: ["pro"],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(noPayRes.ok).toBe(false);
+    expect(noPayRes.error).toBe("payments_not_configured");
+
+    // Enable RBAC on AuthNode, then role-gated without allowedRoles fails, and with allowedRoles succeeds
+    await upsertAuthNodeTool.invoke(
+      {
+        nodeId: authId,
+        rbac: { roles: ["user", "admin"], defaultRole: "user", adminRoles: ["admin"] },
+        autoProvisionAuthTables: false,
+      },
+      RUN_CONFIG,
+    );
+
+    const missingRolesRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          label: "Admin",
+          route: "/admin",
+          accessType: "role-gated",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(missingRolesRes.ok).toBe(false);
+    expect(missingRolesRes.error).toBe("allowed_roles_missing");
+
+    const adminRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          label: "Admin",
+          route: "/admin",
+          accessType: "role-gated",
+          allowedRoles: ["admin"],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(adminRes.ok).toBe(true);
+    expect(adminRes.accessType).toBe("role-gated");
+    expect(adminRes.zoneId).toBe("private");
+    const savedAdmin = mockStore.nodes.get(String(adminRes.nodeId))?.data as {
+      accessType?: string;
+      requireAuth?: boolean;
+      allowedRoles?: string[];
+      authNodeId?: string;
+    };
+    expect(savedAdmin.accessType).toBe("role-gated");
+    expect(savedAdmin.requireAuth).toBe(true);
+    expect(savedAdmin.allowedRoles).toEqual(["admin"]);
+    expect(savedAdmin.authNodeId).toBe(authId);
+
+    // Explicitly wiring a private page into public zone is rejected
+    const mismatchRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          zoneId: "public",
+          label: "Secret",
+          route: "/secret",
+          accessType: "private",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(mismatchRes.ok).toBe(false);
+    expect(mismatchRes.error).toBe("zone_access_mismatch");
+  });
 });

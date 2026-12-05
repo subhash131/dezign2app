@@ -30,7 +30,12 @@ import {
   sanitizeMessages,
   sliceCurrentTurnMessages,
 } from "../utils";
-import { auditCanvasInvariants } from "./audit";
+import {
+  auditCanvasInvariants,
+  filterAuditWarningsForDirectEdit,
+  isWebPageOrAuthToolBatch,
+} from "./audit";
+import { analyzeWebPageAdditionConversation } from "../webpageClarification";
 
 export function createReflectNode(llm: SupportedChatModel) {
   if (!llm.bindTools) {
@@ -64,17 +69,20 @@ export function createReflectNode(llm: SupportedChatModel) {
       snapshot = await fetchCanvasElements(convex, state.projectId);
     }
 
+    const recentToolNames = recentToolMsgs
+      .map((m) => (typeof m.name === "string" ? m.name : ""))
+      .filter(Boolean);
+    const isWebPageOrAuthEdit =
+      isWebPageOrAuthToolBatch(recentToolNames) ||
+      analyzeWebPageAdditionConversation(state.messages).status !== "not_applicable";
+
     const auditWarnings =
       plan.status === "approved"
         ? []
         : state.directCanvasEdit
-          ? auditCanvasInvariants(snapshot).filter(
-              (w) =>
-                w.includes("Service node") ||
-                w.includes("Global transformer") ||
-                w.includes("unmapped `db_operation`") ||
-                w.includes("is missing an edge from"),
-            )
+          ? filterAuditWarningsForDirectEdit(auditCanvasInvariants(snapshot), {
+              isWebPageOrAuthEdit,
+            })
           : plan.status === "schema_approved"
             ? auditCanvasInvariants(snapshot).filter(
                 (w) => !w.includes("is missing an edge from"),
