@@ -353,6 +353,26 @@ export function analyzeWebPageAdditionConversation(
   };
 }
 
+function summarizeCanvasAuthForWebPagePrompt(canvasStateContext?: string): string {
+  if (!hasLiveCanvasState(canvasStateContext)) {
+    return "No existing Auth node on canvas yet.";
+  }
+  const text = canvasStateContext!;
+  const hasAuth = /type:\s*`?auth`?/i.test(text);
+  const hasPayments = /type:\s*`?payments`?/i.test(text);
+  const rbacMatch = text.match(/rbac[^,\n]*roles[=:]\s*\[?([^\]\n]+)/i);
+  const orgMatch = text.match(/organization[^,\n]*enabled[=:]\s*true/i);
+  const parts = [
+    hasAuth
+      ? "An Auth node is already configured on the canvas."
+      : "No Auth node is on the canvas yet (auth protection will be wired if this page is private).",
+  ];
+  if (rbacMatch?.[1]) parts.push(`Existing RBAC roles: ${rbacMatch[1].trim()}`);
+  if (orgMatch) parts.push("Organizations are enabled.");
+  if (hasPayments) parts.push("A Payments node with subscription plans is configured.");
+  return parts.join(" ");
+}
+
 export function buildWebPageClarificationPrompt(params: {
   analysis: Extract<
     WebPageAdditionAnalysis,
@@ -361,39 +381,33 @@ export function buildWebPageClarificationPrompt(params: {
   canvasStateContext?: string;
 }): string {
   const { analysis, canvasStateContext } = params;
-  const hasCanvas = hasLiveCanvasState(canvasStateContext);
-  const canvasSummary = hasCanvas
-    ? `\n\nLive Canvas State:\n${canvasStateContext!.trim().slice(0, 2500)}`
-    : "\n\nLive Canvas State: Canvas is currently empty.";
 
   if (analysis.status === "needs_visibility") {
-    return `You are a concise Dezign2App system architecture assistant.
-The user asked to add a webpage ("${analysis.pageHint}"), and has NOT yet specified whether the webpage should be **public** or **private**.
-Do NOT claim any nodes were created yet.
-Ask the user in 2-3 short lines:
-1. Whether this webpage should be **public** (accessible to anyone without signing in) or **private** (protected by authentication).
-2. If they haven't specified the page name/route (e.g. \`/settings\`) or main purpose yet, briefly invite them to share that too.
+    return `You are a concise Dezign2App assistant helping add ONE specific webpage.
+The user asked to add a webpage ("${analysis.pageHint}"), and has NOT yet specified whether it should be **public** or **private**.
+Do NOT claim any nodes were created yet, and do NOT bring up unrelated system-wide design specs (no scale, database, or full-app checklists).
+Ask in 2-3 short lines:
+1. Should this webpage be **public** (open without signing in) or **private** (requires authentication)?
+2. What are the specific requirements for this page — its route/title (if not stated, e.g. \`/settings\`), what content/UI it should show, and what user **actions** (buttons, forms, API calls) it should support?
 
-Reply in plain markdown text only (must include the words \`public\`, \`private\`, \`webpage\`, and a \`?\`).${canvasSummary}`;
+Reply in plain markdown text only (must include the words \`public\`, \`private\`, \`webpage\`, and a \`?\`).`;
   }
 
-  const hasAuthOnCanvas = Boolean(
-    canvasStateContext && /type:\s*`?auth`?/i.test(canvasStateContext),
-  );
-  const authNote = hasAuthOnCanvas
-    ? "An AuthNode is already present on the canvas — mention any existing RBAC roles, organizations, or payment plans visible in Live Canvas State if relevant."
-    : "Note briefly that NO AuthNode / auth protection is configured on the canvas yet, so choosing a private page will also set up BetterAuth v1.6 protection (and ask if they have preferred sign-in/guard preferences like `middleware` vs `server-guard`, or if defaults are fine).";
+  const authSummary = summarizeCanvasAuthForWebPagePrompt(canvasStateContext);
 
-  return `You are a concise Dezign2App system architecture assistant.
-The user wants to add a **private** webpage ("${analysis.pageHint}"), and now you MUST ask the **Access control** question before creating anything.
-Do NOT claim any nodes were created yet.
-Ask clearly:
+  return `You are a concise Dezign2App assistant helping add ONE specific **private** webpage ("${analysis.pageHint}").
+Before creating anything on the canvas, ask ONLY about this page's **access control**, **requirements**, and **actions**.
+CRITICAL: Do NOT show a full-app setup checklist, do NOT ask about project scale, workload, OAuth providers, or full-app auth configuration, and do NOT claim any nodes were created yet.
+
+Ask clearly and concisely:
 1. **Access control**: Who should be able to access this private webpage?
-   - **Any signed-in user** (\`private\`)
-   - **Specific user roles / RBAC** (\`role-gated\` — ask which roles, e.g. \`admin\`, \`editor\`)
-   - **Organization / multi-tenant roles** (\`org-gated\` — ask which org roles, e.g. \`owner\`, \`admin\`, \`member\`)
-   - **Paid subscription plan** (\`payment-gated\` — ask which plan(s), e.g. \`pro\`, \`enterprise\`)
-2. ${authNote}
+   - **Any signed-in user** (standard authenticated access)
+   - **Specific user roles** (e.g. \`admin\`, \`editor\`)
+   - **Organization members / roles** (e.g. \`owner\`, \`admin\`, \`member\`)
+   - **Paid subscription plan** (e.g. \`pro\`, \`enterprise\`)
+2. **Page requirements & actions**: If not already stated, what route/name should this page have, what sections/data should it display, and what **actions** (forms, buttons, API calls, state updates) should users be able to perform on it?
 
-Reply in plain markdown text only (must include the phrase \`access control\` and a \`?\`).${canvasSummary}`;
+Auth status on canvas: ${authSummary}
+
+Reply in plain markdown text only (must include the phrase \`access control\` and a \`?\`).`;
 }

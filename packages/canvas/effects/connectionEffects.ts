@@ -403,10 +403,20 @@ export function resolveConnectionSideEffects({
         accessType?: string;
         hasLayout?: boolean;
       }> | undefined) || [];
+    const normalizedZoneSourceHandle =
+      effSourceHandle === "zone-public-in"
+        ? "public-in"
+        : effSourceHandle === "zone-private-in"
+          ? "private-in"
+          : effSourceHandle;
     const matchedZone =
       zones.find((z) => z.handleId === effSourceHandle) ||
+      zones.find((z) => z.handleId === normalizedZoneSourceHandle) ||
       zones.find((z) => z.id === (targetNode.data?.zoneId as string | undefined)) ||
       zones[0];
+    if (matchedZone?.handleId) {
+      effSourceHandle = matchedZone.handleId;
+    }
 
     const isLayout =
       Boolean(targetNode.data?.isLayout) ||
@@ -482,8 +492,14 @@ export function resolveConnectionSideEffects({
       existingAccess === "role-gated" ||
       existingAccess === "org-gated" ||
       existingAccess === "payment-gated";
+    const effIsProtectedZone =
+      matchedZone !== undefined
+        ? matchedZone.accessType === "protected"
+        : effSourceHandle !== undefined &&
+          effSourceHandle !== "public-in" &&
+          effSourceHandle !== "zone-public-in";
     const accessType =
-      matchedZone?.accessType === "protected"
+      effIsProtectedZone
         ? isGranularProtected
           ? existingAccess
           : "private"
@@ -491,7 +507,10 @@ export function resolveConnectionSideEffects({
     nodePatches.push({
       nodeId: targetNode.id,
       dataPatch: {
-        zoneId: matchedZone?.id || "public",
+        zoneId:
+          matchedZone?.id ||
+          (targetNode.data?.zoneId as string | undefined) ||
+          (effIsProtectedZone ? "private" : "public"),
         useZoneDefault: accessType === "public" || !isGranularProtected,
         accessType,
         requireAuth: accessType !== "public",

@@ -1928,15 +1928,15 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       const sys = String(msgs[0]?.content ?? "");
       capturedPrompts.push(sys);
 
-      if (sys.includes("NOT yet specified whether the webpage should be **public** or **private**")) {
+      if (sys.includes("NOT yet specified whether it should be **public** or **private**")) {
         return new AIMessageChunk({
-          content: "Should the `/settings` webpage be **public** or **private**?",
+          content: "Should the `/settings` webpage be **public** or **private**? What requirements and actions should it have?",
         });
       }
-      if (sys.includes("MUST ask the **Access control** question")) {
+      if (sys.includes("ask ONLY about this page's **access control**, **requirements**, and **actions**")) {
         return new AIMessageChunk({
           content:
-            "Since `/settings` will be private, what **access control** should apply? (Any signed-in user, specific RBAC roles, organization roles, or a paid subscription plan?)",
+            "Since `/settings` will be private, what **access control** should apply, and what specific requirements and **actions** should this page support?",
         });
       }
       return new AIMessageChunk({
@@ -2035,7 +2035,10 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     );
     expect(toolBindingCount).toBe(0);
     expect(String(turn2PrivateRes.messages[0]?.content).toLowerCase()).toContain("access control");
-    expect(capturedPrompts[capturedPrompts.length - 1]).toContain("NO AuthNode / auth protection is configured");
+    const accessPrompt = capturedPrompts[capturedPrompts.length - 1] ?? "";
+    expect(accessPrompt).toContain("No Auth node is on the canvas yet");
+    expect(accessPrompt).toContain("Page requirements & actions");
+    expect(accessPrompt).not.toMatch(/betterauth[\s\S]*(role-gated|org-gated)/i);
     expect(
       shouldContinue({
         ...baseAppState,

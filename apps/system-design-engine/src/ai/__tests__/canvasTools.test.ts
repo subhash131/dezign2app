@@ -1805,4 +1805,48 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(mismatchRes.ok).toBe(false);
     expect(mismatchRes.error).toBe("zone_access_mismatch");
   });
+
+  it("wires newly added WebPage to exact WebApp zone handleId even for UI zone-private / custom handleIds", async () => {
+    const authRes = parseToolResult(
+      await upsertAuthNodeTool.invoke(
+        { label: "Auth", autoProvisionAuthTables: false },
+        RUN_CONFIG,
+      ),
+    );
+    const uiWebAppId = "99aa3381-4f48-4f85-b421-54d9ce663f3b";
+    mockStore.nodes.set(uiWebAppId, {
+      nodeId: uiWebAppId,
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "Web App",
+        authNodeId: authRes.nodeId,
+        zones: [
+          { id: "zone-public", handleId: "public-in", accessType: "public" },
+          { id: "zone-private", handleId: "private-in", accessType: "protected" },
+        ],
+      },
+    });
+
+    const settingsRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: uiWebAppId,
+          label: "Settings",
+          route: "/settings",
+          accessType: "private",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(settingsRes.ok).toBe(true);
+    expect(settingsRes.zoneId).toBe("zone-private");
+
+    const wiredEdge = Array.from(mockStore.edges.values()).find(
+      (e) => e.source === uiWebAppId && e.target === settingsRes.nodeId,
+    );
+    expect(wiredEdge).toBeDefined();
+    expect(wiredEdge?.sourceHandle).toBe("private-in");
+    expect(wiredEdge?.targetHandle).toBe(WEB_PAGE_IN_HANDLE);
+  });
 });

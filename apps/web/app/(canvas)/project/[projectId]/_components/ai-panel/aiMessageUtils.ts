@@ -197,6 +197,14 @@ export function isDiscoveryPrompt(content: string): boolean {
     normalized.includes("proceed to stage");
   if (looksLikeBlueprint) return false;
 
+  const isSingleWebPageClarification =
+    (normalized.includes("access control") &&
+      (normalized.includes("this private webpage") ||
+        normalized.includes("this private page") ||
+        normalized.includes("this webpage"))) ||
+    normalized.includes("public or private webpage");
+  if (isSingleWebPageClarification) return false;
+
   const hasDiscoverySignals =
     normalized.includes("pages & zones") ||
     normalized.includes("pages & access") ||

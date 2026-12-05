@@ -28,6 +28,7 @@ import {
 import { computeNextTierPosition } from "../layout/tierLayout";
 import {
   convexPatchNodeData,
+  convexRemoveEdge,
   convexUpsertEdge,
   convexUpsertNode,
   fetchCanvasElements,
@@ -572,13 +573,23 @@ export const upsertWebPageTool = tool(
 
     // Connect automatically to WebApp zone if available
     if (effectiveWebAppId) {
-      const zoneHandle = getWebAppZoneHandleId(effectiveZoneId);
-      const alreadyWired = edges.some(
+      const matchedTargetZone = webAppZones.find((z) => z.id === effectiveZoneId);
+      const zoneHandle =
+        matchedTargetZone?.handleId || getWebAppZoneHandleId(effectiveZoneId);
+      const existingWebAppEdges = edges.filter(
         (e) =>
           e.source === effectiveWebAppId &&
           e.target === nodeId &&
           e.targetHandle === WEB_PAGE_IN_HANDLE,
       );
+      const alreadyWired = existingWebAppEdges.some(
+        (e) => e.sourceHandle === zoneHandle,
+      );
+      for (const staleEdge of existingWebAppEdges) {
+        if (staleEdge.sourceHandle !== zoneHandle) {
+          await convexRemoveEdge(convex, projectId, staleEdge.id);
+        }
+      }
       if (!alreadyWired) {
         const wireRes = await applyConnectionWithEffects({
           convex,

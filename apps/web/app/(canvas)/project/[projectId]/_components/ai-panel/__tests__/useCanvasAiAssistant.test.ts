@@ -257,6 +257,16 @@ describe("aiMessageUtils", () => {
     expect(isDiscoveryPrompt(markedDiscovery)).toBe(true);
     expect(isPlanApprovalPrompt(markedDiscovery)).toBe(false);
 
+    // Targeted webpage access-control / visibility questions never trigger the full-app Discovery Card
+    expect(
+      isDiscoveryPrompt(
+        "Access control: Who should be able to access this private webpage? (role-gated, org-gated, BetterAuth protection)",
+      ),
+    ).toBe(false);
+    expect(
+      isDiscoveryPrompt("Is this a public or private webpage?"),
+    ).toBe(false);
+
     const confirmed = `${CONFIRMED_DISCOVERY_MARKER}\nSecurity: Protected\nPages:\n- / | Home | public`;
     expect(isDiscoveryPrompt(confirmed)).toBe(false);
     expect(isConfirmedDiscoveryPrompt(confirmed)).toBe(true);
