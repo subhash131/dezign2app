@@ -257,10 +257,18 @@ function isDbOperationStepUnconfigured(
     return true;
   }
 
-  // 2. create / insert: requires not-null columns (or writable cols if none)
+  // 2. create / insert: requires not-null non-timestamp columns (or writable cols if none)
   if (op.includes("create") || op.includes("insert")) {
+    const isAutoTimestampCol = (name?: string) => {
+      const compact = (name || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      return compact === "createdat" || compact === "updatedat";
+    };
     const requiredCols = columns.filter(
-      (c) => c.isNotNull && !c.isPrimaryKey && Boolean(c.name && c.name.trim()),
+      (c) =>
+        c.isNotNull &&
+        !c.isPrimaryKey &&
+        Boolean(c.name && c.name.trim()) &&
+        !isAutoTimestampCol(c.name),
     );
     if (requiredCols.length > 0) {
       for (const col of requiredCols) {
@@ -277,7 +285,12 @@ function isDbOperationStepUnconfigured(
       }
       return false;
     }
-    const writableCols = columns.filter((c) => !c.isPrimaryKey && Boolean(c.name && c.name.trim()));
+    const writableCols = columns.filter(
+      (c) =>
+        !c.isPrimaryKey &&
+        Boolean(c.name && c.name.trim()) &&
+        !isAutoTimestampCol(c.name),
+    );
     if (writableCols.length > 0 && bindings.length === 0) {
       return true;
     }

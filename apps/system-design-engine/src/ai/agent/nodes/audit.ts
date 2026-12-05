@@ -1,4 +1,12 @@
-import { snapshotToCanvasRecords } from "../../tools";
+import { getEndpointInHandle, getWebPageActionOutHandle } from "@workspace/canvas";
+import {
+  findMatchingServiceEndpointForApiCall,
+  snapshotToCanvasRecords,
+} from "../../tools";
+import {
+  findUnmappedDbOperationArgs,
+  type PipelineStepLike,
+} from "../../tools/dbOperationBindings";
 import { detectWebAppServiceConfusion, fetchCanvasElements } from "../../utils";
 
 interface ParsedZoneInfo {
@@ -47,7 +55,7 @@ function readZonesFromData(raw: unknown): ParsedZoneInfo[] {
 export function auditCanvasInvariants(
   snapshot: Awaited<ReturnType<typeof fetchCanvasElements>>,
 ): string[] {
-  const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+  const { nodes, edges, endpoints } = snapshotToCanvasRecords(snapshot);
   const warnings: string[] = [];
 
   // 1. Check orphaned global transformers connected directly without transformer_ref
@@ -204,6 +212,37 @@ export function auditCanvasInvariants(
         `WebPage "${page.id}" (${page.data?.label || page.data?.route || ""}) is not connected to any WebApp zone handle.`,
       );
     }
+
+    // 3b. Check WebPage action `api_call` steps that target an existing Service endpoint without an edge
+    const sections = Array.isArray(page.data?.sections) ? page.data.sections : [];
+    for (const sec of sections) {
+      if (!isObjectRecord(sec) || !Array.isArray(sec.actions)) continue;
+      for (const act of sec.actions) {
+        if (!isObjectRecord(act) || typeof act.id !== "string" || !Array.isArray(act.actionSteps)) {
+          continue;
+        }
+        const actLabel = typeof act.name === "string" && act.name ? act.name : act.id;
+        for (const step of act.actionSteps) {
+          if (!isObjectRecord(step) || step.type !== "api_call") continue;
+          const matchedEp = findMatchingServiceEndpointForApiCall(step, nodes, endpoints);
+          if (!matchedEp) continue;
+          const expectedSrcHandle = getWebPageActionOutHandle(act.id);
+          const expectedTgtHandle = getEndpointInHandle(matchedEp.id);
+          const hasEdge = edges.some(
+            (e) =>
+              e.source === page.id &&
+              e.target === matchedEp.nodeId &&
+              e.sourceHandle === expectedSrcHandle &&
+              e.targetHandle === expectedTgtHandle,
+          );
+          if (!hasEdge) {
+            warnings.push(
+              `WebPage "${page.id}" action "${actLabel}" (${act.id}) invokes ${matchedEp.type} ${matchedEp.name} on Service "${matchedEp.nodeId}" (\`${matchedEp.id}\`), but is missing an edge from \`${expectedSrcHandle}\` to \`${expectedTgtHandle}\`; call \`connect_graph_nodes\`.`,
+            );
+          }
+        }
+      }
+    }
   }
 
   // 4. Detect backend ServiceNodes mistakenly created as a Next.js WebApp
@@ -223,6 +262,22 @@ export function auditCanvasInvariants(
       warnings.push(
         `Service node "${svc.id}" (${svc.data?.label || "Service"}) is a misconfigured WebApp: ${confusion} Remove it with \`remove_graph_element\` and use \`design_web_app_and_pages\` or \`upsert_web_app\`.`,
       );
+    }
+
+    // 5. Check db_operation steps with missing or unconfigured inputBindings
+    const svcEndpoints = (snapshot.endpoints || []).filter((ep) => ep.nodeId === svc.id);
+    for (const ep of svcEndpoints) {
+      const steps =
+        (ep.pipelineSteps as PipelineStepLike[] | undefined) || [];
+      for (const step of steps) {
+        if (step.enabled === false || step.type !== "db_operation") continue;
+        const missingArgs = findUnmappedDbOperationArgs(step, nodes);
+        if (missingArgs.length > 0) {
+          warnings.push(
+            `Service "${svc.id}" endpoint ${ep.type} ${ep.name} (\`${ep.id}\`) step "${step.name}" has unmapped \`db_operation\` input variables (${missingArgs.join(", ")}); call \`upsert_service_endpoint\` with \`tableNodeId\`, \`operationId\`, and \`inputBindings[]\`.`,
+          );
+        }
+      }
     }
   }
 

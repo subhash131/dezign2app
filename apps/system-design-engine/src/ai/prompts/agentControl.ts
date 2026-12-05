@@ -34,9 +34,10 @@ export function buildIntentIdentifierPrompt(params: {
     existing.status === "confirmed" && plan.status === "none"
       ? `Requirements are already confirmed, and no architecture design plan exists yet.
 If the user asks to generate, propose, or create the design plan / architecture from those confirmed requirements or specs, set "intent": "CREATE_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
-Only set "affectsRequirements": true if the user is starting a brand-new unrelated app idea from scratch or explicitly requesting NEW features/changes not in the confirmed requirements.`
+If the user asks to directly add, edit, remove, or connect specific canvas components (e.g. "add a simple server", "add an endpoint", "add a database"), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
+Only set "affectsRequirements": true if the user is starting a brand-new unrelated app idea from scratch or explicitly requesting NEW app-level requirements/pages.`
       : !hasPriorAssistantTurns
-        ? `This is the FIRST message in a brand-new chat (the assistant has not asked discovery questions or proposed a plan in this chat yet). If the user is asking to design or build an app/system (e.g. "help me build a simple chat app"), set "intent": "CREATE_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable".`
+        ? `This is the FIRST message in a brand-new chat (the assistant has not asked discovery questions or proposed a plan in this chat yet). If the user is asking to design or build an app/system (e.g. "help me build a simple chat app"), set "intent": "CREATE_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable". If they are asking to directly add/modify/remove/connect a specific canvas component (e.g. a server/service, endpoint, table, cache, or edge), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".`
         : existing.status !== "confirmed"
           ? `The assistant is currently gathering requirements and may have just asked clarifying
 questions. Determine "readyForRequirementsSync": true if the user's latest message
@@ -47,9 +48,12 @@ Otherwise false.`
               plan.status === "nodes_built"
             ? `The assistant just proposed an architecture stage (plan, schema, or nodes) and is awaiting approval.
 Determine "planDecision": "approve" if the user accepts it (e.g. "looks good", "proceed",
-"build it"), "revise" if they want changes to the plan, or "not_applicable" if their message
-doesn't address the approval at all.`
-            : `The architecture plan is approved and in stage execution (${plan.status}).
+"build it"), "revise" if they explicitly want changes to the proposed design plan or stage, or "not_applicable" if their message is a pure question or a direct canvas component edit unrelated to approving/revising the plan.`
+            : plan.status === "edges_built"
+              ? `The architecture has already been built onto the live canvas (edges_built).
+If the user asks to add, edit, remove, or connect specific canvas components (e.g. add a server/service, endpoint, database/table, cache, page, or edge), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "planDecision": "not_applicable".
+Only set "affectsRequirements": true if the user explicitly asks to redesign the whole system or start a brand-new architecture plan.`
+              : `The architecture plan is approved and in stage execution (${plan.status}).
 If the user asks to execute the current build stage (Schema, Nodes, or Wiring) based on the approved plan, set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "planDecision": "not_applicable".`;
 
   return `Analyze the user's latest message in the context of the recent conversation and determine the intent.
@@ -58,9 +62,9 @@ Available Intents:
 - EDIT_SYSTEM: The user wants to modify the existing system (add/edit/delete/connect nodes, webApp zones, pages, layouts, auth, state stores, services, endpoints, DBs, Kafka, external APIs, or LangGraph agents).
 - CHAT: The user is ONLY asking a pure question or making a trivial comment that does NOT involve any canvas change whatsoever.
 
-Also determine "affectsRequirements": true only if the message introduces a NEW capability,
-feature, scale target, or constraint that is NOT already covered by the confirmed requirements
-below. Cosmetic/structural canvas edits are always false.
+Also determine "affectsRequirements": true only if the message introduces a NEW app-level capability,
+page, scale target, or constraint that requires updating Discovery/Requirements before planning.
+Direct canvas component additions or structural edits (e.g. adding a server/service, endpoint, database, cache, or edge) MUST set "affectsRequirements": false.
 Answers to clarifying questions or plan-approval replies are also false.
 
 ${gateContext}
@@ -111,6 +115,7 @@ export function buildReflectionPrompt(params: {
   approvedPlanContent?: string;
   auditBlock: string;
   stageClosingInstruction: string;
+  isDirectCanvasEdit?: boolean;
 }): string {
   const {
     hasFailure,
@@ -119,10 +124,26 @@ export function buildReflectionPrompt(params: {
     approvedPlanContent,
     auditBlock,
     stageClosingInstruction,
+    isDirectCanvasEdit,
   } = params;
 
   if (hasFailure) {
     return `Some tool calls returned errors or validation rejections. Inspect the messages below, fix ONLY the failing calls with accurate node IDs and modern handles via \`connect_graph_nodes\` / cluster upsert tools, and do not re-create already succeeded nodes.\n\nRecent tool results:\n${recentToolOutput}\n\nCurrent Canvas State:\n${currentCanvasState}${auditBlock}`;
+  }
+
+  if (isDirectCanvasEdit) {
+    return `Verify the live Canvas State against the user's latest direct edit request (do NOT rebuild unrelated parts of any prior plan and do NOT ask for confirmation).
+If the requested component(s) and their sub-configs are complete — for example:
+- if the user asked to add a server/service for an action like creating a conversation, verify BOTH the \`service\` node (\`upsert_service\`) AND its endpoint(s) (\`upsert_service_endpoint\`) exist;
+- if the user asked to add an action on a page to invoke/call a service endpoint (or connect a page to an endpoint), verify BOTH the \`webPage\` section action with its \`api_call\` step (\`upsert_web_page_section\`, reusing the existing \`secId\` and existing \`endpointId\` — never duplicating an existing \`service\` endpoint or \`webPage\`) AND ONE edge in \`EXISTING CONNECTIONS\` connecting \`webPage\` (\`events-<actId>\`) to \`service\` (\`endpoint-in-<epId>\`) (\`connect_graph_nodes\`) exist —
+respond concisely WITHOUT calling tools.
+If a requested action, endpoint, DB ref, or connection from the user's edit request is still missing, call the exact modern tools now.${auditBlock}
+
+Current Canvas State:
+${currentCanvasState}
+
+Recent tool results:
+${recentToolOutput}`;
   }
 
   return `Verify the live Canvas State against the approved plan for the CURRENT STAGE ONLY.
@@ -162,6 +183,7 @@ export function buildVerificationPrompt(params: {
   currentCanvasState: string;
   recentToolOutput: string;
   auditWarnings: string[];
+  isDirectCanvasEdit?: boolean;
 }): string {
   const {
     latestUserMessage,
@@ -173,14 +195,16 @@ export function buildVerificationPrompt(params: {
     currentCanvasState,
     recentToolOutput,
     auditWarnings,
+    isDirectCanvasEdit,
   } = params;
 
-  const stageExpectation =
-    planStatus === "approved"
+  const stageExpectation = isDirectCanvasEdit
+    ? "INCREMENTAL / EDIT SCOPE: Verify ONLY that the specific canvas additions/changes requested in the user's latest message (e.g. added server/service, endpoint(s), table, WebPage action, or edge connecting a WebPage action to a Service endpoint) are accurately reflected in the live Canvas State without regressions. When the user asks to add an action on a page to invoke an endpoint/capability, verify BOTH that the WebPage section contains the action calling that endpoint AND that ONE edge in `EXISTING CONNECTIONS` connects that WebPage action to the Service endpoint. Do NOT fail for missing full-system components, Auth, WebApp, or unrelated sections of an earlier plan."
+    : planStatus === "approved"
       ? "STAGE 1 SCOPE ONLY (SchemaView & shared Types): Verify that ALL domain/application entity tables needed for every `[Page ...]`, `[Client ...]`, and `[Webhook ...]` functionality in Confirmed Requirements (not just BetterAuth/Creem/LangGraph tables), plus canonical BetterAuth/Creem tables and LangGraph checkpointer tables (if applicable), Redis schemas, and shared Types nodes exist in SchemaView with columns, FK relations, and explicit indexes. Fail if only auth/billing tables were created (or only LangGraph checkpointer tables) when the app has domain features. Do NOT fail for GraphView nodes (WebApp, WebPages, Auth, Services, Edges) yet."
       : planStatus === "schema_approved"
         ? "STAGE 2 SCOPE ONLY (GraphView Nodes): Verify that (1) Auth, Payments, Email, WebApp zones/layouts, and all WebPages from Confirmed Requirements exist, AND interactive non-auth WebPages have `sections` with `actions` (`event` + declarative `actionSteps[]`, `steps > 0`, no raw `custom_code`) and `stateObjects` covering their stated page functionalities; (2) Backend Services expose ALL `METHOD /path` endpoints needed for every page functionality, external client, and inbound webhook (not just `/health`), each with structured `pipelineSteps[]` (e.g. `auth_verify`, `db_operation`, `return_response`, no raw `custom_code`); and (3) every domain entity table in SchemaView has a `db_ref` (plus Redis/Vector/Storage refs, Kafka, External APIs, LangGraph nodes where applicable). Do NOT fail solely for cross-node edges reserved for Stage 3."
-        : planStatus === "nodes_approved" || planStatus === "edges_built"
+        : planStatus === "nodes_approved"
           ? "STAGE 3 & FULL SYSTEM SCOPE (Wiring + End-to-End): Verify that all WebPages, WebPage action -> Service endpoint wires, Service <-> db_ref/Redis/Kafka connections, Auth <-> WebApp connections, and structural invariants are complete and aligned with the user request, requirements, and approved plan."
           : "INCREMENTAL / EDIT SCOPE: Verify that the specific changes requested in the user's latest message are accurately reflected in the live Canvas State without regressions.";
 
@@ -220,6 +244,7 @@ Rules:
 3. Keep "missingItems" specific and actionable (naming exact missing/broken nodes, endpoints, tables, or edges) so a builder agent can fix them.
 4. Write "summary" as concise user-facing markdown summarizing what is verified on the canvas (and what gaps remain if passed is false).
 5. Fail verification ("passed": false) if a backend \`service\` node (ServiceNode) was mistakenly created to represent the frontend Next.js \`webApp\` (e.g. labeled \`webApp\`, on port \`3000\` as Next.js, or describing public/private zones instead of a real \`webApp\` node).
+6. Graph Topology Rule for WebPage -> Service Endpoint: Endpoints live ON \`ServiceNode\`s (\`endpoint-in-<epId>\`). A SINGLE edge from \`webPage\` (\`events-<actId>\`) to \`service\` (\`endpoint-in-<epId>\`) — shown in \`EXISTING CONNECTIONS\` as \`pageId (action: ...) --[connection]--> serviceId (METHOD /path)\` — connects the page action to BOTH the endpoint and the service node. NEVER require a second separate edge to the service node.
 
 Return ONLY valid JSON, no markdown fences, no extra prose:
 {

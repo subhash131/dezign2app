@@ -1090,4 +1090,520 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(patchRes.ok).toBe(false);
     expect(patchRes.error).toBe("readonly_system_entity");
   });
+
+  it("auto-maps db_operation inputBindings across upsert_service_endpoint and upsert_db_ref wireToService", async () => {
+    const dbRes = parseToolResult(
+      await upsertDatabaseAndEntityTool.invoke(
+        {
+          dbEngine: "postgres",
+          entities: [
+            {
+              label: "conversations",
+              tableName: "conversations",
+              columns: [
+                { name: "id", type: "uuid", isPrimaryKey: true, isNotNull: true },
+                { name: "user_id", type: "uuid", isNotNull: true },
+                { name: "title", type: "text", isNotNull: true },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const convEntityId = String((dbRes.entities as Array<{ id: string }>)[0]!.id);
+
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke({ label: "Conversations API", techStack: "express" }, RUN_CONFIG),
+    );
+    const svcId = String(svcRes.nodeId);
+
+    // 1. upsert_service_endpoint with tableName instead of entityId and empty inputBindings
+    const createEpRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: svcId,
+          method: "POST",
+          route: "/api/conversations",
+          requireAuth: true,
+          requestBodyFields: [{ name: "title", type: "string", required: true }],
+          pipelineSteps: [
+            {
+              name: "insertConversation",
+              type: "db_operation",
+              tableNodeId: "conversations",
+              operationId: "createConversation",
+              outputVariable: "createdConversation",
+            },
+            {
+              name: "sendCreated",
+              type: "return_response",
+              statusCode: 201,
+              inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "insertConversation" } }],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(createEpRes.ok).toBe(true);
+    const createEpId = String(createEpRes.endpointId);
+    const createEp = mockStore.endpoints.get(`${svcId}::${createEpId}`)!;
+    const createStep = (createEp.pipelineSteps as Array<Record<string, unknown>>)[0]!;
+    expect(createStep.tableNodeId).toBe(convEntityId);
+    expect(createStep.operationId).toBe("auto-create-conversations");
+    expect((createStep.functionRef as { name?: string })?.name).toBe("createConversation");
+    expect(createStep.inputBindings).toEqual(
+      expect.arrayContaining([
+        { argName: "user_id", source: { kind: "auth", field: "userId" } },
+        { argName: "title", source: { kind: "req_body", field: "title" } },
+      ]),
+    );
+
+    // 2. upsert_db_ref wireToService on GET /api/conversations/:id auto-maps PK from req_params
+    const getEpRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: svcId,
+          method: "GET",
+          route: "/api/conversations/:id",
+          pipelineSteps: [
+            {
+              name: "returnConversation",
+              type: "return_response",
+              statusCode: 200,
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const getEpId = String(getEpRes.endpointId);
+
+    const wireRes = parseToolResult(
+      await upsertDbRefTool.invoke(
+        {
+          entityNodeId: convEntityId,
+          databaseId: String(dbRes.databaseId),
+          wireToService: {
+            serviceNodeId: svcId,
+            endpointId: getEpId,
+            operationName: "findConversationById",
+          },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(wireRes.ok).toBe(true);
+
+    const getEp = mockStore.endpoints.get(`${svcId}::${getEpId}`)!;
+    const getSteps = getEp.pipelineSteps as Array<Record<string, unknown>>;
+    const dbStep = getSteps.find((s) => s.type === "db_operation")!;
+    expect(dbStep.dbRefNodeId).toBe(wireRes.nodeId);
+    expect((dbStep.functionRef as { name?: string })?.name).toBe("findConversationById");
+    expect(dbStep.inputBindings).toEqual([
+      { argName: "id", source: { kind: "req_params", field: "id" } },
+    ]);
+
+    // 3. Index-based and custom entity dbOperations are checked, resolved, and mapped
+    const entityRecord = mockStore.nodes.get(convEntityId)!;
+    entityRecord.data = {
+      ...(entityRecord.data || {}),
+      indexes: [{ name: "idx_conversations_user_id", columns: "user_id" }],
+      dbOperations: [
+        {
+          id: "custom-archive-conv",
+          name: "archiveConversation",
+          kind: "custom",
+          params: [
+            { name: "conversationId", type: "string", required: true },
+            { name: "archivedBy", type: "string", required: true },
+          ],
+        },
+      ],
+    };
+
+    const byUserEpRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: svcId,
+          method: "GET",
+          route: "/api/users/:user_id/conversations",
+          pipelineSteps: [
+            {
+              name: "loadUserConversations",
+              type: "db_operation",
+              tableNodeId: convEntityId,
+              operationId: "findAllConversationsByUserId",
+              outputVariable: "conversations",
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const byUserEp = mockStore.endpoints.get(`${svcId}::${byUserEpRes.endpointId}`)!;
+    const byUserStep = (byUserEp.pipelineSteps as Array<Record<string, unknown>>)[0]!;
+    expect((byUserStep.functionRef as { name?: string })?.name).toBe("findAllConversationsByUserId");
+    expect(byUserStep.inputBindings).toEqual([
+      { argName: "user_id", source: { kind: "req_params", field: "user_id" } },
+    ]);
+
+    const archiveEpRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: svcId,
+          method: "POST",
+          route: "/api/conversations/:conversationId/archive",
+          requestBodyFields: [{ name: "archivedBy", type: "string", required: true }],
+          pipelineSteps: [
+            {
+              name: "archive",
+              type: "db_operation",
+              tableNodeId: convEntityId,
+              operationId: "archiveConversation",
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const archiveEp = mockStore.endpoints.get(`${svcId}::${archiveEpRes.endpointId}`)!;
+    const archiveStep = (archiveEp.pipelineSteps as Array<Record<string, unknown>>)[0]!;
+    expect(archiveStep.operationId).toBe("custom-archive-conv");
+    expect((archiveStep.functionRef as { name?: string })?.name).toBe("archiveConversation");
+    expect(archiveStep.inputBindings).toEqual(
+      expect.arrayContaining([
+        { argName: "conversationId", source: { kind: "req_params", field: "conversationId" } },
+        { argName: "archivedBy", source: { kind: "req_body", field: "archivedBy" } },
+      ]),
+    );
+
+    // 4. pipelineSteps items omitting `name` are accepted by schema and receive sensible default names
+    const namelessStepsRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: svcId,
+          method: "POST",
+          route: "/api/conversations/quick",
+          pipelineSteps: [
+            { type: "auth_verify", outputVariable: "verifiedAuth" },
+            { type: "db_operation", tableNodeId: convEntityId, operationId: "createConversation" },
+            { type: "return_response", statusCode: 201 },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(namelessStepsRes.ok).toBe(true);
+    const namelessEp = mockStore.endpoints.get(`${svcId}::${namelessStepsRes.endpointId}`)!;
+    const namelessSteps = namelessEp.pipelineSteps as Array<{ name: string; type: string }>;
+    expect(namelessSteps.map((s) => s.name)).toEqual([
+      "verifiedAuth",
+      "createConversation",
+      "return_response",
+    ]);
+
+    // 5. Calling upsert_service_endpoint for same method+route reuses existing endpoint (no duplicate /health or POST /conversations)
+    //    and upsert_db_ref without operationName links the existing create step instead of adding findAllConversationsResult
+    const postAgainRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: svcId,
+          method: "POST",
+          route: "/api/conversations",
+          requireAuth: true,
+          requestBodyFields: [{ name: "title", type: "string", required: true }],
+          pipelineSteps: [
+            {
+              name: "newConversation",
+              type: "db_operation",
+              tableNodeId: convEntityId,
+              operationId: "createConversation",
+              outputVariable: "newConversation",
+            },
+            {
+              name: "Return Created",
+              type: "return_response",
+              statusCode: 201,
+              inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "newConversation" } }],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(postAgainRes.endpointId).toBe(createEpId);
+
+    const wirePostWithoutOpName = parseToolResult(
+      await upsertDbRefTool.invoke(
+        {
+          entityNodeId: convEntityId,
+          databaseId: String(dbRes.databaseId),
+          wireToService: {
+            serviceNodeId: svcId,
+            endpointId: createEpId,
+          },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(wirePostWithoutOpName.ok).toBe(true);
+    const finalPostEp = mockStore.endpoints.get(`${svcId}::${createEpId}`)!;
+    const finalDbSteps = (finalPostEp.pipelineSteps as Array<Record<string, unknown>>).filter(
+      (s) => s.type === "db_operation",
+    );
+    expect(finalDbSteps).toHaveLength(1);
+    expect((finalDbSteps[0]!.functionRef as { name?: string })?.name).toBe("createConversation");
+    expect(finalDbSteps[0]!.dbRefNodeId).toBe(wirePostWithoutOpName.nodeId);
+  });
+
+  it("auto-wires WebPage section api_call actions to matching Service endpoints and keeps connect_graph_nodes idempotent", async () => {
+    const appRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Chat App",
+          securityPosture: "public",
+          pages: [{ route: "/conversations/new", label: "New Conversation", accessType: "public" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const pageId = String(
+      (appRes.pages as Array<{ nodeId: string; route: string }>).find(
+        (p) => p.route === "/conversations/new",
+      )!.nodeId,
+    );
+
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        { label: "Conversation Service", techStack: "express" },
+        RUN_CONFIG,
+      ),
+    );
+    const serviceId = String(svcRes.nodeId);
+
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "POST",
+          route: "/conversations",
+          requestBodyFields: [{ name: "title", type: "string", required: true }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const endpointId = String(epRes.endpointId);
+
+    // Adding an action referencing POST /conversations auto-wires the edge to the Service endpoint
+    const secRes = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: pageId,
+          name: "New Conversation Form",
+          actions: [
+            {
+              name: "createConversation",
+              event: "submit",
+              actionSteps: [
+                {
+                  type: "api_call",
+                  method: "POST",
+                  route: "/conversations",
+                },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(secRes.ok).toBe(true);
+    const sectionId = String(secRes.sectionId);
+    const actionId = String((secRes.actions as Array<{ id: string }>)[0]!.id);
+    expect(secRes.wiredEndpoints).toEqual([
+      expect.objectContaining({
+        actionId,
+        actionName: "createConversation",
+        serviceNodeId: serviceId,
+        endpointId,
+        method: "POST",
+        route: "/conversations",
+      }),
+    ]);
+
+    const matchingEdges = Array.from(mockStore.edges.values()).filter(
+      (e) =>
+        e.source === pageId &&
+        e.target === serviceId &&
+        e.sourceHandle === getWebPageActionOutHandle(actionId) &&
+        e.targetHandle === getEndpointInHandle(endpointId),
+    );
+    expect(matchingEdges).toHaveLength(1);
+
+    // Calling connect_graph_nodes again for the same edge is idempotent and does not duplicate or error
+    const repeatWire = parseToolResult(
+      await connectGraphNodesTool.invoke(
+        {
+          sourceNodeId: pageId,
+          targetNodeId: serviceId,
+          sourceHandle: getWebPageActionOutHandle(actionId),
+          targetHandle: getEndpointInHandle(endpointId),
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(repeatWire.ok).toBe(true);
+    expect(
+      Array.from(mockStore.edges.values()).filter(
+        (e) =>
+          e.source === pageId &&
+          e.target === serviceId &&
+          e.sourceHandle === getWebPageActionOutHandle(actionId) &&
+          e.targetHandle === getEndpointInHandle(endpointId),
+      ),
+    ).toHaveLength(1);
+
+    // Updating the same section without passing action.id preserves the existing action ID & edge
+    const secUpdateRes = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: pageId,
+          sectionId,
+          name: "New Conversation Form",
+          actions: [
+            {
+              name: "createConversation",
+              event: "submit",
+              actionSteps: [
+                {
+                  type: "api_call",
+                  method: "POST",
+                  route: "/conversations",
+                },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect((secUpdateRes.actions as Array<{ id: string }>)[0]!.id).toBe(actionId);
+  });
+
+  it("reuses existing service, endpoint, and page sections/actions instead of creating duplicates", async () => {
+    const svc1 = parseToolResult(
+      await upsertServiceTool.invoke(
+        { label: "Conversation Service", techStack: "express" },
+        RUN_CONFIG,
+      ),
+    );
+    const serviceId = String(svc1.nodeId);
+
+    // Calling upsert_service without nodeId but matching label reuses existing service node
+    const svc2 = parseToolResult(
+      await upsertServiceTool.invoke(
+        { label: "conversation service", techStack: "express" },
+        RUN_CONFIG,
+      ),
+    );
+    expect(svc2.nodeId).toBe(serviceId);
+    expect(Array.from(mockStore.nodes.values()).filter((n) => n.type === "service")).toHaveLength(1);
+
+    const ep1 = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "POST",
+          route: "/conversations",
+          requestBodyFields: [{ name: "title", type: "string", required: true }],
+          pipelineSteps: [
+            {
+              name: "createConv",
+              type: "db_operation",
+              operationId: "createConversation",
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const epId = String(ep1.endpointId);
+
+    // Calling upsert_service_endpoint with guessed endpointId and unnormalized route reuses existing endpoint and preserves pipelineSteps
+    const ep2 = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          endpointId: "guessed-create-conv",
+          method: "POST",
+          route: "conversations/",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(ep2.endpointId).toBe(epId);
+    const svcEndpoints = Array.from(mockStore.endpoints.values()).filter(
+      (e) => e.nodeId === serviceId && e.type === "POST",
+    );
+    expect(svcEndpoints).toHaveLength(1);
+    expect((svcEndpoints[0]!.pipelineSteps as unknown[]).length).toBe(1);
+
+    const appRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Chat App",
+          securityPosture: "public",
+          pages: [{ route: "/conversations/new", label: "New Conversation", accessType: "public" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const pageId = String(
+      (appRes.pages as Array<{ nodeId: string; route: string }>).find(
+        (p) => p.route === "/conversations/new",
+      )!.nodeId,
+    );
+
+    // First action reuses the empty default section instead of adding a second section
+    const sec1 = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: pageId,
+          name: "Conversation Form",
+          actions: [{ name: "loadTemplates", event: "onMount" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect((mockStore.nodes.get(pageId)?.data as { sections?: unknown[] }).sections).toHaveLength(1);
+
+    // Adding a second action to the same section (without sectionId) merges instead of replacing loadTemplates
+    const sec2 = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: pageId,
+          name: "Conversation Form",
+          actions: [
+            {
+              name: "createConversation",
+              event: "submit",
+              actionSteps: [{ type: "api_call", method: "POST", route: "/conversations" }],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(sec2.sectionId).toBe(sec1.sectionId);
+    const pageSections = (mockStore.nodes.get(pageId)?.data as {
+      sections: Array<{ actions: Array<{ name: string }> }>;
+    }).sections;
+    expect(pageSections).toHaveLength(1);
+    expect(pageSections[0]!.actions.map((a) => a.name)).toEqual([
+      "loadTemplates",
+      "createConversation",
+    ]);
+  });
 });

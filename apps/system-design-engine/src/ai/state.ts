@@ -60,6 +60,10 @@ export const GraphAnnotation = Annotation.Root({
     reducer: (_, y) => y,
     default: () => "not_applicable",
   }),
+  directCanvasEdit: Annotation<boolean>({
+    reducer: (_, y) => y,
+    default: () => false,
+  }),
   activeBuilder: Annotation<string>({
     reducer: (_, y) => y,
     default: () => "",

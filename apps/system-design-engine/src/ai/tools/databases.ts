@@ -17,12 +17,20 @@ import {
   STORAGE_REF_HEADER_HANDLE,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../layout/tierLayout";
-import { convexUpsertNode, fetchCanvasElements } from "../utils";
+import { convexUpsertEndpoint, convexUpsertNode, fetchCanvasElements } from "../utils";
 import {
   applyConnectionWithEffects,
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
+import {
+  enrichEndpointDbOperationSteps,
+  getAvailableEntityDbOperations,
+  normalizeIdentifier,
+  resolveDbOperationForEntity,
+  type EndpointDataForBinding,
+  type PipelineStepLike,
+} from "./dbOperationBindings";
 
 // ─── 1. SchemaView: Database & Entity / Redis Instance & Schema ───────────────
 
@@ -437,7 +445,49 @@ export const upsertDbRefTool = tool(
 
     let wireNote = "";
     if (input.wireToService) {
-      const opName = input.wireToService.operationName || `findAll${built.label}`;
+      const targetEp = snapshot.endpoints.find(
+        (e) =>
+          e.id === input.wireToService!.endpointId &&
+          e.nodeId === input.wireToService!.serviceNodeId,
+      );
+      let opName = input.wireToService.operationName?.trim();
+      if (!opName) {
+        const rawEpSteps = (targetEp as { pipelineSteps?: PipelineStepLike[] } | undefined)?.pipelineSteps;
+        const epSteps = Array.isArray(rawEpSteps) ? rawEpSteps : [];
+        const existingDbStep = epSteps.find(
+          (s) =>
+            s.type === "db_operation" &&
+            (!s.tableNodeId ||
+              s.tableNodeId === entity.id ||
+              normalizeIdentifier(s.tableNodeId) ===
+                normalizeIdentifier(String(entity.data?.tableName || entity.data?.label || ""))),
+        );
+        const existingResolved = existingDbStep
+          ? resolveDbOperationForEntity(existingDbStep, entity)
+          : undefined;
+        if (existingResolved) {
+          opName = existingResolved.name;
+        } else {
+          const availableOps = getAvailableEntityDbOperations(entity);
+          const method = String(targetEp?.type || "GET").toUpperCase();
+          const route = String(targetEp?.name || "");
+          const hasRouteParam = /:[a-zA-Z0-9_]+/.test(route);
+          const desiredKind =
+            method === "POST"
+              ? "create"
+              : method === "PUT" || method === "PATCH"
+                ? "update"
+                : method === "DELETE"
+                  ? "delete"
+                  : hasRouteParam
+                    ? "findById"
+                    : "findAll";
+          opName =
+            availableOps.find((o) => o.kind === desiredKind)?.name ||
+            availableOps[0]?.name ||
+            `findAll${built.label}`;
+        }
+      }
       const res = await applyConnectionWithEffects({
         convex,
         projectId,
@@ -447,6 +497,52 @@ export const upsertDbRefTool = tool(
         targetHandle: `endpoint-in-${input.wireToService.endpointId}`,
       });
       wireNote = res.message;
+
+      if (input.wireToService.inputBindings?.length) {
+        const latestSnapshot = await fetchCanvasElements(convex, projectId);
+        const { nodes: latestNodes } = snapshotToCanvasRecords(latestSnapshot);
+        const ep = latestSnapshot.endpoints.find(
+          (e) =>
+            e.id === input.wireToService!.endpointId &&
+            e.nodeId === input.wireToService!.serviceNodeId,
+        );
+        if (ep) {
+          const { nodeId: _drop, ...cleanEp } = ep;
+          const rawSteps = (cleanEp as { pipelineSteps?: PipelineStepLike[] }).pipelineSteps;
+          const steps = Array.isArray(rawSteps) ? [...rawSteps] : [];
+          const stepIdx = steps.findIndex(
+            (s) =>
+              s.type === "db_operation" &&
+              (s.dbRefNodeId === nodeId ||
+                s.tableNodeId === entity.id ||
+                s.operationId === opName),
+          );
+          if (stepIdx >= 0) {
+            const targetStep = steps[stepIdx]!;
+            const existing = targetStep.inputBindings || [];
+            const merged = [...existing];
+            for (const b of input.wireToService.inputBindings) {
+              const idx = merged.findIndex(
+                (m) => normalizeIdentifier(m.argName) === normalizeIdentifier(b.argName),
+              );
+              if (idx >= 0) merged[idx] = b;
+              else merged.push(b);
+            }
+            steps[stepIdx] = { ...targetStep, inputBindings: merged };
+            const enriched = enrichEndpointDbOperationSteps(
+              { ...cleanEp, pipelineSteps: steps } as EndpointDataForBinding,
+              latestNodes,
+            );
+            await convexUpsertEndpoint(
+              convex,
+              projectId,
+              input.wireToService.serviceNodeId,
+              input.wireToService.endpointId,
+              enriched,
+            );
+          }
+        }
+      }
     }
 
     return JSON.stringify({
@@ -471,6 +567,15 @@ export const upsertDbRefTool = tool(
           serviceNodeId: z.string(),
           endpointId: z.string(),
           operationName: z.string().optional(),
+          inputBindings: z
+            .array(
+              z.object({
+                argName: z.string(),
+                source: z.object({ kind: z.string() }).passthrough(),
+              }),
+            )
+            .optional()
+            .describe("Optional explicit input variable bindings for the linked db_operation step"),
         })
         .optional(),
     }),

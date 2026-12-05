@@ -856,7 +856,8 @@ export function resolveConnectionSideEffects({
             !s.dbRefNodeId &&
             ((dbRefNode.data?.tableRef && s.tableNodeId === dbRefNode.data.tableRef) ||
               s.operationId === opName ||
-              s.name === opName),
+              s.name === opName ||
+              (s.functionRef as { name?: string } | undefined)?.name === opName),
         );
         const nextSteps = [...existingSteps];
         if (unlinkedMatchIdx >= 0) {

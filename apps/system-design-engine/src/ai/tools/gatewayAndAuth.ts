@@ -15,6 +15,7 @@ import {
   createChatMessageCustomType,
   createNavItemCustomType,
   generateCanvasId,
+  getEndpointInHandle,
   getSectionStateInHandle,
   getWebAppZoneHandleId,
   getWebPageActionInHandle,
@@ -34,6 +35,7 @@ import {
 import {
   applyConnectionWithEffects,
   ensureCustomTypesOnGlobalNode,
+  findMatchingServiceEndpointForApiCall,
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
@@ -260,9 +262,23 @@ export const upsertWebPageTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
-    const existing = input.nodeId
-      ? nodes.find((n) => n.id === input.nodeId && n.type === "webPage")
+    const normalizedInputLabel = input.label.trim().toLowerCase();
+    const normalizedInputRoute = !input.isLayout && input.route
+      ? normalizePageRoute(input.route)
       : undefined;
+    const existing =
+      (input.nodeId
+        ? nodes.find((n) => n.id === input.nodeId && n.type === "webPage")
+        : undefined) ??
+      (!input.isLayout
+        ? nodes.find((n) => {
+            if (n.type !== "webPage" || n.data?.isLayout) return false;
+            const nLabel = (readOptionalString(n.data, "label") || "").trim().toLowerCase();
+            if (nLabel !== normalizedInputLabel) return false;
+            if (!normalizedInputRoute) return true;
+            return normalizePageRoute(readOptionalString(n.data, "route") || "/") === normalizedInputRoute;
+          })
+        : undefined);
     const nodeId = existing?.id || generateCanvasId("page");
 
     const existingSections = readPlainObjectArray(existing?.data?.sections);
@@ -415,17 +431,62 @@ export const upsertWebPageSectionTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
-    const { nodes } = snapshotToCanvasRecords(snapshot);
+    const { nodes, edges, endpoints } = snapshotToCanvasRecords(snapshot);
 
     const page = nodes.find((n) => n.id === input.webPageNodeId && n.type === "webPage");
     if (!page) {
       return `Error: webPage "${input.webPageNodeId}" not found.`;
     }
 
-    const sectionId = input.sectionId || generateCanvasId("sec");
+    const prevSections = readPlainObjectArray(page.data?.sections);
+    const normalizedSecName = input.name.trim().toLowerCase();
+    const matchedSection =
+      (input.sectionId
+        ? prevSections.find((s) => s.id === input.sectionId)
+        : undefined) ??
+      prevSections.find(
+        (s) =>
+          typeof s.name === "string" &&
+          s.name.trim().toLowerCase() === normalizedSecName,
+      ) ??
+      (prevSections.length === 1 &&
+      readPlainObjectArray(prevSections[0]?.actions).length === 0 &&
+      readPlainObjectArray(prevSections[0]?.stateObjects).length === 0 &&
+      readPlainObjectArray(prevSections[0]?.componentBindings).length === 0
+        ? prevSections[0]
+        : undefined);
+    const sectionId =
+      input.sectionId ||
+      (typeof matchedSection?.id === "string" ? matchedSection.id : undefined) ||
+      generateCanvasId("sec");
+    const existingIdx = prevSections.findIndex((s) => s.id === sectionId);
+    const prevActions =
+      existingIdx >= 0
+        ? readPlainObjectArray(prevSections[existingIdx]?.actions)
+        : [];
+    const prevStates =
+      existingIdx >= 0
+        ? readPlainObjectArray(prevSections[existingIdx]?.stateObjects)
+        : [];
+    const prevComponents =
+      existingIdx >= 0
+        ? readPlainObjectArray(prevSections[existingIdx]?.componentBindings)
+        : [];
 
     const builtActions = (input.actions || []).map((act) => {
-      const id = act.id || generateCanvasId("act");
+      const matchedPrevAction =
+        !act.id && act.name
+          ? prevActions.find(
+              (pa) =>
+                typeof pa.name === "string" &&
+                pa.name.trim().toLowerCase() === act.name.trim().toLowerCase() &&
+                typeof pa.id === "string",
+            )
+          : undefined;
+      const id =
+        act.id ||
+        (typeof matchedPrevAction?.id === "string" ? matchedPrevAction.id : undefined) ||
+        generateCanvasId("act");
       const builtSteps = (act.actionSteps || []).map((st, idx) => ({
         ...st,
         id: typeof st.id === "string" && st.id ? st.id : generateCanvasId("astep"),
@@ -486,7 +547,32 @@ export const upsertWebPageSectionTool = tool(
       await ensureCustomTypesOnGlobalNode({ convex, projectId, items: typesNeeded });
     }
 
-    const prevSections = readPlainObjectArray(page.data?.sections);
+    const replacedActionIds = new Set(builtActions.map((a) => a.id));
+    const mergedActions = [
+      ...prevActions.filter(
+        (pa) => typeof pa.id !== "string" || !replacedActionIds.has(pa.id),
+      ),
+      ...builtActions,
+    ];
+    const replacedStateNames = new Set(
+      builtStates.map((st) => st.name.trim().toLowerCase()),
+    );
+    const mergedStates = [
+      ...prevStates.filter(
+        (ps) =>
+          typeof ps.name !== "string" ||
+          !replacedStateNames.has(ps.name.trim().toLowerCase()),
+      ),
+      ...builtStates,
+    ];
+    const replacedCompIds = new Set(builtComponents.map((c) => c.id));
+    const mergedComponents = [
+      ...prevComponents.filter(
+        (pc) => typeof pc.id !== "string" || !replacedCompIds.has(pc.id),
+      ),
+      ...builtComponents,
+    ];
+
     const newSection = {
       id: sectionId,
       name: input.name,
@@ -494,18 +580,69 @@ export const upsertWebPageSectionTool = tool(
       loadStrategy: input.loadStrategy || "eager",
       ...(input.description ? { description: input.description } : {}),
       ...(input.uiPrompt ? { uiPrompt: input.uiPrompt } : {}),
-      actions: builtActions,
-      stateObjects: builtStates,
-      componentBindings: builtComponents,
+      actions: existingIdx >= 0 ? mergedActions : builtActions,
+      stateObjects: existingIdx >= 0 ? mergedStates : builtStates,
+      componentBindings: existingIdx >= 0 ? mergedComponents : builtComponents,
     };
 
-    const existingIdx = prevSections.findIndex((s) => s.id === sectionId);
     const nextSections =
       existingIdx >= 0
         ? prevSections.map((s, idx) => (idx === existingIdx ? { ...s, ...newSection } : s))
         : [...prevSections, newSection];
 
     await convexPatchNodeData(convex, projectId, page.id, { sections: nextSections });
+
+    // Auto-wire any `api_call` actionSteps that match an existing Service endpoint on the canvas
+    const wiredEndpoints: Array<{
+      actionId: string;
+      actionName: string;
+      serviceNodeId: string;
+      endpointId: string;
+      method: string;
+      route: string;
+      edgeId?: string;
+    }> = [];
+    const wiredKeys = new Set(
+      edges.map(
+        (e) =>
+          `${e.source}::${e.sourceHandle || ""}->${e.target}::${e.targetHandle || ""}`,
+      ),
+    );
+    for (const act of builtActions) {
+      for (const st of act.actionSteps) {
+        if ((st as Record<string, unknown>).type !== "api_call") continue;
+        const matchedEp = findMatchingServiceEndpointForApiCall(
+          st as Record<string, unknown>,
+          nodes,
+          endpoints,
+        );
+        if (!matchedEp) continue;
+        const sourceHandle = getWebPageActionOutHandle(act.id);
+        const targetHandle = getEndpointInHandle(matchedEp.id);
+        const key = `${page.id}::${sourceHandle}->${matchedEp.nodeId}::${targetHandle}`;
+        if (wiredKeys.has(key)) continue;
+        const wireRes = await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: page.id,
+          targetNodeId: matchedEp.nodeId,
+          sourceHandle,
+          targetHandle,
+        });
+        if (wireRes.ok) {
+          wiredKeys.add(key);
+          wiredEndpoints.push({
+            actionId: act.id,
+            actionName: act.name,
+            serviceNodeId: matchedEp.nodeId,
+            endpointId: matchedEp.id,
+            method: matchedEp.type,
+            route: matchedEp.name,
+            edgeId: wireRes.edgeId,
+          });
+        }
+      }
+    }
 
     return JSON.stringify({
       ok: true,
@@ -523,12 +660,13 @@ export const upsertWebPageSectionTool = tool(
         name: st.name,
         inHandle: getSectionStateInHandle(sectionId, st.id),
       })),
+      ...(wiredEndpoints.length > 0 ? { wiredEndpoints } : {}),
     });
   },
   {
     name: "upsert_web_page_section",
     description:
-      "Add or update a PageSection inside a WebPage node with modern UI actions (`click`, `submit`, `onMount`, `interval`, `sse`, `websocket`), `actionSteps`, `stateObjects`, and Shadcn `componentBindings` (`sidebar`, `topbar`, `chat`, `table`, `card`, `input`, `button`, etc.). Returns exact action & state handle IDs for wiring.",
+      "Add or update a PageSection inside a WebPage node with modern UI actions (`click`, `submit`, `onMount`, `interval`, `sse`, `websocket`), `actionSteps`, `stateObjects`, and Shadcn `componentBindings` (`sidebar`, `topbar`, `chat`, `table`, `card`, `input`, `button`, etc.). Automatically wires `api_call` steps that match an existing Service endpoint (`events-<actionId>` -> `endpoint-in-<endpointId>`) and returns exact action & state handle IDs.",
     schema: z.object({
       webPageNodeId: z.string(),
       sectionId: z.string().optional().describe("Existing sectionId to update, or omit to add section"),

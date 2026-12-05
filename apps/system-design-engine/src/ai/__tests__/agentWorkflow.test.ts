@@ -61,6 +61,7 @@ function makeTestState(
     implementationPlan: DEFAULT_PLAN,
     readyForRequirementsSync: false,
     planDecision: "not_applicable",
+    directCanvasEdit: false,
     activeBuilder: "",
     frontendToolTurns: 0,
     backendToolTurns: 0,
@@ -1435,5 +1436,476 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(String(supersededTool?.content)).toContain("[truncated; see Live Canvas State]");
     const latestTool = sliced.find((m) => m.type === "tool" && (m as ToolMessage).tool_call_id === "tc_2");
     expect(String(latestTool?.content)).toBe(hugePayload);
+  });
+
+  it("routes direct server/component edit requests directly to canvasAgent instead of throwing Design Spec or Discovery Card", async () => {
+    const routerModel = createStubChatModel();
+    const routerSpy = vi.spyOn(routerModel, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          intent: "EDIT_SYSTEM",
+          affectsRequirements: false,
+          readyForRequirementsSync: false,
+          planDecision: "not_applicable",
+        }),
+      }),
+    );
+
+    const builderModel = createStubChatModel();
+    let capturedBuilderSystem = "";
+    let boundToolNames: string[] = [];
+    vi.spyOn(builderModel, "bindTools").mockImplementation((boundTools) => {
+      boundToolNames = (boundTools as Array<{ name: string }>).map((t) => t.name);
+      return builderModel;
+    });
+    vi.spyOn(builderModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      capturedBuilderSystem = String(msgs[0]?.content ?? "");
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "svc_1",
+            name: "upsert_service",
+            args: { label: "Conversation Server", techStack: "express" },
+          },
+        ],
+      });
+    });
+
+    const verifierModel = createStubChatModel();
+    let capturedVerifyPrompt = "";
+    vi.spyOn(verifierModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      capturedVerifyPrompt = String(msgs[0]?.content ?? "");
+      return new AIMessageChunk({
+        content: JSON.stringify({
+          passed: true,
+          missingItems: [],
+          summary: "Added Conversation Server with POST /conversations endpoint.",
+        }),
+      });
+    });
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: routerModel,
+      verifier: verifierModel,
+      planner: routerModel,
+      builder: builderModel,
+    });
+
+    const userMsg = new HumanMessage("can you add a simple server? to create a conversation?");
+
+    // 1. Confirmed requirements + none/proposed plan -> must NOT hit planAgent
+    for (const planStatus of ["none", "proposed", "edges_built"] as const) {
+      const state = makeTestState({
+        messages: [userMsg],
+        requirements: {
+          functional: ["[Page / | Home | public] Landing"],
+          nonFunctional: ["Protected / Hybrid", "BetterAuth v1.6"],
+          assumptions: [],
+          status: "confirmed",
+        },
+        implementationPlan: {
+          content: planStatus === "none" ? "" : "## Architecture\n- Existing plan",
+          status: planStatus,
+        },
+      });
+      const update = await nodes.intentIdentifier(state, {});
+      expect(update.directCanvasEdit).toBe(true);
+      expect(update.intent).toBe("EDIT_SYSTEM");
+      expect(update.requirements).toBeUndefined();
+      expect(update.implementationPlan).toBeUndefined();
+      expect(routeAfterIntent({ ...state, ...update })).toBe("canvasAgent");
+    }
+
+    // 2. Pending requirements + empty canvas -> still goes directly to canvasAgent
+    const pendingState = makeTestState({
+      messages: [userMsg],
+      requirements: DEFAULT_REQUIREMENTS,
+      implementationPlan: DEFAULT_PLAN,
+    });
+    const pendingUpdate = await nodes.intentIdentifier(pendingState, {});
+    expect(pendingUpdate.directCanvasEdit).toBe(true);
+    expect(routeAfterIntent({ ...pendingState, ...pendingUpdate })).toBe("canvasAgent");
+    expect(routerSpy).not.toHaveBeenCalled();
+
+    // 3. canvasAgent runs with full tools (including upsert_service) and DIRECT CANVAS EDIT MODE prompt
+    const canvasRes = await nodes.canvasAgent(
+      { ...pendingState, ...pendingUpdate },
+      {},
+    );
+    expect(boundToolNames).toContain("upsert_service");
+    expect(boundToolNames).toContain("upsert_service_endpoint");
+    expect(capturedBuilderSystem).toContain("DIRECT CANVAS EDIT MODE");
+    expect(capturedBuilderSystem).not.toContain("Do not use any tools");
+    expect((canvasRes.messages[0] as AIMessage).tool_calls?.[0]?.name).toBe("upsert_service");
+
+    // 4. verifyAgent uses INCREMENTAL / EDIT SCOPE and does not emit STAGE_APPROVAL_CARD
+    const verifyRes = await nodes.verifyAgent(
+      makeTestState({
+        messages: [userMsg],
+        directCanvasEdit: true,
+        implementationPlan: { content: "## Old Plan", status: "edges_built" },
+      }),
+      {},
+    );
+    expect(capturedVerifyPrompt).toContain("INCREMENTAL / EDIT SCOPE");
+    expect(verifyRes.implementationPlan).toBeUndefined();
+    expect(String(verifyRes.messages[0]?.content)).not.toContain("<!-- STAGE_APPROVAL_CARD -->");
+
+    // 5. Plan revision explicitly mentioning design plan still routes to planAgent
+    routerSpy.mockResolvedValueOnce(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          intent: "EDIT_SYSTEM",
+          affectsRequirements: false,
+          readyForRequirementsSync: false,
+          planDecision: "revise",
+        }),
+      }),
+    );
+    const revisePlanState = makeTestState({
+      messages: [
+        new AIMessage("<!-- DESIGN_SPEC_CARD -->\n## Architecture"),
+        new HumanMessage("Revise the design plan: add a simple server"),
+      ],
+      requirements: {
+        functional: ["[Page / | Home | public] Landing"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: { content: "## Architecture", status: "proposed" },
+    });
+    const reviseUpdate = await nodes.intentIdentifier(revisePlanState, {});
+    expect(reviseUpdate.directCanvasEdit).toBe(false);
+    expect(routeAfterIntent({ ...revisePlanState, ...reviseUpdate })).toBe("planAgent");
+  });
+
+  it("audits and surfaces unmapped db_operation inputBindings in formatCanvasState and auditCanvasInvariants", () => {
+    const baseSnapshot = {
+      rawNodes: [
+        {
+          nodeId: "ent_conv",
+          type: "entity",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "conversations",
+            tableName: "conversations",
+            columns: [
+              { name: "id", type: "uuid", isPrimaryKey: true, isNotNull: true },
+              { name: "title", type: "text", isNotNull: true },
+            ],
+          },
+        },
+        {
+          nodeId: "svc_1",
+          type: "service",
+          position: { x: 200, y: 0 },
+          data: { label: "Conversations API", techStack: "express", port: "3001" },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [
+        {
+          id: "ep_create",
+          nodeId: "svc_1",
+          name: "/api/conversations",
+          type: "POST",
+          pipelineSteps: [
+            {
+              id: "step_1",
+              name: "createConversation",
+              type: "db_operation",
+              tableNodeId: "ent_conv",
+              operationId: "createConversation",
+              inputBindings: [],
+            },
+          ],
+        },
+      ],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const warnings = auditCanvasInvariants(baseSnapshot);
+    expect(warnings.some((w) => w.includes("unmapped `db_operation` input variables (title)"))).toBe(true);
+
+    const formattedUnmapped = formatCanvasState({
+      nodes: baseSnapshot.rawNodes.map((n) => ({ ...n, id: n.nodeId })),
+      edges: [],
+      endpoints: baseSnapshot.endpoints,
+      events: [],
+      identityProviders: [],
+    });
+    expect(formattedUnmapped).toContain("unmappedDbSteps=[createConversation(missing=[title])]");
+    expect(formattedUnmapped).toContain("ops=[findAllConversations(), findConversationById(id), createConversation(title)");
+
+    const mappedEndpoint = {
+      ...baseSnapshot.endpoints[0]!,
+      pipelineSteps: [
+        {
+          ...baseSnapshot.endpoints[0]!.pipelineSteps[0]!,
+          inputBindings: [{ argName: "title", source: { kind: "req_body", field: "title" } }],
+        },
+      ],
+    };
+    expect(auditCanvasInvariants({ ...baseSnapshot, endpoints: [mappedEndpoint] })).toEqual([]);
+  });
+
+  it("recovers via sequential reduced core toolset when full toolset repeatedly hits JSON parse errors", async () => {
+    let attempts = 0;
+    const boundToolCounts: number[] = [];
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation((boundTools) => {
+      boundToolCounts.push((boundTools as unknown[]).length);
+      return mockLlm;
+    });
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async () => {
+      attempts += 1;
+      if (attempts <= 3) {
+        throw new Error("Failed to parse tool call arguments as JSON");
+      }
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [{ id: "ok_1", name: "upsert_service", args: { label: "API" } }],
+      });
+    });
+
+    const nodes = createAgentNodes(mockLlm);
+    const res = await nodes.canvasAgent(
+      makeTestState({
+        messages: [new HumanMessage("add a simple server")],
+        directCanvasEdit: true,
+      }),
+      {},
+    );
+
+    expect(attempts).toBe(4);
+    expect(boundToolCounts[0]).toBeGreaterThan(20);
+    expect(boundToolCounts[boundToolCounts.length - 1]).toBeLessThanOrEqual(8);
+    expect((res.messages[0] as AIMessage).tool_calls?.[0]?.name).toBe("upsert_service");
+  });
+
+  it("routes WebPage action-to-endpoint requests directly to canvasAgent without confirmation and audits disconnected api_call actions", async () => {
+    const routerModel = createStubChatModel();
+    const routerSpy = vi.spyOn(routerModel, "invoke");
+    const builderModel = createStubChatModel();
+    let capturedBuilderSystem = "";
+    vi.spyOn(builderModel, "bindTools").mockImplementation(() => builderModel);
+    vi.spyOn(builderModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      capturedBuilderSystem = String(msgs[0]?.content ?? "");
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "sec_1",
+            name: "upsert_web_page_section",
+            args: {
+              webPageNodeId: "page_new_conv",
+              name: "Create Conversation",
+              actions: [
+                {
+                  name: "createConversation",
+                  event: "submit",
+                  actionSteps: [{ type: "api_call", method: "POST", route: "/conversations" }],
+                },
+              ],
+            },
+          },
+        ],
+      });
+    });
+
+    const verifierModel = createStubChatModel();
+    let capturedVerifyPrompt = "";
+    vi.spyOn(verifierModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      capturedVerifyPrompt = String(msgs[0]?.content ?? "");
+      return new AIMessageChunk({
+        content: JSON.stringify({
+          passed: true,
+          missingItems: [],
+          summary: "Connected New Conversation page action to POST /conversations.",
+        }),
+      });
+    });
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: routerModel,
+      verifier: verifierModel,
+      planner: routerModel,
+      builder: builderModel,
+    });
+
+    const phrases = [
+      "fine now add a action to create the conversation",
+      "yes please add an action on the page to invoke the create conversation",
+      "connect the New Conversation page with POST /conversations",
+    ];
+
+    for (const phrase of phrases) {
+      for (const planStatus of ["none", "proposed", "schema_built", "nodes_built", "edges_built"] as const) {
+        const state = makeTestState({
+          messages: [
+            new AIMessage("<!-- STAGE_APPROVAL_CARD -->\nBuilt nodes."),
+            new HumanMessage(phrase),
+          ],
+          requirements: {
+            functional: ["[Page /conversations/new | New Conversation | public] Create conversation"],
+            nonFunctional: [],
+            assumptions: [],
+            status: "confirmed",
+          },
+          implementationPlan: {
+            content: planStatus === "none" ? "" : "## Architecture\n- Chat App",
+            status: planStatus,
+          },
+        });
+        const update = await nodes.intentIdentifier(state, {});
+        expect(update.directCanvasEdit).toBe(true);
+        expect(update.intent).toBe("EDIT_SYSTEM");
+        expect(update.planDecision).toBe("not_applicable");
+        expect(routeAfterIntent({ ...state, ...update })).toBe("canvasAgent");
+      }
+    }
+    expect(routerSpy).not.toHaveBeenCalled();
+
+    // Builder prompt explicitly instructs single-edge page->service wiring without confirmation
+    await nodes.canvasAgent(
+      makeTestState({
+        messages: [new HumanMessage("yes please add an action on the page to invoke the create conversation")],
+        directCanvasEdit: true,
+      }),
+      {},
+    );
+    expect(capturedBuilderSystem).toContain("DIRECT CANVAS EDIT MODE");
+    expect(capturedBuilderSystem).toContain("without asking for explicit confirmation");
+    expect(capturedBuilderSystem).toContain("events-<actId>");
+
+    // Verifier prompt includes the single-edge topology rule for WebPage -> Service endpoint
+    await nodes.verifyAgent(
+      makeTestState({
+        messages: [new HumanMessage("yes please add an action on the page to invoke the create conversation")],
+        directCanvasEdit: true,
+      }),
+      {},
+    );
+    expect(capturedVerifyPrompt).toContain("Graph Topology Rule for WebPage -> Service Endpoint");
+    expect(capturedVerifyPrompt).toContain("NEVER require a second separate edge");
+
+    // auditCanvasInvariants flags disconnected api_call actions and clears once single edge exists
+    const disconnectedSnapshot = {
+      rawNodes: [
+        {
+          nodeId: "webapp_1",
+          type: "webApp",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "WebApp",
+            zones: [{ id: "public", handleId: "public-in", accessType: "public" }],
+          },
+        },
+        {
+          nodeId: "page_new_conv",
+          type: "webPage",
+          position: { x: 300, y: 0 },
+          data: {
+            label: "New Conversation",
+            route: "/conversations/new",
+            sections: [
+              {
+                id: "sec_1",
+                name: "Form",
+                actions: [
+                  {
+                    id: "act_create",
+                    name: "createConversation",
+                    event: "submit",
+                    actionSteps: [
+                      {
+                        id: "astep_1",
+                        type: "api_call",
+                        method: "POST",
+                        route: "/conversations",
+                        serviceNodeId: "svc_conv",
+                        endpointId: "ep_create",
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          nodeId: "svc_conv",
+          type: "service",
+          position: { x: 600, y: 0 },
+          data: { label: "Conversation Service", techStack: "express", port: "3001" },
+        },
+      ],
+      rawEdges: [
+        {
+          edgeId: "e_zone",
+          source: "webapp_1",
+          target: "page_new_conv",
+          type: "connection",
+          sourceHandle: "public-in",
+          targetHandle: "page-in",
+        },
+      ],
+      endpoints: [
+        {
+          id: "ep_create",
+          nodeId: "svc_conv",
+          name: "/conversations",
+          type: "POST",
+        },
+      ],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const missingWarnings = auditCanvasInvariants(disconnectedSnapshot);
+    expect(
+      missingWarnings.some(
+        (w) =>
+          w.includes('action "createConversation"') &&
+          w.includes("events-act_create") &&
+          w.includes("endpoint-in-ep_create"),
+      ),
+    ).toBe(true);
+
+    const formatted = formatCanvasState({
+      nodes: disconnectedSnapshot.rawNodes.map((n) => ({ ...n, id: n.nodeId })),
+      edges: disconnectedSnapshot.rawEdges.map((e) => ({ ...e, id: e.edgeId })),
+      endpoints: disconnectedSnapshot.endpoints,
+      events: [],
+      identityProviders: [],
+    });
+    expect(formatted).toContain("flow=[api_call POST /conversations]");
+
+    const connectedWarnings = auditCanvasInvariants({
+      ...disconnectedSnapshot,
+      rawEdges: [
+        ...disconnectedSnapshot.rawEdges,
+        {
+          edgeId: "e_action_ep",
+          source: "page_new_conv",
+          target: "svc_conv",
+          type: "connection",
+          sourceHandle: "events-act_create",
+          targetHandle: "endpoint-in-ep_create",
+        },
+      ],
+    });
+    expect(connectedWarnings).toEqual([]);
   });
 });

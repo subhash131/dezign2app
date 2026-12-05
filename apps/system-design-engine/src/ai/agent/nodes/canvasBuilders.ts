@@ -3,6 +3,7 @@ import { SystemMessage } from "@langchain/core/messages";
 import { detectLangGraphCheckpointerInText } from "@workspace/canvas";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation, RequirementsState } from "../../state";
 import {
+  allTools,
   BACKEND_AND_INFRA_TOOLS,
   connectGraphNodesTool,
   ensureBetterAuthSchemaTablesOnCanvas,
@@ -38,6 +39,9 @@ const BACKEND_ENDPOINTS_FOCUS =
 
 const BACKEND_REFS_FOCUS =
   "Focus THIS pass strictly on **Clusters 2–5 Step C (DB / Cache Refs & Wiring)**: Using the SchemaView `entity` IDs and Service `endpointId`s already on the canvas, call `upsert_db_ref` (with `wireToService`) for EVERY domain entity table used by your endpoints, plus `upsert_redis_cache_ref` and `upsert_transformer` where needed. If all endpoints and refs are already created, reply briefly without tool calls.";
+
+const DIRECT_CANVAS_EDIT_FOCUS =
+  "Focus strictly on executing the user's targeted canvas edit request immediately using the modern canvas tools (`upsert_web_page`, `upsert_web_page_section`, `upsert_service`, `upsert_service_endpoint`, `upsert_database_and_entity`, `upsert_db_ref`, `upsert_redis_instance_and_schema`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). ALWAYS inspect `Current Canvas State` first and REUSE existing nodes, `endpointId`s, and `sectionId`s instead of creating duplicates: if a matching Service endpoint (e.g. `POST /conversations`) already exists, do NOT call `upsert_service` or `upsert_service_endpoint` to create a duplicate — wire to the existing endpoint instead; if the WebPage already has a section (`secId`), pass that `sectionId` to add/update the action in place. When the user asks to add an action on a WebPage to invoke/call a backend capability or endpoint, ensure the WebPage section has the action with an `api_call` step (`upsert_web_page_section`) AND ensure a single edge connects `webPage` (`events-<actionId>`) -> `service` (`endpoint-in-<endpointId>`) via `connect_graph_nodes` (do not ask for confirmation; leave unrelated existing nodes untouched).";
 
 function detectBetterAuthConfigFromSpecs(
   requirements: RequirementsState | undefined,
@@ -228,6 +232,7 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
         state.phase,
         state.priorPhasesContext,
         combinedFocusDirective,
+        state.directCanvasEdit,
       ),
     );
     const response = await invokeWithToolsRecovery(
@@ -316,7 +321,8 @@ export function createCanvasBuilderNodes(llm: SupportedChatModel) {
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     return runCanvasBuilder(state, config, {
       nodeName: "canvasAgent",
-      tools: selectToolsForPlanStatus(plan.status),
+      tools: state.directCanvasEdit ? allTools : selectToolsForPlanStatus(plan.status),
+      focusDirective: state.directCanvasEdit ? DIRECT_CANVAS_EDIT_FOCUS : undefined,
     });
   };
 
