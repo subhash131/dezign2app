@@ -28,11 +28,40 @@ export const AuthPluginsSection: React.FC<AuthConfigSectionProps> = ({
       (e) => e.target === nodeId && e.targetHandle === "email-plugin-in",
     );
 
+  const isPluginChecked = (pluginId: string) =>
+    enabledPlugins.includes(pluginId) ||
+    (pluginId === "magicLink" && Boolean(data.providers?.magicLink)) ||
+    (pluginId === "passkey" && Boolean(data.providers?.passkey));
+
   const togglePlugin = (plugin: string) => {
-    const next = enabledPlugins.includes(plugin)
-      ? enabledPlugins.filter((p) => p !== plugin)
-      : [...enabledPlugins, plugin];
-    updateData({ plugins: next });
+    const nextEnabled = !isPluginChecked(plugin);
+    const next = nextEnabled
+      ? Array.from(new Set([...enabledPlugins, plugin]))
+      : enabledPlugins.filter((p) => p !== plugin);
+
+    const changes: Partial<typeof data> = { plugins: next };
+    if (plugin === "magicLink") {
+      changes.providers = {
+        ...data.providers,
+        magicLink: nextEnabled,
+      };
+      if (data.emailPlugin) {
+        changes.emailPlugin = {
+          ...data.emailPlugin,
+          flows: {
+            ...data.emailPlugin.flows,
+            magicLink: nextEnabled,
+          },
+        };
+      }
+    } else if (plugin === "passkey") {
+      changes.providers = {
+        ...data.providers,
+        passkey: nextEnabled,
+      };
+    }
+
+    updateData(changes);
   };
 
   return (
@@ -85,7 +114,7 @@ export const AuthPluginsSection: React.FC<AuthConfigSectionProps> = ({
               { id: "multiSession", label: "Multi-Session Support" },
               { id: "sso", label: "Enterprise SSO / SAML" },
             ].map((plugin) => {
-              const checked = enabledPlugins.includes(plugin.id);
+              const checked = isPluginChecked(plugin.id);
               return (
                 <div key={plugin.id} className="flex items-center gap-2 p-1.5 rounded hover:bg-background/60">
                   <Checkbox

@@ -12,7 +12,7 @@ export const ADAPTER_REGISTRY: Record<string, Record<string, AdapterConfig>> = {
     postgres: DEFAULT_SQLITE_CONFIG,
     mysql: DEFAULT_SQLITE_CONFIG,
     drizzle: {
-      importStatement: `import { drizzleAdapter } from "better-auth/adapters/drizzle";\nimport { db } from "./db";`,
+      importStatement: `import { drizzleAdapter } from "better-auth/adapters/drizzle";\nimport { db } from "@workspace/db/connection";`,
       adapterCall: `drizzleAdapter(db, {\n    provider: "pg",\n  })`,
     },
     prisma: {
