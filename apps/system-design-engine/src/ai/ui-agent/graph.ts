@@ -6,7 +6,7 @@ import { createChatModel } from "../llmFactory";
 
 /**
  * Creates and compiles a new dedicated LangGraph StateGraph instance for UI editing.
- * Uses Google Gemini (or Groq fallback) via createChatModel.
+ * Uses the configured OpenAI-compatible chat model via createChatModel.
  */
 export function createUiEditorGraph() {
   const planner = createChatModel({

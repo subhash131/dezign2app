@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { AIMessage, AIMessageChunk, BaseMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
-import { ChatGroq } from "@langchain/groq";
+import { ChatOpenAICompletions } from "@langchain/openai";
 import type { SupportedChatModel } from "../llmFactory";
 
 vi.mock("../utils", async (importOriginal) => {
@@ -76,8 +76,12 @@ function makeTestState(
   };
 }
 
-function createStubChatModel(): SupportedChatModel {
-  return new ChatGroq({ apiKey: "test-groq-key", model: "openai/gpt-oss-20b" });
+function createStubChatModel(): ChatOpenAICompletions {
+  return new ChatOpenAICompletions({
+    apiKey: "test-api-key",
+    model: "test-model",
+    configuration: { baseURL: "https://example.invalid/v1" },
+  });
 }
 
 function extractMessagesArray(input: unknown): BaseMessage[] {
