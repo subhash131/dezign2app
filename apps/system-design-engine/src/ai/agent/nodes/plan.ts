@@ -10,7 +10,11 @@ import {
 } from "../../state";
 import { getConvexClient } from "../../utils";
 import { SupportedChatModel } from "../../llmFactory";
-import { buildArchitecturePlanPrompt } from "../../prompts";
+import {
+  buildSchemaPlanPrompt,
+  buildServicePlanPrompt,
+  buildWebAppPlanPrompt,
+} from "../../prompts";
 import { invokeTextOnlyLLM, sanitizeMessages } from "../utils";
 
 export function createPlanNodes(llm: SupportedChatModel) {
@@ -24,30 +28,58 @@ export function createPlanNodes(llm: SupportedChatModel) {
     const isRevision =
       priorPlan.status === "proposed" && priorPlan.content.length > 0;
 
-    const prompt = new SystemMessage(
-      buildArchitecturePlanPrompt({
-        activePhase,
-        req,
-        priorPlan,
-        isRevision,
-        priorPhasesContext: state.priorPhasesContext,
-        canvasStateContext: state.canvasStateContext,
-      }),
-    );
+    const baseParams = {
+      activePhase,
+      req,
+      priorPlan,
+      isRevision,
+      priorPhasesContext: state.priorPhasesContext,
+      canvasStateContext: state.canvasStateContext,
+    };
+    const recentMsgs = sanitizeMessages(state.messages.slice(-8));
+    const extractText = (res: { content?: unknown }) =>
+      (typeof res.content === "string"
+        ? res.content
+        : JSON.stringify(res.content ?? "")
+      )
+        .replace(/<!--\s*(DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC)\s*-->/g, "")
+        .trim();
 
-    console.log("[DEBUG] Node: planAgent invoking LLM");
-    const response = await invokeTextOnlyLLM(
+    console.log("[DEBUG] Node: planAgent invoking LLM (1/3: Schema & Architecture)");
+    const schemaRes = await invokeTextOnlyLLM(
       llm,
-      [prompt, ...sanitizeMessages(state.messages.slice(-8))],
+      [new SystemMessage(buildSchemaPlanPrompt(baseParams)), ...recentMsgs],
       config,
     );
-    const rawContent =
-      typeof response.content === "string"
-        ? response.content
-        : JSON.stringify(response.content ?? "");
-    const rawCleanContent = rawContent
-      .replace(/<!--\s*(DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC)\s*-->/g, "")
-      .trim();
+    const schemaDraft = extractText(schemaRes);
+
+    console.log("[DEBUG] Node: planAgent invoking LLM (2/3: WebApp & Pages)");
+    const webAppRes = await invokeTextOnlyLLM(
+      llm,
+      [
+        new SystemMessage(buildWebAppPlanPrompt({ ...baseParams, schemaDraft })),
+        ...recentMsgs,
+      ],
+      config,
+    );
+    const webAppDraft = extractText(webAppRes);
+
+    console.log("[DEBUG] Node: planAgent invoking LLM (3/3: Services & Pipelines)");
+    const serviceRes = await invokeTextOnlyLLM(
+      llm,
+      [
+        new SystemMessage(
+          buildServicePlanPrompt({ ...baseParams, schemaDraft, webAppDraft }),
+        ),
+        ...recentMsgs,
+      ],
+      config,
+    );
+    const serviceDraft = extractText(serviceRes);
+
+    const rawCleanContent = [schemaDraft, webAppDraft, serviceDraft]
+      .filter(Boolean)
+      .join("\n\n");
     const reqContext = [
       ...req.functional,
       ...req.nonFunctional,
