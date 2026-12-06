@@ -401,6 +401,35 @@ export const upsertServiceEndpointTool = tool(
               messagingResourceId: z.string().optional(),
               clientDeliveryProtocol: z.enum(["SSE", "WEBSOCKET", "WEBRTC", "API_PUSH"]).optional(),
               clientDeliveryEventName: z.string().optional(),
+              langGraphTargetNodeId: z.string().optional().describe("Target `langgraph` node ID for `langgraph_invoke`"),
+              langGraphAction: z.enum(["invoke", "history"]).optional(),
+              langGraphThreadIdSource: z.string().optional().describe("e.g. 'body.threadId', 'params.threadId', or 'auth.userId'"),
+              langGraphStateMapping: z.record(z.string()).optional().describe("Maps state channel keys to request sources (e.g. { query: 'body.query' })"),
+              langGraphMessagesConfig: z
+                .object({
+                  mode: z.enum(["single", "bulk"]).optional(),
+                  userMessageSource: z.string().optional(),
+                  systemMessageSource: z.string().optional(),
+                  aiMessageSource: z.string().optional(),
+                  bulkMessagesSource: z.string().optional(),
+                  operation: z.enum(["append", "overwrite"]).optional(),
+                })
+                .optional(),
+              langGraphStreamingEnabled: z.boolean().optional(),
+              langGraphStreamingProtocol: z.enum(["sse", "raw", "websocket", "kafka", "redis_stream"]).optional(),
+              langGraphStreamModes: z.array(z.enum(["messages", "updates", "values", "custom"])).optional(),
+              langGraphStreamIncludeReasoning: z.boolean().optional(),
+              langGraphStreamSubgraphs: z.boolean().optional(),
+              langGraphOutputMode: z.enum(["full_state", "specific_fields", "last_message"]).optional(),
+              langGraphOutputFields: z.array(z.string()).optional(),
+              langGraphTrackTokenUsage: z.boolean().optional(),
+              langGraphHistoryFormat: z.enum(["chat_messages", "full_state"]).optional(),
+              langGraphHistoryExcludeToolMessages: z.boolean().optional(),
+              langGraphHistoryPaginationEnabled: z.boolean().optional(),
+              langGraphHistoryLimitSource: z.string().optional(),
+              langGraphHistoryLimitDefault: z.number().optional(),
+              langGraphHistoryBeforeSource: z.string().optional(),
+              langGraphHistorySelect: z.array(z.string()).optional(),
               inputBindings: z
                 .array(
                   z.object({
