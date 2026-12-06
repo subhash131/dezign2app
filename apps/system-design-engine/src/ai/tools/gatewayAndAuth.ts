@@ -282,7 +282,7 @@ export const upsertWebPageTool = tool(
       }
     }
 
-    const targetWebApp = input.webAppNodeId
+    let targetWebApp = input.webAppNodeId
       ? nodes.find((n) => n.id === input.webAppNodeId && n.type === "webApp")
       : nodes.find((n) => n.type === "webApp");
 
@@ -363,16 +363,17 @@ export const upsertWebPageTool = tool(
     if (isProtectedPage) {
       resolvedAuthNode = (() => {
         if (targetWebApp) {
+          const webApp = targetWebApp;
           const authEdge = edges.find(
             (e) =>
-              (e.target === targetWebApp.id && nodes.find((n) => n.id === e.source)?.type === "auth") ||
-              (e.source === targetWebApp.id && nodes.find((n) => n.id === e.target)?.type === "auth"),
+              (e.target === webApp.id && nodes.find((n) => n.id === e.source)?.type === "auth") ||
+              (e.source === webApp.id && nodes.find((n) => n.id === e.target)?.type === "auth"),
           );
           const linkedAuthId = authEdge
-            ? authEdge.source === targetWebApp.id
+            ? authEdge.source === webApp.id
               ? authEdge.target
               : authEdge.source
-            : readOptionalString(targetWebApp.data, "authNodeId");
+            : readOptionalString(webApp.data, "authNodeId");
           if (linkedAuthId) {
             const found = nodes.find((n) => n.id === linkedAuthId && n.type === "auth");
             if (found) return found;
@@ -468,6 +469,41 @@ export const upsertWebPageTool = tool(
         "public";
 
     const existingSections = readPlainObjectArray(existing?.data?.sections);
+    let autoCreatedWebAppNote = "";
+    if (!targetWebApp && !input.webAppNodeId) {
+      const autoAppId = generateCanvasId("webapp");
+      const autoAppData = buildWebAppData({
+        label: "Web App",
+        skipDefaultPages: true,
+        authNodeId: isProtectedPage ? resolvedAuthNode?.id : undefined,
+        existingNodes: nodes,
+      });
+      const autoAppPos = computeNextTierPosition(nodes, "webApp");
+      await convexUpsertNode(
+        convex,
+        projectId,
+        autoAppId,
+        "webApp",
+        autoAppPos,
+        autoAppData,
+      );
+      targetWebApp = {
+        id: autoAppId,
+        type: "webApp",
+        position: autoAppPos,
+        data: autoAppData,
+      };
+      nodes.push(targetWebApp);
+      webAppZones.push(
+        ...readPlainObjectArray(autoAppData.zones).map((z) => ({
+          id: readOptionalString(z, "id") || "",
+          handleId: readOptionalString(z, "handleId") || "",
+          accessType: readOptionalString(z, "accessType") || "public",
+        })),
+      );
+      autoCreatedWebAppNote = ` Auto-created WebApp "Web App" (${autoAppId}).`;
+    }
+
     const built = buildWebPageData({
       label: input.isLayout ? "layout" : input.label,
       route: input.route,
@@ -550,7 +586,7 @@ export const upsertWebPageTool = tool(
     await convexUpsertNode(convex, projectId, nodeId, "webPage", position, mergedData);
 
     // Ensure auth -> webApp is wired when adding a protected page and AuthNode exists
-    let wiringMessage = "";
+    let wiringMessage = autoCreatedWebAppNote;
     if (isProtectedPage && effectiveWebAppId && resolvedAuthNode) {
       const authAlreadyWired = edges.some(
         (e) =>

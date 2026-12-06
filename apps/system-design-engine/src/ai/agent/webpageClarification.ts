@@ -24,10 +24,23 @@ export interface ExistingCanvasWebPageInfo {
   route: string;
   access?: string;
   zoneId?: string;
+  webAppId?: string;
+}
+
+export interface ExistingCanvasWebAppInfo {
+  id: string;
+  label: string;
+  appSlug?: string;
+  port?: string;
 }
 
 export type WebPageAdditionAnalysis =
   | { status: "not_applicable" }
+  | {
+      status: "needs_webapp_selection";
+      pageHint: string;
+      webApps: ExistingCanvasWebAppInfo[];
+    }
   | {
       status: "existing_page_conflict";
       matchKind?: "exact" | "similar";
@@ -35,9 +48,30 @@ export type WebPageAdditionAnalysis =
       existingPage: ExistingCanvasWebPageInfo;
       similarityPercent?: number;
       reason?: string;
+      targetWebApp?: ExistingCanvasWebAppInfo;
+      noWebAppExists?: boolean;
     }
-  | { status: "needs_visibility"; pageHint: string }
-  | { status: "needs_access_control"; pageHint: string }
+  | {
+      status: "needs_visibility";
+      pageHint: string;
+      targetWebApp?: ExistingCanvasWebAppInfo;
+      noWebAppExists?: boolean;
+    }
+  | {
+      status: "needs_access_control";
+      pageHint: string;
+      targetWebApp?: ExistingCanvasWebAppInfo;
+      noWebAppExists?: boolean;
+    }
+  | {
+      status: "needs_page_details";
+      visibility: "public" | "private";
+      suggestedAccessType: WebpageAccessType;
+      accessControlSummary: string;
+      pageHint: string;
+      targetWebApp?: ExistingCanvasWebAppInfo;
+      noWebAppExists?: boolean;
+    }
   | {
       status: "ready";
       mode: "create" | "update_existing";
@@ -46,6 +80,8 @@ export type WebPageAdditionAnalysis =
       suggestedAccessType: WebpageAccessType;
       accessControlSummary: string;
       pageHint: string;
+      targetWebApp?: ExistingCanvasWebAppInfo;
+      noWebAppExists?: boolean;
     };
 
 const PLAN_OR_WORKFLOW_TERM_RE =
@@ -64,7 +100,10 @@ const NON_PAGE_COMPONENT_GAP_RE =
   /\b(?:add|create|insert|put|make|build|need|want)\b(?:\s+[^\s,;.!?]+){0,4}\s+(?:server|service|microservice|endpoint|database|db|table|entity|redis|cache|kafka|topic|broker|queue|storage|bucket|auth|payments?|email|webhook|transformer|state\s*store|hook|page\s*section|section|ui\s*action|action|event|handler|button|form)\b|\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/\S+|\b(?:api|backend)\s+routes?\b/i;
 
 const ADD_WEBPAGE_RE =
-  /\b(?:add|create|insert|put|make|build|need|want)\b(?:\s+[^\s,;.!?]+){0,6}\s+(?:web\s*page|webpage|page|route)s?\b(?![\s-]*(?:section|action|ref|proxy))/i;
+  /\b(?:add|create|insert|put|make|build)\b(?:\s+[^\s,;.!?]+){0,6}\s+(?:web\s*page|webpage|page|route)s?\b(?![\s-]*(?:section|action|ref|proxy))/i;
+
+const DESIGN_DISCUSSION_PHRASE_RE =
+  /\b(?:i\s+think|we\s+should|should\s+we|do\s+we\s+need|what\s+if|maybe|perhaps|could\s+we|let'?s\s+discuss|in\s+the\s+design)\b/i;
 
 const PUBLIC_SIGNAL_RE =
   /\b(?:public|unauthenticated|unsecured|open\s+to\s+(?:everyone|all|anyone)|no\s+(?:auth|login)|without\s+(?:auth|login|signing\s+in))\b/i;
@@ -118,6 +157,7 @@ export function isAddWebPageRequest(userText: string): boolean {
   if (!trimmed) return false;
   if (WORKFLOW_COMMAND_RE.test(trimmed)) return false;
   if (PLAN_OR_WORKFLOW_TERM_RE.test(trimmed)) return false;
+  if (DESIGN_DISCUSSION_PHRASE_RE.test(trimmed)) return false;
   if (CREATE_WEB_APP_RE.test(trimmed)) return false;
   if (PAGE_SUBELEMENT_ON_PAGE_RE.test(trimmed)) return false;
   if (NON_PAGE_COMPONENT_GAP_RE.test(trimmed)) return false;
@@ -160,11 +200,32 @@ export function isWebPageExistingConflictQuestion(aiText: string): boolean {
   return mentionsExisting && mentionsPage && asksChoice;
 }
 
+export function isWebPageAppSelectionQuestion(aiText: string): boolean {
+  const trimmed = aiText.trim();
+  if (!trimmed || hasCardMarker(trimmed) || !trimmed.includes("?")) return false;
+  const mentionsWebApp = /\b(?:web\s*app|webapp|app\s+node)\b/i.test(trimmed);
+  const asksWhich = /\b(?:which|select|choose)\b/i.test(trimmed);
+  const mentionsPage = /\b(?:web\s*page|webpage|page|route)\b/i.test(trimmed);
+  return mentionsWebApp && asksWhich && mentionsPage;
+}
+
+export function isWebPageDetailsQuestion(aiText: string): boolean {
+  const trimmed = aiText.trim();
+  if (!trimmed || hasCardMarker(trimmed) || !trimmed.includes("?")) return false;
+  const mentionsPage = /\b(?:web\s*page|webpage|page)\b/i.test(trimmed);
+  const asksRoute = /\broute\b/i.test(trimmed);
+  const asksDetails =
+    /\b(?:requirements?|content|ui|actions?|buttons?|forms?|purpose)\b/i.test(trimmed);
+  return mentionsPage && asksRoute && asksDetails;
+}
+
 export function isWebPageAccessClarificationPrompt(aiText: string): boolean {
   return (
+    isWebPageAppSelectionQuestion(aiText) ||
     isWebPageExistingConflictQuestion(aiText) ||
     isWebPageVisibilityQuestion(aiText) ||
-    isWebPageAccessControlQuestion(aiText)
+    isWebPageAccessControlQuestion(aiText) ||
+    isWebPageDetailsQuestion(aiText)
   );
 }
 
@@ -283,10 +344,86 @@ function normalizeRoutePath(route: string): string {
   return `/${trimmed.replace(/^\/+|\/+$/g, "").toLowerCase()}`;
 }
 
+export function parseExistingWebAppsFromContext(
+  canvasStateContext?: string,
+): ExistingCanvasWebAppInfo[] {
+  if (!canvasStateContext || !hasLiveCanvasState(canvasStateContext)) return [];
+  const lines = canvasStateContext.split(/\r?\n/);
+  const apps: ExistingCanvasWebAppInfo[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const formattedMatch = line.match(
+      /^-\s+\*\*(.+?)\*\*\s+\[id:\s*`?([^`,\]]+)`?,\s*type:\s*`?webApp`?\]/i,
+    );
+    const serializedMatch = !formattedMatch
+      ? line.match(/^-\s+\[webApp\]\s+id:\s*([^,]+),\s*label:\s*"([^"]*)"/i)
+      : null;
+    if (!formattedMatch && !serializedMatch) continue;
+    const label = formattedMatch
+      ? formattedMatch[1]!.trim()
+      : serializedMatch![2]!.trim();
+    const id = formattedMatch
+      ? formattedMatch[2]!.trim()
+      : serializedMatch![1]!.trim();
+    let appSlug: string | undefined;
+    let port: string | undefined;
+
+    for (let j = i + 1; j < lines.length; j++) {
+      const sub = lines[j] ?? "";
+      if (!sub.trim() || sub.startsWith("- **") || /^-\s+\[/.test(sub) || sub.startsWith("###")) {
+        break;
+      }
+      const slugMatch = sub.match(/\bappSlug=([^\s,;]+)/i);
+      if (slugMatch?.[1]) appSlug = slugMatch[1].trim();
+      const portMatch = sub.match(/\bport=([^\s,;]+)/i);
+      if (portMatch?.[1]) port = portMatch[1].trim();
+    }
+
+    apps.push({
+      id,
+      label: label || id,
+      appSlug,
+      port,
+    });
+  }
+
+  return apps;
+}
+
+function parseWebAppToPageLinksFromContext(
+  canvasStateContext?: string,
+  webAppIds?: Set<string>,
+): Map<string, string> {
+  const pageToApp = new Map<string, string>();
+  if (!canvasStateContext || !hasLiveCanvasState(canvasStateContext)) return pageToApp;
+  const lines = canvasStateContext.split(/\r?\n/);
+  for (const line of lines) {
+    const formattedEdge = line.match(
+      /^-\s+\[[^\]]+\]\s+`([^`]+)`\s+\([^)]*\)\s+--\[[^\]]+\]-->\s+`([^`]+)`/,
+    );
+    const serializedEdge = !formattedEdge
+      ? line.match(/^-\s+([^\s]+)\s+->\s+([^\s]+)\s+\[/)
+      : null;
+    const src = formattedEdge?.[1] ?? serializedEdge?.[1];
+    const tgt = formattedEdge?.[2] ?? serializedEdge?.[2];
+    if (!src || !tgt) continue;
+    if (!webAppIds || webAppIds.has(src)) {
+      pageToApp.set(tgt, src);
+    }
+  }
+  return pageToApp;
+}
+
 export function parseExistingWebPagesFromContext(
   canvasStateContext?: string,
 ): ExistingCanvasWebPageInfo[] {
   if (!canvasStateContext || !hasLiveCanvasState(canvasStateContext)) return [];
+  const webApps = parseExistingWebAppsFromContext(canvasStateContext);
+  const pageToApp = parseWebAppToPageLinksFromContext(
+    canvasStateContext,
+    new Set(webApps.map((a) => a.id)),
+  );
   const lines = canvasStateContext.split(/\r?\n/);
   const pages: ExistingCanvasWebPageInfo[] = [];
 
@@ -331,6 +468,7 @@ export function parseExistingWebPagesFromContext(
         route: normalizeRoutePath(route),
         access,
         zoneId,
+        webAppId: pageToApp.get(id),
       });
     }
   }
@@ -359,13 +497,118 @@ function extractCandidatePageName(text: string): string | undefined {
   return cleaned;
 }
 
+const GENERIC_PAGE_NOISE_WORDS = new Set([
+  "new",
+  "custom",
+  "sample",
+  "test",
+  "basic",
+  "simple",
+  "main",
+  "default",
+  "app",
+  "user",
+  "some",
+  "extra",
+  "another",
+  "separate",
+  "blank",
+  "empty",
+  "web",
+  "page",
+  "webpage",
+]);
+
+const CONCRETE_PAGE_CONTENT_RE =
+  /\b(?:show|shows|display|displays|render|renders|list|lists|table|form|button|chart|submit|upload|search|filter|edit|delete|create|manage|chat|profile|settings|dashboard|pricing|about|contact|checkout|billing|admin|login|register|signup|onboarding|analytics|feed|notifications?|messages?|orders?|users?|products?|invoices?|reports?|home|landing|overview|account|workspace)\b/i;
+
+function hasSpecificWebPageTargetOrDetails(
+  combinedUserText: string,
+  pageHint: string,
+): boolean {
+  if (extractExplicitRoute(combinedUserText)) return true;
+  const candidateName =
+    extractCandidatePageName(combinedUserText) ||
+    extractCandidatePageName(pageHint);
+  if (candidateName) {
+    const tokens = candidateName
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((t) => t && !GENERIC_PAGE_NOISE_WORDS.has(t));
+    if (tokens.length > 0) return true;
+  }
+  return CONCRETE_PAGE_CONTENT_RE.test(combinedUserText);
+}
+
+function resolveTargetWebAppFromTexts(
+  webApps: ExistingCanvasWebAppInfo[],
+  combinedUserText: string,
+  latestText: string,
+): ExistingCanvasWebAppInfo | undefined {
+  if (webApps.length === 0) return undefined;
+  if (webApps.length === 1) return webApps[0];
+
+  const matchInText = (text: string): ExistingCanvasWebAppInfo | undefined => {
+    const lower = text.toLowerCase();
+    const byId = webApps.find((app) => lower.includes(app.id.toLowerCase()));
+    if (byId) return byId;
+
+    const scored: Array<{ app: ExistingCanvasWebAppInfo; score: number }> = [];
+    const textSlug = normalizeComponentSlug(text, ["web", "webapp", "app", "portal", "site"]);
+    for (const app of webApps) {
+      const candidates = [app.label, app.appSlug].filter(
+        (v): v is string => Boolean(v && v.trim()),
+      );
+      let best = 0;
+      for (const raw of candidates) {
+        const cleanLower = raw.trim().toLowerCase();
+        if (cleanLower.length >= 3 && lower.includes(cleanLower)) {
+          best = Math.max(best, 100);
+        }
+        const slug = normalizeComponentSlug(raw, ["web", "webapp", "app", "portal", "site"]);
+        if (slug && textSlug) {
+          best = Math.max(
+            best,
+            scoreNameSimilarity(slug, textSlug, { allowTokenAndPrefix: true }),
+          );
+        }
+      }
+      if (best >= ALGO_MATCH_THRESHOLD) {
+        scored.push({ app, score: best });
+      }
+    }
+    scored.sort((a, b) => b.score - a.score);
+    if (scored.length === 1) return scored[0]!.app;
+    if (scored.length >= 2 && scored[0]!.score > scored[1]!.score) {
+      return scored[0]!.app;
+    }
+    return undefined;
+  };
+
+  return matchInText(latestText) ?? matchInText(combinedUserText);
+}
+
+function filterPagesForWebApp(
+  allPages: ExistingCanvasWebPageInfo[],
+  targetWebAppId?: string,
+): ExistingCanvasWebPageInfo[] {
+  if (!targetWebAppId || !allPages.some((p) => Boolean(p.webAppId))) {
+    return allPages;
+  }
+  return allPages.filter((p) => p.webAppId === targetWebAppId || !p.webAppId);
+}
+
 function findShortlistedWebPagesStep1(
   pageHint: string,
   latestText: string,
   canvasStateContext?: string,
   isFollowUp?: boolean,
+  targetWebAppId?: string,
 ): Array<{ page: ExistingCanvasWebPageInfo; algoScore: number }> {
-  const existingPages = parseExistingWebPagesFromContext(canvasStateContext);
+  const existingPages = filterPagesForWebApp(
+    parseExistingWebPagesFromContext(canvasStateContext),
+    targetWebAppId,
+  );
   if (existingPages.length === 0) return [];
 
   const latestRoute = extractExplicitRoute(latestText);
@@ -411,6 +654,7 @@ function findMatchingExistingWebPage(
   latestText: string,
   canvasStateContext?: string,
   isFollowUp?: boolean,
+  targetWebAppId?: string,
 ):
   | { page: ExistingCanvasWebPageInfo; matchKind: "exact" | "similar"; algoScore: number }
   | undefined {
@@ -419,6 +663,7 @@ function findMatchingExistingWebPage(
     latestText,
     canvasStateContext,
     isFollowUp,
+    targetWebAppId,
   );
   const top = shortlisted[0];
   if (!top) return undefined;
@@ -431,6 +676,118 @@ function findMatchingExistingWebPage(
 
 const UPDATE_EXISTING_PAGE_RE =
   /\b(?:update|modify|edit|reuse|extend|keep|change)\s+(?:the\s+)?(?:existing|current|that|this|same)\b|\b(?:update\s+it|modify\s+it|edit\s+it|overwrite\s+it|use\s+(?:the\s+)?existing|add\s+(?:it|actions?|sections?)\s+to\s+(?:the\s+)?existing)\b/i;
+
+function resolveWebPageVisibilityAndDetails(params: {
+  combinedUserText: string;
+  latestText: string;
+  prevAiText: string;
+  pageHint: string;
+  isFollowUp: boolean;
+  targetWebApp?: ExistingCanvasWebAppInfo;
+  noWebAppExists?: boolean;
+}): WebPageAdditionAnalysis {
+  const {
+    combinedUserText,
+    latestText,
+    prevAiText,
+    pageHint,
+    isFollowUp,
+    targetWebApp,
+    noWebAppExists,
+  } = params;
+
+  let visibility: "public" | "private" | "unknown" = "unknown";
+  if (isFollowUp && PUBLIC_SIGNAL_RE.test(latestText) && !PRIVATE_SIGNAL_RE.test(latestText)) {
+    visibility = "public";
+  } else if (
+    isFollowUp &&
+    PRIVATE_SIGNAL_RE.test(latestText) &&
+    !PUBLIC_SIGNAL_RE.test(latestText)
+  ) {
+    visibility = "private";
+  } else if (PRIVATE_SIGNAL_RE.test(combinedUserText)) {
+    visibility = "private";
+  } else if (PUBLIC_SIGNAL_RE.test(combinedUserText)) {
+    visibility = "public";
+  }
+
+  if (visibility === "unknown") {
+    return {
+      status: "needs_visibility",
+      pageHint,
+      targetWebApp,
+      noWebAppExists,
+    };
+  }
+
+  const hasSpecificDetails = hasSpecificWebPageTargetOrDetails(
+    combinedUserText,
+    pageHint,
+  );
+
+  if (visibility === "public") {
+    if (!hasSpecificDetails) {
+      return {
+        status: "needs_page_details",
+        visibility: "public",
+        suggestedAccessType: "public",
+        accessControlSummary: "Public (no authentication required)",
+        pageHint,
+        targetWebApp,
+        noWebAppExists,
+      };
+    }
+    return {
+      status: "ready",
+      mode: "create",
+      visibility: "public",
+      suggestedAccessType: "public",
+      accessControlSummary: "Public (no authentication required)",
+      pageHint,
+      targetWebApp,
+      noWebAppExists,
+    };
+  }
+
+  const prevAiAskedAccessControl = isWebPageAccessControlQuestion(prevAiText);
+  const accessControl = resolveAccessControlFromText(
+    combinedUserText,
+    latestText,
+    prevAiAskedAccessControl,
+  );
+
+  if (!accessControl.specified) {
+    return {
+      status: "needs_access_control",
+      pageHint,
+      targetWebApp,
+      noWebAppExists,
+    };
+  }
+
+  if (!hasSpecificDetails) {
+    return {
+      status: "needs_page_details",
+      visibility: "private",
+      suggestedAccessType: accessControl.suggestedAccessType,
+      accessControlSummary: accessControl.summary,
+      pageHint,
+      targetWebApp,
+      noWebAppExists,
+    };
+  }
+
+  return {
+    status: "ready",
+    mode: "create",
+    visibility: "private",
+    suggestedAccessType: accessControl.suggestedAccessType,
+    accessControlSummary: accessControl.summary,
+    pageHint,
+    targetWebApp,
+    noWebAppExists,
+  };
+}
 
 /**
  * Analyzes the current webpage-addition conversation turns to determine whether
@@ -500,12 +857,28 @@ export function analyzeWebPageAdditionConversation(
 
   const combinedUserText = exchangeHumanTexts.join("\n");
   const pageHint = exchangeHumanTexts[0] || latestText;
+  const webApps = parseExistingWebAppsFromContext(canvasStateContext);
+  const noWebAppExists = webApps.length === 0;
+  const targetWebApp = resolveTargetWebAppFromTexts(
+    webApps,
+    combinedUserText,
+    latestText,
+  );
+  if (webApps.length >= 2 && !targetWebApp) {
+    return {
+      status: "needs_webapp_selection",
+      pageHint,
+      webApps,
+    };
+  }
+
   const prevAiAskedConflict = isWebPageExistingConflictQuestion(prevAiText);
   const existingResult = findMatchingExistingWebPage(
     pageHint,
     latestText,
     canvasStateContext,
     isFollowUp || prevAiAskedConflict,
+    webApps.length >= 2 ? targetWebApp?.id : undefined,
   );
   const existingMatch = existingResult?.page;
 
@@ -540,6 +913,8 @@ export function analyzeWebPageAdditionConversation(
       suggestedAccessType: accessType,
       accessControlSummary: `Update existing page ${existingMatch.route}`,
       pageHint,
+      targetWebApp,
+      noWebAppExists,
     };
   }
 
@@ -554,59 +929,20 @@ export function analyzeWebPageAdditionConversation(
       matchKind: existingResult?.matchKind,
       pageHint,
       existingPage: existingMatch,
+      targetWebApp,
+      noWebAppExists,
     };
   }
 
-  // Determine public vs private visibility (latest explicit answer wins on follow-up)
-  let visibility: "public" | "private" | "unknown" = "unknown";
-  if (isFollowUp && PUBLIC_SIGNAL_RE.test(latestText) && !PRIVATE_SIGNAL_RE.test(latestText)) {
-    visibility = "public";
-  } else if (
-    isFollowUp &&
-    PRIVATE_SIGNAL_RE.test(latestText) &&
-    !PUBLIC_SIGNAL_RE.test(latestText)
-  ) {
-    visibility = "private";
-  } else if (PRIVATE_SIGNAL_RE.test(combinedUserText)) {
-    visibility = "private";
-  } else if (PUBLIC_SIGNAL_RE.test(combinedUserText)) {
-    visibility = "public";
-  }
-
-  if (visibility === "unknown") {
-    return { status: "needs_visibility", pageHint };
-  }
-
-  if (visibility === "public") {
-    return {
-      status: "ready",
-      mode: "create",
-      visibility: "public",
-      suggestedAccessType: "public",
-      accessControlSummary: "Public (no authentication required)",
-      pageHint,
-    };
-  }
-
-  const prevAiAskedAccessControl = isWebPageAccessControlQuestion(prevAiText);
-  const accessControl = resolveAccessControlFromText(
+  return resolveWebPageVisibilityAndDetails({
     combinedUserText,
     latestText,
-    prevAiAskedAccessControl,
-  );
-
-  if (!accessControl.specified) {
-    return { status: "needs_access_control", pageHint };
-  }
-
-  return {
-    status: "ready",
-    mode: "create",
-    visibility: "private",
-    suggestedAccessType: accessControl.suggestedAccessType,
-    accessControlSummary: accessControl.summary,
+    prevAiText,
     pageHint,
-  };
+    isFollowUp,
+    targetWebApp,
+    noWebAppExists,
+  });
 }
 
 function resolveWebPageNewFlow(
@@ -617,6 +953,8 @@ function resolveWebPageNewFlow(
   prevAiText: string,
   pageHint: string,
   isFollowUp: boolean,
+  targetWebApp?: ExistingCanvasWebAppInfo,
+  noWebAppExists?: boolean,
 ): WebPageAdditionAnalysis {
   const exchangeHumanTexts: string[] = [latestText];
   if (isFollowUp) {
@@ -643,47 +981,15 @@ function resolveWebPageNewFlow(
     }
   }
   const combinedUserText = exchangeHumanTexts.join("\n");
-  let visibility: "public" | "private" | "unknown" = "unknown";
-  if (isFollowUp && PUBLIC_SIGNAL_RE.test(latestText) && !PRIVATE_SIGNAL_RE.test(latestText)) {
-    visibility = "public";
-  } else if (
-    isFollowUp &&
-    PRIVATE_SIGNAL_RE.test(latestText) &&
-    !PUBLIC_SIGNAL_RE.test(latestText)
-  ) {
-    visibility = "private";
-  } else if (PRIVATE_SIGNAL_RE.test(combinedUserText)) {
-    visibility = "private";
-  } else if (PUBLIC_SIGNAL_RE.test(combinedUserText)) {
-    visibility = "public";
-  }
-
-  if (visibility === "unknown") return { status: "needs_visibility", pageHint };
-  if (visibility === "public") {
-    return {
-      status: "ready",
-      mode: "create",
-      visibility: "public",
-      suggestedAccessType: "public",
-      accessControlSummary: "Public (no authentication required)",
-      pageHint,
-    };
-  }
-  const prevAiAskedAccessControl = isWebPageAccessControlQuestion(prevAiText);
-  const accessControl = resolveAccessControlFromText(
+  return resolveWebPageVisibilityAndDetails({
     combinedUserText,
     latestText,
-    prevAiAskedAccessControl,
-  );
-  if (!accessControl.specified) return { status: "needs_access_control", pageHint };
-  return {
-    status: "ready",
-    mode: "create",
-    visibility: "private",
-    suggestedAccessType: accessControl.suggestedAccessType,
-    accessControlSummary: accessControl.summary,
+    prevAiText,
     pageHint,
-  };
+    isFollowUp,
+    targetWebApp,
+    noWebAppExists,
+  });
 }
 
 /**
@@ -701,11 +1007,23 @@ export async function analyzeWebPageAdditionConversationWithAI(
     messages,
     canvasStateContext,
   );
-  if (!llm || deterministic.status === "not_applicable") {
+  if (
+    !llm ||
+    deterministic.status === "not_applicable" ||
+    deterministic.status === "needs_webapp_selection"
+  ) {
     return deterministic;
   }
 
-  const existingPages = parseExistingWebPagesFromContext(canvasStateContext);
+  const webApps = parseExistingWebAppsFromContext(canvasStateContext);
+  const targetWebApp =
+    "targetWebApp" in deterministic ? deterministic.targetWebApp : undefined;
+  const noWebAppExists = webApps.length === 0;
+  const allPages = parseExistingWebPagesFromContext(canvasStateContext);
+  const existingPages =
+    webApps.length >= 2 && targetWebApp
+      ? filterPagesForWebApp(allPages, targetWebApp.id)
+      : allPages;
   if (existingPages.length === 0) return deterministic;
 
   let latestHumanIdx = -1;
@@ -730,7 +1048,8 @@ export async function analyzeWebPageAdditionConversationWithAI(
   const prevWasVisibility = isWebPageVisibilityQuestion(prevAiText);
   const prevWasAccess = isWebPageAccessControlQuestion(prevAiText);
   const prevWasConflict = isWebPageExistingConflictQuestion(prevAiText);
-  if (prevWasVisibility || prevWasAccess) return deterministic;
+  const prevWasDetails = isWebPageDetailsQuestion(prevAiText);
+  if (prevWasVisibility || prevWasAccess || prevWasDetails) return deterministic;
   if (prevWasConflict && extractExplicitRoute(latestText)) return deterministic;
   if (deterministic.status === "ready" && deterministic.mode === "update_existing") {
     return deterministic;
@@ -743,6 +1062,7 @@ export async function analyzeWebPageAdditionConversationWithAI(
     deterministic.status === "existing_page_conflict" ||
     deterministic.status === "needs_visibility" ||
     deterministic.status === "needs_access_control" ||
+    deterministic.status === "needs_page_details" ||
     deterministic.status === "ready"
       ? deterministic.pageHint
       : latestText;
@@ -753,20 +1073,24 @@ export async function analyzeWebPageAdditionConversationWithAI(
     latestText,
     canvasStateContext,
     isFollowUp || prevWasConflict,
+    webApps.length >= 2 ? targetWebApp?.id : undefined,
   );
   if (shortlisted.length === 0) {
     // Below 50% algorithmic match everywhere -> treat directly as a new webpage (zero AI calls)
-    return deterministic.status === "existing_page_conflict"
-      ? resolveWebPageNewFlow(
-          messages,
-          latestHumanIdx,
-          prevAiIdx,
-          latestText,
-          prevAiText,
-          pageHint,
-          isFollowUp,
-        )
-      : deterministic;
+    if (deterministic.status === "existing_page_conflict") {
+      return resolveWebPageNewFlow(
+        messages,
+        latestHumanIdx,
+        prevAiIdx,
+        latestText,
+        prevAiText,
+        pageHint,
+        isFollowUp,
+        targetWebApp,
+        noWebAppExists,
+      );
+    }
+    return deterministic;
   }
 
   // Step 2: push only Step-1 >= 50% matching page(s) + user request to AI
@@ -813,6 +1137,8 @@ export async function analyzeWebPageAdditionConversationWithAI(
           : desiredVisibility,
       accessControlSummary: `Update existing page ${matchedPage.route}`,
       pageHint,
+      targetWebApp,
+      noWebAppExists,
     };
   }
 
@@ -829,6 +1155,8 @@ export async function analyzeWebPageAdditionConversationWithAI(
         existingPage: matchedPage,
         similarityPercent: decision.similarityPercent,
         reason: decision.reason || undefined,
+        targetWebApp,
+        noWebAppExists,
       };
     }
   }
@@ -842,6 +1170,8 @@ export async function analyzeWebPageAdditionConversationWithAI(
     prevAiText,
     pageHint,
     isFollowUp,
+    targetWebApp,
+    noWebAppExists,
   );
 }
 
@@ -868,11 +1198,36 @@ function summarizeCanvasAuthForWebPagePrompt(canvasStateContext?: string): strin
 export function buildWebPageClarificationPrompt(params: {
   analysis: Extract<
     WebPageAdditionAnalysis,
-    { status: "existing_page_conflict" | "needs_visibility" | "needs_access_control" }
+    {
+      status:
+        | "needs_webapp_selection"
+        | "existing_page_conflict"
+        | "needs_visibility"
+        | "needs_access_control"
+        | "needs_page_details";
+    }
   >;
   canvasStateContext?: string;
 }): string {
   const { analysis, canvasStateContext } = params;
+
+  if (analysis.status === "needs_webapp_selection") {
+    const appList = analysis.webApps
+      .map(
+        (app) =>
+          `- **${app.label}** (\`id: ${app.id}\`${app.port ? `, port ${app.port}` : ""})`,
+      )
+      .join("\n");
+    return `You are a concise Dezign2App assistant helping add ONE specific webpage ("${analysis.pageHint}").
+Multiple \`WebAppNode\`s exist on the canvas, and the user has NOT yet specified which WebApp this webpage belongs to.
+Do NOT create any nodes yet and do NOT bring up unrelated full-system specs.
+Ask clearly and concisely:
+1. **Which WebApp** should this webpage be added to?
+${appList}
+2. If not already stated, should this webpage be **public** or **private**, what **route/title** should it have, and what content/UI and **actions** should it support?
+
+Reply in plain markdown text only (must ask which WebApp and include a \`?\`).`;
+  }
 
   if (analysis.status === "existing_page_conflict") {
     const ep = analysis.existingPage;
@@ -893,15 +1248,30 @@ Inform the user concisely:
 Reply in plain markdown text only (must mention that a same/similar page already exists and include a \`?\`).`;
   }
 
+  const missingWebAppNote = analysis.noWebAppExists
+    ? "\nNote: No `WebAppNode` exists on the canvas yet — a Next.js WebApp node will also be created to host this page (let me know if you'd like a specific app name)."
+    : "";
+
   if (analysis.status === "needs_visibility") {
     return `You are a concise Dezign2App assistant helping add ONE specific webpage.
 The user asked to add a webpage ("${analysis.pageHint}"), and has NOT yet specified whether it should be **public** or **private**.
 Do NOT claim any nodes were created yet, and do NOT bring up unrelated system-wide design specs (no scale, database, or full-app checklists).
 Ask in 2-3 short lines:
 1. Should this webpage be **public** (open without signing in) or **private** (requires authentication)?
-2. What are the specific requirements for this page — its route/title (if not stated, e.g. \`/settings\`), what content/UI it should show, and what user **actions** (buttons, forms, API calls) it should support?
+2. What are the specific requirements for this page — its route/title (if not stated, e.g. \`/settings\`), what content/UI it should show, and what user **actions** (buttons, forms, API calls) it should support?${missingWebAppNote}
 
 Reply in plain markdown text only (must include the words \`public\`, \`private\`, \`webpage\`, and a \`?\`).`;
+  }
+
+  if (analysis.status === "needs_page_details") {
+    return `You are a concise Dezign2App assistant helping add ONE specific **${analysis.visibility}** webpage ("${analysis.pageHint}").
+The request is still abstract (missing a concrete route/page name and what the page should do).
+Do NOT create any placeholder nodes yet, and do NOT bring up unrelated full-app discovery checklists.
+Ask clearly and concisely:
+1. What **route and page name** should this webpage have (e.g. \`/pricing\`, \`/analytics\`, \`/profile\`)?
+2. What **content/UI** should it display and what user **actions** (buttons, forms, API calls) should it support?${missingWebAppNote}
+
+Reply in plain markdown text only (must mention \`route\`, \`webpage\`, and include a \`?\`).`;
   }
 
   const authSummary = summarizeCanvasAuthForWebPagePrompt(canvasStateContext);
@@ -918,7 +1288,7 @@ Ask clearly and concisely:
    - **Paid subscription plan** (e.g. \`pro\`, \`enterprise\`)
 2. **Page requirements & actions**: If not already stated, what route/name should this page have, what sections/data should it display, and what **actions** (forms, buttons, API calls, state updates) should users be able to perform on it?
 
-Auth status on canvas: ${authSummary}
+Auth status on canvas: ${authSummary}${missingWebAppNote}
 
 Reply in plain markdown text only (must include the phrase \`access control\` and a \`?\`).`;
 }

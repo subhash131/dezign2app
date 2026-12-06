@@ -58,6 +58,46 @@ const DIRECT_PAGE_TO_ENDPOINT_EDIT_RE =
  * "add an action on the page to invoke the create conversation")
  * rather than asking for discovery or a full Design Specification.
  */
+function hasActiveDiscoveryInMessages(messages: BaseMessage[]): boolean {
+  for (let i = messages.length - 2; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg || msg.type !== "ai") continue;
+    const text =
+      typeof msg.content === "string"
+        ? msg.content
+        : JSON.stringify(msg.content ?? "");
+    if (
+      /<!--\s*(?:CONFIRMED_DISCOVERY|DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC|STAGE_APPROVAL_CARD)\s*-->/i.test(
+        text,
+      )
+    ) {
+      return false;
+    }
+    if (/<!--\s*(?:DISCOVERY_CARD|DISCOVERY_DRAFT)\s*-->/i.test(text)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasActiveDesignSpecInMessages(messages: BaseMessage[]): boolean {
+  for (let i = messages.length - 2; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg || msg.type !== "ai") continue;
+    const text =
+      typeof msg.content === "string"
+        ? msg.content
+        : JSON.stringify(msg.content ?? "");
+    if (/<!--\s*(?:CONFIRMED_DESIGN_SPEC|STAGE_APPROVAL_CARD)\s*-->/i.test(text)) {
+      return false;
+    }
+    if (/<!--\s*DESIGN_SPEC_CARD\s*-->/i.test(text)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isDirectCanvasComponentEditRequest(userText: string): boolean {
   const trimmed = userText.trim();
   if (!trimmed || PLAN_OR_REQUIREMENTS_TERM_RE.test(trimmed)) return false;
@@ -179,6 +219,27 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
             userText,
           )));
     const isConfirmedCardSubmission = /^Confirmed Design Input:/i.test(userText);
+    const hasExplicitDefaultsCommand =
+      /\b(use defaults|use sensible defaults|you decide|default setup|just build|skip questions)\b/i.test(
+        userText,
+      );
+    const isActiveDiscoveryDiscussion =
+      existing.status !== "confirmed" &&
+      isCanvasEmpty &&
+      hasActiveDiscoveryInMessages(state.messages) &&
+      !isWebPageClarificationReply &&
+      !isComponentConflictReply &&
+      !isConfirmedCardSubmission &&
+      !hasExplicitDefaultsCommand;
+    const isActiveDesignSpecDiscussion =
+      existing.status === "confirmed" &&
+      plan.status === "proposed" &&
+      isCanvasEmpty &&
+      hasActiveDesignSpecInMessages(state.messages) &&
+      !isWebPageClarificationReply &&
+      !isComponentConflictReply &&
+      !isConfirmedDesignSpecSubmission &&
+      !isStageExecutionCommand;
     const isDirectComponentEdit =
       !isConfirmedCardSubmission &&
       !isConfirmedDesignSpecSubmission &&
@@ -187,6 +248,8 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       !isUiDesignTrigger &&
       !isDesignPlanFromConfirmedReq &&
       !(isAwaitingApproval && isExplicitApproval) &&
+      !isActiveDiscoveryDiscussion &&
+      !isActiveDesignSpecDiscussion &&
       matchesDirectEditPattern;
 
     const canBypassIntentLlm =
@@ -258,10 +321,6 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       }
     }
 
-    const hasExplicitDefaultsCommand =
-      /\b(use defaults|use sensible defaults|you decide|default setup|just build|skip questions)\b/i.test(
-        userText,
-      );
     const hasPriorAssistantQuestions = state.messages.some(
       (m) => m.type === "ai" && typeof m.content === "string" && m.content.includes("?"),
     );
@@ -269,6 +328,8 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       intent === "EDIT_SYSTEM" &&
       !affectsRequirements &&
       planDecision === "not_applicable" &&
+      !isActiveDiscoveryDiscussion &&
+      !isActiveDesignSpecDiscussion &&
       !isDesignPlanFromConfirmedReq &&
       !isUiDesignTrigger &&
       !isConfirmedCardSubmission &&
@@ -280,6 +341,15 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
         plan.status === "proposed" ||
         plan.status === "edges_built");
     const directCanvasEdit = isDirectComponentEdit || isPostDesignCanvasEdit;
+
+    if (
+      isActiveDesignSpecDiscussion &&
+      !affectsRequirements &&
+      planDecision === "not_applicable" &&
+      intent === "EDIT_SYSTEM"
+    ) {
+      planDecision = "revise";
+    }
 
     const isFreshChatBuildStart =
       !directCanvasEdit &&

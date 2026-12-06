@@ -2307,4 +2307,29 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(historyStep.langGraphThreadIdSource).toBe("params.threadId");
     expect(historyStep.langGraphHistoryFormat).toBe("chat_messages");
   });
+
+  it("auto-creates and wires a default WebAppNode when upsert_web_page is called with 0 WebAppNodes", async () => {
+    const aboutRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          label: "About",
+          route: "/about",
+          accessType: "public",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(aboutRes.ok).toBe(true);
+    const webApps = Array.from(mockStore.nodes.values()).filter(
+      (n) => n.type === "webApp",
+    );
+    expect(webApps).toHaveLength(1);
+    const wired = Array.from(mockStore.edges.values()).find(
+      (e) =>
+        e.source === webApps[0]!.nodeId &&
+        e.target === String(aboutRes.nodeId) &&
+        e.targetHandle === WEB_PAGE_IN_HANDLE,
+    );
+    expect(wired).toBeDefined();
+  });
 });

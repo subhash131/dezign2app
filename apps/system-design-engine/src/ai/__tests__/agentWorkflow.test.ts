@@ -27,7 +27,12 @@ import {
   createRequirementsAndPlanNodes,
   filterAuditWarningsForDirectEdit,
 } from "../agent/nodes";
-import { analyzeWebPageAdditionConversation } from "../agent/webpageClarification";
+import {
+  analyzeWebPageAdditionConversation,
+  buildWebPageClarificationPrompt,
+  isAddWebPageRequest,
+} from "../agent/webpageClarification";
+import { analyzeDirectComponentConflict } from "../agent/componentClarification";
 import {
   buildArchitecturePlanPrompt,
   buildIntentIdentifierPrompt,
@@ -3083,5 +3088,181 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         JSON.stringify({ ok: true, nodeId: "svc_1" }),
       ),
     ).toBeNull();
+  });
+
+  it("keeps design-discussion webpage suggestions in discovery/planning instead of jumping to canvasAgent", async () => {
+    expect(isAddWebPageRequest("I think we need to have a web page for  /chat/:id")).toBe(false);
+    expect(isAddWebPageRequest("add a settings webpage")).toBe(true);
+
+    const routerModel = createStubChatModel();
+    const routerSpy = vi.spyOn(routerModel, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          intent: "EDIT_SYSTEM",
+          affectsRequirements: false,
+          readyForRequirementsSync: false,
+          planDecision: "not_applicable",
+        }),
+      }),
+    );
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: routerModel,
+      verifier: routerModel,
+      planner: routerModel,
+      builder: routerModel,
+    });
+
+    // 1. Active Discovery discussion (requirements pending, empty canvas) -> stays in requirementsAgent
+    const discoveryState = makeTestState({
+      messages: [
+        new HumanMessage("build a realtime chat app"),
+        new AIMessage(
+          "<!-- DISCOVERY_CARD -->\nWhat pages and access levels do you need?\n<!-- DISCOVERY_DRAFT -->\nPages:\n  private (logged in):\n    - /chat (Chat)\n<!-- /DISCOVERY_DRAFT -->",
+        ),
+        new HumanMessage("I think we need to have a web page for  /chat/:id"),
+      ],
+      requirements: DEFAULT_REQUIREMENTS,
+      implementationPlan: DEFAULT_PLAN,
+    });
+    const discoveryIntent = await nodes.intentIdentifier(discoveryState, {});
+    expect(discoveryIntent.directCanvasEdit).toBe(false);
+    expect(routeAfterIntent({ ...discoveryState, ...discoveryIntent })).toBe("requirementsAgent");
+
+    // Even explicit "add" phrasing during Discovery on an empty canvas stays in requirementsAgent
+    const discoveryAddState = {
+      ...discoveryState,
+      messages: [
+        ...discoveryState.messages.slice(0, 2),
+        new HumanMessage("let's also add a /chat/:id web page"),
+      ],
+    };
+    const discoveryAddIntent = await nodes.intentIdentifier(discoveryAddState, {});
+    expect(discoveryAddIntent.directCanvasEdit).toBe(false);
+    expect(routeAfterIntent({ ...discoveryAddState, ...discoveryAddIntent })).toBe("requirementsAgent");
+
+    // 2. Active Design Spec discussion (plan.status === "proposed", empty canvas, DESIGN_SPEC_CARD shown) -> routes to planAgent
+    const designSpecState = makeTestState({
+      messages: [
+        new AIMessage("<!-- DESIGN_SPEC_CARD -->\n## GraphView Cluster 1\n- /chat"),
+        new HumanMessage("I think we need to have a web page for  /chat/:id"),
+      ],
+      requirements: {
+        functional: ["[Page /chat | Chat | private] Chat workspace"],
+        nonFunctional: ["Protected / Hybrid"],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: {
+        content: "## GraphView Cluster 1\n- /chat",
+        status: "proposed",
+      },
+    });
+    const designSpecIntent = await nodes.intentIdentifier(designSpecState, {});
+    expect(designSpecIntent.directCanvasEdit).toBe(false);
+    expect(designSpecIntent.planDecision).toBe("revise");
+    expect(routeAfterIntent({ ...designSpecState, ...designSpecIntent })).toBe("planAgent");
+    expect(routerSpy).toHaveBeenCalled();
+  });
+
+  it("handles 0 WebAppNodes, multiple WebAppNodes disambiguation, and abstract add requests via clarification", async () => {
+    // 1. 0 WebAppNodes + abstract webpage request -> needs_visibility with noWebAppExists=true
+    const noAppRes = analyzeWebPageAdditionConversation([
+      new HumanMessage("add a webpage"),
+    ]);
+    expect(noAppRes.status).toBe("needs_visibility");
+    if (noAppRes.status === "needs_visibility") {
+      expect(noAppRes.noWebAppExists).toBe(true);
+      expect(buildWebPageClarificationPrompt({ analysis: noAppRes })).toContain("No `WebAppNode` exists");
+    }
+
+    // 2. Abstract public webpage ("add a public webpage") -> needs_page_details instead of ready
+    const abstractPublicRes = analyzeWebPageAdditionConversation([
+      new HumanMessage("add a public webpage"),
+    ]);
+    expect(abstractPublicRes.status).toBe("needs_page_details");
+    if (abstractPublicRes.status === "needs_page_details") {
+      expect(abstractPublicRes.visibility).toBe("public");
+      expect(buildWebPageClarificationPrompt({ analysis: abstractPublicRes })).toContain("route");
+    }
+
+    // Follow-up giving route + content resolves cleanly to ready
+    const detailsPrompt = new AIMessage(
+      abstractPublicRes.status === "needs_page_details"
+        ? "What route and page name should this webpage have, and what content/UI and actions should it support?"
+        : "",
+    );
+    const afterDetailsRes = analyzeWebPageAdditionConversation([
+      new HumanMessage("add a public webpage"),
+      detailsPrompt,
+      new HumanMessage("/pricing showing subscription plans and a checkout button"),
+    ]);
+    expect(afterDetailsRes.status).toBe("ready");
+
+    // 3. Multiple WebAppNodes -> asks which WebApp first, then scopes conflict check to selected WebApp
+    const multiAppContext = [
+      "### EXISTING CANVAS NODES (3)",
+      "- **Admin Portal** [id: `webapp_admin`, type: `webApp`]",
+      "  port=3000, appSlug=admin-portal",
+      "- **Customer Store** [id: `webapp_store`, type: `webApp`]",
+      "  port=3002, appSlug=customer-store",
+      "- **Settings** [id: `page_admin_settings`, type: `webPage`]",
+      "  route=/settings, zoneId=private, access=private",
+      "",
+      "### EXISTING CONNECTIONS (1)",
+      "- [e_1] `webapp_admin` (private-in) --[`connection`]--> `page_admin_settings` (page-in)",
+    ].join("\n");
+
+    const multiAppTurn1 = analyzeWebPageAdditionConversation(
+      [new HumanMessage("add a public /settings webpage")],
+      multiAppContext,
+    );
+    expect(multiAppTurn1.status).toBe("needs_webapp_selection");
+    if (multiAppTurn1.status === "needs_webapp_selection") {
+      expect(multiAppTurn1.webApps).toHaveLength(2);
+      const promptText = buildWebPageClarificationPrompt({
+        analysis: multiAppTurn1,
+        canvasStateContext: multiAppContext,
+      });
+      expect(promptText).toContain("Admin Portal");
+      expect(promptText).toContain("Customer Store");
+    }
+
+    const appAskMsg = new AIMessage(
+      "Which WebApp should this webpage be added to? (**Admin Portal** or **Customer Store**)",
+    );
+    // Picking Customer Store avoids false /settings conflict from Admin Portal and resolves ready
+    const pickedStore = analyzeWebPageAdditionConversation(
+      [
+        new HumanMessage("add a public /settings webpage"),
+        appAskMsg,
+        new HumanMessage("Customer Store"),
+      ],
+      multiAppContext,
+    );
+    expect(pickedStore.status).toBe("ready");
+    if (pickedStore.status === "ready") {
+      expect(pickedStore.targetWebApp?.id).toBe("webapp_store");
+    }
+
+    // Picking Admin Portal detects /settings already exists on Admin Portal
+    const pickedAdmin = analyzeWebPageAdditionConversation(
+      [
+        new HumanMessage("add a public /settings webpage"),
+        appAskMsg,
+        new HumanMessage("Admin Portal"),
+      ],
+      multiAppContext,
+    );
+    expect(pickedAdmin.status).toBe("existing_page_conflict");
+
+    // 4. Abstract entity / node requests also jump to clarification
+    expect(
+      analyzeDirectComponentConflict([new HumanMessage("add a table")]).status,
+    ).toBe("needs_component_details");
+    expect(
+      analyzeDirectComponentConflict([new HumanMessage("add a langgraph agent")]).status,
+    ).toBe("needs_component_details");
   });
 });
