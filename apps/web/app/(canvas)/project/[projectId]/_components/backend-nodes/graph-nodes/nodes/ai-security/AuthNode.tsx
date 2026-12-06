@@ -175,20 +175,6 @@ export const AuthNode = ({
         title="Connect Resend Email node to wire verification, reset password, magic link & invite emails"
       />
 
-      {/* Target input handle for standard request input */}
-      <Handle
-        type="target"
-        position={Position.Left}
-        id="auth-in"
-        className={cn(
-          CANVAS_HANDLE_CLASS,
-          CANVAS_HANDLE_LEFT_OFFSET_CLASS,
-          "!bg-indigo-500 rounded-full border-2 border-background",
-        )}
-        style={{ top: "54px" }}
-        title="Auth Request Input"
-      />
-
       {/* Source output handle to WebApp / Services */}
       <Handle
         type="source"

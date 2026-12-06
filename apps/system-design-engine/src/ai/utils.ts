@@ -563,7 +563,7 @@ export function formatCanvasState(
       if (data.redirects) {
         lines.push(`  redirects=${JSON.stringify(data.redirects)}`);
       }
-      lines.push(`  handles: targets=\`payments-plugin-in\`, \`auth-in\`; source=\`auth-out\``);
+      lines.push(`  handles: targets=\`payments-plugin-in\`, \`email-plugin-in\`; source=\`auth-out\``);
     } else if (type === "payments") {
       const plans = (data.plans as Array<{ id: string; name: string; price: string }> | undefined) || [];
       lines.push(`  plans: ${plans.map((p) => `${p.name}(${p.price})`).join(", ")}; source=\`injects-plugin-out\``);
