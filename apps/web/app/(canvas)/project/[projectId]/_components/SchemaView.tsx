@@ -59,6 +59,7 @@ export function SchemaView({ projectId }: SchemaViewProps) {
   const edges = useBackendCanvasStore((s) => s.edges);
   const onEdgesChange = useBackendCanvasStore((s) => s.onEdgesChange);
   const onConnect = useBackendCanvasStore((s) => s.onConnect);
+  const topBannerHeight = useSidebarStore((s) => s.topBannerHeight);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const {
@@ -352,7 +353,7 @@ export function SchemaView({ projectId }: SchemaViewProps) {
           position="top-left"
           className="pointer-events-auto select-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] z-10"
           style={{
-            top: "68px",
+            top: `${68 + topBannerHeight}px`,
             left: paletteOpen ? `${paletteWidth + 16}px` : "124px",
           }}
         >
@@ -378,7 +379,7 @@ export function SchemaView({ projectId }: SchemaViewProps) {
           <Panel
             position="top-center"
             className="pointer-events-auto select-none transition-all duration-300 z-20"
-            style={{ top: "68px" }}
+            style={{ top: `${68 + topBannerHeight}px` }}
           >
             <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-destructive/15 text-destructive border border-destructive/30 backdrop-blur-md shadow-lg text-xs font-medium">
               <AlertTriangle className="w-4 h-4 shrink-0 text-destructive" />

@@ -51,6 +51,7 @@ export function ProjectCanvasLayout({
   const aiPanelOpen = useSidebarStore((s) => s.aiPanelOpen);
   const setAiPanelOpen = useSidebarStore((s) => s.setAiPanelOpen);
   const setTerminalOpen = useSidebarStore((s) => s.setTerminalOpen);
+  const topBannerHeight = useSidebarStore((s) => s.topBannerHeight);
 
   const projectFolderModalOpen = useSidebarStore(
     (s) => s.projectFolderModalOpen
@@ -173,8 +174,11 @@ export function ProjectCanvasLayout({
         {/* In LangGraph: Squeezed between ToolsSidebar (w-60) & InspectorSidebar    */}
         {/* ======================================================================== */}
         <div className="absolute inset-0 w-full h-full z-20 pointer-events-none flex flex-col overflow-hidden">
-          {/* Top spacer: matches toolbar height so sidebars start below the toolbar */}
-          <div className="shrink-0 h-14" />
+          {/* Top spacer: matches toolbar height (+ any active top banner) so sidebars start below them */}
+          <div
+            className="shrink-0 transition-[height] duration-150"
+            style={{ height: `${56 + topBannerHeight}px` }}
+          />
           <div className="flex-1 min-h-0 w-full flex overflow-hidden relative pointer-events-none">
             {/* Left: ConfigSidebar spacer (when open) or Node Palette Sidebar in GraphView, or spacer matching ToolsSidebar (w-60 = 240px) in LangGraph */}
             {!isLangGraph ? (
