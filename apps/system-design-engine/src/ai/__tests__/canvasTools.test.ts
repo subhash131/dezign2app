@@ -131,6 +131,7 @@ import {
   upsertEmailNodeTool,
   upsertKafkaAndEventsTool,
   upsertLangGraphAgentTool,
+  upsertLangGraphStudioGraphTool,
   upsertPaymentsNodeTool,
   upsertServiceEndpointTool,
   upsertServiceTool,
@@ -2168,5 +2169,142 @@ describe("system-design-engine modern canvas AI tools", () => {
     };
     const unwiredWarnings = auditCanvasInvariants(unwiredEmailSnapshot);
     expect(unwiredWarnings.some((w) => w.includes("is not wired to it") && w.includes("email-plugin-in"))).toBe(true);
+  });
+
+  it("supports multi-step LangGraphStudioView authoring and full langgraph_invoke step configuration", async () => {
+    const lgRes = parseToolResult(
+      await upsertLangGraphAgentTool.invoke(
+        {
+          label: "Support Copilot",
+          provider: "openai",
+          model: "gpt-4o-mini",
+          checkpointer: "memory",
+          autoProvisionCheckpointerTables: false,
+          inputChannels: [
+            { key: "message", type: "string", required: true, stateChannelKey: "messages" },
+            { key: "ticketId", type: "string", required: true, stateChannelKey: "ticketId" },
+          ],
+          stateChannels: [
+            { key: "messages", type: "messages", reducer: "add_messages" },
+            { key: "ticketId", type: "string", reducer: "replace" },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(lgRes.ok).toBe(true);
+    const lgNodeId = String(lgRes.nodeId);
+
+    // Update inner LangGraphStudioView graph with multi-step nodes, router, tools & middleware
+    const studioRes = parseToolResult(
+      await upsertLangGraphStudioGraphTool.invoke(
+        {
+          nodeId: lgNodeId,
+          toolDefinitions: [{ id: "tool_lookup", name: "lookupTicket", description: "Fetch ticket" }],
+          middlewareDefinitions: [{ id: "mw_guard", name: "piiGuard", type: "guardrail" }],
+          graphSteps: [
+            { id: "step_router", name: "Intent Router", type: "router" },
+            { id: "step_tools", name: "Ticket Lookup", type: "tool_node", tools: ["tool_lookup"] },
+            { id: "step_llm", name: "Draft Reply", type: "llm_call" },
+          ],
+          graphEdges: [
+            { source: "START", targets: [{ id: "step_router", kind: "step" }], isDefault: true },
+            {
+              source: "step_router",
+              targets: [
+                { id: "step_tools", kind: "step" },
+                { id: "step_llm", kind: "step" },
+              ],
+            },
+            { source: "step_tools", targets: [{ id: "step_llm", kind: "step" }], isDefault: true },
+            { source: "step_llm", targets: [{ id: "END", kind: "end" }], isDefault: true },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(studioRes.ok).toBe(true);
+    expect(studioRes.graphEdgeCount).toBe(4);
+    expect(studioRes.toolDefinitionCount).toBe(1);
+    expect(studioRes.middlewareDefinitionCount).toBe(1);
+
+    const lgNode = mockStore.nodes.get(lgNodeId)!;
+    const lgData = lgNode.data as {
+      graphSteps?: Array<{ id: string; type: string }>;
+      graphEdges?: Array<{ source: string }>;
+    };
+    expect(lgData.graphSteps?.map((s) => s.type)).toEqual(["router", "tool_node", "llm_call"]);
+    expect(lgData.graphEdges?.length).toBe(4);
+
+    // Create a service with an invoke endpoint (streaming) and a history endpoint
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke({ label: "Copilot API", techStack: "express", enableSse: true }, RUN_CONFIG),
+    );
+    const svcId = String(svcRes.nodeId);
+
+    const invokeEpRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: svcId,
+          method: "POST",
+          route: "/api/copilot/chat",
+          requestBodyFields: [
+            { name: "threadId", type: "string", required: true },
+            { name: "message", type: "string", required: true },
+            { name: "ticketId", type: "string", required: true },
+          ],
+          pipelineSteps: [
+            {
+              name: "Support Copilot",
+              type: "langgraph_invoke",
+              langGraphStreamingEnabled: true,
+              langGraphTrackTokenUsage: true,
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(invokeEpRes.ok).toBe(true);
+    const invokeEp = mockStore.endpoints.get(`${svcId}::${String(invokeEpRes.endpointId)}`)!;
+    const invokeStep = (invokeEp.pipelineSteps as Array<Record<string, unknown>>)[0]!;
+    expect(invokeStep.langGraphTargetNodeId).toBe(lgNodeId);
+    expect(invokeStep.langGraphAction).toBe("invoke");
+    expect(invokeStep.langGraphThreadIdSource).toBe("body.threadId");
+    expect(invokeStep.langGraphStateMapping).toEqual({ ticketId: "body.ticketId" });
+    expect(invokeStep.langGraphMessagesConfig).toEqual({
+      mode: "single",
+      userMessageSource: "body.message",
+      operation: "append",
+    });
+    expect(invokeStep.langGraphStreamingEnabled).toBe(true);
+    expect(invokeStep.langGraphStreamingProtocol).toBe("sse");
+    expect(invokeStep.langGraphStreamModes).toEqual(["messages"]);
+
+    const historyEpRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: svcId,
+          method: "GET",
+          route: "/api/copilot/history/:threadId",
+          pathParams: [{ name: "threadId", type: "string", required: true }],
+          pipelineSteps: [
+            {
+              name: "Fetch Chat History",
+              type: "langgraph_invoke",
+              langGraphTargetNodeId: lgNodeId,
+              langGraphAction: "history",
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(historyEpRes.ok).toBe(true);
+    const historyEp = mockStore.endpoints.get(`${svcId}::${String(historyEpRes.endpointId)}`)!;
+    const historyStep = (historyEp.pipelineSteps as Array<Record<string, unknown>>)[0]!;
+    expect(historyStep.langGraphAction).toBe("history");
+    expect(historyStep.langGraphThreadIdSource).toBe("params.threadId");
+    expect(historyStep.langGraphHistoryFormat).toBe("chat_messages");
   });
 });

@@ -1,13 +1,18 @@
 import { getDefaultNodeEnvVars } from "../constants/envVars";
 import {
+  ensureLangGraphDataReachability,
   LANGGRAPH_POSTGRES_TABLE_DEFINITIONS,
   LANGGRAPH_REDIS_SCHEMA_DEFINITIONS,
 } from "../constants/langgraph";
 import { generateCanvasId, toTableName } from "../naming";
-import type { CanvasEntityColumn } from "../types";
+import type {
+  CanvasEntityColumn,
+  LangGraphEdgeConfig,
+  LangGraphStepConfig,
+} from "../types";
 import type { NodeLike } from "./types";
 
-export function buildLangGraphData(input: {
+export interface BuildLangGraphDataInput {
   label: string;
   description?: string;
   recursionLimit?: number;
@@ -37,7 +42,40 @@ export function buildLangGraphData(input: {
     type?: "sse" | "websocket" | "event" | "webhook" | "rest";
     targetStateChannel?: string;
   }>;
-}) {
+  graphSteps?: Array<
+    Omit<Partial<LangGraphStepConfig>, "name" | "type"> & {
+      name: string;
+      type: LangGraphStepConfig["type"];
+    }
+  >;
+  graphEdges?: Array<
+    Omit<Partial<LangGraphEdgeConfig>, "source" | "targets"> & {
+      source: string;
+      targets: LangGraphEdgeConfig["targets"];
+    }
+  >;
+  customReducers?: Array<{
+    id?: string;
+    name: string;
+    code: string;
+    description?: string;
+  }>;
+  customLlmNodes?: Array<{
+    id?: string;
+    label: string;
+    provider: string;
+    model: string;
+    temperature?: number;
+    maxTokens?: number;
+    position?: { x: number; y: number };
+  }>;
+  toolDefinitions?: Array<Record<string, unknown>>;
+  middlewareDefinitions?: Array<Record<string, unknown>>;
+  memoryDefinitions?: Array<Record<string, unknown>>;
+  agentDefinitions?: Array<Record<string, unknown>>;
+}
+
+export function buildLangGraphData(input: BuildLangGraphDataInput) {
   const stepId = generateCanvasId("lgstep");
   const customLlmId = generateCanvasId("lgllm");
   const provider = input.provider || "groq";
@@ -54,15 +92,26 @@ export function buildLangGraphData(input: {
           { key: "intent", type: "string" as const, reducer: "replace", defaultValue: "" },
         ];
 
+  const customLlmNodes =
+    input.customLlmNodes && input.customLlmNodes.length > 0
+      ? input.customLlmNodes.map((llm, idx) => ({
+          ...llm,
+          id: llm.id || (idx === 0 ? customLlmId : generateCanvasId("lgllm")),
+          position: llm.position || { x: 260 + idx * 260, y: 40 },
+        }))
+      : [
+          {
+            id: customLlmId,
+            label: `${provider.toUpperCase()} Model`,
+            provider,
+            model,
+            position: { x: 260, y: 40 },
+          },
+        ];
+  const primaryLlmId = customLlmNodes[0]!.id;
+
   const dataForEnv = {
-    customLlmNodes: [
-      {
-        id: customLlmId,
-        label: `${provider.toUpperCase()} Model`,
-        provider,
-        model,
-      },
-    ],
+    customLlmNodes,
     memoryConfig: {
       enabled: memoryEnabled,
       checkpointer,
@@ -71,7 +120,127 @@ export function buildLangGraphData(input: {
     },
   };
 
-  return {
+  const resolvedSteps: LangGraphStepConfig[] =
+    input.graphSteps && input.graphSteps.length > 0
+      ? input.graphSteps.map((s, idx) => {
+          const resolvedId = s.id || generateCanvasId("lgstep");
+          const isLlmStep =
+            s.type === "llm_call" || s.type === "evaluator" || s.type === "summarizer";
+          const modelConfig =
+            s.modelConfig ||
+            (isLlmStep
+              ? {
+                  provider,
+                  model,
+                  temperature: 0.2,
+                  maxTokens: 4000,
+                  systemPrompt:
+                    input.systemPrompt ||
+                    `You are ${input.label || "a helpful AI assistant"}. Respond clearly and concisely.`,
+                  customLlmNodeId: primaryLlmId,
+                }
+              : undefined);
+          return {
+            ...s,
+            id: resolvedId,
+            ...(modelConfig
+              ? {
+                  modelConfig: {
+                    provider,
+                    model,
+                    ...modelConfig,
+                    customLlmNodeId: modelConfig.customLlmNodeId || primaryLlmId,
+                  },
+                }
+              : {}),
+            position: s.position || { x: 260 + idx * 320, y: 200 },
+          };
+        })
+      : [
+          {
+            id: stepId,
+            name: "Agent Reasoning",
+            type: "llm_call" as const,
+            modelConfig: {
+              provider,
+              model,
+              temperature: 0.2,
+              maxTokens: 4000,
+              systemPrompt:
+                input.systemPrompt ||
+                `You are ${input.label || "a helpful AI assistant"}. Respond clearly and concisely.`,
+              customLlmNodeId: primaryLlmId,
+            },
+            tools: [],
+            position: { x: 260, y: 200 },
+          },
+        ];
+
+  const stepRefMap = new Map<string, string>();
+  for (const s of resolvedSteps) {
+    stepRefMap.set(s.id, s.id);
+    stepRefMap.set(s.name.toLowerCase(), s.id);
+  }
+  const resolveEdgeRef = (ref: string): string => {
+    if (ref === "START" || ref === "END") return ref;
+    return stepRefMap.get(ref) || stepRefMap.get(ref.toLowerCase()) || ref;
+  };
+
+  const resolvedEdges: LangGraphEdgeConfig[] =
+    input.graphEdges && input.graphEdges.length > 0
+      ? input.graphEdges.map((e) => ({
+          ...e,
+          id: e.id || generateCanvasId("lgedge"),
+          source: resolveEdgeRef(e.source),
+          targets: e.targets.map((t) => ({
+            ...t,
+            id: t.kind === "step" ? resolveEdgeRef(t.id) : t.id,
+          })),
+        }))
+      : [
+          {
+            id: generateCanvasId("lgedge"),
+            source: "START",
+            targets: [{ id: resolvedSteps[0]!.id, kind: "step" as const }],
+            isDefault: true,
+          },
+          ...resolvedSteps.slice(0, -1).map((s, idx) => ({
+            id: generateCanvasId("lgedge"),
+            source: s.id,
+            targets: [{ id: resolvedSteps[idx + 1]!.id, kind: "step" as const }],
+            isDefault: true,
+          })),
+          {
+            id: generateCanvasId("lgedge"),
+            source: resolvedSteps[resolvedSteps.length - 1]!.id,
+            targets: [{ id: "END", kind: "end" as const }],
+            isDefault: true,
+          },
+        ];
+
+  const resolvedCustomReducers = (input.customReducers || []).map((r) => ({
+    ...r,
+    id: r.id || generateCanvasId("lgred"),
+  }));
+
+  const resolvedTools = (input.toolDefinitions || []).map((t) => ({
+    ...t,
+    id: (t.id as string | undefined) || generateCanvasId("lgtool"),
+  }));
+  const resolvedMiddleware = (input.middlewareDefinitions || []).map((m) => ({
+    ...m,
+    id: (m.id as string | undefined) || generateCanvasId("lgmw"),
+  }));
+  const resolvedMemory = (input.memoryDefinitions || []).map((m) => ({
+    ...m,
+    id: (m.id as string | undefined) || generateCanvasId("lgmem"),
+  }));
+  const resolvedAgents = (input.agentDefinitions || []).map((a) => ({
+    ...a,
+    id: (a.id as string | undefined) || generateCanvasId("lgagent"),
+  }));
+
+  return ensureLangGraphDataReachability({
     label: input.label || "AI Agent Graph",
     ...(input.description ? { description: input.description } : {}),
     version: 2,
@@ -98,39 +267,14 @@ export function buildLangGraphData(input: {
       { id: "completed", label: "Completed Output Port" },
       { id: "error", label: "Error Output Port" },
     ],
-    customLlmNodes: dataForEnv.customLlmNodes,
-    graphSteps: [
-      {
-        id: stepId,
-        name: "Agent Reasoning",
-        type: "llm_call" as const,
-        modelConfig: {
-          provider,
-          model,
-          temperature: 0.2,
-          maxTokens: 4000,
-          systemPrompt:
-            input.systemPrompt ||
-            `You are ${input.label || "a helpful AI assistant"}. Respond clearly and concisely.`,
-          customLlmNodeId: customLlmId,
-        },
-        tools: [],
-      },
-    ],
-    graphEdges: [
-      {
-        id: generateCanvasId("lgedge"),
-        source: "START",
-        targets: [{ id: stepId, kind: "step" as const }],
-        isDefault: true,
-      },
-      {
-        id: generateCanvasId("lgedge"),
-        source: stepId,
-        targets: [{ id: "END", kind: "end" as const }],
-        isDefault: true,
-      },
-    ],
+    customLlmNodes,
+    graphSteps: resolvedSteps,
+    graphEdges: resolvedEdges,
+    ...(resolvedCustomReducers.length > 0 ? { customReducers: resolvedCustomReducers } : {}),
+    ...(resolvedTools.length > 0 ? { toolDefinitions: resolvedTools } : {}),
+    ...(resolvedMiddleware.length > 0 ? { middlewareDefinitions: resolvedMiddleware } : {}),
+    ...(resolvedMemory.length > 0 ? { memoryDefinitions: resolvedMemory } : {}),
+    ...(resolvedAgents.length > 0 ? { agentDefinitions: resolvedAgents } : {}),
     memoryConfig: {
       enabled: memoryEnabled,
       checkpointer,
@@ -141,7 +285,7 @@ export function buildLangGraphData(input: {
       maxWindowMessages: 12,
     },
     envVars: getDefaultNodeEnvVars("langgraph", dataForEnv),
-  };
+  });
 }
 
 export interface PlannedLangGraphEntity {

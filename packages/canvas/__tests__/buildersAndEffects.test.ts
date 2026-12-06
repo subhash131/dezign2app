@@ -222,6 +222,22 @@ describe("@workspace/canvas builders & effects", () => {
 
     const lgData = buildLangGraphData({ label: "Support Copilot" });
     expect(() => langgraphDataSchema.parse(lgData)).not.toThrow();
+
+    const multiStepLgData = buildLangGraphData({
+      label: "Multi-step Agent",
+      graphSteps: [
+        { name: "Router", type: "router" },
+        { name: "Responder", type: "llm_call" },
+      ],
+      graphEdges: [
+        { source: "START", targets: [{ id: "Router", kind: "step" }], isDefault: true },
+        { source: "Router", targets: [{ id: "Responder", kind: "step" }], isDefault: true },
+        { source: "Responder", targets: [{ id: "END", kind: "end" }], isDefault: true },
+      ],
+    });
+    expect(() => langgraphDataSchema.parse(multiStepLgData)).not.toThrow();
+    expect(multiStepLgData.graphSteps.length).toBe(2);
+    expect(multiStepLgData.graphEdges[0]?.targets[0]?.id).toBe(multiStepLgData.graphSteps[0]?.id);
   });
 
   it("derives Cluster 1 state binding & action side-effects that survive orphan healing", () => {

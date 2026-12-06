@@ -4,6 +4,10 @@ import {
   DEFAULT_REQUIREMENTS,
   DEFAULT_PLAN,
 } from "../state";
+import {
+  BACKEND_PIPELINE_STEP_KNOWLEDGE,
+  FRONTEND_ACTION_STEP_KNOWLEDGE,
+} from "./stepKnowledge";
 
 export const systemPromptTemplate = (
   canvasStateContext: string,
@@ -68,7 +72,10 @@ SchemaView foundations already exist. Now create ALL GraphView nodes and rich de
 - **Clusters 2-5 (Servers, Endpoints w/ Declarative Pipeline Steps, Data Refs, Messaging, AI Agents)**:
   1. \`upsert_service\` for each backend API server (Express/FastAPI/Go/standalone Next.js API microservice — NEVER use \`upsert_service\` for the frontend \`webApp\`), then call \`upsert_service_endpoint\` for **EVERY** \`METHOD /path\` endpoint needed by ALL WebPage actions, external clients, and inbound webhooks (NOT just \`/health\`). For every endpoint, populate \`headers\`/\`pathParams\`/\`queryParams\`, \`requestBodyFields\`, \`responseBodyFields\`, \`requireAuth\`/\`requiredRoles\`, concise code-free \`summary\` & step-outline \`businessLogic\`, AND ordered \`pipelineSteps[]\` (\`auth_verify\`, \`condition\`/\`early_return\`, \`db_operation\`, \`redis_operation\`, \`storage_operation\`, \`transform\`, \`payments_operation\`, \`email_send\`, \`kafka_publish\`, \`external_call\`, \`langgraph_invoke\`, \`push_to_client\`, \`return_response\`) with \`outputVariable\` and \`inputBindings[]\`.
   2. Call \`upsert_db_ref\` for **EVERY** domain entity table in SchemaView and wire (\`wireToService\`) to the Service endpoints that read/write it, plus \`upsert_redis_cache_ref\`, \`upsert_vector_db_ref\`, \`upsert_storage_and_op_ref\`.
-  3. \`upsert_transformer\`, \`upsert_kafka_and_events\`, \`upsert_external_api\`, \`upsert_langgraph_agent\` where applicable.`;
+  3. \`upsert_transformer\`, \`upsert_kafka_and_events\`, \`upsert_external_api\`, \`upsert_langgraph_agent\` + \`upsert_langgraph_studio_graph\` where applicable. When an AI agent / LangGraph workflow applies:
+     - Populate full \`LangGraphStudioView\` \`graphSteps[]\` (e.g. \`llm_call\`, \`tool_node\`, \`router\`, \`evaluator\`, \`summarizer\`, \`human_gate\`), \`graphEdges[]\` (valid \`START\` -> steps -> \`END\` / conditional branches), \`toolDefinitions[]\`, \`middlewareDefinitions[]\`, \`stateChannels[]\`, \`inputChannels[]\`, and \`outputChannels[]\`.
+     - On \`langgraph_invoke\` pipeline steps in \`upsert_service_endpoint\`, configure \`langGraphTargetNodeId\`, \`langGraphAction\` (\`invoke\` or \`history\`), \`langGraphThreadIdSource\`, \`langGraphMessagesConfig\`, \`langGraphStateMapping\`, and streaming settings (\`langGraphStreamingEnabled\`, \`langGraphStreamingProtocol\`, \`langGraphStreamModes\`) as needed.`;
+    stageBlock += `\n\n${FRONTEND_ACTION_STEP_KNOWLEDGE}\n\n${BACKEND_PIPELINE_STEP_KNOWLEDGE}`;
   } else if (plan.status === "nodes_approved") {
     stageBlock = `STAGE 3: GRAPH WIRING & END-TO-END VERIFICATION.
 Inspect every created node and verify all required edges are connected via \`connect_graph_nodes\`:

@@ -23,10 +23,10 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
-import {
-  type EndpointDataForBinding,
-  type PipelineStepLike,
-} from "./dbOperationBindings";
+import type {
+  EndpointDataForBinding,
+  PipelineStepLike,
+} from "@workspace/types";
 import { enrichEndpointPipelineSteps } from "./pipelineStepConfig";
 
 // ─── 1. Service Node & Normalized Endpoints ───────────────────────────────────
@@ -394,13 +394,51 @@ export const upsertServiceEndpointTool = tool(
               authVerifyMode: z.enum(["auto", "jwks", "better_auth_session"]).optional(),
               authVerifyRequiredRoles: z.array(z.string()).optional(),
               authVerifyRequiredOrgRoles: z.array(z.string()).optional(),
-              paymentsAction: z.string().optional(),
+              emailNodeId: z.string().optional().describe("Target `email` node ID for `email_send`"),
+              emailTemplateId: z.string().optional().describe("Template ID on the EmailNode for `email_send`"),
+              emailTemplateName: z.string().optional().describe("Template name on the EmailNode for `email_send`"),
+              paymentsNodeId: z.string().optional().describe("Target `payments` node ID for `payments_operation`"),
+              paymentsAction: z.string().optional().describe("Creem payments action e.g. 'create_checkout', 'get_subscription', 'create_portal'"),
+              paymentsProductId: z.string().optional(),
+              externalNodeId: z.string().optional().describe("Target `external` API node ID for `external_call`"),
+              externalEndpointId: z.string().optional().describe("Target endpoint ID on the External API node"),
+              variableOperation: z.enum(["declare", "mutate"]).optional(),
+              declarationKind: z.enum(["let", "const"]).optional(),
               storageNodeId: z.string().optional(),
               bucketId: z.string().optional(),
               brokerNodeId: z.string().optional(),
               messagingResourceId: z.string().optional(),
               clientDeliveryProtocol: z.enum(["SSE", "WEBSOCKET", "WEBRTC", "API_PUSH"]).optional(),
               clientDeliveryEventName: z.string().optional(),
+              langGraphTargetNodeId: z.string().optional().describe("Target `langgraph` node ID for `langgraph_invoke`"),
+              langGraphAction: z.enum(["invoke", "history"]).optional(),
+              langGraphThreadIdSource: z.string().optional().describe("e.g. 'body.threadId', 'params.threadId', or 'auth.userId'"),
+              langGraphStateMapping: z.record(z.string()).optional().describe("Maps state channel keys to request sources (e.g. { query: 'body.query' })"),
+              langGraphMessagesConfig: z
+                .object({
+                  mode: z.enum(["single", "bulk"]).optional(),
+                  userMessageSource: z.string().optional(),
+                  systemMessageSource: z.string().optional(),
+                  aiMessageSource: z.string().optional(),
+                  bulkMessagesSource: z.string().optional(),
+                  operation: z.enum(["append", "overwrite"]).optional(),
+                })
+                .optional(),
+              langGraphStreamingEnabled: z.boolean().optional(),
+              langGraphStreamingProtocol: z.enum(["sse", "raw", "websocket", "kafka", "redis_stream"]).optional(),
+              langGraphStreamModes: z.array(z.enum(["messages", "updates", "values", "custom"])).optional(),
+              langGraphStreamIncludeReasoning: z.boolean().optional(),
+              langGraphStreamSubgraphs: z.boolean().optional(),
+              langGraphOutputMode: z.enum(["full_state", "specific_fields", "last_message"]).optional(),
+              langGraphOutputFields: z.array(z.string()).optional(),
+              langGraphTrackTokenUsage: z.boolean().optional(),
+              langGraphHistoryFormat: z.enum(["chat_messages", "full_state"]).optional(),
+              langGraphHistoryExcludeToolMessages: z.boolean().optional(),
+              langGraphHistoryPaginationEnabled: z.boolean().optional(),
+              langGraphHistoryLimitSource: z.string().optional(),
+              langGraphHistoryLimitDefault: z.number().optional(),
+              langGraphHistoryBeforeSource: z.string().optional(),
+              langGraphHistorySelect: z.array(z.string()).optional(),
               inputBindings: z
                 .array(
                   z.object({
