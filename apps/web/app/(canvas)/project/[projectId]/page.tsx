@@ -190,7 +190,9 @@ export default function ProjectCanvasPage({
         .array(fullIdentityProviderSchema)
         .parse(rawProviders);
 
-      useBackendCanvasStore.getState().setNodesAndEdges(
+      const store = useBackendCanvasStore.getState();
+      store.setPreviewMode(true);
+      store.setNodesAndEdges(
         previewNodes,
         previewEdges,
         previewEndpoints,
@@ -265,9 +267,9 @@ export default function ProjectCanvasPage({
       </div>
 
       {/* ========================================================================= */}
-      {/* LAYER 2: TOOLBAR OVERLAY (above canvas, below shared sidebars in layout)  */}
+      {/* LAYER 2: TOOLBAR OVERLAY (above shared sidebars, below dialogs/drawers)   */}
       {/* ========================================================================= */}
-      <div className="absolute inset-0 w-full h-full z-10 pointer-events-none flex flex-col overflow-hidden">
+      <div className="absolute inset-0 w-full h-full z-30 pointer-events-none flex flex-col overflow-hidden">
         {/* Top Toolbar & Banners */}
         <div className="pointer-events-auto shrink-0">
           <CanvasToolbar

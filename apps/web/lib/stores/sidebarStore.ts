@@ -69,6 +69,10 @@ export interface SidebarState {
   // Project Folder Selection Modal
   projectFolderModalOpen: boolean;
   setProjectFolderModalOpen: (open: boolean) => void;
+
+  // Dynamic height of any active top banner (e.g. VersionPreviewBanner) below CanvasToolbar
+  topBannerHeight: number;
+  setTopBannerHeight: (height: number) => void;
 }
 
 export const useSidebarStore = create<SidebarState>()(
@@ -175,6 +179,13 @@ export const useSidebarStore = create<SidebarState>()(
       // Project Folder Selection Modal defaults
       projectFolderModalOpen: false,
       setProjectFolderModalOpen: (open) => set({ projectFolderModalOpen: open }),
+
+      // Active top banner height (not persisted)
+      topBannerHeight: 0,
+      setTopBannerHeight: (height) =>
+        set((state) =>
+          state.topBannerHeight === height ? state : { topBannerHeight: height },
+        ),
 
       // LangGraph Inspector Sidebar defaults
       langGraphInspectorOpen: false,

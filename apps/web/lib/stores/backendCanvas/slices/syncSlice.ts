@@ -14,6 +14,8 @@ export interface SyncSlice {
   projectId: string | null;
   canvasView: BackendCanvasView;
   activeConfigItem: ActiveConfigItem | null;
+  isPreviewMode: boolean;
+  setPreviewMode: (isPreviewMode: boolean) => void;
   setActiveConfigItem: (item: ActiveConfigItem | null) => void;
   setNodesAndEdges: (
     nodes: BackendNode[],
@@ -142,7 +144,9 @@ export const createSyncSlice = (
   projectId: null,
   canvasView: "graph",
   activeConfigItem: null,
+  isPreviewMode: false,
 
+  setPreviewMode: (isPreviewMode) => set({ isPreviewMode }),
   setActiveConfigItem: (item) => set({ activeConfigItem: item }),
 
   setNodesAndEdges: (
@@ -276,5 +280,6 @@ export const createSyncSlice = (
       pendingIdentityProviderUpserts: [],
       pendingIdentityProviderRemovals: [],
       activeConfigItem: null,
+      isPreviewMode: false,
     }),
 });
