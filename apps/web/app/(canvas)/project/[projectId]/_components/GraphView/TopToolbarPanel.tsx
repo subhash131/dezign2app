@@ -27,6 +27,7 @@ export const TopToolbarPanel: React.FC<TopToolbarPanelProps> = React.memo(({
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
   const paletteOpen = useSidebarStore((s) => s.paletteOpen);
   const paletteWidth = useSidebarStore((s) => s.paletteWidth);
+  const topBannerHeight = useSidebarStore((s) => s.topBannerHeight);
 
   const [copiedJson, setCopiedJson] = useState(false);
   const [copiedAiContext, setCopiedAiContext] = useState(false);
@@ -186,7 +187,7 @@ export const TopToolbarPanel: React.FC<TopToolbarPanelProps> = React.memo(({
       position="top-left"
       className="pointer-events-auto select-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] z-10"
       style={{
-        top: "68px",
+        top: `${68 + topBannerHeight}px`,
         left: paletteOpen ? `${paletteWidth + 16}px` : "124px",
       }}
     >

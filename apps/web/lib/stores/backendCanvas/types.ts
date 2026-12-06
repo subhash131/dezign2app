@@ -148,6 +148,8 @@ export interface BackendCanvasState {
   deleteIdentityProvider: (id: string) => void;
 
   // Bulk load from Convex (no pending ops)
+  isPreviewMode: boolean;
+  setPreviewMode: (isPreviewMode: boolean) => void;
   setNodesAndEdges: (
     nodes: BackendNode[],
     edges: BackendEdge[],

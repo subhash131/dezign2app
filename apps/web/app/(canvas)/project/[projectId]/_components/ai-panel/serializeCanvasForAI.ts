@@ -1,4 +1,5 @@
 import {
+  EMAIL_PLUGIN_IN_HANDLE,
   getBrowserStorageKeyInHandle,
   getBrowserStorageKeyOutHandle,
   getEmailTemplateOutHandle,
@@ -121,7 +122,7 @@ function formatNodeDetailsForAI(
   } else if (node.type === "auth") {
     const providers = formatAuthProviders(data.providers);
     lines.push(
-      `  handles=\`auth-in\`, \`auth-out\`, \`${PAYMENTS_PLUGIN_IN_HANDLE}\`${providers ? `; providers=[${providers}]` : ""}`,
+      `  handles=\`auth-out\`, \`${PAYMENTS_PLUGIN_IN_HANDLE}\`, \`${EMAIL_PLUGIN_IN_HANDLE}\`${providers ? `; providers=[${providers}]` : ""}`,
     );
   } else if (node.type === "payments") {
     const products = (data.plans ?? [])

@@ -66,6 +66,7 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
   );
 
   const storeProjectId = useBackendCanvasStore((s) => s.projectId);
+  const isPreviewMode = useBackendCanvasStore((s) => s.isPreviewMode);
   const hasHydrated = useRef(false);
   const [isHydrated, setIsHydrated] = React.useState(false);
   const needsReset = storeProjectId !== projectId;
@@ -104,7 +105,7 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
 
   // Hydrate from Convex
   useEffect(() => {
-    if (initialElements === undefined) return;
+    if (initialElements === undefined || isPreviewMode) return;
 
     const isFirstHydration = !hasHydrated.current;
     hasHydrated.current = true;
@@ -694,7 +695,7 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
       .getState()
       .setTestCases(initialElements.testCases || []);
     setIsHydrated(true);
-  }, [initialElements, setNodesAndEdges, projectId]);
+  }, [initialElements, setNodesAndEdges, projectId, isPreviewMode]);
 
   // Handle view changes: swap active positions for existing nodes
   const prevViewRef = useRef(view);
@@ -712,6 +713,8 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
 
   // Sync pending ops to Convex with a small debounce
   useEffect(() => {
+    if (isPreviewMode) return;
+
     if (
       pendingNodeUpserts.length === 0 &&
       pendingNodeRemovals.length === 0 &&
@@ -1011,6 +1014,7 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
     pendingIdentityProviderUpserts,
     pendingIdentityProviderRemovals,
     projectId,
+    isPreviewMode,
     upsertNode,
     removeNode,
     upsertEdge,

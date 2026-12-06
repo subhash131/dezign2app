@@ -98,6 +98,8 @@ export function computeNodeDeletionDiff(
     events,
     identityProviders: [],
     activeConfigItem: null,
+    isPreviewMode: false,
+    setPreviewMode: () => {},
     setActiveConfigItem: () => {},
     graphUndoStack: [],
     graphRedoStack: [],

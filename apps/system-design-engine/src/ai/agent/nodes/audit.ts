@@ -264,13 +264,23 @@ export function auditCanvasInvariants(
       );
     }
 
-    // 5. Check db_operation steps with missing or unconfigured inputBindings
+    // 5. Check db_operation steps with missing or unconfigured inputBindings, and email_send steps without EmailNode
     const svcEndpoints = (snapshot.endpoints || []).filter((ep) => ep.nodeId === svc.id);
     for (const ep of svcEndpoints) {
       const steps =
         (ep.pipelineSteps as PipelineStepLike[] | undefined) || [];
       for (const step of steps) {
-        if (step.enabled === false || step.type !== "db_operation") continue;
+        if (step.enabled === false) continue;
+        if (step.type === "email_send") {
+          const hasEmailNode = nodes.some((n) => n.type === "email");
+          if (!hasEmailNode) {
+            warnings.push(
+              `Service "${svc.id}" endpoint ${ep.type} ${ep.name} (\`${ep.id}\`) has an \`email_send\` pipeline step, but no Resend \`email\` node exists on the canvas; call \`upsert_email_node\`.`,
+            );
+          }
+          continue;
+        }
+        if (step.type !== "db_operation") continue;
         const missingArgs = findUnmappedDbOperationArgs(step, nodes);
         if (missingArgs.length > 0) {
           warnings.push(
@@ -281,11 +291,63 @@ export function auditCanvasInvariants(
     }
   }
 
+  // 6. Check AuthNode email-based auth (magicLink, emailOtp, email verification, org invitations) has Resend EmailNode + edge
+  const emailNodes = nodes.filter((n) => n.type === "email");
+  for (const authNode of nodes.filter((n) => n.type === "auth")) {
+    const authProviders = isObjectRecord(authNode.data?.providers)
+      ? authNode.data.providers
+      : undefined;
+    const authEmailPw = isObjectRecord(authProviders?.emailPassword)
+      ? authProviders.emailPassword
+      : undefined;
+    const authOrg = isObjectRecord(authNode.data?.organization)
+      ? authNode.data.organization
+      : undefined;
+    const authPlugins = Array.isArray(authNode.data?.plugins)
+      ? authNode.data.plugins.filter((p): p is string => typeof p === "string")
+      : [];
+
+    const enabledEmailFeatures: string[] = [];
+    if (Boolean(authProviders?.magicLink) || authPlugins.includes("magicLink")) {
+      enabledEmailFeatures.push("magicLink");
+    }
+    if (authPlugins.includes("emailOtp")) {
+      enabledEmailFeatures.push("emailOtp");
+    }
+    if (Boolean(authEmailPw?.requireVerification)) {
+      enabledEmailFeatures.push("emailVerification");
+    }
+    if (Boolean(authOrg?.enabled) && Boolean(authOrg?.invitations)) {
+      enabledEmailFeatures.push("orgInvitations");
+    }
+
+    if (enabledEmailFeatures.length === 0) continue;
+
+    if (emailNodes.length === 0) {
+      warnings.push(
+        `AuthNode "${authNode.id}" enables email-based auth (${enabledEmailFeatures.join(", ")}), but no Resend \`email\` node exists on the canvas; call \`upsert_email_node\` with \`authNodeId: "${authNode.id}"\`.`,
+      );
+    } else {
+      const hasEmailAuthEdge = edges.some(
+        (e) =>
+          (e.target === authNode.id &&
+            nodes.find((n) => n.id === e.source)?.type === "email") ||
+          (e.source === authNode.id &&
+            nodes.find((n) => n.id === e.target)?.type === "email"),
+      );
+      if (!hasEmailAuthEdge) {
+        warnings.push(
+          `AuthNode "${authNode.id}" enables email-based auth (${enabledEmailFeatures.join(", ")}), but \`email\` node "${emailNodes[0]?.id}" is not wired to it (\`injects-plugin-out\` -> \`email-plugin-in\`); call \`connect_graph_nodes\`.`,
+        );
+      }
+    }
+  }
+
   return warnings;
 }
 
 const WEBPAGE_OR_AUTH_TOOL_RE =
-  /^(?:upsert_web_page|design_web_app_and_pages|upsert_web_app|manage_web_app_zone|configure_auth|upsert_auth_node|upsert_payments_node)$/;
+  /^(?:upsert_web_page|design_web_app_and_pages|upsert_web_app|manage_web_app_zone|configure_auth|upsert_auth_node|upsert_payments_node|upsert_email_node)$/;
 
 export function filterAuditWarningsForDirectEdit(
   warnings: string[],
@@ -298,7 +360,8 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("Service node") ||
       w.includes("Global transformer") ||
       w.includes("unmapped `db_operation`") ||
-      w.includes("is missing an edge from")
+      w.includes("is missing an edge from") ||
+      w.includes("`email_send` pipeline step")
     ) {
       return true;
     }
@@ -310,7 +373,8 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("org-gated pages") ||
       w.includes("not connected to any WebApp zone handle") ||
       w.includes("WebPage node(s) but no") ||
-      w.includes("redirects to")
+      w.includes("redirects to") ||
+      w.includes("enables email-based auth")
     );
   });
 }
