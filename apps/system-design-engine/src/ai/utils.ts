@@ -745,9 +745,18 @@ export function formatCanvasState(
       );
     } else if (type === "langgraph") {
       const steps = (data.graphSteps as Array<{ id: string; name: string; type: string }> | undefined) || [];
+      const graphEdges = (data.graphEdges as Array<{ source: string; targets?: Array<{ id: string; kind: string }> }> | undefined) || [];
+      const stateChs = (data.stateChannels as Array<{ key: string; type: string }> | undefined) || [];
+      const inChs = (data.inputChannels as Array<{ key: string; type?: string }> | undefined) || [];
       const outChs = (data.outputChannels as Array<{ id: string; name: string }> | undefined) || [];
+      const toolDefs = (data.toolDefinitions as Array<{ name?: string; id?: string }> | undefined) || [];
+      const mwDefs = (data.middlewareDefinitions as Array<{ name?: string; type?: string }> | undefined) || [];
+      const memCfg = data.memoryConfig as { checkpointer?: string; enabled?: boolean } | undefined;
+      const edgeSummary = graphEdges
+        .map((e) => `${e.source}->${(e.targets || []).map((t) => t.id).join("|")}`)
+        .join(", ");
       lines.push(
-        `  steps=[${steps.map((s) => `${s.name}:${s.type}`).join(", ")}], outputChannels=[${outChs.map((c) => `${c.name}(out="channel-out-${c.id}")`).join(", ")}]; source=\`langgraph-out\``,
+        `  checkpointer=${memCfg?.enabled === false ? "none" : memCfg?.checkpointer || "postgres"}, stateChannels=[${stateChs.map((c) => `${c.key}:${c.type}`).join(", ")}], inputChannels=[${inChs.map((c) => c.key).join(", ")}], steps=[${steps.map((s) => `${s.name}:${s.type}(${s.id})`).join(", ")}], graphEdges=[${edgeSummary}], tools=[${toolDefs.map((t) => t.name || t.id).join(", ")}], middleware=[${mwDefs.map((m) => m.name || m.type).join(", ")}], outputChannels=[${outChs.map((c) => `${c.name}(out="channel-out-${c.id}")`).join(", ")}]; source=\`langgraph-out\``,
       );
     }
   }

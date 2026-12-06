@@ -32,7 +32,7 @@ import {
   upsertVectorDbRefTool,
 } from "./databases";
 import { upsertExternalApiTool, upsertKafkaAndEventsTool } from "./brokers";
-import { upsertLangGraphAgentTool } from "./langgraph";
+import { upsertLangGraphAgentTool, upsertLangGraphStudioGraphTool } from "./langgraph";
 
 export * from "./shared";
 export * from "./nodes";
@@ -78,6 +78,7 @@ export const BACKEND_AND_INFRA_TOOLS = [
   upsertKafkaAndEventsTool,
   upsertExternalApiTool,
   upsertLangGraphAgentTool,
+  upsertLangGraphStudioGraphTool,
 ];
 
 export const UNIVERSAL_WIRING_AND_EDIT_TOOLS = [
@@ -112,6 +113,7 @@ export const allTools = [
   upsertKafkaAndEventsTool,
   upsertExternalApiTool,
   upsertLangGraphAgentTool,
+  upsertLangGraphStudioGraphTool,
   designWebAppAndPagesTool,
   upsertWebAppTool,
   manageWebAppZoneTool,

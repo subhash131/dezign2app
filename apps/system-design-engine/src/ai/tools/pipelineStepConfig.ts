@@ -870,11 +870,39 @@ function configureKafkaPublishStep(
   };
 }
 
+function findMatchingEndpointSource(
+  candidates: readonly string[],
+  endpointData?: EndpointDataForBinding,
+): string | undefined {
+  if (!endpointData) return undefined;
+  const normalizedCandidates = candidates.map((c) => normalizeIdentifier(c));
+  const check = (
+    fields: readonly ParamFieldLike[] | undefined,
+    prefix: "body" | "params" | "query" | "headers",
+  ): string | undefined => {
+    for (const f of fields || []) {
+      const norm = normalizeIdentifier(f.name);
+      if (norm && normalizedCandidates.includes(norm)) {
+        return `${prefix}.${f.name}`;
+      }
+    }
+    return undefined;
+  };
+  return (
+    check(endpointData.pathParams, "params") ||
+    check(endpointData.requestBody?.fields, "body") ||
+    check(endpointData.queryParams, "query") ||
+    check(endpointData.headers, "headers")
+  );
+}
+
 function configureLangGraphStep(
   step: PipelineStepLike,
   nodes: readonly NodeLike[],
+  endpointData?: EndpointDataForBinding,
+  serviceNode?: NodeLike,
 ): PipelineStepLike {
-  const lgNodes = nodes.filter((n) => n.type === "langgraph_agent");
+  const lgNodes = nodes.filter((n) => n.type === "langgraph");
   const nameNorm = normalizeIdentifier(step.name);
   const matched =
     (step.langGraphTargetNodeId
@@ -885,9 +913,138 @@ function configureLangGraphStep(
     ) ||
     (lgNodes.length === 1 ? lgNodes[0] : undefined);
 
+  const action = step.langGraphAction === "history" ? "history" : "invoke";
+  const memoryCfg = matched?.data?.memoryConfig as
+    | { enabled?: boolean; checkpointer?: string }
+    | undefined;
+  const hasMemory =
+    memoryCfg?.enabled !== false && memoryCfg?.checkpointer !== "none";
+
+  const inferredThreadIdSource =
+    (typeof step.langGraphThreadIdSource === "string" &&
+      step.langGraphThreadIdSource.trim()) ||
+    findMatchingEndpointSource(
+      ["threadId", "thread_id", "sessionId", "session_id", "conversationId", "conversation_id"],
+      endpointData,
+    ) ||
+    (action === "history" ? "params.threadId" : undefined);
+
+  if (action === "history") {
+    return {
+      ...step,
+      ...(matched ? { langGraphTargetNodeId: matched.id } : {}),
+      langGraphAction: "history",
+      ...(inferredThreadIdSource
+        ? { langGraphThreadIdSource: inferredThreadIdSource }
+        : {}),
+      langGraphHistoryFormat:
+        step.langGraphHistoryFormat === "full_state"
+          ? "full_state"
+          : "chat_messages",
+      outputVariable:
+        step.outputVariable?.trim() ||
+        toVarName(step.name || "chatHistory"),
+    };
+  }
+
+  // Build state mapping from declared inputChannels / stateChannels if omitted
+  const existingMapping =
+    step.langGraphStateMapping &&
+    typeof step.langGraphStateMapping === "object" &&
+    !Array.isArray(step.langGraphStateMapping)
+      ? { ...(step.langGraphStateMapping as Record<string, string>) }
+      : {};
+
+  const inputChannels =
+    (matched?.data?.inputChannels as Array<{
+      key?: string;
+      type?: string;
+      stateChannelKey?: string;
+    }> | undefined) || [];
+
+  for (const ch of inputChannels) {
+    const channelKey = (ch.stateChannelKey || ch.key || "").trim();
+    if (!channelKey || channelKey === "messages" || existingMapping[channelKey]) {
+      continue;
+    }
+    const source = findMatchingEndpointSource(
+      [ch.key || "", channelKey],
+      endpointData,
+    );
+    if (source) {
+      existingMapping[channelKey] = source;
+    }
+  }
+
+  // Configure conversation messages if not explicitly set
+  const existingMessagesCfg =
+    step.langGraphMessagesConfig &&
+    typeof step.langGraphMessagesConfig === "object"
+      ? { ...(step.langGraphMessagesConfig as Record<string, unknown>) }
+      : undefined;
+
+  let resolvedMessagesConfig = existingMessagesCfg;
+  if (!resolvedMessagesConfig) {
+    const bulkSrc = findMatchingEndpointSource(["messages", "chatMessages"], endpointData);
+    const userMsgSrc =
+      findMatchingEndpointSource(
+        ["message", "prompt", "query", "input", "content", "text", "userMessage"],
+        endpointData,
+      ) || existingMapping.message;
+    const sysMsgSrc = findMatchingEndpointSource(
+      ["systemPrompt", "systemMessage", "system_prompt"],
+      endpointData,
+    );
+    if (bulkSrc) {
+      resolvedMessagesConfig = {
+        mode: "bulk",
+        bulkMessagesSource: bulkSrc,
+        operation: "append",
+      };
+    } else if (userMsgSrc) {
+      resolvedMessagesConfig = {
+        mode: "single",
+        userMessageSource: userMsgSrc,
+        ...(sysMsgSrc ? { systemMessageSource: sysMsgSrc } : {}),
+        operation: "append",
+      };
+    }
+  }
+
+  const streamingEnabled = Boolean(step.langGraphStreamingEnabled);
+  const defaultStreamProtocol = serviceNode?.data?.enableSse
+    ? "sse"
+    : serviceNode?.data?.enableWebSocket
+      ? "websocket"
+      : "sse";
+
   return {
     ...step,
     ...(matched ? { langGraphTargetNodeId: matched.id } : {}),
+    langGraphAction: "invoke",
+    ...(hasMemory && inferredThreadIdSource
+      ? { langGraphThreadIdSource: inferredThreadIdSource }
+      : typeof step.langGraphThreadIdSource === "string" && step.langGraphThreadIdSource.trim()
+        ? { langGraphThreadIdSource: step.langGraphThreadIdSource.trim() }
+        : {}),
+    ...(Object.keys(existingMapping).length > 0
+      ? { langGraphStateMapping: existingMapping }
+      : {}),
+    ...(resolvedMessagesConfig
+      ? { langGraphMessagesConfig: resolvedMessagesConfig }
+      : {}),
+    ...(streamingEnabled
+      ? {
+          langGraphStreamingEnabled: true,
+          langGraphStreamingProtocol:
+            step.langGraphStreamingProtocol || defaultStreamProtocol,
+          langGraphStreamModes:
+            Array.isArray(step.langGraphStreamModes) &&
+            step.langGraphStreamModes.length > 0
+              ? step.langGraphStreamModes
+              : ["messages"],
+        }
+      : {}),
     outputVariable:
       step.outputVariable?.trim() ||
       toVarName(
@@ -1150,7 +1307,7 @@ function processStepList(
         step = configureKafkaPublishStep(step, nodes, priorSteps, endpointData);
         break;
       case "langgraph_invoke":
-        step = configureLangGraphStep(step, nodes);
+        step = configureLangGraphStep(step, nodes, endpointData, serviceNode);
         break;
       case "push_to_client":
         step = configurePushToClientStep(step, priorSteps, serviceNode);
