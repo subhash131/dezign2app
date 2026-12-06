@@ -20,10 +20,8 @@ import {
   fetchCanvasElements,
   getConvexClient,
 } from "../utils";
-import {
-  enrichEndpointDbOperationSteps,
-  type EndpointDataForBinding,
-} from "./dbOperationBindings";
+import type { EndpointDataForBinding } from "@workspace/types";
+import { enrichEndpointDbOperationSteps } from "./dbOperationBindings";
 
 export function findMatchingServiceEndpointForApiCall(
   step: Record<string, unknown>,

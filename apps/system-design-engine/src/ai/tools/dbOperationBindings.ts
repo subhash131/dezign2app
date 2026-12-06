@@ -6,58 +6,14 @@ import {
   toVarName,
   type NodeLike,
 } from "@workspace/canvas";
-
-export interface BindingSourceLike {
-  kind: string;
-  field?: string;
-  stepId?: string;
-  value?: string | number | boolean;
-}
-
-export interface StepInputBindingLike {
-  argName: string;
-  source: BindingSourceLike;
-}
-
-export interface ParamFieldLike {
-  id?: string;
-  name: string;
-  type?: string;
-  required?: boolean;
-  defaultValue?: string;
-  description?: string;
-}
-
-export interface PipelineStepLike {
-  id?: string;
-  name: string;
-  type: string;
-  description?: string;
-  enabled?: boolean;
-  outputVariable?: string;
-  databaseId?: string;
-  tableNodeId?: string;
-  dbRefNodeId?: string;
-  operationId?: string;
-  functionRef?: {
-    name?: string;
-    importPath?: string;
-    signature?: string;
-    returnIsArray?: boolean;
-  };
-  inputBindings?: StepInputBindingLike[];
-  [key: string]: unknown;
-}
-
-export interface EntityColumnLike {
-  name: string;
-  type?: string;
-  isPrimaryKey?: boolean;
-  isForeignKey?: boolean;
-  isNotNull?: boolean;
-  isUnique?: boolean;
-  defaultValue?: string;
-}
+import type {
+  AvailableDbOpSummary,
+  EndpointDataForBinding,
+  EntityColumnLike,
+  ParamFieldLike,
+  PipelineStepLike,
+  StepInputBindingLike,
+} from "@workspace/types";
 
 interface CustomDbOpLike {
   id?: string;
@@ -72,15 +28,6 @@ interface CustomDbOpLike {
     required?: boolean;
     defaultValue?: string;
   }>;
-}
-
-export interface AvailableDbOpSummary {
-  id: string;
-  name: string;
-  kind: string;
-  signature: string;
-  returnIsArray: boolean;
-  args: Array<{ name: string; type: string; required: boolean }>;
 }
 
 export function normalizeIdentifier(value: string | undefined): string {
@@ -576,18 +523,6 @@ function extractRouteParamNames(route: string | undefined): string[] {
     if (match[1]) params.push(match[1]);
   }
   return params;
-}
-
-export interface EndpointDataForBinding {
-  name?: string;
-  type?: string;
-  requireAuth?: boolean;
-  pathParams?: ParamFieldLike[];
-  queryParams?: ParamFieldLike[];
-  headers?: ParamFieldLike[];
-  requestBody?: { id?: string; fields?: ParamFieldLike[] };
-  pipelineSteps?: PipelineStepLike[];
-  [key: string]: unknown;
 }
 
 /**

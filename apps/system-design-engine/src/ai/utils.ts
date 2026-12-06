@@ -14,10 +14,10 @@ import {
 } from "@workspace/canvas";
 import { buildGraph } from "../graph/engine/builder";
 import { resolveHandleLabel } from "../graph/engine/formatters";
+import type { PipelineStepLike } from "@workspace/types";
 import {
   findUnmappedDbOperationArgs,
   getAvailableEntityDbOperations,
-  type PipelineStepLike,
 } from "./tools/dbOperationBindings";
 import { GraphAnnotation } from "./state";
 
