@@ -1372,6 +1372,48 @@ export async function ensureBetterAuthSchemaTablesOnCanvas(
   };
 }
 
+function detectEmailAuthRequirements(
+  authData: Record<string, unknown> | undefined,
+): {
+  needsEmailNode: boolean;
+  hasMagicLink: boolean;
+  hasEmailOtp: boolean;
+  hasEmailVerification: boolean;
+  hasOrgInvitations: boolean;
+} {
+  if (!authData) {
+    return {
+      needsEmailNode: false,
+      hasMagicLink: false,
+      hasEmailOtp: false,
+      hasEmailVerification: false,
+      hasOrgInvitations: false,
+    };
+  }
+  const providers = isPlainObject(authData.providers) ? authData.providers : undefined;
+  const emailPassword = isPlainObject(providers?.emailPassword)
+    ? providers.emailPassword
+    : undefined;
+  const org = isPlainObject(authData.organization) ? authData.organization : undefined;
+  const plugins = Array.isArray(authData.plugins)
+    ? authData.plugins.filter((p): p is string => typeof p === "string")
+    : [];
+
+  const hasMagicLink = Boolean(providers?.magicLink) || plugins.includes("magicLink");
+  const hasEmailOtp = plugins.includes("emailOtp");
+  const hasEmailVerification = Boolean(emailPassword?.requireVerification);
+  const hasOrgInvitations = Boolean(org?.enabled) && Boolean(org?.invitations);
+
+  return {
+    needsEmailNode:
+      hasMagicLink || hasEmailOtp || hasEmailVerification || hasOrgInvitations,
+    hasMagicLink,
+    hasEmailOtp,
+    hasEmailVerification,
+    hasOrgInvitations,
+  };
+}
+
 async function runUpsertAuth(
   input: z.infer<typeof authInputSchema>,
   config: Parameters<typeof resolveToolContext>[0],
@@ -1520,9 +1562,50 @@ async function runUpsertAuth(
     }
   }
 
+  const emailAuthReqs = detectEmailAuthRequirements(mergedData);
+  let emailNodeId: string | undefined;
+  if (emailAuthReqs.needsEmailNode) {
+    const existingEmail = nodes.find((n) => n.type === "email");
+    emailNodeId = existingEmail?.id || generateCanvasId("email");
+    if (!existingEmail) {
+      const emailData = buildEmailData({
+        authFlows: {
+          magicLink: emailAuthReqs.hasMagicLink,
+          verification: emailAuthReqs.hasEmailVerification,
+          orgInvitation: emailAuthReqs.hasOrgInvitations,
+          passwordReset: true,
+        },
+      });
+      const emailPos = computeNextTierPosition(nodes, "email", {
+        anchorNodeId: nodeId,
+        offsetX: -320,
+      });
+      await convexUpsertNode(convex, projectId, emailNodeId, "email", emailPos, emailData);
+      wireNote += ` Provisioned Resend Email node "${emailData.label}" (id=${emailNodeId}).`;
+    }
+
+    const alreadyWiredEmail = edges.some(
+      (e) =>
+        (e.source === emailNodeId && e.target === nodeId) ||
+        (e.target === emailNodeId && e.source === nodeId),
+    );
+    if (!alreadyWiredEmail) {
+      const emailWireRes = await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: emailNodeId,
+        targetNodeId: nodeId,
+        sourceHandle: "injects-plugin-out",
+        targetHandle: "email-plugin-in",
+      });
+      wireNote += ` ${emailWireRes.message}`;
+    }
+  }
+
   return JSON.stringify({
     ok: true,
     nodeId,
+    ...(emailNodeId ? { emailNodeId } : {}),
     databaseId,
     tableMappings,
     redirects: resolvedRedirects,
@@ -1697,16 +1780,27 @@ export const upsertEmailNodeTool = tool(
     });
 
     let wireNote = "";
-    if (input.authNodeId) {
+    const targetAuthNode = input.authNodeId
+      ? nodes.find((n) => n.id === input.authNodeId && n.type === "auth")
+      : nodes.find(
+          (n) =>
+            n.type === "auth" &&
+            detectEmailAuthRequirements(n.data as Record<string, unknown> | undefined)
+              .needsEmailNode,
+        );
+    const targetAuthId = input.authNodeId || targetAuthNode?.id;
+    if (targetAuthId) {
       const existsEdge = edges.some(
-        (e) => e.source === nodeId && e.target === input.authNodeId,
+        (e) =>
+          (e.source === nodeId && e.target === targetAuthId) ||
+          (e.target === nodeId && e.source === targetAuthId),
       );
       if (!existsEdge) {
         const res = await applyConnectionWithEffects({
           convex,
           projectId,
           sourceNodeId: nodeId,
-          targetNodeId: input.authNodeId,
+          targetNodeId: targetAuthId,
           sourceHandle: "injects-plugin-out",
           targetHandle: "email-plugin-in",
         });
