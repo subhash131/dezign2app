@@ -23,10 +23,10 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
-import {
-  type EndpointDataForBinding,
-  type PipelineStepLike,
-} from "./dbOperationBindings";
+import type {
+  EndpointDataForBinding,
+  PipelineStepLike,
+} from "@workspace/types";
 import { enrichEndpointPipelineSteps } from "./pipelineStepConfig";
 
 // ─── 1. Service Node & Normalized Endpoints ───────────────────────────────────
@@ -394,7 +394,16 @@ export const upsertServiceEndpointTool = tool(
               authVerifyMode: z.enum(["auto", "jwks", "better_auth_session"]).optional(),
               authVerifyRequiredRoles: z.array(z.string()).optional(),
               authVerifyRequiredOrgRoles: z.array(z.string()).optional(),
-              paymentsAction: z.string().optional(),
+              emailNodeId: z.string().optional().describe("Target `email` node ID for `email_send`"),
+              emailTemplateId: z.string().optional().describe("Template ID on the EmailNode for `email_send`"),
+              emailTemplateName: z.string().optional().describe("Template name on the EmailNode for `email_send`"),
+              paymentsNodeId: z.string().optional().describe("Target `payments` node ID for `payments_operation`"),
+              paymentsAction: z.string().optional().describe("Creem payments action e.g. 'create_checkout', 'get_subscription', 'create_portal'"),
+              paymentsProductId: z.string().optional(),
+              externalNodeId: z.string().optional().describe("Target `external` API node ID for `external_call`"),
+              externalEndpointId: z.string().optional().describe("Target endpoint ID on the External API node"),
+              variableOperation: z.enum(["declare", "mutate"]).optional(),
+              declarationKind: z.enum(["let", "const"]).optional(),
               storageNodeId: z.string().optional(),
               bucketId: z.string().optional(),
               brokerNodeId: z.string().optional(),

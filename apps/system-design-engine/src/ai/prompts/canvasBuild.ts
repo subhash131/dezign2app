@@ -4,6 +4,10 @@ import {
   DEFAULT_REQUIREMENTS,
   DEFAULT_PLAN,
 } from "../state";
+import {
+  BACKEND_PIPELINE_STEP_KNOWLEDGE,
+  FRONTEND_ACTION_STEP_KNOWLEDGE,
+} from "./stepKnowledge";
 
 export const systemPromptTemplate = (
   canvasStateContext: string,
@@ -71,6 +75,7 @@ SchemaView foundations already exist. Now create ALL GraphView nodes and rich de
   3. \`upsert_transformer\`, \`upsert_kafka_and_events\`, \`upsert_external_api\`, \`upsert_langgraph_agent\` + \`upsert_langgraph_studio_graph\` where applicable. When an AI agent / LangGraph workflow applies:
      - Populate full \`LangGraphStudioView\` \`graphSteps[]\` (e.g. \`llm_call\`, \`tool_node\`, \`router\`, \`evaluator\`, \`summarizer\`, \`human_gate\`), \`graphEdges[]\` (valid \`START\` -> steps -> \`END\` / conditional branches), \`toolDefinitions[]\`, \`middlewareDefinitions[]\`, \`stateChannels[]\`, \`inputChannels[]\`, and \`outputChannels[]\`.
      - On \`langgraph_invoke\` pipeline steps in \`upsert_service_endpoint\`, configure \`langGraphTargetNodeId\`, \`langGraphAction\` (\`invoke\` or \`history\`), \`langGraphThreadIdSource\`, \`langGraphMessagesConfig\`, \`langGraphStateMapping\`, and streaming settings (\`langGraphStreamingEnabled\`, \`langGraphStreamingProtocol\`, \`langGraphStreamModes\`) as needed.`;
+    stageBlock += `\n\n${FRONTEND_ACTION_STEP_KNOWLEDGE}\n\n${BACKEND_PIPELINE_STEP_KNOWLEDGE}`;
   } else if (plan.status === "nodes_approved") {
     stageBlock = `STAGE 3: GRAPH WIRING & END-TO-END VERIFICATION.
 Inspect every created node and verify all required edges are connected via \`connect_graph_nodes\`:

@@ -1,12 +1,10 @@
 import { getEndpointInHandle, getWebPageActionOutHandle } from "@workspace/canvas";
+import type { PipelineStepLike } from "@workspace/types";
 import {
   findMatchingServiceEndpointForApiCall,
   snapshotToCanvasRecords,
 } from "../../tools";
-import {
-  findUnmappedDbOperationArgs,
-  type PipelineStepLike,
-} from "../../tools/dbOperationBindings";
+import { findUnmappedDbOperationArgs } from "../../tools/dbOperationBindings";
 import { detectWebAppServiceConfusion, fetchCanvasElements } from "../../utils";
 
 interface ParsedZoneInfo {

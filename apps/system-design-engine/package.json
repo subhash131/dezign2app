@@ -21,6 +21,7 @@
     "@modelcontextprotocol/sdk": "^1.26.0",
     "@workspace/backend": "workspace:^",
     "@workspace/canvas": "workspace:*",
+    "@workspace/types": "workspace:*",
     "convex": "^1.31.6",
     "cors": "^2.8.5",
     "dotenv": "^17.3.1",

@@ -1,0 +1,23 @@
+{
+  "name": "@workspace/types",
+  "version": "1.0.0",
+  "description": "Shared TypeScript types across Dezign2App packages and apps",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./canvas": "./canvas.ts",
+    "./frontend-steps": "./frontend-steps.ts",
+    "./pipeline-steps": "./pipeline-steps.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "devDependencies": {
+    "@workspace/typescript-config": "workspace:*",
+    "typescript": "^5.9.3"
+  }
+}

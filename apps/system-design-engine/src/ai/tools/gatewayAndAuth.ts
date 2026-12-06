@@ -40,6 +40,7 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
+import { enrichActionSteps } from "./frontendStepConfig";
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -694,6 +695,18 @@ export const upsertWebPageSectionTool = tool(
         ? readPlainObjectArray(prevSections[existingIdx]?.componentBindings)
         : [];
 
+    const builtStates = (input.stateObjects || []).map((st) => ({
+      id: st.id || generateCanvasId("st"),
+      name: st.name,
+      type: st.type || "string",
+      isArray: st.isArray ?? st.type.endsWith("[]"),
+      ...(st.defaultValue !== undefined ? { defaultValue: st.defaultValue } : {}),
+      ...(st.description ? { description: st.description } : {}),
+      ...(st.storeNodeId ? { storeNodeId: st.storeNodeId } : {}),
+      ...(st.storeName ? { storeName: st.storeName } : {}),
+      ...(st.storeFieldId ? { storeFieldId: st.storeFieldId } : {}),
+    }));
+
     const builtActions = (input.actions || []).map((act) => {
       const matchedPrevAction =
         !act.id && act.name
@@ -708,11 +721,11 @@ export const upsertWebPageSectionTool = tool(
         act.id ||
         (typeof matchedPrevAction?.id === "string" ? matchedPrevAction.id : undefined) ||
         generateCanvasId("act");
-      const builtSteps = (act.actionSteps || []).map((st, idx) => ({
-        ...st,
-        id: typeof st.id === "string" && st.id ? st.id : generateCanvasId("astep"),
-        order: typeof st.order === "number" ? st.order : idx + 1,
-      }));
+      const builtSteps = enrichActionSteps(act.actionSteps || [], {
+        nodes,
+        endpoints,
+        sectionStates: builtStates,
+      });
       return {
         id,
         name: act.name,
@@ -725,18 +738,6 @@ export const upsertWebPageSectionTool = tool(
         actionSteps: builtSteps,
       };
     });
-
-    const builtStates = (input.stateObjects || []).map((st) => ({
-      id: st.id || generateCanvasId("st"),
-      name: st.name,
-      type: st.type || "string",
-      isArray: st.isArray ?? st.type.endsWith("[]"),
-      ...(st.defaultValue !== undefined ? { defaultValue: st.defaultValue } : {}),
-      ...(st.description ? { description: st.description } : {}),
-      ...(st.storeNodeId ? { storeNodeId: st.storeNodeId } : {}),
-      ...(st.storeName ? { storeName: st.storeName } : {}),
-      ...(st.storeFieldId ? { storeFieldId: st.storeFieldId } : {}),
-    }));
 
     const builtComponents = (input.componentBindings || []).map((comp) => {
       const matchedState = comp.stateName

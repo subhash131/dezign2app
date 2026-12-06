@@ -23,13 +23,15 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
+import type {
+  EndpointDataForBinding,
+  PipelineStepLike,
+} from "@workspace/types";
 import {
   enrichEndpointDbOperationSteps,
   getAvailableEntityDbOperations,
   normalizeIdentifier,
   resolveDbOperationForEntity,
-  type EndpointDataForBinding,
-  type PipelineStepLike,
 } from "./dbOperationBindings";
 
 // ─── 1. SchemaView: Database & Entity / Redis Instance & Schema ───────────────

@@ -26,6 +26,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@workspace/types": "workspace:*",
     "zod": "^3.25.76"
   },
   "peerDependencies": {
