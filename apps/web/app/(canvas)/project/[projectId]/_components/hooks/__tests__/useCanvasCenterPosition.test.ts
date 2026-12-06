@@ -58,7 +58,7 @@ describe("useCanvasCenterPosition - calculateVisibleCenterScreenPoint", () => {
     expect(point.y).toBe(568);
   });
 
-  it("adjusts center X when Config sidebar is open on the right", () => {
+  it("adjusts center X when Config sidebar is open on the left", () => {
     const point = calculateVisibleCenterScreenPoint({
       paletteIsOpen: true,
       paletteWidth: 220,
@@ -71,9 +71,29 @@ describe("useCanvasCenterPosition - calculateVisibleCenterScreenPoint", () => {
       toolbarHeight: 56,
     });
 
-    // Left = 220, Right = 1920 - 420 = 1500
-    // Center X = 220 + (1500 - 220) / 2 = 220 + 640 = 860
-    expect(point.x).toBe(860);
+    // Left = 420 (overrides palette), Right = 1920
+    // Center X = 420 + (1920 - 420) / 2 = 420 + 750 = 1170
+    expect(point.x).toBe(1170);
+    expect(point.y).toBe(568);
+  });
+
+  it("adjusts center X when Config sidebar (left) and AI panel (right) are both open", () => {
+    const point = calculateVisibleCenterScreenPoint({
+      paletteIsOpen: true,
+      paletteWidth: 220,
+      configSidebarOpen: true,
+      configSidebarWidth: 420,
+      aiPanelOpen: true,
+      aiPanelWidth: 380,
+      terminalOpen: false,
+      windowWidth: 1920,
+      windowHeight: 1080,
+      toolbarHeight: 56,
+    });
+
+    // Left = 420, Right = 1920 - 380 = 1540
+    // Center X = 420 + (1540 - 420) / 2 = 420 + 560 = 980
+    expect(point.x).toBe(980);
     expect(point.y).toBe(568);
   });
 

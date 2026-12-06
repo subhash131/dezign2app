@@ -457,7 +457,7 @@ export const AUTH_PROVIDER_OPTIONS = [
   { id: "emailPassword", label: "Email/Password" },
   { id: "google", label: "Google" },
   { id: "github", label: "GitHub" },
-  { id: "magicLink", label: "Magic Link" },
+  // { id: "magicLink", label: "Magic Link" },
   { id: "passkey", label: "Passkey" },
   { id: "twoFactor", label: "Two-Factor (2FA)" },
 ] as const;
@@ -788,15 +788,15 @@ export function buildDiscoveryTemplate(opts: DiscoveryTemplateOptions): string {
     "      - <functionality: e.g. view KPIs, manage workspace items>",
     ...(opts.globalRbac
       ? [
-          "    - /admin (Admin, role-gated: admin)",
-          "      - <functionality: e.g. manage users, roles & audit logs>",
-        ]
+        "    - /admin (Admin, role-gated: admin)",
+        "      - <functionality: e.g. manage users, roles & audit logs>",
+      ]
       : []),
     ...(opts.orgEnabled
       ? [
-          "    - /org (Organization, org-gated: owner, admin, member)",
-          "      - <functionality: e.g. manage members, teams & invites>",
-        ]
+        "    - /org (Organization, org-gated: owner, admin, member)",
+        "      - <functionality: e.g. manage members, teams & invites>",
+      ]
       : []),
     "    - (add private pages: - /route followed by indented - functionality lines)",
     "",
@@ -811,9 +811,9 @@ export function buildDiscoveryTemplate(opts: DiscoveryTemplateOptions): string {
     "      - Account registration & post-signup redirect",
     ...(opts.globalRbac || opts.orgEnabled
       ? [
-          "    - /unauthorized (Unauthorized)",
-          "      - 403 access denied page & return link",
-        ]
+        "    - /unauthorized (Unauthorized)",
+        "      - 403 access denied page & return link",
+      ]
       : []),
     "    - (add public pages: - /route followed by indented - functionality lines)",
   ].join("\n");
@@ -1007,11 +1007,11 @@ export function buildDiscoveryDraftFromRequirements(req: {
       publicPages.length > 0
         ? publicPages.flatMap(formatPageLines)
         : [
-            "    - / (Landing)",
-            "      - Product overview & CTA",
-            "    - /not-found (Not Found)",
-            "      - 404 fallback page",
-          ];
+          "    - / (Landing)",
+          "      - Product overview & CTA",
+          "    - /not-found (Not Found)",
+          "      - 404 fallback page",
+        ];
     return [
       "Security: Public / Unsecured (no authentication)",
       "",
@@ -1041,13 +1041,13 @@ export function buildDiscoveryDraftFromRequirements(req: {
     publicPages.length > 0
       ? publicPages.flatMap(formatPageLines)
       : [
-          "    - / (Landing)",
-          "      - Product overview & CTA",
-          "    - /login (Sign In)",
-          "      - Sign-in form & auth provider buttons",
-          "    - /register (Sign Up)",
-          "      - Account registration & post-signup redirect",
-        ];
+        "    - / (Landing)",
+        "      - Product overview & CTA",
+        "    - /login (Sign In)",
+        "      - Sign-in form & auth provider buttons",
+        "    - /register (Sign Up)",
+        "      - Account registration & post-signup redirect",
+      ];
 
   const primaryPrivateRoute =
     privatePages.find(

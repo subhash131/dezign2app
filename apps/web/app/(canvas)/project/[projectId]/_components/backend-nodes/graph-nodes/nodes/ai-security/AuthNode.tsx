@@ -1,6 +1,6 @@
 import React from "react";
 import { NodeProps, Handle, Position } from "@xyflow/react";
-import { ShieldCheck, Settings, Database, Table, Wand2, CheckCircle2, KeyRound, Copy, Check, ExternalLink } from "lucide-react";
+import { ShieldCheck, Settings, Database, Table, Wand2, CheckCircle2, KeyRound, Copy, Check, ExternalLink, AlertTriangle } from "lucide-react";
 import { BackendNode } from "@/types/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -72,6 +72,14 @@ export const AuthNode = ({
   const isJwksEnabled = enabledPlugins.includes("jwt");
   const isRedisSecondaryEnabled = Boolean(data.secondaryStorage?.enabled);
   const { allRoles } = resolveAuthRoles(data);
+  const missingEmailPlugins = [
+    enabledPlugins.includes("magicLink") || Boolean(data.providers?.magicLink)
+      ? "Magic Link"
+      : null,
+    enabledPlugins.includes("emailOtp") ? "Email OTP" : null,
+  ].filter((name): name is string => Boolean(name));
+  const showMissingEmailBanner =
+    missingEmailPlugins.length > 0 && !isEmailPluginInjected;
 
   const orgConfig = data.organization || { enabled: true };
   const isOrgEnabled = orgConfig.enabled ?? true;
@@ -283,6 +291,22 @@ export const AuthNode = ({
               </span>
             )}
           </div>
+
+          {showMissingEmailBanner && (
+            <div
+              role="alert"
+              className="mx-3 mb-2 flex items-start gap-2 p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-[10.5px] leading-snug nodrag"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <span className="font-semibold">Email provider required</span>
+                <span className="text-[10px] text-red-600/90 dark:text-red-400/90">
+                  {missingEmailPlugins.join(" & ")}{" "}
+                  {missingEmailPlugins.length === 1 ? "requires" : "require"} an Email (Resend) node connected to Auth.
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* Database Node Selector */}
           <div className="px-3 py-1.5 bg-muted/30 border-t border-border/50 flex items-center justify-between gap-2 nodrag">
