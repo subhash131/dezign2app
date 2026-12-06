@@ -77,7 +77,10 @@ function classifyToolCategory(toolName: string): ToolCategory {
   if (toolName === "upsert_kafka_and_events") {
     return "messaging";
   }
-  if (toolName === "upsert_langgraph_agent") {
+  if (
+    toolName === "upsert_langgraph_agent" ||
+    toolName === "upsert_langgraph_studio_graph"
+  ) {
     return "agent";
   }
   if (

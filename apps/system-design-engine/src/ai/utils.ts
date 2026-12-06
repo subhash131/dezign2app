@@ -350,6 +350,8 @@ export function formatToolCallLog(
       return `External API: ${safeArgs.label || safeArgs.functionName || "External API"}`;
     case "upsert_langgraph_agent":
       return `LangGraph Agent: ${safeArgs.label || "Agent"}`;
+    case "upsert_langgraph_studio_graph":
+      return `LangGraph Studio: ${safeArgs.nodeId || "Graph"}`;
     case "connect_graph_nodes":
       return `Wiring ${safeArgs.sourceNodeId || safeArgs.source || ""} -> ${safeArgs.targetNodeId || safeArgs.target || ""}`.trim();
     case "delete_graph_edge":
@@ -812,4 +814,53 @@ export function detectWebAppServiceConfusion(params: {
     return `Next.js on port 3000 ("${label || "untitled"}") is a WebAppNode (\`type: "webApp"\`), whereas backend ServiceNodes start at port 3001+.`;
   }
   return null;
+}
+
+function readToolOutputText(output: unknown): string {
+  if (typeof output === "string") return output;
+  if (output && typeof output === "object") {
+    const rec = output as Record<string, unknown>;
+    if (typeof rec.content === "string") return rec.content;
+    if (
+      rec.kwargs &&
+      typeof rec.kwargs === "object" &&
+      typeof (rec.kwargs as Record<string, unknown>).content === "string"
+    ) {
+      return (rec.kwargs as Record<string, unknown>).content as string;
+    }
+  }
+  return "";
+}
+
+/**
+ * Extracts the target LangGraph node ID from a tool execution output when a
+ * tool creates or edits a `langgraph` node.
+ */
+export function extractEditedLangGraphNodeId(
+  toolName: string | undefined,
+  output: unknown,
+): string | null {
+  if (
+    toolName !== "upsert_langgraph_studio_graph" &&
+    toolName !== "upsert_langgraph_agent" &&
+    toolName !== "patch_node_data"
+  ) {
+    return null;
+  }
+
+  const rawText = readToolOutputText(output).trim();
+  if (!rawText) return null;
+
+  try {
+    const parsed = JSON.parse(rawText) as Record<string, unknown>;
+    if (parsed.ok === false || typeof parsed.nodeId !== "string" || !parsed.nodeId.trim()) {
+      return null;
+    }
+    if (toolName === "patch_node_data" && parsed.nodeType !== "langgraph") {
+      return null;
+    }
+    return parsed.nodeId.trim();
+  } catch {
+    return null;
+  }
 }

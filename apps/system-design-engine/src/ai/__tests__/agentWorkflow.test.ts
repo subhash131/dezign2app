@@ -34,7 +34,13 @@ import {
   buildVerificationPrompt,
   hasLiveCanvasState,
 } from "../prompts";
-import { convexUpsertNode, formatCanvasState } from "../utils";
+import {
+  convexUpsertNode,
+  extractEditedLangGraphNodeId,
+  formatCanvasState,
+  formatToolCallLog,
+} from "../utils";
+import { isDirectCanvasComponentEditRequest } from "../agent/nodes/intent";
 import { invokeTextOnlyLLM, sanitizeMessages, sliceCurrentTurnMessages } from "../agent/utils";
 import {
   afterTools,
@@ -3033,5 +3039,49 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(step2MatcherPayloads[3]!.system).toContain("page_settings");
     expect(toolBindingCount).toBe(0);
     expect(capturedBuilderPrompts[capturedBuilderPrompts.length - 1]).toContain("/settings");
+  });
+
+  it("extracts edited LangGraph node IDs and recognizes direct LangGraph edit requests", () => {
+    expect(isDirectCanvasComponentEditRequest("edit the langgraph to add a summarizer")).toBe(true);
+    expect(isDirectCanvasComponentEditRequest("update langgraph studio with a router step")).toBe(true);
+
+    expect(formatToolCallLog("upsert_langgraph_studio_graph", { nodeId: "lg_1" })).toBe(
+      "LangGraph Studio: lg_1",
+    );
+
+    expect(
+      extractEditedLangGraphNodeId(
+        "upsert_langgraph_studio_graph",
+        new ToolMessage({ content: JSON.stringify({ ok: true, nodeId: "lg_1" }), tool_call_id: "tc_1" }),
+      ),
+    ).toBe("lg_1");
+
+    expect(
+      extractEditedLangGraphNodeId(
+        "upsert_langgraph_agent",
+        JSON.stringify({ ok: true, nodeId: "lg_2" }),
+      ),
+    ).toBe("lg_2");
+
+    expect(
+      extractEditedLangGraphNodeId(
+        "patch_node_data",
+        JSON.stringify({ ok: true, nodeId: "lg_3", nodeType: "langgraph" }),
+      ),
+    ).toBe("lg_3");
+
+    expect(
+      extractEditedLangGraphNodeId(
+        "patch_node_data",
+        JSON.stringify({ ok: true, nodeId: "svc_1", nodeType: "service" }),
+      ),
+    ).toBeNull();
+
+    expect(
+      extractEditedLangGraphNodeId(
+        "upsert_service",
+        JSON.stringify({ ok: true, nodeId: "svc_1" }),
+      ),
+    ).toBeNull();
   });
 });

@@ -54,6 +54,7 @@ export const GRAPH_TOOL_NAMES = new Set([
   "upsert_kafka_and_events",
   "upsert_external_api",
   "upsert_langgraph_agent",
+  "upsert_langgraph_studio_graph",
   "connect_graph_nodes",
 ]);
 

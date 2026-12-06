@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import { useReactFlow } from "@xyflow/react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Id, Doc } from "@workspace/backend/_generated/dataModel";
@@ -46,6 +47,7 @@ export function useCanvasAiAssistant({
   const [isLoading, setIsLoading] = useState(false);
   const [streamingStatus, setStreamingStatus] = useState<string>("");
 
+  const router = useRouter();
   const abortControllerRef = useRef<AbortController | null>(null);
   const backendNodes = useBackendCanvasStore((state) => state.nodes);
   const backendEdges = useBackendCanvasStore((state) => state.edges);
@@ -189,6 +191,7 @@ export function useCanvasAiAssistant({
         let assistantContent = "";
         let ndjsonBuffer = "";
         let shouldRunAutoLayout = false;
+        let langGraphStudioNodeIdToOpen: string | null = null;
 
         setMessages((prev) => {
           const last = prev[prev.length - 1];
@@ -252,8 +255,16 @@ export function useCanvasAiAssistant({
               }
               return newMsgs;
             });
-          } else if (data.type === "canvas_action" && data.action === "run_auto_layout") {
-            shouldRunAutoLayout = true;
+          } else if (data.type === "canvas_action") {
+            if (data.action === "run_auto_layout") {
+              shouldRunAutoLayout = true;
+            } else if (
+              data.action === "open_langgraph_studio" &&
+              typeof data.nodeId === "string" &&
+              data.nodeId.trim()
+            ) {
+              langGraphStudioNodeIdToOpen = data.nodeId.trim();
+            }
           } else if (data.type === "error") {
             throw new Error(data.message || "AI stream error");
           }
@@ -296,11 +307,15 @@ export function useCanvasAiAssistant({
         });
 
         if (assistantContent && currentChatId && !abortController.signal.aborted) {
-          addMessage({
+          await addMessage({
             chatId: currentChatId,
             role: "assistant",
             content: assistantContent,
           }).catch(console.error);
+        }
+
+        if (langGraphStudioNodeIdToOpen && !abortController.signal.aborted) {
+          router.push(`/project/${projectId}/langgraph/${langGraphStudioNodeIdToOpen}`);
         }
       } catch (error) {
         if ((error instanceof Error && error.name === "AbortError") || abortController.signal.aborted) {
@@ -357,6 +372,7 @@ export function useCanvasAiAssistant({
       backendEvents,
       reactFlow,
       setView,
+      router,
     ],
   );
 

@@ -94,6 +94,7 @@ export const patchNodeDataTool = tool(
     return JSON.stringify({
       ok: true,
       nodeId: input.nodeId,
+      nodeType: targetNode?.type,
       message: `Patched node ${input.nodeId}.`,
     });
   },

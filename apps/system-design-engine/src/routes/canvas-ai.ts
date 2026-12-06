@@ -9,7 +9,18 @@ import {
 } from "../ai/agent";
 import { getConfiguredModelInfo } from "../ai/llmFactory";
 import { createRequestUsageCollector } from "../ai/usageTracker";
-import { formatToolCallLog, formatCanvasState } from "../ai/utils";
+import {
+  extractEditedLangGraphNodeId,
+  formatToolCallLog,
+  formatCanvasState,
+} from "../ai/utils";
+
+const STAGE_BUILDER_NODES = new Set([
+  "schemaBuilder",
+  "frontendAuthBuilder",
+  "backendBuilder",
+  "wiringBuilder",
+]);
 
 export const canvasAiRouter: ExpressRouter = Router();
 
@@ -162,12 +173,17 @@ canvasAiRouter.post("/", async (req, res) => {
       );
 
       const streamedTextNodes = new Set<string>();
+      let sawStageBuilder = false;
+      let editedLangGraphNodeId: string | null = null;
 
       try {
         for await (const event of graphStream) {
           usageCollector.handleEvent(event);
           if (clientDisconnected) break;
         const nodeName = event.metadata?.langgraph_node;
+        if (nodeName && STAGE_BUILDER_NODES.has(nodeName)) {
+          sawStageBuilder = true;
+        }
         if (event.event === "on_chat_model_stream") {
           if (nodeName && !STREAMING_TEXT_NODES.has(nodeName)) {
             continue;
@@ -243,11 +259,20 @@ canvasAiRouter.post("/", async (req, res) => {
               }) + "\n",
             );
           }
+        } else if (event.event === "on_tool_end") {
+          const lgNodeId = extractEditedLangGraphNodeId(
+            event.name,
+            event.data?.output,
+          );
+          if (lgNodeId) {
+            editedLangGraphNodeId = lgNodeId;
+          }
         }
       }
       } finally {
         await usageCollector.flush();
       }
+      return { sawStageBuilder, editedLangGraphNodeId };
     };
 
     const inferPendingDesignFromMessages = (): {
@@ -285,7 +310,11 @@ canvasAiRouter.post("/", async (req, res) => {
       Boolean(body.buildAllStages) &&
       (initialPlan.status === "proposed" || initialPlan.status === "approved");
 
-    await runGraphPass(formattedMessages, backendCanvasState, initialPlan);
+    const initialPassResult = await runGraphPass(
+      formattedMessages,
+      backendCanvasState,
+      initialPlan,
+    );
 
     if (shouldAutoChainStages && !clientDisconnected) {
       const followUpStages: Array<{
@@ -348,6 +377,20 @@ canvasAiRouter.post("/", async (req, res) => {
       res.write(
         JSON.stringify({ type: "canvas_action", action: "run_auto_layout" }) +
           "\n",
+      );
+    }
+    if (
+      !shouldAutoChainStages &&
+      !initialPassResult.sawStageBuilder &&
+      initialPassResult.editedLangGraphNodeId &&
+      !clientDisconnected
+    ) {
+      res.write(
+        JSON.stringify({
+          type: "canvas_action",
+          action: "open_langgraph_studio",
+          nodeId: initialPassResult.editedLangGraphNodeId,
+        }) + "\n",
       );
     }
     res.end();
