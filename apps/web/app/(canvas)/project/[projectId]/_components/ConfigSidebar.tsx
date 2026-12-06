@@ -107,7 +107,7 @@ export const ConfigSidebar = () => {
       if (ev && ev.variant === "consume") {
         const isConfigured = Boolean(
           (ev.name && ev.name.trim().length > 0) ||
-            (ev.messagingResourceId && ev.messagingResourceId !== "none"),
+          (ev.messagingResourceId && ev.messagingResourceId !== "none"),
         );
         if (!isConfigured) {
           useBackendCanvasStore.getState().deleteEvent(item.id);
@@ -216,7 +216,7 @@ export const ConfigSidebar = () => {
           <X className="w-3.5 h-3.5" />
         </button>
 
-        <div className="flex-1 overflow-y-auto p-6 sm:p-8">
+        <div className="hide-scrollbar flex-1 overflow-y-auto p-6 sm:p-8">
           <SheetHeader className="hidden">
             <SheetTitle>Configuration</SheetTitle>
             <SheetDescription>
@@ -235,8 +235,8 @@ export const ConfigSidebar = () => {
                           : type === "webPageUnmountCleanup"
                             ? "Configure state variables to reset when leaving this page."
                             : type === "storage"
-                            ? "Configure storage provider connection and buckets."
-                            : "Configure event and messaging properties."}
+                              ? "Configure storage provider connection and buckets."
+                              : "Configure event and messaging properties."}
             </SheetDescription>
           </SheetHeader>
 

@@ -289,7 +289,26 @@ export const authDataSchema = baseNodeDataSchema
             verification: z.boolean().optional(),
             passwordReset: z.boolean().optional(),
             magicLink: z.boolean().optional(),
+            emailOtp: z.boolean().optional(),
             orgInvitation: z.boolean().optional(),
+          })
+          .optional(),
+        flowTemplates: z
+          .object({
+            magicLink: z
+              .object({
+                templateId: z.string().optional(),
+                subject: z.string().optional(),
+                html: z.string().optional(),
+              })
+              .optional(),
+            emailOtp: z
+              .object({
+                templateId: z.string().optional(),
+                subject: z.string().optional(),
+                html: z.string().optional(),
+              })
+              .optional(),
           })
           .optional(),
       })

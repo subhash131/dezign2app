@@ -11,6 +11,27 @@ import { resolveOAuthProviders } from "../providers";
 import { generateBetterAuthPermissions } from "./generateAuthPermissions";
 
 /**
+ * Interpolates `{{var}}` placeholders in an email template string into a JS string/template literal.
+ */
+function toJsEmailTemplateLiteral(
+  rawTemplate: string,
+  varMap: Record<string, string>,
+): string {
+  const escaped = rawTemplate
+    .replace(/\\/g, "\\\\")
+    .replace(/`/g, "\\`")
+    .replace(/\$\{/g, "\\${");
+  const interpolated = escaped.replace(
+    /\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g,
+    (match, key: string) => {
+      const expr = varMap[key];
+      return expr ? `\${${expr}}` : match;
+    },
+  );
+  return `\`${interpolated}\``;
+}
+
+/**
  * Generates the core `src/auth.ts` file for Better Auth
  */
 export function generateAuthConfig(data: BetterAuthV16NodeData): string {
@@ -66,21 +87,51 @@ export function generateAuthConfig(data: BetterAuthV16NodeData): string {
   const emailDefaultFrom =
     data.emailPlugin?.defaultFromEmail || "Acme <onboarding@resend.dev>";
   const emailFlows = data.emailPlugin?.flows || {};
+  const emailFlowTemplates = data.emailPlugin?.flowTemplates || {};
 
   if (enabledPlugins.includes("magicLink") || data.providers?.magicLink) {
     pluginImports.add("magicLink");
     if (hasEmailPlugin && emailFlows.magicLink !== false) {
+      const magicTpl = emailFlowTemplates.magicLink;
+      const magicVars = { email: "email", url: "url", token: "token" };
+      const subjectExpr = magicTpl?.subject
+        ? toJsEmailTemplateLiteral(magicTpl.subject, magicVars)
+        : `"Your Magic Link Sign-In"`;
+      const htmlExpr = magicTpl?.html
+        ? toJsEmailTemplateLiteral(magicTpl.html, magicVars)
+        : `\`<p>Click <a href="\${url}">here</a> to sign in to your account.</p>\``;
       pluginCalls.push(
-        `magicLink({\n    sendMagicLink: async ({ email, url }) => {\n      if (!resendClient) return;\n      await resendClient.emails.send({\n        from: emailFromAddress,\n        to: email,\n        subject: "Your Magic Link Sign-In",\n        html: \`<p>Click <a href="\${url}">here</a> to sign in to your account.</p>\`,\n      });\n    },\n  })`,
+        `magicLink({\n    sendMagicLink: async ({ email, url, token }) => {\n      if (!resendClient) return;\n      await resendClient.emails.send({\n        from: emailFromAddress,\n        to: email,\n        subject: ${subjectExpr},\n        html: ${htmlExpr},\n      });\n    },\n  })`,
       );
     } else {
-      pluginCalls.push("magicLink()");
+      pluginCalls.push(
+        `magicLink({\n    sendMagicLink: async ({ email, url }) => {\n      // Connect an Email (Resend) node to send magic links in production\n      console.warn(\`[auth] Email provider not configured. Magic link for \${email}: \${url}\`);\n    },\n  })`,
+      );
     }
   }
 
   if (enabledPlugins.includes("emailOtp")) {
-    pluginImports.add("emailOtp");
-    pluginCalls.push("emailOtp()");
+    pluginImports.add("emailOTP");
+    if (hasEmailPlugin && emailFlows.emailOtp !== false) {
+      const otpTpl = emailFlowTemplates.emailOtp;
+      const otpVars = { email: "email", otp: "otp", type: "type" };
+      const subjectExpr = otpTpl?.subject
+        ? toJsEmailTemplateLiteral(otpTpl.subject, otpVars)
+        : `subject`;
+      const htmlExpr = otpTpl?.html
+        ? toJsEmailTemplateLiteral(otpTpl.html, otpVars)
+        : `\`<p>Your verification code is <strong>\${otp}</strong>.</p>\``;
+      const defaultSubjectSetup = otpTpl?.subject
+        ? ""
+        : `\n      const subject =\n        type === "sign-in"\n          ? "Your Sign-In OTP Code"\n          : type === "forget-password"\n            ? "Your Password Reset OTP Code"\n            : "Verify Your Email Address";`;
+      pluginCalls.push(
+        `emailOTP({\n    sendVerificationOTP: async ({ email, otp, type }) => {\n      if (!resendClient) return;${defaultSubjectSetup}\n      await resendClient.emails.send({\n        from: emailFromAddress,\n        to: email,\n        subject: ${subjectExpr},\n        html: ${htmlExpr},\n      });\n    },\n  })`,
+      );
+    } else {
+      pluginCalls.push(
+        `emailOTP({\n    sendVerificationOTP: async ({ email, otp, type }) => {\n      // Connect an Email (Resend) node to send OTP emails in production\n      console.warn(\`[auth] Email provider not configured. OTP (\${type}) for \${email}: \${otp}\`);\n    },\n  })`,
+      );
+    }
   }
 
   if (enabledPlugins.includes("username")) {

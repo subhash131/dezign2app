@@ -17,12 +17,12 @@ export const PAGE_ACCESS_OPTIONS: ReadonlyArray<{
   value: PageAccessLevel;
   label: string;
 }> = [
-  { value: "public", label: "public" },
-  { value: "private", label: "private (auth)" },
-  { value: "role-gated", label: "role-gated" },
-  { value: "org-gated", label: "org-gated" },
-  { value: "payment-gated", label: "payment-gated" },
-];
+    { value: "public", label: "public" },
+    { value: "private", label: "private (auth)" },
+    { value: "role-gated", label: "role-gated" },
+    { value: "org-gated", label: "org-gated" },
+    { value: "payment-gated", label: "payment-gated" },
+  ];
 
 export interface PageRequirementSpec {
   id: string;
@@ -57,13 +57,13 @@ export const EXTERNAL_CLIENT_OPTIONS: ReadonlyArray<{
   label: string;
   icon: string;
 }> = [
-  { value: "cli", label: "CLI Tool", icon: "⌨️" },
-  { value: "sdk", label: "SDK / Library", icon: "📦" },
-  { value: "desktop", label: "Desktop App", icon: "🖥️" },
-  { value: "extension", label: "Browser Extension", icon: "🧩" },
-  { value: "iot", label: "IoT / Device", icon: "📡" },
-  { value: "other", label: "Other", icon: "🔌" },
-];
+    { value: "cli", label: "CLI Tool", icon: "⌨️" },
+    { value: "sdk", label: "SDK / Library", icon: "📦" },
+    { value: "desktop", label: "Desktop App", icon: "🖥️" },
+    { value: "extension", label: "Browser Extension", icon: "🧩" },
+    { value: "iot", label: "IoT / Device", icon: "📡" },
+    { value: "other", label: "Other", icon: "🔌" },
+  ];
 
 export interface ExternalClientSpec {
   id: string;
@@ -89,15 +89,15 @@ export const WEBHOOK_PLATFORM_OPTIONS: ReadonlyArray<{
   label: string;
   icon: string;
 }> = [
-  { value: "stripe", label: "Stripe", icon: "💳" },
-  { value: "github", label: "GitHub", icon: "🐙" },
-  { value: "slack", label: "Slack", icon: "💬" },
-  { value: "sendgrid", label: "SendGrid", icon: "📧" },
-  { value: "twilio", label: "Twilio", icon: "📱" },
-  { value: "shopify", label: "Shopify", icon: "🛒" },
-  { value: "linear", label: "Linear", icon: "📋" },
-  { value: "custom", label: "Custom", icon: "🔗" },
-];
+    { value: "stripe", label: "Stripe", icon: "💳" },
+    { value: "github", label: "GitHub", icon: "🐙" },
+    { value: "slack", label: "Slack", icon: "💬" },
+    { value: "sendgrid", label: "SendGrid", icon: "📧" },
+    { value: "twilio", label: "Twilio", icon: "📱" },
+    { value: "shopify", label: "Shopify", icon: "🛒" },
+    { value: "linear", label: "Linear", icon: "📋" },
+    { value: "custom", label: "Custom", icon: "🔗" },
+  ];
 
 export interface WebhookConsumerSpec {
   id: string;
@@ -121,7 +121,7 @@ export const BETTER_AUTH_PROVIDER_CHIPS = [
   { label: "Email/Password", value: "BetterAuth: Email/Password" },
   { label: "Google", value: "BetterAuth: Google" },
   { label: "GitHub", value: "BetterAuth: GitHub" },
-  { label: "Magic Link", value: "BetterAuth: Magic Link" },
+  // { label: "Magic Link", value: "BetterAuth: Magic Link" },
   { label: "Passkey", value: "BetterAuth: Passkey" },
   { label: "Two-Factor (2FA)", value: "BetterAuth: Two-Factor (2FA)" },
 ] as const;
@@ -229,7 +229,7 @@ export function setSecurityPostureInNfr(
       posture === "public" &&
       (/^(?:betterauth|zone\s*guard)\s*:/i.test(t) ||
         STRUCTURED_SECURITY_NFR_SET.has(t.toLowerCase()) &&
-          (t.toLowerCase().startsWith("betterauth:") || t.toLowerCase().startsWith("zone guard:")))
+        (t.toLowerCase().startsWith("betterauth:") || t.toLowerCase().startsWith("zone guard:")))
     ) {
       return false;
     }
@@ -620,9 +620,9 @@ export function parseRequirementsModel(input: {
       const existing = webhookMap.get(mapKey);
       const newEvents = eventsRaw
         ? eventsRaw
-            .split(",")
-            .map((e) => e.trim())
-            .filter(Boolean)
+          .split(",")
+          .map((e) => e.trim())
+          .filter(Boolean)
         : [];
       if (existing) {
         for (const ev of newEvents) {
