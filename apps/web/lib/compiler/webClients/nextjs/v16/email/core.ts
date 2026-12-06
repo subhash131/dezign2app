@@ -113,7 +113,7 @@ export const resend = process.env.${apiKeyEnv}
 
 export const DEFAULT_FROM_EMAIL =
   process.env.${fromEmailEnv} || ${JSON.stringify(defaultFromEmail)};
-export const DEFAULT_REPLY_TO = ${JSON.stringify(defaultReplyTo)} || undefined;
+export const DEFAULT_REPLY_TO: string | undefined = ${defaultReplyTo ? JSON.stringify(defaultReplyTo) : "undefined"};
 export const RESEND_WEBHOOK_SECRET = process.env.${webhookSecretEnv} || "";
 
 export interface SendEmailInput {
@@ -247,10 +247,10 @@ export async function getReceivedAttachmentDownloadUrl(
   attachmentId: string,
 ) {
   const client = getResendClient();
-  const { data, error } = await client.emails.receiving.attachments.get(
+  const { data, error } = await client.emails.receiving.attachments.get({
     emailId,
-    attachmentId,
-  );
+    id: attachmentId,
+  });
   if (error) {
     throw new Error(\`Failed to retrieve attachment \${attachmentId}: \${error.message}\`);
   }

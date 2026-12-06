@@ -159,7 +159,20 @@ export interface CanvasAuthNodeData {
       verification?: boolean;
       passwordReset?: boolean;
       magicLink?: boolean;
+      emailOtp?: boolean;
       orgInvitation?: boolean;
+    };
+    flowTemplates?: {
+      magicLink?: {
+        templateId?: string;
+        subject?: string;
+        html?: string;
+      };
+      emailOtp?: {
+        templateId?: string;
+        subject?: string;
+        html?: string;
+      };
     };
   };
 }

@@ -2,16 +2,25 @@ import React from "react";
 import { Label } from "@workspace/ui/components/label";
 import { Checkbox } from "@workspace/ui/components/checkbox";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select";
+import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
 } from "@workspace/ui/components/accordion";
-import { Lock } from "lucide-react";
+import { AlertTriangle, Lock, Mail } from "lucide-react";
+import { type EmailTemplateConfig } from "@workspace/canvas";
 import { AuthConfigSectionProps } from "./types";
 
 export const AuthPluginsSection: React.FC<AuthConfigSectionProps> = ({
   data,
   updateData,
+  allNodes,
   edges,
   nodeId,
 }) => {
@@ -22,16 +31,80 @@ export const AuthPluginsSection: React.FC<AuthConfigSectionProps> = ({
     (e) => e.target === nodeId && e.targetHandle === "payments-plugin-in",
   );
   // Resend Email plugin injection check
+  const connectedEmailEdge = edges.find(
+    (e) =>
+      (e.target === nodeId && e.targetHandle === "email-plugin-in") ||
+      (e.source === nodeId && e.sourceHandle === "email-plugin-in") ||
+      (e.target === nodeId &&
+        allNodes.some((n) => n.id === e.source && n.type === "email")) ||
+      (e.source === nodeId &&
+        allNodes.some((n) => n.id === e.target && n.type === "email")),
+  );
+  const connectedEmailNode = connectedEmailEdge
+    ? allNodes.find(
+        (n) =>
+          n.id ===
+          (connectedEmailEdge.source === nodeId
+            ? connectedEmailEdge.target
+            : connectedEmailEdge.source),
+      )
+    : undefined;
+  const emailTemplates: EmailTemplateConfig[] =
+    (connectedEmailNode?.data?.templates as EmailTemplateConfig[] | undefined) ||
+    [];
   const isEmailInjected =
-    Boolean(data.emailPlugin) ||
-    edges.some(
-      (e) => e.target === nodeId && e.targetHandle === "email-plugin-in",
-    );
+    Boolean(data.emailPlugin) || Boolean(connectedEmailEdge);
 
   const isPluginChecked = (pluginId: string) =>
     enabledPlugins.includes(pluginId) ||
     (pluginId === "magicLink" && Boolean(data.providers?.magicLink)) ||
     (pluginId === "passkey" && Boolean(data.providers?.passkey));
+
+  const missingEmailPlugins = [
+    isPluginChecked("magicLink") ? "Magic Link Email" : null,
+    isPluginChecked("emailOtp") ? "Email OTP" : null,
+  ].filter((name): name is string => Boolean(name));
+  const showMissingEmailBanner = missingEmailPlugins.length > 0 && !isEmailInjected;
+  const showEmailTemplateConfig =
+    isEmailInjected &&
+    (isPluginChecked("magicLink") || isPluginChecked("emailOtp"));
+
+  const updateFlowTemplate = (
+    flow: "magicLink" | "emailOtp",
+    templateId: string,
+  ) => {
+    const baseEmailPlugin = data.emailPlugin || {
+      provider: "resend" as const,
+      apiKeyEnv:
+        (connectedEmailNode?.data?.apiKeyEnv as string | undefined) ||
+        "RESEND_API_KEY",
+      fromEmailEnv:
+        (connectedEmailNode?.data?.fromEmailEnv as string | undefined) ||
+        "EMAIL_FROM",
+      defaultFromEmail:
+        (connectedEmailNode?.data?.defaultFromEmail as string | undefined) ||
+        "Acme <onboarding@resend.dev>",
+    };
+    const nextFlowTemplates = { ...(baseEmailPlugin.flowTemplates || {}) };
+    if (templateId === "__default__") {
+      delete nextFlowTemplates[flow];
+    } else {
+      const tpl = emailTemplates.find((t) => t.id === templateId);
+      if (tpl) {
+        nextFlowTemplates[flow] = {
+          templateId: tpl.id,
+          subject: tpl.subject,
+          html: tpl.html,
+        };
+      }
+    }
+    updateData({
+      emailPlugin: {
+        ...baseEmailPlugin,
+        flowTemplates: nextFlowTemplates,
+      },
+    });
+  };
 
   const togglePlugin = (plugin: string) => {
     const nextEnabled = !isPluginChecked(plugin);
@@ -98,6 +171,24 @@ export const AuthPluginsSection: React.FC<AuthConfigSectionProps> = ({
             </div>
           </div>
 
+          {showMissingEmailBanner && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="flex flex-col gap-0.5">
+                <span className="font-semibold">Email provider required</span>
+                <span className="text-[11px] leading-relaxed text-red-600/90 dark:text-red-400/90">
+                  {missingEmailPlugins.join(" and ")}{" "}
+                  {missingEmailPlugins.length === 1 ? "requires" : "require"} an email provider to send{" "}
+                  {missingEmailPlugins.length === 1 ? "messages" : "links and codes"}. Connect an{" "}
+                  <span className="font-semibold">Email (Resend)</span> node to this Auth node to configure it.
+                </span>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-2 bg-background/50 p-3 rounded-lg border border-border/40">
             {[
               { id: "twoFactor", label: "Two-Factor Auth (2FA)" },
@@ -129,6 +220,92 @@ export const AuthPluginsSection: React.FC<AuthConfigSectionProps> = ({
               );
             })}
           </div>
+
+          {showEmailTemplateConfig && (
+            <div className="flex flex-col gap-3 p-3 rounded-lg bg-sky-500/[0.06] border border-sky-500/25">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                  <Label className="text-xs font-semibold text-foreground">
+                    Auth Email Templates
+                  </Label>
+                </div>
+                <span className="text-[10px] text-muted-foreground">
+                  {emailTemplates.length > 0
+                    ? `${emailTemplates.length} template${emailTemplates.length === 1 ? "" : "s"} on ${connectedEmailNode?.data?.label || "Email"}`
+                    : "Using built-in defaults"}
+                </span>
+              </div>
+
+              {isPluginChecked("magicLink") && (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-[11px] font-medium text-foreground">
+                      Magic Link Email Template
+                    </Label>
+                    <span className="text-[10px] font-mono text-muted-foreground">
+                      vars: {"{{url}}"}, {"{{email}}"}
+                    </span>
+                  </div>
+                  <Select
+                    value={
+                      data.emailPlugin?.flowTemplates?.magicLink?.templateId ||
+                      "__default__"
+                    }
+                    onValueChange={(val) => updateFlowTemplate("magicLink", val)}
+                  >
+                    <SelectTrigger className="h-8 text-xs bg-background">
+                      <SelectValue placeholder="Default built-in Magic Link email" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__default__" className="text-xs">
+                        Default built-in Magic Link email
+                      </SelectItem>
+                      {emailTemplates.map((tpl) => (
+                        <SelectItem key={tpl.id} value={tpl.id} className="text-xs">
+                          {tpl.name} — {tpl.subject}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
+              {isPluginChecked("emailOtp") && (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-[11px] font-medium text-foreground">
+                      Email OTP Template
+                    </Label>
+                    <span className="text-[10px] font-mono text-muted-foreground">
+                      vars: {"{{otp}}"}, {"{{email}}"}, {"{{type}}"}
+                    </span>
+                  </div>
+                  <Select
+                    value={
+                      data.emailPlugin?.flowTemplates?.emailOtp?.templateId ||
+                      "__default__"
+                    }
+                    onValueChange={(val) => updateFlowTemplate("emailOtp", val)}
+                  >
+                    <SelectTrigger className="h-8 text-xs bg-background">
+                      <SelectValue placeholder="Default built-in Email OTP email" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__default__" className="text-xs">
+                        Default built-in Email OTP email
+                      </SelectItem>
+                      {emailTemplates.map((tpl) => (
+                        <SelectItem key={tpl.id} value={tpl.id} className="text-xs">
+                          {tpl.name} — {tpl.subject}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </AccordionContent>
     </AccordionItem>
