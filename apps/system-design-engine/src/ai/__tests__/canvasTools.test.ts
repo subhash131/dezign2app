@@ -115,6 +115,7 @@ vi.mock("convex/browser", () => {
 });
 
 import { formatToolCallLog } from "../utils";
+import { auditCanvasInvariants } from "../agent/nodes/audit";
 import {
   allTools,
   configureAuthTool,
@@ -127,6 +128,7 @@ import {
   upsertAuthNodeTool,
   upsertDatabaseAndEntityTool,
   upsertDbRefTool,
+  upsertEmailNodeTool,
   upsertKafkaAndEventsTool,
   upsertLangGraphAgentTool,
   upsertPaymentsNodeTool,
@@ -2047,5 +2049,124 @@ describe("system-design-engine modern canvas AI tools", () => {
         source: { kind: "step_output", stepId: dbStep.id, field: "id" },
       },
     ]);
+  });
+
+  it("auto-provisions and wires a Resend email node when email-based auth (magicLink / verification) is enabled", async () => {
+    const magicAuthRes = parseToolResult(
+      await configureAuthTool.invoke(
+        {
+          label: "MagicAuth",
+          magicLink: true,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(magicAuthRes.ok).toBe(true);
+    expect(magicAuthRes.emailNodeId).toBeTruthy();
+
+    const emailNodes = Array.from(mockStore.nodes.values()).filter((n) => n.type === "email");
+    expect(emailNodes).toHaveLength(1);
+    const emailNode = emailNodes[0]!;
+    expect(emailNode.nodeId).toBe(magicAuthRes.emailNodeId);
+
+    const emailAuthEdge = Array.from(mockStore.edges.values()).find(
+      (e) =>
+        e.source === emailNode.nodeId &&
+        e.target === magicAuthRes.nodeId &&
+        e.sourceHandle === "injects-plugin-out" &&
+        e.targetHandle === "email-plugin-in",
+    );
+    expect(emailAuthEdge).toBeDefined();
+
+    // Non-email-based auth should not auto-create an email node
+    mockStore.nodes.clear();
+    mockStore.edges.clear();
+    const passwordOnlyRes = parseToolResult(
+      await configureAuthTool.invoke(
+        {
+          label: "PasswordAuth",
+          emailPasswordEnabled: true,
+          emailPasswordRequireVerification: false,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(passwordOnlyRes.ok).toBe(true);
+    expect(passwordOnlyRes.emailNodeId).toBeUndefined();
+    expect(Array.from(mockStore.nodes.values()).filter((n) => n.type === "email")).toHaveLength(0);
+
+    // Enabling email verification + calling upsert_email_node without authNodeId auto-wires to AuthNode
+    await upsertAuthNodeTool.invoke(
+      {
+        nodeId: passwordOnlyRes.nodeId as string,
+        emailPasswordEnabled: true,
+        emailPasswordRequireVerification: true,
+      },
+      RUN_CONFIG,
+    );
+    // Remove the auto-provisioned email node to test upsertEmailNodeTool auto-wiring
+    for (const [id, n] of mockStore.nodes.entries()) {
+      if (n.type === "email") mockStore.nodes.delete(id);
+    }
+    for (const [id, e] of mockStore.edges.entries()) {
+      if (e.targetHandle === "email-plugin-in") mockStore.edges.delete(id);
+    }
+    const emailRes = parseToolResult(
+      await upsertEmailNodeTool.invoke({ label: "Resend" }, RUN_CONFIG),
+    );
+    expect(emailRes.ok).toBe(true);
+    const wiredAfterEmail = Array.from(mockStore.edges.values()).find(
+      (e) =>
+        e.source === emailRes.nodeId &&
+        e.target === passwordOnlyRes.nodeId &&
+        e.sourceHandle === "injects-plugin-out" &&
+        e.targetHandle === "email-plugin-in",
+    );
+    expect(wiredAfterEmail).toBeDefined();
+  });
+
+  it("auditCanvasInvariants flags missing email node or missing email->auth edge for email-based auth", () => {
+    const missingEmailSnapshot = {
+      rawNodes: [
+        {
+          nodeId: "auth-1",
+          type: "auth",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Auth",
+            plugins: ["bearer", "jwt", "magicLink"],
+            providers: { magicLink: true },
+          },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      entities: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+    const missingWarnings = auditCanvasInvariants(missingEmailSnapshot);
+    expect(missingWarnings.some((w) => w.includes("enables email-based auth (magicLink)") && w.includes("upsert_email_node"))).toBe(true);
+
+    const unwiredEmailSnapshot = {
+      rawNodes: [
+        ...missingEmailSnapshot.rawNodes,
+        {
+          nodeId: "email-1",
+          type: "email",
+          position: { x: -320, y: 0 },
+          data: { label: "Email" },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      entities: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+    const unwiredWarnings = auditCanvasInvariants(unwiredEmailSnapshot);
+    expect(unwiredWarnings.some((w) => w.includes("is not wired to it") && w.includes("email-plugin-in"))).toBe(true);
   });
 });
