@@ -13,15 +13,56 @@ import {
   getStateStoreFieldOutHandle,
   HOOK_IN_HANDLE,
   HOOK_OUT_HANDLE,
+  type NodeLike,
   WEB_PAGE_IN_HANDLE,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../layout/tierLayout";
 import { convexUpsertNode, fetchCanvasElements } from "../utils";
 import {
   applyConnectionWithEffects,
+  mergeNamedItemsByIdOrName,
+  resolveCustomTypeRef,
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
+
+function normalizeNameKey(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+/**
+ * Matches an existing frontend node by explicit `nodeId` first, then by normalized
+ * store/storage/hook/label identifier so repeated tool calls update instead of duplicating.
+ */
+function findExistingFrontendNode(
+  nodes: readonly NodeLike[],
+  type: string,
+  nodeId: string | undefined,
+  candidateNames: Array<string | undefined>,
+  fallbackMatcher?: (node: NodeLike) => boolean,
+): NodeLike | undefined {
+  if (nodeId) {
+    const byId = nodes.find((n) => n.id === nodeId && n.type === type);
+    if (byId) return byId;
+  }
+  const nameKeys = new Set(candidateNames.map(normalizeNameKey).filter(Boolean));
+  if (nameKeys.size > 0) {
+    const byName = nodes.find((n) => {
+      if (n.type !== type) return false;
+      const nodeKeys = [
+        normalizeNameKey(n.data?.storeName),
+        normalizeNameKey(n.data?.storageName),
+        normalizeNameKey(n.data?.hookName),
+        normalizeNameKey(n.data?.label),
+      ].filter(Boolean);
+      return nodeKeys.some((k) => nameKeys.has(k));
+    });
+    if (byName) return byName;
+  }
+  return fallbackMatcher
+    ? nodes.find((n) => n.type === type && fallbackMatcher(n))
+    : undefined;
+}
 
 // ─── 1. StateStoreNode (Zustand) ──────────────────────────────────────────────
 
@@ -29,21 +70,53 @@ export const upsertStateStoreTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
-    const { nodes } = snapshotToCanvasRecords(snapshot);
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
-    const existing = input.nodeId
-      ? nodes.find((n) => n.id === input.nodeId && n.type === "state_store")
-      : undefined;
+    const existing = findExistingFrontendNode(nodes, "state_store", input.nodeId, [
+      input.storeName,
+      input.label,
+    ]);
     const nodeId = existing?.id || generateCanvasId("store");
 
+    type StateFieldInput = NonNullable<Parameters<typeof buildStateStoreData>[0]["fields"]>[number];
+    type StateActionInput = NonNullable<Parameters<typeof buildStateStoreData>[0]["actions"]>[number];
+    const existingFields = Array.isArray(existing?.data?.fields)
+      ? (existing.data.fields as StateFieldInput[])
+      : [];
+    const existingActions = Array.isArray(existing?.data?.actions)
+      ? (existing.data.actions as StateActionInput[])
+      : [];
+    const mergedFields = mergeNamedItemsByIdOrName(existingFields, input.fields).map((f) => {
+      const resolvedType = resolveCustomTypeRef(
+        f.type,
+        nodes,
+        f.customTypeId,
+        f.customTypeGroupId,
+      );
+      return {
+        ...f,
+        ...(resolvedType.customTypeId ? { customTypeId: resolvedType.customTypeId } : {}),
+        ...(resolvedType.customTypeGroupId
+          ? { customTypeGroupId: resolvedType.customTypeGroupId }
+          : {}),
+      };
+    });
+    const mergedActions = mergeNamedItemsByIdOrName(existingActions, input.actions ?? []);
+
     const built = buildStateStoreData({
-      label: input.label,
+      label: input.label ?? (typeof existing?.data?.label === "string" ? existing.data.label : undefined),
       storeName: input.storeName,
-      targetWebAppId: input.targetWebAppId,
-      targetPageId: input.targetPageId,
-      description: input.description,
-      fields: input.fields,
-      actions: input.actions,
+      targetWebAppId:
+        input.targetWebAppId ??
+        (typeof existing?.data?.targetWebAppId === "string" ? existing.data.targetWebAppId : undefined),
+      targetPageId:
+        input.targetPageId ??
+        (typeof existing?.data?.targetPageId === "string" ? existing.data.targetPageId : undefined),
+      description:
+        input.description ??
+        (typeof existing?.data?.description === "string" ? existing.data.description : undefined),
+      fields: mergedFields,
+      actions: mergedActions,
     });
 
     const position =
@@ -59,7 +132,7 @@ export const upsertStateStoreTool = tool(
       ...built,
     });
 
-    // Optional automatic section state binding (orphan-safe)
+    // Optional automatic section state binding (orphan-safe, idempotent)
     const bindingResults: string[] = [];
     if (input.bindToSection) {
       const { webPageNodeId, sectionId, fieldNames } = input.bindToSection;
@@ -67,6 +140,17 @@ export const upsertStateStoreTool = tool(
         ? built.fields.filter((f) => fieldNames.includes(f.name))
         : built.fields;
       for (const f of fieldsToBind) {
+        const alreadyWired = edges.some(
+          (e) =>
+            e.source === nodeId &&
+            e.target === webPageNodeId &&
+            e.sourceHandle === getStateStoreFieldOutHandle(f.id) &&
+            String(e.targetHandle || "").startsWith(`section-state-in-${sectionId}-`),
+        );
+        if (alreadyWired) {
+          bindingResults.push(`Skipped existing binding for ${f.name}`);
+          continue;
+        }
         const stateObjId = generateCanvasId("st");
         const wireRes = await applyConnectionWithEffects({
           convex,
@@ -88,6 +172,8 @@ export const upsertStateStoreTool = tool(
         id: f.id,
         name: f.name,
         type: f.type,
+        ...(f.customTypeId ? { customTypeId: f.customTypeId } : {}),
+        ...(f.customTypeGroupId ? { customTypeGroupId: f.customTypeGroupId } : {}),
         inHandle: getStateStoreFieldInHandle(f.id),
         outHandle: getStateStoreFieldOutHandle(f.id),
       })),
@@ -114,6 +200,8 @@ export const upsertStateStoreTool = tool(
           required: z.boolean().optional(),
           defaultValue: z.any().optional(),
           description: z.string().optional(),
+          customTypeId: z.string().optional().describe("Optional TypesNode item id or type-entity-<entityId>"),
+          customTypeGroupId: z.string().optional(),
         }),
       ),
       actions: z
@@ -163,21 +251,43 @@ export const upsertBrowserStorageTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes } = snapshotToCanvasRecords(snapshot);
 
-    const existing = input.nodeId
-      ? nodes.find((n) => n.id === input.nodeId && n.type === "browser_storage")
-      : undefined;
+    const existing = findExistingFrontendNode(
+      nodes,
+      "browser_storage",
+      input.nodeId,
+      [input.storageName, input.label],
+      !input.storageName && !input.label
+        ? (n) => (n.data?.storageEngine ?? "localStorage") === input.storageEngine
+        : undefined,
+    );
     const nodeId = existing?.id || generateCanvasId("bstorage");
 
+    type BrowserKeyInput = NonNullable<Parameters<typeof buildBrowserStorageData>[0]["keys"]>[number];
+    const existingKeys = Array.isArray(existing?.data?.keys)
+      ? (existing.data.keys as BrowserKeyInput[])
+      : [];
+    const mergedKeys = mergeNamedItemsByIdOrName(existingKeys, input.keys);
+
     const built = buildBrowserStorageData({
-      label: input.label,
-      storageName: input.storageName,
+      label: input.label ?? (typeof existing?.data?.label === "string" ? existing.data.label : undefined),
+      storageName:
+        input.storageName ??
+        (typeof existing?.data?.storageName === "string" ? existing.data.storageName : undefined),
       storageEngine: input.storageEngine,
-      namespace: input.namespace,
-      description: input.description,
-      targetWebAppId: input.targetWebAppId,
-      targetPageId: input.targetPageId,
+      namespace:
+        input.namespace ??
+        (typeof existing?.data?.namespace === "string" ? existing.data.namespace : undefined),
+      description:
+        input.description ??
+        (typeof existing?.data?.description === "string" ? existing.data.description : undefined),
+      targetWebAppId:
+        input.targetWebAppId ??
+        (typeof existing?.data?.targetWebAppId === "string" ? existing.data.targetWebAppId : undefined),
+      targetPageId:
+        input.targetPageId ??
+        (typeof existing?.data?.targetPageId === "string" ? existing.data.targetPageId : undefined),
       targetPageIds: input.targetPageIds,
-      keys: input.keys,
+      keys: mergedKeys,
     });
 
     const position =
@@ -235,20 +345,34 @@ export const upsertCustomHookTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes } = snapshotToCanvasRecords(snapshot);
 
-    const existing = input.nodeId
-      ? nodes.find((n) => n.id === input.nodeId && n.type === "hook")
-      : undefined;
+    const existing = findExistingFrontendNode(nodes, "hook", input.nodeId, [
+      input.hookName,
+      input.label,
+    ]);
     const nodeId = existing?.id || generateCanvasId("hook");
 
+    type HookParamInput = NonNullable<Parameters<typeof buildHookData>[0]["inputParams"]>[number];
+    type HookReturnInput = NonNullable<Parameters<typeof buildHookData>[0]["returnSchema"]>[number];
+    const existingParams = Array.isArray(existing?.data?.inputParams)
+      ? (existing.data.inputParams as HookParamInput[])
+      : [];
+    const existingReturns = Array.isArray(existing?.data?.returnSchema)
+      ? (existing.data.returnSchema as HookReturnInput[])
+      : [];
+
     const built = buildHookData({
-      label: input.label,
+      label: input.label ?? (typeof existing?.data?.label === "string" ? existing.data.label : undefined),
       hookName: input.hookName,
       scope: input.scope,
       hookType: input.hookType,
-      targetWebAppId: input.targetWebAppId,
-      description: input.description,
-      inputParams: input.inputParams,
-      returnSchema: input.returnSchema,
+      targetWebAppId:
+        input.targetWebAppId ??
+        (typeof existing?.data?.targetWebAppId === "string" ? existing.data.targetWebAppId : undefined),
+      description:
+        input.description ??
+        (typeof existing?.data?.description === "string" ? existing.data.description : undefined),
+      inputParams: input.inputParams ? mergeNamedItemsByIdOrName(existingParams, input.inputParams) : existingParams,
+      returnSchema: input.returnSchema ? mergeNamedItemsByIdOrName(existingReturns, input.returnSchema) : existingReturns,
       logicMode: input.logicMode,
       prompt: input.prompt,
       code: input.code,
@@ -264,12 +388,20 @@ export const upsertCustomHookTool = tool(
     if (input.attachToWebPageIds?.length) {
       for (const pageId of input.attachToWebPageIds) {
         if (built.scope === "global") {
-          const refId = generateCanvasId("hookref");
+          const existingRef = nodes.find(
+            (n) =>
+              n.type === "hook_ref" &&
+              n.data?.hookRef === nodeId &&
+              n.data?.targetPageId === pageId,
+          );
+          const refId = existingRef?.id || generateCanvasId("hookref");
           const pageNode = nodes.find((n) => n.id === pageId);
-          const refPos = computeNextTierPosition(nodes, "hook_ref", {
-            anchorNodeId: pageNode?.id,
-            offsetX: -280,
-          });
+          const refPos =
+            existingRef?.position ||
+            computeNextTierPosition(nodes, "hook_ref", {
+              anchorNodeId: pageNode?.id,
+              offsetX: -280,
+            });
           await convexUpsertNode(
             convex,
             projectId,

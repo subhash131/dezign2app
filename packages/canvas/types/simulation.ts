@@ -339,11 +339,15 @@ export interface PageStateObject {
   id: string;
   name: string;
   type: string;
+  isArray?: boolean;
   defaultValue?: JSONValue;
   storeId?: string;
   storeNodeId?: string;
   storeName?: string;
   fieldId?: string;
+  storeFieldId?: string;
+  customTypeId?: string;
+  customTypeGroupId?: string;
   description?: string;
   renderConfig?: StateRenderConfig;
   itemEvents?: UIEventItem[];

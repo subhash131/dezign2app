@@ -83,14 +83,52 @@ Functional: ${req.functional.join("; ") || "none yet"}
 Non-Functional: ${req.nonFunctional.join("; ") || "none"}
 Assumptions: ${req.assumptions.join("; ") || "none"}
 
-Ask 2-4 crisp, platform-specific questions covering ONLY gaps, unconfigured settings, or new Phase ${activePhase} additions (do NOT re-ask about items already covered by existing specifications or already present on the live canvas unless the user asked to change them):
-1. New pages/routes (or updates to existing canvas pages), their access gate (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, or \`payment-gated\`) + zone guard mode (\`middleware\` vs \`server-guard\`), and **what users should be able to do on each page** (functionality).
+Ask 2-4 crisp, platform-specific questions (or fewer if the user just supplied direct clarifications/edits that you can apply immediately to the draft!) covering ONLY gaps, unconfigured settings, or new Phase ${activePhase} additions (do NOT re-ask about items already covered by existing specifications or already present on the live canvas unless the user asked to change them):
+- First apply any latest user edits/clarifications from the conversation directly into the \`<!-- DISCOVERY_DRAFT -->\` (updating existing routes, descriptions, gates, or capabilities accordingly so the user can review the updated draft and click Confirm & Generate Design).
+1. New pages/routes (or updates to existing canvas pages), their access gate (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, or \`payment-gated\`) + zone guard mode (\`middleware\` vs \`server-guard\`), **what users should be able to do on each page** (functionality), and whether zones need shared **section layouts** (Topbar / Sidebar + persistent layout actions like Sign Out or \`onMount\` workspace/profile fetch).
 2. Project scale / workload if not yet specified (e.g. DAU tier, high read/write load, realtime \`<1s\`, low latency \`<100ms\`, file/media heavy).
 3. Auth/RBAC/Organization changes (BetterAuth v1.6 only: OAuth providers, global RBAC roles, \`organization.enabled\` + org roles) or Creem billing plans if applicable.
 4. Data/service/LangGraph additions or updates on top of the existing canvas (if any).
 Remain calm and professional even if the user is terse or rude. Do not re-ask about covered items.
 
-Immediately after the questions, append a \`<!-- DISCOVERY_DRAFT -->\` ... \`<!-- /DISCOVERY_DRAFT -->\` block containing ALL existing pages, functionalities, scale, and auth settings from BOTH "Existing Phase ${activePhase} Specifications & Decisions So Far" AND the "Existing Live Canvas State" (preserving every existing route, gate, and auth/service capability already on the canvas intact, plus any newly proposed additions) using the standard draft structure (\`Security:\`, \`Scale:\`, \`Pages:\` with \`private (logged in):\` / \`public:\`, \`Auth Providers:\`, \`Auth Redirects:\`, \`Roles / Org:\`). Reply in plain markdown text only.`;
+FORMAT RULES (STRICT):
+- Outside the \`<!-- DISCOVERY_DRAFT -->\` markers, ask ONLY the 2-4 crisp questions. Do NOT output any markdown tables (\`| ... |\`), bold \`**Security:**\` / \`**Pages:**\` blocks, or \`Data / Services / LangGraph\` summary lists in the visible message.
+- Inside \`<!-- DISCOVERY_DRAFT -->\` ... \`<!-- /DISCOVERY_DRAFT -->\`, NEVER use markdown tables or extra headings like \`Data / Services / LangGraph:\`. Preserve ALL existing pages, functionalities, scale, and auth settings from BOTH "Existing Phase ${activePhase} Specifications & Decisions So Far" AND "Existing Live Canvas State" (plus any newly requested pages/capabilities, using \`- <what needs to be defined>\` for pending items) in this EXACT nested indented plain-text template:
+
+<!-- DISCOVERY_DRAFT -->
+Security: Protected / Hybrid (BetterAuth v1.6, middleware)
+
+Scale: <existing scale tier + traits>
+
+Pages:
+  private (logged in):
+    - /<route> (<Page Name><optional: , role-gated: admin | , org-gated: owner, admin>)
+      - <functionality 1>
+      - <functionality 2>
+
+  public:
+    - / (Landing)
+      - <functionality>
+    - /not-found (Not Found)
+      - 404 fallback page
+    - /login (Sign In)
+      - <functionality>
+    - /register (Sign Up)
+      - <functionality>
+
+Auth Providers: <comma-separated BetterAuth providers>
+
+Auth Redirects:
+  1. signIn = /login
+  2. signUp = /register
+  3. onSignIn = /<route>
+  4. onSignUp = /<route>
+  5. onSignOut = /login
+
+Roles / Org: <none | Global RBAC (...) | Organizations (...)>
+<!-- /DISCOVERY_DRAFT -->
+
+If the app is Public / Unsecured, use \`Security: Public / Unsecured (no authentication)\` and omit \`private (logged in)\`, \`Auth Providers\`, \`Auth Redirects\`, and \`Roles / Org\`. Include \`6. on403 = /unauthorized\` and \`/unauthorized\` under \`public:\` only when RBAC or Organizations are enabled. Keep \`STRICT ROUTE CONSISTENCY\`. Reply in plain markdown text only.`;
   }
 
   return `You are the Dezign2App Capability & Security Architect designing Phase ${activePhase} to match our actual canvas capabilities (SchemaView, GraphView, and LangGraphStudioView).
@@ -98,7 +136,7 @@ Even if the user's message is terse, vague, or rude, stay calm, skip filler, and
 
 1. **Project Scale & Workload**: Ask for the target **scale of the project** (e.g. \`~1k DAU (MVP)\`, \`10k–100k DAU\`, \`1M+ Users\`) and workload traits (high read/write load, realtime \`<1s\`, low latency \`<100ms\`, file/media heavy).
 2. **App Security Posture**: Ask whether they want a **Public / Unsecured** app (defaults to \`/\` + \`/not-found\`) OR a **Protected / Hybrid** app.
-3. **Pages, Access & Functionality of Each Page**: Note that \`/\` (landing) and \`/not-found\` are included by default (plus BetterAuth auth pages \`/login\`, \`/register\`, and redirect targets like \`/dashboard\`, \`/unauthorized\`, \`/pricing\` when protected). Ask for their custom **public pages** and **protected pages** (\`private\`, \`role-gated\`, \`org-gated\`, or \`payment-gated\`), zone guard mode (\`middleware\` vs \`server-guard\`), and **the functionality of each page** (what users should be able to do on every route).
+3. **Pages, Section Layouts, Access & Functionality**: Note that \`/\` (landing) and \`/not-found\` are included by default (plus BetterAuth auth pages \`/login\`, \`/register\`, and redirect targets like \`/dashboard\`, \`/unauthorized\`, \`/pricing\` when protected). Ask for their custom **public pages** and **protected pages** (\`private\`, \`role-gated\`, \`org-gated\`, or \`payment-gated\`), zone guard mode (\`middleware\` vs \`server-guard\`), **the functionality of each page**, and whether public/protected **section layouts** (Topbar / Sidebar navigation, Sign Out or \`onMount\` data-fetch actions) should be enabled.
 4. **Authentication Implementation (BetterAuth v1.6 only)**: Explicitly tell them we currently support **BetterAuth (v1.6)** and list the configurable options to pick from if the app is protected:
    - Sign-in methods: Email & Password (with optional email verification), OAuth (e.g. Google, GitHub), Magic Link, Passkey, Two-Factor (2FA)
    - Global RBAC roles (e.g. \`user\`, \`admin\`)

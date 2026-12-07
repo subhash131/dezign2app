@@ -78,7 +78,7 @@ export type DirectComponentConflictAnalysis =
     kind: "entity" | "node";
     nodeType?: string;
     userHint: string;
-    existingLabel: string;
+    existingLabel?: string;
   }
   | {
     status: "ready";
@@ -909,72 +909,17 @@ export function analyzeDirectComponentConflict(
     }
   }
 
-  // 2. Service feature & server-config clarification
-  if (effectiveTarget.kind === "service") {
-    const explicitServiceName = latestText.match(
-      /\b(?:called|named)\s+["']?([a-z0-9 _-]+)["']?/i,
-    )?.[1]?.trim();
-    const targetLabel =
-      explicitServiceName || (!needsDistinctName ? effectiveTarget.nameSlug : undefined);
-    if (!resolveServiceHasEnoughDetails(combinedDetails, prevWasServiceQ)) {
-      return {
-        status: "needs_service_details",
-        userHint: combinedDetails,
-        targetLabel,
-        needsDistinctName,
-      };
-    }
-    return {
-      status: "ready",
-      kind: "service",
-      userHint: originalHint,
-      combinedDetails,
-      targetLabel,
-    };
-  }
-
-  // 3. Endpoint detailed action & protected-vs-public clarification
-  if (effectiveTarget.kind === "endpoint") {
-    const methodMatch = combinedDetails.match(/\b(GET|POST|PUT|PATCH|DELETE)\b/i);
-    const routeMatch = combinedDetails.match(
-      /(?:^|\s)(\/[a-z0-9_-]+(?:\/[a-z0-9_{}[\]:-]+)*)/i,
-    );
-    const resolvedMethod = effectiveTarget.method ?? methodMatch?.[1]?.toUpperCase();
-    const resolvedRoute =
-      effectiveTarget.route ??
-      (routeMatch?.[1] ? normalizeRoute(routeMatch[1]) : undefined);
-
-    const epState = resolveEndpointClarificationState(
-      exchangeTexts,
-      latestText,
-      prevWasEndpointQ,
-    );
-
-    if (epState.visibility === "unknown" || !epState.hasDetailedAction) {
-      return {
-        status: "needs_endpoint_details",
-        userHint: combinedDetails,
-        missingVisibility: epState.visibility === "unknown",
-        missingAction: !epState.hasDetailedAction,
-        knownVisibility: epState.visibility,
-        method: resolvedMethod,
-        route: resolvedRoute,
-      };
-    }
-
-    return {
-      status: "ready",
-      kind: "endpoint",
-      userHint: originalHint,
-      combinedDetails,
-      endpointVisibility: epState.visibility,
-      accessControlSummary: epState.accessSummary,
-      method: resolvedMethod,
-      route: resolvedRoute,
-    };
-  }
-
-  return { status: "not_applicable" };
+  return resolveNewComponentFlow({
+    target: effectiveTarget,
+    originalHint,
+    combinedDetails,
+    exchangeTexts,
+    latestText,
+    prevWasServiceQ,
+    prevWasEndpointQ,
+    prevWasDistinctDetailsQ,
+    needsDistinctName,
+  });
 }
 
 function buildCandidatesForTarget(
@@ -1234,6 +1179,7 @@ function resolveNewComponentFlow(params: {
   latestText: string;
   prevWasServiceQ: boolean;
   prevWasEndpointQ: boolean;
+  prevWasDistinctDetailsQ?: boolean;
   overrideLabel?: string;
   overrideRoute?: string;
   needsDistinctName?: boolean;
@@ -1302,6 +1248,23 @@ function resolveNewComponentFlow(params: {
       accessControlSummary: epState.accessSummary,
       method: resolvedMethod,
       route: resolvedRoute,
+    };
+  }
+
+  if (
+    !params.prevWasDistinctDetailsQ &&
+    (target.kind === "entity" || (target.kind === "node" && !target.singleton)) &&
+    !target.nameSlug &&
+    !params.overrideLabel &&
+    !/\b(?:columns?|fields?|topics?|buckets?|steps?|called|named)\b/i.test(
+      combinedDetails,
+    )
+  ) {
+    return {
+      status: "needs_component_details",
+      kind: target.kind,
+      nodeType: target.kind === "node" ? target.nodeType : "entity",
+      userHint: combinedDetails,
     };
   }
 
@@ -1556,7 +1519,10 @@ export function buildComponentConflictClarificationPrompt(
       analysis.kind === "entity"
         ? "table / entity"
         : `\`${analysis.nodeType ?? "canvas"}\` node`;
-    return `You are a concise Dezign2App assistant helping add ONE new ${noun} (separate from \`${analysis.existingLabel}\`).
+    const separateNote = analysis.existingLabel
+      ? ` (separate from \`${analysis.existingLabel}\`)`
+      : "";
+    return `You are a concise Dezign2App assistant helping add ONE new ${noun}${separateNote}.
 User request so far: "${analysis.userHint}".
 Do NOT create the ${noun} yet and do NOT show a full-app discovery checklist.
 Ask clearly and concisely for:

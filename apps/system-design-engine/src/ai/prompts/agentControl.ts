@@ -33,16 +33,17 @@ export function buildIntentIdentifierPrompt(params: {
   const gateContext =
     existing.status === "confirmed" && plan.status === "none"
       ? `Requirements are already confirmed, and no architecture design plan exists yet.
-If the user asks to generate, propose, or create the design plan / architecture from those confirmed requirements or specs, set "intent": "CREATE_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
-If the user asks to directly add, edit, remove, or connect specific canvas components (e.g. "add a simple server", "add an endpoint", "add a database", "add a webpage"), or is replying to an assistant clarification question about a component (e.g. "public", "private", access control), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
-Only set "affectsRequirements": true if the user is starting a brand-new unrelated app idea from scratch or explicitly requesting NEW app-level requirements/pages.`
+Do NOT automatically return CREATE_SYSTEM unless the user EXPLICITLY asks to generate, propose, create, or move to the architecture design plan / design specification from the confirmed specs.
+- If the user says something is missing in req/specs/requirements, or asks to add, update, change, or include an app-level feature/page/capability in requirements or specs, set "intent": "EDIT_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable".
+- If the user asks to directly build, add, edit, remove, or connect specific components/features on an existing canvas (e.g. "build a simple ai agent", "add a simple server", "add an endpoint", "add a database", "add a webpage"), or is replying to an assistant clarification question (e.g. "public", "private", access control), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
+- If the user is asking a question, discussing tradeoffs, or asking for an explanation (not requesting a Design Spec or canvas edit), set "intent": "CHAT", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
+- ONLY set "intent": "CREATE_SYSTEM", "affectsRequirements": false when the user explicitly requests generating/proposing the architecture design plan or starting a full-system design spec.`
       : !hasPriorAssistantTurns
         ? `This is the FIRST message in a brand-new chat (the assistant has not asked discovery questions or proposed a plan in this chat yet). If the user is asking to design or build an app/system (e.g. "help me build a simple chat app"), set "intent": "CREATE_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable". If they are asking to directly add/modify/remove/connect a specific canvas component (e.g. a server/service, endpoint, table, cache, or edge), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".`
         : existing.status !== "confirmed"
-          ? `The assistant is currently gathering requirements and may have just asked clarifying
-questions. Determine "readyForRequirementsSync": true if the user's latest message
-sufficiently answers those questions, or explicitly says to proceed / use assumptions.
-Otherwise false.`
+          ? `The assistant is currently gathering or refining requirements in Discovery. The UI already provides a "Confirm & Generate Design" button, so users will chat to discuss or edit requirements before confirming.
+Set "readyForRequirementsSync": true ONLY if the user explicitly confirms the specs or asks to proceed/use defaults (e.g. "confirm requirements", "looks good, proceed to design", "use defaults", "skip questions").
+If the user provides route/feature clarifications, corrections, or edits (e.g. clarifying what /chat vs /chat/:id should do), set "readyForRequirementsSync": false and "affectsRequirements": true so the Discovery Draft gets updated instead of jumping to Design.`
           : plan.status === "proposed" ||
               plan.status === "schema_built" ||
               plan.status === "nodes_built"
@@ -88,11 +89,18 @@ Recent Conversation Context:
 ${conversationContext}`;
 }
 
-export function buildChatAssistantPrompt(canvasStateContext?: string): string {
+export function buildChatAssistantPrompt(
+  canvasStateContext?: string,
+  requirements?: RequirementsState,
+): string {
   const canvasBlock =
     formatLiveCanvasBlock(canvasStateContext, "Live Canvas State", 1500) ||
     "\n\nLive Canvas State: Canvas is empty.";
-  return `You are a concise system architecture assistant. Answer in 1-3 sentences of plain text based on the live canvas state.${canvasBlock}`;
+  const reqBlock =
+    requirements && requirements.functional.length > 0
+      ? `\n\nRequirements (${requirements.status}):\n- Functional: ${summarizeSpecsForIntent(requirements.functional, 12, 900)}\n- Non-Functional: ${summarizeSpecsForIntent(requirements.nonFunctional, 8, 500)}`
+      : "";
+  return `You are a helpful, concise system architecture assistant. Answer the user's question directly based on the requirements and live canvas state below, and offer clear next steps if relevant.${reqBlock}${canvasBlock}`;
 }
 
 export function getStageClosingInstruction(planStatus: ImplementationPlanState["status"]): string {
