@@ -12,6 +12,7 @@ import {
   EmptyTitle,
 } from "@workspace/ui/components/empty";
 import { Spinner } from "@workspace/ui/components/spinner";
+import { WorkflowsGridSkeleton } from "@/components/loading-skeletons";
 import { useSubscriptionAccess } from "@/providers/subscription-access-context";
 import { WorkflowCard } from "./workflow-card";
 
@@ -51,11 +52,7 @@ export const WorkflowsGrid = () => {
   }, [loadMore, status]);
 
   if (workflows === undefined) {
-    return (
-      <div className="flex h-[320px] items-center justify-center">
-        <Spinner className="size-7" />
-      </div>
-    );
+    return <WorkflowsGridSkeleton />;
   }
 
   return (

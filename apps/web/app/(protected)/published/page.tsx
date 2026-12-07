@@ -37,6 +37,7 @@ import {
   ActionMenuSeparator,
 } from "@workspace/ui/components/action-menu";
 import { Spinner } from "@workspace/ui/components/spinner";
+import { ProjectsGridSkeleton } from "@/components/loading-skeletons";
 import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "sonner";
 import dayjs from "dayjs";
@@ -290,11 +291,12 @@ export default function PublishedProjectsPage() {
           })}
         </div>
 
-        {/* Loading First Page Spinner */}
+        {/* Loading First Page Skeleton */}
         {status === "LoadingFirstPage" && (
-          <div className="flex h-[300px] w-full items-center justify-center">
-            <Spinner className="h-8 w-8 text-primary" />
-          </div>
+          <ProjectsGridSkeleton
+            count={6}
+            columnsClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full"
+          />
         )}
 
         {/* Sentinel for Infinite Scroll */}

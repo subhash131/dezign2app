@@ -30,6 +30,7 @@ import {
   Shield,
 } from "lucide-react";
 import { toast } from "sonner";
+import { AuthCardSkeleton } from "@/components/loading-skeletons";
 
 interface AcceptInvitationPageProps {
   params: Promise<{ id: string }>;
@@ -98,18 +99,7 @@ export default function AcceptInvitationPage({
 
   // Loading State
   if (invitation === undefined || isSessionLoading) {
-    return (
-      <div className="flex w-full items-center justify-center p-4 min-h-[400px]">
-        <Card className="w-full max-w-md border-border bg-card text-card-foreground shadow-2xl text-center py-12">
-          <CardContent className="flex flex-col items-center justify-center space-y-4">
-            <Loader2 className="h-8 w-8 animate-spin text-primary" />
-            <p className="text-xs text-muted-foreground">
-              Retrieving invitation details...
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <AuthCardSkeleton />;
   }
 
   // Not Found State

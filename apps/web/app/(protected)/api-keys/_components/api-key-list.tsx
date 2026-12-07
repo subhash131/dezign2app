@@ -25,6 +25,7 @@ import {
 import { Badge } from "@workspace/ui/components/badge";
 import { useEffect, useRef } from "react";
 import { Spinner } from "@workspace/ui/components/spinner";
+import { Skeleton } from "@workspace/ui/components/skeleton";
 import { Doc } from "@workspace/backend/_generated/dataModel";
 
 interface ApiKeyListProps {
@@ -89,9 +90,19 @@ export function ApiKeyList({
       </CardHeader>
       <CardContent>
         {keys === undefined ? (
-          <div className="py-12 flex flex-col items-center justify-center text-muted-foreground space-y-4">
-            <div className="size-8 rounded-full border-2 border-primary border-t-transparent animate-spin" />
-            <p className="text-sm">Loading keys...</p>
+          <div className="space-y-3 py-2" aria-label="Loading API keys" aria-busy="true">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="flex items-center justify-between gap-4 rounded-lg border border-border/50 px-4 py-3"
+              >
+                <div className="space-y-2 flex-1">
+                  <Skeleton className="h-4 w-36" />
+                  <Skeleton className="h-3 w-52" />
+                </div>
+                <Skeleton className="h-6 w-20 rounded-full" />
+              </div>
+            ))}
           </div>
         ) : filteredKeys?.length === 0 ? (
           <div className="py-20 flex flex-col items-center justify-center text-center space-y-4 border-2 border-dashed rounded-xl border-border/50">
