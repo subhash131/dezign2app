@@ -8,7 +8,7 @@ import {
   FALLBACK_TEXT_NODES,
   STREAMING_TEXT_NODES,
 } from "../ai/agent";
-import { getConfiguredModelInfo, type LlmRuntimeOverride } from "../ai/llmFactory";
+import { resolveLlmConfig, type LlmRuntimeOverride } from "../ai/llmFactory";
 import {
   extractChunkReasoningAndText,
   stripInlineThinkTags,
@@ -226,12 +226,12 @@ canvasAiRouter.post("/", async (req, res) => {
 
     let emittedCanvasMutation = false;
 
-    const modelInfo = getConfiguredModelInfo(llmOverride);
+    const resolvedLlmConfig = resolveLlmConfig(process.env, llmOverride);
     const usageCollector = createRequestUsageCollector({
       ctx: { convexUrl, token, projectId, chatId },
       feature: "canvas_ai",
-      defaultModel: modelInfo.model,
-      defaultProvider: modelInfo.provider,
+      defaultModel: resolvedLlmConfig.model,
+      defaultProvider: resolvedLlmConfig.provider,
     });
 
     const runGraphPass = async (
@@ -287,7 +287,9 @@ canvasAiRouter.post("/", async (req, res) => {
             : { reasoning: "", text: "" };
 
           const reasoningOut = explicitReasoning + split.reasoning;
-          if (reasoningOut) {
+          const allowReasoningStream =
+            resolvedLlmConfig.thinkingEnabled && nodeName !== "intentIdentifier";
+          if (reasoningOut && allowReasoningStream) {
             res.write(
               JSON.stringify({
                 type: "reasoning",
@@ -323,7 +325,9 @@ canvasAiRouter.post("/", async (req, res) => {
           const leftover = thinkSplitters.get(splitterKey)?.flush();
           thinkSplitters.delete(splitterKey);
           if (leftover) {
-            if (leftover.reasoning) {
+            const allowReasoningStream =
+              resolvedLlmConfig.thinkingEnabled && nodeName !== "intentIdentifier";
+            if (leftover.reasoning && allowReasoningStream) {
               res.write(
                 JSON.stringify({
                   type: "reasoning",

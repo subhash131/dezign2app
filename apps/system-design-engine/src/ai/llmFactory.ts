@@ -256,7 +256,7 @@ export function resolveLlmConfig(
 
   const endpointChanged = Boolean(
     (overrideBaseUrl && overrideBaseUrl !== serverConfig.baseURL) ||
-      (overrideProvider && overrideProvider !== serverConfig.provider),
+    (overrideProvider && overrideProvider !== serverConfig.provider),
   );
 
   const resolvedBaseUrl =
@@ -388,7 +388,10 @@ export function resolveThinkingRequestOptions(
   const m = modelName.trim().toLowerCase();
 
   if (p === "ollama") {
-    return { modelKwargs: { think: false } };
+    if (/gpt-oss/.test(m)) {
+      return { modelKwargs: { reasoning_effort: "low" } };
+    }
+    return { modelKwargs: { reasoning_effort: "none" } };
   }
   if (p === "openrouter") {
     return { modelKwargs: { reasoning: { enabled: false } } };
@@ -539,8 +542,8 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
   if (!apiKey) {
     const hasUserOverride = Boolean(
       llmOverride &&
-        ((llmOverride.provider && llmOverride.provider.trim().toLowerCase() !== "platform") ||
-          llmOverride.baseURL),
+      ((llmOverride.provider && llmOverride.provider.trim().toLowerCase() !== "platform") ||
+        llmOverride.baseURL),
     );
     const errorMsg = hasUserOverride
       ? `API key is required for ${config.provider}. Add your API key in the AI Model settings.`
@@ -552,8 +555,12 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
   const modelName = resolveModelForRole(config, role, explicitModel);
   const streamUsage = explicitStreamUsage ?? config.streamUsage;
   const thinkingEnabled = explicitThinkingEnabled ?? config.thinkingEnabled;
+  const effectiveThinkingProvider =
+    config.provider === "custom" || config.provider === "local"
+      ? (inferProviderFromBaseUrl(baseURL) ?? config.provider)
+      : config.provider;
   const thinkingOptions = resolveThinkingRequestOptions(
-    config.provider,
+    effectiveThinkingProvider,
     modelName,
     thinkingEnabled,
   );
@@ -585,13 +592,13 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
         : {}),
       ...(baseURL || needsReasoningNormalization
         ? {
-            configuration: {
-              ...(baseURL ? { baseURL } : {}),
-              ...(needsReasoningNormalization
-                ? { fetch: createReasoningNormalizingFetch() }
-                : {}),
-            },
-          }
+          configuration: {
+            ...(baseURL ? { baseURL } : {}),
+            ...(needsReasoningNormalization
+              ? { fetch: createReasoningNormalizingFetch() }
+              : {}),
+          },
+        }
         : {}),
     });
   } catch (err) {
@@ -611,7 +618,13 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
  */
 export function createTieredModels(override?: LlmRuntimeOverride): TieredChatModels {
   return {
-    router: createChatModel({ role: "router", temperature: 0, maxTokens: 512, llmOverride: override }),
+    router: createChatModel({
+      role: "router",
+      temperature: 0,
+      maxTokens: 512,
+      thinkingEnabled: false,
+      llmOverride: override,
+    }),
     chat: createChatModel({ role: "chat", temperature: 0.2, maxTokens: 1024, llmOverride: override }),
     verifier: createChatModel({ role: "verifier", temperature: 0, maxTokens: 1024, llmOverride: override }),
     planner: createChatModel({ role: "planner", temperature: 0, maxTokens: 4096, llmOverride: override }),

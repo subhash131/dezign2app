@@ -290,7 +290,13 @@ describe("llmFactory (generic OpenAI-compatible configuration)", () => {
   it("maps thinkingEnabled=false cleanly per provider without breaking non-reasoning models", () => {
     expect(resolveThinkingRequestOptions("ollama", "qwen3:8b", true)).toEqual({});
     expect(resolveThinkingRequestOptions("ollama", "qwen3:8b", false)).toEqual({
-      modelKwargs: { think: false },
+      modelKwargs: { reasoning_effort: "none" },
+    });
+    expect(resolveThinkingRequestOptions("ollama", "qwen3.5:4b", false)).toEqual({
+      modelKwargs: { reasoning_effort: "none" },
+    });
+    expect(resolveThinkingRequestOptions("ollama", "gpt-oss:20b", false)).toEqual({
+      modelKwargs: { reasoning_effort: "low" },
     });
     expect(
       resolveThinkingRequestOptions("openrouter", "deepseek/deepseek-r1", false),
@@ -313,19 +319,30 @@ describe("llmFactory (generic OpenAI-compatible configuration)", () => {
       llmOverride: {
         provider: "ollama",
         baseURL: "http://localhost:11434/v1",
-        model: "qwen3:8b",
+        model: "qwen3.5:4b",
       },
     }) as ChatOpenAICompletions;
-    expect(ollamaModel.modelKwargs).toEqual({ think: false });
+    expect(ollamaModel.modelKwargs).toEqual({ reasoning_effort: "none" });
 
     const ollamaWithThinking = createChatModel({
       llmOverride: {
         provider: "ollama",
         baseURL: "http://localhost:11434/v1",
-        model: "qwen3:8b",
+        model: "qwen3.5:4b",
         thinkingEnabled: true,
       },
     }) as ChatOpenAICompletions;
     expect(ollamaWithThinking.modelKwargs).toEqual({});
+
+    const tieredWithThinking = createTieredModels({
+      provider: "ollama",
+      baseURL: "http://localhost:11434/v1",
+      model: "qwen3.5:4b",
+      thinkingEnabled: true,
+    });
+    expect((tieredWithThinking.router as ChatOpenAICompletions).modelKwargs).toEqual({
+      reasoning_effort: "none",
+    });
+    expect((tieredWithThinking.builder as ChatOpenAICompletions).modelKwargs).toEqual({});
   });
 });
