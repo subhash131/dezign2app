@@ -174,6 +174,8 @@ declare module "@xyflow/react" {
     zoomOnDoubleClick: boolean;
     width: number;
     height: number;
+    panZoom?: unknown;
+    nodesInitialized?: boolean;
   }
 
   export function useStore<T>(
@@ -211,7 +213,12 @@ declare module "@xyflow/react" {
       options?: ViewportTransformOptions,
     ) => Promise<boolean>;
     getZoom: () => number;
+    viewportInitialized: boolean;
   };
+
+  export function useNodesInitialized(options?: {
+    includeHiddenNodes?: boolean;
+  }): boolean;
 
   export function useUpdateNodeInternals(): (nodeId: string | string[]) => void;
 

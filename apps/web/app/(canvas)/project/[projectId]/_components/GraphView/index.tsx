@@ -4,6 +4,7 @@ import {
   MiniMap,
   Connection,
   useReactFlow,
+  useNodesInitialized,
   Node,
 } from "@xyflow/react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -151,7 +152,8 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     handleSelectionDragStart,
     handleMoveEnd,
   } = useCanvasHandlers(projectId, "graph");
-  const { fitView, setViewport, zoomIn } = useReactFlow();
+  const { fitView, setViewport, zoomIn, viewportInitialized } = useReactFlow();
+  const nodesInitialized = useNodesInitialized();
 
   useSmoothWheelZoom({
     containerRef,
@@ -536,13 +538,15 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     activeEdgeIds,
   ]);
 
-  const { handleLayout, panToFlow } = useGraphAutoLayout({
+  const { handleLayout, panToWebApp } = useGraphAutoLayout({
     nodes: graphNodes,
     edges: graphEdges,
   });
 
   const handleLayoutRef = useRef(handleLayout);
   handleLayoutRef.current = handleLayout;
+  const panToWebAppRef = useRef(panToWebApp);
+  panToWebAppRef.current = panToWebApp;
 
   useEffect(() => {
     let timerId: ReturnType<typeof setTimeout> | null = null;
@@ -569,9 +573,12 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
 
   const flowNodesToFit = React.useMemo(() => {
     const flowNodes = getGraphFlowNodes(graphNodes, graphEdges);
-    const typesNodes = graphNodes.filter((n) => n.type === "types");
-    const combined = [...flowNodes, ...typesNodes];
-    return combined.map((n) => ({ id: n.id }));
+    if (flowNodes.length > 0) {
+      return flowNodes.map((n) => ({ id: n.id }));
+    }
+    const nonTypesNodes = graphNodes.filter((n) => n.type !== "types");
+    const fallback = nonTypesNodes.length > 0 ? nonTypesNodes : graphNodes;
+    return fallback.map((n) => ({ id: n.id }));
   }, [graphNodes, graphEdges]);
 
   const hasFitted = useRef(false);
@@ -580,41 +587,107 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     lastProjectIdRef.current = projectId;
     hasFitted.current = false;
   }
+
   useEffect(() => {
-    if (graphNodes.length > 0 && !hasFitted.current) {
-      hasFitted.current = true;
-      if (useBackendCanvasStore.getState().focusNodeRequest?.targetView === "graph") {
-        return;
-      }
-      const savedViewport = localStorage.getItem(`canvas_viewport_${projectId}_graph`);
-      if (savedViewport) {
-        try {
-          const parsed = JSON.parse(savedViewport);
+    if (!viewportInitialized || graphNodes.length === 0 || hasFitted.current) {
+      return;
+    }
+    if (useBackendCanvasStore.getState().focusNodeRequest?.targetView === "graph") {
+      return;
+    }
+
+    const hasWebAppNode = graphNodes.some((n) => n.type === "webApp");
+
+    const getViewportMetrics = () => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      const viewportSize =
+        rect && rect.width > 0 && rect.height > 0
+          ? { width: rect.width, height: rect.height }
+          : typeof window !== "undefined"
+            ? { width: window.innerWidth, height: window.innerHeight }
+            : { width: 1440, height: 900 };
+
+      const sb = useSidebarStore.getState();
+      const cs = useBackendCanvasStore.getState();
+      const configOpen = Boolean(cs.activeConfigItem) || sb.configSidebarOpen;
+      const leftInset = configOpen
+        ? getEffectiveConfigSidebarWidth(sb.configSidebarWidth)
+        : sb.paletteOpen
+          ? sb.paletteWidth
+          : 0;
+
+      return {
+        viewportSize,
+        insets: {
+          left: leftInset,
+          right: sb.aiPanelOpen ? sb.aiPanelWidth : 0,
+          top: 56 + sb.topBannerHeight,
+          bottom: sb.terminalOpen ? sb.terminalHeight : 0,
+        },
+      };
+    };
+
+    if (hasWebAppNode) {
+      const metrics = getViewportMetrics();
+      panToWebAppRef.current({
+        duration: 0,
+        viewportSize: metrics.viewportSize,
+        insets: metrics.insets,
+      });
+
+      const timer = setTimeout(() => {
+        const settledMetrics = getViewportMetrics();
+        panToWebAppRef.current({
+          duration: nodesInitialized ? 0 : 150,
+          viewportSize: settledMetrics.viewportSize,
+          insets: settledMetrics.insets,
+        });
+        hasFitted.current = true;
+      }, 120);
+      return () => clearTimeout(timer);
+    }
+
+    const savedViewport = localStorage.getItem(`canvas_viewport_${projectId}_graph`);
+    if (savedViewport) {
+      try {
+        const parsed = JSON.parse(savedViewport);
+        setViewport(parsed);
+        const timer = setTimeout(() => {
           setViewport(parsed);
-          return;
-        } catch {
-          // fallback to fitView
-        }
+          hasFitted.current = true;
+        }, 50);
+        return () => clearTimeout(timer);
+      } catch {
+        // fallback to fitView
       }
-      // Immediate attempt
+    }
+    // Immediate attempt
+    fitView({
+      nodes: flowNodesToFit.length > 0 ? flowNodesToFit : undefined,
+      duration: 0,
+      padding: 0.35,
+      maxZoom: 0.65,
+    });
+    // Second attempt after custom node DOM components have finished layout and measurement
+    const timer = setTimeout(() => {
       fitView({
         nodes: flowNodesToFit.length > 0 ? flowNodesToFit : undefined,
-        duration: 0,
+        duration: 200,
         padding: 0.35,
         maxZoom: 0.65,
       });
-      // Second attempt after custom node DOM components have finished layout and measurement
-      const timer = setTimeout(() => {
-        fitView({
-          nodes: flowNodesToFit.length > 0 ? flowNodesToFit : undefined,
-          duration: 200,
-          padding: 0.35,
-          maxZoom: 0.65,
-        });
-      }, 100);
-      return () => clearTimeout(timer);
-    }
-  }, [graphNodes.length, flowNodesToFit, fitView, setViewport, projectId]);
+      hasFitted.current = true;
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [
+    viewportInitialized,
+    nodesInitialized,
+    graphNodes,
+    flowNodesToFit,
+    fitView,
+    setViewport,
+    projectId,
+  ]);
 
 
 
@@ -848,15 +921,6 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     }
   }, [testCases.length, selectedCaseId, selectedCaseEntry, selectTestCase]);
 
-  const fitViewOptions = React.useMemo(
-    () => ({
-      padding: 0.35,
-      maxZoom: 0.65,
-      nodes: flowNodesToFit.length > 0 ? flowNodesToFit : undefined,
-    }),
-    [flowNodesToFit],
-  );
-
   const handleIsValidConnection = React.useCallback(
     (connection: Connection) => {
       const currentNodes = useBackendCanvasStore.getState().nodes;
@@ -885,8 +949,6 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
       <ReactFlow
         nodes={visualGraphNodes}
         edges={visualGraphEdges}
-        fitView
-        fitViewOptions={fitViewOptions}
         elevateEdgesOnSelect={false}
         onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}

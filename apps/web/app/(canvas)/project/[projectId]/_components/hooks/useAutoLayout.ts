@@ -16,8 +16,15 @@ import {
 import { performSchemaLayout } from "./auto-layout/schemaLayout";
 import { performGraphLayout, getGraphFlowNodes } from "./auto-layout/graphLayout";
 import { performLangGraphLayout, getLangGraphFlowNodes } from "./auto-layout/langGraphLayout";
+import {
+  computeWebAppCenterViewport,
+  getGraphNodesFromStore,
+  type ViewportSize,
+  type CanvasViewportInsets,
+  type WebAppCenteredViewport,
+} from "./auto-layout/webAppViewport";
 
-export { getLangGraphFlowNodes, getGraphFlowNodes };
+export { getLangGraphFlowNodes, getGraphFlowNodes, computeWebAppCenterViewport };
 
 export type {
   LayoutNode,
@@ -29,6 +36,9 @@ export type {
   UseLangGraphAutoLayoutOptions,
   LayoutNodeLike,
   LayoutEdgeLike,
+  ViewportSize,
+  CanvasViewportInsets,
+  WebAppCenteredViewport,
 };
 
 /**
@@ -75,11 +85,20 @@ export function useSchemaAutoLayout(options?: UseSchemaAutoLayoutOptions) {
   return { handleLayout };
 }
 
+export interface PanToWebAppOptions {
+  duration?: number;
+  viewportSize?: ViewportSize;
+  insets?: CanvasViewportInsets;
+  minZoom?: number;
+  maxZoom?: number;
+  nodes?: LayoutNodeLike[];
+}
+
 /**
  * Dedicated Auto Layout Hook for Canvas Graph View (Services, Microservices, Gateways, Queues, etc.)
  */
 export function useGraphAutoLayout(options?: UseGraphAutoLayoutOptions) {
-  const { fitView } = useReactFlow();
+  const { fitView, setViewport, getNodes } = useReactFlow();
 
   const handleLayout = useCallback(
     (direction: string = "LR") => {
@@ -162,7 +181,61 @@ export function useGraphAutoLayout(options?: UseGraphAutoLayoutOptions) {
     [options?.nodes, options?.edges, fitView],
   );
 
-  return { handleLayout, panToFlow };
+  const panToWebApp = useCallback(
+    (panOptions?: PanToWebAppOptions): boolean => {
+      const currentStore = useBackendCanvasStore.getState();
+      const rfNodes = getNodes();
+      const candidateNodes: LayoutNodeLike[] =
+        panOptions?.nodes ??
+        (rfNodes.length > 0
+          ? rfNodes
+          : options?.nodes ?? getGraphNodesFromStore(currentStore.nodes));
+
+      const candidateEdges: LayoutEdge[] =
+        options?.edges ??
+        currentStore.edges.filter(
+          (e) =>
+            e.type !== "database-connection" &&
+            e.type !== "foreign-key" &&
+            e.type !== "transformer-reference" &&
+            e.type !== "storage-reference" &&
+            e.type !== "reference",
+        );
+
+      const viewportSize: ViewportSize =
+        panOptions?.viewportSize ??
+        (typeof window !== "undefined"
+          ? { width: window.innerWidth, height: window.innerHeight }
+          : { width: 1440, height: 900 });
+
+      const targetViewport = computeWebAppCenterViewport({
+        nodes: candidateNodes,
+        edges: candidateEdges,
+        viewportSize,
+        insets: panOptions?.insets,
+        minZoom: panOptions?.minZoom,
+        maxZoom: panOptions?.maxZoom,
+      });
+
+      if (!targetViewport) {
+        panToFlow({ duration: panOptions?.duration });
+        return false;
+      }
+
+      setViewport(
+        {
+          x: targetViewport.x,
+          y: targetViewport.y,
+          zoom: targetViewport.zoom,
+        },
+        { duration: panOptions?.duration ?? 300 },
+      );
+      return true;
+    },
+    [options?.nodes, options?.edges, getNodes, setViewport, panToFlow],
+  );
+
+  return { handleLayout, panToFlow, panToWebApp };
 }
 
 /**
