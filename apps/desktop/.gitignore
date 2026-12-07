@@ -1,5 +1,6 @@
 dist-electron/
 release/
 build-web/
+build-engine/
 .next/
 node_modules/

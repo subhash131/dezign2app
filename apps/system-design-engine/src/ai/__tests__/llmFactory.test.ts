@@ -6,6 +6,7 @@ import {
   discoverModelsFromEndpoint,
   getConfiguredModelInfo,
   resolveLlmConfig,
+  resolveThinkingRequestOptions,
 } from "../llmFactory";
 
 const ENV_KEYS = [
@@ -284,5 +285,38 @@ describe("llmFactory (generic OpenAI-compatible configuration)", () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it("maps thinkingEnabled=false cleanly per provider without breaking non-reasoning models", () => {
+    expect(resolveThinkingRequestOptions("ollama", "qwen3:8b", true)).toEqual({});
+    expect(resolveThinkingRequestOptions("ollama", "qwen3:8b", false)).toEqual({
+      modelKwargs: { think: false },
+    });
+    expect(
+      resolveThinkingRequestOptions("openrouter", "deepseek/deepseek-r1", false),
+    ).toEqual({
+      modelKwargs: { reasoning: { enabled: false } },
+    });
+    expect(resolveThinkingRequestOptions("groq", "qwen/qwen3-32b", false)).toEqual({
+      modelKwargs: { reasoning_effort: "none" },
+    });
+    expect(
+      resolveThinkingRequestOptions("groq", "openai/gpt-oss-20b", false),
+    ).toEqual({
+      reasoning: { effort: "low" },
+    });
+    expect(resolveThinkingRequestOptions("openai", "gpt-4o-mini", false)).toEqual(
+      {},
+    );
+
+    const ollamaModel = createChatModel({
+      llmOverride: {
+        provider: "ollama",
+        baseURL: "http://localhost:11434/v1",
+        model: "qwen3:8b",
+        thinkingEnabled: false,
+      },
+    }) as ChatOpenAICompletions;
+    expect(ollamaModel.modelKwargs).toEqual({ think: false });
   });
 });

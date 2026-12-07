@@ -92,6 +92,15 @@
       "dist-electron/**/*",
       "public/**/*"
     ],
+    "extraResources": [
+      {
+        "from": "build-engine",
+        "to": "engine",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
     "win": {
       "target": [
         {

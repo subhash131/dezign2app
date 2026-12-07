@@ -15,6 +15,7 @@ export interface LlmRuntimeOverride {
   fastModel?: string;
   apiKey?: string;
   streamUsage?: boolean;
+  thinkingEnabled?: boolean;
 }
 
 export interface CreateChatModelOptions {
@@ -22,6 +23,7 @@ export interface CreateChatModelOptions {
   maxTokens?: number;
   streaming?: boolean;
   streamUsage?: boolean;
+  thinkingEnabled?: boolean;
   role?: AiModelRole;
   model?: string;
   apiKey?: string;
@@ -44,6 +46,7 @@ export interface ResolvedLlmConfig {
   fastModel: string;
   apiKeys: string[];
   streamUsage: boolean;
+  thinkingEnabled: boolean;
 }
 
 const FAST_ROLES = new Set<AiModelRole>(["router", "chat", "verifier"]);
@@ -213,6 +216,7 @@ export function resolveLlmConfig(
         : inferProviderFromModel(model));
 
   const streamUsage = env.LLM_STREAM_USAGE?.trim().toLowerCase() !== "false";
+  const thinkingEnabled = env.LLM_THINKING_ENABLED?.trim().toLowerCase() !== "false";
 
   const serverConfig: ResolvedLlmConfig = {
     provider,
@@ -221,6 +225,7 @@ export function resolveLlmConfig(
     fastModel,
     apiKeys,
     streamUsage,
+    thinkingEnabled,
   };
 
   if (!override) {
@@ -243,7 +248,8 @@ export function resolveLlmConfig(
     !overrideModel &&
     !overrideFastModel &&
     !overrideApiKey &&
-    override.streamUsage === undefined
+    override.streamUsage === undefined &&
+    override.thinkingEnabled === undefined
   ) {
     return serverConfig;
   }
@@ -293,6 +299,11 @@ export function resolveLlmConfig(
         ? false
         : serverConfig.streamUsage;
 
+  const resolvedThinkingEnabled =
+    override.thinkingEnabled !== undefined
+      ? override.thinkingEnabled
+      : serverConfig.thinkingEnabled;
+
   return {
     provider: resolvedProvider,
     baseURL: resolvedBaseUrl,
@@ -300,6 +311,7 @@ export function resolveLlmConfig(
     fastModel: resolvedFastModel,
     apiKeys: resolvedApiKeys,
     streamUsage: resolvedStreamUsage,
+    thinkingEnabled: resolvedThinkingEnabled,
   };
 }
 
@@ -362,6 +374,56 @@ export function getConfiguredModelStatus(override?: LlmRuntimeOverride): {
   };
 }
 
+export function resolveThinkingRequestOptions(
+  provider: string,
+  modelName: string,
+  thinkingEnabled: boolean,
+): {
+  reasoning?: { effort: "low" };
+  modelKwargs?: Record<string, unknown>;
+} {
+  if (thinkingEnabled) return {};
+
+  const p = provider.trim().toLowerCase();
+  const m = modelName.trim().toLowerCase();
+
+  if (p === "ollama") {
+    return { modelKwargs: { think: false } };
+  }
+  if (p === "openrouter") {
+    return { modelKwargs: { reasoning: { enabled: false } } };
+  }
+  if (p === "vllm" || p === "lmstudio" || p === "local") {
+    return {
+      modelKwargs: {
+        think: false,
+        chat_template_kwargs: { enable_thinking: false },
+      },
+    };
+  }
+  if (p === "google" && /gemini-(?:2\.5|3)/.test(m)) {
+    return { modelKwargs: { reasoning_effort: "none" } };
+  }
+  if (p === "groq") {
+    if (/qwen3/.test(m)) return { modelKwargs: { reasoning_effort: "none" } };
+    if (/gpt-oss/.test(m)) return { reasoning: { effort: "low" } };
+  }
+  if (p === "openai" && (/^o[134](?:-|$)/.test(m) || /gpt-5/.test(m))) {
+    return { reasoning: { effort: "low" } };
+  }
+  if (p === "deepseek" && /reasoner/.test(m)) {
+    return { modelKwargs: { thinking: { type: "disabled" } } };
+  }
+  if (
+    p === "anthropic" &&
+    /claude-(?:3-7|sonnet-4|opus-4|haiku-4)/.test(m)
+  ) {
+    return { modelKwargs: { thinking: { type: "disabled" } } };
+  }
+
+  return {};
+}
+
 /**
  * Creates a configured OpenAI-compatible Chat Completions model instance.
  * Works with any provider URL (OpenAI, Groq, OpenRouter, xAI, Ollama, vLLM, etc.)
@@ -378,6 +440,7 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
     maxTokens = resolveDefaultMaxTokens(role),
     streaming = true,
     streamUsage: explicitStreamUsage,
+    thinkingEnabled: explicitThinkingEnabled,
     llmOverride,
   } = options;
 
@@ -412,10 +475,16 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
 
   const modelName = resolveModelForRole(config, role, explicitModel);
   const streamUsage = explicitStreamUsage ?? config.streamUsage;
+  const thinkingEnabled = explicitThinkingEnabled ?? config.thinkingEnabled;
+  const thinkingOptions = resolveThinkingRequestOptions(
+    config.provider,
+    modelName,
+    thinkingEnabled,
+  );
   const endpointLabel = baseURL ?? "https://api.openai.com/v1";
 
   console.log(
-    `[llmFactory] Initializing model: ${modelName} (provider=${config.provider}, baseURL=${endpointLabel}${role ? `, role=${role}` : ""})`,
+    `[llmFactory] Initializing model: ${modelName} (provider=${config.provider}, baseURL=${endpointLabel}${role ? `, role=${role}` : ""}${thinkingEnabled ? "" : ", thinking=off"})`,
   );
 
   try {
@@ -426,6 +495,10 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
       maxTokens,
       streaming,
       streamUsage,
+      ...(thinkingOptions.reasoning ? { reasoning: thinkingOptions.reasoning } : {}),
+      ...(thinkingOptions.modelKwargs
+        ? { modelKwargs: thinkingOptions.modelKwargs }
+        : {}),
       ...(baseURL ? { configuration: { baseURL } } : {}),
     });
   } catch (err) {

@@ -5,6 +5,7 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
+  Brain,
   Check,
   ChevronDown,
   Cpu,
@@ -37,7 +38,50 @@ import {
   AiModelConnectDialog,
   getOptionalAuthBearerToken,
 } from "./AiModelConnectDialog";
+import {
+  canReachLocalhostEndpoints,
+  discoverModelsWithRouting,
+} from "@/lib/ai/engineRouting";
 import { toast } from "sonner";
+
+interface AiThinkingToggleProps {
+  disabled?: boolean;
+  compact?: boolean;
+}
+
+export function AiThinkingToggle({
+  disabled = false,
+  compact = false,
+}: AiThinkingToggleProps) {
+  const thinkingEnabled = useAiModelStore((s) => s.thinkingEnabled);
+  const toggleThinkingEnabled = useAiModelStore((s) => s.toggleThinkingEnabled);
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-pressed={thinkingEnabled}
+      onClick={toggleThinkingEnabled}
+      title={
+        thinkingEnabled
+          ? "Thinking mode enabled — click to disable reasoning for faster responses"
+          : "Thinking mode disabled — click to re-enable reasoning"
+      }
+      className={`inline-flex items-center gap-1 rounded-md border transition-colors disabled:opacity-50 disabled:pointer-events-none shrink-0 ${
+        compact ? "h-6 px-1.5 text-[10px]" : "h-7 px-2 text-[11px]"
+      } ${
+        thinkingEnabled
+          ? "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15"
+          : "border-sidebar-border/80 bg-sidebar/80 text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+      }`}
+    >
+      <Brain className="w-3 h-3 shrink-0" />
+      <span className="font-medium">
+        {thinkingEnabled ? "Think" : "No Think"}
+      </span>
+    </button>
+  );
+}
 
 interface AiModelSelectorProps {
   disabled?: boolean;
@@ -161,29 +205,16 @@ export function AiModelSelector({
     setIsScanningLocal(true);
     try {
       const token = await getOptionalAuthBearerToken();
-      const res = await fetch("/api/ai-models", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          provider: "ollama",
-          baseURL: "http://localhost:11434/v1/chat/completions",
-          token,
-        }),
+      const data = await discoverModelsWithRouting({
+        provider: "ollama",
+        baseURL: "http://localhost:11434/v1/chat/completions",
+        token,
       });
-
-      const data = (await res.json()) as {
-        ok?: boolean;
-        models?: Array<{ id: string }>;
-        error?: string;
-      };
 
       const ids = (data.models ?? [])
         .map((m) => m.id)
         .filter((id) => Boolean(id) && isTextGenerationModelId(id));
-      if (!res.ok || !data.ok || ids.length === 0) {
+      if (!data.ok || ids.length === 0) {
         toast.error(
           data.error ||
             "No local Ollama text models detected at localhost:11434. Make sure Ollama is running.",
@@ -277,7 +308,11 @@ export function AiModelSelector({
               disabled={isScanningLocal}
               onClick={() => void handleQuickScanOllama()}
               className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-500 hover:text-emerald-400 disabled:opacity-50"
-              title="Auto-detect models running in local Ollama (localhost:11434)"
+              title={
+                canReachLocalhostEndpoints()
+                  ? "Auto-detect models running in local Ollama (localhost:11434)"
+                  : "Localhost Ollama scanning requires the Dezign2App Desktop app"
+              }
             >
               {isScanningLocal ? (
                 <Loader2 className="w-3 h-3 animate-spin" />

@@ -1,5 +1,16 @@
-const { spawn } = require("child_process");
+const { spawn, execSync } = require("child_process");
+const fs = require("fs");
+const path = require("path");
 const electron = require("electron");
+
+const engineBundle = path.join(__dirname, "../../system-design-engine/dist/index.js");
+if (!fs.existsSync(engineBundle)) {
+  console.log("[desktop:dev] Building system-design-engine for local sidecar...");
+  execSync("pnpm --filter system-design-engine build", {
+    stdio: "inherit",
+    cwd: path.join(__dirname, "../../.."),
+  });
+}
 
 // Ensure ELECTRON_RUN_AS_NODE is stripped so Electron runs as Electron, not pure Node.js
 const env = { ...process.env };

@@ -66,7 +66,7 @@ import { SCALE_TIER_CHIPS, SCALE_WORKLOAD_CHIPS } from "./requirementsUtils";
 import { DesignSpecCard } from "./DesignSpecCard";
 import { StageApprovalCard } from "./StageApprovalCard";
 import { ToolActivityGroup } from "./ToolActivityGroup";
-import { AiModelSelector } from "./AiModelSelector";
+import { AiModelSelector, AiThinkingToggle } from "./AiModelSelector";
 
 interface AiPanelChatViewProps {
   messages: Message[];
@@ -1327,6 +1327,7 @@ export function AiPanelChatView({
               ) : (
                 <div className="flex items-center gap-1.5 min-w-0">
                   <AiModelSelector disabled={isLoading} side="top" align="start" />
+                  <AiThinkingToggle disabled={isLoading} />
                 </div>
               )}
 

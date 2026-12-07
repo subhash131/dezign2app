@@ -41,6 +41,11 @@ import {
   isTextGenerationModelId,
   useAiModelStore,
 } from "@/lib/stores/aiModelStore";
+import {
+  canReachLocalhostEndpoints,
+  discoverModelsWithRouting,
+  isLocalEndpointUrl,
+} from "@/lib/ai/engineRouting";
 import { toast } from "sonner";
 
 interface AiModelConnectDialogProps {
@@ -202,33 +207,20 @@ export function AiModelConnectDialog({
 
     try {
       const token = await getOptionalAuthBearerToken();
-      const res = await fetch("/api/ai-models", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          ...(editingConnection && !apiKey.trim()
-            ? { connectionId: editingConnection._id }
-            : {}),
-          provider,
-          baseURL: trimmedUrl,
-          ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-          token,
-        }),
+      const data = await discoverModelsWithRouting({
+        ...(editingConnection && !apiKey.trim()
+          ? { connectionId: editingConnection._id }
+          : {}),
+        provider,
+        baseURL: trimmedUrl,
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+        token,
       });
 
-      const data = (await res.json()) as {
-        ok?: boolean;
-        models?: Array<{ id: string }>;
-        error?: string;
-      };
-
-      if (!res.ok || !data.ok) {
+      if (!data.ok) {
         setTestResult({
           ok: false,
-          message: data.error || `Connection failed (HTTP ${res.status})`,
+          message: data.error || `Connection failed (HTTP ${data.httpStatus})`,
         });
         return;
       }
@@ -415,6 +407,16 @@ export function AiModelConnectDialog({
             <p className="text-[11px] text-muted-foreground">
               {activePreset.description}
             </p>
+            {category === "local" &&
+              isLocalEndpointUrl(baseURL) &&
+              !canReachLocalhostEndpoints() && (
+                <div className="flex items-start gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-400">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    <code>localhost</code> endpoints require the Dezign2App Desktop app. In a web browser, enter a public HTTPS tunnel URL (e.g. Cloudflare Tunnel or ngrok).
+                  </span>
+                </div>
+              )}
           </div>
 
           {/* Name & Endpoint URL */}

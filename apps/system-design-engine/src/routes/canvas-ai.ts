@@ -43,9 +43,17 @@ function parseLlmRequestConfig(raw: unknown): ParsedLlmRequestConfig {
   const apiKey = typeof obj.apiKey === "string" ? obj.apiKey.trim() : undefined;
   const streamUsage =
     typeof obj.streamUsage === "boolean" ? obj.streamUsage : undefined;
+  const thinkingEnabled =
+    typeof obj.thinkingEnabled === "boolean" ? obj.thinkingEnabled : undefined;
 
   const hasOverrideFields = Boolean(
-    provider || baseURL || model || fastModel || apiKey || streamUsage !== undefined,
+    provider ||
+      baseURL ||
+      model ||
+      fastModel ||
+      apiKey ||
+      streamUsage !== undefined ||
+      thinkingEnabled !== undefined,
   );
 
   return {
@@ -59,6 +67,7 @@ function parseLlmRequestConfig(raw: unknown): ParsedLlmRequestConfig {
             ...(fastModel ? { fastModel } : {}),
             ...(apiKey ? { apiKey } : {}),
             ...(streamUsage !== undefined ? { streamUsage } : {}),
+            ...(thinkingEnabled !== undefined ? { thinkingEnabled } : {}),
           },
         }
       : {}),
@@ -120,6 +129,9 @@ canvasAiRouter.post("/", async (req, res) => {
         model: llmOverride?.model || resolvedConn.model,
         fastModel: llmOverride?.fastModel || resolvedConn.fastModel,
         ...(resolvedConn.apiKey ? { apiKey: resolvedConn.apiKey } : {}),
+        ...(llmOverride?.thinkingEnabled !== undefined
+          ? { thinkingEnabled: llmOverride.thinkingEnabled }
+          : {}),
       };
     }
 

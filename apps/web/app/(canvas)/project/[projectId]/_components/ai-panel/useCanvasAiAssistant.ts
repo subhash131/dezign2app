@@ -16,6 +16,7 @@ import {
 import { log } from "@/lib/logger";
 import { authClient } from "@/lib/auth-client";
 import { useAiModelStore } from "@/lib/stores/aiModelStore";
+import { resolveCanvasAiRequestTarget } from "@/lib/ai/engineRouting";
 
 export { serializeBackendCanvasForAI };
 
@@ -162,17 +163,36 @@ export function useCanvasAiAssistant({
           // Server route will attempt cookie-based fallback if available
         }
 
-        const llmConfig = useAiModelStore.getState().getActiveLlmConfig();
+        const modelState = useAiModelStore.getState();
+        const llmConfig = modelState.getActiveLlmConfig();
+        const activeSelection = modelState.activeSelection;
+        const activeConnection =
+          activeSelection.mode === "connection"
+            ? modelState.connections.find(
+                (c) => c._id === activeSelection.connectionId,
+              )
+            : undefined;
+        const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+        const { fetchUrl, isDirectSidecar } = await resolveCanvasAiRequestTarget({
+          targetBaseUrl: activeConnection?.baseURL,
+          convexUrl,
+        });
 
-        const res = await fetch(`${window.location.origin}/api/canvas-ai`, {
+        const res = await fetch(fetchUrl, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(isDirectSidecar && token
+              ? { Authorization: `Bearer ${token}` }
+              : {}),
+          },
           signal: abortController.signal,
           body: JSON.stringify({
             projectId,
             chatId: currentChatId,
             phase: activePhase,
             canvasStateContext,
+            ...(isDirectSidecar && convexUrl ? { convexUrl } : {}),
             token,
             viewportCenter,
             ...(llmConfig ? { llmConfig } : {}),
