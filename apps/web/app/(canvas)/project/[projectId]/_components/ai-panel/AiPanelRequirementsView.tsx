@@ -137,22 +137,23 @@ function PageAccessMultiSelect({
           const checked = normalized.includes(opt.value);
           return (
             <React.Fragment key={opt.value}>
-              <button
-                type="button"
-                onClick={() => onChange(togglePageAccessLevel(normalized, opt.value))}
+              <label
                 className="w-full flex items-center gap-2 rounded px-1.5 py-1.5 text-left text-[11px] hover:bg-sidebar-accent transition-colors cursor-pointer"
               >
                 <Checkbox
                   checked={checked}
-                  className="pointer-events-none size-3.5"
+                  onCheckedChange={() =>
+                    onChange(togglePageAccessLevel(normalized, opt.value))
+                  }
+                  className="size-3.5 after:inset-0"
                 />
                 <span
-                  className={`flex-1 truncate ${checked ? "font-medium text-sidebar-foreground" : "text-muted-foreground"
+                  className={`flex-1 truncate select-none ${checked ? "font-medium text-sidebar-foreground" : "text-muted-foreground"
                     }`}
                 >
                   {opt.label}
                 </span>
-              </button>
+              </label>
               {opt.value === "public" && (
                 <div className="my-1 border-t border-sidebar-border/70" />
               )}
