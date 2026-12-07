@@ -22,6 +22,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { SignInView } from "./sign-in-view";
+import { BrandMark } from "@/components/brand-logo";
 
 export const SignUpView = () => {
   const [mounted, setMounted] = useState(false);
@@ -191,6 +192,9 @@ export const SignUpView = () => {
     <div className="flex w-full items-center justify-center p-4">
       <Card className="w-full max-w-md border-border bg-card text-card-foreground shadow-2xl">
         <CardHeader className="text-center pb-4">
+          <div className="mx-auto mb-2 flex justify-center">
+            <BrandMark size="lg" />
+          </div>
           <CardTitle className="text-2xl font-bold tracking-tight">
             Create your account
           </CardTitle>

@@ -2,8 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { HugeiconsIcon } from "@hugeicons/react";
-import { Blockchain04Icon } from "@hugeicons/core-free-icons";
+import { BrandMark } from "@/components/brand-logo";
 
 export const Footer = () => {
   const currentYear = new Date().getFullYear();
@@ -15,9 +14,7 @@ export const Footer = () => {
           {/* Brand and Description */}
           <div className="flex flex-col gap-3.5 max-w-sm">
             <Link href="/" className="flex gap-2.5 items-center group">
-              <div className="w-7 h-7 bg-white rounded-md flex items-center justify-center text-black">
-                <HugeiconsIcon icon={Blockchain04Icon} className="size-4" />
-              </div>
+              <BrandMark size="md" />
               <span className="text-sm font-bold tracking-tight text-white font-mono">
                 dezign2app
               </span>

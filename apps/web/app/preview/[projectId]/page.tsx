@@ -38,6 +38,7 @@ import {
   TooltipTrigger,
 } from "@workspace/ui/components/tooltip";
 import { cn } from "@workspace/ui/lib/utils";
+import { BrandMark } from "@/components/brand-logo";
 import { toast } from "sonner";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -206,10 +207,10 @@ export default function PublicProjectPreviewPage({
             </Link>
           </Button>
 
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-bold text-xs px-2 py-0.5 rounded-md bg-muted text-foreground border border-border/60">
-              d2a
-            </span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Link href="/" title="Dezign2App Home" className="shrink-0">
+              <BrandMark size="sm" />
+            </Link>
 
             <div className="flex items-center gap-2 truncate">
               <span className="font-semibold text-sm truncate max-w-[220px]">
