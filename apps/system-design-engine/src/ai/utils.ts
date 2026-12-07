@@ -350,6 +350,8 @@ export function formatToolCallLog(
       return `External API: ${safeArgs.label || safeArgs.functionName || "External API"}`;
     case "upsert_langgraph_agent":
       return `LangGraph Agent: ${safeArgs.label || "Agent"}`;
+    case "upsert_langgraph_studio_graph":
+      return `LangGraph Studio: ${safeArgs.nodeId || "Graph"}`;
     case "connect_graph_nodes":
       return `Wiring ${safeArgs.sourceNodeId || safeArgs.source || ""} -> ${safeArgs.targetNodeId || safeArgs.target || ""}`.trim();
     case "delete_graph_edge":
@@ -488,7 +490,14 @@ export function formatCanvasState(
           renderMode?: string;
           stateObjects?: Array<{ id: string; name: string; type?: string; storeNodeId?: string }>;
           actions?: Array<{ id: string; name: string; event?: string; actionSteps?: unknown[] }>;
-          componentBindings?: Array<{ id: string; component?: string; valueStateName?: string; actionId?: string }>;
+          componentBindings?: Array<{
+            id: string;
+            name?: string;
+            component?: string;
+            componentType?: string;
+            valueStateName?: string;
+            actionId?: string;
+          }>;
         }> | undefined) || [];
       for (const sec of sections) {
         lines.push(`  section "${sec.name}" [secId: \`${sec.id}\`]`);
@@ -539,7 +548,7 @@ export function formatCanvasState(
             `    components: ${sec.componentBindings
               .map(
                 (c) =>
-                  `${c.component}(id="${c.id}"${c.valueStateName ? `, value=${c.valueStateName}` : ""}${c.actionId ? `, action=${c.actionId}` : ""})`,
+                  `${c.componentType || c.component || c.name || "component"}(id="${c.id}"${c.valueStateName ? `, value=${c.valueStateName}` : ""}${c.actionId ? `, action=${c.actionId}` : ""})`,
               )
               .join(", ")}`,
           );
@@ -577,12 +586,15 @@ export function formatCanvasState(
     } else if (type === "page_ref") {
       lines.push(`  targetPageId=${data.targetPageId ?? "none"}; handles: target=\`page-ref-in\`, source=\`ref-out\``);
     } else if (type === "state_store") {
-      const fields = (data.fields as Array<{ id: string; name: string; type: string }> | undefined) || [];
+      const fields =
+        (data.fields as
+          | Array<{ id: string; name: string; type: string; customTypeId?: string }>
+          | undefined) || [];
       lines.push(
         `  storeName=${data.storeName || label}, fields=[${fields
           .map(
             (f) =>
-              `${f.name}:${f.type}(in="${getStateStoreFieldInHandle(f.id)}", out="${getStateStoreFieldOutHandle(f.id)}")`,
+              `${f.name}:${f.type}(in="${getStateStoreFieldInHandle(f.id)}", out="${getStateStoreFieldOutHandle(f.id)}"${f.customTypeId ? `, customTypeId="${f.customTypeId}"` : ""})`,
           )
           .join(", ")}]`,
       );
@@ -644,9 +656,32 @@ export function formatCanvasState(
         `  fn=${data.functionName ?? label}, scope=${data.scope ?? "global"}, ref=${data.transformerRef ?? ""}; handles=\`transformer-in\`, \`transformer-out\``,
       );
     } else if (type === "types") {
-      const typesList = (data.types as Array<{ id: string; name: string }> | undefined) || [];
+      const typesList =
+        (data.types as
+          | Array<{
+              id: string;
+              name: string;
+              kind?: string;
+              fields?: Array<{ name: string; type?: string }>;
+              enumValues?: string[];
+            }>
+          | undefined) || [];
       lines.push(
-        `  scope=${data.scope ?? "global"}, types=[${typesList.map((t) => `${t.name}(out="type-out-${t.id}")`).join(", ")}]`,
+        `  scope=${data.scope ?? "global"}, types=[${typesList
+          .map((t) => {
+            const sourceTag = t.id.startsWith("type-entity-")
+              ? "entity"
+              : t.id.startsWith("type-endpoint-")
+                ? "endpoint"
+                : "custom";
+            const preview = t.enumValues?.length
+              ? `enum[${t.enumValues.slice(0, 4).join("|")}]`
+              : t.fields?.length
+                ? `{${t.fields.slice(0, 4).map((f) => `${f.name}:${f.type ?? "string"}`).join(", ")}${t.fields.length > 4 ? ", ..." : ""}}`
+                : t.kind || "interface";
+            return `${t.name}(${sourceTag}: ${preview}, out="type-out-${t.id}")`;
+          })
+          .join(", ")}]`,
       );
     } else if (type === "database" || type === "redis_instance") {
       lines.push(`  [SchemaView] engine=${data.dbEngine || "postgres"}, type=${data.dbType || "relational"}`);
@@ -812,4 +847,53 @@ export function detectWebAppServiceConfusion(params: {
     return `Next.js on port 3000 ("${label || "untitled"}") is a WebAppNode (\`type: "webApp"\`), whereas backend ServiceNodes start at port 3001+.`;
   }
   return null;
+}
+
+function readToolOutputText(output: unknown): string {
+  if (typeof output === "string") return output;
+  if (output && typeof output === "object") {
+    const rec = output as Record<string, unknown>;
+    if (typeof rec.content === "string") return rec.content;
+    if (
+      rec.kwargs &&
+      typeof rec.kwargs === "object" &&
+      typeof (rec.kwargs as Record<string, unknown>).content === "string"
+    ) {
+      return (rec.kwargs as Record<string, unknown>).content as string;
+    }
+  }
+  return "";
+}
+
+/**
+ * Extracts the target LangGraph node ID from a tool execution output when a
+ * tool creates or edits a `langgraph` node.
+ */
+export function extractEditedLangGraphNodeId(
+  toolName: string | undefined,
+  output: unknown,
+): string | null {
+  if (
+    toolName !== "upsert_langgraph_studio_graph" &&
+    toolName !== "upsert_langgraph_agent" &&
+    toolName !== "patch_node_data"
+  ) {
+    return null;
+  }
+
+  const rawText = readToolOutputText(output).trim();
+  if (!rawText) return null;
+
+  try {
+    const parsed = JSON.parse(rawText) as Record<string, unknown>;
+    if (parsed.ok === false || typeof parsed.nodeId !== "string" || !parsed.nodeId.trim()) {
+      return null;
+    }
+    if (toolName === "patch_node_data" && parsed.nodeType !== "langgraph") {
+      return null;
+    }
+    return parsed.nodeId.trim();
+  } catch {
+    return null;
+  }
 }

@@ -29,6 +29,7 @@ export const STREAMING_TEXT_NODES = new Set([
   "schemaBuilder",
   "frontendAuthBuilder",
   "backendBuilder",
+  "clientStateBuilder",
   "wiringBuilder",
   "canvasAgent",
 ]);

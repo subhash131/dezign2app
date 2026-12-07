@@ -16,6 +16,7 @@ import {
 import { invokeTextOnlyLLM, sanitizeMessages } from "../utils";
 import {
   isAddWebPageRequest,
+  isAddZoneLayoutRequest,
   isWebPageClarificationFollowUp,
 } from "../webpageClarification";
 import { isComponentClarificationFollowUp } from "../componentClarification";
@@ -44,13 +45,26 @@ export const TRIVIAL_GREETING_RE =
   /^(?:hi|hello|hey|yo|hiya|howdy|good\s+(?:morning|afternoon|evening)|thanks?|thank\s+you|thx|cool|nice)[!.\s]*$/i;
 
 const PLAN_OR_REQUIREMENTS_TERM_RE =
-  /\b(design\s*plan|design\s*spec|architecture\s*(?:plan|design|spec)|requirements?|discovery|revise\s+(?:the\s+)?(?:design|plan|spec)|from\s+scratch|entire\s+(?:app|system)|whole\s+(?:app|system))\b/i;
+  /\b(design\s*plan|design\s*spec|architecture\s*(?:plan|design|spec)|reqs?|requirements?|specs?|discovery|revise\s+(?:the\s+)?(?:design|plan|spec)|from\s+scratch|entire\s+(?:app|system)|whole\s+(?:app|system))\b/i;
 
-const DIRECT_CANVAS_COMPONENT_EDIT_RE =
-  /\b(add|create|insert|put|make|spin\s*up|set\s*up|update|edit|modify|patch|rename|change|remove|delete|drop|connect|wire|link|bind|attach|hook\s*up|disconnect|unwire)\b(?:\s+[^\s,;.!?]+){0,6}\s+(server|service|service\s*node|microservice|webapp|web\s*app|webapp\s*node|webappnode|endpoint|api\s+endpoint|route|database|db|db\s*node|dbnode|db\s*ref|table|entity|entity\s*node|entitynode|redis|cache|kafka|kafka\s*node|kafkanode|topic|broker|queue|storage|storage\s*node|bucket|auth|auth\s+node|authnode|payments?|payments?\s+node|email|email\s+node|webhook|transformer|state\s+store|browser\s+storage|custom\s+hook|hook|langgraph\s+agent|external\s+api|page\s*section|section|ui\s*action|action|event|handler|button|form|api\s*call|node|edge|connection|wire)s?\b/i;
+const REQUIREMENTS_EDIT_REQUEST_RE =
+  /\b(?:missing|absent|forgot|omitted|add|include|append|update|edit|change|revise|modify|remove|drop)\b[\s\S]{0,80}\b(?:in|from|to|on|within|under)?\s*(?:the\s+)?(?:reqs?|requirements?|specs?)\b|\b(?:reqs?|requirements?|specs?)\b[\s\S]{0,40}\b(?:missing|incomplete|outdated|need(?:s)?\s+(?:updating|to\s+include|changes?)|should\s+(?:include|have|mention|cover))\b/i;
+
+const DIRECT_CANVAS_COMPONENT_TARGETS =
+  "(?:server|service|service\\s*node|microservice|webapp|web\\s*app|webapp\\s*node|webappnode|endpoint|api\\s+endpoint|route|database|db|db\\s*node|dbnode|db\\s*ref|table|entity|entity\\s*node|entitynode|redis|cache|kafka|kafka\\s*node|kafkanode|topic|broker|queue|storage|storage\\s*node|bucket|auth|auth\\s+node|authnode|payments?|payments?\\s+node|email|email\\s+node|webhook|transformer|state\\s+store|browser\\s+storage|custom\\s+hook|hook|(?:ai|langgraph)(?:\\s+(?:agent|studio|graph|workflow))?|external\\s+api|(?:section\\s+|zone\\s+)?layout|page\\s*section|section|ui\\s*action|action|event|handler|button|form|api\\s*call|node|edge|connection|wire)s?";
+
+const DIRECT_CANVAS_COMPONENT_EDIT_RE = new RegExp(
+  `\\b(add|create|insert|put|make|spin\\s*up|set\\s*up|update|edit|modify|patch|rename|change|remove|delete|drop|connect|wire|link|bind|attach|hook\\s*up|disconnect|unwire)\\b(?:\\s+[^\\s,;.!?]+){0,6}\\s+${DIRECT_CANVAS_COMPONENT_TARGETS}\\b`,
+  "i",
+);
+
+const EXISTING_CANVAS_COMPONENT_BUILD_RE = new RegExp(
+  `\\b(build|implement|scaffold)\\b(?:\\s+[^\\s,;.!?]+){0,6}\\s+${DIRECT_CANVAS_COMPONENT_TARGETS}\\b`,
+  "i",
+);
 
 const DIRECT_PAGE_TO_ENDPOINT_EDIT_RE =
-  /\b(invoke|call|trigger|hook\s*up|connect|wire|link|bind|attach|remove|delete|drop|rename|disconnect|unwire)\b[\s\S]{0,80}\b(web\s*page|webpage|page|endpoint|service|action)\b/i;
+  /\b(invoke|call|trigger|hook\s*up|connect|wire|link|bind|attach|remove|delete|drop|rename|disconnect|unwire)\b[\s\S]{0,80}\b(web\s*page|webpage|page|layout|endpoint|service|action)\b/i;
 
 /**
  * Returns true when the user is explicitly asking to add, modify, remove, or wire
@@ -58,11 +72,55 @@ const DIRECT_PAGE_TO_ENDPOINT_EDIT_RE =
  * "add an action on the page to invoke the create conversation")
  * rather than asking for discovery or a full Design Specification.
  */
-export function isDirectCanvasComponentEditRequest(userText: string): boolean {
+function hasActiveDiscoveryInMessages(messages: BaseMessage[]): boolean {
+  for (let i = messages.length - 2; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg || msg.type !== "ai") continue;
+    const text =
+      typeof msg.content === "string"
+        ? msg.content
+        : JSON.stringify(msg.content ?? "");
+    if (
+      /<!--\s*(?:CONFIRMED_DISCOVERY|DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC|STAGE_APPROVAL_CARD)\s*-->/i.test(
+        text,
+      )
+    ) {
+      return false;
+    }
+    if (/<!--\s*(?:DISCOVERY_CARD|DISCOVERY_DRAFT)\s*-->/i.test(text)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasActiveDesignSpecInMessages(messages: BaseMessage[]): boolean {
+  for (let i = messages.length - 2; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg || msg.type !== "ai") continue;
+    const text =
+      typeof msg.content === "string"
+        ? msg.content
+        : JSON.stringify(msg.content ?? "");
+    if (/<!--\s*(?:CONFIRMED_DESIGN_SPEC|STAGE_APPROVAL_CARD)\s*-->/i.test(text)) {
+      return false;
+    }
+    if (/<!--\s*DESIGN_SPEC_CARD\s*-->/i.test(text)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isDirectCanvasComponentEditRequest(
+  userText: string,
+  hasExistingCanvas = false,
+): boolean {
   const trimmed = userText.trim();
   if (!trimmed || PLAN_OR_REQUIREMENTS_TERM_RE.test(trimmed)) return false;
   return (
     DIRECT_CANVAS_COMPONENT_EDIT_RE.test(trimmed) ||
+    (hasExistingCanvas && EXISTING_CANVAS_COMPONENT_BUILD_RE.test(trimmed)) ||
     DIRECT_PAGE_TO_ENDPOINT_EDIT_RE.test(trimmed)
   );
 }
@@ -130,10 +188,10 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       prevAiText,
     );
     const isAddWebPageEdit =
-      isAddWebPageRequest(userText) &&
+      (isAddWebPageRequest(userText) || isAddZoneLayoutRequest(userText)) &&
       (existing.status === "confirmed" || isCanvasEmpty || hasPriorAssistantTurns);
     const matchesDirectEditPattern =
-      isDirectCanvasComponentEditRequest(userText) ||
+      isDirectCanvasComponentEditRequest(userText, !isCanvasEmpty) ||
       isAddWebPageEdit ||
       isWebPageClarificationReply ||
       isComponentConflictReply;
@@ -171,7 +229,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       isUiDesignTrigger ||
       (existing.status === "confirmed" &&
         !hasDummyOrEmptySpecs &&
-        /\b(propose|generate|create|draft)\b[\s\S]{0,80}\b(architecture(?:\s+design)?(?:\s*plan)?|design\s*plan|system\s*design)\b/i.test(
+        /\b(?:propose|generate|create|draft|proceed\s+to|move\s+to|go\s+to|start|open)\b[\s\S]{0,80}\b(?:architecture(?:\s+design)?(?:\s*plan)?|design\s*(?:plan|spec(?:ification)?)|system\s*design|2\.\s*design)\b|\b(?:design|architect)\s+(?:the|our)\s+(?:system|app|application|architecture)\b/i.test(
           userText,
         ) &&
         (plan.status === "none" ||
@@ -179,6 +237,47 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
             userText,
           )));
     const isConfirmedCardSubmission = /^Confirmed Design Input:/i.test(userText);
+    const hasExplicitDefaultsCommand =
+      /\b(use defaults|use sensible defaults|you decide|default setup|just build|skip questions)\b/i.test(
+        userText,
+      );
+    const hasExplicitRequirementsConfirmCommand =
+      isConfirmedCardSubmission ||
+      hasExplicitDefaultsCommand ||
+      isConfirmAndGenerateTrigger ||
+      isDesignPlanFromConfirmedReq ||
+      /^(?:approve|approved|confirm(?:ed)?|looks\s+good|lgtm|proceed|go\s+ahead|lock\s+(?:it|in|reqs?|specs?|requirements?)|finalize|generate\s+(?:design|plan))\b/i.test(
+        firstLine,
+      ) ||
+      /\b(?:confirm\s+(?:the\s+)?(?:reqs?|specs?|requirements?)|finalize\s+(?:the\s+)?(?:reqs?|specs?|requirements?)|proceed\s+to\s+(?:the\s+)?design|generate\s+(?:the\s+)?(?:design|architecture))\b/i.test(
+        userText,
+      );
+    const isRequirementsUpdateRequest =
+      !isUiDesignTrigger &&
+      !isConfirmAndGenerateTrigger &&
+      !isDesignPlanFromConfirmedReq &&
+      !isConfirmedCardSubmission &&
+      !isConfirmedDesignSpecSubmission &&
+      !isStageExecutionCommand &&
+      !isExplicitStageRevision &&
+      !isWebPageClarificationReply &&
+      !isComponentConflictReply &&
+      REQUIREMENTS_EDIT_REQUEST_RE.test(userText);
+    const isActiveDiscoveryDiscussion =
+      existing.status !== "confirmed" &&
+      hasActiveDiscoveryInMessages(state.messages) &&
+      !isWebPageClarificationReply &&
+      !isComponentConflictReply &&
+      !hasExplicitRequirementsConfirmCommand;
+    const isActiveDesignSpecDiscussion =
+      existing.status === "confirmed" &&
+      plan.status === "proposed" &&
+      isCanvasEmpty &&
+      hasActiveDesignSpecInMessages(state.messages) &&
+      !isWebPageClarificationReply &&
+      !isComponentConflictReply &&
+      !isConfirmedDesignSpecSubmission &&
+      !isStageExecutionCommand;
     const isDirectComponentEdit =
       !isConfirmedCardSubmission &&
       !isConfirmedDesignSpecSubmission &&
@@ -186,11 +285,15 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       !isExplicitStageRevision &&
       !isUiDesignTrigger &&
       !isDesignPlanFromConfirmedReq &&
+      !isRequirementsUpdateRequest &&
       !(isAwaitingApproval && isExplicitApproval) &&
+      !isActiveDiscoveryDiscussion &&
+      !isActiveDesignSpecDiscussion &&
       matchesDirectEditPattern;
 
     const canBypassIntentLlm =
       isDirectComponentEdit ||
+      isRequirementsUpdateRequest ||
       isConfirmedCardSubmission ||
       isConfirmedDesignSpecSubmission ||
       isStageExecutionCommand ||
@@ -244,7 +347,12 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       }
     }
 
-    if (isAwaitingApproval && isExplicitApproval) {
+    if (isRequirementsUpdateRequest) {
+      intent = existing.functional.length > 0 ? "EDIT_SYSTEM" : "CREATE_SYSTEM";
+      affectsRequirements = true;
+      readyForRequirementsSync = false;
+      planDecision = "not_applicable";
+    } else if (isAwaitingApproval && isExplicitApproval) {
       planDecision = "approve";
       affectsRequirements = false;
       if (intent === "CHAT") {
@@ -256,19 +364,44 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       if (intent === "CHAT") {
         intent = "EDIT_SYSTEM";
       }
+    } else if (
+      existing.status === "confirmed" &&
+      !hasDummyOrEmptySpecs &&
+      plan.status === "none" &&
+      !isDesignPlanFromConfirmedReq &&
+      !isUiDesignTrigger &&
+      !isConfirmAndGenerateTrigger &&
+      !isConfirmedCardSubmission &&
+      !isConfirmedDesignSpecSubmission &&
+      !isStageExecutionCommand &&
+      intent === "CREATE_SYSTEM" &&
+      !affectsRequirements
+    ) {
+      const isQuestionLike =
+        userText.includes("?") ||
+        /^(?:what|why|how|which|where|when|who|can\s+(?:you|we)|do\s+we|should\s+we|is\s+there|are\s+there|tell\s+me|explain)\b/i.test(
+          firstLine,
+        );
+      if (isQuestionLike) {
+        intent = "CHAT";
+        planDecision = "not_applicable";
+      } else if (!isCanvasEmpty) {
+        intent = "EDIT_SYSTEM";
+        planDecision = "not_applicable";
+      } else {
+        intent = "EDIT_SYSTEM";
+        affectsRequirements = true;
+        readyForRequirementsSync = false;
+        planDecision = "not_applicable";
+      }
     }
 
-    const hasExplicitDefaultsCommand =
-      /\b(use defaults|use sensible defaults|you decide|default setup|just build|skip questions)\b/i.test(
-        userText,
-      );
-    const hasPriorAssistantQuestions = state.messages.some(
-      (m) => m.type === "ai" && typeof m.content === "string" && m.content.includes("?"),
-    );
     const isPostDesignCanvasEdit =
       intent === "EDIT_SYSTEM" &&
       !affectsRequirements &&
       planDecision === "not_applicable" &&
+      !isActiveDiscoveryDiscussion &&
+      !isActiveDesignSpecDiscussion &&
       !isDesignPlanFromConfirmedReq &&
       !isUiDesignTrigger &&
       !isConfirmedCardSubmission &&
@@ -281,8 +414,18 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
         plan.status === "edges_built");
     const directCanvasEdit = isDirectComponentEdit || isPostDesignCanvasEdit;
 
+    if (
+      isActiveDesignSpecDiscussion &&
+      !affectsRequirements &&
+      planDecision === "not_applicable" &&
+      intent === "EDIT_SYSTEM"
+    ) {
+      planDecision = "revise";
+    }
+
     const isFreshChatBuildStart =
       !directCanvasEdit &&
+      !isRequirementsUpdateRequest &&
       !hasPriorAssistantTurns &&
       !isDesignPlanFromConfirmedReq &&
       !isConfirmedCardSubmission &&
@@ -327,16 +470,9 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     } else if (
       existing.status !== "confirmed" &&
       readyForRequirementsSync &&
-      !hasPriorAssistantQuestions &&
-      !hasExplicitDefaultsCommand
+      !hasExplicitRequirementsConfirmCommand
     ) {
-      const mentionsSecurityAndPages =
-        /\b(public|unsecured|protected|private|login|auth|better\s*auth|rbac|org)\b/i.test(
-          userText,
-        ) && userText.length > 60;
-      if (!mentionsSecurityAndPages) {
-        readyForRequirementsSync = false;
-      }
+      readyForRequirementsSync = false;
     }
 
     const update: Partial<typeof GraphAnnotation.State> = {
@@ -385,7 +521,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       // Starting a build in a brand-new chat must pause at the editable Discovery Card,
       // even if an earlier chat in this project left confirmed specs or a proposed plan in Convex.
       const keepExistingForIncrementalCanvas =
-        (intent === "EDIT_SYSTEM" && !isCanvasEmpty && !hasDummyOrEmptySpecs) ||
+        (!isCanvasEmpty && !hasDummyOrEmptySpecs) ||
         (existing.status === "pending" && !hasDummyOrEmptySpecs);
       const filteredFunctional = existing.functional.filter(
         (f) => !/architecture defined via approved design specification/i.test(f),

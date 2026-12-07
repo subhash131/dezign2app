@@ -75,10 +75,22 @@ export interface SerializedNodeData {
     name?: string;
     layoutId?: string;
     itemCount?: number;
-    stateObjects?: Array<{ id?: string; name?: string; type?: string }>;
+    stateObjects?: Array<{
+      id?: string;
+      name?: string;
+      type?: string;
+      storeId?: string;
+      storeName?: string;
+      customTypeId?: string;
+    }>;
     actions?: Array<{ id?: string; name?: string; event?: string; type?: string }>;
   }>;
-  fields?: Array<{ id?: string; name?: string; type?: string }>;
+  fields?: Array<{
+    id?: string;
+    name?: string;
+    type?: string;
+    customTypeId?: string;
+  }>;
   stateObjects?: Array<{
     id?: string;
     name?: string;
@@ -94,7 +106,13 @@ export interface SerializedNodeData {
   paymentsWebhookHandlers?: Array<{ id?: string; events?: string[] }>;
   buckets?: Array<{ id?: string; name?: string }>;
   topics?: Array<{ id?: string; name?: string }>;
-  types?: Array<{ id?: string; name?: string }>;
+  types?: Array<{
+    id?: string;
+    name?: string;
+    kind?: string;
+    fields?: Array<{ name?: string; type?: string }>;
+    enumValues?: string[];
+  }>;
   graphSteps?: Array<{ id?: string; name?: string; type?: string }>;
   outputChannels?: Array<{ id?: string; name?: string }>;
   endpoints?: SerializedEndpoint[];

@@ -396,3 +396,133 @@ export async function ensureCustomTypesOnGlobalNode({
   await convexUpsertNode(convex, projectId, typesId, "types", pos, data);
   return typesId;
 }
+
+const PRIMITIVE_TYPE_NAMES = new Set([
+  "string",
+  "number",
+  "boolean",
+  "unknown",
+  "any",
+  "void",
+  "null",
+  "undefined",
+  "never",
+  "date",
+  "object",
+  "array",
+  "json",
+]);
+
+function normalizeTypeLookupKey(value: unknown): string {
+  return typeof value === "string"
+    ? value.trim().toLowerCase().replace(/\[\]$/, "").replace(/[^a-z0-9]/g, "")
+    : "";
+}
+
+/**
+ * Resolves a non-primitive type string (e.g. `Conversation`, `Order[]`, `ChatMessage`)
+ * to an existing `TypesNode` item (`customTypeId`) or SchemaView entity (`type-entity-<id>`).
+ */
+export function resolveCustomTypeRef(
+  rawType: string | undefined,
+  nodes: readonly NodeLike[],
+  explicitCustomTypeId?: string,
+  explicitCustomTypeGroupId?: string,
+): { customTypeId?: string; customTypeGroupId?: string } {
+  const baseKey = normalizeTypeLookupKey(rawType);
+  if (!explicitCustomTypeId && (!baseKey || PRIMITIVE_TYPE_NAMES.has(baseKey))) {
+    return {};
+  }
+  if (
+    !explicitCustomTypeId &&
+    typeof rawType === "string" &&
+    /^record<|^[a-z].*\|/i.test(rawType.trim())
+  ) {
+    return {};
+  }
+
+  for (const node of nodes) {
+    if (node.type !== "types") continue;
+    const types = Array.isArray(node.data?.types)
+      ? (node.data.types as Array<{ id?: string; name?: string }>)
+      : [];
+    const matched = explicitCustomTypeId
+      ? types.find((t) => t.id === explicitCustomTypeId)
+      : types.find((t) => normalizeTypeLookupKey(t.name) === baseKey);
+    if (matched?.id) {
+      return {
+        customTypeId: matched.id,
+        customTypeGroupId: explicitCustomTypeGroupId || node.id,
+      };
+    }
+  }
+
+  if (explicitCustomTypeId) {
+    return {
+      customTypeId: explicitCustomTypeId,
+      ...(explicitCustomTypeGroupId ? { customTypeGroupId: explicitCustomTypeGroupId } : {}),
+    };
+  }
+
+  // Fallback to SchemaView entity (`type-entity-<entityId>`) matching resolveStoreTypeRefs.ts
+  for (const node of nodes) {
+    if (node.type !== "entity" && node.type !== "redis_schema" && node.type !== "redis-cache") {
+      continue;
+    }
+    const labelKey = normalizeTypeLookupKey(node.data?.label);
+    const tableKey = normalizeTypeLookupKey(node.data?.tableName);
+    const singularTable = tableKey.endsWith("s") && tableKey.length > 3 ? tableKey.slice(0, -1) : tableKey;
+    if (baseKey === labelKey || baseKey === tableKey || baseKey === singularTable) {
+      return { customTypeId: `type-entity-${node.id}` };
+    }
+  }
+
+  return {};
+}
+
+/**
+ * Merges incoming named items into existing ones by `id` or normalized `name`,
+ * preserving existing IDs (so canvas edges stay wired) and keeping unmentioned items intact.
+ */
+export function mergeNamedItemsByIdOrName<T extends { id?: string; name: string }>(
+  existingItems: readonly T[],
+  incomingItems: readonly T[],
+): T[] {
+  const normName = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() : "");
+  const merged: T[] = [];
+  const usedExistingIndices = new Set<number>();
+  const seenNames = new Set<string>();
+
+  for (const item of incomingItems) {
+    const nameKey = normName(item.name);
+    if (nameKey && seenNames.has(nameKey)) continue;
+    const matchIdx = existingItems.findIndex((ex, idx) => {
+      if (usedExistingIndices.has(idx)) return false;
+      if (item.id && ex.id === item.id) return true;
+      return Boolean(nameKey && normName(ex.name) === nameKey);
+    });
+    if (matchIdx >= 0) {
+      usedExistingIndices.add(matchIdx);
+      const prev = existingItems[matchIdx]!;
+      merged.push({
+        ...prev,
+        ...item,
+        id: item.id || prev.id,
+      });
+    } else {
+      merged.push(item);
+    }
+    if (nameKey) seenNames.add(nameKey);
+  }
+
+  for (let i = 0; i < existingItems.length; i++) {
+    if (usedExistingIndices.has(i)) continue;
+    const prev = existingItems[i]!;
+    const nameKey = normName(prev.name);
+    if (nameKey && seenNames.has(nameKey)) continue;
+    merged.push(prev);
+    if (nameKey) seenNames.add(nameKey);
+  }
+
+  return merged;
+}

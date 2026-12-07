@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
-import { serializeBackendCanvasForAI } from "../serializeCanvasForAI";
+import { GRAPH_TOOL_NAMES, serializeBackendCanvasForAI } from "../serializeCanvasForAI";
 import {
   buildDiscoveryDraftFromRequirements,
   buildDiscoveryTemplate,
@@ -1251,5 +1251,24 @@ describe("designDocUtils fixed BetterAuth schema protection", () => {
     expect(restoredLangGraphTables).toContain("checkpoints");
     expect(restored).not.toContain("idx_custom");
     expect(restored).toContain("idx_checkpoints_thread_id");
+  });
+
+  it("classifies upsert_langgraph_studio_graph as a GraphView agent tool", () => {
+    expect(GRAPH_TOOL_NAMES.has("upsert_langgraph_studio_graph")).toBe(true);
+    const segments = parseAssistantMessageSegments(
+      "*🔧 Tool used: `upsert_langgraph_studio_graph`*LangGraph Studio: lg_1",
+    );
+    expect(segments).toEqual([
+      {
+        kind: "tools",
+        items: [
+          {
+            name: "upsert_langgraph_studio_graph",
+            summary: "LangGraph Studio: lg_1",
+            category: "agent",
+          },
+        ],
+      },
+    ]);
   });
 });
