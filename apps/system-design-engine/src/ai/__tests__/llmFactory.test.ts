@@ -309,7 +309,7 @@ describe("llmFactory (generic OpenAI-compatible configuration)", () => {
     expect(
       resolveThinkingRequestOptions("groq", "openai/gpt-oss-20b", false),
     ).toEqual({
-      reasoning: { effort: "low" },
+      modelKwargs: { reasoning_effort: "low" },
     });
     expect(resolveThinkingRequestOptions("openai", "gpt-4o-mini", false)).toEqual(
       {},
@@ -344,5 +344,48 @@ describe("llmFactory (generic OpenAI-compatible configuration)", () => {
       reasoning_effort: "none",
     });
     expect((tieredWithThinking.builder as ChatOpenAICompletions).modelKwargs).toEqual({});
+  });
+
+  it("serializes reasoning_effort=none on the wire for Ollama Chat Completions", async () => {
+    let capturedBody: Record<string, unknown> | undefined;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      if (typeof init?.body === "string") {
+        capturedBody = JSON.parse(init.body) as Record<string, unknown>;
+      }
+      return new Response(
+        JSON.stringify({
+          id: "chatcmpl-test",
+          object: "chat.completion",
+          created: 1,
+          model: "qwen3.5:4b",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: "hi" },
+              finish_reason: "stop",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    try {
+      const model = createChatModel({
+        streaming: false,
+        llmOverride: {
+          provider: "ollama",
+          baseURL: "http://localhost:11434/v1",
+          model: "qwen3.5:4b",
+          thinkingEnabled: false,
+        },
+      });
+      await model.invoke("who are you");
+
+      expect(capturedBody?.model).toBe("qwen3.5:4b");
+      expect(capturedBody?.reasoning_effort).toBe("none");
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

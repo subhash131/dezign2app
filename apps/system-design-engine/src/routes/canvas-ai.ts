@@ -268,6 +268,8 @@ canvasAiRouter.post("/", async (req, res) => {
       };
       let sawStageBuilder = false;
       let editedLangGraphNodeId: string | null = null;
+      let suppressedReasoningChars = 0;
+      const suppressedReasoningNodes = new Set<string>();
 
       try {
         for await (const event of graphStream) {
@@ -289,14 +291,19 @@ canvasAiRouter.post("/", async (req, res) => {
           const reasoningOut = explicitReasoning + split.reasoning;
           const allowReasoningStream =
             resolvedLlmConfig.thinkingEnabled && nodeName !== "intentIdentifier";
-          if (reasoningOut && allowReasoningStream) {
-            res.write(
-              JSON.stringify({
-                type: "reasoning",
-                content: reasoningOut,
-                ...(nodeName ? { node: nodeName } : {}),
-              }) + "\n",
-            );
+          if (reasoningOut) {
+            if (allowReasoningStream) {
+              res.write(
+                JSON.stringify({
+                  type: "reasoning",
+                  content: reasoningOut,
+                  ...(nodeName ? { node: nodeName } : {}),
+                }) + "\n",
+              );
+            } else if (!resolvedLlmConfig.thinkingEnabled) {
+              suppressedReasoningChars += reasoningOut.length;
+              if (nodeName) suppressedReasoningNodes.add(nodeName);
+            }
           }
 
           if (nodeName && !STREAMING_TEXT_NODES.has(nodeName)) {
@@ -327,14 +334,19 @@ canvasAiRouter.post("/", async (req, res) => {
           if (leftover) {
             const allowReasoningStream =
               resolvedLlmConfig.thinkingEnabled && nodeName !== "intentIdentifier";
-            if (leftover.reasoning && allowReasoningStream) {
-              res.write(
-                JSON.stringify({
-                  type: "reasoning",
-                  content: leftover.reasoning,
-                  ...(nodeName ? { node: nodeName } : {}),
-                }) + "\n",
-              );
+            if (leftover.reasoning) {
+              if (allowReasoningStream) {
+                res.write(
+                  JSON.stringify({
+                    type: "reasoning",
+                    content: leftover.reasoning,
+                    ...(nodeName ? { node: nodeName } : {}),
+                  }) + "\n",
+                );
+              } else if (!resolvedLlmConfig.thinkingEnabled) {
+                suppressedReasoningChars += leftover.reasoning.length;
+                if (nodeName) suppressedReasoningNodes.add(nodeName);
+              }
             }
             if (
               leftover.text &&
@@ -409,6 +421,11 @@ canvasAiRouter.post("/", async (req, res) => {
         }
       }
       } finally {
+        if (suppressedReasoningChars > 0) {
+          console.warn(
+            `[canvas-ai] Model still emitted ${suppressedReasoningChars} reasoning chars while thinking=off (nodes=${Array.from(suppressedReasoningNodes).join(",") || "unknown"}, provider=${resolvedLlmConfig.provider}, model=${resolvedLlmConfig.model}, baseURL=${resolvedLlmConfig.baseURL ?? "default"})`,
+          );
+        }
         await usageCollector.flush();
       }
       return { sawStageBuilder, editedLangGraphNodeId };

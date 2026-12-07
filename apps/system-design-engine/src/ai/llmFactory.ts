@@ -379,7 +379,6 @@ export function resolveThinkingRequestOptions(
   modelName: string,
   thinkingEnabled: boolean,
 ): {
-  reasoning?: { effort: "low" };
   modelKwargs?: Record<string, unknown>;
 } {
   if (thinkingEnabled) return {};
@@ -409,10 +408,10 @@ export function resolveThinkingRequestOptions(
   }
   if (p === "groq") {
     if (/qwen3/.test(m)) return { modelKwargs: { reasoning_effort: "none" } };
-    if (/gpt-oss/.test(m)) return { reasoning: { effort: "low" } };
+    if (/gpt-oss/.test(m)) return { modelKwargs: { reasoning_effort: "low" } };
   }
   if (p === "openai" && (/^o[134](?:-|$)/.test(m) || /gpt-5/.test(m))) {
-    return { reasoning: { effort: "low" } };
+    return { modelKwargs: { reasoning_effort: "low" } };
   }
   if (p === "deepseek" && /reasoner/.test(m)) {
     return { modelKwargs: { thinking: { type: "disabled" } } };
@@ -427,14 +426,40 @@ export function resolveThinkingRequestOptions(
   return {};
 }
 
+function createDebugFetch(
+  inner?: typeof globalThis.fetch,
+): typeof globalThis.fetch {
+  return async (input, init) => {
+    if (typeof init?.body === "string") {
+      try {
+        const b = JSON.parse(init.body) as Record<string, unknown>;
+        console.log("[llm-req]", {
+          model: b.model,
+          reasoning_effort: b.reasoning_effort,
+          reasoning: b.reasoning,
+          think: b.think,
+          chat_template_kwargs: b.chat_template_kwargs,
+          thinking: b.thinking,
+        });
+      } catch {
+        // Ignore non-JSON request bodies
+      }
+    }
+    const fetchFn = inner ?? globalThis.fetch;
+    return fetchFn(input, init);
+  };
+}
+
 /**
  * Normalizes OpenAI-compatible SSE chunks where providers (such as Ollama or OpenRouter)
  * emit `delta.reasoning` instead of `delta.reasoning_content` so `@langchain/openai`
  * preserves reasoning tokens on `additional_kwargs.reasoning_content`.
  */
-function createReasoningNormalizingFetch(): typeof globalThis.fetch {
-  const baseFetch = globalThis.fetch;
+function createReasoningNormalizingFetch(
+  inner?: typeof globalThis.fetch,
+): typeof globalThis.fetch {
   return async (input, init) => {
+    const baseFetch = inner ?? globalThis.fetch;
     const response = await baseFetch(input, init);
     const contentType = response.headers.get("content-type") || "";
     if (!response.body || !contentType.includes("text/event-stream")) {
@@ -555,9 +580,12 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
   const modelName = resolveModelForRole(config, role, explicitModel);
   const streamUsage = explicitStreamUsage ?? config.streamUsage;
   const thinkingEnabled = explicitThinkingEnabled ?? config.thinkingEnabled;
+  const inferredBaseProvider = inferProviderFromBaseUrl(baseURL);
   const effectiveThinkingProvider =
-    config.provider === "custom" || config.provider === "local"
-      ? (inferProviderFromBaseUrl(baseURL) ?? config.provider)
+    inferredBaseProvider === "ollama" ||
+    config.provider === "custom" ||
+    config.provider === "local"
+      ? (inferredBaseProvider ?? config.provider)
       : config.provider;
   const thinkingOptions = resolveThinkingRequestOptions(
     effectiveThinkingProvider,
@@ -579,6 +607,11 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
       config.provider === "local" ||
       isLocalBaseUrl(baseURL);
 
+    const debugFetch = createDebugFetch();
+    const requestFetch = needsReasoningNormalization
+      ? createReasoningNormalizingFetch(debugFetch)
+      : debugFetch;
+
     return new ChatOpenAICompletions({
       apiKey,
       model: modelName,
@@ -586,20 +619,13 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
       maxTokens,
       streaming,
       streamUsage,
-      ...(thinkingOptions.reasoning ? { reasoning: thinkingOptions.reasoning } : {}),
       ...(thinkingOptions.modelKwargs
         ? { modelKwargs: thinkingOptions.modelKwargs }
         : {}),
-      ...(baseURL || needsReasoningNormalization
-        ? {
-          configuration: {
-            ...(baseURL ? { baseURL } : {}),
-            ...(needsReasoningNormalization
-              ? { fetch: createReasoningNormalizingFetch() }
-              : {}),
-          },
-        }
-        : {}),
+      configuration: {
+        ...(baseURL ? { baseURL } : {}),
+        fetch: requestFetch,
+      },
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
