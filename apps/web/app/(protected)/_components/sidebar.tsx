@@ -58,6 +58,7 @@ import {
 } from "@workspace/ui/components/dropdown-menu";
 import Link from "next/link";
 import { cn } from "@workspace/ui/lib/utils";
+import { BrandMark } from "@/components/brand-logo";
 
 type SidebarItem = {
   title: string;
@@ -221,8 +222,16 @@ const ProtectedSidebar = () => {
 
   return (
     <Sidebar className="group" collapsible="icon">
-      <SidebarHeader>
-        <p className="font-semibold text-xs text-muted-foreground px-2 text-nowrap">d2a</p>
+      <SidebarHeader className="px-2 py-2.5">
+        <Link
+          href="/projects"
+          className="flex items-center gap-2 rounded-md px-1 py-0.5 focus:outline-none"
+        >
+          <BrandMark size="sm" />
+          <span className="font-mono text-xs font-semibold tracking-tight text-foreground truncate group-data-[collapsible=icon]:hidden">
+            dezign2app
+          </span>
+        </Link>
       </SidebarHeader>
       <Separator />
       <SidebarContent>

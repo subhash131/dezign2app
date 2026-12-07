@@ -1,6 +1,11 @@
 Add-Type -AssemblyName System.Drawing
 
-$srcPath = Resolve-Path "$PSScriptRoot/../../web/app/favicon.ico"
+$pngSource = Join-Path $PSScriptRoot "../../web/public/icon.png"
+if (Test-Path $pngSource) {
+    $srcPath = Resolve-Path $pngSource
+} else {
+    $srcPath = Resolve-Path "$PSScriptRoot/../../web/app/favicon.ico"
+}
 $srcBmp = [System.Drawing.Bitmap]::FromFile($srcPath)
 Write-Host "Source Image: $($srcBmp.Width)x$($srcBmp.Height)"
 

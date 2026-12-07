@@ -7,6 +7,7 @@ const pngToIco = pngToIcoModule.default || pngToIcoModule;
 async function generate() {
   const buildDir = path.join(__dirname, "../build");
   const publicDir = path.join(__dirname, "../public");
+  const webIconPng = path.join(__dirname, "../../web/public/icon.png");
   const webFavicon = path.join(__dirname, "../../web/app/favicon.ico");
   const psScript = path.join(__dirname, "process-icon.ps1");
 
@@ -17,10 +18,11 @@ async function generate() {
     fs.mkdirSync(publicDir, { recursive: true });
   }
 
-  // 1. Process web favicon (which is a PNG) into a square 512x512 icon.png on Windows
-  if (process.platform === "win32" && fs.existsSync(webFavicon) && fs.existsSync(psScript)) {
+  // 1. Process web icon/favicon into a square 512x512 icon.png on Windows
+  const sourceAsset = fs.existsSync(webIconPng) ? webIconPng : webFavicon;
+  if (process.platform === "win32" && fs.existsSync(sourceAsset) && fs.existsSync(psScript)) {
     try {
-      console.log("Generating square icon.png from apps/web/app/favicon.ico...");
+      console.log(`Generating square icon.png from ${path.relative(path.join(__dirname, "../.."), sourceAsset)}...`);
       execSync(`powershell -ExecutionPolicy Bypass -File "${psScript}"`, {
         stdio: "inherit",
       });

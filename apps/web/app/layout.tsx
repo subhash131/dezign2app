@@ -100,6 +100,13 @@ export const metadata: Metadata = {
   alternates: {
     canonical: baseUrl,
   },
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/icon.png", type: "image/png", sizes: "512x512" },
+    ],
+    apple: [{ url: "/icon.png", sizes: "512x512", type: "image/png" }],
+  },
   openGraph: {
     type: "website",
     locale: "en_US",
@@ -126,7 +133,7 @@ const jsonLd = {
       "@id": `${baseUrl}/#organization`,
       name: "Dezign 2 App",
       url: baseUrl,
-      logo: `${baseUrl}/favicon.ico`,
+      logo: `${baseUrl}/icon.png`,
       description: "AI-Powered Software Engineering & System Design Platform.",
     },
     {
