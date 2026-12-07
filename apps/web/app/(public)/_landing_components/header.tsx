@@ -1,11 +1,10 @@
 "use client";
 
 import React from "react";
-import { HugeiconsIcon } from "@hugeicons/react";
-import { Blockchain04Icon } from "@hugeicons/core-free-icons";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Monitor, ArrowRight } from "lucide-react";
+import { BrandMark } from "@/components/brand-logo";
 
 const navLinks: { name: string; href: string; external?: boolean; badge?: string }[] = [
   { name: "Pricing", href: "/#pricing" },
@@ -32,9 +31,7 @@ export const Header: React.FC = () => {
       <div className="size-full max-w-6xl flex justify-between items-center">
         {/* Logo */}
         <Link href="/" className="flex gap-2.5 items-center group">
-          <div className="w-7 h-7 bg-white rounded-md flex items-center justify-center text-black">
-            <HugeiconsIcon icon={Blockchain04Icon} className="size-4" />
-          </div>
+          <BrandMark size="md" />
           <span className="text-sm font-semibold tracking-tight text-white font-mono">
             dezign2app
           </span>

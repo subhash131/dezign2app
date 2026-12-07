@@ -15,6 +15,7 @@ import {
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
 import { CheckCircle2, Laptop, ExternalLink, Copy, Check } from "lucide-react";
+import { BrandMark } from "@/components/brand-logo";
 
 export default function DesktopAuthSuccessPage() {
   const { data: session, isPending } = useSession();
@@ -94,8 +95,8 @@ export default function DesktopAuthSuccessPage() {
       <div className="flex min-h-screen items-center justify-center bg-background p-4 text-foreground">
         <Card className="w-full max-w-md border-border bg-card text-card-foreground shadow-lg">
           <CardHeader className="text-center pb-2">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary border border-primary/20">
-              <Laptop className="h-6 w-6 text-primary" />
+            <div className="mx-auto mb-3 flex justify-center">
+              <BrandMark size="lg" />
             </div>
             <div className="flex justify-center mb-1">
               <Badge variant="secondary" className="gap-1.5 py-0.5">

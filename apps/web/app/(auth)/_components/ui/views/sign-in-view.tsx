@@ -30,6 +30,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { log } from "@/lib/logger";
+import { BrandMark } from "@/components/brand-logo";
 
 export const SignInView = () => {
   const [mounted, setMounted] = useState(false);
@@ -493,12 +494,13 @@ export const SignInView = () => {
       <div className="flex w-full items-center justify-center p-4 min-h-[400px]">
         <Card className="w-full max-w-md border-border bg-card text-card-foreground shadow-2xl">
           <CardHeader className="text-center pb-4 pt-6">
-            <div className="mx-auto mb-2.5 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary border border-primary/20 shadow-sm">
-              <Laptop className="h-6 w-6" />
+            <div className="mx-auto mb-3 flex justify-center">
+              <BrandMark size="lg" />
             </div>
 
             <div className="flex justify-center mb-1">
-              <Badge variant="secondary" className="gap-1 px-2.5 py-0.5 text-xs font-normal">
+              <Badge variant="secondary" className="gap-1.5 px-2.5 py-0.5 text-xs font-normal">
+                <Laptop className="h-3 w-3" />
                 Desktop Workspace
               </Badge>
             </div>
@@ -580,6 +582,9 @@ export const SignInView = () => {
     <div className="flex w-full items-center justify-center p-4">
       <Card className="w-full max-w-md border-border bg-card text-card-foreground shadow-2xl">
         <CardHeader className="text-center pb-4">
+          <div className="mx-auto mb-2 flex justify-center">
+            <BrandMark size="lg" />
+          </div>
           <CardTitle className="text-2xl font-bold tracking-tight">
             Welcome back
           </CardTitle>
