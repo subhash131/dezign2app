@@ -94,6 +94,9 @@ export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   if (state.directCanvasEdit) return "__end__";
 
   const status = state.implementationPlan?.status;
+  if (status === "schema_approved" && state.activeBuilder === "backendBuilder") {
+    return "clientStateBuilder";
+  }
   if (
     status === "approved" ||
     status === "schema_approved" ||
@@ -107,6 +110,11 @@ export const shouldContinue = (state: typeof GraphAnnotation.State) => {
 export const shouldContinueFrontend = (state: typeof GraphAnnotation.State) => {
   if (hasMessageToolCalls(state)) return "tools";
   return "backendBuilder";
+};
+
+export const shouldContinueClientState = (state: typeof GraphAnnotation.State) => {
+  if (hasMessageToolCalls(state)) return "tools";
+  return "reflectAgent";
 };
 
 function getLatestToolBatchCallNames(
@@ -133,11 +141,10 @@ export const afterTools = (state: typeof GraphAnnotation.State) => {
     const createdPages =
       latestTools.includes("design_web_app_and_pages") ||
       latestTools.includes("upsert_web_page");
-    const populatedSections = latestTools.includes("upsert_web_page_section");
     if (
       (state.frontendToolTurns ?? 0) < 2 &&
-      createdPages &&
-      !populatedSections
+      latestTools.length > 0 &&
+      !createdPages
     ) {
       return "frontendAuthBuilder";
     }
@@ -156,6 +163,14 @@ export const afterTools = (state: typeof GraphAnnotation.State) => {
         (createdEndpoints && !createdRefs))
     ) {
       return "backendBuilder";
+    }
+    return "clientStateBuilder";
+  }
+
+  if (state.activeBuilder === "clientStateBuilder") {
+    const populatedSections = latestTools.includes("upsert_web_page_section");
+    if ((state.clientStateToolTurns ?? 0) < 2 && !populatedSections) {
+      return "clientStateBuilder";
     }
     return "reflectAgent";
   }

@@ -62,9 +62,26 @@ export const FRONTEND_AND_AUTH_TOOLS = [
   upsertWebPageTool,
   upsertWebPageSectionTool,
   upsertPageRefTool,
+  upsertTypesNodeTool,
   upsertStateStoreTool,
   upsertBrowserStorageTool,
   upsertCustomHookTool,
+];
+
+export const CLIENT_STATE_TYPES_TOOLS = [
+  inspectCanvasGraphTool,
+  upsertTypesNodeTool,
+  upsertStateStoreTool,
+  upsertBrowserStorageTool,
+  upsertCustomHookTool,
+];
+
+export const FRONTEND_SECTIONS_TOOLS = [
+  inspectCanvasGraphTool,
+  upsertWebPageSectionTool,
+  upsertPageRefTool,
+  upsertStateStoreTool,
+  upsertTypesNodeTool,
 ];
 
 export const BACKEND_AND_INFRA_TOOLS = [

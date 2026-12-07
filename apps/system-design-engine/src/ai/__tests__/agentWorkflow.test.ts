@@ -55,6 +55,7 @@ import {
   routeAfterIntent,
   routeAfterVerify,
   shouldContinue,
+  shouldContinueClientState,
   shouldContinueFrontend,
   shouldContinueReflect,
 } from "../agent/router";
@@ -82,6 +83,7 @@ function makeTestState(
     activeBuilder: "",
     frontendToolTurns: 0,
     backendToolTurns: 0,
+    clientStateToolTurns: 0,
     verifyRetries: 0,
     verificationResult: {
       passed: false,
@@ -610,7 +612,15 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       }),
     ).toBe("backendBuilder");
     expect(afterTools({ ...stage2State, activeBuilder: "frontendAuthBuilder" })).toBe("backendBuilder");
-    expect(afterTools({ ...stage2State, activeBuilder: "backendBuilder" })).toBe("reflectAgent");
+    expect(afterTools({ ...stage2State, activeBuilder: "backendBuilder" })).toBe("clientStateBuilder");
+    expect(afterTools({ ...stage2State, activeBuilder: "clientStateBuilder" })).toBe("clientStateBuilder");
+    expect(
+      shouldContinueClientState({
+        ...stage2State,
+        activeBuilder: "clientStateBuilder",
+        messages: [new AIMessage("Client state & sections done")],
+      }),
+    ).toBe("reflectAgent");
     expect(
       routeAfterIntent({
         ...stage2State,
@@ -1014,8 +1024,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(stage2Verify).toContain("not just `/health`");
   });
 
-  it("loops frontendAuthBuilder for page sections and backendBuilder across service->endpoint->db_ref without starving reflectAgent", async () => {
-    // 1. frontendAuthBuilder loops once after design_web_app_and_pages to populate upsert_web_page_section
+  it("chains frontendAuthBuilder -> backendBuilder -> clientStateBuilder [Types/StateStores -> WebPage Sections] without starving reflectAgent", async () => {
+    // 1. frontendAuthBuilder transitions to backendBuilder once WebApp/Pages are created
     const afterWebAppCreate = afterTools(
       makeTestState({
         activeBuilder: "frontendAuthBuilder",
@@ -1030,25 +1040,9 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         ],
       }),
     );
-    expect(afterWebAppCreate).toBe("frontendAuthBuilder");
+    expect(afterWebAppCreate).toBe("backendBuilder");
 
-    const afterSectionsPopulated = afterTools(
-      makeTestState({
-        activeBuilder: "frontendAuthBuilder",
-        frontendToolTurns: 2,
-        messages: [
-          new HumanMessage("Execute Stage 2"),
-          new AIMessage({
-            content: "",
-            tool_calls: [{ id: "c2", name: "upsert_web_page_section", args: {} }],
-          }),
-          new ToolMessage({ content: '{"ok":true}', tool_call_id: "c2" }),
-        ],
-      }),
-    );
-    expect(afterSectionsPopulated).toBe("backendBuilder");
-
-    // 2. backendBuilder loops across upsert_service -> upsert_service_endpoint -> upsert_db_ref
+    // 2. backendBuilder loops across upsert_service -> upsert_service_endpoint -> upsert_db_ref, then transitions to clientStateBuilder
     const afterServiceCreate = afterTools(
       makeTestState({
         activeBuilder: "backendBuilder",
@@ -1095,7 +1089,76 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         ],
       }),
     );
-    expect(afterRefsCreate).toBe("reflectAgent");
+    expect(afterRefsCreate).toBe("clientStateBuilder");
+
+    // 3. clientStateBuilder runs Pass 0 (Types & StateStores) then Pass 1 (WebPage Sections), then reflects
+    const afterClientStatePass0 = afterTools(
+      makeTestState({
+        activeBuilder: "clientStateBuilder",
+        clientStateToolTurns: 1,
+        messages: [
+          new HumanMessage("Execute Stage 2"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "cs1", name: "upsert_state_store", args: {} }],
+          }),
+          new ToolMessage({ content: '{"ok":true}', tool_call_id: "cs1" }),
+        ],
+      }),
+    );
+    expect(afterClientStatePass0).toBe("clientStateBuilder");
+
+    const afterClientSectionsPass1 = afterTools(
+      makeTestState({
+        activeBuilder: "clientStateBuilder",
+        clientStateToolTurns: 2,
+        messages: [
+          new HumanMessage("Execute Stage 2"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "cs2", name: "upsert_web_page_section", args: {} }],
+          }),
+          new ToolMessage({ content: '{"ok":true}', tool_call_id: "cs2" }),
+        ],
+      }),
+    );
+    expect(afterClientSectionsPass1).toBe("reflectAgent");
+
+    // Verify clientStateBuilder Pass 0 binds upsert_types_node + upsert_state_store before upsert_web_page_section
+    const passPrompts: string[] = [];
+    const passToolNames: string[][] = [];
+    const clientPassLlm = createStubChatModel();
+    vi.spyOn(clientPassLlm, "bindTools").mockImplementation((tools) => {
+      passToolNames.push((tools as Array<{ name: string }>).map((t) => t.name));
+      return clientPassLlm;
+    });
+    vi.spyOn(clientPassLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      passPrompts.push(String(msgs[0]?.content ?? ""));
+      return new AIMessageChunk({ content: "Done." });
+    });
+    const clientNodes = createAgentNodes(clientPassLlm);
+    await clientNodes.clientStateBuilder(
+      makeTestState({
+        implementationPlan: { content: "## GraphView", status: "schema_approved" },
+        clientStateToolTurns: 0,
+      }),
+      {},
+    );
+    expect(passToolNames[0]).toContain("upsert_types_node");
+    expect(passToolNames[0]).toContain("upsert_state_store");
+    expect(passToolNames[0]).not.toContain("upsert_web_page_section");
+    expect(passPrompts[0]).toContain("CLIENT STATE & TYPES GUIDE");
+
+    await clientNodes.clientStateBuilder(
+      makeTestState({
+        implementationPlan: { content: "## GraphView", status: "schema_approved" },
+        clientStateToolTurns: 1,
+      }),
+      {},
+    );
+    expect(passToolNames[1]).toContain("upsert_web_page_section");
+    expect(passPrompts[1]).toContain("WebPage & Layout Sections, Rendering & Actions");
 
     // 3. reflectAgent still gets tool-calling turns even after frontendToolTurns + backendToolTurns >= 3
     let bindToolsCalled = false;
@@ -1354,6 +1417,9 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(reqPrompt).toContain("Existing Live Canvas State (CURRENT CODEBASE STATE");
     expect(reqPrompt).toContain("svc_orders");
     expect(reqPrompt).toContain("route=/orders");
+    expect(reqPrompt).toContain("NEVER use markdown tables");
+    expect(reqPrompt).toContain("<!-- DISCOVERY_DRAFT -->");
+    expect(reqPrompt).toContain("private (logged in):");
 
     const syncRes = await reqNodes.syncRequirements(mergedState, {});
     const syncPrompt = invokedPrompts[2] ?? "";
@@ -3434,5 +3500,65 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     });
     const explicitDesignUpdate = await fallbackNodes.intentIdentifier(explicitDesignState, {});
     expect(routeAfterIntent({ ...explicitDesignState, ...explicitDesignUpdate })).toBe("planAgent");
+  });
+
+  it("stays in requirementsAgent when editing/clarifying open Discovery Card in chat even on populated canvas", async () => {
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          intent: "EDIT_SYSTEM",
+          affectsRequirements: true,
+          readyForRequirementsSync: true,
+          planDecision: "not_applicable",
+        }),
+      }),
+    );
+
+    const nodes = createAgentNodes(mockLlm);
+    const existingCanvasContext = [
+      "### EXISTING CANVAS NODES (10)",
+      "- **Main API** [id: `svc_api`, type: `serviceNode`]",
+      "- **Web App** [id: `webapp_1`, type: `webApp`]",
+    ].join("\n");
+
+    const openDiscoveryMessages = [
+      new HumanMessage("bro help us build a simple ai agent... i think we need a /chat/[id] page which is missing in req"),
+      new AIMessage(
+        "<!-- DISCOVERY_CARD -->\nWhat should /chat/[id] do?\n<!-- DISCOVERY_DRAFT -->\nPages:\n  private (logged in):\n    - /chat (Chat)\n      - New chat\n<!-- /DISCOVERY_DRAFT -->",
+      ),
+      new HumanMessage(
+        "bro /chat is for blank/new chats /chat/:id is for chat history of that session... hope you are aware of chatGPT claude",
+      ),
+    ];
+
+    const state = makeTestState({
+      canvasStateContext: existingCanvasContext,
+      messages: openDiscoveryMessages,
+      requirements: {
+        functional: ["[Page /chat | Chat | private] Chat workspace"],
+        nonFunctional: ["Protected / Hybrid", "BetterAuth: Email/Password"],
+        assumptions: [],
+        status: "pending",
+      },
+      implementationPlan: { content: "", status: "none" },
+    });
+
+    const update = await nodes.intentIdentifier(state, {});
+    expect(update.directCanvasEdit).toBe(false);
+    expect(update.readyForRequirementsSync).toBe(false);
+    expect(routeAfterIntent({ ...state, ...update })).toBe("requirementsAgent");
+
+    // Explicit "confirm requirements" still proceeds to syncRequirements -> planAgent
+    const confirmState = {
+      ...state,
+      messages: [
+        ...openDiscoveryMessages.slice(0, 2),
+        new HumanMessage("confirm requirements"),
+      ],
+    };
+    const confirmUpdate = await nodes.intentIdentifier(confirmState, {});
+    expect(confirmUpdate.readyForRequirementsSync).toBe(true);
+    expect(routeAfterIntent({ ...confirmState, ...confirmUpdate })).toBe("syncRequirements");
   });
 });

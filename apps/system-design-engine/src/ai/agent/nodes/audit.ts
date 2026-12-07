@@ -341,6 +341,146 @@ export function auditCanvasInvariants(
     }
   }
 
+  // 8. Check duplicate state_store names (`DUP STORE` in StateStoreNode)
+  const storesByName = new Map<string, string[]>();
+  for (const n of nodes) {
+    if (n.type !== "state_store") continue;
+    const rawName = String(n.data?.storeName || n.data?.label || "").trim();
+    const key = rawName.toLowerCase();
+    if (!key) continue;
+    const ids = storesByName.get(key) ?? [];
+    ids.push(n.id);
+    storesByName.set(key, ids);
+  }
+  for (const [storeKey, ids] of storesByName) {
+    if (ids.length > 1) {
+      warnings.push(
+        `Duplicate \`state_store\` name "${storeKey}" found across nodes (${ids.join(", ")}); reuse the existing store \`nodeId\` instead of creating duplicate stores.`,
+      );
+    }
+  }
+
+  // 9. Validate non-primitive StateStore / WebPage section state types against TypesNode & Entities,
+  // and verify store-targeted `state_mutation` steps point to existing stores/fields.
+  const PRIMITIVE_OR_BUILTIN_STATE_TYPES = new Set([
+    "string",
+    "number",
+    "boolean",
+    "unknown",
+    "any",
+    "void",
+    "null",
+    "undefined",
+    "never",
+    "date",
+    "object",
+    "array",
+    "json",
+    "navitem",
+    "chatmessage",
+  ]);
+  const knownTypeNames = new Set<string>();
+  const knownTypeIds = new Set<string>();
+  for (const n of nodes) {
+    if (n.type === "types" && Array.isArray(n.data?.types)) {
+      for (const t of n.data.types as Array<{ id?: string; name?: string }>) {
+        if (typeof t.id === "string" && t.id) knownTypeIds.add(t.id);
+        if (typeof t.name === "string" && t.name.trim()) {
+          knownTypeNames.add(t.name.trim().toLowerCase());
+        }
+      }
+    } else if (n.type === "entity" || n.type === "redis_schema" || n.type === "redis-cache") {
+      knownTypeIds.add(`type-entity-${n.id}`);
+      const lbl = String(n.data?.label || "").trim().toLowerCase();
+      const tbl = String(n.data?.tableName || "").trim().toLowerCase();
+      if (lbl) knownTypeNames.add(lbl);
+      if (tbl) {
+        knownTypeNames.add(tbl);
+        if (tbl.endsWith("s") && tbl.length > 3) knownTypeNames.add(tbl.slice(0, -1));
+      }
+    }
+  }
+  const hasAnyTypedContractRegistry =
+    knownTypeNames.size > 0 || knownTypeIds.size > 0;
+  const isResolvableStateType = (rawType: unknown, customTypeId: unknown): boolean => {
+    if (typeof customTypeId === "string" && knownTypeIds.has(customTypeId)) return true;
+    if (typeof rawType !== "string" || !rawType.trim()) return true;
+    const base = rawType.trim().replace(/\[\]$/, "").trim();
+    const lower = base.toLowerCase();
+    if (
+      PRIMITIVE_OR_BUILTIN_STATE_TYPES.has(lower) ||
+      /^record<|[\s|&{}<>()=>]/.test(base)
+    ) {
+      return true;
+    }
+    return !hasAnyTypedContractRegistry || knownTypeNames.has(lower);
+  };
+
+  for (const n of nodes) {
+    if (n.type === "state_store" && Array.isArray(n.data?.fields)) {
+      for (const f of n.data.fields as Array<{
+        name?: string;
+        type?: string;
+        customTypeId?: string;
+      }>) {
+        if (!isResolvableStateType(f.type, f.customTypeId)) {
+          warnings.push(
+            `StateStore "${n.id}" field "${f.name || "unnamed"}" uses non-primitive type "${f.type}" that is missing from \`TypesNode\` / SchemaView entities; define it via \`upsert_types_node\` or reference an existing entity type.`,
+          );
+        }
+      }
+    }
+    if (n.type === "webPage" && Array.isArray(n.data?.sections)) {
+      for (const sec of n.data.sections as Array<{
+        id?: string;
+        name?: string;
+        stateObjects?: Array<{ name?: string; type?: string; customTypeId?: string }>;
+        actions?: Array<{
+          name?: string;
+          actionSteps?: Array<{
+            type?: string;
+            stateTargetKind?: string;
+            stateStoreNodeId?: string;
+            stateKey?: string;
+          }>;
+        }>;
+      }>) {
+        for (const st of sec.stateObjects || []) {
+          if (!isResolvableStateType(st.type, st.customTypeId)) {
+            warnings.push(
+              `WebPage "${n.id}" section "${sec.name || sec.id}" state "${st.name || "unnamed"}" uses non-primitive type "${st.type}" not found in \`TypesNode\` or SchemaView entities; define it via \`upsert_types_node\`.`,
+            );
+          }
+        }
+        for (const act of sec.actions || []) {
+          for (const step of act.actionSteps || []) {
+            if (step.type !== "state_mutation") continue;
+            if (step.stateTargetKind === "store" || step.stateStoreNodeId) {
+              const store = step.stateStoreNodeId
+                ? nodes.find((sn) => sn.id === step.stateStoreNodeId && sn.type === "state_store")
+                : undefined;
+              if (!store) {
+                warnings.push(
+                  `WebPage "${n.id}" action "${act.name || "action"}" has a \`state_mutation\` referencing missing \`stateStoreNodeId\` "${step.stateStoreNodeId || ""}".`,
+                );
+              } else if (
+                step.stateKey &&
+                Array.isArray(store.data?.fields) &&
+                !(store.data.fields as Array<{ name?: string }>).some(
+                  (f) => String(f.name || "").trim() === String(step.stateKey).trim(),
+                )
+              ) {
+                warnings.push(
+                  `WebPage "${n.id}" action "${act.name || "action"}" mutates missing key "${step.stateKey}" on \`state_store\` "${store.id}".`,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   return warnings;
 }
 

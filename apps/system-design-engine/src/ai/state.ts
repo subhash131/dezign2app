@@ -76,6 +76,10 @@ export const GraphAnnotation = Annotation.Root({
     reducer: (x, y) => x + y,
     default: () => 0,
   }),
+  clientStateToolTurns: Annotation<number>({
+    reducer: (x, y) => x + y,
+    default: () => 0,
+  }),
   verifyRetries: Annotation<number>({
     reducer: (x, y) => x + y,
     default: () => 0,

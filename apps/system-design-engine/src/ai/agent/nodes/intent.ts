@@ -241,6 +241,17 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       /\b(use defaults|use sensible defaults|you decide|default setup|just build|skip questions)\b/i.test(
         userText,
       );
+    const hasExplicitRequirementsConfirmCommand =
+      isConfirmedCardSubmission ||
+      hasExplicitDefaultsCommand ||
+      isConfirmAndGenerateTrigger ||
+      isDesignPlanFromConfirmedReq ||
+      /^(?:approve|approved|confirm(?:ed)?|looks\s+good|lgtm|proceed|go\s+ahead|lock\s+(?:it|in|reqs?|specs?|requirements?)|finalize|generate\s+(?:design|plan))\b/i.test(
+        firstLine,
+      ) ||
+      /\b(?:confirm\s+(?:the\s+)?(?:reqs?|specs?|requirements?)|finalize\s+(?:the\s+)?(?:reqs?|specs?|requirements?)|proceed\s+to\s+(?:the\s+)?design|generate\s+(?:the\s+)?(?:design|architecture))\b/i.test(
+        userText,
+      );
     const isRequirementsUpdateRequest =
       !isUiDesignTrigger &&
       !isConfirmAndGenerateTrigger &&
@@ -254,12 +265,10 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       REQUIREMENTS_EDIT_REQUEST_RE.test(userText);
     const isActiveDiscoveryDiscussion =
       existing.status !== "confirmed" &&
-      isCanvasEmpty &&
       hasActiveDiscoveryInMessages(state.messages) &&
       !isWebPageClarificationReply &&
       !isComponentConflictReply &&
-      !isConfirmedCardSubmission &&
-      !hasExplicitDefaultsCommand;
+      !hasExplicitRequirementsConfirmCommand;
     const isActiveDesignSpecDiscussion =
       existing.status === "confirmed" &&
       plan.status === "proposed" &&
@@ -387,9 +396,6 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       }
     }
 
-    const hasPriorAssistantQuestions = state.messages.some(
-      (m) => m.type === "ai" && typeof m.content === "string" && m.content.includes("?"),
-    );
     const isPostDesignCanvasEdit =
       intent === "EDIT_SYSTEM" &&
       !affectsRequirements &&
@@ -464,16 +470,9 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     } else if (
       existing.status !== "confirmed" &&
       readyForRequirementsSync &&
-      !hasPriorAssistantQuestions &&
-      !hasExplicitDefaultsCommand
+      !hasExplicitRequirementsConfirmCommand
     ) {
-      const mentionsSecurityAndPages =
-        /\b(public|unsecured|protected|private|login|auth|better\s*auth|rbac|org)\b/i.test(
-          userText,
-        ) && userText.length > 60;
-      if (!mentionsSecurityAndPages) {
-        readyForRequirementsSync = false;
-      }
+      readyForRequirementsSync = false;
     }
 
     const update: Partial<typeof GraphAnnotation.State> = {

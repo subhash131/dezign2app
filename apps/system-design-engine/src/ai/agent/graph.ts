@@ -7,6 +7,7 @@ import {
 import {
   routeAfterIntent,
   shouldContinue,
+  shouldContinueClientState,
   shouldContinueFrontend,
   afterTools,
   shouldContinueReflect,
@@ -32,6 +33,7 @@ export function createGraph() {
     .addNode("schemaBuilder", agentNodes.schemaBuilder)
     .addNode("frontendAuthBuilder", agentNodes.frontendAuthBuilder)
     .addNode("backendBuilder", agentNodes.backendBuilder)
+    .addNode("clientStateBuilder", agentNodes.clientStateBuilder)
     .addNode("wiringBuilder", agentNodes.wiringBuilder)
     .addNode("canvasAgent", agentNodes.canvasAgent)
     .addNode("tools", agentNodes.customToolNode)
@@ -52,6 +54,7 @@ export function createGraph() {
     .addConditionalEdges("schemaBuilder", shouldContinue)
     .addConditionalEdges("frontendAuthBuilder", shouldContinueFrontend)
     .addConditionalEdges("backendBuilder", shouldContinue)
+    .addConditionalEdges("clientStateBuilder", shouldContinueClientState)
     .addConditionalEdges("wiringBuilder", shouldContinue)
     .addConditionalEdges("canvasAgent", shouldContinue)
     .addConditionalEdges("tools", afterTools)

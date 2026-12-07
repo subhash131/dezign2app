@@ -539,8 +539,14 @@ export function resolveConnectionSideEffects({
   ) {
     const fieldId = effSourceHandle.replace("store-field-out-", "");
     const storeFields =
-      (sourceNode.data?.fields as Array<{ id: string; name: string; type: string; isArray?: boolean }> | undefined) ||
-      [];
+      (sourceNode.data?.fields as Array<{
+        id: string;
+        name: string;
+        type: string;
+        isArray?: boolean;
+        customTypeId?: string;
+        customTypeGroupId?: string;
+      }> | undefined) || [];
     const matchedField = storeFields.find((f) => f.id === fieldId);
     const sections =
       (targetNode.data?.sections as Array<{
@@ -552,6 +558,13 @@ export function resolveConnectionSideEffects({
     const suffix = effTargetHandle.replace("section-state-in-", "");
     const matchedSection = sections.find((s) => suffix.startsWith(`${s.id}-`)) || sections[0];
     if (matchedSection && matchedField) {
+      const storeName =
+        (sourceNode.data?.storeName as string | undefined) ||
+        (sourceNode.data?.label as string | undefined);
+      edgeData.isStateSubscription = true;
+      if (storeName) edgeData.storeName = storeName;
+      edgeData.fieldName = matchedField.name;
+
       const stateObjId = suffix.startsWith(`${matchedSection.id}-`)
         ? suffix.slice(matchedSection.id.length + 1)
         : generateCanvasId("st");
@@ -568,14 +581,80 @@ export function resolveConnectionSideEffects({
                     name: matchedField.name,
                     type: matchedField.type,
                     isArray: matchedField.isArray ?? matchedField.type.endsWith("[]"),
+                    storeId: sourceNode.id,
                     storeNodeId: sourceNode.id,
-                    storeName: (sourceNode.data?.storeName as string | undefined) || sourceNode.data?.label,
+                    storeName,
+                    fieldId: matchedField.id,
                     storeFieldId: matchedField.id,
+                    ...(matchedField.customTypeId
+                      ? { customTypeId: matchedField.customTypeId }
+                      : {}),
+                    ...(matchedField.customTypeGroupId
+                      ? { customTypeGroupId: matchedField.customTypeGroupId }
+                      : {}),
                   },
                 ],
               }
             : sec,
         );
+        nodePatches.push({
+          nodeId: targetNode.id,
+          dataPatch: { sections: updatedSections },
+        });
+      }
+    }
+  }
+
+  // 4B. TypesNode item (`type-out-*`) -> StateStore field or WebPage section stateObject
+  if (sType === "types" && effSourceHandle?.startsWith("type-out-")) {
+    const typeId = effSourceHandle.replace(/^type-out-/, "");
+    const typesList =
+      (sourceNode.data?.types as Array<{ id: string; name: string }> | undefined) || [];
+    const matchedType = typesList.find((t) => t.id === typeId);
+    if (matchedType) {
+      edgeData.baseTypeName = matchedType.name;
+      if (tType === "state_store" && effTargetHandle?.startsWith("store-field-in-")) {
+        const fieldId = effTargetHandle.replace("store-field-in-", "");
+        const fields =
+          (targetNode.data?.fields as Array<Record<string, unknown>> | undefined) || [];
+        const updatedFields = fields.map((f) => {
+          if (f.id !== fieldId) return f;
+          const isArray = Boolean(
+            f.isArray || (typeof f.type === "string" && f.type.endsWith("[]")),
+          );
+          return {
+            ...f,
+            type: isArray ? `${matchedType.name}[]` : matchedType.name,
+            isArray,
+            customTypeId: matchedType.id,
+          };
+        });
+        nodePatches.push({
+          nodeId: targetNode.id,
+          dataPatch: { fields: updatedFields },
+        });
+      } else if (tType === "webPage" && effTargetHandle?.startsWith("section-state-in-")) {
+        const sections =
+          (targetNode.data?.sections as Array<{
+            id: string;
+            stateObjects?: Array<Record<string, unknown>>;
+            [key: string]: unknown;
+          }> | undefined) || [];
+        const updatedSections = sections.map((sec) => ({
+          ...sec,
+          stateObjects: (sec.stateObjects || []).map((st) => {
+            if (effTargetHandle !== `section-state-in-${sec.id}-${st.id}`) return st;
+            const isArray = Boolean(
+              st.isArray || (typeof st.type === "string" && st.type.endsWith("[]")),
+            );
+            return {
+              ...st,
+              type: isArray ? `${matchedType.name}[]` : matchedType.name,
+              isArray,
+              customTypeId: matchedType.id,
+            };
+          }),
+        }));
         nodePatches.push({
           nodeId: targetNode.id,
           dataPatch: { sections: updatedSections },

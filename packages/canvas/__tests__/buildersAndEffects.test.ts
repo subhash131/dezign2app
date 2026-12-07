@@ -48,6 +48,7 @@ import {
   getPaymentsWebhookOutHandle,
   getResendWebhookInputFields,
   getSectionStateInHandle,
+  getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
   getWebPageActionOutHandle,
   getWebAppZoneHandleId,
@@ -295,9 +296,51 @@ describe("@workspace/canvas builders & effects", () => {
     expect(storeToPage.nodePatches).toHaveLength(1);
     const patchedSections = storeToPage.nodePatches[0]!.dataPatch.sections as Array<{
       id: string;
-      stateObjects: Array<{ id: string }>;
+      stateObjects: Array<{ id: string; storeId?: string; fieldId?: string }>;
     }>;
     expect(patchedSections[0]!.stateObjects[0]!.id).toBe("st-orders");
+    expect(patchedSections[0]!.stateObjects[0]!.storeId).toBe("store-1");
+    expect(patchedSections[0]!.stateObjects[0]!.fieldId).toBe("f-orders");
+
+    // TypesNode item -> StateStore field and WebPage section stateObject
+    const typesNode = {
+      id: "types-1",
+      type: "types",
+      data: {
+        types: [{ id: "type-order", name: "OrderDTO", kind: "interface", fields: [] }],
+      },
+    };
+    const typeToStore = resolveConnectionSideEffects({
+      nodes: [typesNode, store],
+      edges: [],
+      sourceNode: typesNode,
+      targetNode: store,
+      sourceHandle: "type-out-type-order",
+      targetHandle: getStateStoreFieldInHandle("f-orders"),
+    });
+    expect(typeToStore.valid).toBe(true);
+    const patchedStoreFields = typeToStore.nodePatches[0]!.dataPatch.fields as Array<{
+      id: string;
+      type: string;
+      customTypeId?: string;
+    }>;
+    expect(patchedStoreFields[0]?.type).toBe("OrderDTO[]");
+    expect(patchedStoreFields[0]?.customTypeId).toBe("type-order");
+
+    const typeToPage = resolveConnectionSideEffects({
+      nodes: [typesNode, { ...page, data: { ...page.data, sections: patchedSections } }],
+      edges: [],
+      sourceNode: typesNode,
+      targetNode: { ...page, data: { ...page.data, sections: patchedSections } },
+      sourceHandle: "type-out-type-order",
+      targetHandle: getSectionStateInHandle("sec-1", "st-orders"),
+    });
+    expect(typeToPage.valid).toBe(true);
+    const typedPageSections = typeToPage.nodePatches[0]!.dataPatch.sections as Array<{
+      stateObjects: Array<{ type: string; customTypeId?: string }>;
+    }>;
+    expect(typedPageSections[0]!.stateObjects[0]!.type).toBe("OrderDTO[]");
+    expect(typedPageSections[0]!.stateObjects[0]!.customTypeId).toBe("type-order");
 
     const healed = findAndRemoveOrphanedGraphEdges({
       nodes: [store, { ...page, data: { ...page.data, sections: patchedSections } }],

@@ -41,10 +41,9 @@ Do NOT automatically return CREATE_SYSTEM unless the user EXPLICITLY asks to gen
       : !hasPriorAssistantTurns
         ? `This is the FIRST message in a brand-new chat (the assistant has not asked discovery questions or proposed a plan in this chat yet). If the user is asking to design or build an app/system (e.g. "help me build a simple chat app"), set "intent": "CREATE_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable". If they are asking to directly add/modify/remove/connect a specific canvas component (e.g. a server/service, endpoint, table, cache, or edge), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".`
         : existing.status !== "confirmed"
-          ? `The assistant is currently gathering requirements and may have just asked clarifying
-questions. Determine "readyForRequirementsSync": true if the user's latest message
-sufficiently answers those questions, or explicitly says to proceed / use assumptions.
-Otherwise false.`
+          ? `The assistant is currently gathering or refining requirements in Discovery. The UI already provides a "Confirm & Generate Design" button, so users will chat to discuss or edit requirements before confirming.
+Set "readyForRequirementsSync": true ONLY if the user explicitly confirms the specs or asks to proceed/use defaults (e.g. "confirm requirements", "looks good, proceed to design", "use defaults", "skip questions").
+If the user provides route/feature clarifications, corrections, or edits (e.g. clarifying what /chat vs /chat/:id should do), set "readyForRequirementsSync": false and "affectsRequirements": true so the Discovery Draft gets updated instead of jumping to Design.`
           : plan.status === "proposed" ||
               plan.status === "schema_built" ||
               plan.status === "nodes_built"

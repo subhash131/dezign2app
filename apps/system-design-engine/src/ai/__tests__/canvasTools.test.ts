@@ -126,6 +126,8 @@ import {
   patchNodeDataTool,
   selectToolsForPlanStatus,
   upsertAuthNodeTool,
+  upsertBrowserStorageTool,
+  upsertCustomHookTool,
   upsertDatabaseAndEntityTool,
   upsertDbRefTool,
   upsertEmailNodeTool,
@@ -137,6 +139,7 @@ import {
   upsertServiceTool,
   upsertStateStoreTool,
   upsertTransformerTool,
+  upsertTypesNodeTool,
   upsertWebAppTool,
   upsertWebPageSectionTool,
   upsertWebPageTool,
@@ -2441,5 +2444,278 @@ describe("system-design-engine modern canvas AI tools", () => {
       updatedData?.sections?.[0]?.componentBindings as Array<Record<string, unknown>>
     ) || [];
     expect(updatedBindings[0]?.componentType).toBe("sidebar");
+  });
+
+  it("reuses existing state_store, browser_storage, and hook nodes by name and preserves field IDs and audit invariants", async () => {
+    // 1. Create useAppStore with initial fields
+    const firstStore = parseToolResult(
+      await upsertStateStoreTool.invoke(
+        {
+          storeName: "useAppStore",
+          fields: [
+            { name: "auth", type: "object" },
+            { name: "ui", type: "object" },
+            { name: "chat", type: "object" },
+          ],
+          actions: [
+            { name: "setAuth", targetFieldName: "auth", actionType: "set" },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(firstStore.ok).toBe(true);
+    const storeId = String(firstStore.nodeId);
+    const firstAuthFieldId = (
+      firstStore.fields as Array<{ id: string; name: string }>
+    ).find((f) => f.name === "auth")!.id;
+
+    // 2. Calling upsert_state_store again WITHOUT nodeId and with case variant updates same store
+    const secondStore = parseToolResult(
+      await upsertStateStoreTool.invoke(
+        {
+          storeName: "useappstore",
+          fields: [
+            { name: "auth", type: "object" },
+            { name: "admin", type: "object" },
+          ],
+          actions: [
+            { name: "setAdmin", targetFieldName: "admin", actionType: "set" },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(secondStore.ok).toBe(true);
+    expect(secondStore.nodeId).toBe(storeId);
+    expect(
+      Array.from(mockStore.nodes.values()).filter((n) => n.type === "state_store"),
+    ).toHaveLength(1);
+    const updatedFields = secondStore.fields as Array<{ id: string; name: string }>;
+    expect(updatedFields.map((f) => f.name)).toEqual(["auth", "admin", "ui", "chat"]);
+    expect(updatedFields.find((f) => f.name === "auth")?.id).toBe(firstAuthFieldId);
+
+    // 3. Browser storage and custom hook also deduplicate by name when nodeId is omitted
+    const storage1 = parseToolResult(
+      await upsertBrowserStorageTool.invoke(
+        {
+          storageName: "appLocalStorage",
+          storageEngine: "localStorage",
+          keys: [{ name: "theme", type: "string" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const storage2 = parseToolResult(
+      await upsertBrowserStorageTool.invoke(
+        {
+          storageName: "appLocalStorage",
+          storageEngine: "localStorage",
+          keys: [{ name: "sidebarOpen", type: "boolean" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(storage2.nodeId).toBe(storage1.nodeId);
+    expect((storage2.keys as Array<{ name: string }>).map((k) => k.name)).toEqual([
+      "sidebarOpen",
+      "theme",
+    ]);
+
+    const hook1 = parseToolResult(
+      await upsertCustomHookTool.invoke(
+        { hookName: "useChatStream", scope: "global" },
+        RUN_CONFIG,
+      ),
+    );
+    const hook2 = parseToolResult(
+      await upsertCustomHookTool.invoke(
+        { hookName: "useChatStream", scope: "global", description: "Updated hook" },
+        RUN_CONFIG,
+      ),
+    );
+    expect(hook2.nodeId).toBe(hook1.nodeId);
+
+    // 4. auditCanvasInvariants flags legacy duplicate state_store nodes if present
+    mockStore.nodes.set("store_dup_legacy", {
+      nodeId: "store_dup_legacy",
+      type: "state_store",
+      position: { x: 0, y: 0 },
+      data: { label: "useAppStore", storeName: "useAppStore", fields: [], actions: [] },
+    });
+    const auditWarnings = auditCanvasInvariants({
+      rawNodes: Array.from(mockStore.nodes.values()) as never,
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    expect(
+      auditWarnings.some((w) => w.includes("Duplicate `state_store` name")),
+    ).toBe(true);
+  });
+
+  it("resolves customTypeId from TypesNode and entities across upsert_types_node, upsert_state_store, and upsert_web_page_section", async () => {
+    // 1. upsert_types_node creates and reuses global TypesNode without duplicating
+    const types1 = parseToolResult(
+      await upsertTypesNodeTool.invoke(
+        {
+          label: "Shared Types",
+          scope: "global",
+          types: [
+            {
+              name: "ChatSummary",
+              kind: "interface",
+              fields: [
+                { name: "id", type: "string" },
+                { name: "title", type: "string" },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const typesNodeId = String(types1.nodeId);
+    const chatSummaryTypeId = (types1.types as Array<{ id: string; name: string }>)[0]!.id;
+
+    const types2 = parseToolResult(
+      await upsertTypesNodeTool.invoke(
+        {
+          label: "Domain DTOs",
+          scope: "global",
+          types: [
+            {
+              name: "AgentReply",
+              kind: "interface",
+              fields: [{ name: "content", type: "string" }],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(types2.nodeId).toBe(typesNodeId);
+    expect((types2.types as Array<{ name: string }>).map((t) => t.name)).toEqual([
+      "AgentReply",
+      "ChatSummary",
+    ]);
+
+    // 2. upsert_state_store resolves customTypeId automatically when type matches TypesNode
+    const chatStore = parseToolResult(
+      await upsertStateStoreTool.invoke(
+        {
+          storeName: "useChatStore",
+          fields: [
+            { name: "summaries", type: "ChatSummary[]", isArray: true },
+            { name: "isLoading", type: "boolean" },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const storeId = String(chatStore.nodeId);
+    const summariesField = (
+      chatStore.fields as Array<{ id: string; name: string; customTypeId?: string }>
+    ).find((f) => f.name === "summaries")!;
+    expect(summariesField.customTypeId).toBe(chatSummaryTypeId);
+
+    // 3. upsert_web_page_section binds stateObjects & actions -> auto-wires store-field-out & events->store-field-in
+    const pageBundle = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Chat App",
+          pages: [{ route: "/chat", label: "Chat", accessType: "public" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const chatPageId = String(
+      (pageBundle.pages as Array<{ nodeId: string; route: string }>)[0]!.nodeId,
+    );
+
+    const secRes = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: chatPageId,
+          name: "Chat Sidebar",
+          stateObjects: [
+            {
+              name: "summaries",
+              type: "ChatSummary[]",
+              storeName: "useChatStore",
+            },
+          ],
+          actions: [
+            {
+              name: "loadSummaries",
+              event: "onMount",
+              actionSteps: [
+                {
+                  type: "state_mutation",
+                  stateTargetKind: "store",
+                  stateStoreNodeId: storeId,
+                  stateKey: "summaries",
+                  stateUpdateType: "set",
+                },
+              ],
+            },
+          ],
+          componentBindings: [{ component: "sidebar", stateName: "summaries" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(secRes.ok).toBe(true);
+    const secStates = secRes.stateObjects as Array<{
+      storeId?: string;
+      fieldId?: string;
+      customTypeId?: string;
+    }>;
+    expect(secStates[0]?.storeId).toBe(storeId);
+    expect(secStates[0]?.fieldId).toBe(summariesField.id);
+    expect(secStates[0]?.customTypeId).toBe(chatSummaryTypeId);
+
+    const wiredEdges = Array.from(mockStore.edges.values());
+    expect(
+      wiredEdges.some(
+        (e) =>
+          e.source === storeId &&
+          e.target === chatPageId &&
+          String(e.sourceHandle || "").startsWith("store-field-out-"),
+      ),
+    ).toBe(true);
+    expect(
+      wiredEdges.some(
+        (e) =>
+          e.source === chatPageId &&
+          e.target === storeId &&
+          String(e.targetHandle || "").startsWith("store-field-in-"),
+      ),
+    ).toBe(true);
+
+    // 4. auditCanvasInvariants flags unresolved non-primitive type on state_store and missing storeKey mutation
+    const untypedStoreRes = parseToolResult(
+      await upsertStateStoreTool.invoke(
+        {
+          storeName: "useBrokenStore",
+          fields: [{ name: "mystery", type: "UnknownPhantomDTO" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(untypedStoreRes.ok).toBe(true);
+    const brokenWarnings = auditCanvasInvariants({
+      rawNodes: Array.from(mockStore.nodes.values()) as never,
+      rawEdges: Array.from(mockStore.edges.values()) as never,
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    expect(
+      brokenWarnings.some((w) => w.includes("UnknownPhantomDTO") && w.includes("missing from `TypesNode`")),
+    ).toBe(true);
   });
 });

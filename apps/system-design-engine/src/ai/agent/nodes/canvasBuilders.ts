@@ -5,10 +5,12 @@ import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation, RequirementsState 
 import {
   allTools,
   BACKEND_AND_INFRA_TOOLS,
+  CLIENT_STATE_TYPES_TOOLS,
   connectGraphNodesTool,
   ensureBetterAuthSchemaTablesOnCanvas,
   ensureLangGraphSchemaTablesOnCanvas,
   FRONTEND_AND_AUTH_TOOLS,
+  FRONTEND_SECTIONS_TOOLS,
   patchNodeDataTool,
   removeGraphElementTool,
   SCHEMA_FOUNDATION_TOOLS,
@@ -41,10 +43,13 @@ import {
 } from "../componentClarification";
 
 const FRONTEND_AUTH_INITIAL_FOCUS =
-  "Focus THIS pass strictly on **Frontend & Auth Step A (Auth, Payments, Email, WebApp, WebPages)**: call `configure_auth`, `upsert_payments_node` (if billing needed), `upsert_email_node` (REQUIRED if magic link, email verification, email OTP, org invitations, or any email service is used), and `design_web_app_and_pages` to create the Next.js v16 `webApp` (`WebAppNode`) and all `webPage` routes. Do NOT create backend Services (`upsert_service`), DB Refs, Kafka, or LangGraph nodes yet.";
+  "Focus THIS pass strictly on **Frontend & Auth Step A (Auth, Payments, Email, WebApp, WebPages)**: call `configure_auth`, `upsert_payments_node` (if billing needed), `upsert_email_node` (REQUIRED if magic link, email verification, email OTP, org invitations, or any email service is used), and `design_web_app_and_pages` to create the Next.js v16 `webApp` (`WebAppNode`) and all `webPage` routes (including zone layouts where needed). Do NOT create backend Services, `state_store`s, or page sections yet.";
+
+const FRONTEND_TYPES_AND_STATE_FOCUS =
+  "Focus THIS pass strictly on **Client Types, Shared StateStores & BrowserStorage (NO Page Sections yet)**: Inspect `Current Canvas State` (existing `TypesNode` items, `entity` tables, `service` endpoints, `webPage`s, and any existing `state_store` nodes).\n- First, ensure any non-primitive TypeScript interfaces/DTOs needed for DB entity slices or API responses (beyond `NavItem`, `ChatMessage`, and existing entity types) exist on `TypesNode` via `upsert_types_node` (reusing the existing global `types` node).\n- Second, call `upsert_state_store` **ONLY** for shared cross-page or layout state (e.g. `useAuthStore`, `useChatStore` — NEVER put single-page state in a store, NEVER create duplicate stores for an existing `storeName`, reuse its `nodeId`). For any non-primitive field (`Conversation[]`, `User`, DTOs), pass its `customTypeId` or exact `TypesNode` type name.\n- Call `upsert_browser_storage` / `upsert_custom_hook` if persistent localStorage/sessionStorage keys or reusable hooks are needed. Do NOT call `upsert_web_page_section` yet.";
 
 const FRONTEND_SECTIONS_FOCUS =
-  "Focus THIS pass strictly on **Frontend Step B (Page Functionalities, Events, Actions & Client State)**: Inspect the `webPage` node IDs already on the canvas and call `upsert_web_page_section` for EVERY interactive non-auth `webPage` (skipping layouts and `/not-found`). Include `stateObjects[]`, `componentBindings[]`, and `actions[]` with explicit `event` triggers (`onMount`, `submit`, `click`, `change`, `sse`, `websocket`) and ordered declarative `actionSteps[]` (`api_call` with `method`/`route`/`requestBindings`, `state_mutation`, `navigation`, `notification`, `browser_storage`, `storage_put`, `auth`, `transform` — NO `custom_code`) covering EVERY capability in Confirmed Requirements, plus `upsert_state_store` / `upsert_browser_storage` / `upsert_custom_hook` as needed. Do NOT create backend Services yet.";
+  "Focus THIS pass strictly on **WebPage & Layout Sections, Rendering & Actions**: Inspect created `webPage` node IDs, `service` `endpointId`s, `TypesNode` item IDs, and `state_store` `nodeId`s + `fieldId`s in `Current Canvas State` and call `upsert_web_page_section` for EVERY interactive non-auth `webPage` (plus zone layouts `isLayout: true`, skipping `/not-found`).\n- Put single-page UI state in local `stateObjects[]` (`customTypeId` when non-primitive), and put cross-page/layout shared slices in store-linked `stateObjects[]` (`storeId`, `fieldId`, `customTypeId`) bound to rendering `componentBindings[]`.\n- Populate `actions[]` with explicit `event` triggers (`onMount`, `submit`, `click`, `change`, `sse`, `websocket`) and ordered declarative `actionSteps[]` (`api_call` with `method`/`route`/`serviceNodeId`/`endpointId`/`requestBindings`, `state_mutation` with `stateTargetKind: \"local\" | \"store\"`, `navigation`, `notification`, `browser_storage`, `storage_put`, `auth`, `transform` — NO `custom_code`). NEVER recreate duplicate `state_store`s.";
 
 const BACKEND_SERVICES_FOCUS =
   "Cluster 1 nodes belong to Cluster 1. Focus THIS pass strictly on **Clusters 2–5 Step A (Backend API Services & Infra)**: create backend API `service` nodes via `upsert_service` (plus `upsert_storage_and_op_ref`, `upsert_kafka_and_events`, `upsert_external_api`, `upsert_langgraph_agent` where applicable). NEVER call `upsert_service` to represent the Next.js `webApp`.";
@@ -272,6 +277,9 @@ export function createCanvasBuilderNodes(
       ...(opts.nodeName === "backendBuilder" && hasTools
         ? { backendToolTurns: 1 }
         : {}),
+      ...(opts.nodeName === "clientStateBuilder" && hasTools
+        ? { clientStateToolTurns: 1 }
+        : {}),
     };
   }
 
@@ -299,11 +307,27 @@ export function createCanvasBuilderNodes(
         ...FRONTEND_AND_AUTH_TOOLS,
         ...UNIVERSAL_WIRING_AND_EDIT_TOOLS,
       ],
-      focusDirective:
-        (state.frontendToolTurns ?? 0) >= 1
-          ? FRONTEND_SECTIONS_FOCUS
-          : FRONTEND_AUTH_INITIAL_FOCUS,
+      focusDirective: FRONTEND_AUTH_INITIAL_FOCUS,
     });
+
+  const clientStateBuilder = (
+    state: typeof GraphAnnotation.State,
+    config: RunnableConfig,
+  ) => {
+    const turn = state.clientStateToolTurns ?? 0;
+    const isSectionsPass = turn >= 1;
+    return runCanvasBuilder(state, config, {
+      nodeName: "clientStateBuilder",
+      tools: [
+        ...(isSectionsPass ? FRONTEND_SECTIONS_TOOLS : CLIENT_STATE_TYPES_TOOLS),
+        connectGraphNodesTool,
+        patchNodeDataTool,
+      ],
+      focusDirective: isSectionsPass
+        ? FRONTEND_SECTIONS_FOCUS
+        : FRONTEND_TYPES_AND_STATE_FOCUS,
+    });
+  };
 
   const backendBuilder = (
     state: typeof GraphAnnotation.State,
@@ -504,6 +528,7 @@ export function createCanvasBuilderNodes(
     schemaBuilder,
     frontendAuthBuilder,
     backendBuilder,
+    clientStateBuilder,
     wiringBuilder,
     canvasAgent,
   };

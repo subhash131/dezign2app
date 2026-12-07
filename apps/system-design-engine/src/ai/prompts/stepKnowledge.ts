@@ -38,4 +38,16 @@ export const FRONTEND_ACTION_STEP_KNOWLEDGE = `FRONTEND \`WebPageNode\` \`action
 - \`update_query_params\`: Sync filters, search, or pagination to URL query parameters in-place without full navigation.
 - \`notification\`: Show user feedback (\`notifyType: "toast" | "alert"\`, \`notifyLevel: "success" | "error" | "info" | "warning"\`, \`notifyMessage\`).
 - \`reset_form\`: Clear form inputs and validation state after successful submission.
-- \`navigation\`: Route to another \`WebPageNode\` (\`navType: "page" | "route"\`, \`targetRoute\`, \`targetPageId\`, \`navCondition: "direct" | "on_success" | "on_error"\`).`;
+- \`navigation\`: Route to another \`WebPageNode\` (\`navType: "page" | "route"\`, \`targetRoute\`, \`targetPageId\`, \`navCondition: "direct" | "on_success" | "on_error"\`).
+
+CLIENT STATE & TYPES GUIDE (\`WebPageNode\`, \`StateStoreNode\`, \`BrowserStorageNode\`, \`TypesNode\`):
+1. **\`StateStoreNode\` Scope (Strictly Bound to \`WebPageNode\`)**:
+   - \`StateStoreNode\` (Zustand) ONLY serves \`WebPageNode\` sections (for **rendering** via \`stateObjects[]\` + \`componentBindings[]\` wired \`store-field-out-<fieldId>\` -> \`section-state-in-<secId>-<stId>\`, and for **actions/events** via \`state_mutation\` wired \`events-<actId>\` -> \`store-field-in-<fieldId>\`).
+   - NEVER use \`StateStoreNode\` for backend logic.
+2. **When to Choose Local vs. Store vs. Browser Storage**:
+   - **Local Section State (\`section.stateObjects\`, \`stateTargetKind: "local"\`)**: Default for single-page/single-section UI state (form inputs, local table filters, loading/error banners, modal toggles, single-page query results).
+   - **Shared Zustand Store (\`upsert_state_store\`, \`stateTargetKind: "store"\`)**: Use ONLY for reactive state shared across **multiple pages or zone layouts** (e.g. \`useAuthStore\` shared across layout topbar/sidebar and pages; \`useChatStore\` shared between sidebar conversation list and \`/chat/[id]\`). Prefer cohesive domain stores over one catch-all \`useAppStore\`, and ALWAYS inspect \`Current Canvas State\` and reuse an existing store \`nodeId\`/\`storeName\` instead of creating duplicates.
+   - **Browser Storage (\`upsert_browser_storage\`)**: Persist client values across full page reloads (\`localStorage\` / \`sessionStorage\`, e.g. theme, sidebar collapsed state, unsent draft).
+3. **When to Use Primitive Types vs. \`TypesNode\`**:
+   - **Primitives** (\`string\`, \`number\`, \`boolean\`, \`Date\`, \`string[]\`, \`number[]\`, \`Record<string, unknown>\`): Use directly on \`StateStoreNode\` fields and \`section.stateObjects\` for scalar flags, counters, IDs, or text inputs.
+   - **Non-Primitive Types (\`TypesNode\` via \`upsert_types_node\` + \`customTypeId\`)**: Whenever a \`StateStoreNode\` field or rendered \`section.stateObjects\` holds a **DB entity record/list** (\`type-entity-<entityId>\`), **Service API response / request / stream DTO** (\`type-endpoint-response-<epId>\`, custom DTO interfaces), **enum**, or structured UI type (\`NavItem\`, \`ChatMessage\`), define or reuse the interface on \`TypesNode\`, use its exact PascalCase TypeScript name (+ \`[]\` for arrays), set \`customTypeId\`, and wire \`type-out-<typeId>\` -> \`store-field-in-<fieldId>\` or \`section-state-in-<secId>-<stId>\` when needed.`;

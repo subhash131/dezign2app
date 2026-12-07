@@ -586,12 +586,15 @@ export function formatCanvasState(
     } else if (type === "page_ref") {
       lines.push(`  targetPageId=${data.targetPageId ?? "none"}; handles: target=\`page-ref-in\`, source=\`ref-out\``);
     } else if (type === "state_store") {
-      const fields = (data.fields as Array<{ id: string; name: string; type: string }> | undefined) || [];
+      const fields =
+        (data.fields as
+          | Array<{ id: string; name: string; type: string; customTypeId?: string }>
+          | undefined) || [];
       lines.push(
         `  storeName=${data.storeName || label}, fields=[${fields
           .map(
             (f) =>
-              `${f.name}:${f.type}(in="${getStateStoreFieldInHandle(f.id)}", out="${getStateStoreFieldOutHandle(f.id)}")`,
+              `${f.name}:${f.type}(in="${getStateStoreFieldInHandle(f.id)}", out="${getStateStoreFieldOutHandle(f.id)}"${f.customTypeId ? `, customTypeId="${f.customTypeId}"` : ""})`,
           )
           .join(", ")}]`,
       );
@@ -653,9 +656,32 @@ export function formatCanvasState(
         `  fn=${data.functionName ?? label}, scope=${data.scope ?? "global"}, ref=${data.transformerRef ?? ""}; handles=\`transformer-in\`, \`transformer-out\``,
       );
     } else if (type === "types") {
-      const typesList = (data.types as Array<{ id: string; name: string }> | undefined) || [];
+      const typesList =
+        (data.types as
+          | Array<{
+              id: string;
+              name: string;
+              kind?: string;
+              fields?: Array<{ name: string; type?: string }>;
+              enumValues?: string[];
+            }>
+          | undefined) || [];
       lines.push(
-        `  scope=${data.scope ?? "global"}, types=[${typesList.map((t) => `${t.name}(out="type-out-${t.id}")`).join(", ")}]`,
+        `  scope=${data.scope ?? "global"}, types=[${typesList
+          .map((t) => {
+            const sourceTag = t.id.startsWith("type-entity-")
+              ? "entity"
+              : t.id.startsWith("type-endpoint-")
+                ? "endpoint"
+                : "custom";
+            const preview = t.enumValues?.length
+              ? `enum[${t.enumValues.slice(0, 4).join("|")}]`
+              : t.fields?.length
+                ? `{${t.fields.slice(0, 4).map((f) => `${f.name}:${f.type ?? "string"}`).join(", ")}${t.fields.length > 4 ? ", ..." : ""}}`
+                : t.kind || "interface";
+            return `${t.name}(${sourceTag}: ${preview}, out="type-out-${t.id}")`;
+          })
+          .join(", ")}]`,
       );
     } else if (type === "database" || type === "redis_instance") {
       lines.push(`  [SchemaView] engine=${data.dbEngine || "postgres"}, type=${data.dbType || "relational"}`);

@@ -44,6 +44,7 @@ export const GRAPH_TOOL_NAMES = new Set([
   "upsert_state_store",
   "upsert_browser_storage",
   "upsert_custom_hook",
+  "upsert_types_node",
   "upsert_service",
   "upsert_service_endpoint",
   "upsert_transformer",
@@ -109,7 +110,12 @@ function formatNodeDetailsForAI(
           .map(
             (s) =>
               `${s.name ?? s.id}(states=[${(s.stateObjects ?? [])
-                .map((st) => `${st.name ?? st.id}(in="${getSectionStateInHandle(s.id ?? "", st.id ?? "")}")`)
+                .map((st) => {
+                  const typeTag = st.type ? `:${st.type}` : "";
+                  const storeTag = st.storeName || st.storeId ? `, store=${st.storeName ?? st.storeId}` : "";
+                  const customTag = st.customTypeId ? `, customTypeId="${st.customTypeId}"` : "";
+                  return `${st.name ?? st.id}${typeTag}(in="${getSectionStateInHandle(s.id ?? "", st.id ?? "")}"${storeTag}${customTag})`;
+                })
                 .join(", ")}], actions=[${(s.actions ?? [])
                 .map((a) => {
                   const evt = a.event ?? a.type;
@@ -152,7 +158,11 @@ function formatNodeDetailsForAI(
     lines.push(`  targetPageId=${data.targetPageId ?? "none"}, targetHandle=\`page-ref-in\``);
   } else if (node.type === "state_store") {
     const fields = (data.fields ?? [])
-      .map((f) => `${f.name}(in="${getStateStoreFieldInHandle(f.id ?? "")}", out="${getStateStoreFieldOutHandle(f.id ?? "")}")`)
+      .map((f) => {
+        const typeTag = f.type ? `:${f.type}` : "";
+        const customTag = f.customTypeId ? `, customTypeId="${f.customTypeId}"` : "";
+        return `${f.name}${typeTag}(in="${getStateStoreFieldInHandle(f.id ?? "")}", out="${getStateStoreFieldOutHandle(f.id ?? "")}"${customTag})`;
+      })
       .join(", ");
     lines.push(`  store=${data.storeName ?? data.label ?? ""}, fields=[${fields}]`);
   } else if (node.type === "browser_storage") {
@@ -192,7 +202,23 @@ function formatNodeDetailsForAI(
   } else if (node.type === "kafka") {
     lines.push(`  topics=[${(data.topics ?? []).map((t) => `${t.name}(in="topics:in:${t.id}", out="topics:out:${t.id}")`).join(", ")}]`);
   } else if (node.type === "types") {
-    lines.push(`  types=[${(data.types ?? []).map((t) => `${t.name}(out="type-out-${t.id}")`).join(", ")}]`);
+    const formattedTypes = (data.types ?? [])
+      .map((t) => {
+        const tid = t.id ?? "";
+        const sourceTag = tid.startsWith("type-entity-")
+          ? "entity"
+          : tid.startsWith("type-endpoint-")
+            ? "endpoint"
+            : "custom";
+        const preview = t.enumValues?.length
+          ? `enum[${t.enumValues.slice(0, 4).join("|")}]`
+          : t.fields?.length
+            ? `{${t.fields.slice(0, 4).map((f) => `${f.name}:${f.type ?? "string"}`).join(", ")}${t.fields.length > 4 ? ", ..." : ""}}`
+            : t.kind ?? "interface";
+        return `${t.name}(${sourceTag}: ${preview}, out="type-out-${tid}")`;
+      })
+      .join(", ");
+    lines.push(`  types=[${formattedTypes}]`);
   } else if (node.type === "transformer" || node.type === "transformer_ref") {
     lines.push(`  fn=${data.functionName ?? data.label ?? ""}, handles=\`transformer-in\`, \`transformer-out\``);
   } else if (node.type === "langgraph") {

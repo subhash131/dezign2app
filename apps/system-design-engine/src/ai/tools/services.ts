@@ -20,6 +20,7 @@ import {
 } from "../utils";
 import {
   applyConnectionWithEffects,
+  mergeNamedItemsByIdOrName,
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
@@ -555,20 +556,66 @@ export const upsertTypesNodeTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes } = snapshotToCanvasRecords(snapshot);
 
-    const existing = input.nodeId
-      ? nodes.find((n) => n.id === input.nodeId && n.type === "types")
-      : undefined;
+    const scope = input.scope || "global";
+    const normalizedLabel = input.label.trim().toLowerCase();
+    const existing =
+      (input.nodeId
+        ? nodes.find((n) => n.id === input.nodeId && n.type === "types")
+        : undefined) ??
+      nodes.find(
+        (n) =>
+          n.type === "types" &&
+          !n.data?.isPackageNode &&
+          !n.data?.isServiceEndpointSchemas &&
+          !n.data?.isLangGraphPackage &&
+          n.id !== "types-entity-schemas" &&
+          (scope === "global"
+            ? (n.data?.scope ?? "global") === "global"
+            : String(n.data?.label || "").trim().toLowerCase() === normalizedLabel),
+      );
     const nodeId = existing?.id || generateCanvasId("types");
 
+    type TypeItemInput = NonNullable<Parameters<typeof buildTypesNodeData>[0]["types"]>[number];
+    const existingTypes = Array.isArray(existing?.data?.types)
+      ? (existing.data.types as TypeItemInput[])
+      : [];
+    const mergedTypes = input.types
+      ? mergeNamedItemsByIdOrName(existingTypes, input.types).map((t) => {
+          const prevType = existingTypes.find(
+            (pt) =>
+              (t.id && pt.id === t.id) ||
+              pt.name.trim().toLowerCase() === t.name.trim().toLowerCase(),
+          );
+          if (!prevType?.fields?.length || !t.fields?.length) return t;
+          return {
+            ...t,
+            fields: mergeNamedItemsByIdOrName(
+              prevType.fields as Array<{ id?: string; name: string; type: string }>,
+              t.fields as Array<{ id?: string; name: string; type: string }>,
+            ),
+          };
+        })
+      : existingTypes;
+
     const built = buildTypesNodeData({
-      label: input.label,
-      description: input.description,
-      scope: input.scope || "global",
-      targetServiceId: input.targetServiceId,
-      targetWebAppId: input.targetWebAppId,
+      label: input.label || (typeof existing?.data?.label === "string" ? existing.data.label : "Types"),
+      description:
+        input.description ??
+        (typeof existing?.data?.description === "string" ? existing.data.description : undefined),
+      scope,
+      targetServiceId:
+        input.targetServiceId ??
+        (typeof existing?.data?.targetServiceId === "string"
+          ? existing.data.targetServiceId
+          : undefined),
+      targetWebAppId:
+        input.targetWebAppId ??
+        (typeof existing?.data?.targetWebAppId === "string"
+          ? existing.data.targetWebAppId
+          : undefined),
       definitionMode: input.definitionMode,
       rawTypeScript: input.rawTypeScript,
-      types: input.types,
+      types: mergedTypes,
     });
 
     if (existing) {

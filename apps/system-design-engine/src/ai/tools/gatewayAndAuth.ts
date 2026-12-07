@@ -17,6 +17,8 @@ import {
   generateCanvasId,
   getEndpointInHandle,
   getSectionStateInHandle,
+  getStateStoreFieldInHandle,
+  getStateStoreFieldOutHandle,
   getWebAppZoneHandleId,
   getWebPageActionInHandle,
   getWebPageActionOutHandle,
@@ -37,6 +39,7 @@ import {
   applyConnectionWithEffects,
   ensureCustomTypesOnGlobalNode,
   findMatchingServiceEndpointForApiCall,
+  resolveCustomTypeRef,
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
@@ -759,17 +762,77 @@ export const upsertWebPageSectionTool = tool(
         ? readPlainObjectArray(prevSections[existingIdx]?.componentBindings)
         : [];
 
-    const builtStates = (input.stateObjects || []).map((st) => ({
-      id: st.id || generateCanvasId("st"),
-      name: st.name,
-      type: st.type || "string",
-      isArray: st.isArray ?? st.type.endsWith("[]"),
-      ...(st.defaultValue !== undefined ? { defaultValue: st.defaultValue } : {}),
-      ...(st.description ? { description: st.description } : {}),
-      ...(st.storeNodeId ? { storeNodeId: st.storeNodeId } : {}),
-      ...(st.storeName ? { storeName: st.storeName } : {}),
-      ...(st.storeFieldId ? { storeFieldId: st.storeFieldId } : {}),
-    }));
+    const stateStores = nodes.filter((n) => n.type === "state_store");
+    const builtStates = (input.stateObjects || []).map((st) => {
+      const requestedStoreId = st.storeId || st.storeNodeId;
+      const requestedStoreNameKey = st.storeName?.trim().toLowerCase();
+      const matchedStore = requestedStoreId
+        ? stateStores.find((s) => s.id === requestedStoreId)
+        : requestedStoreNameKey
+          ? stateStores.find(
+              (s) =>
+                String(s.data?.storeName || s.data?.label || "")
+                  .trim()
+                  .toLowerCase() === requestedStoreNameKey,
+            )
+          : undefined;
+      const storeFields = Array.isArray(matchedStore?.data?.fields)
+        ? (matchedStore.data.fields as Array<{
+            id?: string;
+            name?: string;
+            type?: string;
+            isArray?: boolean;
+            customTypeId?: string;
+            customTypeGroupId?: string;
+          }>)
+        : [];
+      const requestedFieldId = st.fieldId || st.storeFieldId;
+      const stateNameKey = st.name.trim().toLowerCase();
+      const matchedStoreField = requestedFieldId
+        ? storeFields.find((f) => f.id === requestedFieldId)
+        : matchedStore
+          ? storeFields.find(
+              (f) => String(f.name || "").trim().toLowerCase() === stateNameKey,
+            )
+          : undefined;
+
+      const resolvedStoreId = matchedStore?.id || requestedStoreId;
+      const resolvedStoreName =
+        (typeof matchedStore?.data?.storeName === "string"
+          ? matchedStore.data.storeName
+          : typeof matchedStore?.data?.label === "string"
+            ? matchedStore.data.label
+            : undefined) || st.storeName;
+      const resolvedFieldId = matchedStoreField?.id || requestedFieldId;
+      const resolvedType = st.type || matchedStoreField?.type || "string";
+      const customType = resolveCustomTypeRef(
+        resolvedType,
+        nodes,
+        st.customTypeId || matchedStoreField?.customTypeId,
+        st.customTypeGroupId || matchedStoreField?.customTypeGroupId,
+      );
+
+      return {
+        id: st.id || generateCanvasId("st"),
+        name: st.name,
+        type: resolvedType,
+        isArray: st.isArray ?? matchedStoreField?.isArray ?? resolvedType.endsWith("[]"),
+        ...(st.defaultValue !== undefined ? { defaultValue: st.defaultValue } : {}),
+        ...(st.description ? { description: st.description } : {}),
+        ...(st.renderConfig ? { renderConfig: st.renderConfig } : {}),
+        ...(resolvedStoreId
+          ? { storeId: resolvedStoreId, storeNodeId: resolvedStoreId }
+          : {}),
+        ...(resolvedStoreName ? { storeName: resolvedStoreName } : {}),
+        ...(resolvedFieldId
+          ? { fieldId: resolvedFieldId, storeFieldId: resolvedFieldId }
+          : {}),
+        ...(customType.customTypeId ? { customTypeId: customType.customTypeId } : {}),
+        ...(customType.customTypeGroupId
+          ? { customTypeGroupId: customType.customTypeGroupId }
+          : {}),
+      };
+    });
 
     const builtActions = (input.actions || []).map((act) => {
       const matchedPrevAction =
@@ -790,6 +853,64 @@ export const upsertWebPageSectionTool = tool(
         endpoints,
         sectionStates: builtStates,
       });
+
+      const derivedStoreBindings: Array<{
+        id: string;
+        storeNodeId: string;
+        storeName?: string;
+        targetFieldId?: string;
+        targetFieldName?: string;
+        actionType: string;
+        updateSource: string;
+      }> = [];
+      for (const step of builtSteps) {
+        const stepRec = step as Record<string, unknown>;
+        if (stepRec.type !== "state_mutation") continue;
+        const isStoreTarget =
+          stepRec.stateTargetKind === "store" ||
+          typeof stepRec.stateStoreNodeId === "string";
+        if (!isStoreTarget) continue;
+        const targetStore =
+          (typeof stepRec.stateStoreNodeId === "string"
+            ? stateStores.find((s) => s.id === stepRec.stateStoreNodeId)
+            : undefined) ||
+          (typeof stepRec.stateKey === "string"
+            ? stateStores.find((s) =>
+                Array.isArray(s.data?.fields) &&
+                (s.data.fields as Array<{ name?: string }>).some(
+                  (f) =>
+                    String(f.name || "").trim().toLowerCase() ===
+                    String(stepRec.stateKey).trim().toLowerCase(),
+                ),
+              )
+            : undefined);
+        if (!targetStore) continue;
+        const targetField = Array.isArray(targetStore.data?.fields)
+          ? (targetStore.data.fields as Array<{ id?: string; name?: string }>).find(
+              (f) =>
+                String(f.name || "").trim().toLowerCase() ===
+                String(stepRec.stateKey || "").trim().toLowerCase(),
+            )
+          : undefined;
+        derivedStoreBindings.push({
+          id: generateCanvasId("sab"),
+          storeNodeId: targetStore.id,
+          storeName:
+            (typeof targetStore.data?.storeName === "string"
+              ? targetStore.data.storeName
+              : typeof targetStore.data?.label === "string"
+                ? targetStore.data.label
+                : undefined),
+          ...(targetField?.id ? { targetFieldId: targetField.id } : {}),
+          ...(targetField?.name || typeof stepRec.stateKey === "string"
+            ? { targetFieldName: targetField?.name || String(stepRec.stateKey) }
+            : {}),
+          actionType:
+            typeof stepRec.stateUpdateType === "string" ? stepRec.stateUpdateType : "set",
+          updateSource: "response",
+        });
+      }
+
       return {
         id,
         name: act.name,
@@ -799,6 +920,12 @@ export const upsertWebPageSectionTool = tool(
         ...(act.navigationType ? { navigationType: act.navigationType } : {}),
         ...(act.targetRoute ? { targetRoute: act.targetRoute } : {}),
         ...(act.targetPageId ? { targetPageId: act.targetPageId } : {}),
+        ...(derivedStoreBindings.length > 0
+          ? {
+              storeActionBinding: derivedStoreBindings[0],
+              storeActionBindings: derivedStoreBindings,
+            }
+          : {}),
         actionSteps: builtSteps,
       };
     });
@@ -933,6 +1060,70 @@ export const upsertWebPageSectionTool = tool(
       }
     }
 
+    // Auto-wire store subscription edges (`store-field-out-*` -> `section-state-in-*`)
+    const wiredStoreBindings: Array<{
+      storeNodeId: string;
+      fieldId: string;
+      stateId?: string;
+      actionId?: string;
+      edgeId?: string;
+    }> = [];
+    for (const st of builtStates) {
+      if (!st.storeId || !st.fieldId) continue;
+      const sourceHandle = getStateStoreFieldOutHandle(st.fieldId);
+      const targetHandle = getSectionStateInHandle(sectionId, st.id);
+      const key = `${st.storeId}::${sourceHandle}->${page.id}::${targetHandle}`;
+      if (wiredKeys.has(key)) continue;
+      const wireRes = await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: st.storeId,
+        targetNodeId: page.id,
+        sourceHandle,
+        targetHandle,
+      });
+      if (wireRes.ok) {
+        wiredKeys.add(key);
+        wiredStoreBindings.push({
+          storeNodeId: st.storeId,
+          fieldId: st.fieldId,
+          stateId: st.id,
+          edgeId: wireRes.edgeId,
+        });
+      }
+    }
+
+    // Auto-wire action store mutation edges (`events-<actId>` -> `store-field-in-*`)
+    for (const act of builtActions) {
+      const bindings =
+        (act as { storeActionBindings?: Array<{ storeNodeId: string; targetFieldId?: string }> })
+          .storeActionBindings || [];
+      for (const b of bindings) {
+        if (!b.storeNodeId || !b.targetFieldId) continue;
+        const sourceHandle = getWebPageActionOutHandle(act.id);
+        const targetHandle = getStateStoreFieldInHandle(b.targetFieldId);
+        const key = `${page.id}::${sourceHandle}->${b.storeNodeId}::${targetHandle}`;
+        if (wiredKeys.has(key)) continue;
+        const wireRes = await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: page.id,
+          targetNodeId: b.storeNodeId,
+          sourceHandle,
+          targetHandle,
+        });
+        if (wireRes.ok) {
+          wiredKeys.add(key);
+          wiredStoreBindings.push({
+            storeNodeId: b.storeNodeId,
+            fieldId: b.targetFieldId,
+            actionId: act.id,
+            edgeId: wireRes.edgeId,
+          });
+        }
+      }
+    }
+
     return JSON.stringify({
       ok: true,
       webPageNodeId: page.id,
@@ -947,9 +1138,13 @@ export const upsertWebPageSectionTool = tool(
       stateObjects: builtStates.map((st) => ({
         id: st.id,
         name: st.name,
+        type: st.type,
+        ...(st.customTypeId ? { customTypeId: st.customTypeId } : {}),
+        ...(st.storeId ? { storeId: st.storeId, fieldId: st.fieldId } : {}),
         inHandle: getSectionStateInHandle(sectionId, st.id),
       })),
       ...(wiredEndpoints.length > 0 ? { wiredEndpoints } : {}),
+      ...(wiredStoreBindings.length > 0 ? { wiredStoreBindings } : {}),
     });
   },
   {
@@ -982,9 +1177,14 @@ export const upsertWebPageSectionTool = tool(
               ])
               .optional(),
             description: z.string().optional(),
+            storeId: z.string().optional().describe("Existing Zustand StateStoreNode ID"),
             storeNodeId: z.string().optional(),
             storeName: z.string().optional(),
+            fieldId: z.string().optional().describe("Existing field ID inside the StateStoreNode"),
             storeFieldId: z.string().optional(),
+            customTypeId: z.string().optional().describe("TypesNode item ID or type-entity-<entityId>"),
+            customTypeGroupId: z.string().optional(),
+            renderConfig: z.record(z.string(), z.any()).optional(),
           }),
         )
         .optional(),
