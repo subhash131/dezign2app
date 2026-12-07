@@ -2,6 +2,7 @@ import { Router, type Router as ExpressRouter } from "express";
 import { HumanMessage, AIMessage } from "@langchain/core/messages";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
+import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
   createGraph,
   FALLBACK_TEXT_NODES,
@@ -22,9 +23,16 @@ const STAGE_BUILDER_NODES = new Set([
   "wiringBuilder",
 ]);
 
-function parseLlmOverride(raw: unknown): LlmRuntimeOverride | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
+interface ParsedLlmRequestConfig {
+  connectionId?: string;
+  override?: LlmRuntimeOverride;
+}
+
+function parseLlmRequestConfig(raw: unknown): ParsedLlmRequestConfig {
+  if (!raw || typeof raw !== "object") return {};
   const obj = raw as Record<string, unknown>;
+  const connectionId =
+    typeof obj.connectionId === "string" ? obj.connectionId.trim() : undefined;
   const provider =
     typeof obj.provider === "string" ? obj.provider.trim() : undefined;
   const baseURL =
@@ -36,17 +44,24 @@ function parseLlmOverride(raw: unknown): LlmRuntimeOverride | undefined {
   const streamUsage =
     typeof obj.streamUsage === "boolean" ? obj.streamUsage : undefined;
 
-  if (!provider && !baseURL && !model && !fastModel && !apiKey && streamUsage === undefined) {
-    return undefined;
-  }
+  const hasOverrideFields = Boolean(
+    provider || baseURL || model || fastModel || apiKey || streamUsage !== undefined,
+  );
 
   return {
-    ...(provider ? { provider } : {}),
-    ...(baseURL ? { baseURL } : {}),
-    ...(model ? { model } : {}),
-    ...(fastModel ? { fastModel } : {}),
-    ...(apiKey ? { apiKey } : {}),
-    ...(streamUsage !== undefined ? { streamUsage } : {}),
+    ...(connectionId ? { connectionId } : {}),
+    ...(hasOverrideFields
+      ? {
+          override: {
+            ...(provider ? { provider } : {}),
+            ...(baseURL ? { baseURL } : {}),
+            ...(model ? { model } : {}),
+            ...(fastModel ? { fastModel } : {}),
+            ...(apiKey ? { apiKey } : {}),
+            ...(streamUsage !== undefined ? { streamUsage } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -64,7 +79,8 @@ canvasAiRouter.post("/", async (req, res) => {
       viewportCenter,
       llmConfig: rawLlmConfig,
     } = body;
-    const llmOverride = parseLlmOverride(rawLlmConfig);
+    const parsedLlmConfig = parseLlmRequestConfig(rawLlmConfig);
+    let llmOverride = parsedLlmConfig.override;
     const activePhase =
       typeof rawPhase === "number" && Number.isFinite(rawPhase) && rawPhase >= 1
         ? Math.floor(rawPhase)
@@ -89,6 +105,22 @@ canvasAiRouter.post("/", async (req, res) => {
       !token.startsWith("sk_")
     ) {
       client.setAuth(token);
+    }
+
+    if (parsedLlmConfig.connectionId) {
+      const resolvedConn = await client.query(
+        api.ai.connections.resolveForExecution,
+        {
+          connectionId: parsedLlmConfig.connectionId as Id<"user_ai_connections">,
+        },
+      );
+      llmOverride = {
+        provider: resolvedConn.provider,
+        baseURL: resolvedConn.baseURL,
+        model: llmOverride?.model || resolvedConn.model,
+        fastModel: llmOverride?.fastModel || resolvedConn.fastModel,
+        ...(resolvedConn.apiKey ? { apiKey: resolvedConn.apiKey } : {}),
+      };
     }
 
     const messages = await client.query(api.project_chat.getMessages, {

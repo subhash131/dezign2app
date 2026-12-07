@@ -1,6 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { useMutation, useQuery } from "convex/react";
+import { api } from "@workspace/backend/_generated/api";
+import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
   Check,
   ChevronDown,
@@ -21,9 +24,9 @@ import {
   PopoverTrigger,
 } from "@workspace/ui/components/popover";
 import {
+  AiConnectionSummary,
   AiProviderCategory,
   AiProviderId,
-  AiProviderProfile,
   getActiveModelDisplay,
   getProviderPreset,
   isTextGenerationModelId,
@@ -49,8 +52,12 @@ export function AiModelSelector({
   side = "top",
   align = "start",
 }: AiModelSelectorProps) {
+  const convexConnections = useQuery(api.ai.connections.list);
+  const upsertConnection = useMutation(api.ai.connections.upsert);
+
   const activeSelection = useAiModelStore((s) => s.activeSelection);
-  const profiles = useAiModelStore((s) => s.profiles);
+  const connections = useAiModelStore((s) => s.connections);
+  const setConnections = useAiModelStore((s) => s.setConnections);
   const platformInfo = useAiModelStore((s) => s.platformInfo);
   const isLoadingPlatformInfo = useAiModelStore((s) => s.isLoadingPlatformInfo);
   const setPlatformInfo = useAiModelStore((s) => s.setPlatformInfo);
@@ -58,20 +65,31 @@ export function AiModelSelector({
     (s) => s.setIsLoadingPlatformInfo,
   );
   const selectPlatformDefault = useAiModelStore((s) => s.selectPlatformDefault);
-  const selectProfileModel = useAiModelStore((s) => s.selectProfileModel);
-  const upsertProfile = useAiModelStore((s) => s.upsertProfile);
+  const selectConnection = useAiModelStore((s) => s.selectConnection);
 
   const [open, setOpen] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingProfile, setEditingProfile] = useState<AiProviderProfile | null>(
-    null,
-  );
+  const [editingConnection, setEditingConnection] =
+    useState<AiConnectionSummary | null>(null);
   const [dialogCategory, setDialogCategory] =
     useState<AiProviderCategory>("local");
   const [dialogProvider, setDialogProvider] = useState<AiProviderId | undefined>(
     undefined,
   );
   const [isScanningLocal, setIsScanningLocal] = useState(false);
+
+  // Sync Convex vault list into the store and guard against deleted selections
+  useEffect(() => {
+    if (!convexConnections) return;
+    setConnections(convexConnections as AiConnectionSummary[]);
+
+    if (
+      activeSelection.mode === "connection" &&
+      !convexConnections.some((c) => c._id === activeSelection.connectionId)
+    ) {
+      selectPlatformDefault();
+    }
+  }, [convexConnections, activeSelection, setConnections, selectPlatformDefault]);
 
   useEffect(() => {
     if (platformInfo || isLoadingPlatformInfo) return;
@@ -110,23 +128,31 @@ export function AiModelSelector({
     setIsLoadingPlatformInfo,
   ]);
 
-  const display = getActiveModelDisplay(activeSelection, profiles, platformInfo);
+  const display = getActiveModelDisplay(
+    activeSelection,
+    connections,
+    platformInfo,
+  );
 
   const openNewDialog = (
     category: AiProviderCategory = "local",
     provider?: AiProviderId,
   ) => {
-    setEditingProfile(null);
+    setEditingConnection(null);
     setDialogCategory(category);
     setDialogProvider(provider);
     setOpen(false);
     setDialogOpen(true);
   };
 
-  const openEditDialog = (profile: AiProviderProfile) => {
-    setEditingProfile(profile);
-    setDialogCategory(profile.category);
-    setDialogProvider(profile.provider);
+  const openEditDialog = (connection: AiConnectionSummary) => {
+    setEditingConnection(connection);
+    setDialogCategory(connection.category);
+    setDialogProvider(
+      (AI_PROVIDER_PRESETS_IDS.has(connection.provider)
+        ? connection.provider
+        : "custom") as AiProviderId,
+    );
     setOpen(false);
     setDialogOpen(true);
   };
@@ -143,7 +169,7 @@ export function AiModelSelector({
         },
         body: JSON.stringify({
           provider: "ollama",
-          baseURL: "http://localhost:11434/v1",
+          baseURL: "http://localhost:11434/v1/chat/completions",
           token,
         }),
       });
@@ -160,35 +186,36 @@ export function AiModelSelector({
       if (!res.ok || !data.ok || ids.length === 0) {
         toast.error(
           data.error ||
-            "No local Ollama models detected at localhost:11434. Make sure Ollama is running.",
+            "No local Ollama text models detected at localhost:11434. Make sure Ollama is running.",
         );
         return;
       }
 
-      const existingOllama = profiles.find((p) => p.provider === "ollama");
+      const existingOllama = connections.find((c) => c.provider === "ollama");
       const preferredModel =
         (existingOllama?.defaultModel && ids.includes(existingOllama.defaultModel)
           ? existingOllama.defaultModel
           : ids[0]) || ids[0]!;
 
-      upsertProfile(
-        {
-          id: existingOllama?.id,
-          name: existingOllama?.name || "Ollama (Local)",
-          provider: "ollama",
-          category: "local",
-          baseURL: existingOllama?.baseURL || "http://localhost:11434/v1",
-          apiKey: existingOllama?.apiKey || "",
-          defaultModel: preferredModel,
-          fastModel: existingOllama?.fastModel,
-          availableModels: ids,
-          lastCheckedAt: Date.now(),
-        },
-        true,
-      );
+      const saved = await upsertConnection({
+        ...(existingOllama
+          ? { connectionId: existingOllama._id as Id<"user_ai_connections"> }
+          : {}),
+        name: existingOllama?.name || "Ollama (Local)",
+        provider: "ollama",
+        category: "local",
+        baseURL:
+          existingOllama?.baseURL || "http://localhost:11434/v1/chat/completions",
+        defaultModel: preferredModel,
+        ...(existingOllama?.fastModel
+          ? { fastModel: existingOllama.fastModel }
+          : {}),
+        lastCheckedAt: Date.now(),
+      });
 
+      selectConnection(saved.id, preferredModel);
       toast.success(
-        `Detected ${ids.length} Ollama model${ids.length === 1 ? "" : "s"} · Selected ${preferredModel}`,
+        `Detected ${ids.length} Ollama text model${ids.length === 1 ? "" : "s"} · Selected ${preferredModel}`,
       );
     } catch (err) {
       toast.error(
@@ -261,53 +288,51 @@ export function AiModelSelector({
             </button>
           </div>
 
-          <div className="max-h-72 overflow-y-auto space-y-2 pr-0.5">
+          <div className="max-h-72 overflow-y-auto space-y-1.5 pr-0.5">
             {/* Built-in / Platform Default */}
-            <div className="space-y-1">
-              <button
-                type="button"
-                onClick={() => {
-                  selectPlatformDefault();
-                  setOpen(false);
-                }}
-                className={`w-full flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
-                  activeSelection.mode === "platform"
-                    ? "bg-sidebar-accent text-sidebar-foreground"
-                    : "hover:bg-sidebar-accent/60 text-sidebar-foreground"
-                }`}
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Sparkles className="w-3.5 h-3.5 text-primary shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-medium truncate">
-                      Platform Default
-                    </div>
-                    <div className="text-[10px] text-muted-foreground truncate font-mono">
-                      {platformInfo?.available
-                        ? `${platformInfo.provider} · ${platformInfo.model || "default"}`
-                        : isLoadingPlatformInfo
-                          ? "Checking server config..."
-                          : "Server default configuration"}
-                    </div>
+            <button
+              type="button"
+              onClick={() => {
+                selectPlatformDefault();
+                setOpen(false);
+              }}
+              className={`w-full flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
+                activeSelection.mode === "platform"
+                  ? "bg-sidebar-accent text-sidebar-foreground"
+                  : "hover:bg-sidebar-accent/60 text-sidebar-foreground"
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles className="w-3.5 h-3.5 text-primary shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11px] font-medium truncate">
+                    Platform Default
+                  </div>
+                  <div className="text-[10px] text-muted-foreground truncate font-mono">
+                    {platformInfo?.available
+                      ? `${platformInfo.provider} · ${platformInfo.model || "default"}`
+                      : isLoadingPlatformInfo
+                        ? "Checking server config..."
+                        : "Server default configuration"}
                   </div>
                 </div>
-                {activeSelection.mode === "platform" && (
-                  <Check className="w-3.5 h-3.5 text-primary shrink-0" />
-                )}
-              </button>
-            </div>
+              </div>
+              {activeSelection.mode === "platform" && (
+                <Check className="w-3.5 h-3.5 text-primary shrink-0" />
+              )}
+            </button>
 
-            {/* Saved Local & Subscribed Provider Profiles */}
-            {profiles.map((profile) => {
-              const preset = getProviderPreset(profile.provider);
-              const modelId = profile.defaultModel;
+            {/* Saved Local & Encrypted Vault Provider Connections */}
+            {connections.map((conn) => {
+              const preset = getProviderPreset(conn.provider);
+              const modelId = conn.defaultModel;
               const isSelected =
-                activeSelection.mode === "profile" &&
-                activeSelection.profileId === profile.id;
+                activeSelection.mode === "connection" &&
+                activeSelection.connectionId === conn._id;
 
               return (
                 <div
-                  key={profile.id}
+                  key={conn._id}
                   className={`flex items-center justify-between gap-1 rounded-md px-1.5 py-1 transition-colors ${
                     isSelected
                       ? "bg-sidebar-accent text-sidebar-foreground"
@@ -317,15 +342,13 @@ export function AiModelSelector({
                   <button
                     type="button"
                     onClick={() => {
-                      if (modelId) {
-                        selectProfileModel(profile.id, modelId);
-                      }
+                      selectConnection(conn._id, modelId);
                       setOpen(false);
                     }}
                     className="flex items-center justify-between gap-2 min-w-0 flex-1 text-left px-0.5 py-0.5"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      {profile.category === "local" ? (
+                      {conn.category === "local" ? (
                         <Server className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                       ) : (
                         <KeyRound className="w-3.5 h-3.5 text-primary shrink-0" />
@@ -333,17 +356,17 @@ export function AiModelSelector({
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="text-[11px] font-medium truncate">
-                            {profile.name || preset.shortLabel}
+                            {conn.name || preset.shortLabel}
                           </span>
                           <Badge
                             variant="secondary"
                             className={`h-4 px-1 text-[9px] font-medium border-0 shrink-0 ${
-                              profile.category === "local"
+                              conn.category === "local"
                                 ? "bg-emerald-500/15 text-emerald-500"
                                 : "bg-primary/15 text-primary"
                             }`}
                           >
-                            {profile.category === "local" ? "LOCAL" : "BYOK"}
+                            {conn.category === "local" ? "LOCAL" : "BYOK"}
                           </Badge>
                         </div>
                         <div className="text-[10px] text-muted-foreground truncate font-mono">
@@ -357,7 +380,7 @@ export function AiModelSelector({
                   </button>
                   <button
                     type="button"
-                    onClick={() => openEditDialog(profile)}
+                    onClick={() => openEditDialog(conn)}
                     className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-background/60 shrink-0"
                     title="Edit connection & model"
                   >
@@ -367,11 +390,11 @@ export function AiModelSelector({
               );
             })}
 
-            {profiles.length === 0 && (
+            {connections.length === 0 && (
               <div className="rounded-md border border-dashed border-border/80 px-2.5 py-2 text-[11px] text-muted-foreground space-y-1.5">
                 <p>
-                  Connect your local Ollama / LM Studio server or bring your own OpenAI,
-                  Claude, Gemini, or OpenRouter key.
+                  Connect your local Ollama / LM Studio server or save an encrypted
+                  OpenAI, Claude, Gemini, or OpenRouter API key.
                 </p>
                 <div className="flex items-center gap-1.5">
                   <Button
@@ -417,10 +440,25 @@ export function AiModelSelector({
       <AiModelConnectDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
-        editingProfile={editingProfile}
+        editingConnection={editingConnection}
         initialCategory={dialogCategory}
         initialProvider={dialogProvider}
       />
     </>
   );
 }
+
+const AI_PROVIDER_PRESETS_IDS = new Set([
+  "ollama",
+  "lmstudio",
+  "vllm",
+  "local",
+  "openai",
+  "anthropic",
+  "google",
+  "openrouter",
+  "groq",
+  "xai",
+  "deepseek",
+  "custom",
+]);

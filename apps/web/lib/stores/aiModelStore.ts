@@ -160,29 +160,31 @@ export function isTextGenerationModelId(modelId: string): boolean {
   return !NON_TEXT_MODEL_ID_RE.test(trimmed);
 }
 
-export function getProviderPreset(id: AiProviderId): AiProviderPreset {
+export function getProviderPreset(id: string): AiProviderPreset {
   return (
     AI_PROVIDER_PRESETS.find((p) => p.id === id) ??
     AI_PROVIDER_PRESETS[AI_PROVIDER_PRESETS.length - 1]!
   );
 }
 
-export interface AiProviderProfile {
-  id: string;
+export interface AiConnectionSummary {
+  _id: string;
   name: string;
-  provider: AiProviderId;
+  provider: string;
   category: AiProviderCategory;
   baseURL: string;
-  apiKey: string;
   defaultModel: string;
   fastModel?: string;
-  availableModels: string[];
+  hasApiKey: boolean;
+  apiKeyHint?: string;
   lastCheckedAt?: number;
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 export type AiModelSelection =
   | { mode: "platform" }
-  | { mode: "profile"; profileId: string; modelId: string };
+  | { mode: "connection"; connectionId: string; modelId?: string };
 
 export interface PlatformModelInfo {
   available: boolean;
@@ -195,11 +197,8 @@ export interface PlatformModelInfo {
 }
 
 export interface AiLlmRequestConfig {
-  provider: string;
-  baseURL: string;
-  model: string;
-  fastModel?: string;
-  apiKey?: string;
+  connectionId: string;
+  model?: string;
 }
 
 export interface AiModelDisplayInfo {
@@ -211,38 +210,35 @@ export interface AiModelDisplayInfo {
 
 export function resolveActiveLlmConfig(
   activeSelection: AiModelSelection,
-  profiles: AiProviderProfile[],
+  connections: AiConnectionSummary[],
 ): AiLlmRequestConfig | undefined {
-  if (activeSelection.mode !== "profile") return undefined;
-  const profile = profiles.find((p) => p.id === activeSelection.profileId);
-  if (!profile) return undefined;
-  const model = activeSelection.modelId.trim() || profile.defaultModel.trim();
-  if (!model) return undefined;
+  if (activeSelection.mode !== "connection") return undefined;
+  const conn = connections.find((c) => c._id === activeSelection.connectionId);
+  if (!conn) return undefined;
 
+  const model = activeSelection.modelId?.trim() || conn.defaultModel.trim();
   return {
-    provider: profile.provider,
-    baseURL: profile.baseURL.trim(),
-    model,
-    ...(profile.fastModel?.trim() ? { fastModel: profile.fastModel.trim() } : {}),
-    ...(profile.apiKey.trim() ? { apiKey: profile.apiKey.trim() } : {}),
+    connectionId: conn._id,
+    ...(model ? { model } : {}),
   };
 }
 
 export function getActiveModelDisplay(
   activeSelection: AiModelSelection,
-  profiles: AiProviderProfile[],
+  connections: AiConnectionSummary[],
   platformInfo: PlatformModelInfo | null,
 ): AiModelDisplayInfo {
-  if (activeSelection.mode === "profile") {
-    const profile = profiles.find((p) => p.id === activeSelection.profileId);
-    if (profile) {
-      const preset = getProviderPreset(profile.provider);
-      const modelLabel = activeSelection.modelId || profile.defaultModel || "Select model";
+  if (activeSelection.mode === "connection") {
+    const conn = connections.find((c) => c._id === activeSelection.connectionId);
+    if (conn) {
+      const preset = getProviderPreset(conn.provider);
+      const modelLabel =
+        activeSelection.modelId?.trim() || conn.defaultModel || "Select model";
       return {
-        mode: profile.category === "local" ? "local" : "cloud",
+        mode: conn.category === "local" ? "local" : "cloud",
         modelLabel,
-        providerLabel: profile.name || preset.shortLabel,
-        hasKeyOrLocal: profile.category === "local" || Boolean(profile.apiKey.trim()),
+        providerLabel: conn.name || preset.shortLabel,
+        hasKeyOrLocal: conn.category === "local" || conn.hasApiKey,
       };
     }
   }
@@ -257,20 +253,16 @@ export function getActiveModelDisplay(
 
 interface AiModelStoreState {
   activeSelection: AiModelSelection;
-  profiles: AiProviderProfile[];
+  connections: AiConnectionSummary[];
   platformInfo: PlatformModelInfo | null;
   isLoadingPlatformInfo: boolean;
 
+  setConnections: (connections: AiConnectionSummary[]) => void;
   setPlatformInfo: (info: PlatformModelInfo | null) => void;
   setIsLoadingPlatformInfo: (loading: boolean) => void;
 
   selectPlatformDefault: () => void;
-  selectProfileModel: (profileId: string, modelId: string) => void;
-  upsertProfile: (
-    profile: Omit<AiProviderProfile, "id"> & { id?: string },
-    selectAfterSave?: boolean,
-  ) => string;
-  removeProfile: (profileId: string) => void;
+  selectConnection: (connectionId: string, modelId?: string) => void;
   getActiveLlmConfig: () => AiLlmRequestConfig | undefined;
 }
 
@@ -284,10 +276,11 @@ export const useAiModelStore = create<AiModelStoreState>()(
   persist(
     (set, get) => ({
       activeSelection: { mode: "platform" },
-      profiles: [],
+      connections: [],
       platformInfo: null,
       isLoadingPlatformInfo: false,
 
+      setConnections: (connections) => set({ connections }),
       setPlatformInfo: (platformInfo) => set({ platformInfo }),
       setIsLoadingPlatformInfo: (isLoadingPlatformInfo) =>
         set({ isLoadingPlatformInfo }),
@@ -295,90 +288,50 @@ export const useAiModelStore = create<AiModelStoreState>()(
       selectPlatformDefault: () =>
         set({ activeSelection: { mode: "platform" } }),
 
-      selectProfileModel: (profileId, modelId) =>
+      selectConnection: (connectionId, modelId) =>
         set({
-          activeSelection: { mode: "profile", profileId, modelId },
-        }),
-
-      upsertProfile: (input, selectAfterSave = true) => {
-        const id =
-          input.id ||
-          (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-            ? crypto.randomUUID()
-            : `llm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
-
-        const dedupedModels = Array.from(
-          new Set(
-            [input.defaultModel, ...input.availableModels]
-              .map((m) => m.trim())
-              .filter((m) => Boolean(m) && isTextGenerationModelId(m)),
-          ),
-        );
-
-        const nextProfile: AiProviderProfile = {
-          ...input,
-          id,
-          name: input.name.trim() || getProviderPreset(input.provider).label,
-          baseURL: input.baseURL.trim().replace(/\/+$/, ""),
-          apiKey: input.apiKey.trim(),
-          defaultModel: input.defaultModel.trim() || dedupedModels[0] || "",
-          fastModel: input.fastModel?.trim() || undefined,
-          availableModels: dedupedModels,
-        };
-
-        set((state) => {
-          const exists = state.profiles.some((p) => p.id === id);
-          const nextProfiles = exists
-            ? state.profiles.map((p) => (p.id === id ? nextProfile : p))
-            : [...state.profiles, nextProfile];
-
-          const nextSelection: AiModelSelection = selectAfterSave
-            ? {
-                mode: "profile",
-                profileId: id,
-                modelId: nextProfile.defaultModel,
-              }
-            : state.activeSelection;
-
-          return {
-            profiles: nextProfiles,
-            activeSelection: nextSelection,
-          };
-        });
-
-        return id;
-      },
-
-      removeProfile: (profileId) =>
-        set((state) => {
-          const nextProfiles = state.profiles.filter((p) => p.id !== profileId);
-          const isRemovingActive =
-            state.activeSelection.mode === "profile" &&
-            state.activeSelection.profileId === profileId;
-
-          return {
-            profiles: nextProfiles,
-            activeSelection: isRemovingActive
-              ? { mode: "platform" }
-              : state.activeSelection,
-          };
+          activeSelection: {
+            mode: "connection",
+            connectionId,
+            ...(modelId ? { modelId } : {}),
+          },
         }),
 
       getActiveLlmConfig: () => {
-        const { activeSelection, profiles } = get();
-        return resolveActiveLlmConfig(activeSelection, profiles);
+        const { activeSelection, connections } = get();
+        return resolveActiveLlmConfig(activeSelection, connections);
       },
     }),
     {
       name: "dezign2app-ai-model-config",
+      version: 2,
       storage: createJSONStorage(() =>
         typeof window !== "undefined" && typeof window.localStorage !== "undefined"
           ? window.localStorage
           : noopStorage,
       ),
+      migrate: (persistedState: unknown) => {
+        const raw =
+          persistedState && typeof persistedState === "object"
+            ? (persistedState as { activeSelection?: unknown })
+            : {};
+        const sel = raw.activeSelection as
+          | { mode?: string; connectionId?: string; modelId?: string }
+          | undefined;
+        if (sel?.mode === "connection" && typeof sel.connectionId === "string") {
+          return {
+            activeSelection: {
+              mode: "connection" as const,
+              connectionId: sel.connectionId,
+              ...(typeof sel.modelId === "string" ? { modelId: sel.modelId } : {}),
+            },
+          };
+        }
+        return { activeSelection: { mode: "platform" as const } };
+      },
+      // Only persist the active selection ID — API keys and connection data live encrypted in Convex.
       partialize: (state) => ({
         activeSelection: state.activeSelection,
-        profiles: state.profiles,
       }),
     },
   ),

@@ -73,6 +73,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
+      connectionId?: string;
       provider?: string;
       baseURL?: string;
       apiKey?: string;
@@ -102,9 +103,12 @@ export async function POST(req: NextRequest) {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({
+        ...(body.connectionId ? { connectionId: body.connectionId } : {}),
         provider: body.provider,
         baseURL: body.baseURL,
-        apiKey: body.apiKey,
+        ...(body.apiKey ? { apiKey: body.apiKey } : {}),
+        convexUrl: process.env.NEXT_PUBLIC_CONVEX_URL,
+        token,
       }),
     });
 

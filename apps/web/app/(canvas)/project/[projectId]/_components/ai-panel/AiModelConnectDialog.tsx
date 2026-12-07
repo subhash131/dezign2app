@@ -1,6 +1,9 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { useMutation } from "convex/react";
+import { api } from "@workspace/backend/_generated/api";
+import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
   Check,
   ChevronDown,
@@ -10,6 +13,7 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
+  Lock,
   RefreshCw,
   Server,
   Trash2,
@@ -30,9 +34,9 @@ import {
 import { authClient } from "@/lib/auth-client";
 import {
   AI_PROVIDER_PRESETS,
+  AiConnectionSummary,
   AiProviderCategory,
   AiProviderId,
-  AiProviderProfile,
   getProviderPreset,
   isTextGenerationModelId,
   useAiModelStore,
@@ -42,7 +46,7 @@ import { toast } from "sonner";
 interface AiModelConnectDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  editingProfile?: AiProviderProfile | null;
+  editingConnection?: AiConnectionSummary | null;
   initialCategory?: AiProviderCategory;
   initialProvider?: AiProviderId;
 }
@@ -61,12 +65,15 @@ export async function getOptionalAuthBearerToken(): Promise<string | undefined> 
 export function AiModelConnectDialog({
   open,
   onOpenChange,
-  editingProfile,
+  editingConnection,
   initialCategory = "local",
   initialProvider,
 }: AiModelConnectDialogProps) {
-  const upsertProfile = useAiModelStore((s) => s.upsertProfile);
-  const removeProfile = useAiModelStore((s) => s.removeProfile);
+  const upsertConnection = useMutation(api.ai.connections.upsert);
+  const removeConnection = useMutation(api.ai.connections.remove);
+  const selectConnection = useAiModelStore((s) => s.selectConnection);
+  const activeSelection = useAiModelStore((s) => s.activeSelection);
+  const selectPlatformDefault = useAiModelStore((s) => s.selectPlatformDefault);
 
   const [category, setCategory] = useState<AiProviderCategory>(initialCategory);
   const [provider, setProvider] = useState<AiProviderId>(
@@ -82,6 +89,8 @@ export function AiModelConnectDialog({
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
 
   const [isTesting, setIsTesting] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
     message: string;
@@ -90,16 +99,20 @@ export function AiModelConnectDialog({
   useEffect(() => {
     if (!open) return;
 
-    if (editingProfile) {
-      setCategory(editingProfile.category);
-      setProvider(editingProfile.provider);
-      setName(editingProfile.name);
-      setBaseURL(editingProfile.baseURL);
-      setApiKey(editingProfile.apiKey);
-      setDefaultModel(editingProfile.defaultModel);
-      setFastModel(editingProfile.fastModel ?? "");
-      setShowAdvanced(Boolean(editingProfile.fastModel));
-      setDiscoveredModels(editingProfile.availableModels);
+    if (editingConnection) {
+      setCategory(editingConnection.category);
+      setProvider(
+        (AI_PROVIDER_PRESETS.some((p) => p.id === editingConnection.provider)
+          ? editingConnection.provider
+          : "custom") as AiProviderId,
+      );
+      setName(editingConnection.name);
+      setBaseURL(editingConnection.baseURL);
+      setApiKey("");
+      setDefaultModel(editingConnection.defaultModel);
+      setFastModel(editingConnection.fastModel ?? "");
+      setShowAdvanced(Boolean(editingConnection.fastModel));
+      setDiscoveredModels([]);
       setTestResult(null);
       setShowApiKey(false);
       return;
@@ -120,7 +133,7 @@ export function AiModelConnectDialog({
     setDiscoveredModels([]);
     setTestResult(null);
     setShowApiKey(false);
-  }, [open, editingProfile, initialCategory, initialProvider]);
+  }, [open, editingConnection, initialCategory, initialProvider]);
 
   const activePreset = useMemo(() => getProviderPreset(provider), [provider]);
 
@@ -164,13 +177,19 @@ export function AiModelConnectDialog({
     setTestResult(null);
   };
 
+  const hasSavedKeyForEdit = Boolean(editingConnection?.hasApiKey);
+
   const handleTestAndFetch = async () => {
     const trimmedUrl = baseURL.trim();
     if (!trimmedUrl) {
       setTestResult({ ok: false, message: "Enter an Endpoint URL first." });
       return;
     }
-    if (activePreset.requiresApiKey && !apiKey.trim()) {
+    if (
+      activePreset.requiresApiKey &&
+      !apiKey.trim() &&
+      !hasSavedKeyForEdit
+    ) {
       setTestResult({
         ok: false,
         message: `Enter your ${activePreset.shortLabel} API key to test and fetch models.`,
@@ -190,9 +209,12 @@ export function AiModelConnectDialog({
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
+          ...(editingConnection && !apiKey.trim()
+            ? { connectionId: editingConnection._id }
+            : {}),
           provider,
           baseURL: trimmedUrl,
-          apiKey: apiKey.trim() || undefined,
+          ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
           token,
         }),
       });
@@ -215,17 +237,15 @@ export function AiModelConnectDialog({
         .map((m) => m.id)
         .filter((id) => Boolean(id) && isTextGenerationModelId(id));
       setDiscoveredModels(ids);
-      if (ids.length > 0 && (!defaultModel.trim() || !ids.includes(defaultModel.trim()))) {
-        if (!defaultModel.trim()) {
-          setDefaultModel(ids[0]!);
-        }
+      if (ids.length > 0 && !defaultModel.trim()) {
+        setDefaultModel(ids[0]!);
       }
       setTestResult({
         ok: true,
         message:
           ids.length > 0
-            ? `Connected · ${ids.length} model${ids.length === 1 ? "" : "s"} available`
-            : "Connected, but the server returned an empty model list. Type a model ID below.",
+            ? `Connected · ${ids.length} text model${ids.length === 1 ? "" : "s"} available`
+            : "Connected, but the server returned no text models. Type a model ID below.",
       });
     } catch (err) {
       setTestResult({
@@ -238,49 +258,85 @@ export function AiModelConnectDialog({
     }
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedUrl = baseURL.trim();
     const trimmedModel = defaultModel.trim();
+    const trimmedKey = apiKey.trim();
 
     if (!trimmedUrl) {
-      toast.error("Endpoint Base URL is required");
+      toast.error("Endpoint URL is required");
       return;
     }
     if (!trimmedModel) {
       toast.error("Please enter or select a Model ID");
       return;
     }
-    if (category === "cloud" && activePreset.requiresApiKey && !apiKey.trim()) {
+    if (
+      category === "cloud" &&
+      activePreset.requiresApiKey &&
+      !trimmedKey &&
+      !hasSavedKeyForEdit
+    ) {
       toast.error(`API key is required for ${activePreset.shortLabel}`);
       return;
     }
 
-    upsertProfile(
-      {
-        id: editingProfile?.id,
+    setIsSaving(true);
+    try {
+      const result = await upsertConnection({
+        ...(editingConnection
+          ? { connectionId: editingConnection._id as Id<"user_ai_connections"> }
+          : {}),
         name: name.trim() || activePreset.label,
         provider,
         category,
-        baseURL: trimmedUrl,
-        apiKey: apiKey.trim(),
+        baseURL: trimmedUrl.replace(/\/+$/, ""),
+        ...(trimmedKey ? { apiKey: trimmedKey } : {}),
         defaultModel: trimmedModel,
-        fastModel: fastModel.trim() || undefined,
-        availableModels: modelChoices,
-        lastCheckedAt: testResult?.ok ? Date.now() : editingProfile?.lastCheckedAt,
-      },
-      true,
-    );
+        ...(fastModel.trim() ? { fastModel: fastModel.trim() } : {}),
+        ...(testResult?.ok
+          ? { lastCheckedAt: Date.now() }
+          : editingConnection?.lastCheckedAt
+            ? { lastCheckedAt: editingConnection.lastCheckedAt }
+            : {}),
+      });
 
-    toast.success(`Switched AI Architect to ${trimmedModel}`);
-    onOpenChange(false);
+      setApiKey("");
+      selectConnection(result.id, trimmedModel);
+      toast.success(`Switched AI Architect to ${trimmedModel}`);
+      onOpenChange(false);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save AI connection",
+      );
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleDelete = () => {
-    if (!editingProfile) return;
-    removeProfile(editingProfile.id);
-    toast.info(`Removed connection "${editingProfile.name}"`);
-    onOpenChange(false);
+  const handleDelete = async () => {
+    if (!editingConnection) return;
+    setIsDeleting(true);
+    try {
+      await removeConnection({
+        connectionId: editingConnection._id as Id<"user_ai_connections">,
+      });
+      if (
+        activeSelection.mode === "connection" &&
+        activeSelection.connectionId === editingConnection._id
+      ) {
+        selectPlatformDefault();
+      }
+      toast.info(`Removed connection "${editingConnection.name}"`);
+      onOpenChange(false);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to remove AI connection",
+      );
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -293,7 +349,9 @@ export function AiModelConnectDialog({
             ) : (
               <KeyRound className="w-4 h-4 text-primary" />
             )}
-            {editingProfile ? "Edit AI Model Connection" : "Connect Local or Subscribed AI Model"}
+            {editingConnection
+              ? "Edit AI Model Connection"
+              : "Connect Local or Subscribed AI Model"}
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             Run AI Architect against your local inference server (Ollama, LM Studio, vLLM)
@@ -301,7 +359,7 @@ export function AiModelConnectDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSave} className="space-y-3.5">
+        <form onSubmit={(e) => void handleSave(e)} className="space-y-3.5">
           {/* Category Switcher */}
           <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-muted/60 border border-border/70">
             <button
@@ -359,7 +417,7 @@ export function AiModelConnectDialog({
             </p>
           </div>
 
-          {/* Name & Base URL */}
+          {/* Name & Endpoint URL */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label htmlFor="ai-conn-name" className="text-[11px] font-medium">
@@ -404,7 +462,7 @@ export function AiModelConnectDialog({
             </div>
           </div>
 
-          {/* API Key */}
+          {/* API Key (Encrypted in Convex Vault) */}
           <div className="space-y-1">
             <div className="flex items-center justify-between">
               <Label htmlFor="ai-conn-key" className="text-[11px] font-medium">
@@ -415,8 +473,9 @@ export function AiModelConnectDialog({
                   </span>
                 )}
               </Label>
-              <span className="text-[10px] text-muted-foreground">
-                Stored locally in browser
+              <span className="inline-flex items-center gap-1 text-[10px] text-emerald-500">
+                <Lock className="w-2.5 h-2.5" />
+                AES-GCM encrypted vault
               </span>
             </div>
             <div className="relative flex items-center">
@@ -425,7 +484,11 @@ export function AiModelConnectDialog({
                 type={showApiKey ? "text" : "password"}
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder={activePreset.keyPlaceholder}
+                placeholder={
+                  hasSavedKeyForEdit
+                    ? `Saved (${editingConnection?.apiKeyHint || "••••••••"}) · leave blank to keep`
+                    : activePreset.keyPlaceholder
+                }
                 autoComplete="off"
                 className="h-8 text-xs font-mono pr-8"
               />
@@ -444,7 +507,7 @@ export function AiModelConnectDialog({
             </div>
             {category === "cloud" && (
               <p className="text-[10px] text-muted-foreground">
-                Requires an API key from your provider console (separate from consumer web chat plans).
+                Encrypted server-side with AES-256-GCM; never stored in browser storage or sent with chat messages.
               </p>
             )}
           </div>
@@ -459,7 +522,7 @@ export function AiModelConnectDialog({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={isTesting}
+                disabled={isTesting || isSaving}
                 onClick={() => void handleTestAndFetch()}
                 className="h-7 px-2.5 text-[11px] gap-1.5"
               >
@@ -568,15 +631,20 @@ export function AiModelConnectDialog({
 
           <DialogFooter className="pt-2 flex items-center justify-between sm:justify-between gap-2">
             <div>
-              {editingProfile && (
+              {editingConnection && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={handleDelete}
+                  disabled={isDeleting || isSaving}
+                  onClick={() => void handleDelete()}
                   className="h-8 px-2.5 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 gap-1"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  {isDeleting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5" />
+                  )}
                   <span>Remove</span>
                 </Button>
               )}
@@ -591,8 +659,14 @@ export function AiModelConnectDialog({
               >
                 Cancel
               </Button>
-              <Button type="submit" size="sm" className="h-8 text-xs">
-                Save &amp; Use Model
+              <Button
+                type="submit"
+                size="sm"
+                disabled={isSaving || isDeleting}
+                className="h-8 text-xs gap-1.5"
+              >
+                {isSaving && <Loader2 className="w-3 h-3 animate-spin" />}
+                <span>Save &amp; Use Model</span>
               </Button>
             </div>
           </DialogFooter>

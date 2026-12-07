@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as ai_connections from "../ai/connections.js";
 import type * as ai_conversations from "../ai/conversations.js";
 import type * as ai_messages from "../ai/messages.js";
 import type * as ai_usage from "../ai/usage.js";
@@ -32,6 +33,7 @@ import type * as logger from "../logger.js";
 import type * as project_chat from "../project_chat.js";
 import type * as projects from "../projects.js";
 import type * as requirements from "../requirements.js";
+import type * as schema_aiConnections from "../schema/aiConnections.js";
 import type * as schema_aiUsage from "../schema/aiUsage.js";
 import type * as schema_auth from "../schema/auth.js";
 import type * as schema_canvasValidators from "../schema/canvasValidators.js";
@@ -55,6 +57,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  "ai/connections": typeof ai_connections;
   "ai/conversations": typeof ai_conversations;
   "ai/messages": typeof ai_messages;
   "ai/usage": typeof ai_usage;
@@ -79,6 +82,7 @@ declare const fullApi: ApiFromModules<{
   project_chat: typeof project_chat;
   projects: typeof projects;
   requirements: typeof requirements;
+  "schema/aiConnections": typeof schema_aiConnections;
   "schema/aiUsage": typeof schema_aiUsage;
   "schema/auth": typeof schema_auth;
   "schema/canvasValidators": typeof schema_canvasValidators;
