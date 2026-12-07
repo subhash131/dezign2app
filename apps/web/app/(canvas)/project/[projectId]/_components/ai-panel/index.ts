@@ -13,3 +13,5 @@ export * from "./StageApprovalCard";
 export * from "./ToolActivityGroup";
 export * from "./AiPanelHistory";
 export * from "./AiPanelChatView";
+export * from "./AiModelSelector";
+export * from "./AiModelConnectDialog";

@@ -5,6 +5,7 @@ import { featureTables } from "./schema/features";
 import { requirementsTables } from "./schema/requirements";
 import { langgraphTables } from "./schema/langgraph";
 import { aiUsageTables } from "./schema/aiUsage";
+import { aiConnectionTables } from "./schema/aiConnections";
 
 export default defineSchema({
   ...authTables,
@@ -13,4 +14,5 @@ export default defineSchema({
   ...requirementsTables,
   ...langgraphTables,
   ...aiUsageTables,
+  ...aiConnectionTables,
 });

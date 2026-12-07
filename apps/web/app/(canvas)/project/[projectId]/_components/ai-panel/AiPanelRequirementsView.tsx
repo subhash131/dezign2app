@@ -25,6 +25,7 @@ import {
   PopoverTrigger,
 } from "@workspace/ui/components/popover";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
+import { AiModelSelector } from "./AiModelSelector";
 import {
   ProjectPhaseSummary,
   ProjectRequirementsData,
@@ -1827,6 +1828,17 @@ export function AiPanelRequirementsView({
 
       {/* Footer Actions (AI Draft Bar + Generate Design) */}
       <div className="p-2.5 border-t border-sidebar-border bg-sidebar shrink-0 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-medium text-muted-foreground">
+            Model
+          </span>
+          <AiModelSelector
+            compact
+            disabled={isLoadingChat}
+            side="top"
+            align="end"
+          />
+        </div>
         <div className="flex items-center gap-1.5">
           <input
             type="text"

@@ -24,7 +24,6 @@ import {
   InputGroupAddon,
   InputGroupTextarea,
 } from "@workspace/ui/components/input-group";
-import { Kbd } from "@workspace/ui/components/kbd";
 import { Skeleton } from "@workspace/ui/components/skeleton";
 import { Spinner } from "@workspace/ui/components/spinner";
 import ReactMarkdown from "react-markdown";
@@ -67,6 +66,7 @@ import { SCALE_TIER_CHIPS, SCALE_WORKLOAD_CHIPS } from "./requirementsUtils";
 import { DesignSpecCard } from "./DesignSpecCard";
 import { StageApprovalCard } from "./StageApprovalCard";
 import { ToolActivityGroup } from "./ToolActivityGroup";
+import { AiModelSelector } from "./AiModelSelector";
 
 interface AiPanelChatViewProps {
   messages: Message[];
@@ -1325,16 +1325,8 @@ export function AiPanelChatView({
                   </span>
                 </div>
               ) : (
-                <div className="flex items-center gap-1 text-[10px] text-muted-foreground/80 truncate">
-                  <Kbd className="h-4 min-w-4 px-1 text-[9px] bg-sidebar-accent text-muted-foreground border border-sidebar-border/60">
-                    Enter
-                  </Kbd>
-                  <span>send</span>
-                  <span className="opacity-40">·</span>
-                  <Kbd className="h-4 min-w-4 px-1 text-[9px] bg-sidebar-accent text-muted-foreground border border-sidebar-border/60">
-                    Shift+Enter
-                  </Kbd>
-                  <span className="truncate">newline</span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <AiModelSelector disabled={isLoading} side="top" align="start" />
                 </div>
               )}
 
@@ -1355,6 +1347,7 @@ export function AiPanelChatView({
                   type="submit"
                   disabled={!input.trim()}
                   size="sm"
+                  title="Send message (Enter to send, Shift+Enter for newline)"
                   className="h-7 px-2.5 text-[11px] font-medium flex items-center gap-1.5 shadow-xs rounded-lg shrink-0"
                 >
                   <Send className="w-3 h-3" />

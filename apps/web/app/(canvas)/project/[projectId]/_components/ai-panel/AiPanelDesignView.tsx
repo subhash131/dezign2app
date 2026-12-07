@@ -39,6 +39,7 @@ import {
   type SplitSchemaBodyResult,
 } from "./designDocUtils";
 import { DesignCategoryIcon } from "./DesignSpecCard";
+import { AiModelSelector } from "./AiModelSelector";
 import {
   PersistedPlanStatus,
   ProjectPlanData,
@@ -875,6 +876,17 @@ export function AiPanelDesignView({
 
       {/* Footer Actions */}
       <div className="p-2.5 border-t border-sidebar-border bg-sidebar shrink-0 flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-medium text-muted-foreground">
+            Model
+          </span>
+          <AiModelSelector
+            compact
+            disabled={isLoadingChat}
+            side="top"
+            align="end"
+          />
+        </div>
         <div className="flex items-center gap-1.5">
           {primaryAction && (
             <Button

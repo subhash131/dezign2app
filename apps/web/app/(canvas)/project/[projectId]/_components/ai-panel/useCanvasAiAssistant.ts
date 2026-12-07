@@ -15,6 +15,7 @@ import {
 } from "./serializeCanvasForAI";
 import { log } from "@/lib/logger";
 import { authClient } from "@/lib/auth-client";
+import { useAiModelStore } from "@/lib/stores/aiModelStore";
 
 export { serializeBackendCanvasForAI };
 
@@ -161,6 +162,8 @@ export function useCanvasAiAssistant({
           // Server route will attempt cookie-based fallback if available
         }
 
+        const llmConfig = useAiModelStore.getState().getActiveLlmConfig();
+
         const res = await fetch(`${window.location.origin}/api/canvas-ai`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -172,6 +175,7 @@ export function useCanvasAiAssistant({
             canvasStateContext,
             token,
             viewportCenter,
+            ...(llmConfig ? { llmConfig } : {}),
           }),
         });
 
