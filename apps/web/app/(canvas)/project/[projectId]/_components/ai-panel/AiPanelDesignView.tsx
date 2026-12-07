@@ -39,7 +39,7 @@ import {
   type SplitSchemaBodyResult,
 } from "./designDocUtils";
 import { DesignCategoryIcon } from "./DesignSpecCard";
-import { AiModelSelector } from "./AiModelSelector";
+import { AiModelSelector, AiThinkingToggle } from "./AiModelSelector";
 import {
   PersistedPlanStatus,
   ProjectPlanData,
@@ -880,12 +880,15 @@ export function AiPanelDesignView({
           <span className="text-[10px] font-medium text-muted-foreground">
             Model
           </span>
-          <AiModelSelector
-            compact
-            disabled={isLoadingChat}
-            side="top"
-            align="end"
-          />
+          <div className="flex items-center gap-1.5 min-w-0">
+            <AiThinkingToggle compact disabled={isLoadingChat} />
+            <AiModelSelector
+              compact
+              disabled={isLoadingChat}
+              side="top"
+              align="end"
+            />
+          </div>
         </div>
         <div className="flex items-center gap-1.5">
           {primaryAction && (

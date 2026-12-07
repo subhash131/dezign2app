@@ -40,6 +40,14 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
   const onConnect = useBackendCanvasStore((s) => s.onConnect);
   const addNode = useBackendCanvasStore((s) => s.addNode);
   const activeConfigItem = useBackendCanvasStore((s) => s.activeConfigItem);
+  const focusNodeRequest = useBackendCanvasStore((s) => s.focusNodeRequest);
+  const highlightedNodeId = useBackendCanvasStore((s) => s.highlightedNodeId);
+  const clearFocusNodeRequest = useBackendCanvasStore(
+    (s) => s.clearFocusNodeRequest,
+  );
+  const clearHighlightedNode = useBackendCanvasStore(
+    (s) => s.clearHighlightedNode,
+  );
 
   // Run legacy edge self-healing once on initial load (not on every drag or node movement)
   const hasRunInitialHealRef = useRef(false);
@@ -575,6 +583,9 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
   useEffect(() => {
     if (graphNodes.length > 0 && !hasFitted.current) {
       hasFitted.current = true;
+      if (useBackendCanvasStore.getState().focusNodeRequest?.targetView === "graph") {
+        return;
+      }
       const savedViewport = localStorage.getItem(`canvas_viewport_${projectId}_graph`);
       if (savedViewport) {
         try {
@@ -606,6 +617,39 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
   }, [graphNodes.length, flowNodesToFit, fitView, setViewport, projectId]);
 
 
+
+  useEffect(() => {
+    if (!focusNodeRequest || focusNodeRequest.targetView !== "graph") return;
+    if (!graphNodeIds.has(focusNodeRequest.nodeId)) return;
+
+    const targetId = focusNodeRequest.nodeId;
+    const focusTimer = setTimeout(() => {
+      fitView({
+        nodes: [{ id: targetId }],
+        duration: 380,
+        padding: 0.75,
+        maxZoom: 1.15,
+      });
+      clearFocusNodeRequest();
+    }, 60);
+
+    const highlightTimer = setTimeout(() => {
+      if (useBackendCanvasStore.getState().highlightedNodeId === targetId) {
+        clearHighlightedNode();
+      }
+    }, 2200);
+
+    return () => {
+      clearTimeout(focusTimer);
+      clearTimeout(highlightTimer);
+    };
+  }, [
+    focusNodeRequest,
+    graphNodeIds,
+    fitView,
+    clearFocusNodeRequest,
+    clearHighlightedNode,
+  ]);
 
   const [lastActiveNodeId, setLastActiveNodeId] = useState<string | null>(null);
 
@@ -688,7 +732,20 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
   const visualGraphNodes = React.useMemo(() => {
     const hasRun = simulationStatus !== "idle";
     if (!hasRun) {
-      return sortedGraphNodes;
+      if (!highlightedNodeId) return sortedGraphNodes;
+      return sortedGraphNodes.map((node) =>
+        node.id === highlightedNodeId
+          ? {
+              ...node,
+              style: {
+                ...node.style,
+                zIndex: (node.zIndex ?? 0) + 10,
+                transition: "filter 220ms ease",
+                filter: "drop-shadow(0 0 14px hsl(var(--primary)))",
+              },
+            }
+          : node,
+      );
     }
 
     const activeNodeSet = new Set(activeNodeIds);
@@ -763,9 +820,10 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
           zIndex: node.zIndex,
           opacity: !isVisited ? 0.14 : 1,
           transition: "opacity 180ms ease, filter 180ms ease",
-          filter: isCurrent
-            ? "drop-shadow(0 0 8px hsl(var(--primary)))"
-            : undefined,
+          filter:
+            isCurrent || node.id === highlightedNodeId
+              ? "drop-shadow(0 0 12px hsl(var(--primary)))"
+              : undefined,
         },
       };
     });
@@ -774,6 +832,7 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     simulationStatus,
     activeNodeIds,
     currentNodeId,
+    highlightedNodeId,
     simulationTrace,
     simulationActiveIndex,
     edges,

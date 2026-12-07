@@ -15,6 +15,7 @@ export interface LlmRuntimeOverride {
   fastModel?: string;
   apiKey?: string;
   streamUsage?: boolean;
+  thinkingEnabled?: boolean;
 }
 
 export interface CreateChatModelOptions {
@@ -22,6 +23,7 @@ export interface CreateChatModelOptions {
   maxTokens?: number;
   streaming?: boolean;
   streamUsage?: boolean;
+  thinkingEnabled?: boolean;
   role?: AiModelRole;
   model?: string;
   apiKey?: string;
@@ -44,6 +46,7 @@ export interface ResolvedLlmConfig {
   fastModel: string;
   apiKeys: string[];
   streamUsage: boolean;
+  thinkingEnabled: boolean;
 }
 
 const FAST_ROLES = new Set<AiModelRole>(["router", "chat", "verifier"]);
@@ -213,6 +216,7 @@ export function resolveLlmConfig(
         : inferProviderFromModel(model));
 
   const streamUsage = env.LLM_STREAM_USAGE?.trim().toLowerCase() !== "false";
+  const thinkingEnabled = env.LLM_THINKING_ENABLED?.trim().toLowerCase() === "true";
 
   const serverConfig: ResolvedLlmConfig = {
     provider,
@@ -221,6 +225,7 @@ export function resolveLlmConfig(
     fastModel,
     apiKeys,
     streamUsage,
+    thinkingEnabled,
   };
 
   if (!override) {
@@ -243,14 +248,15 @@ export function resolveLlmConfig(
     !overrideModel &&
     !overrideFastModel &&
     !overrideApiKey &&
-    override.streamUsage === undefined
+    override.streamUsage === undefined &&
+    override.thinkingEnabled === undefined
   ) {
     return serverConfig;
   }
 
   const endpointChanged = Boolean(
     (overrideBaseUrl && overrideBaseUrl !== serverConfig.baseURL) ||
-      (overrideProvider && overrideProvider !== serverConfig.provider),
+    (overrideProvider && overrideProvider !== serverConfig.provider),
   );
 
   const resolvedBaseUrl =
@@ -293,6 +299,11 @@ export function resolveLlmConfig(
         ? false
         : serverConfig.streamUsage;
 
+  const resolvedThinkingEnabled =
+    override.thinkingEnabled !== undefined
+      ? override.thinkingEnabled
+      : serverConfig.thinkingEnabled;
+
   return {
     provider: resolvedProvider,
     baseURL: resolvedBaseUrl,
@@ -300,6 +311,7 @@ export function resolveLlmConfig(
     fastModel: resolvedFastModel,
     apiKeys: resolvedApiKeys,
     streamUsage: resolvedStreamUsage,
+    thinkingEnabled: resolvedThinkingEnabled,
   };
 }
 
@@ -362,6 +374,160 @@ export function getConfiguredModelStatus(override?: LlmRuntimeOverride): {
   };
 }
 
+export function resolveThinkingRequestOptions(
+  provider: string,
+  modelName: string,
+  thinkingEnabled: boolean,
+): {
+  modelKwargs?: Record<string, unknown>;
+} {
+  if (thinkingEnabled) return {};
+
+  const p = provider.trim().toLowerCase();
+  const m = modelName.trim().toLowerCase();
+
+  if (p === "ollama") {
+    if (/gpt-oss/.test(m)) {
+      return { modelKwargs: { reasoning_effort: "low" } };
+    }
+    return { modelKwargs: { reasoning_effort: "none" } };
+  }
+  if (p === "openrouter") {
+    return { modelKwargs: { reasoning: { enabled: false } } };
+  }
+  if (p === "vllm" || p === "lmstudio" || p === "local") {
+    return {
+      modelKwargs: {
+        think: false,
+        chat_template_kwargs: { enable_thinking: false },
+      },
+    };
+  }
+  if (p === "google" && /gemini-(?:2\.5|3)/.test(m)) {
+    return { modelKwargs: { reasoning_effort: "none" } };
+  }
+  if (p === "groq") {
+    if (/qwen3/.test(m)) return { modelKwargs: { reasoning_effort: "none" } };
+    if (/gpt-oss/.test(m)) return { modelKwargs: { reasoning_effort: "low" } };
+  }
+  if (p === "openai" && (/^o[134](?:-|$)/.test(m) || /gpt-5/.test(m))) {
+    return { modelKwargs: { reasoning_effort: "low" } };
+  }
+  if (p === "deepseek" && /reasoner/.test(m)) {
+    return { modelKwargs: { thinking: { type: "disabled" } } };
+  }
+  if (
+    p === "anthropic" &&
+    /claude-(?:3-7|sonnet-4|opus-4|haiku-4)/.test(m)
+  ) {
+    return { modelKwargs: { thinking: { type: "disabled" } } };
+  }
+
+  return {};
+}
+
+function createDebugFetch(
+  inner?: typeof globalThis.fetch,
+): typeof globalThis.fetch {
+  return async (input, init) => {
+    if (typeof init?.body === "string") {
+      try {
+        const b = JSON.parse(init.body) as Record<string, unknown>;
+        console.log("[llm-req]", {
+          model: b.model,
+          reasoning_effort: b.reasoning_effort,
+          reasoning: b.reasoning,
+          think: b.think,
+          chat_template_kwargs: b.chat_template_kwargs,
+          thinking: b.thinking,
+        });
+      } catch {
+        // Ignore non-JSON request bodies
+      }
+    }
+    const fetchFn = inner ?? globalThis.fetch;
+    return fetchFn(input, init);
+  };
+}
+
+/**
+ * Normalizes OpenAI-compatible SSE chunks where providers (such as Ollama or OpenRouter)
+ * emit `delta.reasoning` instead of `delta.reasoning_content` so `@langchain/openai`
+ * preserves reasoning tokens on `additional_kwargs.reasoning_content`.
+ */
+function createReasoningNormalizingFetch(
+  inner?: typeof globalThis.fetch,
+): typeof globalThis.fetch {
+  return async (input, init) => {
+    const baseFetch = inner ?? globalThis.fetch;
+    const response = await baseFetch(input, init);
+    const contentType = response.headers.get("content-type") || "";
+    if (!response.body || !contentType.includes("text/event-stream")) {
+      return response;
+    }
+
+    const decoder = new TextDecoder();
+    const encoder = new TextEncoder();
+    let buffer = "";
+
+    const transform = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        buffer += decoder.decode(chunk, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          controller.enqueue(encoder.encode(`${normalizeSseReasoningLine(line)}\n`));
+        }
+      },
+      flush(controller) {
+        buffer += decoder.decode();
+        if (buffer) {
+          controller.enqueue(encoder.encode(normalizeSseReasoningLine(buffer)));
+        }
+      },
+    });
+
+    return new Response(response.body.pipeThrough(transform), {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
+  };
+}
+
+function normalizeSseReasoningLine(line: string): string {
+  if (!line.startsWith("data:") || !line.includes('"reasoning"')) {
+    return line;
+  }
+  const rawPayload = line.slice(5).trim();
+  if (!rawPayload || rawPayload === "[DONE]") {
+    return line;
+  }
+  try {
+    const parsed = JSON.parse(rawPayload) as {
+      choices?: Array<{ delta?: Record<string, unknown> }>;
+    };
+    let mutated = false;
+    if (Array.isArray(parsed.choices)) {
+      for (const choice of parsed.choices) {
+        const delta = choice?.delta;
+        if (
+          delta &&
+          typeof delta.reasoning === "string" &&
+          delta.reasoning_content === undefined
+        ) {
+          delta.reasoning_content = delta.reasoning;
+          mutated = true;
+        }
+      }
+    }
+    return mutated ? `data: ${JSON.stringify(parsed)}` : line;
+  } catch {
+    return line;
+  }
+}
+
 /**
  * Creates a configured OpenAI-compatible Chat Completions model instance.
  * Works with any provider URL (OpenAI, Groq, OpenRouter, xAI, Ollama, vLLM, etc.)
@@ -378,6 +544,7 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
     maxTokens = resolveDefaultMaxTokens(role),
     streaming = true,
     streamUsage: explicitStreamUsage,
+    thinkingEnabled: explicitThinkingEnabled,
     llmOverride,
   } = options;
 
@@ -400,8 +567,8 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
   if (!apiKey) {
     const hasUserOverride = Boolean(
       llmOverride &&
-        ((llmOverride.provider && llmOverride.provider.trim().toLowerCase() !== "platform") ||
-          llmOverride.baseURL),
+      ((llmOverride.provider && llmOverride.provider.trim().toLowerCase() !== "platform") ||
+        llmOverride.baseURL),
     );
     const errorMsg = hasUserOverride
       ? `API key is required for ${config.provider}. Add your API key in the AI Model settings.`
@@ -412,13 +579,39 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
 
   const modelName = resolveModelForRole(config, role, explicitModel);
   const streamUsage = explicitStreamUsage ?? config.streamUsage;
+  const thinkingEnabled = explicitThinkingEnabled ?? config.thinkingEnabled;
+  const inferredBaseProvider = inferProviderFromBaseUrl(baseURL);
+  const effectiveThinkingProvider =
+    inferredBaseProvider === "ollama" ||
+    config.provider === "custom" ||
+    config.provider === "local"
+      ? (inferredBaseProvider ?? config.provider)
+      : config.provider;
+  const thinkingOptions = resolveThinkingRequestOptions(
+    effectiveThinkingProvider,
+    modelName,
+    thinkingEnabled,
+  );
   const endpointLabel = baseURL ?? "https://api.openai.com/v1";
 
   console.log(
-    `[llmFactory] Initializing model: ${modelName} (provider=${config.provider}, baseURL=${endpointLabel}${role ? `, role=${role}` : ""})`,
+    `[llmFactory] Initializing model: ${modelName} (provider=${config.provider}, baseURL=${endpointLabel}${role ? `, role=${role}` : ""}${thinkingEnabled ? "" : ", thinking=off"})`,
   );
 
   try {
+    const needsReasoningNormalization =
+      config.provider === "ollama" ||
+      config.provider === "openrouter" ||
+      config.provider === "lmstudio" ||
+      config.provider === "vllm" ||
+      config.provider === "local" ||
+      isLocalBaseUrl(baseURL);
+
+    const debugFetch = createDebugFetch();
+    const requestFetch = needsReasoningNormalization
+      ? createReasoningNormalizingFetch(debugFetch)
+      : debugFetch;
+
     return new ChatOpenAICompletions({
       apiKey,
       model: modelName,
@@ -426,7 +619,13 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
       maxTokens,
       streaming,
       streamUsage,
-      ...(baseURL ? { configuration: { baseURL } } : {}),
+      ...(thinkingOptions.modelKwargs
+        ? { modelKwargs: thinkingOptions.modelKwargs }
+        : {}),
+      configuration: {
+        ...(baseURL ? { baseURL } : {}),
+        fetch: requestFetch,
+      },
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -445,7 +644,13 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
  */
 export function createTieredModels(override?: LlmRuntimeOverride): TieredChatModels {
   return {
-    router: createChatModel({ role: "router", temperature: 0, maxTokens: 512, llmOverride: override }),
+    router: createChatModel({
+      role: "router",
+      temperature: 0,
+      maxTokens: 512,
+      thinkingEnabled: false,
+      llmOverride: override,
+    }),
     chat: createChatModel({ role: "chat", temperature: 0.2, maxTokens: 1024, llmOverride: override }),
     verifier: createChatModel({ role: "verifier", temperature: 0, maxTokens: 1024, llmOverride: override }),
     planner: createChatModel({ role: "planner", temperature: 0, maxTokens: 4096, llmOverride: override }),

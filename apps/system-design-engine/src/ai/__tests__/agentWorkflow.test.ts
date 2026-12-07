@@ -73,6 +73,7 @@ function makeTestState(
     intent: "CHAT",
     canvasStateContext: "",
     phase: 1,
+    planMode: true,
     priorPhasesContext: "",
     toolCallCount: 0,
     requirements: DEFAULT_REQUIREMENTS,
@@ -80,6 +81,7 @@ function makeTestState(
     readyForRequirementsSync: false,
     planDecision: "not_applicable",
     directCanvasEdit: false,
+    askBeforeSpecOrPlanEdit: false,
     activeBuilder: "",
     frontendToolTurns: 0,
     backendToolTurns: 0,
@@ -377,7 +379,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(warnings.some((w) => w.includes("tableMappings.userEntityId"))).toBe(true);
   });
 
-  it("forces fresh chat build requests to editable Discovery Card even when prior chat left confirmed specs & proposed plan", async () => {
+  it("asks the user via chatAgent before pulling up Discovery Card when specs are already configured, until explicitly asked to edit", async () => {
     const mockLlm = createStubChatModel();
     vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
     vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
@@ -417,14 +419,26 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     const intentUpdate = await agentNodes.intentIdentifier(freshChatState, {});
     expect(intentUpdate.readyForRequirementsSync).toBe(false);
-    expect(intentUpdate.requirements?.status).toBe("pending");
-    expect(intentUpdate.requirements?.functional).toEqual([]);
-    expect(intentUpdate.implementationPlan?.status).toBe("none");
+    expect(intentUpdate.askBeforeSpecOrPlanEdit).toBe(true);
+    expect(intentUpdate.requirements).toBeUndefined();
+    expect(intentUpdate.implementationPlan).toBeUndefined();
 
     const mergedState = { ...freshChatState, ...intentUpdate };
-    expect(routeAfterIntent(mergedState)).toBe("requirementsAgent");
+    expect(routeAfterIntent(mergedState)).toBe("chatAgent");
 
-    const reqRes = await reqNodes.requirementsAgent(mergedState, {});
+    // When the user explicitly asks to edit/reset specs, Discovery Card opens as requested
+    const explicitEditState = makeTestState({
+      ...freshChatState,
+      messages: [new HumanMessage("edit the specs to add chat")],
+    });
+    const explicitUpdate = await agentNodes.intentIdentifier(explicitEditState, {});
+    expect(explicitUpdate.askBeforeSpecOrPlanEdit).toBe(false);
+    expect(explicitUpdate.requirements?.status).toBe("pending");
+
+    const explicitMerged = { ...explicitEditState, ...explicitUpdate };
+    expect(routeAfterIntent(explicitMerged)).toBe("requirementsAgent");
+
+    const reqRes = await reqNodes.requirementsAgent(explicitMerged, {});
     expect(String(reqRes.messages[0]?.content)).toContain("<!-- DISCOVERY_CARD -->");
   });
 

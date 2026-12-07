@@ -6,6 +6,7 @@ import {
   discoverModelsFromEndpoint,
   getConfiguredModelInfo,
   resolveLlmConfig,
+  resolveThinkingRequestOptions,
 } from "../llmFactory";
 
 const ENV_KEYS = [
@@ -281,6 +282,108 @@ describe("llmFactory (generic OpenAI-compatible configuration)", () => {
         "claude-sonnet-5-5",
         "gpt-6.2-sol",
       ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("maps thinkingEnabled=false cleanly per provider without breaking non-reasoning models", () => {
+    expect(resolveThinkingRequestOptions("ollama", "qwen3:8b", true)).toEqual({});
+    expect(resolveThinkingRequestOptions("ollama", "qwen3:8b", false)).toEqual({
+      modelKwargs: { reasoning_effort: "none" },
+    });
+    expect(resolveThinkingRequestOptions("ollama", "qwen3.5:4b", false)).toEqual({
+      modelKwargs: { reasoning_effort: "none" },
+    });
+    expect(resolveThinkingRequestOptions("ollama", "gpt-oss:20b", false)).toEqual({
+      modelKwargs: { reasoning_effort: "low" },
+    });
+    expect(
+      resolveThinkingRequestOptions("openrouter", "deepseek/deepseek-r1", false),
+    ).toEqual({
+      modelKwargs: { reasoning: { enabled: false } },
+    });
+    expect(resolveThinkingRequestOptions("groq", "qwen/qwen3-32b", false)).toEqual({
+      modelKwargs: { reasoning_effort: "none" },
+    });
+    expect(
+      resolveThinkingRequestOptions("groq", "openai/gpt-oss-20b", false),
+    ).toEqual({
+      modelKwargs: { reasoning_effort: "low" },
+    });
+    expect(resolveThinkingRequestOptions("openai", "gpt-4o-mini", false)).toEqual(
+      {},
+    );
+
+    const ollamaModel = createChatModel({
+      llmOverride: {
+        provider: "ollama",
+        baseURL: "http://localhost:11434/v1",
+        model: "qwen3.5:4b",
+      },
+    }) as ChatOpenAICompletions;
+    expect(ollamaModel.modelKwargs).toEqual({ reasoning_effort: "none" });
+
+    const ollamaWithThinking = createChatModel({
+      llmOverride: {
+        provider: "ollama",
+        baseURL: "http://localhost:11434/v1",
+        model: "qwen3.5:4b",
+        thinkingEnabled: true,
+      },
+    }) as ChatOpenAICompletions;
+    expect(ollamaWithThinking.modelKwargs).toEqual({});
+
+    const tieredWithThinking = createTieredModels({
+      provider: "ollama",
+      baseURL: "http://localhost:11434/v1",
+      model: "qwen3.5:4b",
+      thinkingEnabled: true,
+    });
+    expect((tieredWithThinking.router as ChatOpenAICompletions).modelKwargs).toEqual({
+      reasoning_effort: "none",
+    });
+    expect((tieredWithThinking.builder as ChatOpenAICompletions).modelKwargs).toEqual({});
+  });
+
+  it("serializes reasoning_effort=none on the wire for Ollama Chat Completions", async () => {
+    let capturedBody: Record<string, unknown> | undefined;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      if (typeof init?.body === "string") {
+        capturedBody = JSON.parse(init.body) as Record<string, unknown>;
+      }
+      return new Response(
+        JSON.stringify({
+          id: "chatcmpl-test",
+          object: "chat.completion",
+          created: 1,
+          model: "qwen3.5:4b",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: "hi" },
+              finish_reason: "stop",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    try {
+      const model = createChatModel({
+        streaming: false,
+        llmOverride: {
+          provider: "ollama",
+          baseURL: "http://localhost:11434/v1",
+          model: "qwen3.5:4b",
+          thinkingEnabled: false,
+        },
+      });
+      await model.invoke("who are you");
+
+      expect(capturedBody?.model).toBe("qwen3.5:4b");
+      expect(capturedBody?.reasoning_effort).toBe("none");
     } finally {
       fetchSpy.mockRestore();
     }

@@ -517,10 +517,22 @@ export function createCanvasBuilderNodes(
       }
     }
 
+    const directModePrefix =
+      state.planMode === false
+        ? "DIRECT COMMAND MODE (Plan Mode OFF): Ignore Requirements/Specs and Design Plan workflow stages. Execute the user's instructions directly on the live canvas using the available tools, and respond concisely.\n\n"
+        : "";
+    const effectiveFocusDirective =
+      directModePrefix || focusDirective
+        ? `${directModePrefix}${focusDirective ?? ""}`
+        : undefined;
+
     return runCanvasBuilder(state, config, {
       nodeName: "canvasAgent",
-      tools: state.directCanvasEdit ? allTools : selectToolsForPlanStatus(plan.status),
-      focusDirective,
+      tools:
+        state.directCanvasEdit || state.planMode === false
+          ? allTools
+          : selectToolsForPlanStatus(plan.status),
+      focusDirective: effectiveFocusDirective,
     });
   };
 

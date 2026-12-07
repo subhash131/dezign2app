@@ -101,6 +101,17 @@ export interface BackendCanvasState {
   nodesPendingDeletion: BackendNode[];
   setNodesPendingDeletion: (nodes: BackendNode[]) => void;
 
+  // Chat -> Canvas node focus & highlight
+  focusNodeRequest: {
+    nodeId: string;
+    targetView: BackendCanvasView;
+    nonce: number;
+  } | null;
+  highlightedNodeId: string | null;
+  focusNodeOnCanvas: (nodeId: string) => void;
+  clearFocusNodeRequest: () => void;
+  clearHighlightedNode: () => void;
+
   // React Flow handlers
   onNodesChange: (changes: NodeChange[]) => void;
   onEdgesChange: (changes: EdgeChange[]) => void;

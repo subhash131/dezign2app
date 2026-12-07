@@ -259,6 +259,48 @@ function stageWebResources() {
   console.log("   ✓ Web runtime staged successfully (~50MB, 100% self-contained)");
 }
 
+function stageEngineResources() {
+  const buildEngineDir = path.join(desktopDir, "build-engine");
+  const engineDir = path.join(desktopDir, "../system-design-engine");
+  const desktopBundle = path.join(engineDir, "dist", "desktop.cjs");
+
+  console.log(`\n==> Staging Local System Design Engine sidecar [${targetEnv.toUpperCase()}]...`);
+
+  if (fs.existsSync(buildEngineDir)) {
+    fs.rmSync(buildEngineDir, { recursive: true, force: true });
+  }
+  fs.mkdirSync(buildEngineDir, { recursive: true });
+
+  execSync("pnpm --filter system-design-engine run build:desktop", {
+    stdio: "inherit",
+    cwd: path.join(desktopDir, "../.."),
+  });
+
+  if (!fs.existsSync(desktopBundle)) {
+    throw new Error(`Expected engine desktop bundle at ${desktopBundle}`);
+  }
+
+  fs.copyFileSync(desktopBundle, path.join(buildEngineDir, "index.cjs"));
+
+  const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL || process.env.CONVEX_URL || "";
+  const convexSiteUrl =
+    process.env.NEXT_PUBLIC_CONVEX_SITE_URL ||
+    process.env.CONVEX_SITE_URL ||
+    (convexUrl ? convexUrl.replace(".convex.cloud", ".convex.site") : "");
+
+  const engineSafeEnv = [
+    convexUrl ? `CONVEX_URL=${convexUrl}` : null,
+    convexSiteUrl ? `CONVEX_SITE_URL=${convexSiteUrl}` : null,
+    "HOST=127.0.0.1",
+    "NODE_ENV=production",
+  ]
+    .filter(Boolean)
+    .join("\n") + "\n";
+
+  fs.writeFileSync(path.join(buildEngineDir, ".env"), engineSafeEnv, "utf8");
+  console.log("   ✓ Local System Design Engine sidecar staged (~6.6MB, single-file bundle)");
+}
+
 function runElectronBuilder(builderArgs, cwd) {
   return new Promise((resolve, reject) => {
     const isWindows = process.platform === "win32";
@@ -432,8 +474,9 @@ async function run() {
     } catch (e) {}
   }
 
-  // 5. Stage Web Runtime
+  // 5. Stage Web Runtime & Local Engine Sidecar
   stageWebResources();
+  stageEngineResources();
 
   if (args.includes("--stage-only")) {
     console.log("\n✓ Assets and web resources staged successfully (--stage-only specified).");

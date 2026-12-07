@@ -12,6 +12,7 @@ export interface Message {
   id?: Id<"project_chat_messages">;
   role: "user" | "assistant";
   content: string;
+  reasoning?: string;
   isStreaming?: boolean;
   timestamp?: Date;
 }

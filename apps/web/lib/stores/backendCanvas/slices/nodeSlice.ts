@@ -1,4 +1,4 @@
-import { BackendNode } from "@/types/canvas";
+import { BackendCanvasView, BackendNode } from "@/types/canvas";
 import { toVarName, normalizeDbEngine } from "../../../compiler/utils";
 import { resolvePipelineDbSteps } from "../../../compiler/resolveDbStepRefs";
 import { getEntityDbOperations } from "../../../utils/entityOperationsHelper";
@@ -26,6 +26,15 @@ export interface NodeSlice {
   pendingNodeRemovals: string[];
   nodesPendingDeletion: BackendNode[];
   setNodesPendingDeletion: (nodes: BackendNode[]) => void;
+  focusNodeRequest: {
+    nodeId: string;
+    targetView: BackendCanvasView;
+    nonce: number;
+  } | null;
+  highlightedNodeId: string | null;
+  focusNodeOnCanvas: (nodeId: string) => void;
+  clearFocusNodeRequest: () => void;
+  clearHighlightedNode: () => void;
   onNodesChange: (changes: NodeChange[]) => void;
   addNode: (node: Omit<BackendNode, "fractionalIndex">) => void;
   addTableNode: (
@@ -58,8 +67,46 @@ export const createNodeSlice = (
   pendingNodeUpserts: [],
   pendingNodeRemovals: [],
   nodesPendingDeletion: [],
+  focusNodeRequest: null,
+  highlightedNodeId: null,
 
   setNodesPendingDeletion: (nodes) => set({ nodesPendingDeletion: nodes }),
+
+  clearFocusNodeRequest: () => set({ focusNodeRequest: null }),
+
+  clearHighlightedNode: () => set({ highlightedNodeId: null }),
+
+  focusNodeOnCanvas: (nodeId) => {
+    const state = get();
+    const target = state.nodes.find((n) => n.id === nodeId);
+    if (!target) return;
+
+    const targetView: BackendCanvasView = isSchemaNodeType(target.type)
+      ? "schema"
+      : "graph";
+
+    const updatedNodes = state.nodes.map((n) => {
+      const shouldSelect = n.id === target.id;
+      if (Boolean(n.selected) === shouldSelect) return n;
+      return { ...n, selected: shouldSelect };
+    });
+
+    set({
+      nodes: updatedNodes,
+      focusNodeRequest: {
+        nodeId: target.id,
+        targetView,
+        nonce: Date.now(),
+      },
+      highlightedNodeId: target.id,
+    });
+
+    if (typeof window !== "undefined" && state.canvasView !== targetView) {
+      window.dispatchEvent(
+        new CustomEvent("canvas:ai-set-view", { detail: { view: targetView } }),
+      );
+    }
+  },
 
   onNodesChange: (changes) => {
     const removedIds: string[] = changes

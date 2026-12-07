@@ -9,6 +9,7 @@ import {
   handleInitialDeepLink,
 } from "./services/auth";
 import { stopNextServer } from "./services/nextServer";
+import { stopLocalEngine } from "./services/engineRunner";
 import { cleanupAllTerminals } from "./services/terminal";
 import { stopDockerProcess } from "./services/docker";
 import { stopDevProcess } from "./services/devRunner";
@@ -153,6 +154,7 @@ if (!gotTheLock) {
         console.warn("[main] Failed to flush cookies on before-quit:", e);
       }
       stopNextServer();
+      stopLocalEngine();
       cleanupAllTerminals();
       stopDockerProcess();
       stopDevProcess();

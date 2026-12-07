@@ -10,6 +10,13 @@ const ALLOWED_ORIGINS = [
   "https://dezign2app.com",
 ];
 
+app.use((req, res, next) => {
+  if (req.headers["access-control-request-private-network"] === "true") {
+    res.setHeader("Access-Control-Allow-Private-Network", "true");
+  }
+  next();
+});
+
 app.use(
   cors({
     origin(origin, callback) {
@@ -34,6 +41,10 @@ app.use(express.json({ limit: "50mb" }));
 
 app.get("/", (req, res) => {
   res.send("System Design Engine is running!");
+});
+
+app.get("/health", (_req, res) => {
+  res.json({ ok: true, service: "system-design-engine" });
 });
 
 app.use(requireAuth, routes);

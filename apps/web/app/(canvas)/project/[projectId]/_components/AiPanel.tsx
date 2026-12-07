@@ -5,6 +5,7 @@ import { Resizable } from "re-resizable";
 import { ChevronLeft, Sparkles } from "lucide-react";
 import { useSidebarStore } from "@/lib/stores/sidebarStore";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useAiModelStore } from "@/lib/stores/aiModelStore";
 import {
   AiPanelProps,
   useProjectChats,
@@ -26,6 +27,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
   const nodes = useBackendCanvasStore((s) => s.nodes);
   const edges = useBackendCanvasStore((s) => s.edges);
   const canvasView = useBackendCanvasStore((s) => s.canvasView);
+  const planModeEnabled = useAiModelStore((s) => s.planModeEnabled);
   const [isResizing, setIsResizing] = useState(false);
 
   const handleAutoLayout = useCallback(() => {
@@ -117,7 +119,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     (prompt: string) => {
       setShowHistory(false);
       setActiveTab("implement");
-      handleSubmit(undefined, prompt);
+      handleSubmit(undefined, prompt, { forcePlanMode: true });
     },
     [setShowHistory, setActiveTab, handleSubmit],
   );
@@ -196,7 +198,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
           onClose={onClose}
         />
 
-        {!showHistory && (
+        {!showHistory && planModeEnabled && (
           <AiPanelWorkflowBar
             activeTab={activeTab}
             onSelectTab={handleSelectWorkflowTab}
@@ -225,7 +227,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
               setActiveTab("implement");
             }}
           />
-        ) : activeTab === "requirements" ? (
+        ) : planModeEnabled && activeTab === "requirements" ? (
           <AiPanelRequirementsView
             requirements={requirements}
             activePhase={activePhase}
@@ -238,7 +240,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             onAskAiForRequirements={handleTriggerInBuildChat}
             onConfirmAndGenerateDesign={handleTriggerInBuildChat}
           />
-        ) : activeTab === "design" ? (
+        ) : planModeEnabled && activeTab === "design" ? (
           <AiPanelDesignView
             requirements={requirements}
             plan={plan}
