@@ -31,6 +31,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { log } from "@/lib/logger";
 import { BrandMark } from "@/components/brand-logo";
+import { AuthCardSkeleton } from "@/components/loading-skeletons";
 
 export const SignInView = () => {
   const [mounted, setMounted] = useState(false);
@@ -459,11 +460,7 @@ export const SignInView = () => {
   };
 
   if (!mounted) {
-    return (
-      <div className="flex items-center justify-center p-4 min-h-[400px]">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
+    return <AuthCardSkeleton />;
   }
 
   /**

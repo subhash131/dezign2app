@@ -14,6 +14,7 @@ import { authClient, useSession } from "@/lib/auth-client";
 import { api } from "@workspace/backend/_generated/api";
 import { log } from "@/lib/logger";
 import { Toaster } from "@workspace/ui/components/sonner";
+import { WorkspaceLoadingSkeleton } from "@/components/loading-skeletons";
 
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
 
@@ -134,11 +135,7 @@ export const AuthenticatedProvider = ({
   }, [session, isPending, router]);
 
   if (isPending || !session?.user) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-background text-foreground">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
-      </div>
-    );
+    return <WorkspaceLoadingSkeleton />;
   }
 
   return <>{children}</>;

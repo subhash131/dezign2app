@@ -4,6 +4,7 @@ import { usePaginatedQuery } from "convex/react";
 import React from "react";
 import { useActiveOrganization } from "@/lib/auth-client";
 import { ProjectCard } from "@/app/(protected)/projects/_components/project-card";
+import { ProjectsGridSkeleton } from "@/components/loading-skeletons";
 import { Spinner } from "@workspace/ui/components/spinner";
 import { Sparkles } from "lucide-react";
 
@@ -44,16 +45,13 @@ export const ProjectsGrid = () => {
 
   return (
     <div className="flex flex-col w-full pb-10">
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 p-8 w-full">
-        {projects?.map((project) => (
-          <ProjectCard key={project._id} project={project} />
-        ))}
-      </div>
-
-      {/* Loading First Page Spinner */}
-      {status === "LoadingFirstPage" && (
-        <div className="flex h-[300px] w-full items-center justify-center">
-          <Spinner className="h-8 w-8 text-primary" />
+      {status === "LoadingFirstPage" ? (
+        <ProjectsGridSkeleton />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 p-8 w-full">
+          {projects?.map((project) => (
+            <ProjectCard key={project._id} project={project} />
+          ))}
         </div>
       )}
 

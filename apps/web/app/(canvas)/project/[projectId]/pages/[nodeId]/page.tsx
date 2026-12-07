@@ -7,6 +7,7 @@ import { Id } from "@workspace/backend/_generated/dataModel";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useSidebarStore } from "@/lib/stores/sidebarStore";
 import { useBackendSync } from "../../_components/hooks/useBackendSync";
+import { CanvasWorkspaceSkeleton } from "@/components/loading-skeletons";
 import { Loader2, ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@workspace/ui/components/button";
@@ -399,11 +400,7 @@ export default function PageEditorPage({
   }, [setTerminalOpen]);
 
   if (project === undefined) {
-    return (
-      <div className="flex h-screen w-screen items-center justify-center bg-background">
-        <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
-      </div>
-    );
+    return <CanvasWorkspaceSkeleton />;
   }
 
   if (project === null) {

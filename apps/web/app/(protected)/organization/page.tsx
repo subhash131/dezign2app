@@ -24,6 +24,7 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
+import { OrgSectionSkeleton } from "@/components/loading-skeletons";
 import { Badge } from "@workspace/ui/components/badge";
 import {
   DropdownMenu,
@@ -139,11 +140,7 @@ function OrganizationPageContent() {
   };
 
   if (isActivePending || isListPending) {
-    return (
-      <div className="flex h-full items-center justify-center min-h-[400px]">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
-    );
+    return <OrgSectionSkeleton />;
   }
 
   // If user has zero organizations created, guide to overview/creation

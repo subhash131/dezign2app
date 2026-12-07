@@ -39,6 +39,7 @@ import {
 } from "@workspace/ui/components/tooltip";
 import { cn } from "@workspace/ui/lib/utils";
 import { BrandMark } from "@/components/brand-logo";
+import { CanvasWorkspaceSkeleton } from "@/components/loading-skeletons";
 import { toast } from "sonner";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -130,14 +131,7 @@ export default function PublicProjectPreviewPage({
   };
 
   if (isSessionLoading) {
-    return (
-      <div className="flex h-screen w-screen items-center justify-center bg-background text-foreground">
-        <div className="flex flex-col items-center gap-3">
-          <Loader2 className="w-8 h-8 animate-spin text-primary" />
-          <p className="text-xs text-muted-foreground font-mono">Verifying authentication...</p>
-        </div>
-      </div>
-    );
+    return <CanvasWorkspaceSkeleton statusLabel="Verifying authentication..." />;
   }
 
   if (!session?.user) {
@@ -160,14 +154,7 @@ export default function PublicProjectPreviewPage({
   }
 
   if (project === undefined || canvasElements === undefined) {
-    return (
-      <div className="flex h-screen w-screen items-center justify-center bg-background text-foreground">
-        <div className="flex flex-col items-center gap-3">
-          <Loader2 className="w-8 h-8 animate-spin text-primary" />
-          <p className="text-xs text-muted-foreground font-mono">Loading architecture preview...</p>
-        </div>
-      </div>
-    );
+    return <CanvasWorkspaceSkeleton statusLabel="Loading architecture preview..." />;
   }
 
   if (project === null || (!project.isPublished && !project.isOwner)) {

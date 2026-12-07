@@ -20,6 +20,7 @@ import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@workspace/ui/components/card";
 import { BuySeatsDialog } from "@/components/auth/org/buy-seats-dialog";
+import { OrgSectionSkeleton } from "@/components/loading-skeletons";
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; desc: string }> = {
   active: {
@@ -65,11 +66,7 @@ export default function OrganizationBillingPage() {
   );
 
   if (isOrgPending) {
-    return (
-      <div className="flex h-64 w-full items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
-    );
+    return <OrgSectionSkeleton />;
   }
 
   if (!activeOrg) {

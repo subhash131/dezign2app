@@ -23,6 +23,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { SignInView } from "./sign-in-view";
 import { BrandMark } from "@/components/brand-logo";
+import { AuthCardSkeleton } from "@/components/loading-skeletons";
 
 export const SignUpView = () => {
   const [mounted, setMounted] = useState(false);
@@ -175,11 +176,7 @@ export const SignUpView = () => {
   };
 
   if (!mounted) {
-    return (
-      <div className="flex items-center justify-center p-4 min-h-[400px]">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
+    return <AuthCardSkeleton />;
   }
 
   // CRITICAL: Desktop app MUST NOT provide in-app signup/login forms.

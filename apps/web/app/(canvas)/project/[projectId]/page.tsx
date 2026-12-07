@@ -23,7 +23,8 @@ import { VersionHistoryDrawer } from "./_components/history/VersionHistoryDrawer
 import { VersionPreviewBanner } from "./_components/history/VersionPreviewBanner";
 import { PublishProjectDialog } from "@/components/project/PublishProjectDialog";
 import { useCanvasKeyboardShortcuts } from "./_components/hooks/useCanvasKeyboardShortcuts";
-import { Loader2, ArrowLeft, Globe, Copy } from "lucide-react";
+import { CanvasWorkspaceSkeleton } from "@/components/loading-skeletons";
+import { ArrowLeft, Globe, Copy } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@workspace/ui/components/button";
@@ -236,11 +237,7 @@ export default function ProjectCanvasPage({
   };
 
   if (project === undefined) {
-    return (
-      <div className="flex h-screen w-screen items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
-      </div>
-    );
+    return <CanvasWorkspaceSkeleton />;
   }
 
   if (project === null) {
