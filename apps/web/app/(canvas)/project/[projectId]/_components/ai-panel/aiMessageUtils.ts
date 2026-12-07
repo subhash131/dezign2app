@@ -1096,3 +1096,121 @@ export function buildDiscoveryDraftFromRequirements(req: {
     `Roles / Org: ${rolesLine}`,
   ].join("\n");
 }
+
+export interface CanvasNodeRefInfo {
+  id: string;
+  type?: string;
+  data?: {
+    label?: unknown;
+    tableName?: unknown;
+    route?: unknown;
+    storeName?: unknown;
+    functionName?: unknown;
+  };
+}
+
+function getReadableNodeLabel(node: CanvasNodeRefInfo): string {
+  const candidates = [
+    node.data?.label,
+    node.data?.tableName,
+    node.data?.route,
+    node.data?.storeName,
+    node.data?.functionName,
+    node.type,
+  ];
+  for (const c of candidates) {
+    if (typeof c === "string" && c.trim().length > 0) {
+      return c.trim();
+    }
+  }
+  return "Node";
+}
+
+const NODE_UUID_ID_RE =
+  /\b(?:auth|webapp|webApp|webpage|webPage|service|entity|database|db|db_ref|redis|redis-cache|redis_instance|redis_schema|kafka|storage|storage_operation_ref|payments|email|langgraph|state_store|browser_storage|custom_hook|transformer|transformer_ref|external_api|types|page_ref|vector_db_ref|group)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
+
+/**
+ * Replaces raw internal canvas node IDs in assistant markdown with clickable
+ * `[Label](node:<id>)` links so raw UUIDs are never exposed to the user.
+ */
+export function formatCanvasNodeMentions(
+  content: string,
+  nodes: readonly CanvasNodeRefInfo[],
+): string {
+  if (!content) return content;
+
+  const nodeMap = new Map<string, { id: string; label: string }>();
+  for (const n of nodes) {
+    if (n?.id) {
+      nodeMap.set(n.id, { id: n.id, label: getReadableNodeLabel(n) });
+    }
+  }
+
+  // Protect existing [Label](node:...) links so we don't rewrite inside them
+  const protectedLinks: string[] = [];
+  const protectLink = (linkMarkdown: string): string => {
+    const idx = protectedLinks.push(linkMarkdown) - 1;
+    return `__NODE_LINK_TOKEN_${idx}__`;
+  };
+
+  let text = content.replace(/\[([^\]]+)\]\((node:[^)]+)\)/g, (full) =>
+    protectLink(full),
+  );
+
+  // 1. Match "**Label** (id)" or "Label (`id`)" when id is a known node ID or UUID node ID
+  text = text.replace(
+    /(\*\*[^*\n]+\*\*|`[^`\n]+`|[A-Za-z0-9_./][A-Za-z0-9_./:\s-]{0,48}?)\s*\(\s*`?([A-Za-z0-9_-]{8,})`?\s*\)/g,
+    (full, rawLabel: string, candidateId: string) => {
+      const known = nodeMap.get(candidateId);
+      const isUuidNodeId = NODE_UUID_ID_RE.test(candidateId);
+      NODE_UUID_ID_RE.lastIndex = 0;
+
+      if (!known && !isUuidNodeId) {
+        return full;
+      }
+
+      const cleanLabel = rawLabel
+        .replace(/^\*\*|\*\*$/g, "")
+        .replace(/^`|`$/g, "")
+        .trim();
+      if (known) {
+        return protectLink(`[${cleanLabel || known.label}](node:${known.id})`);
+      }
+      return rawLabel;
+    },
+  );
+
+  // 2. Replace any remaining bare known node IDs (optionally wrapped in backticks)
+  if (nodeMap.size > 0) {
+    const escapedIds = Array.from(nodeMap.keys())
+      .sort((a, b) => b.length - a.length)
+      .map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (escapedIds.length > 0) {
+      const knownIdsRegex = new RegExp(
+        `\`?(${escapedIds.join("|")})\`?`,
+        "g",
+      );
+      text = text.replace(knownIdsRegex, (_full, id: string) => {
+        const known = nodeMap.get(id);
+        return known ? protectLink(`[${known.label}](node:${known.id})`) : id;
+      });
+    }
+  }
+
+  // 3. Strip any leftover unknown UUID node IDs in parentheses or backticks
+  text = text
+    .replace(
+      new RegExp(`\\s*\\(\\s*\`?(${NODE_UUID_ID_RE.source})\`?\\s*\\)`, "gi"),
+      "",
+    )
+    .replace(
+      new RegExp(`\`(${NODE_UUID_ID_RE.source})\``, "gi"),
+      (_full, id: string) => id.split("-")[0] || "node",
+    );
+
+  // Restore protected [Label](node:...) links
+  return text.replace(/__NODE_LINK_TOKEN_(\d+)__/g, (_full, idxStr: string) => {
+    const idx = Number(idxStr);
+    return protectedLinks[idx] ?? "";
+  });
+}

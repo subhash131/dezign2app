@@ -18,7 +18,9 @@ import {
   Brain,
   ChevronDown,
   ChevronRight,
+  LocateFixed,
 } from "lucide-react";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import { Card, CardContent } from "@workspace/ui/components/card";
@@ -29,7 +31,7 @@ import {
 } from "@workspace/ui/components/input-group";
 import { Skeleton } from "@workspace/ui/components/skeleton";
 import { Spinner } from "@workspace/ui/components/spinner";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
@@ -50,6 +52,7 @@ import {
   extractAuthRedirectsBlock,
   extractPagesBlock,
   extractScaleLine,
+  formatCanvasNodeMentions,
   isConfirmedDesignSpecPrompt,
   isConfirmedDiscoveryPrompt,
   isConfirmedStageApprovalPrompt,
@@ -631,6 +634,8 @@ export function AiPanelChatView({
 }: AiPanelChatViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const canvasNodes = useBackendCanvasStore((s) => s.nodes);
+  const focusNodeOnCanvas = useBackendCanvasStore((s) => s.focusNodeOnCanvas);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -1317,7 +1322,37 @@ export function AiPanelChatView({
                         >
                           <ReactMarkdown
                             remarkPlugins={[remarkGfm]}
+                            urlTransform={(url) =>
+                              url.startsWith("node:") ? url : defaultUrlTransform(url)
+                            }
                             components={{
+                              a: ({ href, children, ...props }) => {
+                                if (typeof href === "string" && href.startsWith("node:")) {
+                                  const targetNodeId = href.slice("node:".length).trim();
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => focusNodeOnCanvas(targetNodeId)}
+                                      title="Locate & highlight on canvas"
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md border border-primary/35 bg-primary/10 text-primary hover:bg-primary/20 text-[11px] font-medium cursor-pointer transition-colors align-baseline"
+                                    >
+                                      <LocateFixed className="w-2.5 h-2.5 shrink-0" />
+                                      <span>{children}</span>
+                                    </button>
+                                  );
+                                }
+                                return (
+                                  <a
+                                    href={href}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-primary underline underline-offset-2 hover:opacity-80"
+                                    {...props}
+                                  >
+                                    {children}
+                                  </a>
+                                );
+                              },
                               ol: ({ ...props }) => (
                                 <ol
                                   className="list-decimal ml-4 space-y-1 my-1"
@@ -1338,7 +1373,7 @@ export function AiPanelChatView({
                               ),
                             }}
                           >
-                            {seg.content}
+                            {formatCanvasNodeMentions(seg.content, canvasNodes)}
                           </ReactMarkdown>
                         </div>
                       ),
