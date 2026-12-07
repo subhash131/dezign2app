@@ -10,6 +10,7 @@ import {
   buildWebAppData,
   buildWebAppZones,
   buildWebPageData,
+  conditionNodeSchema,
   planBetterAuthSchemaTables,
   planWebAppAndPagesBundle,
   createChatMessageCustomType,
@@ -25,6 +26,8 @@ import {
   normalizePageRoute,
   toFolderName,
   WEB_PAGE_IN_HANDLE,
+  type BuildWebAppZoneInput,
+  type ConditionNode,
   type NodeLike,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../layout/tierLayout";
@@ -106,6 +109,102 @@ function readSectionSummaries(
 
 // ─── 1. WebApp Tools ──────────────────────────────────────────────────────────
 
+const webAppZoneInputSchema = z.object({
+  id: z
+    .string()
+    .describe("Unique zone slug, e.g. 'public', 'private', 'roles', 'billing', 'auth-subscribed'"),
+  name: z.string().describe("Zone display name"),
+  parentId: z
+    .string()
+    .optional()
+    .describe(
+      "Optional parent protected zone ID for nested sub-sections (e.g. 'private' or 'auth'); child inherits parent auth/session checks",
+    ),
+  accessType: z.enum(["public", "protected"]).default("public"),
+  protectionMode: z.enum(["middleware", "server-guard"]).optional(),
+  allowedRoles: z
+    .array(z.string())
+    .optional()
+    .describe("Optional global role gate (adds customClaim 'role' in [...])"),
+  allowedOrgRoles: z
+    .array(z.string())
+    .optional()
+    .describe("Optional org role gate (adds org required + orgRole in [...])"),
+  requiredPlans: z
+    .array(z.string())
+    .optional()
+    .describe("Optional paid plan gate (adds subscriptionStatus active/trialing + plan in [...])"),
+  requirePaidAccess: z
+    .boolean()
+    .optional()
+    .describe("If true, adds active/trialing subscriptionStatus condition"),
+  conditions: conditionNodeSchema
+    .optional()
+    .describe("Optional full ConditionNode tree overriding default condition generation"),
+  redirects: z
+    .record(z.string(), z.string())
+    .optional()
+    .describe("e.g. { unauthenticated: '/login', forbidden: '/unauthorized' }"),
+});
+
+type WebAppZoneToolInput = z.infer<typeof webAppZoneInputSchema>;
+
+function toBuildWebAppZoneInput(zInput: WebAppZoneToolInput): BuildWebAppZoneInput {
+  return {
+    id: zInput.id,
+    name: zInput.name,
+    parentId: zInput.parentId || undefined,
+    accessType: zInput.accessType,
+    protectionMode: zInput.protectionMode,
+    allowedRoles: zInput.allowedRoles,
+    allowedOrgRoles: zInput.allowedOrgRoles,
+    requiredPlans: zInput.requiredPlans,
+    requirePaidAccess: zInput.requirePaidAccess,
+    ...(zInput.redirects || zInput.conditions
+      ? {
+          rule: {
+            id: `rule-${zInput.id}`,
+            scope: "zone" as const,
+            ...(zInput.conditions ? { conditions: zInput.conditions as ConditionNode } : {}),
+            ...(zInput.redirects ? { redirects: zInput.redirects } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+function validateZoneHierarchy(
+  zones: Array<{ id: string; parentId?: string; accessType?: string }>,
+): string | null {
+  const byId = new Map(zones.map((z) => [z.id, z]));
+  for (const z of zones) {
+    if (!z.parentId) continue;
+    if (z.accessType === "public") {
+      return `Public zone "${z.id}" cannot have parentId "${z.parentId}".`;
+    }
+    if (z.parentId === z.id) {
+      return `Zone "${z.id}" cannot set itself as parentId.`;
+    }
+    const parent = byId.get(z.parentId);
+    if (!parent) {
+      return `Zone "${z.id}" references missing parentId "${z.parentId}".`;
+    }
+    if (parent.accessType === "public") {
+      return `Protected zone "${z.id}" cannot be nested under public zone "${z.parentId}".`;
+    }
+    const visited = new Set<string>([z.id]);
+    let cursor: string | undefined = z.parentId;
+    while (cursor) {
+      if (visited.has(cursor)) {
+        return `Circular parentId cycle detected involving zone "${cursor}".`;
+      }
+      visited.add(cursor);
+      cursor = byId.get(cursor)?.parentId;
+    }
+  }
+  return null;
+}
+
 export const upsertWebAppTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
@@ -126,6 +225,17 @@ export const upsertWebAppTool = tool(
       }
     }
 
+    if (input.zones && input.zones.length > 0) {
+      const hierarchyError = validateZoneHierarchy(input.zones);
+      if (hierarchyError) {
+        return JSON.stringify({
+          ok: false,
+          error: "invalid_zone_hierarchy",
+          message: hierarchyError,
+        });
+      }
+    }
+
     const existing = input.nodeId
       ? nodes.find((n) => n.id === input.nodeId && n.type === "webApp")
       : undefined;
@@ -139,7 +249,7 @@ export const upsertWebAppTool = tool(
       authNodeId: input.authNodeId ?? readOptionalString(existing?.data, "authNodeId"),
       defaultLoginRoute: input.defaultLoginRoute,
       skipDefaultPages: true,
-      zones: input.zones,
+      zones: input.zones?.map(toBuildWebAppZoneInput),
       existingNodes: nodes.filter((n) => n.id !== nodeId),
     });
 
@@ -150,7 +260,10 @@ export const upsertWebAppTool = tool(
     await convexUpsertNode(convex, projectId, nodeId, "webApp", position, mergedData);
 
     const zoneSummary = (built.zones || [])
-      .map((z) => `${z.id}(handle="${z.handleId}", access=${z.accessType})`)
+      .map(
+        (z) =>
+          `${z.id}(handle="${z.handleId}", access=${z.accessType}${z.parentId ? `, parentId="${z.parentId}"` : ""})`,
+      )
       .join(", ");
     return JSON.stringify({
       ok: true,
@@ -164,7 +277,7 @@ export const upsertWebAppTool = tool(
   {
     name: "upsert_web_app",
     description:
-      "Create or update the Next.js v16 WebAppNode (`type: 'webApp'`, port 3000) with routing/security zones (public & protected/role/org/payment gated), appSlug, defaultLoginRoute, and envVars. Use this (or `design_web_app_and_pages`) for the Next.js web application — NEVER `upsert_service`. Always returns exact zone handleIds (`public-in`, `private-in`, `<zoneId>-in`) to wire WebPage nodes.",
+      "Create or update the Next.js v16 WebAppNode (`type: 'webApp'`, port 3000) with routing/security zones (public & protected/role/org/payment gated, including nested `parentId` sub-sections like `auth` -> `auth-subscribed` / `auth-admin`), appSlug, defaultLoginRoute, and envVars. Use this (or `design_web_app_and_pages`) for the Next.js web application — NEVER `upsert_service`. Always returns exact zone handleIds (`public-in`, `private-in`, `<zoneId>-in`) to wire WebPage nodes.",
     schema: z.object({
       nodeId: z.string().optional().describe("Existing webApp nodeId to update, or omit to create new"),
       label: z.string().describe("Display name of the Web App (e.g. 'Customer Portal')"),
@@ -174,18 +287,9 @@ export const upsertWebAppTool = tool(
       authNodeId: z.string().optional().describe("Optional connected AuthNode ID"),
       defaultLoginRoute: z.string().optional().describe("Default login redirect path, e.g. '/login'"),
       zones: z
-        .array(
-          z.object({
-            id: z.string().describe("Unique zone slug, e.g. 'public', 'private', 'admin'"),
-            name: z.string().describe("Zone display name"),
-            parentId: z.string().optional().describe("Optional parent zone ID for nested route groups"),
-            accessType: z.enum(["public", "protected"]).default("public"),
-            protectionMode: z.enum(["middleware", "server-guard"]).optional(),
-            redirects: z.record(z.string(), z.string()).optional().describe("e.g. { unauthenticated: '/login', forbidden: '/403' }"),
-          }),
-        )
+        .array(webAppZoneInputSchema)
         .optional()
-        .describe("Routing/security zones; defaults to 'public' + 'private'"),
+        .describe("Routing/security zones (supports nested parentId sub-sections); defaults to 'public' + 'private'"),
     }),
   },
 );
@@ -201,30 +305,72 @@ export const manageWebAppZoneTool = tool(
     }
 
     const currentZones = readPlainObjectArray(webApp.data?.zones);
+    const existsIdx = currentZones.findIndex((z) => z.id === input.zoneId);
+    const existingZone = existsIdx >= 0 ? currentZones[existsIdx] : undefined;
+    const existingParentId = readOptionalString(existingZone, "parentId");
+    const effectiveParentId =
+      input.parentId === ""
+        ? undefined
+        : (input.parentId ?? existingParentId);
+
+    const candidateZones = [
+      ...currentZones
+        .filter((z) => z.id !== input.zoneId)
+        .map((z) => ({
+          id: readOptionalString(z, "id") || "",
+          parentId: readOptionalString(z, "parentId"),
+          accessType: readOptionalString(z, "accessType") || "protected",
+        })),
+      {
+        id: input.zoneId,
+        parentId: effectiveParentId,
+        accessType: input.accessType,
+      },
+    ];
+    const hierarchyError = validateZoneHierarchy(candidateZones);
+    if (hierarchyError) {
+      return JSON.stringify({
+        ok: false,
+        error: "invalid_zone_hierarchy",
+        message: hierarchyError,
+      });
+    }
+
     const zoneHandleId = getWebAppZoneHandleId(input.zoneId);
     const builtZone = buildWebAppZones([
       {
         id: input.zoneId,
         name: input.name,
-        parentId: input.parentId,
+        parentId: effectiveParentId,
         handleId: zoneHandleId,
         accessType: input.accessType,
         protectionMode: input.protectionMode,
+        allowedRoles: input.allowedRoles,
+        allowedOrgRoles: input.allowedOrgRoles,
+        requiredPlans: input.requiredPlans,
+        requirePaidAccess: input.requirePaidAccess,
         rule:
-          input.redirects || input.accessType === "protected"
+          input.redirects || input.conditions || input.accessType === "protected"
             ? {
                 id: `rule-${input.zoneId}`,
                 scope: "zone",
+                ...(input.conditions ? { conditions: input.conditions as ConditionNode } : {}),
                 redirects: input.redirects || { unauthenticated: "/login" },
               }
             : undefined,
       },
     ])[0]!;
 
-    const existsIdx = currentZones.findIndex((z) => z.id === input.zoneId);
     const nextZones =
       existsIdx >= 0
-        ? currentZones.map((z, idx) => (idx === existsIdx ? { ...z, ...builtZone } : z))
+        ? currentZones.map((z, idx) => {
+            if (idx !== existsIdx) return z;
+            const merged: Record<string, unknown> = { ...z, ...builtZone };
+            if (!effectiveParentId) {
+              delete merged.parentId;
+            }
+            return merged;
+          })
         : [...currentZones, builtZone];
 
     const expanded = Array.from(
@@ -240,20 +386,30 @@ export const manageWebAppZoneTool = tool(
       ok: true,
       webAppNodeId: webApp.id,
       zoneId: input.zoneId,
+      ...(effectiveParentId ? { parentId: effectiveParentId } : {}),
       handleId: zoneHandleId,
+      rule: builtZone.rule,
     });
   },
   {
     name: "manage_web_app_zone",
     description:
-      "Add or update a routing/security zone on an existing WebApp node (supports nested parentId zones, protectionMode middleware/server-guard, and redirects).",
+      "Add or update a routing/security zone on an existing WebApp node (supports nested `parentId` sub-sections like `auth` -> `auth-subscribed` / `auth-admin`, additive conditions via `allowedRoles`/`allowedOrgRoles`/`requiredPlans`/`conditions`, `protectionMode` middleware/server-guard, and `redirects`). Pass `parentId: \"\"` to detach a nested zone back to root.",
     schema: z.object({
       webAppNodeId: z.string(),
-      zoneId: z.string().describe("Zone ID, e.g. 'admin', 'billing', 'public', 'private'"),
+      zoneId: z.string().describe("Zone ID, e.g. 'admin', 'billing', 'auth-subscribed', 'public', 'private'"),
       name: z.string(),
-      parentId: z.string().optional(),
+      parentId: z
+        .string()
+        .optional()
+        .describe("Parent protected zone ID for nesting (e.g. 'private'), or '' to clear"),
       accessType: z.enum(["public", "protected"]).default("protected"),
       protectionMode: z.enum(["middleware", "server-guard"]).optional(),
+      allowedRoles: z.array(z.string()).optional(),
+      allowedOrgRoles: z.array(z.string()).optional(),
+      requiredPlans: z.array(z.string()).optional(),
+      requirePaidAccess: z.boolean().optional(),
+      conditions: conditionNodeSchema.optional(),
       redirects: z.record(z.string(), z.string()).optional(),
     }),
   },
@@ -2152,6 +2308,17 @@ export const designWebAppAndPagesTool = tool(
       ? nodes.find((n) => n.id === input.authNodeId && n.type === "auth")
       : nodes.find((n) => n.type === "auth");
 
+    if (input.zones && input.zones.length > 0) {
+      const hierarchyError = validateZoneHierarchy(input.zones);
+      if (hierarchyError) {
+        return JSON.stringify({
+          ok: false,
+          error: "invalid_zone_hierarchy",
+          message: hierarchyError,
+        });
+      }
+    }
+
     const bundle = planWebAppAndPagesBundle({
       appName: input.appName,
       description: input.description,
@@ -2167,6 +2334,7 @@ export const designWebAppAndPagesTool = tool(
           ? undefined
           : (existingAuth?.id ?? readOptionalString(existingWebApp?.data, "authNodeId")),
       includeZoneLayouts: input.includeZoneLayouts,
+      zones: input.zones?.map(toBuildWebAppZoneInput),
       pages: input.pages,
       existingNodes: nodes.filter((n) => n.id !== webAppId),
     });
@@ -2315,6 +2483,8 @@ export const designWebAppAndPagesTool = tool(
       port: bundle.webAppData.port,
       zones: bundle.webAppData.zones.map((z) => ({
         id: z.id,
+        name: z.name,
+        ...(z.parentId ? { parentId: z.parentId } : {}),
         handleId: z.handleId,
         accessType: z.accessType,
         protectionMode: z.protectionMode,
@@ -2326,7 +2496,7 @@ export const designWebAppAndPagesTool = tool(
   {
     name: "design_web_app_and_pages",
     description:
-      "High-level coordinator that creates/updates the Next.js v16 WebAppNode (`type: 'webApp'`, port 3000 — distinct from backend ServiceNodes), synthesizes public/protected security zones (`middleware` or `server-guard`), adds zone layouts and deduplicated WebPage nodes, prevents dangling `/login` redirects, and wires every page to its zone handle (plus `auth -> webApp` if an AuthNode exists).",
+      "High-level coordinator that creates/updates the Next.js v16 WebAppNode (`type: 'webApp'`, port 3000 — distinct from backend ServiceNodes), synthesizes public/protected security zones (auto-nesting `roles`/`org`/`billing` under `private`, or accepting custom `zones[]` with `parentId`), adds zone layouts and deduplicated WebPage nodes, prevents dangling `/login` redirects, and wires every page to its zone handle (plus `auth -> webApp` if an AuthNode exists).",
     schema: z.object({
       webAppNodeId: z.string().optional().describe("Existing WebApp nodeId to update"),
       appName: z.string().describe("Display name of the Web App"),
@@ -2343,6 +2513,12 @@ export const designWebAppAndPagesTool = tool(
       redirects: authRedirectsSchema,
       authNodeId: z.string().optional(),
       includeZoneLayouts: z.boolean().optional(),
+      zones: z
+        .array(webAppZoneInputSchema)
+        .optional()
+        .describe(
+          "Optional explicit zone hierarchy (supports nested `parentId` sub-sections such as `private` -> `auth-subscribed`, `auth-admin`); if omitted, auto-synthesizes `public`, `private`, and nested `roles`/`org`/`billing` sub-zones.",
+        ),
       pages: z
         .array(
           z.object({

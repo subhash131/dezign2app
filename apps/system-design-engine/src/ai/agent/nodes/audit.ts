@@ -9,6 +9,7 @@ import { detectWebAppServiceConfusion, fetchCanvasElements } from "../../utils";
 
 interface ParsedZoneInfo {
   id: string;
+  parentId?: string;
   handleId?: string;
   accessType: string;
   redirects?: Record<string, string>;
@@ -37,6 +38,7 @@ function readZonesFromData(raw: unknown): ParsedZoneInfo[] {
     }
     zones.push({
       id: item.id,
+      parentId: typeof item.parentId === "string" && item.parentId ? item.parentId : undefined,
       handleId: typeof item.handleId === "string" ? item.handleId : undefined,
       accessType: item.accessType,
       redirects: Object.keys(redirects).length > 0 ? redirects : undefined,
@@ -84,6 +86,49 @@ export function auditCanvasInvariants(
       warnings.push(
         `WebApp "${app.id}" has protected zones but no connected \`auth\` node (\`auth-out\` -> \`auth-in\`).`,
       );
+    }
+
+    // 2a. Validate nested zone parentId hierarchy (no dangling, public-parent, or circular parentId)
+    const zoneById = new Map(zones.map((z) => [z.id, z]));
+    for (const z of zones) {
+      if (!z.parentId) continue;
+      if (z.accessType === "public") {
+        warnings.push(
+          `WebApp "${app.id}" public zone "${z.id}" must not have \`parentId\` ("${z.parentId}").`,
+        );
+        continue;
+      }
+      if (z.parentId === z.id) {
+        warnings.push(
+          `WebApp "${app.id}" zone "${z.id}" cannot set itself as \`parentId\`.`,
+        );
+        continue;
+      }
+      const parentZone = zoneById.get(z.parentId);
+      if (!parentZone) {
+        warnings.push(
+          `WebApp "${app.id}" zone "${z.id}" references missing \`parentId\` "${z.parentId}".`,
+        );
+        continue;
+      }
+      if (parentZone.accessType === "public") {
+        warnings.push(
+          `WebApp "${app.id}" protected zone "${z.id}" cannot be nested under public zone "${z.parentId}".`,
+        );
+        continue;
+      }
+      const seen = new Set<string>([z.id]);
+      let cursor: string | undefined = z.parentId;
+      while (cursor) {
+        if (seen.has(cursor)) {
+          warnings.push(
+            `WebApp "${app.id}" has a circular \`parentId\` cycle involving zone "${cursor}".`,
+          );
+          break;
+        }
+        seen.add(cursor);
+        cursor = zoneById.get(cursor)?.parentId;
+      }
     }
 
     // 2b. Check dangling zone redirect routes (e.g. unauthenticated -> /login without a /login WebPage)

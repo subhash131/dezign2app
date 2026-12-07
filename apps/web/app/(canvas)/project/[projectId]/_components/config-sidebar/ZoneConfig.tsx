@@ -200,9 +200,20 @@ export const ZoneConfig = ({
     updateNode(nodeId, { data: { ...data, zones: updatedZones } });
   };
 
-  const parentZone = currentZone.parentId
-    ? zones.find((z) => z.id === currentZone.parentId)
-    : undefined;
+  const ancestorZones: WebAppZone[] = [];
+  if (currentZone.parentId) {
+    let currParentId: string | undefined = currentZone.parentId;
+    const seen = new Set<string>([currentZone.id]);
+    while (currParentId && !seen.has(currParentId)) {
+      seen.add(currParentId);
+      const foundParent = zones.find((z) => z.id === currParentId);
+      if (!foundParent) break;
+      ancestorZones.unshift(foundParent);
+      currParentId = foundParent.parentId;
+    }
+  }
+  const parentZone =
+    ancestorZones.length > 0 ? ancestorZones[ancestorZones.length - 1] : undefined;
 
   const isPublicZone =
     currentZone.accessType === "public" || currentZone.id === "zone-public";
@@ -641,6 +652,11 @@ export const ZoneConfig = ({
                   currentZone={currentZone}
                   rule={rule}
                   leaves={leaves}
+                  inheritedRules={ancestorZones.map((anc) => ({
+                    zoneName: anc.name,
+                    leaves: getLeafConditions(anc.rule?.conditions),
+                    redirects: anc.rule?.redirects,
+                  }))}
                 />
               </>
             )}

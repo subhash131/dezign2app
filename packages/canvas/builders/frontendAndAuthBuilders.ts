@@ -27,6 +27,10 @@ export interface BuildWebAppZoneInput {
   accessType?: "public" | "protected";
   protectionMode?: "middleware" | "server-guard";
   hasLayout?: boolean;
+  allowedRoles?: string[];
+  allowedOrgRoles?: string[];
+  requiredPlans?: string[];
+  requirePaidAccess?: boolean;
   rule?: {
     id?: string;
     scope?: "zone" | "page";
@@ -38,6 +42,69 @@ export interface BuildWebAppZoneInput {
       code?: string;
     };
   };
+}
+
+function buildDefaultZoneConditions(z: BuildWebAppZoneInput): ConditionNode | undefined {
+  if (z.rule?.conditions) return z.rule.conditions;
+  const accessType = z.accessType || (z.id === "public" || z.id === "zone-public" ? "public" : "protected");
+  if (accessType === "public") return undefined;
+
+  const children: ConditionNode[] = [];
+  if (!z.parentId) {
+    children.push({ kind: "leaf", condition: { type: "auth", op: "signedIn" } });
+  }
+
+  if (z.allowedRoles && z.allowedRoles.length > 0) {
+    children.push({
+      kind: "leaf",
+      condition: { type: "customClaim", key: "role", op: "in", values: z.allowedRoles },
+    });
+  } else if (z.id === "roles") {
+    children.push({
+      kind: "leaf",
+      condition: { type: "customClaim", key: "role", op: "in", values: ["admin"] },
+    });
+  }
+
+  if (z.allowedOrgRoles && z.allowedOrgRoles.length > 0) {
+    children.push({ kind: "leaf", condition: { type: "org", op: "required" } });
+    children.push({
+      kind: "leaf",
+      condition: { type: "orgRole", op: "in", values: z.allowedOrgRoles },
+    });
+  } else if (z.id === "org") {
+    children.push({ kind: "leaf", condition: { type: "org", op: "required" } });
+  }
+
+  if (z.requiredPlans && z.requiredPlans.length > 0) {
+    children.push({
+      kind: "leaf",
+      condition: {
+        type: "subscriptionStatus",
+        op: "statusIn",
+        values: ["active", "trialing"],
+      },
+    });
+    children.push({
+      kind: "leaf",
+      condition: { type: "plan", op: "in", values: z.requiredPlans },
+    });
+  } else if (z.requirePaidAccess || z.id === "billing") {
+    children.push({
+      kind: "leaf",
+      condition: {
+        type: "subscriptionStatus",
+        op: "statusIn",
+        values: ["active", "trialing"],
+      },
+    });
+  }
+
+  if (children.length === 0) {
+    return undefined;
+  }
+
+  return { kind: "group", op: "AND", children };
 }
 
 export interface BuildWebAppInput {
@@ -74,6 +141,11 @@ export function buildWebAppZones(zones?: BuildWebAppZoneInput[]) {
         rule: {
           id: "rule-private",
           scope: "zone" as const,
+          conditions: {
+            kind: "group" as const,
+            op: "AND" as const,
+            children: [{ kind: "leaf" as const, condition: { type: "auth" as const, op: "signedIn" as const } }],
+          },
           redirects: { unauthenticated: "/login" },
         },
       },
@@ -81,28 +153,35 @@ export function buildWebAppZones(zones?: BuildWebAppZoneInput[]) {
   }
 
   return zones.map((z) => {
-    const accessType = z.accessType || (z.id === "public" ? "public" : "protected");
+    const accessType = z.accessType || (z.id === "public" || z.id === "zone-public" ? "public" : "protected");
+    const sanitizedParentId =
+      accessType === "protected" && z.parentId && z.parentId !== z.id
+        ? z.parentId
+        : undefined;
+    const defaultConditions = buildDefaultZoneConditions({
+      ...z,
+      parentId: sanitizedParentId,
+      accessType,
+    });
     const zoneRule =
-      z.rule
+      z.rule || defaultConditions || accessType === "protected"
         ? {
-            id: z.rule.id || `rule-${z.id}`,
-            scope: z.rule.scope || ("zone" as const),
-            ...(z.rule.conditions ? { conditions: z.rule.conditions } : {}),
-            ...(z.rule.redirects ? { redirects: z.rule.redirects } : {}),
-            ...(z.rule.customLogic ? { customLogic: z.rule.customLogic } : {}),
+            id: z.rule?.id || `rule-${z.id}`,
+            scope: z.rule?.scope || ("zone" as const),
+            ...(defaultConditions ? { conditions: defaultConditions } : {}),
+            ...(z.rule?.redirects
+              ? { redirects: z.rule.redirects }
+              : accessType === "protected"
+                ? { redirects: { unauthenticated: "/login" } }
+                : {}),
+            ...(z.rule?.customLogic ? { customLogic: z.rule.customLogic } : {}),
           }
-        : accessType === "protected"
-          ? {
-              id: `rule-${z.id}`,
-              scope: "zone" as const,
-              redirects: { unauthenticated: "/login" },
-            }
-          : undefined;
+        : undefined;
 
     return {
       id: z.id,
       name: z.name,
-      ...(z.parentId ? { parentId: z.parentId } : {}),
+      ...(sanitizedParentId ? { parentId: sanitizedParentId } : {}),
       handleId: z.handleId || getWebAppZoneHandleId(z.id),
       accessType,
       ...(z.protectionMode ?? (accessType === "protected" ? "middleware" : undefined)
@@ -1237,8 +1316,35 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
       accessType: "public",
     });
 
-    const addProtectedZone = (id: string, name: string) => {
-      if (zoneMap.has(id)) return;
+    const addProtectedZone = (
+      id: string,
+      name: string,
+      opts?: {
+        parentId?: string;
+        allowedRoles?: string[];
+        allowedOrgRoles?: string[];
+        requiredPlans?: string[];
+      },
+    ) => {
+      if (zoneMap.has(id)) {
+        const existingZone = zoneMap.get(id)!;
+        if (opts?.allowedRoles?.length) {
+          existingZone.allowedRoles = Array.from(
+            new Set([...(existingZone.allowedRoles || []), ...opts.allowedRoles]),
+          );
+        }
+        if (opts?.allowedOrgRoles?.length) {
+          existingZone.allowedOrgRoles = Array.from(
+            new Set([...(existingZone.allowedOrgRoles || []), ...opts.allowedOrgRoles]),
+          );
+        }
+        if (opts?.requiredPlans?.length) {
+          existingZone.requiredPlans = Array.from(
+            new Set([...(existingZone.requiredPlans || []), ...opts.requiredPlans]),
+          );
+        }
+        return;
+      }
       const zoneRedirects: Record<string, string> = { unauthenticated: loginRoute };
       if ((id === "roles" || id === "org") && effectiveUnauthorizedRoute) {
         zoneRedirects.forbidden = effectiveUnauthorizedRoute;
@@ -1249,9 +1355,13 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
       zoneMap.set(id, {
         id,
         name,
+        ...(opts?.parentId ? { parentId: opts.parentId } : {}),
         handleId: getWebAppZoneHandleId(id),
         accessType: "protected",
         protectionMode,
+        ...(opts?.allowedRoles?.length ? { allowedRoles: opts.allowedRoles } : {}),
+        ...(opts?.allowedOrgRoles?.length ? { allowedOrgRoles: opts.allowedOrgRoles } : {}),
+        ...(opts?.requiredPlans?.length ? { requiredPlans: opts.requiredPlans } : {}),
         rule: {
           id: `rule-${id}`,
           scope: "zone",
@@ -1264,6 +1374,10 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
       if (page.accessType === "public" && !page.zoneId) continue;
       const zId = page.zoneId || defaultZoneForAccess(page.accessType);
       if (zId === "public") continue;
+      const isNestedSubZone = zId === "roles" || zId === "org" || zId === "billing";
+      if (isNestedSubZone && !zoneMap.has("private")) {
+        addProtectedZone("private", "Protected Routes");
+      }
       const zName =
         zId === "roles"
           ? "Role-Gated Routes"
@@ -1272,7 +1386,12 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
             : zId === "billing"
               ? "Paid Plan Routes"
               : "Protected Routes";
-      addProtectedZone(zId, zName);
+      addProtectedZone(zId, zName, {
+        parentId: isNestedSubZone ? "private" : undefined,
+        allowedRoles: page.allowedRoles,
+        allowedOrgRoles: page.allowedOrgRoles,
+        requiredPlans: page.requiredPlans,
+      });
     }
 
     if (zoneMap.size === 1) {
