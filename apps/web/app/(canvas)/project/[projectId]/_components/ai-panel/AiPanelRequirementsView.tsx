@@ -25,7 +25,7 @@ import {
   PopoverTrigger,
 } from "@workspace/ui/components/popover";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
-import { AiModelSelector } from "./AiModelSelector";
+import { AiModelSelector, AiThinkingToggle } from "./AiModelSelector";
 import {
   ProjectPhaseSummary,
   ProjectRequirementsData,
@@ -1833,12 +1833,15 @@ export function AiPanelRequirementsView({
           <span className="text-[10px] font-medium text-muted-foreground">
             Model
           </span>
-          <AiModelSelector
-            compact
-            disabled={isLoadingChat}
-            side="top"
-            align="end"
-          />
+          <div className="flex items-center gap-1.5 min-w-0">
+            <AiThinkingToggle compact disabled={isLoadingChat} />
+            <AiModelSelector
+              compact
+              disabled={isLoadingChat}
+              side="top"
+              align="end"
+            />
+          </div>
         </div>
         <div className="flex items-center gap-1.5">
           <input

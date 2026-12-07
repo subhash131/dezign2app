@@ -57,6 +57,11 @@ import {
   simulateUpdaterStatus,
   UpdaterState,
 } from "../services/updater";
+import {
+  ensureLocalEngineRunning,
+  getLocalEngineStatus,
+  stopLocalEngine,
+} from "../services/engineRunner";
 
 /**
  * Registers all IPC handlers for the Electron main process.
@@ -310,6 +315,18 @@ export function registerIpcHandlers(): void {
   });
   ipcMain.handle("updater:simulate-status", (_event, mockState: Partial<UpdaterState>) => {
     simulateUpdaterStatus(mockState);
+    return { success: true };
+  });
+
+  // ── Local System Design Engine Sidecar ─────
+  ipcMain.handle("engine:get-status", () => {
+    return getLocalEngineStatus();
+  });
+  ipcMain.handle("engine:ensure-running", async (_event, convexUrlHint?: string) => {
+    return ensureLocalEngineRunning(convexUrlHint);
+  });
+  ipcMain.handle("engine:stop", () => {
+    stopLocalEngine();
     return { success: true };
   });
 }

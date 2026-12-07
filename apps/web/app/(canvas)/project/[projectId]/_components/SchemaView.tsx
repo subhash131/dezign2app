@@ -98,6 +98,14 @@ export function SchemaView({ projectId }: SchemaViewProps) {
   const configSidebarWidth = useSidebarStore((s) => s.configSidebarWidth);
   const configSidebarOpen = useSidebarStore((s) => s.configSidebarOpen);
   const activeConfigItem = useBackendCanvasStore((s) => s.activeConfigItem);
+  const focusNodeRequest = useBackendCanvasStore((s) => s.focusNodeRequest);
+  const highlightedNodeId = useBackendCanvasStore((s) => s.highlightedNodeId);
+  const clearFocusNodeRequest = useBackendCanvasStore(
+    (s) => s.clearFocusNodeRequest,
+  );
+  const clearHighlightedNode = useBackendCanvasStore(
+    (s) => s.clearHighlightedNode,
+  );
   const isConfigOpen = Boolean(activeConfigItem) || configSidebarOpen;
   const effectiveConfigWidth = getEffectiveConfigSidebarWidth(configSidebarWidth);
   const nodeTransformCacheRef = useRef(new WeakMap<BackendNode, BackendNode>());
@@ -206,6 +214,9 @@ export function SchemaView({ projectId }: SchemaViewProps) {
   useEffect(() => {
     if (schemaNodes.length > 0 && !hasFitted.current) {
       hasFitted.current = true;
+      if (useBackendCanvasStore.getState().focusNodeRequest?.targetView === "schema") {
+        return;
+      }
       const savedViewport = localStorage.getItem(`canvas_viewport_${projectId}_schema`);
       if (savedViewport) {
         try {
@@ -223,6 +234,56 @@ export function SchemaView({ projectId }: SchemaViewProps) {
       return () => clearTimeout(timer);
     }
   }, [schemaNodes.length, fitView, setViewport, projectId]);
+
+  useEffect(() => {
+    if (!focusNodeRequest || focusNodeRequest.targetView !== "schema") return;
+    if (!schemaNodeIds.has(focusNodeRequest.nodeId)) return;
+
+    const targetId = focusNodeRequest.nodeId;
+    const focusTimer = setTimeout(() => {
+      fitView({
+        nodes: [{ id: targetId }],
+        duration: 380,
+        padding: 0.75,
+        maxZoom: 1.15,
+      });
+      clearFocusNodeRequest();
+    }, 60);
+
+    const highlightTimer = setTimeout(() => {
+      if (useBackendCanvasStore.getState().highlightedNodeId === targetId) {
+        clearHighlightedNode();
+      }
+    }, 2200);
+
+    return () => {
+      clearTimeout(focusTimer);
+      clearTimeout(highlightTimer);
+    };
+  }, [
+    focusNodeRequest,
+    schemaNodeIds,
+    fitView,
+    clearFocusNodeRequest,
+    clearHighlightedNode,
+  ]);
+
+  const visualSchemaNodes = useMemo(() => {
+    if (!highlightedNodeId) return schemaNodes;
+    return schemaNodes.map((n) =>
+      n.id === highlightedNodeId
+        ? {
+            ...n,
+            style: {
+              ...n.style,
+              zIndex: 20,
+              transition: "filter 220ms ease",
+              filter: "drop-shadow(0 0 14px hsl(var(--primary)))",
+            },
+          }
+        : n,
+    );
+  }, [schemaNodes, highlightedNodeId]);
 
   // Cancel any active in-flight database validations when unmounting SchemaView
   useEffect(() => {
@@ -313,7 +374,7 @@ export function SchemaView({ projectId }: SchemaViewProps) {
     <div ref={containerRef} className="w-full h-full bg-muted/20">
       <ForeignKeyEdgeMarkers />
       <ReactFlow
-        nodes={schemaNodes}
+        nodes={visualSchemaNodes}
         edges={schemaEdges}
         fitView
         fitViewOptions={SCHEMA_FIT_VIEW_OPTIONS}

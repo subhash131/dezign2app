@@ -163,6 +163,12 @@ export interface ElectronAPI {
     onStatus(cb: (state: ElectronUpdaterState) => void): () => void;
     simulateStatus?(mockState: Partial<ElectronUpdaterState>): Promise<{ success: boolean }>;
   };
+
+  engine?: {
+    getStatus(): Promise<{ running: boolean; url: string | null; port: number | null }>;
+    ensureRunning(convexUrlHint?: string): Promise<{ url: string; port: number }>;
+    stop(): Promise<{ success: boolean }>;
+  };
 }
 
 export type JsonPrimitive = string | number | boolean | null;

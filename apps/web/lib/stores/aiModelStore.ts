@@ -197,8 +197,9 @@ export interface PlatformModelInfo {
 }
 
 export interface AiLlmRequestConfig {
-  connectionId: string;
+  connectionId?: string;
   model?: string;
+  thinkingEnabled?: boolean;
 }
 
 export interface AiModelDisplayInfo {
@@ -211,15 +212,23 @@ export interface AiModelDisplayInfo {
 export function resolveActiveLlmConfig(
   activeSelection: AiModelSelection,
   connections: AiConnectionSummary[],
+  thinkingEnabled = false,
 ): AiLlmRequestConfig | undefined {
-  if (activeSelection.mode !== "connection") return undefined;
+  const thinkingPatch = { thinkingEnabled };
+
+  if (activeSelection.mode !== "connection") {
+    return thinkingEnabled ? thinkingPatch : undefined;
+  }
   const conn = connections.find((c) => c._id === activeSelection.connectionId);
-  if (!conn) return undefined;
+  if (!conn) {
+    return thinkingEnabled ? thinkingPatch : undefined;
+  }
 
   const model = activeSelection.modelId?.trim() || conn.defaultModel.trim();
   return {
     connectionId: conn._id,
     ...(model ? { model } : {}),
+    ...thinkingPatch,
   };
 }
 
@@ -256,6 +265,8 @@ interface AiModelStoreState {
   connections: AiConnectionSummary[];
   platformInfo: PlatformModelInfo | null;
   isLoadingPlatformInfo: boolean;
+  thinkingEnabled: boolean;
+  planModeEnabled: boolean;
 
   setConnections: (connections: AiConnectionSummary[]) => void;
   setPlatformInfo: (info: PlatformModelInfo | null) => void;
@@ -263,6 +274,10 @@ interface AiModelStoreState {
 
   selectPlatformDefault: () => void;
   selectConnection: (connectionId: string, modelId?: string) => void;
+  setThinkingEnabled: (enabled: boolean) => void;
+  toggleThinkingEnabled: () => void;
+  setPlanModeEnabled: (enabled: boolean) => void;
+  togglePlanModeEnabled: () => void;
   getActiveLlmConfig: () => AiLlmRequestConfig | undefined;
 }
 
@@ -279,6 +294,8 @@ export const useAiModelStore = create<AiModelStoreState>()(
       connections: [],
       platformInfo: null,
       isLoadingPlatformInfo: false,
+      thinkingEnabled: false,
+      planModeEnabled: false,
 
       setConnections: (connections) => set({ connections }),
       setPlatformInfo: (platformInfo) => set({ platformInfo }),
@@ -297,24 +314,50 @@ export const useAiModelStore = create<AiModelStoreState>()(
           },
         }),
 
+      setThinkingEnabled: (thinkingEnabled) => set({ thinkingEnabled }),
+
+      toggleThinkingEnabled: () =>
+        set((state) => ({ thinkingEnabled: !state.thinkingEnabled })),
+
+      setPlanModeEnabled: (planModeEnabled) => set({ planModeEnabled }),
+
+      togglePlanModeEnabled: () =>
+        set((state) => ({ planModeEnabled: !state.planModeEnabled })),
+
       getActiveLlmConfig: () => {
-        const { activeSelection, connections } = get();
-        return resolveActiveLlmConfig(activeSelection, connections);
+        const { activeSelection, connections, thinkingEnabled } = get();
+        return resolveActiveLlmConfig(
+          activeSelection,
+          connections,
+          thinkingEnabled,
+        );
       },
     }),
     {
       name: "dezign2app-ai-model-config",
-      version: 2,
+      version: 5,
       storage: createJSONStorage(() =>
         typeof window !== "undefined" && typeof window.localStorage !== "undefined"
           ? window.localStorage
           : noopStorage,
       ),
-      migrate: (persistedState: unknown) => {
+      migrate: (persistedState: unknown, version: number) => {
         const raw =
           persistedState && typeof persistedState === "object"
-            ? (persistedState as { activeSelection?: unknown })
+            ? (persistedState as {
+                activeSelection?: unknown;
+                thinkingEnabled?: unknown;
+                planModeEnabled?: unknown;
+              })
             : {};
+        const thinkingEnabled =
+          version >= 4 && typeof raw.thinkingEnabled === "boolean"
+            ? raw.thinkingEnabled
+            : false;
+        const planModeEnabled =
+          version >= 5 && typeof raw.planModeEnabled === "boolean"
+            ? raw.planModeEnabled
+            : false;
         const sel = raw.activeSelection as
           | { mode?: string; connectionId?: string; modelId?: string }
           | undefined;
@@ -325,13 +368,21 @@ export const useAiModelStore = create<AiModelStoreState>()(
               connectionId: sel.connectionId,
               ...(typeof sel.modelId === "string" ? { modelId: sel.modelId } : {}),
             },
+            thinkingEnabled,
+            planModeEnabled,
           };
         }
-        return { activeSelection: { mode: "platform" as const } };
+        return {
+          activeSelection: { mode: "platform" as const },
+          thinkingEnabled,
+          planModeEnabled,
+        };
       },
-      // Only persist the active selection ID — API keys and connection data live encrypted in Convex.
+      // Only persist the active selection ID and mode preferences — API keys live encrypted in Convex.
       partialize: (state) => ({
         activeSelection: state.activeSelection,
+        thinkingEnabled: state.thinkingEnabled,
+        planModeEnabled: state.planModeEnabled,
       }),
     },
   ),

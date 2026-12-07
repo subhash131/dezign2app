@@ -15,7 +15,12 @@ import {
   ArrowRight,
   Pencil,
   ShieldCheck,
+  Brain,
+  ChevronDown,
+  ChevronRight,
+  LocateFixed,
 } from "lucide-react";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import { Card, CardContent } from "@workspace/ui/components/card";
@@ -26,7 +31,7 @@ import {
 } from "@workspace/ui/components/input-group";
 import { Skeleton } from "@workspace/ui/components/skeleton";
 import { Spinner } from "@workspace/ui/components/spinner";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
@@ -47,6 +52,7 @@ import {
   extractAuthRedirectsBlock,
   extractPagesBlock,
   extractScaleLine,
+  formatCanvasNodeMentions,
   isConfirmedDesignSpecPrompt,
   isConfirmedDiscoveryPrompt,
   isConfirmedStageApprovalPrompt,
@@ -66,7 +72,12 @@ import { SCALE_TIER_CHIPS, SCALE_WORKLOAD_CHIPS } from "./requirementsUtils";
 import { DesignSpecCard } from "./DesignSpecCard";
 import { StageApprovalCard } from "./StageApprovalCard";
 import { ToolActivityGroup } from "./ToolActivityGroup";
-import { AiModelSelector } from "./AiModelSelector";
+import {
+  AiModelSelector,
+  AiPlanModeToggle,
+  AiThinkingToggle,
+} from "./AiModelSelector";
+import { useAiModelStore } from "@/lib/stores/aiModelStore";
 
 interface AiPanelChatViewProps {
   messages: Message[];
@@ -91,7 +102,11 @@ interface AiPanelChatViewProps {
   }) => Promise<null | void>;
   onSelectWorkflowTab?: (tab: AiWorkflowTab) => void;
   onAutoLayout?: () => void;
-  onSubmit: (e?: React.FormEvent | React.KeyboardEvent, promptOverride?: string) => void;
+  onSubmit: (
+    e?: React.FormEvent | React.KeyboardEvent,
+    promptOverride?: string,
+    submitOptions?: { forcePlanMode?: boolean },
+  ) => void;
   onStop: () => void;
 }
 
@@ -108,6 +123,58 @@ function AssistantThinkingIndicator({ status }: { status: string }) {
         <Skeleton className="h-2.5 w-4/5 bg-sidebar-accent/80" />
         <Skeleton className="h-2.5 w-3/5 bg-sidebar-accent/55" />
       </div>
+    </div>
+  );
+}
+
+function AssistantReasoningBlock({
+  reasoning,
+  isActivelyThinking,
+}: {
+  reasoning: string;
+  isActivelyThinking: boolean;
+}) {
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const isOpen = manualOpen ?? isActivelyThinking;
+
+  useEffect(() => {
+    if (isOpen && isActivelyThinking && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [reasoning, isOpen, isActivelyThinking]);
+
+  return (
+    <div className="rounded-lg border border-sidebar-border/80 bg-sidebar-accent/35 overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setManualOpen((prev) => !(prev ?? isActivelyThinking))}
+        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors"
+      >
+        <div className="flex items-center gap-1.5 min-w-0">
+          {isActivelyThinking ? (
+            <Spinner className="size-3 text-primary shrink-0" />
+          ) : (
+            <Brain className="w-3 h-3 text-primary/80 shrink-0" />
+          )}
+          <span className="font-medium truncate">
+            {isActivelyThinking ? "Thinking..." : "Thought process"}
+          </span>
+        </div>
+        {isOpen ? (
+          <ChevronDown className="w-3 h-3 shrink-0 opacity-70" />
+        ) : (
+          <ChevronRight className="w-3 h-3 shrink-0 opacity-70" />
+        )}
+      </button>
+      {isOpen && (
+        <div
+          ref={scrollRef}
+          className="px-2.5 pb-2 pt-1 max-h-44 overflow-y-auto border-t border-sidebar-border/50 text-[11px] leading-relaxed text-muted-foreground/90 whitespace-pre-wrap break-words font-mono"
+        >
+          {reasoning}
+        </div>
+      )}
     </div>
   );
 }
@@ -567,6 +634,8 @@ export function AiPanelChatView({
 }: AiPanelChatViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const canvasNodes = useBackendCanvasStore((s) => s.nodes);
+  const focusNodeOnCanvas = useBackendCanvasStore((s) => s.focusNodeOnCanvas);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -625,21 +694,24 @@ export function AiPanelChatView({
       if (!ok) return false;
     }
 
-    onSubmit(undefined, prompt);
+    onSubmit(undefined, prompt, { forcePlanMode: true });
     return true;
   };
 
+  const planModeEnabled = useAiModelStore((s) => s.planModeEnabled);
   const composerPlaceholder = isLoading
     ? "AI Architect is working..."
-    : !isReqConfirmed
-      ? "Describe what you want to build (features, users, scale)..."
-      : planStatus === "none"
-        ? "Ask AI to propose a Design Plan or refine requirements..."
-        : planStatus === "proposed"
-          ? "Request design changes, or approve Stage 1 (Schema)..."
-          : planStatus === "schema_built" || planStatus === "nodes_built"
-            ? "Approve to advance to the next build stage, or ask for adjustments..."
-            : "Ask AI to add or update WebPages, Auth, Stores, Services, DBs, or wiring...";
+    : !planModeEnabled
+      ? "Give a direct command (e.g., Add a Postgres table, /users API, or wire auth)..."
+      : !isReqConfirmed
+        ? "Describe what you want to build (features, users, scale)..."
+        : planStatus === "none"
+          ? "Ask AI to propose a Design Plan or refine requirements..."
+          : planStatus === "proposed"
+            ? "Request design changes, or approve Stage 1 (Schema)..."
+            : planStatus === "schema_built" || planStatus === "nodes_built"
+              ? "Approve to advance to the next build stage, or ask for adjustments..."
+              : "Ask AI to add or update WebPages, Auth, Stores, Services, DBs, or wiring...";
 
   return (
     <>
@@ -648,7 +720,40 @@ export function AiPanelChatView({
         className="flex-1 overflow-y-auto px-3 py-3 space-y-4 text-xs bg-sidebar select-text"
         ref={scrollRef}
       >
-        {messages.length === 0 && !isLoading && (
+        {messages.length === 0 && !isLoading && !planModeEnabled && (
+          <div className="flex flex-col gap-2.5 py-0.5">
+            <Card
+              size="sm"
+              className="bg-sidebar-accent/35 border border-sidebar-border/80 ring-0 rounded-xl py-3 gap-1.5"
+            >
+              <CardContent className="px-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-primary shrink-0" />
+                    <span className="text-xs font-semibold text-sidebar-foreground">
+                      AI Architect
+                    </span>
+                  </div>
+                  {nodeCount > 0 && (
+                    <Badge
+                      variant="secondary"
+                      className="text-[10px] px-1.5 py-0 h-4 bg-sidebar border border-sidebar-border/80 text-muted-foreground tabular-nums font-normal"
+                    >
+                      {nodeCount} nodes · {edgeCount} edges
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  Tell me what to add, edit, wire, or explain on your canvas. Toggle{" "}
+                  <span className="font-medium text-sidebar-foreground">Plan</span>{" "}
+                  below anytime to use the guided Specs &amp; Design workflow.
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+        )}
+
+        {messages.length === 0 && !isLoading && planModeEnabled && (
           <div className="flex flex-col gap-2.5 py-0.5">
             <Card
               size="sm"
@@ -789,6 +894,7 @@ export function AiPanelChatView({
                         onSubmit(
                           undefined,
                           "Propose the complete architecture design plan from our confirmed requirements.",
+                          { forcePlanMode: true },
                         )
                       }
                     >
@@ -859,10 +965,15 @@ export function AiPanelChatView({
 
         {messages.map((msg, idx) => {
           const isLast = idx === messages.length - 1;
+          const hasExplicitDiscoveryMarker =
+            msg.role === "assistant" &&
+            msg.content.includes("<!-- DISCOVERY_CARD -->");
           const isDiscovery =
+            planModeEnabled &&
             msg.role === "assistant" &&
             !msg.isStreaming &&
-            isDiscoveryPrompt(msg.content);
+            (hasExplicitDiscoveryMarker ||
+              (!isReqConfirmed && isDiscoveryPrompt(msg.content)));
           const isConfirmedDiscovery =
             msg.role === "assistant" &&
             !msg.isStreaming &&
@@ -871,6 +982,7 @@ export function AiPanelChatView({
             ? splitDiscoveryContent(msg.content)
             : null;
           const isDesignSpec =
+            planModeEnabled &&
             msg.role === "assistant" &&
             !msg.isStreaming &&
             isDesignSpecPrompt(msg.content);
@@ -884,6 +996,7 @@ export function AiPanelChatView({
               : [];
           const hasTools = segments.some((s) => s.kind === "tools");
           const isStageApproval =
+            planModeEnabled &&
             msg.role === "assistant" &&
             !msg.isStreaming &&
             isStageApprovalPrompt({
@@ -898,6 +1011,7 @@ export function AiPanelChatView({
             !msg.isStreaming &&
             isConfirmedStageApprovalPrompt(msg.content);
           const showPlanChips =
+            planModeEnabled &&
             msg.role === "assistant" &&
             isLast &&
             !isLoading &&
@@ -973,8 +1087,16 @@ export function AiPanelChatView({
 
               {/* Assistant turn body */}
               <div className="pl-7 space-y-2">
+                {Boolean(msg.reasoning?.trim()) && (
+                  <AssistantReasoningBlock
+                    reasoning={msg.reasoning!.trim()}
+                    isActivelyThinking={Boolean(msg.isStreaming && segments.length === 0)}
+                  />
+                )}
                 {msg.isStreaming && segments.length === 0 ? (
-                  <AssistantThinkingIndicator status={streamingStatus} />
+                  !msg.reasoning?.trim() ? (
+                    <AssistantThinkingIndicator status={streamingStatus} />
+                  ) : null
                 ) : isDiscovery || isConfirmedDiscovery ? (
                   <DiscoveryInputCard
                     promptMarkdown={discoveryContent?.promptMarkdown ?? ""}
@@ -1005,7 +1127,9 @@ export function AiPanelChatView({
                           content: nextContent,
                         }).catch(console.error);
                       }
-                      onSubmit(undefined, `Confirmed Design Input:\n${finalText}`);
+                      onSubmit(undefined, `Confirmed Design Input:\n${finalText}`, {
+                        forcePlanMode: true,
+                      });
                     }}
                     onUseDefaults={async (defaultText) => {
                       const nextContent = `${CONFIRMED_DISCOVERY_MARKER}\n${defaultText}`;
@@ -1020,7 +1144,9 @@ export function AiPanelChatView({
                           content: nextContent,
                         }).catch(console.error);
                       }
-                      onSubmit(undefined, `Confirmed Design Input:\n${defaultText}`);
+                      onSubmit(undefined, `Confirmed Design Input:\n${defaultText}`, {
+                        forcePlanMode: true,
+                      });
                     }}
                   />
                 ) : isDesignSpec || isConfirmedDesignSpec ? (
@@ -1094,6 +1220,7 @@ export function AiPanelChatView({
                       onSubmit(
                         undefined,
                         "Approve design and execute Stage 1: build SchemaView databases, entity tables, Redis structures, and shared Types nodes.",
+                        { forcePlanMode: true },
                       );
                       return true;
                     }}
@@ -1173,6 +1300,7 @@ export function AiPanelChatView({
                           onSubmit(
                             undefined,
                             `Revise current stage:\n${editedNotes}`,
+                            { forcePlanMode: true },
                           );
                         }}
                       />
@@ -1194,7 +1322,37 @@ export function AiPanelChatView({
                         >
                           <ReactMarkdown
                             remarkPlugins={[remarkGfm]}
+                            urlTransform={(url) =>
+                              url.startsWith("node:") ? url : defaultUrlTransform(url)
+                            }
                             components={{
+                              a: ({ href, children, ...props }) => {
+                                if (typeof href === "string" && href.startsWith("node:")) {
+                                  const targetNodeId = href.slice("node:".length).trim();
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => focusNodeOnCanvas(targetNodeId)}
+                                      title="Locate & highlight on canvas"
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md border border-primary/35 bg-primary/10 text-primary hover:bg-primary/20 text-[11px] font-medium cursor-pointer transition-colors align-baseline"
+                                    >
+                                      <LocateFixed className="w-2.5 h-2.5 shrink-0" />
+                                      <span>{children}</span>
+                                    </button>
+                                  );
+                                }
+                                return (
+                                  <a
+                                    href={href}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-primary underline underline-offset-2 hover:opacity-80"
+                                    {...props}
+                                  >
+                                    {children}
+                                  </a>
+                                );
+                              },
                               ol: ({ ...props }) => (
                                 <ol
                                   className="list-decimal ml-4 space-y-1 my-1"
@@ -1215,7 +1373,7 @@ export function AiPanelChatView({
                               ),
                             }}
                           >
-                            {seg.content}
+                            {formatCanvasNodeMentions(seg.content, canvasNodes)}
                           </ReactMarkdown>
                         </div>
                       ),
@@ -1317,18 +1475,11 @@ export function AiPanelChatView({
               align="block-end"
               className="px-2.5 pb-2 pt-1.5 justify-between gap-2 border-t border-sidebar-border/40"
             >
-              {isLoading ? (
-                <div className="flex items-center gap-1.5 min-w-0 text-[11px] text-muted-foreground">
-                  <Spinner className="size-3 text-primary shrink-0" />
-                  <span className="truncate text-sidebar-foreground/85 font-medium">
-                    {streamingStatus || "Analyzing architecture..."}
-                  </span>
-                </div>
-              ) : (
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <AiModelSelector disabled={isLoading} side="top" align="start" />
-                </div>
-              )}
+              <div className="flex items-center gap-1.5 min-w-0">
+                <AiModelSelector disabled={isLoading} side="top" align="start" />
+                <AiThinkingToggle disabled={isLoading} />
+                <AiPlanModeToggle disabled={isLoading} />
+              </div>
 
               {isLoading ? (
                 <Button

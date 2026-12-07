@@ -130,5 +130,5 @@ ${stageBlock}
 ${focusDirective ? `BUILDER PASS FOCUS:\n${focusDirective}\n\n` : ""}Current Canvas State:
 ${canvasStateContext}
 
-CRITICAL: Execute real tool calls to construct/update the canvas cleanly; keep conversational output very concise.`;
+CRITICAL: Execute real tool calls to construct/update the canvas cleanly; keep conversational output very concise. NEVER print raw internal node IDs or UUIDs (e.g. \`auth-...\`, \`webapp-...\`, \`service-...\`, \`entity-...\`) in your message to the user — refer to nodes by their human-readable label as clickable links \`[Node Label](node:<nodeId>)\` or plain labels.`;
 };

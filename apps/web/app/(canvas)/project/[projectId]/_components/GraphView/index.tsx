@@ -4,6 +4,7 @@ import {
   MiniMap,
   Connection,
   useReactFlow,
+  useNodesInitialized,
   Node,
 } from "@xyflow/react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -40,6 +41,14 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
   const onConnect = useBackendCanvasStore((s) => s.onConnect);
   const addNode = useBackendCanvasStore((s) => s.addNode);
   const activeConfigItem = useBackendCanvasStore((s) => s.activeConfigItem);
+  const focusNodeRequest = useBackendCanvasStore((s) => s.focusNodeRequest);
+  const highlightedNodeId = useBackendCanvasStore((s) => s.highlightedNodeId);
+  const clearFocusNodeRequest = useBackendCanvasStore(
+    (s) => s.clearFocusNodeRequest,
+  );
+  const clearHighlightedNode = useBackendCanvasStore(
+    (s) => s.clearHighlightedNode,
+  );
 
   // Run legacy edge self-healing once on initial load (not on every drag or node movement)
   const hasRunInitialHealRef = useRef(false);
@@ -143,7 +152,8 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     handleSelectionDragStart,
     handleMoveEnd,
   } = useCanvasHandlers(projectId, "graph");
-  const { fitView, setViewport, zoomIn } = useReactFlow();
+  const { fitView, setViewport, zoomIn, viewportInitialized } = useReactFlow();
+  const nodesInitialized = useNodesInitialized();
 
   useSmoothWheelZoom({
     containerRef,
@@ -528,13 +538,15 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     activeEdgeIds,
   ]);
 
-  const { handleLayout, panToFlow } = useGraphAutoLayout({
+  const { handleLayout, panToWebApp } = useGraphAutoLayout({
     nodes: graphNodes,
     edges: graphEdges,
   });
 
   const handleLayoutRef = useRef(handleLayout);
   handleLayoutRef.current = handleLayout;
+  const panToWebAppRef = useRef(panToWebApp);
+  panToWebAppRef.current = panToWebApp;
 
   useEffect(() => {
     let timerId: ReturnType<typeof setTimeout> | null = null;
@@ -561,9 +573,12 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
 
   const flowNodesToFit = React.useMemo(() => {
     const flowNodes = getGraphFlowNodes(graphNodes, graphEdges);
-    const typesNodes = graphNodes.filter((n) => n.type === "types");
-    const combined = [...flowNodes, ...typesNodes];
-    return combined.map((n) => ({ id: n.id }));
+    if (flowNodes.length > 0) {
+      return flowNodes.map((n) => ({ id: n.id }));
+    }
+    const nonTypesNodes = graphNodes.filter((n) => n.type !== "types");
+    const fallback = nonTypesNodes.length > 0 ? nonTypesNodes : graphNodes;
+    return fallback.map((n) => ({ id: n.id }));
   }, [graphNodes, graphEdges]);
 
   const hasFitted = useRef(false);
@@ -572,40 +587,142 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     lastProjectIdRef.current = projectId;
     hasFitted.current = false;
   }
+
   useEffect(() => {
-    if (graphNodes.length > 0 && !hasFitted.current) {
-      hasFitted.current = true;
-      const savedViewport = localStorage.getItem(`canvas_viewport_${projectId}_graph`);
-      if (savedViewport) {
-        try {
-          const parsed = JSON.parse(savedViewport);
+    if (!viewportInitialized || graphNodes.length === 0 || hasFitted.current) {
+      return;
+    }
+    if (useBackendCanvasStore.getState().focusNodeRequest?.targetView === "graph") {
+      return;
+    }
+
+    const hasWebAppNode = graphNodes.some((n) => n.type === "webApp");
+
+    const getViewportMetrics = () => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      const viewportSize =
+        rect && rect.width > 0 && rect.height > 0
+          ? { width: rect.width, height: rect.height }
+          : typeof window !== "undefined"
+            ? { width: window.innerWidth, height: window.innerHeight }
+            : { width: 1440, height: 900 };
+
+      const sb = useSidebarStore.getState();
+      const cs = useBackendCanvasStore.getState();
+      const configOpen = Boolean(cs.activeConfigItem) || sb.configSidebarOpen;
+      const leftInset = configOpen
+        ? getEffectiveConfigSidebarWidth(sb.configSidebarWidth)
+        : sb.paletteOpen
+          ? sb.paletteWidth
+          : 0;
+
+      return {
+        viewportSize,
+        insets: {
+          left: leftInset,
+          right: sb.aiPanelOpen ? sb.aiPanelWidth : 0,
+          top: 56 + sb.topBannerHeight,
+          bottom: sb.terminalOpen ? sb.terminalHeight : 0,
+        },
+      };
+    };
+
+    if (hasWebAppNode) {
+      const metrics = getViewportMetrics();
+      panToWebAppRef.current({
+        duration: 0,
+        viewportSize: metrics.viewportSize,
+        insets: metrics.insets,
+      });
+
+      const timer = setTimeout(() => {
+        const settledMetrics = getViewportMetrics();
+        panToWebAppRef.current({
+          duration: nodesInitialized ? 0 : 150,
+          viewportSize: settledMetrics.viewportSize,
+          insets: settledMetrics.insets,
+        });
+        hasFitted.current = true;
+      }, 120);
+      return () => clearTimeout(timer);
+    }
+
+    const savedViewport = localStorage.getItem(`canvas_viewport_${projectId}_graph`);
+    if (savedViewport) {
+      try {
+        const parsed = JSON.parse(savedViewport);
+        setViewport(parsed);
+        const timer = setTimeout(() => {
           setViewport(parsed);
-          return;
-        } catch {
-          // fallback to fitView
-        }
+          hasFitted.current = true;
+        }, 50);
+        return () => clearTimeout(timer);
+      } catch {
+        // fallback to fitView
       }
-      // Immediate attempt
+    }
+    // Immediate attempt
+    fitView({
+      nodes: flowNodesToFit.length > 0 ? flowNodesToFit : undefined,
+      duration: 0,
+      padding: 0.35,
+      maxZoom: 0.65,
+    });
+    // Second attempt after custom node DOM components have finished layout and measurement
+    const timer = setTimeout(() => {
       fitView({
         nodes: flowNodesToFit.length > 0 ? flowNodesToFit : undefined,
-        duration: 0,
+        duration: 200,
         padding: 0.35,
         maxZoom: 0.65,
       });
-      // Second attempt after custom node DOM components have finished layout and measurement
-      const timer = setTimeout(() => {
-        fitView({
-          nodes: flowNodesToFit.length > 0 ? flowNodesToFit : undefined,
-          duration: 200,
-          padding: 0.35,
-          maxZoom: 0.65,
-        });
-      }, 100);
-      return () => clearTimeout(timer);
-    }
-  }, [graphNodes.length, flowNodesToFit, fitView, setViewport, projectId]);
+      hasFitted.current = true;
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [
+    viewportInitialized,
+    nodesInitialized,
+    graphNodes,
+    flowNodesToFit,
+    fitView,
+    setViewport,
+    projectId,
+  ]);
 
 
+
+  useEffect(() => {
+    if (!focusNodeRequest || focusNodeRequest.targetView !== "graph") return;
+    if (!graphNodeIds.has(focusNodeRequest.nodeId)) return;
+
+    const targetId = focusNodeRequest.nodeId;
+    const focusTimer = setTimeout(() => {
+      fitView({
+        nodes: [{ id: targetId }],
+        duration: 380,
+        padding: 0.75,
+        maxZoom: 1.15,
+      });
+      clearFocusNodeRequest();
+    }, 60);
+
+    const highlightTimer = setTimeout(() => {
+      if (useBackendCanvasStore.getState().highlightedNodeId === targetId) {
+        clearHighlightedNode();
+      }
+    }, 2200);
+
+    return () => {
+      clearTimeout(focusTimer);
+      clearTimeout(highlightTimer);
+    };
+  }, [
+    focusNodeRequest,
+    graphNodeIds,
+    fitView,
+    clearFocusNodeRequest,
+    clearHighlightedNode,
+  ]);
 
   const [lastActiveNodeId, setLastActiveNodeId] = useState<string | null>(null);
 
@@ -688,7 +805,20 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
   const visualGraphNodes = React.useMemo(() => {
     const hasRun = simulationStatus !== "idle";
     if (!hasRun) {
-      return sortedGraphNodes;
+      if (!highlightedNodeId) return sortedGraphNodes;
+      return sortedGraphNodes.map((node) =>
+        node.id === highlightedNodeId
+          ? {
+              ...node,
+              style: {
+                ...node.style,
+                zIndex: (node.zIndex ?? 0) + 10,
+                transition: "filter 220ms ease",
+                filter: "drop-shadow(0 0 14px hsl(var(--primary)))",
+              },
+            }
+          : node,
+      );
     }
 
     const activeNodeSet = new Set(activeNodeIds);
@@ -763,9 +893,10 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
           zIndex: node.zIndex,
           opacity: !isVisited ? 0.14 : 1,
           transition: "opacity 180ms ease, filter 180ms ease",
-          filter: isCurrent
-            ? "drop-shadow(0 0 8px hsl(var(--primary)))"
-            : undefined,
+          filter:
+            isCurrent || node.id === highlightedNodeId
+              ? "drop-shadow(0 0 12px hsl(var(--primary)))"
+              : undefined,
         },
       };
     });
@@ -774,6 +905,7 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     simulationStatus,
     activeNodeIds,
     currentNodeId,
+    highlightedNodeId,
     simulationTrace,
     simulationActiveIndex,
     edges,
@@ -788,15 +920,6 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
       selectTestCase(testCases[0].id);
     }
   }, [testCases.length, selectedCaseId, selectedCaseEntry, selectTestCase]);
-
-  const fitViewOptions = React.useMemo(
-    () => ({
-      padding: 0.35,
-      maxZoom: 0.65,
-      nodes: flowNodesToFit.length > 0 ? flowNodesToFit : undefined,
-    }),
-    [flowNodesToFit],
-  );
 
   const handleIsValidConnection = React.useCallback(
     (connection: Connection) => {
@@ -826,8 +949,6 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
       <ReactFlow
         nodes={visualGraphNodes}
         edges={visualGraphEdges}
-        fitView
-        fitViewOptions={fitViewOptions}
         elevateEdgesOnSelect={false}
         onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}

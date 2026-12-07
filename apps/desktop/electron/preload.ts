@@ -145,6 +145,13 @@ export interface ElectronAPI {
     onStatus(cb: (state: UpdaterState) => void): () => void;
     simulateStatus?(mockState: Partial<UpdaterState>): Promise<{ success: boolean }>;
   };
+
+  /** Local System Design Engine sidecar (for local LLM models) */
+  engine: {
+    getStatus(): Promise<{ running: boolean; url: string | null; port: number | null }>;
+    ensureRunning(convexUrlHint?: string): Promise<{ url: string; port: number }>;
+    stop(): Promise<{ success: boolean }>;
+  };
 }
 
 // ─────────────────────────────────────────────
@@ -277,5 +284,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     onStatus: (cb: (state: UpdaterState) => void) => on("updater:status", cb),
     simulateStatus: (mockState: Partial<UpdaterState>) =>
       ipcRenderer.invoke("updater:simulate-status", mockState),
+  },
+
+  engine: {
+    getStatus: () => ipcRenderer.invoke("engine:get-status"),
+    ensureRunning: (convexUrlHint?: string) =>
+      ipcRenderer.invoke("engine:ensure-running", convexUrlHint),
+    stop: () => ipcRenderer.invoke("engine:stop"),
   },
 } satisfies ElectronAPI);

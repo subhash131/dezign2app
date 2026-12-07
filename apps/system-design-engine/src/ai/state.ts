@@ -13,6 +13,10 @@ export const GraphAnnotation = Annotation.Root({
     reducer: (_, y) => y,
     default: () => 1,
   }),
+  planMode: Annotation<boolean>({
+    reducer: (_, y) => y,
+    default: () => false,
+  }),
   priorPhasesContext: Annotation<string>({
     reducer: (_, y) => y,
     default: () => "",
@@ -61,6 +65,10 @@ export const GraphAnnotation = Annotation.Root({
     default: () => "not_applicable",
   }),
   directCanvasEdit: Annotation<boolean>({
+    reducer: (_, y) => y,
+    default: () => false,
+  }),
+  askBeforeSpecOrPlanEdit: Annotation<boolean>({
     reducer: (_, y) => y,
     default: () => false,
   }),

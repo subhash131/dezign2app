@@ -16,6 +16,7 @@ import {
 import { log } from "@/lib/logger";
 import { authClient } from "@/lib/auth-client";
 import { useAiModelStore } from "@/lib/stores/aiModelStore";
+import { resolveCanvasAiRequestTarget } from "@/lib/ai/engineRouting";
 
 export { serializeBackendCanvasForAI };
 
@@ -75,6 +76,7 @@ export function useCanvasAiAssistant({
     async (
       e?: React.FormEvent | React.KeyboardEvent,
       promptOverride?: string,
+      submitOptions?: { forcePlanMode?: boolean },
     ) => {
       if (e) e.preventDefault();
       const userMessage = (promptOverride || input).trim();
@@ -162,17 +164,39 @@ export function useCanvasAiAssistant({
           // Server route will attempt cookie-based fallback if available
         }
 
-        const llmConfig = useAiModelStore.getState().getActiveLlmConfig();
+        const modelState = useAiModelStore.getState();
+        const llmConfig = modelState.getActiveLlmConfig();
+        const activeSelection = modelState.activeSelection;
+        const activeConnection =
+          activeSelection.mode === "connection"
+            ? modelState.connections.find(
+                (c) => c._id === activeSelection.connectionId,
+              )
+            : undefined;
+        const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+        const { fetchUrl, isDirectSidecar } = await resolveCanvasAiRequestTarget({
+          targetBaseUrl: activeConnection?.baseURL,
+          convexUrl,
+        });
 
-        const res = await fetch(`${window.location.origin}/api/canvas-ai`, {
+        const res = await fetch(fetchUrl, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(isDirectSidecar && token
+              ? { Authorization: `Bearer ${token}` }
+              : {}),
+          },
           signal: abortController.signal,
           body: JSON.stringify({
             projectId,
             chatId: currentChatId,
             phase: activePhase,
+            planMode: submitOptions?.forcePlanMode
+              ? true
+              : modelState.planModeEnabled,
             canvasStateContext,
+            ...(isDirectSidecar && convexUrl ? { convexUrl } : {}),
             token,
             viewportCenter,
             ...(llmConfig ? { llmConfig } : {}),
@@ -193,6 +217,7 @@ export function useCanvasAiAssistant({
 
         const decoder = new TextDecoder();
         let assistantContent = "";
+        let assistantReasoning = "";
         let ndjsonBuffer = "";
         let shouldRunAutoLayout = false;
         let langGraphStudioNodeIdToOpen: string | null = null;
@@ -207,6 +232,7 @@ export function useCanvasAiAssistant({
             {
               role: "assistant",
               content: "",
+              reasoning: "",
               isStreaming: true,
               timestamp: new Date(),
             },
@@ -224,7 +250,21 @@ export function useCanvasAiAssistant({
             return;
           }
 
-          if (data.type === "text") {
+          if (data.type === "reasoning" && typeof data.content === "string") {
+            assistantReasoning += data.content;
+            setMessages((prev) => {
+              const newMsgs = [...prev];
+              const lastIdx = newMsgs.length - 1;
+              const lastMsg = newMsgs[lastIdx];
+              if (lastMsg && lastMsg.role === "assistant") {
+                newMsgs[lastIdx] = {
+                  ...lastMsg,
+                  reasoning: assistantReasoning,
+                };
+              }
+              return newMsgs;
+            });
+          } else if (data.type === "text") {
             assistantContent += data.content;
             setMessages((prev) => {
               const newMsgs = [...prev];

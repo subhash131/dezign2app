@@ -89,9 +89,16 @@ Recent Conversation Context:
 ${conversationContext}`;
 }
 
+const NODE_REFERENCE_FORMAT_RULE =
+  `\n- **Node references in replies**: NEVER print raw internal node IDs or UUIDs (e.g. \`auth-ec368948-...\`, \`webapp-62949b04-...\`, \`service-...\`, \`entity-...\`) in parentheses or prose. Refer to nodes by their human-readable label as clickable links \`[Node Label](node:<nodeId>)\` (using the exact \`id\` from Live Canvas State inside the \`node:\` link target) or plain readable labels.`;
+
 export function buildChatAssistantPrompt(
   canvasStateContext?: string,
   requirements?: RequirementsState,
+  options?: {
+    askBeforeSpecOrPlanEdit?: boolean;
+    plan?: ImplementationPlanState;
+  },
 ): string {
   const canvasBlock =
     formatLiveCanvasBlock(canvasStateContext, "Live Canvas State", 1500) ||
@@ -100,7 +107,15 @@ export function buildChatAssistantPrompt(
     requirements && requirements.functional.length > 0
       ? `\n\nRequirements (${requirements.status}):\n- Functional: ${summarizeSpecsForIntent(requirements.functional, 12, 900)}\n- Non-Functional: ${summarizeSpecsForIntent(requirements.nonFunctional, 8, 500)}`
       : "";
-  return `You are a helpful, concise system architecture assistant. Answer the user's question directly based on the requirements and live canvas state below, and offer clear next steps if relevant.${reqBlock}${canvasBlock}`;
+  if (options?.askBeforeSpecOrPlanEdit) {
+    const hasPlan = Boolean(options.plan && options.plan.status !== "none");
+    return `You are a helpful, concise system architecture assistant.
+Project Specs are already configured${hasPlan ? ` (and a Design Plan is already at status "${options.plan!.status}")` : ""}, so do NOT pull up the Design & Security Input form or regenerate the Design Plan automatically.
+Briefly acknowledge the user's request and ask whether they want you to:
+1. **Edit the existing Specs / Design Plan** first, or
+2. **Apply changes directly** on the live canvas without changing Specs/Plan.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${canvasBlock}`;
+  }
+  return `You are a helpful, concise system architecture assistant. Answer the user's question directly based on the requirements and live canvas state below, and offer clear next steps if relevant.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${canvasBlock}`;
 }
 
 export function getStageClosingInstruction(planStatus: ImplementationPlanState["status"]): string {
