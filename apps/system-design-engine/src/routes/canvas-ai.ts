@@ -7,7 +7,7 @@ import {
   FALLBACK_TEXT_NODES,
   STREAMING_TEXT_NODES,
 } from "../ai/agent";
-import { getConfiguredModelInfo } from "../ai/llmFactory";
+import { getConfiguredModelInfo, type LlmRuntimeOverride } from "../ai/llmFactory";
 import { createRequestUsageCollector } from "../ai/usageTracker";
 import {
   extractEditedLangGraphNodeId,
@@ -22,6 +22,34 @@ const STAGE_BUILDER_NODES = new Set([
   "wiringBuilder",
 ]);
 
+function parseLlmOverride(raw: unknown): LlmRuntimeOverride | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const provider =
+    typeof obj.provider === "string" ? obj.provider.trim() : undefined;
+  const baseURL =
+    typeof obj.baseURL === "string" ? obj.baseURL.trim() : undefined;
+  const model = typeof obj.model === "string" ? obj.model.trim() : undefined;
+  const fastModel =
+    typeof obj.fastModel === "string" ? obj.fastModel.trim() : undefined;
+  const apiKey = typeof obj.apiKey === "string" ? obj.apiKey.trim() : undefined;
+  const streamUsage =
+    typeof obj.streamUsage === "boolean" ? obj.streamUsage : undefined;
+
+  if (!provider && !baseURL && !model && !fastModel && !apiKey && streamUsage === undefined) {
+    return undefined;
+  }
+
+  return {
+    ...(provider ? { provider } : {}),
+    ...(baseURL ? { baseURL } : {}),
+    ...(model ? { model } : {}),
+    ...(fastModel ? { fastModel } : {}),
+    ...(apiKey ? { apiKey } : {}),
+    ...(streamUsage !== undefined ? { streamUsage } : {}),
+  };
+}
+
 export const canvasAiRouter: ExpressRouter = Router();
 
 canvasAiRouter.post("/", async (req, res) => {
@@ -34,7 +62,9 @@ canvasAiRouter.post("/", async (req, res) => {
       convexUrl: bodyConvexUrl,
       token,
       viewportCenter,
+      llmConfig: rawLlmConfig,
     } = body;
+    const llmOverride = parseLlmOverride(rawLlmConfig);
     const activePhase =
       typeof rawPhase === "number" && Number.isFinite(rawPhase) && rawPhase >= 1
         ? Math.floor(rawPhase)
@@ -65,7 +95,7 @@ canvasAiRouter.post("/", async (req, res) => {
       chatId,
     });
 
-    const agent = createGraph();
+    const agent = createGraph(llmOverride);
 
     const [existingRequirements, existingPlan, allPhases] = await Promise.all([
       client.query(api.requirements.get, {
@@ -143,7 +173,7 @@ canvasAiRouter.post("/", async (req, res) => {
 
     let emittedCanvasMutation = false;
 
-    const modelInfo = getConfiguredModelInfo();
+    const modelInfo = getConfiguredModelInfo(llmOverride);
     const usageCollector = createRequestUsageCollector({
       ctx: { convexUrl, token, projectId, chatId },
       feature: "canvas_ai",

@@ -8,6 +8,15 @@ export type SupportedChatModel = BaseChatModel;
 
 export type AiModelRole = "router" | "chat" | "verifier" | "planner" | "builder";
 
+export interface LlmRuntimeOverride {
+  provider?: string;
+  baseURL?: string;
+  model?: string;
+  fastModel?: string;
+  apiKey?: string;
+  streamUsage?: boolean;
+}
+
 export interface CreateChatModelOptions {
   temperature?: number;
   maxTokens?: number;
@@ -17,6 +26,7 @@ export interface CreateChatModelOptions {
   model?: string;
   apiKey?: string;
   baseURL?: string;
+  llmOverride?: LlmRuntimeOverride;
 }
 
 export interface TieredChatModels {
@@ -50,10 +60,52 @@ function splitKeys(raw?: string): string[] {
 function normalizeBaseUrl(raw?: string): string | undefined {
   const trimmed = raw?.trim();
   if (!trimmed) return undefined;
-  return trimmed.replace(/\/+$/, "");
+  let cleaned = trimmed.replace(/\/+$/, "");
+
+  // Allow users to paste full endpoint URLs (e.g. .../v1/chat/completions, .../v1/messages, .../api/chat)
+  if (/\/api\/(chat|generate|tags)$/i.test(cleaned)) {
+    cleaned = cleaned.replace(/\/api\/(chat|generate|tags)$/i, "/v1");
+  } else {
+    cleaned = cleaned.replace(
+      /\/(chat\/completions|completions|responses|messages|models)$/i,
+      "",
+    );
+  }
+
+  // If bare Ollama localhost:11434 origin was provided without /v1, append /v1 for OpenAI-compat SDK
+  try {
+    const parsed = new URL(cleaned);
+    if (
+      parsed.port === "11434" &&
+      (parsed.pathname === "" || parsed.pathname === "/")
+    ) {
+      cleaned = `${parsed.origin}/v1`;
+    }
+  } catch {
+    // Ignore invalid URL strings here; downstream fetch/client will surface the error
+  }
+
+  return cleaned.replace(/\/+$/, "");
 }
 
-function inferProviderFromBaseUrl(baseURL?: string): string | undefined {
+export function isLocalBaseUrl(baseURL?: string): boolean {
+  if (!baseURL) return false;
+  try {
+    const parsed = new URL(baseURL);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host === "0.0.0.0" ||
+      host === "host.docker.internal"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function inferProviderFromBaseUrl(baseURL?: string): string | undefined {
   if (!baseURL) return undefined;
   try {
     const parsed = new URL(baseURL);
@@ -67,13 +119,11 @@ function inferProviderFromBaseUrl(baseURL?: string): string | undefined {
     if (host.includes("together.xyz")) return "together";
     if (host.includes("deepseek.com")) return "deepseek";
     if (host.includes("fireworks.ai")) return "fireworks";
-    if (
-      host === "localhost" ||
-      host === "127.0.0.1" ||
-      host === "::1" ||
-      host === "0.0.0.0"
-    ) {
-      return parsed.port === "11434" ? "ollama" : "local";
+    if (isLocalBaseUrl(baseURL)) {
+      if (parsed.port === "11434") return "ollama";
+      if (parsed.port === "1234") return "lmstudio";
+      if (parsed.port === "8000") return "vllm";
+      return "local";
     }
     return host;
   } catch {
@@ -81,12 +131,27 @@ function inferProviderFromBaseUrl(baseURL?: string): string | undefined {
   }
 }
 
+const DEFAULT_PROVIDER_BASE_URLS: Record<string, string> = {
+  groq: DEFAULT_GROQ_BASE_URL,
+  openai: "https://api.openai.com/v1",
+  anthropic: "https://api.anthropic.com/v1",
+  google: "https://generativelanguage.googleapis.com/v1beta/openai",
+  openrouter: "https://openrouter.ai/api/v1",
+  xai: "https://api.x.ai/v1",
+  deepseek: "https://api.deepseek.com/v1",
+  ollama: "http://localhost:11434/v1",
+  lmstudio: "http://localhost:1234/v1",
+  vllm: "http://localhost:8000/v1",
+};
+
 /**
  * Resolves generic OpenAI-compatible LLM configuration from environment variables,
- * with backward-compatible fallbacks for OPENAI_* and legacy GROQ_* variables.
+ * with backward-compatible fallbacks for OPENAI_* and legacy GROQ_* variables
+ * and optional per-request runtime overrides.
  */
 export function resolveLlmConfig(
   env: Record<string, string | undefined> = process.env,
+  override?: LlmRuntimeOverride,
 ): ResolvedLlmConfig {
   const genericKeys = splitKeys(env.LLM_API_KEY);
   const openaiKeys = splitKeys(env.OPENAI_API_KEY);
@@ -149,13 +214,92 @@ export function resolveLlmConfig(
 
   const streamUsage = env.LLM_STREAM_USAGE?.trim().toLowerCase() !== "false";
 
-  return {
+  const serverConfig: ResolvedLlmConfig = {
     provider,
     baseURL,
     model,
     fastModel,
     apiKeys,
     streamUsage,
+  };
+
+  if (!override) {
+    return serverConfig;
+  }
+
+  const rawOverrideProvider = override.provider?.trim().toLowerCase();
+  const overrideProvider =
+    rawOverrideProvider && rawOverrideProvider !== "platform"
+      ? rawOverrideProvider
+      : undefined;
+  const overrideBaseUrl = normalizeBaseUrl(override.baseURL);
+  const overrideModel = override.model?.trim() || undefined;
+  const overrideFastModel = override.fastModel?.trim() || undefined;
+  const overrideApiKey = override.apiKey?.trim() || undefined;
+
+  if (
+    !overrideProvider &&
+    !overrideBaseUrl &&
+    !overrideModel &&
+    !overrideFastModel &&
+    !overrideApiKey &&
+    override.streamUsage === undefined
+  ) {
+    return serverConfig;
+  }
+
+  const endpointChanged = Boolean(
+    (overrideBaseUrl && overrideBaseUrl !== serverConfig.baseURL) ||
+      (overrideProvider && overrideProvider !== serverConfig.provider),
+  );
+
+  const resolvedBaseUrl =
+    overrideBaseUrl ??
+    (endpointChanged && overrideProvider
+      ? DEFAULT_PROVIDER_BASE_URLS[overrideProvider]
+      : endpointChanged
+        ? undefined
+        : serverConfig.baseURL);
+
+  const resolvedModel = overrideModel ?? serverConfig.model;
+  const resolvedFastModel =
+    overrideFastModel ??
+    overrideModel ??
+    (endpointChanged ? resolvedModel : serverConfig.fastModel);
+
+  const resolvedProvider =
+    overrideProvider ||
+    inferProviderFromBaseUrl(resolvedBaseUrl) ||
+    (endpointChanged
+      ? inferProviderFromModel(resolvedModel)
+      : serverConfig.provider);
+
+  let resolvedApiKeys: string[];
+  if (overrideApiKey) {
+    resolvedApiKeys = [overrideApiKey];
+  } else if (isLocalBaseUrl(resolvedBaseUrl)) {
+    resolvedApiKeys = ["not-needed"];
+  } else if (!endpointChanged) {
+    resolvedApiKeys = serverConfig.apiKeys;
+  } else {
+    // Never leak platform server API keys to a user-selected third-party endpoint.
+    resolvedApiKeys = [];
+  }
+
+  const resolvedStreamUsage =
+    override.streamUsage !== undefined
+      ? override.streamUsage
+      : resolvedProvider === "anthropic"
+        ? false
+        : serverConfig.streamUsage;
+
+  return {
+    provider: resolvedProvider,
+    baseURL: resolvedBaseUrl,
+    model: resolvedModel,
+    fastModel: resolvedFastModel,
+    apiKeys: resolvedApiKeys,
+    streamUsage: resolvedStreamUsage,
   };
 }
 
@@ -186,12 +330,12 @@ function resolveDefaultMaxTokens(role?: AiModelRole): number {
   }
 }
 
-export function getConfiguredModelInfo(): {
+export function getConfiguredModelInfo(override?: LlmRuntimeOverride): {
   provider: string;
   model: string;
   baseURL?: string;
 } {
-  const config = resolveLlmConfig();
+  const config = resolveLlmConfig(process.env, override);
   return {
     provider: config.provider,
     model: config.model,
@@ -199,10 +343,30 @@ export function getConfiguredModelInfo(): {
   };
 }
 
+export function getConfiguredModelStatus(override?: LlmRuntimeOverride): {
+  provider: string;
+  model: string;
+  fastModel: string;
+  baseURL?: string;
+  hasApiKey: boolean;
+  isLocal: boolean;
+} {
+  const config = resolveLlmConfig(process.env, override);
+  return {
+    provider: config.provider,
+    model: config.model,
+    fastModel: config.fastModel,
+    baseURL: config.baseURL,
+    hasApiKey: config.apiKeys.length > 0,
+    isLocal: isLocalBaseUrl(config.baseURL),
+  };
+}
+
 /**
  * Creates a configured OpenAI-compatible Chat Completions model instance.
  * Works with any provider URL (OpenAI, Groq, OpenRouter, xAI, Ollama, vLLM, etc.)
- * via LLM_BASE_URL, LLM_API_KEY, and LLM_MODEL (with legacy GROQ_* fallback).
+ * via LLM_BASE_URL, LLM_API_KEY, and LLM_MODEL (with legacy GROQ_* fallback)
+ * or per-request `llmOverride`.
  */
 export function createChatModel(options: CreateChatModelOptions = {}): SupportedChatModel {
   const {
@@ -214,20 +378,34 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
     maxTokens = resolveDefaultMaxTokens(role),
     streaming = true,
     streamUsage: explicitStreamUsage,
+    llmOverride,
   } = options;
 
-  const config = resolveLlmConfig();
+  const config = resolveLlmConfig(process.env, llmOverride);
   const baseURL = normalizeBaseUrl(explicitBaseUrl) ?? config.baseURL;
+  const customBaseDiffers = Boolean(
+    explicitBaseUrl && normalizeBaseUrl(explicitBaseUrl) !== config.baseURL,
+  );
 
   const apiKey =
     explicitApiKey?.trim() ||
-    (config.apiKeys.length > 0
-      ? config.apiKeys[apiKeyIndex++ % config.apiKeys.length]
-      : undefined);
+    (customBaseDiffers
+      ? isLocalBaseUrl(baseURL)
+        ? "not-needed"
+        : undefined
+      : config.apiKeys.length > 0
+        ? config.apiKeys[apiKeyIndex++ % config.apiKeys.length]
+        : undefined);
 
   if (!apiKey) {
-    const errorMsg =
-      "No AI API key found. Set LLM_API_KEY (and optionally LLM_BASE_URL and LLM_MODEL) in .env";
+    const hasUserOverride = Boolean(
+      llmOverride &&
+        ((llmOverride.provider && llmOverride.provider.trim().toLowerCase() !== "platform") ||
+          llmOverride.baseURL),
+    );
+    const errorMsg = hasUserOverride
+      ? `API key is required for ${config.provider}. Add your API key in the AI Model settings.`
+      : "No AI API key found. Set LLM_API_KEY (and optionally LLM_BASE_URL and LLM_MODEL) in .env";
     console.error(`[llmFactory] ${errorMsg}`);
     throw new Error(errorMsg);
   }
@@ -265,12 +443,245 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
  * Creates role-tuned chat model instances so lightweight routing, chat, and verification
  * do not burn heavy reasoning tokens or large output budgets.
  */
-export function createTieredModels(): TieredChatModels {
+export function createTieredModels(override?: LlmRuntimeOverride): TieredChatModels {
   return {
-    router: createChatModel({ role: "router", temperature: 0, maxTokens: 512 }),
-    chat: createChatModel({ role: "chat", temperature: 0.2, maxTokens: 1024 }),
-    verifier: createChatModel({ role: "verifier", temperature: 0, maxTokens: 1024 }),
-    planner: createChatModel({ role: "planner", temperature: 0, maxTokens: 4096 }),
-    builder: createChatModel({ role: "builder", temperature: 0, maxTokens: 8192 }),
+    router: createChatModel({ role: "router", temperature: 0, maxTokens: 512, llmOverride: override }),
+    chat: createChatModel({ role: "chat", temperature: 0.2, maxTokens: 1024, llmOverride: override }),
+    verifier: createChatModel({ role: "verifier", temperature: 0, maxTokens: 1024, llmOverride: override }),
+    planner: createChatModel({ role: "planner", temperature: 0, maxTokens: 4096, llmOverride: override }),
+    builder: createChatModel({ role: "builder", temperature: 0, maxTokens: 8192, llmOverride: override }),
   };
+}
+
+export interface DiscoveredModelItem {
+  id: string;
+  label?: string;
+}
+
+const NON_TEXT_MODEL_ID_RE =
+  /(?:^|[/:_-])(?:whisper|tts|stt|transcribe|transcription|speech|audio|voice|playai|orpheus|kokoro|bark|dall-e|gpt-image|chatgpt-image|imagen|veo|sora|flux|midjourney|sdxl|stable-diffusion|grok-imagine|grok-2-image|recraft|ideogram|text-embedding|embedding|embeddings|embed|nomic-embed|mxbai-embed|arctic-embed|all-minilm|bge|rerank|reranker|omni-moderation|text-moderation|moderation|llama-guard|prompt-guard|shieldgemma|safeguard|aqa|realtime|computer-use|search-preview)(?:$|[/:_-])|^(?:babbage|davinci|ada|curie)(?:-\d{3})?$|-(?:tts|audio|image|video|realtime|live|transcribe)(?:$|[/:_-])/i;
+
+export function isTextGenerationModel(item: {
+  id: string;
+  object?: string;
+  type?: string;
+  architecture?: { output_modalities?: unknown };
+  supportedGenerationMethods?: unknown;
+}): boolean {
+  const id = item.id.trim();
+  if (!id) return false;
+  if (item.object === "embedding" || item.type === "embedding") return false;
+
+  const outputModalities = item.architecture?.output_modalities;
+  if (
+    Array.isArray(outputModalities) &&
+    outputModalities.length > 0 &&
+    !outputModalities.some((m) => String(m).toLowerCase() === "text")
+  ) {
+    return false;
+  }
+
+  const genMethods = item.supportedGenerationMethods;
+  if (
+    Array.isArray(genMethods) &&
+    genMethods.length > 0 &&
+    !genMethods.some((m) => {
+      const lower = String(m).toLowerCase();
+      return (
+        lower === "generatecontent" ||
+        lower === "streamgeneratecontent" ||
+        lower === "generatetext" ||
+        lower === "chat"
+      );
+    })
+  ) {
+    return false;
+  }
+
+  return !NON_TEXT_MODEL_ID_RE.test(id);
+}
+
+export interface DiscoverModelsResult {
+  ok: boolean;
+  provider: string;
+  baseURL: string;
+  models: DiscoveredModelItem[];
+  error?: string;
+}
+
+/**
+ * Probes a local or OpenAI-compatible / Anthropic / Ollama endpoint to verify connectivity
+ * and return available model IDs without persisting credentials.
+ */
+export async function discoverModelsFromEndpoint(params: {
+  provider?: string;
+  baseURL?: string;
+  apiKey?: string;
+}): Promise<DiscoverModelsResult> {
+  const rawProvider = params.provider?.trim().toLowerCase();
+  const normalizedUrl =
+    normalizeBaseUrl(params.baseURL) ??
+    (rawProvider ? DEFAULT_PROVIDER_BASE_URLS[rawProvider] : undefined) ??
+    "https://api.openai.com/v1";
+
+  const provider =
+    (rawProvider && rawProvider !== "platform" ? rawProvider : undefined) ??
+    inferProviderFromBaseUrl(normalizedUrl) ??
+    "custom";
+  const apiKey = params.apiKey?.trim();
+  const isLocal = isLocalBaseUrl(normalizedUrl);
+
+  if (!isLocal && !apiKey) {
+    return {
+      ok: false,
+      provider,
+      baseURL: normalizedUrl,
+      models: [],
+      error: `API key is required to list models from ${provider}.`,
+    };
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+
+  try {
+    // Ollama native /api/tags gives clean installed model names and works even before /v1/models
+    if (provider === "ollama" || normalizedUrl.includes(":11434")) {
+      try {
+        const origin = new URL(normalizedUrl).origin;
+        const tagsRes = await fetch(`${origin}/api/tags`, {
+          signal: controller.signal,
+        });
+        if (tagsRes.ok) {
+          const tagsJson = (await tagsRes.json()) as {
+            models?: Array<{ name?: string; model?: string }>;
+          };
+          const ollamaModels = (tagsJson.models ?? [])
+            .map((m) => (m.name || m.model || "").trim())
+            .filter((id) => Boolean(id) && isTextGenerationModel({ id }));
+          if (ollamaModels.length > 0) {
+            const unique = Array.from(new Set(ollamaModels)).sort((a, b) =>
+              a.localeCompare(b),
+            );
+            return {
+              ok: true,
+              provider: "ollama",
+              baseURL: normalizedUrl,
+              models: unique.map((id) => ({ id })),
+            };
+          }
+        }
+      } catch {
+        // Fall through to standard /models probe
+      }
+    }
+
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+
+    if (provider === "anthropic" && apiKey) {
+      headers["x-api-key"] = apiKey;
+      headers["anthropic-version"] = "2023-06-01";
+    } else if (apiKey && apiKey !== "not-needed") {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+
+    const modelsUrl = `${normalizedUrl}/models`;
+    const res = await fetch(modelsUrl, {
+      method: "GET",
+      headers,
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      return {
+        ok: false,
+        provider,
+        baseURL: normalizedUrl,
+        models: [],
+        error: `Endpoint returned HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ""}`,
+      };
+    }
+
+    const json = (await res.json()) as {
+      data?: Array<{
+        id?: string;
+        display_name?: string;
+        name?: string;
+        object?: string;
+        type?: string;
+        architecture?: { output_modalities?: unknown };
+        supportedGenerationMethods?: unknown;
+      }>;
+      models?: Array<{
+        id?: string;
+        display_name?: string;
+        name?: string;
+        object?: string;
+        type?: string;
+        architecture?: { output_modalities?: unknown };
+        supportedGenerationMethods?: unknown;
+      }>;
+    };
+
+    const rawItems = Array.isArray(json.data)
+      ? json.data
+      : Array.isArray(json.models)
+        ? json.models
+        : [];
+
+    const deduped = new Map<string, DiscoveredModelItem>();
+    for (const item of rawItems) {
+      const id = (item.id || item.name || "").trim();
+      if (!id) continue;
+      if (
+        !isTextGenerationModel({
+          id,
+          object: item.object,
+          type: item.type,
+          architecture: item.architecture,
+          supportedGenerationMethods: item.supportedGenerationMethods,
+        })
+      ) {
+        continue;
+      }
+      if (!deduped.has(id)) {
+        deduped.set(id, {
+          id,
+          ...(item.display_name ? { label: item.display_name } : {}),
+        });
+      }
+    }
+
+    const models = Array.from(deduped.values()).sort((a, b) =>
+      a.id.localeCompare(b.id),
+    );
+
+    return {
+      ok: true,
+      provider,
+      baseURL: normalizedUrl,
+      models,
+    };
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === "AbortError";
+    const msg = isAbort
+      ? `Connection timed out reaching ${normalizedUrl}`
+      : err instanceof Error
+        ? err.message
+        : String(err);
+    return {
+      ok: false,
+      provider,
+      baseURL: normalizedUrl,
+      models: [],
+      error: isLocal
+        ? `Could not reach local AI server at ${normalizedUrl} (${msg}). Make sure Ollama / LM Studio / local server is running.`
+        : `Failed to connect to ${normalizedUrl}: ${msg}`,
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
 }
