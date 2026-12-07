@@ -4,6 +4,7 @@ import { DragDropContext, DropResult } from "@hello-pangea/dnd";
 import KanbanColumn from "./kanban-column";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@workspace/backend/_generated/api";
+import { KanbanBoardSkeleton } from "@/components/loading-skeletons";
 import {
   Dialog,
   DialogContent,
@@ -72,11 +73,7 @@ const KanbanBoard = () => {
   const { setShowAIPopup } = useChatStore();
 
   if (tasks === undefined) {
-    return (
-      <div className="flex h-[400px] items-center justify-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-indigo-500"></div>
-      </div>
-    );
+    return <KanbanBoardSkeleton />;
   }
 
   const columns: {

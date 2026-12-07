@@ -3,7 +3,8 @@
 import React from "react";
 import { useRouter } from "next/navigation";
 import { ReactFlowProvider } from "@xyflow/react";
-import { Loader2, ArrowLeft } from "lucide-react";
+import { CanvasWorkspaceSkeleton } from "@/components/loading-skeletons";
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@workspace/ui/components/button";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -29,12 +30,7 @@ export default function LangGraphStudioPage({
   };
 
   if (isLoading) {
-    return (
-      <div className="w-screen h-screen flex flex-col items-center justify-center bg-background text-muted-foreground gap-3">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-        <span className="text-sm font-medium">Loading LangGraph Studio...</span>
-      </div>
-    );
+    return <CanvasWorkspaceSkeleton statusLabel="Loading LangGraph Studio..." />;
   }
 
   if (!node) {

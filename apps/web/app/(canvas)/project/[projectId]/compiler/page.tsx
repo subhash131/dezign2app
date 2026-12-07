@@ -7,7 +7,8 @@ import { Id } from "@workspace/backend/_generated/dataModel";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { compileMonorepo, CompiledMonorepoResult } from "@/lib/compiler";
-import { Loader2, GitBranch, XCircle, AlertTriangle, Radio, CheckCircle2, Terminal, ArrowLeft } from "lucide-react";
+import { IdeWorkspaceSkeleton } from "@/components/loading-skeletons";
+import { GitBranch, XCircle, AlertTriangle, Radio, CheckCircle2, Terminal, ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@workspace/ui/components/button";
 import { toast } from "sonner";
@@ -325,12 +326,13 @@ export default function CompilerPage({
 
   if (isHydrating) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-[#0d1117] flex-col gap-3">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-        <span className="text-xs text-slate-400 font-mono">
-          {canvasElements === undefined ? "Loading project canvas..." : "Compiling monorepo..."}
-        </span>
-      </div>
+      <IdeWorkspaceSkeleton
+        statusLabel={
+          canvasElements === undefined
+            ? "Loading project canvas..."
+            : "Compiling monorepo..."
+        }
+      />
     );
   }
 

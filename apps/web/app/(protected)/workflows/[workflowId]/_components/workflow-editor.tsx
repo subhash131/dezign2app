@@ -5,7 +5,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Resizable } from "re-resizable";
 import { Separator } from "@workspace/ui/components/separator";
-import { Spinner } from "@workspace/ui/components/spinner";
+import { WorkflowEditorSkeleton } from "@/components/loading-skeletons";
 import { WorkflowBottomTab } from "./workflow-editor-types";
 import { WorkflowBottomPanel } from "./workflow-bottom-panel";
 import { WorkflowCanvas } from "./workflow-canvas";
@@ -144,11 +144,7 @@ const WorkflowEditorContent = ({
   };
 
   if (isLoading) {
-    return (
-      <div className="flex min-h-[420px] items-center justify-center">
-        <Spinner className="size-7" />
-      </div>
-    );
+    return <WorkflowEditorSkeleton />;
   }
 
   const leftPanelShellWidth = isLeftPanelCollapsed
