@@ -314,9 +314,18 @@ describe("llmFactory (generic OpenAI-compatible configuration)", () => {
         provider: "ollama",
         baseURL: "http://localhost:11434/v1",
         model: "qwen3:8b",
-        thinkingEnabled: false,
       },
     }) as ChatOpenAICompletions;
     expect(ollamaModel.modelKwargs).toEqual({ think: false });
+
+    const ollamaWithThinking = createChatModel({
+      llmOverride: {
+        provider: "ollama",
+        baseURL: "http://localhost:11434/v1",
+        model: "qwen3:8b",
+        thinkingEnabled: true,
+      },
+    }) as ChatOpenAICompletions;
+    expect(ollamaWithThinking.modelKwargs).toEqual({});
   });
 });

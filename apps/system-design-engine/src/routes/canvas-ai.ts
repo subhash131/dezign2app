@@ -9,6 +9,11 @@ import {
   STREAMING_TEXT_NODES,
 } from "../ai/agent";
 import { getConfiguredModelInfo, type LlmRuntimeOverride } from "../ai/llmFactory";
+import {
+  extractChunkReasoningAndText,
+  stripInlineThinkTags,
+  ThinkTagStreamSplitter,
+} from "../ai/reasoningStream";
 import { createRequestUsageCollector } from "../ai/usageTracker";
 import {
   extractEditedLangGraphNodeId,
@@ -83,11 +88,13 @@ canvasAiRouter.post("/", async (req, res) => {
       projectId,
       chatId,
       phase: rawPhase,
+      planMode: rawPlanMode,
       convexUrl: bodyConvexUrl,
       token,
       viewportCenter,
       llmConfig: rawLlmConfig,
     } = body;
+    const planMode = typeof rawPlanMode === "boolean" ? rawPlanMode : false;
     const parsedLlmConfig = parseLlmRequestConfig(rawLlmConfig);
     let llmOverride = parsedLlmConfig.override;
     const activePhase =
@@ -141,19 +148,21 @@ canvasAiRouter.post("/", async (req, res) => {
 
     const agent = createGraph(llmOverride);
 
-    const [existingRequirements, existingPlan, allPhases] = await Promise.all([
-      client.query(api.requirements.get, {
-        projectId,
-        phase: activePhase,
-      }),
-      client.query(api.requirements.getPlan, {
-        projectId,
-        phase: activePhase,
-      }),
-      activePhase > 1
-        ? client.query(api.requirements.listPhases, { projectId })
-        : Promise.resolve([]),
-    ]);
+    const [existingRequirements, existingPlan, allPhases] = planMode
+      ? await Promise.all([
+          client.query(api.requirements.get, {
+            projectId,
+            phase: activePhase,
+          }),
+          client.query(api.requirements.getPlan, {
+            projectId,
+            phase: activePhase,
+          }),
+          activePhase > 1
+            ? client.query(api.requirements.listPhases, { projectId })
+            : Promise.resolve([]),
+        ])
+      : [null, null, []];
 
     const priorPhasesContext =
       activePhase > 1
@@ -238,6 +247,7 @@ canvasAiRouter.post("/", async (req, res) => {
           token,
           viewportCenter,
           phase: activePhase,
+          planMode,
           priorPhasesContext,
           canvasStateContext: passCanvasState,
           requirements: baseRequirements,
@@ -247,6 +257,15 @@ canvasAiRouter.post("/", async (req, res) => {
       );
 
       const streamedTextNodes = new Set<string>();
+      const thinkSplitters = new Map<string, ThinkTagStreamSplitter>();
+      const getSplitter = (key: string) => {
+        let s = thinkSplitters.get(key);
+        if (!s) {
+          s = new ThinkTagStreamSplitter();
+          thinkSplitters.set(key, s);
+        }
+        return s;
+      };
       let sawStageBuilder = false;
       let editedLangGraphNodeId: string | null = null;
 
@@ -259,12 +278,30 @@ canvasAiRouter.post("/", async (req, res) => {
           sawStageBuilder = true;
         }
         if (event.event === "on_chat_model_stream") {
+          const chunk = event.data.chunk;
+          const { reasoning: explicitReasoning, rawText } =
+            extractChunkReasoningAndText(chunk);
+          const splitterKey = nodeName || "__default__";
+          const split = rawText
+            ? getSplitter(splitterKey).push(rawText)
+            : { reasoning: "", text: "" };
+
+          const reasoningOut = explicitReasoning + split.reasoning;
+          if (reasoningOut) {
+            res.write(
+              JSON.stringify({
+                type: "reasoning",
+                content: reasoningOut,
+                ...(nodeName ? { node: nodeName } : {}),
+              }) + "\n",
+            );
+          }
+
           if (nodeName && !STREAMING_TEXT_NODES.has(nodeName)) {
             continue;
           }
 
-          const chunk = event.data.chunk;
-          if (chunk.content) {
+          if (split.text) {
             if (nodeName) {
               if (nodeName === "requirementsAgent" && !streamedTextNodes.has(nodeName)) {
                 res.write(
@@ -278,10 +315,32 @@ canvasAiRouter.post("/", async (req, res) => {
               streamedTextNodes.add(nodeName);
             }
             res.write(
-              JSON.stringify({ type: "text", content: chunk.content }) + "\n",
+              JSON.stringify({ type: "text", content: split.text }) + "\n",
             );
           }
         } else if (event.event === "on_chat_model_end") {
+          const splitterKey = nodeName || "__default__";
+          const leftover = thinkSplitters.get(splitterKey)?.flush();
+          thinkSplitters.delete(splitterKey);
+          if (leftover) {
+            if (leftover.reasoning) {
+              res.write(
+                JSON.stringify({
+                  type: "reasoning",
+                  content: leftover.reasoning,
+                  ...(nodeName ? { node: nodeName } : {}),
+                }) + "\n",
+              );
+            }
+            if (
+              leftover.text &&
+              (!nodeName || STREAMING_TEXT_NODES.has(nodeName))
+            ) {
+              res.write(
+                JSON.stringify({ type: "text", content: leftover.text }) + "\n",
+              );
+            }
+          }
           if (
             nodeName &&
             !STREAMING_TEXT_NODES.has(nodeName) &&
@@ -314,7 +373,9 @@ canvasAiRouter.post("/", async (req, res) => {
             ? outMessages[outMessages.length - 1]
             : undefined;
           const fallbackText =
-            typeof lastOut?.content === "string" ? lastOut.content : "";
+            typeof lastOut?.content === "string"
+              ? stripInlineThinkTags(lastOut.content)
+              : "";
           if (!streamedTextNodes.has(nodeName)) {
             if (fallbackText) {
               streamedTextNodes.add(nodeName);
@@ -372,15 +433,20 @@ canvasAiRouter.post("/", async (req, res) => {
       return null;
     };
 
-    const initialPlan =
-      existingPlan ??
-      inferPendingDesignFromMessages() ?? {
-        content: "",
-        status: "none" as const,
-      };
+    const initialPlan = !planMode
+      ? {
+          content: "",
+          status: "none" as const,
+        }
+      : existingPlan ??
+        inferPendingDesignFromMessages() ?? {
+          content: "",
+          status: "none" as const,
+        };
     // Pause after Stage 1 (`schema_built`) and Stage 2 (`nodes_built`) by default so the user
     // can inspect SchemaView & GraphView nodes before advancing. Auto-chain only when explicitly requested.
     const shouldAutoChainStages =
+      planMode &&
       Boolean(body.buildAllStages) &&
       (initialPlan.status === "proposed" || initialPlan.status === "approved");
 

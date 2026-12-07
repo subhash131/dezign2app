@@ -165,6 +165,54 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       };
     }
 
+    if (state.planMode === false) {
+      const isDirectCommand =
+        isDirectCanvasComponentEditRequest(userText, !isCanvasEmpty) ||
+        isAddWebPageRequest(userText) ||
+        isAddZoneLayoutRequest(userText) ||
+        isWebPageClarificationFollowUp(userText, prevAiText) ||
+        isComponentClarificationFollowUp(userText, prevAiText);
+
+      let directIntent: "CHAT" | "EDIT_SYSTEM" = isDirectCommand
+        ? "EDIT_SYSTEM"
+        : "CHAT";
+      if (!isDirectCommand) {
+        const conversationContext = sanitizeMessages(state.messages)
+          .slice(-6)
+          .map(
+            (m: BaseMessage) =>
+              `${m.type.toUpperCase()}: ${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}`,
+          )
+          .join("\n\n");
+        const directPrompt = new SystemMessage(
+          `Plan Mode is OFF (Direct Command Mode). Decide if the user's latest message asks to create, build, add, edit, delete, or wire anything on the canvas ("EDIT_SYSTEM") or is purely a question/discussion ("CHAT").\nReturn ONLY JSON: { "intent": "EDIT_SYSTEM" | "CHAT" }\n\nConversation:\n${conversationContext}`,
+        );
+        const response = await invokeTextOnlyLLM(llm, [directPrompt], config);
+        try {
+          const cleaned = response.content
+            .toString()
+            .replace(/```json|```/g, "")
+            .trim();
+          const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
+          const parsed = JSON.parse(jsonText);
+          directIntent = parsed.intent === "CHAT" ? "CHAT" : "EDIT_SYSTEM";
+        } catch {
+          const text = response.content.toString().toUpperCase();
+          directIntent =
+            text.includes("CHAT") && !text.includes("EDIT_SYSTEM")
+              ? "CHAT"
+              : "EDIT_SYSTEM";
+        }
+      }
+
+      return {
+        intent: directIntent,
+        readyForRequirementsSync: false,
+        planDecision: "not_applicable" as const,
+        directCanvasEdit: directIntent !== "CHAT",
+      };
+    }
+
     const isConfirmedDesignSpecSubmission =
       /^(Confirmed|Approved) Design Spec:/i.test(userText);
     const isStageExecutionCommand =

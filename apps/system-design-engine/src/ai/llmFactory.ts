@@ -216,7 +216,7 @@ export function resolveLlmConfig(
         : inferProviderFromModel(model));
 
   const streamUsage = env.LLM_STREAM_USAGE?.trim().toLowerCase() !== "false";
-  const thinkingEnabled = env.LLM_THINKING_ENABLED?.trim().toLowerCase() !== "false";
+  const thinkingEnabled = env.LLM_THINKING_ENABLED?.trim().toLowerCase() === "true";
 
   const serverConfig: ResolvedLlmConfig = {
     provider,
@@ -425,6 +425,82 @@ export function resolveThinkingRequestOptions(
 }
 
 /**
+ * Normalizes OpenAI-compatible SSE chunks where providers (such as Ollama or OpenRouter)
+ * emit `delta.reasoning` instead of `delta.reasoning_content` so `@langchain/openai`
+ * preserves reasoning tokens on `additional_kwargs.reasoning_content`.
+ */
+function createReasoningNormalizingFetch(): typeof globalThis.fetch {
+  const baseFetch = globalThis.fetch;
+  return async (input, init) => {
+    const response = await baseFetch(input, init);
+    const contentType = response.headers.get("content-type") || "";
+    if (!response.body || !contentType.includes("text/event-stream")) {
+      return response;
+    }
+
+    const decoder = new TextDecoder();
+    const encoder = new TextEncoder();
+    let buffer = "";
+
+    const transform = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        buffer += decoder.decode(chunk, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          controller.enqueue(encoder.encode(`${normalizeSseReasoningLine(line)}\n`));
+        }
+      },
+      flush(controller) {
+        buffer += decoder.decode();
+        if (buffer) {
+          controller.enqueue(encoder.encode(normalizeSseReasoningLine(buffer)));
+        }
+      },
+    });
+
+    return new Response(response.body.pipeThrough(transform), {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
+  };
+}
+
+function normalizeSseReasoningLine(line: string): string {
+  if (!line.startsWith("data:") || !line.includes('"reasoning"')) {
+    return line;
+  }
+  const rawPayload = line.slice(5).trim();
+  if (!rawPayload || rawPayload === "[DONE]") {
+    return line;
+  }
+  try {
+    const parsed = JSON.parse(rawPayload) as {
+      choices?: Array<{ delta?: Record<string, unknown> }>;
+    };
+    let mutated = false;
+    if (Array.isArray(parsed.choices)) {
+      for (const choice of parsed.choices) {
+        const delta = choice?.delta;
+        if (
+          delta &&
+          typeof delta.reasoning === "string" &&
+          delta.reasoning_content === undefined
+        ) {
+          delta.reasoning_content = delta.reasoning;
+          mutated = true;
+        }
+      }
+    }
+    return mutated ? `data: ${JSON.stringify(parsed)}` : line;
+  } catch {
+    return line;
+  }
+}
+
+/**
  * Creates a configured OpenAI-compatible Chat Completions model instance.
  * Works with any provider URL (OpenAI, Groq, OpenRouter, xAI, Ollama, vLLM, etc.)
  * via LLM_BASE_URL, LLM_API_KEY, and LLM_MODEL (with legacy GROQ_* fallback)
@@ -488,6 +564,14 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
   );
 
   try {
+    const needsReasoningNormalization =
+      config.provider === "ollama" ||
+      config.provider === "openrouter" ||
+      config.provider === "lmstudio" ||
+      config.provider === "vllm" ||
+      config.provider === "local" ||
+      isLocalBaseUrl(baseURL);
+
     return new ChatOpenAICompletions({
       apiKey,
       model: modelName,
@@ -499,7 +583,16 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
       ...(thinkingOptions.modelKwargs
         ? { modelKwargs: thinkingOptions.modelKwargs }
         : {}),
-      ...(baseURL ? { configuration: { baseURL } } : {}),
+      ...(baseURL || needsReasoningNormalization
+        ? {
+            configuration: {
+              ...(baseURL ? { baseURL } : {}),
+              ...(needsReasoningNormalization
+                ? { fetch: createReasoningNormalizingFetch() }
+                : {}),
+            },
+          }
+        : {}),
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

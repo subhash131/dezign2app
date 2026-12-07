@@ -73,6 +73,7 @@ function makeTestState(
     intent: "CHAT",
     canvasStateContext: "",
     phase: 1,
+    planMode: true,
     priorPhasesContext: "",
     toolCallCount: 0,
     requirements: DEFAULT_REQUIREMENTS,

@@ -52,12 +52,22 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
     if (convexMessages) {
       if (convexMessages.length > 0) {
         setMessages((prev) => {
-          const mapped = convexMessages.map((m) => ({
-            id: m._id,
-            role: m.role as "user" | "assistant",
-            content: m.content,
-            timestamp: new Date(m.createdAt || m._creationTime),
-          }));
+          const mapped: Message[] = convexMessages.map((m, idx) => {
+            const existing =
+              prev.find((p) => p.id === m._id) ??
+              (m.role === "assistant" &&
+              idx === convexMessages.length - 1 &&
+              prev[prev.length - 1]?.role === "assistant"
+                ? prev[prev.length - 1]
+                : undefined);
+            return {
+              id: m._id,
+              role: m.role as "user" | "assistant",
+              content: m.content,
+              ...(existing?.reasoning ? { reasoning: existing.reasoning } : {}),
+              timestamp: new Date(m.createdAt || m._creationTime),
+            };
+          });
           const streamingTail = prev.find(
             (m) => m.role === "assistant" && m.isStreaming,
           );

@@ -8,6 +8,7 @@ import {
   Brain,
   Check,
   ChevronDown,
+  ClipboardList,
   Cpu,
   KeyRound,
   Loader2,
@@ -44,42 +45,94 @@ import {
 } from "@/lib/ai/engineRouting";
 import { toast } from "sonner";
 
-interface AiThinkingToggleProps {
+interface AiModeToggleProps {
   disabled?: boolean;
   compact?: boolean;
+}
+
+function AiModeToggleButton({
+  enabled,
+  onToggle,
+  disabled = false,
+  compact = false,
+  icon,
+  enabledLabel,
+  disabledLabel,
+  enabledTitle,
+  disabledTitle,
+}: AiModeToggleProps & {
+  enabled: boolean;
+  onToggle: () => void;
+  icon: React.ReactNode;
+  enabledLabel: string;
+  disabledLabel: string;
+  enabledTitle: string;
+  disabledTitle: string;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-pressed={enabled}
+      onClick={onToggle}
+      title={enabled ? enabledTitle : disabledTitle}
+      className={`inline-flex items-center gap-1 rounded-md border transition-colors disabled:opacity-50 disabled:pointer-events-none shrink-0 ${
+        compact ? "h-6 px-1.5 text-[10px]" : "h-7 px-2 text-[11px]"
+      } ${
+        enabled
+          ? "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15"
+          : "border-sidebar-border/80 bg-sidebar/80 text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+      }`}
+    >
+      {icon}
+      <span className="font-medium">
+        {enabled ? enabledLabel : disabledLabel}
+      </span>
+    </button>
+  );
 }
 
 export function AiThinkingToggle({
   disabled = false,
   compact = false,
-}: AiThinkingToggleProps) {
+}: AiModeToggleProps) {
   const thinkingEnabled = useAiModelStore((s) => s.thinkingEnabled);
   const toggleThinkingEnabled = useAiModelStore((s) => s.toggleThinkingEnabled);
 
   return (
-    <button
-      type="button"
+    <AiModeToggleButton
+      enabled={thinkingEnabled}
+      onToggle={toggleThinkingEnabled}
       disabled={disabled}
-      aria-pressed={thinkingEnabled}
-      onClick={toggleThinkingEnabled}
-      title={
-        thinkingEnabled
-          ? "Thinking mode enabled — click to disable reasoning for faster responses"
-          : "Thinking mode disabled — click to re-enable reasoning"
-      }
-      className={`inline-flex items-center gap-1 rounded-md border transition-colors disabled:opacity-50 disabled:pointer-events-none shrink-0 ${
-        compact ? "h-6 px-1.5 text-[10px]" : "h-7 px-2 text-[11px]"
-      } ${
-        thinkingEnabled
-          ? "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15"
-          : "border-sidebar-border/80 bg-sidebar/80 text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
-      }`}
-    >
-      <Brain className="w-3 h-3 shrink-0" />
-      <span className="font-medium">
-        {thinkingEnabled ? "Think" : "No Think"}
-      </span>
-    </button>
+      compact={compact}
+      icon={<Brain className="w-3 h-3 shrink-0" />}
+      enabledLabel="Think"
+      disabledLabel="No Think"
+      enabledTitle="Thinking mode enabled — click to disable reasoning for faster responses"
+      disabledTitle="Thinking mode disabled — click to re-enable reasoning"
+    />
+  );
+}
+
+export function AiPlanModeToggle({
+  disabled = false,
+  compact = false,
+}: AiModeToggleProps) {
+  const planModeEnabled = useAiModelStore((s) => s.planModeEnabled);
+  const togglePlanModeEnabled = useAiModelStore((s) => s.togglePlanModeEnabled);
+
+  return (
+    <AiModeToggleButton
+      enabled={planModeEnabled}
+      onToggle={togglePlanModeEnabled}
+      disabled={disabled}
+      compact={compact}
+      icon={<ClipboardList className="w-3 h-3 shrink-0" />}
+      enabledLabel="Plan"
+      disabledLabel="Direct"
+      enabledTitle="Plan mode enabled — follows Specs & Design workflow before building (click for Direct command mode)"
+      disabledTitle="Plan mode disabled — executes your commands directly on the canvas (click to enable Plan mode)"
+    />
   );
 }
 

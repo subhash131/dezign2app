@@ -13,6 +13,10 @@ export const GraphAnnotation = Annotation.Root({
     reducer: (_, y) => y,
     default: () => 1,
   }),
+  planMode: Annotation<boolean>({
+    reducer: (_, y) => y,
+    default: () => false,
+  }),
   priorPhasesContext: Annotation<string>({
     reducer: (_, y) => y,
     default: () => "",

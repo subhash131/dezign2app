@@ -17,6 +17,10 @@ function selectBuilderForPlanStatus(status: string): string {
 }
 
 export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
+  if (state.planMode === false) {
+    return state.intent === "CHAT" ? "chatAgent" : "canvasAgent";
+  }
+
   if (state.directCanvasEdit) {
     return "canvasAgent";
   }
@@ -91,7 +95,7 @@ function hasMessageToolCalls(state: typeof GraphAnnotation.State): boolean {
 
 export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   if (hasMessageToolCalls(state)) return "tools";
-  if (state.directCanvasEdit) return "__end__";
+  if (state.directCanvasEdit || state.planMode === false) return "__end__";
 
   const status = state.implementationPlan?.status;
   if (status === "schema_approved" && state.activeBuilder === "backendBuilder") {

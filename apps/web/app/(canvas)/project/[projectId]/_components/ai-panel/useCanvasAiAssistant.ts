@@ -76,6 +76,7 @@ export function useCanvasAiAssistant({
     async (
       e?: React.FormEvent | React.KeyboardEvent,
       promptOverride?: string,
+      submitOptions?: { forcePlanMode?: boolean },
     ) => {
       if (e) e.preventDefault();
       const userMessage = (promptOverride || input).trim();
@@ -191,6 +192,9 @@ export function useCanvasAiAssistant({
             projectId,
             chatId: currentChatId,
             phase: activePhase,
+            planMode: submitOptions?.forcePlanMode
+              ? true
+              : modelState.planModeEnabled,
             canvasStateContext,
             ...(isDirectSidecar && convexUrl ? { convexUrl } : {}),
             token,
@@ -213,6 +217,7 @@ export function useCanvasAiAssistant({
 
         const decoder = new TextDecoder();
         let assistantContent = "";
+        let assistantReasoning = "";
         let ndjsonBuffer = "";
         let shouldRunAutoLayout = false;
         let langGraphStudioNodeIdToOpen: string | null = null;
@@ -227,6 +232,7 @@ export function useCanvasAiAssistant({
             {
               role: "assistant",
               content: "",
+              reasoning: "",
               isStreaming: true,
               timestamp: new Date(),
             },
@@ -244,7 +250,21 @@ export function useCanvasAiAssistant({
             return;
           }
 
-          if (data.type === "text") {
+          if (data.type === "reasoning" && typeof data.content === "string") {
+            assistantReasoning += data.content;
+            setMessages((prev) => {
+              const newMsgs = [...prev];
+              const lastIdx = newMsgs.length - 1;
+              const lastMsg = newMsgs[lastIdx];
+              if (lastMsg && lastMsg.role === "assistant") {
+                newMsgs[lastIdx] = {
+                  ...lastMsg,
+                  reasoning: assistantReasoning,
+                };
+              }
+              return newMsgs;
+            });
+          } else if (data.type === "text") {
             assistantContent += data.content;
             setMessages((prev) => {
               const newMsgs = [...prev];
