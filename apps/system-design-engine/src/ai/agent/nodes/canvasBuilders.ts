@@ -31,7 +31,9 @@ import {
 } from "../utils";
 import {
   analyzeWebPageAdditionConversationWithAI,
+  analyzeZoneLayoutAdditionConversation,
   buildWebPageClarificationPrompt,
+  buildZoneLayoutClarificationPrompt,
 } from "../webpageClarification";
 import {
   analyzeDirectComponentConflictWithAI,
@@ -400,6 +402,44 @@ export function createCanvasBuilderNodes(
             : `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):${updateTargetNote}${targetWebAppNote}\n- The user confirmed this webpage is **private** with access control: "${webPageAnalysis.accessControlSummary}" (target \`accessType: "${webPageAnalysis.suggestedAccessType}"\`).\n- MANDATORY AUTH PROTECTION CHECKLIST (never ignore auth protection):\n  1. Inspect Current Canvas State: if no \`auth\` node (\`AuthNode\`) exists on the canvas yet, FIRST call \`configure_auth\` (or \`upsert_auth_node\`) to configure BetterAuth v1.6 protection (plus \`rbac\` roles if \`role-gated\`, or \`organization.enabled: true\` if \`org-gated\`), and ensure \`/login\` + \`/register\` public pages exist on \`webApp\`.\n  2. If \`AuthNode\` already exists and lacks required \`rbac.roles\` (for \`role-gated\`) or \`organization.enabled\` (for \`org-gated\`), update it via \`configure_auth\` / \`upsert_auth_node\`.\n  3. If \`payment-gated\`, ensure a \`payments\` node (\`upsert_payments_node\`) with the required plans exists and is linked to \`AuthNode\`.\n  4. Ensure \`webApp\` has a matching protected zone (\`private\`, \`roles\`, \`org\`, or \`billing\` with \`accessType: "protected"\`) via \`upsert_web_app\` / \`manage_web_app_zone\`, and ensure \`auth -> webApp\` (\`auth-out -> auth-in\`) is connected.\n  5. Call \`upsert_web_page\` with \`webAppNodeId\`, the protected \`zoneId\`, \`accessType: "${webPageAnalysis.suggestedAccessType}"\`, \`requireAuth: true\`, and \`allowedRoles\` / \`allowedOrgRoles\` / \`requiredPlans\` as applicable, AND call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). Keep your reply concise and scoped ONLY to this webpage.`;
         focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}${accessInstruction}`;
       } else {
+        const layoutAnalysis = analyzeZoneLayoutAdditionConversation(
+          state.messages,
+          liveCanvasContext,
+        );
+        if (
+          layoutAnalysis.status === "needs_webapp_selection" ||
+          layoutAnalysis.status === "needs_layout_details" ||
+          layoutAnalysis.status === "existing_layout_conflict"
+        ) {
+          const clarificationPrompt = new SystemMessage(
+            buildZoneLayoutClarificationPrompt({ analysis: layoutAnalysis }),
+          );
+          const response = await invokeTextOnlyLLM(
+            llm,
+            [clarificationPrompt, ...sliceCurrentTurnMessages(state.messages, 6)],
+            config,
+          );
+          return {
+            messages: [response],
+            activeBuilder: "canvasAgent",
+          };
+        }
+
+        if (layoutAnalysis.status === "ready_layout") {
+          const appNote = layoutAnalysis.targetWebApp
+            ? `\n- TARGET WEBAPP: Attach this layout to \`webAppNodeId: "${layoutAnalysis.targetWebApp.id}"\` ("${layoutAnalysis.targetWebApp.label}").`
+            : layoutAnalysis.noWebAppExists
+              ? `\n- NO WEBAPP EXISTS YET: Create a Next.js \`webApp\` via \`upsert_web_app\` (or let \`upsert_web_page\` auto-create one) before/when adding this layout.`
+              : "";
+          const updateNote =
+            layoutAnalysis.mode === "update_existing" && layoutAnalysis.existingLayout
+              ? `\n- UPDATE EXISTING LAYOUT IN PLACE: Reuse \`nodeId: "${layoutAnalysis.existingLayout.id}"\`.`
+              : "";
+          const navVariantNote = layoutAnalysis.layoutNavVariant
+            ? `, \`layoutNavVariant: "${layoutAnalysis.layoutNavVariant}"\``
+            : "";
+          focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED ZONE / SECTION LAYOUT (${layoutAnalysis.pageHint}):${updateNote}${appNote}\n- Target zone: \`zoneId: "${layoutAnalysis.targetZoneId}"\` (${layoutAnalysis.isProtectedZone ? "protected" : "public"}).\n- Call \`upsert_web_page\` with \`isLayout: true\`, \`label: "layout"\`, \`zoneId: "${layoutAnalysis.targetZoneId}"\`, \`accessType: "${layoutAnalysis.isProtectedZone ? "private" : "public"}"\`${navVariantNote}.\n- If the user requested layout navigation customizations, \`SidebarActionButton\` items (\`itemType: "action"\`, \`actionName\`, \`actionId\`), \`stateObjects[]\`, or persistent **actions/events** (\`onMount\`, \`click\`, \`submit\`, \`sse\`, \`websocket\` + \`actionSteps[]\`), call \`upsert_web_page_section\` on the layout \`nodeId\` (and wire any matching Service endpoints automatically).`;
+        } else {
         const componentConflict = await analyzeDirectComponentConflictWithAI(
           state.messages,
           liveCanvasContext,
@@ -448,6 +488,7 @@ export function createCanvasBuilderNodes(
                 : `- Route access confirmed **protected**: "${componentConflict.accessControlSummary}" (\`requireAuth: true\`, include \`auth_verify\` at the start of \`pipelineSteps[]\`, and set \`requiredRoles\` if roles were specified). If no \`auth\` node (\`AuthNode\`) exists on the canvas yet, ensure \`configure_auth\` / \`upsert_auth_node\` configures auth protection first.`;
             focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED ENDPOINT REQUIREMENTS (\`${epName}\`):\n- User requirements & detailed action:\n${componentConflict.combinedDetails}\n${authDirective}\n- Call \`upsert_service_endpoint\` on the appropriate \`serviceNodeId\` with complete \`pathParams\`/\`queryParams\`/\`requestBodyFields\`, \`responseBodyFields\`, concise \`businessLogic\`, and ordered declarative \`pipelineSteps[]\` implementing the detailed action. Keep your reply concise and scoped ONLY to this endpoint.`;
           }
+        }
         }
       }
     }

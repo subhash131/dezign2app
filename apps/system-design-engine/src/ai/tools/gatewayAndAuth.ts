@@ -469,6 +469,22 @@ export const upsertWebPageTool = tool(
         "public";
 
     const existingSections = readPlainObjectArray(existing?.data?.sections);
+    const derivedLayoutNavItems =
+      input.isLayout && targetWebApp
+        ? nodes
+            .filter((n) => {
+              if (n.type !== "webPage" || n.data?.isLayout) return false;
+              const pageZone = readOptionalString(n.data, "zoneId") || "public";
+              if (pageZone !== effectiveZoneId) return false;
+              const r = readOptionalString(n.data, "route") || "/";
+              return !r.includes("[") && r !== "/not-found";
+            })
+            .map((n, idx) => ({
+              id: `nav-${idx + 1}`,
+              name: readOptionalString(n.data, "label") || readOptionalString(n.data, "route") || `Page ${idx + 1}`,
+              link: readOptionalString(n.data, "route") || "/",
+            }))
+        : undefined;
     let autoCreatedWebAppNote = "";
     if (!targetWebApp && !input.webAppNodeId) {
       const autoAppId = generateCanvasId("webapp");
@@ -518,8 +534,19 @@ export const upsertWebPageTool = tool(
       authNodeId: isProtectedPage ? resolvedAuthNode?.id : undefined,
       appSlug: readOptionalString(targetWebApp?.data, "appSlug"),
       isLayout: input.isLayout,
-      layoutSidebarInitialized: input.layoutSidebarInitialized,
-      layoutTopbarInitialized: input.layoutTopbarInitialized,
+      layoutSidebarInitialized:
+        input.layoutSidebarInitialized ??
+        (input.isLayout ? isProtectedPage : undefined),
+      layoutTopbarInitialized:
+        input.layoutTopbarInitialized ??
+        (input.isLayout ? !isProtectedPage : undefined),
+      layoutNavVariant: input.layoutNavVariant,
+      layoutTitle:
+        readOptionalString(
+          readPlainObjectArray(targetWebApp?.data?.zones).find((z) => z.id === effectiveZoneId),
+          "name",
+        ) || (isProtectedPage ? "App Navigation" : "Dezign App"),
+      layoutNavItems: derivedLayoutNavItems,
       renderMode: input.renderMode,
       uiPrompt: input.uiPrompt,
       sections: existingSections.length > 0 ? existingSections : undefined,
@@ -673,6 +700,7 @@ export const upsertWebPageTool = tool(
       isLayout: z.boolean().optional().describe("True to act as the Next.js layout.tsx wrapper for its zone (max 1 per zone)"),
       layoutSidebarInitialized: z.boolean().optional(),
       layoutTopbarInitialized: z.boolean().optional(),
+      layoutNavVariant: z.enum(["topbar", "sidebar", "both"]).optional().describe("Navigation shell for layout nodes: 'topbar' (public default), 'sidebar' (protected default), or 'both'"),
       accessType: z.enum(["public", "private", "role-gated", "payment-gated", "org-gated"]).optional(),
       requireAuth: z.boolean().optional(),
       allowedRoles: z.array(z.string()).optional(),
@@ -784,6 +812,9 @@ export const upsertWebPageSectionTool = tool(
         : undefined;
       return {
         id: comp.id || generateCanvasId("comp"),
+        name: comp.name || comp.component,
+        label: comp.label || comp.name || comp.component,
+        componentType: comp.component,
         component: comp.component,
         ...(comp.variant ? { variant: comp.variant } : {}),
         ...(matchedState ? { valueStateId: matchedState.id, valueStateName: matchedState.name } : {}),
@@ -924,7 +955,7 @@ export const upsertWebPageSectionTool = tool(
   {
     name: "upsert_web_page_section",
     description:
-      "Add or update a PageSection inside a WebPage node with modern UI actions (`click`, `submit`, `onMount`, `interval`, `sse`, `websocket`), `actionSteps`, `stateObjects`, and Shadcn `componentBindings` (`sidebar`, `topbar`, `chat`, `table`, `card`, `input`, `button`, etc.). Automatically wires `api_call` steps that match an existing Service endpoint (`events-<actionId>` -> `endpoint-in-<endpointId>`) and returns exact action & state handle IDs.",
+      "Add or update a PageSection inside a WebPage node OR zone layout node (`isLayout: true`) with modern UI actions (`click`, `submit`, `onMount`, `interval`, `sse`, `websocket`), `actionSteps`, `stateObjects`, and Shadcn `componentBindings` (`sidebar`, `topbar`, `chat`, `table`, `card`, `input`, `button`, etc.). On layout nodes, you can attach `onMount` lifecycle actions (e.g. fetch profile/workspace), `click` actions (e.g. signOut, quick-create), and `SidebarActionButton` items in `sidebar` `propMappings.sidebarStaticItems` / `sidebarGroups`. Automatically wires matching `api_call` steps (`events-<actionId>` -> `endpoint-in-<endpointId>`).",
     schema: z.object({
       webPageNodeId: z.string(),
       sectionId: z.string().optional().describe("Existing sectionId to update, or omit to add section"),
@@ -1047,6 +1078,8 @@ export const upsertWebPageSectionTool = tool(
         .array(
           z.object({
             id: z.string().optional(),
+            name: z.string().optional(),
+            label: z.string().optional(),
             component: z.enum([
               "badge",
               "card",
@@ -1070,11 +1103,9 @@ export const upsertWebPageSectionTool = tool(
             actionName: z.string().optional().describe("Matches actions[].name in this section"),
             description: z.string().optional(),
             propMappings: z
-              .record(
-                z.string(),
-                z.union([z.string(), z.number(), z.boolean(), z.null()]),
-              )
-              .optional(),
+              .record(z.string(), z.unknown())
+              .optional()
+              .describe("Component props (e.g. sidebarTitle, sidebarStaticItems/sidebarGroups with itemType:'action' + actionName + actionId, topbarTitle, topbarStaticItems, showAuthButtons)"),
           }),
         )
         .optional(),

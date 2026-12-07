@@ -27,12 +27,60 @@ export interface ExistingCanvasWebPageInfo {
   webAppId?: string;
 }
 
+export interface ExistingCanvasWebAppZoneInfo {
+  id: string;
+  name?: string;
+  accessType: string;
+  hasLayout?: boolean;
+}
+
 export interface ExistingCanvasWebAppInfo {
   id: string;
   label: string;
   appSlug?: string;
   port?: string;
+  zones?: ExistingCanvasWebAppZoneInfo[];
 }
+
+export interface ExistingCanvasLayoutInfo {
+  id: string;
+  zoneId: string;
+  webAppId?: string;
+  access?: string;
+}
+
+export type ZoneLayoutAdditionAnalysis =
+  | { status: "not_applicable" }
+  | {
+      status: "needs_webapp_selection";
+      pageHint: string;
+      webApps: ExistingCanvasWebAppInfo[];
+    }
+  | {
+      status: "needs_layout_details";
+      pageHint: string;
+      targetWebApp?: ExistingCanvasWebAppInfo;
+      noWebAppExists?: boolean;
+      availableZones: ExistingCanvasWebAppZoneInfo[];
+    }
+  | {
+      status: "existing_layout_conflict";
+      pageHint: string;
+      existingLayout: ExistingCanvasLayoutInfo;
+      targetZoneId: string;
+      targetWebApp?: ExistingCanvasWebAppInfo;
+    }
+  | {
+      status: "ready_layout";
+      mode: "create" | "update_existing";
+      existingLayout?: ExistingCanvasLayoutInfo;
+      targetZoneId: string;
+      isProtectedZone: boolean;
+      layoutNavVariant?: "topbar" | "sidebar" | "both";
+      pageHint: string;
+      targetWebApp?: ExistingCanvasWebAppInfo;
+      noWebAppExists?: boolean;
+    };
 
 export type WebPageAdditionAnalysis =
   | { status: "not_applicable" }
@@ -94,7 +142,13 @@ const CREATE_WEB_APP_RE =
   /\b(?:add|create|make|build|spin\s*up|set\s*up)\b(?:\s+[^\s,;.!?]+){0,4}\s+(?:web\s*app|webapp|web\s*application)s?\b/i;
 
 const PAGE_SUBELEMENT_ON_PAGE_RE =
-  /\b(?:page\s*section|section|ui\s*action|action|event|handler|button|form|field|state|hook|api\s*call|endpoint|component|widget|table|modal|card)\b[\s\S]{0,45}\b(?:on|to|in|for|inside)\s+(?:the\s+|this\s+|that\s+|a\s+)?(?:[^\s,;.!?]+\s+){0,4}(?:web\s*page|webpage|page|route)s?\b/i;
+  /\b(?:page\s*section|section|ui\s*action|action|event|handler|button|form|field|state|hook|api\s*call|endpoint|component|widget|table|modal|card)\b[\s\S]{0,45}\b(?:on|to|in|for|inside)\s+(?:the\s+|this\s+|that\s+|a\s+)?(?:[^\s,;.!?]+\s+){0,4}(?:web\s*page|webpage|page|route|layout)s?\b/i;
+
+const LAYOUT_SUBELEMENT_RE =
+  /\b(?:page\s*section|section|ui\s*action|action|event|handler|button|form|field|state|hook|api\s*call|endpoint|component|widget|nav\s*item|link|topbar|sidebar)\b[\s\S]{0,45}\b(?:on|to|in|for|inside)\s+(?:the\s+|this\s+|that\s+|a\s+)?(?:[^\s,;.!?]+\s+){0,4}(?:section\s+|zone\s+)?layout\b/i;
+
+const ADD_ZONE_LAYOUT_RE =
+  /\b(?:add|create|insert|put|make|enable|build)\b(?:\s+[^\s,;.!?]+){0,6}\s+(?:section\s+|zone\s+)?layout\b/i;
 
 const NON_PAGE_COMPONENT_GAP_RE =
   /\b(?:add|create|insert|put|make|build|need|want)\b(?:\s+[^\s,;.!?]+){0,4}\s+(?:server|service|microservice|endpoint|database|db|table|entity|redis|cache|kafka|topic|broker|queue|storage|bucket|auth|payments?|email|webhook|transformer|state\s*store|hook|page\s*section|section|ui\s*action|action|event|handler|button|form)\b|\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/\S+|\b(?:api|backend)\s+routes?\b/i;
@@ -152,6 +206,34 @@ function hasCardMarker(text: string): boolean {
  * (as opposed to adding an action/section on an existing page, creating a full
  * web app, or asking for a design plan / requirements discovery).
  */
+export function isAddZoneLayoutRequest(userText: string): boolean {
+  const trimmed = userText.trim();
+  if (!trimmed) return false;
+  if (WORKFLOW_COMMAND_RE.test(trimmed)) return false;
+  if (PLAN_OR_WORKFLOW_TERM_RE.test(trimmed)) return false;
+  if (DESIGN_DISCUSSION_PHRASE_RE.test(trimmed)) return false;
+  if (CREATE_WEB_APP_RE.test(trimmed)) return false;
+  if (LAYOUT_SUBELEMENT_RE.test(trimmed)) return false;
+  return ADD_ZONE_LAYOUT_RE.test(trimmed);
+}
+
+export function isZoneLayoutDetailsQuestion(aiText: string): boolean {
+  const trimmed = aiText.trim();
+  if (!trimmed || hasCardMarker(trimmed) || !trimmed.includes("?")) return false;
+  const mentionsLayout = /\b(?:section\s+|zone\s+)?layout\b/i.test(trimmed);
+  const asksZoneOrNav = /\b(?:zone|section|topbar|sidebar|actions?|events?)\b/i.test(trimmed);
+  return mentionsLayout && asksZoneOrNav;
+}
+
+export function isZoneLayoutConflictQuestion(aiText: string): boolean {
+  const trimmed = aiText.trim();
+  if (!trimmed || hasCardMarker(trimmed) || !trimmed.includes("?")) return false;
+  return (
+    /\balready\s+has\s+a\s+layout\b/i.test(trimmed) ||
+    (/\blayout\b/i.test(trimmed) && /\balready\s+exists?\b/i.test(trimmed))
+  );
+}
+
 export function isAddWebPageRequest(userText: string): boolean {
   const trimmed = userText.trim();
   if (!trimmed) return false;
@@ -225,7 +307,9 @@ export function isWebPageAccessClarificationPrompt(aiText: string): boolean {
     isWebPageExistingConflictQuestion(aiText) ||
     isWebPageVisibilityQuestion(aiText) ||
     isWebPageAccessControlQuestion(aiText) ||
-    isWebPageDetailsQuestion(aiText)
+    isWebPageDetailsQuestion(aiText) ||
+    isZoneLayoutDetailsQuestion(aiText) ||
+    isZoneLayoutConflictQuestion(aiText)
   );
 }
 
@@ -368,6 +452,7 @@ export function parseExistingWebAppsFromContext(
       : serializedMatch![1]!.trim();
     let appSlug: string | undefined;
     let port: string | undefined;
+    const zones: ExistingCanvasWebAppZoneInfo[] = [];
 
     for (let j = i + 1; j < lines.length; j++) {
       const sub = lines[j] ?? "";
@@ -378,6 +463,37 @@ export function parseExistingWebAppsFromContext(
       if (slugMatch?.[1]) appSlug = slugMatch[1].trim();
       const portMatch = sub.match(/\bport=([^\s,;]+)/i);
       if (portMatch?.[1]) port = portMatch[1].trim();
+      const zonesLine = sub.match(/^\s*zones:\s*(.+)$/i);
+      if (zonesLine?.[1]) {
+        for (const chunk of zonesLine[1].split(";")) {
+          const zm = chunk
+            .trim()
+            .match(/^([^\s(]+)\(handle="[^"]*",\s*access=([^,)]+)/i);
+          if (zm) {
+            zones.push({
+              id: zm[1]!.trim(),
+              accessType: zm[2]!.trim(),
+              hasLayout: /\bhasLayout\b/i.test(chunk),
+            });
+          }
+        }
+      }
+      const serializedZones = sub.match(/^\s*zones=\[(.+)\]\s*$/i);
+      if (serializedZones?.[1]) {
+        for (const chunk of serializedZones[1].split(",")) {
+          const zm = chunk
+            .trim()
+            .match(/^([^(]+)\(handle="[^"]*",\s*([^)]+)\)/i);
+          if (zm) {
+            const nameOrId = zm[1]!.trim();
+            zones.push({
+              id: nameOrId.toLowerCase(),
+              name: nameOrId,
+              accessType: zm[2]!.trim(),
+            });
+          }
+        }
+      }
     }
 
     apps.push({
@@ -385,6 +501,7 @@ export function parseExistingWebAppsFromContext(
       label: label || id,
       appSlug,
       port,
+      ...(zones.length > 0 ? { zones } : {}),
     });
   }
 
@@ -474,6 +591,62 @@ export function parseExistingWebPagesFromContext(
   }
 
   return pages;
+}
+
+export function parseExistingLayoutsFromContext(
+  canvasStateContext?: string,
+): ExistingCanvasLayoutInfo[] {
+  if (!canvasStateContext || !hasLiveCanvasState(canvasStateContext)) return [];
+  const webApps = parseExistingWebAppsFromContext(canvasStateContext);
+  const pageToApp = parseWebAppToPageLinksFromContext(
+    canvasStateContext,
+    new Set(webApps.map((a) => a.id)),
+  );
+  const lines = canvasStateContext.split(/\r?\n/);
+  const layouts: ExistingCanvasLayoutInfo[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const formattedMatch = line.match(
+      /^-\s+\*\*(.+?)\*\*\s+\[id:\s*`?([^`,\]]+)`?,\s*type:\s*`?webPage`?\]/i,
+    );
+    const serializedMatch = !formattedMatch
+      ? line.match(/^-\s+\[webPage\]\s+id:\s*([^,]+),\s*label:\s*"([^"]*)"/i)
+      : null;
+    if (!formattedMatch && !serializedMatch) continue;
+    const label = formattedMatch
+      ? formattedMatch[1]!.trim()
+      : serializedMatch![2]!.trim();
+    const id = formattedMatch
+      ? formattedMatch[2]!.trim()
+      : serializedMatch![1]!.trim();
+    let isLayout = label.toLowerCase() === "layout";
+    let zoneId = "public";
+    let access: string | undefined;
+
+    for (let j = i + 1; j < lines.length; j++) {
+      const sub = lines[j] ?? "";
+      if (!sub.trim() || sub.startsWith("- **") || /^-\s+\[/.test(sub) || sub.startsWith("###")) {
+        break;
+      }
+      if (/\bisLayout=true\b/i.test(sub)) isLayout = true;
+      const zoneMatch = sub.match(/\bzoneId=([^\s,;]+)/i);
+      if (zoneMatch?.[1] && zoneMatch[1] !== "none") zoneId = zoneMatch[1].trim();
+      const accessMatch = sub.match(/\baccess=([^\s,;]+)/i);
+      if (accessMatch?.[1]) access = accessMatch[1].trim();
+    }
+
+    if (isLayout) {
+      layouts.push({
+        id,
+        zoneId,
+        webAppId: pageToApp.get(id),
+        access,
+      });
+    }
+  }
+
+  return layouts;
 }
 
 function extractExplicitRoute(text: string): string | undefined {
@@ -1251,6 +1424,11 @@ Reply in plain markdown text only (must mention that a same/similar page already
   const missingWebAppNote = analysis.noWebAppExists
     ? "\nNote: No `WebAppNode` exists on the canvas yet — a Next.js WebApp node will also be created to host this page (let me know if you'd like a specific app name)."
     : "";
+  const existingLayouts = parseExistingLayoutsFromContext(canvasStateContext);
+  const layoutHintNote =
+    existingLayouts.length === 0
+      ? "\n3. (Optional) Would you also like a shared **section layout** (Topbar or Sidebar + any persistent layout actions/events like Sign Out or `onMount` data loading) for this zone?"
+      : "";
 
   if (analysis.status === "needs_visibility") {
     return `You are a concise Dezign2App assistant helping add ONE specific webpage.
@@ -1258,7 +1436,7 @@ The user asked to add a webpage ("${analysis.pageHint}"), and has NOT yet specif
 Do NOT claim any nodes were created yet, and do NOT bring up unrelated system-wide design specs (no scale, database, or full-app checklists).
 Ask in 2-3 short lines:
 1. Should this webpage be **public** (open without signing in) or **private** (requires authentication)?
-2. What are the specific requirements for this page — its route/title (if not stated, e.g. \`/settings\`), what content/UI it should show, and what user **actions** (buttons, forms, API calls) it should support?${missingWebAppNote}
+2. What are the specific requirements for this page — its route/title (if not stated, e.g. \`/settings\`), what content/UI it should show, and what user **actions** (buttons, forms, API calls) it should support?${layoutHintNote}${missingWebAppNote}
 
 Reply in plain markdown text only (must include the words \`public\`, \`private\`, \`webpage\`, and a \`?\`).`;
   }
@@ -1269,7 +1447,7 @@ The request is still abstract (missing a concrete route/page name and what the p
 Do NOT create any placeholder nodes yet, and do NOT bring up unrelated full-app discovery checklists.
 Ask clearly and concisely:
 1. What **route and page name** should this webpage have (e.g. \`/pricing\`, \`/analytics\`, \`/profile\`)?
-2. What **content/UI** should it display and what user **actions** (buttons, forms, API calls) should it support?${missingWebAppNote}
+2. What **content/UI** should it display and what user **actions** (buttons, forms, API calls) should it support?${layoutHintNote}${missingWebAppNote}
 
 Reply in plain markdown text only (must mention \`route\`, \`webpage\`, and include a \`?\`).`;
   }
@@ -1286,9 +1464,240 @@ Ask clearly and concisely:
    - **Specific user roles** (e.g. \`admin\`, \`editor\`)
    - **Organization members / roles** (e.g. \`owner\`, \`admin\`, \`member\`)
    - **Paid subscription plan** (e.g. \`pro\`, \`enterprise\`)
-2. **Page requirements & actions**: If not already stated, what route/name should this page have, what sections/data should it display, and what **actions** (forms, buttons, API calls, state updates) should users be able to perform on it?
+2. **Page requirements & actions**: If not already stated, what route/name should this page have, what sections/data should it display, and what **actions** (forms, buttons, API calls, state updates) should users be able to perform on it?${layoutHintNote}
 
 Auth status on canvas: ${authSummary}${missingWebAppNote}
 
 Reply in plain markdown text only (must include the phrase \`access control\` and a \`?\`).`;
+}
+
+function resolveTargetZoneFromText(
+  combinedUserText: string,
+  latestText: string,
+  zones: ExistingCanvasWebAppZoneInfo[],
+): ExistingCanvasWebAppZoneInfo | undefined {
+  const tryMatch = (text: string): ExistingCanvasWebAppZoneInfo | undefined => {
+    const lower = text.toLowerCase();
+    for (const z of zones) {
+      if (lower.includes(z.id.toLowerCase())) return z;
+      if (z.name && z.name.trim().length >= 3 && lower.includes(z.name.trim().toLowerCase())) {
+        return z;
+      }
+    }
+    if (/\b(?:role[\s-]?gated|roles?)\b/i.test(text)) {
+      return zones.find((z) => z.id === "roles" || /role/i.test(z.name || ""));
+    }
+    if (/\b(?:org[\s-]?gated|org(?:anization)?)\b/i.test(text)) {
+      return zones.find((z) => z.id === "org" || /org/i.test(z.name || ""));
+    }
+    if (/\b(?:payment[\s-]?gated|billing|paid|subscription)\b/i.test(text)) {
+      return zones.find((z) => z.id === "billing" || /billing|payment/i.test(z.name || ""));
+    }
+    if (PRIVATE_SIGNAL_RE.test(text) && !PUBLIC_SIGNAL_RE.test(text)) {
+      return zones.find((z) => z.id === "private" || z.id === "zone-private" || z.accessType === "protected");
+    }
+    if (PUBLIC_SIGNAL_RE.test(text) && !PRIVATE_SIGNAL_RE.test(text)) {
+      return zones.find((z) => z.id === "public" || z.id === "zone-public" || z.accessType === "public");
+    }
+    return undefined;
+  };
+  return tryMatch(latestText) ?? tryMatch(combinedUserText);
+}
+
+function resolveLayoutNavVariant(
+  combinedUserText: string,
+): "topbar" | "sidebar" | "both" | undefined {
+  const hasTopbar = /\b(?:topbar|top\s*bar|navbar|nav\s*bar|header)\b/i.test(combinedUserText);
+  const hasSidebar = /\b(?:sidebar|side\s*bar|side\s*nav)\b/i.test(combinedUserText);
+  if (hasTopbar && hasSidebar) return "both";
+  if (hasSidebar) return "sidebar";
+  if (hasTopbar) return "topbar";
+  return undefined;
+}
+
+export function analyzeZoneLayoutAdditionConversation(
+  messages: BaseMessage[],
+  canvasStateContext?: string,
+): ZoneLayoutAdditionAnalysis {
+  let latestHumanIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.type === "human") {
+      latestHumanIdx = i;
+      break;
+    }
+  }
+  if (latestHumanIdx === -1) return { status: "not_applicable" };
+
+  const latestText = messageText(messages[latestHumanIdx]);
+  let prevAiIdx = -1;
+  for (let i = latestHumanIdx - 1; i >= 0; i--) {
+    if (messages[i]?.type === "ai") {
+      prevAiIdx = i;
+      break;
+    }
+  }
+  const prevAiText = prevAiIdx >= 0 ? messageText(messages[prevAiIdx]) : "";
+
+  const isDirectAddLayout = isAddZoneLayoutRequest(latestText);
+  const isLayoutFollowUp =
+    !isDirectAddLayout &&
+    !isAddWebPageRequest(latestText) &&
+    (isZoneLayoutDetailsQuestion(prevAiText) ||
+      isZoneLayoutConflictQuestion(prevAiText) ||
+      (isWebPageAppSelectionQuestion(prevAiText) && /\blayout\b/i.test(prevAiText))) &&
+    isWebPageClarificationFollowUp(latestText, prevAiText);
+
+  if (!isDirectAddLayout && !isLayoutFollowUp) {
+    return { status: "not_applicable" };
+  }
+
+  const exchangeHumanTexts: string[] = [latestText];
+  if (isLayoutFollowUp) {
+    let cursor = prevAiIdx - 1;
+    let steps = 0;
+    while (cursor >= 0 && steps < 6) {
+      const msg = messages[cursor];
+      if (!msg) break;
+      if (msg.type === "human") {
+        const text = messageText(msg);
+        exchangeHumanTexts.unshift(text);
+        if (isAddZoneLayoutRequest(text)) break;
+        let priorAiText = "";
+        for (let j = cursor - 1; j >= 0; j--) {
+          if (messages[j]?.type === "ai") {
+            priorAiText = messageText(messages[j]);
+            break;
+          }
+        }
+        if (!isWebPageAccessClarificationPrompt(priorAiText)) break;
+      }
+      cursor -= 1;
+      steps += 1;
+    }
+  }
+
+  const combinedUserText = exchangeHumanTexts.join("\n");
+  const pageHint = exchangeHumanTexts[0] || latestText;
+  const webApps = parseExistingWebAppsFromContext(canvasStateContext);
+  const noWebAppExists = webApps.length === 0;
+  const targetWebApp = resolveTargetWebAppFromTexts(
+    webApps,
+    combinedUserText,
+    latestText,
+  );
+  if (webApps.length >= 2 && !targetWebApp) {
+    return {
+      status: "needs_webapp_selection",
+      pageHint,
+      webApps,
+    };
+  }
+
+  const availableZones: ExistingCanvasWebAppZoneInfo[] =
+    targetWebApp?.zones && targetWebApp.zones.length > 0
+      ? targetWebApp.zones
+      : [
+          { id: "public", name: "Public Section", accessType: "public" },
+          { id: "private", name: "Private Section", accessType: "protected" },
+        ];
+
+  const matchedZone = resolveTargetZoneFromText(
+    combinedUserText,
+    latestText,
+    availableZones,
+  );
+  if (!matchedZone) {
+    return {
+      status: "needs_layout_details",
+      pageHint,
+      targetWebApp,
+      noWebAppExists,
+      availableZones,
+    };
+  }
+
+  const layouts = parseExistingLayoutsFromContext(canvasStateContext);
+  const existingLayout = layouts.find(
+    (l) =>
+      l.zoneId.toLowerCase() === matchedZone.id.toLowerCase() &&
+      (!targetWebApp || !l.webAppId || l.webAppId === targetWebApp.id),
+  );
+  const wantsUpdateExisting =
+    UPDATE_EXISTING_PAGE_RE.test(combinedUserText) ||
+    (isZoneLayoutConflictQuestion(prevAiText) &&
+      /\b(?:update|edit|modify|extend|reuse|same|existing|add)\b/i.test(latestText));
+
+  if (existingLayout && !wantsUpdateExisting) {
+    return {
+      status: "existing_layout_conflict",
+      pageHint,
+      existingLayout,
+      targetZoneId: matchedZone.id,
+      targetWebApp,
+    };
+  }
+
+  const isProtectedZone =
+    matchedZone.accessType === "protected" ||
+    (matchedZone.id !== "public" && matchedZone.id !== "zone-public");
+
+  return {
+    status: "ready_layout",
+    mode: existingLayout ? "update_existing" : "create",
+    existingLayout,
+    targetZoneId: matchedZone.id,
+    isProtectedZone,
+    layoutNavVariant: resolveLayoutNavVariant(combinedUserText),
+    pageHint,
+    targetWebApp,
+    noWebAppExists,
+  };
+}
+
+export function buildZoneLayoutClarificationPrompt(params: {
+  analysis: Extract<
+    ZoneLayoutAdditionAnalysis,
+    { status: "needs_webapp_selection" | "needs_layout_details" | "existing_layout_conflict" }
+  >;
+}): string {
+  const { analysis } = params;
+  if (analysis.status === "needs_webapp_selection") {
+    const appList = analysis.webApps
+      .map(
+        (app) =>
+          `- **${app.label}** (\`id: ${app.id}\`${app.port ? `, port ${app.port}` : ""})`,
+      )
+      .join("\n");
+    return `You are a concise Dezign2App assistant helping configure ONE section layout ("${analysis.pageHint}").
+Multiple \`WebAppNode\`s exist on the canvas. Ask clearly:
+1. **Which WebApp** should this layout be added to?
+${appList}
+2. Which **zone/section** (e.g. \`Public Section\`, \`Private Section\`), navigation style (**Topbar** or **Sidebar**), and any layout **actions/events** (e.g. Sign Out, \`onMount\` fetch, sidebar buttons) should it include?
+
+Reply in plain markdown text only (must ask which WebApp and mention layout with a \`?\`).`;
+  }
+
+  if (analysis.status === "existing_layout_conflict") {
+    return `You are a concise Dezign2App assistant.
+Zone \`${analysis.targetZoneId}\` already has a layout node (\`${analysis.existingLayout.id}\`) on the canvas.
+Do NOT create a duplicate layout node yet. Ask concisely:
+1. Inform the user that zone \`${analysis.targetZoneId}\` already has a layout (\`${analysis.existingLayout.id}\`).
+2. Ask if they would like to **update the existing layout** (and what Topbar/Sidebar navigation items or layout **actions/events** like Sign Out or \`onMount\` fetches to add).
+
+Reply in plain markdown text only (must mention that a layout already exists and include a \`?\`).`;
+  }
+
+  const zoneList = analysis.availableZones
+    .map((z) => `\`${z.name || z.id}\` (${z.accessType})`)
+    .join(", ");
+  const noAppNote = analysis.noWebAppExists
+    ? "\nNote: No `WebAppNode` exists on the canvas yet — a Next.js WebApp node will also be created."
+    : "";
+
+  return `You are a concise Dezign2App assistant helping add ONE section layout ("${analysis.pageHint}").
+Do NOT create any nodes yet. Ask clearly and concisely:
+1. **Which zone/section** should this layout wrap (${zoneList})?
+2. Should it use a **Topbar** (public header), **Sidebar** (protected app nav), or **both**, and should it include any layout **actions/events** (e.g. \`onMount\` session/workspace fetch, Sign Out button, \`SidebarActionButton\`, or realtime updates)?${noAppNote}
+
+Reply in plain markdown text only (must mention \`layout\`, \`zone\`, \`Topbar\`/\`Sidebar\`, and include a \`?\`).`;
 }

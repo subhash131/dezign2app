@@ -162,10 +162,107 @@ export interface BuildWebPageInput {
   isLayout?: boolean;
   layoutSidebarInitialized?: boolean;
   layoutTopbarInitialized?: boolean;
+  layoutNavVariant?: "topbar" | "sidebar" | "both";
+  layoutTitle?: string;
+  layoutNavItems?: Array<{ id?: string; name: string; link: string }>;
   renderMode?: "server" | "client";
   uiPrompt?: string;
   stackOrder?: number;
   sections?: Array<Record<string, unknown>>;
+}
+
+function buildDefaultLayoutSections(input: {
+  isProtected: boolean;
+  layoutNavVariant?: "topbar" | "sidebar" | "both";
+  layoutTitle?: string;
+  layoutNavItems?: Array<{ id?: string; name: string; link: string }>;
+}): Array<Record<string, unknown>> {
+  const navItems = (input.layoutNavItems && input.layoutNavItems.length > 0
+    ? input.layoutNavItems
+    : input.isProtected
+      ? [
+          { id: "nav-1", name: "Dashboard", link: "/dashboard" },
+          { id: "nav-2", name: "Settings", link: "/settings" },
+        ]
+      : [
+          { id: "nav-1", name: "Home", link: "/" },
+          { id: "nav-2", name: "Features", link: "/features" },
+          { id: "nav-3", name: "Pricing", link: "/pricing" },
+          { id: "nav-4", name: "About", link: "/about" },
+        ]
+  ).map((item, idx) => ({
+    id: item.id || `nav-${idx + 1}`,
+    name: item.name,
+    link: item.link,
+  }));
+
+  const includeSidebar =
+    input.layoutNavVariant === "sidebar" ||
+    input.layoutNavVariant === "both" ||
+    (!input.layoutNavVariant && input.isProtected);
+  const includeTopbar =
+    input.layoutNavVariant === "topbar" ||
+    input.layoutNavVariant === "both" ||
+    (!input.layoutNavVariant && !input.isProtected);
+
+  const componentBindings: Array<Record<string, unknown>> = [];
+  if (includeTopbar) {
+    componentBindings.push({
+      id: generateCanvasId("comp"),
+      name: "AppTopbar",
+      label: "AppTopbar",
+      componentType: "topbar",
+      variant: "default",
+      propMappings: {
+        topbarTitle: input.layoutTitle || "Dezign App",
+        topbarNavMode: "static",
+        topbarSticky: true,
+        showAuthButtons: !input.isProtected,
+        signInText: "Sign In",
+        signInLink: "/login",
+        registerText: "Register",
+        registerLink: "/register",
+        topbarStaticItems: navItems,
+      },
+    });
+  }
+  if (includeSidebar) {
+    componentBindings.push({
+      id: generateCanvasId("comp"),
+      name: "AppSidebar",
+      label: "AppSidebar",
+      componentType: "sidebar",
+      variant: "default",
+      propMappings: {
+        sidebarTitle: input.layoutTitle || "App Navigation",
+        sidebarNavMode: "static",
+        sidebarCollapsible: "icon",
+        sidebarVariant: "sidebar",
+        sidebarStaticItems: navItems,
+      },
+    });
+  }
+
+  return [
+    {
+      id: generateCanvasId("sec"),
+      name: includeSidebar && !includeTopbar ? "App Sidebar Navigation" : "Header Navigation",
+      renderMode: "server",
+      loadStrategy: "eager",
+      actions: [],
+      stateObjects: [],
+      componentBindings,
+    },
+    {
+      id: generateCanvasId("sec"),
+      name: "Page Content ({children})",
+      renderMode: "server",
+      loadStrategy: "eager",
+      actions: [],
+      stateObjects: [],
+      componentBindings: [],
+    },
+  ];
 }
 
 export function buildWebPageData(input: BuildWebPageInput) {
@@ -175,20 +272,32 @@ export function buildWebPageData(input: BuildWebPageInput) {
     ? { route: "layout", extractedPathParams: [], extractedQueryParams: [] }
     : parseRouteWithQueryParams(rawRoute);
 
+  const isProtectedLayout =
+    (input.accessType !== undefined && input.accessType !== "public") ||
+    Boolean(input.requireAuth) ||
+    Boolean(input.layoutSidebarInitialized && !input.layoutTopbarInitialized);
+
   const normalizedSections =
     input.sections && input.sections.length > 0
       ? input.sections
-      : [
-          {
-            id: generateCanvasId("sec"),
-            name: isLayout ? "Shell Navigation" : "Main Content",
-            renderMode: input.renderMode || "client",
-            loadStrategy: "eager",
-            actions: [],
-            stateObjects: [],
-            componentBindings: [],
-          },
-        ];
+      : isLayout
+        ? buildDefaultLayoutSections({
+            isProtected: isProtectedLayout,
+            layoutNavVariant: input.layoutNavVariant,
+            layoutTitle: input.layoutTitle,
+            layoutNavItems: input.layoutNavItems,
+          })
+        : [
+            {
+              id: generateCanvasId("sec"),
+              name: "Main Content",
+              renderMode: input.renderMode || "client",
+              loadStrategy: "eager",
+              actions: [],
+              stateObjects: [],
+              componentBindings: [],
+            },
+          ];
 
   return {
     label: isLayout ? "layout" : input.label,
@@ -1216,6 +1325,14 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
     let stackOrder = 0;
 
     if (shouldIncludeLayouts) {
+      zone.hasLayout = true;
+      const layoutNavItems = zonePages
+        .filter((p) => !p.route.includes("[") && p.route !== "/not-found")
+        .map((p, idx) => ({
+          id: `nav-${idx + 1}`,
+          name: p.label || p.route,
+          link: p.route,
+        }));
       plannedPages.push({
         zoneId: zone.id,
         zoneHandleId,
@@ -1228,7 +1345,9 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
           authNodeId: securityPosture === "public" ? undefined : input.authNodeId,
           appSlug: webAppData.appSlug,
           layoutSidebarInitialized: zone.accessType === "protected",
-          layoutTopbarInitialized: true,
+          layoutTopbarInitialized: zone.accessType !== "protected",
+          layoutTitle: zone.name,
+          layoutNavItems,
           stackOrder: stackOrder++,
         }),
       });

@@ -273,7 +273,7 @@ Output ONLY \`## GraphView Cluster 1 — WebApp, Pages & Security\` — do NOT r
 Use ONLY supported platform tech: Next.js v16 (\`webApp\`), Zustand (\`state_store\`), \`browser_storage\`, BetterAuth v1.6, and Creem Payments.
 
 Include:
-- \`### WebApp & Zones\`: \`webApp\` (Next.js v16 port 3000), \`sections\`/layout regions (e.g. Navbar, Sidebar, Auth Guard), routing/security \`zones\` (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, \`payment-gated\`), \`protectionMode\` (\`middleware\` or \`server-guard\`), and redirect targets.
+- \`### WebApp & Zones\`: \`webApp\` (Next.js v16 port 3000), \`sections\`/zone layouts (\`isLayout: true\`, e.g. \`AppTopbar\` for public zones, \`AppSidebar\` for protected zones, plus any layout-level \`actions[]\` such as \`onMount\` profile/workspace load or \`click\` Sign Out / \`SidebarActionButton\`), routing/security \`zones\` (\`public\`, \`private\`, \`role-gated\`, \`org-gated\`, \`payment-gated\`), \`protectionMode\` (\`middleware\` or \`server-guard\`), and redirect targets.
 - \`### Pages & Client State\`: for EVERY route in Confirmed Requirements (plus zone layouts), list:
   - **Sections / Components** on the page (e.g. Header, Filter Bar, Data Table, Create Modal).
   - **Client State** (\`stateObjects\` / Zustand \`state_store\` / \`browser_storage\`).

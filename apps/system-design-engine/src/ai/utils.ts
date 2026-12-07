@@ -490,7 +490,14 @@ export function formatCanvasState(
           renderMode?: string;
           stateObjects?: Array<{ id: string; name: string; type?: string; storeNodeId?: string }>;
           actions?: Array<{ id: string; name: string; event?: string; actionSteps?: unknown[] }>;
-          componentBindings?: Array<{ id: string; component?: string; valueStateName?: string; actionId?: string }>;
+          componentBindings?: Array<{
+            id: string;
+            name?: string;
+            component?: string;
+            componentType?: string;
+            valueStateName?: string;
+            actionId?: string;
+          }>;
         }> | undefined) || [];
       for (const sec of sections) {
         lines.push(`  section "${sec.name}" [secId: \`${sec.id}\`]`);
@@ -541,7 +548,7 @@ export function formatCanvasState(
             `    components: ${sec.componentBindings
               .map(
                 (c) =>
-                  `${c.component}(id="${c.id}"${c.valueStateName ? `, value=${c.valueStateName}` : ""}${c.actionId ? `, action=${c.actionId}` : ""})`,
+                  `${c.componentType || c.component || c.name || "component"}(id="${c.id}"${c.valueStateName ? `, value=${c.valueStateName}` : ""}${c.actionId ? `, action=${c.actionId}` : ""})`,
               )
               .join(", ")}`,
           );

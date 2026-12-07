@@ -2332,4 +2332,114 @@ describe("system-design-engine modern canvas AI tools", () => {
     );
     expect(wired).toBeDefined();
   });
+
+  it("creates populated zone layout sections and supports adding layout actions/events & SidebarActionButton bindings", async () => {
+    const authRes = parseToolResult(
+      await upsertAuthNodeTool.invoke(
+        { label: "Auth", autoProvisionAuthTables: false },
+        RUN_CONFIG,
+      ),
+    );
+    expect(authRes.ok).toBe(true);
+
+    const appRes = parseToolResult(
+      await upsertWebAppTool.invoke({ label: "Workspace App" }, RUN_CONFIG),
+    );
+    const appId = String(appRes.nodeId);
+
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke({ label: "Workspace API" }, RUN_CONFIG),
+    );
+    const svcId = String(svcRes.nodeId);
+    const meEpRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: svcId,
+          method: "GET",
+          route: "/api/me",
+          requireAuth: true,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const meEpId = String(meEpRes.endpointId);
+
+    const layoutRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: appId,
+          zoneId: "private",
+          label: "layout",
+          isLayout: true,
+          accessType: "private",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(layoutRes.ok).toBe(true);
+    const layoutId = String(layoutRes.nodeId);
+    const layoutData = mockStore.nodes.get(layoutId)?.data as
+      | { sections?: Array<Record<string, unknown>> }
+      | undefined;
+    const layoutSections = layoutData?.sections || [];
+    expect(layoutSections).toHaveLength(2);
+    const navBinding = (layoutSections[0]?.componentBindings as Array<Record<string, unknown>>)?.[0];
+    expect(navBinding?.componentType).toBe("sidebar");
+
+    const secRes = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: layoutId,
+          sectionId: String(layoutSections[0]!.id),
+          name: "App Sidebar Navigation",
+          stateObjects: [{ name: "currentUser", type: "object" }],
+          actions: [
+            {
+              name: "fetchCurrentUser",
+              event: "onMount",
+              actionSteps: [
+                { type: "api_call", method: "GET", route: "/api/me" },
+                { type: "state_mutation", stateKey: "currentUser" },
+              ],
+            },
+            {
+              name: "handleSignOut",
+              event: "click",
+              actionSteps: [{ type: "auth", authOperation: "signOut" }],
+            },
+          ],
+          componentBindings: [
+            {
+              id: String(navBinding?.id || "comp-sidebar"),
+              name: "AppSidebar",
+              component: "sidebar",
+              propMappings: {
+                sidebarTitle: "Workspace",
+                sidebarStaticItems: [
+                  { id: "nav-1", name: "Dashboard", link: "/dashboard" },
+                  {
+                    id: "nav-signout",
+                    name: "Sign Out",
+                    itemType: "action",
+                    actionName: "handleSignOut",
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(secRes.ok).toBe(true);
+    const wiredEndpoints = (secRes.wiredEndpoints as Array<Record<string, unknown>>) || [];
+    expect(wiredEndpoints.some((w) => w.endpointId === meEpId)).toBe(true);
+    const updatedData = mockStore.nodes.get(layoutId)?.data as
+      | { sections?: Array<Record<string, unknown>> }
+      | undefined;
+    const updatedBindings = (
+      updatedData?.sections?.[0]?.componentBindings as Array<Record<string, unknown>>
+    ) || [];
+    expect(updatedBindings[0]?.componentType).toBe("sidebar");
+  });
 });

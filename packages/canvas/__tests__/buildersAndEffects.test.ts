@@ -1131,5 +1131,23 @@ describe("@workspace/canvas builders & effects", () => {
     expect(uiEffect.valid).toBe(true);
     expect(uiEffect.sourceHandle).toBe("private-in");
     expect(uiEffect.nodePatches[0]?.dataPatch.accessType).toBe("private");
+
+    const publicLayout = buildWebPageData({
+      label: "layout",
+      isLayout: true,
+      zoneId: "public",
+      accessType: "public",
+    });
+    expect(publicLayout.sections).toHaveLength(2);
+    expect((publicLayout.sections[0] as { componentBindings?: Array<{ componentType?: string }> }).componentBindings?.[0]?.componentType).toBe("topbar");
+
+    const privateLayout = buildWebPageData({
+      label: "layout",
+      isLayout: true,
+      zoneId: "private",
+      accessType: "private",
+    });
+    expect(privateLayout.sections).toHaveLength(2);
+    expect((privateLayout.sections[0] as { componentBindings?: Array<{ componentType?: string }> }).componentBindings?.[0]?.componentType).toBe("sidebar");
   });
 });

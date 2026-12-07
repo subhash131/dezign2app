@@ -28,7 +28,7 @@ export function createChatNode(llm: SupportedChatModel) {
     }
 
     const systemMsg = new SystemMessage(
-      buildChatAssistantPrompt(state.canvasStateContext),
+      buildChatAssistantPrompt(state.canvasStateContext, state.requirements),
     );
     const recentHistory = sanitizeMessages(state.messages).slice(-8);
     const response = await invokeTextOnlyLLM(
