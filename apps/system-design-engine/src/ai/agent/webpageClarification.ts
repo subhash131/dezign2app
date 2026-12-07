@@ -30,6 +30,7 @@ export interface ExistingCanvasWebPageInfo {
 export interface ExistingCanvasWebAppZoneInfo {
   id: string;
   name?: string;
+  parentId?: string;
   accessType: string;
   hasLayout?: boolean;
 }
@@ -470,8 +471,12 @@ export function parseExistingWebAppsFromContext(
             .trim()
             .match(/^([^\s(]+)\(handle="[^"]*",\s*access=([^,)]+)/i);
           if (zm) {
+            const nameMatch = chunk.match(/\bname="([^"]+)"/i);
+            const parentMatch = chunk.match(/\bparentId="([^"]+)"/i);
             zones.push({
               id: zm[1]!.trim(),
+              ...(nameMatch?.[1] ? { name: nameMatch[1].trim() } : {}),
+              ...(parentMatch?.[1] ? { parentId: parentMatch[1].trim() } : {}),
               accessType: zm[2]!.trim(),
               hasLayout: /\bhasLayout\b/i.test(chunk),
             });
@@ -1688,7 +1693,10 @@ Reply in plain markdown text only (must mention that a layout already exists and
   }
 
   const zoneList = analysis.availableZones
-    .map((z) => `\`${z.name || z.id}\` (${z.accessType})`)
+    .map(
+      (z) =>
+        `\`${z.name || z.id}\` (${z.accessType}${z.parentId ? `, nested under \`${z.parentId}\`` : ""})`,
+    )
     .join(", ");
   const noAppNote = analysis.noWebAppExists
     ? "\nNote: No `WebAppNode` exists on the canvas yet — a Next.js WebApp node will also be created."

@@ -415,6 +415,37 @@ export interface CanvasSnapshotElements {
   }>;
 }
 
+function summarizeConditionNode(node: unknown): string[] {
+  if (!node || typeof node !== "object") return [];
+  const rec = node as Record<string, unknown>;
+  if (rec.kind === "leaf" && rec.condition && typeof rec.condition === "object") {
+    const c = rec.condition as Record<string, unknown>;
+    const t = String(c.type || "");
+    if (t === "auth") return [String(c.op || "signedIn")];
+    if (t === "org") return [`org:${String(c.op || "required")}`];
+    if (t === "access") return [`access:${String(c.op || "granted")}`];
+    if (t === "orgRole" || t === "plan" || t === "subscriptionStatus") {
+      const vals = Array.isArray(c.values) ? c.values.join("|") : "";
+      return [`${t}(${vals})`];
+    }
+    if (t === "customClaim") {
+      const key = String(c.key || "claim");
+      const vals = Array.isArray(c.values)
+        ? c.values.join("|")
+        : c.value !== undefined
+          ? String(c.value)
+          : String(c.op || "");
+      return [`${key}=${vals}`];
+    }
+    if (t === "serverGuard") return [`serverGuard:${String(c.entityLabel || c.entityNodeId || "")}`];
+    return [t];
+  }
+  if (rec.kind === "group" && Array.isArray(rec.children)) {
+    return rec.children.flatMap(summarizeConditionNode);
+  }
+  return [];
+}
+
 /**
  * Rich lossless GraphView + SchemaView snapshot serializer for LangGraph planning,
  * surgical multi-turn edits, and reflection verification.
@@ -462,19 +493,29 @@ export function formatCanvasState(
         (data.zones as Array<{
           id: string;
           name: string;
+          parentId?: string;
           handleId: string;
           accessType: string;
           protectionMode?: string;
           hasLayout?: boolean;
-          rule?: { redirects?: Record<string, string> };
+          rule?: { conditions?: unknown; redirects?: Record<string, string> };
         }> | undefined) || [];
       if (zones.length > 0) {
         lines.push(
           `  zones: ${zones
-            .map(
-              (z) =>
-                `${z.id}(handle="${z.handleId}", access=${z.accessType}${z.protectionMode ? `, mode=${z.protectionMode}` : ""}${z.hasLayout ? ", hasLayout" : ""})`,
-            )
+            .map((z) => {
+              const condSummary = summarizeConditionNode(z.rule?.conditions);
+              const extras = [
+                z.name ? `name="${z.name}"` : "",
+                z.parentId ? `parentId="${z.parentId}"` : "",
+                z.protectionMode ? `mode=${z.protectionMode}` : "",
+                z.hasLayout ? "hasLayout" : "",
+                condSummary.length > 0 ? `rules=[${condSummary.join(" & ")}]` : "",
+              ]
+                .filter(Boolean)
+                .join(", ");
+              return `${z.id}(handle="${z.handleId}", access=${z.accessType}${extras ? `, ${extras}` : ""})`;
+            })
             .join("; ")}`,
         );
       }

@@ -890,6 +890,24 @@ describe("@workspace/canvas builders & effects", () => {
     );
     const privateZone = hybridBundle.webAppData.zones.find((z) => z.id === "private");
     expect(privateZone?.protectionMode).toBe("server-guard");
+    expect(privateZone?.parentId).toBeUndefined();
+    const rolesZone = hybridBundle.webAppData.zones.find((z) => z.id === "roles");
+    const orgZone = hybridBundle.webAppData.zones.find((z) => z.id === "org");
+    expect(rolesZone?.parentId).toBe("private");
+    expect(orgZone?.parentId).toBe("private");
+    expect(rolesZone?.rule?.conditions).toEqual({
+      kind: "group",
+      op: "AND",
+      children: [{ kind: "leaf", condition: { type: "customClaim", key: "role", op: "in", values: ["admin"] } }],
+    });
+    expect(orgZone?.rule?.conditions).toEqual({
+      kind: "group",
+      op: "AND",
+      children: [
+        { kind: "leaf", condition: { type: "org", op: "required" } },
+        { kind: "leaf", condition: { type: "orgRole", op: "in", values: ["owner", "admin"] } },
+      ],
+    });
     // Auto-adds /not-found, /login, /register, and /unauthorized for role/org zones
     expect(hybridBundle.pages.some((p) => !p.data.isLayout && p.data.route === "/not-found")).toBe(true);
     expect(hybridBundle.pages.some((p) => !p.data.isLayout && p.data.route === "/login")).toBe(true);
