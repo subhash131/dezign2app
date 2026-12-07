@@ -960,10 +960,15 @@ export function AiPanelChatView({
 
         {messages.map((msg, idx) => {
           const isLast = idx === messages.length - 1;
+          const hasExplicitDiscoveryMarker =
+            msg.role === "assistant" &&
+            msg.content.includes("<!-- DISCOVERY_CARD -->");
           const isDiscovery =
+            planModeEnabled &&
             msg.role === "assistant" &&
             !msg.isStreaming &&
-            isDiscoveryPrompt(msg.content);
+            (hasExplicitDiscoveryMarker ||
+              (!isReqConfirmed && isDiscoveryPrompt(msg.content)));
           const isConfirmedDiscovery =
             msg.role === "assistant" &&
             !msg.isStreaming &&
@@ -972,6 +977,7 @@ export function AiPanelChatView({
             ? splitDiscoveryContent(msg.content)
             : null;
           const isDesignSpec =
+            planModeEnabled &&
             msg.role === "assistant" &&
             !msg.isStreaming &&
             isDesignSpecPrompt(msg.content);
@@ -985,6 +991,7 @@ export function AiPanelChatView({
               : [];
           const hasTools = segments.some((s) => s.kind === "tools");
           const isStageApproval =
+            planModeEnabled &&
             msg.role === "assistant" &&
             !msg.isStreaming &&
             isStageApprovalPrompt({
@@ -999,6 +1006,7 @@ export function AiPanelChatView({
             !msg.isStreaming &&
             isConfirmedStageApprovalPrompt(msg.content);
           const showPlanChips =
+            planModeEnabled &&
             msg.role === "assistant" &&
             isLast &&
             !isLoading &&
@@ -1432,20 +1440,11 @@ export function AiPanelChatView({
               align="block-end"
               className="px-2.5 pb-2 pt-1.5 justify-between gap-2 border-t border-sidebar-border/40"
             >
-              {isLoading ? (
-                <div className="flex items-center gap-1.5 min-w-0 text-[11px] text-muted-foreground">
-                  <Spinner className="size-3 text-primary shrink-0" />
-                  <span className="truncate text-sidebar-foreground/85 font-medium">
-                    {streamingStatus || "Analyzing architecture..."}
-                  </span>
-                </div>
-              ) : (
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <AiModelSelector disabled={isLoading} side="top" align="start" />
-                  <AiThinkingToggle disabled={isLoading} />
-                  <AiPlanModeToggle disabled={isLoading} />
-                </div>
-              )}
+              <div className="flex items-center gap-1.5 min-w-0">
+                <AiModelSelector disabled={isLoading} side="top" align="start" />
+                <AiThinkingToggle disabled={isLoading} />
+                <AiPlanModeToggle disabled={isLoading} />
+              </div>
 
               {isLoading ? (
                 <Button

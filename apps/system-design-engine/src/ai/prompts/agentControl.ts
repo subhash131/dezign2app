@@ -92,6 +92,10 @@ ${conversationContext}`;
 export function buildChatAssistantPrompt(
   canvasStateContext?: string,
   requirements?: RequirementsState,
+  options?: {
+    askBeforeSpecOrPlanEdit?: boolean;
+    plan?: ImplementationPlanState;
+  },
 ): string {
   const canvasBlock =
     formatLiveCanvasBlock(canvasStateContext, "Live Canvas State", 1500) ||
@@ -100,6 +104,14 @@ export function buildChatAssistantPrompt(
     requirements && requirements.functional.length > 0
       ? `\n\nRequirements (${requirements.status}):\n- Functional: ${summarizeSpecsForIntent(requirements.functional, 12, 900)}\n- Non-Functional: ${summarizeSpecsForIntent(requirements.nonFunctional, 8, 500)}`
       : "";
+  if (options?.askBeforeSpecOrPlanEdit) {
+    const hasPlan = Boolean(options.plan && options.plan.status !== "none");
+    return `You are a helpful, concise system architecture assistant.
+Project Specs are already configured${hasPlan ? ` (and a Design Plan is already at status "${options.plan!.status}")` : ""}, so do NOT pull up the Design & Security Input form or regenerate the Design Plan automatically.
+Briefly acknowledge the user's request and ask whether they want you to:
+1. **Edit the existing Specs / Design Plan** first, or
+2. **Apply changes directly** on the live canvas without changing Specs/Plan.${reqBlock}${canvasBlock}`;
+  }
   return `You are a helpful, concise system architecture assistant. Answer the user's question directly based on the requirements and live canvas state below, and offer clear next steps if relevant.${reqBlock}${canvasBlock}`;
 }
 

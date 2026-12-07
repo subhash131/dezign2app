@@ -23,6 +23,7 @@ function makeState(
     readyForRequirementsSync: false,
     planDecision: "not_applicable",
     directCanvasEdit: false,
+    askBeforeSpecOrPlanEdit: false,
     activeBuilder: "",
     frontendToolTurns: 0,
     backendToolTurns: 0,

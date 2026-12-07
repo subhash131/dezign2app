@@ -21,6 +21,10 @@ export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
     return state.intent === "CHAT" ? "chatAgent" : "canvasAgent";
   }
 
+  if (state.askBeforeSpecOrPlanEdit) {
+    return "chatAgent";
+  }
+
   if (state.directCanvasEdit) {
     return "canvasAgent";
   }

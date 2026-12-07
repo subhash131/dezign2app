@@ -68,6 +68,10 @@ export const GraphAnnotation = Annotation.Root({
     reducer: (_, y) => y,
     default: () => false,
   }),
+  askBeforeSpecOrPlanEdit: Annotation<boolean>({
+    reducer: (_, y) => y,
+    default: () => false,
+  }),
   activeBuilder: Annotation<string>({
     reducer: (_, y) => y,
     default: () => "",

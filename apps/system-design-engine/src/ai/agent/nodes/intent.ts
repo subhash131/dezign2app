@@ -50,6 +50,9 @@ const PLAN_OR_REQUIREMENTS_TERM_RE =
 const REQUIREMENTS_EDIT_REQUEST_RE =
   /\b(?:missing|absent|forgot|omitted|add|include|append|update|edit|change|revise|modify|remove|drop)\b[\s\S]{0,80}\b(?:in|from|to|on|within|under)?\s*(?:the\s+)?(?:reqs?|requirements?|specs?)\b|\b(?:reqs?|requirements?|specs?)\b[\s\S]{0,40}\b(?:missing|incomplete|outdated|need(?:s)?\s+(?:updating|to\s+include|changes?)|should\s+(?:include|have|mention|cover))\b/i;
 
+const EXPLICIT_SPECS_OPEN_OR_RESET_RE =
+  /\b(?:edit|update|modify|change|revise|open|show|reopen|pull\s+up|reset)\b[\s\S]{0,40}\b(?:reqs?|requirements?|specs?|discovery|design\s*(?:&|and)\s*security\s*input)\b|\b(?:from\s+scratch|start\s+over)\b/i;
+
 const DIRECT_CANVAS_COMPONENT_TARGETS =
   "(?:server|service|service\\s*node|microservice|webapp|web\\s*app|webapp\\s*node|webappnode|endpoint|api\\s+endpoint|route|database|db|db\\s*node|dbnode|db\\s*ref|table|entity|entity\\s*node|entitynode|redis|cache|kafka|kafka\\s*node|kafkanode|topic|broker|queue|storage|storage\\s*node|bucket|auth|auth\\s+node|authnode|payments?|payments?\\s+node|email|email\\s+node|webhook|transformer|state\\s+store|browser\\s+storage|custom\\s+hook|hook|(?:ai|langgraph)(?:\\s+(?:agent|studio|graph|workflow))?|external\\s+api|(?:section\\s+|zone\\s+)?layout|page\\s*section|section|ui\\s*action|action|event|handler|button|form|api\\s*call|node|edge|connection|wire)s?";
 
@@ -310,7 +313,12 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       !isExplicitStageRevision &&
       !isWebPageClarificationReply &&
       !isComponentConflictReply &&
-      REQUIREMENTS_EDIT_REQUEST_RE.test(userText);
+      (REQUIREMENTS_EDIT_REQUEST_RE.test(userText) ||
+        EXPLICIT_SPECS_OPEN_OR_RESET_RE.test(userText) ||
+        (/edit the existing Specs|edit Specs\s*\/\s*Design/i.test(prevAiText) &&
+          /^(?:yes|yeah|yep|sure|ok|okay|please|edit(?:\s+specs?)?|update(?:\s+specs?)?)\b/i.test(
+            firstLine,
+          )));
     const isActiveDiscoveryDiscussion =
       existing.status !== "confirmed" &&
       hasActiveDiscoveryInMessages(state.messages) &&
@@ -523,11 +531,18 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       readyForRequirementsSync = false;
     }
 
+    const hasConfiguredSpecs =
+      existing.status === "confirmed" && !hasDummyOrEmptySpecs;
+    const isExplicitResetFromScratch = /\b(?:from\s+scratch|start\s+over)\b/i.test(
+      userText,
+    );
+
     const update: Partial<typeof GraphAnnotation.State> = {
       intent,
       readyForRequirementsSync,
       planDecision,
       directCanvasEdit,
+      askBeforeSpecOrPlanEdit: false,
     };
 
     if (directCanvasEdit) {
@@ -536,8 +551,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
 
     if (
       isConfirmAndGenerateTrigger &&
-      existing.status === "confirmed" &&
-      !hasDummyOrEmptySpecs &&
+      hasConfiguredSpecs &&
       plan.status !== "none" &&
       plan.status !== "proposed"
     ) {
@@ -565,12 +579,31 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
           content: submittedSpec,
         };
       }
+    } else if (
+      hasConfiguredSpecs &&
+      !isRequirementsUpdateRequest &&
+      !isDesignPlanFromConfirmedReq &&
+      !isUiDesignTrigger &&
+      !isStageExecutionCommand &&
+      !isActiveStageExecution &&
+      !(isAwaitingApproval && (isExplicitApproval || planDecision === "revise")) &&
+      !isActiveDesignSpecDiscussion &&
+      !isActiveDiscoveryDiscussion &&
+      (isFreshChatBuildStart || affectsRequirements)
+    ) {
+      // Specs are already configured and the user didn't explicitly ask to edit them:
+      // ask first via chatAgent instead of pulling up Design & Security Input or wiping specs/plan.
+      update.intent = "CHAT";
+      update.readyForRequirementsSync = false;
+      update.planDecision = "not_applicable";
+      update.directCanvasEdit = false;
+      update.askBeforeSpecOrPlanEdit = true;
     } else if (isFreshChatBuildStart) {
-      // Starting a build in a brand-new chat must pause at the editable Discovery Card,
-      // even if an earlier chat in this project left confirmed specs or a proposed plan in Convex.
+      // Specs are not configured yet (or user explicitly asked to start over from scratch)
       const keepExistingForIncrementalCanvas =
-        (!isCanvasEmpty && !hasDummyOrEmptySpecs) ||
-        (existing.status === "pending" && !hasDummyOrEmptySpecs);
+        !isExplicitResetFromScratch &&
+        ((!isCanvasEmpty && !hasDummyOrEmptySpecs) ||
+          (existing.status === "pending" && !hasDummyOrEmptySpecs));
       const filteredFunctional = existing.functional.filter(
         (f) => !/architecture defined via approved design specification/i.test(f),
       );
@@ -610,16 +643,19 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       update.readyForRequirementsSync = false;
       await persistPendingRequirements(state, resetRequirements);
     } else if (
-      affectsRequirements &&
+      (affectsRequirements || isRequirementsUpdateRequest) &&
       planDecision !== "approve" &&
       existing.status === "confirmed" &&
       !isStageExecutionCommand &&
       !isActiveStageExecution
     ) {
-      update.requirements = { ...existing, status: "pending" };
+      const nextReqs = isExplicitResetFromScratch
+        ? { functional: [], nonFunctional: [], assumptions: [] }
+        : existing;
+      update.requirements = { ...nextReqs, status: "pending" };
       update.implementationPlan = { ...plan, status: "none" };
       update.readyForRequirementsSync = hasExplicitDefaultsCommand;
-      await persistPendingRequirements(state, existing);
+      await persistPendingRequirements(state, nextReqs);
     }
 
     return update;

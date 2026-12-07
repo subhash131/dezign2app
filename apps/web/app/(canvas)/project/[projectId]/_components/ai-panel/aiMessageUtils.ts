@@ -225,7 +225,6 @@ export function isDiscoveryPrompt(content: string): boolean {
     normalized.includes("auth methods") ||
     normalized.includes("public / unsecured") ||
     normalized.includes("once you provide those details") ||
-    normalized.includes("next steps") ||
     (normalized.includes("betterauth") &&
       (normalized.includes("role-gated") || normalized.includes("org-gated")));
 
