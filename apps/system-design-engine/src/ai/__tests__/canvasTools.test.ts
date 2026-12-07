@@ -114,7 +114,7 @@ vi.mock("convex/browser", () => {
   return { ConvexHttpClient: MockConvexHttpClient };
 });
 
-import { formatToolCallLog } from "../utils";
+import { formatCanvasState, formatToolCallLog } from "../utils";
 import { auditCanvasInvariants } from "../agent/nodes/audit";
 import {
   allTools,
@@ -2717,5 +2717,135 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(
       brokenWarnings.some((w) => w.includes("UnknownPhantomDTO") && w.includes("missing from `TypesNode`")),
     ).toBe(true);
+  });
+
+  it("supports nested WebApp zones (parentId + additive conditions), preserves parentId in formatCanvasState, and audits invalid nesting", async () => {
+    const authRes = parseToolResult(
+      await upsertAuthNodeTool.invoke(
+        {
+          label: "BetterAuth",
+          rbac: { roles: ["user", "admin"], defaultRole: "user", adminRoles: ["admin"] },
+          autoProvisionAuthTables: false,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const authId = String(authRes.nodeId);
+
+    // 1. design_web_app_and_pages with explicit nested zones (auth -> auth-subscribed & auth-admin)
+    const bundleRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Creator Studio",
+          authNodeId: authId,
+          zones: [
+            { id: "public", name: "Public Routes", accessType: "public" },
+            { id: "auth", name: "Auth Routes", accessType: "protected" },
+            {
+              id: "auth-subscribed",
+              name: "Auth + Subscribed",
+              parentId: "auth",
+              accessType: "protected",
+              requiredPlans: ["pro", "enterprise"],
+            },
+            {
+              id: "auth-admin",
+              name: "Auth + Admin",
+              parentId: "auth",
+              accessType: "protected",
+              allowedRoles: ["admin"],
+            },
+          ],
+          pages: [
+            { route: "/", label: "Landing", accessType: "public", zoneId: "public" },
+            { route: "/dashboard", label: "Dashboard", accessType: "private", zoneId: "auth" },
+            {
+              route: "/pro-studio",
+              label: "Pro Studio",
+              accessType: "payment-gated",
+              requiredPlans: ["pro", "enterprise"],
+              zoneId: "auth-subscribed",
+            },
+            {
+              route: "/admin",
+              label: "Admin Panel",
+              accessType: "role-gated",
+              allowedRoles: ["admin"],
+              zoneId: "auth-admin",
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(bundleRes.ok).toBe(true);
+    const webAppId = String(bundleRes.webAppNodeId);
+    const bundleZones = bundleRes.zones as Array<{ id: string; parentId?: string }>;
+    expect(bundleZones.find((z) => z.id === "auth-subscribed")?.parentId).toBe("auth");
+    expect(bundleZones.find((z) => z.id === "auth-admin")?.parentId).toBe("auth");
+
+    // 2. manage_web_app_zone rejects nesting under public zone, accepts nesting under protected zone
+    const badNest = parseToolResult(
+      await manageWebAppZoneTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          zoneId: "bad-child",
+          name: "Bad Child",
+          parentId: "public",
+          accessType: "protected",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(badNest.ok).toBe(false);
+    expect(badNest.error).toBe("invalid_zone_hierarchy");
+
+    const goodNest = parseToolResult(
+      await manageWebAppZoneTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          zoneId: "auth-mod",
+          name: "Auth + Moderator",
+          parentId: "auth",
+          accessType: "protected",
+          allowedRoles: ["moderator"],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(goodNest.ok).toBe(true);
+    expect(goodNest.parentId).toBe("auth");
+
+    // 3. formatCanvasState includes parentId and condition rule summaries
+    const formatted = formatCanvasState({
+      nodes: Array.from(mockStore.nodes.values()) as never,
+      edges: Array.from(mockStore.edges.values()) as never,
+      endpoints: [],
+      events: [],
+    });
+    expect(formatted).toContain('auth-subscribed(handle="auth-subscribed-in", access=protected, name="Auth + Subscribed", parentId="auth"');
+    expect(formatted).toContain("plan(pro|enterprise)");
+    expect(formatted).toContain('parentId="auth"');
+
+    // 4. auditCanvasInvariants catches dangling parentId if mutated directly
+    const appNode = mockStore.nodes.get(webAppId)!;
+    const appData = (appNode.data || {}) as Record<string, unknown>;
+    const origZones = (appData.zones as Array<Record<string, unknown>>) || [];
+    mockStore.nodes.set(webAppId, {
+      ...appNode,
+      data: {
+        ...appData,
+        zones: [...origZones, { id: "orphan-sub", name: "Orphan", parentId: "missing-zone", handleId: "orphan-sub-in", accessType: "protected" }],
+      },
+    });
+    const auditWarnings = auditCanvasInvariants({
+      rawNodes: Array.from(mockStore.nodes.values()) as never,
+      rawEdges: Array.from(mockStore.edges.values()) as never,
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    expect(auditWarnings.some((w) => w.includes('references missing `parentId` "missing-zone"'))).toBe(true);
   });
 });
