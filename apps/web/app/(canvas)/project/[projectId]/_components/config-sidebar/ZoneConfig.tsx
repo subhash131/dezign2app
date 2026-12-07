@@ -146,23 +146,31 @@ export const ZoneConfig = ({
     (authPlugins.includes("organization") ||
       Boolean(connectedAuthNode?.data?.organization?.enabled));
 
+  const defaultOrgClaim: SessionClaimConfig = {
+    key: "orgRole",
+    source: "orgRole",
+    deliveryMode: "jwt",
+    destination: "jwt",
+  };
+
   const authClaims: SessionClaimConfig[] = connectedAuthNode?.data?.session?.claims || [
-    ...(hasOrgPlugin
-      ? [{ key: "orgRole", source: "orgRole", deliveryMode: "jwt", destination: "jwt" } as SessionClaimConfig]
-      : []),
+    ...(hasOrgPlugin ? [defaultOrgClaim] : []),
     { key: "subscriptionStatus", source: "entityColumn", targetValue: "status", deliveryMode: "session", destination: "session" },
     { key: "planId", source: "entityColumn", targetValue: "plan_id", deliveryMode: "jwt", destination: "jwt" },
   ];
 
-  const rule: ProtectionRule = currentZone.rule || {
+  const DEFAULT_CONDITIONS: ConditionNode = {
+    kind: "group",
+    op: "AND",
+    children: [{ kind: "leaf", condition: { type: "auth", op: "signedIn" } }],
+  };
+
+  const rule: ProtectionRule = {
     id: `rule-${currentZone.id}`,
     scope: "zone",
-    conditions: {
-      kind: "group",
-      op: "AND",
-      children: [{ kind: "leaf", condition: { type: "auth", op: "signedIn" } }],
-    },
-    redirects: { "no-auth": "/login", default: "/login" },
+    ...currentZone.rule,
+    conditions: currentZone.rule?.conditions || DEFAULT_CONDITIONS,
+    redirects: currentZone.rule?.redirects || { "no-auth": "/login", default: "/login" },
   };
 
   const updateZoneRule = (updatedRule: ProtectionRule) => {
@@ -358,13 +366,27 @@ export const ZoneConfig = ({
 
   // Flatten leaf conditions for simple editing
   const getLeafConditions = (
-    condNode: ConditionNode,
+    condNode: ConditionNode | undefined,
   ): ConditionPrimitive[] => {
-    if (condNode.kind === "leaf") return [condNode.condition];
+    if (!condNode) return [];
+    if (condNode.kind === "leaf") {
+      return condNode.condition ? [condNode.condition] : [];
+    }
+    if (!Array.isArray(condNode.children)) return [];
     return condNode.children.flatMap(getLeafConditions);
   };
 
   const leaves = getLeafConditions(rule.conditions);
+
+  const getRuleConditionChildren = (): ConditionNode[] => {
+    if (!rule.conditions) return [];
+    if (rule.conditions.kind === "group") {
+      return Array.isArray(rule.conditions.children) ? rule.conditions.children : [];
+    }
+    return rule.conditions.condition
+      ? [{ kind: "leaf", condition: rule.conditions.condition }]
+      : [];
+  };
 
   const handleAddCondition = (
     primitiveType: ConditionPrimitive["type"],
@@ -389,10 +411,7 @@ export const ZoneConfig = ({
       newPrim = { type: "customClaim", key: "role", op: "in", values: ["admin"] };
     else newPrim = { type: "customClaim", key: customKey || "isVip", op: "truthy" };
 
-    const initialChildren: ConditionNode[] =
-      rule.conditions.kind === "group"
-        ? rule.conditions.children
-        : [{ kind: "leaf", condition: rule.conditions.condition }];
+    const initialChildren = getRuleConditionChildren();
 
     const updatedChildren: ConditionNode[] = [
       ...initialChildren,
@@ -406,8 +425,8 @@ export const ZoneConfig = ({
   };
 
   const handleRemoveCondition = (index: number) => {
-    if (rule.conditions.kind !== "group") return;
-    const updatedChildren = rule.conditions.children.filter(
+    if (rule.conditions?.kind !== "group") return;
+    const updatedChildren = (rule.conditions.children || []).filter(
       (_, idx) => idx !== index,
     );
     updateZoneRule({
@@ -424,10 +443,7 @@ export const ZoneConfig = ({
   };
 
   const handleUpdateCondition = (index: number, updatedCondition: ConditionPrimitive) => {
-    const initialChildren: ConditionNode[] =
-      rule.conditions.kind === "group"
-        ? rule.conditions.children
-        : [{ kind: "leaf", condition: rule.conditions.condition }];
+    const initialChildren = getRuleConditionChildren();
 
     const updatedChildren: ConditionNode[] = initialChildren.map((child, idx): ConditionNode => {
       if (idx === index) {
