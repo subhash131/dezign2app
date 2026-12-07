@@ -13,10 +13,10 @@ import {
   shouldContinueReflect,
   routeAfterVerify,
 } from "./router";
-import { createTieredModels } from "../llmFactory";
+import { createTieredModels, type LlmRuntimeOverride } from "../llmFactory";
 
-export function createGraph() {
-  const models = createTieredModels();
+export function createGraph(llmOverride?: LlmRuntimeOverride) {
+  const models = createTieredModels(llmOverride);
 
   const agentNodes = createAgentNodes(models);
   const reqPlanNodes = createRequirementsAndPlanNodes(models);

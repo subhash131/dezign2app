@@ -2,12 +2,13 @@ import { Router, type Router as ExpressRouter } from "express";
 import { HumanMessage, AIMessage } from "@langchain/core/messages";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
+import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
   createGraph,
   FALLBACK_TEXT_NODES,
   STREAMING_TEXT_NODES,
 } from "../ai/agent";
-import { getConfiguredModelInfo } from "../ai/llmFactory";
+import { getConfiguredModelInfo, type LlmRuntimeOverride } from "../ai/llmFactory";
 import { createRequestUsageCollector } from "../ai/usageTracker";
 import {
   extractEditedLangGraphNodeId,
@@ -22,6 +23,48 @@ const STAGE_BUILDER_NODES = new Set([
   "wiringBuilder",
 ]);
 
+interface ParsedLlmRequestConfig {
+  connectionId?: string;
+  override?: LlmRuntimeOverride;
+}
+
+function parseLlmRequestConfig(raw: unknown): ParsedLlmRequestConfig {
+  if (!raw || typeof raw !== "object") return {};
+  const obj = raw as Record<string, unknown>;
+  const connectionId =
+    typeof obj.connectionId === "string" ? obj.connectionId.trim() : undefined;
+  const provider =
+    typeof obj.provider === "string" ? obj.provider.trim() : undefined;
+  const baseURL =
+    typeof obj.baseURL === "string" ? obj.baseURL.trim() : undefined;
+  const model = typeof obj.model === "string" ? obj.model.trim() : undefined;
+  const fastModel =
+    typeof obj.fastModel === "string" ? obj.fastModel.trim() : undefined;
+  const apiKey = typeof obj.apiKey === "string" ? obj.apiKey.trim() : undefined;
+  const streamUsage =
+    typeof obj.streamUsage === "boolean" ? obj.streamUsage : undefined;
+
+  const hasOverrideFields = Boolean(
+    provider || baseURL || model || fastModel || apiKey || streamUsage !== undefined,
+  );
+
+  return {
+    ...(connectionId ? { connectionId } : {}),
+    ...(hasOverrideFields
+      ? {
+          override: {
+            ...(provider ? { provider } : {}),
+            ...(baseURL ? { baseURL } : {}),
+            ...(model ? { model } : {}),
+            ...(fastModel ? { fastModel } : {}),
+            ...(apiKey ? { apiKey } : {}),
+            ...(streamUsage !== undefined ? { streamUsage } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
 export const canvasAiRouter: ExpressRouter = Router();
 
 canvasAiRouter.post("/", async (req, res) => {
@@ -34,7 +77,10 @@ canvasAiRouter.post("/", async (req, res) => {
       convexUrl: bodyConvexUrl,
       token,
       viewportCenter,
+      llmConfig: rawLlmConfig,
     } = body;
+    const parsedLlmConfig = parseLlmRequestConfig(rawLlmConfig);
+    let llmOverride = parsedLlmConfig.override;
     const activePhase =
       typeof rawPhase === "number" && Number.isFinite(rawPhase) && rawPhase >= 1
         ? Math.floor(rawPhase)
@@ -61,11 +107,27 @@ canvasAiRouter.post("/", async (req, res) => {
       client.setAuth(token);
     }
 
+    if (parsedLlmConfig.connectionId) {
+      const resolvedConn = await client.query(
+        api.ai.connections.resolveForExecution,
+        {
+          connectionId: parsedLlmConfig.connectionId as Id<"user_ai_connections">,
+        },
+      );
+      llmOverride = {
+        provider: resolvedConn.provider,
+        baseURL: resolvedConn.baseURL,
+        model: llmOverride?.model || resolvedConn.model,
+        fastModel: llmOverride?.fastModel || resolvedConn.fastModel,
+        ...(resolvedConn.apiKey ? { apiKey: resolvedConn.apiKey } : {}),
+      };
+    }
+
     const messages = await client.query(api.project_chat.getMessages, {
       chatId,
     });
 
-    const agent = createGraph();
+    const agent = createGraph(llmOverride);
 
     const [existingRequirements, existingPlan, allPhases] = await Promise.all([
       client.query(api.requirements.get, {
@@ -143,7 +205,7 @@ canvasAiRouter.post("/", async (req, res) => {
 
     let emittedCanvasMutation = false;
 
-    const modelInfo = getConfiguredModelInfo();
+    const modelInfo = getConfiguredModelInfo(llmOverride);
     const usageCollector = createRequestUsageCollector({
       ctx: { convexUrl, token, projectId, chatId },
       feature: "canvas_ai",

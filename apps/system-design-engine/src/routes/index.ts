@@ -2,6 +2,7 @@ import { Router, type Router as ExpressRouter } from "express";
 import { canvasAiRouter } from "./canvas-ai";
 import { pageEditorRouter } from "./page-editor";
 import { generatorsRouter } from "./generators";
+import { modelsRouter } from "./models";
 import { getUserModelUsage } from "../ai/usageTracker";
 
 export const routes: ExpressRouter = Router();
@@ -38,4 +39,5 @@ routes.get("/usage", async (req, res) => {
 
 routes.use("/canvas-ai", canvasAiRouter);
 routes.use("/page-editor", pageEditorRouter);
+routes.use("/models", modelsRouter);
 routes.use(generatorsRouter);

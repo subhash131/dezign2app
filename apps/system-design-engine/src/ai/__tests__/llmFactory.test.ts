@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatOpenAICompletions } from "@langchain/openai";
 import {
   createChatModel,
   createTieredModels,
+  discoverModelsFromEndpoint,
   getConfiguredModelInfo,
   resolveLlmConfig,
 } from "../llmFactory";
@@ -116,5 +117,172 @@ describe("llmFactory (generic OpenAI-compatible configuration)", () => {
 
   it("throws a clear error when neither an API key nor LLM_BASE_URL is configured", () => {
     expect(() => createChatModel()).toThrow(/No AI API key found/i);
+  });
+
+  it("supports per-request local Ollama overrides without leaking platform server keys", () => {
+    process.env.GROQ_API_KEY = "gsk_server_secret";
+    process.env.GROQ_LLM_MODEL = "openai/gpt-oss-20b";
+
+    const models = createTieredModels({
+      provider: "ollama",
+      baseURL: "http://localhost:11434/v1",
+      model: "qwen2.5-coder:14b",
+    });
+
+    const router = models.router as ChatOpenAICompletions;
+    const builder = models.builder as ChatOpenAICompletions;
+
+    expect(router.model).toBe("qwen2.5-coder:14b");
+    expect(builder.model).toBe("qwen2.5-coder:14b");
+    expect(builder.clientConfig.baseURL).toBe("http://localhost:11434/v1");
+    expect(builder.apiKey).toBe("not-needed");
+  });
+
+  it("supports per-request BYOK cloud overrides and never leaks platform keys when user key is missing", () => {
+    process.env.GROQ_API_KEY = "gsk_server_secret";
+    process.env.GROQ_LLM_MODEL = "openai/gpt-oss-20b";
+
+    expect(() =>
+      createTieredModels({
+        provider: "openai",
+        baseURL: "https://api.openai.com/v1",
+        model: "gpt-4o",
+      }),
+    ).toThrow(/API key is required for openai/i);
+
+    const models = createTieredModels({
+      provider: "openai",
+      baseURL: "https://api.openai.com/v1",
+      model: "gpt-4.1",
+      fastModel: "gpt-4.1-mini",
+      apiKey: "sk-user-key-123",
+    });
+
+    const router = models.router as ChatOpenAICompletions;
+    const builder = models.builder as ChatOpenAICompletions;
+
+    expect(router.model).toBe("gpt-4.1-mini");
+    expect(builder.model).toBe("gpt-4.1");
+    expect(builder.apiKey).toBe("sk-user-key-123");
+    expect(builder.clientConfig.baseURL).toBe("https://api.openai.com/v1");
+  });
+
+  it("disables streamUsage by default for Anthropic OpenAI-compatible endpoints", () => {
+    const config = resolveLlmConfig(
+      { GROQ_API_KEY: "gsk_server" },
+      {
+        provider: "anthropic",
+        baseURL: "https://api.anthropic.com/v1",
+        model: "claude-sonnet-4-20250514",
+        apiKey: "sk-ant-user",
+      },
+    );
+
+    expect(config.provider).toBe("anthropic");
+    expect(config.streamUsage).toBe(false);
+    expect(config.apiKeys).toEqual(["sk-ant-user"]);
+  });
+
+  it("discovers local Ollama models via /api/tags", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          models: [{ name: "qwen2.5-coder:14b" }, { name: "llama3.3:70b" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    try {
+      const result = await discoverModelsFromEndpoint({
+        provider: "ollama",
+        baseURL: "http://localhost:11434/v1",
+      });
+
+      expect(result.ok).toBe(true);
+      expect(result.provider).toBe("ollama");
+      expect(result.models.map((m) => m.id)).toEqual([
+        "llama3.3:70b",
+        "qwen2.5-coder:14b",
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("normalizes full endpoint URLs (e.g. /chat/completions, /messages, /api/chat) for both model calls and discovery", async () => {
+    const models = createTieredModels({
+      provider: "openai",
+      baseURL: "https://api.groq.com/openai/v1/chat/completions",
+      model: "openai/gpt-oss-20b",
+      apiKey: "gsk_user_test",
+    });
+
+    const builder = models.builder as ChatOpenAICompletions;
+    expect(builder.clientConfig.baseURL).toBe("https://api.groq.com/openai/v1");
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: [{ id: "openai/gpt-oss-20b" }, { id: "llama-3.3-70b-versatile" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    try {
+      const result = await discoverModelsFromEndpoint({
+        provider: "openai",
+        baseURL: "https://api.groq.com/openai/v1/chat/completions",
+        apiKey: "gsk_user_test",
+      });
+
+      expect(result.ok).toBe(true);
+      expect(result.baseURL).toBe("https://api.groq.com/openai/v1");
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "https://api.groq.com/openai/v1/models",
+        expect.objectContaining({ method: "GET" }),
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("filters discovered models to text-generation models only", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: "gpt-6.2-sol" },
+            { id: "claude-sonnet-5-5" },
+            { id: "whisper-large-v3" },
+            { id: "playai-tts" },
+            { id: "text-embedding-3-large", object: "embedding" },
+            { id: "dall-e-3" },
+            { id: "gpt-image-1" },
+            { id: "omni-moderation-latest" },
+            { id: "meta-llama/llama-prompt-guard-2-86m" },
+            { id: "flux-image-gen", architecture: { output_modalities: ["image"] } },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    try {
+      const result = await discoverModelsFromEndpoint({
+        provider: "openai",
+        baseURL: "https://api.openai.com/v1/chat/completions",
+        apiKey: "sk-user-test",
+      });
+
+      expect(result.ok).toBe(true);
+      expect(result.models.map((m) => m.id)).toEqual([
+        "claude-sonnet-5-5",
+        "gpt-6.2-sol",
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

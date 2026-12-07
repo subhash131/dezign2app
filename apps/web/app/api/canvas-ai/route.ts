@@ -4,8 +4,15 @@ import { getAuthToken } from "@/lib/auth-server";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { projectId, chatId, phase, canvasStateContext, token, viewportCenter } =
-      body;
+    const {
+      projectId,
+      chatId,
+      phase,
+      canvasStateContext,
+      token,
+      viewportCenter,
+      llmConfig,
+    } = body;
 
     if (!projectId || !chatId) {
       return new Response("Missing required fields", { status: 400 });
@@ -31,6 +38,7 @@ export async function POST(req: NextRequest) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...(resolvedToken ? { Authorization: `Bearer ${resolvedToken}` } : {}),
         },
         body: JSON.stringify({
           projectId,
@@ -40,6 +48,7 @@ export async function POST(req: NextRequest) {
           convexUrl: process.env.NEXT_PUBLIC_CONVEX_URL,
           token: resolvedToken,
           viewportCenter,
+          ...(llmConfig ? { llmConfig } : {}),
         }),
       });
     } catch (fetchError) {
