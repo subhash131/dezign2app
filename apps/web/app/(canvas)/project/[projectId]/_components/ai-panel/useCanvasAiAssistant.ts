@@ -18,6 +18,10 @@ import {
   SCHEMA_TOOL_NAMES,
   serializeBackendCanvasForAI,
 } from "./serializeCanvasForAI";
+import {
+  buildMentionNodeTree,
+  formatMentionContextForAI,
+} from "./nodeMentionUtils";
 import { log } from "@/lib/logger";
 import { authClient } from "@/lib/auth-client";
 import { useAiModelStore } from "@/lib/stores/aiModelStore";
@@ -304,7 +308,7 @@ export function useCanvasAiAssistant({
       let didPersistAssistant = false;
 
       try {
-        const canvasStateContext = serializeBackendCanvasForAI(
+        const baseCanvasStateContext = serializeBackendCanvasForAI(
           backendNodes as Array<{
             id: string;
             type: string;
@@ -316,6 +320,13 @@ export function useCanvasAiAssistant({
             events: backendEvents as SerializedEvent[],
           },
         );
+        const mentionContext = formatMentionContextForAI(
+          userMessage,
+          buildMentionNodeTree(backendNodes, backendEndpoints, backendEvents),
+        );
+        const canvasStateContext = mentionContext
+          ? `${mentionContext}\n${baseCanvasStateContext}`
+          : baseCanvasStateContext;
 
         const viewportCenter = reactFlow.screenToFlowPosition({
           x: window.innerWidth / 2,

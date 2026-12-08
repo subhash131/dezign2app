@@ -1,0 +1,411 @@
+import React, { useState } from "react";
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import type { BackendNode } from "@/types/canvas";
+import type { EndpointWithNode, EventWithNode } from "@/lib/stores/backendCanvasStore";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  applyMentionSelection,
+  buildMentionNodeTree,
+  findMentionsInText,
+  formatMentionContextForAI,
+  parseActiveMentionQuery,
+  resolveMentionMenuState,
+} from "../nodeMentionUtils";
+import { AiPanelChatView } from "../AiPanelChatView";
+
+vi.mock("@/lib/stores/aiModelStore", () => ({
+  useAiModelStore: (selector: (s: { planModeEnabled: boolean }) => unknown) =>
+    selector({ planModeEnabled: false }),
+}));
+
+vi.mock("../AiModelSelector", () => ({
+  AiModelSelector: () => <div data-testid="mock-model-selector" />,
+  AiThinkingToggle: () => <div data-testid="mock-thinking-toggle" />,
+  AiPlanModeToggle: () => <div data-testid="mock-plan-toggle" />,
+}));
+
+function makeTestNodes(): BackendNode[] {
+  return [
+    {
+      id: "service-orders",
+      type: "service",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Orders Service",
+        port: "8081",
+        envVars: [{ id: "env-1", name: "ORDERS_DB_URL", description: "DB URL" }],
+      },
+    },
+    {
+      id: "external-stripe",
+      type: "external",
+      position: { x: 100, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "External Stripe",
+        method: "POST",
+        endpointPath: "/v1/charges",
+        headers: [
+          { id: "hdr-1", name: "Authorization", type: "string", required: true },
+        ],
+      },
+    },
+    {
+      id: "webpage-dashboard",
+      type: "webPage",
+      position: { x: 200, y: 0 },
+      fractionalIndex: "a2",
+      data: {
+        label: "Dashboard",
+        route: "/dashboard",
+        sections: [
+          {
+            id: "sec-hero",
+            name: "Orders Table",
+            stateObjects: [
+              { id: "st-orders", name: "ordersList", type: "Order", isArray: true },
+            ],
+            actions: [
+              {
+                id: "act-refresh",
+                name: "refreshOrders",
+                event: "onClick",
+                actionSteps: [
+                  {
+                    id: "step-api",
+                    type: "api_call",
+                    label: "Call GET /orders",
+                  } as never,
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      id: "webapp-portal",
+      type: "webApp",
+      position: { x: 300, y: 0 },
+      fractionalIndex: "a3",
+      data: {
+        label: "Customer Portal",
+        zones: [{ id: "private", name: "Private", handleId: "private-in", accessType: "protected" }],
+      },
+    },
+    {
+      id: "entity-users",
+      type: "entity",
+      position: { x: 400, y: 0 },
+      fractionalIndex: "a4",
+      data: {
+        label: "users",
+        tableName: "users",
+        columns: [
+          { name: "id", type: "uuid", isPrimaryKey: true },
+          { name: "email", type: "text", isUnique: true },
+        ],
+        dbOperations: [
+          {
+            id: "op-find-email",
+            name: "findUserByEmail",
+            kind: "fetchByIndex",
+            params: [{ name: "email", type: "string", required: true }],
+          },
+        ],
+      },
+    },
+    {
+      id: "dbref-users",
+      type: "db_ref",
+      position: { x: 500, y: 0 },
+      fractionalIndex: "a5",
+      data: {
+        label: "Users Ref",
+        tableRef: "entity-users",
+      },
+    },
+  ];
+}
+
+function makeTestEndpoints(): EndpointWithNode[] {
+  return [
+    {
+      id: "ep-get-orders",
+      nodeId: "service-orders",
+      type: "GET",
+      name: "/orders",
+      pipelineSteps: [
+        {
+          id: "pstep-1",
+          type: "db_query",
+          label: "fetchOrders",
+        } as never,
+      ],
+      responseBody: {
+        id: "rb-1",
+        fields: [{ id: "rf-1", name: "items", type: "array", required: true }],
+      },
+    },
+  ];
+}
+
+function makeTestEvents(): EventWithNode[] {
+  return [
+    {
+      id: "ev-order-created",
+      nodeId: "service-orders",
+      variant: "publish",
+      name: "order.created",
+    } as EventWithNode,
+  ];
+}
+
+describe("nodeMentionUtils", () => {
+  it("builds hierarchical parts for service, webPage, webApp, entity, and db_ref nodes", () => {
+    const tree = buildMentionNodeTree(
+      makeTestNodes(),
+      makeTestEndpoints(),
+      makeTestEvents(),
+    );
+
+    const serviceNode = tree.find((n) => n.nodeId === "service-orders");
+    expect(serviceNode?.slug).toBe("Orders-Service");
+    const endpointsPart = serviceNode?.children.find((c) => c.label === "Endpoints");
+    expect(endpointsPart?.children?.[0]?.slug).toBe("GET-/orders");
+    const pipelinePart = endpointsPart?.children?.[0]?.children?.find(
+      (c) => c.label === "Pipeline Steps",
+    );
+    expect(pipelinePart?.children?.[0]?.label).toBe("1. fetchOrders");
+
+    const webPageNode = tree.find((n) => n.nodeId === "webpage-dashboard");
+    const secPart = webPageNode?.children
+      .find((c) => c.label === "Sections")
+      ?.children?.find((c) => c.label === "Orders Table");
+    expect(
+      secPart?.children?.find((c) => c.label === "Actions")?.children?.[0]?.label,
+    ).toBe("refreshOrders");
+
+    const dbRefNode = tree.find((n) => n.nodeId === "dbref-users");
+    const refCols = dbRefNode?.children.find((c) => c.label === "Columns");
+    expect(refCols?.children?.map((c) => c.label)).toEqual(["id", "email"]);
+  });
+
+  it("ignores emails and parses valid @ and @node:section queries", () => {
+    expect(parseActiveMentionQuery("email test@ex", 13)).toBeNull();
+
+    const q1 = parseActiveMentionQuery("Update @ex", 10);
+    expect(q1).toEqual({
+      startIndex: 7,
+      endIndex: 10,
+      rawToken: "ex",
+      segments: ["ex"],
+    });
+
+    const q2 = parseActiveMentionQuery("@Orders-Service:Endpoints:get", 29);
+    expect(q2?.segments).toEqual(["Orders-Service", "Endpoints", "get"]);
+  });
+
+  it("drills down through @node -> section -> subsection -> leaf", () => {
+    const tree = buildMentionNodeTree(
+      makeTestNodes(),
+      makeTestEndpoints(),
+      makeTestEvents(),
+    );
+
+    // 1. Filter "@ex" -> matches External Stripe
+    const qFilter = parseActiveMentionQuery("Check @ex", 9)!;
+    const mFilter = resolveMentionMenuState(tree, qFilter);
+    expect(mFilter.level).toBe("node");
+    if (mFilter.level !== "node") throw new Error("expected node level");
+    expect(mFilter.items.map((n) => n.nodeId)).toEqual(["external-stripe"]);
+
+    // 2. Select Orders Service -> inserts "@Orders-Service:" and exposes sections
+    const qAt = parseActiveMentionQuery("@", 1)!;
+    const serviceNode = tree.find((n) => n.nodeId === "service-orders")!;
+    const step1 = applyMentionSelection({
+      text: "@",
+      parsed: qAt,
+      breadcrumbs: [],
+      selectedSlug: serviceNode.slug,
+      hasChildren: true,
+    });
+    expect(step1.nextText).toBe("@Orders-Service:");
+
+    const qSec = parseActiveMentionQuery(step1.nextText, step1.nextCursorIndex)!;
+    const mSec = resolveMentionMenuState(tree, qSec);
+    expect(mSec.level).toBe("part");
+    if (mSec.level !== "part") throw new Error("expected part level");
+    expect(mSec.items.map((p) => p.label)).toContain("Endpoints");
+
+    // 3. Select Endpoints -> "@Orders-Service:Endpoints:"
+    const epSection = mSec.items.find((p) => p.label === "Endpoints")!;
+    const step2 = applyMentionSelection({
+      text: step1.nextText,
+      parsed: qSec,
+      breadcrumbs: mSec.breadcrumbs,
+      selectedSlug: epSection.slug,
+      hasChildren: true,
+    });
+    expect(step2.nextText).toBe("@Orders-Service:Endpoints:");
+
+    // 4. Select GET /orders -> "@Orders-Service:Endpoints:GET-/orders:"
+    const qEp = parseActiveMentionQuery(step2.nextText, step2.nextCursorIndex)!;
+    const mEp = resolveMentionMenuState(tree, qEp);
+    expect(mEp.level).toBe("part");
+    if (mEp.level !== "part") throw new Error("expected part level");
+    const epItem = mEp.items[0]!;
+    const step3 = applyMentionSelection({
+      text: step2.nextText,
+      parsed: qEp,
+      breadcrumbs: mEp.breadcrumbs,
+      selectedSlug: epItem.slug,
+      hasChildren: true,
+    });
+    expect(step3.nextText).toBe("@Orders-Service:Endpoints:GET-/orders:");
+
+    // 5. Select Pipeline Steps -> Select leaf step -> completes with trailing space
+    const qSub = parseActiveMentionQuery(step3.nextText, step3.nextCursorIndex)!;
+    const mSub = resolveMentionMenuState(tree, qSub);
+    if (mSub.level !== "part") throw new Error("expected part level");
+    const pipePart = mSub.items.find((p) => p.label === "Pipeline Steps")!;
+    const step4 = applyMentionSelection({
+      text: step3.nextText,
+      parsed: qSub,
+      breadcrumbs: mSub.breadcrumbs,
+      selectedSlug: pipePart.slug,
+      hasChildren: true,
+    });
+    expect(step4.nextText).toBe(
+      "@Orders-Service:Endpoints:GET-/orders:Pipeline-Steps:",
+    );
+
+    const qLeaf = parseActiveMentionQuery(step4.nextText, step4.nextCursorIndex)!;
+    const mLeaf = resolveMentionMenuState(tree, qLeaf);
+    if (mLeaf.level !== "part") throw new Error("expected part level");
+    const leafStep = mLeaf.items[0]!;
+    const step5 = applyMentionSelection({
+      text: step4.nextText,
+      parsed: qLeaf,
+      breadcrumbs: mLeaf.breadcrumbs,
+      selectedSlug: leafStep.slug,
+      hasChildren: false,
+    });
+    expect(step5.nextText).toBe(
+      "@Orders-Service:Endpoints:GET-/orders:Pipeline-Steps:1-fetchOrders ",
+    );
+  });
+
+  it("extracts mentions from text and formats exact AI context targets", () => {
+    const tree = buildMentionNodeTree(
+      makeTestNodes(),
+      makeTestEndpoints(),
+      makeTestEvents(),
+    );
+    const prompt =
+      "Fix @Orders-Service:Endpoints:GET-/orders:Pipeline-Steps and @Dashboard:Sections:Orders-Table:Actions:refreshOrders";
+    const mentions = findMentionsInText(prompt, tree);
+    expect(mentions).toHaveLength(2);
+    expect(mentions[0]?.node.nodeId).toBe("service-orders");
+    expect(mentions[1]?.node.nodeId).toBe("webpage-dashboard");
+
+    const aiCtx = formatMentionContextForAI(prompt, tree);
+    expect(aiCtx).toContain('nodeId="service-orders"');
+    expect(aiCtx).toContain('endpointId="ep-get-orders"');
+    expect(aiCtx).toContain('nodeId="webpage-dashboard"');
+    expect(aiCtx).toContain('actionId="act-refresh"');
+  });
+});
+
+function ChatViewHarness({ onSubmit }: { onSubmit: () => void }) {
+  const [input, setInput] = useState("");
+  return (
+    <AiPanelChatView
+      messages={[]}
+      input={input}
+      setInput={setInput}
+      isLoading={false}
+      streamingStatus=""
+      onSubmit={(e) => {
+        e?.preventDefault();
+        onSubmit();
+      }}
+      onStop={() => {}}
+    />
+  );
+}
+
+describe("AiPanelChatView @ mention picker", () => {
+  beforeEach(() => {
+    useBackendCanvasStore.setState({
+      nodes: makeTestNodes(),
+      edges: [],
+      endpoints: makeTestEndpoints(),
+      events: makeTestEvents(),
+    });
+  });
+
+  it("shows nodes on '@', filters on '@ex', and drills into node sections & subsections", () => {
+    const onSubmit = vi.fn();
+    render(<ChatViewHarness onSubmit={onSubmit} />);
+
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+
+    // Type "@"
+    fireEvent.change(textarea, {
+      target: { value: "@", selectionStart: 1 },
+    });
+
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(screen.getByText("Orders Service")).toBeInTheDocument();
+    expect(screen.getByText("External Stripe")).toBeInTheDocument();
+    expect(screen.getByText("Dashboard")).toBeInTheDocument();
+    expect(screen.getByText("Users Ref")).toBeInTheDocument();
+
+    // Type "@ex" -> filters to External Stripe
+    fireEvent.change(textarea, {
+      target: { value: "@ex", selectionStart: 3 },
+    });
+    expect(screen.getByText("External Stripe")).toBeInTheDocument();
+    expect(screen.queryByText("Orders Service")).not.toBeInTheDocument();
+
+    // Select External Stripe via Enter (must NOT submit the form)
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(textarea.value).toBe("@External-Stripe:");
+
+    // Now shows External Stripe's sections/parts
+    expect(screen.getByText("Endpoint & URL")).toBeInTheDocument();
+    expect(screen.getByText("Headers")).toBeInTheDocument();
+
+    // Drill into Headers -> Authorization
+    fireEvent.click(screen.getByText("Headers"));
+    expect(textarea.value).toBe("@External-Stripe:Headers:");
+    expect(screen.getByText("Authorization")).toBeInTheDocument();
+
+    // Select leaf Authorization -> inserts full path with trailing space and closes menu
+    fireEvent.click(screen.getByText("Authorization"));
+    expect(textarea.value).toBe("@External-Stripe:Headers:Authorization ");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("allows stopping at @node via Space after selecting a node", () => {
+    const onSubmit = vi.fn();
+    render(<ChatViewHarness onSubmit={onSubmit} />);
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, {
+      target: { value: "@dash", selectionStart: 5 },
+    });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(textarea.value).toBe("@Dashboard:");
+    expect(screen.getByText("Sections")).toBeInTheDocument();
+
+    // Press Space to use whole node without picking a section
+    fireEvent.keyDown(textarea, { key: " " });
+    expect(textarea.value).toBe("@Dashboard ");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+});
