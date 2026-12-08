@@ -4,6 +4,7 @@ import { useState, useRef, useCallback, useMemo, useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useReactFlow } from "@xyflow/react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { Id, Doc } from "@workspace/backend/_generated/dataModel";
 import { toast } from "sonner";
 import { BackendCanvasView } from "@/types/canvas";
@@ -322,7 +323,12 @@ export function useCanvasAiAssistant({
         );
         const mentionContext = formatMentionContextForAI(
           userMessage,
-          buildMentionNodeTree(backendNodes, backendEndpoints, backendEvents),
+          buildMentionNodeTree(
+            backendNodes,
+            backendEndpoints,
+            backendEvents,
+            useSimulationStore.getState().testCases,
+          ),
         );
         const canvasStateContext = mentionContext
           ? `${mentionContext}\n${baseCanvasStateContext}`

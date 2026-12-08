@@ -1,20 +1,27 @@
-import type { BackendNode } from "@/types/canvas";
+import type { BackendNode, SimulationTestCase } from "@/types/canvas";
 import type { GlobalStoreDefinition } from "@workspace/canvas/types";
 import type { MentionPartItem } from "../types";
 import {
   buildEnvVarsPart,
   buildNumberedStepParts,
   buildSchemaFieldParts,
+  buildSimulationTestCasesPart,
+  formatCount,
   makePart,
 } from "../helpers";
 
 function buildStoreChildrenParts(
   storeId: string,
-  store: Pick<GlobalStoreDefinition, "fields" | "actions" | "customTypes">,
+  store: Pick<
+    GlobalStoreDefinition,
+    "fields" | "actions" | "customTypes" | "testCases"
+  >,
 ): MentionPartItem[] {
   const parts: MentionPartItem[] = [
     makePart(`${storeId}-fields`, "Fields", "section", {
-      detail: store.fields?.length ? `${store.fields.length} fields` : "empty",
+      detail: store.fields?.length
+        ? formatCount(store.fields.length, "field")
+        : "empty",
       children: (store.fields ?? []).map((f, fIdx) =>
         makePart(f.id || `${storeId}-f-${fIdx}`, f.name, "field", {
           detail: `${f.type}${f.isArray ? "[]" : ""}`,
@@ -23,7 +30,7 @@ function buildStoreChildrenParts(
     }),
     makePart(`${storeId}-actions`, "Actions", "section", {
       detail: store.actions?.length
-        ? `${store.actions.length} actions`
+        ? formatCount(store.actions.length, "action")
         : "empty",
       children: (store.actions ?? []).map((a, aIdx) =>
         makePart(a.id || `${storeId}-a-${aIdx}`, a.name, "action", {
@@ -46,10 +53,27 @@ function buildStoreChildrenParts(
     );
   }
 
+  if (store.testCases?.length) {
+    parts.push(
+      makePart(`${storeId}-test-cases`, "Test Cases", "section", {
+        detail: formatCount(store.testCases.length, "case"),
+        children: store.testCases.map((tc, idx) =>
+          makePart(tc.id || `${storeId}-tc-${idx}`, tc.name, "test_case", {
+            detail: tc.manipulatorName,
+            meta: { testCaseId: tc.id },
+          }),
+        ),
+      }),
+    );
+  }
+
   return parts;
 }
 
-export function buildWebPageChildren(node: BackendNode): MentionPartItem[] {
+export function buildWebPageChildren(
+  node: BackendNode,
+  testCases: SimulationTestCase[] = [],
+): MentionPartItem[] {
   const data = node.data;
   const sections = data.sections ?? [];
 
@@ -111,6 +135,17 @@ export function buildWebPageChildren(node: BackendNode): MentionPartItem[] {
                 ),
               }),
             );
+          }
+          const actStoreCases = testCases.filter(
+            (tc) => tc.targetEventId === act.id,
+          );
+          const actTestCasesPart = buildSimulationTestCasesPart({
+            prefixId: act.id,
+            cases: [...actStoreCases, ...(act.testCases ?? [])],
+            meta: { sectionId: sec.id, actionId: act.id },
+          });
+          if (actTestCasesPart) {
+            actChildren.push(actTestCasesPart);
           }
           return makePart(
             act.id || `${sec.id}-act-${aIdx}`,
@@ -183,21 +218,32 @@ export function buildWebPageChildren(node: BackendNode): MentionPartItem[] {
       children: sectionItems,
     }),
     makePart(`${node.id}-events`, "Events", "section", {
-      detail: pageEvents.length > 0 ? `${pageEvents.length} events` : "empty",
-      children: pageEvents.map((ev, idx) =>
-        makePart(
+      detail: pageEvents.length > 0 ? formatCount(pageEvents.length, "event") : "empty",
+      children: pageEvents.map((ev, idx) => {
+        const evChildren: MentionPartItem[] = [
+          ...buildNumberedStepParts(`${ev.id}-st`, ev.actionSteps ?? []),
+        ];
+        const evStoreCases = testCases.filter(
+          (tc) => tc.targetEventId === ev.id,
+        );
+        const evTestCasesPart = buildSimulationTestCasesPart({
+          prefixId: ev.id || `${node.id}-ev-${idx}`,
+          cases: [...evStoreCases, ...(ev.testCases ?? [])],
+          meta: { eventId: ev.id },
+        });
+        if (evTestCasesPart) {
+          evChildren.push(evTestCasesPart);
+        }
+        return makePart(
           ev.id || `${node.id}-ev-${idx}`,
           ev.name || `event_${idx + 1}`,
           "event",
           {
             detail: ev.event ?? "lifecycle",
-            children: buildNumberedStepParts(
-              `${ev.id}-st`,
-              ev.actionSteps ?? [],
-            ),
+            children: evChildren,
           },
-        ),
-      ),
+        );
+      }),
     }),
     makePart(`${node.id}-realtime`, "Realtime Connections", "section", {
       detail: rtcConnections.length > 0 ? `${rtcConnections.length}` : "empty",
@@ -350,6 +396,7 @@ export function buildStateStoreChildren(node: BackendNode): MentionPartItem[] {
       fields: data.fields ?? [],
       actions: data.actions,
       customTypes: data.customTypes,
+      testCases: data.testCases,
     }),
     makePart(`${node.id}-config`, "Config", "config", {
       detail: `${data.scope ?? "global"} · ${data.storage ?? "memory"}`,

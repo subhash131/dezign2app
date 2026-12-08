@@ -54,6 +54,22 @@ export function buildEntityChildren(
                   }),
                 ]
               : []),
+            ...(op.testCases?.length
+              ? [
+                  makePart(`${op.id}-test-cases`, "Test Cases", "section", {
+                    detail: `${op.testCases.length} ${op.testCases.length === 1 ? "case" : "cases"}`,
+                    meta: { operationId: op.id },
+                    children: op.testCases.map((tc, tIdx) =>
+                      makePart(
+                        tc.id || `${op.id}-tc-${tIdx}`,
+                        tc.name || `Test Case ${tIdx + 1}`,
+                        "test_case",
+                        { meta: { operationId: op.id, testCaseId: tc.id } },
+                      ),
+                    ),
+                  }),
+                ]
+              : []),
           ],
         }),
       ),

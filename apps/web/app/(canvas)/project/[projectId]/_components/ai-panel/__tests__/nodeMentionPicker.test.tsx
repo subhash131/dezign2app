@@ -1,9 +1,10 @@
 import React, { useState } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import type { BackendNode } from "@/types/canvas";
+import type { BackendNode, SimulationTestCase } from "@/types/canvas";
 import type { EndpointWithNode, EventWithNode } from "@/lib/stores/backendCanvasStore";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useSimulationStore } from "@/lib/stores/simulationStore";
 import {
   applyMentionSelection,
   buildMentionNodeTree,
@@ -113,6 +114,13 @@ function makeTestNodes(): BackendNode[] {
             name: "findUserByEmail",
             kind: "fetchByIndex",
             params: [{ name: "email", type: "string", required: true }],
+            testCases: [
+              {
+                id: "dbtc-1",
+                name: "finds existing user",
+                params: { email: "a@b.com" },
+              },
+            ],
           },
         ],
       },
@@ -160,6 +168,26 @@ function makeTestEvents(): EventWithNode[] {
       variant: "publish",
       name: "order.created",
     } as EventWithNode,
+  ];
+}
+
+function makeSimulationTestCases(): SimulationTestCase[] {
+  return [
+    {
+      id: "tc-orders-200",
+      name: "200 OK - Valid Request (GET /orders)",
+      targetNodeId: "service-orders",
+      targetEventId: "ep-get-orders",
+      expectedStatus: 200,
+      category: "auto",
+    },
+    {
+      id: "tc-refresh-click",
+      name: "Refreshes orders list",
+      targetNodeId: "webpage-dashboard",
+      targetEventId: "act-refresh",
+      category: "manual",
+    },
   ];
 }
 
@@ -345,6 +373,33 @@ describe("AiPanelChatView @ mention picker", () => {
       endpoints: makeTestEndpoints(),
       events: makeTestEvents(),
     });
+    useSimulationStore.setState({
+      testCases: makeSimulationTestCases(),
+    });
+  });
+
+  it("shows Test Cases under an endpoint in the UI picker and lets the user select one", () => {
+    const onSubmit = vi.fn();
+    render(<ChatViewHarness onSubmit={onSubmit} />);
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, {
+      target: { value: "@Orders-Service:Endpoints:GET-/orders:", selectionStart: 38 },
+    });
+
+    expect(screen.getByText("Test Cases")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Test Cases"));
+    expect(textarea.value).toBe(
+      "@Orders-Service:Endpoints:GET-/orders:Test-Cases:",
+    );
+
+    const tcLabel = "200 OK - Valid Request (GET /orders)";
+    expect(screen.getByText(tcLabel)).toBeInTheDocument();
+    fireEvent.click(screen.getByText(tcLabel));
+    expect(textarea.value).toBe(
+      "@Orders-Service:Endpoints:GET-/orders:Test-Cases:200-OK-Valid-Request-(GET-/orders) ",
+    );
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   });
 
   it("shows nodes on '@', filters on '@ex', and drills into node sections & subsections", () => {
@@ -389,6 +444,47 @@ describe("AiPanelChatView @ mention picker", () => {
     fireEvent.click(screen.getByText("Authorization"));
     expect(textarea.value).toBe("@External-Stripe:Headers:Authorization ");
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("includes simulation and inline test cases under endpoints, actions, and db operations", () => {
+    const tree = buildMentionNodeTree(
+      makeTestNodes(),
+      makeTestEndpoints(),
+      makeTestEvents(),
+      makeSimulationTestCases(),
+    );
+
+    const serviceNode = tree.find((n) => n.nodeId === "service-orders");
+    const epItem = serviceNode?.children
+      .find((c) => c.label === "Endpoints")
+      ?.children?.find((e) => e.slug === "GET-/orders");
+    const epCases = epItem?.children?.find((c) => c.label === "Test Cases");
+    expect(epCases?.children?.[0]?.label).toBe(
+      "200 OK - Valid Request (GET /orders)",
+    );
+    expect(epCases?.children?.[0]?.meta).toEqual({
+      endpointId: "ep-get-orders",
+      testCaseId: "tc-orders-200",
+    });
+
+    const pageNode = tree.find((n) => n.nodeId === "webpage-dashboard");
+    const actItem = pageNode?.children
+      .find((c) => c.label === "Sections")
+      ?.children?.[0]?.children?.find((c) => c.label === "Actions")
+      ?.children?.[0];
+    expect(
+      actItem?.children?.find((c) => c.label === "Test Cases")?.children?.[0]
+        ?.label,
+    ).toBe("Refreshes orders list");
+
+    const entityNode = tree.find((n) => n.nodeId === "entity-users");
+    const dbOpItem = entityNode?.children
+      .find((c) => c.label === "DB Operations")
+      ?.children?.[0];
+    expect(
+      dbOpItem?.children?.find((c) => c.label === "Test Cases")?.children?.[0]
+        ?.label,
+    ).toBe("finds existing user");
   });
 
   it("allows stopping at @node via Space after selecting a node", () => {

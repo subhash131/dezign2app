@@ -1,10 +1,12 @@
 import type { EndpointWithNode, EventWithNode } from "@/lib/stores/backendCanvasStore";
-import type { BackendNode } from "@/types/canvas";
+import type { BackendNode, SimulationTestCase } from "@/types/canvas";
 import type { MentionPartItem } from "../types";
 import {
   buildEnvVarsPart,
   buildNumberedStepParts,
   buildSchemaFieldParts,
+  buildSimulationTestCasesPart,
+  formatCount,
   makePart,
 } from "../helpers";
 
@@ -12,6 +14,7 @@ export function buildServiceChildren(
   node: BackendNode,
   endpoints: EndpointWithNode[],
   events: EventWithNode[],
+  testCases: SimulationTestCase[] = [],
 ): MentionPartItem[] {
   const data = node.data;
   const nodeEndpoints = endpoints.filter((ep) => ep.nodeId === node.id);
@@ -36,7 +39,7 @@ export function buildServiceChildren(
     }>;
     epChildren.push(
       makePart(`${ep.id}-pipeline`, "Pipeline Steps", "section", {
-        detail: steps.length > 0 ? `${steps.length} steps` : "empty",
+        detail: steps.length > 0 ? formatCount(steps.length, "step") : "empty",
         meta: { endpointId: ep.id },
         children: buildNumberedStepParts(`${ep.id}-ps`, steps).map((st, sIdx) => ({
           ...st,
@@ -77,7 +80,7 @@ export function buildServiceChildren(
       requestChildren.push(
         makePart(`${ep.id}-req-body`, "Request Body", "section", {
           detail: ep.requestBody.fields?.length
-            ? `${ep.requestBody.fields.length} fields`
+            ? formatCount(ep.requestBody.fields.length, "field")
             : "raw JSON",
           children: buildSchemaFieldParts(
             `${ep.id}-reqb`,
@@ -90,7 +93,7 @@ export function buildServiceChildren(
       makePart(`${ep.id}-request`, "Request", "section", {
         detail:
           requestChildren.length > 0
-            ? `${requestChildren.length} parts`
+            ? formatCount(requestChildren.length, "part")
             : "params & body",
         meta: { endpointId: ep.id },
         children: requestChildren,
@@ -102,7 +105,7 @@ export function buildServiceChildren(
       makePart(`${ep.id}-response`, "Response", "section", {
         detail:
           resFields.length > 0
-            ? `${resFields.length} fields`
+            ? formatCount(resFields.length, "field")
             : (ep.responseMode ?? "schema"),
         meta: { endpointId: ep.id },
         children: buildSchemaFieldParts(`${ep.id}-res`, resFields),
@@ -122,6 +125,23 @@ export function buildServiceChildren(
         meta: { endpointId: ep.id },
       }),
     );
+
+    const epInlineCases =
+      (ep as { testCases?: SimulationTestCase[] }).testCases ?? [];
+    const epStoreCases = testCases.filter(
+      (tc) =>
+        tc.targetEventId === ep.id ||
+        (tc.targetNodeId === node.id && tc.targetRouteId === ep.id),
+    );
+    const epTestCasesPart = buildSimulationTestCasesPart({
+      prefixId: ep.id,
+      cases: [...epStoreCases, ...epInlineCases],
+      meta: { endpointId: ep.id },
+      includeWhenEmpty: true,
+    });
+    if (epTestCasesPart) {
+      epChildren.push(epTestCasesPart);
+    }
 
     if (ep.publishedEvents?.length) {
       epChildren.push(
@@ -152,7 +172,7 @@ export function buildServiceChildren(
     }
 
     return makePart(ep.id || `${node.id}-ep-${idx}`, displayLabel, "endpoint", {
-      detail: steps.length > 0 ? `${steps.length} steps` : method,
+      detail: steps.length > 0 ? formatCount(steps.length, "step") : method,
       meta: { endpointId: ep.id || "" },
       children: epChildren,
     });
@@ -169,14 +189,14 @@ export function buildServiceChildren(
     makePart(`${node.id}-endpoints`, "Endpoints", "section", {
       detail:
         endpointItems.length > 0
-          ? `${endpointItems.length} endpoints`
+          ? formatCount(endpointItems.length, "endpoint")
           : "empty",
       children: endpointItems,
     }),
     makePart(`${node.id}-pub-events`, "Published Events", "section", {
       detail:
         publishedEvents.length > 0
-          ? `${publishedEvents.length} events`
+          ? formatCount(publishedEvents.length, "event")
           : "empty",
       children: publishedEvents.map((ev, idx) =>
         makePart(
@@ -193,7 +213,7 @@ export function buildServiceChildren(
     makePart(`${node.id}-con-events`, "Consumed Events", "section", {
       detail:
         consumedEvents.length > 0
-          ? `${consumedEvents.length} events`
+          ? formatCount(consumedEvents.length, "event")
           : "empty",
       children: consumedEvents.map((ev, idx) => {
         const evSteps =
@@ -207,24 +227,36 @@ export function buildServiceChildren(
               }>;
             }
           ).pipelineSteps ?? [];
+        const evCases = testCases.filter((tc) => tc.targetEventId === ev.id);
+        const evChildren: MentionPartItem[] = [];
+        if (evSteps.length > 0) {
+          evChildren.push(
+            makePart(`${ev.id}-steps`, "Pipeline Steps", "section", {
+              detail: formatCount(evSteps.length, "step"),
+              children: buildNumberedStepParts(`${ev.id}-st`, evSteps),
+            }),
+            makePart(`${ev.id}-handler`, "Handler Logic", "config"),
+          );
+        }
+        const evTestCasesPart = buildSimulationTestCasesPart({
+          prefixId: ev.id,
+          cases: evCases,
+          meta: { eventId: ev.id },
+        });
+        if (evTestCasesPart) {
+          evChildren.push(evTestCasesPart);
+        }
         return makePart(
           ev.id || `${node.id}-con-${idx}`,
           ev.name || `event_${idx + 1}`,
           "event",
           {
             detail:
-              evSteps.length > 0 ? `consume · ${evSteps.length} steps` : "consume",
-            meta: { eventId: ev.id },
-            children:
               evSteps.length > 0
-                ? [
-                    makePart(`${ev.id}-steps`, "Pipeline Steps", "section", {
-                      detail: `${evSteps.length} steps`,
-                      children: buildNumberedStepParts(`${ev.id}-st`, evSteps),
-                    }),
-                    makePart(`${ev.id}-handler`, "Handler Logic", "config"),
-                  ]
-                : undefined,
+                ? `consume · ${formatCount(evSteps.length, "step")}`
+                : "consume",
+            meta: { eventId: ev.id },
+            children: evChildren,
           },
         );
       }),

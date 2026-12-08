@@ -1,5 +1,5 @@
 import type { EndpointWithNode, EventWithNode } from "@/lib/stores/backendCanvasStore";
-import type { BackendNode } from "@/types/canvas";
+import type { BackendNode, SimulationTestCase } from "@/types/canvas";
 import type { MentionNodeItem, MentionPartItem } from "./types";
 import {
   assignUniquePartSlugs,
@@ -41,12 +41,13 @@ function buildNodeChildren(
   allNodes: BackendNode[],
   endpoints: EndpointWithNode[],
   events: EventWithNode[],
+  testCases: SimulationTestCase[],
 ): MentionPartItem[] {
   switch (node.type) {
     case "service":
-      return buildServiceChildren(node, endpoints, events);
+      return buildServiceChildren(node, endpoints, events, testCases);
     case "webPage":
-      return buildWebPageChildren(node);
+      return buildWebPageChildren(node, testCases);
     case "webApp":
       return buildWebAppChildren(node);
     case "state_store":
@@ -87,7 +88,7 @@ function buildNodeChildren(
     case "email":
       return buildEmailChildren(node);
     case "langgraph":
-      return buildLangGraphChildren(node, allNodes);
+      return buildLangGraphChildren(node, allNodes, testCases);
     case "langgraph_step":
       return buildLangGraphStepChildren(node);
     case "kafka":
@@ -154,6 +155,7 @@ export function buildMentionNodeTree(
   nodes: BackendNode[],
   endpoints: EndpointWithNode[] = [],
   events: EventWithNode[] = [],
+  testCases: SimulationTestCase[] = [],
 ): MentionNodeItem[] {
   const rawItems = nodes.map((node) => {
     const label = getPrimaryNodeLabel(node);
@@ -161,7 +163,7 @@ export function buildMentionNodeTree(
     const baseSlug = formatMentionSegment(label, node.type || "node");
     const detail = getNodeSummaryDetail(node, endpoints);
     const children = assignUniquePartSlugs(
-      buildNodeChildren(node, nodes, endpoints, events),
+      buildNodeChildren(node, nodes, endpoints, events, testCases),
     );
     return {
       nodeId: node.id,

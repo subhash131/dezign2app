@@ -21,6 +21,7 @@ import {
   LocateFixed,
 } from "lucide-react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import { Card, CardContent } from "@workspace/ui/components/card";
@@ -648,6 +649,7 @@ export function AiPanelChatView({
   const canvasNodes = useBackendCanvasStore((s) => s.nodes);
   const canvasEndpoints = useBackendCanvasStore((s) => s.endpoints);
   const canvasEvents = useBackendCanvasStore((s) => s.events);
+  const simulationTestCases = useSimulationStore((s) => s.testCases);
   const focusNodeOnCanvas = useBackendCanvasStore((s) => s.focusNodeOnCanvas);
 
   const [cursorIndex, setCursorIndex] = useState<number>(0);
@@ -655,8 +657,14 @@ export function AiPanelChatView({
   const [mentionActiveIndex, setMentionActiveIndex] = useState<number>(0);
 
   const mentionNodeTree = useMemo(
-    () => buildMentionNodeTree(canvasNodes, canvasEndpoints, canvasEvents),
-    [canvasNodes, canvasEndpoints, canvasEvents],
+    () =>
+      buildMentionNodeTree(
+        canvasNodes,
+        canvasEndpoints,
+        canvasEvents,
+        simulationTestCases,
+      ),
+    [canvasNodes, canvasEndpoints, canvasEvents, simulationTestCases],
   );
 
   const activeMentionQuery = useMemo(() => {

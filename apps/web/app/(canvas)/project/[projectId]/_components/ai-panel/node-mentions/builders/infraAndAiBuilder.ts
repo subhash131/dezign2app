@@ -1,9 +1,10 @@
-import type { BackendNode } from "@/types/canvas";
+import type { BackendNode, SimulationTestCase } from "@/types/canvas";
 import type { MentionPartItem } from "../types";
 import {
   buildEnvVarsPart,
   buildNumberedStepParts,
   buildSchemaFieldParts,
+  buildSimulationTestCasesPart,
   getNodeTypeDisplayLabel,
   getPrimaryNodeLabel,
   makePart,
@@ -176,6 +177,7 @@ export function buildEmailChildren(node: BackendNode): MentionPartItem[] {
 export function buildLangGraphChildren(
   node: BackendNode,
   allNodes: BackendNode[],
+  testCases: SimulationTestCase[] = [],
 ): MentionPartItem[] {
   const data = node.data;
   const steps = data.graphSteps ?? [];
@@ -262,6 +264,15 @@ export function buildLangGraphChildren(
     }),
     makePart(`${node.id}-memory`, "Memory", "config"),
     makePart(`${node.id}-middleware`, "Middleware", "config"),
+    ...((): MentionPartItem[] => {
+      const graphCases = testCases.filter((tc) => tc.targetNodeId === node.id);
+      const part = buildSimulationTestCasesPart({
+        prefixId: node.id,
+        cases: graphCases,
+        includeWhenEmpty: true,
+      });
+      return part ? [part] : [];
+    })(),
   ];
 }
 
