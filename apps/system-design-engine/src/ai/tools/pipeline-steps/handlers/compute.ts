@@ -113,6 +113,7 @@ export function configureLangGraphStep(
     (action === "history" ? "params.threadId" : undefined);
 
   if (action === "history") {
+    const paginationEnabled = Boolean(step.langGraphHistoryPaginationEnabled);
     return {
       ...step,
       ...(matched ? { langGraphTargetNodeId: matched.id } : {}),
@@ -124,6 +125,23 @@ export function configureLangGraphStep(
         step.langGraphHistoryFormat === "full_state"
           ? "full_state"
           : "chat_messages",
+      ...(paginationEnabled
+        ? {
+            langGraphHistoryPaginationEnabled: true,
+            langGraphHistoryLimitSource:
+              (typeof step.langGraphHistoryLimitSource === "string" &&
+                step.langGraphHistoryLimitSource.trim()) ||
+              "query.limit",
+            langGraphHistoryLimitDefault:
+              typeof step.langGraphHistoryLimitDefault === "number"
+                ? step.langGraphHistoryLimitDefault
+                : 20,
+            langGraphHistoryBeforeSource:
+              (typeof step.langGraphHistoryBeforeSource === "string" &&
+                step.langGraphHistoryBeforeSource.trim()) ||
+              "query.before",
+          }
+        : {}),
       outputVariable:
         step.outputVariable?.trim() ||
         toVarName(step.name || "chatHistory"),
@@ -198,6 +216,67 @@ export function configureLangGraphStep(
     : serviceNode?.data?.enableWebSocket
       ? "websocket"
       : "sse";
+  const resolvedProtocol = step.langGraphStreamingProtocol || defaultStreamProtocol;
+
+  let resolvedKafkaNodeId =
+    typeof step.langGraphStreamingKafkaNodeId === "string"
+      ? step.langGraphStreamingKafkaNodeId
+      : undefined;
+  let resolvedKafkaTopic =
+    typeof step.langGraphStreamingKafkaTopic === "string"
+      ? step.langGraphStreamingKafkaTopic
+      : undefined;
+  if (streamingEnabled && resolvedProtocol === "kafka") {
+    const kafkaNodes = nodes.filter(
+      (n) => n.type === "kafka" || n.type === "eventstream",
+    );
+    const kafkaNode =
+      (resolvedKafkaNodeId
+        ? kafkaNodes.find((n) => n.id === resolvedKafkaNodeId)
+        : undefined) || kafkaNodes[0];
+    if (kafkaNode) {
+      resolvedKafkaNodeId = kafkaNode.id;
+      if (!resolvedKafkaTopic) {
+        const topics =
+          (kafkaNode.data?.topics as Array<{ name?: string; id?: string }> | undefined) ||
+          [];
+        const firstTopic = topics[0]?.name || topics[0]?.id;
+        if (firstTopic) resolvedKafkaTopic = firstTopic;
+      }
+    }
+  }
+
+  let resolvedRedisNodeId =
+    typeof step.langGraphStreamingRedisNodeId === "string"
+      ? step.langGraphStreamingRedisNodeId
+      : undefined;
+  let resolvedRedisKey =
+    typeof step.langGraphStreamingRedisKey === "string"
+      ? step.langGraphStreamingRedisKey
+      : undefined;
+  if (streamingEnabled && resolvedProtocol === "redis_stream") {
+    const redisNodes = nodes.filter(
+      (n) =>
+        n.type === "redis-streams" ||
+        n.type === "redis-pubsub" ||
+        n.type === "redis-cache" ||
+        n.type === "redis_instance",
+    );
+    const redisNode =
+      (resolvedRedisNodeId
+        ? redisNodes.find((n) => n.id === resolvedRedisNodeId)
+        : undefined) || redisNodes[0];
+    if (redisNode) {
+      resolvedRedisNodeId = redisNode.id;
+      if (!resolvedRedisKey) {
+        const streams =
+          (redisNode.data?.streams as Array<{ name?: string; id?: string }> | undefined) ||
+          [];
+        const firstStream = streams[0]?.name || streams[0]?.id;
+        if (firstStream) resolvedRedisKey = firstStream;
+      }
+    }
+  }
 
   return {
     ...step,
@@ -217,13 +296,24 @@ export function configureLangGraphStep(
     ...(streamingEnabled
       ? {
           langGraphStreamingEnabled: true,
-          langGraphStreamingProtocol:
-            step.langGraphStreamingProtocol || defaultStreamProtocol,
+          langGraphStreamingProtocol: resolvedProtocol,
           langGraphStreamModes:
             Array.isArray(step.langGraphStreamModes) &&
             step.langGraphStreamModes.length > 0
               ? step.langGraphStreamModes
               : ["messages"],
+          ...(resolvedKafkaNodeId
+            ? { langGraphStreamingKafkaNodeId: resolvedKafkaNodeId }
+            : {}),
+          ...(resolvedKafkaTopic
+            ? { langGraphStreamingKafkaTopic: resolvedKafkaTopic }
+            : {}),
+          ...(resolvedRedisNodeId
+            ? { langGraphStreamingRedisNodeId: resolvedRedisNodeId }
+            : {}),
+          ...(resolvedRedisKey
+            ? { langGraphStreamingRedisKey: resolvedRedisKey }
+            : {}),
         }
       : {}),
     outputVariable:
