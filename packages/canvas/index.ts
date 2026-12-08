@@ -4,6 +4,7 @@ export * from "./constants";
 export * from "./graph-rules";
 export * from "./utils";
 export * from "./validators";
+export * from "./pipelineStepValidation";
 export * from "./schemas";
 export * from "./naming";
 export * from "./handles";

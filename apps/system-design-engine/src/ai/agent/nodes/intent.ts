@@ -128,6 +128,39 @@ export function isDirectCanvasComponentEditRequest(
   );
 }
 
+const ERROR_CONTEXT_SIGNAL_RE =
+  /\b(?:error|errors|issue|issues|warning|warnings|unmapped|not configured|not declared|does not exist|missing|mismatch|stepErrors|unmappedDbSteps|DETECTED PIPELINE)\b/i;
+
+const EXPLICIT_ERROR_FIX_RE =
+  /\b(?:fix|resolve|repair|correct|patch|map|configure)\b[\s\S]{0,60}\b(?:error|errors|issue|issues|warning|warnings|mapping|mappings|pipeline|step|steps|thread_?id|unmapped|mismatch|endpoint|contract)\b/i;
+
+const ANAPHORIC_FIX_RE =
+  /^(?:can\s+you\s+|could\s+you\s+|please\s+|go\s+ahead\s+and\s+)?(?:fix|resolve|repair|correct|patch|map)\s+(?:it|this|that|them|those|these)\b[?!.\s]*$/i;
+
+/**
+ * Returns true when the user is asking the agent to fix/resolve/map canvas or
+ * pipeline step errors on an existing canvas (e.g. "can you fix it?", "fix the mapping").
+ */
+export function isCanvasErrorFixRequest(
+  userText: string,
+  prevAiText = "",
+  canvasStateContext = "",
+  hasExistingCanvas = false,
+): boolean {
+  if (!hasExistingCanvas) return false;
+  const trimmed = userText.trim();
+  if (!trimmed || PLAN_OR_REQUIREMENTS_TERM_RE.test(trimmed)) return false;
+  if (EXPLICIT_ERROR_FIX_RE.test(trimmed)) return true;
+  if (
+    ANAPHORIC_FIX_RE.test(trimmed) &&
+    (ERROR_CONTEXT_SIGNAL_RE.test(prevAiText) ||
+      ERROR_CONTEXT_SIGNAL_RE.test(canvasStateContext))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function createIntentIdentifierNode(llm: SupportedChatModel) {
   const intentIdentifier = async (
     state: typeof GraphAnnotation.State,
@@ -171,6 +204,12 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     if (state.planMode === false) {
       const isDirectCommand =
         isDirectCanvasComponentEditRequest(userText, !isCanvasEmpty) ||
+        isCanvasErrorFixRequest(
+          userText,
+          prevAiText,
+          state.canvasStateContext ?? "",
+          !isCanvasEmpty,
+        ) ||
         isAddWebPageRequest(userText) ||
         isAddZoneLayoutRequest(userText) ||
         isWebPageClarificationFollowUp(userText, prevAiText) ||
@@ -188,7 +227,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
           )
           .join("\n\n");
         const directPrompt = new SystemMessage(
-          `Plan Mode is OFF (Direct Command Mode). Decide if the user's latest message asks to create, build, add, edit, delete, or wire anything on the canvas ("EDIT_SYSTEM") or is purely a question/discussion ("CHAT").\nReturn ONLY JSON: { "intent": "EDIT_SYSTEM" | "CHAT" }\n\nConversation:\n${conversationContext}`,
+          `Plan Mode is OFF (Direct Command Mode). Decide if the user's latest message asks to create, build, add, edit, fix, resolve, map, delete, or wire anything on the canvas ("EDIT_SYSTEM") or is purely a question/discussion ("CHAT"). Requests like "can you fix it?" or "fix the error" are "EDIT_SYSTEM".\nReturn ONLY JSON: { "intent": "EDIT_SYSTEM" | "CHAT" }\n\nConversation:\n${conversationContext}`,
         );
         const response = await invokeTextOnlyLLM(llm, [directPrompt], config);
         try {
@@ -243,6 +282,12 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       (existing.status === "confirmed" || isCanvasEmpty || hasPriorAssistantTurns);
     const matchesDirectEditPattern =
       isDirectCanvasComponentEditRequest(userText, !isCanvasEmpty) ||
+      isCanvasErrorFixRequest(
+        userText,
+        prevAiText,
+        state.canvasStateContext ?? "",
+        !isCanvasEmpty,
+      ) ||
       isAddWebPageEdit ||
       isWebPageClarificationReply ||
       isComponentConflictReply;

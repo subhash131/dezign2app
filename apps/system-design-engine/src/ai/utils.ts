@@ -4,10 +4,12 @@ import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
   endpointSchema,
+  flattenAllPipelineSteps,
   getEmailTemplateOutHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
+  getStepValidationIssues,
   getWebPageActionInHandle,
   getWebPageActionOutHandle,
   type CanvasElements,
@@ -634,6 +636,7 @@ export function formatCanvasState(
   }
 
   const lines: string[] = [];
+  const detectedErrors: string[] = [];
   const rawNodes = elements.nodes;
   const rawEdges = elements.edges || [];
   const endpoints = elements.endpoints || [];
@@ -824,9 +827,15 @@ export function formatCanvasState(
       lines.push(
         `  hookName=${data.hookName ?? ""}, scope=${data.scope ?? "global"}, hookRef=${data.hookRef ?? ""}; handles=\`hook-in\`, \`hook-out\``,
       );
-    } else if (type === "service") {
+    } else if (type === "service" || type === "serverless" || type === "api_gateway") {
+      const roleLabel =
+        type === "serverless"
+          ? "ServerlessNode"
+          : type === "api_gateway"
+            ? "APIGatewayNode"
+            : "ServiceNode - Backend API";
       lines.push(
-        `  [ServiceNode - Backend API] port=${data.port ?? ""}, tech=${data.techStack ?? "express"}${data.techVersion ? `@${data.techVersion}` : ""}; target=\`types-in\``,
+        `  [${roleLabel}] port=${data.port ?? ""}, tech=${data.techStack ?? "express"}${data.techVersion ? `@${data.techVersion}` : ""}; target=\`types-in\``,
       );
       const nodeEps = endpoints.filter((e) => e.nodeId === nid);
       if (nodeEps.length > 0) {
@@ -836,26 +845,88 @@ export function formatCanvasState(
           position: n.position,
           data: n.data || {},
         }));
+        const readFieldNames = (arr: unknown): string[] =>
+          Array.isArray(arr)
+            ? arr
+                .map((item) =>
+                  item && typeof item === "object" && "name" in item
+                    ? String((item as { name?: unknown }).name || "").trim()
+                    : "",
+                )
+                .filter(Boolean)
+            : [];
         lines.push(
           `  endpoints: ${nodeEps
             .map((ep) => {
               const steps = Array.isArray(ep.pipelineSteps)
                 ? (ep.pipelineSteps as PipelineStepLike[])
                 : [];
-              const unmapped = steps
+              const allSteps = flattenAllPipelineSteps(steps);
+              const unmapped = allSteps
                 .filter((s) => s.enabled !== false && s.type === "db_operation")
                 .map((s) => {
                   const missing = findUnmappedDbOperationArgs(s, formatNodes);
-                  return missing.length > 0
-                    ? `${s.name}(missing=[${missing.join(",")}])`
-                    : null;
+                  if (missing.length > 0) {
+                    detectedErrors.push(
+                      `**${label}** \`${ep.type} ${ep.name}\` (id=\`${ep.id}\`) step "${s.name}": unmapped db_operation args [${missing.join(", ")}]`,
+                    );
+                    return `${s.name}(missing=[${missing.join(",")}])`;
+                  }
+                  return null;
                 })
                 .filter((v): v is string => Boolean(v));
+              const stepErrors = allSteps
+                .filter((s) => s.enabled !== false)
+                .map((s) => {
+                  const issues = getStepValidationIssues(s, formatNodes, ep);
+                  if (issues.length > 0) {
+                    detectedErrors.push(
+                      `**${label}** \`${ep.type} ${ep.name}\` (id=\`${ep.id}\`) step "${s.name || s.type}": ${issues.join(" | ")}`,
+                    );
+                    return `${s.name || s.type}(${issues.join(" | ")})`;
+                  }
+                  return null;
+                })
+                .filter((v): v is string => Boolean(v));
+              const pathNames = readFieldNames(ep.pathParams);
+              const queryNames = readFieldNames(ep.queryParams);
+              const headerNames = readFieldNames(ep.headers);
+              const reqBody = ep.requestBody as { fields?: unknown } | undefined;
+              const bodyNames = readFieldNames(reqBody?.fields);
+              const contractParts = [
+                pathNames.length > 0 ? `params=[${pathNames.join(",")}]` : "",
+                queryNames.length > 0 ? `query=[${queryNames.join(",")}]` : "",
+                headerNames.length > 0 ? `headers=[${headerNames.join(",")}]` : "",
+                bodyNames.length > 0 ? `body=[${bodyNames.join(",")}]` : "",
+              ].filter(Boolean);
+              const contractSuffix =
+                contractParts.length > 0 ? `, ${contractParts.join(", ")}` : "";
               const unmappedSuffix =
                 unmapped.length > 0
                   ? `, unmappedDbSteps=[${unmapped.join("; ")}]`
                   : "";
-              return `${ep.type} ${ep.name}(id="${ep.id}", in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${steps.length}${unmappedSuffix})`;
+              const stepErrorsSuffix =
+                stepErrors.length > 0
+                  ? `, stepErrors=[${stepErrors.join("; ")}]`
+                  : "";
+              const pipelineSummary =
+                (stepErrors.length > 0 || unmapped.length > 0) && steps.length > 0
+                  ? `, pipeline=[${steps
+                      .map((s, idx) => {
+                        const outVar =
+                          typeof s.outputVariable === "string" && s.outputVariable.trim()
+                            ? `->${s.outputVariable.trim()}`
+                            : "";
+                        const tgt =
+                          s.type === "langgraph_invoke" &&
+                          typeof (s as Record<string, unknown>).langGraphTargetNodeId === "string"
+                            ? `(target=${String((s as Record<string, unknown>).langGraphTargetNodeId)})`
+                            : "";
+                        return `${idx + 1}:${s.type}:${s.name || s.type}${tgt}${outVar}`;
+                      })
+                      .join(", ")}]`
+                  : "";
+              return `${ep.type} ${ep.name}(id="${ep.id}", in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${steps.length}${contractSuffix}${pipelineSummary}${unmappedSuffix}${stepErrorsSuffix})`;
             })
             .join("; ")}`,
         );
@@ -999,7 +1070,7 @@ export function formatCanvasState(
       const steps = (data.graphSteps as Array<{ id: string; name: string; type: string }> | undefined) || [];
       const graphEdges = (data.graphEdges as Array<{ source: string; targets?: Array<{ id: string; kind: string }> }> | undefined) || [];
       const stateChs = (data.stateChannels as Array<{ key: string; type: string }> | undefined) || [];
-      const inChs = (data.inputChannels as Array<{ key: string; type?: string }> | undefined) || [];
+      const inChs = (data.inputChannels as Array<{ key: string; type?: string; required?: boolean }> | undefined) || [];
       const outChs = (data.outputChannels as Array<{ id: string; name: string }> | undefined) || [];
       const toolDefs = (data.toolDefinitions as Array<{ name?: string; id?: string }> | undefined) || [];
       const mwDefs = (data.middlewareDefinitions as Array<{ name?: string; type?: string }> | undefined) || [];
@@ -1008,7 +1079,7 @@ export function formatCanvasState(
         .map((e) => `${e.source}->${(e.targets || []).map((t) => t.id).join("|")}`)
         .join(", ");
       lines.push(
-        `  checkpointer=${memCfg?.enabled === false ? "none" : memCfg?.checkpointer || "postgres"}, stateChannels=[${stateChs.map((c) => `${c.key}:${c.type}`).join(", ")}], inputChannels=[${inChs.map((c) => c.key).join(", ")}], steps=[${steps.map((s) => `${s.name}:${s.type}(${s.id})`).join(", ")}], graphEdges=[${edgeSummary}], tools=[${toolDefs.map((t) => t.name || t.id).join(", ")}], middleware=[${mwDefs.map((m) => m.name || m.type).join(", ")}], outputChannels=[${outChs.map((c) => `${c.name}(out="channel-out-${c.id}")`).join(", ")}]; source=\`langgraph-out\``,
+        `  checkpointer=${memCfg?.enabled === false ? "none" : memCfg?.checkpointer || "postgres"}, stateChannels=[${stateChs.map((c) => `${c.key}:${c.type}`).join(", ")}], inputChannels=[${inChs.map((c) => (c.required ? `${c.key}*` : c.key)).join(", ")}], steps=[${steps.map((s) => `${s.name}:${s.type}(${s.id})`).join(", ")}], graphEdges=[${edgeSummary}], tools=[${toolDefs.map((t) => t.name || t.id).join(", ")}], middleware=[${mwDefs.map((m) => m.name || m.type).join(", ")}], outputChannels=[${outChs.map((c) => `${c.name}(out="channel-out-${c.id}")`).join(", ")}]; source=\`langgraph-out\``,
       );
     }
   }
@@ -1022,6 +1093,14 @@ export function formatCanvasState(
     const tgtLbl = resolveHandleLabel(tgtNode, e.targetHandle, graphElements) || e.targetHandle || "default";
     lines.push(
       `- [${eid}] \`${e.source}\` (${srcLbl}) --[\`${e.type || "connection"}\`]--> \`${e.target}\` (${tgtLbl})`,
+    );
+  }
+
+  if (detectedErrors.length > 0) {
+    lines.unshift(
+      `### DETECTED PIPELINE / STEP ERRORS (${detectedErrors.length})\n${detectedErrors
+        .map((err) => `- ${err}`)
+        .join("\n")}\n`,
     );
   }
 

@@ -35,7 +35,7 @@ export function buildIntentIdentifierPrompt(params: {
       ? `Requirements are already confirmed, and no architecture design plan exists yet.
 Do NOT automatically return CREATE_SYSTEM unless the user EXPLICITLY asks to generate, propose, create, or move to the architecture design plan / design specification from the confirmed specs.
 - If the user says something is missing in req/specs/requirements, or asks to add, update, change, or include an app-level feature/page/capability in requirements or specs, set "intent": "EDIT_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable".
-- If the user asks to directly build, add, edit, remove, or connect specific components/features on an existing canvas (e.g. "build a simple ai agent", "add a simple server", "add an endpoint", "add a database", "add a webpage"), or is replying to an assistant clarification question (e.g. "public", "private", access control), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
+- If the user asks to directly build, add, edit, fix, resolve, map, remove, or connect specific components/features/errors on an existing canvas (e.g. "build a simple ai agent", "add a simple server", "add an endpoint", "can you fix it?", "fix the mapping"), or is replying to an assistant clarification question (e.g. "public", "private", access control), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
 - If the user is asking a question, discussing tradeoffs, or asking for an explanation (not requesting a Design Spec or canvas edit), set "intent": "CHAT", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
 - ONLY set "intent": "CREATE_SYSTEM", "affectsRequirements": false when the user explicitly requests generating/proposing the architecture design plan or starting a full-system design spec.`
       : !hasPriorAssistantTurns
@@ -60,7 +60,7 @@ If the user asks to execute the current build stage (Schema, Nodes, or Wiring) b
   return `Analyze the user's latest message in the context of the recent conversation and determine the intent.
 Available Intents:
 - CREATE_SYSTEM: The user wants to build a new system architecture from scratch.
-- EDIT_SYSTEM: The user wants to modify the existing system (add/edit/delete/connect nodes, webApp zones, pages, layouts, auth, state stores, services, endpoints, DBs, Kafka, external APIs, or LangGraph agents).
+- EDIT_SYSTEM: The user wants to modify the existing system (add/edit/fix/map/delete/connect nodes, pipeline steps, endpoint schemas, webApp zones, pages, layouts, auth, state stores, services, endpoints, DBs, Kafka, external APIs, or LangGraph agents).
 - CHAT: The user is ONLY asking a pure question or making a trivial comment that does NOT involve any canvas change whatsoever.
 
 Also determine "affectsRequirements": true only if the message introduces a NEW app-level capability,
@@ -101,7 +101,7 @@ export function buildChatAssistantPrompt(
   },
 ): string {
   const canvasBlock =
-    formatLiveCanvasBlock(canvasStateContext, "Live Canvas State", 1500) ||
+    formatLiveCanvasBlock(canvasStateContext, "Live Canvas State", 12000) ||
     "\n\nLive Canvas State: Canvas is empty.";
   const reqBlock =
     requirements && requirements.functional.length > 0
@@ -115,7 +115,7 @@ Briefly acknowledge the user's request and ask whether they want you to:
 1. **Edit the existing Specs / Design Plan** first, or
 2. **Apply changes directly** on the live canvas without changing Specs/Plan.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${canvasBlock}`;
   }
-  return `You are a helpful, concise system architecture assistant. Answer the user's question directly based on the requirements and live canvas state below, and offer clear next steps if relevant.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${canvasBlock}`;
+  return `You are a helpful, concise system architecture assistant. Answer the user's question directly based on the requirements and Live Canvas State below. When the user asks about errors, warnings, or unmapped fields, inspect \`DETECTED PIPELINE / STEP ERRORS\`, \`stepErrors=[...]\`, and \`unmappedDbSteps=[...]\` in Live Canvas State directly (never ask them to paste logs or code that is already shown in Live Canvas State), and offer clear next steps if relevant.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${canvasBlock}`;
 }
 
 export function getStageClosingInstruction(planStatus: ImplementationPlanState["status"]): string {

@@ -38,6 +38,7 @@ import {
 import { analyzeDirectComponentConflict } from "../agent/componentClarification";
 import {
   buildArchitecturePlanPrompt,
+  buildChatAssistantPrompt,
   buildIntentIdentifierPrompt,
   buildVerificationPrompt,
   hasLiveCanvasState,
@@ -48,7 +49,10 @@ import {
   formatCanvasState,
   formatToolCallLog,
 } from "../utils";
-import { isDirectCanvasComponentEditRequest } from "../agent/nodes/intent";
+import {
+  isCanvasErrorFixRequest,
+  isDirectCanvasComponentEditRequest,
+} from "../agent/nodes/intent";
 import {
   invokeTextOnlyLLM,
   invokeWithToolsRecovery,
@@ -1767,7 +1771,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(formattedUnmapped).toContain("unmappedDbSteps=[createConversation(missing=[title])]");
     expect(formattedUnmapped).toContain("ops=[findAllConversations(), findConversationById(id), createConversation(title)");
 
-    const mappedEndpoint = {
+    const mappedEndpointWithoutContract = {
       ...baseSnapshot.endpoints[0]!,
       pipelineSteps: [
         {
@@ -1776,7 +1780,109 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         },
       ],
     };
+    const contractMismatchWarnings = auditCanvasInvariants({
+      ...baseSnapshot,
+      endpoints: [mappedEndpointWithoutContract],
+    });
+    expect(
+      contractMismatchWarnings.some(
+        (w) =>
+          w.includes("has invalid/missing mapping(s):") &&
+          w.includes('Request Body has no declared fields; "title" does not exist'),
+      ),
+    ).toBe(true);
+
+    const mappedEndpoint = {
+      ...mappedEndpointWithoutContract,
+      requestBody: {
+        id: "req_conv",
+        fields: [{ id: "f_title", name: "title", type: "string", required: true }],
+      },
+    };
     expect(auditCanvasInvariants({ ...baseSnapshot, endpoints: [mappedEndpoint] })).toEqual([]);
+  });
+
+  it("surfaces LangGraph thread_id, message, and pathParam step mismatch errors in formatCanvasState and auditCanvasInvariants", () => {
+    const lgSnapshot = {
+      rawNodes: [
+        {
+          nodeId: "lg_1",
+          type: "langgraph",
+          position: { x: 400, y: 0 },
+          data: {
+            label: "AIConsultantAgent",
+            memoryConfig: { enabled: true, checkpointer: "postgres" },
+            stateChannels: [{ key: "messages", type: "BaseMessage[]" }],
+          },
+        },
+        {
+          nodeId: "svc_1",
+          type: "service",
+          position: { x: 100, y: 0 },
+          data: { label: "Chat API", techStack: "express", port: "3001" },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [
+        {
+          id: "ep_chat",
+          nodeId: "svc_1",
+          name: "/api/chat",
+          type: "POST",
+          pathParams: [],
+          queryParams: [],
+          headers: [],
+          requestBody: {
+            id: "req_chat",
+            fields: [{ id: "f_msg", name: "message", type: "string", required: true }],
+          },
+          pipelineSteps: [
+            {
+              id: "step_lg",
+              name: "Invoke AI Agent",
+              type: "langgraph_invoke",
+              enabled: true,
+              langGraphTargetNodeId: "lg_1",
+              langGraphThreadIdSource: "body.thread_id",
+              langGraphMessagesConfig: { mode: "single", userMessageSource: "body.message" },
+            },
+          ],
+        },
+      ],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const formatted = formatCanvasState({
+      nodes: lgSnapshot.rawNodes.map((n) => ({ ...n, id: n.nodeId })),
+      edges: [],
+      endpoints: lgSnapshot.endpoints,
+      events: [],
+      identityProviders: [],
+    });
+    expect(formatted).toContain("### DETECTED PIPELINE / STEP ERRORS (1)");
+    expect(formatted).toContain(
+      '**Chat API** `POST /api/chat` (id=`ep_chat`) step "Invoke AI Agent": thread_id: Field "thread_id" is not declared in Request Body.',
+    );
+    expect(formatted).toContain("body=[message]");
+    expect(formatted).toContain("pipeline=[1:langgraph_invoke:Invoke AI Agent(target=lg_1)]");
+    expect(formatted).toContain(
+      'stepErrors=[Invoke AI Agent(thread_id: Field "thread_id" is not declared in Request Body.)]',
+    );
+
+    const chatPrompt = buildChatAssistantPrompt(`${formatted}\n${"x".repeat(2500)}`);
+    expect(chatPrompt).toContain("### DETECTED PIPELINE / STEP ERRORS (1)");
+    expect(chatPrompt).toContain('Field "thread_id" is not declared in Request Body.');
+
+    const warnings = auditCanvasInvariants(lgSnapshot);
+    expect(
+      warnings.some(
+        (w) =>
+          w.includes("has invalid/missing mapping(s):") &&
+          w.includes('Field "thread_id" is not declared in Request Body'),
+      ),
+    ).toBe(true);
   });
 
   it("recovers via sequential reduced core toolset when full toolset repeatedly hits JSON parse errors", async () => {
@@ -3726,5 +3832,63 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(isAIMessage(res) ? res.tool_calls?.[0]?.name : undefined).toBe(
       "add_web_page_action",
     );
+  });
+
+  it("routes error-fix requests like 'can you fix it?' to EDIT_SYSTEM (directCanvasEdit) instead of tool-less chatAgent", async () => {
+    const errorCanvas =
+      '### DETECTED PIPELINE / STEP ERRORS (1)\n- **Demo Service** `POST /conversations/ai` (id=`ep-new-ai-conversation`) step "Invoke AI Agent": Session thread_id source is not configured.\n\n### EXISTING CANVAS NODES (1)\n- **Demo Service** [id: `svc-1`, type: `service`]';
+
+    expect(
+      isCanvasErrorFixRequest(
+        "can you fix it?",
+        "Yes, I see one detected pipeline error: Session thread_id source is not configured.",
+        errorCanvas,
+        true,
+      ),
+    ).toBe(true);
+    expect(isCanvasErrorFixRequest("fix the thread_id mapping error", "", errorCanvas, true)).toBe(
+      true,
+    );
+    expect(isCanvasErrorFixRequest("do you see the errors?", "", errorCanvas, true)).toBe(false);
+
+    const mockLlm = createStubChatModel();
+    const invokeSpy = vi.spyOn(mockLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({ content: '{"intent":"CHAT"}' }),
+    );
+    const { intentIdentifier } = createAgentNodes(mockLlm);
+
+    // 1. Plan Mode ON: "can you fix it?" bypasses LLM CHAT and routes directly to canvasAgent
+    const planModeRes = await intentIdentifier(
+      makeTestState({
+        planMode: true,
+        canvasStateContext: errorCanvas,
+        messages: [
+          new HumanMessage("do you see the errors?"),
+          new AIMessage("Yes, I see one detected pipeline error: Session thread_id source is not configured."),
+          new HumanMessage("can you fix it?"),
+        ],
+      }),
+      {},
+    );
+    expect(planModeRes.intent).toBe("EDIT_SYSTEM");
+    expect(planModeRes.directCanvasEdit).toBe(true);
+    expect(invokeSpy).not.toHaveBeenCalled();
+
+    // 2. Plan Mode OFF: "can you fix it?" also routes directly to EDIT_SYSTEM
+    const directModeRes = await intentIdentifier(
+      makeTestState({
+        planMode: false,
+        canvasStateContext: errorCanvas,
+        messages: [
+          new HumanMessage("do you see the errors?"),
+          new AIMessage("Yes, I see one detected pipeline error: Session thread_id source is not configured."),
+          new HumanMessage("can you fix it?"),
+        ],
+      }),
+      {},
+    );
+    expect(directModeRes.intent).toBe("EDIT_SYSTEM");
+    expect(directModeRes.directCanvasEdit).toBe(true);
+    expect(invokeSpy).not.toHaveBeenCalled();
   });
 });

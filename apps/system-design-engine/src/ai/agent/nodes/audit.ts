@@ -1,4 +1,9 @@
-import { getEndpointInHandle, getWebPageActionOutHandle } from "@workspace/canvas";
+import {
+  flattenAllPipelineSteps,
+  getEndpointInHandle,
+  getStepValidationIssues,
+  getWebPageActionOutHandle,
+} from "@workspace/canvas";
 import type { PipelineStepLike } from "@workspace/types";
 import {
   findMatchingServiceEndpointForApiCall,
@@ -307,12 +312,12 @@ export function auditCanvasInvariants(
       );
     }
 
-    // 5. Check db_operation steps with missing or unconfigured inputBindings, and email_send steps without EmailNode
+    // 5. Check endpoint pipeline steps for unmapped args, missing EmailNode, and endpoint contract / LangGraph mismatches
     const svcEndpoints = (snapshot.endpoints || []).filter((ep) => ep.nodeId === svc.id);
     for (const ep of svcEndpoints) {
       const steps =
         (ep.pipelineSteps as PipelineStepLike[] | undefined) || [];
-      for (const step of steps) {
+      for (const step of flattenAllPipelineSteps(steps)) {
         if (step.enabled === false) continue;
         if (step.type === "email_send") {
           const hasEmailNode = nodes.some((n) => n.type === "email");
@@ -320,14 +325,21 @@ export function auditCanvasInvariants(
             warnings.push(
               `Service "${svc.id}" endpoint ${ep.type} ${ep.name} (\`${ep.id}\`) has an \`email_send\` pipeline step, but no Resend \`email\` node exists on the canvas; call \`upsert_email_node\`.`,
             );
+            continue;
           }
-          continue;
         }
-        if (step.type !== "db_operation") continue;
-        const missingArgs = findUnmappedDbOperationArgs(step, nodes);
-        if (missingArgs.length > 0) {
+        if (step.type === "db_operation") {
+          const missingArgs = findUnmappedDbOperationArgs(step, nodes);
+          if (missingArgs.length > 0) {
+            warnings.push(
+              `Service "${svc.id}" endpoint ${ep.type} ${ep.name} (\`${ep.id}\`) step "${step.name}" has unmapped \`db_operation\` input variables (${missingArgs.join(", ")}); call \`upsert_service_endpoint\` with \`tableNodeId\`, \`operationId\`, and \`inputBindings[]\`.`,
+            );
+          }
+        }
+        const stepIssues = getStepValidationIssues(step, nodes, ep);
+        if (stepIssues.length > 0) {
           warnings.push(
-            `Service "${svc.id}" endpoint ${ep.type} ${ep.name} (\`${ep.id}\`) step "${step.name}" has unmapped \`db_operation\` input variables (${missingArgs.join(", ")}); call \`upsert_service_endpoint\` with \`tableNodeId\`, \`operationId\`, and \`inputBindings[]\`.`,
+            `Service "${svc.id}" endpoint ${ep.type} ${ep.name} (\`${ep.id}\`) step "${step.name || step.type}" has invalid/missing mapping(s): ${stepIssues.join("; ")}; fix the endpoint contract (\`requestBodyFields\` / \`pathParams\` / \`queryParams\` / \`headers\`) or step bindings via \`upsert_service_endpoint\` / \`upsert_endpoint_pipeline_steps\`.`,
           );
         }
       }
@@ -543,6 +555,7 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("Service node") ||
       w.includes("Global transformer") ||
       w.includes("unmapped `db_operation`") ||
+      w.includes("has invalid/missing mapping(s):") ||
       w.includes("is missing an edge from") ||
       w.includes("`email_send` pipeline step")
     ) {
