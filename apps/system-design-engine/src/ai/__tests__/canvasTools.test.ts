@@ -2965,4 +2965,147 @@ describe("system-design-engine modern canvas AI tools", () => {
     );
     expect(wiredEdge).toBeDefined();
   });
+
+  it("handles null optional fields, label aliases, camelCase step types, object defaultValues, and UI component aliases in upsert_web_page_section", async () => {
+    const appRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Ops App",
+          securityPosture: "public",
+          pages: [{ route: "/dashboard", label: "Dashboard", accessType: "public" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const pageId = String(
+      (appRes.pages as Array<{ nodeId: string; route: string }>).find(
+        (p) => p.route === "/dashboard",
+      )!.nodeId,
+    );
+
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        { label: "Dashboard Service", techStack: "express" },
+        RUN_CONFIG,
+      ),
+    );
+    const serviceId = String(svcRes.nodeId);
+
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "GET",
+          route: "/health",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const endpointId = String(epRes.endpointId);
+
+    const secRes = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: pageId,
+          sectionId: null,
+          label: "Check Dashboard Health",
+          description: null,
+          stateObjects: [
+            {
+              stateName: "healthStatus",
+              valueType: null,
+              defaultValue: { status: "idle", healthy: false, latencyMs: 0 },
+            },
+            {
+              name: "isChecking",
+              type: "boolean",
+              defaultValue: false,
+            },
+          ] as never,
+          actions: {
+            label: "Check Dashboard Health",
+            trigger: "click",
+            scope: "page",
+            actionSteps: [
+              {
+                type: "stateMutation",
+                order: "1",
+                stateTargetKind: "section",
+                stateKey: "isChecking",
+                stateValueSource: true,
+              },
+              {
+                type: "apiCall",
+                method: "GET",
+                route: "/health",
+                serviceNodeId: serviceId,
+                endpointId,
+                requestBindings: [
+                  {
+                    slot: "queryParams",
+                    argName: "verbose",
+                    source: true,
+                  },
+                ],
+              },
+              {
+                type: "state_mutation",
+                stateKey: "healthStatus",
+                stateValueSource: { type: "prev_response", fieldPath: "data" },
+              },
+            ],
+          } as never,
+          componentBindings: [
+            {
+              component: "Button",
+              label: "Check Health",
+              actionName: "Check Dashboard Health",
+            },
+            {
+              component: "status",
+              label: "Status",
+              stateName: "healthStatus",
+            },
+            {
+              component: "spinner",
+              label: "Checking",
+              stateName: "isChecking",
+            },
+          ] as never,
+        } as never,
+        RUN_CONFIG,
+      ),
+    );
+
+    expect(secRes.ok).toBe(true);
+    expect(secRes.webPageNodeId).toBe(pageId);
+    expect((secRes.wiredEndpoints as Array<{ endpointId: string }>)[0]?.endpointId).toBe(
+      endpointId,
+    );
+
+    const pageNode = mockStore.nodes.get(pageId)!;
+    const savedSection = ((pageNode.data as { sections?: Array<Record<string, unknown>> })
+      .sections || [])[0]!;
+    expect(savedSection.name).toBe("Check Dashboard Health");
+    const savedActions = savedSection.actions as Array<{
+      name: string;
+      scope: string;
+      actionSteps: Array<{ type: string; stateTargetKind?: string; stateValueSource?: { kind: string } }>;
+    }>;
+    expect(savedActions[0]?.name).toBe("Check Dashboard Health");
+    expect(savedActions[0]?.scope).toBe("section");
+    expect(savedActions[0]?.actionSteps.map((s) => s.type)).toEqual([
+      "state_mutation",
+      "api_call",
+      "state_mutation",
+    ]);
+    expect(savedActions[0]?.actionSteps[0]?.stateValueSource).toEqual({
+      kind: "inline",
+      value: true,
+    });
+    expect(savedActions[0]?.actionSteps[2]?.stateValueSource?.kind).toBe("prev_response");
+
+    const savedComps = savedSection.componentBindings as Array<{ componentType: string }>;
+    expect(savedComps.map((c) => c.componentType)).toEqual(["button", "badge", "spinner"]);
+  });
 });

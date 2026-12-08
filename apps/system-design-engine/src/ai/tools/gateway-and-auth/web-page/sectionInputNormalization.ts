@@ -1,0 +1,582 @@
+import { z } from "zod";
+import { isPlainObject } from "../helpers";
+
+function normalizeStepKey(raw: string): string {
+  return raw
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_")
+    .replace(/_+/g, "_");
+}
+
+function stripNullishFields(
+  obj: Record<string, unknown>,
+  keepNullKeys: ReadonlySet<string> = new Set(),
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined) continue;
+    if (v === null && !keepNullKeys.has(k)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+function parseJsonIfString(val: unknown): unknown {
+  if (typeof val !== "string") return val;
+  const trimmed = val.trim();
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return val;
+    }
+  }
+  return val;
+}
+
+function pickNonEmptyString(...candidates: unknown[]): string | undefined {
+  for (const c of candidates) {
+    if (typeof c === "string" && c.trim()) {
+      return c.trim();
+    }
+  }
+  return undefined;
+}
+
+const STEP_TYPE_ALIAS_MAP: Record<string, string> = {
+  service_call: "api_call",
+  backend_call: "api_call",
+  server_call: "api_call",
+  http_call: "api_call",
+  http_request: "api_call",
+  http: "api_call",
+  fetch: "api_call",
+  api: "api_call",
+  call_api: "api_call",
+  call_endpoint: "api_call",
+  invoke_endpoint: "api_call",
+  endpoint_call: "api_call",
+  endpoint_request: "api_call",
+  endpoint: "api_call",
+  rest_call: "api_call",
+  api_request: "api_call",
+  request: "api_call",
+  health_check: "api_call",
+  toast: "notification",
+  alert: "notification",
+  notify: "notification",
+  show_toast: "notification",
+  show_notification: "notification",
+  snackbar: "notification",
+  navigate: "navigation",
+  redirect: "navigation",
+  redirect_to: "navigation",
+  route: "navigation",
+  go_to: "navigation",
+  set_state: "state_mutation",
+  update_state: "state_mutation",
+  mutate_state: "state_mutation",
+  state_update: "state_mutation",
+  local_state: "state_mutation",
+  local_storage: "browser_storage",
+  session_storage: "browser_storage",
+  localstorage: "browser_storage",
+  sessionstorage: "browser_storage",
+  upload: "storage_put",
+  file_upload: "storage_put",
+  s3_upload: "storage_put",
+  clear_form: "reset_form",
+  set_query_params: "update_query_params",
+  query_params: "update_query_params",
+  branch: "condition",
+  if: "condition",
+  check: "condition",
+};
+
+function normalizeActionStepType(rawStep: Record<string, unknown>): string | undefined {
+  const rawType = pickNonEmptyString(
+    rawStep.type,
+    rawStep.stepType,
+    rawStep.actionType,
+    rawStep.kind,
+    rawStep.step_type,
+  );
+
+  if (rawType) {
+    const normalized = normalizeStepKey(rawType);
+    return STEP_TYPE_ALIAS_MAP[normalized] ?? normalized;
+  }
+
+  if (
+    rawStep.method !== undefined ||
+    rawStep.route !== undefined ||
+    rawStep.url !== undefined ||
+    rawStep.endpointId !== undefined ||
+    rawStep.serviceNodeId !== undefined
+  ) {
+    return "api_call";
+  }
+  if (rawStep.authOperation !== undefined) return "auth";
+  if (
+    rawStep.notifyMessage !== undefined ||
+    rawStep.notifyType !== undefined ||
+    rawStep.notifyLevel !== undefined
+  ) {
+    return "notification";
+  }
+  if (
+    rawStep.targetRoute !== undefined ||
+    rawStep.targetPageId !== undefined ||
+    rawStep.navType !== undefined
+  ) {
+    return "navigation";
+  }
+  if (
+    rawStep.stateKey !== undefined ||
+    rawStep.stateStoreNodeId !== undefined ||
+    rawStep.stateTargetKind !== undefined
+  ) {
+    return "state_mutation";
+  }
+  if (
+    rawStep.storageKey !== undefined ||
+    rawStep.storageEngine !== undefined ||
+    rawStep.storageOperation !== undefined
+  ) {
+    return "browser_storage";
+  }
+  if (rawStep.storageNodeId !== undefined || rawStep.bucketId !== undefined) {
+    return "storage_put";
+  }
+  if (rawStep.conditionExpr !== undefined) return "condition";
+  return undefined;
+}
+
+function normalizeFieldSource(raw: unknown): { kind: string; [k: string]: unknown } | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") {
+    return { kind: "inline", value: raw };
+  }
+  if (isPlainObject(raw)) {
+    const cleaned = stripNullishFields(raw);
+    if (typeof cleaned.kind === "string" && cleaned.kind.trim()) {
+      return cleaned as { kind: string; [k: string]: unknown };
+    }
+    const inferredKind =
+      pickNonEmptyString(cleaned.type, cleaned.sourceType, cleaned.source) || "inline";
+    return { kind: inferredKind, ...cleaned };
+  }
+  return undefined;
+}
+
+function normalizeRequestBinding(raw: unknown): unknown {
+  if (!isPlainObject(raw)) return raw;
+  const nb = stripNullishFields(raw);
+
+  if (typeof nb.slot === "string") {
+    const s = normalizeStepKey(nb.slot);
+    if (s === "query" || s === "query_params" || s === "queryparams" || s === "search") {
+      nb.slot = "query_param";
+    } else if (
+      s === "path" ||
+      s === "params" ||
+      s === "param" ||
+      s === "path_params" ||
+      s === "pathparams"
+    ) {
+      nb.slot = "path_param";
+    } else if (s === "headers") {
+      nb.slot = "header";
+    } else if (s === "body_param" || s === "json" || s === "payload") {
+      nb.slot = "body";
+    } else {
+      nb.slot = s;
+    }
+  } else {
+    nb.slot = "body";
+  }
+
+  const resolvedField = pickNonEmptyString(
+    nb.targetField,
+    nb.argName,
+    nb.field,
+    nb.param,
+    nb.name,
+    nb.key,
+  );
+  if (resolvedField) {
+    nb.targetField = resolvedField;
+  }
+
+  const normalizedSource = normalizeFieldSource(nb.source);
+  if (normalizedSource) {
+    nb.source = normalizedSource;
+  } else {
+    const stateKey = pickNonEmptyString(nb.stateKey, nb.stateName);
+    nb.source = stateKey
+      ? { kind: "state_var", stateKey }
+      : { kind: "literal", value: nb.value ?? "" };
+  }
+
+  return nb;
+}
+
+function normalizeActionStepItem(raw: unknown): unknown {
+  if (!isPlainObject(raw)) return raw;
+  const next = stripNullishFields(raw);
+  const resolvedType = normalizeActionStepType(next);
+  if (resolvedType) {
+    next.type = resolvedType;
+  }
+
+  if (typeof next.order === "string") {
+    const parsedOrder = Number(next.order.trim());
+    if (Number.isFinite(parsedOrder)) next.order = parsedOrder;
+    else delete next.order;
+  }
+
+  if (next.stateValueSource !== undefined) {
+    const normalized = normalizeFieldSource(next.stateValueSource);
+    if (normalized) next.stateValueSource = normalized;
+    else delete next.stateValueSource;
+  }
+
+  if (typeof next.stateTargetKind === "string") {
+    const k = normalizeStepKey(next.stateTargetKind);
+    if (k === "section" || k === "page" || k === "component" || k === "local_state") {
+      next.stateTargetKind = "local";
+    } else if (k === "zustand" || k === "state_store" || k === "global" || k === "store_state") {
+      next.stateTargetKind = "store";
+    } else {
+      next.stateTargetKind = k;
+    }
+  }
+
+  if (typeof next.navType === "string") {
+    const nt = normalizeStepKey(next.navType);
+    if (nt === "internal" || nt === "url" || nt === "path" || nt === "external") {
+      next.navType = next.targetPageId ? "page" : "route";
+    } else {
+      next.navType = nt;
+    }
+  }
+
+  if (typeof next.navCondition === "string") {
+    const nc = normalizeStepKey(next.navCondition);
+    if (nc === "always" || nc === "immediate") next.navCondition = "direct";
+    else if (nc === "success") next.navCondition = "on_success";
+    else if (nc === "error" || nc === "failure") next.navCondition = "on_error";
+    else next.navCondition = nc;
+  }
+
+  if (typeof next.notifyType === "string") {
+    const nt = normalizeStepKey(next.notifyType);
+    if (nt === "banner" || nt === "snackbar" || nt === "message") next.notifyType = "toast";
+    else next.notifyType = nt;
+  }
+
+  if (typeof next.notifyLevel === "string") {
+    const nl = normalizeStepKey(next.notifyLevel);
+    if (nl === "warn") next.notifyLevel = "warning";
+    else if (nl === "danger" || nl === "destructive" || nl === "err") next.notifyLevel = "error";
+    else if (nl === "ok") next.notifyLevel = "success";
+    else next.notifyLevel = nl;
+  }
+
+  const parsedBindings = parseJsonIfString(next.requestBindings);
+  if (Array.isArray(parsedBindings)) {
+    next.requestBindings = parsedBindings.map(normalizeRequestBinding);
+  }
+
+  for (const nestedKey of ["thenSteps", "elseSteps", "onSuccessSteps", "onErrorSteps"] as const) {
+    const nested = parseJsonIfString(next[nestedKey]);
+    if (Array.isArray(nested)) {
+      next[nestedKey] = nested.map(normalizeActionStepItem);
+    }
+  }
+
+  return next;
+}
+
+const COMPONENT_TYPE_ALIASES: Record<string, string> = {
+  status: "badge",
+  pill: "badge",
+  tag: "badge",
+  banner: "alert",
+  heading: "text",
+  title: "text",
+  paragraph: "text",
+  panel: "card",
+  container: "card",
+  form: "card",
+  json: "code",
+  list: "table",
+  loader: "skeleton",
+  loading: "spinner",
+  link: "button",
+  btn: "button",
+};
+
+/**
+ * Preprocesses raw LLM arguments for `upsert_web_page_section` so common field aliases,
+ * camelCase step types, stringified JSON collections, and `null` optional values normalize cleanly.
+ */
+export function normalizeUpsertWebPageSectionInput(raw: unknown): unknown {
+  if (!isPlainObject(raw)) return raw;
+  const next = stripNullishFields(raw);
+
+  const resolvedPageId = pickNonEmptyString(
+    next.webPageNodeId,
+    next.pageId,
+    next.nodeId,
+    next.webPageId,
+  );
+  if (resolvedPageId) next.webPageNodeId = resolvedPageId;
+
+  const resolvedSectionId = pickNonEmptyString(next.sectionId, next.secId);
+  if (resolvedSectionId) next.sectionId = resolvedSectionId;
+
+  const resolvedSectionName = pickNonEmptyString(
+    next.name,
+    next.label,
+    next.sectionName,
+    next.title,
+  );
+  if (resolvedSectionName) next.name = resolvedSectionName;
+
+  const parsedStates = parseJsonIfString(next.stateObjects);
+  if (Array.isArray(parsedStates)) {
+    next.stateObjects = parsedStates.map((st) => {
+      if (!isPlainObject(st)) return st;
+      const ns = stripNullishFields(st, new Set(["defaultValue"]));
+      const stateName = pickNonEmptyString(ns.name, ns.stateName, ns.key, ns.label);
+      if (stateName) ns.name = stateName;
+      if (typeof ns.type !== "string" || !ns.type.trim()) {
+        const typeAlias = pickNonEmptyString(ns.valueType);
+        if (typeAlias) ns.type = typeAlias;
+        else delete ns.type;
+      }
+      if (ns.defaultValue === undefined && ns.initialValue !== undefined) {
+        ns.defaultValue = ns.initialValue;
+      }
+      return ns;
+    });
+  }
+
+  let rawActions = parseJsonIfString(next.actions ?? next.action);
+  if (isPlainObject(rawActions)) {
+    rawActions = [rawActions];
+  }
+  if (Array.isArray(rawActions)) {
+    next.actions = rawActions.map((act) => {
+      if (!isPlainObject(act)) return act;
+      const na = stripNullishFields(act);
+      const actionName = pickNonEmptyString(na.name, na.actionName, na.label, na.title);
+      if (actionName) na.name = actionName;
+
+      if (typeof na.event !== "string" || !na.event.trim()) {
+        const triggerAlias = pickNonEmptyString(na.trigger, na.eventName, na.on);
+        if (triggerAlias) na.event = triggerAlias;
+        else delete na.event;
+      }
+
+      if (typeof na.scope === "string") {
+        const sc = normalizeStepKey(na.scope);
+        if (sc === "page" || sc === "global" || sc === "local") na.scope = "section";
+        else if (sc === "row" || sc === "list_item") na.scope = "item";
+        else na.scope = sc;
+      }
+
+      if (typeof na.navigationType === "string") {
+        const nt = normalizeStepKey(na.navigationType);
+        if (nt === "push" || nt === "replace" || nt === "programmatic") na.navigationType = "router";
+        else if (nt === "anchor" || nt === "a" || nt === "href") na.navigationType = "link";
+        else na.navigationType = nt;
+      }
+
+      let rawSteps = parseJsonIfString(na.actionSteps ?? na.steps);
+      if (isPlainObject(rawSteps)) rawSteps = [rawSteps];
+      if (Array.isArray(rawSteps)) {
+        na.actionSteps = rawSteps.map(normalizeActionStepItem);
+      }
+      return na;
+    });
+  }
+
+  const parsedComponents = parseJsonIfString(next.componentBindings);
+  if (Array.isArray(parsedComponents)) {
+    next.componentBindings = parsedComponents.map((comp) => {
+      if (!isPlainObject(comp)) return comp;
+      const nc = stripNullishFields(comp);
+      const rawComp = pickNonEmptyString(nc.component, nc.componentType, nc.type);
+      if (rawComp) {
+        const lower = rawComp.toLowerCase();
+        nc.component = COMPONENT_TYPE_ALIASES[lower] ?? lower;
+      }
+      const parsedProps = parseJsonIfString(nc.propMappings ?? nc.props);
+      if (isPlainObject(parsedProps)) {
+        nc.propMappings = parsedProps;
+      }
+      return nc;
+    });
+  }
+
+  return next;
+}
+
+export const upsertWebPageSectionBaseSchema = z.object({
+  webPageNodeId: z
+    .string()
+    .describe("Existing WebPage node ID (e.g. 'page-...'), not a handle ID"),
+  sectionId: z.string().optional().describe("Existing sectionId to update, or omit to add section"),
+  name: z.string().describe("Section title, e.g. 'Hero', 'Login Form', 'Orders Table', 'App Sidebar'"),
+  description: z.string().optional(),
+  uiPrompt: z.string().optional(),
+  renderMode: z.enum(["server", "client"]).optional(),
+  loadStrategy: z.enum(["eager", "dynamic", "dynamic-no-ssr"]).optional(),
+  stateObjects: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        name: z.string(),
+        type: z.string().default("string"),
+        isArray: z.boolean().optional(),
+        defaultValue: z
+          .union([
+            z.string(),
+            z.number(),
+            z.boolean(),
+            z.null(),
+            z.array(z.unknown()),
+            z.record(z.string(), z.unknown()),
+          ])
+          .optional(),
+        description: z.string().optional(),
+        storeId: z.string().optional().describe("Existing Zustand StateStoreNode ID"),
+        storeNodeId: z.string().optional(),
+        storeName: z.string().optional(),
+        fieldId: z.string().optional().describe("Existing field ID inside the StateStoreNode"),
+        storeFieldId: z.string().optional(),
+        customTypeId: z.string().optional().describe("TypesNode item ID or type-entity-<entityId>"),
+        customTypeGroupId: z.string().optional(),
+        renderConfig: z.record(z.string(), z.any()).optional(),
+      }),
+    )
+    .optional(),
+  actions: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        name: z.string().describe("Action name, e.g. 'handleLogin', 'loadOrders', 'sendChatMessage'"),
+        event: z
+          .string()
+          .default("click")
+          .describe("Trigger: 'click', 'submit', 'change', 'onMount', 'unmount', 'interval', 'effect', 'sse', 'websocket', 'webrtc'"),
+        scope: z.enum(["section", "item"]).optional(),
+        description: z.string().optional(),
+        navigationType: z.enum(["link", "router"]).optional(),
+        targetRoute: z.string().optional(),
+        targetPageId: z.string().optional(),
+        actionSteps: z
+          .array(
+            z
+              .object({
+                id: z.string().optional(),
+                order: z.number().optional(),
+                type: z
+                  .enum([
+                    "api_call",
+                    "auth",
+                    "state_mutation",
+                    "navigation",
+                    "notification",
+                    "reset_form",
+                    "update_query_params",
+                    "transform",
+                    "browser_storage",
+                    "storage_put",
+                    "condition",
+                  ])
+                  .describe("Declarative WebPageNode action step type (no custom_code)"),
+                name: z.string().optional(),
+                description: z.string().optional(),
+                serviceNodeId: z.string().optional(),
+                endpointId: z.string().optional(),
+                method: z.string().optional(),
+                route: z.string().optional(),
+                requestBindings: z
+                  .array(
+                    z.object({
+                      id: z.string().optional(),
+                      slot: z.enum(["header", "path_param", "query_param", "body"]),
+                      targetField: z.string(),
+                      source: z.object({ kind: z.string() }).passthrough(),
+                    }),
+                  )
+                  .optional(),
+                stateTargetKind: z.enum(["local", "store"]).optional(),
+                stateStoreNodeId: z.string().optional(),
+                stateKey: z.string().optional(),
+                stateUpdateType: z.string().optional(),
+                stateValueSource: z.object({ kind: z.string() }).passthrough().optional(),
+                navType: z.enum(["route", "page"]).optional(),
+                targetRoute: z.string().optional(),
+                targetPageId: z.string().optional(),
+                navCondition: z.enum(["direct", "on_success", "on_error"]).optional(),
+                notifyType: z.enum(["toast", "alert"]).optional(),
+                notifyMessage: z.string().optional(),
+                notifyLevel: z.enum(["success", "error", "info", "warning"]).optional(),
+                authOperation: z
+                  .enum([
+                    "signOut",
+                    "signInEmail",
+                    "signUpEmail",
+                    "signInSocial",
+                    "setActiveOrg",
+                    "leaveOrg",
+                    "getSession",
+                  ])
+                  .optional(),
+                authProvider: z.string().optional(),
+                storageEngine: z.enum(["localStorage", "sessionStorage"]).optional(),
+                storageOperation: z.enum(["set", "remove", "clear", "toggle", "append"]).optional(),
+                storageKey: z.string().optional(),
+                conditionExpr: z.string().optional(),
+              })
+              .passthrough(),
+          )
+          .optional(),
+      }),
+    )
+    .optional(),
+  componentBindings: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        name: z.string().optional(),
+        label: z.string().optional(),
+        component: z
+          .string()
+          .default("card")
+          .describe(
+            "Shadcn component type: 'badge', 'card', 'button', 'switch', 'checkbox', 'progress', 'input', 'alert', 'avatar', 'skeleton', 'table', 'code', 'text', 'sidebar', 'topbar', 'chat', 'spinner', 'textarea', 'select', 'tabs', 'label'",
+          ),
+        variant: z.string().optional(),
+        stateName: z.string().optional().describe("Matches stateObjects[].name in this section"),
+        actionName: z.string().optional().describe("Matches actions[].name in this section"),
+        description: z.string().optional(),
+        propMappings: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("Component props (e.g. sidebarTitle, sidebarStaticItems/sidebarGroups with itemType:'action' + actionName + actionId, topbarTitle, topbarStaticItems, showAuthButtons)"),
+      }),
+    )
+    .optional(),
+});
+
+export type UpsertWebPageSectionInput = z.infer<typeof upsertWebPageSectionBaseSchema>;

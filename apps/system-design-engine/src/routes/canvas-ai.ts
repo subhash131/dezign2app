@@ -121,15 +121,24 @@ function inspectToolOutcome(msg: unknown): { isError: boolean; error?: string } 
       : typeof parsedObj?.error === "string"
         ? parsedObj.error
         : undefined;
-  const fallbackLine = raw
+  const lines = raw
     .split("\n")
     .map((l) => l.trim())
-    .find(Boolean)
-    ?.replace(/^Error:\s*/i, "");
+    .filter(Boolean);
+  const firstLine = lines[0]?.replace(/^Error:\s*/i, "");
+  const schemaDetails = raw.includes("Received tool input did not match expected schema")
+    ? lines
+        .filter((l) => l.startsWith("✖") || l.startsWith("→"))
+        .slice(0, 4)
+        .join(" ")
+    : "";
+  const fallbackLine = schemaDetails
+    ? `${firstLine} (${schemaDetails})`
+    : firstLine;
   const cleanError = (jsonMsg || fallbackLine || "Tool execution failed")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 180);
+    .slice(0, 240);
 
   return { isError: true, error: cleanError };
 }

@@ -66,12 +66,20 @@ function summarizeToolFailure(msg: BaseMessage): string {
   } catch {
     // Not JSON
   }
-  const firstLine = raw
+  const lines = raw
     .split("\n")
     .map((l) => l.trim())
-    .find(Boolean);
-  return firstLine
-    ? `Tool \`${toolName}\` failed: ${firstLine.slice(0, 200)}`
+    .filter(Boolean);
+  const firstLine = lines[0];
+  const schemaDetails = raw.includes("Received tool input did not match expected schema")
+    ? lines
+        .filter((l) => l.startsWith("✖") || l.startsWith("→"))
+        .slice(0, 4)
+        .join(" ")
+    : "";
+  const summaryLine = schemaDetails && firstLine ? `${firstLine} (${schemaDetails})` : firstLine;
+  return summaryLine
+    ? `Tool \`${toolName}\` failed: ${summaryLine.slice(0, 260)}`
     : `Tool \`${toolName}\` returned an error.`;
 }
 

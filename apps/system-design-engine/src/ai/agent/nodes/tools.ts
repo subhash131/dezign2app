@@ -6,7 +6,7 @@ import { allTools } from "../../tools";
 import { getMessageToolCalls } from "../utils";
 
 const UPSERT_SECTION_SCHEMA_HINT =
-  '\nExample valid actionSteps item: { "type": "api_call", "method": "GET", "route": "/health", "serviceNodeId": "<serviceId>", "endpointId": "<endpointId>" }. Valid step types: "api_call", "auth", "state_mutation", "navigation", "notification", "reset_form", "update_query_params", "transform", "browser_storage", "storage_put", "condition".';
+  '\nFix the exact validation issue(s) listed above (✖ ... → at <field>). Example valid payload: { "webPageNodeId": "<pageId>", "name": "Check Health", "actions": [{ "name": "checkHealth", "event": "click", "actionSteps": [{ "type": "api_call", "method": "GET", "route": "/health", "serviceNodeId": "<serviceId>", "endpointId": "<endpointId>" }] }], "componentBindings": [{ "component": "button", "label": "Check Health", "actionName": "checkHealth" }] }.';
 
 export function createToolExecutorNode() {
   const toolNode = new ToolNode(allTools);
