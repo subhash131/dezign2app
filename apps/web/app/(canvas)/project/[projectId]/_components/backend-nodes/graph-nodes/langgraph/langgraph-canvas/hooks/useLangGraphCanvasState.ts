@@ -695,6 +695,50 @@ export function useLangGraphCanvasState({
     handleRemoveMiddlewareRefForAgent,
   } = useAgentResourceConnections({ nodes, edges, setEdges, setNodes });
 
+  const handleExternalNodeDataSync = useCallback(
+    (nextData: BackendNode["data"]) => {
+      const nextNodes = buildInitialNodes(nextData);
+      const nextEdges = buildInitialEdges(nextData, nextNodes);
+      const nextInputChannels: LangGraphInputChannel[] =
+        nextData.inputChannels && nextData.inputChannels.length > 0
+          ? nextData.inputChannels.map((ch, idx) => ({
+              ...ch,
+              id:
+                ch.id ||
+                `input_${idx}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            }))
+          : [...DEFAULT_LANGGRAPH_INPUT_CHANNELS];
+      const nextStateChannels: LangGraphStateChannel[] =
+        nextData.stateChannels && nextData.stateChannels.length > 0
+          ? [...nextData.stateChannels]
+          : [...DEFAULT_LANGGRAPH_STATE_CHANNELS];
+      const nextCustomReducers: LangGraphCustomReducer[] = [
+        ...(nextData.customReducers || []),
+      ];
+      const nextMemoryConfig: LangGraphMemoryConfig = {
+        ...DEFAULT_LANGGRAPH_MEMORY_CONFIG,
+        ...(nextData.memoryConfig || {}),
+      };
+
+      setNodes(nextNodes);
+      setEdges(nextEdges);
+      setInputChannels(nextInputChannels);
+      setStateChannels(nextStateChannels);
+      setCustomReducers(nextCustomReducers);
+      setMemoryConfig(nextMemoryConfig);
+
+      return {
+        nodes: nextNodes,
+        edges: nextEdges,
+        inputChannels: nextInputChannels,
+        stateChannels: nextStateChannels,
+        customReducers: nextCustomReducers,
+        memoryConfig: nextMemoryConfig,
+      };
+    },
+    [],
+  );
+
   // ── Persistence & Auto-Save ──
   const { saveStatus, handleSave } = useCanvasPersistence({
     node,
@@ -706,6 +750,7 @@ export function useLangGraphCanvasState({
     stateChannels,
     customReducers,
     memoryConfig,
+    onExternalSync: handleExternalNodeDataSync,
   });
 
   // ── Delete selected step ──

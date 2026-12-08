@@ -206,7 +206,7 @@ export function InspectorSidebar({
       const startWidth = effectiveWidth;
 
       const onMouseMove = (mouseMoveEvent: MouseEvent) => {
-        const deltaX = startX - mouseMoveEvent.clientX;
+        const deltaX = mouseMoveEvent.clientX - startX;
         const minW = Math.max(340, Math.round(window.innerWidth * 0.18));
         const maxW = Math.round(window.innerWidth * 0.70);
         const nextWidth = Math.max(minW, Math.min(maxW, startWidth + deltaX));
@@ -287,7 +287,7 @@ export function InspectorSidebar({
     <div
       data-inspector="true"
       style={{ width: `${effectiveWidth}px`, maxWidth: "70vw" }}
-      className={`inspector-sidebar relative shrink-0 h-full flex flex-col nokey ${
+      className={`inspector-sidebar relative shrink-0 h-full flex flex-col nokey z-30 ${
         isResizing ? "select-none" : ""
       }`}
       onKeyDown={(e) => {
@@ -303,20 +303,20 @@ export function InspectorSidebar({
         }
       }}
     >
-      {/* Resize handle — sits on the very left edge of the outer shell */}
+      {/* Resize handle — sits on the very right edge of the outer shell */}
       <div
-        className={`absolute left-0 top-0 bottom-0 w-2 cursor-col-resize hover:bg-primary/40 transition-colors z-30 ${
+        className={`absolute right-0 top-0 bottom-0 w-2 cursor-col-resize hover:bg-primary/40 transition-colors z-30 ${
           isResizing ? "bg-primary" : "bg-transparent"
         }`}
         onMouseDown={startResizing}
         title="Drag left/right to resize inspector"
       />
 
-      {/* Close button — anchored to the left of the resize handle, bleeds outside overflow-hidden */}
+      {/* Close button — anchored to the right of the resize handle, bleeds outside overflow-hidden */}
       {onClose && (
         <button
           type="button"
-          className="absolute top-3.5 -left-3.5 w-7 h-7 rounded-full bg-card hover:bg-destructive/15 text-muted-foreground hover:text-destructive border border-border shadow-md flex items-center justify-center transition-all cursor-pointer z-50 hover:scale-110 active:scale-95"
+          className="absolute top-3.5 -right-3.5 w-7 h-7 rounded-full bg-card hover:bg-destructive/15 text-muted-foreground hover:text-destructive border border-border shadow-md flex items-center justify-center transition-all cursor-pointer z-50 hover:scale-110 active:scale-95"
           onClick={onClose}
           onMouseDown={(e) => e.stopPropagation()}
           title="Close sidebar (Esc)"
@@ -328,7 +328,7 @@ export function InspectorSidebar({
 
       {/* Inner content — overflow-hidden for scroll containment */}
       <div
-        className="border-l border-border bg-card flex flex-col h-full min-h-0 overflow-hidden w-full"
+        className="border-r border-border bg-card flex flex-col h-full min-h-0 overflow-hidden w-full"
         onWheel={(e) => e.stopPropagation()}
       >
 
