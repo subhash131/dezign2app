@@ -99,6 +99,15 @@ function hasMessageToolCalls(state: typeof GraphAnnotation.State): boolean {
 
 export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   if (hasMessageToolCalls(state)) return "tools";
+  if (
+    (state.directCanvasEdit || state.planMode === false) &&
+    (state.verifyRetries ?? 0) > 0 &&
+    state.verificationResult &&
+    !state.verificationResult.passed &&
+    state.verificationResult.canRetry
+  ) {
+    return "verifyAgent";
+  }
   if (state.directCanvasEdit || state.planMode === false) return "__end__";
 
   const status = state.implementationPlan?.status;
@@ -161,7 +170,9 @@ export const afterTools = (state: typeof GraphAnnotation.State) => {
 
   if (state.activeBuilder === "backendBuilder") {
     const createdServices = latestTools.includes("upsert_service");
-    const createdEndpoints = latestTools.includes("upsert_service_endpoint");
+    const createdEndpoints =
+      latestTools.includes("upsert_service_endpoint") ||
+      latestTools.includes("upsert_endpoint_pipeline_steps");
     const createdRefs =
       latestTools.includes("upsert_db_ref") ||
       latestTools.includes("upsert_redis_cache_ref");
@@ -176,7 +187,9 @@ export const afterTools = (state: typeof GraphAnnotation.State) => {
   }
 
   if (state.activeBuilder === "clientStateBuilder") {
-    const populatedSections = latestTools.includes("upsert_web_page_section");
+    const populatedSections =
+      latestTools.includes("upsert_web_page_section") ||
+      latestTools.includes("add_web_page_action");
     if ((state.clientStateToolTurns ?? 0) < 2 && !populatedSections) {
       return "clientStateBuilder";
     }

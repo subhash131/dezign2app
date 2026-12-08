@@ -1,5 +1,6 @@
 import { BackendNode, BackendEdge, Endpoint, Parameter } from "@workspace/canvas/types";
 import { AvailableSource, StepSource, StepBinding, PipelineStepDraft } from "../types";
+import { getEndpointSourceFieldError } from "@/lib/utils/pipelineValidation";
 
 export function stepSourceToAccessor(
   source: StepSource,
@@ -181,33 +182,20 @@ export function checkEndpointHasThreadId(
 ): boolean {
   if (!endpoint) return true;
 
-  if (threadIdSource) {
+  if (threadIdSource?.trim()) {
     const src = accessorToStepSource(threadIdSource, availableSources);
-    if (src.kind === "req_params" && src.field) {
-      const exists = (endpoint.pathParams || []).some((p: Parameter) => p.name === src.field);
-      if (exists) return true;
+    if (
+      src.kind === "auth" ||
+      src.kind === "env" ||
+      src.kind === "inline" ||
+      src.kind === "step_output"
+    ) {
+      return true;
     }
-    if (src.kind === "req_body" && src.field) {
-      const exists = (endpoint.requestBody?.fields || []).some(
-        (f: Parameter) => f.name === src.field,
-      );
-      if (exists) return true;
-    }
-    if (src.kind === "req_query" && src.field) {
-      const exists = (endpoint.queryParams || []).some(
-        (q: Parameter) => q.name === src.field,
-      );
-      if (exists) return true;
-    }
-    if (src.kind === "req_headers" && src.field) {
-      const exists = (endpoint.headers || []).some(
-        (h: Parameter) => h.name === src.field,
-      );
-      if (exists) return true;
-    }
+    return getEndpointSourceFieldError(src, endpoint, { allowWholeBody: false }) === null;
   }
 
-  // Fallback: check for canonical thread_id field names across all contract sections
+  // Fallback when no source is explicitly configured: check canonical thread_id field names
   const bodyFields = endpoint.requestBody?.fields || [];
   const hasInBody = bodyFields.some(
     (f: Parameter) =>

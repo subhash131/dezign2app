@@ -6,6 +6,12 @@ import type {
 } from "@workspace/types";
 import { enrichEndpointPipelineSteps } from "../tools/pipelineStepConfig";
 import { enrichActionSteps } from "../tools/frontendStepConfig";
+import {
+  normalizeUpsertEndpointPipelineStepsInput,
+  normalizeUpsertServiceEndpointInput,
+  sanitizeEndpointDataForConvex,
+} from "../tools/pipeline-steps/inputNormalization";
+import { convexUpsertEndpoint } from "../utils";
 
 const mockNodes: NodeLike[] = [
   {
@@ -231,5 +237,165 @@ describe("Frontend frontendStepConfig (enrichActionSteps)", () => {
     expect(thenSteps[0]?.notifyLevel).toBe("info");
     expect(thenSteps[1]?.navType).toBe("page");
     expect(thenSteps[1]?.targetPageId).toBe("page-dash");
+  });
+});
+
+describe("PipelineStep input normalization (PipelineStepEditor schema alignment)", () => {
+  it("infers missing pipelineSteps[].type from step fields and normalizes aliases/stringified JSON", () => {
+    const normalized = normalizeUpsertServiceEndpointInput({
+      serviceId: "svc-1",
+      method: "post",
+      path: "/conversations/ai",
+      pipelineSteps: JSON.stringify([
+        {
+          name: "Invoke AI",
+          langgraphTargetNodeId: "lg-1",
+          langgraphAction: "invoke",
+        },
+        {
+          name: "Flag",
+          stepType: "Variable",
+          variableOperation: "mutate",
+        },
+        {
+          name: "Loop Items",
+          kind: "forEach",
+          loopCollectionSource: { kind: "req_body", field: "items" },
+          loopItemVar: "item",
+          loopBody: [{ name: "Done", statusCode: 201 }],
+        },
+        {
+          name: "Return Response",
+          statusCode: 200,
+        },
+      ]),
+    }) as {
+      serviceNodeId: string;
+      method: string;
+      route: string;
+      pipelineSteps: Array<Record<string, unknown>>;
+    };
+
+    expect(normalized.serviceNodeId).toBe("svc-1");
+    expect(normalized.method).toBe("POST");
+    expect(normalized.route).toBe("/conversations/ai");
+
+    expect(normalized.pipelineSteps[0]?.type).toBe("langgraph_invoke");
+    expect(normalized.pipelineSteps[0]?.langGraphTargetNodeId).toBe("lg-1");
+    expect(normalized.pipelineSteps[0]?.langGraphAction).toBe("invoke");
+
+    expect(normalized.pipelineSteps[1]?.type).toBe("variable");
+    expect(normalized.pipelineSteps[1]?.variableOperation).toBe("assign");
+
+    expect(normalized.pipelineSteps[2]?.type).toBe("loop");
+    expect(normalized.pipelineSteps[2]?.loopSource).toEqual({ kind: "req_body", field: "items" });
+    expect(normalized.pipelineSteps[2]?.iteratorVariable).toBe("item");
+    expect((normalized.pipelineSteps[2]?.loopBody as Array<Record<string, unknown>>)[0]?.type).toBe(
+      "return_response",
+    );
+
+    expect(normalized.pipelineSteps[3]?.type).toBe("return_response");
+  });
+
+  it("normalizes upsert_endpoint_pipeline_steps input with steps alias and infers types", () => {
+    const normalized = normalizeUpsertEndpointPipelineStepsInput({
+      nodeId: "svc-1",
+      method: "get",
+      url: "/conversations/history",
+      steps: [
+        { name: "Verify", authVerifyMode: "better_auth_session" },
+        { name: "Load", tableNodeId: "ent-1", operationId: "findAllConversations" },
+        { name: "Respond", statusCode: 200 },
+      ],
+    }) as {
+      serviceNodeId: string;
+      method: string;
+      route: string;
+      pipelineSteps: Array<Record<string, unknown>>;
+    };
+
+    expect(normalized.serviceNodeId).toBe("svc-1");
+    expect(normalized.method).toBe("GET");
+    expect(normalized.route).toBe("/conversations/history");
+    expect(normalized.pipelineSteps.map((s) => s.type)).toEqual([
+      "auth_verify",
+      "db_operation",
+      "return_response",
+    ]);
+  });
+
+  it("strips unknown pipelineStep keys for Convex and retries/formats opaque Convex Server Error descriptively", async () => {
+    const sanitized = sanitizeEndpointDataForConvex({
+      id: "ep-1",
+      name: "/conversations/ai",
+      type: "POST",
+      pipelineSteps: [
+        {
+          id: "step-1",
+          name: "Invoke AI",
+          type: "langgraph_invoke",
+          strayLlmKey: "should-be-stripped",
+          langGraphMessagesConfig: {
+            mode: "single",
+            userMessageSource: "body.message",
+            operation: "append",
+            extraNested: true,
+          },
+          inputBindings: [
+            {
+              argName: "prompt",
+              source: { kind: "body", field: "message", extraSourceKey: 123 },
+            },
+          ],
+        },
+      ],
+    });
+
+    const sanitizedStep = (sanitized.pipelineSteps as Array<Record<string, unknown>>)[0]!;
+    expect(sanitizedStep).not.toHaveProperty("strayLlmKey");
+    expect(sanitizedStep.langGraphMessagesConfig).toEqual({
+      mode: "single",
+      userMessageSource: "body.message",
+      operation: "append",
+    });
+    expect(sanitizedStep.inputBindings).toEqual([
+      { argName: "prompt", source: { kind: "req_body", field: "message" } },
+    ]);
+
+    // 1. Retries once without legacy-unsupported fields if remote Convex throws opaque Server Error
+    const calls: Array<Record<string, unknown>> = [];
+    const retryMockConvex = {
+      mutation: async (_fn: unknown, args: { data: Record<string, unknown> }) => {
+        calls.push(args.data);
+        if (calls.length === 1) {
+          throw new Error("[Request ID: aaaca7bcae04f4d5] Server Error");
+        }
+        return null;
+      },
+    } as unknown as Parameters<typeof convexUpsertEndpoint>[0];
+
+    await convexUpsertEndpoint(retryMockConvex, "proj_1", "svc_1", "ep_1", sanitized);
+    expect(calls).toHaveLength(2);
+    const retryStep = (calls[1]!.pipelineSteps as Array<Record<string, unknown>>)[0]!;
+    expect(retryStep.langGraphMessagesConfig).toEqual({
+      mode: "single",
+      userMessageSource: "body.message",
+    });
+
+    // 2. When it still fails, surfaces schema diagnostics + endpoint context instead of bare Server Error
+    const failMockConvex = {
+      mutation: async () => {
+        throw new Error("[Request ID: b3d060763a844b4e] Server Error");
+      },
+    } as unknown as Parameters<typeof convexUpsertEndpoint>[0];
+
+    await expect(
+      convexUpsertEndpoint(failMockConvex, "proj_1", "svc_1", "ep_1", {
+        id: "ep_1",
+        name: "/conversations/ai",
+        type: "POST",
+        pipelineSteps: [{ id: "s1", name: "Bad", type: "invalid_type" }],
+      }),
+    ).rejects.toThrow(/Convex upsertBackendEndpoint failed.*route=POST \/conversations\/ai.*Schema validation mismatch/);
   });
 });

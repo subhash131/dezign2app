@@ -70,9 +70,15 @@ export function configureStorageStep(
 
 export function configureVariableStep(step: PipelineStepLike): PipelineStepLike {
   const variableOperation =
-    step.variableOperation === "mutate" ? "mutate" : "declare";
+    step.variableOperation === "assign" || step.variableOperation === "mutate"
+      ? "assign"
+      : "declare";
   const declarationKind =
-    step.declarationKind === "const" ? "const" : "let";
+    step.declarationKind === "const"
+      ? "const"
+      : step.declarationKind === "reassign"
+        ? "reassign"
+        : "let";
   const outputVariable =
     step.outputVariable?.trim() || toVarName(step.name || "myVar") || "myVar";
 

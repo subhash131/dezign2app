@@ -27,6 +27,78 @@ interface UseCanvasPersistenceProps {
   stateChannels: LangGraphStateChannel[];
   customReducers?: LangGraphCustomReducer[];
   memoryConfig: LangGraphMemoryConfig;
+  onExternalSync?: (nextData: BackendNode["data"]) => {
+    nodes: LangGraphCanvasNode[];
+    edges: LangGraphCanvasEdge[];
+    inputChannels: LangGraphInputChannel[];
+    stateChannels: LangGraphStateChannel[];
+    customReducers: LangGraphCustomReducer[];
+    memoryConfig: LangGraphMemoryConfig;
+  };
+}
+
+export function normalizeLangGraphStudioData(
+  data: BackendNode["data"],
+): BackendNode["data"] {
+  return ensureLangGraphDataReachability({
+    ...data,
+    graphSteps: data.graphSteps || [],
+    graphEdges: data.graphEdges || [],
+    inputChannels:
+      data.inputChannels && data.inputChannels.length > 0
+        ? data.inputChannels
+        : [...DEFAULT_LANGGRAPH_INPUT_CHANNELS],
+    stateChannels:
+      data.stateChannels && data.stateChannels.length > 0
+        ? data.stateChannels
+        : [...DEFAULT_LANGGRAPH_STATE_CHANNELS],
+    customReducers: data.customReducers || [],
+    memoryConfig: {
+      ...DEFAULT_LANGGRAPH_MEMORY_CONFIG,
+      ...(data.memoryConfig || {}),
+    },
+    customLlmNodes: data.customLlmNodes || [],
+    customLlmRefNodes: data.customLlmRefNodes || [],
+    customToolRefNodes: data.customToolRefNodes || [],
+    customMiddlewareRefNodes: data.customMiddlewareRefNodes || [],
+    customMemoryRefNodes: data.customMemoryRefNodes || [],
+    customAgentRefNodes: data.customAgentRefNodes || [],
+    toolDefinitions: data.toolDefinitions || [],
+    middlewareDefinitions: data.middlewareDefinitions || [],
+    memoryDefinitions: data.memoryDefinitions || [],
+    agentDefinitions: data.agentDefinitions || [],
+  });
+}
+
+export function getLangGraphStudioDataSignature(
+  data: BackendNode["data"],
+): string {
+  const normalized = normalizeLangGraphStudioData(data);
+  return JSON.stringify({
+    label: normalized.label ?? "",
+    description: normalized.description ?? "",
+    graphSteps: normalized.graphSteps ?? [],
+    graphEdges: normalized.graphEdges ?? [],
+    inputChannels: normalized.inputChannels ?? [],
+    stateChannels: normalized.stateChannels ?? [],
+    customReducers: normalized.customReducers ?? [],
+    memoryConfig: normalized.memoryConfig ?? {},
+    outputChannels: normalized.outputChannels ?? [],
+    customLlmNodes: normalized.customLlmNodes ?? [],
+    customLlmRefNodes: normalized.customLlmRefNodes ?? [],
+    customToolRefNodes: normalized.customToolRefNodes ?? [],
+    customMiddlewareRefNodes: normalized.customMiddlewareRefNodes ?? [],
+    customMemoryRefNodes: normalized.customMemoryRefNodes ?? [],
+    customAgentRefNodes: normalized.customAgentRefNodes ?? [],
+    customTransformerNodes: normalized.customTransformerNodes ?? [],
+    customTransformerRefNodes: normalized.customTransformerRefNodes ?? [],
+    customTypesNodes: normalized.customTypesNodes ?? [],
+    customTypesRefNodes: normalized.customTypesRefNodes ?? [],
+    toolDefinitions: normalized.toolDefinitions ?? [],
+    middlewareDefinitions: normalized.middlewareDefinitions ?? [],
+    memoryDefinitions: normalized.memoryDefinitions ?? [],
+    agentDefinitions: normalized.agentDefinitions ?? [],
+  });
 }
 
 export function useCanvasPersistence({
@@ -39,6 +111,7 @@ export function useCanvasPersistence({
   stateChannels,
   customReducers,
   memoryConfig,
+  onExternalSync,
 }: UseCanvasPersistenceProps) {
   const data = node.data;
 
@@ -59,43 +132,57 @@ export function useCanvasPersistence({
     "idle",
   );
   const isFirstRenderRef = useRef(true);
+  const isExternalSyncingRef = useRef(false);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedJsonRef = useRef<string>(
-    JSON.stringify(
-      ensureLangGraphDataReachability({
-        ...data,
-        graphSteps: data.graphSteps || [],
-        graphEdges: data.graphEdges || [],
-        inputChannels:
-          data.inputChannels && data.inputChannels.length > 0
-            ? data.inputChannels
-            : [...DEFAULT_LANGGRAPH_INPUT_CHANNELS],
-        stateChannels:
-          data.stateChannels && data.stateChannels.length > 0
-            ? data.stateChannels
-            : [...DEFAULT_LANGGRAPH_STATE_CHANNELS],
-        customReducers: data.customReducers || [],
-        memoryConfig: {
-          ...DEFAULT_LANGGRAPH_MEMORY_CONFIG,
-          ...(data.memoryConfig || {}),
-        },
-        customLlmNodes: data.customLlmNodes || [],
-        customLlmRefNodes: data.customLlmRefNodes || [],
-        customToolRefNodes: data.customToolRefNodes || [],
-        customMiddlewareRefNodes: data.customMiddlewareRefNodes || [],
-        customMemoryRefNodes: data.customMemoryRefNodes || [],
-        customAgentRefNodes: data.customAgentRefNodes || [],
-        toolDefinitions: data.toolDefinitions || [],
-        middlewareDefinitions: data.middlewareDefinitions || [],
-        memoryDefinitions: data.memoryDefinitions || [],
-        agentDefinitions: data.agentDefinitions || [],
-      }),
-    ),
+    JSON.stringify(normalizeLangGraphStudioData(data)),
   );
+  const lastSyncedSignatureRef = useRef<string>(
+    getLangGraphStudioDataSignature(data),
+  );
+  const onExternalSyncRef = useRef(onExternalSync);
+  onExternalSyncRef.current = onExternalSync;
+
+  // ── Re-hydrate local studio state when Convex/AI updates node.data externally ──
+  useEffect(() => {
+    const incomingSignature = getLangGraphStudioDataSignature(data);
+    if (incomingSignature === lastSyncedSignatureRef.current) {
+      return;
+    }
+
+    lastSyncedSignatureRef.current = incomingSignature;
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+
+    if (onExternalSyncRef.current) {
+      isExternalSyncingRef.current = true;
+      const synced = onExternalSyncRef.current(data);
+      lastSavedJsonRef.current = JSON.stringify(
+        buildGraphDataUtil({
+          nodes: synced.nodes,
+          edges: synced.edges,
+          inputChannels: synced.inputChannels,
+          stateChannels: synced.stateChannels,
+          customReducers: synced.customReducers,
+          memoryConfig: synced.memoryConfig,
+          data,
+        }),
+      );
+      setSaveStatus("idle");
+    }
+  }, [data]);
 
   // ── Auto-save with 400ms debounce ──
   useEffect(() => {
     if (isFirstRenderRef.current) {
       isFirstRenderRef.current = false;
+      return;
+    }
+
+    if (isExternalSyncingRef.current) {
+      isExternalSyncingRef.current = false;
       return;
     }
 
@@ -108,13 +195,24 @@ export function useCanvasPersistence({
 
     setSaveStatus("saving");
 
-    const timer = setTimeout(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      lastSyncedSignatureRef.current =
+        getLangGraphStudioDataSignature(currentData);
       updateNode(node.id, { data: currentData });
       lastSavedJsonRef.current = currentJson;
       setSaveStatus("saved");
     }, 400);
 
-    return () => clearTimeout(timer);
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
   }, [
     nodes,
     edges,
@@ -136,6 +234,8 @@ export function useCanvasPersistence({
       const currentData = buildGraphDataRef.current();
       const currentJson = JSON.stringify(currentData);
       if (currentJson !== lastSavedJsonRef.current) {
+        lastSyncedSignatureRef.current =
+          getLangGraphStudioDataSignature(currentData);
         updateNode(node.id, { data: currentData });
         lastSavedJsonRef.current = currentJson;
       }
@@ -144,7 +244,13 @@ export function useCanvasPersistence({
 
   // ── Manual Save & Close ──
   const handleSave = () => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
     const currentData = buildGraphData();
+    lastSyncedSignatureRef.current =
+      getLangGraphStudioDataSignature(currentData);
     updateNode(node.id, {
       data: currentData,
     });

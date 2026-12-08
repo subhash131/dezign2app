@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useCallback, useMemo, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useReactFlow } from "@xyflow/react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Id, Doc } from "@workspace/backend/_generated/dataModel";
@@ -26,6 +26,7 @@ import {
   ChatSessionStreamState,
   completeChatSessionStream,
   failChatSessionStream,
+  finalizePendingToolMarkers,
   mergeSessionMessages,
   startChatSessionStream,
   stopChatSessionStream,
@@ -86,6 +87,7 @@ export function useCanvasAiAssistant({
   activeSessionKeyRef.current = currentSessionKey;
 
   const router = useRouter();
+  const pathname = usePathname();
   const backendNodes = useBackendCanvasStore((state) => state.nodes);
   const backendEdges = useBackendCanvasStore((state) => state.edges);
   const backendEndpoints = useBackendCanvasStore((state) => state.endpoints);
@@ -587,12 +589,10 @@ export function useCanvasAiAssistant({
         }
 
         // Finalize any leftover running markers if the stream ended before tool_result
-        if (assistantContent.includes("*⏳ Tool running: ")) {
-          assistantContent = assistantContent.replace(
-            /\*⏳ Tool running: `([^`]+)`\*/g,
-            "*🔧 Tool used: `$1`*",
-          );
-        }
+        assistantContent = finalizePendingToolMarkers(
+          assistantContent,
+          "Tool execution did not complete before the stream ended",
+        );
 
         if (isActiveRequest()) {
           updateSession(sessionKey, (prev) => ({
@@ -621,9 +621,10 @@ export function useCanvasAiAssistant({
         }
 
         if (langGraphStudioNodeIdToOpen && isActiveRequest()) {
-          router.push(
-            `/project/${projectId}/langgraph/${langGraphStudioNodeIdToOpen}`,
-          );
+          const targetPath = `/project/${projectId}/langgraph/${langGraphStudioNodeIdToOpen}`;
+          if (pathname !== targetPath) {
+            router.push(targetPath);
+          }
         }
       } catch (error) {
         if (
@@ -678,6 +679,7 @@ export function useCanvasAiAssistant({
       reactFlow,
       setView,
       router,
+      pathname,
       setInputForSession,
       updateSession,
       migrateSessionKey,

@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
 import { GRAPH_TOOL_NAMES, serializeBackendCanvasForAI } from "../serializeCanvasForAI";
 import {
+  failChatSessionStream,
+  startChatSessionStream,
+  stopChatSessionStream,
+} from "../chatSessionState";
+import {
   buildDiscoveryDraftFromRequirements,
   buildDiscoveryTemplate,
   CONFIRMED_DESIGN_SPEC_MARKER,
@@ -1305,5 +1310,30 @@ describe("designDocUtils fixed BetterAuth schema protection", () => {
         ],
       },
     ]);
+  });
+
+  it("finalizes pending running tool markers as failed when failChatSessionStream or stopChatSessionStream runs", () => {
+    const initial = startChatSessionStream(undefined, {
+      userMessage: "add a check health button",
+      baselineConvexCount: 0,
+    });
+    const withRunningTool = {
+      ...initial,
+      streamingMessage: {
+        ...initial.streamingMessage!,
+        content: "*⏳ Tool running: `upsert_web_page_section`*Page Section: Health Check Button\n",
+      },
+    };
+
+    const failed = failChatSessionStream(withRunningTool, "Sorry, error occurred");
+    expect(failed.isLoading).toBe(false);
+    expect(failed.transientMessages[0]?.content).toContain("*❌ Tool failed: `upsert_web_page_section`*");
+    expect(failed.transientMessages[0]?.content).not.toContain("*⏳ Tool running:");
+    expect(failed.transientMessages[1]?.content).toBe("Sorry, error occurred");
+
+    const stopped = stopChatSessionStream(withRunningTool);
+    expect(stopped.isLoading).toBe(false);
+    expect(stopped.transientMessages[0]?.content).toContain("*❌ Tool failed: `upsert_web_page_section`*");
+    expect(stopped.transientMessages[0]?.content).not.toContain("*⏳ Tool running:");
   });
 });

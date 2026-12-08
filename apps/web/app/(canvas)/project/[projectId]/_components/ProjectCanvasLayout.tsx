@@ -50,6 +50,7 @@ export function ProjectCanvasLayout({
   const setPaletteOpen = useSidebarStore((s) => s.setPaletteOpen);
   const aiPanelOpen = useSidebarStore((s) => s.aiPanelOpen);
   const setAiPanelOpen = useSidebarStore((s) => s.setAiPanelOpen);
+  const aiPanelWidth = useSidebarStore((s) => s.aiPanelWidth);
   const setTerminalOpen = useSidebarStore((s) => s.setTerminalOpen);
   const topBannerHeight = useSidebarStore((s) => s.topBannerHeight);
 
@@ -59,6 +60,8 @@ export function ProjectCanvasLayout({
   const setProjectFolderModalOpen = useSidebarStore(
     (s) => s.setProjectFolderModalOpen
   );
+  const langGraphToolsOpen = useSidebarStore((s) => s.langGraphToolsOpen);
+  const langGraphToolsWidth = useSidebarStore((s) => s.langGraphToolsWidth);
   const langGraphInspectorOpen = useSidebarStore(
     (s) => s.langGraphInspectorOpen
   );
@@ -180,7 +183,7 @@ export function ProjectCanvasLayout({
             style={{ height: `${56 + topBannerHeight}px` }}
           />
           <div className="flex-1 min-h-0 w-full flex overflow-hidden relative pointer-events-none">
-            {/* Left: ConfigSidebar spacer (when open) or Node Palette Sidebar in GraphView, or spacer matching ToolsSidebar (w-60 = 240px) in LangGraph */}
+            {/* Left: ConfigSidebar spacer (when open) or Node Palette Sidebar in GraphView, or spacer matching InspectorSidebar / ToolsSidebar in LangGraph */}
             {!isLangGraph ? (
               isConfigSidebarOpen ? (
                 <div
@@ -194,9 +197,19 @@ export function ProjectCanvasLayout({
                   onToggle={() => setPaletteOpen(!paletteOpen)}
                 />
               )
-            ) : (
-              <div className="w-60 shrink-0 pointer-events-none" />
-            )}
+            ) : langGraphInspectorOpen ? (
+              <div
+                style={{
+                  width: `${getEffectiveLangGraphInspectorWidth(langGraphInspectorWidth)}px`,
+                }}
+                className="shrink-0 pointer-events-none"
+              />
+            ) : langGraphToolsOpen ? (
+              <div
+                style={{ width: `${langGraphToolsWidth}px` }}
+                className="shrink-0 pointer-events-none"
+              />
+            ) : null}
 
             {/* Center Column: Transparent canvas area + Terminal docked at bottom */}
             <div className="flex-1 min-w-0 h-full pointer-events-none overflow-hidden relative flex flex-col">
@@ -209,7 +222,7 @@ export function ProjectCanvasLayout({
               />
             </div>
 
-            {/* Right: AI Assistant Sidebar in GraphView, or spacer matching InspectorSidebar in LangGraph */}
+            {/* Right: AI Assistant Sidebar in GraphView, or spacer matching AiPanel in LangGraph */}
             {!isLangGraph ? (
               <AiPanel
                 projectId={projectId}
@@ -218,11 +231,9 @@ export function ProjectCanvasLayout({
                 setView={handleAiSetView}
               />
             ) : (
-              langGraphInspectorOpen && (
+              aiPanelOpen && (
                 <div
-                  style={{
-                    width: `${getEffectiveLangGraphInspectorWidth(langGraphInspectorWidth)}px`,
-                  }}
+                  style={{ width: `${aiPanelWidth}px` }}
                   className="shrink-0 pointer-events-none"
                 />
               )

@@ -41,6 +41,11 @@ import {
   analyzeDirectComponentConflictWithAI,
   buildComponentConflictClarificationPrompt,
 } from "../componentClarification";
+import {
+  analyzeErrorFixRequest,
+  buildErrorFixClarificationPrompt,
+  buildErrorFixExecutionDirective,
+} from "../errorFixClarification";
 
 const FRONTEND_AUTH_INITIAL_FOCUS =
   "Focus THIS pass strictly on **Frontend & Auth Step A (Auth, Payments, Email, WebApp, WebPages)**: call `configure_auth`, `upsert_payments_node` (if billing needed), `upsert_email_node` (REQUIRED if magic link, email verification, email OTP, org invitations, or any email service is used), and `design_web_app_and_pages` to create the Next.js v16 `webApp` (`WebAppNode`) and all `webPage` routes (including zone layouts where needed). Do NOT create backend Services, `state_store`s, or page sections yet.";
@@ -61,7 +66,7 @@ const BACKEND_REFS_FOCUS =
   "Focus THIS pass strictly on **Clusters 2–5 Step C (DB / Cache Refs & Wiring)**: Using the SchemaView `entity` IDs and Service `endpointId`s already on the canvas, call `upsert_db_ref` (with `wireToService`) for EVERY domain entity table used by your endpoints, plus `upsert_redis_cache_ref` and `upsert_transformer` where needed. If all endpoints and refs are already created, reply briefly without tool calls.";
 
 const DIRECT_CANVAS_EDIT_FOCUS =
-  "Focus strictly on executing the user's targeted canvas edit request immediately using the modern canvas tools (`upsert_web_page`, `upsert_web_page_section`, `upsert_service`, `upsert_service_endpoint`, `upsert_database_and_entity`, `upsert_db_ref`, `upsert_redis_instance_and_schema`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). ALWAYS inspect `Current Canvas State` first and REUSE existing nodes, `endpointId`s, and `sectionId`s instead of creating duplicates: if a matching Service endpoint (e.g. `POST /conversations`) already exists, do NOT call `upsert_service` or `upsert_service_endpoint` to create a duplicate — wire to the existing endpoint instead; if the WebPage already has a section (`secId`), pass that `sectionId` to add/update the action in place. When adding a new endpoint via `upsert_service_endpoint` while an `AuthNode` (`auth`) already exists on the canvas, set `requireAuth: true` (and `auth_verify` step as needed) unless the user explicitly requested a public/unauthenticated endpoint. When the user asks to add an action on a WebPage to invoke/call a backend capability or endpoint, ensure the WebPage section has the action with an `api_call` step (`upsert_web_page_section`) AND ensure a single edge connects `webPage` (`events-<actionId>`) -> `service` (`endpoint-in-<endpointId>`) via `connect_graph_nodes`. When adding a new `webPage`, NEVER default it to `private` ignoring auth protection: respect the user's chosen visibility (`public` vs `private`) and access control (`private`, `role-gated`, `org-gated`, `payment-gated`), and ensure `AuthNode`, `auth -> webApp`, and protected zones are configured before adding protected pages (leave unrelated existing nodes untouched).";
+  "Focus strictly on executing the user's targeted canvas edit request immediately using the modern canvas tools (`add_web_page_action`, `upsert_web_page`, `upsert_web_page_section`, `upsert_service`, `upsert_service_endpoint`, `upsert_endpoint_pipeline_steps`, `upsert_database_and_entity`, `upsert_db_ref`, `upsert_redis_instance_and_schema`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). ALWAYS inspect `Current Canvas State` first and REUSE existing nodes, `endpointId`s, and `sectionId`s instead of creating duplicates: if a matching Service endpoint (e.g. `POST /conversations`) already exists, do NOT call `upsert_service` or `upsert_service_endpoint` to create a duplicate — wire to the existing endpoint instead (or use `upsert_endpoint_pipeline_steps` / `upsert_service_endpoint` with that exact `endpointId` when fixing/updating `pipelineSteps[]` or contract fields on that existing endpoint). When fixing `DETECTED PIPELINE / STEP ERRORS` (e.g. missing `thread_id`, missing `requestBodyFields`/`pathParams`/`queryParams`/`headers`, or unmapped `db_operation` / `langgraph_invoke` mappings): preserve all existing contract fields (`body=[...]`, `params=[...]`, `query=[...]`, `headers=[...]`) alongside any newly added fields, and preserve all existing `pipeline=[...]` steps when calling `upsert_service_endpoint` or `upsert_endpoint_pipeline_steps`. Remember the WebPage data model: a `webPage` holds **component sections** (`sections[]`, e.g. `\"Main Content\"` `[secId: \"...\"]`), and ALL UI state (`stateObjects[]`), actions (`actions[]`), and UI components (`componentBindings[]`) live **inside a section**. When the user asks to add a single button, control, or action on an existing WebPage to call a backend endpoint, prefer the flat `add_web_page_action` tool (`webPageNodeId`, `sectionId`, `actionName`, `event`, `buttonLabel`, `method`, `route`, `serviceNodeId`, `endpointId`) — it preserves the existing section, adds both the action and bound button, and auto-wires `webPage` (`events-<actionId>`) -> `service` (`endpoint-in-<endpointId>`). Use `upsert_web_page_section` when creating complex multi-state/multi-step sections (`stateObjects[]`, `sidebar`, `chat`). Never use `patch_node_data` to overwrite `webPage` `sections` when adding actions. When adding a new endpoint via `upsert_service_endpoint` while an `AuthNode` (`auth`) already exists on the canvas, set `requireAuth: true` (and `auth_verify` step as needed) unless the user explicitly requested a public/unauthenticated endpoint. When adding a new `webPage`, NEVER default it to `private` ignoring auth protection: respect the user's chosen visibility (`public` vs `private`) and access control (`private`, `role-gated`, `org-gated`, `payment-gated`), and ensure `AuthNode`, `auth -> webApp`, and protected zones are configured before adding protected pages (leave unrelated existing nodes untouched).";
 
 function detectBetterAuthConfigFromSpecs(
   requirements: RequirementsState | undefined,
@@ -381,11 +386,38 @@ export function createCanvasBuilderNodes(
 
     let focusDirective = state.directCanvasEdit ? DIRECT_CANVAS_EDIT_FOCUS : undefined;
     if (state.directCanvasEdit) {
-      const webPageAnalysis = await analyzeWebPageAdditionConversationWithAI(
+      const errorFixAnalysis = analyzeErrorFixRequest(
         state.messages,
         liveCanvasContext,
-        semanticMatcherLlm,
       );
+      if (errorFixAnalysis.status === "needs_clarification") {
+        const clarificationPrompt = new SystemMessage(
+          buildErrorFixClarificationPrompt({
+            errors: errorFixAnalysis.errors,
+            ambiguousErrors: errorFixAnalysis.ambiguousErrors,
+          }),
+        );
+        const response = await invokeTextOnlyLLM(
+          llm,
+          [clarificationPrompt, ...sliceCurrentTurnMessages(state.messages, 6)],
+          config,
+        );
+        return {
+          messages: [response],
+          activeBuilder: "canvasAgent",
+        };
+      }
+
+      if (errorFixAnalysis.status === "ready_to_fix") {
+        focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}${buildErrorFixExecutionDirective(
+          errorFixAnalysis,
+        )}`;
+      } else {
+        const webPageAnalysis = await analyzeWebPageAdditionConversationWithAI(
+          state.messages,
+          liveCanvasContext,
+          semanticMatcherLlm,
+        );
       if (
         webPageAnalysis.status === "needs_webapp_selection" ||
         webPageAnalysis.status === "existing_page_conflict" ||
@@ -514,6 +546,7 @@ export function createCanvasBuilderNodes(
           }
         }
         }
+      }
       }
     }
 

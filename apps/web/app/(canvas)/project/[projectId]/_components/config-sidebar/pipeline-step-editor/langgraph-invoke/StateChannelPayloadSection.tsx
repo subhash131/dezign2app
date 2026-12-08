@@ -1,9 +1,11 @@
 "use client";
 
 import React from "react";
-import { Layers, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, Layers, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Endpoint } from "@workspace/canvas/types";
 import { Button } from "@workspace/ui/components/button";
 import { Label } from "@workspace/ui/components/label";
+import { getEndpointSourceFieldError } from "@/lib/utils/pipelineValidation";
 import { BindingSourceEditor } from "../BindingSourceEditor";
 import { LocalInput } from "../BufferedInput";
 import { AvailableSource, StepBinding } from "../types";
@@ -24,6 +26,7 @@ export interface StateChannelPayloadSectionProps {
   hasMemory: boolean;
   availableSources: AvailableSource[];
   serviceNodeId?: string;
+  endpoint?: Endpoint;
   getBindingForChannel: (chOrKey: { key: string; stateChannelKey?: string } | string) => StepBinding;
   onBindingChange: (channelKey: string, updated: StepBinding) => void;
   onRemoveMapping: (channelKey: string) => void;
@@ -43,6 +46,7 @@ export const StateChannelPayloadSection: React.FC<StateChannelPayloadSectionProp
   hasMemory,
   availableSources,
   serviceNodeId,
+  endpoint,
   getBindingForChannel,
   onBindingChange,
   onRemoveMapping,
@@ -92,11 +96,16 @@ export const StateChannelPayloadSection: React.FC<StateChannelPayloadSectionProp
 
         {mappedDeclaredChannels.map((ch, idx) => {
           const binding = getBindingForChannel(ch);
+          const sourceError = endpoint
+            ? getEndpointSourceFieldError(binding.source, endpoint)
+            : null;
 
           return (
             <div
               key={`mapped-ch-${ch.key}-${idx}`}
-              className="grid grid-cols-[140px_auto_1fr_auto] gap-2 items-center text-xs bg-background/50 p-1.5 rounded-lg border border-border/40"
+              className={`grid grid-cols-[140px_auto_1fr_auto] gap-2 items-start text-xs bg-background/50 p-1.5 rounded-lg border ${
+                sourceError ? "border-destructive/50" : "border-border/40"
+              }`}
             >
               <div className="flex flex-col min-w-0">
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -130,14 +139,20 @@ export const StateChannelPayloadSection: React.FC<StateChannelPayloadSectionProp
                   </span>
                 )}
               </div>
-              <span className="text-[10px] text-muted-foreground/50 px-0.5 select-none">←</span>
-              <div className="min-w-0">
+              <span className="text-[10px] text-muted-foreground/50 px-0.5 pt-1.5 select-none">←</span>
+              <div className="min-w-0 flex flex-col gap-1">
                 <BindingSourceEditor
                   binding={binding}
                   availableSources={availableSources}
                   serviceNodeId={serviceNodeId}
                   onChange={(updated) => onBindingChange(ch.key, updated)}
                 />
+                {sourceError && (
+                  <span className="flex items-center gap-1 text-[10px] text-destructive font-medium">
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    <span>{sourceError}</span>
+                  </span>
+                )}
               </div>
               <div className="flex justify-end">
                 <Button
@@ -157,12 +172,17 @@ export const StateChannelPayloadSection: React.FC<StateChannelPayloadSectionProp
         {/* Any custom mappings not in declared channels */}
         {customKeys.map((k) => {
           const binding = getBindingForChannel(k);
+          const sourceError = endpoint
+            ? getEndpointSourceFieldError(binding.source, endpoint)
+            : null;
           return (
             <div
               key={`custom-${k}`}
-              className="grid grid-cols-[140px_auto_1fr_auto] gap-2 items-center text-xs bg-background/50 p-1.5 rounded-lg border border-border/40"
+              className={`grid grid-cols-[140px_auto_1fr_auto] gap-2 items-start text-xs bg-background/50 p-1.5 rounded-lg border ${
+                sourceError ? "border-destructive/50" : "border-border/40"
+              }`}
             >
-              <div className="flex items-center gap-1.5 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0 pt-1">
                 <span className="font-mono font-bold text-primary text-[11px] truncate bg-primary/10 px-1.5 py-0.5 rounded border border-primary/20">
                   {k}
                 </span>
@@ -170,14 +190,20 @@ export const StateChannelPayloadSection: React.FC<StateChannelPayloadSectionProp
                   (custom)
                 </span>
               </div>
-              <span className="text-[10px] text-muted-foreground/50 px-0.5 select-none">←</span>
-              <div className="min-w-0">
+              <span className="text-[10px] text-muted-foreground/50 px-0.5 pt-1.5 select-none">←</span>
+              <div className="min-w-0 flex flex-col gap-1">
                 <BindingSourceEditor
                   binding={binding}
                   availableSources={availableSources}
                   serviceNodeId={serviceNodeId}
                   onChange={(updated) => onBindingChange(k, updated)}
                 />
+                {sourceError && (
+                  <span className="flex items-center gap-1 text-[10px] text-destructive font-medium">
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    <span>{sourceError}</span>
+                  </span>
+                )}
               </div>
               <div className="flex justify-end">
                 <Button

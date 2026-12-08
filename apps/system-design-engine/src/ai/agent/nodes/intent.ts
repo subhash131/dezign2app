@@ -20,6 +20,12 @@ import {
   isWebPageClarificationFollowUp,
 } from "../webpageClarification";
 import { isComponentClarificationFollowUp } from "../componentClarification";
+import {
+  isCanvasErrorFixRequest,
+  isErrorFixClarificationFollowUp,
+} from "../errorFixClarification";
+
+export { isCanvasErrorFixRequest };
 
 async function persistPendingRequirements(
   state: typeof GraphAnnotation.State,
@@ -171,6 +177,13 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     if (state.planMode === false) {
       const isDirectCommand =
         isDirectCanvasComponentEditRequest(userText, !isCanvasEmpty) ||
+        isCanvasErrorFixRequest(
+          userText,
+          prevAiText,
+          state.canvasStateContext ?? "",
+          !isCanvasEmpty,
+        ) ||
+        isErrorFixClarificationFollowUp(userText, prevAiText) ||
         isAddWebPageRequest(userText) ||
         isAddZoneLayoutRequest(userText) ||
         isWebPageClarificationFollowUp(userText, prevAiText) ||
@@ -188,7 +201,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
           )
           .join("\n\n");
         const directPrompt = new SystemMessage(
-          `Plan Mode is OFF (Direct Command Mode). Decide if the user's latest message asks to create, build, add, edit, delete, or wire anything on the canvas ("EDIT_SYSTEM") or is purely a question/discussion ("CHAT").\nReturn ONLY JSON: { "intent": "EDIT_SYSTEM" | "CHAT" }\n\nConversation:\n${conversationContext}`,
+          `Plan Mode is OFF (Direct Command Mode). Decide if the user's latest message asks to create, build, add, edit, fix, resolve, map, delete, or wire anything on the canvas ("EDIT_SYSTEM") or is purely a question/discussion ("CHAT"). Requests like "can you fix it?" or "fix the error" are "EDIT_SYSTEM".\nReturn ONLY JSON: { "intent": "EDIT_SYSTEM" | "CHAT" }\n\nConversation:\n${conversationContext}`,
         );
         const response = await invokeTextOnlyLLM(llm, [directPrompt], config);
         try {
@@ -238,11 +251,22 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       userText,
       prevAiText,
     );
+    const isErrorFixReply = isErrorFixClarificationFollowUp(
+      userText,
+      prevAiText,
+    );
     const isAddWebPageEdit =
       (isAddWebPageRequest(userText) || isAddZoneLayoutRequest(userText)) &&
       (existing.status === "confirmed" || isCanvasEmpty || hasPriorAssistantTurns);
     const matchesDirectEditPattern =
       isDirectCanvasComponentEditRequest(userText, !isCanvasEmpty) ||
+      isCanvasErrorFixRequest(
+        userText,
+        prevAiText,
+        state.canvasStateContext ?? "",
+        !isCanvasEmpty,
+      ) ||
+      isErrorFixReply ||
       isAddWebPageEdit ||
       isWebPageClarificationReply ||
       isComponentConflictReply;
@@ -250,6 +274,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       isConfirmedDesignSpecSubmission ||
       isStageExecutionCommand ||
       (!matchesDirectEditPattern &&
+        !isErrorFixReply &&
         !isWebPageClarificationReply &&
         !isComponentConflictReply &&
         /^(approve|approved|looks good|lgtm|proceed|go ahead|yes|ok|okay|start build|build it)\b/i.test(

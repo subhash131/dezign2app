@@ -74,5 +74,20 @@ describe("sidebarStore - 70vw max width for config sidebar and inspector", () =>
       store.setLangGraphInspectorWidth(seventyVw + 300);
       expect(useSidebarStore.getState().langGraphInspectorWidth).toBe(seventyVw);
     });
+
+    it("toggles langGraphToolsOpen and clamps langGraphToolsWidth", () => {
+      const store = useSidebarStore.getState();
+      store.setLangGraphToolsOpen(true);
+      expect(useSidebarStore.getState().langGraphToolsOpen).toBe(true);
+
+      store.toggleLangGraphTools();
+      expect(useSidebarStore.getState().langGraphToolsOpen).toBe(false);
+
+      store.setLangGraphToolsWidth(100);
+      expect(useSidebarStore.getState().langGraphToolsWidth).toBe(170);
+
+      store.setLangGraphToolsWidth(500);
+      expect(useSidebarStore.getState().langGraphToolsWidth).toBe(380);
+    });
   });
 });

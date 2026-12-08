@@ -21,6 +21,7 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
+import { isPlainObject, pickNonEmptyString, stripNullishFields } from "./gateway-and-auth/helpers";
 
 export interface EnsureLangGraphSchemaParams {
   convex: Parameters<typeof fetchCanvasElements>[0];
@@ -310,6 +311,67 @@ const langGraphOutputChannelInputSchema = z.object({
   targetStateChannel: z.string().optional(),
 });
 
+const upsertLangGraphAgentBaseSchema = z.object({
+  nodeId: z.string().optional(),
+  label: z.string().default("AI Agent"),
+  description: z.string().optional(),
+  provider: z.string().optional().describe("e.g. 'groq', 'openai', 'anthropic', 'google'"),
+  model: z.string().optional(),
+  systemPrompt: z.string().optional(),
+  checkpointer: z.string().optional().describe("'postgres' (default) | 'redis' | 'memory'"),
+  checkpointerNodeId: z.string().optional(),
+  autoProvisionCheckpointerTables: z.boolean().optional(),
+  recursionLimit: z.number().optional(),
+  stepTimeoutMs: z.number().optional(),
+  stateChannels: z.array(langGraphStateChannelInputSchema).optional(),
+  inputChannels: z.array(langGraphInputChannelInputSchema).optional(),
+  outputChannels: z.array(langGraphOutputChannelInputSchema).optional(),
+  graphSteps: z.array(langGraphStepInputSchema).optional(),
+  graphEdges: z.array(langGraphEdgeInputSchema).optional(),
+  customReducers: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        name: z.string(),
+        code: z.string(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
+  customLlmNodes: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        label: z.string(),
+        provider: z.string(),
+        model: z.string(),
+        temperature: z.number().optional(),
+        maxTokens: z.number().optional(),
+      }),
+    )
+    .optional(),
+  toolDefinitions: z.array(z.record(z.unknown())).optional(),
+  middlewareDefinitions: z.array(z.record(z.unknown())).optional(),
+  memoryDefinitions: z.array(z.record(z.unknown())).optional(),
+  agentDefinitions: z.array(z.record(z.unknown())).optional(),
+  wireToService: z
+    .object({
+      serviceNodeId: z.string(),
+      endpointId: z.string(),
+    })
+    .optional(),
+});
+
+function normalizeUpsertLangGraphAgentInput(raw: unknown): unknown {
+  if (!isPlainObject(raw)) return raw;
+  const next = stripNullishFields(raw);
+  const label = pickNonEmptyString(next.label, next.name, next.agentName, next.title);
+  if (label) {
+    next.label = label;
+  }
+  return next;
+}
+
 export const upsertLangGraphAgentTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
@@ -449,56 +511,10 @@ export const upsertLangGraphAgentTool = tool(
     name: "upsert_langgraph_agent",
     description:
       "Create or update a LangGraph AI Agent node (`stateChannels`, `inputChannels`, `outputChannels`, multi-step `graphSteps`, `graphEdges` including conditional/router branches, `toolDefinitions`, `middlewareDefinitions`, LLM provider/model, memory checkpointer; auto-provisions canonical SchemaView checkpointer tables for `postgres`/`redis`) and optionally wire `langgraph-out` -> a Service endpoint (`langgraph_invoke` pipeline step).",
-    schema: z.object({
-      nodeId: z.string().optional(),
-      label: z.string(),
-      description: z.string().optional(),
-      provider: z.string().optional().describe("e.g. 'groq', 'openai', 'anthropic', 'google'"),
-      model: z.string().optional(),
-      systemPrompt: z.string().optional(),
-      checkpointer: z.string().optional().describe("'postgres' (default) | 'redis' | 'memory'"),
-      checkpointerNodeId: z.string().optional(),
-      autoProvisionCheckpointerTables: z.boolean().optional(),
-      recursionLimit: z.number().optional(),
-      stepTimeoutMs: z.number().optional(),
-      stateChannels: z.array(langGraphStateChannelInputSchema).optional(),
-      inputChannels: z.array(langGraphInputChannelInputSchema).optional(),
-      outputChannels: z.array(langGraphOutputChannelInputSchema).optional(),
-      graphSteps: z.array(langGraphStepInputSchema).optional(),
-      graphEdges: z.array(langGraphEdgeInputSchema).optional(),
-      customReducers: z
-        .array(
-          z.object({
-            id: z.string().optional(),
-            name: z.string(),
-            code: z.string(),
-            description: z.string().optional(),
-          }),
-        )
-        .optional(),
-      customLlmNodes: z
-        .array(
-          z.object({
-            id: z.string().optional(),
-            label: z.string(),
-            provider: z.string(),
-            model: z.string(),
-            temperature: z.number().optional(),
-            maxTokens: z.number().optional(),
-          }),
-        )
-        .optional(),
-      toolDefinitions: z.array(z.record(z.unknown())).optional(),
-      middlewareDefinitions: z.array(z.record(z.unknown())).optional(),
-      memoryDefinitions: z.array(z.record(z.unknown())).optional(),
-      agentDefinitions: z.array(z.record(z.unknown())).optional(),
-      wireToService: z
-        .object({
-          serviceNodeId: z.string(),
-          endpointId: z.string(),
-        })
-        .optional(),
-    }),
+    schema: z.preprocess(
+      normalizeUpsertLangGraphAgentInput,
+      upsertLangGraphAgentBaseSchema,
+    ),
   },
 );
 

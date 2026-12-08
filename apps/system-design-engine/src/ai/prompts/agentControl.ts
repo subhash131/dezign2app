@@ -35,7 +35,7 @@ export function buildIntentIdentifierPrompt(params: {
       ? `Requirements are already confirmed, and no architecture design plan exists yet.
 Do NOT automatically return CREATE_SYSTEM unless the user EXPLICITLY asks to generate, propose, create, or move to the architecture design plan / design specification from the confirmed specs.
 - If the user says something is missing in req/specs/requirements, or asks to add, update, change, or include an app-level feature/page/capability in requirements or specs, set "intent": "EDIT_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable".
-- If the user asks to directly build, add, edit, remove, or connect specific components/features on an existing canvas (e.g. "build a simple ai agent", "add a simple server", "add an endpoint", "add a database", "add a webpage"), or is replying to an assistant clarification question (e.g. "public", "private", access control), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
+- If the user asks to directly build, add, edit, fix, resolve, map, remove, or connect specific components/features/errors on an existing canvas (e.g. "build a simple ai agent", "add a simple server", "add an endpoint", "can you fix it?", "fix the mapping"), or is replying to an assistant clarification question (e.g. "public", "private", access control), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
 - If the user is asking a question, discussing tradeoffs, or asking for an explanation (not requesting a Design Spec or canvas edit), set "intent": "CHAT", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
 - ONLY set "intent": "CREATE_SYSTEM", "affectsRequirements": false when the user explicitly requests generating/proposing the architecture design plan or starting a full-system design spec.`
       : !hasPriorAssistantTurns
@@ -60,7 +60,7 @@ If the user asks to execute the current build stage (Schema, Nodes, or Wiring) b
   return `Analyze the user's latest message in the context of the recent conversation and determine the intent.
 Available Intents:
 - CREATE_SYSTEM: The user wants to build a new system architecture from scratch.
-- EDIT_SYSTEM: The user wants to modify the existing system (add/edit/delete/connect nodes, webApp zones, pages, layouts, auth, state stores, services, endpoints, DBs, Kafka, external APIs, or LangGraph agents).
+- EDIT_SYSTEM: The user wants to modify the existing system (add/edit/fix/map/delete/connect nodes, pipeline steps, endpoint schemas, webApp zones, pages, layouts, auth, state stores, services, endpoints, DBs, Kafka, external APIs, or LangGraph agents).
 - CHAT: The user is ONLY asking a pure question or making a trivial comment that does NOT involve any canvas change whatsoever.
 
 Also determine "affectsRequirements": true only if the message introduces a NEW app-level capability,
@@ -101,7 +101,7 @@ export function buildChatAssistantPrompt(
   },
 ): string {
   const canvasBlock =
-    formatLiveCanvasBlock(canvasStateContext, "Live Canvas State", 1500) ||
+    formatLiveCanvasBlock(canvasStateContext, "Live Canvas State", 12000) ||
     "\n\nLive Canvas State: Canvas is empty.";
   const reqBlock =
     requirements && requirements.functional.length > 0
@@ -115,7 +115,7 @@ Briefly acknowledge the user's request and ask whether they want you to:
 1. **Edit the existing Specs / Design Plan** first, or
 2. **Apply changes directly** on the live canvas without changing Specs/Plan.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${canvasBlock}`;
   }
-  return `You are a helpful, concise system architecture assistant. Answer the user's question directly based on the requirements and live canvas state below, and offer clear next steps if relevant.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${canvasBlock}`;
+  return `You are a helpful, concise system architecture assistant. Answer the user's question directly based on the requirements and Live Canvas State below. When the user asks about errors, warnings, or unmapped fields, inspect \`DETECTED PIPELINE / STEP ERRORS\`, \`stepErrors=[...]\`, and \`unmappedDbSteps=[...]\` in Live Canvas State directly (never ask them to paste logs or code that is already shown in Live Canvas State), and offer clear next steps if relevant.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${canvasBlock}`;
 }
 
 export function getStageClosingInstruction(planStatus: ImplementationPlanState["status"]): string {
@@ -158,7 +158,7 @@ export function buildReflectionPrompt(params: {
     return `Verify the live Canvas State against the user's latest direct edit request (do NOT rebuild unrelated parts of any prior plan and do NOT ask for confirmation).
 If the requested component(s) and their sub-configs are complete — for example:
 - if the user asked to add a server/service for an action like creating a conversation, verify BOTH the \`service\` node (\`upsert_service\`) AND its endpoint(s) (\`upsert_service_endpoint\`) exist;
-- if the user asked to add an action on a page to invoke/call a service endpoint (or connect a page to an endpoint), verify BOTH the \`webPage\` section action with its \`api_call\` step (\`upsert_web_page_section\`, reusing the existing \`secId\` and existing \`endpointId\` — never duplicating an existing \`service\` endpoint or \`webPage\`) AND ONE edge in \`EXISTING CONNECTIONS\` connecting \`webPage\` (\`events-<actId>\`) to \`service\` (\`endpoint-in-<epId>\`) (\`connect_graph_nodes\`) exist —
+- if the user asked to add a button/control or action on a page to invoke/call a service endpoint (or connect a page to an endpoint), verify BOTH that the \`webPage\` component section contains the action with its \`api_call\` step (and \`componentBindings[]\` such as a \`button\` bound to \`actionName\` when a UI control was requested) via \`add_web_page_action\` or \`upsert_web_page_section\` (reusing the existing \`secId\` and existing \`endpointId\` — never duplicating an existing \`service\` endpoint or \`webPage\`) AND that ONE edge in \`EXISTING CONNECTIONS\` connects \`webPage\` (\`events-<actId>\`) to \`service\` (\`endpoint-in-<epId>\`) (\`connect_graph_nodes\`) —
 - if the user asked to add a new \`webPage\`, verify its \`accessType\` (\`public\` vs \`private\`/\`role-gated\`/\`org-gated\`/\`payment-gated\`) and \`webApp\` zone handle match what the user confirmed, and when protected, verify an \`auth\` node (\`AuthNode\`) is configured and wired (\`auth-out -> auth-in\`) with any required RBAC/Org/Payments config —
 respond concisely WITHOUT calling tools.
 If a requested action, endpoint, DB ref, or connection from the user's edit request is still missing, call the exact modern tools now.${auditBlock}
@@ -223,7 +223,7 @@ export function buildVerificationPrompt(params: {
   } = params;
 
   const stageExpectation = isDirectCanvasEdit
-    ? "INCREMENTAL / EDIT SCOPE: Verify ONLY that the specific canvas additions/changes requested in the user's latest message (e.g. added server/service, endpoint(s), table, WebPage with confirmed public/private access & auth protection, WebPage action, or edge connecting a WebPage action to a Service endpoint) are accurately reflected in the live Canvas State without regressions. When the user asks to add a WebPage, verify its `accessType` (`public` vs `private`/`role-gated`/`org-gated`/`payment-gated`), zone wiring (`public-in` vs protected zone handle), and (when protected) connected `AuthNode` + RBAC/Org/Payments configuration match the user's confirmed choice. When the user asks to add an action on a page to invoke an endpoint/capability, verify BOTH that the WebPage section contains the action calling that endpoint AND that ONE edge in `EXISTING CONNECTIONS` connects that WebPage action to the Service endpoint. Do NOT fail for missing full-system components, Auth (unless adding a protected page), WebApp (unless adding a page), or unrelated sections of an earlier plan."
+    ? "INCREMENTAL / EDIT SCOPE: Verify ONLY that the specific canvas additions/changes requested in the user's latest message (e.g. added server/service, endpoint(s), table, WebPage with confirmed public/private access & auth protection, WebPage component section with action + UI component binding, or edge connecting a WebPage action to a Service endpoint) are accurately reflected in the live Canvas State without regressions. When the user asks to add a WebPage, verify its `accessType` (`public` vs `private`/`role-gated`/`org-gated`/`payment-gated`), zone wiring (`public-in` vs protected zone handle), and (when protected) connected `AuthNode` + RBAC/Org/Payments configuration match the user's confirmed choice. When the user asks to add a button/UI control or action on a page to invoke an endpoint/capability, verify that the WebPage's component section (`sections[]`) contains the action calling that endpoint, any requested UI control (e.g. `button` in `componentBindings[]` bound to that action), AND ONE edge in `EXISTING CONNECTIONS` connecting that WebPage action (`events-<actId>`) to the Service endpoint (`endpoint-in-<epId>`). Do NOT fail for missing full-system components, Auth (unless adding a protected page), WebApp (unless adding a page), or unrelated sections of an earlier plan."
     : planStatus === "approved"
       ? "STAGE 1 SCOPE ONLY (SchemaView & shared Types): Verify that ALL domain/application entity tables needed for every `[Page ...]`, `[Client ...]`, and `[Webhook ...]` functionality in Confirmed Requirements (not just BetterAuth/Creem/LangGraph tables), plus canonical BetterAuth/Creem tables and LangGraph checkpointer tables (if applicable), Redis schemas, and shared Types nodes exist in SchemaView with columns, FK relations, and explicit indexes. Fail if only auth/billing tables were created (or only LangGraph checkpointer tables) when the app has domain features. Do NOT fail for GraphView nodes (WebApp, WebPages, Auth, Services, Edges) yet."
       : planStatus === "schema_approved"

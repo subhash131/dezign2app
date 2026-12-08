@@ -171,6 +171,8 @@ export const safePipelineStepSchema = z.object({
     })
     .optional(),
   transformerNodeId: z.string().optional(),
+  transformerRefNodeId: z.string().optional(),
+  transformerName: z.string().optional(),
   inputBindings: z.array(pipelineStepInputBindingSchema).optional(),
   outputVariable: z.string().optional(),
   declarationKind: z.enum(["const", "let", "reassign"]).optional(),
@@ -272,6 +274,7 @@ export const safePipelineStepSchema = z.object({
       systemMessageSource: z.string().optional(),
       aiMessageSource: z.string().optional(),
       bulkMessagesSource: z.string().optional(),
+      operation: z.enum(["append", "overwrite"]).optional(),
     })
     .optional(),
 
@@ -289,6 +292,7 @@ export const safePipelineStepSchema = z.object({
   // email_send fields (kept in sync with packages/canvas/schemas/shared.ts)
   emailNodeId: z.string().optional(),
   emailTemplateId: z.string().optional(),
+  emailTemplateName: z.string().optional(),
   emailMode: z.enum(["send", "batch", "reply"]).optional(),
 
   // payments_operation fields (kept in sync with packages/canvas/schemas/shared.ts)

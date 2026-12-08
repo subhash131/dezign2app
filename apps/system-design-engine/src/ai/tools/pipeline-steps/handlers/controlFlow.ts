@@ -80,19 +80,23 @@ export function configureLoopStep(
   priorSteps: readonly PipelineStepLike[],
   legacyIdMap: ReadonlyMap<string, string>,
 ): PipelineStepLike {
-  const loopSource = step.loopCollectionSource as SourceRefLike | undefined;
+  const loopSource = (step.loopSource ?? step.loopCollectionSource) as SourceRefLike | undefined;
+  const iteratorVariable =
+    (step.iteratorVariable as string | undefined)?.trim() ||
+    (step.loopItemVar as string | undefined)?.trim() ||
+    "item";
   return {
     ...step,
     ...(loopSource
       ? {
-          loopCollectionSource: resolveSourceRefStepId(
+          loopSource: resolveSourceRefStepId(
             loopSource,
             priorSteps,
             legacyIdMap,
           ),
         }
       : {}),
-    loopItemVar: (step.loopItemVar as string | undefined)?.trim() || "item",
+    iteratorVariable,
   };
 }
 
