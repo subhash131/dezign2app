@@ -1,4 +1,5 @@
 import { ConvexHttpClient } from "convex/browser";
+import { logger } from "@workspace/logger";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
@@ -90,6 +91,14 @@ export function formatSnapshotCanvasState(
   });
 }
 
+function logConvexMutationBody(op: string, body: Record<string, unknown>): void {
+  try {
+    logger.info(`[convex:${op}] body=${JSON.stringify(body)}`);
+  } catch {
+    logger.info(`[convex:${op}] body=<unserializable>`);
+  }
+}
+
 export async function convexUpsertNode(
   convex: ConvexHttpClient,
   projectId: string,
@@ -99,7 +108,7 @@ export async function convexUpsertNode(
   data: Record<string, unknown>,
   fractionalIndex?: string,
 ) {
-  await convex.mutation(api.canvas.upsertBackendNode, {
+  const body = {
     projectId: projectId as Id<"projects">,
     nodeId,
     type,
@@ -107,7 +116,9 @@ export async function convexUpsertNode(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     data: data as any,
     fractionalIndex: fractionalIndex || nextFractionalIndex(),
-  });
+  };
+  logConvexMutationBody("upsertBackendNode", body);
+  await convex.mutation(api.canvas.upsertBackendNode, body);
 }
 
 export async function convexPatchNodeData(
@@ -116,12 +127,14 @@ export async function convexPatchNodeData(
   nodeId: string,
   dataPatch: Record<string, unknown>,
 ) {
-  await convex.mutation(api.canvas.patchNodeData, {
+  const body = {
     projectId: projectId as Id<"projects">,
     nodeId,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     patch: dataPatch as any,
-  });
+  };
+  logConvexMutationBody("patchNodeData", body);
+  await convex.mutation(api.canvas.patchNodeData, body);
 }
 
 export async function convexRemoveNode(
@@ -154,7 +167,7 @@ export async function convexUpsertEdge(
     edge.label && (!edge.data || edge.data.label === undefined)
       ? { ...(edge.data || {}), label: edge.label }
       : edge.data;
-  await convex.mutation(api.canvas.upsertBackendEdge, {
+  const body = {
     projectId: projectId as Id<"projects">,
     edgeId: edge.edgeId,
     source: edge.source,
@@ -165,7 +178,9 @@ export async function convexUpsertEdge(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     data: mergedData as any,
     fractionalIndex: edge.fractionalIndex || nextFractionalIndex(),
-  });
+  };
+  logConvexMutationBody("upsertBackendEdge", body);
+  await convex.mutation(api.canvas.upsertBackendEdge, body);
 }
 
 export async function convexRemoveEdge(
@@ -186,13 +201,15 @@ export async function convexUpsertEndpoint(
   endpointId: string,
   data: Record<string, unknown>,
 ) {
-  await convex.mutation(api.canvas.upsertBackendEndpoint, {
+  const body = {
     projectId: projectId as Id<"projects">,
     nodeId,
     endpointId,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     data: data as any,
-  });
+  };
+  logConvexMutationBody("upsertBackendEndpoint", body);
+  await convex.mutation(api.canvas.upsertBackendEndpoint, body);
 }
 
 export async function convexUpsertEvent(
@@ -203,14 +220,16 @@ export async function convexUpsertEvent(
   variant: "publish" | "consume",
   data: Record<string, unknown>,
 ) {
-  await convex.mutation(api.canvas.upsertBackendEvent, {
+  const body = {
     projectId: projectId as Id<"projects">,
     nodeId,
     eventId,
     variant,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     data: data as any,
-  });
+  };
+  logConvexMutationBody("upsertBackendEvent", body);
+  await convex.mutation(api.canvas.upsertBackendEvent, body);
 }
 
 export interface ToolCallLogArgs {
@@ -224,6 +243,8 @@ export interface ToolCallLogArgs {
   route?: string;
   method?: string;
   name?: string;
+  actionName?: string;
+  buttonLabel?: string;
   edgeId?: string;
   nodeId?: string;
   endpointId?: string;
@@ -259,8 +280,8 @@ export function formatToolCallLog(
     case "upsert_database_and_entity": {
       const entityNames = Array.isArray(safeArgs.entities)
         ? safeArgs.entities
-            .map((e) => e?.label || e?.tableName)
-            .filter((v): v is string => Boolean(v))
+          .map((e) => e?.label || e?.tableName)
+          .filter((v): v is string => Boolean(v))
         : [];
       const dbTarget =
         safeArgs.databaseLabel ||
@@ -298,6 +319,8 @@ export function formatToolCallLog(
       return `WebApp Zone: ${safeArgs.name || safeArgs.zoneId || safeArgs.label || "Zone"}`;
     case "upsert_web_page":
       return `WebPage: ${safeArgs.label || "Page"}${safeArgs.route ? ` (${safeArgs.route})` : ""}`;
+    case "add_web_page_action":
+      return `Page Action: ${safeArgs.buttonLabel || safeArgs.actionName || safeArgs.name || "Action"}`;
     case "upsert_web_page_section":
       return `Page Section: ${safeArgs.name || safeArgs.label || "Section"}`;
     case "configure_auth":
@@ -340,9 +363,9 @@ export function formatToolCallLog(
     case "upsert_kafka_and_events": {
       const topicNames = Array.isArray(safeArgs.topics)
         ? safeArgs.topics
-            .map((t) => t?.name)
-            .filter((v): v is string => Boolean(v))
-            .join(", ")
+          .map((t) => t?.name)
+          .filter((v): v is string => Boolean(v))
+          .join(", ")
         : "";
       return `Kafka / Events: ${safeArgs.label || topicNames || "Kafka"}`;
     }
@@ -700,12 +723,12 @@ export function formatCanvasState(
       const typesList =
         (data.types as
           | Array<{
-              id: string;
-              name: string;
-              kind?: string;
-              fields?: Array<{ name: string; type?: string }>;
-              enumValues?: string[];
-            }>
+            id: string;
+            name: string;
+            kind?: string;
+            fields?: Array<{ name: string; type?: string }>;
+            enumValues?: string[];
+          }>
           | undefined) || [];
       lines.push(
         `  scope=${data.scope ?? "global"}, types=[${typesList
@@ -730,13 +753,13 @@ export function formatCanvasState(
       const cols =
         (data.columns as
           | Array<{
-              name: string;
-              type: string;
-              isPrimaryKey?: boolean;
-              isUnique?: boolean;
-              isForeignKey?: boolean;
-              references?: { table?: string; column?: string };
-            }>
+            name: string;
+            type: string;
+            isPrimaryKey?: boolean;
+            isUnique?: boolean;
+            isForeignKey?: boolean;
+            references?: { table?: string; column?: string };
+          }>
           | undefined) || [];
       const idxs =
         (data.indexes as
@@ -764,20 +787,20 @@ export function formatCanvasState(
       const ops =
         type === "entity"
           ? getAvailableEntityDbOperations({
-              id: nid,
-              type,
-              position: rawNode.position || { x: 0, y: 0 },
-              data,
-            })
+            id: nid,
+            type,
+            position: rawNode.position || { x: 0, y: 0 },
+            data,
+          })
           : [];
       const opsStr =
         ops.length > 0
           ? `, ops=[${ops
-              .map(
-                (o) =>
-                  `${o.name}(${o.args.map((a) => `${a.name}${a.required ? "" : "?"}`).join(",")})`,
-              )
-              .join(", ")}]`
+            .map(
+              (o) =>
+                `${o.name}(${o.args.map((a) => `${a.name}${a.required ? "" : "?"}`).join(",")})`,
+            )
+            .join(", ")}]`
           : "";
       lines.push(
         `  [SchemaView] dbId=${data.databaseId ?? "none"}, table=${data.tableName ?? label}, dbType=${data.dbType ?? "relational"}, cols=[${colStr}]${idxStr ? `, indexes=[${idxStr}]` : ", indexes=[]"}${opsStr}`,
@@ -788,11 +811,11 @@ export function formatCanvasState(
       );
       const refOps = targetEntity
         ? getAvailableEntityDbOperations({
-            id: targetEntity.nodeId || targetEntity.id || "unknown",
-            type: targetEntity.type,
-            position: targetEntity.position || { x: 0, y: 0 },
-            data: targetEntity.data || {},
-          })
+          id: targetEntity.nodeId || targetEntity.id || "unknown",
+          type: targetEntity.type,
+          position: targetEntity.position || { x: 0, y: 0 },
+          data: targetEntity.data || {},
+        })
         : [];
       const refOpsStr =
         refOps.length > 0

@@ -1,6 +1,7 @@
 import { inspectCanvasGraphTool, patchNodeDataTool, removeGraphElementTool } from "./nodes";
 import { connectGraphNodesTool, deleteEdgeTool } from "./edges";
 import {
+  addWebPageActionTool,
   configureAuthTool,
   designWebAppAndPagesTool,
   manageWebAppZoneTool,
@@ -60,6 +61,7 @@ export const FRONTEND_AND_AUTH_TOOLS = [
   upsertWebAppTool,
   manageWebAppZoneTool,
   upsertWebPageTool,
+  addWebPageActionTool,
   upsertWebPageSectionTool,
   upsertPageRefTool,
   upsertTypesNodeTool,
@@ -78,6 +80,7 @@ export const CLIENT_STATE_TYPES_TOOLS = [
 
 export const FRONTEND_SECTIONS_TOOLS = [
   inspectCanvasGraphTool,
+  addWebPageActionTool,
   upsertWebPageSectionTool,
   upsertPageRefTool,
   upsertStateStoreTool,
@@ -135,6 +138,7 @@ export const allTools = [
   upsertWebAppTool,
   manageWebAppZoneTool,
   upsertWebPageTool,
+  addWebPageActionTool,
   upsertWebPageSectionTool,
   upsertPageRefTool,
   upsertStateStoreTool,

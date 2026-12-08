@@ -10,7 +10,7 @@ function normalizeStepKey(raw: string): string {
     .replace(/_+/g, "_");
 }
 
-function stripNullishFields(
+export function stripNullishFields(
   obj: Record<string, unknown>,
   keepNullKeys: ReadonlySet<string> = new Set(),
 ): Record<string, unknown> {
@@ -39,7 +39,7 @@ function parseJsonIfString(val: unknown): unknown {
   return val;
 }
 
-function pickNonEmptyString(...candidates: unknown[]): string | undefined {
+export function pickNonEmptyString(...candidates: unknown[]): string | undefined {
   for (const c of candidates) {
     if (typeof c === "string" && c.trim()) {
       return c.trim();
@@ -165,11 +165,11 @@ function normalizeFieldSource(raw: unknown): { kind: string; [k: string]: unknow
   if (isPlainObject(raw)) {
     const cleaned = stripNullishFields(raw);
     if (typeof cleaned.kind === "string" && cleaned.kind.trim()) {
-      return cleaned as { kind: string; [k: string]: unknown };
+      return { ...cleaned, kind: cleaned.kind };
     }
     const inferredKind =
       pickNonEmptyString(cleaned.type, cleaned.sourceType, cleaned.source) || "inline";
-    return { kind: inferredKind, ...cleaned };
+    return { ...cleaned, kind: inferredKind };
   }
   return undefined;
 }
@@ -303,7 +303,7 @@ function normalizeActionStepItem(raw: unknown): unknown {
   return next;
 }
 
-const COMPONENT_TYPE_ALIASES: Record<string, string> = {
+export const COMPONENT_TYPE_ALIASES: Record<string, string> = {
   status: "badge",
   pill: "badge",
   tag: "badge",
@@ -464,7 +464,19 @@ export const upsertWebPageSectionBaseSchema = z.object({
         storeFieldId: z.string().optional(),
         customTypeId: z.string().optional().describe("TypesNode item ID or type-entity-<entityId>"),
         customTypeGroupId: z.string().optional(),
-        renderConfig: z.record(z.string(), z.any()).optional(),
+        renderConfig: z
+          .object({
+            enabled: z.boolean().optional(),
+            component: z.string().optional(),
+            variant: z.string().optional(),
+            label: z.string().optional(),
+            prefix: z.string().optional(),
+            suffix: z.string().optional(),
+            fallbackText: z.string().optional(),
+            formatter: z.string().optional(),
+          })
+          .passthrough()
+          .optional(),
       }),
     )
     .optional(),

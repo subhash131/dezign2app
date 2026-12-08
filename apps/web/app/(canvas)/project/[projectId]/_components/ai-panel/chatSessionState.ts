@@ -53,13 +53,31 @@ export function startChatSessionStream(
   };
 }
 
+export function finalizePendingToolMarkers(
+  content: string,
+  failureReason: string,
+): string {
+  if (!content.includes("*⏳ Tool running: ")) return content;
+  const cleanReason = failureReason.replace(/\s+/g, " ").trim().slice(0, 180);
+  return content.replace(
+    /^\*⏳ Tool running: `([^`]+)`\*(.*)$/gm,
+    `*❌ Tool failed: \`$1\`*$2 :: ${cleanReason}`,
+  );
+}
+
 export function stopChatSessionStream(
   prev: ChatSessionStreamState | undefined,
 ): ChatSessionStreamState {
   if (!prev) return createEmptyChatSessionState();
+  const finalizedContent = prev.streamingMessage
+    ? finalizePendingToolMarkers(
+        prev.streamingMessage.content,
+        "Generation stopped before tool completed",
+      )
+    : "";
   const partialStreaming =
-    prev.streamingMessage && prev.streamingMessage.content.trim()
-      ? [{ ...prev.streamingMessage, isStreaming: false }]
+    prev.streamingMessage && finalizedContent.trim()
+      ? [{ ...prev.streamingMessage, content: finalizedContent, isStreaming: false }]
       : [];
   return {
     ...prev,
@@ -76,9 +94,15 @@ export function failChatSessionStream(
   timestamp?: Date,
 ): ChatSessionStreamState {
   const base = prev ?? createEmptyChatSessionState();
+  const finalizedContent = base.streamingMessage
+    ? finalizePendingToolMarkers(
+        base.streamingMessage.content,
+        "Aborted due to error before tool result was received",
+      )
+    : "";
   const partialStreaming =
-    base.streamingMessage && base.streamingMessage.content.trim()
-      ? [{ ...base.streamingMessage, isStreaming: false }]
+    base.streamingMessage && finalizedContent.trim()
+      ? [{ ...base.streamingMessage, content: finalizedContent, isStreaming: false }]
       : [];
   return {
     ...base,

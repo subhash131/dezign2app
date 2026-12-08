@@ -26,6 +26,7 @@ import {
   ChatSessionStreamState,
   completeChatSessionStream,
   failChatSessionStream,
+  finalizePendingToolMarkers,
   mergeSessionMessages,
   startChatSessionStream,
   stopChatSessionStream,
@@ -587,12 +588,10 @@ export function useCanvasAiAssistant({
         }
 
         // Finalize any leftover running markers if the stream ended before tool_result
-        if (assistantContent.includes("*⏳ Tool running: ")) {
-          assistantContent = assistantContent.replace(
-            /\*⏳ Tool running: `([^`]+)`\*/g,
-            "*🔧 Tool used: `$1`*",
-          );
-        }
+        assistantContent = finalizePendingToolMarkers(
+          assistantContent,
+          "Tool execution did not complete before the stream ended",
+        );
 
         if (isActiveRequest()) {
           updateSession(sessionKey, (prev) => ({

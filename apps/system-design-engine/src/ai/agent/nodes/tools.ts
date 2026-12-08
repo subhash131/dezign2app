@@ -1,6 +1,7 @@
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { ToolMessage } from "@langchain/core/messages";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
+import { logger } from "@workspace/logger";
 import { GraphAnnotation } from "../../state";
 import { allTools } from "../../tools";
 import { getMessageToolCalls } from "../utils";
@@ -22,6 +23,9 @@ export function createToolExecutorNode() {
     }
 
     const numCalls = toolCalls.length;
+    logger.info(
+      `[customToolNode] Executing ${numCalls} tool call(s): ${toolCalls.map((c) => `${c.name}(keys=[${Object.keys(c.args || {}).join(",")}])`).join("; ")}`,
+    );
     const result = (await toolNode.invoke(
       { messages: [lastMessage] },
       {
@@ -35,6 +39,16 @@ export function createToolExecutorNode() {
 
     const messages = Array.isArray(result?.messages)
       ? result.messages.map((msg) => {
+          if (msg instanceof ToolMessage) {
+            const contentPreview =
+              typeof msg.content === "string"
+                ? msg.content.replace(/\s+/g, " ").slice(0, 240)
+                : "";
+            const logFn = msg.status === "error" ? logger.error : logger.info;
+            logFn(
+              `[customToolNode] Result name=${msg.name} status=${msg.status ?? "success"} preview="${contentPreview}"`,
+            );
+          }
           if (
             msg instanceof ToolMessage &&
             msg.name === "upsert_web_page_section" &&

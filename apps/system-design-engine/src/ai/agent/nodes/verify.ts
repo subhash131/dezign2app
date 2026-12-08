@@ -14,7 +14,7 @@ import {
   formatSnapshotCanvasState,
   getConvexClient,
 } from "../../utils";
-import { invokeTextOnlyLLM } from "../utils";
+import { getMessageToolCalls, invokeTextOnlyLLM } from "../utils";
 import {
   auditCanvasInvariants,
   filterAuditWarningsForDirectEdit,
@@ -248,7 +248,14 @@ export function createVerifyNode(llm: SupportedChatModel) {
             : "Verification detected remaining gaps between your request and the live canvas.");
 
     if (!passed) {
-      const canRetry = (state.verifyRetries ?? 0) < MAX_VERIFY_RETRIES;
+      const lastMsg = state.messages[state.messages.length - 1];
+      const repairAttemptedTools =
+        lastMsg?.type === "tool" ||
+        (lastMsg?.type === "ai" && getMessageToolCalls(lastMsg).length > 0);
+      const gaveUpWithoutTools =
+        (state.verifyRetries ?? 0) > 0 && !repairAttemptedTools;
+      const canRetry =
+        !gaveUpWithoutTools && (state.verifyRetries ?? 0) < MAX_VERIFY_RETRIES;
       if (canRetry) {
         return {
           messages: [],

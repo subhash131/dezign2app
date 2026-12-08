@@ -1,4 +1,5 @@
 import { Router, type Router as ExpressRouter } from "express";
+import { logger } from "@workspace/logger";
 import { HumanMessage, AIMessage } from "@langchain/core/messages";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
@@ -53,59 +54,101 @@ function parseLlmRequestConfig(raw: unknown): ParsedLlmRequestConfig {
 
   const hasOverrideFields = Boolean(
     provider ||
-      baseURL ||
-      model ||
-      fastModel ||
-      apiKey ||
-      streamUsage !== undefined ||
-      thinkingEnabled !== undefined,
+    baseURL ||
+    model ||
+    fastModel ||
+    apiKey ||
+    streamUsage !== undefined ||
+    thinkingEnabled !== undefined,
   );
 
   return {
     ...(connectionId ? { connectionId } : {}),
     ...(hasOverrideFields
       ? {
-          override: {
-            ...(provider ? { provider } : {}),
-            ...(baseURL ? { baseURL } : {}),
-            ...(model ? { model } : {}),
-            ...(fastModel ? { fastModel } : {}),
-            ...(apiKey ? { apiKey } : {}),
-            ...(streamUsage !== undefined ? { streamUsage } : {}),
-            ...(thinkingEnabled !== undefined ? { thinkingEnabled } : {}),
-          },
-        }
+        override: {
+          ...(provider ? { provider } : {}),
+          ...(baseURL ? { baseURL } : {}),
+          ...(model ? { model } : {}),
+          ...(fastModel ? { fastModel } : {}),
+          ...(apiKey ? { apiKey } : {}),
+          ...(streamUsage !== undefined ? { streamUsage } : {}),
+          ...(thinkingEnabled !== undefined ? { thinkingEnabled } : {}),
+        },
+      }
       : {}),
   };
 }
 
 const NON_MUTATION_TOOL_NAMES = new Set(["inspect_canvas_graph", "deliver_response"]);
 
-function inspectToolOutcome(msg: unknown): { isError: boolean; error?: string } {
-  const rec = (msg && typeof msg === "object" ? msg : {}) as {
-    status?: unknown;
-    content?: unknown;
-  };
+type MessageFieldValue = string | number | boolean | null | undefined | object;
+
+function getMessageProp(obj: object, key: string): MessageFieldValue {
+  const entry = Object.entries(obj).find(([k]) => k === key);
+  return entry ? entry[1] : undefined;
+}
+
+function getMessagePropNested(obj: object, key: string): MessageFieldValue {
+  const direct = getMessageProp(obj, key);
+  if (direct !== undefined) return direct;
+  const kwargs = getMessageProp(obj, "kwargs");
+  if (kwargs && typeof kwargs === "object") {
+    return getMessageProp(kwargs, key);
+  }
+  return undefined;
+}
+
+function extractMessageTextContent(rawMsg: MessageFieldValue): string {
+  if (typeof rawMsg === "string") return rawMsg;
+  if (!rawMsg || typeof rawMsg !== "object") return "";
+  const content = getMessagePropNested(rawMsg, "content");
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (part && typeof part === "object") {
+          const textVal = getMessageProp(part, "text");
+          if (typeof textVal === "string") return textVal;
+        }
+        return "";
+      })
+      .filter(Boolean)
+      .join("");
+  }
+  return "";
+}
+
+function inspectToolOutcome(msg: MessageFieldValue): { isError: boolean; error?: string } {
+  const status = msg && typeof msg === "object" ? getMessagePropNested(msg, "status") : undefined;
+  const contentVal = msg && typeof msg === "object" ? getMessagePropNested(msg, "content") : undefined;
   const raw =
-    typeof rec.content === "string"
-      ? rec.content
+    typeof contentVal === "string"
+      ? contentVal
       : typeof msg === "string"
         ? msg
-        : JSON.stringify(rec.content ?? "");
+        : extractMessageTextContent(msg) || JSON.stringify(contentVal ?? "");
 
-  let parsedObj: Record<string, unknown> | null = null;
+  let parsedOk: MessageFieldValue;
+  let parsedMessage: string | undefined;
+  let parsedError: string | undefined;
   try {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      parsedObj = parsed as Record<string, unknown>;
+      parsedOk = getMessageProp(parsed, "ok");
+      const msgField = getMessageProp(parsed, "message");
+      if (typeof msgField === "string") parsedMessage = msgField;
+      const errField = getMessageProp(parsed, "error");
+      if (typeof errField === "string") parsedError = errField;
     }
   } catch {
     // Non-JSON tool output
   }
 
   const isError =
-    rec.status === "error" ||
-    parsedObj?.ok === false ||
+    status === "error" ||
+    parsedOk === false ||
     raw.startsWith("Error:") ||
     raw.startsWith("Failed") ||
     raw.includes("Received tool input did not match expected schema") ||
@@ -115,12 +158,7 @@ function inspectToolOutcome(msg: unknown): { isError: boolean; error?: string } 
     return { isError: false };
   }
 
-  const jsonMsg =
-    typeof parsedObj?.message === "string"
-      ? parsedObj.message
-      : typeof parsedObj?.error === "string"
-        ? parsedObj.error
-        : undefined;
+  const jsonMsg = parsedMessage ?? parsedError;
   const lines = raw
     .split("\n")
     .map((l) => l.trim())
@@ -128,9 +166,9 @@ function inspectToolOutcome(msg: unknown): { isError: boolean; error?: string } 
   const firstLine = lines[0]?.replace(/^Error:\s*/i, "");
   const schemaDetails = raw.includes("Received tool input did not match expected schema")
     ? lines
-        .filter((l) => l.startsWith("✖") || l.startsWith("→"))
-        .slice(0, 4)
-        .join(" ")
+      .filter((l) => l.startsWith("✖") || l.startsWith("→"))
+      .slice(0, 4)
+      .join(" ")
     : "";
   const fallbackLine = schemaDetails
     ? `${firstLine} (${schemaDetails})`
@@ -214,49 +252,49 @@ canvasAiRouter.post("/", async (req, res) => {
 
     const [existingRequirements, existingPlan, allPhases] = planMode
       ? await Promise.all([
-          client.query(api.requirements.get, {
-            projectId,
-            phase: activePhase,
-          }),
-          client.query(api.requirements.getPlan, {
-            projectId,
-            phase: activePhase,
-          }),
-          activePhase > 1
-            ? client.query(api.requirements.listPhases, { projectId })
-            : Promise.resolve([]),
-        ])
+        client.query(api.requirements.get, {
+          projectId,
+          phase: activePhase,
+        }),
+        client.query(api.requirements.getPlan, {
+          projectId,
+          phase: activePhase,
+        }),
+        activePhase > 1
+          ? client.query(api.requirements.listPhases, { projectId })
+          : Promise.resolve([]),
+      ])
       : [null, null, []];
 
     const priorPhasesContext =
       activePhase > 1
         ? allPhases
-            .filter(
-              (p) =>
-                p.phase < activePhase &&
-                (p.functional.length > 0 ||
-                  p.nonFunctional.length > 0 ||
-                  p.planContent.trim().length > 0),
-            )
-            .map((p) => {
-              const title = p.phaseLabel
-                ? `Phase ${p.phase} (${p.phaseLabel})`
-                : `Phase ${p.phase}`;
-              const lines = [
-                `${title} [Req: ${p.reqStatus}, Design: ${p.planStatus}]:`,
-                p.functional.length > 0
-                  ? `  Pages/Features: ${p.functional.join("; ")}`
-                  : "",
-                p.nonFunctional.length > 0
-                  ? `  Access/Scale: ${p.nonFunctional.join("; ")}`
-                  : "",
-                p.planContent.trim()
-                  ? `  Design Summary:\n${p.planContent.trim().slice(0, 800)}`
-                  : "",
-              ].filter(Boolean);
-              return lines.join("\n");
-            })
-            .join("\n\n")
+          .filter(
+            (p) =>
+              p.phase < activePhase &&
+              (p.functional.length > 0 ||
+                p.nonFunctional.length > 0 ||
+                p.planContent.trim().length > 0),
+          )
+          .map((p) => {
+            const title = p.phaseLabel
+              ? `Phase ${p.phase} (${p.phaseLabel})`
+              : `Phase ${p.phase}`;
+            const lines = [
+              `${title} [Req: ${p.reqStatus}, Design: ${p.planStatus}]:`,
+              p.functional.length > 0
+                ? `  Pages/Features: ${p.functional.join("; ")}`
+                : "",
+              p.nonFunctional.length > 0
+                ? `  Access/Scale: ${p.nonFunctional.join("; ")}`
+                : "",
+              p.planContent.trim()
+                ? `  Design Summary:\n${p.planContent.trim().slice(0, 800)}`
+                : "",
+            ].filter(Boolean);
+            return lines.join("\n");
+          })
+          .join("\n\n")
         : "";
 
     // Fetch canvas state directly from backend
@@ -335,199 +373,250 @@ canvasAiRouter.post("/", async (req, res) => {
       let suppressedReasoningChars = 0;
       const suppressedReasoningNodes = new Set<string>();
       const pendingToolCalls = new Map<string, { name: string; message: string }>();
+      let emittedAnyText = false;
+      const toolOutcomes: Array<{
+        name: string;
+        message: string;
+        isError: boolean;
+        error?: string;
+      }> = [];
+      const emitText = (content: string) => {
+        if (!content || !content.trim()) return;
+        emittedAnyText = true;
+        res.write(JSON.stringify({ type: "text", content }) + "\n");
+      };
 
       try {
         for await (const event of graphStream) {
           usageCollector.handleEvent(event);
           if (clientDisconnected) break;
-        const nodeName = event.metadata?.langgraph_node;
-        if (nodeName && STAGE_BUILDER_NODES.has(nodeName)) {
-          sawStageBuilder = true;
-        }
-        if (event.event === "on_chat_model_stream") {
-          const chunk = event.data.chunk;
-          const { reasoning: explicitReasoning, rawText } =
-            extractChunkReasoningAndText(chunk);
-          const splitterKey = nodeName || "__default__";
-          const split = rawText
-            ? getSplitter(splitterKey).push(rawText)
-            : { reasoning: "", text: "" };
-
-          const reasoningOut = explicitReasoning + split.reasoning;
-          const allowReasoningStream =
-            resolvedLlmConfig.thinkingEnabled && nodeName !== "intentIdentifier";
-          if (reasoningOut) {
-            if (allowReasoningStream) {
-              res.write(
-                JSON.stringify({
-                  type: "reasoning",
-                  content: reasoningOut,
-                  ...(nodeName ? { node: nodeName } : {}),
-                }) + "\n",
-              );
-            } else if (!resolvedLlmConfig.thinkingEnabled) {
-              suppressedReasoningChars += reasoningOut.length;
-              if (nodeName) suppressedReasoningNodes.add(nodeName);
-            }
+          const nodeName = event.metadata?.langgraph_node;
+          if (nodeName && STAGE_BUILDER_NODES.has(nodeName)) {
+            sawStageBuilder = true;
           }
+          if (event.event === "on_chat_model_stream") {
+            const chunk = event.data.chunk;
+            const { reasoning: explicitReasoning, rawText } =
+              extractChunkReasoningAndText(chunk);
+            const splitterKey = nodeName || "__default__";
+            const split = rawText
+              ? getSplitter(splitterKey).push(rawText)
+              : { reasoning: "", text: "" };
 
-          if (nodeName && !STREAMING_TEXT_NODES.has(nodeName)) {
-            continue;
-          }
-
-          if (split.text) {
-            if (nodeName) {
-              if (nodeName === "requirementsAgent" && !streamedTextNodes.has(nodeName)) {
-                res.write(
-                  JSON.stringify({ type: "text", content: "<!-- DISCOVERY_CARD -->\n" }) + "\n",
-                );
-              } else if (nodeName === "planAgent" && !streamedTextNodes.has(nodeName)) {
-                res.write(
-                  JSON.stringify({ type: "text", content: "<!-- DESIGN_SPEC_CARD -->\n" }) + "\n",
-                );
-              }
-              streamedTextNodes.add(nodeName);
-            }
-            res.write(
-              JSON.stringify({ type: "text", content: split.text }) + "\n",
-            );
-          }
-        } else if (event.event === "on_chat_model_end") {
-          const splitterKey = nodeName || "__default__";
-          const leftover = thinkSplitters.get(splitterKey)?.flush();
-          thinkSplitters.delete(splitterKey);
-          if (leftover) {
+            const reasoningOut = explicitReasoning + split.reasoning;
             const allowReasoningStream =
               resolvedLlmConfig.thinkingEnabled && nodeName !== "intentIdentifier";
-            if (leftover.reasoning) {
+            if (reasoningOut) {
               if (allowReasoningStream) {
                 res.write(
                   JSON.stringify({
                     type: "reasoning",
-                    content: leftover.reasoning,
+                    content: reasoningOut,
                     ...(nodeName ? { node: nodeName } : {}),
                   }) + "\n",
                 );
               } else if (!resolvedLlmConfig.thinkingEnabled) {
-                suppressedReasoningChars += leftover.reasoning.length;
+                suppressedReasoningChars += reasoningOut.length;
                 if (nodeName) suppressedReasoningNodes.add(nodeName);
               }
             }
+
+            if (nodeName && !STREAMING_TEXT_NODES.has(nodeName)) {
+              continue;
+            }
+
+            if (split.text) {
+              if (nodeName) {
+                if (nodeName === "requirementsAgent" && !streamedTextNodes.has(nodeName)) {
+                  emitText("<!-- DISCOVERY_CARD -->\n");
+                } else if (nodeName === "planAgent" && !streamedTextNodes.has(nodeName)) {
+                  emitText("<!-- DESIGN_SPEC_CARD -->\n");
+                }
+                streamedTextNodes.add(nodeName);
+              }
+              emitText(split.text);
+            }
+          } else if (event.event === "on_chat_model_end") {
+            const splitterKey = nodeName || "__default__";
+            const leftover = thinkSplitters.get(splitterKey)?.flush();
+            thinkSplitters.delete(splitterKey);
+            if (leftover) {
+              const allowReasoningStream =
+                resolvedLlmConfig.thinkingEnabled && nodeName !== "intentIdentifier";
+              if (leftover.reasoning) {
+                if (allowReasoningStream) {
+                  res.write(
+                    JSON.stringify({
+                      type: "reasoning",
+                      content: leftover.reasoning,
+                      ...(nodeName ? { node: nodeName } : {}),
+                    }) + "\n",
+                  );
+                } else if (!resolvedLlmConfig.thinkingEnabled) {
+                  suppressedReasoningChars += leftover.reasoning.length;
+                  if (nodeName) suppressedReasoningNodes.add(nodeName);
+                }
+              }
+              if (
+                leftover.text &&
+                (!nodeName || STREAMING_TEXT_NODES.has(nodeName))
+              ) {
+                emitText(leftover.text);
+              }
+            }
             if (
-              leftover.text &&
-              (!nodeName || STREAMING_TEXT_NODES.has(nodeName))
+              nodeName &&
+              !STREAMING_TEXT_NODES.has(nodeName) &&
+              nodeName !== "reflectAgent"
             ) {
+              continue;
+            }
+            const output = event.data?.output;
+            const toolCalls = Array.isArray(output?.tool_calls)
+              ? output.tool_calls
+              : [];
+            for (const call of toolCalls) {
+              const name = call?.name;
+              if (!name || name === "deliver_response") continue;
+              const callId = typeof call?.id === "string" ? call.id : undefined;
+              const message = formatToolCallLog(name, call.args);
+              logger.info(
+                `[canvas-ai] tool_call node=${nodeName || "unknown"} id=${callId || "none"} name=${name} summary="${message}"`,
+              );
+              if (callId) {
+                pendingToolCalls.set(callId, { name, message });
+              }
               res.write(
-                JSON.stringify({ type: "text", content: leftover.text }) + "\n",
+                JSON.stringify({
+                  type: "tool_call",
+                  ...(callId ? { id: callId } : {}),
+                  name,
+                  message,
+                }) + "\n",
               );
             }
-          }
-          if (
-            nodeName &&
-            !STREAMING_TEXT_NODES.has(nodeName) &&
-            nodeName !== "reflectAgent"
-          ) {
-            continue;
-          }
-          const output = event.data?.output;
-          const toolCalls = Array.isArray(output?.tool_calls)
-            ? output.tool_calls
-            : [];
-          for (const call of toolCalls) {
-            const name = call?.name;
-            if (!name || name === "deliver_response") continue;
-            const callId = typeof call?.id === "string" ? call.id : undefined;
-            const message = formatToolCallLog(name, call.args);
-            if (callId) {
-              pendingToolCalls.set(callId, { name, message });
-            }
-            res.write(
-              JSON.stringify({
-                type: "tool_call",
-                ...(callId ? { id: callId } : {}),
+          } else if (event.event === "on_chain_end" && nodeName === "tools") {
+            const outMessages = Array.isArray(event.data?.output?.messages)
+              ? event.data.output.messages
+              : [];
+            for (const tm of outMessages) {
+              const rawCallId =
+                tm && typeof tm === "object" ? getMessagePropNested(tm, "tool_call_id") : undefined;
+              const callId = typeof rawCallId === "string" ? rawCallId : undefined;
+              const pending = callId ? pendingToolCalls.get(callId) : undefined;
+              if (callId) pendingToolCalls.delete(callId);
+              const rawName =
+                tm && typeof tm === "object" ? getMessagePropNested(tm, "name") : undefined;
+              const name =
+                (typeof rawName === "string" && rawName) ||
+                pending?.name ||
+                "canvas_tool";
+              if (name === "deliver_response") continue;
+              const message = pending?.message || formatToolCallLog(name, {});
+              const outcome = inspectToolOutcome(tm);
+              const logFn = outcome.isError ? logger.error : logger.info;
+              logFn(
+                `[canvas-ai] tool_result id=${callId || "none"} name=${name} status=${outcome.isError ? "error" : "success"}${outcome.error ? ` error="${outcome.error}"` : ""}`,
+              );
+              if (!outcome.isError && !NON_MUTATION_TOOL_NAMES.has(name)) {
+                emittedCanvasMutation = true;
+              }
+              toolOutcomes.push({
                 name,
                 message,
-              }) + "\n",
-            );
-          }
-        } else if (event.event === "on_chain_end" && nodeName === "tools") {
-          const outMessages = Array.isArray(event.data?.output?.messages)
-            ? event.data.output.messages
-            : [];
-          for (const tm of outMessages) {
-            const tmRec = (tm && typeof tm === "object" ? tm : {}) as {
-              tool_call_id?: unknown;
-              name?: unknown;
-            };
-            const callId =
-              typeof tmRec.tool_call_id === "string" ? tmRec.tool_call_id : undefined;
-            const pending = callId ? pendingToolCalls.get(callId) : undefined;
-            if (callId) pendingToolCalls.delete(callId);
-            const name =
-              (typeof tmRec.name === "string" && tmRec.name) ||
-              pending?.name ||
-              "canvas_tool";
-            if (name === "deliver_response") continue;
-            const message = pending?.message || formatToolCallLog(name, {});
-            const outcome = inspectToolOutcome(tm);
-            if (!outcome.isError && !NON_MUTATION_TOOL_NAMES.has(name)) {
-              emittedCanvasMutation = true;
-            }
-            res.write(
-              JSON.stringify({
-                type: "tool_result",
-                ...(callId ? { id: callId } : {}),
-                name,
-                message,
-                status: outcome.isError ? "error" : "success",
+                isError: outcome.isError,
                 ...(outcome.error ? { error: outcome.error } : {}),
-              }) + "\n",
-            );
-          }
-        } else if (
-          event.event === "on_chain_end" &&
-          nodeName &&
-          FALLBACK_TEXT_NODES.has(nodeName)
-        ) {
-          const outMessages = event.data?.output?.messages;
-          const lastOut = Array.isArray(outMessages)
-            ? outMessages[outMessages.length - 1]
-            : undefined;
-          const fallbackText =
-            typeof lastOut?.content === "string"
-              ? stripInlineThinkTags(lastOut.content)
-              : "";
-          if (!streamedTextNodes.has(nodeName)) {
-            if (fallbackText) {
-              streamedTextNodes.add(nodeName);
+              });
               res.write(
-                JSON.stringify({ type: "text", content: fallbackText }) + "\n",
+                JSON.stringify({
+                  type: "tool_result",
+                  ...(callId ? { id: callId } : {}),
+                  name,
+                  message,
+                  status: outcome.isError ? "error" : "success",
+                  ...(outcome.error ? { error: outcome.error } : {}),
+                }) + "\n",
               );
             }
           } else if (
-            nodeName === "verifyAgent" &&
-            fallbackText.includes("<!-- STAGE_APPROVAL_CARD -->")
+            event.event === "on_chain_end" &&
+            nodeName &&
+            FALLBACK_TEXT_NODES.has(nodeName)
           ) {
+            const outMessages = event.data?.output?.messages;
+            const lastOut = Array.isArray(outMessages)
+              ? outMessages[outMessages.length - 1]
+              : undefined;
+            const rawFallback = extractMessageTextContent(lastOut);
+            const fallbackText = rawFallback ? stripInlineThinkTags(rawFallback) : "";
+            if (!streamedTextNodes.has(nodeName)) {
+              if (fallbackText) {
+                streamedTextNodes.add(nodeName);
+                emitText(fallbackText);
+              }
+            } else if (
+              nodeName === "verifyAgent" &&
+              fallbackText.includes("<!-- STAGE_APPROVAL_CARD -->")
+            ) {
+              emitText("\n<!-- STAGE_APPROVAL_CARD -->");
+            }
+          } else if (event.event === "on_tool_end") {
+            const lgNodeId = extractEditedLangGraphNodeId(
+              event.name,
+              event.data?.output,
+            );
+            if (lgNodeId) {
+              editedLangGraphNodeId = lgNodeId;
+            }
+          }
+        }
+        if (!clientDisconnected && pendingToolCalls.size > 0) {
+          logger.warn(
+            `[canvas-ai] Flushing ${pendingToolCalls.size} unresolved pending tool call(s) at pass end`,
+          );
+          for (const [callId, pending] of pendingToolCalls.entries()) {
+            const error = "Tool execution did not finish before the response stream ended";
+            toolOutcomes.push({
+              name: pending.name,
+              message: pending.message,
+              isError: true,
+              error,
+            });
             res.write(
               JSON.stringify({
-                type: "text",
-                content: "\n<!-- STAGE_APPROVAL_CARD -->",
+                type: "tool_result",
+                id: callId,
+                name: pending.name,
+                message: pending.message,
+                status: "error",
+                error,
               }) + "\n",
             );
           }
-        } else if (event.event === "on_tool_end") {
-          const lgNodeId = extractEditedLangGraphNodeId(
-            event.name,
-            event.data?.output,
-          );
-          if (lgNodeId) {
-            editedLangGraphNodeId = lgNodeId;
+          pendingToolCalls.clear();
+        }
+        if (!clientDisconnected && !emittedAnyText && toolOutcomes.length > 0) {
+          const failed = toolOutcomes.filter((o) => o.isError);
+          const succeeded = toolOutcomes.filter((o) => !o.isError);
+          if (failed.length > 0) {
+            const failDetails = failed
+              .slice(0, 4)
+              .map((f) => `- \`${f.name}\` (${f.message}): ${f.error || "Failed"}`)
+              .join("\n");
+            emitText(
+              `One or more canvas updates failed (${failed.length} failed, ${succeeded.length} succeeded):\n\n${failDetails}`,
+            );
+          } else {
+            const summaryList = succeeded
+              .slice(0, 6)
+              .map((s) => `- ${s.message}`)
+              .join("\n");
+            emitText(`Completed ${succeeded.length} canvas update(s):\n\n${summaryList}`);
           }
         }
-      }
       } finally {
         if (suppressedReasoningChars > 0) {
-          console.warn(
+          logger.info(
             `[canvas-ai] Model still emitted ${suppressedReasoningChars} reasoning chars while thinking=off (nodes=${Array.from(suppressedReasoningNodes).join(",") || "unknown"}, provider=${resolvedLlmConfig.provider}, model=${resolvedLlmConfig.model}, baseURL=${resolvedLlmConfig.baseURL ?? "default"})`,
           );
         }
@@ -561,14 +650,14 @@ canvasAiRouter.post("/", async (req, res) => {
 
     const initialPlan = !planMode
       ? {
-          content: "",
-          status: "none" as const,
-        }
+        content: "",
+        status: "none" as const,
+      }
       : existingPlan ??
-        inferPendingDesignFromMessages() ?? {
-          content: "",
-          status: "none" as const,
-        };
+      inferPendingDesignFromMessages() ?? {
+        content: "",
+        status: "none" as const,
+      };
     // Pause after Stage 1 (`schema_built`) and Stage 2 (`nodes_built`) by default so the user
     // can inspect SchemaView & GraphView nodes before advancing. Auto-chain only when explicitly requested.
     const shouldAutoChainStages =
@@ -589,23 +678,23 @@ canvasAiRouter.post("/", async (req, res) => {
         banner: string;
         prompt: string;
       }> = [
-        {
-          builtStatus: "schema_built",
-          approvedStatus: "schema_approved",
-          banner:
-            "\n\n---\n**Stage 2:** Building WebPages (and endpoints they hit) and Backend Services (with endpoints & pseudo-code)...\n\n",
-          prompt:
-            "Execute Stage 2: build all GraphView nodes (Auth, Payments, WebApp, WebPages with sections/actions & endpoints hit, StateStores, Backend Services with every endpoint + pseudo-code businessLogic + pipelineSteps, DB/Redis refs) according to the approved plan.",
-        },
-        {
-          builtStatus: "nodes_built",
-          approvedStatus: "nodes_approved",
-          banner:
-            "\n\n---\n**Stage 3:** Wiring WebPages to Service endpoints, Auth, DB refs, and verifying canvas...\n\n",
-          prompt:
-            "Execute Stage 3: connect all edges (`auth -> webApp -> webPage`, `webPage action -> service endpoint`, `service -> db_ref / redis / kafka`) and verify structural invariants.",
-        },
-      ];
+          {
+            builtStatus: "schema_built",
+            approvedStatus: "schema_approved",
+            banner:
+              "\n\n---\n**Stage 2:** Building WebPages (and endpoints they hit) and Backend Services (with endpoints & pseudo-code)...\n\n",
+            prompt:
+              "Execute Stage 2: build all GraphView nodes (Auth, Payments, WebApp, WebPages with sections/actions & endpoints hit, StateStores, Backend Services with every endpoint + pseudo-code businessLogic + pipelineSteps, DB/Redis refs) according to the approved plan.",
+          },
+          {
+            builtStatus: "nodes_built",
+            approvedStatus: "nodes_approved",
+            banner:
+              "\n\n---\n**Stage 3:** Wiring WebPages to Service endpoints, Auth, DB refs, and verifying canvas...\n\n",
+            prompt:
+              "Execute Stage 3: connect all edges (`auth -> webApp -> webPage`, `webPage action -> service endpoint`, `service -> db_ref / redis / kafka`) and verify structural invariants.",
+          },
+        ];
 
       for (const stage of followUpStages) {
         if (clientDisconnected) break;
@@ -642,7 +731,7 @@ canvasAiRouter.post("/", async (req, res) => {
     if (emittedCanvasMutation && !clientDisconnected) {
       res.write(
         JSON.stringify({ type: "canvas_action", action: "run_auto_layout" }) +
-          "\n",
+        "\n",
       );
     }
     if (
@@ -661,7 +750,7 @@ canvasAiRouter.post("/", async (req, res) => {
     }
     res.end();
   } catch (error) {
-    console.error("API error:", error);
+    logger.error("API error:", error);
     const message = error instanceof Error ? error.message : "Unknown error";
     if (!res.headersSent) {
       res

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { AIMessage, AIMessageChunk, BaseMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
+import { AIMessage, AIMessageChunk, BaseMessage, HumanMessage, isAIMessage, ToolMessage } from "@langchain/core/messages";
 import { ChatOpenAICompletions } from "@langchain/openai";
 import type { SupportedChatModel } from "../llmFactory";
 
@@ -49,7 +49,13 @@ import {
   formatToolCallLog,
 } from "../utils";
 import { isDirectCanvasComponentEditRequest } from "../agent/nodes/intent";
-import { invokeTextOnlyLLM, sanitizeMessages, sliceCurrentTurnMessages } from "../agent/utils";
+import {
+  invokeTextOnlyLLM,
+  invokeWithToolsRecovery,
+  sanitizeMessages,
+  sliceCurrentTurnMessages,
+} from "../agent/utils";
+import { allTools } from "../tools";
 import {
   afterTools,
   routeAfterIntent,
@@ -3627,5 +3633,98 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const failText = String(toolFailRes.messages[0]?.content ?? "");
     expect(failText).not.toContain("did not mark this stage complete");
     expect(failText).not.toContain("- None");
+  });
+
+  it("routes directCanvasEdit failed repair without tool calls to verifyAgent and emits immediate gap report", async () => {
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          passed: false,
+          missingItems: ["Button and action missing on demo-page"],
+          summary: "The Check Health button was not added to demo-page.",
+        }),
+      }),
+    );
+
+    const repairState = makeTestState({
+      messages: [
+        new HumanMessage("on the demopage add a button"),
+        new AIMessage(""),
+      ],
+      directCanvasEdit: true,
+      planMode: false,
+      verifyRetries: 1,
+      verificationResult: {
+        passed: false,
+        canRetry: true,
+        missingItems: ["Button and action missing on demo-page"],
+        auditWarnings: [],
+        summary: "Missing button on demo-page.",
+      },
+    });
+
+    expect(shouldContinue(repairState)).toBe("verifyAgent");
+
+    const nodes = createAgentNodes(mockLlm);
+    const verifyRes = await nodes.verifyAgent(repairState, {});
+    expect(verifyRes.verificationResult.passed).toBe(false);
+    expect(verifyRes.verificationResult.canRetry).toBe(false);
+    expect(String(verifyRes.messages[0]?.content ?? "")).toContain(
+      "Button and action missing on demo-page",
+    );
+  });
+
+  it("recovers in invokeWithToolsRecovery when Ollama throws 500 invalid arguments / unexpected end of JSON input and steers to add_web_page_action", async () => {
+    const mockLlm = createStubChatModel();
+    let callCount = 0;
+    const boundToolSets: string[][] = [];
+    vi.spyOn(mockLlm, "bindTools").mockImplementation((tools) => {
+      boundToolSets.push(
+        Array.isArray(tools)
+          ? tools
+              .map((t) => ("name" in t && typeof t.name === "string" ? t.name : ""))
+              .filter(Boolean)
+          : [],
+      );
+      return mockLlm;
+    });
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        throw new Error(
+          '500 invalid arguments in call to tool "upsert_web_page_section": unexpected end of JSON input\nrepair failed to produce valid JSON arguments',
+        );
+      }
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "tc_recovered",
+            name: "add_web_page_action",
+            args: {
+              webPageNodeId: "page-1",
+              actionName: "checkHealth",
+              buttonLabel: "Check Health",
+              method: "GET",
+              route: "/health",
+            },
+          },
+        ],
+      });
+    });
+
+    const res = await invokeWithToolsRecovery(
+      mockLlm,
+      allTools,
+      [new HumanMessage("on demopage add a check health button")],
+      {},
+    );
+    expect(callCount).toBe(2);
+    expect(boundToolSets[1]).toContain("add_web_page_action");
+    expect(boundToolSets[1]).not.toContain("upsert_web_page_section");
+    expect(isAIMessage(res) ? res.tool_calls?.[0]?.name : undefined).toBe(
+      "add_web_page_action",
+    );
   });
 });

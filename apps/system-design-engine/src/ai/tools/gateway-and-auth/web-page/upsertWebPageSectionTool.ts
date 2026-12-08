@@ -1,9 +1,9 @@
 import { tool } from "@langchain/core/tools";
+import { logger } from "@workspace/logger";
 import {
   createChatMessageCustomType,
   createNavItemCustomType,
   generateCanvasId,
-  getEndpointInHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
@@ -13,39 +13,69 @@ import {
   type EndpointLikeRecord,
   type NodeLike,
 } from "@workspace/canvas";
+import type { FrontendActionStepLike } from "@workspace/types";
 import { z } from "zod";
 import { convexPatchNodeData, fetchCanvasElements } from "../../../utils";
 import { enrichActionSteps } from "../../frontendStepConfig";
 import {
   applyConnectionWithEffects,
   ensureCustomTypesOnGlobalNode,
-  findMatchingServiceEndpointForApiCall,
   resolveCustomTypeRef,
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "../../shared";
-import { readPlainObjectArray } from "../helpers";
+import {
+  isPlainObject,
+  readOptionalBoolean,
+  readOptionalString,
+  readPlainObjectArray,
+} from "../helpers";
+import {
+  buildWiredEdgeKeySet,
+  resolveTargetWebPage,
+  wireActionApiCallEndpoints,
+} from "./sectionHelpers";
 import {
   normalizeUpsertWebPageSectionInput,
   upsertWebPageSectionBaseSchema,
   type UpsertWebPageSectionInput,
 } from "./sectionInputNormalization";
 
-function resolveTargetWebPage(
-  webPages: readonly NodeLike[],
-  rawRefInput: string,
-): NodeLike | undefined {
-  const rawPageRef = rawRefInput.trim();
-  const exact = webPages.find((n) => n.id === rawPageRef);
-  if (exact) return exact;
+interface StoreFieldSummary {
+  id?: string;
+  name?: string;
+  type?: string;
+  isArray?: boolean;
+  customTypeId?: string;
+  customTypeGroupId?: string;
+}
 
-  const normalizedRef = rawPageRef.toLowerCase();
-  const byLabelOrRoute = webPages.filter(
-    (n) =>
-      String(n.data?.label || "").trim().toLowerCase() === normalizedRef ||
-      String(n.data?.route || "").trim().toLowerCase() === normalizedRef,
-  );
-  return byLabelOrRoute.length === 1 ? byLabelOrRoute[0] : undefined;
+interface StoreActionBindingItem {
+  id: string;
+  storeNodeId: string;
+  storeName?: string;
+  targetFieldId?: string;
+  targetFieldName?: string;
+  actionType: string;
+  updateSource: string;
+}
+
+function readStoreFields(storeNode: NodeLike | undefined): StoreFieldSummary[] {
+  const rawFields = storeNode?.data?.fields;
+  if (!Array.isArray(rawFields)) return [];
+  const fields: StoreFieldSummary[] = [];
+  for (const item of rawFields) {
+    if (!isPlainObject(item)) continue;
+    fields.push({
+      id: readOptionalString(item, "id"),
+      name: readOptionalString(item, "name"),
+      type: readOptionalString(item, "type"),
+      isArray: readOptionalBoolean(item, "isArray"),
+      customTypeId: readOptionalString(item, "customTypeId"),
+      customTypeGroupId: readOptionalString(item, "customTypeGroupId"),
+    });
+  }
+  return fields;
 }
 
 function buildSectionStates(
@@ -66,16 +96,7 @@ function buildSectionStates(
                 .toLowerCase() === requestedStoreNameKey,
           )
         : undefined;
-    const storeFields = Array.isArray(matchedStore?.data?.fields)
-      ? (matchedStore.data.fields as Array<{
-          id?: string;
-          name?: string;
-          type?: string;
-          isArray?: boolean;
-          customTypeId?: string;
-          customTypeGroupId?: string;
-        }>)
-      : [];
+    const storeFields = readStoreFields(matchedStore);
     const requestedFieldId = st.fieldId || st.storeFieldId;
     const stateNameKey = st.name.trim().toLowerCase();
     const matchedStoreField = requestedFieldId
@@ -120,50 +141,37 @@ function buildSectionStates(
 }
 
 function deriveStoreActionBindings(
-  builtSteps: readonly unknown[],
+  builtSteps: readonly FrontendActionStepLike[],
   stateStores: readonly NodeLike[],
-) {
-  const derivedStoreBindings: Array<{
-    id: string;
-    storeNodeId: string;
-    storeName?: string;
-    targetFieldId?: string;
-    targetFieldName?: string;
-    actionType: string;
-    updateSource: string;
-  }> = [];
+): StoreActionBindingItem[] {
+  const derivedStoreBindings: StoreActionBindingItem[] = [];
 
   for (const step of builtSteps) {
-    const stepRec = step as Record<string, unknown>;
-    if (stepRec.type !== "state_mutation") continue;
+    if (step.type !== "state_mutation") continue;
     const isStoreTarget =
-      stepRec.stateTargetKind === "store" || typeof stepRec.stateStoreNodeId === "string";
+      step.stateTargetKind === "store" || typeof step.stateStoreNodeId === "string";
     if (!isStoreTarget) continue;
 
     const targetStore =
-      (typeof stepRec.stateStoreNodeId === "string"
-        ? stateStores.find((s) => s.id === stepRec.stateStoreNodeId)
+      (typeof step.stateStoreNodeId === "string"
+        ? stateStores.find((s) => s.id === step.stateStoreNodeId)
         : undefined) ||
-      (typeof stepRec.stateKey === "string"
-        ? stateStores.find(
-            (s) =>
-              Array.isArray(s.data?.fields) &&
-              (s.data.fields as Array<{ name?: string }>).some(
-                (f) =>
-                  String(f.name || "").trim().toLowerCase() ===
-                  String(stepRec.stateKey).trim().toLowerCase(),
-              ),
+      (typeof step.stateKey === "string"
+        ? stateStores.find((s) =>
+            readStoreFields(s).some(
+              (f) =>
+                String(f.name || "").trim().toLowerCase() ===
+                String(step.stateKey).trim().toLowerCase(),
+            ),
           )
         : undefined);
     if (!targetStore) continue;
 
-    const targetField = Array.isArray(targetStore.data?.fields)
-      ? (targetStore.data.fields as Array<{ id?: string; name?: string }>).find(
-          (f) =>
-            String(f.name || "").trim().toLowerCase() ===
-            String(stepRec.stateKey || "").trim().toLowerCase(),
-        )
-      : undefined;
+    const targetField = readStoreFields(targetStore).find(
+      (f) =>
+        String(f.name || "").trim().toLowerCase() ===
+        String(step.stateKey || "").trim().toLowerCase(),
+    );
 
     derivedStoreBindings.push({
       id: generateCanvasId("sab"),
@@ -175,10 +183,10 @@ function deriveStoreActionBindings(
             ? targetStore.data.label
             : undefined,
       ...(targetField?.id ? { targetFieldId: targetField.id } : {}),
-      ...(targetField?.name || typeof stepRec.stateKey === "string"
-        ? { targetFieldName: targetField?.name || String(stepRec.stateKey) }
+      ...(targetField?.name || typeof step.stateKey === "string"
+        ? { targetFieldName: targetField?.name || String(step.stateKey) }
         : {}),
-      actionType: typeof stepRec.stateUpdateType === "string" ? stepRec.stateUpdateType : "set",
+      actionType: typeof step.stateUpdateType === "string" ? step.stateUpdateType : "set",
       updateSource: "response",
     });
   }
@@ -188,7 +196,7 @@ function deriveStoreActionBindings(
 
 function buildSectionActions(params: {
   inputActions: UpsertWebPageSectionInput["actions"];
-  prevActions: Array<Record<string, unknown>>;
+  prevActions: ReturnType<typeof readPlainObjectArray>;
   builtStates: ReturnType<typeof buildSectionStates>;
   nodes: readonly NodeLike[];
   endpoints: readonly EndpointLikeRecord[];
@@ -215,12 +223,13 @@ function buildSectionActions(params: {
       sectionStates: builtStates,
     });
     const derivedStoreBindings = deriveStoreActionBindings(builtSteps, stateStores);
+    const scope: "section" | "item" = act.scope || "section";
 
     return {
       id,
       name: act.name,
       event: act.event || "click",
-      scope: act.scope || ("section" as const),
+      scope,
       ...(act.description ? { description: act.description } : {}),
       ...(act.navigationType ? { navigationType: act.navigationType } : {}),
       ...(act.targetRoute ? { targetRoute: act.targetRoute } : {}),
@@ -253,7 +262,6 @@ function buildSectionComponents(
       name: comp.name || comp.component,
       label: comp.label || comp.name || comp.component,
       componentType: comp.component,
-      component: comp.component,
       ...(comp.variant ? { variant: comp.variant } : {}),
       ...(matchedState ? { valueStateId: matchedState.id, valueStateName: matchedState.name } : {}),
       ...(matchedAction
@@ -283,15 +291,6 @@ async function wireSectionEdges(params: {
   const { convex, projectId, pageId, sectionId, nodes, edges, endpoints, builtStates, builtActions } =
     params;
 
-  const wiredEndpoints: Array<{
-    actionId: string;
-    actionName: string;
-    serviceNodeId: string;
-    endpointId: string;
-    method: string;
-    route: string;
-    edgeId?: string;
-  }> = [];
   const wiredStoreBindings: Array<{
     storeNodeId: string;
     fieldId: string;
@@ -300,47 +299,17 @@ async function wireSectionEdges(params: {
     edgeId?: string;
   }> = [];
 
-  const wiredKeys = new Set(
-    edges.map(
-      (e) => `${e.source}::${e.sourceHandle || ""}->${e.target}::${e.targetHandle || ""}`,
-    ),
-  );
+  const wiredKeys = buildWiredEdgeKeySet(edges);
 
-  for (const act of builtActions) {
-    for (const st of act.actionSteps) {
-      if ((st as Record<string, unknown>).type !== "api_call") continue;
-      const matchedEp = findMatchingServiceEndpointForApiCall(
-        st as Record<string, unknown>,
-        nodes,
-        endpoints,
-      );
-      if (!matchedEp) continue;
-      const sourceHandle = getWebPageActionOutHandle(act.id);
-      const targetHandle = getEndpointInHandle(matchedEp.id);
-      const key = `${pageId}::${sourceHandle}->${matchedEp.nodeId}::${targetHandle}`;
-      if (wiredKeys.has(key)) continue;
-      const wireRes = await applyConnectionWithEffects({
-        convex,
-        projectId,
-        sourceNodeId: pageId,
-        targetNodeId: matchedEp.nodeId,
-        sourceHandle,
-        targetHandle,
-      });
-      if (wireRes.ok) {
-        wiredKeys.add(key);
-        wiredEndpoints.push({
-          actionId: act.id,
-          actionName: act.name,
-          serviceNodeId: matchedEp.nodeId,
-          endpointId: matchedEp.id,
-          method: matchedEp.type,
-          route: matchedEp.name,
-          edgeId: wireRes.edgeId,
-        });
-      }
-    }
-  }
+  const { wiredEndpoints, unmatchedApiCalls } = await wireActionApiCallEndpoints({
+    convex,
+    projectId,
+    pageId,
+    nodes,
+    endpoints,
+    wiredKeys,
+    actions: builtActions,
+  });
 
   for (const st of builtStates) {
     if (!st.storeId || !st.fieldId) continue;
@@ -368,9 +337,7 @@ async function wireSectionEdges(params: {
   }
 
   for (const act of builtActions) {
-    const bindings =
-      (act as { storeActionBindings?: Array<{ storeNodeId: string; targetFieldId?: string }> })
-        .storeActionBindings || [];
+    const bindings = act.storeActionBindings || [];
     for (const b of bindings) {
       if (!b.storeNodeId || !b.targetFieldId) continue;
       const sourceHandle = getWebPageActionOutHandle(act.id);
@@ -397,7 +364,7 @@ async function wireSectionEdges(params: {
     }
   }
 
-  return { wiredEndpoints, wiredStoreBindings };
+  return { wiredEndpoints, wiredStoreBindings, unmatchedApiCalls };
 }
 
 /**
@@ -462,10 +429,14 @@ export const upsertWebPageSectionTool = tool(
     );
 
     const typesNeeded = [];
-    if (builtComponents.some((c) => c.component === "sidebar" || c.component === "topbar")) {
+    if (
+      builtComponents.some(
+        (c) => c.componentType === "sidebar" || c.componentType === "topbar",
+      )
+    ) {
       typesNeeded.push(createNavItemCustomType());
     }
-    if (builtComponents.some((c) => c.component === "chat")) {
+    if (builtComponents.some((c) => c.componentType === "chat")) {
       typesNeeded.push(createChatMessageCustomType());
     }
     if (typesNeeded.length > 0) {
@@ -508,24 +479,68 @@ export const upsertWebPageSectionTool = tool(
         ? prevSections.map((s, idx) => (idx === existingIdx ? { ...s, ...newSection } : s))
         : [...prevSections, newSection];
 
-    await convexPatchNodeData(convex, projectId, page.id, { sections: nextSections });
+    try {
+      await convexPatchNodeData(convex, projectId, page.id, { sections: nextSections });
+    } catch (err) {
+      logger.error(
+        `[upsert_web_page_section] convexPatchNodeData failed on page=${page.id} section=${sectionId}:`,
+        err,
+      );
+      throw err;
+    }
 
-    const { wiredEndpoints, wiredStoreBindings } = await wireSectionEdges({
-      convex,
-      projectId,
-      pageId: page.id,
-      sectionId,
-      nodes,
-      edges,
-      endpoints,
-      builtStates,
-      builtActions,
-    });
+    let wiredEndpoints: Awaited<ReturnType<typeof wireSectionEdges>>["wiredEndpoints"];
+    let wiredStoreBindings: Awaited<ReturnType<typeof wireSectionEdges>>["wiredStoreBindings"];
+    let unmatchedApiCalls: Awaited<ReturnType<typeof wireSectionEdges>>["unmatchedApiCalls"];
+    try {
+      ({ wiredEndpoints, wiredStoreBindings, unmatchedApiCalls } = await wireSectionEdges({
+        convex,
+        projectId,
+        pageId: page.id,
+        sectionId,
+        nodes,
+        edges,
+        endpoints,
+        builtStates,
+        builtActions,
+      }));
+    } catch (err) {
+      logger.error(
+        `[upsert_web_page_section] wireSectionEdges failed on page=${page.id} section=${sectionId}:`,
+        err,
+      );
+      throw err;
+    }
+
+    const pageLabel = String(page.data?.label || page.data?.route || page.id);
+    const pageRoute = typeof page.data?.route === "string" ? page.data.route : undefined;
+    const warnings: string[] = [];
+    if (
+      builtActions.length === 0 &&
+      builtStates.length === 0 &&
+      builtComponents.length === 0
+    ) {
+      warnings.push(
+        "No actions, stateObjects, or componentBindings were provided; section has no interactive triggers or UI components yet.",
+      );
+    }
+    if (unmatchedApiCalls.length > 0) {
+      warnings.push(
+        `${unmatchedApiCalls.length} api_call step(s) did not match any existing Service endpoint and were not wired.`,
+      );
+    }
+
+    logger.info(
+      `[upsert_web_page_section] page=${page.id} (${pageLabel}) section=${sectionId} ("${input.name}") actions=${builtActions.length} states=${builtStates.length} components=${builtComponents.length} wired=${wiredEndpoints.length} unmatched=${unmatchedApiCalls.length}`,
+    );
 
     return JSON.stringify({
       ok: true,
       webPageNodeId: page.id,
+      webPageLabel: pageLabel,
+      ...(pageRoute ? { webPageRoute: pageRoute } : {}),
       sectionId,
+      sectionName: input.name,
       actions: builtActions.map((a) => ({
         id: a.id,
         name: a.name,
@@ -541,8 +556,16 @@ export const upsertWebPageSectionTool = tool(
         ...(st.storeId ? { storeId: st.storeId, fieldId: st.fieldId } : {}),
         inHandle: getSectionStateInHandle(sectionId, st.id),
       })),
+      componentBindings: builtComponents.map((c) => ({
+        id: c.id,
+        name: c.name,
+        componentType: c.componentType,
+      })),
       ...(wiredEndpoints.length > 0 ? { wiredEndpoints } : {}),
       ...(wiredStoreBindings.length > 0 ? { wiredStoreBindings } : {}),
+      ...(unmatchedApiCalls.length > 0 ? { unmatchedApiCalls } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
+      message: `Updated section "${input.name}" on WebPage "${pageLabel}" (${page.id}): ${builtActions.length} action(s), ${builtStates.length} state(s), ${builtComponents.length} component(s), ${wiredEndpoints.length} wired endpoint(s).${warnings.length > 0 ? ` Warnings: ${warnings.join(" ")}` : ""}`,
     });
   },
   {
