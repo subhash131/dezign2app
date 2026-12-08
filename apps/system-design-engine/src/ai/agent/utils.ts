@@ -182,6 +182,7 @@ const CORE_RECOVERY_TOOL_NAMES = new Set([
   "inspect_canvas_graph",
   "upsert_service",
   "upsert_service_endpoint",
+  "upsert_endpoint_pipeline_steps",
   "upsert_database_and_entity",
   "upsert_db_ref",
   "add_web_page_action",

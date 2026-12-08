@@ -29,6 +29,53 @@ import type {
   PipelineStepLike,
 } from "@workspace/types";
 import { enrichEndpointPipelineSteps } from "./pipelineStepConfig";
+import {
+  normalizeUpsertEndpointPipelineStepsInput,
+  normalizeUpsertServiceEndpointInput,
+  pipelineStepToolSchema,
+  upsertEndpointPipelineStepsBaseSchema,
+  upsertServiceEndpointBaseSchema,
+} from "./pipeline-steps/inputNormalization";
+
+function normalizeEpRoute(r?: string): string {
+  return `/${(r || "").trim().split("?")[0]!.replace(/^\/+|\/+$/g, "")}`;
+}
+
+function cleanEndpointHandlePrefix(endpointId?: string): string | undefined {
+  return endpointId
+    ? endpointId.replace(/^(?:endpoint-in-|endpoint-out-|endpoints-in-|endpoints-out-)/, "")
+    : undefined;
+}
+
+function buildNormalizedPipelineSteps(
+  inputSteps: Array<z.infer<typeof pipelineStepToolSchema>>,
+  existingSteps: Array<Record<string, unknown>>,
+) {
+  return inputSteps.map((s) => {
+    const priorMatch =
+      s.type === "db_operation" && !s.dbRefNodeId
+        ? existingSteps.find(
+            (es) =>
+              es.type === "db_operation" &&
+              typeof es.dbRefNodeId === "string" &&
+              ((s.id && es.id === s.id) ||
+                (s.tableNodeId && es.tableNodeId === s.tableNodeId) ||
+                (s.operationId && es.operationId === s.operationId)),
+          )
+        : undefined;
+    return {
+      ...s,
+      ...(priorMatch?.dbRefNodeId ? { dbRefNodeId: String(priorMatch.dbRefNodeId) } : {}),
+      name:
+        s.name?.trim() ||
+        s.outputVariable?.trim() ||
+        s.operationId?.trim() ||
+        s.type,
+      enabled: s.enabled ?? true,
+      inputBindings: s.inputBindings || [],
+    };
+  });
+}
 
 // ─── 1. Service Node & Normalized Endpoints ───────────────────────────────────
 
@@ -157,11 +204,7 @@ export const upsertServiceEndpointTool = tool(
       return `Error: service node "${input.serviceNodeId}" not found.`;
     }
 
-    const normalizeEpRoute = (r?: string) =>
-      `/${(r || "").trim().split("?")[0]!.replace(/^\/+|\/+$/g, "")}`;
-    const cleanedInputEpId = input.endpointId
-      ? input.endpointId.replace(/^(?:endpoint-in-|endpoint-out-|endpoints-in-|endpoints-out-)/, "")
-      : undefined;
+    const cleanedInputEpId = cleanEndpointHandlePrefix(input.endpointId);
     const targetMethod = input.method.toUpperCase();
     const targetNormRoute = normalizeEpRoute(input.route);
 
@@ -203,30 +246,7 @@ export const upsertServiceEndpointTool = tool(
     const existingSteps = Array.isArray(rawExistingSteps) ? rawExistingSteps : [];
 
     const pipelineSteps = input.pipelineSteps
-      ? input.pipelineSteps.map((s) => {
-          const priorMatch =
-            s.type === "db_operation" && !s.dbRefNodeId
-              ? existingSteps.find(
-                  (es) =>
-                    es.type === "db_operation" &&
-                    typeof es.dbRefNodeId === "string" &&
-                    ((s.id && es.id === s.id) ||
-                      (s.tableNodeId && es.tableNodeId === s.tableNodeId) ||
-                      (s.operationId && es.operationId === s.operationId)),
-                )
-              : undefined;
-          return {
-            ...s,
-            ...(priorMatch?.dbRefNodeId ? { dbRefNodeId: String(priorMatch.dbRefNodeId) } : {}),
-            name:
-              s.name?.trim() ||
-              s.outputVariable?.trim() ||
-              s.operationId?.trim() ||
-              s.type,
-            enabled: s.enabled ?? true,
-            inputBindings: s.inputBindings || [],
-          };
-        })
+      ? buildNormalizedPipelineSteps(input.pipelineSteps, existingSteps)
       : existingSteps;
 
     const existingReqBody = existingEp?.requestBody as
@@ -314,155 +334,111 @@ export const upsertServiceEndpointTool = tool(
     name: "upsert_service_endpoint",
     description:
       "Create or update a normalized backend Endpoint on a ServiceNode (`endpoint-in-<epId>`, `endpoint-out-<epId>`), including request/response schemas, `businessLogic` pseudo-code, and ordered `pipelineSteps[]` (`auth_verify`, `db_operation`, `redis_operation`, `storage_operation`, `transform`, `external_call`, `kafka_publish`, `langgraph_invoke`, `push_to_client`, `return_response`). Always include `tableNodeId`, `operationId`, and `inputBindings[]` on `db_operation` steps.",
-    schema: z.object({
-      serviceNodeId: z.string(),
-      endpointId: z.string().optional(),
-      method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("GET"),
-      route: z.string().describe("Route path e.g. '/api/orders/:id'"),
-      summary: z.string().optional(),
-      businessLogic: z
-        .string()
-        .optional()
-        .describe(
-          "Concise step-by-step pseudo-code for this endpoint (e.g. '1. Verify JWT & org membership\\n2. Validate body\\n3. Insert row into orders\\n4. Return 201')",
-        ),
-      requireAuth: z.boolean().optional(),
-      requiredRoles: z.array(z.string()).optional(),
-      headers: z
-        .array(z.object({ name: z.string(), type: z.string().optional(), required: z.boolean().optional() }))
-        .optional(),
-      pathParams: z
-        .array(z.object({ name: z.string(), type: z.string().optional(), required: z.boolean().optional() }))
-        .optional(),
-      queryParams: z
-        .array(z.object({ name: z.string(), type: z.string().optional(), required: z.boolean().optional() }))
-        .optional(),
-      requestBodyFields: z
-        .array(z.object({ name: z.string(), type: z.string().optional(), required: z.boolean().optional(), description: z.string().optional() }))
-        .optional(),
-      responseBodyFields: z
-        .array(z.object({ name: z.string(), type: z.string().optional(), required: z.boolean().optional(), description: z.string().optional() }))
-        .optional(),
-      pipelineSteps: z
-        .array(
-          z
-            .object({
-              id: z.string().optional(),
-              name: z
-                .string()
-                .optional()
-                .describe("Step label (e.g. 'Verify Auth', 'Create Conversation', 'Return 201')"),
-              type: z
-                .enum([
-                  "auth_verify",
-                  "variable",
-                  "condition",
-                  "try_catch",
-                  "switch",
-                  "parallel",
-                  "loop",
-                  "early_return",
-                  "db_operation",
-                  "redis_operation",
-                  "storage_operation",
-                  "transform",
-                  "payments_operation",
-                  "email_send",
-                  "kafka_publish",
-                  "service_call",
-                  "external_call",
-                  "langgraph_invoke",
-                  "push_to_client",
-                  "return_response",
-                ])
-                .describe("Declarative EndpointConfig pipeline step type (no custom_code)"),
-              description: z.string().optional(),
-              enabled: z.boolean().optional(),
-              outputVariable: z.string().optional(),
-              statusCode: z.number().optional(),
-              responseMode: z.string().optional(),
-              databaseId: z.string().optional(),
-              tableNodeId: z
-                .string()
-                .optional()
-                .describe("SchemaView entity ID for `db_operation` steps"),
-              dbRefNodeId: z.string().optional(),
-              operationId: z
-                .string()
-                .optional()
-                .describe("DB operation name e.g. 'createConversation', 'findConversationById', 'findAllConversations'"),
-              authVerifyAuthNodeId: z.string().optional(),
-              authVerifyMode: z.enum(["auto", "jwks", "better_auth_session"]).optional(),
-              authVerifyRequiredRoles: z.array(z.string()).optional(),
-              authVerifyRequiredOrgRoles: z.array(z.string()).optional(),
-              emailNodeId: z.string().optional().describe("Target `email` node ID for `email_send`"),
-              emailTemplateId: z.string().optional().describe("Template ID on the EmailNode for `email_send`"),
-              emailTemplateName: z.string().optional().describe("Template name on the EmailNode for `email_send`"),
-              paymentsNodeId: z.string().optional().describe("Target `payments` node ID for `payments_operation`"),
-              paymentsAction: z.string().optional().describe("Creem payments action e.g. 'create_checkout', 'get_subscription', 'create_portal'"),
-              paymentsProductId: z.string().optional(),
-              externalNodeId: z.string().optional().describe("Target `external` API node ID for `external_call`"),
-              externalEndpointId: z.string().optional().describe("Target endpoint ID on the External API node"),
-              variableOperation: z.enum(["declare", "mutate"]).optional(),
-              declarationKind: z.enum(["let", "const"]).optional(),
-              storageNodeId: z.string().optional(),
-              bucketId: z.string().optional(),
-              brokerNodeId: z.string().optional(),
-              messagingResourceId: z.string().optional(),
-              clientDeliveryProtocol: z.enum(["SSE", "WEBSOCKET", "WEBRTC", "API_PUSH"]).optional(),
-              clientDeliveryEventName: z.string().optional(),
-              langGraphTargetNodeId: z.string().optional().describe("Target `langgraph` node ID for `langgraph_invoke`"),
-              langGraphAction: z.enum(["invoke", "history"]).optional(),
-              langGraphThreadIdSource: z.string().optional().describe("e.g. 'body.threadId', 'params.threadId', or 'auth.userId'"),
-              langGraphStateMapping: z.record(z.string()).optional().describe("Maps state channel keys to request sources (e.g. { query: 'body.query' })"),
-              langGraphMessagesConfig: z
-                .object({
-                  mode: z.enum(["single", "bulk"]).optional(),
-                  userMessageSource: z.string().optional(),
-                  systemMessageSource: z.string().optional(),
-                  aiMessageSource: z.string().optional(),
-                  bulkMessagesSource: z.string().optional(),
-                  operation: z.enum(["append", "overwrite"]).optional(),
-                })
-                .optional(),
-              langGraphStreamingEnabled: z.boolean().optional(),
-              langGraphStreamingProtocol: z.enum(["sse", "raw", "websocket", "kafka", "redis_stream"]).optional(),
-              langGraphStreamModes: z.array(z.enum(["messages", "updates", "values", "custom"])).optional(),
-              langGraphStreamIncludeReasoning: z.boolean().optional(),
-              langGraphStreamSubgraphs: z.boolean().optional(),
-              langGraphOutputMode: z.enum(["full_state", "specific_fields", "last_message"]).optional(),
-              langGraphOutputFields: z.array(z.string()).optional(),
-              langGraphTrackTokenUsage: z.boolean().optional(),
-              langGraphHistoryFormat: z.enum(["chat_messages", "full_state"]).optional(),
-              langGraphHistoryExcludeToolMessages: z.boolean().optional(),
-              langGraphHistoryPaginationEnabled: z.boolean().optional(),
-              langGraphHistoryLimitSource: z.string().optional(),
-              langGraphHistoryLimitDefault: z.number().optional(),
-              langGraphHistoryBeforeSource: z.string().optional(),
-              langGraphHistorySelect: z.array(z.string()).optional(),
-              inputBindings: z
-                .array(
-                  z.object({
-                    argName: z
-                      .string()
-                      .describe("Target column/PK/parameter name (e.g. 'title', 'userId', 'id', 'body')"),
-                    source: z
-                      .object({ kind: z.string() })
-                      .passthrough()
-                      .describe(
-                        "Source descriptor: { kind: 'req_body'|'req_params'|'req_query'|'req_headers'|'auth', field: '<name>' }, { kind: 'step_output', stepId: '<priorStepId>', field?: '<name>' }, or { kind: 'inline', value: <literal> }",
-                      ),
-                  }),
-                )
-                .optional()
-                .describe(
-                  "Input variable mappings for step arguments (required for db_operation columns/PK and return_response body)",
-                ),
-            })
-            .passthrough(),
-        )
-        .optional(),
-    }),
+    schema: z.preprocess(
+      normalizeUpsertServiceEndpointInput,
+      upsertServiceEndpointBaseSchema,
+    ),
+  },
+);
+
+export const upsertEndpointPipelineStepsTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
+
+    const serviceNode = nodes.find((n) => n.id === input.serviceNodeId && n.type === "service");
+    if (!serviceNode) {
+      return `Error: service node "${input.serviceNodeId}" not found.`;
+    }
+
+    const cleanedInputEpId = cleanEndpointHandlePrefix(input.endpointId);
+    const targetMethod = input.method?.toUpperCase();
+    const targetNormRoute = input.route ? normalizeEpRoute(input.route) : undefined;
+
+    const existingEp =
+      (cleanedInputEpId
+        ? snapshot.endpoints.find(
+            (e) => e.id === cleanedInputEpId && e.nodeId === input.serviceNodeId,
+          )
+        : undefined) ??
+      (targetNormRoute
+        ? snapshot.endpoints.find(
+            (e) =>
+              e.nodeId === input.serviceNodeId &&
+              normalizeEpRoute(e.name) === targetNormRoute &&
+              (!targetMethod || String(e.type || "").toUpperCase() === targetMethod),
+          )
+        : undefined);
+
+    if (!existingEp) {
+      return `Error: endpoint "${input.endpointId || `${targetMethod || ""} ${input.route || ""}`.trim()}" not found on service "${input.serviceNodeId}". Create it first with \`upsert_service_endpoint\`.`;
+    }
+
+    const rawExistingSteps = (
+      existingEp as { pipelineSteps?: Array<Record<string, unknown>> }
+    ).pipelineSteps;
+    const existingSteps = Array.isArray(rawExistingSteps) ? rawExistingSteps : [];
+    const normalizedNewSteps = buildNormalizedPipelineSteps(input.pipelineSteps, existingSteps);
+
+    let nextSteps: Array<Record<string, unknown>>;
+    if (input.mode === "append") {
+      const returnIdx = existingSteps.findIndex((s) => s.type === "return_response");
+      const newHasReturn = normalizedNewSteps.some((s) => s.type === "return_response");
+      if (returnIdx >= 0 && !newHasReturn) {
+        nextSteps = [
+          ...existingSteps.slice(0, returnIdx),
+          ...normalizedNewSteps,
+          ...existingSteps.slice(returnIdx),
+        ];
+      } else {
+        nextSteps = [...existingSteps, ...normalizedNewSteps];
+      }
+    } else {
+      nextSteps = normalizedNewSteps;
+    }
+
+    const { nodeId: _drop, ...existingRest } = existingEp;
+    const endpointData = enrichEndpointPipelineSteps(
+      {
+        ...existingRest,
+        pipelineSteps: nextSteps,
+      } as EndpointDataForBinding,
+      nodes,
+      {
+        existingSteps: existingSteps as PipelineStepLike[],
+        serviceNode,
+      },
+    );
+
+    await convexUpsertEndpoint(convex, projectId, serviceNode.id, existingEp.id, endpointData);
+
+    return JSON.stringify({
+      ok: true,
+      serviceNodeId: serviceNode.id,
+      endpointId: existingEp.id,
+      method: existingEp.type,
+      route: existingEp.name,
+      pipelineStepsCount: Array.isArray(endpointData.pipelineSteps)
+        ? endpointData.pipelineSteps.length
+        : 0,
+      steps: (Array.isArray(endpointData.pipelineSteps) ? endpointData.pipelineSteps : []).map(
+        (s) => ({
+          id: s.id,
+          name: s.name,
+          type: s.type,
+        }),
+      ),
+    });
+  },
+  {
+    name: "upsert_endpoint_pipeline_steps",
+    description:
+      "Add or replace ordered declarative `pipelineSteps[]` on an existing Service endpoint (without overwriting its request/response schemas or headers). Matches the `PipelineStepEditor` schema (`auth_verify`, `variable`, `condition`, `try_catch`, `switch`, `parallel`, `loop`, `early_return`, `db_operation`, `redis_operation`, `storage_operation`, `transform`, `payments_operation`, `email_send`, `kafka_publish`, `service_call`, `external_call`, `langgraph_invoke`, `push_to_client`, `return_response`).",
+    schema: z.preprocess(
+      normalizeUpsertEndpointPipelineStepsInput,
+      upsertEndpointPipelineStepsBaseSchema,
+    ),
   },
 );
 

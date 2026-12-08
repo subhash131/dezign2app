@@ -134,6 +134,7 @@ import {
   upsertDatabaseAndEntityTool,
   upsertDbRefTool,
   upsertEmailNodeTool,
+  upsertEndpointPipelineStepsTool,
   upsertKafkaAndEventsTool,
   upsertLangGraphAgentTool,
   upsertLangGraphStudioGraphTool,
@@ -3325,5 +3326,91 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(() =>
       z.array(sectionComponentBindingSchema.strict()).parse(savedSec?.componentBindings),
     ).not.toThrow();
+  });
+
+  it("recovers missing pipelineSteps[].type in upsert_service_endpoint, supports upsert_endpoint_pipeline_steps, and accepts name fallback in upsert_langgraph_agent", async () => {
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        { label: "AI API", techStack: "express" },
+        RUN_CONFIG,
+      ),
+    );
+    const serviceId = String(svcRes.nodeId);
+
+    // 1. upsert_langgraph_agent accepts `name` alias when `label` is omitted
+    const lgRes = parseToolResult(
+      await upsertLangGraphAgentTool.invoke(
+        {
+          name: "AIConsultantAgent",
+          provider: "openai",
+          model: "gpt-4o-mini",
+          autoProvisionCheckpointerTables: false,
+        } as unknown as Parameters<typeof upsertLangGraphAgentTool.invoke>[0],
+        RUN_CONFIG,
+      ),
+    );
+    expect(lgRes.ok).toBe(true);
+    const lgId = String(lgRes.nodeId);
+
+    // 2. upsert_service_endpoint infers pipelineSteps[0].type when omitted (e.g. from langGraphTargetNodeId)
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "POST",
+          route: "/conversations/ai",
+          requestBodyFields: [{ name: "message", type: "string", required: true }],
+          pipelineSteps: [
+            {
+              name: "Invoke Consultant",
+              langgraphTargetNodeId: lgId,
+              langGraphAction: "invoke",
+            },
+            {
+              name: "Return AI Reply",
+              statusCode: 200,
+              inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "Invoke Consultant" } }],
+            },
+          ],
+        } as unknown as Parameters<typeof upsertServiceEndpointTool.invoke>[0],
+        RUN_CONFIG,
+      ),
+    );
+    expect(epRes.ok).toBe(true);
+    expect(epRes.pipelineStepsCount).toBe(2);
+    const endpointId = String(epRes.endpointId);
+
+    // 3. upsert_endpoint_pipeline_steps appends a variable step before return_response while preserving requestBodyFields
+    const appendRes = parseToolResult(
+      await upsertEndpointPipelineStepsTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          endpointId,
+          mode: "append",
+          pipelineSteps: [
+            {
+              name: "Track Usage",
+              variableOperation: "mutate",
+              outputVariable: "usageTracked",
+            },
+          ],
+        } as unknown as Parameters<typeof upsertEndpointPipelineStepsTool.invoke>[0],
+        RUN_CONFIG,
+      ),
+    );
+    expect(appendRes.ok).toBe(true);
+    expect(appendRes.pipelineStepsCount).toBe(3);
+
+    const savedEp = mockStore.endpoints.get(`${serviceId}::${endpointId}`) as {
+      requestBody?: { fields?: Array<{ name: string }> };
+      pipelineSteps?: Array<{ type: string; variableOperation?: string }>;
+    };
+    expect(savedEp.requestBody?.fields?.[0]?.name).toBe("message");
+    expect(savedEp.pipelineSteps?.map((s) => s.type)).toEqual([
+      "langgraph_invoke",
+      "variable",
+      "return_response",
+    ]);
+    expect(savedEp.pipelineSteps?.[1]?.variableOperation).toBe("assign");
   });
 });

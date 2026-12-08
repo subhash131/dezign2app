@@ -19,6 +19,7 @@ import {
   upsertStateStoreTool,
 } from "./frontendState";
 import {
+  upsertEndpointPipelineStepsTool,
   upsertServiceEndpointTool,
   upsertServiceTool,
   upsertTransformerTool,
@@ -90,6 +91,7 @@ export const FRONTEND_SECTIONS_TOOLS = [
 export const BACKEND_AND_INFRA_TOOLS = [
   upsertServiceTool,
   upsertServiceEndpointTool,
+  upsertEndpointPipelineStepsTool,
   upsertTransformerTool,
   upsertDbRefTool,
   upsertRedisCacheRefTool,
@@ -125,6 +127,7 @@ export const allTools = [
   upsertEmailNodeTool,
   upsertServiceTool,
   upsertServiceEndpointTool,
+  upsertEndpointPipelineStepsTool,
   upsertTransformerTool,
   upsertDbRefTool,
   upsertRedisCacheRefTool,
@@ -167,6 +170,7 @@ export function selectToolsForPlanStatus(planStatus?: string) {
       designWebAppAndPagesTool,
       upsertWebPageSectionTool,
       upsertServiceEndpointTool,
+      upsertEndpointPipelineStepsTool,
       upsertStateStoreTool,
       configureAuthTool,
       upsertAuthNodeTool,

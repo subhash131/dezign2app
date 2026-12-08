@@ -3,6 +3,7 @@ import { logger } from "@workspace/logger";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
+  endpointSchema,
   getEmailTemplateOutHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
@@ -20,6 +21,10 @@ import {
   findUnmappedDbOperationArgs,
   getAvailableEntityDbOperations,
 } from "./tools/dbOperationBindings";
+import {
+  sanitizeEndpointDataForConvex,
+  stripLegacyUnsupportedConvexFields,
+} from "./tools/pipeline-steps/inputNormalization";
 import { GraphAnnotation } from "./state";
 
 let fractionalSeq = 0;
@@ -99,6 +104,70 @@ function logConvexMutationBody(op: string, body: Record<string, unknown>): void 
   }
 }
 
+function isOpaqueConvexServerError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /Server Error/i.test(msg);
+}
+
+export function formatConvexMutationError(
+  op: string,
+  err: unknown,
+  context: Record<string, unknown>,
+  diagnosticDetail?: string,
+): Error {
+  const rawMsg = err instanceof Error ? err.message : String(err);
+  const errData =
+    err && typeof err === "object" && "data" in err
+      ? (err as { data?: unknown }).data
+      : undefined;
+
+  let dataSummary = "";
+  if (typeof errData === "string" && errData.trim()) {
+    dataSummary = errData.trim();
+  } else if (errData && typeof errData === "object") {
+    const rec = errData as Record<string, unknown>;
+    const code = typeof rec.code === "string" ? rec.code : "";
+    const message = typeof rec.message === "string" ? rec.message : "";
+    dataSummary = [code, message].filter(Boolean).join(": ") || JSON.stringify(rec);
+  }
+
+  const ctxLabel = Object.entries(context)
+    .filter(([, v]) => v !== undefined && v !== "")
+    .map(([k, v]) => `${k}=${String(v)}`)
+    .join(", ");
+
+  const parts = [`Convex ${op} failed${ctxLabel ? ` (${ctxLabel})` : ""}:`];
+  if (dataSummary) {
+    parts.push(dataSummary);
+  } else {
+    parts.push(rawMsg.replace(/\s+/g, " ").trim());
+  }
+  if (diagnosticDetail) {
+    parts.push(diagnosticDetail);
+  } else if (isOpaqueConvexServerError(err) && !dataSummary) {
+    parts.push(
+      "(Convex backend rejected the mutation payload or threw an internal error; check argument validator fields and backend logs for this Request ID)",
+    );
+  }
+
+  const formatted = new Error(parts.join(" "));
+  logger.error(`[convex:${op}] ${formatted.message}`);
+  return formatted;
+}
+
+async function runConvexMutation(
+  op: string,
+  fn: () => Promise<unknown>,
+  context: Record<string, unknown>,
+  buildDiagnostic?: () => string | undefined,
+) {
+  try {
+    return await fn();
+  } catch (err) {
+    throw formatConvexMutationError(op, err, context, buildDiagnostic?.());
+  }
+}
+
 export async function convexUpsertNode(
   convex: ConvexHttpClient,
   projectId: string,
@@ -118,7 +187,11 @@ export async function convexUpsertNode(
     fractionalIndex: fractionalIndex || nextFractionalIndex(),
   };
   logConvexMutationBody("upsertBackendNode", body);
-  await convex.mutation(api.canvas.upsertBackendNode, body);
+  await runConvexMutation(
+    "upsertBackendNode",
+    () => convex.mutation(api.canvas.upsertBackendNode, body),
+    { nodeId, type },
+  );
 }
 
 export async function convexPatchNodeData(
@@ -134,7 +207,11 @@ export async function convexPatchNodeData(
     patch: dataPatch as any,
   };
   logConvexMutationBody("patchNodeData", body);
-  await convex.mutation(api.canvas.patchNodeData, body);
+  await runConvexMutation(
+    "patchNodeData",
+    () => convex.mutation(api.canvas.patchNodeData, body),
+    { nodeId, patchKeys: Object.keys(dataPatch).join(",") },
+  );
 }
 
 export async function convexRemoveNode(
@@ -142,10 +219,15 @@ export async function convexRemoveNode(
   projectId: string,
   nodeId: string,
 ) {
-  await convex.mutation(api.canvas.removeBackendNode, {
-    projectId: projectId as Id<"projects">,
-    nodeId,
-  });
+  await runConvexMutation(
+    "removeBackendNode",
+    () =>
+      convex.mutation(api.canvas.removeBackendNode, {
+        projectId: projectId as Id<"projects">,
+        nodeId,
+      }),
+    { nodeId },
+  );
 }
 
 export async function convexUpsertEdge(
@@ -180,7 +262,11 @@ export async function convexUpsertEdge(
     fractionalIndex: edge.fractionalIndex || nextFractionalIndex(),
   };
   logConvexMutationBody("upsertBackendEdge", body);
-  await convex.mutation(api.canvas.upsertBackendEdge, body);
+  await runConvexMutation(
+    "upsertBackendEdge",
+    () => convex.mutation(api.canvas.upsertBackendEdge, body),
+    { edgeId: edge.edgeId, source: edge.source, target: edge.target, type: edge.type },
+  );
 }
 
 export async function convexRemoveEdge(
@@ -188,10 +274,25 @@ export async function convexRemoveEdge(
   projectId: string,
   edgeId: string,
 ) {
-  await convex.mutation(api.canvas.removeBackendEdge, {
-    projectId: projectId as Id<"projects">,
-    edgeId,
-  });
+  await runConvexMutation(
+    "removeBackendEdge",
+    () =>
+      convex.mutation(api.canvas.removeBackendEdge, {
+        projectId: projectId as Id<"projects">,
+        edgeId,
+      }),
+    { edgeId },
+  );
+}
+
+function diagnoseEndpointSchemaIssues(data: Record<string, unknown>): string | undefined {
+  const parsed = endpointSchema.safeParse(data);
+  if (parsed.success) return undefined;
+  const issues = parsed.error.issues
+    .slice(0, 4)
+    .map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`)
+    .join("; ");
+  return issues ? `Schema validation mismatch -> ${issues}` : undefined;
 }
 
 export async function convexUpsertEndpoint(
@@ -201,15 +302,56 @@ export async function convexUpsertEndpoint(
   endpointId: string,
   data: Record<string, unknown>,
 ) {
+  const sanitizedData = sanitizeEndpointDataForConvex(data);
   const body = {
     projectId: projectId as Id<"projects">,
     nodeId,
     endpointId,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    data: data as any,
+    data: sanitizedData as any,
   };
   logConvexMutationBody("upsertBackendEndpoint", body);
-  await convex.mutation(api.canvas.upsertBackendEndpoint, body);
+  try {
+    await convex.mutation(api.canvas.upsertBackendEndpoint, body);
+  } catch (err) {
+    if (isOpaqueConvexServerError(err)) {
+      const legacyCompatible = stripLegacyUnsupportedConvexFields(sanitizedData);
+      if (JSON.stringify(legacyCompatible) !== JSON.stringify(sanitizedData)) {
+        logger.warn(
+          `[convex:upsertBackendEndpoint] Retrying endpoint=${endpointId} without newer optional pipelineStep fields after opaque Convex Server Error`,
+        );
+        try {
+          await convex.mutation(api.canvas.upsertBackendEndpoint, {
+            ...body,
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            data: legacyCompatible as any,
+          });
+          return;
+        } catch (retryErr) {
+          throw formatConvexMutationError(
+            "upsertBackendEndpoint",
+            retryErr,
+            {
+              nodeId,
+              endpointId,
+              route: `${String(sanitizedData.type || "")} ${String(sanitizedData.name || "")}`.trim(),
+            },
+            diagnoseEndpointSchemaIssues(sanitizedData),
+          );
+        }
+      }
+    }
+    throw formatConvexMutationError(
+      "upsertBackendEndpoint",
+      err,
+      {
+        nodeId,
+        endpointId,
+        route: `${String(sanitizedData.type || "")} ${String(sanitizedData.name || "")}`.trim(),
+      },
+      diagnoseEndpointSchemaIssues(sanitizedData),
+    );
+  }
 }
 
 export async function convexUpsertEvent(
@@ -229,7 +371,11 @@ export async function convexUpsertEvent(
     data: data as any,
   };
   logConvexMutationBody("upsertBackendEvent", body);
-  await convex.mutation(api.canvas.upsertBackendEvent, body);
+  await runConvexMutation(
+    "upsertBackendEvent",
+    () => convex.mutation(api.canvas.upsertBackendEvent, body),
+    { nodeId, eventId, variant },
+  );
 }
 
 export interface ToolCallLogArgs {
@@ -347,6 +493,13 @@ export function formatToolCallLog(
         safeArgs.endpointId ||
         "Endpoint";
       return `Endpoint: ${endpointLabel}`;
+    }
+    case "upsert_endpoint_pipeline_steps": {
+      const endpointLabel =
+        [safeArgs.method, safeArgs.route].filter(Boolean).join(" ") ||
+        safeArgs.endpointId ||
+        "Endpoint";
+      return `Pipeline Steps: ${endpointLabel}`;
     }
     case "upsert_transformer":
       return `Transformer: ${safeArgs.functionName || safeArgs.label || "Transformer"}`;

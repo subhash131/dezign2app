@@ -170,7 +170,9 @@ export const afterTools = (state: typeof GraphAnnotation.State) => {
 
   if (state.activeBuilder === "backendBuilder") {
     const createdServices = latestTools.includes("upsert_service");
-    const createdEndpoints = latestTools.includes("upsert_service_endpoint");
+    const createdEndpoints =
+      latestTools.includes("upsert_service_endpoint") ||
+      latestTools.includes("upsert_endpoint_pipeline_steps");
     const createdRefs =
       latestTools.includes("upsert_db_ref") ||
       latestTools.includes("upsert_redis_cache_ref");

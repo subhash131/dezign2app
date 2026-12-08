@@ -11,6 +11,28 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export function stripNullishFields(
+  obj: Record<string, unknown>,
+  keepNullKeys: ReadonlySet<string> = new Set(),
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined) continue;
+    if (v === null && !keepNullKeys.has(k)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+export function pickNonEmptyString(...candidates: unknown[]): string | undefined {
+  for (const c of candidates) {
+    if (typeof c === "string" && c.trim()) {
+      return c.trim();
+    }
+  }
+  return undefined;
+}
+
 export function readOptionalString(
   obj: Record<string, unknown> | undefined,
   key: string,

@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { isPlainObject } from "../helpers";
+import { isPlainObject, pickNonEmptyString, stripNullishFields } from "../helpers";
+
+export { pickNonEmptyString, stripNullishFields };
 
 function normalizeStepKey(raw: string): string {
   return raw
@@ -8,19 +10,6 @@ function normalizeStepKey(raw: string): string {
     .toLowerCase()
     .replace(/[\s-]+/g, "_")
     .replace(/_+/g, "_");
-}
-
-export function stripNullishFields(
-  obj: Record<string, unknown>,
-  keepNullKeys: ReadonlySet<string> = new Set(),
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (v === undefined) continue;
-    if (v === null && !keepNullKeys.has(k)) continue;
-    out[k] = v;
-  }
-  return out;
 }
 
 function parseJsonIfString(val: unknown): unknown {
@@ -37,15 +26,6 @@ function parseJsonIfString(val: unknown): unknown {
     }
   }
   return val;
-}
-
-export function pickNonEmptyString(...candidates: unknown[]): string | undefined {
-  for (const c of candidates) {
-    if (typeof c === "string" && c.trim()) {
-      return c.trim();
-    }
-  }
-  return undefined;
 }
 
 const STEP_TYPE_ALIAS_MAP: Record<string, string> = {
