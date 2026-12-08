@@ -1,0 +1,405 @@
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import type { Id } from "@workspace/backend/_generated/dataModel";
+import {
+  completeChatSessionStream,
+  failChatSessionStream,
+  mergeSessionMessages,
+  startChatSessionStream,
+  stopChatSessionStream,
+} from "../chatSessionState";
+import { useCanvasAiAssistant } from "../useCanvasAiAssistant";
+import type { Message } from "../types";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
+vi.mock("@xyflow/react", () => ({
+  useReactFlow: () => ({
+    screenToFlowPosition: () => ({ x: 0, y: 0 }),
+  }),
+}));
+
+vi.mock("sonner", () => ({
+  toast: {
+    info: vi.fn(),
+    error: vi.fn(),
+    success: vi.fn(),
+  },
+}));
+
+vi.mock("@/lib/auth-client", () => ({
+  authClient: {
+    convex: {
+      token: vi.fn().mockResolvedValue({ data: { token: "test-token" } }),
+    },
+  },
+}));
+
+vi.mock("@/lib/ai/engineRouting", () => ({
+  resolveCanvasAiRequestTarget: vi.fn().mockResolvedValue({
+    fetchUrl: "/api/ai/canvas-assistant",
+    isDirectSidecar: false,
+  }),
+}));
+
+vi.mock("@/lib/stores/backendCanvasStore", () => ({
+  useBackendCanvasStore: (selector: (s: Record<string, unknown>) => unknown) =>
+    selector({
+      nodes: [],
+      edges: [],
+      endpoints: [],
+      events: [],
+    }),
+}));
+
+vi.mock("@/lib/stores/aiModelStore", () => ({
+  useAiModelStore: {
+    getState: () => ({
+      planModeEnabled: false,
+      activeSelection: { mode: "builtin" },
+      connections: [],
+      getActiveLlmConfig: () => undefined,
+    }),
+  },
+}));
+
+describe("chatSessionState helpers", () => {
+  it("merges persisted messages with optimistic user and streaming assistant messages without duplication", () => {
+    const persisted: Message[] = [
+      { id: "m1" as Id<"project_chat_messages">, role: "user", content: "Old Q" },
+      { id: "m2" as Id<"project_chat_messages">, role: "assistant", content: "Old A" },
+    ];
+
+    const started = startChatSessionStream(undefined, {
+      userMessage: "New Q",
+      baselineConvexCount: 2,
+    });
+
+    const beforeUserPersisted = mergeSessionMessages(persisted, started);
+    expect(beforeUserPersisted.map((m) => [m.role, m.content, m.isStreaming])).toEqual([
+      ["user", "Old Q", undefined],
+      ["assistant", "Old A", undefined],
+      ["user", "New Q", undefined],
+      ["assistant", "", true],
+    ]);
+
+    // Once Convex adds the user message, optimisticUserMessage is not duplicated
+    const afterUserPersisted: Message[] = [
+      ...persisted,
+      { id: "m3" as Id<"project_chat_messages">, role: "user", content: "New Q" },
+    ];
+    const withStreamingChunk = {
+      ...started,
+      streamingMessage: {
+        role: "assistant" as const,
+        content: "Streaming reply",
+        reasoning: "Thinking...",
+        isStreaming: true,
+      },
+    };
+    const mergedMidStream = mergeSessionMessages(
+      afterUserPersisted,
+      withStreamingChunk,
+    );
+    expect(mergedMidStream).toHaveLength(4);
+    expect(mergedMidStream[3]).toMatchObject({
+      role: "assistant",
+      content: "Streaming reply",
+      reasoning: "Thinking...",
+      isStreaming: true,
+    });
+
+    // Once Convex persists the assistant message, reasoning is preserved and streamingMessage is not duplicated
+    const afterAssistantPersisted: Message[] = [
+      ...afterUserPersisted,
+      {
+        id: "m4" as Id<"project_chat_messages">,
+        role: "assistant",
+        content: "Streaming reply",
+      },
+    ];
+    const mergedAfterPersist = mergeSessionMessages(
+      afterAssistantPersisted,
+      withStreamingChunk,
+    );
+    expect(mergedAfterPersist).toHaveLength(4);
+    expect(mergedAfterPersist[3]).toMatchObject({
+      id: "m4",
+      content: "Streaming reply",
+      reasoning: "Thinking...",
+    });
+  });
+
+  it("keeps partial content on stop and error content on fail, and clears streaming on complete", () => {
+    const active = {
+      ...startChatSessionStream(undefined, {
+        userMessage: "Prompt",
+        baselineConvexCount: 0,
+      }),
+      streamingMessage: {
+        role: "assistant" as const,
+        content: "Partial text",
+        isStreaming: true,
+      },
+    };
+
+    const stopped = stopChatSessionStream(active);
+    expect(stopped.isLoading).toBe(false);
+    expect(stopped.streamingMessage).toBeNull();
+    expect(stopped.transientMessages).toHaveLength(1);
+    expect(stopped.transientMessages[0]).toMatchObject({
+      content: "Partial text",
+      isStreaming: false,
+    });
+
+    const failed = failChatSessionStream(active, "Error occurred");
+    expect(failed.isLoading).toBe(false);
+    expect(failed.transientMessages.map((m) => m.content)).toEqual([
+      "Partial text",
+      "Error occurred",
+    ]);
+
+    const completed = completeChatSessionStream(active, {
+      assistantContent: "Final text",
+      assistantReasoning: "Thought",
+    });
+    expect(completed.isLoading).toBe(false);
+    expect(completed.streamingMessage).toBeNull();
+    expect(completed.lastReasoning).toEqual({
+      content: "Final text",
+      reasoning: "Thought",
+    });
+  });
+});
+
+describe("useCanvasAiAssistant session isolation", () => {
+  const originalFetch = global.fetch;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  function createControllableNdjsonStream(signal?: AbortSignal) {
+    let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controllerRef = controller;
+        signal?.addEventListener("abort", () => {
+          try {
+            controller.error(new DOMException("Aborted", "AbortError"));
+          } catch {
+            // Stream may already be closed
+          }
+        });
+      },
+    });
+    return {
+      stream,
+      pushLine(payload: Record<string, unknown>) {
+        controllerRef?.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+      },
+      close() {
+        controllerRef?.close();
+      },
+    };
+  }
+
+  it("isolates streaming indicator, stop button state, and streamed chunks when switching or creating a new chat", async () => {
+    const streams: Array<ReturnType<typeof createControllableNdjsonStream>> = [];
+
+    global.fetch = vi.fn().mockImplementation((_url, init?: RequestInit) => {
+      const ctrl = createControllableNdjsonStream(init?.signal ?? undefined);
+      streams.push(ctrl);
+      return Promise.resolve(
+        new Response(ctrl.stream, {
+          status: 200,
+          headers: { "Content-Type": "application/x-ndjson" },
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    const chatA = "chat_a" as Id<"project_chats">;
+    const chatB = "chat_b" as Id<"project_chats">;
+    const chatC = "chat_c" as Id<"project_chats">;
+
+    const createChat = vi.fn().mockResolvedValue(chatC);
+    const addMessage = vi.fn().mockResolvedValue(null);
+    const updateChatTitleMutation = vi.fn().mockResolvedValue(null);
+    const setActiveChatId = vi.fn();
+
+    const chatBPersisted: Message[] = [
+      {
+        id: "b1" as Id<"project_chat_messages">,
+        role: "assistant",
+        content: "Existing response in Chat B",
+      },
+    ];
+
+    const { result, rerender } = renderHook(
+      (props: {
+        activeChatId: Id<"project_chats"> | null;
+        activeSessionKey: string;
+        persistedMessages: Message[];
+      }) =>
+        useCanvasAiAssistant({
+          projectId: "proj_1",
+          activeChatId: props.activeChatId,
+          activeSessionKey: props.activeSessionKey,
+          setActiveChatId,
+          convexMessages: [],
+          persistedMessages: props.persistedMessages,
+          createChat,
+          addMessage,
+          updateChatTitleMutation,
+        }),
+      {
+        initialProps: {
+          activeChatId: chatA as Id<"project_chats"> | null,
+          activeSessionKey: chatA as string,
+          persistedMessages: [] as Message[],
+        },
+      },
+    );
+
+    // 1. Start streaming in Chat A
+    act(() => {
+      result.current.setInput("Design Chat A");
+    });
+    await act(async () => {
+      void result.current.handleSubmit();
+      await Promise.resolve();
+    });
+
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.streamingChatIds.has(chatA)).toBe(true);
+
+    // Wait for fetch to start on Chat A
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+
+    act(() => {
+      streams[0]!.pushLine({ type: "text", content: "Hello from Chat A" });
+    });
+
+    await vi.waitFor(() =>
+      expect(
+        result.current.messages.some((m) => m.content === "Hello from Chat A"),
+      ).toBe(true),
+    );
+
+    // 2. Switch to existing Chat B while Chat A is still streaming
+    rerender({
+      activeChatId: chatB,
+      activeSessionKey: chatB,
+      persistedMessages: chatBPersisted,
+    });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.streamingStatus).toBe("");
+    expect(result.current.messages).toEqual(chatBPersisted);
+
+    // Push more chunks to Chat A while viewing Chat B -> Chat B must remain untouched
+    act(() => {
+      streams[0]!.pushLine({ type: "text", content: " - more A" });
+      streams[0]!.pushLine({
+        type: "tool_call",
+        name: "upsert_service",
+        message: "API",
+      });
+    });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.streamingStatus).toBe("");
+    expect(result.current.messages).toEqual(chatBPersisted);
+
+    // 3. Create a new chat window (draft:1) -> no streaming animation or Stop button
+    rerender({
+      activeChatId: null,
+      activeSessionKey: "draft:1",
+      persistedMessages: [],
+    });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.streamingStatus).toBe("");
+    expect(result.current.messages).toEqual([]);
+
+    // 4. Send a prompt in the new chat -> creates chatC and streams independently
+    act(() => {
+      result.current.setInput("Design Chat C");
+    });
+    await act(async () => {
+      void result.current.handleSubmit();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(createChat).toHaveBeenCalledTimes(1));
+    expect(setActiveChatId).toHaveBeenCalledWith(chatC);
+
+    // Simulate parent updating activeChatId/activeSessionKey to chatC
+    rerender({
+      activeChatId: chatC,
+      activeSessionKey: chatC,
+      persistedMessages: [],
+    });
+
+    await vi.waitFor(() => expect(streams).toHaveLength(2));
+    act(() => {
+      streams[1]!.pushLine({ type: "text", content: "Hello from Chat C" });
+    });
+
+    await vi.waitFor(() =>
+      expect(
+        result.current.messages.some((m) => m.content === "Hello from Chat C"),
+      ).toBe(true),
+    );
+
+    // Stop Chat C -> only Chat C stops; Chat A keeps streaming
+    act(() => {
+      result.current.handleStop();
+    });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.streamingChatIds.has(chatC)).toBe(false);
+    expect(result.current.streamingChatIds.has(chatA)).toBe(true);
+
+    // 5. Switch back to Chat A -> Chat A's live stream, status, and chunks are visible
+    rerender({
+      activeChatId: chatA,
+      activeSessionKey: chatA,
+      persistedMessages: [
+        {
+          id: "a1" as Id<"project_chat_messages">,
+          role: "user",
+          content: "Design Chat A",
+        },
+      ],
+    });
+
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.streamingStatus).toBe("Applying: upsert_service...");
+    expect(result.current.messages[1]?.content).toContain(
+      "Hello from Chat A - more A",
+    );
+
+    // Finish Chat A stream
+    await act(async () => {
+      streams[0]!.close();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.streamingChatIds.size).toBe(0);
+    expect(addMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chatId: chatA,
+        role: "assistant",
+      }),
+    );
+  });
+});

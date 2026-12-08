@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import Groq from "groq-sdk";
 import { log } from "@/lib/logger";
 import { getAuthToken } from "@/lib/auth-server";
+import { getServerSystemDesignEngineUrl } from "@/lib/ai/engineUrl";
 import { recordGroqSdkUsage } from "@/lib/ai/usageTracker";
 import type { AiUsageFeature } from "@workspace/backend/ai/usageUtils";
 import {
@@ -439,9 +440,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Branch 2: Standard microservice endpoint code generation
-    const systemDesignEngineUrl =
-      process.env.NEXT_PUBLIC_SYSTEM_DESIGN_ENGINE_URL ||
-      process.env.SYSTEM_DESIGN_ENGINE_URL;
+    const systemDesignEngineUrl = getServerSystemDesignEngineUrl();
 
     if (systemDesignEngineUrl) {
       log(`[GENERATE_CODE_API] Attempting backend engine fetch at: ${systemDesignEngineUrl}/generate-code`);

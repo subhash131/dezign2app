@@ -49,10 +49,11 @@ export function createReflectNode(llm: SupportedChatModel) {
     const recentToolMsgs = state.messages.slice(-12).filter((m) => m.type === "tool");
     const hasFailure = recentToolMsgs.some(
       (m) =>
-        typeof m.content === "string" &&
-        (m.content.startsWith("Failed") ||
-          m.content.startsWith("Error:") ||
-          m.content.includes('"ok":false')),
+        (m as { status?: string }).status === "error" ||
+        (typeof m.content === "string" &&
+          (m.content.startsWith("Failed") ||
+            m.content.startsWith("Error:") ||
+            /"ok"\s*:\s*false/.test(m.content))),
     );
 
     const plan = state.implementationPlan ?? DEFAULT_PLAN;

@@ -1271,4 +1271,39 @@ describe("designDocUtils fixed BetterAuth schema protection", () => {
       },
     ]);
   });
+
+  it("parses running and failed tool activity markers with error reasons", () => {
+    const content = [
+      "*⏳ Tool running: `inspect_canvas_graph`*inspect_canvas_graph",
+      "*❌ Tool failed: `upsert_web_page_section`*Page Section: Check Service Health :: Received tool input did not match expected schema",
+      "*🔧 Tool used: `upsert_service_endpoint`*Endpoint: GET /health",
+    ].join("\n");
+
+    const segments = parseAssistantMessageSegments(content);
+    expect(segments).toEqual([
+      {
+        kind: "tools",
+        items: [
+          {
+            name: "inspect_canvas_graph",
+            summary: "inspect_canvas_graph",
+            category: "inspect",
+            status: "running",
+          },
+          {
+            name: "upsert_web_page_section",
+            summary: "Page Section: Check Service Health",
+            category: "gateway",
+            status: "error",
+            error: "Received tool input did not match expected schema",
+          },
+          {
+            name: "upsert_service_endpoint",
+            summary: "Endpoint: GET /health",
+            category: "service",
+          },
+        ],
+      },
+    ]);
+  });
 });

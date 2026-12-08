@@ -30,7 +30,7 @@ function stripToolLogNoise(raw: BaseMessage["content"]): string {
     .split("\n")
     .filter(
       (line) =>
-        !/^\s*\*?🔧\s*Tool used:/i.test(line) &&
+        !/^\s*\*?(?:🔧\s*Tool used:|⏳\s*Tool running:|❌\s*Tool failed:)/i.test(line) &&
         !/API request failed \(\d+\)|Tool choice is none/i.test(line),
     )
     .join("\n")

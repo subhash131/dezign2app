@@ -38,8 +38,6 @@
     "@types/jszip": "^3.4.1",
     "@upstash/realtime": "latest",
     "@upstash/redis": "^1.36.3",
-    "@vercel/analytics": "^2.0.1",
-    "@vercel/speed-insights": "^2.0.0",
     "@workspace/canvas": "workspace:*",
     "@workspace/logger": "workspace:*",
     "@workspace/ui": "workspace:*",

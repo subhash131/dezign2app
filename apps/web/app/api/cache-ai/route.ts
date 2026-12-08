@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthToken } from "@/lib/auth-server";
+import { getServerSystemDesignEngineUrl } from "@/lib/ai/engineUrl";
 
 export async function POST(req: NextRequest) {
   try {
@@ -13,9 +14,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const systemDesignEngineUrl =
-      process.env.NEXT_PUBLIC_SYSTEM_DESIGN_ENGINE_URL ||
-      process.env.SYSTEM_DESIGN_ENGINE_URL;
+    const systemDesignEngineUrl = getServerSystemDesignEngineUrl();
 
     if (!systemDesignEngineUrl) {
       return NextResponse.json(

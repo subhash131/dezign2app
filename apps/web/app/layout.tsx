@@ -1,7 +1,5 @@
 import { Geist, Geist_Mono, Ubuntu, IBM_Plex_Mono } from "next/font/google";
 import localFont from "next/font/local";
-import { Analytics } from "@vercel/analytics/react";
-import { SpeedInsights } from "@vercel/speed-insights/next";
 
 import "@workspace/ui/globals.css";
 import { Providers } from "@/providers";
@@ -233,8 +231,6 @@ export default function RootLayout({
         <Providers>
           <PaywallModal>{children}</PaywallModal>
         </Providers>
-        <Analytics />
-        <SpeedInsights />
       </body>
     </html>
   );

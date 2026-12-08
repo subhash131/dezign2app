@@ -1,0 +1,692 @@
+import { tool } from "@langchain/core/tools";
+import { z } from "zod";
+import {
+  buildAuthData,
+  buildDatabaseData,
+  buildEmailData,
+  buildEntityData,
+  buildPaymentsData,
+  generateCanvasId,
+  planBetterAuthSchemaTables,
+  type NodeLike,
+} from "@workspace/canvas";
+import { computeNextTierPosition } from "../../layout/tierLayout";
+import {
+  convexUpsertEdge,
+  convexUpsertNode,
+  fetchCanvasElements,
+} from "../../utils";
+import {
+  applyConnectionWithEffects,
+  resolveToolContext,
+  snapshotToCanvasRecords,
+} from "../shared";
+import {
+  authRedirectsSchema,
+  detectEmailAuthRequirements,
+  isPlainObject,
+  readOptionalBoolean,
+  readOptionalString,
+  readStringRecord,
+  resolveAuthRedirectLinks,
+} from "./helpers";
+
+interface OAuthProviderEntry {
+  id: string;
+  provider: string;
+  clientIdEnv: string;
+  clientSecretEnv: string;
+}
+
+function readOAuthEntries(value: unknown): OAuthProviderEntry[] {
+  if (!Array.isArray(value)) return [];
+  const entries: OAuthProviderEntry[] = [];
+  for (const item of value) {
+    if (!isPlainObject(item) || typeof item.provider !== "string") continue;
+    entries.push({
+      id: typeof item.id === "string" ? item.id : generateCanvasId("oauth"),
+      provider: item.provider,
+      clientIdEnv:
+        typeof item.clientIdEnv === "string"
+          ? item.clientIdEnv
+          : `${item.provider.toUpperCase()}_CLIENT_ID`,
+      clientSecretEnv:
+        typeof item.clientSecretEnv === "string"
+          ? item.clientSecretEnv
+          : `${item.provider.toUpperCase()}_CLIENT_SECRET`,
+    });
+  }
+  return entries;
+}
+
+const authInputSchema = z.object({
+  nodeId: z.string().optional(),
+  label: z.string().optional(),
+  description: z.string().optional(),
+  webAppNodeId: z
+    .string()
+    .optional()
+    .describe("Optional WebApp nodeId to auto-connect `auth-out` -> `auth-in`"),
+  framework: z.string().optional(),
+  version: z.string().optional(),
+  plugins: z.array(z.string()).optional(),
+  databaseId: z.string().optional(),
+  dbAdapter: z.string().optional(),
+  tableMappings: z.record(z.string(), z.string()).optional(),
+  emailPasswordEnabled: z.boolean().optional(),
+  emailPasswordRequireVerification: z.boolean().optional(),
+  oauthProviders: z.array(z.string()).optional().describe("e.g. ['google', 'github']"),
+  magicLink: z.boolean().optional(),
+  passkey: z.boolean().optional(),
+  twoFactor: z.boolean().optional(),
+  organization: z
+    .object({
+      enabled: z.boolean().optional(),
+      roles: z.array(z.string()).optional(),
+      teams: z.boolean().optional(),
+      multiOrg: z.boolean().optional(),
+      invitations: z.boolean().optional(),
+    })
+    .optional(),
+  rbac: z
+    .object({
+      roles: z.array(z.string()).optional(),
+      defaultRole: z.string().optional(),
+      adminRoles: z.array(z.string()).optional(),
+    })
+    .optional(),
+  redirects: authRedirectsSchema,
+  serviceAuthStrategy: z.enum(["auto", "jwks", "db", "http"]).optional(),
+  trustedOrigins: z.array(z.string()).optional(),
+  autoProvisionAuthTables: z.boolean().optional(),
+});
+
+export interface EnsureBetterAuthSchemaParams {
+  convex: Parameters<typeof convexUpsertNode>[0];
+  projectId: string;
+  nodes: NodeLike[];
+  edges: Array<{
+    id: string;
+    source: string;
+    target: string;
+    type?: string;
+    sourceHandle?: string | null;
+    targetHandle?: string | null;
+  }>;
+  databaseId?: string;
+  tableMappings?: Record<string, string>;
+  isOrgEnabled?: boolean;
+  teamsEnabled?: boolean;
+  enabledPlugins?: string[];
+  providers?: Parameters<typeof planBetterAuthSchemaTables>[0]["providers"];
+}
+
+/**
+ * Deterministically ensures the primary SQL database and canonical BetterAuth v1.6
+ * SchemaView entities, database-connection edges, and foreign-key edges exist.
+ */
+export async function ensureBetterAuthSchemaTablesOnCanvas(
+  params: EnsureBetterAuthSchemaParams,
+): Promise<{
+  databaseId: string;
+  tableMappings: Record<string, string>;
+  entityCount: number;
+}> {
+  const { convex, projectId, nodes, edges } = params;
+  let databaseId = params.databaseId;
+  let dbNode = databaseId
+    ? nodes.find((n) => n.id === databaseId && n.type === "database")
+    : nodes.find(
+        (n) =>
+          n.type === "database" &&
+          n.data?.dbEngine !== "redis" &&
+          n.data?.dbType !== "vector",
+      );
+
+  if (!dbNode) {
+    const dbId = generateCanvasId("db");
+    const dbPos = computeNextTierPosition(nodes, "database", { isSchemaView: true });
+    const dbData = buildDatabaseData({ label: "Primary PostgreSQL DB", dbEngine: "postgres" });
+    await convexUpsertNode(convex, projectId, dbId, "database", dbPos, dbData);
+    dbNode = { id: dbId, type: "database", position: dbPos, data: dbData };
+    nodes.push(dbNode);
+  }
+  databaseId = dbNode.id;
+
+  const plannedSchema = planBetterAuthSchemaTables({
+    databaseId,
+    dbEngine: String(dbNode.data?.dbEngine || "postgres"),
+    existingEntities: nodes,
+    existingTableMappings: params.tableMappings || {},
+    isOrgEnabled: Boolean(params.isOrgEnabled),
+    teamsEnabled: Boolean(params.teamsEnabled),
+    enabledPlugins: params.enabledPlugins || ["bearer", "jwt"],
+    providers: params.providers,
+  });
+
+  for (const ent of plannedSchema.entities) {
+    const existingNode = nodes.find((n) => n.id === ent.entityId);
+    const entPos =
+      existingNode?.position ||
+      computeNextTierPosition(nodes, "entity", { isSchemaView: true });
+    const entData = buildEntityData({
+      label: ent.tableName,
+      tableName: ent.tableName,
+      description: ent.description,
+      databaseId,
+      dbType: "relational",
+      columns: ent.columns,
+      indexes: ent.indexes,
+      systemBadge: "auth",
+      readOnly: true,
+    });
+    await convexUpsertNode(convex, projectId, ent.entityId, "entity", entPos, entData);
+    if (!existingNode) {
+      nodes.push({ id: ent.entityId, type: "entity", position: entPos, data: entData });
+    } else {
+      existingNode.data = entData;
+    }
+
+    const hasDbConn = edges.some(
+      (e) =>
+        e.type === "database-connection" &&
+        e.source === databaseId &&
+        e.target === ent.entityId,
+    );
+    if (!hasDbConn) {
+      const edgeId = generateCanvasId("edge");
+      await convexUpsertEdge(convex, projectId, {
+        edgeId,
+        source: databaseId,
+        target: ent.entityId,
+        type: "database-connection",
+        sourceHandle: "database-source",
+        targetHandle: "database-entity-target",
+      });
+      edges.push({
+        id: edgeId,
+        source: databaseId,
+        target: ent.entityId,
+        type: "database-connection",
+        sourceHandle: "database-source",
+        targetHandle: "database-entity-target",
+      });
+    }
+  }
+
+  for (const fk of plannedSchema.foreignKeys) {
+    const fkExists = edges.some(
+      (e) =>
+        e.type === "foreign-key" &&
+        e.source === fk.sourceEntityId &&
+        e.target === fk.targetEntityId &&
+        e.targetHandle === `target-${fk.targetColIdx}`,
+    );
+    if (!fkExists) {
+      const edgeId = generateCanvasId("fk");
+      await convexUpsertEdge(convex, projectId, {
+        edgeId,
+        source: fk.sourceEntityId,
+        target: fk.targetEntityId,
+        type: "foreign-key",
+        sourceHandle: `source-${fk.sourceColIdx}`,
+        targetHandle: `target-${fk.targetColIdx}`,
+      });
+      edges.push({
+        id: edgeId,
+        source: fk.sourceEntityId,
+        target: fk.targetEntityId,
+        type: "foreign-key",
+        sourceHandle: `source-${fk.sourceColIdx}`,
+        targetHandle: `target-${fk.targetColIdx}`,
+      });
+    }
+  }
+
+  return {
+    databaseId,
+    tableMappings: plannedSchema.tableMappings,
+    entityCount: plannedSchema.entities.length,
+  };
+}
+
+async function runUpsertAuth(
+  input: z.infer<typeof authInputSchema>,
+  config: Parameters<typeof resolveToolContext>[0],
+): Promise<string> {
+  const { projectId, convex } = resolveToolContext(config);
+  const snapshot = await fetchCanvasElements(convex, projectId);
+  const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+
+  const existing = input.nodeId
+    ? nodes.find((n) => n.id === input.nodeId && n.type === "auth")
+    : nodes.find((n) => n.type === "auth");
+  const nodeId = existing?.id || generateCanvasId("auth");
+
+  const plugins = new Set(input.plugins || ["bearer", "jwt"]);
+  if (input.organization?.enabled) plugins.add("organization");
+  if (input.rbac?.roles?.length) plugins.add("admin");
+  if (input.passkey) plugins.add("passkey");
+  if (input.magicLink) plugins.add("magicLink");
+  if (input.twoFactor) plugins.add("twoFactor");
+  const pluginList = Array.from(plugins);
+
+  const hasProviderOverrides =
+    input.oauthProviders !== undefined ||
+    input.emailPasswordEnabled !== undefined ||
+    input.emailPasswordRequireVerification !== undefined ||
+    input.magicLink !== undefined ||
+    input.passkey !== undefined;
+
+  const existingProviders = isPlainObject(existing?.data?.providers)
+    ? existing.data.providers
+    : undefined;
+  const oauthList: OAuthProviderEntry[] = input.oauthProviders
+    ? input.oauthProviders.map((p) => ({
+        id: generateCanvasId("oauth"),
+        provider: p,
+        clientIdEnv: `${p.toUpperCase()}_CLIENT_ID`,
+        clientSecretEnv: `${p.toUpperCase()}_CLIENT_SECRET`,
+      }))
+    : readOAuthEntries(existingProviders?.oauth);
+
+  const providersObj = hasProviderOverrides
+    ? {
+        emailPassword: {
+          enabled: input.emailPasswordEnabled ?? true,
+          requireVerification: input.emailPasswordRequireVerification ?? false,
+          minLength: 8,
+        },
+        socialEnabled: oauthList.length > 0,
+        oauthEnabled: oauthList.length > 0,
+        oauth: oauthList,
+        magicLink: input.magicLink ?? Boolean(existingProviders?.magicLink),
+        passkey: input.passkey ?? Boolean(existingProviders?.passkey),
+        accountLinking: { enabled: true, policy: "merge" as const },
+      }
+    : undefined;
+
+  let databaseId = input.databaseId || readOptionalString(existing?.data, "databaseId");
+  let tableMappings: Record<string, string> = {
+    ...readStringRecord(existing?.data?.tableMappings),
+    ...(input.tableMappings || {}),
+  };
+
+  if (input.autoProvisionAuthTables !== false && input.framework !== "custom") {
+    const existingOrg = isPlainObject(existing?.data?.organization)
+      ? existing.data.organization
+      : undefined;
+    const provisioned = await ensureBetterAuthSchemaTablesOnCanvas({
+      convex,
+      projectId,
+      nodes,
+      edges,
+      databaseId,
+      tableMappings,
+      isOrgEnabled: Boolean(
+        input.organization?.enabled ?? readOptionalBoolean(existingOrg, "enabled"),
+      ),
+      teamsEnabled: Boolean(
+        input.organization?.teams ?? readOptionalBoolean(existingOrg, "teams"),
+      ),
+      enabledPlugins: pluginList,
+      providers: providersObj,
+    });
+    databaseId = provisioned.databaseId;
+    tableMappings = provisioned.tableMappings;
+  }
+
+  const baseRedirects = {
+    signInPageUrl: "/login",
+    signUpPageUrl: "/register",
+    signInRedirectUrl: "/dashboard",
+    signOutRedirectUrl: "/",
+    unauthorizedUrl: "/unauthorized",
+    callbackUrl: "/api/auth/callback",
+    ...readStringRecord(existing?.data?.redirects),
+    ...(input.redirects || {}),
+  };
+  const resolvedRedirects = resolveAuthRedirectLinks(baseRedirects, nodes);
+
+  const built = buildAuthData({
+    label: input.label,
+    description: input.description,
+    framework: input.framework || "better_auth",
+    version: input.version || "v1.6",
+    plugins: pluginList,
+    databaseId,
+    dbAdapter: input.dbAdapter || "drizzle",
+    tableMappings,
+    providers: providersObj,
+    organization: input.organization,
+    rbac: input.rbac,
+    redirects: resolvedRedirects,
+    serviceAuthStrategy: input.serviceAuthStrategy || "auto",
+    trustedOrigins: input.trustedOrigins,
+  });
+
+  const mergedData = existing ? { ...existing.data, ...built } : built;
+  const position =
+    existing?.position ||
+    computeNextTierPosition(nodes, "auth", {
+      anchorNodeId: input.webAppNodeId,
+      offsetX: -380,
+    });
+
+  await convexUpsertNode(convex, projectId, nodeId, "auth", position, mergedData);
+
+  const targetWebAppId =
+    input.webAppNodeId || nodes.find((n) => n.type === "webApp")?.id;
+  let wireNote = "";
+  if (targetWebAppId) {
+    const alreadyWired = edges.some(
+      (e) =>
+        (e.source === nodeId && e.target === targetWebAppId) ||
+        (e.target === nodeId && e.source === targetWebAppId),
+    );
+    if (!alreadyWired) {
+      const res = await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: nodeId,
+        targetNodeId: targetWebAppId,
+        sourceHandle: "auth-out",
+        targetHandle: "auth-in",
+      });
+      wireNote = ` ${res.message}`;
+    }
+  }
+
+  const emailAuthReqs = detectEmailAuthRequirements(mergedData);
+  let emailNodeId: string | undefined;
+  if (emailAuthReqs.needsEmailNode) {
+    const existingEmail = nodes.find((n) => n.type === "email");
+    emailNodeId = existingEmail?.id || generateCanvasId("email");
+    if (!existingEmail) {
+      const emailData = buildEmailData({
+        authFlows: {
+          magicLink: emailAuthReqs.hasMagicLink,
+          verification: emailAuthReqs.hasEmailVerification,
+          orgInvitation: emailAuthReqs.hasOrgInvitations,
+          passwordReset: true,
+        },
+      });
+      const emailPos = computeNextTierPosition(nodes, "email", {
+        anchorNodeId: nodeId,
+        offsetX: -320,
+      });
+      await convexUpsertNode(convex, projectId, emailNodeId, "email", emailPos, emailData);
+      wireNote += ` Provisioned Resend Email node "${emailData.label}" (id=${emailNodeId}).`;
+    }
+
+    const alreadyWiredEmail = edges.some(
+      (e) =>
+        (e.source === emailNodeId && e.target === nodeId) ||
+        (e.target === emailNodeId && e.source === nodeId),
+    );
+    if (!alreadyWiredEmail) {
+      const emailWireRes = await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: emailNodeId,
+        targetNodeId: nodeId,
+        sourceHandle: "injects-plugin-out",
+        targetHandle: "email-plugin-in",
+      });
+      wireNote += ` ${emailWireRes.message}`;
+    }
+  }
+
+  return JSON.stringify({
+    ok: true,
+    nodeId,
+    ...(emailNodeId ? { emailNodeId } : {}),
+    databaseId,
+    tableMappings,
+    redirects: resolvedRedirects,
+    outHandle: "auth-out",
+    message: `${existing ? "Updated" : "Created"} AuthNode "${built.label}" (id=${nodeId}, framework=${built.framework}).${wireNote}`,
+  });
+}
+
+export const upsertAuthNodeTool = tool(runUpsertAuth, {
+  name: "upsert_auth_node",
+  description:
+    "Create or update a BetterAuth v1.6 AuthNode (email/password, OAuth providers, magicLink, passkey, twoFactor, RBAC, organizations, JWT/bearer, and all 8 redirect routes). Automatically provisions canonical SchemaView BetterAuth tables/FKs/indexes and wires `auth-out` -> `auth-in` on WebApp.",
+  schema: authInputSchema,
+});
+
+export const configureAuthTool = tool(runUpsertAuth, {
+  name: "configure_auth",
+  description:
+    "High-level coordinator to configure BetterAuth v1.6 authentication, global RBAC, organizations/org-roles, all auth/post-login/post-signup/sign-out/403/pricing redirects (with auto-linked WebPage IDs), and canonical SchemaView tables + FKs.",
+  schema: authInputSchema,
+});
+
+export const upsertPaymentsNodeTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+
+    const existing = input.nodeId
+      ? nodes.find((n) => n.id === input.nodeId && n.type === "payments")
+      : undefined;
+    const nodeId = existing?.id || generateCanvasId("payments");
+
+    const built = buildPaymentsData({
+      label: input.label,
+      description: input.description,
+      integrationMode: input.integrationMode,
+      successUrl: input.successUrl,
+      gracePeriodDays: input.gracePeriodDays,
+      capabilities: input.capabilities,
+      creditsConfig: input.creditsConfig,
+      meters: input.meters,
+      plans: input.plans,
+    });
+    const position =
+      existing?.position ||
+      computeNextTierPosition(nodes, "payments", {
+        anchorNodeId: input.authNodeId,
+        offsetX: -320,
+      });
+
+    await convexUpsertNode(convex, projectId, nodeId, "payments", position, {
+      ...(existing?.data || {}),
+      ...built,
+    });
+
+    let wireNote = "";
+    if (input.authNodeId) {
+      const existsEdge = edges.some(
+        (e) => e.source === nodeId && e.target === input.authNodeId,
+      );
+      if (!existsEdge) {
+        const res = await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: nodeId,
+          targetNodeId: input.authNodeId,
+          sourceHandle: "injects-plugin-out",
+          targetHandle: "payments-plugin-in",
+        });
+        wireNote = ` ${res.message}`;
+      }
+    }
+
+    return JSON.stringify({
+      ok: true,
+      nodeId,
+      outHandle: "injects-plugin-out",
+      message: `${existing ? "Updated" : "Created"} Creem Payments node "${built.label}" (id=${nodeId}).${wireNote}`,
+    });
+  },
+  {
+    name: "upsert_payments_node",
+    description:
+      "Create or update a Creem.io Payments node with subscription plans and optionally wire `injects-plugin-out` -> `payments-plugin-in` onto an AuthNode.",
+    schema: z.object({
+      nodeId: z.string().optional(),
+      label: z.string().optional(),
+      description: z.string().optional(),
+      authNodeId: z.string().optional(),
+      integrationMode: z.enum(["better_auth_plugin", "standalone_sdk"]).optional(),
+      successUrl: z.string().optional(),
+      gracePeriodDays: z.number().optional(),
+      capabilities: z
+        .object({
+          portal: z.boolean().optional(),
+          subscriptionManagement: z.boolean().optional(),
+          discounts: z.boolean().optional(),
+          transactions: z.boolean().optional(),
+          licenses: z.boolean().optional(),
+          credits: z.boolean().optional(),
+          meters: z.boolean().optional(),
+        })
+        .optional(),
+      creditsConfig: z
+        .object({
+          unitLabel: z.string().optional(),
+          autoGrantOnRenewal: z.boolean().optional(),
+        })
+        .optional(),
+      meters: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            name: z.string(),
+            eventName: z.string(),
+            aggregation: z.enum(["count", "sum", "max"]).default("count"),
+            unitLabel: z.string().optional(),
+          }),
+        )
+        .optional(),
+      plans: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            name: z.string(),
+            price: z.string(),
+            billingType: z.enum(["recurring", "onetime"]).optional(),
+            interval: z.enum(["monthly", "quarterly", "semiannual", "yearly", "once"]).default("monthly"),
+            creemProductId: z.string().optional(),
+            trialDays: z.number().optional(),
+            creditsGranted: z.number().optional(),
+            seatBased: z.boolean().optional(),
+            features: z.array(z.string()).optional(),
+          }),
+        )
+        .optional(),
+    }),
+  },
+);
+
+export const upsertEmailNodeTool = tool(
+  async (input, config) => {
+    const { convex, projectId } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+    const existing = input.nodeId
+      ? nodes.find((n) => n.id === input.nodeId)
+      : nodes.find((n) => n.type === "email");
+    const nodeId = existing?.id || generateCanvasId("email");
+
+    const built = buildEmailData({
+      label: input.label,
+      description: input.description,
+      defaultFromEmail: input.defaultFromEmail,
+      replyTo: input.replyTo,
+      receivingDomain: input.receivingDomain,
+      addresses: input.addresses,
+      capabilities: input.capabilities,
+      templates: input.templates,
+    });
+    const position =
+      existing?.position ||
+      computeNextTierPosition(nodes, "email", {
+        anchorNodeId: input.authNodeId,
+        offsetX: -320,
+      });
+
+    await convexUpsertNode(convex, projectId, nodeId, "email", position, {
+      ...(existing?.data || {}),
+      ...built,
+    });
+
+    let wireNote = "";
+    const targetAuthNode = input.authNodeId
+      ? nodes.find((n) => n.id === input.authNodeId && n.type === "auth")
+      : nodes.find(
+          (n) =>
+            n.type === "auth" &&
+            detectEmailAuthRequirements(n.data as Record<string, unknown> | undefined)
+              .needsEmailNode,
+        );
+    const targetAuthId = input.authNodeId || targetAuthNode?.id;
+    if (targetAuthId) {
+      const existsEdge = edges.some(
+        (e) =>
+          (e.source === nodeId && e.target === targetAuthId) ||
+          (e.target === nodeId && e.source === targetAuthId),
+      );
+      if (!existsEdge) {
+        const res = await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: nodeId,
+          targetNodeId: targetAuthId,
+          sourceHandle: "injects-plugin-out",
+          targetHandle: "email-plugin-in",
+        });
+        wireNote = ` ${res.message}`;
+      }
+    }
+
+    return JSON.stringify({
+      ok: true,
+      nodeId,
+      handles: ["email-in", "injects-plugin-out", "email-received-out"],
+      message: `${existing ? "Updated" : "Created"} Resend Email & Mailbox node "${built.label}" (id=${nodeId}).${wireNote}`,
+    });
+  },
+  {
+    name: "upsert_email_node",
+    description:
+      "Create or update a Resend Email & Mailbox node (outbound transactional/batch, inbound email.received webhooks, and mailbox DB/APIs) and optionally wire `injects-plugin-out` -> `email-plugin-in` onto an AuthNode.",
+    schema: z.object({
+      nodeId: z.string().optional(),
+      label: z.string().optional(),
+      description: z.string().optional(),
+      authNodeId: z.string().optional(),
+      defaultFromEmail: z.string().optional(),
+      replyTo: z.string().optional(),
+      receivingDomain: z.string().optional(),
+      addresses: z.array(z.string()).optional(),
+      capabilities: z
+        .object({
+          transactional: z.boolean().optional(),
+          batch: z.boolean().optional(),
+          reactEmail: z.boolean().optional(),
+          webhooks: z.boolean().optional(),
+          receiving: z.boolean().optional(),
+          mailbox: z.boolean().optional(),
+          attachments: z.boolean().optional(),
+          domains: z.boolean().optional(),
+        })
+        .optional(),
+      templates: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            name: z.string(),
+            subject: z.string(),
+            mode: z.enum(["html", "react"]).optional(),
+            html: z.string().optional(),
+            text: z.string().optional(),
+          }),
+        )
+        .optional(),
+    }),
+  },
+);
