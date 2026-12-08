@@ -172,7 +172,8 @@ export const afterTools = (state: typeof GraphAnnotation.State) => {
     const createdServices = latestTools.includes("upsert_service");
     const createdEndpoints =
       latestTools.includes("upsert_service_endpoint") ||
-      latestTools.includes("upsert_endpoint_pipeline_steps");
+      latestTools.includes("upsert_endpoint_pipeline_steps") ||
+      latestTools.includes("upsert_langgraph_invoke_step");
     const createdRefs =
       latestTools.includes("upsert_db_ref") ||
       latestTools.includes("upsert_redis_cache_ref");

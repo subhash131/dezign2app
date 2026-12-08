@@ -94,7 +94,7 @@ const storedPipelineStepSchema = z
   })
   .passthrough();
 
-function extractExistingPipelineSteps(ep: SnapshotEndpoint | undefined): PipelineStepLike[] {
+export function extractExistingPipelineSteps(ep: SnapshotEndpoint | undefined): PipelineStepLike[] {
   if (!ep || !Array.isArray(ep.pipelineSteps)) return [];
   const steps: PipelineStepLike[] = [];
   for (const item of ep.pipelineSteps) {
@@ -110,7 +110,7 @@ function extractExistingPipelineSteps(ep: SnapshotEndpoint | undefined): Pipelin
   return steps;
 }
 
-function extractExistingParams(raw: SnapshotEndpoint[string]): ParamFieldLike[] {
+export function extractExistingParams(raw: SnapshotEndpoint[string]): ParamFieldLike[] {
   if (!Array.isArray(raw)) return [];
   const params: ParamFieldLike[] = [];
   for (const item of raw) {
@@ -120,14 +120,14 @@ function extractExistingParams(raw: SnapshotEndpoint[string]): ParamFieldLike[] 
   return params;
 }
 
-function extractExistingBody(
+export function extractExistingBody(
   raw: SnapshotEndpoint[string],
 ): { id?: string; fields?: ParamFieldLike[] } | undefined {
   const parsed = storedBodySchema.safeParse(raw);
   return parsed.success ? parsed.data : undefined;
 }
 
-function resolveServiceNodeAndEndpoint<
+export function resolveServiceNodeAndEndpoint<
   TEp extends { id: string; nodeId: string; name?: string; type?: string; pipelineSteps?: SnapshotEndpoint[string] },
 >(
   nodes: NodeLike[],
