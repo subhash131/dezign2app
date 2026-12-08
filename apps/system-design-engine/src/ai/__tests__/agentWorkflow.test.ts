@@ -3575,4 +3575,57 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(confirmUpdate.readyForRequirementsSync).toBe(true);
     expect(routeAfterIntent({ ...confirmState, ...confirmUpdate })).toBe("syncRequirements");
   });
+
+  it("verifyAgent filters placeholder 'None' gaps and reports trailing tool failures without claiming stage completion in directCanvasEdit mode", async () => {
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          passed: false,
+          missingItems: ["None"],
+          summary: "The requested functionality has been implemented.",
+        }),
+      }),
+    );
+
+    const nodes = createAgentNodes(mockLlm);
+
+    // 1. Placeholder ["None"] with no audit warnings or tool failures resolves cleanly (no "Remaining gaps: None")
+    const cleanRes = await nodes.verifyAgent(
+      makeTestState({
+        messages: [new HumanMessage("Check the demo page")],
+        directCanvasEdit: true,
+        verifyRetries: 2,
+      }),
+      {},
+    );
+    expect(cleanRes.verificationResult.passed).toBe(true);
+    expect(cleanRes.verificationResult.missingItems).toEqual([]);
+
+    // 2. Trailing tool failure in directCanvasEdit reports concrete failure without "did not mark this stage complete"
+    const toolFailRes = await nodes.verifyAgent(
+      makeTestState({
+        messages: [
+          new HumanMessage("on the demopage add a button"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "tc_err", name: "connect_graph_nodes", args: {} }],
+          }),
+          new ToolMessage({
+            content: JSON.stringify({ ok: false, message: "Cannot connect: missing node (endpoint-in-ep-1)." }),
+            tool_call_id: "tc_err",
+            name: "connect_graph_nodes",
+          }),
+        ],
+        directCanvasEdit: true,
+        verifyRetries: 2,
+      }),
+      {},
+    );
+    expect(toolFailRes.verificationResult.passed).toBe(false);
+    expect(toolFailRes.verificationResult.missingItems[0]).toContain("connect_graph_nodes");
+    const failText = String(toolFailRes.messages[0]?.content ?? "");
+    expect(failText).not.toContain("did not mark this stage complete");
+    expect(failText).not.toContain("- None");
+  });
 });

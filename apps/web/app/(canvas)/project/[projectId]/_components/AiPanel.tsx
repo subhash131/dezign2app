@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useState } from "react";
+import type { Id } from "@workspace/backend/_generated/dataModel";
 import { Resizable } from "re-resizable";
 import { ChevronLeft, Sparkles } from "lucide-react";
 import { useSidebarStore } from "@/lib/stores/sidebarStore";
@@ -41,8 +42,9 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     chats,
     activeChatId,
     setActiveChatId,
+    activeSessionKey,
     convexMessages,
-    messages,
+    messages: persistedMessages,
     setMessages,
     showHistory,
     setShowHistory,
@@ -79,26 +81,45 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     clearPlan,
   } = useProjectWorkflow({ projectId });
 
-  // 3. Hook: Manage canvas AI streaming, tool calls & submission
+  // 3. Hook: Manage canvas AI streaming, tool calls & submission (isolated per session)
   const {
     input,
     setInput,
     isLoading,
     streamingStatus,
+    streamingChatIds,
+    messages,
     handleSubmit,
     handleStop,
+    abortSession,
   } = useCanvasAiAssistant({
     projectId,
     activePhase,
     activeChatId,
+    activeSessionKey,
     setActiveChatId,
     convexMessages,
-    setMessages,
+    persistedMessages,
     createChat,
     addMessage,
     updateChatTitleMutation,
     setView,
   });
+
+  const handleDeleteChatWithAbort = useCallback(
+    async (e: React.MouseEvent, chatId: Id<"project_chats">) => {
+      abortSession(chatId);
+      await handleDeleteChat(e, chatId);
+    },
+    [abortSession, handleDeleteChat],
+  );
+
+  const handleClearHistoryWithAbort = useCallback(async () => {
+    if (activeChatId) {
+      abortSession(activeChatId);
+    }
+    await handleClearHistory();
+  }, [activeChatId, abortSession, handleClearHistory]);
 
   const hasPendingDesignInChat = messages.some(
     (m) =>
@@ -194,7 +215,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             handleNewChat();
             setActiveTab("implement");
           }}
-          onClearHistory={activeChatId ? handleClearHistory : undefined}
+          onClearHistory={activeChatId ? handleClearHistoryWithAbort : undefined}
           onClose={onClose}
         />
 
@@ -217,11 +238,12 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             filteredChats={filteredChats}
             activeChatId={activeChatId}
             deletingChatId={deletingChatId}
+            streamingChatIds={streamingChatIds}
             onSelectChat={(chatId) => {
               handleSelectChat(chatId);
               setActiveTab("implement");
             }}
-            onDeleteChat={handleDeleteChat}
+            onDeleteChat={handleDeleteChatWithAbort}
             onNewChat={() => {
               handleNewChat();
               setActiveTab("implement");

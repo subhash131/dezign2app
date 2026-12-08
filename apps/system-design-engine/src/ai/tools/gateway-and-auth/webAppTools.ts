@@ -1,0 +1,506 @@
+import { tool } from "@langchain/core/tools";
+import { z } from "zod";
+import {
+  buildWebAppData,
+  buildWebAppZones,
+  conditionNodeSchema,
+  generateCanvasId,
+  getWebAppZoneHandleId,
+  normalizePageRoute,
+  planWebAppAndPagesBundle,
+  WEB_PAGE_IN_HANDLE,
+  type ConditionNode,
+  type NodeLike,
+} from "@workspace/canvas";
+import { computeNextTierPosition } from "../../layout/tierLayout";
+import {
+  convexPatchNodeData,
+  convexUpsertNode,
+  fetchCanvasElements,
+} from "../../utils";
+import {
+  applyConnectionWithEffects,
+  resolveToolContext,
+  snapshotToCanvasRecords,
+} from "../shared";
+import {
+  authRedirectsSchema,
+  readOptionalPort,
+  readOptionalString,
+  readPlainObjectArray,
+  readStringArray,
+  readStringRecord,
+  resolveAuthRedirectLinks,
+  toBuildWebAppZoneInput,
+  validateZoneHierarchy,
+  webAppZoneInputSchema,
+} from "./helpers";
+
+export const upsertWebAppTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
+
+    if (input.nodeId) {
+      const matchedNode = nodes.find((n) => n.id === input.nodeId);
+      if (matchedNode && matchedNode.type !== "webApp") {
+        return JSON.stringify({
+          ok: false,
+          error: "node_type_mismatch",
+          message:
+            matchedNode.type === "service"
+              ? `Node "${input.nodeId}" is a backend ServiceNode (type: "service"), not a WebAppNode. Use \`upsert_service\` to update it, or omit \`nodeId\` to create a new \`webApp\`.`
+              : `Node "${input.nodeId}" has type "${matchedNode.type}", not "webApp".`,
+        });
+      }
+    }
+
+    if (input.zones && input.zones.length > 0) {
+      const hierarchyError = validateZoneHierarchy(input.zones);
+      if (hierarchyError) {
+        return JSON.stringify({
+          ok: false,
+          error: "invalid_zone_hierarchy",
+          message: hierarchyError,
+        });
+      }
+    }
+
+    const existing = input.nodeId
+      ? nodes.find((n) => n.id === input.nodeId && n.type === "webApp")
+      : undefined;
+
+    const nodeId = existing?.id || generateCanvasId("webapp");
+    const built = buildWebAppData({
+      label: input.label,
+      description: input.description,
+      appSlug: input.appSlug,
+      port: input.port ?? readOptionalPort(existing?.data, "port"),
+      authNodeId: input.authNodeId ?? readOptionalString(existing?.data, "authNodeId"),
+      defaultLoginRoute: input.defaultLoginRoute,
+      skipDefaultPages: true,
+      zones: input.zones?.map(toBuildWebAppZoneInput),
+      existingNodes: nodes.filter((n) => n.id !== nodeId),
+    });
+
+    const mergedData = existing ? { ...existing.data, ...built } : built;
+    const position =
+      existing?.position || computeNextTierPosition(nodes, "webApp");
+
+    await convexUpsertNode(convex, projectId, nodeId, "webApp", position, mergedData);
+
+    const zoneSummary = (built.zones || [])
+      .map(
+        (z) =>
+          `${z.id}(handle="${z.handleId}", access=${z.accessType}${z.parentId ? `, parentId="${z.parentId}"` : ""})`,
+      )
+      .join(", ");
+    return JSON.stringify({
+      ok: true,
+      nodeId,
+      type: "webApp",
+      port: built.port,
+      zones: built.zones,
+      message: `${existing ? "Updated" : "Created"} WebApp "${built.label}" (id=${nodeId}, port=${built.port}) with zones: ${zoneSummary}`,
+    });
+  },
+  {
+    name: "upsert_web_app",
+    description:
+      "Create or update the Next.js v16 WebAppNode (`type: 'webApp'`, port 3000) with routing/security zones (public & protected/role/org/payment gated, including nested `parentId` sub-sections like `auth` -> `auth-subscribed` / `auth-admin`), appSlug, defaultLoginRoute, and envVars. Use this (or `design_web_app_and_pages`) for the Next.js web application — NEVER `upsert_service`. Always returns exact zone handleIds (`public-in`, `private-in`, `<zoneId>-in`) to wire WebPage nodes.",
+    schema: z.object({
+      nodeId: z.string().optional().describe("Existing webApp nodeId to update, or omit to create new"),
+      label: z.string().describe("Display name of the Web App (e.g. 'Customer Portal')"),
+      description: z.string().optional(),
+      appSlug: z.string().optional(),
+      port: z.number().optional().describe("Unique localhost port (auto-allocated from 3000 if omitted)"),
+      authNodeId: z.string().optional().describe("Optional connected AuthNode ID"),
+      defaultLoginRoute: z.string().optional().describe("Default login redirect path, e.g. '/login'"),
+      zones: z
+        .array(webAppZoneInputSchema)
+        .optional()
+        .describe("Routing/security zones (supports nested parentId sub-sections); defaults to 'public' + 'private'"),
+    }),
+  },
+);
+
+export const manageWebAppZoneTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
+    const webApp = nodes.find((n) => n.id === input.webAppNodeId && n.type === "webApp");
+    if (!webApp) {
+      return `Error: webApp "${input.webAppNodeId}" not found.`;
+    }
+
+    const currentZones = readPlainObjectArray(webApp.data?.zones);
+    const existsIdx = currentZones.findIndex((z) => z.id === input.zoneId);
+    const existingZone = existsIdx >= 0 ? currentZones[existsIdx] : undefined;
+    const existingParentId = readOptionalString(existingZone, "parentId");
+    const effectiveParentId =
+      input.parentId === ""
+        ? undefined
+        : (input.parentId ?? existingParentId);
+
+    const candidateZones = [
+      ...currentZones
+        .filter((z) => z.id !== input.zoneId)
+        .map((z) => ({
+          id: readOptionalString(z, "id") || "",
+          parentId: readOptionalString(z, "parentId"),
+          accessType: readOptionalString(z, "accessType") || "protected",
+        })),
+      {
+        id: input.zoneId,
+        parentId: effectiveParentId,
+        accessType: input.accessType,
+      },
+    ];
+    const hierarchyError = validateZoneHierarchy(candidateZones);
+    if (hierarchyError) {
+      return JSON.stringify({
+        ok: false,
+        error: "invalid_zone_hierarchy",
+        message: hierarchyError,
+      });
+    }
+
+    const zoneHandleId = getWebAppZoneHandleId(input.zoneId);
+    const builtZone = buildWebAppZones([
+      {
+        id: input.zoneId,
+        name: input.name,
+        parentId: effectiveParentId,
+        handleId: zoneHandleId,
+        accessType: input.accessType,
+        protectionMode: input.protectionMode,
+        allowedRoles: input.allowedRoles,
+        allowedOrgRoles: input.allowedOrgRoles,
+        requiredPlans: input.requiredPlans,
+        requirePaidAccess: input.requirePaidAccess,
+        rule:
+          input.redirects || input.conditions || input.accessType === "protected"
+            ? {
+                id: `rule-${input.zoneId}`,
+                scope: "zone",
+                ...(input.conditions ? { conditions: input.conditions as ConditionNode } : {}),
+                redirects: input.redirects || { unauthenticated: "/login" },
+              }
+            : undefined,
+      },
+    ])[0]!;
+
+    const nextZones =
+      existsIdx >= 0
+        ? currentZones.map((z, idx) => {
+            if (idx !== existsIdx) return z;
+            const merged: Record<string, unknown> = { ...z, ...builtZone };
+            if (!effectiveParentId) {
+              delete merged.parentId;
+            }
+            return merged;
+          })
+        : [...currentZones, builtZone];
+
+    const expanded = Array.from(
+      new Set([...readStringArray(webApp.data?.expandedZones), input.zoneId]),
+    );
+
+    await convexPatchNodeData(convex, projectId, webApp.id, {
+      zones: nextZones,
+      expandedZones: expanded,
+    });
+
+    return JSON.stringify({
+      ok: true,
+      webAppNodeId: webApp.id,
+      zoneId: input.zoneId,
+      ...(effectiveParentId ? { parentId: effectiveParentId } : {}),
+      handleId: zoneHandleId,
+      rule: builtZone.rule,
+    });
+  },
+  {
+    name: "manage_web_app_zone",
+    description:
+      "Add or update a routing/security zone on an existing WebApp node (supports nested `parentId` sub-sections like `auth` -> `auth-subscribed` / `auth-admin`, additive conditions via `allowedRoles`/`allowedOrgRoles`/`requiredPlans`/`conditions`, `protectionMode` middleware/server-guard, and `redirects`). Pass `parentId: \"\"` to detach a nested zone back to root.",
+    schema: z.object({
+      webAppNodeId: z.string(),
+      zoneId: z.string().describe("Zone ID, e.g. 'admin', 'billing', 'auth-subscribed', 'public', 'private'"),
+      name: z.string(),
+      parentId: z
+        .string()
+        .optional()
+        .describe("Parent protected zone ID for nesting (e.g. 'private'), or '' to clear"),
+      accessType: z.enum(["public", "protected"]).default("protected"),
+      protectionMode: z.enum(["middleware", "server-guard"]).optional(),
+      allowedRoles: z.array(z.string()).optional(),
+      allowedOrgRoles: z.array(z.string()).optional(),
+      requiredPlans: z.array(z.string()).optional(),
+      requirePaidAccess: z.boolean().optional(),
+      conditions: conditionNodeSchema.optional(),
+      redirects: z.record(z.string(), z.string()).optional(),
+    }),
+  },
+);
+
+export const designWebAppAndPagesTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+
+    if (input.webAppNodeId) {
+      const matchedNode = nodes.find((n) => n.id === input.webAppNodeId);
+      if (matchedNode && matchedNode.type !== "webApp") {
+        return JSON.stringify({
+          ok: false,
+          error: "node_type_mismatch",
+          message: `Node "${input.webAppNodeId}" has type "${matchedNode.type}", not "webApp". Omit \`webAppNodeId\` to create or reuse the real \`webApp\` node.`,
+        });
+      }
+    }
+
+    const existingWebApp = input.webAppNodeId
+      ? nodes.find((n) => n.id === input.webAppNodeId && n.type === "webApp")
+      : nodes.find((n) => n.type === "webApp");
+    const webAppId = existingWebApp?.id || generateCanvasId("webapp");
+
+    const existingAuth = input.authNodeId
+      ? nodes.find((n) => n.id === input.authNodeId && n.type === "auth")
+      : nodes.find((n) => n.type === "auth");
+
+    if (input.zones && input.zones.length > 0) {
+      const hierarchyError = validateZoneHierarchy(input.zones);
+      if (hierarchyError) {
+        return JSON.stringify({
+          ok: false,
+          error: "invalid_zone_hierarchy",
+          message: hierarchyError,
+        });
+      }
+    }
+
+    const bundle = planWebAppAndPagesBundle({
+      appName: input.appName,
+      description: input.description,
+      appSlug: input.appSlug,
+      port: input.port ?? readOptionalString(existingWebApp?.data, "port"),
+      securityPosture: input.securityPosture,
+      protectionMode: input.protectionMode,
+      defaultLoginRoute: input.defaultLoginRoute,
+      defaultRegisterRoute: input.defaultRegisterRoute,
+      redirects: input.redirects,
+      authNodeId:
+        input.securityPosture === "public"
+          ? undefined
+          : (existingAuth?.id ?? readOptionalString(existingWebApp?.data, "authNodeId")),
+      includeZoneLayouts: input.includeZoneLayouts,
+      zones: input.zones?.map(toBuildWebAppZoneInput),
+      pages: input.pages,
+      existingNodes: nodes.filter((n) => n.id !== webAppId),
+    });
+
+    const mergedWebAppData = existingWebApp
+      ? { ...existingWebApp.data, ...bundle.webAppData }
+      : bundle.webAppData;
+    const webAppPos =
+      existingWebApp?.position || computeNextTierPosition(nodes, "webApp");
+    await convexUpsertNode(convex, projectId, webAppId, "webApp", webAppPos, mergedWebAppData);
+
+    // Wire auth -> webApp if protected/hybrid and AuthNode already exists
+    let authWireNote = "";
+    if (bundle.securityPosture !== "public" && existingAuth) {
+      const alreadyAuthWired = edges.some(
+        (e) =>
+          (e.source === existingAuth.id && e.target === webAppId) ||
+          (e.target === existingAuth.id && e.source === webAppId),
+      );
+      if (!alreadyAuthWired) {
+        const res = await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: existingAuth.id,
+          targetNodeId: webAppId,
+          sourceHandle: "auth-out",
+          targetHandle: "auth-in",
+        });
+        authWireNote = res.message;
+      }
+    }
+
+    // Upsert & wire each WebPage (reusing matching route or zone layout if updating)
+    const connectedPageIds = new Set(
+      edges.filter((e) => e.source === webAppId).map((e) => e.target),
+    );
+    const existingPages = nodes.filter(
+      (n) => n.type === "webPage" && connectedPageIds.has(n.id),
+    );
+
+    const createdPages: Array<{
+      nodeId: string;
+      route?: string;
+      isLayout: boolean;
+      zoneId: string;
+      accessType: string;
+    }> = [];
+
+    for (const planned of bundle.pages) {
+      const match = planned.data.isLayout
+        ? existingPages.find(
+            (p) =>
+              Boolean(p.data?.isLayout) &&
+              (readOptionalString(p.data, "zoneId") || "public") === planned.zoneId,
+          )
+        : existingPages.find(
+            (p) =>
+              !p.data?.isLayout &&
+              normalizePageRoute(readOptionalString(p.data, "route") || "/") ===
+                normalizePageRoute(planned.data.route || "/"),
+          );
+
+      const pageId = match?.id || generateCanvasId("page");
+      const mergedPageData = match
+        ? {
+            ...match.data,
+            ...planned.data,
+            sections:
+              Array.isArray(match.data?.sections) && match.data.sections.length > 0
+                ? match.data.sections
+                : planned.data.sections,
+          }
+        : planned.data;
+
+      const pagePos =
+        match?.position ||
+        computeNextTierPosition(nodes, "webPage", {
+          anchorNodeId: webAppId,
+          offsetX: 430,
+          offsetY: 0,
+          stackOrder: planned.data.stackOrder ?? 0,
+        });
+
+      await convexUpsertNode(convex, projectId, pageId, "webPage", pagePos, mergedPageData);
+
+      const pageNodeRecord: NodeLike = {
+        id: pageId,
+        type: "webPage",
+        position: pagePos,
+        data: mergedPageData,
+      };
+      const existingNodeIdx = nodes.findIndex((n) => n.id === pageId);
+      if (existingNodeIdx >= 0) {
+        nodes[existingNodeIdx] = pageNodeRecord;
+      } else {
+        nodes.push(pageNodeRecord);
+      }
+
+      const alreadyWired = edges.some(
+        (e) =>
+          e.source === webAppId &&
+          e.target === pageId &&
+          e.sourceHandle === planned.zoneHandleId &&
+          e.targetHandle === WEB_PAGE_IN_HANDLE,
+      );
+      if (!alreadyWired) {
+        await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: webAppId,
+          targetNodeId: pageId,
+          sourceHandle: planned.zoneHandleId,
+          targetHandle: WEB_PAGE_IN_HANDLE,
+        });
+      }
+
+      createdPages.push({
+        nodeId: pageId,
+        route: planned.data.route,
+        isLayout: Boolean(planned.data.isLayout),
+        zoneId: planned.zoneId,
+        accessType: String(planned.data.accessType || "public"),
+      });
+    }
+
+    // Auto-sync AuthNode redirect URLs & *NodeId links to the WebPages on canvas
+    if (bundle.securityPosture !== "public" && existingAuth) {
+      const mergedAuthRedirects = resolveAuthRedirectLinks(
+        {
+          ...readStringRecord(existingAuth.data?.redirects),
+          ...(input.redirects || {}),
+          ...(input.defaultLoginRoute ? { signInPageUrl: input.defaultLoginRoute } : {}),
+          ...(input.defaultRegisterRoute ? { signUpPageUrl: input.defaultRegisterRoute } : {}),
+        },
+        nodes,
+      );
+      await convexPatchNodeData(convex, projectId, existingAuth.id, {
+        redirects: mergedAuthRedirects,
+      });
+    }
+
+    return JSON.stringify({
+      ok: true,
+      webAppNodeId: webAppId,
+      securityPosture: bundle.securityPosture,
+      port: bundle.webAppData.port,
+      zones: bundle.webAppData.zones.map((z) => ({
+        id: z.id,
+        name: z.name,
+        ...(z.parentId ? { parentId: z.parentId } : {}),
+        handleId: z.handleId,
+        accessType: z.accessType,
+        protectionMode: z.protectionMode,
+      })),
+      pages: createdPages,
+      ...(authWireNote ? { authWireNote } : {}),
+    });
+  },
+  {
+    name: "design_web_app_and_pages",
+    description:
+      "High-level coordinator that creates/updates the Next.js v16 WebAppNode (`type: 'webApp'`, port 3000 — distinct from backend ServiceNodes), synthesizes public/protected security zones (auto-nesting `roles`/`org`/`billing` under `private`, or accepting custom `zones[]` with `parentId`), adds zone layouts and deduplicated WebPage nodes, prevents dangling `/login` redirects, and wires every page to its zone handle (plus `auth -> webApp` if an AuthNode exists).",
+    schema: z.object({
+      webAppNodeId: z.string().optional().describe("Existing WebApp nodeId to update"),
+      appName: z.string().describe("Display name of the Web App"),
+      description: z.string().optional(),
+      appSlug: z.string().optional(),
+      port: z.number().optional(),
+      securityPosture: z
+        .enum(["public", "protected", "hybrid"])
+        .optional()
+        .describe("'public' for unsecured apps, 'protected' or 'hybrid' when login/gating applies"),
+      protectionMode: z.enum(["middleware", "server-guard"]).optional(),
+      defaultLoginRoute: z.string().optional().describe("Defaults to '/login' when protected/hybrid"),
+      defaultRegisterRoute: z.string().optional().describe("Defaults to '/register' when protected/hybrid"),
+      redirects: authRedirectsSchema,
+      authNodeId: z.string().optional(),
+      includeZoneLayouts: z.boolean().optional(),
+      zones: z
+        .array(webAppZoneInputSchema)
+        .optional()
+        .describe(
+          "Optional explicit zone hierarchy (supports nested `parentId` sub-sections such as `private` -> `auth-subscribed`, `auth-admin`); if omitted, auto-synthesizes `public`, `private`, and nested `roles`/`org`/`billing` sub-zones.",
+        ),
+      pages: z
+        .array(
+          z.object({
+            route: z.string().describe("Route path e.g. '/', '/login', '/dashboard', '/admin'"),
+            label: z.string().describe("Human-readable page title"),
+            description: z.string().optional(),
+            zoneId: z.string().optional(),
+            accessType: z
+              .enum(["public", "private", "role-gated", "payment-gated", "org-gated"])
+              .optional(),
+            allowedRoles: z.array(z.string()).optional(),
+            allowedOrgRoles: z.array(z.string()).optional(),
+            requiredPlans: z.array(z.string()).optional(),
+            renderMode: z.enum(["server", "client"]).optional(),
+            uiPrompt: z.string().optional(),
+          }),
+        )
+        .min(1),
+    }),
+  },
+);

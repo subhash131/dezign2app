@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { normalizeSystemDesignEngineUrl } from "@/lib/ai/engineUrl";
 import { CopyIcon, CheckIcon, ServerIcon, TerminalIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@workspace/ui/components/button";
@@ -16,10 +17,13 @@ import { Badge } from "@workspace/ui/components/badge";
 export function McpConfigCard() {
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
+  const normalizedEngineUrl = normalizeSystemDesignEngineUrl(
+    process.env.NEXT_PUBLIC_SYSTEM_DESIGN_ENGINE_URL,
+  );
   const mcpUrl =
     process.env.NEXT_PUBLIC_MCP_URL ||
-    (process.env.NEXT_PUBLIC_SYSTEM_DESIGN_ENGINE_URL
-      ? `${process.env.NEXT_PUBLIC_SYSTEM_DESIGN_ENGINE_URL.replace(/\/+$/, "")}/mcp`
+    (normalizedEngineUrl
+      ? `${normalizedEngineUrl}/mcp`
       : typeof window !== "undefined"
         ? `${window.location.origin}/mcp`
         : "/mcp");

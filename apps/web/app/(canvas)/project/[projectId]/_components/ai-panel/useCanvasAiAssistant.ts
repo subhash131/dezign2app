@@ -1,13 +1,18 @@
 "use client";
 
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useReactFlow } from "@xyflow/react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Id, Doc } from "@workspace/backend/_generated/dataModel";
 import { toast } from "sonner";
 import { BackendCanvasView } from "@/types/canvas";
-import { Message, SerializedEndpoint, SerializedEvent, SerializedNodeData } from "./types";
+import {
+  Message,
+  SerializedEndpoint,
+  SerializedEvent,
+  SerializedNodeData,
+} from "./types";
 import {
   GRAPH_TOOL_NAMES,
   SCHEMA_TOOL_NAMES,
@@ -17,6 +22,14 @@ import { log } from "@/lib/logger";
 import { authClient } from "@/lib/auth-client";
 import { useAiModelStore } from "@/lib/stores/aiModelStore";
 import { resolveCanvasAiRequestTarget } from "@/lib/ai/engineRouting";
+import {
+  ChatSessionStreamState,
+  completeChatSessionStream,
+  failChatSessionStream,
+  mergeSessionMessages,
+  startChatSessionStream,
+  stopChatSessionStream,
+} from "./chatSessionState";
 
 export { serializeBackendCanvasForAI };
 
@@ -24,12 +37,23 @@ interface UseCanvasAiAssistantOptions {
   projectId: string;
   activePhase?: number;
   activeChatId: Id<"project_chats"> | null;
+  activeSessionKey?: string;
   setActiveChatId: (id: Id<"project_chats"> | null) => void;
   convexMessages: Doc<"project_chat_messages">[] | undefined;
-  setMessages: React.Dispatch<React.SetStateAction<Message[]>>;
-  createChat: (args: { projectId: Id<"projects">; title: string }) => Promise<Id<"project_chats">>;
-  addMessage: (args: { chatId: Id<"project_chats">; role: "user" | "assistant"; content: string }) => Promise<unknown>;
-  updateChatTitleMutation: (args: { chatId: Id<"project_chats">; title: string }) => Promise<unknown>;
+  persistedMessages?: Message[];
+  createChat: (args: {
+    projectId: Id<"projects">;
+    title: string;
+  }) => Promise<Id<"project_chats">>;
+  addMessage: (args: {
+    chatId: Id<"project_chats">;
+    role: "user" | "assistant";
+    content: string;
+  }) => Promise<unknown>;
+  updateChatTitleMutation: (args: {
+    chatId: Id<"project_chats">;
+    title: string;
+  }) => Promise<unknown>;
   setView?: (view: BackendCanvasView) => void;
 }
 
@@ -37,40 +61,136 @@ export function useCanvasAiAssistant({
   projectId,
   activePhase = 1,
   activeChatId,
+  activeSessionKey,
   setActiveChatId,
   convexMessages,
-  setMessages,
+  persistedMessages = [],
   createChat,
   addMessage,
   updateChatTitleMutation,
   setView,
 }: UseCanvasAiAssistantOptions) {
-  const [input, setInput] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [streamingStatus, setStreamingStatus] = useState<string>("");
+  const currentSessionKey = activeSessionKey ?? activeChatId ?? "draft:0";
+
+  const [inputBySession, setInputBySession] = useState<Record<string, string>>(
+    {},
+  );
+  const inputBySessionRef = useRef<Record<string, string>>({});
+
+  const [sessionsByKey, setSessionsByKey] = useState<
+    Record<string, ChatSessionStreamState>
+  >({});
+  const sessionsRef = useRef<Record<string, ChatSessionStreamState>>({});
+  const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const activeSessionKeyRef = useRef<string>(currentSessionKey);
+  activeSessionKeyRef.current = currentSessionKey;
 
   const router = useRouter();
-  const abortControllerRef = useRef<AbortController | null>(null);
   const backendNodes = useBackendCanvasStore((state) => state.nodes);
   const backendEdges = useBackendCanvasStore((state) => state.edges);
   const backendEndpoints = useBackendCanvasStore((state) => state.endpoints);
   const backendEvents = useBackendCanvasStore((state) => state.events);
   const reactFlow = useReactFlow();
 
-  const handleStop = useCallback(() => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
+  useEffect(() => {
+    const controllers = abortControllersRef.current;
+    return () => {
+      for (const controller of controllers.values()) {
+        controller.abort();
+      }
+      controllers.clear();
+    };
+  }, []);
+
+  const setInputForSession = useCallback((key: string, value: string) => {
+    const next = { ...inputBySessionRef.current };
+    if (value) {
+      next[key] = value;
+    } else {
+      delete next[key];
     }
-    setIsLoading(false);
-    setStreamingStatus("");
-    setMessages((prev) =>
-      prev
-        .filter((m) => !(m.role === "assistant" && m.isStreaming && !m.content.trim()))
-        .map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)),
-    );
+    inputBySessionRef.current = next;
+    setInputBySession(next);
+  }, []);
+
+  const setInput = useCallback(
+    (value: string) => {
+      setInputForSession(activeSessionKeyRef.current, value);
+    },
+    [setInputForSession],
+  );
+
+  const updateSession = useCallback(
+    (
+      key: string,
+      updater: (prev: ChatSessionStreamState) => ChatSessionStreamState | null,
+    ) => {
+      const currentMap = sessionsRef.current;
+      const prevSession = currentMap[key] ?? {
+        isLoading: false,
+        streamingStatus: "",
+        baselineConvexCount: null,
+        optimisticUserMessage: null,
+        streamingMessage: null,
+        transientMessages: [],
+      };
+      const nextSession = updater(prevSession);
+      const nextMap = { ...currentMap };
+      if (nextSession === null) {
+        delete nextMap[key];
+      } else {
+        nextMap[key] = nextSession;
+      }
+      sessionsRef.current = nextMap;
+      setSessionsByKey(nextMap);
+    },
+    [],
+  );
+
+  const migrateSessionKey = useCallback((fromKey: string, toKey: string) => {
+    if (fromKey === toKey) return;
+    const controller = abortControllersRef.current.get(fromKey);
+    if (controller) {
+      abortControllersRef.current.delete(fromKey);
+      abortControllersRef.current.set(toKey, controller);
+    }
+
+    const currentMap = sessionsRef.current;
+    const existing = currentMap[fromKey];
+    if (existing) {
+      const nextMap = { ...currentMap };
+      delete nextMap[fromKey];
+      nextMap[toKey] = existing;
+      sessionsRef.current = nextMap;
+      setSessionsByKey(nextMap);
+    }
+  }, []);
+
+  const abortSession = useCallback(
+    (targetSessionKey: string) => {
+      const controller = abortControllersRef.current.get(targetSessionKey);
+      if (controller) {
+        abortControllersRef.current.delete(targetSessionKey);
+        controller.abort();
+      }
+      if (sessionsRef.current[targetSessionKey]) {
+        updateSession(targetSessionKey, () => null);
+      }
+      setInputForSession(targetSessionKey, "");
+    },
+    [updateSession, setInputForSession],
+  );
+
+  const handleStop = useCallback(() => {
+    const targetKey = activeSessionKeyRef.current;
+    const controller = abortControllersRef.current.get(targetKey);
+    if (controller) {
+      abortControllersRef.current.delete(targetKey);
+      controller.abort();
+    }
+    updateSession(targetKey, (prev) => stopChatSessionStream(prev));
     toast.info("AI generation stopped");
-  }, [setMessages]);
+  }, [updateSession]);
 
   const handleSubmit = useCallback(
     async (
@@ -79,18 +199,44 @@ export function useCanvasAiAssistant({
       submitOptions?: { forcePlanMode?: boolean },
     ) => {
       if (e) e.preventDefault();
-      const userMessage = (promptOverride || input).trim();
-      if (!userMessage || isLoading) return;
+      const initialSessionKey = activeSessionKeyRef.current;
+      const currentInput = inputBySessionRef.current[initialSessionKey] ?? "";
+      const userMessage = (promptOverride || currentInput).trim();
+      if (!userMessage || sessionsRef.current[initialSessionKey]?.isLoading) {
+        return;
+      }
 
-      setInput("");
-      setIsLoading(true);
-      setStreamingStatus("Analyzing architecture...");
+      setInputForSession(initialSessionKey, "");
+
+      let sessionKey = initialSessionKey;
+      let targetChatId: Id<"project_chats"> | null = initialSessionKey.startsWith(
+        "draft:",
+      )
+        ? null
+        : (initialSessionKey as Id<"project_chats">);
+
+      const baselineConvexCount =
+        targetChatId === null
+          ? 0
+          : activeChatId === targetChatId && convexMessages
+            ? convexMessages.length
+            : null;
 
       const abortController = new AbortController();
-      abortControllerRef.current = abortController;
+      abortControllersRef.current.set(sessionKey, abortController);
 
-      let currentChatId: Id<"project_chats"> | null = activeChatId;
-      if (!currentChatId && projectId) {
+      const isActiveRequest = () =>
+        !abortController.signal.aborted &&
+        abortControllersRef.current.get(sessionKey) === abortController;
+
+      updateSession(sessionKey, (prev) =>
+        startChatSessionStream(prev, {
+          userMessage,
+          baselineConvexCount,
+        }),
+      );
+
+      if (!targetChatId && projectId) {
         try {
           const newChatId = await createChat({
             projectId: projectId as Id<"projects">,
@@ -98,50 +244,70 @@ export function useCanvasAiAssistant({
               userMessage.substring(0, 40) +
               (userMessage.length > 40 ? "..." : ""),
           });
-          currentChatId = newChatId;
-          setActiveChatId(newChatId);
+          if (!isActiveRequest()) {
+            return;
+          }
+          targetChatId = newChatId;
+          migrateSessionKey(sessionKey, newChatId);
+          sessionKey = newChatId;
+          if (activeSessionKeyRef.current === initialSessionKey) {
+            setActiveChatId(newChatId);
+          }
         } catch (err) {
+          if (!isActiveRequest()) return;
           console.error("[useCanvasAiAssistant] Failed to create chat:", err);
           toast.error("Failed to create conversation");
-          setIsLoading(false);
+          abortControllersRef.current.delete(sessionKey);
+          updateSession(sessionKey, () => null);
           return;
         }
-      } else if (currentChatId && (!convexMessages || convexMessages.length === 0)) {
+      } else if (
+        targetChatId &&
+        (!convexMessages || convexMessages.length === 0)
+      ) {
         updateChatTitleMutation({
-          chatId: currentChatId,
+          chatId: targetChatId,
           title:
             userMessage.substring(0, 40) +
             (userMessage.length > 40 ? "..." : ""),
         }).catch(() => {});
       }
 
-      if (!currentChatId) {
-        setIsLoading(false);
+      if (!targetChatId) {
+        if (abortControllersRef.current.get(sessionKey) === abortController) {
+          abortControllersRef.current.delete(sessionKey);
+          updateSession(sessionKey, () => null);
+        }
         return;
       }
 
-      const userMsgObj: Message = {
-        role: "user",
-        content: userMessage,
-        timestamp: new Date(),
-      };
-      const streamingPlaceholder: Message = {
-        role: "assistant",
-        content: "",
-        isStreaming: true,
-        timestamp: new Date(),
-      };
-      setMessages((prev) => [...prev, userMsgObj, streamingPlaceholder]);
-
       await addMessage({
-        chatId: currentChatId,
+        chatId: targetChatId,
         role: "user",
         content: userMessage,
-      }).catch(console.error);
+      })
+        .then(() => {
+          updateSession(sessionKey, (prev) => ({
+            ...prev,
+            optimisticUserMessage: null,
+          }));
+        })
+        .catch(console.error);
+
+      if (!isActiveRequest()) return;
+
+      let assistantContent = "";
+      let assistantReasoning = "";
+      let didFail = false;
+      let didPersistAssistant = false;
 
       try {
         const canvasStateContext = serializeBackendCanvasForAI(
-          backendNodes as Array<{ id: string; type: string; data?: SerializedNodeData }>,
+          backendNodes as Array<{
+            id: string;
+            type: string;
+            data?: SerializedNodeData;
+          }>,
           backendEdges,
           {
             endpoints: backendEndpoints as SerializedEndpoint[],
@@ -164,6 +330,8 @@ export function useCanvasAiAssistant({
           // Server route will attempt cookie-based fallback if available
         }
 
+        if (!isActiveRequest()) return;
+
         const modelState = useAiModelStore.getState();
         const llmConfig = modelState.getActiveLlmConfig();
         const activeSelection = modelState.activeSelection;
@@ -174,10 +342,13 @@ export function useCanvasAiAssistant({
               )
             : undefined;
         const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
-        const { fetchUrl, isDirectSidecar } = await resolveCanvasAiRequestTarget({
-          targetBaseUrl: activeConnection?.baseURL,
-          convexUrl,
-        });
+        const { fetchUrl, isDirectSidecar } =
+          await resolveCanvasAiRequestTarget({
+            targetBaseUrl: activeConnection?.baseURL,
+            convexUrl,
+          });
+
+        if (!isActiveRequest()) return;
 
         const res = await fetch(fetchUrl, {
           method: "POST",
@@ -190,7 +361,7 @@ export function useCanvasAiAssistant({
           signal: abortController.signal,
           body: JSON.stringify({
             projectId,
-            chatId: currentChatId,
+            chatId: targetChatId,
             phase: activePhase,
             planMode: submitOptions?.forcePlanMode
               ? true
@@ -216,71 +387,88 @@ export function useCanvasAiAssistant({
         if (!reader) throw new Error("No stream response available");
 
         const decoder = new TextDecoder();
-        let assistantContent = "";
-        let assistantReasoning = "";
         let ndjsonBuffer = "";
         let shouldRunAutoLayout = false;
         let langGraphStudioNodeIdToOpen: string | null = null;
+        const pendingToolLinesById = new Map<string, string>();
+        const pendingToolLinesByName = new Map<string, string[]>();
 
-        setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (last && last.role === "assistant" && last.isStreaming) {
-            return prev;
+        const formatToolMarkerLine = (
+          kind: "running" | "success" | "error",
+          name: string,
+          summary: string,
+          error?: string,
+        ) => {
+          if (kind === "running") {
+            return `*⏳ Tool running: \`${name}\`*${summary}`;
           }
-          return [
-            ...prev,
-            {
-              role: "assistant",
-              content: "",
-              reasoning: "",
-              isStreaming: true,
-              timestamp: new Date(),
-            },
-          ];
-        });
+          if (kind === "error") {
+            const cleanErr =
+              typeof error === "string" && error.trim()
+                ? ` :: ${error.replace(/\s+/g, " ").trim().slice(0, 180)}`
+                : "";
+            return `*❌ Tool failed: \`${name}\`*${summary}${cleanErr}`;
+          }
+          return `*🔧 Tool used: \`${name}\`*${summary}`;
+        };
 
         const processStreamLine = (line: string) => {
+          if (!isActiveRequest()) return;
           const trimmed = line.trim();
           if (!trimmed) return;
           let data: Record<string, any>;
           try {
             data = JSON.parse(trimmed);
           } catch {
-            console.error("[useCanvasAiAssistant] Failed to parse chunk line", trimmed);
+            console.error(
+              "[useCanvasAiAssistant] Failed to parse chunk line",
+              trimmed,
+            );
             return;
           }
 
           if (data.type === "reasoning" && typeof data.content === "string") {
             assistantReasoning += data.content;
-            setMessages((prev) => {
-              const newMsgs = [...prev];
-              const lastIdx = newMsgs.length - 1;
-              const lastMsg = newMsgs[lastIdx];
-              if (lastMsg && lastMsg.role === "assistant") {
-                newMsgs[lastIdx] = {
-                  ...lastMsg,
-                  reasoning: assistantReasoning,
-                };
-              }
-              return newMsgs;
-            });
+            updateSession(sessionKey, (prev) => ({
+              ...prev,
+              streamingMessage: prev.streamingMessage
+                ? { ...prev.streamingMessage, reasoning: assistantReasoning }
+                : {
+                    role: "assistant",
+                    content: assistantContent,
+                    reasoning: assistantReasoning,
+                    isStreaming: true,
+                    timestamp: new Date(),
+                  },
+            }));
           } else if (data.type === "text") {
             assistantContent += data.content;
-            setMessages((prev) => {
-              const newMsgs = [...prev];
-              const lastIdx = newMsgs.length - 1;
-              const lastMsg = newMsgs[lastIdx];
-              if (lastMsg && lastMsg.role === "assistant") {
-                newMsgs[lastIdx] = { ...lastMsg, content: assistantContent };
-              }
-              return newMsgs;
-            });
+            updateSession(sessionKey, (prev) => ({
+              ...prev,
+              streamingMessage: prev.streamingMessage
+                ? { ...prev.streamingMessage, content: assistantContent }
+                : {
+                    role: "assistant",
+                    content: assistantContent,
+                    reasoning: assistantReasoning,
+                    isStreaming: true,
+                    timestamp: new Date(),
+                  },
+            }));
           } else if (data.type === "tool_call") {
             const argsStr = data.message || "";
+            const lineText = formatToolMarkerLine("running", data.name, argsStr);
             const prefix =
               assistantContent && !assistantContent.endsWith("\n") ? "\n" : "";
-            assistantContent += `${prefix}*🔧 Tool used: \`${data.name}\`*${argsStr}\n`;
-            setStreamingStatus(`Applying: ${data.name}...`);
+            assistantContent += `${prefix}${lineText}\n`;
+
+            if (typeof data.id === "string" && data.id) {
+              pendingToolLinesById.set(data.id, lineText);
+            } else {
+              const list = pendingToolLinesByName.get(data.name) ?? [];
+              list.push(lineText);
+              pendingToolLinesByName.set(data.name, list);
+            }
 
             if (setView) {
               if (SCHEMA_TOOL_NAMES.has(data.name)) {
@@ -290,15 +478,70 @@ export function useCanvasAiAssistant({
               }
             }
 
-            setMessages((prev) => {
-              const newMsgs = [...prev];
-              const lastIdx = newMsgs.length - 1;
-              const lastMsg = newMsgs[lastIdx];
-              if (lastMsg && lastMsg.role === "assistant") {
-                newMsgs[lastIdx] = { ...lastMsg, content: assistantContent };
+            updateSession(sessionKey, (prev) => ({
+              ...prev,
+              streamingStatus:
+                data.name === "inspect_canvas_graph"
+                  ? "Inspecting canvas..."
+                  : `Applying: ${data.name}...`,
+              streamingMessage: prev.streamingMessage
+                ? { ...prev.streamingMessage, content: assistantContent }
+                : {
+                    role: "assistant",
+                    content: assistantContent,
+                    reasoning: assistantReasoning,
+                    isStreaming: true,
+                    timestamp: new Date(),
+                  },
+            }));
+          } else if (data.type === "tool_result") {
+            const argsStr = data.message || "";
+            const status = data.status === "error" ? "error" : "success";
+            const nextLine = formatToolMarkerLine(
+              status,
+              data.name,
+              argsStr,
+              typeof data.error === "string" ? data.error : undefined,
+            );
+
+            let previousLine: string | undefined;
+            if (typeof data.id === "string" && data.id) {
+              previousLine = pendingToolLinesById.get(data.id);
+              pendingToolLinesById.delete(data.id);
+            }
+            if (!previousLine) {
+              const queue = pendingToolLinesByName.get(data.name);
+              if (queue && queue.length > 0) {
+                previousLine = queue.shift();
               }
-              return newMsgs;
-            });
+            }
+
+            if (previousLine && assistantContent.includes(previousLine)) {
+              assistantContent = assistantContent.replace(previousLine, nextLine);
+            } else {
+              const prefix =
+                assistantContent && !assistantContent.endsWith("\n") ? "\n" : "";
+              assistantContent += `${prefix}${nextLine}\n`;
+            }
+
+            updateSession(sessionKey, (prev) => ({
+              ...prev,
+              streamingStatus:
+                status === "error"
+                  ? `Tool failed: ${data.name}`
+                  : data.name === "inspect_canvas_graph"
+                    ? "Analyzing canvas..."
+                    : `Applied: ${data.name}`,
+              streamingMessage: prev.streamingMessage
+                ? { ...prev.streamingMessage, content: assistantContent }
+                : {
+                    role: "assistant",
+                    content: assistantContent,
+                    reasoning: assistantReasoning,
+                    isStreaming: true,
+                    timestamp: new Date(),
+                  },
+            }));
           } else if (data.type === "canvas_action") {
             if (data.action === "run_auto_layout") {
               shouldRunAutoLayout = true;
@@ -315,7 +558,7 @@ export function useCanvasAiAssistant({
         };
 
         while (true) {
-          if (abortController.signal.aborted) break;
+          if (!isActiveRequest()) break;
 
           const { done, value } = await reader.read();
           if (done) {
@@ -335,34 +578,59 @@ export function useCanvasAiAssistant({
           }
         }
 
-        if (shouldRunAutoLayout && !abortController.signal.aborted) {
+        if (shouldRunAutoLayout && isActiveRequest()) {
           window.dispatchEvent(
-            new CustomEvent("canvas:ai-run-auto-layout", { detail: { projectId } }),
+            new CustomEvent("canvas:ai-run-auto-layout", {
+              detail: { projectId },
+            }),
           );
         }
 
-        setMessages((prev) => {
-          const newMsgs = [...prev];
-          const lastMsg = newMsgs[newMsgs.length - 1];
-          if (lastMsg && lastMsg.role === "assistant") {
-            lastMsg.isStreaming = false;
-          }
-          return newMsgs;
-        });
-
-        if (assistantContent && currentChatId && !abortController.signal.aborted) {
-          await addMessage({
-            chatId: currentChatId,
-            role: "assistant",
-            content: assistantContent,
-          }).catch(console.error);
+        // Finalize any leftover running markers if the stream ended before tool_result
+        if (assistantContent.includes("*⏳ Tool running: ")) {
+          assistantContent = assistantContent.replace(
+            /\*⏳ Tool running: `([^`]+)`\*/g,
+            "*🔧 Tool used: `$1`*",
+          );
         }
 
-        if (langGraphStudioNodeIdToOpen && !abortController.signal.aborted) {
-          router.push(`/project/${projectId}/langgraph/${langGraphStudioNodeIdToOpen}`);
+        if (isActiveRequest()) {
+          updateSession(sessionKey, (prev) => ({
+            ...prev,
+            streamingMessage: prev.streamingMessage
+              ? {
+                  ...prev.streamingMessage,
+                  content: assistantContent || prev.streamingMessage.content,
+                  isStreaming: false,
+                }
+              : null,
+          }));
+        }
+
+        if (assistantContent && targetChatId && isActiveRequest()) {
+          try {
+            await addMessage({
+              chatId: targetChatId,
+              role: "assistant",
+              content: assistantContent,
+            });
+            didPersistAssistant = true;
+          } catch (err) {
+            console.error(err);
+          }
+        }
+
+        if (langGraphStudioNodeIdToOpen && isActiveRequest()) {
+          router.push(
+            `/project/${projectId}/langgraph/${langGraphStudioNodeIdToOpen}`,
+          );
         }
       } catch (error) {
-        if ((error instanceof Error && error.name === "AbortError") || abortController.signal.aborted) {
+        if (
+          (error instanceof Error && error.name === "AbortError") ||
+          abortController.signal.aborted ||
+          abortControllersRef.current.get(sessionKey) !== abortController
+        ) {
           log("[useCanvasAiAssistant] Generation cancelled by user.");
           return;
         }
@@ -370,37 +638,31 @@ export function useCanvasAiAssistant({
         const errorMessage =
           error instanceof Error ? error.message : "Unknown error";
         const errorContent = `Sorry, I encountered an error while designing the architecture: ${errorMessage}`;
-        setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (last && last.role === "assistant" && last.isStreaming && !last.content.trim()) {
-            return [
-              ...prev.slice(0, -1),
-              {
-                role: "assistant",
-                content: errorContent,
-                isStreaming: false,
-                timestamp: new Date(),
-              },
-            ];
-          }
-          return [
-            ...prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)),
-            {
-              role: "assistant",
-              content: errorContent,
-              timestamp: new Date(),
-            },
-          ];
-        });
+        didFail = true;
+        updateSession(sessionKey, (prev) =>
+          failChatSessionStream(prev, errorContent),
+        );
       } finally {
-        setIsLoading(false);
-        setStreamingStatus("");
-        abortControllerRef.current = null;
+        if (abortControllersRef.current.get(sessionKey) === abortController) {
+          abortControllersRef.current.delete(sessionKey);
+          if (!didFail && !abortController.signal.aborted) {
+            if (assistantContent && !didPersistAssistant) {
+              updateSession(sessionKey, (prev) =>
+                stopChatSessionStream(prev),
+              );
+            } else {
+              updateSession(sessionKey, (prev) =>
+                completeChatSessionStream(prev, {
+                  assistantContent,
+                  assistantReasoning,
+                }),
+              );
+            }
+          }
+        }
       }
     },
     [
-      input,
-      isLoading,
       activeChatId,
       convexMessages,
       createChat,
@@ -408,7 +670,6 @@ export function useCanvasAiAssistant({
       activePhase,
       setActiveChatId,
       updateChatTitleMutation,
-      setMessages,
       addMessage,
       backendNodes,
       backendEdges,
@@ -417,7 +678,30 @@ export function useCanvasAiAssistant({
       reactFlow,
       setView,
       router,
+      setInputForSession,
+      updateSession,
+      migrateSessionKey,
     ],
+  );
+
+  const input = inputBySession[currentSessionKey] ?? "";
+  const activeSession = sessionsByKey[currentSessionKey];
+  const isLoading = activeSession?.isLoading ?? false;
+  const streamingStatus = activeSession?.streamingStatus ?? "";
+
+  const streamingChatIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [key, session] of Object.entries(sessionsByKey)) {
+      if (session.isLoading) {
+        ids.add(key);
+      }
+    }
+    return ids;
+  }, [sessionsByKey]);
+
+  const messages = useMemo(
+    () => mergeSessionMessages(persistedMessages, activeSession),
+    [persistedMessages, activeSession],
   );
 
   return {
@@ -425,7 +709,10 @@ export function useCanvasAiAssistant({
     setInput,
     isLoading,
     streamingStatus,
+    streamingChatIds,
+    messages,
     handleSubmit,
     handleStop,
+    abortSession,
   };
 }

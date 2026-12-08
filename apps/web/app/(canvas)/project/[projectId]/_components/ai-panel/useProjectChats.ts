@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@workspace/backend/_generated/api";
 import { Id } from "@workspace/backend/_generated/dataModel";
@@ -13,11 +13,16 @@ interface UseProjectChatsOptions {
 
 export function useProjectChats({ projectId }: UseProjectChatsOptions) {
   const [activeChatId, setActiveChatId] = useState<Id<"project_chats"> | null>(null);
+  const [draftSessionKey, setDraftSessionKey] = useState("draft:0");
+  const draftCounterRef = useRef(0);
+  const syncedChatIdRef = useRef<Id<"project_chats"> | null>(null);
   const [hasInitializedChat, setHasInitializedChat] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [deletingChatId, setDeletingChatId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+
+  const activeSessionKey = activeChatId ?? draftSessionKey;
 
   // Fetch all chats for this project
   const chats = useQuery(api.project_chat.getChats, {
@@ -47,43 +52,37 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
     }
   }, [chats, hasInitializedChat, activeChatId]);
 
-  // Synchronize messages when convexMessages or activeChatId changes
+  // Synchronize persisted messages when convexMessages or activeChatId changes
   useEffect(() => {
-    if (convexMessages) {
-      if (convexMessages.length > 0) {
-        setMessages((prev) => {
-          const mapped: Message[] = convexMessages.map((m, idx) => {
-            const existing =
-              prev.find((p) => p.id === m._id) ??
-              (m.role === "assistant" &&
-              idx === convexMessages.length - 1 &&
-              prev[prev.length - 1]?.role === "assistant"
-                ? prev[prev.length - 1]
-                : undefined);
-            return {
-              id: m._id,
-              role: m.role as "user" | "assistant",
-              content: m.content,
-              ...(existing?.reasoning ? { reasoning: existing.reasoning } : {}),
-              timestamp: new Date(m.createdAt || m._creationTime),
-            };
-          });
-          const streamingTail = prev.find(
-            (m) => m.role === "assistant" && m.isStreaming,
-          );
-          return streamingTail ? [...mapped, streamingTail] : mapped;
-        });
-      } else {
-        setMessages((prev) => {
-          const streamingTail = prev.find(
-            (m) => m.role === "assistant" && m.isStreaming,
-          );
-          return streamingTail ? [streamingTail] : [];
-        });
-      }
-    } else if (!activeChatId) {
+    if (!activeChatId) {
+      syncedChatIdRef.current = null;
       setMessages([]);
+      return;
     }
+
+    if (convexMessages === undefined) {
+      if (syncedChatIdRef.current !== activeChatId) {
+        syncedChatIdRef.current = activeChatId;
+        setMessages([]);
+      }
+      return;
+    }
+
+    const isSameChat = syncedChatIdRef.current === activeChatId;
+    syncedChatIdRef.current = activeChatId;
+
+    setMessages((prev) =>
+      convexMessages.map((m) => {
+        const existing = isSameChat ? prev.find((p) => p.id === m._id) : undefined;
+        return {
+          id: m._id,
+          role: m.role as "user" | "assistant",
+          content: m.content,
+          ...(existing?.reasoning ? { reasoning: existing.reasoning } : {}),
+          timestamp: new Date(m.createdAt || m._creationTime),
+        };
+      }),
+    );
   }, [convexMessages, activeChatId]);
 
   // Filtered chats based on search query
@@ -95,6 +94,8 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
   }, [chats, searchQuery]);
 
   const handleNewChat = useCallback(() => {
+    draftCounterRef.current += 1;
+    setDraftSessionKey(`draft:${draftCounterRef.current}`);
     setActiveChatId(null);
     setMessages([]);
     setShowHistory(false);
@@ -143,6 +144,7 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
     chats,
     activeChatId,
     setActiveChatId,
+    activeSessionKey,
     convexMessages,
     messages,
     setMessages,

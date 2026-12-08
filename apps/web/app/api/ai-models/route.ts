@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthToken } from "@/lib/auth-server";
+import { getServerSystemDesignEngineUrl } from "@/lib/ai/engineUrl";
 
 function getSystemDesignEngineUrl(): string | undefined {
-  return (
-    process.env.NEXT_PUBLIC_SYSTEM_DESIGN_ENGINE_URL ||
-    process.env.SYSTEM_DESIGN_ENGINE_URL
-  )?.replace(/\/+$/, "");
+  return getServerSystemDesignEngineUrl();
 }
 
 async function resolveBearerToken(req: NextRequest, bodyToken?: string): Promise<string | undefined> {
