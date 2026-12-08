@@ -42,6 +42,17 @@ describe("Targeted context references in system-design-engine", () => {
       name: "Create Order 201",
       targetNodeId: "service_orders",
     },
+    {
+      kind: "subItem",
+      subKind: "sectionAction",
+      id: "act_submit",
+      name: "submitOrder",
+      path: "Checkout Page > Main Content > Actions > submitOrder",
+      parentNodeId: "page_checkout",
+      parentNodeName: "Checkout Page",
+      parentNodeType: "webPage",
+      ancestorIds: ["sec_main"],
+    },
   ];
 
   it("formats referenced entities with exact IDs and names into prompts", () => {
@@ -51,6 +62,8 @@ describe("Targeted context references in system-design-engine", () => {
     expect(block).toContain('id="ep_create_order"');
     expect(block).toContain('parentNodeId="service_orders"');
     expect(block).toContain('id="tc_order_201"');
+    expect(block).toContain('[subItem:sectionAction] "Checkout Page > Main Content > Actions > submitOrder"');
+    expect(block).toContain('ancestorIds=["sec_main"]');
 
     const chatPrompt = buildChatAssistantPrompt("### EXISTING CANVAS NODES (1)", undefined, {
       referencedEntities: sampleRefs,

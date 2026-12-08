@@ -47,6 +47,8 @@ export function formatReferencedEntitiesBlock(
         return `- [testCase] "${ref.name}" (id="${ref.id}"${ref.targetNodeId ? `, targetNodeId="${ref.targetNodeId}"` : ""})`;
       case "identityProvider":
         return `- [identityProvider] "${ref.name}" (id="${ref.id}", parentNodeId="${ref.parentNodeId}", parentNodeName="${ref.parentNodeName}")`;
+      case "subItem":
+        return `- [subItem:${ref.subKind}] "${ref.path}" (id="${ref.id}", name="${ref.name}", parentNodeId="${ref.parentNodeId}", parentNodeName="${ref.parentNodeName}"${ref.ancestorIds?.length ? `, ancestorIds=${JSON.stringify(ref.ancestorIds)}` : ""})`;
     }
   });
   return `\n\nUSER-REFERENCED TARGET ENTITIES (only these entities + direct connections were loaded; use their exact IDs directly):\n${lines.join("\n")}`;

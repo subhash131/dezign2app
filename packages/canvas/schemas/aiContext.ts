@@ -5,6 +5,8 @@ import type {
   CanvasEventReference,
   CanvasIdentityProviderReference,
   CanvasNodeReference,
+  CanvasSubItemKind,
+  CanvasSubItemReference,
   CanvasTestCaseReference,
   TargetedCanvasElementsInput,
 } from "@workspace/types";
@@ -49,12 +51,49 @@ export const canvasIdentityProviderReferenceSchema = z.object({
   parentNodeName: z.string(),
 }) satisfies z.ZodType<CanvasIdentityProviderReference>;
 
+export const canvasSubItemKindSchema = z.enum([
+  "section",
+  "sectionAction",
+  "sectionState",
+  "sectionComponent",
+  "pipelineStep",
+  "actionStep",
+  "zone",
+  "graphStep",
+  "stateChannel",
+  "column",
+  "index",
+  "storeField",
+  "storeAction",
+  "storageKey",
+  "typeItem",
+  "topic",
+  "bucket",
+  "paymentPlan",
+  "paymentDiscount",
+  "webhookHandler",
+  "emailTemplate",
+]) satisfies z.ZodType<CanvasSubItemKind>;
+
+export const canvasSubItemReferenceSchema = z.object({
+  kind: z.literal("subItem"),
+  subKind: canvasSubItemKindSchema,
+  id: z.string().min(1),
+  name: z.string(),
+  path: z.string(),
+  parentNodeId: z.string().min(1),
+  parentNodeName: z.string(),
+  parentNodeType: z.string(),
+  ancestorIds: z.array(z.string()).optional(),
+}) satisfies z.ZodType<CanvasSubItemReference>;
+
 export const canvasContextReferenceSchema = z.discriminatedUnion("kind", [
   canvasNodeReferenceSchema,
   canvasEndpointReferenceSchema,
   canvasEventReferenceSchema,
   canvasTestCaseReferenceSchema,
   canvasIdentityProviderReferenceSchema,
+  canvasSubItemReferenceSchema,
 ]) satisfies z.ZodType<CanvasContextReference>;
 
 export const targetedCanvasElementsInputSchema = z.object({

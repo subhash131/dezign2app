@@ -3,7 +3,31 @@ export type CanvasContextRefKind =
   | "endpoint"
   | "event"
   | "testCase"
-  | "identityProvider";
+  | "identityProvider"
+  | "subItem";
+
+export type CanvasSubItemKind =
+  | "section"
+  | "sectionAction"
+  | "sectionState"
+  | "sectionComponent"
+  | "pipelineStep"
+  | "actionStep"
+  | "zone"
+  | "graphStep"
+  | "stateChannel"
+  | "column"
+  | "index"
+  | "storeField"
+  | "storeAction"
+  | "storageKey"
+  | "typeItem"
+  | "topic"
+  | "bucket"
+  | "paymentPlan"
+  | "paymentDiscount"
+  | "webhookHandler"
+  | "emailTemplate";
 
 export interface CanvasNodeReference {
   kind: "node";
@@ -45,12 +69,25 @@ export interface CanvasIdentityProviderReference {
   parentNodeName: string;
 }
 
+export interface CanvasSubItemReference {
+  kind: "subItem";
+  subKind: CanvasSubItemKind;
+  id: string;
+  name: string;
+  path: string;
+  parentNodeId: string;
+  parentNodeName: string;
+  parentNodeType: string;
+  ancestorIds?: string[];
+}
+
 export type CanvasContextReference =
   | CanvasNodeReference
   | CanvasEndpointReference
   | CanvasEventReference
   | CanvasTestCaseReference
-  | CanvasIdentityProviderReference;
+  | CanvasIdentityProviderReference
+  | CanvasSubItemReference;
 
 export interface TargetedEndpointRef {
   nodeId: string;
@@ -151,6 +188,8 @@ export function getCanvasContextReferenceKey(ref: CanvasContextReference): strin
       return `testCase:${ref.id}`;
     case "identityProvider":
       return `identityProvider:${ref.parentNodeId}:${ref.id}`;
+    case "subItem":
+      return `subItem:${ref.parentNodeId}:${ref.subKind}:${(ref.ancestorIds ?? []).join("/")}:${ref.id}`;
   }
 }
 
@@ -221,6 +260,12 @@ export function groupContextReferencesToQueryInput(
               providerId: ref.id,
             });
           }
+        }
+        break;
+      }
+      case "subItem": {
+        if (ref.parentNodeId) {
+          nodeIds.add(ref.parentNodeId);
         }
         break;
       }
