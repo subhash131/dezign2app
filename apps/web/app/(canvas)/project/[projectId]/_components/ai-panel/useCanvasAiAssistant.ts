@@ -390,6 +390,27 @@ export function useCanvasAiAssistant({
         let ndjsonBuffer = "";
         let shouldRunAutoLayout = false;
         let langGraphStudioNodeIdToOpen: string | null = null;
+        const pendingToolLinesById = new Map<string, string>();
+        const pendingToolLinesByName = new Map<string, string[]>();
+
+        const formatToolMarkerLine = (
+          kind: "running" | "success" | "error",
+          name: string,
+          summary: string,
+          error?: string,
+        ) => {
+          if (kind === "running") {
+            return `*⏳ Tool running: \`${name}\`*${summary}`;
+          }
+          if (kind === "error") {
+            const cleanErr =
+              typeof error === "string" && error.trim()
+                ? ` :: ${error.replace(/\s+/g, " ").trim().slice(0, 180)}`
+                : "";
+            return `*❌ Tool failed: \`${name}\`*${summary}${cleanErr}`;
+          }
+          return `*🔧 Tool used: \`${name}\`*${summary}`;
+        };
 
         const processStreamLine = (line: string) => {
           if (!isActiveRequest()) return;
@@ -436,9 +457,18 @@ export function useCanvasAiAssistant({
             }));
           } else if (data.type === "tool_call") {
             const argsStr = data.message || "";
+            const lineText = formatToolMarkerLine("running", data.name, argsStr);
             const prefix =
               assistantContent && !assistantContent.endsWith("\n") ? "\n" : "";
-            assistantContent += `${prefix}*🔧 Tool used: \`${data.name}\`*${argsStr}\n`;
+            assistantContent += `${prefix}${lineText}\n`;
+
+            if (typeof data.id === "string" && data.id) {
+              pendingToolLinesById.set(data.id, lineText);
+            } else {
+              const list = pendingToolLinesByName.get(data.name) ?? [];
+              list.push(lineText);
+              pendingToolLinesByName.set(data.name, list);
+            }
 
             if (setView) {
               if (SCHEMA_TOOL_NAMES.has(data.name)) {
@@ -450,7 +480,58 @@ export function useCanvasAiAssistant({
 
             updateSession(sessionKey, (prev) => ({
               ...prev,
-              streamingStatus: `Applying: ${data.name}...`,
+              streamingStatus:
+                data.name === "inspect_canvas_graph"
+                  ? "Inspecting canvas..."
+                  : `Applying: ${data.name}...`,
+              streamingMessage: prev.streamingMessage
+                ? { ...prev.streamingMessage, content: assistantContent }
+                : {
+                    role: "assistant",
+                    content: assistantContent,
+                    reasoning: assistantReasoning,
+                    isStreaming: true,
+                    timestamp: new Date(),
+                  },
+            }));
+          } else if (data.type === "tool_result") {
+            const argsStr = data.message || "";
+            const status = data.status === "error" ? "error" : "success";
+            const nextLine = formatToolMarkerLine(
+              status,
+              data.name,
+              argsStr,
+              typeof data.error === "string" ? data.error : undefined,
+            );
+
+            let previousLine: string | undefined;
+            if (typeof data.id === "string" && data.id) {
+              previousLine = pendingToolLinesById.get(data.id);
+              pendingToolLinesById.delete(data.id);
+            }
+            if (!previousLine) {
+              const queue = pendingToolLinesByName.get(data.name);
+              if (queue && queue.length > 0) {
+                previousLine = queue.shift();
+              }
+            }
+
+            if (previousLine && assistantContent.includes(previousLine)) {
+              assistantContent = assistantContent.replace(previousLine, nextLine);
+            } else {
+              const prefix =
+                assistantContent && !assistantContent.endsWith("\n") ? "\n" : "";
+              assistantContent += `${prefix}${nextLine}\n`;
+            }
+
+            updateSession(sessionKey, (prev) => ({
+              ...prev,
+              streamingStatus:
+                status === "error"
+                  ? `Tool failed: ${data.name}`
+                  : data.name === "inspect_canvas_graph"
+                    ? "Analyzing canvas..."
+                    : `Applied: ${data.name}`,
               streamingMessage: prev.streamingMessage
                 ? { ...prev.streamingMessage, content: assistantContent }
                 : {
@@ -505,11 +586,23 @@ export function useCanvasAiAssistant({
           );
         }
 
+        // Finalize any leftover running markers if the stream ended before tool_result
+        if (assistantContent.includes("*⏳ Tool running: ")) {
+          assistantContent = assistantContent.replace(
+            /\*⏳ Tool running: `([^`]+)`\*/g,
+            "*🔧 Tool used: `$1`*",
+          );
+        }
+
         if (isActiveRequest()) {
           updateSession(sessionKey, (prev) => ({
             ...prev,
             streamingMessage: prev.streamingMessage
-              ? { ...prev.streamingMessage, isStreaming: false }
+              ? {
+                  ...prev.streamingMessage,
+                  content: assistantContent || prev.streamingMessage.content,
+                  isStreaming: false,
+                }
               : null,
           }));
         }

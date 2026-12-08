@@ -31,13 +31,48 @@ export interface VerifyNodeResult {
   verificationResult: (typeof GraphAnnotation.State)["verificationResult"];
 }
 
+const NON_GAP_PLACEHOLDER_RE =
+  /^(?:none|n\/a|na|nil|nothing|no\s+(?:remaining\s+)?gaps?)\.?$/i;
+
 function isToolErrorContent(content: unknown): boolean {
   if (typeof content !== "string") return false;
   return (
     content.startsWith("Failed") ||
     content.startsWith("Error:") ||
-    content.includes('"ok":false')
+    /"ok"\s*:\s*false/.test(content)
   );
+}
+
+function isToolErrorMessage(msg: BaseMessage): boolean {
+  if ((msg as { status?: string }).status === "error") return true;
+  return isToolErrorContent(msg.content);
+}
+
+function summarizeToolFailure(msg: BaseMessage): string {
+  const toolName =
+    typeof (msg as { name?: string }).name === "string" && (msg as { name?: string }).name
+      ? (msg as { name?: string }).name
+      : "tool";
+  const raw =
+    typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content ?? "");
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof parsed.message === "string" && parsed.message.trim()) {
+      return `Tool \`${toolName}\` failed: ${parsed.message.trim().slice(0, 200)}`;
+    }
+    if (typeof parsed.error === "string" && parsed.error.trim()) {
+      return `Tool \`${toolName}\` failed: ${parsed.error.trim().slice(0, 200)}`;
+    }
+  } catch {
+    // Not JSON
+  }
+  const firstLine = raw
+    .split("\n")
+    .map((l) => l.trim())
+    .find(Boolean);
+  return firstLine
+    ? `Tool \`${toolName}\` failed: ${firstLine.slice(0, 200)}`
+    : `Tool \`${toolName}\` returned an error.`;
 }
 
 function getLatestToolBatch(messages: BaseMessage[]): BaseMessage[] {
@@ -71,18 +106,28 @@ function getLatestUserMessageText(messages: BaseMessage[]): string {
 function parseVerificationJson(raw: string): {
   passed?: boolean;
   missingItems?: string[];
+  hadOnlyNonePlaceholder?: boolean;
   summary?: string;
 } | null {
   try {
     const cleaned = raw.replace(/```json|```/g, "").trim();
     const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
     const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+    const rawMissing = Array.isArray(parsed.missingItems)
+      ? parsed.missingItems.filter(
+          (item): item is string => typeof item === "string" && item.trim().length > 0,
+        )
+      : undefined;
+    const filteredMissing = rawMissing?.filter(
+      (item) => !NON_GAP_PLACEHOLDER_RE.test(item.trim()),
+    );
+    const hadOnlyNonePlaceholder = Boolean(
+      rawMissing && rawMissing.length > 0 && filteredMissing && filteredMissing.length === 0,
+    );
     return {
       passed: typeof parsed.passed === "boolean" ? parsed.passed : undefined,
-      missingItems: Array.isArray(parsed.missingItems)
-        ? parsed.missingItems
-            .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
-        : undefined,
+      missingItems: filteredMissing,
+      hadOnlyNonePlaceholder,
       summary: typeof parsed.summary === "string" ? parsed.summary.trim() : undefined,
     };
   } catch {
@@ -103,9 +148,8 @@ export function createVerifyNode(llm: SupportedChatModel) {
       .slice(-12)
       .filter((m) => m.type === "tool");
     const trailingToolBatch = getLatestToolBatch(state.messages);
-    const hasTrailingToolFailure = trailingToolBatch.some((m) =>
-      isToolErrorContent(m.content),
-    );
+    const trailingFailures = trailingToolBatch.filter((m) => isToolErrorMessage(m));
+    const hasTrailingToolFailure = trailingFailures.length > 0;
     const recentToolOutput = recentToolMsgs
       .map((m) =>
         typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""),
@@ -157,7 +201,6 @@ export function createVerifyNode(llm: SupportedChatModel) {
         : JSON.stringify(response.content ?? "");
 
     const parsed = parseVerificationJson(rawContent);
-    const llmPassed = parsed?.passed ?? (!hasTrailingToolFailure && auditWarnings.length === 0);
     const missingItems = [...(parsed?.missingItems ?? [])];
 
     for (const warning of auditWarnings) {
@@ -165,18 +208,36 @@ export function createVerifyNode(llm: SupportedChatModel) {
         missingItems.push(warning);
       }
     }
-    if (hasTrailingToolFailure && missingItems.length === 0) {
-      missingItems.push("One or more tool calls in the latest batch returned an error.");
+    if (hasTrailingToolFailure) {
+      for (const failMsg of trailingFailures.slice(0, 3)) {
+        const desc = summarizeToolFailure(failMsg);
+        if (!missingItems.includes(desc)) {
+          missingItems.push(desc);
+        }
+      }
+      if (missingItems.length === 0) {
+        missingItems.push("One or more tool calls in the latest batch returned an error.");
+      }
     }
+
+    const llmPassed =
+      parsed?.passed === false &&
+      parsed.hadOnlyNonePlaceholder &&
+      !hasTrailingToolFailure &&
+      auditWarnings.length === 0
+        ? true
+        : (parsed?.passed ?? (!hasTrailingToolFailure && auditWarnings.length === 0));
 
     const passed =
       llmPassed && auditWarnings.length === 0 && !hasTrailingToolFailure;
 
     const summary =
-      parsed?.summary ||
-      (passed
-        ? "Verified the live canvas against your request and stage requirements."
-        : "Verification detected remaining gaps between your request and the live canvas.");
+      hasTrailingToolFailure && !passed
+        ? "One or more canvas tool calls failed, so the requested update could not be completed."
+        : parsed?.summary ||
+          (passed
+            ? "Verified the live canvas against your request and stage requirements."
+            : "Verification detected remaining gaps between your request and the live canvas.");
 
     if (!passed) {
       const canRetry = (state.verifyRetries ?? 0) < MAX_VERIFY_RETRIES;
@@ -198,7 +259,10 @@ export function createVerifyNode(llm: SupportedChatModel) {
         missingItems.length > 0
           ? `\n\n**Remaining gaps:**\n${missingItems.map((item) => `- ${item}`).join("\n")}`
           : "";
-      const failureMessage = `Verification found unresolved gaps and did not mark this stage complete:\n\n${summary}${gapLines}\n\nTell me how you'd like to adjust or fix these items.`;
+      const failureHeader = state.directCanvasEdit
+        ? "Verification found unresolved gaps:"
+        : "Verification found unresolved gaps and did not mark this stage complete:";
+      const failureMessage = `${failureHeader}\n\n${summary}${gapLines}\n\nTell me how you'd like to adjust or fix these items.`;
       return {
         messages: [new AIMessage(failureMessage)],
         verificationResult: {

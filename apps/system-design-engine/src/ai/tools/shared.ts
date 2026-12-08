@@ -149,6 +149,62 @@ export function snapshotToCanvasRecords(
   };
 }
 
+function resolveEndpointOwnerNode(
+  candidateId: string,
+  endpoints: readonly EndpointLikeRecord[],
+): { nodeId: string; handleId: string } | undefined {
+  const isHandle = /^(?:endpoint-in-|endpoint-out-|endpoints-in-|endpoints-out-)/.test(
+    candidateId,
+  );
+  const epId = candidateId.replace(
+    /^(?:endpoint-in-|endpoint-out-|endpoints-in-|endpoints-out-)/,
+    "",
+  );
+  const ep = endpoints.find((e) => e.id === epId);
+  if (!ep) return undefined;
+  return {
+    nodeId: ep.nodeId,
+    handleId: isHandle ? candidateId : `endpoint-in-${ep.id}`,
+  };
+}
+
+function resolveWebPageActionOwnerNode(
+  candidateId: string,
+  nodes: readonly NodeLike[],
+): { nodeId: string; handleId: string } | undefined {
+  const isHandle = /^(?:events-|event-in-|pageload-in-)/.test(candidateId);
+  const actId = candidateId.replace(/^(?:events-|event-in-|pageload-in-)/, "");
+  for (const node of nodes) {
+    if (node.type !== "webPage" || !Array.isArray(node.data?.sections)) continue;
+    for (const sec of node.data.sections as Array<{ actions?: Array<{ id?: string }> }>) {
+      if (Array.isArray(sec?.actions) && sec.actions.some((a) => a?.id === actId)) {
+        return {
+          nodeId: node.id,
+          handleId: isHandle ? candidateId : `events-${actId}`,
+        };
+      }
+    }
+  }
+  return undefined;
+}
+
+function resolveStateStoreFieldOwnerNode(
+  candidateId: string,
+  nodes: readonly NodeLike[],
+): { nodeId: string; handleId: string } | undefined {
+  const isOut = candidateId.startsWith("store-field-out-");
+  const isIn = candidateId.startsWith("store-field-in-");
+  if (!isOut && !isIn) return undefined;
+  const fieldId = candidateId.replace(/^store-field-(?:in|out)-/, "");
+  for (const node of nodes) {
+    if (node.type !== "state_store" || !Array.isArray(node.data?.fields)) continue;
+    if ((node.data.fields as Array<{ id?: string }>).some((f) => f?.id === fieldId)) {
+      return { nodeId: node.id, handleId: candidateId };
+    }
+  }
+  return undefined;
+}
+
 /**
  * Validates and persists a connection edge along with ALL declarative
  * `@workspace/canvas` side-effects (created bridge nodes, node data patches,
@@ -184,12 +240,41 @@ export async function applyConnectionWithEffects({
   const snapshot = await fetchCanvasElements(convex, projectId);
   const { nodes, edges, endpoints, events } = snapshotToCanvasRecords(snapshot);
 
-  const sourceNode = nodes.find((n) => n.id === sourceNodeId);
-  const targetNode = nodes.find((n) => n.id === targetNodeId);
+  let sourceNode = nodes.find((n) => n.id === sourceNodeId);
+  if (!sourceNode) {
+    const resolved =
+      resolveWebPageActionOwnerNode(sourceNodeId, nodes) ??
+      resolveEndpointOwnerNode(sourceNodeId, endpoints) ??
+      resolveStateStoreFieldOwnerNode(sourceNodeId, nodes);
+    if (resolved) {
+      sourceNode = nodes.find((n) => n.id === resolved.nodeId);
+      if (sourceNode) {
+        sourceNodeId = resolved.nodeId;
+        if (!sourceHandle) sourceHandle = resolved.handleId;
+      }
+    }
+  }
+
+  let targetNode = nodes.find((n) => n.id === targetNodeId);
+  if (!targetNode) {
+    const resolved =
+      resolveEndpointOwnerNode(targetNodeId, endpoints) ??
+      resolveWebPageActionOwnerNode(targetNodeId, nodes) ??
+      resolveStateStoreFieldOwnerNode(targetNodeId, nodes);
+    if (resolved) {
+      targetNode = nodes.find((n) => n.id === resolved.nodeId);
+      if (targetNode) {
+        targetNodeId = resolved.nodeId;
+        if (!targetHandle) targetHandle = resolved.handleId;
+      }
+    }
+  }
+
   if (!sourceNode || !targetNode) {
+    const missingId = !sourceNode ? sourceNodeId : targetNodeId;
     return {
       ok: false,
-      message: `Cannot connect: missing node (${!sourceNode ? sourceNodeId : targetNodeId}).`,
+      message: `Cannot connect: missing node (${missingId}). Note: sourceNodeId/targetNodeId must be node IDs (e.g. 'page-...' or 'service-...'), not handle IDs like 'endpoint-in-...'.`,
       createdNodeIds: [],
     };
   }

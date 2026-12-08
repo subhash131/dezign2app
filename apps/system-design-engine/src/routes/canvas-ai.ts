@@ -79,6 +79,61 @@ function parseLlmRequestConfig(raw: unknown): ParsedLlmRequestConfig {
   };
 }
 
+const NON_MUTATION_TOOL_NAMES = new Set(["inspect_canvas_graph", "deliver_response"]);
+
+function inspectToolOutcome(msg: unknown): { isError: boolean; error?: string } {
+  const rec = (msg && typeof msg === "object" ? msg : {}) as {
+    status?: unknown;
+    content?: unknown;
+  };
+  const raw =
+    typeof rec.content === "string"
+      ? rec.content
+      : typeof msg === "string"
+        ? msg
+        : JSON.stringify(rec.content ?? "");
+
+  let parsedObj: Record<string, unknown> | null = null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      parsedObj = parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Non-JSON tool output
+  }
+
+  const isError =
+    rec.status === "error" ||
+    parsedObj?.ok === false ||
+    raw.startsWith("Error:") ||
+    raw.startsWith("Failed") ||
+    raw.includes("Received tool input did not match expected schema") ||
+    /"ok"\s*:\s*false/.test(raw);
+
+  if (!isError) {
+    return { isError: false };
+  }
+
+  const jsonMsg =
+    typeof parsedObj?.message === "string"
+      ? parsedObj.message
+      : typeof parsedObj?.error === "string"
+        ? parsedObj.error
+        : undefined;
+  const fallbackLine = raw
+    .split("\n")
+    .map((l) => l.trim())
+    .find(Boolean)
+    ?.replace(/^Error:\s*/i, "");
+  const cleanError = (jsonMsg || fallbackLine || "Tool execution failed")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+
+  return { isError: true, error: cleanError };
+}
+
 export const canvasAiRouter: ExpressRouter = Router();
 
 canvasAiRouter.post("/", async (req, res) => {
@@ -270,6 +325,7 @@ canvasAiRouter.post("/", async (req, res) => {
       let editedLangGraphNodeId: string | null = null;
       let suppressedReasoningChars = 0;
       const suppressedReasoningNodes = new Set<string>();
+      const pendingToolCalls = new Map<string, { name: string; message: string }>();
 
       try {
         for await (const event of graphStream) {
@@ -371,12 +427,52 @@ canvasAiRouter.post("/", async (req, res) => {
           for (const call of toolCalls) {
             const name = call?.name;
             if (!name || name === "deliver_response") continue;
-            if (name !== "inspect_canvas_graph") {
+            const callId = typeof call?.id === "string" ? call.id : undefined;
+            const message = formatToolCallLog(name, call.args);
+            if (callId) {
+              pendingToolCalls.set(callId, { name, message });
+            }
+            res.write(
+              JSON.stringify({
+                type: "tool_call",
+                ...(callId ? { id: callId } : {}),
+                name,
+                message,
+              }) + "\n",
+            );
+          }
+        } else if (event.event === "on_chain_end" && nodeName === "tools") {
+          const outMessages = Array.isArray(event.data?.output?.messages)
+            ? event.data.output.messages
+            : [];
+          for (const tm of outMessages) {
+            const tmRec = (tm && typeof tm === "object" ? tm : {}) as {
+              tool_call_id?: unknown;
+              name?: unknown;
+            };
+            const callId =
+              typeof tmRec.tool_call_id === "string" ? tmRec.tool_call_id : undefined;
+            const pending = callId ? pendingToolCalls.get(callId) : undefined;
+            if (callId) pendingToolCalls.delete(callId);
+            const name =
+              (typeof tmRec.name === "string" && tmRec.name) ||
+              pending?.name ||
+              "canvas_tool";
+            if (name === "deliver_response") continue;
+            const message = pending?.message || formatToolCallLog(name, {});
+            const outcome = inspectToolOutcome(tm);
+            if (!outcome.isError && !NON_MUTATION_TOOL_NAMES.has(name)) {
               emittedCanvasMutation = true;
             }
-            const message = formatToolCallLog(name, call.args);
             res.write(
-              JSON.stringify({ type: "tool_call", name, message }) + "\n",
+              JSON.stringify({
+                type: "tool_result",
+                ...(callId ? { id: callId } : {}),
+                name,
+                message,
+                status: outcome.isError ? "error" : "success",
+                ...(outcome.error ? { error: outcome.error } : {}),
+              }) + "\n",
             );
           }
         } else if (

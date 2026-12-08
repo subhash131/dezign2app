@@ -21,13 +21,17 @@ export type ToolCategory =
   | "wire"
   | "inspect";
 
+export type ToolExecutionStatus = "running" | "success" | "error";
+
 export interface ToolActivityItem {
   name: string;
   summary: string;
   category: ToolCategory;
+  status?: ToolExecutionStatus;
+  error?: string;
 }
 
-const TOOL_LINE_REGEX = /^\*🔧 Tool used: `([^`]+)`\*(.*)$/;
+const TOOL_LINE_REGEX = /^\*(🔧 Tool used|⏳ Tool running|❌ Tool failed): `([^`]+)`\*(.*)$/;
 
 function classifyToolCategory(toolName: string): ToolCategory {
   if (
@@ -139,13 +143,36 @@ export function parseAssistantMessageSegments(content: string): MessageSegment[]
     const match = line.trim().match(TOOL_LINE_REGEX);
     if (match) {
       flushText();
-      const toolName = match[1] ?? "canvas_tool";
-      const rawSuffix = match[2] ?? "";
-      toolBuffer.push({
-        name: toolName,
-        summary: cleanToolSummary(toolName, rawSuffix),
-        category: classifyToolCategory(toolName),
-      });
+      const markerKind = match[1] ?? "🔧 Tool used";
+      const toolName = match[2] ?? "canvas_tool";
+      const rawSuffix = match[3] ?? "";
+      if (markerKind === "❌ Tool failed") {
+        const errorSplitIdx = rawSuffix.indexOf(" :: ");
+        const summaryPart =
+          errorSplitIdx >= 0 ? rawSuffix.slice(0, errorSplitIdx) : rawSuffix;
+        const errorPart =
+          errorSplitIdx >= 0 ? rawSuffix.slice(errorSplitIdx + 4).trim() : "";
+        toolBuffer.push({
+          name: toolName,
+          summary: cleanToolSummary(toolName, summaryPart),
+          category: classifyToolCategory(toolName),
+          status: "error",
+          ...(errorPart ? { error: errorPart } : {}),
+        });
+      } else if (markerKind === "⏳ Tool running") {
+        toolBuffer.push({
+          name: toolName,
+          summary: cleanToolSummary(toolName, rawSuffix),
+          category: classifyToolCategory(toolName),
+          status: "running",
+        });
+      } else {
+        toolBuffer.push({
+          name: toolName,
+          summary: cleanToolSummary(toolName, rawSuffix),
+          category: classifyToolCategory(toolName),
+        });
+      }
     } else if (toolBuffer.length > 0 && line.trim() === "") {
       // Keep consecutive tool calls separated only by blank lines in one group
       continue;
@@ -291,7 +318,7 @@ export function isDesignSpecPrompt(content: string): boolean {
   ) {
     return false;
   }
-  if (/\*🔧 Tool used:/i.test(content)) {
+  if (/\*(?:🔧 Tool used|⏳ Tool running|❌ Tool failed):/i.test(content)) {
     return false;
   }
   if (/sorry, i encountered an error|api request failed/i.test(content)) {

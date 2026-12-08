@@ -1,12 +1,20 @@
+import type { RunnableConfig } from "@langchain/core/runnables";
+import { ToolMessage } from "@langchain/core/messages";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
 import { GraphAnnotation } from "../../state";
 import { allTools } from "../../tools";
 import { getMessageToolCalls } from "../utils";
 
+const UPSERT_SECTION_SCHEMA_HINT =
+  '\nExample valid actionSteps item: { "type": "api_call", "method": "GET", "route": "/health", "serviceNodeId": "<serviceId>", "endpointId": "<endpointId>" }. Valid step types: "api_call", "auth", "state_mutation", "navigation", "notification", "reset_form", "update_query_params", "transform", "browser_storage", "storage_put", "condition".';
+
 export function createToolExecutorNode() {
   const toolNode = new ToolNode(allTools);
 
-  const customToolNode = async (state: typeof GraphAnnotation.State) => {
+  const customToolNode = async (
+    state: typeof GraphAnnotation.State,
+    config?: RunnableConfig,
+  ) => {
     const lastMessage = state.messages[state.messages.length - 1];
     const toolCalls = getMessageToolCalls(lastMessage);
     if (!lastMessage || toolCalls.length === 0) {
@@ -14,11 +22,37 @@ export function createToolExecutorNode() {
     }
 
     const numCalls = toolCalls.length;
-    const result = await toolNode.invoke(
+    const result = (await toolNode.invoke(
       { messages: [lastMessage] },
-      { configurable: { state } },
-    );
-    return { ...result, toolCallCount: numCalls };
+      {
+        ...config,
+        configurable: {
+          ...(config?.configurable || {}),
+          state,
+        },
+      },
+    )) as { messages?: unknown[] };
+
+    const messages = Array.isArray(result?.messages)
+      ? result.messages.map((msg) => {
+          if (
+            msg instanceof ToolMessage &&
+            msg.name === "upsert_web_page_section" &&
+            typeof msg.content === "string" &&
+            msg.content.includes("Received tool input did not match expected schema")
+          ) {
+            return new ToolMessage({
+              content: `${msg.content}${UPSERT_SECTION_SCHEMA_HINT}`,
+              tool_call_id: msg.tool_call_id,
+              name: msg.name,
+              status: msg.status,
+            });
+          }
+          return msg;
+        })
+      : [];
+
+    return { ...result, messages, toolCallCount: numCalls };
   };
 
   return { customToolNode };

@@ -2848,4 +2848,121 @@ describe("system-design-engine modern canvas AI tools", () => {
     });
     expect(auditWarnings.some((w) => w.includes('references missing `parentId` "missing-zone"'))).toBe(true);
   });
+
+  it("normalizes actionSteps aliases & page label refs in upsert_web_page_section and resolves handle IDs passed as nodeIds in connect_graph_nodes", async () => {
+    const appRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Demo App",
+          securityPosture: "public",
+          pages: [{ route: "/demo", label: "Demo Page", accessType: "public" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const pageId = String(
+      (appRes.pages as Array<{ nodeId: string; route: string }>).find(
+        (p) => p.route === "/demo",
+      )!.nodeId,
+    );
+
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        { label: "Demo Service", techStack: "express" },
+        RUN_CONFIG,
+      ),
+    );
+    const serviceId = String(svcRes.nodeId);
+
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "GET",
+          route: "/health",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const endpointId = String(epRes.endpointId);
+
+    // Call upsert_web_page_section using label as webPageNodeId, trigger/steps aliases,
+    // omitted type (inferred from method/route), and stepType alias ("toast")
+    const secRes = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: "Demo Page",
+          name: "Check Service Health",
+          actions: [
+            {
+              name: "checkHealth",
+              trigger: "click",
+              steps: [
+                {
+                  method: "GET",
+                  route: "/health",
+                  serviceNodeId: serviceId,
+                  endpointId,
+                },
+                {
+                  stepType: "toast",
+                  notifyMessage: "Healthy",
+                  notifyLevel: "success",
+                },
+              ],
+            },
+          ] as never,
+          componentBindings: [
+            {
+              type: "button",
+              label: "Check Health",
+              actionName: "checkHealth",
+            },
+          ] as never,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(secRes.ok).toBe(true);
+    expect(secRes.webPageNodeId).toBe(pageId);
+    const actionId = String((secRes.actions as Array<{ id: string }>)[0]!.id);
+
+    const pageNode = mockStore.nodes.get(pageId)!;
+    const savedSections = (((pageNode.data as Record<string, unknown> | undefined)?.sections) as Array<{
+      actions?: Array<{ event?: string; actionSteps?: Array<{ type?: string }> }>;
+    }>) || [];
+    expect(savedSections[0]?.actions?.[0]?.event).toBe("click");
+    expect(savedSections[0]?.actions?.[0]?.actionSteps?.map((s) => s.type)).toEqual([
+      "api_call",
+      "notification",
+    ]);
+
+    // Remove auto-wired edge so we can verify connect_graph_nodes resolves handle IDs passed as node IDs
+    for (const [edgeId, edge] of mockStore.edges.entries()) {
+      if (edge.source === pageId && edge.target === serviceId) {
+        mockStore.edges.delete(edgeId);
+      }
+    }
+
+    const handleAsNodeWire = parseToolResult(
+      await connectGraphNodesTool.invoke(
+        {
+          sourceNodeId: `events-${actionId}`,
+          targetNodeId: `endpoint-in-${endpointId}`,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(handleAsNodeWire.ok).toBe(true);
+    expect(handleAsNodeWire.sourceHandle).toBe(`events-${actionId}`);
+    expect(handleAsNodeWire.targetHandle).toBe(`endpoint-in-${endpointId}`);
+    const wiredEdge = Array.from(mockStore.edges.values()).find(
+      (e) =>
+        e.source === pageId &&
+        e.target === serviceId &&
+        e.sourceHandle === `events-${actionId}` &&
+        e.targetHandle === `endpoint-in-${endpointId}`,
+    );
+    expect(wiredEdge).toBeDefined();
+  });
 });
