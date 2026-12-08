@@ -275,6 +275,9 @@ importers:
       '@workspace/logger':
         specifier: workspace:*
         version: link:../../packages/logger
+      '@workspace/types':
+        specifier: workspace:*
+        version: link:../../packages/types
       '@workspace/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -462,6 +465,9 @@ importers:
       '@workspace/logger':
         specifier: workspace:*
         version: link:../logger
+      '@workspace/types':
+        specifier: workspace:*
+        version: link:../types
       better-auth:
         specifier: 1.6.15
         version: 1.6.15(@opentelemetry/api@1.9.0)(next@16.4.6(@opentelemetry/api@1.9.0)(@playwright/test@1.57.0)(@types/node@20.19.30)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(sass@1.97.3))(pg@8.23.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@3.2.4)

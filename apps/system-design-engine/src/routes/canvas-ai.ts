@@ -1,9 +1,17 @@
 import { Router, type Router as ExpressRouter } from "express";
+import { z } from "zod";
 import { logger } from "@workspace/logger";
 import { HumanMessage, AIMessage } from "@langchain/core/messages";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
+import { canvasContextReferenceSchema } from "@workspace/canvas/schemas";
+import {
+  deduplicateCanvasContextReferences,
+  groupContextReferencesToQueryInput,
+  type CanvasAiRequestPayload,
+  type CanvasContextReference,
+} from "@workspace/types";
 import {
   createGraph,
   FALLBACK_TEXT_NODES,
@@ -185,7 +193,7 @@ export const canvasAiRouter: ExpressRouter = Router();
 
 canvasAiRouter.post("/", async (req, res) => {
   try {
-    const body = req.body;
+    const body = req.body as Partial<CanvasAiRequestPayload>;
     const {
       projectId,
       chatId,
@@ -195,6 +203,7 @@ canvasAiRouter.post("/", async (req, res) => {
       token,
       viewportCenter,
       llmConfig: rawLlmConfig,
+      references: rawReferences,
     } = body;
     const planMode = typeof rawPlanMode === "boolean" ? rawPlanMode : false;
     const parsedLlmConfig = parseLlmRequestConfig(rawLlmConfig);
@@ -245,23 +254,48 @@ canvasAiRouter.post("/", async (req, res) => {
     }
 
     const messages = await client.query(api.project_chat.getMessages, {
-      chatId,
+      chatId: chatId as Id<"project_chats">,
     });
+
+    const parsedBodyRefs = z
+      .array(canvasContextReferenceSchema)
+      .safeParse(rawReferences);
+    const latestUserPersistedRefs = (() => {
+      for (let i = messages.length - 1; i >= 0; i--) {
+        const m = messages[i];
+        if (m?.role === "user") {
+          const parsed = z
+            .array(canvasContextReferenceSchema)
+            .safeParse(m.references);
+          return parsed.success ? parsed.data : [];
+        }
+      }
+      return [];
+    })();
+    const referencedEntities: CanvasContextReference[] =
+      deduplicateCanvasContextReferences(
+        parsedBodyRefs.success && parsedBodyRefs.data.length > 0
+          ? parsedBodyRefs.data
+          : latestUserPersistedRefs,
+      );
 
     const agent = createGraph(llmOverride);
 
+    const typedProjectId = projectId as Id<"projects">;
     const [existingRequirements, existingPlan, allPhases] = planMode
       ? await Promise.all([
         client.query(api.requirements.get, {
-          projectId,
+          projectId: typedProjectId,
           phase: activePhase,
         }),
         client.query(api.requirements.getPlan, {
-          projectId,
+          projectId: typedProjectId,
           phase: activePhase,
         }),
         activePhase > 1
-          ? client.query(api.requirements.listPhases, { projectId })
+          ? client.query(api.requirements.listPhases, {
+              projectId: typedProjectId,
+            })
           : Promise.resolve([]),
       ])
       : [null, null, []];
@@ -297,10 +331,19 @@ canvasAiRouter.post("/", async (req, res) => {
           .join("\n\n")
         : "";
 
-    // Fetch canvas state directly from backend
-    const elements = await client.query(api.canvas.getBackendElements, {
-      projectId,
-    });
+    // Fetch targeted canvas elements when user referenced specific entities, otherwise full project canvas
+    const useTargetedFetch =
+      referencedEntities.length > 0 && !Boolean(body.buildAllStages);
+    const elements = useTargetedFetch
+      ? await client.query(api.canvas.getTargetedBackendElements, {
+          projectId: typedProjectId,
+          ...groupContextReferencesToQueryInput(referencedEntities, {
+            includeConnectedEdges: true,
+          }),
+        })
+      : await client.query(api.canvas.getBackendElements, {
+          projectId: typedProjectId,
+        });
     const backendCanvasState = formatCanvasState(elements);
 
     // Prepare initial state
@@ -352,6 +395,7 @@ canvasAiRouter.post("/", async (req, res) => {
           planMode,
           priorPhasesContext,
           canvasStateContext: passCanvasState,
+          referencedEntities,
           requirements: baseRequirements,
           implementationPlan: passPlan,
         },
@@ -699,7 +743,7 @@ canvasAiRouter.post("/", async (req, res) => {
       for (const stage of followUpStages) {
         if (clientDisconnected) break;
         const latestPlan = await client.query(api.requirements.getPlan, {
-          projectId,
+          projectId: typedProjectId,
           phase: activePhase,
         });
         if (!latestPlan || latestPlan.status !== stage.builtStatus) {
@@ -707,7 +751,7 @@ canvasAiRouter.post("/", async (req, res) => {
         }
 
         await client.mutation(api.requirements.upsertPlan, {
-          projectId,
+          projectId: typedProjectId,
           phase: activePhase,
           content: latestPlan.content,
           status: stage.approvedStatus,
@@ -716,7 +760,7 @@ canvasAiRouter.post("/", async (req, res) => {
         res.write(JSON.stringify({ type: "text", content: stage.banner }) + "\n");
 
         const freshElements = await client.query(api.canvas.getBackendElements, {
-          projectId,
+          projectId: typedProjectId,
         });
         const freshCanvasState = formatCanvasState(freshElements);
 

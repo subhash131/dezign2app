@@ -5,6 +5,7 @@ import {
   SystemMessage,
 } from "@langchain/core/messages";
 import { findAndRemoveOrphanedGraphEdges } from "@workspace/canvas";
+import { groupContextReferencesToQueryInput } from "@workspace/types";
 import {
   DEFAULT_PLAN,
   GraphAnnotation,
@@ -19,6 +20,7 @@ import {
 import {
   convexRemoveEdge,
   fetchCanvasElements,
+  fetchTargetedCanvasElements,
   formatSnapshotCanvasState,
   getConvexClient,
 } from "../../utils";
@@ -58,7 +60,17 @@ export function createReflectNode(llm: SupportedChatModel) {
 
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     const convex = getConvexClient(state);
-    let snapshot = await fetchCanvasElements(convex, state.projectId);
+    const hasTargetedRefs =
+      Array.isArray(state.referencedEntities) &&
+      state.referencedEntities.length > 0 &&
+      (state.directCanvasEdit || !state.planMode);
+    let snapshot = hasTargetedRefs
+      ? await fetchTargetedCanvasElements(
+          convex,
+          state.projectId,
+          groupContextReferencesToQueryInput(state.referencedEntities),
+        )
+      : await fetchCanvasElements(convex, state.projectId);
 
     // Deterministic pre-LLM orphan pruning so stale handles never linger
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
@@ -67,7 +79,13 @@ export function createReflectNode(llm: SupportedChatModel) {
       for (const orphanId of healed.orphanedEdgeIds) {
         await convexRemoveEdge(convex, state.projectId, orphanId);
       }
-      snapshot = await fetchCanvasElements(convex, state.projectId);
+      snapshot = hasTargetedRefs
+        ? await fetchTargetedCanvasElements(
+            convex,
+            state.projectId,
+            groupContextReferencesToQueryInput(state.referencedEntities),
+          )
+        : await fetchCanvasElements(convex, state.projectId);
     }
 
     const recentToolNames = recentToolMsgs
@@ -141,6 +159,7 @@ export function createReflectNode(llm: SupportedChatModel) {
           state.priorPhasesContext,
           undefined,
           state.directCanvasEdit,
+          state.referencedEntities,
         ),
       );
       response = await invokeWithToolsRecovery(

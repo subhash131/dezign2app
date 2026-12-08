@@ -1,4 +1,5 @@
 import { Id } from "@workspace/backend/_generated/dataModel";
+import type { CanvasContextReference } from "@workspace/types";
 import { BackendCanvasView } from "@/types/canvas";
 
 export interface AiPanelProps {
@@ -12,6 +13,7 @@ export interface Message {
   id?: Id<"project_chat_messages">;
   role: "user" | "assistant";
   content: string;
+  references?: CanvasContextReference[];
   reasoning?: string;
   isStreaming?: boolean;
   timestamp?: Date;

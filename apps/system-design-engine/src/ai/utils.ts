@@ -18,7 +18,11 @@ import {
 } from "@workspace/canvas";
 import { buildGraph } from "../graph/engine/builder";
 import { resolveHandleLabel } from "../graph/engine/formatters";
-import type { PipelineStepLike } from "@workspace/types";
+import type {
+  PipelineStepLike,
+  TargetedCanvasElementsInput,
+  TestCaseLikeRecord,
+} from "@workspace/types";
 import {
   findUnmappedDbOperationArgs,
   getAvailableEntityDbOperations,
@@ -56,7 +60,7 @@ export async function fetchCanvasElements(
   endpoints: Array<Record<string, unknown> & { id: string; nodeId: string; name: string; type: string }>;
   events: Array<Record<string, unknown> & { id: string; nodeId: string; variant?: "publish" | "consume"; name: string }>;
   identityProviders: Array<Record<string, unknown> & { id: string; nodeId: string; name: string }>;
-  testCases: Array<Record<string, unknown> & { id: string }>;
+  testCases: TestCaseLikeRecord[];
 }> {
   const elements = await convex.query(api.canvas.getBackendElements, {
     projectId: projectId as Id<"projects">,
@@ -68,7 +72,26 @@ export async function fetchCanvasElements(
     endpoints: (elements.endpoints || []) as Array<Record<string, unknown> & { id: string; nodeId: string; name: string; type: string }>,
     events: (elements.events || []) as Array<Record<string, unknown> & { id: string; nodeId: string; variant?: "publish" | "consume"; name: string }>,
     identityProviders: (elements.identityProviders || []) as Array<Record<string, unknown> & { id: string; nodeId: string; name: string }>,
-    testCases: (elements.testCases || []) as Array<Record<string, unknown> & { id: string }>,
+    testCases: (elements.testCases || []) as TestCaseLikeRecord[],
+  };
+}
+
+export async function fetchTargetedCanvasElements(
+  convex: ConvexHttpClient,
+  projectId: string,
+  input: TargetedCanvasElementsInput,
+): Promise<Awaited<ReturnType<typeof fetchCanvasElements>>> {
+  const elements = await convex.query(api.canvas.getTargetedBackendElements, {
+    projectId: projectId as Id<"projects">,
+    ...input,
+  });
+  return {
+    rawNodes: (elements.nodes || []) as Array<Record<string, unknown> & { nodeId: string; type: string; position: { x: number; y: number }; data?: Record<string, unknown> }>,
+    rawEdges: (elements.edges || []) as Array<Record<string, unknown> & { edgeId: string; source: string; target: string; type: string; sourceHandle?: string; targetHandle?: string; data?: Record<string, unknown> }>,
+    endpoints: (elements.endpoints || []) as Array<Record<string, unknown> & { id: string; nodeId: string; name: string; type: string }>,
+    events: (elements.events || []) as Array<Record<string, unknown> & { id: string; nodeId: string; variant?: "publish" | "consume"; name: string }>,
+    identityProviders: (elements.identityProviders || []) as Array<Record<string, unknown> & { id: string; nodeId: string; name: string }>,
+    testCases: (elements.testCases || []) as TestCaseLikeRecord[],
   };
 }
 
@@ -95,6 +118,7 @@ export function formatSnapshotCanvasState(
     endpoints: snapshot.endpoints,
     events: snapshot.events,
     identityProviders: snapshot.identityProviders,
+    testCases: snapshot.testCases,
   });
 }
 
@@ -600,6 +624,7 @@ export interface CanvasSnapshotElements {
     name?: string;
     [key: string]: unknown;
   }>;
+  testCases?: TestCaseLikeRecord[];
 }
 
 function summarizeConditionNode(node: unknown): string[] {
@@ -640,23 +665,24 @@ function summarizeConditionNode(node: unknown): string[] {
 export function formatCanvasState(
   elements: CanvasSnapshotElements | null | undefined,
 ): string {
-  if (!elements?.nodes?.length) {
+  const testCases = elements?.testCases || [];
+  if (!elements?.nodes?.length && testCases.length === 0) {
     return "The canvas is currently EMPTY (0 nodes, 0 edges).";
   }
 
   const lines: string[] = [];
   const detectedErrors: string[] = [];
-  const rawNodes = elements.nodes;
-  const rawEdges = elements.edges || [];
-  const endpoints = elements.endpoints || [];
-  const events = elements.events || [];
+  const rawNodes = elements?.nodes || [];
+  const rawEdges = elements?.edges || [];
+  const endpoints = elements?.endpoints || [];
+  const events = elements?.events || [];
 
   const graphElements: CanvasElements = {
     nodes: rawNodes as unknown as RawNodeRecord[],
     edges: rawEdges as unknown as RawEdgeRecord[],
     endpoints: endpoints as unknown as CanvasElements["endpoints"],
     events: events as unknown as CanvasElements["events"],
-    testCases: [],
+    testCases: testCases as unknown as CanvasElements["testCases"],
   };
   const graph = buildGraph(graphElements);
 
@@ -1152,6 +1178,36 @@ export function formatCanvasState(
     lines.push(
       `- [${eid}] \`${e.source}\` (${srcLbl}) --[\`${e.type || "connection"}\`]--> \`${e.target}\` (${tgtLbl})`,
     );
+  }
+
+  if (testCases.length > 0) {
+    lines.push(`\n### TEST CASES (${testCases.length})`);
+    for (const tc of testCases) {
+      const tcName = tc.name || tc.label || tc.id;
+      const metaParts = [
+        `id="${tc.id}"`,
+        tc.targetNodeId ? `targetNodeId="${tc.targetNodeId}"` : "",
+        tc.targetRouteId ? `targetRouteId="${tc.targetRouteId}"` : "",
+        tc.targetEventId ? `targetEventId="${tc.targetEventId}"` : "",
+        tc.expectedStatus !== undefined ? `expectedStatus=${tc.expectedStatus}` : "",
+      ].filter(Boolean);
+      lines.push(`- **${tcName}** (${metaParts.join(", ")})`);
+      if (tc.request && Object.keys(tc.request).length > 0) {
+        lines.push(`  request: ${JSON.stringify(tc.request)}`);
+      }
+      if (tc.initialState && Object.keys(tc.initialState).length > 0) {
+        lines.push(`  initialState: ${JSON.stringify(tc.initialState)}`);
+      }
+      if (tc.expectedBody !== undefined) {
+        lines.push(`  expectedBody: ${JSON.stringify(tc.expectedBody)}`);
+      }
+      if (tc.expectedState && Object.keys(tc.expectedState).length > 0) {
+        lines.push(`  expectedState: ${JSON.stringify(tc.expectedState)}`);
+      }
+      if (tc.expectedPath && tc.expectedPath.length > 0) {
+        lines.push(`  expectedPath: [${tc.expectedPath.join(" -> ")}]`);
+      }
+    }
   }
 
   if (detectedErrors.length > 0) {

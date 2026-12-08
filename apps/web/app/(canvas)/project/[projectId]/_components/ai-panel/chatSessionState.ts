@@ -1,3 +1,4 @@
+import type { CanvasContextReference } from "@workspace/types";
 import { Message } from "./types";
 
 export interface ChatSessionStreamState {
@@ -28,6 +29,7 @@ export function startChatSessionStream(
   prev: ChatSessionStreamState | undefined,
   params: {
     userMessage: string;
+    references?: CanvasContextReference[];
     baselineConvexCount: number | null;
     timestamp?: Date;
   },
@@ -40,6 +42,9 @@ export function startChatSessionStream(
     optimisticUserMessage: {
       role: "user",
       content: params.userMessage,
+      ...(params.references && params.references.length > 0
+        ? { references: params.references }
+        : {}),
       timestamp: now,
     },
     streamingMessage: {

@@ -405,6 +405,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
           plan,
           conversationContext,
           canvasStateContext: state.canvasStateContext,
+          referencedEntities: state.referencedEntities,
         }),
       );
 

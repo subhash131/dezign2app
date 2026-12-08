@@ -4,19 +4,30 @@ import {
   isCanonicalBetterAuthEntityName,
   isCanonicalLangGraphEntityName,
 } from "@workspace/canvas";
+import { targetedCanvasElementsInputSchema } from "@workspace/canvas/schemas";
 import {
   convexPatchNodeData,
   convexRemoveEdge,
   convexRemoveNode,
   fetchCanvasElements,
+  fetchTargetedCanvasElements,
   formatCanvasState,
 } from "../utils";
 import { resolveToolContext } from "./shared";
 
 export const inspectCanvasGraphTool = tool(
-  async (_input, config) => {
+  async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
-    const snapshot = await fetchCanvasElements(convex, projectId);
+    const hasFilters = Boolean(
+      input.nodeIds?.length ||
+        input.endpointRefs?.length ||
+        input.eventRefs?.length ||
+        input.testCaseIds?.length ||
+        input.identityProviderRefs?.length,
+    );
+    const snapshot = hasFilters
+      ? await fetchTargetedCanvasElements(convex, projectId, input)
+      : await fetchCanvasElements(convex, projectId);
     return formatCanvasState({
       nodes: snapshot.rawNodes.map((n) => ({
         id: n.nodeId,
@@ -38,13 +49,14 @@ export const inspectCanvasGraphTool = tool(
       endpoints: snapshot.endpoints,
       events: snapshot.events,
       identityProviders: snapshot.identityProviders,
+      testCases: snapshot.testCases,
     });
   },
   {
     name: "inspect_canvas_graph",
     description:
-      "Fetch the complete live canvas state (GraphView + SchemaView nodes, exact handle IDs, sections, stores, endpoints, events, and connections).",
-    schema: z.object({}),
+      "Fetch live canvas state (nodes, handles, sections, stores, endpoints, events, test cases, and connections). Pass nodeIds/endpointRefs/eventRefs/testCaseIds to fetch only targeted items, or omit filters to inspect the full canvas.",
+    schema: targetedCanvasElementsInputSchema,
   },
 );
 
