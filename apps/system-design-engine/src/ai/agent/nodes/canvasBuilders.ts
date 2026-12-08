@@ -41,6 +41,11 @@ import {
   analyzeDirectComponentConflictWithAI,
   buildComponentConflictClarificationPrompt,
 } from "../componentClarification";
+import {
+  analyzeErrorFixRequest,
+  buildErrorFixClarificationPrompt,
+  buildErrorFixExecutionDirective,
+} from "../errorFixClarification";
 
 const FRONTEND_AUTH_INITIAL_FOCUS =
   "Focus THIS pass strictly on **Frontend & Auth Step A (Auth, Payments, Email, WebApp, WebPages)**: call `configure_auth`, `upsert_payments_node` (if billing needed), `upsert_email_node` (REQUIRED if magic link, email verification, email OTP, org invitations, or any email service is used), and `design_web_app_and_pages` to create the Next.js v16 `webApp` (`WebAppNode`) and all `webPage` routes (including zone layouts where needed). Do NOT create backend Services, `state_store`s, or page sections yet.";
@@ -381,11 +386,38 @@ export function createCanvasBuilderNodes(
 
     let focusDirective = state.directCanvasEdit ? DIRECT_CANVAS_EDIT_FOCUS : undefined;
     if (state.directCanvasEdit) {
-      const webPageAnalysis = await analyzeWebPageAdditionConversationWithAI(
+      const errorFixAnalysis = analyzeErrorFixRequest(
         state.messages,
         liveCanvasContext,
-        semanticMatcherLlm,
       );
+      if (errorFixAnalysis.status === "needs_clarification") {
+        const clarificationPrompt = new SystemMessage(
+          buildErrorFixClarificationPrompt({
+            errors: errorFixAnalysis.errors,
+            ambiguousErrors: errorFixAnalysis.ambiguousErrors,
+          }),
+        );
+        const response = await invokeTextOnlyLLM(
+          llm,
+          [clarificationPrompt, ...sliceCurrentTurnMessages(state.messages, 6)],
+          config,
+        );
+        return {
+          messages: [response],
+          activeBuilder: "canvasAgent",
+        };
+      }
+
+      if (errorFixAnalysis.status === "ready_to_fix") {
+        focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}${buildErrorFixExecutionDirective(
+          errorFixAnalysis,
+        )}`;
+      } else {
+        const webPageAnalysis = await analyzeWebPageAdditionConversationWithAI(
+          state.messages,
+          liveCanvasContext,
+          semanticMatcherLlm,
+        );
       if (
         webPageAnalysis.status === "needs_webapp_selection" ||
         webPageAnalysis.status === "existing_page_conflict" ||
@@ -514,6 +546,7 @@ export function createCanvasBuilderNodes(
           }
         }
         }
+      }
       }
     }
 

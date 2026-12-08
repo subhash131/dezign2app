@@ -46,9 +46,18 @@ import {
 import {
   convexUpsertNode,
   extractEditedLangGraphNodeId,
+  fetchCanvasElements,
   formatCanvasState,
   formatToolCallLog,
 } from "../utils";
+import {
+  analyzeErrorFixRequest,
+  isErrorFixClarificationFollowUp,
+} from "../agent/errorFixClarification";
+import {
+  upsertEndpointPipelineStepsTool,
+  upsertServiceEndpointTool,
+} from "../tools/services";
 import {
   isCanvasErrorFixRequest,
   isDirectCanvasComponentEditRequest,
@@ -1222,7 +1231,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         upsertedNodes.push({ nodeId, type, data });
       },
     );
-    vi.spyOn(mockUtils, "convexUpsertEdge").mockImplementation(async () => {});
+    vi.spyOn(mockUtils, "convexUpsertEdge").mockImplementation(async () => { });
 
     const mockLlm = createStubChatModel();
     vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
@@ -1293,7 +1302,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         upsertedNodes.push({ nodeId, type, data });
       },
     );
-    vi.spyOn(mockUtils, "convexUpsertEdge").mockImplementation(async () => {});
+    vi.spyOn(mockUtils, "convexUpsertEdge").mockImplementation(async () => { });
 
     const mockLlm = createStubChatModel();
     vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
@@ -1863,7 +1872,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     });
     expect(formatted).toContain("### DETECTED PIPELINE / STEP ERRORS (1)");
     expect(formatted).toContain(
-      '**Chat API** `POST /api/chat` (id=`ep_chat`) step "Invoke AI Agent": thread_id: Field "thread_id" is not declared in Request Body.',
+      '**Chat API** (serviceNodeId=`svc_1`, endpointId=`ep_chat`) `POST /api/chat` step "Invoke AI Agent": thread_id: Field "thread_id" is not declared in Request Body.',
     );
     expect(formatted).toContain("body=[message]");
     expect(formatted).toContain("pipeline=[1:langgraph_invoke:Invoke AI Agent(target=lg_1)]");
@@ -3789,8 +3798,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       boundToolSets.push(
         Array.isArray(tools)
           ? tools
-              .map((t) => ("name" in t && typeof t.name === "string" ? t.name : ""))
-              .filter(Boolean)
+            .map((t) => ("name" in t && typeof t.name === "string" ? t.name : ""))
+            .filter(Boolean)
           : [],
       );
       return mockLlm;
@@ -3890,5 +3899,237 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(directModeRes.intent).toBe("EDIT_SYSTEM");
     expect(directModeRes.directCanvasEdit).toBe(true);
     expect(invokeSpy).not.toHaveBeenCalled();
+  });
+
+  it("proposes options for ambiguous error fixes, routes confirmations back to EDIT_SYSTEM, and auto-executes unambiguous/explicit fixes", async () => {
+    const ambiguousErrorCanvas = `
+### DETECTED PIPELINE / STEP ERRORS (1)
+- **Demo Service** (serviceNodeId=\`svc-demo\`, endpointId=\`ep-new-ai-conversation\`) \`POST /conversations/ai\` step "Invoke AI Agent": Session thread_id source is not configured.
+
+### EXISTING CANVAS NODES (2)
+- **Demo Service** [id: \`svc-demo\`, type: \`service\`] (100, 100)
+  endpoints: POST /conversations/ai(id="ep-new-ai-conversation", steps=1, body=[message], pipeline=[1:langgraph_invoke:Invoke AI Agent(target=lg-1)], stepErrors=[Invoke AI Agent(Session thread_id source is not configured.)])
+`;
+
+    // 1. Ambiguous open-ended request ("can you fix it?") needs clarification
+    const ambiguousRes = analyzeErrorFixRequest(
+      [
+        new HumanMessage("do you see the errors?"),
+        new AIMessage("Yes, Session thread_id source is not configured."),
+        new HumanMessage("can you fix it?"),
+      ],
+      ambiguousErrorCanvas,
+    );
+    expect(ambiguousRes.status).toBe("needs_clarification");
+
+    const clarificationLlm = createStubChatModel();
+    const clarifyInvokeSpy = vi
+      .spyOn(clarificationLlm, "invoke")
+      .mockResolvedValue(
+        new AIMessageChunk({
+          content:
+            'I found an unconfigured `thread_id` source on **POST /conversations/ai** ("Invoke AI Agent").\n\n1. Add `thread_id` to Request Body (`body.thread_id`) **(Recommended)**\n2. Add `x-thread-id` Header (`headers.x-thread-id`)\n3. Add `/:threadId` Path Parameter (`params.threadId`)\n\nWhich option should I apply?\n<!-- ERROR_FIX_OPTIONS -->',
+        }),
+      );
+    const bindToolsSpy = vi.spyOn(clarificationLlm, "bindTools");
+    const { canvasAgent, intentIdentifier } = createAgentNodes(clarificationLlm);
+
+    const clarifyTurn = await canvasAgent(
+      makeTestState({
+        directCanvasEdit: true,
+        canvasStateContext: ambiguousErrorCanvas,
+        messages: [new HumanMessage("can you fix it?")],
+      }),
+      {},
+    );
+    expect(clarifyInvokeSpy).toHaveBeenCalledTimes(1);
+    expect(bindToolsSpy).not.toHaveBeenCalled();
+    expect(String(clarifyTurn.messages?.[0]?.content || "")).toContain("Recommended");
+
+    // 2. User reply ("1" or "yes") routes to EDIT_SYSTEM (not plan approval / CHAT) and enters ready_to_fix
+    const prevOptionsText = String(clarifyTurn.messages?.[0]?.content || "");
+    expect(isErrorFixClarificationFollowUp("1", prevOptionsText)).toBe(true);
+    expect(isErrorFixClarificationFollowUp("yes, apply recommended", prevOptionsText)).toBe(true);
+    expect(isErrorFixClarificationFollowUp("use headers.x-thread-id", prevOptionsText)).toBe(true);
+
+    const followUpIntentPlanOn = await intentIdentifier(
+      makeTestState({
+        planMode: true,
+        implementationPlan: { ...DEFAULT_PLAN, status: "proposed", content: "Architecture plan" },
+        canvasStateContext: ambiguousErrorCanvas,
+        messages: [
+          new HumanMessage("can you fix it?"),
+          new AIMessage(prevOptionsText),
+          new HumanMessage("yes"),
+        ],
+      }),
+      {},
+    );
+    expect(followUpIntentPlanOn.intent).toBe("EDIT_SYSTEM");
+    expect(followUpIntentPlanOn.directCanvasEdit).toBe(true);
+    expect(followUpIntentPlanOn.planDecision).toBe("not_applicable");
+
+    const readyAfterChoice = analyzeErrorFixRequest(
+      [
+        new HumanMessage("can you fix it?"),
+        new AIMessage(prevOptionsText),
+        new HumanMessage("1"),
+      ],
+      ambiguousErrorCanvas,
+    );
+    expect(readyAfterChoice.status).toBe("ready_to_fix");
+
+    // 3. Explicit choice or unambiguous contract match executes immediately via tools
+    const explicitChoice = analyzeErrorFixRequest(
+      [new HumanMessage("fix it using body.thread_id")],
+      ambiguousErrorCanvas,
+    );
+    expect(explicitChoice.status).toBe("ready_to_fix");
+
+    const unambiguousCanvas = ambiguousErrorCanvas.replace(
+      "body=[message]",
+      "params=[threadId], body=[message]",
+    );
+    const unambiguousRes = analyzeErrorFixRequest(
+      [new HumanMessage("can you fix it?")],
+      unambiguousCanvas,
+    );
+    expect(unambiguousRes.status).toBe("ready_to_fix");
+
+    const execLlm = createStubChatModel();
+    const execBindSpy = vi.spyOn(execLlm, "bindTools").mockReturnValue(execLlm);
+    vi.spyOn(execLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "call_fix_1",
+            name: "upsert_service_endpoint",
+            args: {
+              serviceNodeId: "svc-demo",
+              endpointId: "ep-new-ai-conversation",
+              method: "POST",
+              route: "/conversations/ai",
+            },
+          },
+        ],
+      }),
+    );
+    const { canvasAgent: execCanvasAgent } = createAgentNodes(execLlm);
+    const execRes = await execCanvasAgent(
+      makeTestState({
+        directCanvasEdit: true,
+        canvasStateContext: unambiguousCanvas,
+        messages: [new HumanMessage("can you fix it?")],
+      }),
+      {},
+    );
+    expect(execBindSpy).toHaveBeenCalledTimes(1);
+    expect((execRes.messages?.[0] as AIMessage | undefined)?.tool_calls?.[0]?.name).toBe(
+      "upsert_service_endpoint",
+    );
+  });
+
+  it("resolves serviceNodeId automatically in upsert_endpoint_pipeline_steps and upsert_service_endpoint when omitted or aliased", async () => {
+    vi.mocked(fetchCanvasElements).mockResolvedValueOnce({
+      rawNodes: [
+        {
+          nodeId: "svc-demo",
+          type: "service",
+          position: { x: 100, y: 100 },
+          data: { label: "Demo Service", techStack: "express", port: "3001" },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [
+        {
+          id: "ep-new-ai-conversation",
+          nodeId: "svc-demo",
+          name: "/conversations/ai",
+          type: "POST",
+          requestBody: {
+            id: "req_1",
+            fields: [
+              { id: "f1", name: "message", type: "string", required: true },
+              { id: "f2", name: "thread_id", type: "string", required: true },
+            ],
+          },
+          pipelineSteps: [],
+        },
+      ],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+
+    const stepsResultRaw = await upsertEndpointPipelineStepsTool.invoke(
+      {
+        endpointId: "ep-new-ai-conversation",
+        method: "POST",
+        route: "/conversations/ai",
+        pipelineSteps: [
+          {
+            type: "langgraph_invoke",
+            name: "Invoke AI Agent",
+            langGraphThreadIdSource: "body.thread_id",
+            langGraphMessagesConfig: { mode: "single", userMessageSource: "body.message" },
+          },
+        ],
+      } as unknown as Parameters<typeof upsertEndpointPipelineStepsTool.invoke>[0],
+      {
+        configurable: {
+          state: makeTestState({ projectId: "proj-1", convexUrl: "https://example.convex.cloud" }),
+        },
+      },
+    );
+    const stepsResult = JSON.parse(String(stepsResultRaw));
+    expect(stepsResult.ok).toBe(true);
+    expect(stepsResult.serviceNodeId).toBe("svc-demo");
+    expect(stepsResult.endpointId).toBe("ep-new-ai-conversation");
+
+    vi.mocked(fetchCanvasElements).mockResolvedValueOnce({
+      rawNodes: [
+        {
+          nodeId: "svc-demo",
+          type: "service",
+          position: { x: 100, y: 100 },
+          data: { label: "Demo Service", techStack: "express", port: "3001" },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [
+        {
+          id: "ep-new-ai-conversation",
+          nodeId: "svc-demo",
+          name: "/conversations/ai",
+          type: "POST",
+          pipelineSteps: [],
+        },
+      ],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+
+    const epResultRaw = await upsertServiceEndpointTool.invoke(
+      {
+        endpointId: "ep-new-ai-conversation",
+        requestBodyFields: [
+          "message:string",
+          { fieldName: "thread_id", type: "string", required: true },
+        ],
+      } as unknown as Parameters<typeof upsertServiceEndpointTool.invoke>[0],
+      {
+        configurable: {
+          state: makeTestState({ projectId: "proj-1", convexUrl: "https://example.convex.cloud" }),
+        },
+      },
+    );
+    const epResult = JSON.parse(String(epResultRaw));
+    expect(epResult.ok).toBe(true);
+    expect(epResult.serviceNodeId).toBe("svc-demo");
+    expect(epResult.endpointId).toBe("ep-new-ai-conversation");
+    expect(epResult.method).toBe("POST");
+    expect(epResult.route).toBe("/conversations/ai");
   });
 });

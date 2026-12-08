@@ -492,16 +492,85 @@ export function normalizePipelineStepItem(raw: unknown): unknown {
   return next;
 }
 
+function normalizeParamItem(item: unknown): unknown {
+  if (typeof item === "string") {
+    const rawStr = item.trim();
+    if (!rawStr) return null;
+    const colonIdx = rawStr.indexOf(":");
+    let rawName = (colonIdx >= 0 ? rawStr.slice(0, colonIdx) : rawStr).trim();
+    const rawType = colonIdx >= 0 ? rawStr.slice(colonIdx + 1).trim() : "";
+    let required: boolean | undefined;
+    if (rawName.endsWith("?")) {
+      rawName = rawName.slice(0, -1).trim();
+      required = false;
+    }
+    if (!rawName) return null;
+    return {
+      name: rawName,
+      ...(rawType ? { type: rawType } : {}),
+      ...(required !== undefined ? { required } : {}),
+    };
+  }
+  if (!isPlainObject(item)) return item;
+  const cleaned = stripNullishFields(item);
+  let name = pickNonEmptyString(
+    cleaned.name,
+    cleaned.field,
+    cleaned.fieldName,
+    cleaned.paramName,
+    cleaned.parameter,
+    cleaned.key,
+    cleaned.property,
+    cleaned.label,
+    cleaned.title,
+  );
+  if (!name && typeof cleaned.id === "string" && cleaned.id.trim() && !cleaned.id.startsWith("param_")) {
+    name = cleaned.id.trim();
+  }
+  if (!name) {
+    const entries = Object.entries(cleaned);
+    if (entries.length === 1) {
+      const [k, v] = entries[0]!;
+      if (typeof v === "string") {
+        return { name: k, type: v };
+      }
+      if (isPlainObject(v)) {
+        return { name: k, ...stripNullishFields(v) };
+      }
+    }
+  }
+  if (name) cleaned.name = name;
+  const pType = pickNonEmptyString(cleaned.type, cleaned.dataType, cleaned.valueType);
+  if (pType) cleaned.type = pType;
+  return cleaned;
+}
+
 function normalizeParamList(raw: unknown): unknown {
   const parsed = parseJsonIfString(raw);
+  if (typeof parsed === "string") {
+    const item = normalizeParamItem(parsed);
+    return item ? [item] : [];
+  }
+  if (isPlainObject(parsed)) {
+    // Handle single param object vs map { fieldName: "string" | { type, required } }
+    if (
+      parsed.name !== undefined ||
+      parsed.field !== undefined ||
+      parsed.fieldName !== undefined ||
+      parsed.paramName !== undefined ||
+      parsed.key !== undefined ||
+      (typeof parsed.type === "string" && Object.keys(parsed).length <= 6)
+    ) {
+      return [normalizeParamItem(parsed)];
+    }
+    return Object.entries(parsed).map(([k, v]) => {
+      if (typeof v === "string") return { name: k, type: v };
+      if (isPlainObject(v)) return normalizeParamItem({ name: k, ...v });
+      return { name: k };
+    });
+  }
   if (!Array.isArray(parsed)) return parsed;
-  return parsed.map((item) => {
-    if (!isPlainObject(item)) return item;
-    const cleaned = stripNullishFields(item);
-    const name = pickNonEmptyString(cleaned.name, cleaned.field, cleaned.key);
-    if (name) cleaned.name = name;
-    return cleaned;
-  });
+  return parsed.map(normalizeParamItem).filter((v) => v !== null);
 }
 
 /**
@@ -511,10 +580,29 @@ export function normalizeUpsertServiceEndpointInput(raw: unknown): unknown {
   if (!isPlainObject(raw)) return raw;
   const next = stripNullishFields(raw);
 
-  const serviceNodeId = pickNonEmptyString(next.serviceNodeId, next.serviceId, next.nodeId);
+  const serviceNodeId = pickNonEmptyString(
+    next.serviceNodeId,
+    next.serviceId,
+    next.nodeId,
+    next.parentServiceId,
+    next.targetServiceId,
+    next.service_node_id,
+    next.service_id,
+    next.node_id,
+  );
   if (serviceNodeId) next.serviceNodeId = serviceNodeId;
 
-  const route = pickNonEmptyString(next.route, next.path, next.url, next.endpoint);
+  const endpointId = pickNonEmptyString(next.endpointId, next.endpoint_id, next.epId);
+  if (endpointId) next.endpointId = endpointId;
+
+  const route = pickNonEmptyString(
+    next.route,
+    next.path,
+    next.url,
+    next.endpoint,
+    next.endpointPath,
+    next.name,
+  );
   if (route) next.route = route;
 
   if (typeof next.method === "string") {
@@ -527,15 +615,29 @@ export function normalizeUpsertServiceEndpointInput(raw: unknown): unknown {
     }
   }
 
-  if (next.requestBodyFields === undefined && isPlainObject(next.requestBody)) {
-    next.requestBodyFields = next.requestBody.fields;
+  const reqBodySource = parseJsonIfString(
+    next.requestBodyFields ?? next.bodyFields ?? next.requestBody ?? next.body,
+  );
+  if (next.requestBodyFields === undefined && reqBodySource !== undefined) {
+    if (isPlainObject(reqBodySource) && reqBodySource.fields !== undefined) {
+      next.requestBodyFields = reqBodySource.fields;
+    } else {
+      next.requestBodyFields = reqBodySource;
+    }
   }
   if (next.requestBodyFields !== undefined) {
     next.requestBodyFields = normalizeParamList(next.requestBodyFields);
   }
 
-  if (next.responseBodyFields === undefined && isPlainObject(next.responseBody)) {
-    next.responseBodyFields = next.responseBody.fields;
+  const resBodySource = parseJsonIfString(
+    next.responseBodyFields ?? next.responseFields ?? next.responseBody,
+  );
+  if (next.responseBodyFields === undefined && resBodySource !== undefined) {
+    if (isPlainObject(resBodySource) && resBodySource.fields !== undefined) {
+      next.responseBodyFields = resBodySource.fields;
+    } else {
+      next.responseBodyFields = resBodySource;
+    }
   }
   if (next.responseBodyFields !== undefined) {
     next.responseBodyFields = normalizeParamList(next.responseBodyFields);
@@ -557,8 +659,20 @@ export function normalizeUpsertEndpointPipelineStepsInput(raw: unknown): unknown
   if (!isPlainObject(raw)) return raw;
   const next = stripNullishFields(raw);
 
-  const serviceNodeId = pickNonEmptyString(next.serviceNodeId, next.serviceId, next.nodeId);
+  const serviceNodeId = pickNonEmptyString(
+    next.serviceNodeId,
+    next.serviceId,
+    next.nodeId,
+    next.parentServiceId,
+    next.targetServiceId,
+    next.service_node_id,
+    next.service_id,
+    next.node_id,
+  );
   if (serviceNodeId) next.serviceNodeId = serviceNodeId;
+
+  const endpointId = pickNonEmptyString(next.endpointId, next.endpoint_id, next.epId);
+  if (endpointId) next.endpointId = endpointId;
 
   const route = pickNonEmptyString(next.route, next.path, next.url);
   if (route) next.route = route;
@@ -762,10 +876,19 @@ export const pipelineStepToolSchema = z
   .passthrough();
 
 export const upsertServiceEndpointBaseSchema = z.object({
-  serviceNodeId: z.string(),
+  serviceNodeId: z
+    .string()
+    .optional()
+    .describe("Existing `service` node ID (optional if `endpointId` is provided)"),
   endpointId: z.string().optional(),
-  method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("GET"),
-  route: z.string().describe("Route path e.g. '/api/orders/:id'"),
+  method: z
+    .enum(["GET", "POST", "PUT", "PATCH", "DELETE"])
+    .optional()
+    .describe("HTTP method (optional when updating existing `endpointId`)"),
+  route: z
+    .string()
+    .optional()
+    .describe("Route path e.g. '/api/orders/:id' (optional when updating existing `endpointId`)"),
   summary: z.string().optional(),
   businessLogic: z
     .string()
@@ -784,7 +907,10 @@ export const upsertServiceEndpointBaseSchema = z.object({
 });
 
 export const upsertEndpointPipelineStepsBaseSchema = z.object({
-  serviceNodeId: z.string().describe("Existing `service` node ID"),
+  serviceNodeId: z
+    .string()
+    .optional()
+    .describe("Existing `service` node ID (optional if `endpointId` is provided)"),
   endpointId: z.string().optional().describe("Existing endpoint ID on the service (or identify via method + route)"),
   method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).optional(),
   route: z.string().optional().describe("Endpoint route e.g. '/conversations/ai'"),

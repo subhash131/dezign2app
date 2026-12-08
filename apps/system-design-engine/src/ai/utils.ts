@@ -868,7 +868,7 @@ export function formatCanvasState(
                   const missing = findUnmappedDbOperationArgs(s, formatNodes);
                   if (missing.length > 0) {
                     detectedErrors.push(
-                      `**${label}** \`${ep.type} ${ep.name}\` (id=\`${ep.id}\`) step "${s.name}": unmapped db_operation args [${missing.join(", ")}]`,
+                      `**${label}** (serviceNodeId=\`${nid}\`, endpointId=\`${ep.id}\`) \`${ep.type} ${ep.name}\` step "${s.name}": unmapped db_operation args [${missing.join(", ")}]`,
                     );
                     return `${s.name}(missing=[${missing.join(",")}])`;
                   }
@@ -881,7 +881,7 @@ export function formatCanvasState(
                   const issues = getStepValidationIssues(s, formatNodes, ep);
                   if (issues.length > 0) {
                     detectedErrors.push(
-                      `**${label}** \`${ep.type} ${ep.name}\` (id=\`${ep.id}\`) step "${s.name || s.type}": ${issues.join(" | ")}`,
+                      `**${label}** (serviceNodeId=\`${nid}\`, endpointId=\`${ep.id}\`) \`${ep.type} ${ep.name}\` step "${s.name || s.type}": ${issues.join(" | ")}`,
                     );
                     return `${s.name || s.type}(${issues.join(" | ")})`;
                   }

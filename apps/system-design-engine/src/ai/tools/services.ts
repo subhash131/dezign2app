@@ -26,6 +26,8 @@ import {
 } from "./shared";
 import type {
   EndpointDataForBinding,
+  NodeLike,
+  ParamFieldLike,
   PipelineStepLike,
 } from "@workspace/types";
 import { enrichEndpointPipelineSteps } from "./pipelineStepConfig";
@@ -47,21 +49,168 @@ function cleanEndpointHandlePrefix(endpointId?: string): string | undefined {
     : undefined;
 }
 
+const ENDPOINT_OWNER_TYPES = new Set(["service", "serverless", "api_gateway"]);
+
+type SnapshotEndpoint = Awaited<ReturnType<typeof fetchCanvasElements>>["endpoints"][number];
+
+const storedParamFieldSchema = z
+  .object({
+    id: z.string().optional(),
+    name: z.string(),
+    type: z.string().optional(),
+    required: z.boolean().optional(),
+    defaultValue: z.string().optional(),
+    description: z.string().optional(),
+  })
+  .passthrough();
+
+const storedBodySchema = z
+  .object({
+    id: z.string().optional(),
+    fields: z.array(storedParamFieldSchema).optional(),
+  })
+  .passthrough();
+
+const storedPipelineStepSchema = z
+  .object({
+    id: z.string().optional(),
+    name: z.string().optional(),
+    type: z.string(),
+    description: z.string().optional(),
+    enabled: z.boolean().optional(),
+    outputVariable: z.string().optional(),
+    databaseId: z.string().optional(),
+    tableNodeId: z.string().optional(),
+    dbRefNodeId: z.string().optional(),
+    operationId: z.string().optional(),
+    inputBindings: z
+      .array(
+        z.object({
+          argName: z.string(),
+          source: z.object({ kind: z.string() }).passthrough(),
+        }),
+      )
+      .optional(),
+  })
+  .passthrough();
+
+function extractExistingPipelineSteps(ep: SnapshotEndpoint | undefined): PipelineStepLike[] {
+  if (!ep || !Array.isArray(ep.pipelineSteps)) return [];
+  const steps: PipelineStepLike[] = [];
+  for (const item of ep.pipelineSteps) {
+    const parsed = storedPipelineStepSchema.safeParse(item);
+    if (!parsed.success) continue;
+    const step = parsed.data;
+    steps.push({
+      ...step,
+      name: step.name?.trim() || step.type,
+      type: step.type,
+    });
+  }
+  return steps;
+}
+
+function extractExistingParams(raw: SnapshotEndpoint[string]): ParamFieldLike[] {
+  if (!Array.isArray(raw)) return [];
+  const params: ParamFieldLike[] = [];
+  for (const item of raw) {
+    const parsed = storedParamFieldSchema.safeParse(item);
+    if (parsed.success) params.push(parsed.data);
+  }
+  return params;
+}
+
+function extractExistingBody(
+  raw: SnapshotEndpoint[string],
+): { id?: string; fields?: ParamFieldLike[] } | undefined {
+  const parsed = storedBodySchema.safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
+}
+
+function resolveServiceNodeAndEndpoint<
+  TEp extends { id: string; nodeId: string; name?: string; type?: string; pipelineSteps?: SnapshotEndpoint[string] },
+>(
+  nodes: NodeLike[],
+  endpoints: TEp[],
+  input: { serviceNodeId?: string; endpointId?: string; method?: string; route?: string },
+): {
+  serviceNode?: NodeLike;
+  existingEp?: TEp;
+  cleanedInputEpId?: string;
+  error?: string;
+} {
+  const cleanedInputEpId = cleanEndpointHandlePrefix(input.endpointId);
+  const targetMethod = input.method?.toUpperCase();
+  const targetNormRoute = input.route ? normalizeEpRoute(input.route) : undefined;
+  const requestedServiceId = input.serviceNodeId?.trim() || undefined;
+
+  const matchedById = cleanedInputEpId
+    ? endpoints.find(
+      (e) => e.id === cleanedInputEpId && (!requestedServiceId || e.nodeId === requestedServiceId),
+    )
+    : undefined;
+
+  const candidateEps = endpoints.filter((e) => !requestedServiceId || e.nodeId === requestedServiceId);
+  const routeMatches = targetNormRoute
+    ? candidateEps.filter(
+      (e) =>
+        normalizeEpRoute(e.name) === targetNormRoute &&
+        (!targetMethod || String(e.type || "").toUpperCase() === targetMethod),
+    )
+    : [];
+  const matchedByRoute =
+    routeMatches.find((e) => Array.isArray(e.pipelineSteps) && e.pipelineSteps.length > 0) ??
+    routeMatches[0];
+  const methodOnlyMatches =
+    !matchedById && !targetNormRoute && targetMethod
+      ? candidateEps.filter(
+        (e) =>
+          String(e.type || "").toUpperCase() === targetMethod &&
+          normalizeEpRoute(e.name) !== "/health",
+      )
+      : [];
+  const matchedByUniqueMethod = methodOnlyMatches.length === 1 ? methodOnlyMatches[0] : undefined;
+  const existingEp = matchedById ?? matchedByRoute ?? matchedByUniqueMethod;
+
+  const ownerNodes = nodes.filter((n) => n.type && ENDPOINT_OWNER_TYPES.has(n.type));
+  const resolvedServiceId =
+    requestedServiceId ??
+    existingEp?.nodeId ??
+    (ownerNodes.length === 1 ? ownerNodes[0]!.id : undefined);
+
+  if (!resolvedServiceId) {
+    return {
+      cleanedInputEpId,
+      error: `Error: \`serviceNodeId\` could not be resolved for endpoint "${input.endpointId || `${targetMethod || ""} ${input.route || ""}`.trim()}". Pass an existing service node ID.`,
+    };
+  }
+
+  const serviceNode = ownerNodes.find((n) => n.id === resolvedServiceId);
+  if (!serviceNode) {
+    return {
+      cleanedInputEpId,
+      error: `Error: service node "${resolvedServiceId}" not found.`,
+    };
+  }
+
+  return { serviceNode, existingEp, cleanedInputEpId };
+}
+
 function buildNormalizedPipelineSteps(
   inputSteps: Array<z.infer<typeof pipelineStepToolSchema>>,
-  existingSteps: Array<Record<string, unknown>>,
-) {
+  existingSteps: PipelineStepLike[],
+): PipelineStepLike[] {
   return inputSteps.map((s) => {
     const priorMatch =
       s.type === "db_operation" && !s.dbRefNodeId
         ? existingSteps.find(
-            (es) =>
-              es.type === "db_operation" &&
-              typeof es.dbRefNodeId === "string" &&
-              ((s.id && es.id === s.id) ||
-                (s.tableNodeId && es.tableNodeId === s.tableNodeId) ||
-                (s.operationId && es.operationId === s.operationId)),
-          )
+          (es) =>
+            es.type === "db_operation" &&
+            typeof es.dbRefNodeId === "string" &&
+            ((s.id && es.id === s.id) ||
+              (s.tableNodeId && es.tableNodeId === s.tableNodeId) ||
+              (s.operationId && es.operationId === s.operationId)),
+        )
         : undefined;
     return {
       ...s,
@@ -199,34 +348,17 @@ export const upsertServiceEndpointTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes } = snapshotToCanvasRecords(snapshot);
 
-    const serviceNode = nodes.find((n) => n.id === input.serviceNodeId && n.type === "service");
-    if (!serviceNode) {
-      return `Error: service node "${input.serviceNodeId}" not found.`;
+    const resolved = resolveServiceNodeAndEndpoint(nodes, snapshot.endpoints, input);
+    if (resolved.error || !resolved.serviceNode) {
+      return resolved.error || `Error: service node "${input.serviceNodeId || ""}" not found.`;
     }
-
-    const cleanedInputEpId = cleanEndpointHandlePrefix(input.endpointId);
-    const targetMethod = input.method.toUpperCase();
-    const targetNormRoute = normalizeEpRoute(input.route);
-
-    const matchedById = cleanedInputEpId
-      ? snapshot.endpoints.find(
-          (e) => e.id === cleanedInputEpId && e.nodeId === input.serviceNodeId,
-        )
-      : undefined;
-    const routeMatches = snapshot.endpoints.filter(
-      (e) =>
-        e.nodeId === input.serviceNodeId &&
-        String(e.type || "").toUpperCase() === targetMethod &&
-        normalizeEpRoute(e.name) === targetNormRoute,
-    );
-    const matchedByRoute =
-      routeMatches.find(
-        (e) => Array.isArray(e.pipelineSteps) && e.pipelineSteps.length > 0,
-      ) ?? routeMatches[0];
-    const matchedExisting = matchedById ?? matchedByRoute;
-    const endpointId =
-      matchedExisting?.id || cleanedInputEpId || generateCanvasId("ep");
-    const existingEp = matchedExisting;
+    const { serviceNode, existingEp, cleanedInputEpId } = resolved;
+    const endpointId = existingEp?.id || cleanedInputEpId || generateCanvasId("ep");
+    const endpointRoute = input.route?.trim() || existingEp?.name;
+    if (!endpointRoute) {
+      return `Error: \`route\` is required when creating a new endpoint (or pass an existing \`endpointId\` to update).`;
+    }
+    const endpointMethod = input.method || existingEp?.type || "GET";
 
     const mapParams = (
       arr?: Array<{ id?: string; name: string; type?: string; required?: boolean; defaultValue?: string; description?: string }>,
@@ -240,80 +372,63 @@ export const upsertServiceEndpointTool = tool(
         ...(p.description ? { description: p.description } : {}),
       }));
 
-    const rawExistingSteps = (
-      existingEp as { pipelineSteps?: Array<Record<string, unknown>> } | undefined
-    )?.pipelineSteps;
-    const existingSteps = Array.isArray(rawExistingSteps) ? rawExistingSteps : [];
+    const existingSteps = extractExistingPipelineSteps(existingEp);
 
     const pipelineSteps = input.pipelineSteps
       ? buildNormalizedPipelineSteps(input.pipelineSteps, existingSteps)
       : existingSteps;
 
-    const existingReqBody = existingEp?.requestBody as
-      | { id?: string; fields?: Array<Record<string, unknown>> }
-      | undefined;
-    const existingResBody = existingEp?.responseBody as
-      | { id?: string; fields?: Array<Record<string, unknown>> }
-      | undefined;
+    const existingReqBody = extractExistingBody(existingEp?.requestBody);
+    const existingResBody = extractExistingBody(existingEp?.responseBody);
 
-    const rawEndpointData = {
+    const rawEndpointData: EndpointDataForBinding = {
       ...(existingEp ? (() => { const { nodeId: _drop, ...rest } = existingEp; return rest; })() : {}),
       id: endpointId,
-      name: input.route,
-      type: input.method,
+      name: endpointRoute,
+      type: endpointMethod,
       ...(input.summary ? { summary: input.summary } : {}),
       ...(input.businessLogic
         ? {
-            businessLogic: input.businessLogic,
-            logicMode: "natural_language" as const,
-          }
+          businessLogic: input.businessLogic,
+          logicMode: "natural_language",
+        }
         : {}),
-      requireAuth: input.requireAuth ?? (existingEp?.requireAuth as boolean | undefined) ?? false,
+      requireAuth:
+        input.requireAuth ??
+        (typeof existingEp?.requireAuth === "boolean" ? existingEp.requireAuth : false),
       ...(input.requiredRoles ? { requiredRoles: input.requiredRoles } : {}),
-      headers: input.headers
-        ? mapParams(input.headers)
-        : Array.isArray(existingEp?.headers)
-          ? existingEp.headers
-          : [],
+      headers: input.headers ? mapParams(input.headers) : extractExistingParams(existingEp?.headers),
       pathParams: input.pathParams
         ? mapParams(input.pathParams)
-        : Array.isArray(existingEp?.pathParams)
-          ? existingEp.pathParams
-          : [],
+        : extractExistingParams(existingEp?.pathParams),
       queryParams: input.queryParams
         ? mapParams(input.queryParams)
-        : Array.isArray(existingEp?.queryParams)
-          ? existingEp.queryParams
-          : [],
+        : extractExistingParams(existingEp?.queryParams),
       requestBody: input.requestBodyFields
         ? {
-            id: existingReqBody?.id || generateCanvasId("req"),
-            fields: mapParams(input.requestBodyFields),
-          }
+          id: existingReqBody?.id || generateCanvasId("req"),
+          fields: mapParams(input.requestBodyFields),
+        }
         : existingReqBody || {
-            id: generateCanvasId("req"),
-            fields: [],
-          },
+          id: generateCanvasId("req"),
+          fields: [],
+        },
       responseBody: input.responseBodyFields
         ? {
-            id: existingResBody?.id || generateCanvasId("res"),
-            fields: mapParams(input.responseBodyFields),
-          }
+          id: existingResBody?.id || generateCanvasId("res"),
+          fields: mapParams(input.responseBodyFields),
+        }
         : existingResBody || {
-            id: generateCanvasId("res"),
-            fields: [],
-          },
+          id: generateCanvasId("res"),
+          fields: [],
+        },
       pipelineSteps,
     };
 
-    const endpointData = enrichEndpointPipelineSteps(
-      rawEndpointData as EndpointDataForBinding,
-      nodes,
-      {
-        existingSteps: existingSteps as PipelineStepLike[],
-        serviceNode,
-      },
-    );
+    const endpointData = enrichEndpointPipelineSteps(rawEndpointData, nodes, {
+      existingSteps,
+      serviceNode,
+    });
 
     await convexUpsertEndpoint(convex, projectId, serviceNode.id, endpointId, endpointData);
 
@@ -321,8 +436,8 @@ export const upsertServiceEndpointTool = tool(
       ok: true,
       serviceNodeId: serviceNode.id,
       endpointId,
-      method: input.method,
-      route: input.route,
+      method: endpointMethod,
+      route: endpointRoute,
       inHandle: getEndpointInHandle(endpointId),
       outHandle: getEndpointOutHandle(endpointId),
       pipelineStepsCount: Array.isArray(endpointData.pipelineSteps)
@@ -347,41 +462,21 @@ export const upsertEndpointPipelineStepsTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes } = snapshotToCanvasRecords(snapshot);
 
-    const serviceNode = nodes.find((n) => n.id === input.serviceNodeId && n.type === "service");
-    if (!serviceNode) {
-      return `Error: service node "${input.serviceNodeId}" not found.`;
+    const resolved = resolveServiceNodeAndEndpoint(nodes, snapshot.endpoints, input);
+    if (resolved.error || !resolved.serviceNode) {
+      return resolved.error || `Error: service node "${input.serviceNodeId || ""}" not found.`;
     }
-
-    const cleanedInputEpId = cleanEndpointHandlePrefix(input.endpointId);
-    const targetMethod = input.method?.toUpperCase();
-    const targetNormRoute = input.route ? normalizeEpRoute(input.route) : undefined;
-
-    const existingEp =
-      (cleanedInputEpId
-        ? snapshot.endpoints.find(
-            (e) => e.id === cleanedInputEpId && e.nodeId === input.serviceNodeId,
-          )
-        : undefined) ??
-      (targetNormRoute
-        ? snapshot.endpoints.find(
-            (e) =>
-              e.nodeId === input.serviceNodeId &&
-              normalizeEpRoute(e.name) === targetNormRoute &&
-              (!targetMethod || String(e.type || "").toUpperCase() === targetMethod),
-          )
-        : undefined);
+    const { serviceNode, existingEp } = resolved;
 
     if (!existingEp) {
-      return `Error: endpoint "${input.endpointId || `${targetMethod || ""} ${input.route || ""}`.trim()}" not found on service "${input.serviceNodeId}". Create it first with \`upsert_service_endpoint\`.`;
+      const targetLabel = input.endpointId || `${input.method?.toUpperCase() || ""} ${input.route || ""}`.trim();
+      return `Error: endpoint "${targetLabel}" not found on service "${serviceNode.id}". Create it first with \`upsert_service_endpoint\`.`;
     }
 
-    const rawExistingSteps = (
-      existingEp as { pipelineSteps?: Array<Record<string, unknown>> }
-    ).pipelineSteps;
-    const existingSteps = Array.isArray(rawExistingSteps) ? rawExistingSteps : [];
+    const existingSteps = extractExistingPipelineSteps(existingEp);
     const normalizedNewSteps = buildNormalizedPipelineSteps(input.pipelineSteps, existingSteps);
 
-    let nextSteps: Array<Record<string, unknown>>;
+    let nextSteps: PipelineStepLike[];
     if (input.mode === "append") {
       const returnIdx = existingSteps.findIndex((s) => s.type === "return_response");
       const newHasReturn = normalizedNewSteps.some((s) => s.type === "return_response");
@@ -399,17 +494,20 @@ export const upsertEndpointPipelineStepsTool = tool(
     }
 
     const { nodeId: _drop, ...existingRest } = existingEp;
-    const endpointData = enrichEndpointPipelineSteps(
-      {
-        ...existingRest,
-        pipelineSteps: nextSteps,
-      } as EndpointDataForBinding,
-      nodes,
-      {
-        existingSteps: existingSteps as PipelineStepLike[],
-        serviceNode,
-      },
-    );
+    const rawEndpointData: EndpointDataForBinding = {
+      ...existingRest,
+      requireAuth: typeof existingEp.requireAuth === "boolean" ? existingEp.requireAuth : undefined,
+      headers: extractExistingParams(existingEp.headers),
+      pathParams: extractExistingParams(existingEp.pathParams),
+      queryParams: extractExistingParams(existingEp.queryParams),
+      requestBody: extractExistingBody(existingEp.requestBody),
+      pipelineSteps: nextSteps,
+    };
+
+    const endpointData = enrichEndpointPipelineSteps(rawEndpointData, nodes, {
+      existingSteps,
+      serviceNode,
+    });
 
     await convexUpsertEndpoint(convex, projectId, serviceNode.id, existingEp.id, endpointData);
 
@@ -557,20 +655,20 @@ export const upsertTypesNodeTool = tool(
       : [];
     const mergedTypes = input.types
       ? mergeNamedItemsByIdOrName(existingTypes, input.types).map((t) => {
-          const prevType = existingTypes.find(
-            (pt) =>
-              (t.id && pt.id === t.id) ||
-              pt.name.trim().toLowerCase() === t.name.trim().toLowerCase(),
-          );
-          if (!prevType?.fields?.length || !t.fields?.length) return t;
-          return {
-            ...t,
-            fields: mergeNamedItemsByIdOrName(
-              prevType.fields as Array<{ id?: string; name: string; type: string }>,
-              t.fields as Array<{ id?: string; name: string; type: string }>,
-            ),
-          };
-        })
+        const prevType = existingTypes.find(
+          (pt) =>
+            (t.id && pt.id === t.id) ||
+            pt.name.trim().toLowerCase() === t.name.trim().toLowerCase(),
+        );
+        if (!prevType?.fields?.length || !t.fields?.length) return t;
+        return {
+          ...t,
+          fields: mergeNamedItemsByIdOrName(
+            prevType.fields as Array<{ id?: string; name: string; type: string }>,
+            t.fields as Array<{ id?: string; name: string; type: string }>,
+          ),
+        };
+      })
       : existingTypes;
 
     const built = buildTypesNodeData({
