@@ -61,7 +61,7 @@ export function createAgentNodes(
 ) {
   const models = normalizeModels(llmOrModels);
   return {
-    ...createToolExecutorNode(),
+    ...createToolExecutorNode(models.builder),
     ...createIntentIdentifierNode(models.router),
     ...createChatNode(models.chat),
     ...createCanvasBuilderNodes(models.builder, models.router),

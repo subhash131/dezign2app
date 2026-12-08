@@ -572,6 +572,7 @@ export const upsertWebPageSectionTool = tool(
     name: "upsert_web_page_section",
     description:
       "Add or update a PageSection inside a WebPage node OR zone layout node (`isLayout: true`) with modern UI actions (`click`, `submit`, `onMount`, `interval`, `sse`, `websocket`), `actionSteps`, `stateObjects`, and Shadcn `componentBindings` (`sidebar`, `topbar`, `chat`, `table`, `card`, `input`, `button`, etc.). On layout nodes, you can attach `onMount` lifecycle actions (e.g. fetch profile/workspace), `click` actions (e.g. signOut, quick-create), and `SidebarActionButton` items in `sidebar` `propMappings.sidebarStaticItems` / `sidebarGroups`. Automatically wires matching `api_call` steps (`events-<actionId>` -> `endpoint-in-<endpointId>`).",
+    verboseParsingErrors: true,
     schema: z.preprocess(
       normalizeUpsertWebPageSectionInput,
       upsertWebPageSectionBaseSchema,

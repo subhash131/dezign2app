@@ -12,6 +12,7 @@ import { buildVerificationPrompt } from "../../prompts";
 import {
   fetchCanvasElements,
   formatSnapshotCanvasState,
+  formatToolErrorSummary,
   getConvexClient,
 } from "../../utils";
 import { getMessageToolCalls, invokeTextOnlyLLM } from "../utils";
@@ -55,31 +56,9 @@ function summarizeToolFailure(msg: BaseMessage): string {
       : "tool";
   const raw =
     typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content ?? "");
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (typeof parsed.message === "string" && parsed.message.trim()) {
-      return `Tool \`${toolName}\` failed: ${parsed.message.trim().slice(0, 200)}`;
-    }
-    if (typeof parsed.error === "string" && parsed.error.trim()) {
-      return `Tool \`${toolName}\` failed: ${parsed.error.trim().slice(0, 200)}`;
-    }
-  } catch {
-    // Not JSON
-  }
-  const lines = raw
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const firstLine = lines[0];
-  const schemaDetails = raw.includes("Received tool input did not match expected schema")
-    ? lines
-        .filter((l) => l.startsWith("✖") || l.startsWith("→"))
-        .slice(0, 4)
-        .join(" ")
-    : "";
-  const summaryLine = schemaDetails && firstLine ? `${firstLine} (${schemaDetails})` : firstLine;
+  const summaryLine = formatToolErrorSummary(raw, { maxLength: 420 });
   return summaryLine
-    ? `Tool \`${toolName}\` failed: ${summaryLine.slice(0, 260)}`
+    ? `Tool \`${toolName}\` failed: ${summaryLine}`
     : `Tool \`${toolName}\` returned an error.`;
 }
 

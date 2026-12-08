@@ -1,0 +1,699 @@
+import {
+  langgraphDataSchema,
+  serviceDataSchema,
+  transformerNodeDataSchema,
+  transformerParameterInputSchema,
+} from "@workspace/canvas";
+import { z } from "zod";
+import {
+  langGraphEdgeInputSchema,
+  langGraphInputChannelInputSchema,
+  langGraphOutputChannelInputSchema,
+  langGraphStateChannelInputSchema,
+  langGraphStepInputSchema,
+  upsertLangGraphAgentBaseSchema,
+} from "../langgraph";
+import { upsertLangGraphInvokeStepSchema } from "../langgraphInvokeStep";
+import {
+  pipelineStepToolSchema,
+  upsertEndpointPipelineStepsBaseSchema,
+  upsertServiceEndpointBaseSchema,
+} from "../pipeline-steps/inputNormalization";
+import { sliceBackendContext, sliceGraphTopologyContext } from "./canvasSlice";
+import {
+  extractAnchorDetails,
+  findEndpointOnCanvas,
+  findNodeByIdOrName,
+  hasNonEmptyArrayProp,
+  hasNonEmptyStringProp,
+  hasObjectProp,
+  invokeSemanticGenerator,
+  normalizeRoute,
+} from "./generatorRuntime";
+import { defineActionGenerator, type ActionBodyGenerator } from "./types";
+
+// ─── 1. upsert_service ────────────────────────────────────────────────────────
+
+const upsertServiceOutputSchema = z.object({
+  nodeId: z.string().optional(),
+  label: z.string(),
+  description: z.string().optional(),
+  techStack: z.enum(["express", "fastapi", "nextjs", "go"]).optional(),
+  techVersion: z.enum(["4.x", "0.110.x", "16.x", "1.23"]).optional(),
+  port: z.number().optional(),
+  interServiceProtocol: z.enum(["http", "grpc"]).optional(),
+  cors: z.boolean().optional(),
+  enableWebSocket: z.boolean().optional(),
+  enableSse: z.boolean().optional(),
+  includeHealthEndpoint: z.boolean().optional(),
+});
+
+const upsertServiceIntentSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    label: z.string().optional(),
+    techStack: z.enum(["express", "fastapi", "nextjs", "go"]).optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertServiceGenerator = defineActionGenerator({
+  toolName: "upsert_service",
+  intentSchema: upsertServiceIntentSchema,
+  outputSchema: upsertServiceOutputSchema,
+  hasRequiredStructure: (raw) => hasNonEmptyStringProp(raw, "label"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const existing = findNodeByIdOrName(nodes, "service", intentArgs.nodeId, intentArgs.label);
+    const parsedService = existing ? serviceDataSchema.safeParse(existing.data) : undefined;
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_service",
+      semanticSchema: upsertServiceOutputSchema.omit({ nodeId: true }),
+      systemPrompt:
+        "Configure backend API Service metadata (`label`, `techStack`, `port`, `cors`, `enableWebSocket`, `enableSse`, `includeHealthEndpoint`). Never name it webApp.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints)}`,
+      config,
+    });
+
+    return {
+      ...(existing ? { nodeId: existing.id } : {}),
+      ...semantic,
+      label:
+        semantic?.label ??
+        intentArgs.label ??
+        ((parsedService?.success ? parsedService.data.label : undefined) || "API Server"),
+      techStack: semantic?.techStack ?? intentArgs.techStack ?? "express",
+    };
+  },
+});
+
+// ─── 2. upsert_service_endpoint ───────────────────────────────────────────────
+
+const upsertServiceEndpointIntentSchema = z
+  .object({
+    serviceNodeId: z.string().optional(),
+    endpointId: z.string().optional(),
+    method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).optional(),
+    route: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertServiceEndpointGenerator = defineActionGenerator({
+  toolName: "upsert_service_endpoint",
+  intentSchema: upsertServiceEndpointIntentSchema,
+  outputSchema: upsertServiceEndpointBaseSchema,
+  hasRequiredStructure: (raw) =>
+    (hasNonEmptyStringProp(raw, "serviceNodeId") || hasNonEmptyStringProp(raw, "endpointId")) &&
+    (hasNonEmptyArrayProp(raw, "pipelineSteps") ||
+      hasNonEmptyArrayProp(raw, "requestBodyFields") ||
+      hasNonEmptyArrayProp(raw, "responseBodyFields")),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const matchedService =
+      findNodeByIdOrName(nodes, "service", intentArgs.serviceNodeId) ??
+      nodes.find((n) => n.type === "service");
+    const matchedEp = findEndpointOnCanvas(endpoints, {
+      serviceNodeId: matchedService?.id ?? intentArgs.serviceNodeId,
+      endpointId: intentArgs.endpointId,
+      method: intentArgs.method,
+      route: intentArgs.route,
+    });
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_service_endpoint",
+      semanticSchema: upsertServiceEndpointBaseSchema.omit({
+        serviceNodeId: true,
+        endpointId: true,
+      }),
+      systemPrompt:
+        "Design the complete backend endpoint contract (`method`, `route`, `summary`, `businessLogic`, `requireAuth`, `requiredRoles`, `headers`, `pathParams`, `queryParams`, `requestBodyFields`, `responseBodyFields`) AND ordered declarative `pipelineSteps[]` (using ONLY valid `tableNodeId`, `databaseId`, `langGraphTargetNodeId`, `storageNodeId`, `brokerNodeId`, `externalNodeId` IDs from context; NO `custom_code`; include `inputBindings[]` + `outputVariable`, and end with `return_response`).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints, matchedService?.id)}`,
+      config,
+    });
+
+    const method =
+      semantic?.method ??
+      intentArgs.method ??
+      (matchedEp?.type === "GET" ||
+      matchedEp?.type === "POST" ||
+      matchedEp?.type === "PUT" ||
+      matchedEp?.type === "PATCH" ||
+      matchedEp?.type === "DELETE"
+        ? matchedEp.type
+        : "POST");
+    const route = normalizeRoute(semantic?.route ?? intentArgs.route ?? matchedEp?.name ?? "/resource");
+
+    return {
+      ...(matchedService ? { serviceNodeId: matchedService.id } : {}),
+      ...(matchedEp ? { endpointId: matchedEp.id } : intentArgs.endpointId ? { endpointId: intentArgs.endpointId } : {}),
+      ...semantic,
+      method,
+      route,
+      pipelineSteps: semantic?.pipelineSteps ?? [
+        {
+          name: "Return response",
+          type: "return_response",
+          statusCode: 200,
+        },
+      ],
+    };
+  },
+});
+
+// ─── 3. upsert_endpoint_pipeline_steps ────────────────────────────────────────
+
+const upsertPipelineStepsIntentSchema = z
+  .object({
+    serviceNodeId: z.string().optional(),
+    endpointId: z.string().optional(),
+    method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).optional(),
+    route: z.string().optional(),
+    mode: z.enum(["replace", "append"]).optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertEndpointPipelineStepsGenerator = defineActionGenerator({
+  toolName: "upsert_endpoint_pipeline_steps",
+  intentSchema: upsertPipelineStepsIntentSchema,
+  outputSchema: upsertEndpointPipelineStepsBaseSchema,
+  hasRequiredStructure: (raw) => hasNonEmptyArrayProp(raw, "pipelineSteps"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const matchedService =
+      findNodeByIdOrName(nodes, "service", intentArgs.serviceNodeId) ??
+      nodes.find((n) => n.type === "service");
+    const matchedEp = findEndpointOnCanvas(endpoints, {
+      serviceNodeId: matchedService?.id ?? intentArgs.serviceNodeId,
+      endpointId: intentArgs.endpointId,
+      method: intentArgs.method,
+      route: intentArgs.route,
+    });
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_endpoint_pipeline_steps",
+      semanticSchema: z.object({
+        mode: z.enum(["replace", "append"]).optional(),
+        pipelineSteps: z.array(pipelineStepToolSchema).min(1),
+      }),
+      systemPrompt:
+        "Generate ordered declarative `pipelineSteps[]` for this endpoint using ONLY exact `tableNodeId`, `databaseId`, `langGraphTargetNodeId`, `storageNodeId`, `brokerNodeId`, `externalNodeId` from context. Include `type`, `name`, `outputVariable`, `inputBindings[]`, and end with `return_response`.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints, matchedService?.id)}`,
+      config,
+    });
+
+    return {
+      ...(matchedService ? { serviceNodeId: matchedService.id } : {}),
+      ...(matchedEp ? { endpointId: matchedEp.id } : intentArgs.endpointId ? { endpointId: intentArgs.endpointId } : {}),
+      ...(intentArgs.method ? { method: intentArgs.method } : {}),
+      ...(intentArgs.route ? { route: normalizeRoute(intentArgs.route) } : {}),
+      mode: semantic?.mode ?? intentArgs.mode ?? "replace",
+      pipelineSteps: semantic?.pipelineSteps ?? [
+        { name: "Return response", type: "return_response", statusCode: 200 },
+      ],
+    };
+  },
+});
+
+// ─── 4. upsert_langgraph_invoke_step ──────────────────────────────────────────
+
+const upsertLangGraphInvokeStepIntentSchema = z
+  .object({
+    serviceNodeId: z.string().optional(),
+    endpointId: z.string().optional(),
+    method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).optional(),
+    route: z.string().optional(),
+    langGraphTargetNodeId: z.string().optional(),
+    action: z.enum(["invoke", "history"]).optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertLangGraphInvokeStepGenerator = defineActionGenerator({
+  toolName: "upsert_langgraph_invoke_step",
+  intentSchema: upsertLangGraphInvokeStepIntentSchema,
+  outputSchema: upsertLangGraphInvokeStepSchema,
+  hasRequiredStructure: (raw) =>
+    (hasNonEmptyStringProp(raw, "endpointId") || hasNonEmptyStringProp(raw, "route")) &&
+    (hasNonEmptyStringProp(raw, "langGraphTargetNodeId") ||
+      hasNonEmptyStringProp(raw, "threadIdSource") ||
+      hasObjectProp(raw, "messagesConfig")),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const matchedService =
+      findNodeByIdOrName(nodes, "service", intentArgs.serviceNodeId) ??
+      nodes.find((n) => n.type === "service");
+    const matchedEp = findEndpointOnCanvas(endpoints, {
+      serviceNodeId: matchedService?.id ?? intentArgs.serviceNodeId,
+      endpointId: intentArgs.endpointId,
+      method: intentArgs.method,
+      route: intentArgs.route,
+    });
+    const lgNode =
+      findNodeByIdOrName(nodes, "langgraph", intentArgs.langGraphTargetNodeId) ??
+      nodes.find((n) => n.type === "langgraph");
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_langgraph_invoke_step",
+      semanticSchema: upsertLangGraphInvokeStepSchema.omit({
+        serviceNodeId: true,
+        endpointId: true,
+        langGraphTargetNodeId: true,
+      }),
+      systemPrompt:
+        "Configure the `langgraph_invoke` pipeline step (`action`: 'invoke'|'history', `threadIdSource`, `messagesConfig`, `stateMapping`, streaming settings + `targetPageId`, or history pagination).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints, matchedService?.id)}`,
+      config,
+    });
+
+    return {
+      ...(matchedService ? { serviceNodeId: matchedService.id } : {}),
+      ...(matchedEp ? { endpointId: matchedEp.id } : intentArgs.endpointId ? { endpointId: intentArgs.endpointId } : {}),
+      ...(lgNode ? { langGraphTargetNodeId: lgNode.id } : {}),
+      ...semantic,
+      action: semantic?.action ?? intentArgs.action ?? "invoke",
+      wirePageRef: semantic?.wirePageRef ?? true,
+      autoSyncEndpointFields: semantic?.autoSyncEndpointFields ?? true,
+      ...(semantic?.method ?? intentArgs.method
+        ? { method: semantic?.method ?? intentArgs.method }
+        : {}),
+      ...(semantic?.route ?? intentArgs.route
+        ? { route: normalizeRoute(semantic?.route ?? intentArgs.route) }
+        : {}),
+    };
+  },
+});
+
+// ─── 5. upsert_transformer ────────────────────────────────────────────────────
+
+const transformerFieldSchema = transformerParameterInputSchema
+  .pick({ required: true, isArray: true })
+  .extend({ name: z.string(), type: z.string() });
+
+const upsertTransformerOutputSchema = z.object({
+  nodeId: z.string().optional(),
+  label: z.string().optional(),
+  functionName: z.string(),
+  description: z.string().optional(),
+  scope: z.enum(["global", "local"]).default("global"),
+  targetServiceId: z.string().optional(),
+  targetWebPageId: z.string().optional(),
+  inputSchema: z.array(transformerFieldSchema).optional(),
+  returnSchema: z.array(transformerFieldSchema).optional(),
+  logicMode: z.enum(["natural_language", "code"]).optional(),
+  prompt: z.string().optional(),
+  code: z.string().optional(),
+  isAsync: z.boolean().optional(),
+  attachToTargetNodeId: z.string().optional(),
+  attachToTargetHandle: z.string().optional(),
+});
+
+const upsertTransformerIntentSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    functionName: z.string().optional(),
+    scope: z.enum(["global", "local"]).optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertTransformerGenerator = defineActionGenerator({
+  toolName: "upsert_transformer",
+  intentSchema: upsertTransformerIntentSchema,
+  outputSchema: upsertTransformerOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "functionName") &&
+    (hasNonEmptyArrayProp(raw, "inputSchema") || hasNonEmptyStringProp(raw, "prompt") || hasNonEmptyStringProp(raw, "code")),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const existing = findNodeByIdOrName(
+      nodes,
+      "transformer",
+      intentArgs.nodeId,
+      intentArgs.functionName,
+    );
+    const parsedExisting = existing
+      ? transformerNodeDataSchema.safeParse(existing.data)
+      : undefined;
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_transformer",
+      semanticSchema: upsertTransformerOutputSchema.omit({ nodeId: true }),
+      systemPrompt:
+        "Configure the pure Transformer helper (`functionName`, `inputSchema`, `returnSchema`, `logicMode`, `prompt` or `code`).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints)}`,
+      config,
+    });
+
+    const functionName =
+      semantic?.functionName ??
+      intentArgs.functionName ??
+      ((parsedExisting?.success ? parsedExisting.data.functionName : undefined) || "transformPayload");
+
+    return {
+      ...(existing ? { nodeId: existing.id } : {}),
+      ...semantic,
+      functionName,
+      label: semantic?.label ?? functionName,
+      scope: semantic?.scope ?? intentArgs.scope ?? "global",
+    };
+  },
+});
+
+// ─── 6. upsert_langgraph_agent ────────────────────────────────────────────────
+
+const upsertLangGraphAgentIntentSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    label: z.string().optional(),
+    checkpointer: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertLangGraphAgentGenerator = defineActionGenerator({
+  toolName: "upsert_langgraph_agent",
+  intentSchema: upsertLangGraphAgentIntentSchema,
+  outputSchema: upsertLangGraphAgentBaseSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "label") &&
+    (hasNonEmptyArrayProp(raw, "graphSteps") || hasNonEmptyStringProp(raw, "systemPrompt")),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const existing =
+      findNodeByIdOrName(nodes, "langgraph", intentArgs.nodeId, intentArgs.label) ??
+      nodes.find((n) => n.type === "langgraph");
+    const parsedExisting = existing ? langgraphDataSchema.safeParse(existing.data) : undefined;
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_langgraph_agent",
+      semanticSchema: upsertLangGraphAgentBaseSchema.omit({ nodeId: true }),
+      systemPrompt:
+        "Design the LangGraph AI Agent (`label`, `provider`, `model`, `systemPrompt`, `checkpointer`, `stateChannels[]`, `inputChannels[]`, `outputChannels[]`, `graphSteps[]`, `graphEdges[]` from START to END, `toolDefinitions[]`).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints)}`,
+      config,
+    });
+
+    return {
+      ...(existing ? { nodeId: existing.id } : {}),
+      ...semantic,
+      label:
+        semantic?.label ??
+        intentArgs.label ??
+        ((parsedExisting?.success ? parsedExisting.data.label : undefined) || "AI Agent"),
+      checkpointer: semantic?.checkpointer ?? intentArgs.checkpointer ?? "postgres",
+    };
+  },
+});
+
+// ─── 7. upsert_langgraph_studio_graph ─────────────────────────────────────────
+
+const studioGraphOutputSchema = z.object({
+  nodeId: z.string(),
+  graphSteps: z.array(langGraphStepInputSchema).optional(),
+  graphEdges: z.array(langGraphEdgeInputSchema).optional(),
+  stateChannels: z.array(langGraphStateChannelInputSchema).optional(),
+  inputChannels: z.array(langGraphInputChannelInputSchema).optional(),
+  outputChannels: z.array(langGraphOutputChannelInputSchema).optional(),
+  customReducers: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        name: z.string(),
+        code: z.string(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
+  customLlmNodes: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        label: z.string(),
+        provider: z.string(),
+        model: z.string(),
+        temperature: z.number().optional(),
+        maxTokens: z.number().optional(),
+      }),
+    )
+    .optional(),
+  toolDefinitions: z.array(z.record(z.unknown())).optional(),
+  middlewareDefinitions: z.array(z.record(z.unknown())).optional(),
+  memoryDefinitions: z.array(z.record(z.unknown())).optional(),
+  agentDefinitions: z.array(z.record(z.unknown())).optional(),
+});
+
+const studioGraphIntentSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertLangGraphStudioGraphGenerator = defineActionGenerator({
+  toolName: "upsert_langgraph_studio_graph",
+  intentSchema: studioGraphIntentSchema,
+  outputSchema: studioGraphOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "nodeId") &&
+    (hasNonEmptyArrayProp(raw, "graphSteps") || hasNonEmptyArrayProp(raw, "graphEdges")),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const lgNode =
+      findNodeByIdOrName(nodes, "langgraph", intentArgs.nodeId) ??
+      nodes.find((n) => n.type === "langgraph");
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_langgraph_studio_graph",
+      semanticSchema: studioGraphOutputSchema.omit({ nodeId: true }),
+      systemPrompt:
+        "Configure the LangGraphStudioView inner workflow (`graphSteps[]`, `graphEdges[]`, `stateChannels[]`, `inputChannels[]`, `outputChannels[]`, `toolDefinitions[]`, `middlewareDefinitions[]`).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints)}`,
+      config,
+    });
+
+    return {
+      nodeId: lgNode?.id ?? intentArgs.nodeId ?? "",
+      ...semantic,
+    };
+  },
+});
+
+// ─── 8. connect_graph_nodes ───────────────────────────────────────────────────
+
+const connectNodesOutputSchema = z.object({
+  sourceNodeId: z.string(),
+  targetNodeId: z.string(),
+  sourceHandle: z.string().optional(),
+  targetHandle: z.string().optional(),
+  sequenceOrder: z.number().optional(),
+});
+
+const connectNodesIntentSchema = z
+  .object({
+    sourceNodeId: z.string().optional(),
+    targetNodeId: z.string().optional(),
+    sourceHandle: z.string().optional(),
+    targetHandle: z.string().optional(),
+    sequenceOrder: z.number().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const connectGraphNodesGenerator = defineActionGenerator({
+  toolName: "connect_graph_nodes",
+  intentSchema: connectNodesIntentSchema,
+  outputSchema: connectNodesOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "sourceNodeId") &&
+    hasNonEmptyStringProp(raw, "targetNodeId") &&
+    hasNonEmptyStringProp(raw, "sourceHandle") &&
+    hasNonEmptyStringProp(raw, "targetHandle"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, edges, endpoints, events, llm, config } = ctx;
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "connect_graph_nodes",
+      semanticSchema: connectNodesOutputSchema,
+      systemPrompt:
+        "Resolve exact `sourceNodeId`, `targetNodeId`, `sourceHandle`, and `targetHandle` using canonical handle IDs (`auth-out`->`auth-in`, `public-in`/`private-in`->`page-in`, `events-<actId>`->`endpoint-in-<epId>`, `func-out-<op>`->`endpoint-in-<epId>`, `endpoint-out-<epId>`->`database-target`, `langgraph-out`->`endpoint-in-<epId>`, `ref-out`->`rtc-right-in-<rtcId>`).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceGraphTopologyContext(nodes, edges, endpoints, events)}`,
+      config,
+    });
+
+    return {
+      sourceNodeId: semantic?.sourceNodeId ?? intentArgs.sourceNodeId ?? "",
+      targetNodeId: semantic?.targetNodeId ?? intentArgs.targetNodeId ?? "",
+      ...(semantic?.sourceHandle ?? intentArgs.sourceHandle
+        ? { sourceHandle: semantic?.sourceHandle ?? intentArgs.sourceHandle }
+        : {}),
+      ...(semantic?.targetHandle ?? intentArgs.targetHandle
+        ? { targetHandle: semantic?.targetHandle ?? intentArgs.targetHandle }
+        : {}),
+      ...(semantic?.sequenceOrder ?? intentArgs.sequenceOrder
+        ? { sequenceOrder: semantic?.sequenceOrder ?? intentArgs.sequenceOrder }
+        : {}),
+    };
+  },
+});
+
+// ─── 9. delete_graph_edge ─────────────────────────────────────────────────────
+
+const deleteEdgeOutputSchema = z.object({
+  edgeId: z.string(),
+});
+
+const deleteEdgeIntentSchema = z
+  .object({
+    edgeId: z.string().optional(),
+    sourceNodeId: z.string().optional(),
+    targetNodeId: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const deleteGraphEdgeGenerator = defineActionGenerator({
+  toolName: "delete_graph_edge",
+  intentSchema: deleteEdgeIntentSchema,
+  outputSchema: deleteEdgeOutputSchema,
+  hasRequiredStructure: (raw) => hasNonEmptyStringProp(raw, "edgeId"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, edges, endpoints, events, llm, config } = ctx;
+    const matchedByEndpoints =
+      !intentArgs.edgeId && intentArgs.sourceNodeId && intentArgs.targetNodeId
+        ? edges.find(
+            (e) =>
+              e.source === intentArgs.sourceNodeId && e.target === intentArgs.targetNodeId,
+          )
+        : undefined;
+    if (intentArgs.edgeId || matchedByEndpoints) {
+      return { edgeId: intentArgs.edgeId ?? matchedByEndpoints?.id ?? "" };
+    }
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "delete_graph_edge",
+      semanticSchema: deleteEdgeOutputSchema,
+      systemPrompt: "Select the exact `edgeId` from Existing Edges to remove.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceGraphTopologyContext(nodes, edges, endpoints, events)}`,
+      config,
+    });
+    return { edgeId: semantic?.edgeId ?? "" };
+  },
+});
+
+// ─── 10. patch_node_data ──────────────────────────────────────────────────────
+
+const patchNodeDataOutputSchema = z.object({
+  nodeId: z.string(),
+  dataPatch: z.record(z.unknown()),
+});
+
+const patchNodeDataIntentSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    label: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const patchNodeDataGenerator = defineActionGenerator({
+  toolName: "patch_node_data",
+  intentSchema: patchNodeDataIntentSchema,
+  outputSchema: patchNodeDataOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "nodeId") && hasObjectProp(raw, "dataPatch"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, edges, endpoints, events, llm, config } = ctx;
+    const targetNode = intentArgs.nodeId
+      ? nodes.find((n) => n.id === intentArgs.nodeId)
+      : intentArgs.label
+        ? nodes.find(
+            (n) =>
+              typeof n.data?.label === "string" &&
+              n.data.label.trim().toLowerCase() === intentArgs.label?.trim().toLowerCase(),
+          )
+        : undefined;
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "patch_node_data",
+      semanticSchema: patchNodeDataOutputSchema,
+      systemPrompt:
+        "Build the exact `nodeId` and minimal `dataPatch` object to update the target node.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceGraphTopologyContext(nodes, edges, endpoints, events)}`,
+      config,
+    });
+
+    return {
+      nodeId: semantic?.nodeId ?? targetNode?.id ?? intentArgs.nodeId ?? "",
+      dataPatch: semantic?.dataPatch ?? {},
+    };
+  },
+});
+
+// ─── 11. remove_graph_element ─────────────────────────────────────────────────
+
+const removeElementOutputSchema = z.object({
+  nodeId: z.string().optional(),
+  edgeId: z.string().optional(),
+});
+
+const removeElementIntentSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    edgeId: z.string().optional(),
+    label: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const removeGraphElementGenerator = defineActionGenerator({
+  toolName: "remove_graph_element",
+  intentSchema: removeElementIntentSchema,
+  outputSchema: removeElementOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "nodeId") || hasNonEmptyStringProp(raw, "edgeId"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, edges, endpoints, events, llm, config } = ctx;
+    if (intentArgs.nodeId || intentArgs.edgeId) {
+      return {
+        ...(intentArgs.nodeId ? { nodeId: intentArgs.nodeId } : {}),
+        ...(intentArgs.edgeId ? { edgeId: intentArgs.edgeId } : {}),
+      };
+    }
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "remove_graph_element",
+      semanticSchema: removeElementOutputSchema,
+      systemPrompt: "Select the exact `nodeId` or `edgeId` to remove from the graph.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceGraphTopologyContext(nodes, edges, endpoints, events)}`,
+      config,
+    });
+    return semantic ?? {};
+  },
+});
+
+export const BACKEND_LANGGRAPH_EDIT_GENERATORS: ActionBodyGenerator[] = [
+  upsertServiceGenerator,
+  upsertServiceEndpointGenerator,
+  upsertEndpointPipelineStepsGenerator,
+  upsertLangGraphInvokeStepGenerator,
+  upsertTransformerGenerator,
+  upsertLangGraphAgentGenerator,
+  upsertLangGraphStudioGraphGenerator,
+  connectGraphNodesGenerator,
+  deleteGraphEdgeGenerator,
+  patchNodeDataGenerator,
+  removeGraphElementGenerator,
+];

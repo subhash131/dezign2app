@@ -116,7 +116,7 @@ vi.mock("convex/browser", () => {
   return { ConvexHttpClient: MockConvexHttpClient };
 });
 
-import { formatCanvasState, formatToolCallLog } from "../utils";
+import { formatCanvasState, formatToolCallLog, formatToolErrorSummary } from "../utils";
 import { auditCanvasInvariants } from "../agent/nodes/audit";
 import {
   addWebPageActionTool,
@@ -3645,5 +3645,52 @@ describe("system-design-engine modern canvas AI tools", () => {
         action: "invoke",
       }),
     ).toBe("LangGraph Step (invoke): POST /api/chat");
+  });
+
+  it("surfaces verbose schema validation details in upsert_web_page_section and formatToolErrorSummary", async () => {
+    let thrownMessage = "";
+    try {
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: "page-1",
+          name: "Dashboard Overview",
+          actions: [
+            {
+              name: "checkHealth",
+              actionSteps: [{ type: "invalid_step_kind" }],
+            },
+          ],
+        } as never,
+        RUN_CONFIG,
+      );
+    } catch (err) {
+      thrownMessage = err instanceof Error ? err.message : String(err);
+    }
+
+    expect(thrownMessage).toContain("Received tool input did not match expected schema");
+    expect(thrownMessage).toContain("Details:");
+    expect(thrownMessage).toContain("✖");
+    expect(thrownMessage).toContain("actions[0].actionSteps[0].type");
+
+    const prettySummary = formatToolErrorSummary(`Error: ${thrownMessage}`, {
+      stripErrorPrefix: true,
+    });
+    expect(prettySummary).toContain("Received tool input did not match expected schema");
+    expect(prettySummary).toContain("actions[0].actionSteps[0].type");
+
+    const detailsJsonOnly = formatToolErrorSummary(
+      `Error: Received tool input did not match expected schema\nDetails: [{"path":["actions",0,"name"],"message":"Required"}]\n Please fix your mistakes.`,
+      { stripErrorPrefix: true },
+    );
+    expect(detailsJsonOnly).toBe(
+      "Received tool input did not match expected schema (✖ Required → at actions.0.name)",
+    );
+
+    const detailsPlainOnly = formatToolErrorSummary(
+      "Error: Received tool input did not match expected schema\nDetails: Cannot read properties of undefined\n Please fix your mistakes.",
+    );
+    expect(detailsPlainOnly).toBe(
+      "Error: Received tool input did not match expected schema (Cannot read properties of undefined)",
+    );
   });
 });

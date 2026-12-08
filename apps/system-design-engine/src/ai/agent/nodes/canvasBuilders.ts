@@ -17,6 +17,7 @@ import {
   SCHEMA_FOUNDATION_TOOLS,
   selectToolsForPlanStatus,
   snapshotToCanvasRecords,
+  toActionIntentTools,
   UNIVERSAL_WIRING_AND_EDIT_TOOLS,
 } from "../../tools";
 import { hasLiveCanvasState, systemPromptTemplate } from "../../prompts";
@@ -281,7 +282,7 @@ export function createCanvasBuilderNodes(
     );
     const response = await invokeWithToolsRecovery(
       llm,
-      opts.tools,
+      toActionIntentTools(opts.tools),
       [systemMsg, ...sliceCurrentTurnMessages(state.messages, 6)],
       config,
     );

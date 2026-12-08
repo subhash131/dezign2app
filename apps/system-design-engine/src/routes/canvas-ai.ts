@@ -27,6 +27,7 @@ import { createRequestUsageCollector } from "../ai/usageTracker";
 import {
   extractEditedLangGraphNodeId,
   formatToolCallLog,
+  formatToolErrorSummary,
   formatCanvasState,
 } from "../ai/utils";
 
@@ -139,16 +140,10 @@ function inspectToolOutcome(msg: MessageFieldValue): { isError: boolean; error?:
         : extractMessageTextContent(msg) || JSON.stringify(contentVal ?? "");
 
   let parsedOk: MessageFieldValue;
-  let parsedMessage: string | undefined;
-  let parsedError: string | undefined;
   try {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       parsedOk = getMessageProp(parsed, "ok");
-      const msgField = getMessageProp(parsed, "message");
-      if (typeof msgField === "string") parsedMessage = msgField;
-      const errField = getMessageProp(parsed, "error");
-      if (typeof errField === "string") parsedError = errField;
     }
   } catch {
     // Non-JSON tool output
@@ -166,25 +161,11 @@ function inspectToolOutcome(msg: MessageFieldValue): { isError: boolean; error?:
     return { isError: false };
   }
 
-  const jsonMsg = parsedMessage ?? parsedError;
-  const lines = raw
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const firstLine = lines[0]?.replace(/^Error:\s*/i, "");
-  const schemaDetails = raw.includes("Received tool input did not match expected schema")
-    ? lines
-      .filter((l) => l.startsWith("✖") || l.startsWith("→"))
-      .slice(0, 4)
-      .join(" ")
-    : "";
-  const fallbackLine = schemaDetails
-    ? `${firstLine} (${schemaDetails})`
-    : firstLine;
-  const cleanError = (jsonMsg || fallbackLine || "Tool execution failed")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 240);
+  const cleanError =
+    formatToolErrorSummary(raw, {
+      stripErrorPrefix: true,
+      maxLength: 420,
+    }) || "Tool execution failed";
 
   return { isError: true, error: cleanError };
 }

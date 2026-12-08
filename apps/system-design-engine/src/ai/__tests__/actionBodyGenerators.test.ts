@@ -1,0 +1,250 @@
+import { AIMessage, HumanMessage } from "@langchain/core/messages";
+import type { StructuredToolInterface } from "@langchain/core/tools";
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import type { SupportedChatModel } from "../llmFactory";
+import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, type GraphAnnotation } from "../state";
+import {
+  ALL_ACTION_BODY_GENERATORS,
+  allTools,
+  expandToolCallsWithActionGenerators,
+  getActionBodyGenerator,
+  toActionIntentTools,
+} from "../tools";
+import { formatToolCallLog } from "../utils";
+
+function makeBaseState(messages: Array<HumanMessage | AIMessage>): typeof GraphAnnotation.State {
+  return {
+    messages,
+    projectId: "",
+    convexUrl: "",
+    token: "",
+    viewportCenter: { x: 0, y: 0 },
+    canvasStateContext: "",
+    requirements: DEFAULT_REQUIREMENTS,
+    implementationPlan: DEFAULT_PLAN,
+    phase: 1,
+    priorPhasesContext: "",
+    intent: "EDIT_SYSTEM",
+    planDecision: "not_applicable",
+    planMode: false,
+    directCanvasEdit: true,
+    readyForRequirementsSync: false,
+    askBeforeSpecOrPlanEdit: false,
+    referencedEntities: [],
+    activeBuilder: "canvasAgent",
+    frontendToolTurns: 0,
+    backendToolTurns: 0,
+    clientStateToolTurns: 0,
+    verifyRetries: 0,
+    toolCallCount: 0,
+    verificationResult: {
+      passed: true,
+      missingItems: [],
+      canRetry: false,
+      auditWarnings: [],
+      summary: "",
+    },
+  };
+}
+
+function makeSemanticStubLlm(payloadByTool: Record<string, Record<string, unknown>>) {
+  const invokeSpy = vi.fn(async () => new AIMessage({ content: "{}" }));
+  const bindToolsSpy = vi.fn((boundTools: StructuredToolInterface[]) => {
+    const firstTool = boundTools[0];
+    const toolName = firstTool?.name ?? "";
+    const matchingKey = Object.keys(payloadByTool).find((k) => toolName.includes(k));
+    const args: Record<string, unknown> = (matchingKey ? payloadByTool[matchingKey] : undefined) ?? {};
+    return {
+      invoke: async () =>
+        new AIMessage({
+          content: "",
+          tool_calls: [{ id: "gen_call_1", name: toolName, args }],
+        }),
+    };
+  });
+
+  const stub = {
+    bindTools: bindToolsSpy,
+    invoke: invokeSpy,
+  };
+  const parsedModel = z.custom<SupportedChatModel>().parse(stub);
+  return { model: parsedModel, bindToolsSpy, invokeSpy };
+}
+
+describe("Action Body Generators", () => {
+  it("registers a dedicated body generator for every single tool in allTools (no exceptions)", () => {
+    const allNames = allTools.map((t) => t.name);
+    const generatorNames = ALL_ACTION_BODY_GENERATORS.map((g) => g.toolName);
+
+    expect(generatorNames.length).toBe(allNames.length);
+    for (const name of allNames) {
+      expect(getActionBodyGenerator(name)).toBeDefined();
+    }
+  });
+
+  it("wraps allTools into lightweight action-intent tools preserving exact names and flat schemas", () => {
+    const intentTools = toActionIntentTools(allTools);
+    expect(intentTools.map((t) => t.name)).toEqual(allTools.map((t) => t.name));
+
+    for (const intentTool of intentTools) {
+      expect(intentTool.schema).toBeInstanceOf(z.ZodObject);
+    }
+  });
+
+  it("expands intent-based upsert_service_endpoint calls using deterministic IDs + focused semantic payload", async () => {
+    const { model, bindToolsSpy } = makeSemanticStubLlm({
+      upsert_service_endpoint: {
+        method: "POST",
+        route: "/orders",
+        summary: "Create a new order",
+        requireAuth: true,
+        requestBodyFields: [{ name: "amount", type: "number", required: true }],
+        responseBodyFields: [{ name: "id", type: "string" }],
+        pipelineSteps: [
+          { name: "Verify Auth", type: "auth_verify" },
+          { name: "Return 201", type: "return_response", statusCode: 201 },
+        ],
+      },
+    });
+
+    const gen = getActionBodyGenerator("upsert_service_endpoint");
+    expect(gen).toBeDefined();
+
+    const expanded = await gen!.generateFromRaw(
+      {
+        method: "POST",
+        route: "/orders",
+        intent: "Create an authenticated POST /orders endpoint",
+      },
+      {
+        toolName: "upsert_service_endpoint",
+        state: makeBaseState([new HumanMessage("Add POST /orders endpoint")]),
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes: [{ id: "svc_main", type: "service", data: { label: "API Server" } }],
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: model,
+      },
+    );
+
+    expect(bindToolsSpy).toHaveBeenCalledTimes(1);
+    const parsed = z
+      .object({
+        serviceNodeId: z.string(),
+        method: z.string(),
+        route: z.string(),
+        pipelineSteps: z.array(z.object({ type: z.string() })).min(2),
+      })
+      .parse(expanded);
+
+    expect(parsed.serviceNodeId).toBe("svc_main");
+    expect(parsed.method).toBe("POST");
+    expect(parsed.route).toBe("/orders");
+    expect(parsed.pipelineSteps[0]?.type).toBe("auth_verify");
+  });
+
+  it("expands intent-based upsert_web_page_section calls deterministically resolving webPageNodeId and sectionId", async () => {
+    const { model } = makeSemanticStubLlm({
+      upsert_web_page_section: {
+        name: "Orders Table",
+        stateObjects: [{ name: "orders", type: "Order[]", isArray: true }],
+        actions: [
+          {
+            name: "loadOrders",
+            event: "onMount",
+            actionSteps: [{ type: "api_call", method: "GET", route: "/orders" }],
+          },
+        ],
+        componentBindings: [{ component: "table", label: "Orders", stateName: "orders" }],
+      },
+    });
+
+    const gen = getActionBodyGenerator("upsert_web_page_section");
+    const expanded = await gen!.generateFromRaw(
+      {
+        name: "Orders Table",
+        intent: "Fetch orders on mount and render an Orders table",
+      },
+      {
+        toolName: "upsert_web_page_section",
+        state: makeBaseState([new HumanMessage("Show orders table on dashboard")]),
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes: [
+          {
+            id: "page_dash",
+            type: "webPage",
+            data: {
+              label: "Dashboard",
+              route: "/dashboard",
+              sections: [{ id: "sec_orders", name: "Orders Table" }],
+            },
+          },
+        ],
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: model,
+      },
+    );
+
+    const parsed = z
+      .object({
+        webPageNodeId: z.string(),
+        sectionId: z.string(),
+        name: z.string(),
+        actions: z.array(z.object({ name: z.string() })),
+      })
+      .parse(expanded);
+
+    expect(parsed.webPageNodeId).toBe("page_dash");
+    expect(parsed.sectionId).toBe("sec_orders");
+    expect(parsed.name).toBe("Orders Table");
+    expect(parsed.actions[0]?.name).toBe("loadOrders");
+  });
+
+  it("passes complete direct tool calls through without calling the semantic LLM", async () => {
+    const { model, bindToolsSpy } = makeSemanticStubLlm({});
+    const directArgs = {
+      sourceNodeId: "auth_1",
+      targetNodeId: "webapp_1",
+      sourceHandle: "auth-out",
+      targetHandle: "auth-in",
+    };
+
+    const expanded = await expandToolCallsWithActionGenerators({
+      toolCalls: [{ id: "tc_1", name: "connect_graph_nodes", args: directArgs }],
+      state: makeBaseState([new HumanMessage("Wire auth to webApp")]),
+      generatorLlm: model,
+    });
+
+    expect(bindToolsSpy).not.toHaveBeenCalled();
+    expect(expanded[0]?.args).toEqual(directArgs);
+  });
+
+  it("formats empty and intent tool call logs cleanly without trailing arrows", () => {
+    expect(formatToolCallLog("connect_graph_nodes", {})).toBe("Wiring nodes");
+    expect(
+      formatToolCallLog("connect_graph_nodes", { intent: "Wire auth to webApp" }),
+    ).toBe("Wiring: Wire auth to webApp");
+    expect(formatToolCallLog("addEdge", {})).toBe("Connecting nodes");
+    expect(
+      formatToolCallLog("upsert_service_endpoint", { intent: "Add POST /orders" }),
+    ).toBe("Endpoint: Add POST /orders");
+  });
+});

@@ -1,0 +1,797 @@
+import {
+  browserStorageKeySchema,
+  browserStorageNodeDataSchema,
+  conditionNodeSchema,
+  globalStoreActionSchema,
+  globalStoreFieldSchema,
+  hookNodeDataSchema,
+  pageSectionSchema,
+  parameterInputSchema,
+  stateStoreNodeDataSchema,
+  webAppDataSchema,
+  webPageDataSchema,
+} from "@workspace/canvas";
+import { z } from "zod";
+import {
+  authRedirectsSchema,
+  webAppZoneInputSchema,
+} from "../gateway-and-auth/helpers";
+import { upsertWebPageSectionBaseSchema } from "../gateway-and-auth/web-page/sectionInputNormalization";
+import { sliceAuthAndWebAppContext, sliceFrontendContext } from "./canvasSlice";
+import {
+  extractAnchorDetails,
+  findEndpointOnCanvas,
+  findNodeByIdOrName,
+  hasNonEmptyArrayProp,
+  hasNonEmptyStringProp,
+  invokeSemanticGenerator,
+  normalizeRoute,
+} from "./generatorRuntime";
+import { defineActionGenerator, type ActionBodyGenerator } from "./types";
+
+// ─── 1. design_web_app_and_pages ──────────────────────────────────────────────
+
+const pageItemSchema = z.object({
+  route: z.string(),
+  label: z.string(),
+  description: z.string().optional(),
+  zoneId: z.string().optional(),
+  accessType: z
+    .enum(["public", "private", "role-gated", "payment-gated", "org-gated"])
+    .optional(),
+  allowedRoles: z.array(z.string()).optional(),
+  allowedOrgRoles: z.array(z.string()).optional(),
+  requiredPlans: z.array(z.string()).optional(),
+  renderMode: z.enum(["server", "client"]).optional(),
+  uiPrompt: z.string().optional(),
+});
+
+const designWebAppOutputSchema = z.object({
+  webAppNodeId: z.string().optional(),
+  appName: z.string(),
+  description: z.string().optional(),
+  appSlug: z.string().optional(),
+  port: z.number().optional(),
+  securityPosture: z.enum(["public", "protected", "hybrid"]).optional(),
+  protectionMode: z.enum(["middleware", "server-guard"]).optional(),
+  defaultLoginRoute: z.string().optional(),
+  defaultRegisterRoute: z.string().optional(),
+  redirects: authRedirectsSchema,
+  authNodeId: z.string().optional(),
+  includeZoneLayouts: z.boolean().optional(),
+  zones: z.array(webAppZoneInputSchema).optional(),
+  pages: z.array(pageItemSchema),
+});
+
+const designWebAppIntentSchema = z
+  .object({
+    webAppNodeId: z.string().optional(),
+    appName: z.string().optional(),
+    securityPosture: z.enum(["public", "protected", "hybrid"]).optional(),
+    routes: z.array(z.string()).optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const designWebAppAndPagesGenerator = defineActionGenerator({
+  toolName: "design_web_app_and_pages",
+  intentSchema: designWebAppIntentSchema,
+  outputSchema: designWebAppOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "appName") && hasNonEmptyArrayProp(raw, "pages"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, llm, config } = ctx;
+    const existingWebApp =
+      findNodeByIdOrName(nodes, "webApp", intentArgs.webAppNodeId, intentArgs.appName) ??
+      nodes.find((n) => n.type === "webApp");
+    const parsedApp = existingWebApp ? webAppDataSchema.safeParse(existingWebApp.data) : undefined;
+    const existingAuth = nodes.find((n) => n.type === "auth");
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "design_web_app_and_pages",
+      semanticSchema: designWebAppOutputSchema.omit({ webAppNodeId: true, authNodeId: true }),
+      systemPrompt:
+        "Design the Next.js v16 WebApp metadata, securityPosture, zones[], and pages[] (routes, accessType, zoneId, renderMode).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}`,
+      config,
+    });
+
+    const fallbackPages = (intentArgs.routes ?? ["/"]).map((r) => {
+      const route = normalizeRoute(r);
+      const label = route === "/" ? "Home" : route.replace(/^\//, "").replace(/\//g, " ");
+      return { route, label, accessType: "public" as const, zoneId: "public" };
+    });
+
+    return {
+      ...(existingWebApp ? { webAppNodeId: existingWebApp.id } : {}),
+      ...(existingAuth ? { authNodeId: existingAuth.id } : {}),
+      ...semantic,
+      appName:
+        semantic?.appName ??
+        intentArgs.appName ??
+        ((parsedApp?.success ? parsedApp.data.label : undefined) || "Web App"),
+      securityPosture:
+        semantic?.securityPosture ??
+        intentArgs.securityPosture ??
+        (existingAuth ? "hybrid" : "public"),
+      pages: semantic?.pages?.length ? semantic.pages : fallbackPages,
+    };
+  },
+});
+
+// ─── 2. upsert_web_app ────────────────────────────────────────────────────────
+
+const upsertWebAppOutputSchema = z.object({
+  nodeId: z.string().optional(),
+  label: z.string(),
+  description: z.string().optional(),
+  appSlug: z.string().optional(),
+  port: z.number().optional(),
+  authNodeId: z.string().optional(),
+  defaultLoginRoute: z.string().optional(),
+  zones: z.array(webAppZoneInputSchema).optional(),
+});
+
+const upsertWebAppIntentSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    label: z.string().optional(),
+    authNodeId: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertWebAppGenerator = defineActionGenerator({
+  toolName: "upsert_web_app",
+  intentSchema: upsertWebAppIntentSchema,
+  outputSchema: upsertWebAppOutputSchema,
+  hasRequiredStructure: (raw) => hasNonEmptyStringProp(raw, "label"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, llm, config } = ctx;
+    const existing =
+      findNodeByIdOrName(nodes, "webApp", intentArgs.nodeId, intentArgs.label) ??
+      nodes.find((n) => n.type === "webApp");
+    const parsedApp = existing ? webAppDataSchema.safeParse(existing.data) : undefined;
+    const authNode =
+      findNodeByIdOrName(nodes, "auth", intentArgs.authNodeId) ??
+      nodes.find((n) => n.type === "auth");
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_web_app",
+      semanticSchema: upsertWebAppOutputSchema.omit({ nodeId: true, authNodeId: true }),
+      systemPrompt: "Configure the Next.js WebApp label, description, defaultLoginRoute, and zones[].",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}`,
+      config,
+    });
+
+    return {
+      ...(existing ? { nodeId: existing.id } : {}),
+      ...(authNode ? { authNodeId: authNode.id } : {}),
+      ...semantic,
+      label:
+        semantic?.label ??
+        intentArgs.label ??
+        ((parsedApp?.success ? parsedApp.data.label : undefined) || "Web App"),
+    };
+  },
+});
+
+// ─── 3. manage_web_app_zone ───────────────────────────────────────────────────
+
+const manageZoneOutputSchema = z.object({
+  webAppNodeId: z.string(),
+  zoneId: z.string(),
+  name: z.string(),
+  parentId: z.string().optional(),
+  accessType: z.enum(["public", "protected"]).default("protected"),
+  protectionMode: z.enum(["middleware", "server-guard"]).optional(),
+  allowedRoles: z.array(z.string()).optional(),
+  allowedOrgRoles: z.array(z.string()).optional(),
+  requiredPlans: z.array(z.string()).optional(),
+  requirePaidAccess: z.boolean().optional(),
+  conditions: conditionNodeSchema.optional(),
+  redirects: z.record(z.string(), z.string()).optional(),
+});
+
+const manageZoneIntentSchema = z
+  .object({
+    webAppNodeId: z.string().optional(),
+    zoneId: z.string().optional(),
+    name: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const manageWebAppZoneGenerator = defineActionGenerator({
+  toolName: "manage_web_app_zone",
+  intentSchema: manageZoneIntentSchema,
+  outputSchema: manageZoneOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "webAppNodeId") &&
+    hasNonEmptyStringProp(raw, "zoneId") &&
+    hasNonEmptyStringProp(raw, "name"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, llm, config } = ctx;
+    const webApp =
+      findNodeByIdOrName(nodes, "webApp", intentArgs.webAppNodeId) ??
+      nodes.find((n) => n.type === "webApp");
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "manage_web_app_zone",
+      semanticSchema: manageZoneOutputSchema.omit({ webAppNodeId: true }),
+      systemPrompt:
+        "Configure the WebApp security zone (`zoneId`, `name`, `parentId`, `accessType`, `protectionMode`, roles/plans/redirects).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}`,
+      config,
+    });
+
+    const zoneId = semantic?.zoneId ?? intentArgs.zoneId ?? "private";
+    return {
+      webAppNodeId: webApp?.id ?? intentArgs.webAppNodeId ?? "",
+      ...semantic,
+      zoneId,
+      name: semantic?.name ?? intentArgs.name ?? zoneId,
+      accessType: semantic?.accessType ?? (zoneId === "public" ? "public" : "protected"),
+    };
+  },
+});
+
+// ─── 4. upsert_web_page ───────────────────────────────────────────────────────
+
+const upsertWebPageOutputSchema = z.object({
+  nodeId: z.string().optional(),
+  webAppNodeId: z.string().optional(),
+  zoneId: z.string().optional(),
+  label: z.string(),
+  route: z.string().optional(),
+  description: z.string().optional(),
+  isLayout: z.boolean().optional(),
+  layoutSidebarInitialized: z.boolean().optional(),
+  layoutTopbarInitialized: z.boolean().optional(),
+  layoutNavVariant: z.enum(["topbar", "sidebar", "both"]).optional(),
+  accessType: z
+    .enum(["public", "private", "role-gated", "payment-gated", "org-gated"])
+    .optional(),
+  requireAuth: z.boolean().optional(),
+  allowedRoles: z.array(z.string()).optional(),
+  requiredPlans: z.array(z.string()).optional(),
+  allowedOrgRoles: z.array(z.string()).optional(),
+  redirectTo: z.string().optional(),
+  renderMode: z.enum(["server", "client"]).optional(),
+  uiPrompt: z.string().optional(),
+});
+
+const upsertWebPageIntentSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    webAppNodeId: z.string().optional(),
+    zoneId: z.string().optional(),
+    label: z.string().optional(),
+    route: z.string().optional(),
+    isLayout: z.boolean().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertWebPageGenerator = defineActionGenerator({
+  toolName: "upsert_web_page",
+  intentSchema: upsertWebPageIntentSchema,
+  outputSchema: upsertWebPageOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "label") &&
+    (hasNonEmptyStringProp(raw, "route") || hasNonEmptyStringProp(raw, "zoneId")),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, llm, config } = ctx;
+    const webApp =
+      findNodeByIdOrName(nodes, "webApp", intentArgs.webAppNodeId) ??
+      nodes.find((n) => n.type === "webApp");
+    const existingPage =
+      findNodeByIdOrName(nodes, "webPage", intentArgs.nodeId, intentArgs.route ?? intentArgs.label);
+    const parsedPage = existingPage ? webPageDataSchema.safeParse(existingPage.data) : undefined;
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_web_page",
+      semanticSchema: upsertWebPageOutputSchema.omit({ nodeId: true, webAppNodeId: true }),
+      systemPrompt:
+        "Configure the WebPage (`label`, `route`, `zoneId`, `accessType`, `requireAuth`, `isLayout`, `layoutNavVariant`, `renderMode`, `uiPrompt`).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}`,
+      config,
+    });
+
+    const route = semantic?.route ?? intentArgs.route ?? (parsedPage?.success ? parsedPage.data.route : undefined);
+    const isLayout = semantic?.isLayout ?? intentArgs.isLayout ?? false;
+    return {
+      ...(existingPage ? { nodeId: existingPage.id } : {}),
+      ...(webApp ? { webAppNodeId: webApp.id } : {}),
+      ...semantic,
+      label:
+        semantic?.label ??
+        intentArgs.label ??
+        (isLayout ? "layout" : undefined) ??
+        ((parsedPage?.success ? parsedPage.data.label : undefined) || "Page"),
+      ...(route && !isLayout ? { route: normalizeRoute(route) } : {}),
+      zoneId: semantic?.zoneId ?? intentArgs.zoneId ?? "public",
+      isLayout,
+    };
+  },
+});
+
+// ─── 5. add_web_page_action ───────────────────────────────────────────────────
+
+const addWebPageActionOutputSchema = z.object({
+  webPageNodeId: z.string(),
+  sectionId: z.string().optional(),
+  sectionName: z.string().optional(),
+  actionName: z.string(),
+  event: z.string().default("click"),
+  buttonLabel: z.string().optional(),
+  componentType: z.string().optional(),
+  serviceNodeId: z.string().optional(),
+  endpointId: z.string().optional(),
+  method: z.string().optional(),
+  route: z.string().optional(),
+  notifyMessage: z.string().optional(),
+});
+
+const addWebPageActionIntentSchema = z
+  .object({
+    webPageNodeId: z.string().optional(),
+    sectionId: z.string().optional(),
+    actionName: z.string().optional(),
+    method: z.string().optional(),
+    route: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+const pageSectionsSummarySchema = z.object({
+  sections: z
+    .array(pageSectionSchema.pick({ id: true, name: true }).passthrough())
+    .optional(),
+});
+
+export const addWebPageActionGenerator = defineActionGenerator({
+  toolName: "add_web_page_action",
+  intentSchema: addWebPageActionIntentSchema,
+  outputSchema: addWebPageActionOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "webPageNodeId") && hasNonEmptyStringProp(raw, "actionName"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const page =
+      findNodeByIdOrName(nodes, "webPage", intentArgs.webPageNodeId) ??
+      nodes.find((n) => n.type === "webPage" && !n.data?.isLayout) ??
+      nodes.find((n) => n.type === "webPage");
+    const parsedSections = page ? pageSectionsSummarySchema.safeParse(page.data) : undefined;
+    const defaultSectionId =
+      intentArgs.sectionId ??
+      (parsedSections?.success ? parsedSections.data.sections?.[0]?.id : undefined);
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "add_web_page_action",
+      semanticSchema: addWebPageActionOutputSchema,
+      systemPrompt:
+        "Choose exact `webPageNodeId`, `sectionId`, `actionName`, `event`, `buttonLabel`, and matching `serviceNodeId`/`endpointId`/`method`/`route` from context.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
+      config,
+    });
+
+    const matchedEp = findEndpointOnCanvas(endpoints, {
+      serviceNodeId: semantic?.serviceNodeId,
+      endpointId: semantic?.endpointId,
+      method: semantic?.method ?? intentArgs.method,
+      route: semantic?.route ?? intentArgs.route,
+    });
+
+    return {
+      webPageNodeId: semantic?.webPageNodeId ?? page?.id ?? intentArgs.webPageNodeId ?? "",
+      ...(semantic?.sectionId ?? defaultSectionId
+        ? { sectionId: semantic?.sectionId ?? defaultSectionId }
+        : {}),
+      ...(semantic?.sectionName ? { sectionName: semantic.sectionName } : {}),
+      actionName: semantic?.actionName ?? intentArgs.actionName ?? "triggerAction",
+      event: semantic?.event ?? "click",
+      ...(semantic?.buttonLabel ? { buttonLabel: semantic.buttonLabel } : {}),
+      ...(semantic?.componentType ? { componentType: semantic.componentType } : {}),
+      ...(matchedEp
+        ? {
+            serviceNodeId: matchedEp.nodeId,
+            endpointId: matchedEp.id,
+            method: String(matchedEp.type || "GET").toUpperCase(),
+            route: matchedEp.name,
+          }
+        : {
+            ...(semantic?.serviceNodeId ? { serviceNodeId: semantic.serviceNodeId } : {}),
+            ...(semantic?.endpointId ? { endpointId: semantic.endpointId } : {}),
+            ...(semantic?.method ?? intentArgs.method
+              ? { method: semantic?.method ?? intentArgs.method }
+              : {}),
+            ...(semantic?.route ?? intentArgs.route
+              ? { route: semantic?.route ?? intentArgs.route }
+              : {}),
+          }),
+      ...(semantic?.notifyMessage ? { notifyMessage: semantic.notifyMessage } : {}),
+    };
+  },
+});
+
+// ─── 6. upsert_web_page_section ───────────────────────────────────────────────
+
+const upsertWebPageSectionIntentSchema = z
+  .object({
+    webPageNodeId: z.string().optional(),
+    sectionId: z.string().optional(),
+    name: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertWebPageSectionGenerator = defineActionGenerator({
+  toolName: "upsert_web_page_section",
+  intentSchema: upsertWebPageSectionIntentSchema,
+  outputSchema: upsertWebPageSectionBaseSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "webPageNodeId") &&
+    hasNonEmptyStringProp(raw, "name") &&
+    (hasNonEmptyArrayProp(raw, "actions") ||
+      hasNonEmptyArrayProp(raw, "stateObjects") ||
+      hasNonEmptyArrayProp(raw, "componentBindings")),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const page =
+      findNodeByIdOrName(nodes, "webPage", intentArgs.webPageNodeId, intentArgs.name) ??
+      nodes.find((n) => n.type === "webPage" && !n.data?.isLayout) ??
+      nodes.find((n) => n.type === "webPage");
+    const parsedSections = page ? pageSectionsSummarySchema.safeParse(page.data) : undefined;
+    const existingSection = parsedSections?.success
+      ? parsedSections.data.sections?.find(
+          (s) =>
+            (intentArgs.sectionId && s.id === intentArgs.sectionId) ||
+            (intentArgs.name &&
+              s.name.trim().toLowerCase() === intentArgs.name.trim().toLowerCase()),
+        ) ?? parsedSections.data.sections?.[0]
+      : undefined;
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_web_page_section",
+      semanticSchema: upsertWebPageSectionBaseSchema.omit({ webPageNodeId: true, sectionId: true }),
+      systemPrompt:
+        "Design this WebPage section's `stateObjects[]` (bind shared slices via `storeId`+`fieldId` and non-primitives via `customTypeId`), declarative `actions[]` (`onMount`, `submit`, `click`, `sse`, `websocket` with `actionSteps[]`: `api_call`, `state_mutation`, `navigation`, `notification`, `auth`, `browser_storage`, `storage_put`, `condition`), and `componentBindings[]`. NEVER emit `custom_code`.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
+      config,
+    });
+
+    return {
+      webPageNodeId: page?.id ?? intentArgs.webPageNodeId ?? "",
+      ...(existingSection && (intentArgs.sectionId || !intentArgs.name || existingSection.name === intentArgs.name)
+        ? { sectionId: existingSection.id }
+        : {}),
+      ...semantic,
+      name: semantic?.name ?? intentArgs.name ?? existingSection?.name ?? "Main Content",
+    };
+  },
+});
+
+// ─── 7. upsert_page_ref ───────────────────────────────────────────────────────
+
+const upsertPageRefOutputSchema = z.object({
+  nodeId: z.string().optional(),
+  targetPageId: z.string(),
+  label: z.string().optional(),
+  description: z.string().optional(),
+});
+
+const upsertPageRefIntentSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    targetPageId: z.string().optional(),
+    targetRoute: z.string().optional(),
+    label: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertPageRefGenerator = defineActionGenerator({
+  toolName: "upsert_page_ref",
+  intentSchema: upsertPageRefIntentSchema,
+  outputSchema: upsertPageRefOutputSchema,
+  hasRequiredStructure: (raw) => hasNonEmptyStringProp(raw, "targetPageId"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const directPage = findNodeByIdOrName(
+      nodes,
+      "webPage",
+      intentArgs.targetPageId,
+      intentArgs.targetRoute ?? intentArgs.label,
+    );
+
+    const semantic = directPage
+      ? null
+      : await invokeSemanticGenerator({
+          llm,
+          toolName: "upsert_page_ref",
+          semanticSchema: upsertPageRefOutputSchema,
+          systemPrompt: "Pick the exact target `webPage` `targetPageId` from context.",
+          userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints)}`,
+          config,
+        });
+
+    const targetPage =
+      directPage ??
+      findNodeByIdOrName(nodes, "webPage", semantic?.targetPageId) ??
+      nodes.find((n) => n.type === "webPage");
+    const parsedTarget = targetPage ? webPageDataSchema.safeParse(targetPage.data) : undefined;
+    const existingRef =
+      findNodeByIdOrName(nodes, "page_ref", intentArgs.nodeId) ??
+      nodes.find((n) => n.type === "page_ref" && n.data?.targetPageId === targetPage?.id);
+
+    return {
+      ...(existingRef ? { nodeId: existingRef.id } : {}),
+      targetPageId: targetPage?.id ?? semantic?.targetPageId ?? intentArgs.targetPageId ?? "",
+      label:
+        semantic?.label ??
+        intentArgs.label ??
+        (parsedTarget?.success ? parsedTarget.data.label : "Page Ref"),
+      ...(semantic?.description ? { description: semantic.description } : {}),
+    };
+  },
+});
+
+// ─── 8. upsert_state_store ────────────────────────────────────────────────────
+
+const stateStoreFieldSchema = globalStoreFieldSchema
+  .pick({
+    name: true,
+    isArray: true,
+    required: true,
+    description: true,
+    customTypeId: true,
+    customTypeGroupId: true,
+  })
+  .extend({
+    id: z.string().optional(),
+    type: z.string().default("string"),
+  });
+
+const stateStoreActionSchema = globalStoreActionSchema
+  .pick({
+    name: true,
+    targetFieldId: true,
+    targetFieldName: true,
+    actionType: true,
+    code: true,
+    description: true,
+  })
+  .extend({
+    id: z.string().optional(),
+  });
+
+const stateStoreOutputSchema = z.object({
+  nodeId: z.string().optional(),
+  label: z.string().optional(),
+  storeName: z.string(),
+  targetWebAppId: z.string().optional(),
+  targetPageId: z.string().optional(),
+  description: z.string().optional(),
+  fields: z.array(stateStoreFieldSchema),
+  actions: z.array(stateStoreActionSchema).optional(),
+  bindToSection: z
+    .object({
+      webPageNodeId: z.string(),
+      sectionId: z.string(),
+      fieldNames: z.array(z.string()).optional(),
+    })
+    .optional(),
+});
+
+const stateStoreIntentSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    storeName: z.string().optional(),
+    label: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertStateStoreGenerator = defineActionGenerator({
+  toolName: "upsert_state_store",
+  intentSchema: stateStoreIntentSchema,
+  outputSchema: stateStoreOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "storeName") && hasNonEmptyArrayProp(raw, "fields"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const existing = findNodeByIdOrName(
+      nodes,
+      "state_store",
+      intentArgs.nodeId,
+      intentArgs.storeName ?? intentArgs.label,
+    );
+    const parsedExisting = existing ? stateStoreNodeDataSchema.safeParse(existing.data) : undefined;
+    const webApp = nodes.find((n) => n.type === "webApp");
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_state_store",
+      semanticSchema: stateStoreOutputSchema.omit({ nodeId: true, targetWebAppId: true }),
+      systemPrompt:
+        "Design a domain-scoped Zustand StateStore (`storeName`, typed `fields[]` referencing `customTypeId` from TypesNode/entities when non-primitive, and reducer `actions[]`).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints)}`,
+      config,
+    });
+
+    const storeName =
+      semantic?.storeName ??
+      intentArgs.storeName ??
+      ((parsedExisting?.success ? parsedExisting.data.storeName : undefined) || "useAppStore");
+    return {
+      ...(existing ? { nodeId: existing.id } : {}),
+      ...(webApp ? { targetWebAppId: webApp.id } : {}),
+      ...semantic,
+      storeName,
+      label: semantic?.label ?? intentArgs.label ?? storeName,
+      fields: semantic?.fields?.length ? semantic.fields : [{ name: "items", type: "string[]" }],
+    };
+  },
+});
+
+// ─── 9. upsert_browser_storage ────────────────────────────────────────────────
+
+const browserStorageOutputSchema = z.object({
+  nodeId: z.string().optional(),
+  label: z.string().optional(),
+  storageName: z.string().optional(),
+  storageEngine: z.enum(["localStorage", "sessionStorage"]).default("localStorage"),
+  namespace: z.string().optional(),
+  description: z.string().optional(),
+  targetWebAppId: z.string().optional(),
+  targetPageId: z.string().optional(),
+  targetPageIds: z.array(z.string()).optional(),
+  keys: z.array(
+    browserStorageKeySchema.extend({
+      id: z.string().optional(),
+    }),
+  ),
+});
+
+const browserStorageIntentSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    storageName: z.string().optional(),
+    storageEngine: z.enum(["localStorage", "sessionStorage"]).optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertBrowserStorageGenerator = defineActionGenerator({
+  toolName: "upsert_browser_storage",
+  intentSchema: browserStorageIntentSchema,
+  outputSchema: browserStorageOutputSchema,
+  hasRequiredStructure: (raw) => hasNonEmptyArrayProp(raw, "keys"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const existing = findNodeByIdOrName(
+      nodes,
+      "browser_storage",
+      intentArgs.nodeId,
+      intentArgs.storageName,
+    );
+    const parsedExisting = existing
+      ? browserStorageNodeDataSchema.safeParse(existing.data)
+      : undefined;
+    const webApp = nodes.find((n) => n.type === "webApp");
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_browser_storage",
+      semanticSchema: browserStorageOutputSchema.omit({ nodeId: true, targetWebAppId: true }),
+      systemPrompt: "Design the BrowserStorage keys (`localStorage` or `sessionStorage`).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints)}`,
+      config,
+    });
+
+    return {
+      ...(existing ? { nodeId: existing.id } : {}),
+      ...(webApp ? { targetWebAppId: webApp.id } : {}),
+      ...semantic,
+      storageEngine:
+        semantic?.storageEngine ??
+        intentArgs.storageEngine ??
+        ((parsedExisting?.success ? parsedExisting.data.storageEngine : undefined) || "localStorage"),
+      keys: semantic?.keys?.length ? semantic.keys : [{ name: "preferences", type: "object" as const }],
+    };
+  },
+});
+
+// ─── 10. upsert_custom_hook ───────────────────────────────────────────────────
+
+const customHookOutputSchema = z.object({
+  nodeId: z.string().optional(),
+  label: z.string().optional(),
+  hookName: z.string(),
+  scope: z.enum(["global", "local"]).default("global"),
+  hookType: z.enum(["query", "mutation", "subscription", "custom"]).optional(),
+  targetWebAppId: z.string().optional(),
+  description: z.string().optional(),
+  inputParams: z
+    .array(
+      parameterInputSchema
+        .pick({ required: true, description: true })
+        .extend({ name: z.string(), type: z.string() }),
+    )
+    .optional(),
+  returnSchema: z
+    .array(
+      parameterInputSchema
+        .pick({ description: true })
+        .extend({ name: z.string(), type: z.string() }),
+    )
+    .optional(),
+  logicMode: z.enum(["natural_language", "code"]).optional(),
+  prompt: z.string().optional(),
+  code: z.string().optional(),
+  attachToWebPageIds: z.array(z.string()).optional(),
+});
+
+const customHookIntentSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    hookName: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertCustomHookGenerator = defineActionGenerator({
+  toolName: "upsert_custom_hook",
+  intentSchema: customHookIntentSchema,
+  outputSchema: customHookOutputSchema,
+  hasRequiredStructure: (raw) => hasNonEmptyStringProp(raw, "hookName"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const existing = findNodeByIdOrName(nodes, "hook", intentArgs.nodeId, intentArgs.hookName);
+    const parsedExisting = existing ? hookNodeDataSchema.safeParse(existing.data) : undefined;
+    const webApp = nodes.find((n) => n.type === "webApp");
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_custom_hook",
+      semanticSchema: customHookOutputSchema.omit({ nodeId: true, targetWebAppId: true }),
+      systemPrompt:
+        "Design the React custom hook (`hookName` starting with 'use', `inputParams`, `returnSchema`, `logicMode`, `prompt`, `attachToWebPageIds`).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints)}`,
+      config,
+    });
+
+    const hookName =
+      semantic?.hookName ??
+      intentArgs.hookName ??
+      ((parsedExisting?.success ? parsedExisting.data.hookName : undefined) || "useCustomHook");
+
+    return {
+      ...(existing ? { nodeId: existing.id } : {}),
+      ...(webApp ? { targetWebAppId: webApp.id } : {}),
+      ...semantic,
+      hookName,
+      scope: semantic?.scope ?? "global",
+    };
+  },
+});
+
+export const FRONTEND_GENERATORS: ActionBodyGenerator[] = [
+  designWebAppAndPagesGenerator,
+  upsertWebAppGenerator,
+  manageWebAppZoneGenerator,
+  upsertWebPageGenerator,
+  addWebPageActionGenerator,
+  upsertWebPageSectionGenerator,
+  upsertPageRefGenerator,
+  upsertStateStoreGenerator,
+  upsertBrowserStorageGenerator,
+  upsertCustomHookGenerator,
+];

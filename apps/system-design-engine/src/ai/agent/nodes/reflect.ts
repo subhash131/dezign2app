@@ -10,7 +10,12 @@ import {
   DEFAULT_PLAN,
   GraphAnnotation,
 } from "../../state";
-import { allTools, selectToolsForPlanStatus, snapshotToCanvasRecords } from "../../tools";
+import {
+  allTools,
+  selectToolsForPlanStatus,
+  snapshotToCanvasRecords,
+  toActionIntentTools,
+} from "../../tools";
 import {
   buildReflectionClosingPrompt,
   buildReflectionPrompt,
@@ -164,7 +169,9 @@ export function createReflectNode(llm: SupportedChatModel) {
       );
       response = await invokeWithToolsRecovery(
         llm,
-        state.directCanvasEdit ? allTools : selectToolsForPlanStatus(plan.status),
+        toActionIntentTools(
+          state.directCanvasEdit ? allTools : selectToolsForPlanStatus(plan.status),
+        ),
         [systemMsg, ...sliceCurrentTurnMessages(state.messages), reflectionPrompt],
         config,
       );

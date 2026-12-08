@@ -214,7 +214,7 @@ function normalizeLangGraphInvokeStepInput(raw: unknown): unknown {
   return next;
 }
 
-const upsertLangGraphInvokeStepSchema = z.object({
+export const upsertLangGraphInvokeStepSchema = z.object({
   serviceNodeId: z
     .string()
     .optional()
@@ -1121,6 +1121,7 @@ export const upsertLangGraphInvokeStepTool = tool(
     name: "upsert_langgraph_invoke_step",
     description:
       "Create or update a `langgraph_invoke` pipeline step on an existing Service endpoint with full parity for `LangGraphInvokeStepSection.tsx`: agent targeting, invoke vs history action, thread ID & contract field auto-sync, single/bulk messagesConfig, stateMapping, SSE/raw/WebSocket/Kafka/Redis streaming, streamModes, reasoning/subgraph flags, token tracking, PageRef + WebPage `realtimeConnections` auto-wiring, and history cursor pagination.",
+    verboseParsingErrors: true,
     schema: z.preprocess(
       normalizeLangGraphInvokeStepInput,
       upsertLangGraphInvokeStepSchema,

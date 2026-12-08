@@ -449,6 +449,7 @@ export const upsertServiceEndpointTool = tool(
     name: "upsert_service_endpoint",
     description:
       "Create or update a normalized backend Endpoint on a ServiceNode (`endpoint-in-<epId>`, `endpoint-out-<epId>`), including request/response schemas, `businessLogic` pseudo-code, and ordered `pipelineSteps[]` (`auth_verify`, `db_operation`, `redis_operation`, `storage_operation`, `transform`, `external_call`, `kafka_publish`, `langgraph_invoke`, `push_to_client`, `return_response`). Always include `tableNodeId`, `operationId`, and `inputBindings[]` on `db_operation` steps.",
+    verboseParsingErrors: true,
     schema: z.preprocess(
       normalizeUpsertServiceEndpointInput,
       upsertServiceEndpointBaseSchema,
@@ -533,6 +534,7 @@ export const upsertEndpointPipelineStepsTool = tool(
     name: "upsert_endpoint_pipeline_steps",
     description:
       "Add or replace ordered declarative `pipelineSteps[]` on an existing Service endpoint (without overwriting its request/response schemas or headers). Matches the `PipelineStepEditor` schema (`auth_verify`, `variable`, `condition`, `try_catch`, `switch`, `parallel`, `loop`, `early_return`, `db_operation`, `redis_operation`, `storage_operation`, `transform`, `payments_operation`, `email_send`, `kafka_publish`, `service_call`, `external_call`, `langgraph_invoke`, `push_to_client`, `return_response`).",
+    verboseParsingErrors: true,
     schema: z.preprocess(
       normalizeUpsertEndpointPipelineStepsInput,
       upsertEndpointPipelineStepsBaseSchema,
