@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./aiMessageUtils";
+export * from "./chatSessionState";
 export * from "./requirementsUtils";
 export * from "./useProjectChats";
 export * from "./useProjectWorkflow";

@@ -1,0 +1,197 @@
+import { Message } from "./types";
+
+export interface ChatSessionStreamState {
+  isLoading: boolean;
+  streamingStatus: string;
+  baselineConvexCount: number | null;
+  optimisticUserMessage: Message | null;
+  streamingMessage: Message | null;
+  transientMessages: Message[];
+  lastReasoning?: {
+    content: string;
+    reasoning: string;
+  };
+}
+
+export function createEmptyChatSessionState(): ChatSessionStreamState {
+  return {
+    isLoading: false,
+    streamingStatus: "",
+    baselineConvexCount: null,
+    optimisticUserMessage: null,
+    streamingMessage: null,
+    transientMessages: [],
+  };
+}
+
+export function startChatSessionStream(
+  prev: ChatSessionStreamState | undefined,
+  params: {
+    userMessage: string;
+    baselineConvexCount: number | null;
+    timestamp?: Date;
+  },
+): ChatSessionStreamState {
+  const now = params.timestamp ?? new Date();
+  return {
+    isLoading: true,
+    streamingStatus: "Analyzing architecture...",
+    baselineConvexCount: params.baselineConvexCount,
+    optimisticUserMessage: {
+      role: "user",
+      content: params.userMessage,
+      timestamp: now,
+    },
+    streamingMessage: {
+      role: "assistant",
+      content: "",
+      isStreaming: true,
+      timestamp: now,
+    },
+    transientMessages: [],
+    lastReasoning: undefined,
+  };
+}
+
+export function stopChatSessionStream(
+  prev: ChatSessionStreamState | undefined,
+): ChatSessionStreamState {
+  if (!prev) return createEmptyChatSessionState();
+  const partialStreaming =
+    prev.streamingMessage && prev.streamingMessage.content.trim()
+      ? [{ ...prev.streamingMessage, isStreaming: false }]
+      : [];
+  return {
+    ...prev,
+    isLoading: false,
+    streamingStatus: "",
+    streamingMessage: null,
+    transientMessages: [...prev.transientMessages, ...partialStreaming],
+  };
+}
+
+export function failChatSessionStream(
+  prev: ChatSessionStreamState | undefined,
+  errorContent: string,
+  timestamp?: Date,
+): ChatSessionStreamState {
+  const base = prev ?? createEmptyChatSessionState();
+  const partialStreaming =
+    base.streamingMessage && base.streamingMessage.content.trim()
+      ? [{ ...base.streamingMessage, isStreaming: false }]
+      : [];
+  return {
+    ...base,
+    isLoading: false,
+    streamingStatus: "",
+    streamingMessage: null,
+    transientMessages: [
+      ...base.transientMessages,
+      ...partialStreaming,
+      {
+        role: "assistant",
+        content: errorContent,
+        isStreaming: false,
+        timestamp: timestamp ?? new Date(),
+      },
+    ],
+  };
+}
+
+export function completeChatSessionStream(
+  prev: ChatSessionStreamState | undefined,
+  params: {
+    assistantContent: string;
+    assistantReasoning: string;
+  },
+): ChatSessionStreamState {
+  const base = prev ?? createEmptyChatSessionState();
+  const trimmedReasoning = params.assistantReasoning.trim();
+  return {
+    ...base,
+    isLoading: false,
+    streamingStatus: "",
+    optimisticUserMessage: null,
+    streamingMessage: null,
+    lastReasoning:
+      params.assistantContent && trimmedReasoning
+        ? {
+            content: params.assistantContent,
+            reasoning: trimmedReasoning,
+          }
+        : base.lastReasoning,
+  };
+}
+
+export function mergeSessionMessages(
+  persistedMessages: Message[],
+  session: ChatSessionStreamState | undefined,
+): Message[] {
+  const result = [...persistedMessages];
+  if (!session) return result;
+
+  if (session.lastReasoning && result.length > 0) {
+    const lastIdx = result.length - 1;
+    const last = result[lastIdx];
+    if (
+      last &&
+      last.role === "assistant" &&
+      !last.reasoning &&
+      last.content === session.lastReasoning.content
+    ) {
+      result[lastIdx] = {
+        ...last,
+        reasoning: session.lastReasoning.reasoning,
+      };
+    }
+  }
+
+  if (session.transientMessages.length > 0) {
+    result.push(...session.transientMessages);
+  }
+
+  const baseCount = session.baselineConvexCount;
+
+  if (session.optimisticUserMessage) {
+    const alreadyPersisted =
+      baseCount !== null &&
+      persistedMessages.length > baseCount &&
+      persistedMessages[baseCount]?.role === "user" &&
+      persistedMessages[baseCount]?.content ===
+        session.optimisticUserMessage.content;
+
+    if (!alreadyPersisted) {
+      result.push(session.optimisticUserMessage);
+    }
+  }
+
+  if (session.streamingMessage) {
+    const persistedAssistantIdx =
+      baseCount !== null ? baseCount + 1 : null;
+    const persistedAssistant =
+      persistedAssistantIdx !== null &&
+      persistedMessages.length > persistedAssistantIdx
+        ? persistedMessages[persistedAssistantIdx]
+        : undefined;
+
+    if (
+      persistedAssistant &&
+      persistedAssistant.role === "assistant" &&
+      persistedAssistantIdx !== null
+    ) {
+      if (
+        session.streamingMessage.reasoning?.trim() &&
+        !persistedAssistant.reasoning
+      ) {
+        result[persistedAssistantIdx] = {
+          ...persistedAssistant,
+          reasoning: session.streamingMessage.reasoning.trim(),
+        };
+      }
+    } else {
+      result.push(session.streamingMessage);
+    }
+  }
+
+  return result;
+}

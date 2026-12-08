@@ -28,6 +28,7 @@ interface AiPanelHistoryProps {
   filteredChats: Array<{ _id: Id<"project_chats">; title: string; createdAt?: number; _creationTime: number }>;
   activeChatId: Id<"project_chats"> | null;
   deletingChatId: string | null;
+  streamingChatIds?: Set<string>;
   onSelectChat: (chatId: Id<"project_chats">) => void;
   onDeleteChat: (e: React.MouseEvent, chatId: Id<"project_chats">) => void;
   onNewChat: () => void;
@@ -40,6 +41,7 @@ export function AiPanelHistory({
   filteredChats,
   activeChatId,
   deletingChatId,
+  streamingChatIds,
   onSelectChat,
   onDeleteChat,
   onNewChat,
@@ -97,6 +99,7 @@ export function AiPanelHistory({
           filteredChats.map((conv) => {
             const isActive = conv._id === activeChatId;
             const isDeleting = deletingChatId === conv._id;
+            const isStreaming = Boolean(streamingChatIds?.has(conv._id));
 
             return (
               <div
@@ -124,6 +127,15 @@ export function AiPanelHistory({
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    {isStreaming && (
+                      <Badge
+                        variant="outline"
+                        className="text-[9px] px-1.5 py-0 h-4 bg-primary/10 text-primary border-primary/30 font-normal gap-1"
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+                        Generating
+                      </Badge>
+                    )}
                     {isActive && (
                       <Badge
                         variant="outline"
