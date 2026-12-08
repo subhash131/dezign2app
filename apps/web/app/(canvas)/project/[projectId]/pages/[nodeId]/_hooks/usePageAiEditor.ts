@@ -5,6 +5,7 @@ import { useMutation } from "convex/react";
 import { api } from "@workspace/backend/_generated/api";
 import { Id, Doc } from "@workspace/backend/_generated/dataModel";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { normalizeSystemDesignEngineUrl } from "@/lib/ai/engineUrl";
 import { toast } from "sonner";
 import {
   JSONValue,
@@ -60,7 +61,9 @@ export function usePageAiEditor({
   const insertMessageMutation = useMutation(api.ai.messages.insertMessage);
 
   const isAiEditing = Boolean(node?.data?.aiEditing);
-  const engineBaseUrl = process.env.NEXT_PUBLIC_SYSTEM_DESIGN_ENGINE_URL;
+  const engineBaseUrl = normalizeSystemDesignEngineUrl(
+    process.env.NEXT_PUBLIC_SYSTEM_DESIGN_ENGINE_URL,
+  );
 
   const handleStop = useCallback(async () => {
     log(`[PageEditor] ⏹️ User clicked STOP button for node: "${nodeId}"`);
