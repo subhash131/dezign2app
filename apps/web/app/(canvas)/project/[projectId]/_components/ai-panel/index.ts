@@ -14,6 +14,7 @@ export * from "./StageApprovalCard";
 export * from "./ToolActivityGroup";
 export * from "./AiPanelHistory";
 export * from "./AiPanelChatView";
-export * from "./CanvasContextPicker";
+export * from "./NodeMentionPopover";
+export * from "./nodeMentionUtils";
 export * from "./AiModelSelector";
 export * from "./AiModelConnectDialog";

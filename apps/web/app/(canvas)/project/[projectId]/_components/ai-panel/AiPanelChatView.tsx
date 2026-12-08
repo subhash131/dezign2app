@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useEffect, useState, useMemo } from "react";
+import React, { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import {
   Send,
   Sparkles,
@@ -22,11 +22,6 @@ import {
 } from "lucide-react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
-import type { CanvasContextReference } from "@workspace/types";
-import {
-  deduplicateCanvasContextReferences,
-  getCanvasContextReferenceKey,
-} from "@workspace/types";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import { Card, CardContent } from "@workspace/ui/components/card";
@@ -83,26 +78,24 @@ import {
   AiPlanModeToggle,
   AiThinkingToggle,
 } from "./AiModelSelector";
-import {
-  buildCanvasContextTree,
-  CanvasContextInlineMentionMenu,
-  CanvasContextPickerButton,
-  CanvasContextReferenceBadges,
-  filterPickerTreeItems,
-  findMentionTriggerAtCursor,
-  resolveTreePath,
-  type MentionTriggerMatch,
-  type PickerTreeItem,
-} from "./CanvasContextPicker";
 import { useAiModelStore } from "@/lib/stores/aiModelStore";
+import { NodeMentionPopover } from "./NodeMentionPopover";
+import {
+  applyMentionSelection,
+  buildMentionNodeTree,
+  finalizeMentionAtCurrentPath,
+  findMentionsInText,
+  parseActiveMentionQuery,
+  resolveMentionMenuState,
+  type MentionNodeItem,
+  type MentionPartItem,
+} from "./nodeMentionUtils";
 
 interface AiPanelChatViewProps {
   messages: Message[];
   setMessages?: React.Dispatch<React.SetStateAction<Message[]>>;
   input: string;
   setInput: (value: string) => void;
-  selectedReferences?: CanvasContextReference[];
-  onChangeReferences?: (refs: CanvasContextReference[]) => void;
   isLoading: boolean;
   isSavingSpecs?: boolean;
   streamingStatus: string;
@@ -124,10 +117,7 @@ interface AiPanelChatViewProps {
   onSubmit: (
     e?: React.FormEvent | React.KeyboardEvent,
     promptOverride?: string,
-    submitOptions?: {
-      forcePlanMode?: boolean;
-      references?: CanvasContextReference[];
-    },
+    submitOptions?: { forcePlanMode?: boolean },
   ) => void;
   onStop: () => void;
 }
@@ -640,8 +630,6 @@ export function AiPanelChatView({
   setMessages,
   input,
   setInput,
-  selectedReferences = [],
-  onChangeReferences,
   isLoading,
   isSavingSpecs = false,
   streamingStatus,
@@ -661,117 +649,120 @@ export function AiPanelChatView({
   const canvasNodes = useBackendCanvasStore((s) => s.nodes);
   const canvasEndpoints = useBackendCanvasStore((s) => s.endpoints);
   const canvasEvents = useBackendCanvasStore((s) => s.events);
-  const canvasIdentityProviders = useBackendCanvasStore(
-    (s) => s.identityProviders,
-  );
   const simulationTestCases = useSimulationStore((s) => s.testCases);
   const focusNodeOnCanvas = useBackendCanvasStore((s) => s.focusNodeOnCanvas);
 
-  const [mentionTrigger, setMentionTrigger] =
-    useState<MentionTriggerMatch | null>(null);
-  const [mentionPathKeys, setMentionPathKeys] = useState<string[]>([]);
-  const [mentionActiveIdx, setMentionActiveIdx] = useState(0);
+  const [cursorIndex, setCursorIndex] = useState<number>(0);
+  const [dismissedMentionKey, setDismissedMentionKey] = useState<string | null>(null);
+  const [mentionActiveIndex, setMentionActiveIndex] = useState<number>(0);
 
-  const contextTree = useMemo(
+  const mentionNodeTree = useMemo(
     () =>
-      buildCanvasContextTree({
-        nodes: canvasNodes,
-        endpoints: canvasEndpoints,
-        events: canvasEvents,
-        identityProviders: canvasIdentityProviders,
-        testCases: simulationTestCases,
-      }),
-    [
-      canvasNodes,
-      canvasEndpoints,
-      canvasEvents,
-      canvasIdentityProviders,
-      simulationTestCases,
-    ],
+      buildMentionNodeTree(
+        canvasNodes,
+        canvasEndpoints,
+        canvasEvents,
+        simulationTestCases,
+      ),
+    [canvasNodes, canvasEndpoints, canvasEvents, simulationTestCases],
   );
 
-  const { breadcrumbs: mentionBreadcrumbs, currentItems: mentionLevelItems } =
-    useMemo(
-      () => resolveTreePath(contextTree, mentionPathKeys),
-      [contextTree, mentionPathKeys],
-    );
+  const activeMentionQuery = useMemo(() => {
+    if (isLoading) return null;
+    return parseActiveMentionQuery(input, cursorIndex);
+  }, [input, cursorIndex, isLoading]);
 
-  const mentionFilteredItems = useMemo(
-    () =>
-      mentionTrigger
-        ? filterPickerTreeItems(mentionLevelItems, mentionTrigger.query)
-        : [],
-    [mentionLevelItems, mentionTrigger],
-  );
+  const activeMentionKey = activeMentionQuery
+    ? `${activeMentionQuery.startIndex}:${activeMentionQuery.rawToken}`
+    : null;
+
+  const mentionMenuState = useMemo(() => {
+    if (
+      !activeMentionQuery ||
+      (dismissedMentionKey && dismissedMentionKey === activeMentionKey)
+    ) {
+      return null;
+    }
+    const resolved = resolveMentionMenuState(mentionNodeTree, activeMentionQuery);
+    return resolved.level === "unresolved" ? null : resolved;
+  }, [activeMentionQuery, activeMentionKey, dismissedMentionKey, mentionNodeTree]);
 
   useEffect(() => {
-    setMentionActiveIdx(0);
-  }, [mentionTrigger?.query, mentionPathKeys]);
+    setMentionActiveIndex(0);
+  }, [mentionMenuState?.level, mentionMenuState?.currentPath, mentionMenuState?.filterQuery]);
 
-  const handleDrillIntoItem = (item: PickerTreeItem) => {
-    if (!item.children?.length) return;
-    setMentionPathKeys((prev) => [...prev, item.key]);
-    if (mentionTrigger) {
-      const prefix = input.slice(0, mentionTrigger.startIndex + 1);
-      const suffix = input.slice(mentionTrigger.endIndex);
-      const nextBreadcrumbLabels = [...mentionBreadcrumbs, item].map(
-        (b) => b.label,
-      );
-      const typedPath = `${nextBreadcrumbLabels.join(":")}:`;
-      const nextVal = `${prefix}${typedPath}${suffix}`;
-      setInput(nextVal);
-      const nextCursor = mentionTrigger.startIndex + 1 + typedPath.length;
-      setMentionTrigger(
-        findMentionTriggerAtCursor(nextVal, nextCursor, contextTree),
-      );
+  const applyMentionInputUpdate = useCallback(
+    (nextText: string, nextCursor: number) => {
+      setDismissedMentionKey(null);
+      setInput(nextText);
+      setCursorIndex(nextCursor);
       requestAnimationFrame(() => {
-        if (textareaRef.current) {
-          textareaRef.current.focus();
-          textareaRef.current.setSelectionRange(nextCursor, nextCursor);
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(nextCursor, nextCursor);
         }
       });
-    }
-  };
+    },
+    [setInput],
+  );
 
-  const handleAddReference = (
-    ref: CanvasContextReference,
-    trigger?: MentionTriggerMatch | null,
-  ) => {
-    if (onChangeReferences) {
-      onChangeReferences(
-        deduplicateCanvasContextReferences([...selectedReferences, ref]),
-      );
-    }
-    setMentionPathKeys([]);
-    if (trigger) {
-      const prefix = input.slice(0, trigger.startIndex);
-      const suffix = input.slice(trigger.endIndex);
-      const displayToken = ref.kind === "subItem" ? ref.path : ref.name;
-      const inserted = `@${displayToken} `;
-      const nextVal = `${prefix}${inserted}${suffix}`;
-      setInput(nextVal);
-      setMentionTrigger(null);
-      const nextCursor = prefix.length + inserted.length;
-      requestAnimationFrame(() => {
-        if (textareaRef.current) {
-          textareaRef.current.focus();
-          textareaRef.current.setSelectionRange(nextCursor, nextCursor);
-        }
+  const handleSelectMentionNode = useCallback(
+    (node: MentionNodeItem) => {
+      if (!activeMentionQuery) return;
+      const { nextText, nextCursorIndex } = applyMentionSelection({
+        text: input,
+        parsed: activeMentionQuery,
+        breadcrumbs: [],
+        selectedSlug: node.slug,
+        hasChildren: node.children.length > 0,
       });
-    } else {
-      requestAnimationFrame(() => textareaRef.current?.focus());
-    }
-  };
+      applyMentionInputUpdate(nextText, nextCursorIndex);
+    },
+    [activeMentionQuery, input, applyMentionInputUpdate],
+  );
 
-  const handleRemoveReference = (ref: CanvasContextReference) => {
-    if (!onChangeReferences) return;
-    const targetKey = getCanvasContextReferenceKey(ref);
-    onChangeReferences(
-      selectedReferences.filter(
-        (r) => getCanvasContextReferenceKey(r) !== targetKey,
-      ),
-    );
-  };
+  const handleSelectMentionPart = useCallback(
+    (part: MentionPartItem) => {
+      if (!activeMentionQuery || !mentionMenuState || mentionMenuState.level !== "part") {
+        return;
+      }
+      const { nextText, nextCursorIndex } = applyMentionSelection({
+        text: input,
+        parsed: activeMentionQuery,
+        breadcrumbs: mentionMenuState.breadcrumbs,
+        selectedSlug: part.slug,
+        hasChildren: Boolean(part.children && part.children.length > 0),
+      });
+      applyMentionInputUpdate(nextText, nextCursorIndex);
+    },
+    [activeMentionQuery, mentionMenuState, input, applyMentionInputUpdate],
+  );
+
+  const handleUseCurrentMentionPath = useCallback(() => {
+    if (!activeMentionQuery || !mentionMenuState || mentionMenuState.level !== "part") {
+      return;
+    }
+    const { nextText, nextCursorIndex } = finalizeMentionAtCurrentPath({
+      text: input,
+      parsed: activeMentionQuery,
+      currentPath: mentionMenuState.currentPath,
+    });
+    applyMentionInputUpdate(nextText, nextCursorIndex);
+  }, [activeMentionQuery, mentionMenuState, input, applyMentionInputUpdate]);
+
+  const handleNavigateBackMention = useCallback(() => {
+    if (!activeMentionQuery || activeMentionQuery.segments.length < 2) return;
+    const before = input.slice(0, activeMentionQuery.startIndex);
+    const after = input.slice(activeMentionQuery.endIndex);
+    // Drop current filter segment + previous parent segment to step up one level
+    const parentSegments = activeMentionQuery.segments.slice(0, -2);
+    const nextToken =
+      parentSegments.length > 0 ? `@${parentSegments.join(":")}:` : "@";
+    const nextText = `${before}${nextToken}${after}`;
+    const nextCursor = before.length + nextToken.length;
+    applyMentionInputUpdate(nextText, nextCursor);
+  }, [activeMentionQuery, input, applyMentionInputUpdate]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -1176,19 +1167,53 @@ export function AiPanelChatView({
                 : "Approve Design & Build";
 
           if (msg.role === "user") {
+            const matchedMentions = findMentionsInText(msg.content, mentionNodeTree);
+            let renderedContent: React.ReactNode = (
+              <span className="whitespace-pre-wrap break-words">{msg.content}</span>
+            );
+
+            if (matchedMentions.length > 0) {
+              const parts: React.ReactNode[] = [];
+              let cursor = 0;
+              matchedMentions.forEach((m, mIdx) => {
+                if (m.start > cursor) {
+                  parts.push(
+                    <span key={`txt-${mIdx}`} className="whitespace-pre-wrap break-words">
+                      {msg.content.slice(cursor, m.start)}
+                    </span>,
+                  );
+                }
+                parts.push(
+                  <button
+                    key={`mention-${mIdx}`}
+                    type="button"
+                    onClick={() => focusNodeOnCanvas(m.node.nodeId)}
+                    title={`Focus ${m.node.label} on canvas`}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.2 mx-0.5 rounded-md border border-primary/35 bg-primary/10 text-primary hover:bg-primary/20 text-[11px] font-medium cursor-pointer transition-colors align-baseline break-all"
+                  >
+                    <LocateFixed className="w-2.5 h-2.5 shrink-0" />
+                    <span>{m.raw}</span>
+                  </button>,
+                );
+                cursor = m.end;
+              });
+              if (cursor < msg.content.length) {
+                parts.push(
+                  <span key="txt-tail" className="whitespace-pre-wrap break-words">
+                    {msg.content.slice(cursor)}
+                  </span>,
+                );
+              }
+              renderedContent = parts;
+            }
+
             return (
               <div
                 key={idx}
                 className="group/msg flex flex-col items-end gap-1"
               >
-                <div className="max-w-[88%] px-3.5 py-2 rounded-2xl rounded-br-sm text-xs leading-relaxed border border-sidebar-border/90 bg-muted/90 dark:bg-white/[0.08] text-sidebar-foreground shadow-2xs space-y-1.5">
-                  {msg.references && msg.references.length > 0 && (
-                    <CanvasContextReferenceBadges
-                      references={msg.references}
-                      compact
-                    />
-                  )}
-                  <span className="whitespace-pre-wrap break-words block">{msg.content}</span>
+                <div className="max-w-[88%] px-3.5 py-2 rounded-2xl rounded-br-sm text-xs leading-relaxed border border-sidebar-border/90 bg-muted/90 dark:bg-white/[0.08] text-sidebar-foreground shadow-2xs">
+                  {renderedContent}
                 </div>
                 {msg.timestamp && (
                   <span className="text-[10px] text-muted-foreground/75 px-1 opacity-70 group-hover/msg:opacity-100 transition-opacity tabular-nums">
@@ -1596,120 +1621,105 @@ export function AiPanelChatView({
 
       {/* Unified Input Composer */}
       <div className="p-2.5 border-t border-sidebar-border/80 bg-sidebar shrink-0">
-        <CanvasContextInlineMentionMenu
-          open={Boolean(mentionTrigger) && !isLoading}
-          items={mentionFilteredItems}
-          breadcrumbs={mentionBreadcrumbs}
-          selectedReferences={selectedReferences}
-          activeIndex={mentionActiveIdx}
-          onSelectRef={(ref) => handleAddReference(ref, mentionTrigger)}
-          onDrillDown={handleDrillIntoItem}
-          onNavigateRoot={() => setMentionPathKeys([])}
-          onNavigateToIndex={(idx) =>
-            setMentionPathKeys((prev) => prev.slice(0, idx + 1))
-          }
-          onBack={() => setMentionPathKeys((prev) => prev.slice(0, -1))}
-        />
-        <form
-          onSubmit={(e) => {
-            setMentionTrigger(null);
-            setMentionPathKeys([]);
-            onSubmit(e);
-          }}
-        >
+        <form className="relative" onSubmit={(e) => onSubmit(e)}>
+          {mentionMenuState && (
+            <NodeMentionPopover
+              menuState={mentionMenuState}
+              activeIndex={Math.min(
+                mentionActiveIndex,
+                Math.max(0, mentionMenuState.items.length - 1),
+              )}
+              onHoverIndex={setMentionActiveIndex}
+              onSelectNode={handleSelectMentionNode}
+              onSelectPart={handleSelectMentionPart}
+              onUseCurrentPath={handleUseCurrentMentionPath}
+              onNavigateBack={handleNavigateBackMention}
+            />
+          )}
           <InputGroup className="h-auto rounded-xl border-sidebar-border/90 bg-background/50 dark:bg-sidebar-accent/35 shadow-sm focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
-            {selectedReferences.length > 0 && (
-              <div className="w-full px-3 pt-2 pb-0.5">
-                <CanvasContextReferenceBadges
-                  references={selectedReferences}
-                  onRemove={isLoading ? undefined : handleRemoveReference}
-                  compact
-                />
-              </div>
-            )}
             <InputGroupTextarea
               ref={textareaRef}
               value={input}
               onChange={(e) => {
-                const nextVal = e.target.value;
-                setInput(nextVal);
-                const cursorPos = e.target.selectionStart ?? nextVal.length;
-                const nextTrigger = findMentionTriggerAtCursor(
-                  nextVal,
-                  cursorPos,
-                  contextTree,
-                );
-                if (!nextTrigger) {
-                  setMentionPathKeys([]);
-                } else if (nextTrigger.resolvedPathKeys.length > 0) {
-                  setMentionPathKeys(nextTrigger.resolvedPathKeys);
-                } else if (
-                  mentionTrigger &&
-                  mentionTrigger.resolvedPathKeys.length > 0
+                const nextValue = e.target.value;
+                const nextCursor = e.target.selectionStart ?? nextValue.length;
+                setDismissedMentionKey(null);
+                setCursorIndex(nextCursor);
+                setInput(nextValue);
+              }}
+              onClick={(e) => {
+                setCursorIndex(e.currentTarget.selectionStart ?? input.length);
+              }}
+              onKeyUp={(e) => {
+                if (
+                  e.key === "ArrowDown" ||
+                  e.key === "ArrowUp" ||
+                  e.key === "Enter" ||
+                  e.key === "Tab" ||
+                  e.key === "Escape"
                 ) {
-                  setMentionPathKeys([]);
+                  return;
                 }
-                setMentionTrigger(nextTrigger);
+                setCursorIndex(e.currentTarget.selectionStart ?? input.length);
               }}
               onKeyDown={(e) => {
-                if (mentionTrigger) {
-                  if (e.key === "ArrowDown" && mentionFilteredItems.length > 0) {
+                if (mentionMenuState) {
+                  const itemCount = mentionMenuState.items.length;
+                  const safeIdx = Math.min(
+                    mentionActiveIndex,
+                    Math.max(0, itemCount - 1),
+                  );
+
+                  if (e.key === "ArrowDown") {
                     e.preventDefault();
-                    setMentionActiveIdx(
-                      (i) => (i + 1) % mentionFilteredItems.length,
-                    );
-                    return;
-                  }
-                  if (e.key === "ArrowUp" && mentionFilteredItems.length > 0) {
-                    e.preventDefault();
-                    setMentionActiveIdx(
-                      (i) =>
-                        (i - 1 + mentionFilteredItems.length) %
-                        mentionFilteredItems.length,
-                    );
-                    return;
-                  }
-                  if (e.key === "ArrowRight" && mentionFilteredItems.length > 0) {
-                    const chosen =
-                      mentionFilteredItems[mentionActiveIdx] ??
-                      mentionFilteredItems[0];
-                    if (chosen?.children?.length) {
-                      e.preventDefault();
-                      handleDrillIntoItem(chosen);
-                      return;
+                    if (itemCount > 0) {
+                      setMentionActiveIndex((safeIdx + 1) % itemCount);
                     }
-                  }
-                  if (e.key === "ArrowLeft" && mentionPathKeys.length > 0) {
-                    e.preventDefault();
-                    setMentionPathKeys((prev) => prev.slice(0, -1));
                     return;
                   }
-                  if (
-                    (e.key === "Enter" || e.key === "Tab") &&
-                    mentionFilteredItems.length > 0
-                  ) {
+                  if (e.key === "ArrowUp") {
                     e.preventDefault();
-                    const chosen =
-                      mentionFilteredItems[mentionActiveIdx] ??
-                      mentionFilteredItems[0];
-                    if (chosen?.reference) {
-                      handleAddReference(chosen.reference, mentionTrigger);
-                    } else if (chosen?.children?.length) {
-                      handleDrillIntoItem(chosen);
+                    if (itemCount > 0) {
+                      setMentionActiveIndex((safeIdx - 1 + itemCount) % itemCount);
                     }
                     return;
                   }
                   if (e.key === "Escape") {
                     e.preventDefault();
-                    setMentionTrigger(null);
-                    setMentionPathKeys([]);
+                    setDismissedMentionKey(activeMentionKey);
                     return;
                   }
+                  if (
+                    e.key === " " &&
+                    mentionMenuState.level === "part" &&
+                    activeMentionQuery?.rawToken.endsWith(":")
+                  ) {
+                    e.preventDefault();
+                    handleUseCurrentMentionPath();
+                    return;
+                  }
+                  if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                    if (itemCount > 0) {
+                      e.preventDefault();
+                      if (mentionMenuState.level === "node") {
+                        const chosen = mentionMenuState.items[safeIdx];
+                        if (chosen) handleSelectMentionNode(chosen);
+                      } else {
+                        const chosen = mentionMenuState.items[safeIdx];
+                        if (chosen) handleSelectMentionPart(chosen);
+                      }
+                      return;
+                    }
+                    if (e.key === "Tab" && mentionMenuState.level === "part") {
+                      e.preventDefault();
+                      handleUseCurrentMentionPath();
+                      return;
+                    }
+                  }
                 }
+
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  setMentionTrigger(null);
-                  setMentionPathKeys([]);
                   onSubmit(e);
                 }
               }}
@@ -1723,12 +1733,6 @@ export function AiPanelChatView({
               className="px-2.5 pb-2 pt-1.5 justify-between gap-2 border-t border-sidebar-border/40"
             >
               <div className="flex items-center gap-1.5 min-w-0">
-                <CanvasContextPickerButton
-                  tree={contextTree}
-                  selectedReferences={selectedReferences}
-                  onSelect={(ref) => handleAddReference(ref, null)}
-                  disabled={isLoading}
-                />
                 <AiModelSelector disabled={isLoading} side="top" align="start" />
                 <AiThinkingToggle disabled={isLoading} />
                 <AiPlanModeToggle disabled={isLoading} />

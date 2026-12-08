@@ -1,0 +1,205 @@
+import type { EndpointWithNode, EventWithNode } from "@/lib/stores/backendCanvasStore";
+import type { BackendNode, SimulationTestCase } from "@/types/canvas";
+import type { MentionNodeItem, MentionPartItem } from "./types";
+import {
+  assignUniquePartSlugs,
+  formatMentionSegment,
+  getNodeTypeDisplayLabel,
+  getPrimaryNodeLabel,
+} from "./helpers";
+import { buildServiceChildren } from "./builders/serviceBuilder";
+import {
+  buildBrowserStorageChildren,
+  buildHookChildren,
+  buildStateStoreChildren,
+  buildTransformerChildren,
+  buildTypesChildren,
+  buildWebAppChildren,
+  buildWebPageChildren,
+} from "./builders/webBuilder";
+import {
+  buildDatabaseChildren,
+  buildDbRefChildren,
+  buildEntityChildren,
+  buildRedisInstanceChildren,
+  buildRedisSchemaChildren,
+  buildStorageChildren,
+} from "./builders/dataBuilder";
+import {
+  buildAuthChildren,
+  buildEmailChildren,
+  buildExternalChildren,
+  buildInfraOrMiscChildren,
+  buildLangGraphChildren,
+  buildLangGraphStepChildren,
+  buildMessagingChildren,
+  buildPaymentsChildren,
+} from "./builders/infraAndAiBuilder";
+
+function buildNodeChildren(
+  node: BackendNode,
+  allNodes: BackendNode[],
+  endpoints: EndpointWithNode[],
+  events: EventWithNode[],
+  testCases: SimulationTestCase[],
+): MentionPartItem[] {
+  switch (node.type) {
+    case "service":
+      return buildServiceChildren(node, endpoints, events, testCases);
+    case "webPage":
+      return buildWebPageChildren(node, testCases);
+    case "webApp":
+      return buildWebAppChildren(node);
+    case "state_store":
+      return buildStateStoreChildren(node);
+    case "browser_storage":
+      return buildBrowserStorageChildren(node);
+    case "types":
+      return buildTypesChildren(node);
+    case "transformer":
+    case "transformer_ref":
+      return buildTransformerChildren(node);
+    case "hook":
+    case "hook_ref":
+      return buildHookChildren(node);
+    case "entity":
+      return buildEntityChildren(node);
+    case "db_ref":
+      return buildDbRefChildren(node, allNodes);
+    case "database":
+      return buildDatabaseChildren(node, allNodes);
+    case "storage":
+    case "storage_operation_ref":
+    case "storage_ref":
+    case "bucket_ref":
+    case "storage_bucket_ref":
+    case "StorageBucketRefNode":
+    case "StorageOperationRefNode":
+      return buildStorageChildren(node);
+    case "redis_instance":
+      return buildRedisInstanceChildren(node, allNodes);
+    case "redis_schema":
+    case "redis-cache":
+      return buildRedisSchemaChildren(node);
+    case "auth":
+      return buildAuthChildren(node);
+    case "payments":
+      return buildPaymentsChildren(node);
+    case "email":
+      return buildEmailChildren(node);
+    case "langgraph":
+      return buildLangGraphChildren(node, allNodes, testCases);
+    case "langgraph_step":
+      return buildLangGraphStepChildren(node);
+    case "kafka":
+    case "sqs":
+    case "pubsub":
+    case "eventstream":
+    case "queue":
+    case "redis-streams":
+    case "redis-pubsub":
+      return buildMessagingChildren(node);
+    case "external":
+      return buildExternalChildren(node);
+    default:
+      return buildInfraOrMiscChildren(node, allNodes);
+  }
+}
+
+function getNodeSummaryDetail(
+  node: BackendNode,
+  endpoints: EndpointWithNode[],
+): string | undefined {
+  const data = node.data;
+  if (node.type === "service") {
+    const count =
+      endpoints.filter((e) => e.nodeId === node.id).length ||
+      data.endpoints?.length ||
+      0;
+    return count > 0
+      ? `${count} endpoint${count === 1 ? "" : "s"}`
+      : `port ${data.port ?? "8080"}`;
+  }
+  if (node.type === "webPage") {
+    return data.route || data.label;
+  }
+  if (node.type === "webApp") {
+    return `${data.zones?.length ?? 0} zones`;
+  }
+  if (node.type === "db_ref") {
+    return data.tableRef ? `ref: ${data.tableRef}` : "DB reference";
+  }
+  if (node.type === "entity") {
+    return `${data.columns?.length ?? 0} cols`;
+  }
+  if (node.type === "database") {
+    return String(data.dbEngine ?? data.dbType ?? "database");
+  }
+  if (node.type === "state_store") {
+    return `${data.fields?.length ?? 0} fields`;
+  }
+  if (node.type === "external") {
+    return (
+      `${data.method ?? "GET"} ${data.endpointPath ?? data.url ?? ""}`.trim() ||
+      undefined
+    );
+  }
+  return data.description ? data.description.slice(0, 42) : undefined;
+}
+
+/**
+ * Builds the full hierarchical node -> section/part -> subsection tree from
+ * live `useBackendCanvasStore` nodes, endpoints, and events.
+ */
+export function buildMentionNodeTree(
+  nodes: BackendNode[],
+  endpoints: EndpointWithNode[] = [],
+  events: EventWithNode[] = [],
+  testCases: SimulationTestCase[] = [],
+): MentionNodeItem[] {
+  const rawItems = nodes.map((node) => {
+    const label = getPrimaryNodeLabel(node);
+    const typeLabel = getNodeTypeDisplayLabel(node.type);
+    const baseSlug = formatMentionSegment(label, node.type || "node");
+    const detail = getNodeSummaryDetail(node, endpoints);
+    const children = assignUniquePartSlugs(
+      buildNodeChildren(node, nodes, endpoints, events, testCases),
+    );
+    return {
+      nodeId: node.id,
+      nodeType: node.type,
+      typeLabel,
+      slug: baseSlug,
+      label,
+      ...(detail ? { detail } : {}),
+      children,
+    };
+  });
+
+  // Ensure every node has a unique @slug even when two nodes share the same label
+  const slugCounts = new Map<string, number>();
+  for (const item of rawItems) {
+    const key = item.slug.toLowerCase();
+    slugCounts.set(key, (slugCounts.get(key) ?? 0) + 1);
+  }
+
+  const usedSlugs = new Set<string>();
+  return rawItems.map((item) => {
+    const lowerBase = item.slug.toLowerCase();
+    let finalSlug = item.slug;
+    if ((slugCounts.get(lowerBase) ?? 0) > 1 || usedSlugs.has(lowerBase)) {
+      const typeSuffix = formatMentionSegment(item.nodeType, "node");
+      finalSlug = `${item.slug}-${typeSuffix}`;
+      let counter = 2;
+      while (usedSlugs.has(finalSlug.toLowerCase())) {
+        finalSlug = `${item.slug}-${typeSuffix}-${counter}`;
+        counter += 1;
+      }
+    }
+    usedSlugs.add(finalSlug.toLowerCase());
+    return {
+      ...item,
+      slug: finalSlug,
+    };
+  });
+}

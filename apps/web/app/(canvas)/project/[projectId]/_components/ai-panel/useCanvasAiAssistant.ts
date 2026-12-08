@@ -4,6 +4,7 @@ import { useState, useRef, useCallback, useMemo, useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useReactFlow } from "@xyflow/react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { Id, Doc } from "@workspace/backend/_generated/dataModel";
 import { toast } from "sonner";
 import { BackendCanvasView } from "@/types/canvas";
@@ -23,6 +24,11 @@ import {
   SCHEMA_TOOL_NAMES,
   serializeBackendCanvasForAI,
 } from "./serializeCanvasForAI";
+import {
+  buildMentionNodeTree,
+  findMentionsInText,
+  matchedMentionsToContextReferences,
+} from "./nodeMentionUtils";
 import { log } from "@/lib/logger";
 import { authClient } from "@/lib/auth-client";
 import { useAiModelStore } from "@/lib/stores/aiModelStore";
@@ -247,12 +253,22 @@ export function useCanvasAiAssistant({
         return;
       }
 
-      const submittedReferences = deduplicateCanvasContextReferences(
-        submitOptions?.references ??
+      const mentionTree = buildMentionNodeTree(
+        backendNodes,
+        backendEndpoints,
+        backendEvents,
+        useSimulationStore.getState().testCases,
+      );
+      const textMentionRefs = matchedMentionsToContextReferences(
+        findMentionsInText(userMessage, mentionTree),
+      );
+      const submittedReferences = deduplicateCanvasContextReferences([
+        ...(submitOptions?.references ??
           (promptOverride
             ? []
-            : (referencesBySessionRef.current[initialSessionKey] ?? [])),
-      );
+            : (referencesBySessionRef.current[initialSessionKey] ?? []))),
+        ...textMentionRefs,
+      ]);
 
       setInputForSession(initialSessionKey, "");
       if (!promptOverride) {
