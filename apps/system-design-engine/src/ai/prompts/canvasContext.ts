@@ -1,3 +1,5 @@
+import type { CanvasContextReference } from "@workspace/types";
+
 /**
  * Returns true when `canvasStateContext` describes at least one existing node
  * on the live canvas rather than an empty-canvas placeholder.
@@ -23,4 +25,29 @@ export function formatLiveCanvasBlock(
   const body =
     trimmed.length > maxChars ? `${trimmed.slice(0, maxChars)}\n...` : trimmed;
   return `\n\n${heading}:\n${body}`;
+}
+
+/**
+ * Formats user-selected @-mentioned entities with exact IDs and names so the model
+ * targets those entities directly without guessing or searching the whole canvas.
+ */
+export function formatReferencedEntitiesBlock(
+  references: readonly CanvasContextReference[] | undefined,
+): string {
+  if (!references || references.length === 0) return "";
+  const lines = references.map((ref) => {
+    switch (ref.kind) {
+      case "node":
+        return `- [node] "${ref.name}" (id="${ref.id}", nodeType="${ref.nodeType}")`;
+      case "endpoint":
+        return `- [endpoint] "${ref.name}" (id="${ref.id}", parentNodeId="${ref.parentNodeId}", parentNodeName="${ref.parentNodeName}")`;
+      case "event":
+        return `- [event] "${ref.name}" (id="${ref.id}", parentNodeId="${ref.parentNodeId}", parentNodeName="${ref.parentNodeName}"${ref.variant ? `, variant="${ref.variant}"` : ""})`;
+      case "testCase":
+        return `- [testCase] "${ref.name}" (id="${ref.id}"${ref.targetNodeId ? `, targetNodeId="${ref.targetNodeId}"` : ""})`;
+      case "identityProvider":
+        return `- [identityProvider] "${ref.name}" (id="${ref.id}", parentNodeId="${ref.parentNodeId}", parentNodeName="${ref.parentNodeName}")`;
+    }
+  });
+  return `\n\nUSER-REFERENCED TARGET ENTITIES (only these entities + direct connections were loaded; use their exact IDs directly):\n${lines.join("\n")}`;
 }

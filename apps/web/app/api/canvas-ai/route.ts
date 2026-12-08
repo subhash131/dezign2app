@@ -1,16 +1,19 @@
 import { NextRequest } from "next/server";
+import type { CanvasAiRequestPayload } from "@workspace/types";
 import { getAuthToken } from "@/lib/auth-server";
 import { getServerSystemDesignEngineUrl } from "@/lib/ai/engineUrl";
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = (await req.json()) as Partial<CanvasAiRequestPayload>;
     const {
       projectId,
       chatId,
       phase,
       planMode,
+      buildAllStages,
       canvasStateContext,
+      references,
       token,
       viewportCenter,
       llmConfig,
@@ -32,6 +35,22 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const upstreamPayload: CanvasAiRequestPayload = {
+      projectId,
+      chatId,
+      ...(typeof phase === "number" ? { phase } : {}),
+      ...(typeof planMode === "boolean" ? { planMode } : {}),
+      ...(typeof buildAllStages === "boolean" ? { buildAllStages } : {}),
+      ...(canvasStateContext !== undefined ? { canvasStateContext } : {}),
+      ...(Array.isArray(references) && references.length > 0
+        ? { references }
+        : {}),
+      convexUrl: process.env.NEXT_PUBLIC_CONVEX_URL,
+      token: resolvedToken,
+      ...(viewportCenter ? { viewportCenter } : {}),
+      ...(llmConfig ? { llmConfig } : {}),
+    };
+
     let response: Response;
     try {
       response = await fetch(`${systemDesignEngineUrl}/canvas-ai`, {
@@ -40,17 +59,7 @@ export async function POST(req: NextRequest) {
           "Content-Type": "application/json",
           ...(resolvedToken ? { Authorization: `Bearer ${resolvedToken}` } : {}),
         },
-        body: JSON.stringify({
-          projectId,
-          chatId,
-          phase,
-          ...(typeof planMode === "boolean" ? { planMode } : {}),
-          canvasStateContext,
-          convexUrl: process.env.NEXT_PUBLIC_CONVEX_URL,
-          token: resolvedToken,
-          viewportCenter,
-          ...(llmConfig ? { llmConfig } : {}),
-        }),
+        body: JSON.stringify(upstreamPayload),
       });
     } catch (fetchError) {
       const cause =

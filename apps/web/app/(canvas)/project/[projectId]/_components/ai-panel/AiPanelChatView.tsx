@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useEffect, useState } from "react";
+import React, { useRef, useEffect, useState, useMemo } from "react";
 import {
   Send,
   Sparkles,
@@ -21,6 +21,12 @@ import {
   LocateFixed,
 } from "lucide-react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useSimulationStore } from "@/lib/stores/simulationStore";
+import type { CanvasContextReference } from "@workspace/types";
+import {
+  deduplicateCanvasContextReferences,
+  getCanvasContextReferenceKey,
+} from "@workspace/types";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import { Card, CardContent } from "@workspace/ui/components/card";
@@ -77,6 +83,15 @@ import {
   AiPlanModeToggle,
   AiThinkingToggle,
 } from "./AiModelSelector";
+import {
+  buildCanvasContextOptions,
+  CanvasContextInlineMentionMenu,
+  CanvasContextPickerButton,
+  CanvasContextReferenceBadges,
+  filterCanvasContextOptions,
+  findMentionTriggerAtCursor,
+  type MentionTriggerMatch,
+} from "./CanvasContextPicker";
 import { useAiModelStore } from "@/lib/stores/aiModelStore";
 
 interface AiPanelChatViewProps {
@@ -84,6 +99,8 @@ interface AiPanelChatViewProps {
   setMessages?: React.Dispatch<React.SetStateAction<Message[]>>;
   input: string;
   setInput: (value: string) => void;
+  selectedReferences?: CanvasContextReference[];
+  onChangeReferences?: (refs: CanvasContextReference[]) => void;
   isLoading: boolean;
   isSavingSpecs?: boolean;
   streamingStatus: string;
@@ -105,7 +122,10 @@ interface AiPanelChatViewProps {
   onSubmit: (
     e?: React.FormEvent | React.KeyboardEvent,
     promptOverride?: string,
-    submitOptions?: { forcePlanMode?: boolean },
+    submitOptions?: {
+      forcePlanMode?: boolean;
+      references?: CanvasContextReference[];
+    },
   ) => void;
   onStop: () => void;
 }
@@ -618,6 +638,8 @@ export function AiPanelChatView({
   setMessages,
   input,
   setInput,
+  selectedReferences = [],
+  onChangeReferences,
   isLoading,
   isSavingSpecs = false,
   streamingStatus,
@@ -635,7 +657,85 @@ export function AiPanelChatView({
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const canvasNodes = useBackendCanvasStore((s) => s.nodes);
+  const canvasEndpoints = useBackendCanvasStore((s) => s.endpoints);
+  const canvasEvents = useBackendCanvasStore((s) => s.events);
+  const canvasIdentityProviders = useBackendCanvasStore(
+    (s) => s.identityProviders,
+  );
+  const simulationTestCases = useSimulationStore((s) => s.testCases);
   const focusNodeOnCanvas = useBackendCanvasStore((s) => s.focusNodeOnCanvas);
+
+  const [mentionTrigger, setMentionTrigger] =
+    useState<MentionTriggerMatch | null>(null);
+  const [mentionActiveIdx, setMentionActiveIdx] = useState(0);
+
+  const contextOptions = useMemo(
+    () =>
+      buildCanvasContextOptions({
+        nodes: canvasNodes,
+        endpoints: canvasEndpoints,
+        events: canvasEvents,
+        identityProviders: canvasIdentityProviders,
+        testCases: simulationTestCases,
+      }),
+    [
+      canvasNodes,
+      canvasEndpoints,
+      canvasEvents,
+      canvasIdentityProviders,
+      simulationTestCases,
+    ],
+  );
+
+  const mentionFilteredOptions = useMemo(
+    () =>
+      mentionTrigger
+        ? filterCanvasContextOptions(contextOptions, mentionTrigger.query)
+        : [],
+    [contextOptions, mentionTrigger],
+  );
+
+  useEffect(() => {
+    setMentionActiveIdx(0);
+  }, [mentionTrigger?.query]);
+
+  const handleAddReference = (
+    ref: CanvasContextReference,
+    trigger?: MentionTriggerMatch | null,
+  ) => {
+    if (onChangeReferences) {
+      onChangeReferences(
+        deduplicateCanvasContextReferences([...selectedReferences, ref]),
+      );
+    }
+    if (trigger) {
+      const prefix = input.slice(0, trigger.startIndex);
+      const suffix = input.slice(trigger.endIndex);
+      const inserted = `@${ref.name} `;
+      const nextVal = `${prefix}${inserted}${suffix}`;
+      setInput(nextVal);
+      setMentionTrigger(null);
+      const nextCursor = prefix.length + inserted.length;
+      requestAnimationFrame(() => {
+        if (textareaRef.current) {
+          textareaRef.current.focus();
+          textareaRef.current.setSelectionRange(nextCursor, nextCursor);
+        }
+      });
+    } else {
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    }
+  };
+
+  const handleRemoveReference = (ref: CanvasContextReference) => {
+    if (!onChangeReferences) return;
+    const targetKey = getCanvasContextReferenceKey(ref);
+    onChangeReferences(
+      selectedReferences.filter(
+        (r) => getCanvasContextReferenceKey(r) !== targetKey,
+      ),
+    );
+  };
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -1045,8 +1145,14 @@ export function AiPanelChatView({
                 key={idx}
                 className="group/msg flex flex-col items-end gap-1"
               >
-                <div className="max-w-[88%] px-3.5 py-2 rounded-2xl rounded-br-sm text-xs leading-relaxed border border-sidebar-border/90 bg-muted/90 dark:bg-white/[0.08] text-sidebar-foreground shadow-2xs">
-                  <span className="whitespace-pre-wrap break-words">{msg.content}</span>
+                <div className="max-w-[88%] px-3.5 py-2 rounded-2xl rounded-br-sm text-xs leading-relaxed border border-sidebar-border/90 bg-muted/90 dark:bg-white/[0.08] text-sidebar-foreground shadow-2xs space-y-1.5">
+                  {msg.references && msg.references.length > 0 && (
+                    <CanvasContextReferenceBadges
+                      references={msg.references}
+                      compact
+                    />
+                  )}
+                  <span className="whitespace-pre-wrap break-words block">{msg.content}</span>
                 </div>
                 {msg.timestamp && (
                   <span className="text-[10px] text-muted-foreground/75 px-1 opacity-70 group-hover/msg:opacity-100 transition-opacity tabular-nums">
@@ -1454,15 +1560,77 @@ export function AiPanelChatView({
 
       {/* Unified Input Composer */}
       <div className="p-2.5 border-t border-sidebar-border/80 bg-sidebar shrink-0">
-        <form onSubmit={(e) => onSubmit(e)}>
+        <CanvasContextInlineMentionMenu
+          open={Boolean(mentionTrigger) && !isLoading}
+          options={mentionFilteredOptions}
+          selectedReferences={selectedReferences}
+          activeIndex={mentionActiveIdx}
+          onSelect={(ref) => handleAddReference(ref, mentionTrigger)}
+        />
+        <form
+          onSubmit={(e) => {
+            setMentionTrigger(null);
+            onSubmit(e);
+          }}
+        >
           <InputGroup className="h-auto rounded-xl border-sidebar-border/90 bg-background/50 dark:bg-sidebar-accent/35 shadow-sm focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
+            {selectedReferences.length > 0 && (
+              <div className="w-full px-3 pt-2 pb-0.5">
+                <CanvasContextReferenceBadges
+                  references={selectedReferences}
+                  onRemove={isLoading ? undefined : handleRemoveReference}
+                  compact
+                />
+              </div>
+            )}
             <InputGroupTextarea
               ref={textareaRef}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setInput(nextVal);
+                const cursorPos = e.target.selectionStart ?? nextVal.length;
+                setMentionTrigger(
+                  findMentionTriggerAtCursor(nextVal, cursorPos),
+                );
+              }}
               onKeyDown={(e) => {
+                if (mentionTrigger && mentionFilteredOptions.length > 0) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setMentionActiveIdx(
+                      (i) => (i + 1) % mentionFilteredOptions.length,
+                    );
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setMentionActiveIdx(
+                      (i) =>
+                        (i - 1 + mentionFilteredOptions.length) %
+                        mentionFilteredOptions.length,
+                    );
+                    return;
+                  }
+                  if (e.key === "Enter" || e.key === "Tab") {
+                    e.preventDefault();
+                    const chosen =
+                      mentionFilteredOptions[mentionActiveIdx] ??
+                      mentionFilteredOptions[0];
+                    if (chosen) {
+                      handleAddReference(chosen, mentionTrigger);
+                    }
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setMentionTrigger(null);
+                    return;
+                  }
+                }
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
+                  setMentionTrigger(null);
                   onSubmit(e);
                 }
               }}
@@ -1476,6 +1644,12 @@ export function AiPanelChatView({
               className="px-2.5 pb-2 pt-1.5 justify-between gap-2 border-t border-sidebar-border/40"
             >
               <div className="flex items-center gap-1.5 min-w-0">
+                <CanvasContextPickerButton
+                  options={contextOptions}
+                  selectedReferences={selectedReferences}
+                  onSelect={(ref) => handleAddReference(ref, null)}
+                  disabled={isLoading}
+                />
                 <AiModelSelector disabled={isLoading} side="top" align="start" />
                 <AiThinkingToggle disabled={isLoading} />
                 <AiPlanModeToggle disabled={isLoading} />

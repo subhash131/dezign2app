@@ -1,4 +1,8 @@
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
+import type {
+  CanvasContextReference,
+  TargetedCanvasElementsInput,
+} from "@workspace/types";
 import { zodToConvex } from "convex-helpers/server/zod";
 import {
   serviceDataSchema,
@@ -1452,3 +1456,72 @@ export const backendStorageBucketRefDataValidator =
 
 export const backendBrowserStorageDataValidator =
   browserStorageConvexDataValidator;
+
+export const canvasContextReferenceValidator = v.union(
+  v.object({
+    kind: v.literal("node"),
+    id: v.string(),
+    name: v.string(),
+    nodeType: v.string(),
+  }),
+  v.object({
+    kind: v.literal("endpoint"),
+    id: v.string(),
+    name: v.string(),
+    parentNodeId: v.string(),
+    parentNodeName: v.string(),
+    method: v.optional(v.string()),
+  }),
+  v.object({
+    kind: v.literal("event"),
+    id: v.string(),
+    name: v.string(),
+    parentNodeId: v.string(),
+    parentNodeName: v.string(),
+    variant: v.optional(v.union(v.literal("publish"), v.literal("consume"))),
+  }),
+  v.object({
+    kind: v.literal("testCase"),
+    id: v.string(),
+    name: v.string(),
+    targetNodeId: v.optional(v.string()),
+  }),
+  v.object({
+    kind: v.literal("identityProvider"),
+    id: v.string(),
+    name: v.string(),
+    parentNodeId: v.string(),
+    parentNodeName: v.string(),
+  }),
+);
+
+type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+const _assertCanvasContextRefValidator: AssertExact<
+  Infer<typeof canvasContextReferenceValidator>,
+  CanvasContextReference
+> = true;
+void _assertCanvasContextRefValidator;
+
+export const targetedCanvasElementsFilterValidators = {
+  nodeIds: v.optional(v.array(v.string())),
+  endpointRefs: v.optional(
+    v.array(v.object({ nodeId: v.string(), endpointId: v.string() })),
+  ),
+  eventRefs: v.optional(
+    v.array(v.object({ nodeId: v.string(), eventId: v.string() })),
+  ),
+  testCaseIds: v.optional(v.array(v.string())),
+  identityProviderRefs: v.optional(
+    v.array(v.object({ nodeId: v.string(), providerId: v.string() })),
+  ),
+  includeConnectedEdges: v.optional(v.boolean()),
+};
+
+const targetedCanvasElementsFilterObjectValidator = v.object(
+  targetedCanvasElementsFilterValidators,
+);
+const _assertTargetedCanvasInputValidator: AssertExact<
+  Infer<typeof targetedCanvasElementsFilterObjectValidator>,
+  TargetedCanvasElementsInput
+> = true;
+void _assertTargetedCanvasInputValidator;

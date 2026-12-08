@@ -8,6 +8,11 @@ import { Id, Doc } from "@workspace/backend/_generated/dataModel";
 import { toast } from "sonner";
 import { BackendCanvasView } from "@/types/canvas";
 import {
+  CanvasAiRequestPayload,
+  CanvasContextReference,
+  deduplicateCanvasContextReferences,
+} from "@workspace/types";
+import {
   Message,
   SerializedEndpoint,
   SerializedEvent,
@@ -50,6 +55,7 @@ interface UseCanvasAiAssistantOptions {
     chatId: Id<"project_chats">;
     role: "user" | "assistant";
     content: string;
+    references?: CanvasContextReference[];
   }) => Promise<unknown>;
   updateChatTitleMutation: (args: {
     chatId: Id<"project_chats">;
@@ -77,6 +83,13 @@ export function useCanvasAiAssistant({
     {},
   );
   const inputBySessionRef = useRef<Record<string, string>>({});
+
+  const [referencesBySession, setReferencesBySession] = useState<
+    Record<string, CanvasContextReference[]>
+  >({});
+  const referencesBySessionRef = useRef<
+    Record<string, CanvasContextReference[]>
+  >({});
 
   const [sessionsByKey, setSessionsByKey] = useState<
     Record<string, ChatSessionStreamState>
@@ -120,6 +133,28 @@ export function useCanvasAiAssistant({
       setInputForSession(activeSessionKeyRef.current, value);
     },
     [setInputForSession],
+  );
+
+  const setReferencesForSession = useCallback(
+    (key: string, refs: CanvasContextReference[]) => {
+      const next = { ...referencesBySessionRef.current };
+      const deduped = deduplicateCanvasContextReferences(refs);
+      if (deduped.length > 0) {
+        next[key] = deduped;
+      } else {
+        delete next[key];
+      }
+      referencesBySessionRef.current = next;
+      setReferencesBySession(next);
+    },
+    [],
+  );
+
+  const setSelectedReferences = useCallback(
+    (refs: CanvasContextReference[]) => {
+      setReferencesForSession(activeSessionKeyRef.current, refs);
+    },
+    [setReferencesForSession],
   );
 
   const updateSession = useCallback(
@@ -179,8 +214,9 @@ export function useCanvasAiAssistant({
         updateSession(targetSessionKey, () => null);
       }
       setInputForSession(targetSessionKey, "");
+      setReferencesForSession(targetSessionKey, []);
     },
-    [updateSession, setInputForSession],
+    [updateSession, setInputForSession, setReferencesForSession],
   );
 
   const handleStop = useCallback(() => {
@@ -198,7 +234,10 @@ export function useCanvasAiAssistant({
     async (
       e?: React.FormEvent | React.KeyboardEvent,
       promptOverride?: string,
-      submitOptions?: { forcePlanMode?: boolean },
+      submitOptions?: {
+        forcePlanMode?: boolean;
+        references?: CanvasContextReference[];
+      },
     ) => {
       if (e) e.preventDefault();
       const initialSessionKey = activeSessionKeyRef.current;
@@ -208,7 +247,17 @@ export function useCanvasAiAssistant({
         return;
       }
 
+      const submittedReferences = deduplicateCanvasContextReferences(
+        submitOptions?.references ??
+          (promptOverride
+            ? []
+            : (referencesBySessionRef.current[initialSessionKey] ?? [])),
+      );
+
       setInputForSession(initialSessionKey, "");
+      if (!promptOverride) {
+        setReferencesForSession(initialSessionKey, []);
+      }
 
       let sessionKey = initialSessionKey;
       let targetChatId: Id<"project_chats"> | null = initialSessionKey.startsWith(
@@ -234,6 +283,9 @@ export function useCanvasAiAssistant({
       updateSession(sessionKey, (prev) =>
         startChatSessionStream(prev, {
           userMessage,
+          ...(submittedReferences.length > 0
+            ? { references: submittedReferences }
+            : {}),
           baselineConvexCount,
         }),
       );
@@ -287,6 +339,9 @@ export function useCanvasAiAssistant({
         chatId: targetChatId,
         role: "user",
         content: userMessage,
+        ...(submittedReferences.length > 0
+          ? { references: submittedReferences }
+          : {}),
       })
         .then(() => {
           updateSession(sessionKey, (prev) => ({
@@ -304,18 +359,21 @@ export function useCanvasAiAssistant({
       let didPersistAssistant = false;
 
       try {
-        const canvasStateContext = serializeBackendCanvasForAI(
-          backendNodes as Array<{
-            id: string;
-            type: string;
-            data?: SerializedNodeData;
-          }>,
-          backendEdges,
-          {
-            endpoints: backendEndpoints as SerializedEndpoint[],
-            events: backendEvents as SerializedEvent[],
-          },
-        );
+        const canvasStateContext =
+          submittedReferences.length > 0
+            ? undefined
+            : serializeBackendCanvasForAI(
+                backendNodes as Array<{
+                  id: string;
+                  type: string;
+                  data?: SerializedNodeData;
+                }>,
+                backendEdges,
+                {
+                  endpoints: backendEndpoints as SerializedEndpoint[],
+                  events: backendEvents as SerializedEvent[],
+                },
+              );
 
         const viewportCenter = reactFlow.screenToFlowPosition({
           x: window.innerWidth / 2,
@@ -352,6 +410,23 @@ export function useCanvasAiAssistant({
 
         if (!isActiveRequest()) return;
 
+        const requestPayload: CanvasAiRequestPayload = {
+          projectId,
+          chatId: targetChatId,
+          phase: activePhase,
+          planMode: submitOptions?.forcePlanMode
+            ? true
+            : modelState.planModeEnabled,
+          ...(canvasStateContext !== undefined ? { canvasStateContext } : {}),
+          ...(submittedReferences.length > 0
+            ? { references: submittedReferences }
+            : {}),
+          ...(isDirectSidecar && convexUrl ? { convexUrl } : {}),
+          token,
+          viewportCenter,
+          ...(llmConfig ? { llmConfig } : {}),
+        };
+
         const res = await fetch(fetchUrl, {
           method: "POST",
           headers: {
@@ -361,19 +436,7 @@ export function useCanvasAiAssistant({
               : {}),
           },
           signal: abortController.signal,
-          body: JSON.stringify({
-            projectId,
-            chatId: targetChatId,
-            phase: activePhase,
-            planMode: submitOptions?.forcePlanMode
-              ? true
-              : modelState.planModeEnabled,
-            canvasStateContext,
-            ...(isDirectSidecar && convexUrl ? { convexUrl } : {}),
-            token,
-            viewportCenter,
-            ...(llmConfig ? { llmConfig } : {}),
-          }),
+          body: JSON.stringify(requestPayload),
         });
 
         if (!res.ok) {
@@ -681,12 +744,14 @@ export function useCanvasAiAssistant({
       router,
       pathname,
       setInputForSession,
+      setReferencesForSession,
       updateSession,
       migrateSessionKey,
     ],
   );
 
   const input = inputBySession[currentSessionKey] ?? "";
+  const selectedReferences = referencesBySession[currentSessionKey] ?? [];
   const activeSession = sessionsByKey[currentSessionKey];
   const isLoading = activeSession?.isLoading ?? false;
   const streamingStatus = activeSession?.streamingStatus ?? "";
@@ -709,6 +774,8 @@ export function useCanvasAiAssistant({
   return {
     input,
     setInput,
+    selectedReferences,
+    setSelectedReferences,
     isLoading,
     streamingStatus,
     streamingChatIds,

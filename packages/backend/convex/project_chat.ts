@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { assertActiveSubscriptionForProject } from "./auth_guards";
+import { canvasContextReferenceValidator } from "./schema/canvasValidators";
 
 export const getChats = query({
   args: { projectId: v.id("projects") },
@@ -44,6 +45,7 @@ export const addMessage = mutation({
     chatId: v.id("project_chats"),
     role: v.union(v.literal("user"), v.literal("assistant")),
     content: v.string(),
+    references: v.optional(v.array(canvasContextReferenceValidator)),
   },
   handler: async (ctx, args) => {
     const chat = await ctx.db.get(args.chatId);
@@ -54,6 +56,9 @@ export const addMessage = mutation({
       chatId: args.chatId,
       role: args.role,
       content: args.content,
+      ...(args.references && args.references.length > 0
+        ? { references: args.references }
+        : {}),
       createdAt: Date.now(),
     });
   },

@@ -78,6 +78,9 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
           id: m._id,
           role: m.role as "user" | "assistant",
           content: m.content,
+          ...(m.references && m.references.length > 0
+            ? { references: m.references }
+            : {}),
           ...(existing?.reasoning ? { reasoning: existing.reasoning } : {}),
           timestamp: new Date(m.createdAt || m._creationTime),
         };

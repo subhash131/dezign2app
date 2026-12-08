@@ -19,6 +19,7 @@ const nextConfig = {
   transpilePackages: [
     "@workspace/ui",
     "@workspace/canvas",
+    "@workspace/types",
     "@wterm/dom",
     "@wterm/react",
   ],

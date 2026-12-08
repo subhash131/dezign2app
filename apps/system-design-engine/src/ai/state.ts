@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MessagesAnnotation, Annotation } from "@langchain/langgraph";
+import type { CanvasContextReference } from "@workspace/types";
 
 export const GraphAnnotation = Annotation.Root({
   ...MessagesAnnotation.spec,
@@ -9,6 +10,10 @@ export const GraphAnnotation = Annotation.Root({
   viewportCenter: Annotation<{ x: number; y: number }>(),
   intent: Annotation<string>(),
   canvasStateContext: Annotation<string>(),
+  referencedEntities: Annotation<CanvasContextReference[]>({
+    reducer: (_, y) => y,
+    default: () => [],
+  }),
   phase: Annotation<number>({
     reducer: (_, y) => y,
     default: () => 1,

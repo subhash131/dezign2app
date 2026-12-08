@@ -85,6 +85,8 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
   const {
     input,
     setInput,
+    selectedReferences,
+    setSelectedReferences,
     isLoading,
     streamingStatus,
     streamingChatIds,
@@ -284,6 +286,8 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             setMessages={setMessages}
             input={input}
             setInput={setInput}
+            selectedReferences={selectedReferences}
+            onChangeReferences={setSelectedReferences}
             isLoading={isLoading}
             isSavingSpecs={isSavingSpecs}
             streamingStatus={streamingStatus}

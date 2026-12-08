@@ -31,6 +31,7 @@ export function createChatNode(llm: SupportedChatModel) {
       buildChatAssistantPrompt(state.canvasStateContext, state.requirements, {
         askBeforeSpecOrPlanEdit: state.askBeforeSpecOrPlanEdit,
         plan: state.implementationPlan,
+        referencedEntities: state.referencedEntities,
       }),
     );
     const recentHistory = sanitizeMessages(state.messages).slice(-8);
