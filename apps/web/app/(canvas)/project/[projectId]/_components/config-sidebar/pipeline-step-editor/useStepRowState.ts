@@ -20,8 +20,7 @@ import {
 } from "./utils";
 import { toVarName, toPascalCase, parseSchemaJson } from "@/lib/compiler/utils";
 import {
-  getEmailSendStepValidationIssues,
-  getPaymentsOperationStepValidationIssues,
+  getStepValidationIssues,
   isStepInputUnconfigured,
 } from "@/lib/utils/pipelineValidation";
 import {
@@ -1037,12 +1036,7 @@ export function useStepRowState({
   const targetForValidation = endpoint || consumedEvent;
   const validationIssues = useMemo(() => {
     if (step.enabled === false) return [];
-    const issues =
-      step.type === "email_send"
-        ? getEmailSendStepValidationIssues(step, allNodes, targetForValidation)
-        : step.type === "payments_operation"
-          ? getPaymentsOperationStepValidationIssues(step, allNodes)
-          : [];
+    const issues = getStepValidationIssues(step, allNodes, targetForValidation);
     const priorStepIds = new Set(priorSteps.map((s) => s.id).filter(Boolean));
     for (const b of step.inputBindings || []) {
       if (

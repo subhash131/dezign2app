@@ -27,7 +27,10 @@ import {
   CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
 } from "@workspace/canvas/constants";
-import { isEndpointPipelineUnconfigured } from "@/lib/utils/pipelineValidation";
+import {
+  getEndpointPipelineValidationIssues,
+  isEndpointPipelineUnconfigured,
+} from "@/lib/utils/pipelineValidation";
 import {
   formatEndpointRoute,
   sanitizeEndpointRoute,
@@ -82,6 +85,18 @@ export const EndpointRow = ({
     () => isEndpointPipelineUnconfigured(item, nodeId, allNodes, allEdges),
     [item, nodeId, allNodes, allEdges],
   );
+
+  const validationIssues = React.useMemo(
+    () =>
+      isUnconfigured
+        ? getEndpointPipelineValidationIssues(item, nodeId, allNodes, allEdges)
+        : [],
+    [isUnconfigured, item, nodeId, allNodes, allEdges],
+  );
+  const errorTooltip =
+    validationIssues.length > 0
+      ? validationIssues.join("\n")
+      : "Pipeline input variables not configured!";
 
   const isEndpointEmpty = () => {
     const currentName = isEditing ? editingName : item.name || "";
@@ -297,7 +312,7 @@ export const EndpointRow = ({
                 {isUnconfigured && (
                   <span
                     className="w-1.5 h-1.5 rounded-full bg-destructive animate-pulse shrink-0"
-                    title="Pipeline input variables not configured!"
+                    title={errorTooltip}
                   />
                 )}
               </div>

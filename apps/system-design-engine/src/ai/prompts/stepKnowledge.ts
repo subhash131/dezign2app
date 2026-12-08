@@ -8,7 +8,7 @@
 export const BACKEND_PIPELINE_STEP_KNOWLEDGE = `BACKEND \`ServiceNode\` \`pipelineSteps[]\` GUIDE (when & how to use each step — NEVER emit \`custom_code\`):
 - **Auth & Variables**:
   - \`auth_verify\`: Place FIRST on any protected endpoint (\`requireAuth: true\`) or role/org-gated route. Populates \`authUser\` (\`id\`, \`userId\`, \`email\`, \`role\`, \`activeOrganizationId\`, \`orgRole\`).
-  - \`variable\`: Declare/initialize or mutate a local variable (\`variableOperation: "declare" | "mutate"\`, \`outputVariable\`) for intermediate totals, flags, or counters.
+  - \`variable\`: Declare/initialize or assign a local variable (\`variableOperation: "declare" | "assign"\`, \`outputVariable\`) for intermediate totals, flags, or counters.
 - **Data, Cache, Storage & Transform**:
   - \`redis_operation\`: Use BEFORE \`db_operation\` for cache-aside reads, rate limits, or session/ephemeral lookups (\`tableNodeId\`, \`databaseId\`, \`outputVariable\`).
   - \`db_operation\`: Read/write PostgreSQL entities (\`tableNodeId\` = SchemaView \`entity\` ID, \`operationId\` = e.g. \`createOrder\`, \`findOrderById\`, \`findAllOrders\`, \`updateOrder\`, \`deleteOrder\`, plus \`inputBindings[]\` for every required column/PK).
@@ -20,10 +20,10 @@ export const BACKEND_PIPELINE_STEP_KNOWLEDGE = `BACKEND \`ServiceNode\` \`pipeli
   - \`kafka_publish\`: Publish async domain events to Kafka/queues/streams AFTER primary DB writes (\`brokerNodeId\`, \`messagingResourceId\`, \`inputBindings[]\`).
   - \`service_call\`: Internal RPC/HTTP call to another backend \`ServiceNode\` endpoint (\`databaseId\` = target service ID, \`tableNodeId\` = target endpoint ID, \`inputBindings[]\`).
   - \`external_call\`: Call a third-party \`External API\` node (\`externalNodeId\`, \`externalEndpointId\`, \`inputBindings[]\`).
-  - \`langgraph_invoke\`: Invoke or fetch history from a \`LangGraph\` AI agent node (\`langgraphTargetNodeId\`, \`langGraphAction: "invoke" | "history"\`, \`langGraphThreadIdSource\`, \`langGraphMessagesConfig\`, \`langGraphStateMapping\`, streaming flags).
+  - \`langgraph_invoke\`: Invoke or fetch history from a \`LangGraph\` AI agent node (\`langGraphTargetNodeId\`, \`langGraphAction: "invoke" | "history"\`, \`langGraphThreadIdSource\`, \`langGraphMessagesConfig\`, \`langGraphStateMapping\`, streaming flags).
 - **Control Flow & Responses**:
   - \`condition\` + \`early_return\`: Guard invalid state, missing records (404), or ownership/permission checks (403) inside \`thenSteps\`/\`elseSteps\` using \`early_return\` with \`statusCode\`.
-  - \`switch\` / \`loop\` / \`try_catch\` / \`parallel\`: Multi-branch routing, iterating collections (\`loopCollectionSource\`, \`loopItemVar\`), error recovery (\`trySteps\`/\`catchSteps\`), or concurrent independent calls (\`parallelBranches\`).
+  - \`switch\` / \`loop\` / \`try_catch\` / \`parallel\`: Multi-branch routing, iterating collections (\`loopSource\`, \`iteratorVariable\`), error recovery (\`trySteps\`/\`catchSteps\`), or concurrent independent calls (\`parallelBranches\`).
   - \`push_to_client\`: Push realtime updates over \`WEBSOCKET\` or \`SSE\` (\`clientDeliveryProtocol\`, \`clientDeliveryEventName\`, \`inputBindings[]\`).
   - \`return_response\`: Place LAST on normal execution paths with \`statusCode\` (200/201) and \`inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "<priorStepId>" } }]\`.`;
 

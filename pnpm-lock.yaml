@@ -163,6 +163,9 @@ importers:
       '@workspace/canvas':
         specifier: workspace:*
         version: link:../../packages/canvas
+      '@workspace/logger':
+        specifier: workspace:*
+        version: link:../../packages/logger
       '@workspace/types':
         specifier: workspace:*
         version: link:../../packages/types

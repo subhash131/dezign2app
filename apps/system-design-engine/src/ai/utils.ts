@@ -1,11 +1,15 @@
 import { ConvexHttpClient } from "convex/browser";
+import { logger } from "@workspace/logger";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
+  endpointSchema,
+  flattenAllPipelineSteps,
   getEmailTemplateOutHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
+  getStepValidationIssues,
   getWebPageActionInHandle,
   getWebPageActionOutHandle,
   type CanvasElements,
@@ -19,6 +23,10 @@ import {
   findUnmappedDbOperationArgs,
   getAvailableEntityDbOperations,
 } from "./tools/dbOperationBindings";
+import {
+  sanitizeEndpointDataForConvex,
+  stripLegacyUnsupportedConvexFields,
+} from "./tools/pipeline-steps/inputNormalization";
 import { GraphAnnotation } from "./state";
 
 let fractionalSeq = 0;
@@ -90,6 +98,78 @@ export function formatSnapshotCanvasState(
   });
 }
 
+function logConvexMutationBody(op: string, body: Record<string, unknown>): void {
+  try {
+    logger.info(`[convex:${op}] body=${JSON.stringify(body)}`);
+  } catch {
+    logger.info(`[convex:${op}] body=<unserializable>`);
+  }
+}
+
+function isOpaqueConvexServerError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /Server Error/i.test(msg);
+}
+
+export function formatConvexMutationError(
+  op: string,
+  err: unknown,
+  context: Record<string, unknown>,
+  diagnosticDetail?: string,
+): Error {
+  const rawMsg = err instanceof Error ? err.message : String(err);
+  const errData =
+    err && typeof err === "object" && "data" in err
+      ? (err as { data?: unknown }).data
+      : undefined;
+
+  let dataSummary = "";
+  if (typeof errData === "string" && errData.trim()) {
+    dataSummary = errData.trim();
+  } else if (errData && typeof errData === "object") {
+    const rec = errData as Record<string, unknown>;
+    const code = typeof rec.code === "string" ? rec.code : "";
+    const message = typeof rec.message === "string" ? rec.message : "";
+    dataSummary = [code, message].filter(Boolean).join(": ") || JSON.stringify(rec);
+  }
+
+  const ctxLabel = Object.entries(context)
+    .filter(([, v]) => v !== undefined && v !== "")
+    .map(([k, v]) => `${k}=${String(v)}`)
+    .join(", ");
+
+  const parts = [`Convex ${op} failed${ctxLabel ? ` (${ctxLabel})` : ""}:`];
+  if (dataSummary) {
+    parts.push(dataSummary);
+  } else {
+    parts.push(rawMsg.replace(/\s+/g, " ").trim());
+  }
+  if (diagnosticDetail) {
+    parts.push(diagnosticDetail);
+  } else if (isOpaqueConvexServerError(err) && !dataSummary) {
+    parts.push(
+      "(Convex backend rejected the mutation payload or threw an internal error; check argument validator fields and backend logs for this Request ID)",
+    );
+  }
+
+  const formatted = new Error(parts.join(" "));
+  logger.error(`[convex:${op}] ${formatted.message}`);
+  return formatted;
+}
+
+async function runConvexMutation(
+  op: string,
+  fn: () => Promise<unknown>,
+  context: Record<string, unknown>,
+  buildDiagnostic?: () => string | undefined,
+) {
+  try {
+    return await fn();
+  } catch (err) {
+    throw formatConvexMutationError(op, err, context, buildDiagnostic?.());
+  }
+}
+
 export async function convexUpsertNode(
   convex: ConvexHttpClient,
   projectId: string,
@@ -99,7 +179,7 @@ export async function convexUpsertNode(
   data: Record<string, unknown>,
   fractionalIndex?: string,
 ) {
-  await convex.mutation(api.canvas.upsertBackendNode, {
+  const body = {
     projectId: projectId as Id<"projects">,
     nodeId,
     type,
@@ -107,7 +187,13 @@ export async function convexUpsertNode(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     data: data as any,
     fractionalIndex: fractionalIndex || nextFractionalIndex(),
-  });
+  };
+  logConvexMutationBody("upsertBackendNode", body);
+  await runConvexMutation(
+    "upsertBackendNode",
+    () => convex.mutation(api.canvas.upsertBackendNode, body),
+    { nodeId, type },
+  );
 }
 
 export async function convexPatchNodeData(
@@ -116,12 +202,18 @@ export async function convexPatchNodeData(
   nodeId: string,
   dataPatch: Record<string, unknown>,
 ) {
-  await convex.mutation(api.canvas.patchNodeData, {
+  const body = {
     projectId: projectId as Id<"projects">,
     nodeId,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     patch: dataPatch as any,
-  });
+  };
+  logConvexMutationBody("patchNodeData", body);
+  await runConvexMutation(
+    "patchNodeData",
+    () => convex.mutation(api.canvas.patchNodeData, body),
+    { nodeId, patchKeys: Object.keys(dataPatch).join(",") },
+  );
 }
 
 export async function convexRemoveNode(
@@ -129,10 +221,15 @@ export async function convexRemoveNode(
   projectId: string,
   nodeId: string,
 ) {
-  await convex.mutation(api.canvas.removeBackendNode, {
-    projectId: projectId as Id<"projects">,
-    nodeId,
-  });
+  await runConvexMutation(
+    "removeBackendNode",
+    () =>
+      convex.mutation(api.canvas.removeBackendNode, {
+        projectId: projectId as Id<"projects">,
+        nodeId,
+      }),
+    { nodeId },
+  );
 }
 
 export async function convexUpsertEdge(
@@ -154,7 +251,7 @@ export async function convexUpsertEdge(
     edge.label && (!edge.data || edge.data.label === undefined)
       ? { ...(edge.data || {}), label: edge.label }
       : edge.data;
-  await convex.mutation(api.canvas.upsertBackendEdge, {
+  const body = {
     projectId: projectId as Id<"projects">,
     edgeId: edge.edgeId,
     source: edge.source,
@@ -165,7 +262,13 @@ export async function convexUpsertEdge(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     data: mergedData as any,
     fractionalIndex: edge.fractionalIndex || nextFractionalIndex(),
-  });
+  };
+  logConvexMutationBody("upsertBackendEdge", body);
+  await runConvexMutation(
+    "upsertBackendEdge",
+    () => convex.mutation(api.canvas.upsertBackendEdge, body),
+    { edgeId: edge.edgeId, source: edge.source, target: edge.target, type: edge.type },
+  );
 }
 
 export async function convexRemoveEdge(
@@ -173,10 +276,25 @@ export async function convexRemoveEdge(
   projectId: string,
   edgeId: string,
 ) {
-  await convex.mutation(api.canvas.removeBackendEdge, {
-    projectId: projectId as Id<"projects">,
-    edgeId,
-  });
+  await runConvexMutation(
+    "removeBackendEdge",
+    () =>
+      convex.mutation(api.canvas.removeBackendEdge, {
+        projectId: projectId as Id<"projects">,
+        edgeId,
+      }),
+    { edgeId },
+  );
+}
+
+function diagnoseEndpointSchemaIssues(data: Record<string, unknown>): string | undefined {
+  const parsed = endpointSchema.safeParse(data);
+  if (parsed.success) return undefined;
+  const issues = parsed.error.issues
+    .slice(0, 4)
+    .map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`)
+    .join("; ");
+  return issues ? `Schema validation mismatch -> ${issues}` : undefined;
 }
 
 export async function convexUpsertEndpoint(
@@ -186,13 +304,56 @@ export async function convexUpsertEndpoint(
   endpointId: string,
   data: Record<string, unknown>,
 ) {
-  await convex.mutation(api.canvas.upsertBackendEndpoint, {
+  const sanitizedData = sanitizeEndpointDataForConvex(data);
+  const body = {
     projectId: projectId as Id<"projects">,
     nodeId,
     endpointId,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    data: data as any,
-  });
+    data: sanitizedData as any,
+  };
+  logConvexMutationBody("upsertBackendEndpoint", body);
+  try {
+    await convex.mutation(api.canvas.upsertBackendEndpoint, body);
+  } catch (err) {
+    if (isOpaqueConvexServerError(err)) {
+      const legacyCompatible = stripLegacyUnsupportedConvexFields(sanitizedData);
+      if (JSON.stringify(legacyCompatible) !== JSON.stringify(sanitizedData)) {
+        logger.warn(
+          `[convex:upsertBackendEndpoint] Retrying endpoint=${endpointId} without newer optional pipelineStep fields after opaque Convex Server Error`,
+        );
+        try {
+          await convex.mutation(api.canvas.upsertBackendEndpoint, {
+            ...body,
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            data: legacyCompatible as any,
+          });
+          return;
+        } catch (retryErr) {
+          throw formatConvexMutationError(
+            "upsertBackendEndpoint",
+            retryErr,
+            {
+              nodeId,
+              endpointId,
+              route: `${String(sanitizedData.type || "")} ${String(sanitizedData.name || "")}`.trim(),
+            },
+            diagnoseEndpointSchemaIssues(sanitizedData),
+          );
+        }
+      }
+    }
+    throw formatConvexMutationError(
+      "upsertBackendEndpoint",
+      err,
+      {
+        nodeId,
+        endpointId,
+        route: `${String(sanitizedData.type || "")} ${String(sanitizedData.name || "")}`.trim(),
+      },
+      diagnoseEndpointSchemaIssues(sanitizedData),
+    );
+  }
 }
 
 export async function convexUpsertEvent(
@@ -203,14 +364,20 @@ export async function convexUpsertEvent(
   variant: "publish" | "consume",
   data: Record<string, unknown>,
 ) {
-  await convex.mutation(api.canvas.upsertBackendEvent, {
+  const body = {
     projectId: projectId as Id<"projects">,
     nodeId,
     eventId,
     variant,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     data: data as any,
-  });
+  };
+  logConvexMutationBody("upsertBackendEvent", body);
+  await runConvexMutation(
+    "upsertBackendEvent",
+    () => convex.mutation(api.canvas.upsertBackendEvent, body),
+    { nodeId, eventId, variant },
+  );
 }
 
 export interface ToolCallLogArgs {
@@ -224,6 +391,8 @@ export interface ToolCallLogArgs {
   route?: string;
   method?: string;
   name?: string;
+  actionName?: string;
+  buttonLabel?: string;
   edgeId?: string;
   nodeId?: string;
   endpointId?: string;
@@ -259,8 +428,8 @@ export function formatToolCallLog(
     case "upsert_database_and_entity": {
       const entityNames = Array.isArray(safeArgs.entities)
         ? safeArgs.entities
-            .map((e) => e?.label || e?.tableName)
-            .filter((v): v is string => Boolean(v))
+          .map((e) => e?.label || e?.tableName)
+          .filter((v): v is string => Boolean(v))
         : [];
       const dbTarget =
         safeArgs.databaseLabel ||
@@ -298,6 +467,8 @@ export function formatToolCallLog(
       return `WebApp Zone: ${safeArgs.name || safeArgs.zoneId || safeArgs.label || "Zone"}`;
     case "upsert_web_page":
       return `WebPage: ${safeArgs.label || "Page"}${safeArgs.route ? ` (${safeArgs.route})` : ""}`;
+    case "add_web_page_action":
+      return `Page Action: ${safeArgs.buttonLabel || safeArgs.actionName || safeArgs.name || "Action"}`;
     case "upsert_web_page_section":
       return `Page Section: ${safeArgs.name || safeArgs.label || "Section"}`;
     case "configure_auth":
@@ -325,6 +496,13 @@ export function formatToolCallLog(
         "Endpoint";
       return `Endpoint: ${endpointLabel}`;
     }
+    case "upsert_endpoint_pipeline_steps": {
+      const endpointLabel =
+        [safeArgs.method, safeArgs.route].filter(Boolean).join(" ") ||
+        safeArgs.endpointId ||
+        "Endpoint";
+      return `Pipeline Steps: ${endpointLabel}`;
+    }
     case "upsert_transformer":
       return `Transformer: ${safeArgs.functionName || safeArgs.label || "Transformer"}`;
     case "upsert_types_node":
@@ -340,9 +518,9 @@ export function formatToolCallLog(
     case "upsert_kafka_and_events": {
       const topicNames = Array.isArray(safeArgs.topics)
         ? safeArgs.topics
-            .map((t) => t?.name)
-            .filter((v): v is string => Boolean(v))
-            .join(", ")
+          .map((t) => t?.name)
+          .filter((v): v is string => Boolean(v))
+          .join(", ")
         : "";
       return `Kafka / Events: ${safeArgs.label || topicNames || "Kafka"}`;
     }
@@ -458,6 +636,7 @@ export function formatCanvasState(
   }
 
   const lines: string[] = [];
+  const detectedErrors: string[] = [];
   const rawNodes = elements.nodes;
   const rawEdges = elements.edges || [];
   const endpoints = elements.endpoints || [];
@@ -648,9 +827,15 @@ export function formatCanvasState(
       lines.push(
         `  hookName=${data.hookName ?? ""}, scope=${data.scope ?? "global"}, hookRef=${data.hookRef ?? ""}; handles=\`hook-in\`, \`hook-out\``,
       );
-    } else if (type === "service") {
+    } else if (type === "service" || type === "serverless" || type === "api_gateway") {
+      const roleLabel =
+        type === "serverless"
+          ? "ServerlessNode"
+          : type === "api_gateway"
+            ? "APIGatewayNode"
+            : "ServiceNode - Backend API";
       lines.push(
-        `  [ServiceNode - Backend API] port=${data.port ?? ""}, tech=${data.techStack ?? "express"}${data.techVersion ? `@${data.techVersion}` : ""}; target=\`types-in\``,
+        `  [${roleLabel}] port=${data.port ?? ""}, tech=${data.techStack ?? "express"}${data.techVersion ? `@${data.techVersion}` : ""}; target=\`types-in\``,
       );
       const nodeEps = endpoints.filter((e) => e.nodeId === nid);
       if (nodeEps.length > 0) {
@@ -660,26 +845,88 @@ export function formatCanvasState(
           position: n.position,
           data: n.data || {},
         }));
+        const readFieldNames = (arr: unknown): string[] =>
+          Array.isArray(arr)
+            ? arr
+                .map((item) =>
+                  item && typeof item === "object" && "name" in item
+                    ? String((item as { name?: unknown }).name || "").trim()
+                    : "",
+                )
+                .filter(Boolean)
+            : [];
         lines.push(
           `  endpoints: ${nodeEps
             .map((ep) => {
               const steps = Array.isArray(ep.pipelineSteps)
                 ? (ep.pipelineSteps as PipelineStepLike[])
                 : [];
-              const unmapped = steps
+              const allSteps = flattenAllPipelineSteps(steps);
+              const unmapped = allSteps
                 .filter((s) => s.enabled !== false && s.type === "db_operation")
                 .map((s) => {
                   const missing = findUnmappedDbOperationArgs(s, formatNodes);
-                  return missing.length > 0
-                    ? `${s.name}(missing=[${missing.join(",")}])`
-                    : null;
+                  if (missing.length > 0) {
+                    detectedErrors.push(
+                      `**${label}** (serviceNodeId=\`${nid}\`, endpointId=\`${ep.id}\`) \`${ep.type} ${ep.name}\` step "${s.name}": unmapped db_operation args [${missing.join(", ")}]`,
+                    );
+                    return `${s.name}(missing=[${missing.join(",")}])`;
+                  }
+                  return null;
                 })
                 .filter((v): v is string => Boolean(v));
+              const stepErrors = allSteps
+                .filter((s) => s.enabled !== false)
+                .map((s) => {
+                  const issues = getStepValidationIssues(s, formatNodes, ep);
+                  if (issues.length > 0) {
+                    detectedErrors.push(
+                      `**${label}** (serviceNodeId=\`${nid}\`, endpointId=\`${ep.id}\`) \`${ep.type} ${ep.name}\` step "${s.name || s.type}": ${issues.join(" | ")}`,
+                    );
+                    return `${s.name || s.type}(${issues.join(" | ")})`;
+                  }
+                  return null;
+                })
+                .filter((v): v is string => Boolean(v));
+              const pathNames = readFieldNames(ep.pathParams);
+              const queryNames = readFieldNames(ep.queryParams);
+              const headerNames = readFieldNames(ep.headers);
+              const reqBody = ep.requestBody as { fields?: unknown } | undefined;
+              const bodyNames = readFieldNames(reqBody?.fields);
+              const contractParts = [
+                pathNames.length > 0 ? `params=[${pathNames.join(",")}]` : "",
+                queryNames.length > 0 ? `query=[${queryNames.join(",")}]` : "",
+                headerNames.length > 0 ? `headers=[${headerNames.join(",")}]` : "",
+                bodyNames.length > 0 ? `body=[${bodyNames.join(",")}]` : "",
+              ].filter(Boolean);
+              const contractSuffix =
+                contractParts.length > 0 ? `, ${contractParts.join(", ")}` : "";
               const unmappedSuffix =
                 unmapped.length > 0
                   ? `, unmappedDbSteps=[${unmapped.join("; ")}]`
                   : "";
-              return `${ep.type} ${ep.name}(id="${ep.id}", in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${steps.length}${unmappedSuffix})`;
+              const stepErrorsSuffix =
+                stepErrors.length > 0
+                  ? `, stepErrors=[${stepErrors.join("; ")}]`
+                  : "";
+              const pipelineSummary =
+                (stepErrors.length > 0 || unmapped.length > 0) && steps.length > 0
+                  ? `, pipeline=[${steps
+                      .map((s, idx) => {
+                        const outVar =
+                          typeof s.outputVariable === "string" && s.outputVariable.trim()
+                            ? `->${s.outputVariable.trim()}`
+                            : "";
+                        const tgt =
+                          s.type === "langgraph_invoke" &&
+                          typeof (s as Record<string, unknown>).langGraphTargetNodeId === "string"
+                            ? `(target=${String((s as Record<string, unknown>).langGraphTargetNodeId)})`
+                            : "";
+                        return `${idx + 1}:${s.type}:${s.name || s.type}${tgt}${outVar}`;
+                      })
+                      .join(", ")}]`
+                  : "";
+              return `${ep.type} ${ep.name}(id="${ep.id}", in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${steps.length}${contractSuffix}${pipelineSummary}${unmappedSuffix}${stepErrorsSuffix})`;
             })
             .join("; ")}`,
         );
@@ -700,12 +947,12 @@ export function formatCanvasState(
       const typesList =
         (data.types as
           | Array<{
-              id: string;
-              name: string;
-              kind?: string;
-              fields?: Array<{ name: string; type?: string }>;
-              enumValues?: string[];
-            }>
+            id: string;
+            name: string;
+            kind?: string;
+            fields?: Array<{ name: string; type?: string }>;
+            enumValues?: string[];
+          }>
           | undefined) || [];
       lines.push(
         `  scope=${data.scope ?? "global"}, types=[${typesList
@@ -730,13 +977,13 @@ export function formatCanvasState(
       const cols =
         (data.columns as
           | Array<{
-              name: string;
-              type: string;
-              isPrimaryKey?: boolean;
-              isUnique?: boolean;
-              isForeignKey?: boolean;
-              references?: { table?: string; column?: string };
-            }>
+            name: string;
+            type: string;
+            isPrimaryKey?: boolean;
+            isUnique?: boolean;
+            isForeignKey?: boolean;
+            references?: { table?: string; column?: string };
+          }>
           | undefined) || [];
       const idxs =
         (data.indexes as
@@ -764,20 +1011,20 @@ export function formatCanvasState(
       const ops =
         type === "entity"
           ? getAvailableEntityDbOperations({
-              id: nid,
-              type,
-              position: rawNode.position || { x: 0, y: 0 },
-              data,
-            })
+            id: nid,
+            type,
+            position: rawNode.position || { x: 0, y: 0 },
+            data,
+          })
           : [];
       const opsStr =
         ops.length > 0
           ? `, ops=[${ops
-              .map(
-                (o) =>
-                  `${o.name}(${o.args.map((a) => `${a.name}${a.required ? "" : "?"}`).join(",")})`,
-              )
-              .join(", ")}]`
+            .map(
+              (o) =>
+                `${o.name}(${o.args.map((a) => `${a.name}${a.required ? "" : "?"}`).join(",")})`,
+            )
+            .join(", ")}]`
           : "";
       lines.push(
         `  [SchemaView] dbId=${data.databaseId ?? "none"}, table=${data.tableName ?? label}, dbType=${data.dbType ?? "relational"}, cols=[${colStr}]${idxStr ? `, indexes=[${idxStr}]` : ", indexes=[]"}${opsStr}`,
@@ -788,11 +1035,11 @@ export function formatCanvasState(
       );
       const refOps = targetEntity
         ? getAvailableEntityDbOperations({
-            id: targetEntity.nodeId || targetEntity.id || "unknown",
-            type: targetEntity.type,
-            position: targetEntity.position || { x: 0, y: 0 },
-            data: targetEntity.data || {},
-          })
+          id: targetEntity.nodeId || targetEntity.id || "unknown",
+          type: targetEntity.type,
+          position: targetEntity.position || { x: 0, y: 0 },
+          data: targetEntity.data || {},
+        })
         : [];
       const refOpsStr =
         refOps.length > 0
@@ -823,7 +1070,7 @@ export function formatCanvasState(
       const steps = (data.graphSteps as Array<{ id: string; name: string; type: string }> | undefined) || [];
       const graphEdges = (data.graphEdges as Array<{ source: string; targets?: Array<{ id: string; kind: string }> }> | undefined) || [];
       const stateChs = (data.stateChannels as Array<{ key: string; type: string }> | undefined) || [];
-      const inChs = (data.inputChannels as Array<{ key: string; type?: string }> | undefined) || [];
+      const inChs = (data.inputChannels as Array<{ key: string; type?: string; required?: boolean }> | undefined) || [];
       const outChs = (data.outputChannels as Array<{ id: string; name: string }> | undefined) || [];
       const toolDefs = (data.toolDefinitions as Array<{ name?: string; id?: string }> | undefined) || [];
       const mwDefs = (data.middlewareDefinitions as Array<{ name?: string; type?: string }> | undefined) || [];
@@ -832,7 +1079,7 @@ export function formatCanvasState(
         .map((e) => `${e.source}->${(e.targets || []).map((t) => t.id).join("|")}`)
         .join(", ");
       lines.push(
-        `  checkpointer=${memCfg?.enabled === false ? "none" : memCfg?.checkpointer || "postgres"}, stateChannels=[${stateChs.map((c) => `${c.key}:${c.type}`).join(", ")}], inputChannels=[${inChs.map((c) => c.key).join(", ")}], steps=[${steps.map((s) => `${s.name}:${s.type}(${s.id})`).join(", ")}], graphEdges=[${edgeSummary}], tools=[${toolDefs.map((t) => t.name || t.id).join(", ")}], middleware=[${mwDefs.map((m) => m.name || m.type).join(", ")}], outputChannels=[${outChs.map((c) => `${c.name}(out="channel-out-${c.id}")`).join(", ")}]; source=\`langgraph-out\``,
+        `  checkpointer=${memCfg?.enabled === false ? "none" : memCfg?.checkpointer || "postgres"}, stateChannels=[${stateChs.map((c) => `${c.key}:${c.type}`).join(", ")}], inputChannels=[${inChs.map((c) => (c.required ? `${c.key}*` : c.key)).join(", ")}], steps=[${steps.map((s) => `${s.name}:${s.type}(${s.id})`).join(", ")}], graphEdges=[${edgeSummary}], tools=[${toolDefs.map((t) => t.name || t.id).join(", ")}], middleware=[${mwDefs.map((m) => m.name || m.type).join(", ")}], outputChannels=[${outChs.map((c) => `${c.name}(out="channel-out-${c.id}")`).join(", ")}]; source=\`langgraph-out\``,
       );
     }
   }
@@ -846,6 +1093,14 @@ export function formatCanvasState(
     const tgtLbl = resolveHandleLabel(tgtNode, e.targetHandle, graphElements) || e.targetHandle || "default";
     lines.push(
       `- [${eid}] \`${e.source}\` (${srcLbl}) --[\`${e.type || "connection"}\`]--> \`${e.target}\` (${tgtLbl})`,
+    );
+  }
+
+  if (detectedErrors.length > 0) {
+    lines.unshift(
+      `### DETECTED PIPELINE / STEP ERRORS (${detectedErrors.length})\n${detectedErrors
+        .map((err) => `- ${err}`)
+        .join("\n")}\n`,
     );
   }
 

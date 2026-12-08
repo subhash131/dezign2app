@@ -60,6 +60,13 @@ export interface SidebarState {
   toggleTerminal: () => void;
   setTerminalHeight: (height: number | ((prev: number) => number)) => void;
 
+  // LangGraph Tools Sidebar state
+  langGraphToolsOpen: boolean;
+  langGraphToolsWidth: number;
+  setLangGraphToolsOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
+  toggleLangGraphTools: () => void;
+  setLangGraphToolsWidth: (width: number | ((prev: number) => number)) => void;
+
   // LangGraph Inspector Sidebar state
   langGraphInspectorOpen: boolean;
   langGraphInspectorWidth: number;
@@ -187,6 +194,23 @@ export const useSidebarStore = create<SidebarState>()(
           state.topBannerHeight === height ? state : { topBannerHeight: height },
         ),
 
+      // LangGraph Tools Sidebar defaults
+      langGraphToolsOpen: true,
+      langGraphToolsWidth: 240,
+      setLangGraphToolsOpen: (open) =>
+        set((state) => ({
+          langGraphToolsOpen:
+            typeof open === "function" ? open(state.langGraphToolsOpen) : open,
+        })),
+      toggleLangGraphTools: () =>
+        set((state) => ({ langGraphToolsOpen: !state.langGraphToolsOpen })),
+      setLangGraphToolsWidth: (width) =>
+        set((state) => {
+          const val =
+            typeof width === "function" ? width(state.langGraphToolsWidth) : width;
+          return { langGraphToolsWidth: Math.max(170, Math.min(380, val)) };
+        }),
+
       // LangGraph Inspector Sidebar defaults
       langGraphInspectorOpen: false,
       langGraphInspectorWidth:
@@ -211,7 +235,26 @@ export const useSidebarStore = create<SidebarState>()(
     }),
     {
       name: "dezign2app_sidebar_layout_state_v1",
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => {
+        if (
+          typeof window !== "undefined" &&
+          window.localStorage &&
+          typeof window.localStorage.getItem === "function" &&
+          typeof window.localStorage.setItem === "function"
+        ) {
+          return window.localStorage;
+        }
+        const memoryStorage = new Map<string, string>();
+        return {
+          getItem: (name: string) => memoryStorage.get(name) ?? null,
+          setItem: (name: string, value: string) => {
+            memoryStorage.set(name, value);
+          },
+          removeItem: (name: string) => {
+            memoryStorage.delete(name);
+          },
+        };
+      }),
       partialize: (state) => ({
         paletteOpen: state.paletteOpen,
         paletteWidth: state.paletteWidth,
@@ -220,6 +263,8 @@ export const useSidebarStore = create<SidebarState>()(
         configSidebarWidth: state.configSidebarWidth,
         terminalOpen: state.terminalOpen,
         terminalHeight: state.terminalHeight,
+        langGraphToolsOpen: state.langGraphToolsOpen,
+        langGraphToolsWidth: state.langGraphToolsWidth,
         langGraphInspectorWidth: state.langGraphInspectorWidth,
       }),
     },

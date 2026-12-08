@@ -9,6 +9,7 @@
     ".": "./index.ts",
     "./utils": "./utils.ts",
     "./validators": "./validators.ts",
+    "./pipelineStepValidation": "./pipelineStepValidation.ts",
     "./constants": "./constants.ts",
     "./graph-rules": "./graph-rules.ts",
     "./types": "./types.ts",

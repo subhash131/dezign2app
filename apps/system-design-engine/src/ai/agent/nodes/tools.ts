@@ -1,12 +1,21 @@
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { ToolMessage } from "@langchain/core/messages";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
+import { logger } from "@workspace/logger";
 import { GraphAnnotation } from "../../state";
 import { allTools } from "../../tools";
 import { getMessageToolCalls } from "../utils";
 
-const UPSERT_SECTION_SCHEMA_HINT =
-  '\nExample valid actionSteps item: { "type": "api_call", "method": "GET", "route": "/health", "serviceNodeId": "<serviceId>", "endpointId": "<endpointId>" }. Valid step types: "api_call", "auth", "state_mutation", "navigation", "notification", "reset_form", "update_query_params", "transform", "browser_storage", "storage_put", "condition".';
+const SCHEMA_HINTS_BY_TOOL: Record<string, string> = {
+  upsert_web_page_section:
+    '\nFix the exact validation issue(s) listed above (✖ ... → at <field>). Example valid payload: { "webPageNodeId": "<pageId>", "name": "Check Health", "actions": [{ "name": "checkHealth", "event": "click", "actionSteps": [{ "type": "api_call", "method": "GET", "route": "/health", "serviceNodeId": "<serviceId>", "endpointId": "<endpointId>" }] }], "componentBindings": [{ "component": "button", "label": "Check Health", "actionName": "checkHealth" }] }.',
+  upsert_service_endpoint:
+    '\nFix the exact validation issue(s) listed above (✖ ... → at <field>). Every item in `pipelineSteps[]` MUST include `type` (one of: "auth_verify", "variable", "condition", "try_catch", "switch", "parallel", "loop", "early_return", "db_operation", "redis_operation", "storage_operation", "transform", "payments_operation", "email_send", "kafka_publish", "service_call", "external_call", "langgraph_invoke", "push_to_client", "return_response"). Example: { "serviceNodeId": "<serviceId>", "method": "POST", "route": "/conversations/ai", "pipelineSteps": [{ "name": "Invoke Agent", "type": "langgraph_invoke", "langGraphTargetNodeId": "<lgId>", "langGraphAction": "invoke", "outputVariable": "agentResult" }, { "name": "Return 200", "type": "return_response", "statusCode": 200, "inputBindings": [{ "argName": "body", "source": { "kind": "step_output", "stepId": "agentResult" } }] }] }.',
+  upsert_endpoint_pipeline_steps:
+    '\nFix the exact validation issue(s) listed above (✖ ... → at <field>). Provide `serviceNodeId`, `endpointId` (or `method` + `route`), and `pipelineSteps[]` where every step has `type` and `name`.',
+  upsert_langgraph_agent:
+    '\nFix the exact validation issue(s) listed above (✖ ... → at <field>). Include `label` (string, e.g. "AI Consultant Agent") and optional `provider`, `model`, `checkpointer`, `stateChannels`, `graphSteps`, `graphEdges`.',
+};
 
 export function createToolExecutorNode() {
   const toolNode = new ToolNode(allTools);
@@ -22,6 +31,9 @@ export function createToolExecutorNode() {
     }
 
     const numCalls = toolCalls.length;
+    logger.info(
+      `[customToolNode] Executing ${numCalls} tool call(s): ${toolCalls.map((c) => `${c.name}(keys=[${Object.keys(c.args || {}).join(",")}])`).join("; ")}`,
+    );
     const result = (await toolNode.invoke(
       { messages: [lastMessage] },
       {
@@ -35,14 +47,25 @@ export function createToolExecutorNode() {
 
     const messages = Array.isArray(result?.messages)
       ? result.messages.map((msg) => {
+          if (msg instanceof ToolMessage) {
+            const contentPreview =
+              typeof msg.content === "string"
+                ? msg.content.replace(/\s+/g, " ").slice(0, 240)
+                : "";
+            const logFn = msg.status === "error" ? logger.error : logger.info;
+            logFn(
+              `[customToolNode] Result name=${msg.name} status=${msg.status ?? "success"} preview="${contentPreview}"`,
+            );
+          }
+          const schemaHint = msg instanceof ToolMessage && msg.name ? SCHEMA_HINTS_BY_TOOL[msg.name] : undefined;
           if (
             msg instanceof ToolMessage &&
-            msg.name === "upsert_web_page_section" &&
+            schemaHint &&
             typeof msg.content === "string" &&
             msg.content.includes("Received tool input did not match expected schema")
           ) {
             return new ToolMessage({
-              content: `${msg.content}${UPSERT_SECTION_SCHEMA_HINT}`,
+              content: `${msg.content}${schemaHint}`,
               tool_call_id: msg.tool_call_id,
               name: msg.name,
               status: msg.status,

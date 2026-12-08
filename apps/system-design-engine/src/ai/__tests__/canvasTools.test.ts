@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getFunctionName } from "convex/server";
 import {
@@ -16,6 +17,7 @@ import {
   WEB_PAGE_IN_HANDLE,
   AUTH_OUT_HANDLE,
 } from "@workspace/canvas";
+import { sectionComponentBindingSchema } from "@workspace/canvas/schemas";
 
 // In-memory Convex canvas store for integration testing AI tools end-to-end
 const mockStore = {
@@ -117,6 +119,7 @@ vi.mock("convex/browser", () => {
 import { formatCanvasState, formatToolCallLog } from "../utils";
 import { auditCanvasInvariants } from "../agent/nodes/audit";
 import {
+  addWebPageActionTool,
   allTools,
   configureAuthTool,
   connectGraphNodesTool,
@@ -131,6 +134,7 @@ import {
   upsertDatabaseAndEntityTool,
   upsertDbRefTool,
   upsertEmailNodeTool,
+  upsertEndpointPipelineStepsTool,
   upsertKafkaAndEventsTool,
   upsertLangGraphAgentTool,
   upsertLangGraphStudioGraphTool,
@@ -2964,5 +2968,449 @@ describe("system-design-engine modern canvas AI tools", () => {
         e.targetHandle === `endpoint-in-${endpointId}`,
     );
     expect(wiredEdge).toBeDefined();
+  });
+
+  it("handles null optional fields, label aliases, camelCase step types, object defaultValues, and UI component aliases in upsert_web_page_section", async () => {
+    const appRes = z
+      .object({
+        pages: z.array(z.object({ nodeId: z.string(), route: z.string().optional() })),
+      })
+      .parse(
+        await designWebAppAndPagesTool
+          .invoke(
+            {
+              appName: "Ops App",
+              securityPosture: "public",
+              pages: [{ route: "/dashboard", label: "Dashboard", accessType: "public" }],
+            },
+            RUN_CONFIG,
+          )
+          .then((raw) => JSON.parse(String(raw))),
+      );
+    const pageId = appRes.pages.find((p) => p.route === "/dashboard")!.nodeId;
+
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        { label: "Dashboard Service", techStack: "express" },
+        RUN_CONFIG,
+      ),
+    );
+    const serviceId = String(svcRes.nodeId);
+
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "GET",
+          route: "/health",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const endpointId = String(epRes.endpointId);
+
+    const parsedRawInput = upsertWebPageSectionTool.schema.parse({
+      webPageNodeId: pageId,
+      sectionId: null,
+      label: "Check Dashboard Health",
+      description: null,
+      stateObjects: [
+        {
+          stateName: "healthStatus",
+          valueType: null,
+          defaultValue: { status: "idle", healthy: false, latencyMs: 0 },
+        },
+        {
+          name: "isChecking",
+          type: "boolean",
+          defaultValue: false,
+        },
+      ],
+      actions: {
+        label: "Check Dashboard Health",
+        trigger: "click",
+        scope: "page",
+        actionSteps: [
+          {
+            type: "stateMutation",
+            order: "1",
+            stateTargetKind: "section",
+            stateKey: "isChecking",
+            stateValueSource: true,
+          },
+          {
+            type: "apiCall",
+            method: "GET",
+            route: "/health",
+            serviceNodeId: serviceId,
+            endpointId,
+            requestBindings: [
+              {
+                slot: "queryParams",
+                argName: "verbose",
+                source: true,
+              },
+            ],
+          },
+          {
+            type: "state_mutation",
+            stateKey: "healthStatus",
+            stateValueSource: { type: "prev_response", fieldPath: "data" },
+          },
+        ],
+      },
+      componentBindings: [
+        {
+          component: "Button",
+          label: "Check Health",
+          actionName: "Check Dashboard Health",
+        },
+        {
+          component: "status",
+          label: "Status",
+          stateName: "healthStatus",
+        },
+        {
+          component: "spinner",
+          label: "Checking",
+          stateName: "isChecking",
+        },
+      ],
+    });
+
+    const secRes = z
+      .object({
+        ok: z.boolean(),
+        webPageNodeId: z.string(),
+        wiredEndpoints: z.array(z.object({ endpointId: z.string() })).optional(),
+      })
+      .parse(
+        JSON.parse(
+          String(await upsertWebPageSectionTool.invoke(parsedRawInput, RUN_CONFIG)),
+        ),
+      );
+
+    expect(secRes.ok).toBe(true);
+    expect(secRes.webPageNodeId).toBe(pageId);
+    expect(secRes.wiredEndpoints?.[0]?.endpointId).toBe(endpointId);
+
+    const savedData = z
+      .object({
+        sections: z.array(
+          z.object({
+            name: z.string(),
+            actions: z.array(
+              z.object({
+                name: z.string(),
+                scope: z.string(),
+                actionSteps: z.array(
+                  z.object({
+                    type: z.string(),
+                    stateValueSource: z
+                      .object({ kind: z.string(), value: z.boolean().optional() })
+                      .optional(),
+                  }),
+                ),
+              }),
+            ),
+            componentBindings: z.array(z.object({ componentType: z.string() })),
+          }),
+        ),
+      })
+      .parse(mockStore.nodes.get(pageId)!.data);
+
+    const savedSection = savedData.sections[0]!;
+    expect(savedSection.name).toBe("Check Dashboard Health");
+    expect(savedSection.actions[0]?.name).toBe("Check Dashboard Health");
+    expect(savedSection.actions[0]?.scope).toBe("section");
+    expect(savedSection.actions[0]?.actionSteps.map((s) => s.type)).toEqual([
+      "state_mutation",
+      "api_call",
+      "state_mutation",
+    ]);
+    expect(savedSection.actions[0]?.actionSteps[0]?.stateValueSource).toEqual({
+      kind: "inline",
+      value: true,
+    });
+    expect(savedSection.actions[0]?.actionSteps[2]?.stateValueSource?.kind).toBe("prev_response");
+    expect(savedSection.componentBindings.map((c) => c.componentType)).toEqual([
+      "button",
+      "badge",
+      "spinner",
+    ]);
+  });
+
+  it("resolves slugified page refs like 'demopage' -> 'demo-page' and surfaces warnings for empty sections or unmatched api_call endpoints", async () => {
+    const appRes = z
+      .object({
+        pages: z.array(z.object({ nodeId: z.string(), route: z.string().optional() })),
+      })
+      .parse(
+        JSON.parse(
+          String(
+            await designWebAppAndPagesTool.invoke(
+              {
+                appName: "Slug App",
+                securityPosture: "public",
+                pages: [{ route: "/demo-page", label: "demo-page", accessType: "public" }],
+              },
+              RUN_CONFIG,
+            ),
+          ),
+        ),
+      );
+    const pageId = appRes.pages.find((p) => p.route === "/demo-page")!.nodeId;
+
+    const sectionOutSchema = z.object({
+      ok: z.boolean(),
+      webPageNodeId: z.string(),
+      warnings: z.array(z.string()).optional(),
+      unmatchedApiCalls: z.array(z.object({ route: z.string().optional() })).optional(),
+    });
+
+    const emptyRes = sectionOutSchema.parse(
+      JSON.parse(
+        String(
+          await upsertWebPageSectionTool.invoke(
+            {
+              webPageNodeId: "demopage",
+              name: "Check Service Health",
+            },
+            RUN_CONFIG,
+          ),
+        ),
+      ),
+    );
+    expect(emptyRes.ok).toBe(true);
+    expect(emptyRes.webPageNodeId).toBe(pageId);
+    expect((emptyRes.warnings ?? []).length).toBeGreaterThan(0);
+
+    const unmatchedRes = sectionOutSchema.parse(
+      JSON.parse(
+        String(
+          await upsertWebPageSectionTool.invoke(
+            {
+              webPageNodeId: "demopage",
+              name: "Check Service Health",
+              actions: [
+                {
+                  name: "checkHealth",
+                  event: "click",
+                  actionSteps: [{ type: "api_call", method: "GET", route: "/missing-health" }],
+                },
+              ],
+              componentBindings: [
+                { component: "button", label: "Check Health", actionName: "checkHealth" },
+              ],
+            },
+            RUN_CONFIG,
+          ),
+        ),
+      ),
+    );
+    expect(unmatchedRes.ok).toBe(true);
+    expect(unmatchedRes.unmatchedApiCalls?.[0]?.route).toBe("/missing-health");
+    expect((unmatchedRes.warnings ?? []).some((w) => w.includes("did not match"))).toBe(true);
+
+    const savedUnmatchedPage = mockStore.nodes.get(pageId) as {
+      data?: { sections?: Array<{ name?: string; componentBindings?: unknown[] }> };
+    };
+    const savedUnmatchedSec = savedUnmatchedPage.data?.sections?.find(
+      (s) => s.name === "Check Service Health",
+    );
+    expect(() =>
+      z.array(sectionComponentBindingSchema.strict()).parse(savedUnmatchedSec?.componentBindings),
+    ).not.toThrow();
+  });
+
+  it("adds action and bound button inside existing Main Content section and auto-wires endpoint via flat add_web_page_action", async () => {
+    const appRes = z
+      .object({
+        pages: z.array(z.object({ nodeId: z.string(), route: z.string().optional() })),
+      })
+      .parse(
+        JSON.parse(
+          String(
+            await designWebAppAndPagesTool.invoke(
+              {
+                appName: "Demo App",
+                securityPosture: "public",
+                pages: [{ route: "/demo-page", label: "demo-page", accessType: "public" }],
+              },
+              RUN_CONFIG,
+            ),
+          ),
+        ),
+      );
+    const pageId = appRes.pages.find((p) => p.route === "/demo-page")!.nodeId;
+
+    const svcRes = z
+      .object({ nodeId: z.string() })
+      .parse(
+        JSON.parse(
+          String(
+            await upsertServiceTool.invoke(
+              { label: "demo service", techStack: "express" },
+              RUN_CONFIG,
+            ),
+          ),
+        ),
+      );
+
+    const epRes = z
+      .object({ endpointId: z.string() })
+      .parse(
+        JSON.parse(
+          String(
+            await upsertServiceEndpointTool.invoke(
+              { serviceNodeId: svcRes.nodeId, method: "GET", route: "/health" },
+              RUN_CONFIG,
+            ),
+          ),
+        ),
+      );
+
+    const actionRes = z
+      .object({
+        ok: z.boolean(),
+        webPageNodeId: z.string(),
+        sectionName: z.string(),
+        action: z.object({ id: z.string(), name: z.string(), event: z.string() }),
+        componentBinding: z.object({
+          componentType: z.string(),
+          label: z.string(),
+          actionName: z.string(),
+        }),
+        wiredEndpoints: z.array(z.object({ endpointId: z.string() })),
+      })
+      .parse(
+        JSON.parse(
+          String(
+            await addWebPageActionTool.invoke(
+              {
+                webPageNodeId: "demopage",
+                actionName: "checkHealth",
+                event: "click",
+                buttonLabel: "Check Health",
+                method: "GET",
+                route: "/health",
+                serviceNodeId: svcRes.nodeId,
+                endpointId: epRes.endpointId,
+              },
+              RUN_CONFIG,
+            ),
+          ),
+        ),
+      );
+
+    expect(actionRes.ok).toBe(true);
+    expect(actionRes.webPageNodeId).toBe(pageId);
+    expect(actionRes.sectionName).toBe("Main Content");
+    expect(actionRes.componentBinding.componentType).toBe("button");
+    expect(actionRes.componentBinding.label).toBe("Check Health");
+    expect(actionRes.wiredEndpoints[0]?.endpointId).toBe(epRes.endpointId);
+
+    const wiredEdge = Array.from(mockStore.edges.values()).find(
+      (e) =>
+        e.source === pageId &&
+        e.target === svcRes.nodeId &&
+        e.sourceHandle === `events-${actionRes.action.id}` &&
+        e.targetHandle === `endpoint-in-${epRes.endpointId}`,
+    );
+    expect(wiredEdge).toBeDefined();
+
+    const savedPage = mockStore.nodes.get(pageId) as {
+      data?: { sections?: Array<{ name?: string; componentBindings?: unknown[] }> };
+    };
+    const savedSec = savedPage.data?.sections?.find((s) => s.name === "Main Content");
+    expect(() =>
+      z.array(sectionComponentBindingSchema.strict()).parse(savedSec?.componentBindings),
+    ).not.toThrow();
+  });
+
+  it("recovers missing pipelineSteps[].type in upsert_service_endpoint, supports upsert_endpoint_pipeline_steps, and accepts name fallback in upsert_langgraph_agent", async () => {
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        { label: "AI API", techStack: "express" },
+        RUN_CONFIG,
+      ),
+    );
+    const serviceId = String(svcRes.nodeId);
+
+    // 1. upsert_langgraph_agent accepts `name` alias when `label` is omitted
+    const lgRes = parseToolResult(
+      await upsertLangGraphAgentTool.invoke(
+        {
+          name: "AIConsultantAgent",
+          provider: "openai",
+          model: "gpt-4o-mini",
+          autoProvisionCheckpointerTables: false,
+        } as unknown as Parameters<typeof upsertLangGraphAgentTool.invoke>[0],
+        RUN_CONFIG,
+      ),
+    );
+    expect(lgRes.ok).toBe(true);
+    const lgId = String(lgRes.nodeId);
+
+    // 2. upsert_service_endpoint infers pipelineSteps[0].type when omitted (e.g. from langGraphTargetNodeId)
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "POST",
+          route: "/conversations/ai",
+          requestBodyFields: [{ name: "message", type: "string", required: true }],
+          pipelineSteps: [
+            {
+              name: "Invoke Consultant",
+              langgraphTargetNodeId: lgId,
+              langGraphAction: "invoke",
+            },
+            {
+              name: "Return AI Reply",
+              statusCode: 200,
+              inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "Invoke Consultant" } }],
+            },
+          ],
+        } as unknown as Parameters<typeof upsertServiceEndpointTool.invoke>[0],
+        RUN_CONFIG,
+      ),
+    );
+    expect(epRes.ok).toBe(true);
+    expect(epRes.pipelineStepsCount).toBe(2);
+    const endpointId = String(epRes.endpointId);
+
+    // 3. upsert_endpoint_pipeline_steps appends a variable step before return_response while preserving requestBodyFields
+    const appendRes = parseToolResult(
+      await upsertEndpointPipelineStepsTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          endpointId,
+          mode: "append",
+          pipelineSteps: [
+            {
+              name: "Track Usage",
+              variableOperation: "mutate",
+              outputVariable: "usageTracked",
+            },
+          ],
+        } as unknown as Parameters<typeof upsertEndpointPipelineStepsTool.invoke>[0],
+        RUN_CONFIG,
+      ),
+    );
+    expect(appendRes.ok).toBe(true);
+    expect(appendRes.pipelineStepsCount).toBe(3);
+
+    const savedEp = mockStore.endpoints.get(`${serviceId}::${endpointId}`) as {
+      requestBody?: { fields?: Array<{ name: string }> };
+      pipelineSteps?: Array<{ type: string; variableOperation?: string }>;
+    };
+    expect(savedEp.requestBody?.fields?.[0]?.name).toBe("message");
+    expect(savedEp.pipelineSteps?.map((s) => s.type)).toEqual([
+      "langgraph_invoke",
+      "variable",
+      "return_response",
+    ]);
+    expect(savedEp.pipelineSteps?.[1]?.variableOperation).toBe("assign");
   });
 });

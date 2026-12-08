@@ -2,12 +2,17 @@ import { describe, it, expect } from "vitest";
 import {
   endpointReferencesHeader,
   getEmailSendStepValidationIssues,
+  getLangGraphStepValidationIssues,
   getPaymentsOperationStepValidationIssues,
   getMissingEndpointHeaderFields,
+  getStepEndpointSourceIssues,
   isBindingSourceConfigured,
   isStepInputUnconfigured,
 } from "../stepValidation";
-import { isEndpointPipelineUnconfigured } from "../endpointValidation";
+import {
+  getEndpointPipelineValidationIssues,
+  isEndpointPipelineUnconfigured,
+} from "../endpointValidation";
 import { isNodePipelineUnconfigured } from "../nodeValidation";
 import { PipelineStepDraft } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/types";
 import { Endpoint } from "@/types/canvas";
@@ -971,6 +976,232 @@ describe("pipeline-validation: payments_operation step validation", () => {
     };
     expect(getPaymentsOperationStepValidationIssues(validCheckout, [paymentsNode])).toEqual([]);
     expect(isStepInputUnconfigured(validCheckout, [paymentsNode])).toBe(false);
+  });
+});
+
+describe("pipeline-validation: endpoint contract mapping errors (langgraph_invoke & generic steps)", () => {
+  const memoryAgent = {
+    id: "agent-mem",
+    type: "langgraph",
+    data: {
+      label: "AIConsultantAgent",
+      memoryConfig: { enabled: true, checkpointer: "postgres" },
+      stateChannels: [{ key: "messages", type: "BaseMessage[]" }],
+    },
+  } as any;
+
+  it("flags endpoint when langgraph_invoke with memory lacks thread_id on req.body or pathParams", () => {
+    const endpointMissingThreadId: Endpoint = {
+      id: "ep-chat",
+      name: "/chat",
+      type: "POST",
+      requestBody: {
+        id: "rb-1",
+        fields: [{ id: "f-msg", name: "message", type: "string", required: true }],
+      },
+      pathParams: [],
+      pipelineSteps: [
+        {
+          id: "step-lg",
+          name: "Invoke AI Agent",
+          type: "langgraph_invoke",
+          enabled: true,
+          langGraphTargetNodeId: "agent-mem",
+          langGraphThreadIdSource: "body.thread_id",
+          langGraphMessagesConfig: { mode: "single", userMessageSource: "body.message" },
+        },
+      ],
+    };
+
+    const step = endpointMissingThreadId.pipelineSteps![0]!;
+    const issues = getLangGraphStepValidationIssues(step, [memoryAgent], endpointMissingThreadId);
+    expect(issues.some((i) => i.includes("thread_id"))).toBe(true);
+    expect(isStepInputUnconfigured(step, [memoryAgent], endpointMissingThreadId)).toBe(true);
+    expect(isEndpointPipelineUnconfigured(endpointMissingThreadId, "srv-1", [memoryAgent], [])).toBe(true);
+    expect(
+      getEndpointPipelineValidationIssues(endpointMissingThreadId, "srv-1", [memoryAgent], []).some((i) =>
+        i.includes("thread_id"),
+      ),
+    ).toBe(true);
+  });
+
+  it("flags endpoint when langGraphThreadIdSource is unset on memory-enabled agent", () => {
+    const endpointWithoutBody: Endpoint = {
+      id: "ep-chat-2",
+      name: "/chat",
+      type: "POST",
+      pipelineSteps: [
+        {
+          id: "step-lg-unset",
+          name: "Invoke AI Agent",
+          type: "langgraph_invoke",
+          enabled: true,
+          langGraphTargetNodeId: "agent-mem",
+          langGraphMessagesConfig: { mode: "single", userMessageSource: "body.message" },
+        },
+      ],
+    };
+
+    const step = endpointWithoutBody.pipelineSteps![0]!;
+    const issues = getLangGraphStepValidationIssues(step, [memoryAgent], endpointWithoutBody);
+    expect(issues.some((i) => i.includes("thread_id"))).toBe(true);
+    expect(issues.some((i) => i.includes("message"))).toBe(true);
+    expect(isEndpointPipelineUnconfigured(endpointWithoutBody, "srv-1", [memoryAgent], [])).toBe(true);
+  });
+
+  it("flags endpoint when langGraphThreadIdSource points to missing path param, query param, or header", () => {
+    const baseEp: Endpoint = {
+      id: "ep-chat-3",
+      name: "/chat",
+      type: "POST",
+      requestBody: {
+        id: "rb-3",
+        fields: [{ id: "f-msg", name: "message", type: "string", required: true }],
+      },
+      pathParams: [],
+      queryParams: [],
+      headers: [],
+    };
+
+    const stepMissingPath: PipelineStepDraft = {
+      id: "step-path",
+      name: "Invoke AI Agent",
+      type: "langgraph_invoke",
+      enabled: true,
+      langGraphTargetNodeId: "agent-mem",
+      langGraphThreadIdSource: "params.threadId",
+      langGraphMessagesConfig: { mode: "single", userMessageSource: "body.message" },
+    };
+    expect(isStepInputUnconfigured(stepMissingPath, [memoryAgent], baseEp)).toBe(true);
+    expect(
+      getLangGraphStepValidationIssues(stepMissingPath, [memoryAgent], baseEp)[0],
+    ).toContain('Path parameter "threadId" does not exist');
+
+    const stepMissingQuery: PipelineStepDraft = {
+      ...stepMissingPath,
+      langGraphThreadIdSource: "query.thread_id",
+    };
+    expect(isStepInputUnconfigured(stepMissingQuery, [memoryAgent], baseEp)).toBe(true);
+    expect(
+      getLangGraphStepValidationIssues(stepMissingQuery, [memoryAgent], baseEp)[0],
+    ).toContain('Query parameter "thread_id" does not exist');
+
+    const stepMissingHeader: PipelineStepDraft = {
+      ...stepMissingPath,
+      langGraphThreadIdSource: "headers.x-thread-id",
+    };
+    expect(isStepInputUnconfigured(stepMissingHeader, [memoryAgent], baseEp)).toBe(true);
+    expect(
+      getLangGraphStepValidationIssues(stepMissingHeader, [memoryAgent], baseEp)[0],
+    ).toContain('Header "x-thread-id" is not declared');
+  });
+
+  it("passes validation when thread_id and message are declared on endpoint contract", () => {
+    const validEndpoint: Endpoint = {
+      id: "ep-valid",
+      name: "/chats/:threadId",
+      type: "POST",
+      pathParams: [{ id: "p-1", name: "threadId", type: "string", required: true }],
+      requestBody: {
+        id: "rb-valid",
+        fields: [{ id: "f-msg", name: "message", type: "string", required: true }],
+      },
+      pipelineSteps: [
+        {
+          id: "step-ok",
+          name: "Invoke AI Agent",
+          type: "langgraph_invoke",
+          enabled: true,
+          langGraphTargetNodeId: "agent-mem",
+          langGraphThreadIdSource: "params.threadId",
+          langGraphMessagesConfig: { mode: "single", userMessageSource: "body.message" },
+        },
+      ],
+    };
+
+    const step = validEndpoint.pipelineSteps![0]!;
+    expect(getLangGraphStepValidationIssues(step, [memoryAgent], validEndpoint)).toEqual([]);
+    expect(isStepInputUnconfigured(step, [memoryAgent], validEndpoint)).toBe(false);
+    expect(isEndpointPipelineUnconfigured(validEndpoint, "srv-1", [memoryAgent], [])).toBe(false);
+  });
+
+  it("validates history mode thread_id against endpoint pathParams and avoids false positives on prior step vars", () => {
+    const historyEpMissingParam: Endpoint = {
+      id: "ep-hist-bad",
+      name: "/history",
+      type: "GET",
+      pathParams: [],
+      pipelineSteps: [
+        {
+          id: "step-hist",
+          name: "Get History",
+          type: "langgraph_invoke",
+          langGraphAction: "history",
+          enabled: true,
+          langGraphTargetNodeId: "agent-mem",
+          langGraphThreadIdSource: "params.threadId",
+        },
+      ],
+    };
+
+    expect(
+      isEndpointPipelineUnconfigured(historyEpMissingParam, "srv-1", [memoryAgent], []),
+    ).toBe(true);
+
+    const historyEpValid: Endpoint = {
+      ...historyEpMissingParam,
+      name: "/history/:threadId",
+      pathParams: [{ id: "p-tid", name: "threadId", type: "string", required: true }],
+    };
+    expect(
+      isEndpointPipelineUnconfigured(historyEpValid, "srv-1", [memoryAgent], []),
+    ).toBe(false);
+
+    // Prior-step variable name (no body./params./query./headers. prefix) must NOT be flagged as missing body field
+    const invokeWithPriorVar: PipelineStepDraft = {
+      id: "step-prior",
+      name: "Invoke AI Agent",
+      type: "langgraph_invoke",
+      enabled: true,
+      langGraphTargetNodeId: "agent-mem",
+      langGraphThreadIdSource: "createdSession.id",
+      langGraphMessagesConfig: { mode: "single", userMessageSource: "body.message" },
+    };
+    const epWithMsg: Endpoint = {
+      id: "ep-msg-only",
+      name: "/chat",
+      type: "POST",
+      requestBody: {
+        id: "rb-m",
+        fields: [{ id: "f-m", name: "message", type: "string", required: true }],
+      },
+    };
+    expect(getLangGraphStepValidationIssues(invokeWithPriorVar, [memoryAgent], epWithMsg)).toEqual([]);
+  });
+
+  it("flags non-LangGraph steps referencing missing req_body or req_params fields on an endpoint", () => {
+    const varStep: PipelineStepDraft = {
+      id: "step-var-bad",
+      name: "Extract thread",
+      type: "variable",
+      enabled: true,
+      outputVariable: "tid",
+      variableOperation: "declare",
+      variableSource: { kind: "req_params", field: "threadId" },
+    };
+    const ep: Endpoint = {
+      id: "ep-var",
+      name: "/items",
+      type: "GET",
+      pathParams: [],
+      pipelineSteps: [varStep],
+    };
+
+    expect(getStepEndpointSourceIssues(varStep, ep)).toEqual([
+      'tid: Path parameter "threadId" does not exist on this endpoint.',
+    ]);
+    expect(isStepInputUnconfigured(varStep, [], ep)).toBe(true);
+    expect(isEndpointPipelineUnconfigured(ep, "srv-1", [], [])).toBe(true);
   });
 });
 

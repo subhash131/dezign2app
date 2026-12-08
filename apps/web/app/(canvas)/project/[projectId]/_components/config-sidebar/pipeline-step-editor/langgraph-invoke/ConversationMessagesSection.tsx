@@ -1,10 +1,12 @@
 "use client";
 
 import React from "react";
-import { Bot, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Bot, Plus, Trash2 } from "lucide-react";
+import { Endpoint } from "@workspace/canvas/types";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import { Label } from "@workspace/ui/components/label";
+import { getEndpointSourceFieldError } from "@/lib/utils/pipelineValidation";
 import { BindingSourceEditor } from "../BindingSourceEditor";
 import { AvailableSource, StepBinding } from "../types";
 
@@ -18,6 +20,7 @@ export interface ConversationMessagesSectionProps {
   hasAiMessage: boolean;
   availableSources: AvailableSource[];
   serviceNodeId?: string;
+  endpoint?: Endpoint;
   onMessagesModeChange: (mode: "single" | "bulk") => void;
   onUserMessageBindingChange: (updated: StepBinding) => void;
   onSystemMessageBindingChange: (updated: StepBinding) => void;
@@ -39,6 +42,7 @@ export const ConversationMessagesSection: React.FC<ConversationMessagesSectionPr
   hasAiMessage,
   availableSources,
   serviceNodeId,
+  endpoint,
   onMessagesModeChange,
   onUserMessageBindingChange,
   onSystemMessageBindingChange,
@@ -49,6 +53,43 @@ export const ConversationMessagesSection: React.FC<ConversationMessagesSectionPr
   onAddAiMessage,
   onRemoveAiMessage,
 }) => {
+  const userMessageError = React.useMemo(
+    () =>
+      endpoint
+        ? getEndpointSourceFieldError(userMessageBinding.source, endpoint, {
+            allowWholeBody: false,
+          })
+        : null,
+    [userMessageBinding.source, endpoint],
+  );
+  const systemMessageError = React.useMemo(
+    () =>
+      endpoint && hasSystemPrompt
+        ? getEndpointSourceFieldError(systemMessageBinding.source, endpoint, {
+            allowWholeBody: false,
+          })
+        : null,
+    [systemMessageBinding.source, endpoint, hasSystemPrompt],
+  );
+  const aiMessageError = React.useMemo(
+    () =>
+      endpoint && hasAiMessage
+        ? getEndpointSourceFieldError(aiMessageBinding.source, endpoint, {
+            allowWholeBody: false,
+          })
+        : null,
+    [aiMessageBinding.source, endpoint, hasAiMessage],
+  );
+  const bulkMessagesError = React.useMemo(
+    () =>
+      endpoint
+        ? getEndpointSourceFieldError(bulkMessagesBinding.source, endpoint, {
+            allowWholeBody: true,
+          })
+        : null,
+    [bulkMessagesBinding.source, endpoint],
+  );
+
   return (
     <div className="flex flex-col gap-2.5 p-3.5 bg-blue-500/10 border border-blue-500/25 rounded-xl">
       <div className="flex items-center justify-between">
@@ -107,7 +148,11 @@ export const ConversationMessagesSection: React.FC<ConversationMessagesSectionPr
       {effectiveMessagesMode === "single" ? (
         <div className="flex flex-col gap-2">
           {/* User Message Input */}
-          <div className="grid grid-cols-[140px_auto_1fr_auto] gap-2 items-center text-xs bg-background/60 p-2 rounded-lg border border-blue-500/20">
+          <div
+            className={`grid grid-cols-[140px_auto_1fr_auto] gap-2 items-start text-xs bg-background/60 p-2 rounded-lg border ${
+              userMessageError ? "border-destructive/50" : "border-blue-500/20"
+            }`}
+          >
             <div className="flex flex-col min-w-0">
               <span className="font-mono font-bold text-blue-400 text-[11px] truncate bg-blue-500/10 px-1.5 py-0.5 rounded border border-blue-500/20">
                 User Message
@@ -116,21 +161,31 @@ export const ConversationMessagesSection: React.FC<ConversationMessagesSectionPr
                 HumanMessage
               </span>
             </div>
-            <span className="text-[10px] text-muted-foreground/50 px-0.5 select-none">←</span>
-            <div className="min-w-0">
+            <span className="text-[10px] text-muted-foreground/50 px-0.5 pt-1.5 select-none">←</span>
+            <div className="min-w-0 flex flex-col gap-1">
               <BindingSourceEditor
                 binding={userMessageBinding}
                 availableSources={availableSources}
                 serviceNodeId={serviceNodeId}
                 onChange={onUserMessageBindingChange}
               />
+              {userMessageError && (
+                <span className="flex items-center gap-1 text-[10px] text-destructive font-medium">
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  <span>{userMessageError}</span>
+                </span>
+              )}
             </div>
             <div className="w-6" />
           </div>
 
           {/* Dynamic System Message Input (Optional) */}
           {hasSystemPrompt && (
-            <div className="grid grid-cols-[140px_auto_1fr_auto] gap-2 items-center text-xs bg-background/60 p-2 rounded-lg border border-purple-500/20">
+            <div
+              className={`grid grid-cols-[140px_auto_1fr_auto] gap-2 items-start text-xs bg-background/60 p-2 rounded-lg border ${
+                systemMessageError ? "border-destructive/50" : "border-purple-500/20"
+              }`}
+            >
               <div className="flex flex-col min-w-0">
                 <span className="font-mono font-bold text-purple-400 text-[11px] truncate bg-purple-500/10 px-1.5 py-0.5 rounded border border-purple-500/20">
                   System Prompt
@@ -139,14 +194,20 @@ export const ConversationMessagesSection: React.FC<ConversationMessagesSectionPr
                   SystemMessage (opt)
                 </span>
               </div>
-              <span className="text-[10px] text-muted-foreground/50 px-0.5 select-none">←</span>
-              <div className="min-w-0">
+              <span className="text-[10px] text-muted-foreground/50 px-0.5 pt-1.5 select-none">←</span>
+              <div className="min-w-0 flex flex-col gap-1">
                 <BindingSourceEditor
                   binding={systemMessageBinding}
                   availableSources={availableSources}
                   serviceNodeId={serviceNodeId}
                   onChange={onSystemMessageBindingChange}
                 />
+                {systemMessageError && (
+                  <span className="flex items-center gap-1 text-[10px] text-destructive font-medium">
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    <span>{systemMessageError}</span>
+                  </span>
+                )}
               </div>
               <div className="flex justify-end">
                 <Button
@@ -165,7 +226,11 @@ export const ConversationMessagesSection: React.FC<ConversationMessagesSectionPr
 
           {/* Dynamic Preceding AI Message Input (Optional) */}
           {hasAiMessage && (
-            <div className="grid grid-cols-[140px_auto_1fr_auto] gap-2 items-center text-xs bg-background/60 p-2 rounded-lg border border-emerald-500/20">
+            <div
+              className={`grid grid-cols-[140px_auto_1fr_auto] gap-2 items-start text-xs bg-background/60 p-2 rounded-lg border ${
+                aiMessageError ? "border-destructive/50" : "border-emerald-500/20"
+              }`}
+            >
               <div className="flex flex-col min-w-0">
                 <span className="font-mono font-bold text-emerald-400 text-[11px] truncate bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
                   AI Message
@@ -174,14 +239,20 @@ export const ConversationMessagesSection: React.FC<ConversationMessagesSectionPr
                   AIMessage (opt)
                 </span>
               </div>
-              <span className="text-[10px] text-muted-foreground/50 px-0.5 select-none">←</span>
-              <div className="min-w-0">
+              <span className="text-[10px] text-muted-foreground/50 px-0.5 pt-1.5 select-none">←</span>
+              <div className="min-w-0 flex flex-col gap-1">
                 <BindingSourceEditor
                   binding={aiMessageBinding}
                   availableSources={availableSources}
                   serviceNodeId={serviceNodeId}
                   onChange={onAiMessageBindingChange}
                 />
+                {aiMessageError && (
+                  <span className="flex items-center gap-1 text-[10px] text-destructive font-medium">
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    <span>{aiMessageError}</span>
+                  </span>
+                )}
               </div>
               <div className="flex justify-end">
                 <Button
@@ -230,7 +301,11 @@ export const ConversationMessagesSection: React.FC<ConversationMessagesSectionPr
       ) : (
         /* Bulk Messages Array Input */
         <div className="flex flex-col gap-2">
-          <div className="grid grid-cols-[140px_auto_1fr_auto] gap-2 items-center text-xs bg-background/60 p-2 rounded-lg border border-blue-500/20">
+          <div
+            className={`grid grid-cols-[140px_auto_1fr_auto] gap-2 items-start text-xs bg-background/60 p-2 rounded-lg border ${
+              bulkMessagesError ? "border-destructive/50" : "border-blue-500/20"
+            }`}
+          >
             <div className="flex flex-col min-w-0">
               <span className="font-mono font-bold text-blue-400 text-[11px] truncate bg-blue-500/10 px-1.5 py-0.5 rounded border border-blue-500/20">
                 Messages Array
@@ -239,21 +314,31 @@ export const ConversationMessagesSection: React.FC<ConversationMessagesSectionPr
                 BaseMessage[]
               </span>
             </div>
-            <span className="text-[10px] text-muted-foreground/50 px-0.5 select-none">←</span>
-            <div className="min-w-0">
+            <span className="text-[10px] text-muted-foreground/50 px-0.5 pt-1.5 select-none">←</span>
+            <div className="min-w-0 flex flex-col gap-1">
               <BindingSourceEditor
                 binding={bulkMessagesBinding}
                 availableSources={availableSources}
                 serviceNodeId={serviceNodeId}
                 onChange={onBulkMessagesBindingChange}
               />
+              {bulkMessagesError && (
+                <span className="flex items-center gap-1 text-[10px] text-destructive font-medium">
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  <span>{bulkMessagesError}</span>
+                </span>
+              )}
             </div>
             <div className="w-6" />
           </div>
 
           {/* Optional Prepended System Message in Bulk mode */}
           {hasSystemPrompt && (
-            <div className="grid grid-cols-[140px_auto_1fr_auto] gap-2 items-center text-xs bg-background/60 p-2 rounded-lg border border-purple-500/20">
+            <div
+              className={`grid grid-cols-[140px_auto_1fr_auto] gap-2 items-start text-xs bg-background/60 p-2 rounded-lg border ${
+                systemMessageError ? "border-destructive/50" : "border-purple-500/20"
+              }`}
+            >
               <div className="flex flex-col min-w-0">
                 <span className="font-mono font-bold text-purple-400 text-[11px] truncate bg-purple-500/10 px-1.5 py-0.5 rounded border border-purple-500/20">
                   System Prompt
@@ -262,14 +347,20 @@ export const ConversationMessagesSection: React.FC<ConversationMessagesSectionPr
                   Prepend SystemMessage
                 </span>
               </div>
-              <span className="text-[10px] text-muted-foreground/50 px-0.5 select-none">←</span>
-              <div className="min-w-0">
+              <span className="text-[10px] text-muted-foreground/50 px-0.5 pt-1.5 select-none">←</span>
+              <div className="min-w-0 flex flex-col gap-1">
                 <BindingSourceEditor
                   binding={systemMessageBinding}
                   availableSources={availableSources}
                   serviceNodeId={serviceNodeId}
                   onChange={onSystemMessageBindingChange}
                 />
+                {systemMessageError && (
+                  <span className="flex items-center gap-1 text-[10px] text-destructive font-medium">
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    <span>{systemMessageError}</span>
+                  </span>
+                )}
               </div>
               <div className="flex justify-end">
                 <Button

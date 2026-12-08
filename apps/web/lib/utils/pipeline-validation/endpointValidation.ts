@@ -5,7 +5,11 @@ import {
   EndpointLike,
 } from "@/types/canvas";
 import { isOutputSchemaMissing } from "../nestedJsonSchema";
-import { isStepInputUnconfigured, flattenAllPipelineSteps } from "./stepValidation";
+import {
+  isStepInputUnconfigured,
+  flattenAllPipelineSteps,
+  getStepValidationIssues,
+} from "./stepValidation";
 import {
   getConnectedTransformersForEndpoint,
   getConnectedKafkaForEndpoint,
@@ -134,4 +138,50 @@ export function isEndpointPipelineUnconfigured(
   }
 
   return false;
+}
+
+/**
+ * Collects human-readable validation issues for an endpoint or event consumer pipeline,
+ * suitable for tooltips and summary banners on the canvas and config sidebar.
+ */
+export function getEndpointPipelineValidationIssues(
+  endpointOrConsumer: EndpointLike,
+  serviceNodeId: string,
+  allNodes: BackendNode[] = [],
+  allEdges: BackendEdge[] = [],
+): string[] {
+  const issues: string[] = [];
+  const seen = new Set<string>();
+  const pushIssue = (msg: string) => {
+    if (!seen.has(msg)) {
+      seen.add(msg);
+      issues.push(msg);
+    }
+  };
+
+  const currentNode = allNodes.find((n) => n.id === serviceNodeId);
+  if (currentNode?.type === "external") {
+    if (!currentNode.data?.baseUrl?.trim()) {
+      pushIssue("External service Base URL is not configured.");
+    }
+    if (isOutputSchemaMissing(endpointOrConsumer)) {
+      pushIssue("External endpoint output schema is missing.");
+    }
+    return issues;
+  }
+
+  const rootSteps = endpointOrConsumer.pipelineSteps || [];
+  const steps = flattenAllPipelineSteps(rootSteps);
+
+  for (const s of steps) {
+    if (s.enabled === false) continue;
+    const stepIssues = getStepValidationIssues(s, allNodes, endpointOrConsumer);
+    if (stepIssues.length > 0) {
+      stepIssues.forEach(pushIssue);
+    } else if (isStepInputUnconfigured(s, allNodes, endpointOrConsumer)) {
+      pushIssue(`Step "${s.name || s.type}" has unconfigured inputs.`);
+    }
+  }
+
+  return issues;
 }

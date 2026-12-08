@@ -1,13 +1,14 @@
 import { BaseMessage, AIMessage, SystemMessage, ToolMessage, isAIMessage } from "@langchain/core/messages";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { tool } from "@langchain/core/tools";
+import { logger } from "@workspace/logger";
 import { z } from "zod";
 import { requirementsSchema } from "../state";
 import { SupportedChatModel } from "../llmFactory";
 
 const TOOL_CHOICE_NONE_ERROR_RE = /tool choice is none|model called a tool/i;
 const TOOL_CALL_ARGS_ERROR_RE =
-  /failed to parse tool call arguments as json|tool_use_failed|failed to call a function|tool call validation failed/i;
+  /failed to parse tool call arguments as json|tool_use_failed|failed to call a function|tool call validation failed|invalid arguments in call to tool|repair failed to produce valid json|unexpected end of json input/i;
 
 const deliverResponseFallbackTool = tool(
   async ({ content }: { content: string }) => content,
@@ -181,18 +182,40 @@ const CORE_RECOVERY_TOOL_NAMES = new Set([
   "inspect_canvas_graph",
   "upsert_service",
   "upsert_service_endpoint",
+  "upsert_endpoint_pipeline_steps",
   "upsert_database_and_entity",
   "upsert_db_ref",
+  "add_web_page_action",
   "upsert_web_page_section",
   "connect_graph_nodes",
   "patch_node_data",
   "remove_graph_element",
 ]);
 
-function selectReducedCoreTools<T extends { name?: string }>(
-  tools: T[],
+type BoundToolsList = Parameters<NonNullable<SupportedChatModel["bindTools"]>>[0];
+type BoundToolItem = BoundToolsList[number];
+
+function readBoundToolName(toolItem: BoundToolItem): string {
+  if ("name" in toolItem && typeof toolItem.name === "string") {
+    return toolItem.name;
+  }
+  if (
+    "function" in toolItem &&
+    toolItem.function &&
+    typeof toolItem.function === "object" &&
+    "name" in toolItem.function &&
+    typeof toolItem.function.name === "string"
+  ) {
+    return toolItem.function.name;
+  }
+  return "";
+}
+
+function selectReducedCoreTools(
+  tools: BoundToolsList,
   messages: BaseMessage[],
-): T[] {
+  preferFlatPageAction = false,
+): BoundToolsList {
   const latestHuman = [...messages].reverse().find((m) => m.type === "human");
   const text =
     typeof latestHuman?.content === "string"
@@ -203,10 +226,16 @@ function selectReducedCoreTools<T extends { name?: string }>(
   );
   const droppedForFrontend = new Set(["upsert_database_and_entity", "upsert_db_ref"]);
   const filtered = tools.filter((t) => {
-    const name = t.name || "";
+    const name = readBoundToolName(t);
     if (!CORE_RECOVERY_TOOL_NAMES.has(name)) return false;
     if (isFrontendActionRequest && droppedForFrontend.has(name)) return false;
-    if (!isFrontendActionRequest && name === "upsert_web_page_section") return false;
+    if (
+      !isFrontendActionRequest &&
+      (name === "upsert_web_page_section" || name === "add_web_page_action")
+    ) {
+      return false;
+    }
+    if (preferFlatPageAction && name === "upsert_web_page_section") return false;
     return true;
   });
   return filtered.slice(0, 8);
@@ -231,9 +260,29 @@ function bindToolsSequential(
   }
 }
 
+function extractErrorMessage(err: unknown): string {
+  if (err instanceof Error) {
+    const causeMsg =
+      err.cause instanceof Error
+        ? ` (cause: ${err.cause.message})`
+        : typeof err.cause === "string"
+          ? ` (cause: ${err.cause})`
+          : "";
+    return `${err.message}${causeMsg}`;
+  }
+  if (err && typeof err === "object") {
+    try {
+      return JSON.stringify(err);
+    } catch {
+      return String(err);
+    }
+  }
+  return String(err);
+}
+
 /**
- * Invokes a tool-bound LLM with automatic retry/recovery when providers like Groq
- * fail to parse oversized or malformed tool-call JSON arguments (`400 Failed to parse tool call arguments as JSON`).
+ * Invokes a tool-bound LLM with automatic retry/recovery when providers like Groq or Ollama
+ * fail to parse oversized or malformed tool-call JSON arguments.
  */
 export async function invokeWithToolsRecovery(
   llm: SupportedChatModel,
@@ -245,31 +294,51 @@ export async function invokeWithToolsRecovery(
     throw new Error("Configured LLM model does not support tool calling.");
   }
 
+  const boundNames = tools.map(readBoundToolName).filter(Boolean);
+  logger.info(
+    `[invokeWithToolsRecovery] Invoking model with ${tools.length} tool(s) (messages=${messages.length}): [${boundNames.slice(0, 10).join(", ")}${boundNames.length > 10 ? ", ..." : ""}]`,
+  );
+
   const model = llm.bindTools(tools);
   try {
-    return await model.invoke(messages, config);
+    const res = await model.invoke(messages, config);
+    const outCalls = getMessageToolCalls(res);
+    logger.info(
+      `[invokeWithToolsRecovery] Initial invoke succeeded (toolCalls=${outCalls.length}: ${outCalls.map((c) => c.name).join(", ") || "none"})`,
+    );
+    return res;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = extractErrorMessage(err);
+    logger.warn(
+      `[invokeWithToolsRecovery] Initial invoke threw error (matchesArgsRegex=${TOOL_CALL_ARGS_ERROR_RE.test(msg)}): ${msg}`,
+    );
     if (!TOOL_CALL_ARGS_ERROR_RE.test(msg)) {
       throw err;
     }
 
-    console.warn(
-      `[invokeWithToolsRecovery] Tool-call JSON parse error (${msg}); retrying with compact batch guidance...`,
-    );
-
     const isSchemaValidationErr =
       /did not match schema|missing properties|tool call validation failed/i.test(msg);
+    const failedSectionJson = /upsert_web_page_section/i.test(msg);
     const recoveryDirective = new SystemMessage(
       isSchemaValidationErr
         ? `IMPORTANT RECOVERY: Your previous tool call failed parameter schema validation (${msg.slice(0, 400)}). ` +
-            "Fix every missing or invalid parameter to match the tool schema exactly (for example, include `name` and `type` on every `pipelineSteps[]` item, emit ONLY ONE tool call at a time, and keep arguments valid compact JSON)."
-        : "IMPORTANT RECOVERY: Your previous tool call failed JSON argument parsing (oversized payload or malformed JSON). " +
-            "Call ONLY ONE tool at a time with strictly valid, compact single-line JSON: omit verbose optional fields like `businessLogic`, `summary`, and `description`, " +
-            "and split large batches into smaller calls (e.g., max 4–5 tables per `upsert_database_and_entity` call, or 1 endpoint per call).",
+        "Fix every missing or invalid parameter to match the tool schema exactly (for example, include `name` and `type` on every `pipelineSteps[]` item, emit ONLY ONE tool call at a time, and keep arguments valid compact JSON)."
+        : failedSectionJson
+          ? "IMPORTANT RECOVERY: Your previous `upsert_web_page_section` call failed JSON argument parsing (truncated/nested JSON). " +
+          "Use the flat `add_web_page_action` tool instead (`webPageNodeId`, `sectionId`, `actionName`, `event`, `buttonLabel`, `method`, `route`, `serviceNodeId`, `endpointId`) with compact single-line JSON and ONLY ONE tool call at a time."
+          : "IMPORTANT RECOVERY: Your previous tool call failed JSON argument parsing (oversized payload or malformed JSON). " +
+          "Call ONLY ONE tool at a time with strictly valid, compact single-line JSON: omit verbose optional fields like `businessLogic`, `summary`, and `description`, " +
+          "and split large batches into smaller calls (e.g., max 4–5 tables per `upsert_database_and_entity` call, or 1 endpoint per call).",
     );
 
-    const sequentialModel = bindToolsSequential(llm, tools);
+    const retryTools = failedSectionJson
+      ? selectReducedCoreTools(tools, messages, true)
+      : tools;
+    const effectiveRetryTools = retryTools.length > 0 ? retryTools : tools;
+    logger.warn(
+      `[invokeWithToolsRecovery] Retry 1 (sequential, failedSectionJson=${failedSectionJson}) with tools: [${effectiveRetryTools.map(readBoundToolName).join(", ")}]`,
+    );
+    const sequentialModel = bindToolsSequential(llm, effectiveRetryTools);
     const systemHead = messages[0]?.type === "system" ? [messages[0]] : [];
     const restMessages = messages[0]?.type === "system" ? messages.slice(1) : messages;
 
@@ -279,38 +348,44 @@ export async function invokeWithToolsRecovery(
         config,
       );
     } catch (retryErr) {
-      const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+      const retryMsg = extractErrorMessage(retryErr);
+      logger.warn(
+        `[invokeWithToolsRecovery] Retry 1 failed (matchesArgsRegex=${TOOL_CALL_ARGS_ERROR_RE.test(retryMsg)}): ${retryMsg}`,
+      );
       if (!TOOL_CALL_ARGS_ERROR_RE.test(retryMsg)) {
         throw retryErr;
       }
 
-      console.warn(
-        `[invokeWithToolsRecovery] Retry 1 failed (${retryMsg}); retrying with trimmed sanitized history...`,
-      );
       const compactHistory = sanitizeMessages(restMessages).slice(-6);
+      logger.warn(
+        `[invokeWithToolsRecovery] Retry 2 (compactHistory=${compactHistory.length} msgs)...`,
+      );
       try {
         return await sequentialModel.invoke(
           [...systemHead, recoveryDirective, ...compactHistory],
           config,
         );
       } catch (retry2Err) {
-        const retry2Msg =
-          retry2Err instanceof Error ? retry2Err.message : String(retry2Err);
+        const retry2Msg = extractErrorMessage(retry2Err);
+        logger.warn(
+          `[invokeWithToolsRecovery] Retry 2 failed (matchesArgsRegex=${TOOL_CALL_ARGS_ERROR_RE.test(retry2Msg)}): ${retry2Msg}`,
+        );
         if (!TOOL_CALL_ARGS_ERROR_RE.test(retry2Msg)) {
           throw retry2Err;
         }
 
-        console.warn(
-          `[invokeWithToolsRecovery] Retry 2 failed (${retry2Msg}); retrying with reduced core toolset...`,
-        );
         const coreTools = selectReducedCoreTools(
-          tools as Array<{ name?: string }>,
+          tools,
           messages,
+          failedSectionJson,
         );
         const reducedTools =
           coreTools.length > 0 && coreTools.length < tools.length
-            ? (coreTools as typeof tools)
-            : (tools.slice(0, 8) as typeof tools);
+            ? coreTools
+            : tools.slice(0, 8);
+        logger.warn(
+          `[invokeWithToolsRecovery] Retry 3 (reducedTools=[${reducedTools.map(readBoundToolName).join(", ")}])...`,
+        );
         const reducedModel = bindToolsSequential(llm, reducedTools);
         try {
           return await reducedModel.invoke(
@@ -318,8 +393,10 @@ export async function invokeWithToolsRecovery(
             config,
           );
         } catch (retry3Err) {
-          const retry3Msg =
-            retry3Err instanceof Error ? retry3Err.message : String(retry3Err);
+          const retry3Msg = extractErrorMessage(retry3Err);
+          logger.error(
+            `[invokeWithToolsRecovery] Retry 3 failed (matchesArgsRegex=${TOOL_CALL_ARGS_ERROR_RE.test(retry3Msg)}): ${retry3Msg}`,
+          );
           if (!TOOL_CALL_ARGS_ERROR_RE.test(retry3Msg)) {
             throw retry3Err;
           }

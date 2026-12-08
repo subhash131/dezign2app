@@ -738,4 +738,59 @@ describe("LangGraphInvokeStepSection Payload Mapping", () => {
     expect(paths).not.toContain("output");
     expect(paths).not.toContain("output.summary");
   });
+
+  it("shows inline endpoint contract errors on thread_id and message rows when mapped fields do not exist on endpoint", () => {
+    const memoryAgentNode: BackendNode = {
+      id: "agent-mem-err",
+      type: "langgraph",
+      fractionalIndex: "a4",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "Consultant",
+        memoryConfig: { enabled: true, checkpointer: "postgres" },
+        stateChannels: [{ key: "messages", type: "messages", reducer: "add_messages" }],
+      },
+    };
+
+    // Endpoint has body.thread_id, but step maps thread_id to params.threadId (missing) and message to body.message (missing)
+    const mismatchedEndpoint = {
+      id: "ep-mismatch",
+      name: "/api/consult",
+      type: "POST",
+      pathParams: [],
+      requestBody: {
+        id: "req_mismatch",
+        fields: [
+          { id: "f1", name: "thread_id", key: "thread_id", type: "string", required: false },
+        ],
+      },
+    } as any;
+
+    const step: PipelineStepDraft = {
+      id: "step-mismatch",
+      name: "Invoke Consultant",
+      type: "langgraph_invoke",
+      langGraphTargetNodeId: "agent-mem-err",
+      langGraphThreadIdSource: "params.threadId",
+      langGraphMessagesConfig: {
+        mode: "single",
+        userMessageSource: "body.message",
+      },
+    };
+
+    render(
+      <LangGraphInvokeStepSection
+        step={step}
+        allNodes={[memoryAgentNode]}
+        availableSources={mockAvailableSources}
+        onChange={vi.fn()}
+        endpoint={mismatchedEndpoint}
+        onEndpointChange={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Path parameter "threadId" does not exist on this endpoint.')).toBeInTheDocument();
+    expect(screen.getByText("Endpoint contract does not define a thread ID field")).toBeInTheDocument();
+    expect(screen.getByText('Field "message" is not declared in Request Body.')).toBeInTheDocument();
+  });
 });

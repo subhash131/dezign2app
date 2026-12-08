@@ -11,10 +11,11 @@ import "@xyflow/react/dist/style.css";
 import { Layout, AlertTriangle, ExternalLink, Plus } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { toast } from "sonner";
-import type { BackendNode } from "@/types/canvas";
+import type { BackendCanvasView, BackendNode } from "@/types/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useShallow } from "zustand/react/shallow";
 import { useSidebarStore } from "@/lib/stores/sidebarStore";
+import { AiPanel } from "../../../AiPanel";
 import {
   checkCheckpointerTablesStatus,
   provisionDatabaseAndCheckpointerTables,
@@ -110,6 +111,15 @@ export function LangGraphStudioView({
   const terminalOpen = useSidebarStore((s) => s.terminalOpen);
   const toggleTerminal = useSidebarStore((s) => s.toggleTerminal);
   const terminalHeight = useSidebarStore((s) => s.terminalHeight);
+  const aiPanelOpen = useSidebarStore((s) => s.aiPanelOpen);
+  const setAiPanelOpen = useSidebarStore((s) => s.setAiPanelOpen);
+  const langGraphToolsOpen = useSidebarStore((s) => s.langGraphToolsOpen);
+  const langGraphInspectorOpen = useSidebarStore(
+    (s) => s.langGraphInspectorOpen,
+  );
+  const handleAiSetView = useCallback((nextView: BackendCanvasView) => {
+    useBackendCanvasStore.getState().setView(nextView);
+  }, []);
 
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const connectedRoutes = useConnectedRoutes(node.id);
@@ -905,86 +915,8 @@ export function LangGraphStudioView({
       )}
 
       {/* Main Workspace */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Left Sidebar Tools */}
-        <ToolsSidebar onAddStep={handleAddStep} />
-
-        {/* Center Canvas */}
-        <div ref={containerRef} className="flex-1 min-w-0 relative">
-          <style>{`
-            .react-flow__node {
-              border-radius: 1rem !important;
-            }
-            .react-flow__node.type-start,
-            .react-flow__node.type-end {
-              border-radius: 9999px !important;
-            }
-            .react-flow__node.selected {
-              border-radius: 1rem !important;
-            }
-          `}</style>
-          <ReactFlow
-            nodes={displayNodes}
-            edges={displayEdges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            isValidConnection={isValidConnection}
-            nodeTypes={langGraphCanvasNodeTypes}
-            edgeTypes={langGraphCanvasEdgeTypes}
-            deleteKeyCode={null}
-            onBeforeDelete={handleBeforeDelete}
-            edgesReconnectable={true}
-            edgesFocusable={true}
-            elementsSelectable={true}
-            minZoom={0.01}
-            maxZoom={3}
-            panOnDrag={false}
-            zoomOnScroll={false}
-            zoomOnPinch={false}
-            zoomOnDoubleClick={false}
-            onDoubleClick={handlePaneDoubleClick}
-            onEdgeClick={handleEdgeClick}
-            onNodeClick={handleNodeClick}
-            onPaneClick={handlePaneClick}
-            onSelectionChange={handleSelectionChange}
-            fitView
-            fitViewOptions={fitViewOptions}
-            defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
-          >
-            <GraphControls
-              minZoom={0.01}
-              maxZoom={3}
-              flowNodesToFit={flowNodesToFit}
-              style={controlsAndMinimapStyle}
-            />
-            <MiniMap
-              className="!bg-background/90 !border-border"
-              nodeColor="#71717a"
-              style={controlsAndMinimapStyle}
-            />
-            <Panel
-              position="top-left"
-              className="flex items-center gap-1.5 bg-background/95 backdrop-blur border border-border p-1 rounded-xl shadow-md"
-            >
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 text-xs gap-1.5 font-semibold hover:bg-accent text-foreground"
-                onClick={() => handleLayout("LR")}
-                title="Auto Layout Left to Right (Shift + A)"
-              >
-                <Layout className="w-3.5 h-3.5 text-primary" />
-                <span>Auto Layout</span>
-                <kbd className="hidden sm:inline-flex items-center text-[10px] font-mono font-medium text-muted-foreground/80 bg-accent/80 border border-border px-1 py-0.5 rounded leading-none ml-0.5">
-                  ⇧A
-                </kbd>
-              </Button>
-            </Panel>
-          </ReactFlow>
-        </div>
-
-        {/* Right Inspector Sidebar */}
+      <div className="flex-1 min-h-0 flex overflow-hidden relative">
+        {/* Left Inspector Sidebar (Config Sidebar) */}
         <InspectorSidebar
           selectedNodeId={selectedNodeId}
           onClose={handleCloseInspector}
@@ -1071,6 +1003,103 @@ export function LangGraphStudioView({
           edges={edges}
           graphLabel={node.data.label}
         />
+
+        {/* Left Sidebar Tools (collapsable, hidden when InspectorSidebar is open) */}
+        <ToolsSidebar
+          onAddStep={handleAddStep}
+          hidden={langGraphInspectorOpen}
+        />
+
+        {/* Center Canvas */}
+        <div ref={containerRef} className="flex-1 min-w-0 relative">
+          <style>{`
+            .react-flow__node {
+              border-radius: 1rem !important;
+            }
+            .react-flow__node.type-start,
+            .react-flow__node.type-end {
+              border-radius: 9999px !important;
+            }
+            .react-flow__node.selected {
+              border-radius: 1rem !important;
+            }
+          `}</style>
+          <ReactFlow
+            nodes={displayNodes}
+            edges={displayEdges}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            isValidConnection={isValidConnection}
+            nodeTypes={langGraphCanvasNodeTypes}
+            edgeTypes={langGraphCanvasEdgeTypes}
+            deleteKeyCode={null}
+            onBeforeDelete={handleBeforeDelete}
+            edgesReconnectable={true}
+            edgesFocusable={true}
+            elementsSelectable={true}
+            minZoom={0.01}
+            maxZoom={3}
+            panOnDrag={false}
+            zoomOnScroll={false}
+            zoomOnPinch={false}
+            zoomOnDoubleClick={false}
+            onDoubleClick={handlePaneDoubleClick}
+            onEdgeClick={handleEdgeClick}
+            onNodeClick={handleNodeClick}
+            onPaneClick={handlePaneClick}
+            onSelectionChange={handleSelectionChange}
+            fitView
+            fitViewOptions={fitViewOptions}
+            defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
+          >
+            <GraphControls
+              minZoom={0.01}
+              maxZoom={3}
+              flowNodesToFit={flowNodesToFit}
+              style={controlsAndMinimapStyle}
+            />
+            <MiniMap
+              className="!bg-background/90 !border-border"
+              nodeColor="#71717a"
+              style={controlsAndMinimapStyle}
+            />
+            <Panel
+              position="top-left"
+              style={{
+                left:
+                  !langGraphInspectorOpen && !langGraphToolsOpen
+                    ? "100px"
+                    : undefined,
+              }}
+              className="flex items-center gap-1.5 bg-background/95 backdrop-blur border border-border p-1 rounded-xl shadow-md transition-[left] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+            >
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 text-xs gap-1.5 font-semibold hover:bg-accent text-foreground"
+                onClick={() => handleLayout("LR")}
+                title="Auto Layout Left to Right (Shift + A)"
+              >
+                <Layout className="w-3.5 h-3.5 text-primary" />
+                <span>Auto Layout</span>
+                <kbd className="hidden sm:inline-flex items-center text-[10px] font-mono font-medium text-muted-foreground/80 bg-accent/80 border border-border px-1 py-0.5 rounded leading-none ml-0.5">
+                  ⇧A
+                </kbd>
+              </Button>
+            </Panel>
+          </ReactFlow>
+        </div>
+
+        {/* Right AI Architect Panel */}
+        {projectId && (
+          <AiPanel
+            projectId={projectId}
+            isOpen={aiPanelOpen}
+            onClose={() => setAiPanelOpen(false)}
+            setView={handleAiSetView}
+          />
+        )}
       </div>
 
       {/* Compiled Code Dialog */}

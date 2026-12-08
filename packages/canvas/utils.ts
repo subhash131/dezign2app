@@ -1457,10 +1457,10 @@ export function computeMediaMode(
   return hasAnyAudio && hasAnyVideo
     ? "audio-video"
     : hasAnyAudio
-    ? "audio"
-    : hasAnyVideo
-    ? "video"
-    : "data";
+      ? "audio"
+      : hasAnyVideo
+        ? "video"
+        : "data";
 }
 
 /**
@@ -1476,33 +1476,33 @@ export function resolveWebRtcCapabilitiesFromStep(
   const enableMic = isExplicitDataMode
     ? false
     : step.clientDeliveryEnableMic !== undefined
-    ? Boolean(step.clientDeliveryEnableMic)
-    : step.clientDeliveryEnableAudio !== undefined
-    ? Boolean(step.clientDeliveryEnableAudio)
-    : Boolean(
-        step.clientDeliveryMediaMode === "audio" ||
+      ? Boolean(step.clientDeliveryEnableMic)
+      : step.clientDeliveryEnableAudio !== undefined
+        ? Boolean(step.clientDeliveryEnableAudio)
+        : Boolean(
+          step.clientDeliveryMediaMode === "audio" ||
           step.clientDeliveryMediaMode === "audio-video",
-      );
+        );
 
   const enableSpeaker = isExplicitDataMode
     ? false
     : step.clientDeliveryEnableSpeaker !== undefined
-    ? Boolean(step.clientDeliveryEnableSpeaker)
-    : Boolean(
+      ? Boolean(step.clientDeliveryEnableSpeaker)
+      : Boolean(
         step.clientDeliveryMediaMode === "audio" ||
-          step.clientDeliveryMediaMode === "audio-video",
+        step.clientDeliveryMediaMode === "audio-video",
       );
 
   const enableCamera = isExplicitDataMode
     ? false
     : step.clientDeliveryEnableCamera !== undefined
-    ? Boolean(step.clientDeliveryEnableCamera)
-    : step.clientDeliveryEnableVideo !== undefined
-    ? Boolean(step.clientDeliveryEnableVideo)
-    : Boolean(
-        step.clientDeliveryMediaMode === "video" ||
+      ? Boolean(step.clientDeliveryEnableCamera)
+      : step.clientDeliveryEnableVideo !== undefined
+        ? Boolean(step.clientDeliveryEnableVideo)
+        : Boolean(
+          step.clientDeliveryMediaMode === "video" ||
           step.clientDeliveryMediaMode === "audio-video",
-      );
+        );
 
   const enableScreenShare = isExplicitDataMode
     ? false
@@ -1511,13 +1511,13 @@ export function resolveWebRtcCapabilitiesFromStep(
   const enableRemoteVideo = isExplicitDataMode
     ? false
     : step.clientDeliveryEnableRemoteVideo !== undefined
-    ? Boolean(step.clientDeliveryEnableRemoteVideo)
-    : step.clientDeliveryEnableVideo !== undefined
-    ? Boolean(step.clientDeliveryEnableVideo)
-    : Boolean(
-        step.clientDeliveryMediaMode === "video" ||
+      ? Boolean(step.clientDeliveryEnableRemoteVideo)
+      : step.clientDeliveryEnableVideo !== undefined
+        ? Boolean(step.clientDeliveryEnableVideo)
+        : Boolean(
+          step.clientDeliveryMediaMode === "video" ||
           step.clientDeliveryMediaMode === "audio-video",
-      );
+        );
 
   return {
     enableDataChannel: step.clientDeliveryEnableDataChannel !== false,

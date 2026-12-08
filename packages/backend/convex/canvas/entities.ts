@@ -30,7 +30,7 @@ export const upsertBackendEndpoint = mutation({
       .withIndex("by_node_endpoint", (q) =>
         q.eq("nodeId", args.nodeId).eq("endpointId", args.endpointId),
       )
-      .unique();
+      .first();
 
     if (existing) {
       log(`[upsertBackendEndpoint] Patching existing endpoint document ${existing._id}`);
@@ -62,7 +62,7 @@ export const removeBackendEndpoint = mutation({
       .withIndex("by_node_endpoint", (q) =>
         q.eq("nodeId", args.nodeId).eq("endpointId", args.endpointId),
       )
-      .unique();
+      .first();
 
     if (existing) {
       log(`[removeBackendEndpoint] Deleting endpoint document ${existing._id}`);
