@@ -1,13 +1,14 @@
 "use client";
 
 import React from "react";
-import { History, CheckCircle2, Database, Layers, SlidersHorizontal } from "lucide-react";
+import { AlertTriangle, History, CheckCircle2, Database, Layers, SlidersHorizontal } from "lucide-react";
 import { BackendNode, Endpoint, Parameter } from "@workspace/canvas/types";
 import { Label } from "@workspace/ui/components/label";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import { Switch } from "@workspace/ui/components/switch";
 import { Input } from "@workspace/ui/components/input";
+import { getEndpointSourceFieldError } from "@/lib/utils/pipelineValidation";
 import { PipelineStepDraft, AvailableSource, StepBinding } from "../types";
 import { BindingSourceEditor } from "../BindingSourceEditor";
 import { accessorToStepSource, stepSourceToAccessor } from "./utils";
@@ -83,6 +84,34 @@ export const HistoryConfigSection: React.FC<HistoryConfigSectionProps> = ({
       langGraphHistoryBeforeSource: accessor,
     });
   };
+
+  const threadSourceError = React.useMemo(
+    () =>
+      endpoint
+        ? getEndpointSourceFieldError(threadBinding.source, endpoint, {
+            allowWholeBody: false,
+          })
+        : null,
+    [threadBinding.source, endpoint],
+  );
+  const limitSourceError = React.useMemo(
+    () =>
+      endpoint && step.langGraphHistoryPaginationEnabled
+        ? getEndpointSourceFieldError(limitBinding.source, endpoint, {
+            allowWholeBody: false,
+          })
+        : null,
+    [limitBinding.source, endpoint, step.langGraphHistoryPaginationEnabled],
+  );
+  const beforeSourceError = React.useMemo(
+    () =>
+      endpoint && step.langGraphHistoryPaginationEnabled
+        ? getEndpointSourceFieldError(beforeBinding.source, endpoint, {
+            allowWholeBody: false,
+          })
+        : null,
+    [beforeBinding.source, endpoint, step.langGraphHistoryPaginationEnabled],
+  );
 
   // Check if endpoint queryParams already has limit and before
   const endpointQueryParams = endpoint?.queryParams || [];
@@ -187,6 +216,12 @@ export const HistoryConfigSection: React.FC<HistoryConfigSectionProps> = ({
           serviceNodeId={serviceNodeId}
           onChange={handleThreadBindingChange}
         />
+        {threadSourceError && (
+          <span className="flex items-center gap-1 text-[10px] text-destructive font-medium">
+            <AlertTriangle className="w-3 h-3 shrink-0" />
+            <span>{threadSourceError}</span>
+          </span>
+        )}
         <div className="flex flex-wrap gap-1.5 mt-1">
           <span className="text-[10px] text-muted-foreground/70">Suggestions:</span>
           {["params.threadId", "params.id", "query.thread_id", "headers.x-thread-id"].map((src) => (
@@ -316,7 +351,11 @@ export const HistoryConfigSection: React.FC<HistoryConfigSectionProps> = ({
 
             {/* Limit Mapping Row */}
             <div className="flex flex-col gap-1.5">
-              <div className="grid grid-cols-[130px_auto_1fr] gap-2 items-center text-xs bg-background/50 p-2 rounded-lg border border-border/40">
+              <div
+                className={`grid grid-cols-[130px_auto_1fr] gap-2 items-start text-xs bg-background/50 p-2 rounded-lg border ${
+                  limitSourceError ? "border-destructive/50" : "border-border/40"
+                }`}
+              >
                 <div className="flex flex-col min-w-0">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="font-mono font-bold text-[11px] truncate px-1.5 py-0.5 rounded border text-blue-300 bg-blue-500/10 border-blue-500/20">
@@ -328,14 +367,20 @@ export const HistoryConfigSection: React.FC<HistoryConfigSectionProps> = ({
                     Max records
                   </span>
                 </div>
-                <span className="text-[10px] text-muted-foreground/50 px-0.5 select-none">←</span>
-                <div className="min-w-0">
+                <span className="text-[10px] text-muted-foreground/50 px-0.5 pt-1.5 select-none">←</span>
+                <div className="min-w-0 flex flex-col gap-1">
                   <BindingSourceEditor
                     binding={limitBinding}
                     availableSources={availableSources}
                     serviceNodeId={serviceNodeId}
                     onChange={handleLimitBindingChange}
                   />
+                  {limitSourceError && (
+                    <span className="flex items-center gap-1 text-[10px] text-destructive font-medium">
+                      <AlertTriangle className="w-3 h-3 shrink-0" />
+                      <span>{limitSourceError}</span>
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -385,7 +430,11 @@ export const HistoryConfigSection: React.FC<HistoryConfigSectionProps> = ({
 
             {/* Before Cursor Mapping Row */}
             <div className="flex flex-col gap-1.5">
-              <div className="grid grid-cols-[130px_auto_1fr] gap-2 items-center text-xs bg-background/50 p-2 rounded-lg border border-border/40">
+              <div
+                className={`grid grid-cols-[130px_auto_1fr] gap-2 items-start text-xs bg-background/50 p-2 rounded-lg border ${
+                  beforeSourceError ? "border-destructive/50" : "border-border/40"
+                }`}
+              >
                 <div className="flex flex-col min-w-0">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="font-mono font-bold text-[11px] truncate px-1.5 py-0.5 rounded border text-purple-300 bg-purple-500/10 border-purple-500/20">
@@ -397,14 +446,20 @@ export const HistoryConfigSection: React.FC<HistoryConfigSectionProps> = ({
                     Cursor checkpoint ID
                   </span>
                 </div>
-                <span className="text-[10px] text-muted-foreground/50 px-0.5 select-none">←</span>
-                <div className="min-w-0">
+                <span className="text-[10px] text-muted-foreground/50 px-0.5 pt-1.5 select-none">←</span>
+                <div className="min-w-0 flex flex-col gap-1">
                   <BindingSourceEditor
                     binding={beforeBinding}
                     availableSources={availableSources}
                     serviceNodeId={serviceNodeId}
                     onChange={handleBeforeBindingChange}
                   />
+                  {beforeSourceError && (
+                    <span className="flex items-center gap-1 text-[10px] text-destructive font-medium">
+                      <AlertTriangle className="w-3 h-3 shrink-0" />
+                      <span>{beforeSourceError}</span>
+                    </span>
+                  )}
                 </div>
               </div>
 

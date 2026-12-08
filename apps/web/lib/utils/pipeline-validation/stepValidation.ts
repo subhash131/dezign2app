@@ -13,6 +13,8 @@ import { PipelineStepDraft } from "@/app/(canvas)/project/[projectId]/_component
 import { parseSchemaJson, toVarName } from "@/lib/compiler/utils";
 import {
   extractEmailTemplateVariables,
+  extractEndpointPathParams,
+  extractEndpointQueryParams,
   getPaymentsActionDefinition,
   validateEmailAddressInput,
 } from "@workspace/canvas";
@@ -588,98 +590,9 @@ function isExternalCallStepUnconfigured(
 function isLangGraphStepUnconfigured(
   step: PipelineStepDraft,
   allNodes: BackendNode[],
+  endpoint?: Endpoint | EndpointLike,
 ): boolean {
-  if (!step.langGraphTargetNodeId) return true;
-  const targetNode = allNodes.find(
-    (n) => n.id === step.langGraphTargetNodeId,
-  );
-  if (!targetNode) return true;
-
-  // History mode only requires target LangGraph node and a threadId source
-  if (step.langGraphAction === "history") {
-    return !step.langGraphThreadIdSource?.trim();
-  }
-
-  const inputBindings = step.inputBindings || [];
-  const stateMapping = step.langGraphStateMapping || {};
-
-  // If any input bindings are present, ensure only non-empty named bindings are checked
-  if (inputBindings.some((b) => b.argName?.trim() && !isBindingSourceConfigured(b))) {
-    return true;
-  }
-
-  // Check if messages channel is mapped via dedicated langGraphMessagesConfig or stateMapping/inputBindings
-  const hasMessagesConfigured = Boolean(
-    (step.langGraphMessagesConfig?.mode === "bulk"
-      ? step.langGraphMessagesConfig.bulkMessagesSource?.trim()
-      : step.langGraphMessagesConfig?.userMessageSource?.trim()) ||
-    (stateMapping["messages"] !== undefined && stateMapping["messages"] !== "") ||
-    (stateMapping["message"] !== undefined && stateMapping["message"] !== "") ||
-    inputBindings.some(
-      (b) =>
-        (b.argName === "messages" || b.argName === "message") &&
-        isBindingSourceConfigured(b),
-    ),
-  );
-
-  const isChannelMapped = (req: { key?: string; stateChannelKey?: string }) => {
-    const key = req.key || "";
-    const stateKey = req.stateChannelKey;
-    const lowerKey = key.toLowerCase();
-
-    // Check if this channel represents conversation messages (either by key or via stateChannelKey alias)
-    const isMessagesChannel =
-      lowerKey === "messages" ||
-      lowerKey === "message" ||
-      (stateKey !== undefined &&
-        stateKey
-          .split(",")
-          .map((s) => s.trim().toLowerCase())
-          .includes("messages"));
-
-    if (isMessagesChannel && hasMessagesConfigured) {
-      return true;
-    }
-
-    const keysToCheck = [key];
-    if (stateKey) {
-      for (const sk of stateKey.split(",")) {
-        const trimmed = sk.trim();
-        if (trimmed && !keysToCheck.includes(trimmed)) {
-          keysToCheck.push(trimmed);
-        }
-      }
-    }
-
-    return keysToCheck.some((k) => {
-      const hasInMapping =
-        k in stateMapping &&
-        stateMapping[k] !== undefined &&
-        stateMapping[k] !== "";
-      const hasInBindings = inputBindings.some(
-        (b) => b.argName === k && isBindingSourceConfigured(b),
-      );
-      return hasInMapping || hasInBindings;
-    });
-  };
-
-  // Check required input channels declared by the target agent
-  const inputChannels = targetNode.data?.inputChannels;
-  if (Array.isArray(inputChannels) && inputChannels.length > 0) {
-    const requiredChannels = inputChannels.filter(
-      (c: { required?: boolean; key?: string }) => c.required && c.key,
-    );
-    for (const req of requiredChannels) {
-      // thread_id / threadId is configurable.thread_id (checkpointer config), not a state channel —
-      // it is validated separately via langGraphThreadIdSource, so skip it here.
-      if (req.key === "thread_id" || req.key === "threadId") continue;
-      if (!isChannelMapped(req)) {
-        return true;
-      }
-    }
-  }
-
-  return false;
+  return getLangGraphStepValidationIssues(step, allNodes, endpoint).length > 0;
 }
 
 function isPushToClientStepUnconfigured(
@@ -724,6 +637,86 @@ function isHttpEndpointTarget(endpoint?: Endpoint | EndpointLike): endpoint is E
     return false;
   }
   return true;
+}
+
+/**
+ * Returns true when `endpoint` represents an actual HTTP endpoint contract
+ * (as opposed to a minimal `EndpointLike` stub with only `id`/`pipelineSteps`).
+ */
+export function hasHttpEndpointContract(
+  endpoint?: Endpoint | EndpointLike,
+): endpoint is Endpoint {
+  if (!isHttpEndpointTarget(endpoint)) return false;
+  const ep = endpoint as Partial<Endpoint>;
+  return (
+    ep.name !== undefined ||
+    ep.type !== undefined ||
+    ep.requestBody !== undefined ||
+    ep.pathParams !== undefined ||
+    ep.queryParams !== undefined ||
+    ep.headers !== undefined
+  );
+}
+
+/**
+ * Parses an explicit step accessor string (e.g. `body.thread_id`, `params.threadId`,
+ * `query.limit`, `headers.x-thread-id`) into a `BindingCheckSource` for endpoint
+ * validation. Bare identifiers without an explicit prefix (like prior-step variable
+ * names `conv.id`) return `null` so they are not misclassified as `req_body`.
+ */
+export function parseStepAccessorToSource(
+  accessor: string | undefined,
+): BindingCheckSource | null {
+  const trimmed = (accessor || "").trim();
+  if (!trimmed) return null;
+
+  if (trimmed === "auth" || trimmed.startsWith("auth.")) {
+    return { kind: "auth", field: trimmed === "auth" ? "" : trimmed.slice(5) };
+  }
+  if (trimmed === "body" || trimmed.startsWith("body.")) {
+    return { kind: "req_body", field: trimmed === "body" ? "" : trimmed.slice(5) };
+  }
+  if (trimmed === "event" || trimmed.startsWith("event.")) {
+    return { kind: "req_body", field: trimmed === "event" ? "" : trimmed.slice(6) };
+  }
+  if (trimmed === "params" || trimmed.startsWith("params.")) {
+    return { kind: "req_params", field: trimmed === "params" ? "" : trimmed.slice(7) };
+  }
+  if (trimmed === "query" || trimmed.startsWith("query.")) {
+    return { kind: "req_query", field: trimmed === "query" ? "" : trimmed.slice(6) };
+  }
+  if (trimmed === "headers" || trimmed.startsWith("headers.")) {
+    return { kind: "req_headers", field: trimmed === "headers" ? "" : trimmed.slice(8) };
+  }
+  const headerMatch = trimmed.match(/^(?:req\.)?headers\[['"]([^'"]+)['"]\]$/);
+  if (headerMatch) {
+    return { kind: "req_headers", field: headerMatch[1] };
+  }
+  if (
+    trimmed === "env" ||
+    trimmed === "process.env" ||
+    trimmed.startsWith("env.") ||
+    trimmed.startsWith("process.env.")
+  ) {
+    const field = trimmed.startsWith("process.env.")
+      ? trimmed.slice(12)
+      : trimmed.startsWith("env.")
+        ? trimmed.slice(4)
+        : "";
+    return { kind: "env", field };
+  }
+  if (
+    trimmed.startsWith("`") ||
+    trimmed.startsWith('"') ||
+    trimmed.startsWith("'") ||
+    trimmed.includes("${") ||
+    trimmed.startsWith("inline:")
+  ) {
+    const val = trimmed.startsWith("inline:") ? trimmed.slice(7).trim() : trimmed;
+    return { kind: "inline", value: val };
+  }
+
+  return null;
 }
 
 /**
@@ -944,10 +937,10 @@ function matchesDeclaredPath(
   field: string,
   declared: DeclaredSchemaPath[],
 ): boolean {
-  const target = field.trim().toLowerCase();
+  const target = field.trim();
   if (!target) return true;
   return declared.some((entry) => {
-    const p = entry.path.toLowerCase();
+    const p = entry.path;
     return (
       p === target ||
       (entry.isObjectContainer === true && target.startsWith(`${p}.`))
@@ -955,57 +948,115 @@ function matchesDeclaredPath(
   });
 }
 
-function getEmailBindingEndpointSourceError(
-  binding: StepBinding,
-  endpoint?: Endpoint | EndpointLike,
-): string | null {
-  if (!endpoint) return null;
-  const src = binding.source;
-  const field = "field" in src ? (src.field || "").trim() : "";
-  if (!field) return null;
+function getDeclaredPathParamNames(endpoint: Endpoint): string[] {
+  const names = new Set<string>();
+  if (Array.isArray(endpoint.pathParams)) {
+    for (const p of endpoint.pathParams) {
+      const trimmed = (p?.name || "").trim();
+      if (trimmed) names.add(trimmed);
+    }
+  }
+  for (const routeParam of extractEndpointPathParams(endpoint.name || "")) {
+    const trimmed = routeParam.trim();
+    if (trimmed) names.add(trimmed);
+  }
+  return Array.from(names);
+}
 
-  if (src.kind === "req_params" && isHttpEndpointTarget(endpoint)) {
-    const params = Array.isArray(endpoint.pathParams) ? endpoint.pathParams : [];
-    const exists = params.some(
-      (p) => (p.name || "").trim().toLowerCase() === field.toLowerCase(),
-    );
-    if (!exists) {
+function getDeclaredQueryParamNames(endpoint: Endpoint): string[] {
+  const names = new Set<string>();
+  if (Array.isArray(endpoint.queryParams)) {
+    for (const q of endpoint.queryParams) {
+      const trimmed = (q?.name || "").trim();
+      if (trimmed) names.add(trimmed);
+    }
+  }
+  for (const qp of extractEndpointQueryParams(endpoint.name || "")) {
+    const trimmed = (qp?.name || "").trim();
+    if (trimmed) names.add(trimmed);
+  }
+  return Array.from(names);
+}
+
+/**
+ * Validates whether a `BindingCheckSource` referencing an endpoint contract
+ * (`req_params`, `req_query`, `req_headers`, `req_body`) points to an existing
+ * declared field on the endpoint. Returns a human-readable error or `null`.
+ */
+export function getEndpointSourceFieldError(
+  src: BindingCheckSource | undefined,
+  endpoint?: Endpoint | EndpointLike,
+  options?: { allowWholeBody?: boolean },
+): string | null {
+  if (!endpoint || !src) return null;
+  const field = "field" in src ? (src.field || "").trim() : "";
+
+  if (src.kind === "req_params") {
+    if (!hasHttpEndpointContract(endpoint)) return null;
+    if (!field) {
+      return "Path parameter name is missing.";
+    }
+    const params = getDeclaredPathParamNames(endpoint);
+    if (!params.includes(field)) {
       return `Path parameter "${field}" does not exist on this endpoint.`;
     }
+    return null;
   }
 
-  if (src.kind === "req_query" && isHttpEndpointTarget(endpoint)) {
-    const queryParams = Array.isArray(endpoint.queryParams)
-      ? endpoint.queryParams
-      : [];
-    const exists = queryParams.some(
-      (q) => (q.name || "").trim().toLowerCase() === field.toLowerCase(),
-    );
-    if (!exists) {
+  if (src.kind === "req_query") {
+    if (!hasHttpEndpointContract(endpoint)) return null;
+    if (!field) {
+      return "Query parameter name is missing.";
+    }
+    const queryParams = getDeclaredQueryParamNames(endpoint);
+    if (!queryParams.includes(field)) {
       return `Query parameter "${field}" does not exist on this endpoint.`;
     }
+    return null;
   }
 
-  if (src.kind === "req_headers" && isHttpEndpointTarget(endpoint)) {
+  if (src.kind === "req_headers") {
+    if (!hasHttpEndpointContract(endpoint)) return null;
+    if (!field) {
+      return "Header name is missing.";
+    }
     if (!hasDeclaredEndpointHeader(endpoint, field)) {
       return `Header "${field}" is not declared on this endpoint.`;
     }
+    return null;
   }
 
   if (src.kind === "req_body") {
+    if (!field) {
+      if (options?.allowWholeBody === false) {
+        return "Request Body field is missing.";
+      }
+      return null;
+    }
+    const isHttp = isHttpEndpointTarget(endpoint);
+    if (isHttp && !hasHttpEndpointContract(endpoint)) return null;
     const declaredBody = getDeclaredBodySchemaPaths(endpoint);
-    const label = isHttpEndpointTarget(endpoint)
-      ? "Request Body"
-      : "Event Payload";
-    if (isHttpEndpointTarget(endpoint) && declaredBody.length === 0) {
+    const label = isHttp ? "Request Body" : "Event Payload";
+    if (isHttp && declaredBody.length === 0) {
       return `${label} has no declared fields; "${field}" does not exist.`;
     }
     if (declaredBody.length > 0 && !matchesDeclaredPath(field, declaredBody)) {
       return `Field "${field}" is not declared in ${label}.`;
     }
+    return null;
   }
 
   return null;
+}
+
+function getEmailBindingEndpointSourceError(
+  binding: StepBinding,
+  endpoint?: Endpoint | EndpointLike,
+): string | null {
+  if (!binding.source) return null;
+  const field = "field" in binding.source ? (binding.source.field || "").trim() : "";
+  if (!field) return null;
+  return getEndpointSourceFieldError(binding.source, endpoint, { allowWholeBody: true });
 }
 
 const EMAIL_ENVELOPE_OVERRIDE_ARGS = new Set([
@@ -1298,10 +1349,328 @@ function isPaymentsOperationStepUnconfigured(
   return getPaymentsOperationStepValidationIssues(step, allNodes).length > 0;
 }
 
+function isWholeObjectBindingArg(argName?: string): boolean {
+  const norm = (argName || "").trim().toLowerCase();
+  return !norm || norm === "payload" || norm === "data" || norm === "body" || norm === "_spread";
+}
+
+/**
+ * Returns human-readable validation errors for any endpoint source references
+ * (`req_body`, `req_params`, `req_query`, `req_headers`) used in a step's
+ * bindings, variable assignment, loop/switch inputs, or condition expressions.
+ */
+export function getStepEndpointSourceIssues(
+  step: PipelineStepDraft,
+  endpoint?: Endpoint | EndpointLike,
+): string[] {
+  if (step.enabled === false || !endpoint) return [];
+  const issues: string[] = [];
+  const seen = new Set<string>();
+  const pushIssue = (msg: string) => {
+    if (!seen.has(msg)) {
+      seen.add(msg);
+      issues.push(msg);
+    }
+  };
+
+  const checkBinding = (b: StepBinding | BindingCheckItem) => {
+    if (!b?.source) return;
+    const allowWholeBody = isWholeObjectBindingArg(b.argName);
+    const err = getEndpointSourceFieldError(b.source, endpoint, { allowWholeBody });
+    if (err) {
+      pushIssue(b.argName?.trim() ? `${b.argName.trim()}: ${err}` : err);
+    }
+  };
+
+  if (Array.isArray(step.inputBindings)) {
+    for (const b of step.inputBindings) {
+      checkBinding(b);
+    }
+  }
+  if (Array.isArray(step.cacheMiss?.inputBindings)) {
+    for (const b of step.cacheMiss.inputBindings) {
+      checkBinding(b);
+    }
+  }
+
+  if (step.variableSource) {
+    const err = getEndpointSourceFieldError(step.variableSource, endpoint, { allowWholeBody: true });
+    if (err) {
+      pushIssue(step.outputVariable?.trim() ? `${step.outputVariable.trim()}: ${err}` : err);
+    }
+  }
+  if (step.switchSource) {
+    const err = getEndpointSourceFieldError(step.switchSource, endpoint, { allowWholeBody: false });
+    if (err) pushIssue(err);
+  }
+  if (step.loopSource) {
+    const err = getEndpointSourceFieldError(step.loopSource, endpoint, { allowWholeBody: true });
+    if (err) pushIssue(err);
+  }
+
+  const exprSources: BindingCheckSource[] = [];
+  if (step.conditionExpr) collectSourcesFromConditionExpr(step.conditionExpr, exprSources);
+  if (step.runIf) collectSourcesFromConditionExpr(step.runIf, exprSources);
+  if (step.loopConditionExpr) collectSourcesFromConditionExpr(step.loopConditionExpr, exprSources);
+  for (const src of exprSources) {
+    const err = getEndpointSourceFieldError(src, endpoint, { allowWholeBody: true });
+    if (err) pushIssue(err);
+  }
+
+  return issues;
+}
+
+/**
+ * Returns human-readable validation errors for a `langgraph_invoke` pipeline step
+ * (missing agent node, missing/invalid `thread_id` mapping against endpoint contract,
+ * missing/invalid message or state channel mappings, or unmapped required inputChannels).
+ */
+export function getLangGraphStepValidationIssues(
+  step: PipelineStepDraft,
+  allNodes: BackendNode[] = [],
+  endpoint?: Endpoint | EndpointLike,
+): string[] {
+  if (step.enabled === false) return [];
+  const issues: string[] = [];
+  const seen = new Set<string>();
+  const pushIssue = (msg: string) => {
+    if (!seen.has(msg)) {
+      seen.add(msg);
+      issues.push(msg);
+    }
+  };
+
+  if (!step.langGraphTargetNodeId) {
+    pushIssue("Target LangGraph agent is not selected.");
+    return issues;
+  }
+  const targetNode = allNodes.find((n) => n.id === step.langGraphTargetNodeId);
+  if (!targetNode) {
+    pushIssue("Target LangGraph agent node is missing or deleted.");
+    return issues;
+  }
+
+  const checkAccessor = (
+    label: string,
+    accessor: string | undefined,
+    allowWholeBody = false,
+  ) => {
+    const trimmed = accessor?.trim();
+    if (!trimmed) return;
+    const src = parseStepAccessorToSource(trimmed);
+    if (!src) return;
+    const err = getEndpointSourceFieldError(src, endpoint, { allowWholeBody });
+    if (err) {
+      pushIssue(`${label}: ${err}`);
+    }
+  };
+
+  // Check runIf guard source errors if any
+  if (step.runIf) {
+    const guardSources: BindingCheckSource[] = [];
+    collectSourcesFromConditionExpr(step.runIf, guardSources);
+    for (const src of guardSources) {
+      const err = getEndpointSourceFieldError(src, endpoint, { allowWholeBody: true });
+      if (err) pushIssue(err);
+    }
+  }
+
+  // History mode: only requires target LangGraph node, valid threadId source, and optional pagination sources
+  if (step.langGraphAction === "history") {
+    const threadSrc = step.langGraphThreadIdSource?.trim();
+    if (!threadSrc) {
+      pushIssue("Session thread_id source is missing.");
+    } else {
+      checkAccessor("thread_id", threadSrc, false);
+    }
+
+    if (step.langGraphHistoryPaginationEnabled) {
+      const limitSrc = step.langGraphHistoryLimitSource?.trim() || "query.limit";
+      checkAccessor("limit", limitSrc, false);
+      const beforeSrc = step.langGraphHistoryBeforeSource?.trim() || "query.before";
+      checkAccessor("before", beforeSrc, false);
+    }
+
+    return issues;
+  }
+
+  // 1. Session Thread ID (Checkpointer Memory)
+  const rawMemoryConfig = targetNode.data?.memoryConfig;
+  const memoryConfig = rawMemoryConfig ?? { checkpointer: "memory", enabled: true };
+  const hasMemory =
+    !(rawMemoryConfig && rawMemoryConfig.enabled === false) &&
+    Boolean(memoryConfig.checkpointer);
+  const hasExplicitMemory = Boolean(
+    rawMemoryConfig && rawMemoryConfig.enabled !== false && rawMemoryConfig.checkpointer,
+  );
+  const threadSrc = step.langGraphThreadIdSource?.trim();
+
+  if (hasMemory) {
+    if (!threadSrc) {
+      if (hasHttpEndpointContract(endpoint) || hasExplicitMemory) {
+        pushIssue("Session thread_id source is not configured.");
+      }
+    } else if (endpoint) {
+      checkAccessor("thread_id", threadSrc, false);
+    }
+  } else if (threadSrc && endpoint) {
+    checkAccessor("thread_id", threadSrc, false);
+  }
+
+  const inputBindings = step.inputBindings || [];
+  const stateMapping = step.langGraphStateMapping || {};
+
+  // 2. Conversation / Messages Channel Mapping
+  if (step.langGraphMessagesConfig) {
+    const msgCfg = step.langGraphMessagesConfig;
+    if (msgCfg.mode === "bulk") {
+      if (!msgCfg.bulkMessagesSource?.trim()) {
+        pushIssue("Messages array source is not configured.");
+      } else {
+        checkAccessor("messages", msgCfg.bulkMessagesSource, true);
+      }
+    } else {
+      if (!msgCfg.userMessageSource?.trim()) {
+        pushIssue("User Message source is not configured.");
+      } else {
+        checkAccessor("User Message", msgCfg.userMessageSource, false);
+      }
+    }
+    if (msgCfg.systemMessageSource?.trim()) {
+      checkAccessor("System Prompt", msgCfg.systemMessageSource, false);
+    }
+    if (msgCfg.aiMessageSource?.trim()) {
+      checkAccessor("AI Message", msgCfg.aiMessageSource, false);
+    }
+  } else if (
+    hasHttpEndpointContract(endpoint) &&
+    Object.keys(stateMapping).length === 0 &&
+    inputBindings.length === 0
+  ) {
+    // When nothing is explicitly mapped, runtime falls back to body.messages ?? body.message
+    const declaredBody = getDeclaredBodySchemaPaths(endpoint);
+    const hasMessageField =
+      matchesDeclaredPath("message", declaredBody) && declaredBody.length > 0;
+    const hasMessagesField =
+      matchesDeclaredPath("messages", declaredBody) && declaredBody.length > 0;
+    if (!hasMessageField && !hasMessagesField) {
+      pushIssue(
+        declaredBody.length === 0
+          ? 'User Message: Request Body has no declared fields; "message" does not exist.'
+          : 'User Message: Field "message" is not declared in Request Body.',
+      );
+    }
+  }
+
+  // 3. Explicit inputBindings
+  const validatedBindingKeys = new Set<string>();
+  for (const b of inputBindings) {
+    const argName = b.argName?.trim();
+    if (!argName) continue;
+    validatedBindingKeys.add(argName);
+    if (!isBindingSourceConfigured(b)) {
+      pushIssue(`Missing source mapping for "${argName}".`);
+      continue;
+    }
+    if (endpoint && b.source) {
+      const err = getEndpointSourceFieldError(b.source, endpoint, {
+        allowWholeBody: isWholeObjectBindingArg(argName),
+      });
+      if (err) {
+        pushIssue(`${argName}: ${err}`);
+      }
+    }
+  }
+
+  // 4. langGraphStateMapping entries
+  for (const [key, rawAccessor] of Object.entries(stateMapping)) {
+    if (key === "thread_id" || key === "threadId") continue;
+    if (step.langGraphMessagesConfig && (key === "messages" || key === "message")) {
+      continue;
+    }
+    if (validatedBindingKeys.has(key)) continue;
+    if (!rawAccessor?.trim()) {
+      pushIssue(`Missing source mapping for "${key}".`);
+      continue;
+    }
+    checkAccessor(key, rawAccessor, true);
+  }
+
+  // 5. Required inputChannels declared by target agent
+  const hasMessagesConfigured = Boolean(
+    (step.langGraphMessagesConfig?.mode === "bulk"
+      ? step.langGraphMessagesConfig.bulkMessagesSource?.trim()
+      : step.langGraphMessagesConfig?.userMessageSource?.trim()) ||
+    (stateMapping["messages"] !== undefined && stateMapping["messages"] !== "") ||
+    (stateMapping["message"] !== undefined && stateMapping["message"] !== "") ||
+    inputBindings.some(
+      (b) =>
+        (b.argName === "messages" || b.argName === "message") &&
+        isBindingSourceConfigured(b),
+    ),
+  );
+
+  const isChannelMapped = (req: { key?: string; stateChannelKey?: string }) => {
+    const key = req.key || "";
+    const stateKey = req.stateChannelKey;
+    const lowerKey = key.toLowerCase();
+
+    const isMessagesChannel =
+      lowerKey === "messages" ||
+      lowerKey === "message" ||
+      (stateKey !== undefined &&
+        stateKey
+          .split(",")
+          .map((s) => s.trim().toLowerCase())
+          .includes("messages"));
+
+    if (isMessagesChannel && hasMessagesConfigured) {
+      return true;
+    }
+
+    const keysToCheck = [key];
+    if (stateKey) {
+      for (const sk of stateKey.split(",")) {
+        const trimmed = sk.trim();
+        if (trimmed && !keysToCheck.includes(trimmed)) {
+          keysToCheck.push(trimmed);
+        }
+      }
+    }
+
+    return keysToCheck.some((k) => {
+      const hasInMapping =
+        k in stateMapping &&
+        stateMapping[k] !== undefined &&
+        stateMapping[k] !== "";
+      const hasInBindings = inputBindings.some(
+        (b) => b.argName === k && isBindingSourceConfigured(b),
+      );
+      return hasInMapping || hasInBindings;
+    });
+  };
+
+  const inputChannels = targetNode.data?.inputChannels;
+  if (Array.isArray(inputChannels) && inputChannels.length > 0) {
+    const requiredChannels = inputChannels.filter(
+      (c: { required?: boolean; key?: string }) => c.required && c.key,
+    );
+    for (const req of requiredChannels) {
+      if (req.key === "thread_id" || req.key === "threadId") continue;
+      if (!isChannelMapped(req)) {
+        pushIssue(`Missing required input channel "${req.key}" mapping.`);
+      }
+    }
+  }
+
+  return issues;
+}
+
 // ─── Master Step Input Validator ─────────────────────────────────────────────
 
 /**
- * Validates if an individual pipeline step has missing / unconfigured input bindings.
+ * Validates if an individual pipeline step has missing / unconfigured input bindings
+ * or invalid endpoint contract mappings.
  */
 export function isStepInputUnconfigured(
   step: PipelineStepDraft,
@@ -1310,7 +1679,7 @@ export function isStepInputUnconfigured(
 ): boolean {
   if (step.enabled === false) return false;
   if (step.type === "return_response") {
-    return getMissingEndpointHeaderFields(step, endpoint).length > 0;
+    return getStepEndpointSourceIssues(step, endpoint).length > 0;
   }
 
   // Recursively check nested steps in control flow branches
@@ -1319,7 +1688,15 @@ export function isStepInputUnconfigured(
     return true;
   }
 
-  if (getMissingEndpointHeaderFields(step, endpoint).length > 0) {
+  if (step.type === "langgraph_invoke") {
+    return isLangGraphStepUnconfigured(step, allNodes, endpoint);
+  }
+
+  if (step.type === "email_send") {
+    return isEmailSendStepUnconfigured(step, allNodes, endpoint);
+  }
+
+  if (getStepEndpointSourceIssues(step, endpoint).length > 0) {
     return true;
   }
 
@@ -1357,16 +1734,8 @@ export function isStepInputUnconfigured(
     return isExternalCallStepUnconfigured(step, allNodes, bindings);
   }
 
-  if (step.type === "langgraph_invoke") {
-    return isLangGraphStepUnconfigured(step, allNodes);
-  }
-
   if (step.type === "push_to_client") {
     return isPushToClientStepUnconfigured(step, bindings);
-  }
-
-  if (step.type === "email_send") {
-    return isEmailSendStepUnconfigured(step, allNodes, endpoint);
   }
 
   if (step.type === "payments_operation") {
@@ -1374,4 +1743,31 @@ export function isStepInputUnconfigured(
   }
 
   return false;
+}
+
+/**
+ * Returns all human-readable validation issues for a pipeline step (both
+ * step-specific errors and invalid/missing endpoint contract references).
+ */
+export function getStepValidationIssues(
+  step: PipelineStepDraft,
+  allNodes: BackendNode[] = [],
+  endpoint?: Endpoint | EndpointLike,
+): string[] {
+  if (step.enabled === false) return [];
+
+  if (step.type === "email_send") {
+    return getEmailSendStepValidationIssues(step, allNodes, endpoint);
+  }
+  if (step.type === "payments_operation") {
+    return [
+      ...getPaymentsOperationStepValidationIssues(step, allNodes),
+      ...getStepEndpointSourceIssues(step, endpoint),
+    ];
+  }
+  if (step.type === "langgraph_invoke") {
+    return getLangGraphStepValidationIssues(step, allNodes, endpoint);
+  }
+
+  return getStepEndpointSourceIssues(step, endpoint);
 }

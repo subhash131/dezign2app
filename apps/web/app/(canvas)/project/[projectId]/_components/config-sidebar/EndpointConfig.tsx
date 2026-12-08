@@ -29,6 +29,7 @@ import {
 import { ChevronDown, ChevronRight, Globe, AlertCircle } from "lucide-react";
 import {
   endpointReferencesHeader,
+  getEndpointPipelineValidationIssues,
   hasEnabledAuthVerifyStep,
   isEndpointPipelineUnconfigured,
 } from "@/lib/utils/pipelineValidation";
@@ -866,9 +867,16 @@ export const EndpointConfig = ({ id, nodeId }: EndpointConfigProps) => {
             allNodes,
             allEdges,
           );
+          const pipelineIssues = isPipelineRed
+            ? getEndpointPipelineValidationIssues(item, nodeId, allNodes, allEdges)
+            : [];
 
           return (
-            <div className="flex flex-col gap-2 border border-border/40 rounded-xl overflow-hidden transition-colors">
+            <div
+              className={`flex flex-col gap-2 border rounded-xl overflow-hidden transition-colors ${
+                isPipelineRed ? "border-destructive/50" : "border-border/40"
+              }`}
+            >
               {/* Collapsible header */}
               <button
                 className="flex items-center justify-between px-3 py-2.5 hover:bg-muted/20 transition-colors text-left"
@@ -883,7 +891,10 @@ export const EndpointConfig = ({ id, nodeId }: EndpointConfigProps) => {
                       </span>
                     )}
                     {isPipelineRed && (
-                      <span className="text-[9px] font-bold text-destructive font-mono bg-destructive/15 border border-destructive/30 px-1.5 py-0.5 rounded-full flex items-center gap-1">
+                      <span
+                        className="text-[9px] font-bold text-destructive font-mono bg-destructive/15 border border-destructive/30 px-1.5 py-0.5 rounded-full flex items-center gap-1"
+                        title={pipelineIssues.join("\n") || "Pipeline has missing or invalid mappings"}
+                      >
                         ⚠️ Unconfigured Inputs
                       </span>
                     )}
@@ -898,6 +909,17 @@ export const EndpointConfig = ({ id, nodeId }: EndpointConfigProps) => {
                   <ChevronRight size={13} className="text-muted-foreground/50 shrink-0" />
                 )}
               </button>
+
+              {isPipelineRed && !pipelineExpanded && pipelineIssues.length > 0 && (
+                <div className="mx-3 mb-2.5 flex items-start gap-2 px-2.5 py-2 rounded-lg border border-destructive/40 bg-destructive/10 text-destructive text-[11px]">
+                  <AlertCircle size={13} className="shrink-0 mt-0.5" />
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    {pipelineIssues.map((issue, idx) => (
+                      <span key={idx}>{issue}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {pipelineExpanded && (
                 <div className="px-3 pb-3">

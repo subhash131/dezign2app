@@ -232,6 +232,7 @@ export const LangGraphInvokeStepSection: React.FC<
         threadBinding={threadBinding}
         availableSources={availableSources}
         serviceNodeId={serviceNodeId}
+        endpoint={endpoint}
         endpointHasThreadId={endpointHasThreadId}
         canEditEndpoint={Boolean(onEndpointChange)}
         projectId={projectId}
@@ -251,6 +252,7 @@ export const LangGraphInvokeStepSection: React.FC<
         hasAiMessage={conversationMessages.hasAiMessage}
         availableSources={availableSources}
         serviceNodeId={serviceNodeId}
+        endpoint={endpoint}
         onMessagesModeChange={conversationMessages.handleMessagesModeChange}
         onUserMessageBindingChange={conversationMessages.handleUserMessageBindingChange}
         onSystemMessageBindingChange={conversationMessages.handleSystemMessageBindingChange}
@@ -270,6 +272,7 @@ export const LangGraphInvokeStepSection: React.FC<
         hasMemory={hasMemory}
         availableSources={availableSources}
         serviceNodeId={serviceNodeId}
+        endpoint={endpoint}
         getBindingForChannel={getBindingForChannel}
         onBindingChange={handleBindingChange}
         onRemoveMapping={handleRemoveMapping}
