@@ -51,140 +51,125 @@ function normalizeBillingPeriod(
   return "every-month";
 }
 
-const TARGET_PRODUCT_ID =
-  process.env.NEXT_PUBLIC_BETA_PRODUCT_ID || "prod_3SqZz0dwcsNP45v1pDXguW";
-
-const CREEM_PAYMENT_URL =
-  process.env.NEXT_PUBLIC_CREEM_PAYMENT_URL ||
-  `https://www.creem.io/payment/${TARGET_PRODUCT_ID}`;
-
-const DEFAULT_BETA_PLAN: Plan = {
-  id: TARGET_PRODUCT_ID,
-  name: "Beta Access",
-  desc: "Full access to the visual studio, monorepo compiler, flow simulation, snapshot history, and Desktop Studio.",
-  price: 20,
-  billingPeriod: "every-month",
-  paymentUrl: CREEM_PAYMENT_URL,
-  featured: true,
-  features: [
-    "Full-Stack Turborepo Monorepo Compiler (Next.js 16, Express, FastAPI, Go)",
-    "Multi-Canvas Studio (Architecture Graph, Schema ERD, Sequence, LangGraph)",
-    "In-Memory Flow Simulation & Persona Test Assertions",
-    "Electron Desktop Studio (Native PTY, Local DBs & Docker Compose)",
-  ],
-};
+const TARGET_PRODUCT_ID = process.env.NEXT_PUBLIC_BETA_PRODUCT_ID;
+const FALLBACK_PRODUCT_ID = "prod_3SqZz0dwcsNP45v1pDXguW";
 
 const Pricing = ({
   hideHeader = false,
   hideToggle = false,
   externalBilling,
 }: PricingProps) => {
-  // Pre-seed with DEFAULT_BETA_PLAN so SSR, web crawlers, and AI agents always see real pricing immediately
-  const [plans, setPlans] = useState<Plan[]>([DEFAULT_BETA_PLAN]);
-  const [loading, setLoading] = useState(false);
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchPlans = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/checkout/subscription/products");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        console.warn("Failed to load products from Creem:", data?.error || res.statusText);
+        setError(data?.error || "Unable to load live pricing from Creem right now.");
+        setPlans([]);
+        return;
+      }
+      const rawItems: CreemProductItem[] = data.items || [];
+
+      if (rawItems.length === 0) {
+        throw new Error("No products returned from Creem");
+      }
+
+      // Match configured product ID, fallback to known beta ID, beta name, or first recurring plan
+      const targetItem =
+        (TARGET_PRODUCT_ID
+          ? rawItems.find((item: CreemProductItem) => item.id === TARGET_PRODUCT_ID)
+          : undefined) ||
+        rawItems.find((item: CreemProductItem) => item.id === FALLBACK_PRODUCT_ID) ||
+        rawItems.find((item: CreemProductItem) =>
+          String(item.name || "").toLowerCase().includes("beta")
+        ) ||
+        rawItems.find((item: CreemProductItem) =>
+          String(item.billing_type || item.billingType || "").toLowerCase() === "recurring"
+        ) ||
+        rawItems[0];
+
+      if (!targetItem || typeof targetItem.price !== "number") {
+        throw new Error("Invalid product data returned from Creem");
+      }
+
+      // 1. Parse features from Creem metadata OR markdown bullets in description
+      let featuresList: string[] = targetItem.metadata?.features
+        ? targetItem.metadata.features
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+
+      if (featuresList.length === 0 && targetItem.description) {
+        const bulletMatches = targetItem.description
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line.startsWith("*") || line.startsWith("-"))
+          .map((line) => line.replace(/^[\*\-]\s+/, "").replace(/\*\*/g, "").trim())
+          .filter(Boolean);
+
+        if (bulletMatches.length > 0) {
+          featuresList = bulletMatches;
+        }
+      }
+
+      if (featuresList.length === 0) {
+        featuresList = [
+          "Full-Stack Monorepo Code Generation",
+          "Visual Architecture Graph to Code Compiler",
+          "Data Flow Simulation (Load test system designs before shipping)",
+          "Priority Implementation of Your Custom Stack & Products",
+        ];
+      }
+
+      // 2. Parse clean description from Creem, discarding raw markdown headers
+      let cleanDesc =
+        "Everything you need to compile system architecture into production code.";
+      if (targetItem.description) {
+        const firstLine = targetItem.description
+          .split("\n")
+          .map((line) => line.trim())
+          .find((line) => line && !line.startsWith("#") && !line.startsWith("*") && !line.startsWith("-"));
+        if (firstLine && firstLine.length > 10) {
+          cleanDesc = firstLine;
+        }
+      }
+
+      const planName = (targetItem.name || "").trim() || "Beta Access";
+      const paymentUrl =
+        targetItem.id === TARGET_PRODUCT_ID && process.env.NEXT_PUBLIC_CREEM_PAYMENT_URL
+          ? process.env.NEXT_PUBLIC_CREEM_PAYMENT_URL
+          : `https://www.creem.io/payment/${targetItem.id}`;
+
+      setPlans([
+        {
+          id: targetItem.id,
+          name: planName,
+          desc: cleanDesc,
+          price: targetItem.price / 100,
+          billingPeriod: normalizeBillingPeriod(targetItem),
+          featured: true,
+          features: featuresList,
+          paymentUrl,
+        },
+      ]);
+    } catch (err) {
+      console.warn("Failed to fetch plans from Creem:", err);
+      setError("Unable to load live pricing from Creem right now.");
+      setPlans([]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    async function fetchPlans() {
-      try {
-        const res = await fetch("/api/checkout/subscription/products");
-        if (!res.ok) throw new Error("Failed to load products");
-        const data = await res.json();
-        const rawItems: CreemProductItem[] = data.items || [];
-
-        // Match designated production product ID, fallback to beta or first recurring plan
-        const targetItem =
-          rawItems.find((item: CreemProductItem) => item.id === TARGET_PRODUCT_ID) ||
-          rawItems.find((item: CreemProductItem) => item.id === "prod_3SqZz0dwcsNP45v1pDXguW") ||
-          rawItems.find((item: CreemProductItem) => item.id === "prod_46nPBCY2wuGTn9mVhoYwWe") ||
-          rawItems.find((item: CreemProductItem) =>
-            String(item.name || "").toLowerCase().includes("beta")
-          ) ||
-          rawItems.find((item: CreemProductItem) =>
-            String(item.billing_type || item.billingType || "").toLowerCase() === "recurring"
-          ) ||
-          rawItems[0];
-
-        if (targetItem) {
-          // 1. Parse features from Creem metadata OR markdown bullets in description
-          let featuresList: string[] = targetItem.metadata?.features
-            ? targetItem.metadata.features
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean)
-            : [];
-
-          if (featuresList.length === 0 && targetItem.description) {
-            const bulletMatches = targetItem.description
-              .split("\n")
-              .map((line) => line.trim())
-              .filter((line) => line.startsWith("*") || line.startsWith("-"))
-              .map((line) => line.replace(/^[\*\-]\s+/, "").replace(/\*\*/g, "").trim())
-              .filter(Boolean);
-
-            if (bulletMatches.length > 0) {
-              featuresList = bulletMatches;
-            }
-          }
-
-          if (featuresList.length === 0) {
-            featuresList = [
-              "Full-Stack Monorepo Code Generation",
-              "Visual Architecture Graph to Code Compiler",
-              "Data Flow Simulation (Load test system designs before shipping)",
-              "Priority Implementation of Your Custom Stack & Products",
-            ];
-          }
-
-          // 2. Parse clean description from Creem, discarding raw markdown headers
-          let cleanDesc =
-            "Everything you need to compile system architecture into production code.";
-          if (
-            targetItem.description &&
-            !targetItem.description.startsWith("#") &&
-            !targetItem.description.toLowerCase().includes("basic pack")
-          ) {
-            const firstLine = targetItem.description.split("\n")[0]?.trim();
-            if (firstLine && firstLine.length > 10) {
-              cleanDesc = firstLine;
-            }
-          }
-
-          // 3. Use actual product name from Creem (or "Beta Access" if raw name is generic)
-          const rawName = (targetItem.name || "").trim();
-          const planName =
-            !rawName || rawName.toLowerCase() === "basic pack" || rawName.toLowerCase() === "basic"
-              ? "Beta Access"
-              : rawName;
-
-          setPlans([
-            {
-              id: targetItem.id,
-              name: planName,
-              desc: cleanDesc,
-              price:
-                targetItem.price !== undefined
-                  ? targetItem.price / 100
-                  : 20,
-              billingPeriod: normalizeBillingPeriod(targetItem),
-              featured: true,
-              features: featuresList,
-              paymentUrl:
-                targetItem.id === TARGET_PRODUCT_ID
-                  ? CREEM_PAYMENT_URL
-                  : `https://www.creem.io/payment/${targetItem.id}`,
-            },
-          ]);
-          return;
-        }
-
-        setPlans([DEFAULT_BETA_PLAN]);
-      } catch (error) {
-        console.error("Failed to fetch plans from Creem:", error);
-        setPlans([DEFAULT_BETA_PLAN]);
-      } finally {
-        setLoading(false);
-      }
-    }
     fetchPlans();
   }, []);
 
@@ -204,9 +189,19 @@ const Pricing = ({
         {loading ? (
           <div className="flex items-center justify-center w-full mt-16">
             <div className="flex flex-col items-center gap-3">
-              <div className="w-8 h-8 border-2 border-gray-200 border-t-black rounded-full animate-spin" />
-              <p className="text-sm text-gray-400">Loading plan...</p>
+              <div className="w-8 h-8 border-2 border-zinc-700 border-t-white rounded-full animate-spin" />
+              <p className="text-sm text-zinc-400">Loading pricing...</p>
             </div>
+          </div>
+        ) : error ? (
+          <div className="flex flex-col items-center justify-center gap-3 w-full mt-12 text-center">
+            <p className="text-sm text-zinc-400">{error}</p>
+            <button
+              onClick={fetchPlans}
+              className="px-4 py-2 rounded-lg text-xs font-medium bg-zinc-800 text-white hover:bg-zinc-700 transition-colors"
+            >
+              Retry
+            </button>
           </div>
         ) : (
           plans.map((plan) => (

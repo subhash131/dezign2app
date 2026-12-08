@@ -135,12 +135,7 @@ export const SubscribeButton = ({
           return;
         }
       }
-      const currentUrl =
-        typeof window !== "undefined" ? window.location.href : "/pricing";
-      const redirectUrl = currentUrl.includes("?")
-        ? `${currentUrl}&checkout=true`
-        : `${currentUrl}?checkout=true`;
-
+      const redirectUrl = "/pricing?checkout=true";
       router.push(`/sign-in?redirect_url=${encodeURIComponent(redirectUrl)}`);
     };
 
