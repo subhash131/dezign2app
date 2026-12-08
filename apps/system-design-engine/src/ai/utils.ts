@@ -414,6 +414,7 @@ export interface ToolCallLogArgs {
   redisSchemaNodeId?: string;
   collectionEntityId?: string;
   targetPageId?: string;
+  action?: string;
   topics?: Array<{ name?: string }>;
 }
 
@@ -502,6 +503,14 @@ export function formatToolCallLog(
         safeArgs.endpointId ||
         "Endpoint";
       return `Pipeline Steps: ${endpointLabel}`;
+    }
+    case "upsert_langgraph_invoke_step": {
+      const endpointLabel =
+        [safeArgs.method, safeArgs.route].filter(Boolean).join(" ") ||
+        safeArgs.endpointId ||
+        "Endpoint";
+      const mode = safeArgs.action === "history" ? "history" : "invoke";
+      return `LangGraph Step (${mode}): ${endpointLabel}`;
     }
     case "upsert_transformer":
       return `Transformer: ${safeArgs.functionName || safeArgs.label || "Transformer"}`;
@@ -926,7 +935,56 @@ export function formatCanvasState(
                       })
                       .join(", ")}]`
                   : "";
-              return `${ep.type} ${ep.name}(id="${ep.id}", in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${steps.length}${contractSuffix}${pipelineSummary}${unmappedSuffix}${stepErrorsSuffix})`;
+              const lgSteps = steps.filter((s) => s.type === "langgraph_invoke");
+              const langGraphSummary =
+                lgSteps.length > 0
+                  ? `, langgraph=[${lgSteps
+                      .map((s) => {
+                        const rec = s as Record<string, unknown>;
+                        const lgParts: string[] = [];
+                        if (typeof rec.langGraphTargetNodeId === "string" && rec.langGraphTargetNodeId) {
+                          lgParts.push(`target=${rec.langGraphTargetNodeId}`);
+                        }
+                        lgParts.push(`action=${rec.langGraphAction === "history" ? "history" : "invoke"}`);
+                        if (typeof rec.langGraphThreadIdSource === "string" && rec.langGraphThreadIdSource) {
+                          lgParts.push(`thread=${rec.langGraphThreadIdSource}`);
+                        }
+                        if (rec.langGraphAction === "history") {
+                          if (typeof rec.langGraphHistoryFormat === "string") {
+                            lgParts.push(`format=${rec.langGraphHistoryFormat}`);
+                          }
+                          if (rec.langGraphHistoryPaginationEnabled) {
+                            lgParts.push("paginated=true");
+                          }
+                        } else if (rec.langGraphStreamingEnabled) {
+                          const proto = String(rec.langGraphStreamingProtocol || "sse");
+                          const modes = Array.isArray(rec.langGraphStreamModes)
+                            ? rec.langGraphStreamModes.join("+")
+                            : "messages";
+                          lgParts.push(`stream=${proto}[${modes}]`);
+                          if (typeof rec.clientDeliveryTargetPageId === "string" && rec.clientDeliveryTargetPageId) {
+                            lgParts.push(`targetPage=${rec.clientDeliveryTargetPageId}`);
+                          }
+                          if (typeof rec.clientDeliveryEventName === "string" && rec.clientDeliveryEventName) {
+                            lgParts.push(`event=${rec.clientDeliveryEventName}`);
+                          }
+                          if (rec.langGraphStreamIncludeReasoning === false) {
+                            lgParts.push("reasoning=off");
+                          }
+                          if (rec.langGraphStreamSubgraphs) {
+                            lgParts.push("subgraphs=true");
+                          }
+                        } else if (typeof rec.langGraphOutputMode === "string") {
+                          lgParts.push(`output=${rec.langGraphOutputMode}`);
+                        }
+                        if (rec.langGraphTrackTokenUsage) {
+                          lgParts.push("tokenUsage=true");
+                        }
+                        return `${s.name || "langgraph_invoke"}(${lgParts.join(", ")})`;
+                      })
+                      .join("; ")}]`
+                  : "";
+              return `${ep.type} ${ep.name}(id="${ep.id}", in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${steps.length}${contractSuffix}${pipelineSummary}${langGraphSummary}${unmappedSuffix}${stepErrorsSuffix})`;
             })
             .join("; ")}`,
         );

@@ -35,6 +35,7 @@ import {
 } from "./databases";
 import { upsertExternalApiTool, upsertKafkaAndEventsTool } from "./brokers";
 import { upsertLangGraphAgentTool, upsertLangGraphStudioGraphTool } from "./langgraph";
+import { upsertLangGraphInvokeStepTool } from "./langgraphInvokeStep";
 
 export * from "./shared";
 export * from "./nodes";
@@ -45,6 +46,7 @@ export * from "./services";
 export * from "./databases";
 export * from "./brokers";
 export * from "./langgraph";
+export * from "./langgraphInvokeStep";
 
 export const SCHEMA_FOUNDATION_TOOLS = [
   inspectCanvasGraphTool,
@@ -92,6 +94,7 @@ export const BACKEND_AND_INFRA_TOOLS = [
   upsertServiceTool,
   upsertServiceEndpointTool,
   upsertEndpointPipelineStepsTool,
+  upsertLangGraphInvokeStepTool,
   upsertTransformerTool,
   upsertDbRefTool,
   upsertRedisCacheRefTool,
@@ -128,6 +131,7 @@ export const allTools = [
   upsertServiceTool,
   upsertServiceEndpointTool,
   upsertEndpointPipelineStepsTool,
+  upsertLangGraphInvokeStepTool,
   upsertTransformerTool,
   upsertDbRefTool,
   upsertRedisCacheRefTool,
@@ -171,6 +175,7 @@ export function selectToolsForPlanStatus(planStatus?: string) {
       upsertWebPageSectionTool,
       upsertServiceEndpointTool,
       upsertEndpointPipelineStepsTool,
+      upsertLangGraphInvokeStepTool,
       upsertStateStoreTool,
       configureAuthTool,
       upsertAuthNodeTool,

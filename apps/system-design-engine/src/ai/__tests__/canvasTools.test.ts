@@ -137,6 +137,7 @@ import {
   upsertEndpointPipelineStepsTool,
   upsertKafkaAndEventsTool,
   upsertLangGraphAgentTool,
+  upsertLangGraphInvokeStepTool,
   upsertLangGraphStudioGraphTool,
   upsertPaymentsNodeTool,
   upsertServiceEndpointTool,
@@ -3412,5 +3413,237 @@ describe("system-design-engine modern canvas AI tools", () => {
       "return_response",
     ]);
     expect(savedEp.pipelineSteps?.[1]?.variableOperation).toBe("assign");
+  });
+
+  it("configures langgraph_invoke streaming, PageRef + WebPage realtimeConnections, contract auto-sync, and history pagination via upsert_langgraph_invoke_step", async () => {
+    const pageRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          label: "Chat",
+          route: "/chat/:id",
+          accessType: "public",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(pageRes.ok).toBe(true);
+    const chatPageId = String(pageRes.nodeId);
+
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        { label: "AI Backend", techStack: "express" },
+        RUN_CONFIG,
+      ),
+    );
+    expect(svcRes.ok).toBe(true);
+    const serviceId = String(svcRes.nodeId);
+
+    const lgRes = parseToolResult(
+      await upsertLangGraphAgentTool.invoke(
+        {
+          label: "Support Agent",
+          inputChannels: [{ key: "ticketId", type: "string", required: true }],
+          stateChannels: [{ key: "ticketId", type: "string", reducer: "replace" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(lgRes.ok).toBe(true);
+    const lgId = String(lgRes.nodeId);
+
+    const invokeEpRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "POST",
+          route: "/api/chat",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(invokeEpRes.ok).toBe(true);
+    const invokeEpId = String(invokeEpRes.endpointId);
+
+    const lgStepRes = parseToolResult(
+      await upsertLangGraphInvokeStepTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          endpointId: invokeEpId,
+          langGraphTargetNodeId: lgId,
+          action: "invoke",
+          threadIdSource: "body.threadId",
+          messagesConfig: {
+            mode: "single",
+            userMessageSource: "body.message",
+            operation: "append",
+          },
+          stateMapping: { ticketId: "body.ticketId" },
+          streamingEnabled: true,
+          streamingProtocol: "sse",
+          streamModes: ["messages", "updates"],
+          includeReasoning: false,
+          includeSubgraphs: true,
+          targetPageId: chatPageId,
+          eventName: "agent token",
+          pathParamBindings: { id: "body.threadId" },
+          trackTokenUsage: true,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(lgStepRes.ok).toBe(true);
+    expect(lgStepRes.streamingEnabled).toBe(true);
+    expect(lgStepRes.streamingProtocol).toBe("sse");
+    expect(lgStepRes.streamModes).toEqual(["messages", "updates"]);
+    expect(lgStepRes.targetPageId).toBe(chatPageId);
+    expect(lgStepRes.eventName).toBe("agent.token");
+    const pageRefId = String(lgStepRes.pageRefNodeId);
+    expect(pageRefId).toBeTruthy();
+
+    // Auto-synced requestBody fields
+    const savedInvokeEp = mockStore.endpoints.get(`${serviceId}::${invokeEpId}`) as {
+      requestBody?: { fields?: Array<{ name: string }> };
+      pipelineSteps?: Array<Record<string, unknown>>;
+    };
+    const reqFieldNames = (savedInvokeEp.requestBody?.fields || []).map((f) => f.name);
+    expect(reqFieldNames).toEqual(
+      expect.arrayContaining(["threadId", "message", "ticketId"]),
+    );
+
+    // Service enableSse patched
+    const svcNode = mockStore.nodes.get(serviceId) as { data?: { enableSse?: boolean } };
+    expect(svcNode.data?.enableSse).toBe(true);
+
+    // Edges: langgraph -> service, service -> page_ref, page_ref -> webPage
+    const edges = Array.from(mockStore.edges.values()) as Array<{
+      source: string;
+      target: string;
+      sourceHandle?: string;
+      targetHandle?: string;
+    }>;
+    expect(
+      edges.some(
+        (e) =>
+          e.source === lgId &&
+          e.target === serviceId &&
+          e.targetHandle === getEndpointInHandle(invokeEpId),
+      ),
+    ).toBe(true);
+    expect(
+      edges.some(
+        (e) =>
+          e.source === serviceId &&
+          e.target === pageRefId &&
+          e.targetHandle === "page-ref-in",
+      ),
+    ).toBe(true);
+    const stepId = String(lgStepRes.stepId);
+    expect(
+      edges.some(
+        (e) =>
+          e.source === pageRefId &&
+          e.target === chatPageId &&
+          e.targetHandle === `rtc-right-in-${stepId}`,
+      ),
+    ).toBe(true);
+
+    // WebPage realtimeConnections updated
+    const chatPageNode = mockStore.nodes.get(chatPageId) as {
+      data?: { realtimeConnections?: Array<Record<string, unknown>> };
+    };
+    const rtc = chatPageNode.data?.realtimeConnections?.find((c) => c.id === stepId);
+    expect(rtc).toBeDefined();
+    expect(rtc?.protocol).toBe("SSE");
+    expect(rtc?.eventName).toBe("agent.token");
+    expect(rtc?.isLangGraph).toBe(true);
+    expect(rtc?.langGraphStreamModes).toEqual(["messages", "updates"]);
+    expect(rtc?.langGraphStreamIncludeReasoning).toBe(false);
+    expect(rtc?.pathParamBindings).toEqual({ id: "body.threadId" });
+
+    // formatCanvasState displays langgraph_invoke config even with 0 errors
+    const canvasSummary = formatCanvasState({
+      nodes: Array.from(mockStore.nodes.values()) as never,
+      edges: Array.from(mockStore.edges.values()) as never,
+      endpoints: Array.from(mockStore.endpoints.values()) as never,
+      events: Array.from(mockStore.events.values()) as never,
+    });
+    expect(canvasSummary).toContain("stream=sse[messages+updates]");
+    expect(canvasSummary).toContain(`targetPage=${chatPageId}`);
+    expect(canvasSummary).toContain("event=agent.token");
+    expect(canvasSummary).toContain("subgraphs=true");
+    expect(canvasSummary).toContain("tokenUsage=true");
+
+    // Disable streaming cleans up WebPage realtimeConnections
+    const disableRes = parseToolResult(
+      await upsertLangGraphInvokeStepTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          endpointId: invokeEpId,
+          stepId,
+          action: "invoke",
+          streamingEnabled: false,
+          outputMode: "last_message",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(disableRes.ok).toBe(true);
+    expect(disableRes.streamingEnabled).toBe(false);
+    const updatedChatPage = mockStore.nodes.get(chatPageId) as {
+      data?: { realtimeConnections?: Array<Record<string, unknown>> };
+    };
+    expect(
+      updatedChatPage.data?.realtimeConnections?.some((c) => c.id === stepId),
+    ).toBe(false);
+
+    // History action with cursor pagination auto-provisions limit & before queryParams
+    const historyEpRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "GET",
+          route: "/api/chat/:threadId/history",
+          pathParams: [{ name: "threadId", type: "string", required: true }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const historyEpId = String(historyEpRes.endpointId);
+
+    const historyStepRes = parseToolResult(
+      await upsertLangGraphInvokeStepTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          endpointId: historyEpId,
+          langGraphTargetNodeId: lgId,
+          action: "history",
+          threadIdSource: "params.threadId",
+          historyFormat: "chat_messages",
+          paginationEnabled: true,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(historyStepRes.ok).toBe(true);
+    expect(historyStepRes.action).toBe("history");
+
+    const savedHistoryEp = mockStore.endpoints.get(`${serviceId}::${historyEpId}`) as {
+      queryParams?: Array<{ name: string }>;
+      pipelineSteps?: Array<Record<string, unknown>>;
+    };
+    expect((savedHistoryEp.queryParams || []).map((q) => q.name)).toEqual(
+      expect.arrayContaining(["limit", "before"]),
+    );
+    expect(savedHistoryEp.pipelineSteps?.[0]?.langGraphHistoryPaginationEnabled).toBe(true);
+    expect(savedHistoryEp.pipelineSteps?.[0]?.langGraphHistoryLimitSource).toBe("query.limit");
+    expect(savedHistoryEp.pipelineSteps?.[0]?.langGraphHistoryBeforeSource).toBe("query.before");
+
+    expect(
+      formatToolCallLog("upsert_langgraph_invoke_step", {
+        method: "POST",
+        route: "/api/chat",
+        action: "invoke",
+      }),
+    ).toBe("LangGraph Step (invoke): POST /api/chat");
   });
 });
