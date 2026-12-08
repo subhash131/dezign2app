@@ -8,6 +8,7 @@ import {
   backendEndpointDataValidator,
   backendEventDataValidator,
   backendIdentityProviderDataValidator,
+  canvasContextReferenceValidator,
 } from "./canvasValidators";
 import { changeSummaryValidator } from "./canvasVersionsValidator";
 
@@ -88,6 +89,7 @@ export const featureTables = {
     chatId: v.id("project_chats"),
     role: v.union(v.literal("user"), v.literal("assistant")),
     content: v.string(),
+    references: v.optional(v.array(canvasContextReferenceValidator)),
     createdAt: v.number(),
   }).index("by_chat", ["chatId"]),
 
@@ -128,7 +130,9 @@ export const featureTables = {
     rulesVersion: v.optional(v.number()), // Edge validation rules version (backward compat: undefined for pre-validation edges)
   })
     .index("by_project", ["projectId"])
-    .index("by_project_edge", ["projectId", "edgeId"]),
+    .index("by_project_edge", ["projectId", "edgeId"])
+    .index("by_project_source", ["projectId", "source"])
+    .index("by_project_target", ["projectId", "target"]),
 
   // Endpoints separated from Service Node
   canvas_backend_endpoints: defineTable({

@@ -14,6 +14,7 @@ function makeState(
     viewportCenter: { x: 0, y: 0 },
     intent: "EDIT_SYSTEM",
     canvasStateContext: "",
+    referencedEntities: [],
     phase: 1,
     planMode: true,
     priorPhasesContext: "",

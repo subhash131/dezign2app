@@ -1,0 +1,175 @@
+import { describe, expect, it, vi } from "vitest";
+import type { CanvasContextReference } from "@workspace/types";
+import { api } from "@workspace/backend/_generated/api";
+import { formatReferencedEntitiesBlock } from "../prompts/canvasContext";
+import { buildChatAssistantPrompt } from "../prompts/agentControl";
+import { systemPromptTemplate } from "../prompts/canvasBuild";
+import { formatCanvasState } from "../utils";
+import { inspectCanvasGraphTool } from "../tools/nodes";
+
+const { mockQuery } = vi.hoisted(() => ({
+  mockQuery: vi.fn(),
+}));
+
+vi.mock("../utils", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../utils")>();
+  return {
+    ...orig,
+    getConvexClient: () =>
+      ({ query: mockQuery }) as unknown as ReturnType<typeof orig.getConvexClient>,
+  };
+});
+
+describe("Targeted context references in system-design-engine", () => {
+  const sampleRefs: CanvasContextReference[] = [
+    {
+      kind: "node",
+      id: "service_orders",
+      name: "Orders Service",
+      nodeType: "service",
+    },
+    {
+      kind: "endpoint",
+      id: "ep_create_order",
+      name: "POST /orders",
+      parentNodeId: "service_orders",
+      parentNodeName: "Orders Service",
+      method: "POST",
+    },
+    {
+      kind: "testCase",
+      id: "tc_order_201",
+      name: "Create Order 201",
+      targetNodeId: "service_orders",
+    },
+    {
+      kind: "subItem",
+      subKind: "sectionAction",
+      id: "act_submit",
+      name: "submitOrder",
+      path: "Checkout Page > Main Content > Actions > submitOrder",
+      parentNodeId: "page_checkout",
+      parentNodeName: "Checkout Page",
+      parentNodeType: "webPage",
+      ancestorIds: ["sec_main"],
+    },
+  ];
+
+  it("formats referenced entities with exact IDs and names into prompts", () => {
+    const block = formatReferencedEntitiesBlock(sampleRefs);
+    expect(block).toContain('id="service_orders"');
+    expect(block).toContain('"Orders Service"');
+    expect(block).toContain('id="ep_create_order"');
+    expect(block).toContain('parentNodeId="service_orders"');
+    expect(block).toContain('id="tc_order_201"');
+    expect(block).toContain('[subItem:sectionAction] "Checkout Page > Main Content > Actions > submitOrder"');
+    expect(block).toContain('ancestorIds=["sec_main"]');
+
+    const chatPrompt = buildChatAssistantPrompt("### EXISTING CANVAS NODES (1)", undefined, {
+      referencedEntities: sampleRefs,
+    });
+    expect(chatPrompt).toContain("USER-REFERENCED TARGET ENTITIES");
+    expect(chatPrompt).toContain("service_orders");
+
+    const buildPrompt = systemPromptTemplate(
+      "### EXISTING CANVAS NODES (1)",
+      undefined,
+      undefined,
+      1,
+      undefined,
+      undefined,
+      true,
+      sampleRefs,
+    );
+    expect(buildPrompt).toContain("USER-REFERENCED TARGET ENTITIES");
+    expect(buildPrompt).toContain("ep_create_order");
+  });
+
+  it("formats targeted test cases inside formatCanvasState", () => {
+    const formatted = formatCanvasState({
+      nodes: [
+        {
+          id: "service_orders",
+          nodeId: "service_orders",
+          type: "service",
+          data: { label: "Orders Service" },
+          position: { x: 0, y: 0 },
+        },
+      ],
+      edges: [],
+      endpoints: [
+        {
+          id: "ep_create_order",
+          nodeId: "service_orders",
+          type: "POST",
+          name: "/orders",
+        },
+      ],
+      testCases: [
+        {
+          id: "tc_order_201",
+          name: "Create Order 201",
+          targetNodeId: "service_orders",
+          expectedStatus: 201,
+          request: { body: { sku: "abc", qty: 2 } },
+          expectedBody: { ok: true },
+        },
+      ],
+    });
+
+    expect(formatted).toContain("### TEST CASES (1)");
+    expect(formatted).toContain('Create Order 201** (id="tc_order_201"');
+    expect(formatted).toContain("expectedStatus=201");
+    expect(formatted).toContain('"sku":"abc"');
+  });
+
+  it("routes inspect_canvas_graph with filters to getTargetedBackendElements", async () => {
+    mockQuery.mockReset();
+    mockQuery.mockResolvedValue({
+      nodes: [
+        {
+          nodeId: "service_orders",
+          type: "service",
+          position: { x: 0, y: 0 },
+          data: { label: "Orders Service" },
+        },
+      ],
+      edges: [],
+      endpoints: [
+        {
+          id: "ep_create_order",
+          nodeId: "service_orders",
+          type: "POST",
+          name: "/orders",
+        },
+      ],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+
+    const output = await inspectCanvasGraphTool.invoke(
+      {
+        nodeIds: ["service_orders"],
+        includeConnectedEdges: true,
+      },
+      {
+        configurable: {
+          state: {
+            projectId: "proj_1",
+            convexUrl: "https://example.convex.cloud",
+            token: "tok_123",
+          },
+        },
+      },
+    );
+
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(mockQuery).toHaveBeenCalledWith(api.canvas.getTargetedBackendElements, {
+      projectId: "proj_1",
+      nodeIds: ["service_orders"],
+      includeConnectedEdges: true,
+    });
+    expect(output).toContain("Orders Service");
+  });
+});

@@ -1,5 +1,6 @@
 import { RunnableConfig } from "@langchain/core/runnables";
 import { SystemMessage } from "@langchain/core/messages";
+import { groupContextReferencesToQueryInput } from "@workspace/types";
 import { detectLangGraphCheckpointerInText } from "@workspace/canvas";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation, RequirementsState } from "../../state";
 import {
@@ -21,6 +22,7 @@ import {
 import { hasLiveCanvasState, systemPromptTemplate } from "../../prompts";
 import {
   fetchCanvasElements,
+  fetchTargetedCanvasElements,
   formatSnapshotCanvasState,
   getConvexClient,
 } from "../../utils";
@@ -164,10 +166,20 @@ export function createCanvasBuilderNodes(
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
 
     let liveCanvasContext = state.canvasStateContext ?? "";
+    const hasTargetedRefs =
+      Array.isArray(state.referencedEntities) &&
+      state.referencedEntities.length > 0 &&
+      (state.directCanvasEdit || !state.planMode);
     if (state.projectId && state.convexUrl) {
       try {
         const convex = getConvexClient(state);
-        let snapshot = await fetchCanvasElements(convex, state.projectId);
+        let snapshot = hasTargetedRefs
+          ? await fetchTargetedCanvasElements(
+              convex,
+              state.projectId,
+              groupContextReferencesToQueryInput(state.referencedEntities),
+            )
+          : await fetchCanvasElements(convex, state.projectId);
 
         // In Stage 1, deterministically provision canonical BetterAuth and LangGraph checkpointer
         // tables upfront so FK targets and system schemas exist immediately and LLM turns
@@ -264,6 +276,7 @@ export function createCanvasBuilderNodes(
         state.priorPhasesContext,
         combinedFocusDirective,
         state.directCanvasEdit,
+        state.referencedEntities,
       ),
     );
     const response = await invokeWithToolsRecovery(

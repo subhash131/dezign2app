@@ -1,5 +1,10 @@
+import type { CanvasContextReference } from "@workspace/types";
 import { ImplementationPlanState, RequirementsState } from "../state";
-import { formatLiveCanvasBlock, hasLiveCanvasState } from "./canvasContext";
+import {
+  formatLiveCanvasBlock,
+  formatReferencedEntitiesBlock,
+  hasLiveCanvasState,
+} from "./canvasContext";
 
 function summarizeSpecsForIntent(items: string[], maxItems = 8, maxChars = 600): string {
   if (items.length === 0) return "none yet";
@@ -18,6 +23,7 @@ export function buildIntentIdentifierPrompt(params: {
   plan: ImplementationPlanState;
   conversationContext: string;
   canvasStateContext?: string;
+  referencedEntities?: readonly CanvasContextReference[];
 }): string {
   const {
     hasPriorAssistantTurns,
@@ -25,10 +31,12 @@ export function buildIntentIdentifierPrompt(params: {
     plan,
     conversationContext,
     canvasStateContext,
+    referencedEntities,
   } = params;
   const liveCanvasSummary = hasLiveCanvasState(canvasStateContext)
     ? canvasStateContext!.trim().slice(0, 800)
     : "Canvas is empty.";
+  const referencedBlock = formatReferencedEntitiesBlock(referencedEntities);
 
   const gateContext =
     existing.status === "confirmed" && plan.status === "none"
@@ -75,7 +83,7 @@ Functional: ${summarizeSpecsForIntent(existing.functional)}
 Non-Functional: ${summarizeSpecsForIntent(existing.nonFunctional, 6, 400)}
 
 Live Canvas State (Current Codebase):
-${liveCanvasSummary}
+${liveCanvasSummary}${referencedBlock}
 
 Return ONLY JSON, no prose, no markdown fences:
 {
@@ -98,11 +106,15 @@ export function buildChatAssistantPrompt(
   options?: {
     askBeforeSpecOrPlanEdit?: boolean;
     plan?: ImplementationPlanState;
+    referencedEntities?: readonly CanvasContextReference[];
   },
 ): string {
   const canvasBlock =
     formatLiveCanvasBlock(canvasStateContext, "Live Canvas State", 12000) ||
     "\n\nLive Canvas State: Canvas is empty.";
+  const referencedBlock = formatReferencedEntitiesBlock(
+    options?.referencedEntities,
+  );
   const reqBlock =
     requirements && requirements.functional.length > 0
       ? `\n\nRequirements (${requirements.status}):\n- Functional: ${summarizeSpecsForIntent(requirements.functional, 12, 900)}\n- Non-Functional: ${summarizeSpecsForIntent(requirements.nonFunctional, 8, 500)}`
@@ -113,9 +125,9 @@ export function buildChatAssistantPrompt(
 Project Specs are already configured${hasPlan ? ` (and a Design Plan is already at status "${options.plan!.status}")` : ""}, so do NOT pull up the Design & Security Input form or regenerate the Design Plan automatically.
 Briefly acknowledge the user's request and ask whether they want you to:
 1. **Edit the existing Specs / Design Plan** first, or
-2. **Apply changes directly** on the live canvas without changing Specs/Plan.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${canvasBlock}`;
+2. **Apply changes directly** on the live canvas without changing Specs/Plan.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${referencedBlock}${canvasBlock}`;
   }
-  return `You are a helpful, concise system architecture assistant. Answer the user's question directly based on the requirements and Live Canvas State below. When the user asks about errors, warnings, or unmapped fields, inspect \`DETECTED PIPELINE / STEP ERRORS\`, \`stepErrors=[...]\`, and \`unmappedDbSteps=[...]\` in Live Canvas State directly (never ask them to paste logs or code that is already shown in Live Canvas State), and offer clear next steps if relevant.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${canvasBlock}`;
+  return `You are a helpful, concise system architecture assistant. Answer the user's question directly based on the requirements and Live Canvas State below. When the user asks about errors, warnings, or unmapped fields, inspect \`DETECTED PIPELINE / STEP ERRORS\`, \`stepErrors=[...]\`, and \`unmappedDbSteps=[...]\` in Live Canvas State directly (never ask them to paste logs or code that is already shown in Live Canvas State), and offer clear next steps if relevant.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${referencedBlock}${canvasBlock}`;
 }
 
 export function getStageClosingInstruction(planStatus: ImplementationPlanState["status"]): string {

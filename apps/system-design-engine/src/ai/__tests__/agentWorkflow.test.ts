@@ -91,6 +91,7 @@ function makeTestState(
     viewportCenter: { x: 0, y: 0 },
     intent: "CHAT",
     canvasStateContext: "",
+    referencedEntities: [],
     phase: 1,
     planMode: true,
     priorPhasesContext: "",
