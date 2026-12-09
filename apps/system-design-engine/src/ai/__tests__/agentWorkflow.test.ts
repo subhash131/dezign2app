@@ -23,6 +23,7 @@ vi.mock("../utils", async (importOriginal) => {
 
 import {
   auditCanvasInvariants,
+  canonicalizeRequirementsPayload,
   createAgentNodes,
   createRequirementsAndPlanNodes,
   filterAuditWarningsForDirectEdit,
@@ -4360,5 +4361,252 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(res.verificationResult.canRetry).toBe(false);
     expect(res.verificationResult.missingItems.some((m) => m.includes("page_demo"))).toBe(true);
     expect(String(res.messages[0]?.content ?? "")).toContain("Verification failed: a parent node was deleted");
+  });
+
+  it("canonicalizeRequirementsPayload and syncRequirements normalize bracketed pages missing the Page keyword", async () => {
+    const direct = canonicalizeRequirementsPayload({
+      functional: [
+        "[ / | Landing Page | public ] Should be able to display a hero overview",
+        "[Page /app | Core App | private] [ /dashboard | Dashboard | private ] Should be able to view KPIs",
+      ],
+      nonFunctional: ["Protected / Hybrid", "Protected / Hybrid"],
+      assumptions: ["  Uses BetterAuth  "],
+    });
+    expect(direct.functional).toEqual([
+      "[Page / | Landing Page | public] Should be able to display a hero overview",
+      "[Page /dashboard | Dashboard | private] Should be able to view KPIs",
+    ]);
+    expect(direct.nonFunctional).toEqual(["Protected / Hybrid"]);
+    expect(direct.assumptions).toEqual(["Uses BetterAuth"]);
+
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: `<think>formatting json</think>\n${JSON.stringify({
+          functional: [
+            "[ / | Landing Page | public ] Hero overview",
+            "[ /login | Sign In | public ] Sign in form",
+            "[ /dashboard | Dashboard | private ] Manage items",
+          ],
+          nonFunctional: ["Protected / Hybrid", "BetterAuth: Email/Password"],
+          assumptions: [],
+        })}`,
+      }),
+    );
+
+    const reqPlan = createRequirementsAndPlanNodes({
+      router: mockLlm,
+      chat: mockLlm,
+      verifier: mockLlm,
+      planner: mockLlm,
+      builder: mockLlm,
+    });
+    const res = await reqPlan.syncRequirements(
+      makeTestState({
+        messages: [new HumanMessage("use defaults")],
+      }),
+      {},
+    );
+    expect(res.requirements.status).toBe("confirmed");
+    expect(res.requirements.functional).toEqual([
+      "[Page / | Landing Page | public] Hero overview",
+      "[Page /login | Sign In | public] Sign in form",
+      "[Page /dashboard | Dashboard | private] Manage items",
+    ]);
+  });
+
+  it("repairs unfilled <route>/<functionality> placeholders in requirementsAgent DISCOVERY_DRAFT", async () => {
+    const mockLlm = createStubChatModel();
+    let callIdx = 0;
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async () => {
+      callIdx += 1;
+      if (callIdx === 1) {
+        return new AIMessageChunk({
+          content: [
+            "1. Which OAuth providers do you want?",
+            "<!-- DISCOVERY_DRAFT -->",
+            "Security: Protected / Hybrid (BetterAuth v1.6, middleware)",
+            "Scale: <existing scale tier + traits>",
+            "Pages:",
+            "  private (logged in):",
+            "    - /<route> (<Page Name>)",
+            "      - <functionality1>",
+            "<!-- /DISCOVERY_DRAFT -->",
+          ].join("\n"),
+        });
+      }
+      return new AIMessageChunk({
+        content: JSON.stringify({
+          functional: [
+            "[ /chat | New Chat | private ] Start new AI conversations",
+            "[ /chat/[id] | Chat Thread | private ] Stream replies and view history",
+            "[ / | Landing | public ] Product overview",
+            "[ /login | Sign In | public ] Sign-in form",
+            "[ /register | Sign Up | public ] Account registration",
+          ],
+          nonFunctional: [
+            "Protected / Hybrid",
+            "~1k DAU (MVP)",
+            "Realtime Updates (<1s)",
+            "BetterAuth: Email/Password",
+          ],
+          assumptions: [],
+        }),
+      });
+    });
+
+    const reqPlan = createRequirementsAndPlanNodes({
+      router: mockLlm,
+      chat: mockLlm,
+      verifier: mockLlm,
+      planner: mockLlm,
+      builder: mockLlm,
+    });
+    const res = await reqPlan.requirementsAgent(
+      makeTestState({
+        messages: [new HumanMessage("help me build a chat gpt like app")],
+      }),
+      {},
+    );
+
+    const text = String(res.messages[0]?.content ?? "");
+    expect(text).toContain("<!-- DISCOVERY_CARD -->");
+    expect(text).toContain("- /chat (New Chat)");
+    expect(text).toContain("- /chat/[id] (Chat Thread)");
+    expect(text).toContain("3. onSignIn = /chat");
+    expect(text).not.toContain("/<route>");
+    expect(text).not.toContain("<functionality1>");
+    expect(text).not.toContain("<existing scale tier + traits>");
+  });
+
+  it("asks for AI Agent implementation details in Plan Mode on an empty canvas instead of LangGraph node distinct-name clarification", async () => {
+    const capturedDiscoveryPrompts: string[] = [];
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Analyze the user's latest message")) {
+        // Even if the router guesses EDIT_SYSTEM/affectsRequirements:false, empty-canvas guards must keep it in Plan Mode
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            intent: "EDIT_SYSTEM",
+            affectsRequirements: false,
+            readyForRequirementsSync: false,
+            planDecision: "not_applicable",
+          }),
+        });
+      }
+      capturedDiscoveryPrompts.push(sys);
+      return new AIMessageChunk({
+        content: [
+          "1. What core tasks and LangGraph workflow steps should your AI agent run?",
+          "2. Which LLM provider/model, tools, and checkpointer (`postgres`, `redis`, or `memory`) do you want?",
+          "3. Do you want SSE/WebSocket streaming and a protected Web UI (`/chat`) or API-only?",
+          "<!-- DISCOVERY_DRAFT -->",
+          "Security: Protected / Hybrid (BetterAuth v1.6, middleware)",
+          "Scale: ~1k DAU (MVP), Realtime Updates (<1s)",
+          "AI Agent: LangGraph (postgres)",
+          "Pages:",
+          "  private (logged in):",
+          "    - /chat (Agent Workspace)",
+          "      - Stream AI agent responses",
+          "  public:",
+          "    - / (Landing)",
+          "      - Agent overview",
+          "    - /not-found (Not Found)",
+          "      - 404 fallback",
+          "    - /login (Sign In)",
+          "      - Sign in",
+          "    - /register (Sign Up)",
+          "      - Sign up",
+          "Auth Providers: Email/Password",
+          "Auth Redirects:",
+          "  1. signIn = /login",
+          "  2. signUp = /register",
+          "  3. onSignIn = /chat",
+          "  4. onSignUp = /chat",
+          "  5. onSignOut = /login",
+          "Roles / Org: none",
+          "<!-- /DISCOVERY_DRAFT -->",
+        ].join("\n"),
+      });
+    });
+
+    const nodes = createAgentNodes(mockLlm);
+    const reqPlan = createRequirementsAndPlanNodes(mockLlm);
+
+    // 1. Empty canvas + Plan Mode ON + pending requirements -> routes to requirementsAgent (never componentClarification)
+    for (const phrase of [
+      "help me build an AI Agent",
+      "create an AI Agent",
+      "add an AI Agent",
+    ]) {
+      expect(isDirectCanvasComponentEditRequest(phrase, false)).toBe(false);
+      const pendingState = makeTestState({
+        planMode: true,
+        canvasStateContext: "The canvas is currently EMPTY (0 nodes, 0 edges).",
+        messages: [new HumanMessage(phrase)],
+        requirements: DEFAULT_REQUIREMENTS,
+        implementationPlan: DEFAULT_PLAN,
+      });
+      const intentRes = await nodes.intentIdentifier(pendingState, {});
+      expect(intentRes.directCanvasEdit).toBe(false);
+      expect(routeAfterIntent({ ...pendingState, ...intentRes })).toBe("requirementsAgent");
+    }
+
+    // 2. requirementsAgent prompts specifically for AI Agent implementation plan details
+    const emptyAgentState = makeTestState({
+      planMode: true,
+      canvasStateContext: "The canvas is currently EMPTY (0 nodes, 0 edges).",
+      messages: [new HumanMessage("help me build an AI Agent")],
+      requirements: DEFAULT_REQUIREMENTS,
+      implementationPlan: DEFAULT_PLAN,
+    });
+    const reqRes = await reqPlan.requirementsAgent(emptyAgentState, {});
+    expect(String(reqRes.messages[0]?.content ?? "")).toContain("<!-- DISCOVERY_CARD -->");
+    expect(capturedDiscoveryPrompts[0]).toContain("Agent Purpose & LangGraph Workflow Steps");
+    expect(capturedDiscoveryPrompts[0]).toContain("LLM Provider, Tools & Data");
+    expect(capturedDiscoveryPrompts[0]).toContain("Memory, Checkpointer & Streaming");
+    expect(capturedDiscoveryPrompts[0]).toContain("AI Agent: LangGraph (postgres)");
+
+    // 3. Empty canvas + Plan Mode ON + confirmed specs + plan.status="none" -> does NOT hijack into directCanvasEdit
+    const confirmedEmptyState = makeTestState({
+      planMode: true,
+      canvasStateContext: "The canvas is currently EMPTY (0 nodes, 0 edges).",
+      messages: [new HumanMessage("help me build an AI Agent")],
+      requirements: {
+        functional: ["[Page / | Home | public] Landing"],
+        nonFunctional: ["Public / Unsecured"],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: { content: "", status: "none" },
+    });
+    const confirmedIntent = await nodes.intentIdentifier(confirmedEmptyState, {});
+    expect(confirmedIntent.directCanvasEdit).toBe(false);
+    expect(confirmedIntent.askBeforeSpecOrPlanEdit).toBe(true);
+    expect(routeAfterIntent({ ...confirmedEmptyState, ...confirmedIntent })).toBe("chatAgent");
+
+    // 4. Populated canvas + "help me build an AI Agent" -> STILL routes to canvasAgent for component clarification
+    const populatedState = makeTestState({
+      planMode: true,
+      canvasStateContext: [
+        "### EXISTING CANVAS NODES (2)",
+        "- **Main API** [id: `svc_api`, type: `service`]",
+        "- **Web App** [id: `webapp_1`, type: `webApp`]",
+      ].join("\n"),
+      messages: [new HumanMessage("help me build an AI Agent")],
+      requirements: {
+        functional: ["[Page / | Home | public] Landing"],
+        nonFunctional: ["Public / Unsecured"],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: { content: "", status: "none" },
+    });
+    const populatedIntent = await nodes.intentIdentifier(populatedState, {});
+    expect(populatedIntent.directCanvasEdit).toBe(true);
+    expect(routeAfterIntent({ ...populatedState, ...populatedIntent })).toBe("canvasAgent");
   });
 });

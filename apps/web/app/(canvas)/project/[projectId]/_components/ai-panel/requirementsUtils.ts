@@ -325,15 +325,18 @@ export function toggleScaleTierInNfr(
   return isActive ? withoutTiers : [...withoutTiers, tier];
 }
 
-const PAGE_ENTRY_REGEX =
-  /^\[Page\s+([^|\]]+?)(?:\s*\|\s*([^|\]]+?))?(?:\s*\|\s*([^\]]+?))?\]\s*(.*)$/i;
-const SYSTEM_ENTRY_REGEX = /^\[System\]\s*(.*)$/i;
+const PAGE_ROUTE_TOKEN = String.raw`(?:[^|\[\]]|\[[^\]]+\])+?`;
+const PAGE_ENTRY_REGEX = new RegExp(
+  String.raw`^\[\s*(?:Page(?:\s*:\s*|\s+)(?=[^|\]]+)|(?=\/))(${PAGE_ROUTE_TOKEN})(?:\s*\|\s*([^|\]]+?))?(?:\s*\|\s*([^\]]+?))?\s*\]\s*(.*)$`,
+  "i",
+);
+const SYSTEM_ENTRY_REGEX = /^\[\s*System\s*\]\s*(.*)$/i;
 // [Client cli | Admin CLI] capability line
 const CLIENT_ENTRY_REGEX =
-  /^\[Client\s+([^|\]]+?)(?:\s*\|\s*([^\]]+?))?\]\s*(.*)$/i;
+  /^\[\s*Client(?:\s*:\s*|\s+)([^|\]]+?)(?:\s*\|\s*([^\]]+?))?\s*\]\s*(.*)$/i;
 // [Webhook stripe | Payment Events] event1, event2
 const WEBHOOK_ENTRY_REGEX =
-  /^\[Webhook\s+([^|\]]+?)(?:\s*\|\s*([^\]]+?))?\]\s*(.*)$/i;
+  /^\[\s*Webhook(?:\s*:\s*|\s+)([^|\]]+?)(?:\s*\|\s*([^\]]+?))?\s*\]\s*(.*)$/i;
 
 function normalizeClientType(raw: string): ExternalClientType {
   const lower = raw.trim().toLowerCase();
@@ -575,9 +578,9 @@ export function parseRequirementsModel(input: {
     });
   };
 
-  for (const rawItem of input.functional) {
-    const item = rawItem.trim();
-    if (!item) continue;
+  const processEntry = (rawEntry: string) => {
+    const item = rawEntry.trim();
+    if (!item) return;
 
     const pageMatch = item.match(PAGE_ENTRY_REGEX);
     if (pageMatch) {
@@ -585,8 +588,21 @@ export function parseRequirementsModel(input: {
       const name = (pageMatch[2] ?? "").trim() || defaultPageNameFromRoute(route);
       const parsedAccess = parseAccessClauses(pageMatch[3]);
       const feature = (pageMatch[4] ?? "").trim();
+
+      if (
+        route === "/app" &&
+        name.toLowerCase() === "core app" &&
+        feature.startsWith("[") &&
+        (PAGE_ENTRY_REGEX.test(feature) ||
+          CLIENT_ENTRY_REGEX.test(feature) ||
+          WEBHOOK_ENTRY_REGEX.test(feature))
+      ) {
+        processEntry(feature);
+        return;
+      }
+
       upsertPageFeature(route, name, parsedAccess, feature);
-      continue;
+      return;
     }
 
     const clientMatch = item.match(CLIENT_ENTRY_REGEX);
@@ -608,7 +624,7 @@ export function parseRequirementsModel(input: {
           capabilities: capability ? [capability] : [],
         });
       }
-      continue;
+      return;
     }
 
     const webhookMatch = item.match(WEBHOOK_ENTRY_REGEX);
@@ -636,7 +652,7 @@ export function parseRequirementsModel(input: {
           events: newEvents,
         });
       }
-      continue;
+      return;
     }
 
     const sysMatch = item.match(SYSTEM_ENTRY_REGEX);
@@ -654,6 +670,10 @@ export function parseRequirementsModel(input: {
         fallbackFeature,
       );
     }
+  };
+
+  for (const rawItem of input.functional) {
+    processEntry(rawItem);
   }
 
   return {

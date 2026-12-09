@@ -5,6 +5,7 @@ import { logger } from "@workspace/logger";
 import { z } from "zod";
 import { requirementsSchema } from "../state";
 import { SupportedChatModel } from "../llmFactory";
+import { stripInlineThinkTags } from "../reasoningStream";
 
 const TOOL_CHOICE_NONE_ERROR_RE = /tool choice is none|model called a tool/i;
 const TOOL_CALL_ARGS_ERROR_RE =
@@ -472,6 +473,7 @@ export const parseRequirementsWithRetry = async (
   prompt: string,
   config: RunnableConfig,
   maxAttempts = 2,
+  onAttemptResponse?: (response: BaseMessage) => void,
 ) => {
   let lastError = "";
   for (let i = 0; i < maxAttempts; i++) {
@@ -486,12 +488,17 @@ export const parseRequirementsWithRetry = async (
       [new SystemMessage(prompt + suffix)],
       config,
     );
+    onAttemptResponse?.(response);
     try {
-      const cleaned = response.content
-        .toString()
-        .replace(/```json|```/g, "")
+      const rawText =
+        typeof response.content === "string"
+          ? response.content
+          : JSON.stringify(response.content ?? "");
+      const cleaned = stripInlineThinkTags(rawText)
+        .replace(/```json|```/gi, "")
         .trim();
-      return requirementsSchema.parse(JSON.parse(cleaned));
+      const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
+      return requirementsSchema.parse(JSON.parse(jsonText));
     } catch (error: unknown) {
       lastError = error instanceof Error ? error.message : String(error);
     }

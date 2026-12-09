@@ -17,7 +17,11 @@ import {
   FALLBACK_TEXT_NODES,
   STREAMING_TEXT_NODES,
 } from "../ai/agent";
-import { resolveLlmConfig, type LlmRuntimeOverride } from "../ai/llmFactory";
+import {
+  parseLlmRequestConfig,
+  resolveLlmConfig,
+  type LlmRuntimeOverride,
+} from "../ai/llmFactory";
 import {
   extractChunkReasoningAndText,
   stripInlineThinkTags,
@@ -38,57 +42,6 @@ const STAGE_BUILDER_NODES = new Set([
   "backendBuilder",
   "wiringBuilder",
 ]);
-
-interface ParsedLlmRequestConfig {
-  connectionId?: string;
-  override?: LlmRuntimeOverride;
-}
-
-function parseLlmRequestConfig(raw: unknown): ParsedLlmRequestConfig {
-  if (!raw || typeof raw !== "object") return {};
-  const obj = raw as Record<string, unknown>;
-  const connectionId =
-    typeof obj.connectionId === "string" ? obj.connectionId.trim() : undefined;
-  const provider =
-    typeof obj.provider === "string" ? obj.provider.trim() : undefined;
-  const baseURL =
-    typeof obj.baseURL === "string" ? obj.baseURL.trim() : undefined;
-  const model = typeof obj.model === "string" ? obj.model.trim() : undefined;
-  const fastModel =
-    typeof obj.fastModel === "string" ? obj.fastModel.trim() : undefined;
-  const apiKey = typeof obj.apiKey === "string" ? obj.apiKey.trim() : undefined;
-  const streamUsage =
-    typeof obj.streamUsage === "boolean" ? obj.streamUsage : undefined;
-  const thinkingEnabled =
-    typeof obj.thinkingEnabled === "boolean" ? obj.thinkingEnabled : undefined;
-
-  const hasOverrideFields = Boolean(
-    provider ||
-    baseURL ||
-    model ||
-    fastModel ||
-    apiKey ||
-    streamUsage !== undefined ||
-    thinkingEnabled !== undefined,
-  );
-
-  return {
-    ...(connectionId ? { connectionId } : {}),
-    ...(hasOverrideFields
-      ? {
-        override: {
-          ...(provider ? { provider } : {}),
-          ...(baseURL ? { baseURL } : {}),
-          ...(model ? { model } : {}),
-          ...(fastModel ? { fastModel } : {}),
-          ...(apiKey ? { apiKey } : {}),
-          ...(streamUsage !== undefined ? { streamUsage } : {}),
-          ...(thinkingEnabled !== undefined ? { thinkingEnabled } : {}),
-        },
-      }
-      : {}),
-  };
-}
 
 const NON_MUTATION_TOOL_NAMES = new Set(["inspect_canvas_graph", "deliver_response"]);
 
@@ -552,7 +505,8 @@ canvasAiRouter.post("/", async (req, res) => {
         error?: string;
       }> = [];
       const emitText = (content: string) => {
-        if (!content || !content.trim()) return;
+        if (!content) return;
+        if (!emittedAnyText && !content.trim()) return;
         emittedAnyText = true;
         res.write(JSON.stringify({ type: "text", content }) + "\n");
       };
