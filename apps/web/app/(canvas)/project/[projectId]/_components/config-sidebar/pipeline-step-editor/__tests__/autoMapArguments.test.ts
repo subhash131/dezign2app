@@ -577,4 +577,34 @@ describe("pipeline-step-editor: useStepRowState handleAutoMapArguments", () => {
       { argName: "title", source: { kind: "req_body", field: "title" } },
     ]);
   });
+
+  it("computeDbOpBindings does not emit empty req_query bindings for optional limit/offset on findAll", () => {
+    const entityNode: BackendNode = {
+      id: "table-sessions",
+      type: "entity",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "sessions",
+        tableRef: "sessions",
+        columns: [{ name: "id", type: "string", isPrimaryKey: true }],
+      },
+    };
+
+    const findAllBindings = computeDbOpBindings(
+      {
+        id: "op-find-all",
+        name: "findAllSessions",
+        kind: "findAll",
+        params: [
+          { name: "limit", type: "number", required: false },
+          { name: "offset", type: "number", required: false },
+        ],
+      } as any,
+      entityNode,
+      [],
+      [],
+    );
+    expect(findAllBindings).toEqual([]);
+  });
 });

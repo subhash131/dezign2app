@@ -3693,4 +3693,189 @@ describe("system-design-engine modern canvas AI tools", () => {
       "Error: Received tool input did not match expected schema (Cannot read properties of undefined)",
     );
   });
+
+  it("deduplicates redundant db_operation and return_response steps across upsert_service_endpoint, upsert_endpoint_pipeline_steps, and upsert_db_ref", async () => {
+    const dbRes = parseToolResult(
+      await upsertDatabaseAndEntityTool.invoke(
+        {
+          dbEngine: "postgres",
+          entities: [
+            {
+              label: "conversations",
+              tableName: "conversations",
+              columns: [
+                { name: "id", type: "uuid", isPrimaryKey: true, isNotNull: true },
+                { name: "title", type: "text", isNotNull: true },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const convEntityId = String((dbRes.entities as Array<{ id: string }>)[0]!.id);
+
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke({ label: "Demo Service", techStack: "express" }, RUN_CONFIG),
+    );
+    const svcId = String(svcRes.nodeId);
+
+    // 1. upsert_service_endpoint receives singular table name, duplicate db_operation, and mislabeled return_response
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: svcId,
+          method: "GET",
+          route: "/conversations",
+          pipelineSteps: [
+            {
+              name: "conversationsList",
+              type: "db_operation",
+              tableNodeId: "conversation",
+              operationId: "findAllConversations",
+              outputVariable: "conversationsList",
+            },
+            {
+              name: "return_response",
+              type: "db_operation",
+              statusCode: 200,
+            },
+            {
+              name: "findAllConversationsResult",
+              type: "db_operation",
+              tableNodeId: convEntityId,
+              operationId: "findAllConversations",
+              outputVariable: "findAllConversationsResult",
+            },
+            {
+              name: "Return 200",
+              type: "return_response",
+              statusCode: 200,
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(epRes.ok).toBe(true);
+    const epId = String(epRes.endpointId);
+    const savedEp = mockStore.endpoints.get(`${svcId}::${epId}`)!;
+    const savedSteps = savedEp.pipelineSteps as Array<Record<string, unknown>>;
+    expect(savedSteps.map((s) => s.type)).toEqual(["db_operation", "return_response"]);
+    expect(savedSteps[0]?.tableNodeId).toBe(convEntityId);
+    expect((savedSteps[0]?.functionRef as { name?: string })?.name).toBe("findAllConversations");
+
+    // 2. upsert_db_ref links the existing db_operation step instead of adding a duplicate
+    const wireRes = parseToolResult(
+      await upsertDbRefTool.invoke(
+        {
+          entityNodeId: convEntityId,
+          databaseId: String(dbRes.databaseId),
+          wireToService: {
+            serviceNodeId: svcId,
+            endpointId: epId,
+          },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(wireRes.ok).toBe(true);
+    const wiredEp = mockStore.endpoints.get(`${svcId}::${epId}`)!;
+    const wiredSteps = wiredEp.pipelineSteps as Array<Record<string, unknown>>;
+    expect(wiredSteps.filter((s) => s.type === "db_operation")).toHaveLength(1);
+    expect(wiredSteps[0]?.dbRefNodeId).toBe(wireRes.nodeId);
+
+    // 3. upsert_endpoint_pipeline_steps append with same db_operation + return_response preserves dbRefNodeId and avoids duplicates
+    const appendRes = parseToolResult(
+      await upsertEndpointPipelineStepsTool.invoke(
+        {
+          serviceNodeId: svcId,
+          endpointId: epId,
+          mode: "append",
+          pipelineSteps: [
+            {
+              name: "fetchConversations",
+              type: "db_operation",
+              tableNodeId: "conversations",
+              operationId: "findAllConversations",
+              outputVariable: "conversationsList",
+            },
+            {
+              name: "Return Conversations",
+              type: "return_response",
+              statusCode: 200,
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(appendRes.ok).toBe(true);
+    const appendedEp = mockStore.endpoints.get(`${svcId}::${epId}`)!;
+    const appendedSteps = appendedEp.pipelineSteps as Array<Record<string, unknown>>;
+    expect(appendedEp).toBeDefined();
+    expect(appendedSteps.map((s) => s.type)).toEqual(["db_operation", "return_response"]);
+    expect(appendedSteps[0]?.dbRefNodeId).toBe(wireRes.nodeId);
+  });
+
+  it("normalizes unknown store stateUpdateType aliases in upsert_web_page_section", async () => {
+    const appRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Test App",
+          pages: [{ route: "/demo-page", label: "demo-page", accessType: "public" }],
+        },
+        RUN_CONFIG,
+      ),
+    ) as { pages: Array<{ nodeId: string; route: string }> };
+    const pageId = appRes.pages.find((p) => p.route === "/demo-page")!.nodeId;
+
+    const storeRes = parseToolResult(
+      await upsertStateStoreTool.invoke(
+        {
+          storeName: "useTestStore",
+          fields: [{ name: "statusText", type: "string" }],
+        },
+        RUN_CONFIG,
+      ),
+    ) as { nodeId: string };
+
+    const secRes = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: pageId,
+          name: "Test Section",
+          actions: [
+            {
+              name: "runTest",
+              event: "click",
+              actionSteps: [
+                {
+                  type: "state_mutation",
+                  stateTargetKind: "store",
+                  stateStoreNodeId: storeRes.nodeId,
+                  stateKey: "statusText",
+                  stateUpdateType: "replace",
+                  stateValueSource: { kind: "literal", value: "ok" },
+                },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(secRes.ok).toBe(true);
+
+    const savedPage = mockStore.nodes.get(pageId)!;
+    const savedData = savedPage.data as {
+      sections?: Array<{
+        name: string;
+        actions: Array<{ storeActionBinding?: { actionType?: string } }>;
+      }>;
+    };
+    const savedSections = savedData.sections ?? [];
+    const testSec = savedSections.find((s) => s.name === "Test Section");
+    expect(testSec?.actions[0]?.storeActionBinding?.actionType).toBe("set");
+  });
 });

@@ -202,6 +202,7 @@ export function sliceBackendContext(
     "auth",
     "payments",
     "email",
+    "db_ref",
     "redis_schema",
     "redis_instance",
     "storage",
@@ -216,7 +217,11 @@ export function sliceBackendContext(
     lines.push("Supporting Nodes:");
     for (const n of infraNodes) {
       let extra = "";
-      if (n.type === "webPage") {
+      if (n.type === "db_ref") {
+        const tableRef = typeof n.data?.tableRef === "string" ? n.data.tableRef : "";
+        const dbId = typeof n.data?.databaseId === "string" ? n.data.databaseId : "";
+        extra = `${tableRef ? ` tableRef=${tableRef}` : ""}${dbId ? ` db=${dbId}` : ""}`;
+      } else if (n.type === "webPage") {
         const parsed = webPageDataSchema.safeParse(n.data);
         if (parsed.success && parsed.data.route) extra = ` route="${parsed.data.route}"`;
       } else if (n.type === "storage") {

@@ -112,6 +112,28 @@ export function isBindingConfigured(
   return Boolean(src.field !== undefined && String(src.field).trim().length > 0);
 }
 
+function matchesEntityName(candidateNorm: string, entity: NodeLike): boolean {
+  if (!candidateNorm) return false;
+  const rawNames = [entity.data?.tableName, entity.data?.label]
+    .filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+  const candidateSing = normalizeIdentifier(toSingularWord(candidateNorm));
+  const candidatePlur = normalizeIdentifier(toPluralWord(candidateNorm));
+  return rawNames.some((raw) => {
+    const tblNorm = normalizeIdentifier(raw);
+    if (!tblNorm) return false;
+    const tblSing = normalizeIdentifier(toSingularWord(raw));
+    const tblPlur = normalizeIdentifier(toPluralWord(raw));
+    return (
+      tblNorm === candidateNorm ||
+      tblNorm === `${candidateNorm}s` ||
+      `${tblNorm}s` === candidateNorm ||
+      tblNorm === `${candidateNorm}es` ||
+      tblSing === candidateSing ||
+      tblPlur === candidatePlur
+    );
+  });
+}
+
 /**
  * Resolves the SchemaView `entity` node for a `db_operation` step from `tableNodeId`,
  * `dbRefNodeId`, `databaseId`, or operation/step naming conventions.
@@ -144,11 +166,7 @@ export function resolveDbOperationTargetEntity(
 
   if (!entity && step.tableNodeId) {
     const targetNorm = normalizeIdentifier(step.tableNodeId);
-    entity = entities.find(
-      (e) =>
-        normalizeIdentifier(String(e.data?.tableName || "")) === targetNorm ||
-        normalizeIdentifier(String(e.data?.label || "")) === targetNorm,
-    );
+    entity = entities.find((e) => matchesEntityName(targetNorm, e));
   }
 
   if (!entity) {
@@ -158,16 +176,7 @@ export function resolveDbOperationTargetEntity(
       .replace(/(ById|By[A-Z][a-zA-Z0-9]*)$/i, "");
     const opNorm = normalizeIdentifier(stripped);
     if (opNorm) {
-      entity = entities.find((e) => {
-        const tblNorm = normalizeIdentifier(String(e.data?.tableName || e.data?.label || ""));
-        if (!tblNorm) return false;
-        return (
-          tblNorm === opNorm ||
-          tblNorm === `${opNorm}s` ||
-          `${tblNorm}s` === opNorm ||
-          tblNorm === `${opNorm}es`
-        );
-      });
+      entity = entities.find((e) => matchesEntityName(opNorm, e));
     }
   }
 

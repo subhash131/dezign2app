@@ -448,13 +448,19 @@ export const upsertWebPageSectionGenerator = defineActionGenerator({
       nodes.find((n) => n.type === "webPage" && !n.data?.isLayout) ??
       nodes.find((n) => n.type === "webPage");
     const parsedSections = page ? pageSectionsSummarySchema.safeParse(page.data) : undefined;
+    const wantsNewSection =
+      typeof intentArgs.intent === "string" &&
+      /\bnew\b[\s\S]{0,25}\bsection\b|\bcreate\s+(?:a\s+)?section\b|\badd\s+(?:a\s+)?(?:new\s+)?section\b/i.test(
+        intentArgs.intent,
+      );
     const existingSection = parsedSections?.success
       ? parsedSections.data.sections?.find(
           (s) =>
             (intentArgs.sectionId && s.id === intentArgs.sectionId) ||
             (intentArgs.name &&
               s.name.trim().toLowerCase() === intentArgs.name.trim().toLowerCase()),
-        ) ?? parsedSections.data.sections?.[0]
+        ) ??
+        (!intentArgs.name && !wantsNewSection ? parsedSections.data.sections?.[0] : undefined)
       : undefined;
 
     const semantic = await invokeSemanticGenerator({
@@ -467,13 +473,25 @@ export const upsertWebPageSectionGenerator = defineActionGenerator({
       config,
     });
 
+    const resolvedName = semantic?.name ?? intentArgs.name ?? existingSection?.name ?? "Main Content";
+    const matchedSectionByResolvedName =
+      existingSection ??
+      (parsedSections?.success && !wantsNewSection
+        ? parsedSections.data.sections?.find(
+            (s) => s.name.trim().toLowerCase() === resolvedName.trim().toLowerCase(),
+          )
+        : undefined);
+
     return {
       webPageNodeId: page?.id ?? intentArgs.webPageNodeId ?? "",
-      ...(existingSection && (intentArgs.sectionId || !intentArgs.name || existingSection.name === intentArgs.name)
-        ? { sectionId: existingSection.id }
+      ...(matchedSectionByResolvedName &&
+      (intentArgs.sectionId ||
+        (!intentArgs.name && !wantsNewSection) ||
+        matchedSectionByResolvedName.name.trim().toLowerCase() === resolvedName.trim().toLowerCase())
+        ? { sectionId: matchedSectionByResolvedName.id }
         : {}),
       ...semantic,
-      name: semantic?.name ?? intentArgs.name ?? existingSection?.name ?? "Main Content",
+      name: resolvedName,
     };
   },
 });

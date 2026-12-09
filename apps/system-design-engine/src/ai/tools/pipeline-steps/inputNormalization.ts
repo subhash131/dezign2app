@@ -113,11 +113,56 @@ const PIPELINE_STEP_TYPE_ALIASES: Record<string, string> = {
   return: "return_response",
   reply: "return_response",
   send_response: "return_response",
+  http_response: "return_response",
+  json_response: "return_response",
+  return_json: "return_response",
+  send_json: "return_response",
+  api_response: "return_response",
+  response_json: "return_response",
+  respond: "return_response",
+  return_step: "return_response",
+  http_return: "return_response",
+  send_json_response: "return_response",
 };
 
 const VALID_DECLARATIVE_STEP_TYPES = new Set<string>(declarativePipelineStepTypeEnum.options);
 
+function hasAnyNonEmptyStr(...vals: unknown[]): boolean {
+  return vals.some((v) => typeof v === "string" && v.trim().length > 0);
+}
+
+function hasNonEmptyArray(val: unknown): boolean {
+  return Array.isArray(val) && val.length > 0;
+}
+
+function hasNonEmptyObj(val: unknown): boolean {
+  return isPlainObject(val) && Object.keys(val).length > 0;
+}
+
+function isReturnLikeLabel(rawStep: Record<string, unknown>): "early_return" | "return_response" | undefined {
+  const hint = pickNonEmptyString(rawStep.name, rawStep.outputVariable, rawStep.label);
+  if (!hint) return undefined;
+  const key = normalizeKey(hint);
+  if (key === "early_return" || key.startsWith("early_return_")) {
+    return "early_return";
+  }
+  if (
+    key === "return_response" ||
+    key === "send_response" ||
+    key === "return_json" ||
+    key === "http_response"
+  ) {
+    const code = Number(rawStep.statusCode);
+    return Number.isFinite(code) && code >= 400 ? "early_return" : "return_response";
+  }
+  return undefined;
+}
+
 function inferPipelineStepType(rawStep: Record<string, unknown>): string | undefined {
+  const hasDbIdentifiers =
+    hasAnyNonEmptyStr(rawStep.tableNodeId, rawStep.dbRefNodeId, rawStep.operationId) ||
+    hasNonEmptyObj(rawStep.functionRef);
+
   const explicit = pickNonEmptyString(
     rawStep.type,
     rawStep.stepType,
@@ -131,111 +176,128 @@ function inferPipelineStepType(rawStep: Record<string, unknown>): string | undef
     const normalized = normalizeKey(explicit);
     const mapped = PIPELINE_STEP_TYPE_ALIASES[normalized] ?? normalized;
     if (VALID_DECLARATIVE_STEP_TYPES.has(mapped)) {
+      if (mapped === "db_operation" && !hasDbIdentifiers) {
+        const returnOverride = isReturnLikeLabel(rawStep);
+        if (returnOverride) return returnOverride;
+      }
       return mapped;
     }
   }
 
   if (
-    rawStep.langGraphTargetNodeId !== undefined ||
-    rawStep.langgraphTargetNodeId !== undefined ||
-    rawStep.langGraphAction !== undefined ||
-    rawStep.langGraphStateMapping !== undefined ||
-    rawStep.langGraphMessagesConfig !== undefined ||
-    rawStep.langGraphThreadIdSource !== undefined ||
-    rawStep.langGraphStreamingEnabled !== undefined
+    hasAnyNonEmptyStr(
+      rawStep.langGraphTargetNodeId,
+      rawStep.langgraphTargetNodeId,
+      rawStep.langGraphAction,
+      rawStep.langGraphThreadIdSource,
+    ) ||
+    hasNonEmptyObj(rawStep.langGraphStateMapping) ||
+    hasNonEmptyObj(rawStep.langGraphMessagesConfig) ||
+    typeof rawStep.langGraphStreamingEnabled === "boolean"
   ) {
     return "langgraph_invoke";
   }
   if (
-    rawStep.authVerifyAuthNodeId !== undefined ||
-    rawStep.authVerifyMode !== undefined ||
-    rawStep.authVerifyRequiredRoles !== undefined ||
-    rawStep.authVerifyRequiredOrgRoles !== undefined
+    hasAnyNonEmptyStr(rawStep.authVerifyAuthNodeId, rawStep.authVerifyMode) ||
+    hasNonEmptyArray(rawStep.authVerifyRequiredRoles) ||
+    hasNonEmptyArray(rawStep.authVerifyRequiredOrgRoles)
   ) {
     return "auth_verify";
   }
-  if (rawStep.emailNodeId !== undefined || rawStep.emailTemplateId !== undefined || rawStep.emailTemplateName !== undefined) {
+  if (hasAnyNonEmptyStr(rawStep.emailNodeId, rawStep.emailTemplateId, rawStep.emailTemplateName)) {
     return "email_send";
   }
   if (
-    rawStep.paymentsNodeId !== undefined ||
-    rawStep.paymentsAction !== undefined ||
-    rawStep.paymentsProductId !== undefined
+    hasAnyNonEmptyStr(
+      rawStep.paymentsNodeId,
+      rawStep.paymentsAction,
+      rawStep.paymentsProductId,
+    )
   ) {
     return "payments_operation";
   }
-  if (rawStep.externalNodeId !== undefined || rawStep.externalEndpointId !== undefined) {
+  if (hasAnyNonEmptyStr(rawStep.externalNodeId, rawStep.externalEndpointId)) {
     return "external_call";
   }
-  if (rawStep.serviceId !== undefined || rawStep.endpointId !== undefined) {
+  if (hasAnyNonEmptyStr(rawStep.serviceId, rawStep.endpointId)) {
     return "service_call";
   }
-  if (rawStep.storageNodeId !== undefined || rawStep.bucketId !== undefined) {
+  if (hasAnyNonEmptyStr(rawStep.storageNodeId, rawStep.bucketId)) {
     return "storage_operation";
   }
-  if (rawStep.brokerNodeId !== undefined || rawStep.messagingResourceId !== undefined) {
+  if (hasAnyNonEmptyStr(rawStep.brokerNodeId, rawStep.messagingResourceId)) {
     return "kafka_publish";
   }
   if (
-    rawStep.transformerNodeId !== undefined ||
-    rawStep.transformerRefNodeId !== undefined ||
-    rawStep.transformerName !== undefined
+    hasAnyNonEmptyStr(
+      rawStep.transformerNodeId,
+      rawStep.transformerRefNodeId,
+      rawStep.transformerName,
+    )
   ) {
     return "transform";
   }
   if (
-    rawStep.clientDeliveryProtocol !== undefined ||
-    rawStep.clientDeliveryEventName !== undefined ||
-    rawStep.clientDeliveryTargetPageId !== undefined
+    hasAnyNonEmptyStr(
+      rawStep.clientDeliveryProtocol,
+      rawStep.clientDeliveryEventName,
+      rawStep.clientDeliveryTargetPageId,
+    )
   ) {
     return "push_to_client";
   }
-  if (rawStep.cacheMiss !== undefined || rawStep.cacheMissSteps !== undefined) {
+  if (hasNonEmptyObj(rawStep.cacheMiss) || hasNonEmptyArray(rawStep.cacheMissSteps)) {
     return "redis_operation";
   }
-  if (
-    rawStep.tableNodeId !== undefined ||
-    rawStep.dbRefNodeId !== undefined ||
-    rawStep.operationId !== undefined
-  ) {
+  if (hasAnyNonEmptyStr(rawStep.tableNodeId, rawStep.dbRefNodeId, rawStep.operationId)) {
     const labelHint = `${String(rawStep.name || "")} ${String(rawStep.operationId || "")}`.toLowerCase();
     return labelHint.includes("redis") || labelHint.includes("cache")
       ? "redis_operation"
       : "db_operation";
   }
-  if (rawStep.conditionExpr !== undefined || rawStep.thenSteps !== undefined || rawStep.elseSteps !== undefined) {
+  if (
+    hasNonEmptyObj(rawStep.conditionExpr) ||
+    hasNonEmptyArray(rawStep.thenSteps) ||
+    hasNonEmptyArray(rawStep.elseSteps)
+  ) {
     return "condition";
   }
-  if (rawStep.trySteps !== undefined || rawStep.catchSteps !== undefined) {
+  if (hasNonEmptyArray(rawStep.trySteps) || hasNonEmptyArray(rawStep.catchSteps)) {
     return "try_catch";
   }
-  if (rawStep.switchSource !== undefined || rawStep.switchCases !== undefined) {
+  if (hasNonEmptyObj(rawStep.switchSource) || hasNonEmptyArray(rawStep.switchCases)) {
     return "switch";
   }
-  if (rawStep.parallelBranches !== undefined) {
+  if (hasNonEmptyArray(rawStep.parallelBranches)) {
     return "parallel";
   }
-  if (rawStep.loopSource !== undefined || rawStep.loopCollectionSource !== undefined || rawStep.loopBody !== undefined) {
+  if (
+    hasNonEmptyObj(rawStep.loopSource) ||
+    hasNonEmptyObj(rawStep.loopCollectionSource) ||
+    hasNonEmptyArray(rawStep.loopBody)
+  ) {
     return "loop";
   }
   if (
-    rawStep.variableOperation !== undefined ||
-    rawStep.declarationKind !== undefined ||
-    rawStep.variableSource !== undefined
+    hasAnyNonEmptyStr(rawStep.variableOperation, rawStep.declarationKind) ||
+    hasNonEmptyObj(rawStep.variableSource)
   ) {
     return "variable";
   }
-  if (rawStep.statusCode !== undefined || rawStep.responseMode !== undefined) {
+  if (
+    (typeof rawStep.statusCode === "number" && Number.isFinite(rawStep.statusCode)) ||
+    hasAnyNonEmptyStr(rawStep.responseMode)
+  ) {
     const code = Number(rawStep.statusCode);
     return Number.isFinite(code) && code >= 400 ? "early_return" : "return_response";
   }
 
-  const nameHint = pickNonEmptyString(rawStep.name, rawStep.label);
+  const nameHint = pickNonEmptyString(rawStep.name, rawStep.label, rawStep.outputVariable);
   if (nameHint) {
     const lower = nameHint.toLowerCase();
     if (lower.includes("auth") && lower.includes("verify")) return "auth_verify";
     if (lower.includes("langgraph") || lower.includes("ai agent")) return "langgraph_invoke";
-    if (lower.includes("early return")) return "early_return";
+    if (lower.includes("early return") || lower.includes("early_return")) return "early_return";
     if (lower.includes("return") || lower.includes("response")) return "return_response";
   }
 
@@ -388,6 +450,13 @@ export function normalizePipelineStepItem(raw: unknown): unknown {
   const resolvedType = inferPipelineStepType(next);
   if (resolvedType) {
     next.type = resolvedType;
+  }
+
+  if (next.type === "return_response" || next.type === "early_return") {
+    delete next.tableNodeId;
+    delete next.dbRefNodeId;
+    delete next.operationId;
+    delete next.databaseId;
   }
 
   if (next.type === "variable") {

@@ -51,5 +51,5 @@ export function formatReferencedEntitiesBlock(
         return `- [subItem:${ref.subKind}] "${ref.path}" (id="${ref.id}", name="${ref.name}", parentNodeId="${ref.parentNodeId}", parentNodeName="${ref.parentNodeName}"${ref.ancestorIds?.length ? `, ancestorIds=${JSON.stringify(ref.ancestorIds)}` : ""})`;
     }
   });
-  return `\n\nUSER-REFERENCED TARGET ENTITIES (only these entities + direct connections were loaded; use their exact IDs directly):\n${lines.join("\n")}`;
+  return `\n\nUSER-REFERENCED TARGET ENTITIES (apply the user's message intent to each reference: edit/extend it in place when the request targets that node or sub-item, wire/integrate with it when referenced as a dependency/destination, or use it as reference context when creating a separate new component):\n${lines.join("\n")}`;
 }

@@ -398,4 +398,43 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
       }),
     ).rejects.toThrow(/Convex upsertBackendEndpoint failed.*route=POST \/conversations\/ai.*Schema validation mismatch/);
   });
+
+  it("never misclassifies return_response steps with empty DB keys or response aliases as db_operation", () => {
+    const normalized = normalizeUpsertServiceEndpointInput({
+      serviceNodeId: "svc-1",
+      method: "GET",
+      route: "/conversations",
+      pipelineSteps: [
+        {
+          name: "conversationsList",
+          type: "db_operation",
+          tableNodeId: "conversations",
+          operationId: "findAllConversations",
+          outputVariable: "conversationsList",
+        },
+        {
+          name: "return_response",
+          type: "http_response",
+          tableNodeId: "",
+          dbRefNodeId: "",
+          operationId: "",
+          statusCode: 200,
+        },
+        {
+          name: "return_response",
+          type: "db_operation",
+          statusCode: 200,
+        },
+      ],
+    }) as { pipelineSteps: Array<Record<string, unknown>> };
+
+    expect(normalized.pipelineSteps.map((s) => s.type)).toEqual([
+      "db_operation",
+      "return_response",
+      "return_response",
+    ]);
+    expect(normalized.pipelineSteps[1]).not.toHaveProperty("tableNodeId");
+    expect(normalized.pipelineSteps[1]).not.toHaveProperty("operationId");
+    expect(normalized.pipelineSteps[2]).not.toHaveProperty("tableNodeId");
+  });
 });

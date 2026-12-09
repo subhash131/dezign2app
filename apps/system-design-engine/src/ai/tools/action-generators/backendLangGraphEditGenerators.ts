@@ -130,7 +130,7 @@ export const upsertServiceEndpointGenerator = defineActionGenerator({
         endpointId: true,
       }),
       systemPrompt:
-        "Design the complete backend endpoint contract (`method`, `route`, `summary`, `businessLogic`, `requireAuth`, `requiredRoles`, `headers`, `pathParams`, `queryParams`, `requestBodyFields`, `responseBodyFields`) AND ordered declarative `pipelineSteps[]` (using ONLY valid `tableNodeId`, `databaseId`, `langGraphTargetNodeId`, `storageNodeId`, `brokerNodeId`, `externalNodeId` IDs from context; NO `custom_code`; include `inputBindings[]` + `outputVariable`, and end with `return_response`).",
+        "Design the complete backend endpoint contract (`method`, `route`, `summary`, `businessLogic`, `requireAuth`, `requiredRoles`, `headers`, `pathParams`, `queryParams`, `requestBodyFields`, `responseBodyFields`) AND ordered declarative `pipelineSteps[]` (using ONLY valid `tableNodeId`, `databaseId`, `langGraphTargetNodeId`, `storageNodeId`, `brokerNodeId`, `externalNodeId` IDs from context; NO `custom_code`; emit ONLY one `db_operation` per distinct query — never duplicate DB steps; ALWAYS set `type: \"return_response\"` on the final response step, never `db_operation`; include `inputBindings[]` + `outputVariable`).",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints, matchedService?.id)}`,
       config,
     });
@@ -202,7 +202,7 @@ export const upsertEndpointPipelineStepsGenerator = defineActionGenerator({
         pipelineSteps: z.array(pipelineStepToolSchema).min(1),
       }),
       systemPrompt:
-        "Generate ordered declarative `pipelineSteps[]` for this endpoint using ONLY exact `tableNodeId`, `databaseId`, `langGraphTargetNodeId`, `storageNodeId`, `brokerNodeId`, `externalNodeId` from context. Include `type`, `name`, `outputVariable`, `inputBindings[]`, and end with `return_response`.",
+        "Generate ordered declarative `pipelineSteps[]` for this endpoint using ONLY exact `tableNodeId`, `databaseId`, `langGraphTargetNodeId`, `storageNodeId`, `brokerNodeId`, `externalNodeId` from context. Emit ONLY one `db_operation` per distinct query (no duplicate DB steps), set `type: \"return_response\"` on the final response step (never `db_operation`), and include `type`, `name`, `outputVariable`, `inputBindings[]`.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints, matchedService?.id)}`,
       config,
     });

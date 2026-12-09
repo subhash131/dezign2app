@@ -123,18 +123,6 @@ export function createReflectNode(llm: SupportedChatModel) {
         ? `\n\nDETECTED STRUCTURAL WARNINGS (fix using modern tools if applicable to current stage):\n- ${auditWarnings.join("\n- ")}`
         : "\n\nStructural Audit: 0 invariant violations.";
 
-    const reflectionPrompt = new HumanMessage(
-      buildReflectionPrompt({
-        hasFailure,
-        recentToolOutput: recentToolMsgs.map((m) => m.content).join("\n"),
-        currentCanvasState,
-        approvedPlanContent: plan.content,
-        auditBlock,
-        stageClosingInstruction,
-        isDirectCanvasEdit: state.directCanvasEdit,
-      }),
-    );
-
     let toolCallsSinceLastHuman = 0;
     for (let i = state.messages.length - 1; i >= 0; i--) {
       const msg = state.messages[i];
@@ -152,6 +140,29 @@ export function createReflectNode(llm: SupportedChatModel) {
     );
     const maxAllowedToolTurns = 3 + (state.verifyRetries ?? 0) * 2;
     const allowMoreToolCalls = effectiveReflectTurns < maxAllowedToolTurns;
+
+    const compactToolOutput = recentToolMsgs
+      .slice(-6)
+      .map((m) => {
+        const text =
+          typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? "");
+        return text.length > 600 ? `${text.slice(0, 600)}... [truncated]` : text;
+      })
+      .join("\n")
+      .slice(0, 2400);
+
+    const reflectionPrompt = new HumanMessage(
+      buildReflectionPrompt({
+        hasFailure,
+        recentToolOutput: compactToolOutput,
+        currentCanvasState,
+        approvedPlanContent: plan.content,
+        auditBlock,
+        stageClosingInstruction,
+        isDirectCanvasEdit: state.directCanvasEdit,
+        omitCanvasState: allowMoreToolCalls,
+      }),
+    );
 
     let response: BaseMessage;
     if (allowMoreToolCalls) {

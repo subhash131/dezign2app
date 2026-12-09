@@ -140,6 +140,37 @@ function buildSectionStates(
   });
 }
 
+const VALID_STORE_ACTION_TYPES = new Set([
+  "set",
+  "append",
+  "prepend",
+  "pop",
+  "remove",
+  "toggle",
+  "increment",
+  "decrement",
+  "update",
+  "reset",
+  "populate",
+  "custom",
+  "mutate",
+  "stream",
+]);
+
+function normalizeStoreActionType(raw: unknown): string {
+  if (typeof raw !== "string") return "set";
+  const normalized = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (VALID_STORE_ACTION_TYPES.has(normalized)) return normalized;
+  if (normalized === "replace" || normalized === "assign" || normalized === "overwrite") return "set";
+  if (normalized === "push" || normalized === "add") return "append";
+  if (normalized === "unshift") return "prepend";
+  if (normalized === "delete" || normalized === "filter_out") return "remove";
+  if (normalized === "clear") return "reset";
+  if (normalized === "inc") return "increment";
+  if (normalized === "dec") return "decrement";
+  return "set";
+}
+
 function deriveStoreActionBindings(
   builtSteps: readonly FrontendActionStepLike[],
   stateStores: readonly NodeLike[],
@@ -186,7 +217,7 @@ function deriveStoreActionBindings(
       ...(targetField?.name || typeof step.stateKey === "string"
         ? { targetFieldName: targetField?.name || String(step.stateKey) }
         : {}),
-      actionType: typeof step.stateUpdateType === "string" ? step.stateUpdateType : "set",
+      actionType: normalizeStoreActionType(step.stateUpdateType),
       updateSource: "response",
     });
   }

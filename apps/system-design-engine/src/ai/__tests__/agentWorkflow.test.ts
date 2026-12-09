@@ -4133,4 +4133,180 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(epResult.method).toBe("POST");
     expect(epResult.route).toBe("/conversations/ai");
   });
+
+  it("does not trigger webpage conflict clarification on action-addition follow-ups for @demo-page", () => {
+    const canvasCtx = [
+      "### EXISTING CANVAS NODES (2)",
+      "- **WebApp** [id: `webapp_1`, type: `webApp`]",
+      '  zones: public(handle="public-in", access=public)',
+      "- **demo-page** [id: `page_demo`, type: `webPage`]",
+      "  route=/demo-page, isLayout=false, zoneId=public, access=public, renderMode=client",
+    ].join("\n");
+
+    expect(isAddWebPageRequest("add a new action on @demo-page")).toBe(false);
+
+    const messages: BaseMessage[] = [
+      new HumanMessage("add a new action on @demo-page"),
+      new AIMessage(
+        "What action would you like to add to the demo-page? Please specify the action name, HTTP method, and route, and which section it should be added to.",
+      ),
+      new HumanMessage("simple action to test"),
+    ];
+
+    const analysis = analyzeWebPageAdditionConversation(messages, canvasCtx);
+    expect(analysis.status).toBe("not_applicable");
+
+    const numberedDetailsFollowUp: BaseMessage[] = [
+      new HumanMessage("add a new action on \n\n@demo-page"),
+      new AIMessage(
+        'Please specify the details for the new action you want to add to the demo-page. I need the following information:1.Action Name: What should the action be called?2.Method: (e.g., GET, POST, PUT, DELETE)3.Route/Endpoint: Where should this action call (e.g., /api/data)?4.Target Service Endpoint: Which service endpoint should this action call (if it\'s an API call)?5.Section: Which section on the page should this action reside in (e.g., "Main Content")?',
+      ),
+      new HumanMessage("demo action"),
+    ];
+    expect(
+      analyzeWebPageAdditionConversation(numberedDetailsFollowUp, canvasCtx, [
+        { kind: "node", id: "page_demo", name: "demo-page", nodeType: "webPage" },
+        { kind: "node", id: "svc_1", name: "Orders Service", nodeType: "service" },
+      ]).status,
+    ).toBe("not_applicable");
+
+    // Even when phrased like an add-webpage request on the @-referenced page with multiple refs, never re-ask confirmation
+    const directUpdateViaRef = analyzeWebPageAdditionConversation(
+      [new HumanMessage("add demo-page page")],
+      canvasCtx,
+      [
+        { kind: "node", id: "page_demo", name: "demo-page", nodeType: "webPage" },
+        { kind: "node", id: "svc_1", name: "Orders Service", nodeType: "service" },
+      ],
+    );
+    expect(directUpdateViaRef.status).toBe("ready");
+    if (directUpdateViaRef.status === "ready") {
+      expect(directUpdateViaRef.mode).toBe("update_existing");
+      expect(directUpdateViaRef.existingPage?.id).toBe("page_demo");
+    }
+
+    const svcCanvasCtx = [
+      "### EXISTING CANVAS NODES (1)",
+      "- **Orders Service** [id: `svc_1`, type: `service`]",
+      "  techStack=express, port=3001",
+    ].join("\n");
+    const directSvcRef = analyzeDirectComponentConflict(
+      [new HumanMessage("add orders service")],
+      svcCanvasCtx,
+      [
+        { kind: "node", id: "page_demo", name: "demo-page", nodeType: "webPage" },
+        { kind: "node", id: "svc_1", name: "Orders Service", nodeType: "service" },
+      ],
+    );
+    expect(directSvcRef.status).toBe("update_existing");
+    if (directSvcRef.status === "update_existing") {
+      expect(directSvcRef.existingId).toBe("svc_1");
+    }
+
+    // Message intent matters: creating a separate page/service "like" or "based on" a reference does NOT force update_existing
+    const separatePageFromRef = analyzeWebPageAdditionConversation(
+      [new HumanMessage("add a new /demo-page-v2 page based on @demo-page")],
+      canvasCtx,
+      [{ kind: "node", id: "page_demo", name: "demo-page", nodeType: "webPage" }],
+    );
+    expect(separatePageFromRef.status).toBe("needs_visibility");
+
+    const separateSvcFromRef = analyzeDirectComponentConflict(
+      [new HumanMessage("add a new service like @Orders Service")],
+      svcCanvasCtx,
+      [{ kind: "node", id: "svc_1", name: "Orders Service", nodeType: "service" }],
+    );
+    expect(separateSvcFromRef.status).not.toBe("update_existing");
+  });
+
+  it("compacts oversized tool error context and recovers from context-length 400 errors", async () => {
+    const routerModel = new ChatOpenAICompletions({
+      model: "openai/gpt-oss-20b",
+      apiKey: "test-key",
+    });
+    const builderModel = new ChatOpenAICompletions({
+      model: "openai/gpt-oss-20b",
+      apiKey: "test-key",
+    });
+
+    const boundPrompts: string[] = [];
+    let callCount = 0;
+    vi.spyOn(builderModel, "bindTools").mockImplementation(() => builderModel);
+    vi.spyOn(builderModel, "invoke").mockImplementation(async (input) => {
+      callCount += 1;
+      const msgs = extractMessagesArray(input);
+      boundPrompts.push(msgs.map((m) => String(m.content ?? "")).join("\n---\n"));
+      if (callCount === 1) {
+        throw new Error(
+          "Internal Server Error: 400 the prompt is longer than the context length currently available to the model",
+        );
+      }
+      return new AIMessageChunk({ content: "Recovered cleanly after compacting prompt." });
+    });
+
+    const hugeError = `Convex patchNodeData failed: ${"x".repeat(4000)}`;
+    const recovered = await invokeWithToolsRecovery(
+      builderModel,
+      [upsertServiceEndpointTool, upsertEndpointPipelineStepsTool],
+      [
+        new AIMessage({ content: `Current Canvas State:\n${"y".repeat(7000)}` }),
+        new HumanMessage("add a new action on @demo-page"),
+        new AIMessage({
+          content: "",
+          tool_calls: [{ id: "tc_1", name: "upsert_web_page_section", args: {} }],
+        }),
+        new ToolMessage({
+          content: hugeError,
+          tool_call_id: "tc_1",
+          name: "upsert_web_page_section",
+          status: "error",
+        }),
+      ],
+    );
+
+    expect(callCount).toBe(2);
+    expect(String(recovered.content)).toContain("Recovered cleanly");
+    expect(boundPrompts[1]!.length).toBeLessThan(boundPrompts[0]!.length);
+
+    // Also verify reflectAgent does not duplicate Current Canvas State and truncates recentToolOutput
+    const reflectCapturedPrompts: string[] = [];
+    vi.spyOn(builderModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      reflectCapturedPrompts.push(msgs.map((m) => String(m.content ?? "")).join("\n===\n"));
+      return new AIMessageChunk({ content: "Summary complete." });
+    });
+
+    const { reflectAgent } = createAgentNodes({
+      router: routerModel,
+      chat: routerModel,
+      verifier: routerModel,
+      planner: routerModel,
+      builder: builderModel,
+    });
+
+    await reflectAgent(
+      makeTestState({
+        directCanvasEdit: true,
+        messages: [
+          new HumanMessage("add a new action on @demo-page"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "tc_err", name: "upsert_web_page_section", args: {} }],
+          }),
+          new ToolMessage({
+            content: hugeError,
+            tool_call_id: "tc_err",
+            name: "upsert_web_page_section",
+            status: "error",
+          }),
+        ],
+      }),
+      {},
+    );
+
+    const promptText = reflectCapturedPrompts[0] ?? "";
+    const canvasMatches = promptText.match(/Current Canvas State:/g) ?? [];
+    expect(canvasMatches).toHaveLength(1);
+    expect(promptText).toContain("... [truncated]");
+  });
 });

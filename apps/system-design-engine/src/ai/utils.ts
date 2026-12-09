@@ -176,9 +176,22 @@ export function formatConvexMutationError(
     );
   }
 
-  const formatted = new Error(parts.join(" "));
-  logger.error(`[convex:${op}] ${formatted.message}`);
-  return formatted;
+  const fullMessage = parts.join(" ");
+  logger.error(`[convex:${op}] ${fullMessage}`);
+
+  // Prevent giant Convex `.data` schema-mismatch dumps from bloating LLM tool error context.
+  const MAX_RETURNED_CONVEX_ERROR_CHARS = 750;
+  let conciseMessage = fullMessage;
+  if (conciseMessage.length > MAX_RETURNED_CONVEX_ERROR_CHARS) {
+    const valueIdx = conciseMessage.indexOf(" Value: ");
+    if (valueIdx !== -1 && valueIdx < MAX_RETURNED_CONVEX_ERROR_CHARS - 80) {
+      const remaining = MAX_RETURNED_CONVEX_ERROR_CHARS - valueIdx;
+      conciseMessage = `${conciseMessage.slice(0, valueIdx)}${conciseMessage.slice(valueIdx, valueIdx + remaining)}... [truncated]`;
+    } else {
+      conciseMessage = `${conciseMessage.slice(0, MAX_RETURNED_CONVEX_ERROR_CHARS)}... [truncated]`;
+    }
+  }
+  return new Error(conciseMessage);
 }
 
 async function runConvexMutation(

@@ -952,21 +952,50 @@ export function resolveConnectionSideEffects({
     if (endpoint && epId) {
       const dbRefHandle = sType === "db_ref" ? effSourceHandle : effTargetHandle;
       const opName = dbRefHandle?.replace(/^(?:func-out-|func-)/, "") || "queryRecords";
+      const opNorm = opName.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      const refLabelNorm =
+        typeof dbRefNode.data?.label === "string"
+          ? dbRefNode.data.label.trim().toLowerCase().replace(/[^a-z0-9]/g, "")
+          : "";
       const existingSteps =
         (endpoint.pipelineSteps as Array<Record<string, unknown>> | undefined) || [];
       const hasLinkedStep = existingSteps.some(
         (s) => s.type === "db_operation" && s.dbRefNodeId === dbRefNode.id,
       );
       if (!hasLinkedStep) {
-        const unlinkedMatchIdx = existingSteps.findIndex(
-          (s) =>
-            s.type === "db_operation" &&
-            !s.dbRefNodeId &&
-            ((dbRefNode.data?.tableRef && s.tableNodeId === dbRefNode.data.tableRef) ||
-              s.operationId === opName ||
-              s.name === opName ||
-              (s.functionRef as { name?: string } | undefined)?.name === opName),
-        );
+        const unlinkedMatchIdx = existingSteps.findIndex((s) => {
+          if (s.type !== "db_operation" || s.dbRefNodeId) return false;
+          if (dbRefNode.data?.tableRef && s.tableNodeId === dbRefNode.data.tableRef) {
+            return true;
+          }
+          const stepTableNorm =
+            typeof s.tableNodeId === "string"
+              ? s.tableNodeId.trim().toLowerCase().replace(/[^a-z0-9]/g, "")
+              : "";
+          if (refLabelNorm && stepTableNorm && stepTableNorm === refLabelNorm) {
+            return true;
+          }
+          const stepOpNorm = String(s.operationId || "")
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "");
+          const stepNameNorm = String(s.name || "")
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "");
+          const fnNameNorm = String(
+            (s.functionRef as { name?: string } | undefined)?.name || "",
+          )
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "");
+          return Boolean(
+            opNorm &&
+              (stepOpNorm === opNorm ||
+                stepNameNorm === opNorm ||
+                fnNameNorm === opNorm),
+          );
+        });
         const nextSteps = [...existingSteps];
         if (unlinkedMatchIdx >= 0) {
           const existingStep = nextSteps[unlinkedMatchIdx]!;

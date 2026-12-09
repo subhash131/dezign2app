@@ -16,6 +16,11 @@ export default defineConfig({
       "**/e2e/**",
       "**/*.spec.ts",
     ],
+    server: {
+      deps: {
+        inline: [/radix-ui/, /@radix-ui/],
+      },
+    },
   },
   resolve: {
     dedupe: ["react", "react-dom"],

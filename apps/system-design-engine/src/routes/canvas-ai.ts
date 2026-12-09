@@ -172,6 +172,63 @@ function inspectToolOutcome(msg: MessageFieldValue): { isError: boolean; error?:
 
 export const canvasAiRouter: ExpressRouter = Router();
 
+export function resolveReferencedEntitiesForTurn(
+  messages: ReadonlyArray<{ role?: string; content?: string; references?: unknown }>,
+  rawReferences: unknown,
+): CanvasContextReference[] {
+  const parsedBodyRefs = z
+    .array(canvasContextReferenceSchema)
+    .safeParse(rawReferences);
+  const bodyRefs = parsedBodyRefs.success ? parsedBodyRefs.data : [];
+
+  const collected: CanvasContextReference[] = [...bodyRefs];
+
+  let seenLatestUser = false;
+  let expectingPriorExchangeRefs = bodyRefs.length === 0;
+  let userTurnsChecked = 0;
+
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (!m) continue;
+
+    if (m.role === "assistant") {
+      if (!seenLatestUser) continue;
+      const aiText = typeof m.content === "string" ? m.content.trim() : "";
+      const askedFollowUp = aiText.includes("?");
+      if (!askedFollowUp) {
+        break;
+      }
+      expectingPriorExchangeRefs = true;
+      continue;
+    }
+
+    if (m.role === "user") {
+      seenLatestUser = true;
+      userTurnsChecked += 1;
+      const parsed = z
+        .array(canvasContextReferenceSchema)
+        .safeParse(m.references);
+      const msgRefs = parsed.success ? parsed.data : [];
+
+      if (msgRefs.length > 0) {
+        if (collected.length === 0 || expectingPriorExchangeRefs) {
+          collected.push(...msgRefs);
+        }
+        if (!expectingPriorExchangeRefs) break;
+      } else if (userTurnsChecked === 1 && bodyRefs.length > 0) {
+        // Current turn has explicit body refs; still inspect preceding AI turn to see if it's a follow-up.
+      } else if (!expectingPriorExchangeRefs) {
+        break;
+      }
+
+      if (userTurnsChecked >= 4) break;
+      expectingPriorExchangeRefs = false;
+    }
+  }
+
+  return deduplicateCanvasContextReferences(collected);
+}
+
 canvasAiRouter.post("/", async (req, res) => {
   try {
     const body = req.body as Partial<CanvasAiRequestPayload>;
@@ -238,27 +295,10 @@ canvasAiRouter.post("/", async (req, res) => {
       chatId: chatId as Id<"project_chats">,
     });
 
-    const parsedBodyRefs = z
-      .array(canvasContextReferenceSchema)
-      .safeParse(rawReferences);
-    const latestUserPersistedRefs = (() => {
-      for (let i = messages.length - 1; i >= 0; i--) {
-        const m = messages[i];
-        if (m?.role === "user") {
-          const parsed = z
-            .array(canvasContextReferenceSchema)
-            .safeParse(m.references);
-          return parsed.success ? parsed.data : [];
-        }
-      }
-      return [];
-    })();
-    const referencedEntities: CanvasContextReference[] =
-      deduplicateCanvasContextReferences(
-        parsedBodyRefs.success && parsedBodyRefs.data.length > 0
-          ? parsedBodyRefs.data
-          : latestUserPersistedRefs,
-      );
+    const referencedEntities = resolveReferencedEntitiesForTurn(
+      messages,
+      rawReferences,
+    );
 
     const agent = createGraph(llmOverride);
 

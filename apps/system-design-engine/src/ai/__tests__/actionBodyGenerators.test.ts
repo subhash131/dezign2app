@@ -218,6 +218,69 @@ describe("Action Body Generators", () => {
     expect(parsed.actions[0]?.name).toBe("loadOrders");
   });
 
+  it("does not reuse existing sectionId when creating a new section on a WebPage", async () => {
+    const { model } = makeSemanticStubLlm({
+      upsert_web_page_section: {
+        name: "Test Section",
+        actions: [
+          {
+            name: "testAction",
+            event: "click",
+            actionSteps: [{ type: "notification", notifyMessage: "Tested!" }],
+          },
+        ],
+        componentBindings: [{ component: "button", label: "Test", actionName: "testAction" }],
+      },
+    });
+
+    const gen = getActionBodyGenerator("upsert_web_page_section");
+    const expanded = await gen!.generateFromRaw(
+      {
+        webPageNodeId: "page_demo",
+        intent: "Create a new test section with a simple test action",
+      },
+      {
+        toolName: "upsert_web_page_section",
+        state: makeBaseState([new HumanMessage("new test section")]),
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes: [
+          {
+            id: "page_demo",
+            type: "webPage",
+            data: {
+              label: "demo-page",
+              route: "/demo-page",
+              sections: [{ id: "sec_main", name: "Main Content" }],
+            },
+          },
+        ],
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: model,
+      },
+    );
+
+    const parsed = z
+      .object({
+        webPageNodeId: z.string(),
+        sectionId: z.string().optional(),
+        name: z.string(),
+      })
+      .parse(expanded);
+
+    expect(parsed.webPageNodeId).toBe("page_demo");
+    expect(parsed.sectionId).toBeUndefined();
+    expect(parsed.name).toBe("Test Section");
+  });
+
   it("passes complete direct tool calls through without calling the semantic LLM", async () => {
     const { model, bindToolsSpy } = makeSemanticStubLlm({});
     const directArgs = {

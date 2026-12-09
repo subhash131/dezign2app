@@ -1933,6 +1933,76 @@ describe("Convex canvasValidators exact schema", () => {
       }
     }
   });
+
+  it("validates webPage stateObjects with storeFieldId, customTypeId, customTypeGroupId, and extended storeActionBinding/event fields", async () => {
+    const { webPageDataSchema } = await import("@workspace/canvas/schemas");
+    const {
+      webPageConvexDataValidator,
+      pageStateObjectConvexValidator,
+      storeActionBindingConvexValidator,
+      webPageEventConvexValidator,
+    } = await import("../../../../../packages/backend/convex/schema/canvasValidators");
+
+    const pagePayload = {
+      accessType: "public" as const,
+      appSlug: "chat-app",
+      authNodeId: "auth-1",
+      label: "/demo-page",
+      route: "/demo-page",
+      showNav: false,
+      sections: [
+        {
+          id: "sec-test",
+          name: "Test Section",
+          actions: [
+            {
+              id: "act-test",
+              name: "testAction",
+              event: "click",
+              eventType: "click",
+              storeActionBinding: {
+                id: "sab-1",
+                storeNodeId: "store-1",
+                targetFieldId: "fld-1",
+                targetFieldName: "items",
+                targetFieldType: "ChatSummary[]",
+                actionType: "prepend" as const,
+                updateSource: "response" as const,
+              },
+            },
+          ],
+          stateObjects: [
+            {
+              id: "st-1",
+              name: "items",
+              type: "ChatSummary[]",
+              isArray: true,
+              storeId: "store-1",
+              storeNodeId: "store-1",
+              storeName: "useChatStore",
+              fieldId: "fld-1",
+              storeFieldId: "fld-1",
+              customTypeId: "type-chat-summary",
+              customTypeGroupId: "grp-1",
+            },
+          ],
+        },
+      ],
+    };
+
+    const parsed = webPageDataSchema.safeParse(pagePayload);
+    expect(parsed.success).toBe(true);
+
+    expect(webPageConvexDataValidator.fields.showNav).toBeDefined();
+    expect(pageStateObjectConvexValidator.fields.storeFieldId).toBeDefined();
+    expect(pageStateObjectConvexValidator.fields.customTypeId).toBeDefined();
+    expect(pageStateObjectConvexValidator.fields.customTypeGroupId).toBeDefined();
+    expect(storeActionBindingConvexValidator.fields.targetFieldType).toBeDefined();
+    expect(webPageEventConvexValidator.fields.eventType).toBeDefined();
+    expect(webPageEventConvexValidator.fields.storageNodeId).toBeDefined();
+    expect(webPageEventConvexValidator.fields.pathParamBindings).toBeDefined();
+    expect(webPageEventConvexValidator.fields.queryParamBindings).toBeDefined();
+  });
 });
 
 
