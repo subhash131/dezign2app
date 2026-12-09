@@ -515,6 +515,12 @@ canvasAiRouter.post("/", async (req, res) => {
         for await (const event of graphStream) {
           usageCollector.handleEvent(event);
           if (clientDisconnected) break;
+          const isInternalSilent =
+            Boolean(event.metadata?.internalSilent) ||
+            (Array.isArray(event.tags) && event.tags.includes("internal_silent"));
+          if (isInternalSilent) {
+            continue;
+          }
           const nodeName = event.metadata?.langgraph_node;
           if (nodeName && STAGE_BUILDER_NODES.has(nodeName)) {
             sawStageBuilder = true;

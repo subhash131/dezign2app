@@ -199,10 +199,15 @@ export async function invokeTextOnlyLLM(
       // Retry 2: bind a single `deliver_response` sink tool without streaming callbacks
       // so `deliver_response` chunks aren't leaked as canvas tool_call logs.
       const fallbackModel = llm.bindTools([deliverResponseFallbackTool]);
-      const toolRes = await fallbackModel.invoke([
-        plainReminder,
-        ...cleanedHistory,
-      ]);
+      const toolRes = await fallbackModel.invoke(
+        [plainReminder, ...cleanedHistory],
+        config
+          ? {
+              tags: config.tags,
+              metadata: config.metadata,
+            }
+          : undefined,
+      );
       const firstCall = toolRes.tool_calls?.[0];
       if (firstCall && firstCall.args && typeof firstCall.args.content === "string") {
         return new AIMessage(firstCall.args.content);
@@ -483,10 +488,15 @@ export const parseRequirementsWithRetry = async (
     console.log(
       `[DEBUG] Helper: parseRequirementsWithRetry invoking LLM (attempt ${i})`,
     );
+    const silentConfig: RunnableConfig = {
+      ...config,
+      tags: [...(config?.tags ?? []), "internal_silent"],
+      metadata: { ...(config?.metadata ?? {}), internalSilent: true },
+    };
     const response = await invokeTextOnlyLLM(
       llm,
       [new SystemMessage(prompt + suffix)],
-      config,
+      silentConfig,
     );
     onAttemptResponse?.(response);
     try {

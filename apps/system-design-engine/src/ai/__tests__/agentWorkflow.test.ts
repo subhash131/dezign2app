@@ -36,7 +36,10 @@ import {
   isAddWebPageRequest,
   isAddZoneLayoutRequest,
 } from "../agent/webpageClarification";
-import { analyzeDirectComponentConflict } from "../agent/componentClarification";
+import {
+  analyzeDirectComponentConflict,
+  analyzeDirectComponentConflictWithAI,
+} from "../agent/componentClarification";
 import {
   buildArchitecturePlanPrompt,
   buildChatAssistantPrompt,
@@ -4608,5 +4611,45 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const populatedIntent = await nodes.intentIdentifier(populatedState, {});
     expect(populatedIntent.directCanvasEdit).toBe(true);
     expect(routeAfterIntent({ ...populatedState, ...populatedIntent })).toBe("canvasAgent");
+  });
+
+  it("tags semanticNodeMatcher as internal_silent and prevents premature update_existing on Turn 1", async () => {
+    const routerModel = createStubChatModel();
+    const capturedConfigs: Array<Record<string, unknown> | undefined> = [];
+
+    vi.spyOn(routerModel, "invoke").mockImplementation(async (_input, config) => {
+      capturedConfigs.push(config as Record<string, unknown> | undefined);
+      return new AIMessageChunk({
+        content: JSON.stringify({
+          intent: "update_existing",
+          matchedCandidateId: "lg_chat",
+          similarityPercent: 100,
+          matchKind: "same",
+          extractedNewName: null,
+          extractedNewRoute: null,
+          reason: "Matches chat agent",
+        }),
+      });
+    });
+
+    const canvasWithChatAgent = [
+      "### EXISTING CANVAS NODES (1)",
+      "- **chat agent** [id: `lg_chat`, type: `langgraph`]",
+    ].join("\n");
+
+    const analysis = await analyzeDirectComponentConflictWithAI(
+      [new HumanMessage("help me build an AI Agent")],
+      canvasWithChatAgent,
+      routerModel,
+    );
+
+    expect(capturedConfigs[0]?.tags).toContain("internal_silent");
+    expect((capturedConfigs[0]?.metadata as { internalSilent?: boolean } | undefined)?.internalSilent).toBe(
+      true,
+    );
+    expect(analysis.status).toBe("existing_component_conflict");
+    if (analysis.status === "existing_component_conflict") {
+      expect(analysis.existingId).toBe("lg_chat");
+    }
   });
 });
