@@ -47,6 +47,7 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
   const activeConfigItem = useBackendCanvasStore((s) => s.activeConfigItem);
   const focusNodeRequest = useBackendCanvasStore((s) => s.focusNodeRequest);
   const highlightedNodeId = useBackendCanvasStore((s) => s.highlightedNodeId);
+  const highlightedHandle = useBackendCanvasStore((s) => s.highlightedHandle);
   const clearFocusNodeRequest = useBackendCanvasStore(
     (s) => s.clearFocusNodeRequest,
   );
@@ -996,6 +997,18 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
           }
         }}
       >
+        {highlightedHandle && (
+          <style>{`
+            .react-flow__node[data-id="${CSS.escape(highlightedHandle.nodeId)}"] .react-flow__handle[data-handleid="${CSS.escape(highlightedHandle.handleId)}"] {
+              transform: scale(1.65) !important;
+              box-shadow: 0 0 0 3px hsl(var(--primary) / 0.35), 0 0 12px hsl(var(--primary)) !important;
+              background-color: hsl(var(--primary)) !important;
+              border-color: hsl(var(--primary-foreground)) !important;
+              z-index: 50 !important;
+              transition: transform 150ms ease, box-shadow 150ms ease !important;
+            }
+          `}</style>
+        )}
         <GraphControls
           minZoom={0.01}
           maxZoom={3}

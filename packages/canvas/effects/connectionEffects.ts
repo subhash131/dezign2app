@@ -161,15 +161,43 @@ export function resolveConnectionSideEffects({
     } else if ((sType === "hook" || sType === "hook_ref") && tType === "webPage") {
       effSourceHandle = "hook-out";
       effTargetHandle = WEB_PAGE_IN_HANDLE;
-    } else if (sType === "webApp" && tType === "webPage") {
-      const zones = (sourceNode.data?.zones as Array<{ id: string; handleId: string }> | undefined) || [];
-      const pageZoneId = targetNode.data?.zoneId as string | undefined;
-      const matchedZone =
-        (pageZoneId ? zones.find((z) => z.id === pageZoneId) : undefined) || zones[0];
-      effSourceHandle = matchedZone?.handleId || "public-in";
-      effTargetHandle = WEB_PAGE_IN_HANDLE;
     } else if (sType === "langgraph" && tType === "service") {
       effSourceHandle = LANGGRAPH_OUT_HANDLE;
+    }
+  }
+
+  // Normalize WebApp zone -> WebPage handles before validation so partial handles
+  // (e.g. only sourceHandle="protected-in" or zone.id="protected") and duplicate
+  // edge detection use the canonical zone handleId and "page-in".
+  if (sType === "webApp" && tType === "webPage") {
+    const zones =
+      (sourceNode.data?.zones as Array<{ id: string; handleId: string }> | undefined) || [];
+    const normalizedZoneSourceHandle =
+      effSourceHandle === "zone-public-in"
+        ? "public-in"
+        : effSourceHandle === "zone-private-in"
+          ? "private-in"
+          : effSourceHandle;
+    const matchedZone =
+      (effSourceHandle
+        ? zones.find(
+            (z) =>
+              z.handleId === effSourceHandle ||
+              z.handleId === normalizedZoneSourceHandle ||
+              z.id === effSourceHandle,
+          )
+        : undefined) ||
+      (targetNode.data?.zoneId
+        ? zones.find((z) => z.id === (targetNode.data?.zoneId as string))
+        : undefined) ||
+      zones[0];
+    if (matchedZone?.handleId) {
+      effSourceHandle = matchedZone.handleId;
+    } else if (!effSourceHandle) {
+      effSourceHandle = "public-in";
+    }
+    if (!effTargetHandle) {
+      effTargetHandle = WEB_PAGE_IN_HANDLE;
     }
   }
 
@@ -410,8 +438,12 @@ export function resolveConnectionSideEffects({
           ? "private-in"
           : effSourceHandle;
     const matchedZone =
-      zones.find((z) => z.handleId === effSourceHandle) ||
-      zones.find((z) => z.handleId === normalizedZoneSourceHandle) ||
+      zones.find(
+        (z) =>
+          z.handleId === effSourceHandle ||
+          z.handleId === normalizedZoneSourceHandle ||
+          z.id === effSourceHandle,
+      ) ||
       zones.find((z) => z.id === (targetNode.data?.zoneId as string | undefined)) ||
       zones[0];
     if (matchedZone?.handleId) {

@@ -108,7 +108,10 @@ export interface BackendCanvasState {
     nonce: number;
   } | null;
   highlightedNodeId: string | null;
+  highlightedHandle: { nodeId: string; handleId: string } | null;
   focusNodeOnCanvas: (nodeId: string) => void;
+  setHighlightedNodeId: (nodeId: string | null) => void;
+  setHighlightedHandle: (handle: { nodeId: string; handleId: string } | null) => void;
   clearFocusNodeRequest: () => void;
   clearHighlightedNode: () => void;
 

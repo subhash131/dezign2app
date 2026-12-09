@@ -551,7 +551,7 @@ export function auditCanvasInvariants(
 }
 
 const WEBPAGE_OR_AUTH_TOOL_RE =
-  /^(?:upsert_web_page|design_web_app_and_pages|upsert_web_app|manage_web_app_zone|configure_auth|upsert_auth_node|upsert_payments_node|upsert_email_node)$/;
+  /^(?:upsert_web_page|design_web_app_and_pages|upsert_web_app|manage_web_app_zone|connect_web_page_to_zone|configure_auth|upsert_auth_node|upsert_payments_node|upsert_email_node)$/;
 
 export function filterAuditWarningsForDirectEdit(
   warnings: string[],
