@@ -118,10 +118,24 @@ export function createReflectNode(llm: SupportedChatModel) {
       ? ""
       : getStageClosingInstruction(plan.status);
 
+    const verificationFeedbackItems =
+      (state.verifyRetries ?? 0) > 0 &&
+      state.verificationResult &&
+      !state.verificationResult.passed
+        ? state.verificationResult.missingItems.length > 0
+          ? state.verificationResult.missingItems
+          : state.verificationResult.summary
+            ? [state.verificationResult.summary]
+            : []
+        : [];
+    const verificationBlock =
+      verificationFeedbackItems.length > 0
+        ? `\n\nPRIOR VERIFICATION FEEDBACK (ensure all of these are resolved before closing):\n- ${verificationFeedbackItems.join("\n- ")}`
+        : "";
     const auditBlock =
-      auditWarnings.length > 0
+      (auditWarnings.length > 0
         ? `\n\nDETECTED STRUCTURAL WARNINGS (fix using modern tools if applicable to current stage):\n- ${auditWarnings.join("\n- ")}`
-        : "\n\nStructural Audit: 0 invariant violations.";
+        : "\n\nStructural Audit: 0 invariant violations.") + verificationBlock;
 
     let toolCallsSinceLastHuman = 0;
     for (let i = state.messages.length - 1; i >= 0; i--) {
@@ -133,7 +147,9 @@ export function createReflectNode(llm: SupportedChatModel) {
       }
     }
     const priorStage2BuilderTurns =
-      (state.frontendToolTurns ?? 0) + (state.backendToolTurns ?? 0);
+      (state.frontendToolTurns ?? 0) +
+      (state.backendToolTurns ?? 0) +
+      (state.clientStateToolTurns ?? 0);
     const effectiveReflectTurns = Math.max(
       0,
       toolCallsSinceLastHuman - priorStage2BuilderTurns,

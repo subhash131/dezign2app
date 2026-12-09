@@ -4466,4 +4466,77 @@ describe("system-design-engine modern canvas AI tools", () => {
       "Updated dynamic chat thread",
     );
   });
+
+  it("normalizes webPage aliases (access/zone), syncs zone edge, unifies route/label, and rejects invalid fields in patch_node_data", async () => {
+    const appRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Auth App",
+          securityPosture: "hybrid",
+          pages: [
+            { route: "/", label: "Landing", accessType: "public" },
+            { route: "/dashboard", label: "Dashboard", accessType: "private" },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const webAppId = String(appRes.webAppNodeId);
+    const publicPage = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          label: "/notes",
+          route: "/notes",
+          zoneId: "public",
+          accessType: "public",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const pageId = String(publicPage.nodeId);
+
+    const patchRes = parseToolResult(
+      await patchNodeDataTool.invoke(
+        {
+          nodeId: pageId,
+          dataPatch: { access: "private", zone: "private", route: "/notes/[noteId]?view=edit" },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(patchRes.ok).toBe(true);
+    const patchedData = mockStore.nodes.get(pageId)?.data as Record<string, unknown>;
+    expect(patchedData.access).toBeUndefined();
+    expect(patchedData.zone).toBeUndefined();
+    expect(patchedData.accessType).toBe("private");
+    expect(patchedData.requireAuth).toBe(true);
+    expect(patchedData.zoneId).toBe("private");
+    expect(patchedData.label).toBe("/notes/[noteId]");
+    expect(patchedData.route).toBe("/notes/[noteId]");
+    expect(patchedData.path).toBe("/notes/[noteId]");
+    expect(patchedData.pathParams).toEqual([
+      expect.objectContaining({ name: "noteId" }),
+    ]);
+    expect(patchedData.queryParams).toEqual([
+      expect.objectContaining({ name: "view", defaultValue: "edit" }),
+    ]);
+
+    const rewiredEdge = Array.from(mockStore.edges.values()).find(
+      (e) => e.source === webAppId && e.target === pageId,
+    );
+    expect(rewiredEdge?.sourceHandle).toBe("private-in");
+
+    const invalidPatchRes = parseToolResult(
+      await patchNodeDataTool.invoke(
+        {
+          nodeId: pageId,
+          dataPatch: { unknownField: 123 },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(invalidPatchRes.ok).toBe(false);
+    expect(invalidPatchRes.error).toBe("invalid_patch_fields");
+  });
 });

@@ -1,5 +1,5 @@
 import { RunnableConfig } from "@langchain/core/runnables";
-import { SystemMessage } from "@langchain/core/messages";
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { groupContextReferencesToQueryInput } from "@workspace/types";
 import { detectLangGraphCheckpointerInText } from "@workspace/canvas";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation, RequirementsState } from "../../state";
@@ -258,11 +258,20 @@ export function createCanvasBuilderNodes(
     }
 
     const verification = state.verificationResult;
+    const isVerificationRepair =
+      (state.verifyRetries ?? 0) > 0 &&
+      Boolean(verification && !verification.passed);
+    const feedbackItems =
+      verification && !verification.passed
+        ? verification.missingItems.length > 0
+          ? verification.missingItems
+          : verification.summary
+            ? [verification.summary]
+            : []
+        : [];
     const verificationDirective =
-      verification &&
-        !verification.passed &&
-        verification.missingItems.length > 0
-        ? `\n\nVERIFICATION FEEDBACK (fix ONLY these missing/broken items from the previous pass):\n- ${verification.missingItems.join("\n- ")}`
+      isVerificationRepair && feedbackItems.length > 0
+        ? `\n\nVERIFICATION FEEDBACK (fix ONLY these missing/broken items from the previous pass):\n- ${feedbackItems.join("\n- ")}`
         : "";
     const combinedFocusDirective =
       [opts.focusDirective, verificationDirective].filter(Boolean).join("") ||
@@ -280,10 +289,18 @@ export function createCanvasBuilderNodes(
         state.referencedEntities,
       ),
     );
+    const repairFeedbackMessages =
+      isVerificationRepair && feedbackItems.length > 0
+        ? [
+            new HumanMessage(
+              `Verification failed on the previous attempt. Fix ONLY the following issues on the live canvas now using tool calls (update existing nodes/edges in place; do not create duplicates):\n- ${feedbackItems.join("\n- ")}`,
+            ),
+          ]
+        : [];
     const response = await invokeWithToolsRecovery(
       llm,
       toActionIntentTools(opts.tools),
-      [systemMsg, ...sliceCurrentTurnMessages(state.messages, 6)],
+      [systemMsg, ...sliceCurrentTurnMessages(state.messages, 6), ...repairFeedbackMessages],
       config,
     );
     const hasTools = getMessageToolCalls(response).length > 0;
@@ -398,8 +415,12 @@ export function createCanvasBuilderNodes(
       }
     }
 
+    const isVerificationRepair =
+      (state.verifyRetries ?? 0) > 0 &&
+      Boolean(state.verificationResult && !state.verificationResult.passed);
+
     let focusDirective = state.directCanvasEdit ? DIRECT_CANVAS_EDIT_FOCUS : undefined;
-    if (state.directCanvasEdit) {
+    if (state.directCanvasEdit && !isVerificationRepair) {
       const errorFixAnalysis = analyzeErrorFixRequest(
         state.messages,
         liveCanvasContext,
@@ -469,7 +490,7 @@ export function createCanvasBuilderNodes(
             : "";
         const accessInstruction =
           webPageAnalysis.visibility === "public"
-            ? `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):${updateTargetNote}${targetWebAppNote}\n- The user confirmed this webpage is **public** (\`accessType: "public"\`, \`requireAuth: false\`, \`zoneId: "public"\`).\n- Ensure a \`webApp\` exists (create one with \`upsert_web_app\` if missing), create/update and wire the \`webPage\` into the \`public\` zone (\`public-in\`), and call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). Do NOT include "Page"/"page" or "-page" in the page \`label\` or \`route\` (e.g. use \`label: "/chat"\` or \`"Chat"\`, \`route: "/chat"\`) unless the user explicitly asked for a literal \`-page\` route like \`"chat-page"\`. Keep your reply concise and scoped ONLY to this webpage.`
+            ? `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):${updateTargetNote}${targetWebAppNote}\n- The user confirmed this webpage is **public** (\`accessType: "public"\`, \`requireAuth: false\`, \`zoneId: "public"\`).\n- Ensure a \`webApp\` exists (create one with \`upsert_web_app\` if missing), create/update and wire the \`webPage\` into the \`public\` zone (\`public-in\`), and call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). On \`webPage\` nodes \`label\` and \`route\` are unified as the route itself (e.g. use \`label: "/chat"\`, \`route: "/chat"\`, or \`label: "/c/[id]"\`, \`route: "/c/[id]"\`), and NEVER include "Page"/"page" or "-page" unless the user explicitly asked for a literal \`-page\` route like \`"chat-page"\`. Keep your reply concise and scoped ONLY to this webpage.`
             : `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):${updateTargetNote}${targetWebAppNote}\n- The user confirmed this webpage is **private** with access control: "${webPageAnalysis.accessControlSummary}" (target \`accessType: "${webPageAnalysis.suggestedAccessType}"\`).\n- MANDATORY AUTH PROTECTION CHECKLIST (never ignore auth protection):\n  1. Inspect Current Canvas State: if no \`auth\` node (\`AuthNode\`) exists on the canvas yet, FIRST call \`configure_auth\` (or \`upsert_auth_node\`) to configure BetterAuth v1.6 protection (plus \`rbac\` roles if \`role-gated\`, or \`organization.enabled: true\` if \`org-gated\`), and ensure \`/login\` + \`/register\` public pages exist on \`webApp\`.\n  2. If \`AuthNode\` already exists and lacks required \`rbac.roles\` (for \`role-gated\`) or \`organization.enabled\` (for \`org-gated\`), update it via \`configure_auth\` / \`upsert_auth_node\`.\n  3. If \`payment-gated\`, ensure a \`payments\` node (\`upsert_payments_node\`) with the required plans exists and is linked to \`AuthNode\`.\n  4. Ensure \`webApp\` has a matching protected zone (\`private\`, \`roles\`, \`org\`, or \`billing\` with \`accessType: "protected"\`) via \`upsert_web_app\` / \`manage_web_app_zone\`, and ensure \`auth -> webApp\` (\`auth-out -> auth-in\`) is connected.\n  5. Call \`upsert_web_page\` with \`webAppNodeId\`, the protected \`zoneId\`, \`accessType: "${webPageAnalysis.suggestedAccessType}"\`, \`requireAuth: true\`, and \`allowedRoles\` / \`allowedOrgRoles\` / \`requiredPlans\` as applicable (do NOT include "Page"/"page" or "-page" in \`label\` or \`route\` unless the user explicitly asked for e.g. \`"chat-page"\`), AND call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). Keep your reply concise and scoped ONLY to this webpage.`;
         focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}${accessInstruction}`;
       } else {

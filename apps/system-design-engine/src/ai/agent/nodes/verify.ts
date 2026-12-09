@@ -30,6 +30,7 @@ export const MAX_VERIFY_RETRIES = 2;
 export interface VerifyNodeResult {
   messages: BaseMessage[];
   verifyRetries?: number;
+  lastVerifyToolCallCount?: number;
   implementationPlan?: ImplementationPlanState;
   verificationResult: (typeof GraphAnnotation.State)["verificationResult"];
 }
@@ -408,8 +409,12 @@ export function createVerifyNode(llm: SupportedChatModel) {
             : "Verification detected remaining gaps between your request and the live canvas.");
 
     if (!passed) {
+      if (missingItems.length === 0) {
+        missingItems.push(summary);
+      }
       const lastMsg = state.messages[state.messages.length - 1];
       const repairAttemptedTools =
+        (state.toolCallCount ?? 0) > (state.lastVerifyToolCallCount ?? 0) ||
         lastMsg?.type === "tool" ||
         (lastMsg?.type === "ai" && getMessageToolCalls(lastMsg).length > 0);
       const gaveUpWithoutTools =
@@ -422,6 +427,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
         return {
           messages: [],
           verifyRetries: 1,
+          lastVerifyToolCallCount: state.toolCallCount ?? 0,
           verificationResult: {
             passed: false,
             canRetry: true,
@@ -442,6 +448,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
       const failureMessage = `${failureHeader}\n\n${summary}${gapLines}\n\nTell me how you'd like to adjust or fix these items.`;
       return {
         messages: [new AIMessage(failureMessage)],
+        lastVerifyToolCallCount: state.toolCallCount ?? 0,
         verificationResult: {
           passed: false,
           canRetry: false,
@@ -472,6 +479,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
 
     const update: VerifyNodeResult = {
       messages: [new AIMessage(userFacingText)],
+      lastVerifyToolCallCount: state.toolCallCount ?? 0,
       verificationResult: {
         passed: true,
         canRetry: false,

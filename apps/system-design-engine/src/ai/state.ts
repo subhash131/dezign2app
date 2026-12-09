@@ -97,6 +97,10 @@ export const GraphAnnotation = Annotation.Root({
     reducer: (x, y) => x + y,
     default: () => 0,
   }),
+  lastVerifyToolCallCount: Annotation<number>({
+    reducer: (_, y) => y,
+    default: () => 0,
+  }),
   verificationResult: Annotation<{
     passed: boolean;
     canRetry: boolean;
