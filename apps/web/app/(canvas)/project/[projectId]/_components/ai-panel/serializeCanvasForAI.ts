@@ -37,6 +37,8 @@ export const GRAPH_TOOL_NAMES = new Set([
   "manage_web_app_zone",
   "upsert_web_page",
   "add_web_page_action",
+  "remove_web_page_action",
+  "rename_web_page_action",
   "upsert_web_page_section",
   "upsert_page_ref",
   "upsert_auth_node",

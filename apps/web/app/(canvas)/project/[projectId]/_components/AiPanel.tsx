@@ -33,7 +33,9 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
 
   const handleAutoLayout = useCallback(() => {
     window.dispatchEvent(
-      new CustomEvent("canvas:ai-run-auto-layout", { detail: { projectId } }),
+      new CustomEvent("canvas:ai-run-auto-layout", {
+        detail: { projectId, manual: true },
+      }),
     );
   }, [projectId]);
 
@@ -46,6 +48,10 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     convexMessages,
     messages: persistedMessages,
     setMessages,
+    checkpointsByMessageId,
+    latestActiveCheckpoint,
+    revertingCheckpointId,
+    handleRevertCheckpoint,
     showHistory,
     setShowHistory,
     searchQuery,
@@ -60,6 +66,9 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     addMessage,
     updateMessage,
     updateChatTitleMutation,
+    captureAiCheckpoint,
+    finalizeAiCheckpoint,
+    discardAiCheckpoint,
   } = useProjectChats({ projectId });
 
   // 2. Hook: Manage Convex project Requirements & Design Plan phases & stages
@@ -102,6 +111,9 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     persistedMessages,
     createChat,
     addMessage,
+    captureAiCheckpoint,
+    finalizeAiCheckpoint,
+    discardAiCheckpoint,
     updateChatTitleMutation,
     setView,
   });
@@ -202,6 +214,15 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
           activePhase={activePhase}
           phases={phases}
           isCreatingPhase={isCreatingPhase}
+          latestActiveCheckpoint={latestActiveCheckpoint}
+          revertingCheckpointId={revertingCheckpointId}
+          onUndoLatestAiChange={
+            latestActiveCheckpoint
+              ? () => {
+                  void handleRevertCheckpoint(latestActiveCheckpoint._id);
+                }
+              : undefined
+          }
           onSelectPhase={setActivePhase}
           onCreatePhase={(phaseLabel) => {
             void createNewPhase(phaseLabel);
@@ -291,6 +312,12 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             edgeCount={edges.length}
             requirements={requirements}
             plan={plan}
+            checkpointsByMessageId={checkpointsByMessageId}
+            latestActiveCheckpointId={latestActiveCheckpoint?._id}
+            revertingCheckpointId={revertingCheckpointId}
+            onRevertCheckpoint={(checkpointId) => {
+              void handleRevertCheckpoint(checkpointId);
+            }}
             onSavePlan={savePlan}
             onUpdateMessage={updateMessage}
             onSelectWorkflowTab={handleSelectWorkflowTab}

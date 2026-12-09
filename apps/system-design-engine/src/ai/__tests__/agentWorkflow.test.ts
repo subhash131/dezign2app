@@ -4309,4 +4309,56 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(canvasMatches).toHaveLength(1);
     expect(promptText).toContain("... [truncated]");
   });
+
+  it("verifyAgent deterministically fails when remove_graph_element deleted a parent node for a targeted sub-item even if verifier LLM claims passed", async () => {
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          passed: true,
+          missingItems: [],
+          summary: "The specific action requested for deletion is not found in the provided canvas state.",
+        }),
+      }),
+    );
+
+    const nodes = createAgentNodes(mockLlm);
+    const res = await nodes.verifyAgent(
+      makeTestState({
+        directCanvasEdit: true,
+        planMode: false,
+        referencedEntities: [
+          {
+            kind: "subItem",
+            subKind: "sectionAction",
+            id: "act_demo",
+            name: "demo-action",
+            path: "demo-page > Main Content > Actions > demo-action",
+            parentNodeId: "page_demo",
+            parentNodeName: "demo-page",
+            parentNodeType: "webPage",
+            ancestorIds: ["sec_main"],
+          },
+        ],
+        messages: [
+          new HumanMessage("delete the action @demo-page:Sections:Main-Content:Actions:demo-action"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "tc_del", name: "remove_graph_element", args: { nodeId: "page_demo" } }],
+          }),
+          new ToolMessage({
+            content: JSON.stringify({ ok: true, removedNodeId: "page_demo", removedEdgeCount: 1 }),
+            tool_call_id: "tc_del",
+            name: "remove_graph_element",
+          }),
+        ],
+      }),
+      {},
+    );
+
+    expect(res.verificationResult.passed).toBe(false);
+    expect(res.verificationResult.canRetry).toBe(false);
+    expect(res.verificationResult.missingItems.some((m) => m.includes("page_demo"))).toBe(true);
+    expect(String(res.messages[0]?.content ?? "")).toContain("Verification failed: a parent node was deleted");
+  });
 });

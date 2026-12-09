@@ -5,7 +5,8 @@ import { useQuery, useMutation } from "convex/react";
 import { api } from "@workspace/backend/_generated/api";
 import { Id } from "@workspace/backend/_generated/dataModel";
 import { toast } from "sonner";
-import { Message } from "./types";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { AiChatCheckpoint, Message } from "./types";
 
 interface UseProjectChatsOptions {
   projectId: string;
@@ -20,6 +21,7 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
   const [showHistory, setShowHistory] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [deletingChatId, setDeletingChatId] = useState<string | null>(null);
+  const [revertingCheckpointId, setRevertingCheckpointId] = useState<Id<"project_ai_checkpoints"> | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
 
   const activeSessionKey = activeChatId ?? draftSessionKey;
@@ -35,12 +37,22 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
     activeChatId ? { chatId: activeChatId } : "skip",
   );
 
+  // Fetch AI canvas checkpoints for active chat
+  const chatCheckpoints = useQuery(
+    api.project_chat.getChatCheckpoints,
+    activeChatId ? { chatId: activeChatId } : "skip",
+  );
+
   const createChat = useMutation(api.project_chat.createChat);
   const addMessage = useMutation(api.project_chat.addMessage);
   const updateMessage = useMutation(api.project_chat.updateMessage);
   const deleteChatMutation = useMutation(api.project_chat.deleteChat);
   const clearChatMessagesMutation = useMutation(api.project_chat.clearChatMessages);
   const updateChatTitleMutation = useMutation(api.project_chat.updateChatTitle);
+  const captureAiCheckpoint = useMutation(api.project_chat.captureAiTurnCheckpoint);
+  const finalizeAiCheckpoint = useMutation(api.project_chat.finalizeAiTurnCheckpoint);
+  const discardAiCheckpoint = useMutation(api.project_chat.discardAiTurnCheckpoint);
+  const revertToAiCheckpointMutation = useMutation(api.project_chat.revertToAiCheckpoint);
 
   // Initialize activeChatId with first chat if none is active
   useEffect(() => {
@@ -143,6 +155,49 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
     }
   }, [activeChatId, clearChatMessagesMutation]);
 
+  const checkpointsByMessageId = useMemo(() => {
+    const map: Record<string, AiChatCheckpoint> = {};
+    if (!chatCheckpoints) return map;
+    for (const cp of chatCheckpoints) {
+      map[cp.messageId] = cp;
+    }
+    return map;
+  }, [chatCheckpoints]);
+
+  const latestActiveCheckpoint = useMemo(() => {
+    if (!chatCheckpoints || chatCheckpoints.length === 0) return undefined;
+    for (let i = chatCheckpoints.length - 1; i >= 0; i--) {
+      const cp = chatCheckpoints[i];
+      if (cp && cp.revertedAt === undefined) return cp;
+    }
+    return undefined;
+  }, [chatCheckpoints]);
+
+  const handleRevertCheckpoint = useCallback(
+    async (checkpointId: Id<"project_ai_checkpoints">) => {
+      if (revertingCheckpointId) return;
+      setRevertingCheckpointId(checkpointId);
+      try {
+        const res = await revertToAiCheckpointMutation({
+          projectId: projectId as Id<"projects">,
+          checkpointId,
+        });
+        useBackendCanvasStore.getState().setPreviewMode(false);
+        toast.success(
+          `Reverted canvas to pre-edit state (${res.restoredNodesCount} nodes, ${res.restoredEdgesCount} edges). Safety snapshot saved as v${res.safetyVersionNumber}.`,
+        );
+      } catch (err) {
+        console.error("[useProjectChats] Failed to revert AI checkpoint:", err);
+        toast.error(
+          err instanceof Error ? err.message : "Failed to revert AI changes",
+        );
+      } finally {
+        setRevertingCheckpointId(null);
+      }
+    },
+    [projectId, revertToAiCheckpointMutation, revertingCheckpointId],
+  );
+
   return {
     chats,
     activeChatId,
@@ -151,6 +206,10 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
     convexMessages,
     messages,
     setMessages,
+    checkpointsByMessageId,
+    latestActiveCheckpoint,
+    revertingCheckpointId,
+    handleRevertCheckpoint,
     showHistory,
     setShowHistory,
     searchQuery,
@@ -165,5 +224,8 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
     addMessage,
     updateMessage,
     updateChatTitleMutation,
+    captureAiCheckpoint,
+    finalizeAiCheckpoint,
+    discardAiCheckpoint,
   };
 }

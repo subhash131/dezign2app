@@ -29,6 +29,7 @@ import {
   formatToolCallLog,
   formatToolErrorSummary,
   formatCanvasState,
+  type ToolCallLogArgs,
 } from "../ai/utils";
 
 const STAGE_BUILDER_NODES = new Set([
@@ -127,6 +128,93 @@ function extractMessageTextContent(rawMsg: MessageFieldValue): string {
       .join("");
   }
   return "";
+}
+
+function truncatePayloadValue(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof value === "string") {
+    return value.length > 600 ? `${value.slice(0, 600)}…` : value;
+  }
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (Array.isArray(value)) {
+    if (depth >= 4) return `[Array(${value.length})]`;
+    const sliced = value.slice(0, 12).map((item) => truncatePayloadValue(item, depth + 1));
+    if (value.length > 12) {
+      sliced.push(`… (+${value.length - 12} more)`);
+    }
+    return sliced;
+  }
+  if (typeof value === "object") {
+    if (depth >= 4) return "{…}";
+    const entries = Object.entries(value as Record<string, unknown>);
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of entries.slice(0, 30)) {
+      if (v === undefined) continue;
+      out[k] = truncatePayloadValue(v, depth + 1);
+    }
+    if (entries.length > 30) {
+      out.__truncatedKeys = entries.length - 30;
+    }
+    return out;
+  }
+  return String(value);
+}
+
+function sanitizeToolPayloadPreview(
+  rawInput: unknown,
+  maxJsonChars = 4000,
+): Record<string, unknown> | undefined {
+  let candidate = rawInput;
+  if (typeof candidate === "string") {
+    const trimmed = candidate.trim();
+    if (!trimmed) return undefined;
+    try {
+      candidate = JSON.parse(trimmed);
+    } catch {
+      return { raw: trimmed.slice(0, maxJsonChars) };
+    }
+  }
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+    return undefined;
+  }
+  const obj = candidate as Record<string, unknown>;
+  if (
+    "input" in obj &&
+    Object.keys(obj).length === 1 &&
+    typeof obj.input === "string"
+  ) {
+    return sanitizeToolPayloadPreview(obj.input, maxJsonChars);
+  }
+  const truncated = truncatePayloadValue(obj) as Record<string, unknown>;
+  try {
+    const serialized = JSON.stringify(truncated);
+    if (serialized.length <= maxJsonChars) {
+      return truncated;
+    }
+    return {
+      __preview: serialized.slice(0, maxJsonChars) + "…",
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function summarizeToolResultOutput(msg: MessageFieldValue): unknown {
+  const contentVal =
+    msg && typeof msg === "object" ? getMessagePropNested(msg, "content") : undefined;
+  const raw =
+    typeof contentVal === "string"
+      ? contentVal
+      : typeof msg === "string"
+        ? msg
+        : extractMessageTextContent(msg);
+  if (!raw || !raw.trim()) return undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    return truncatePayloadValue(parsed, 0);
+  } catch {
+    return raw.length > 800 ? `${raw.slice(0, 800)}…` : raw;
+  }
 }
 
 function inspectToolOutcome(msg: MessageFieldValue): { isError: boolean; error?: string } {
@@ -367,6 +455,20 @@ canvasAiRouter.post("/", async (req, res) => {
         });
     const backendCanvasState = formatCanvasState(elements);
 
+    let beforeNodeIds: Set<string>;
+    if (!useTargetedFetch) {
+      beforeNodeIds = new Set((elements.nodes ?? []).map((n) => n.nodeId));
+    } else if (Array.isArray(body.knownNodeIds)) {
+      beforeNodeIds = new Set(
+        body.knownNodeIds.filter((id): id is string => typeof id === "string"),
+      );
+    } else {
+      const fullBeforeElements = await client.query(api.canvas.getBackendElements, {
+        projectId: typedProjectId,
+      });
+      beforeNodeIds = new Set((fullBeforeElements.nodes ?? []).map((n) => n.nodeId));
+    }
+
     // Prepare initial state
     const formattedMessages = messages.map((m) =>
       m.role === "assistant"
@@ -437,7 +539,11 @@ canvasAiRouter.post("/", async (req, res) => {
       let editedLangGraphNodeId: string | null = null;
       let suppressedReasoningChars = 0;
       const suppressedReasoningNodes = new Set<string>();
-      const pendingToolCalls = new Map<string, { name: string; message: string }>();
+      const pendingToolCalls = new Map<
+        string,
+        { name: string; message: string; args?: Record<string, unknown> }
+      >();
+      const executedArgsByToolName = new Map<string, Record<string, unknown>[]>();
       let emittedAnyText = false;
       const toolOutcomes: Array<{
         name: string;
@@ -545,11 +651,16 @@ canvasAiRouter.post("/", async (req, res) => {
               if (!name || name === "deliver_response") continue;
               const callId = typeof call?.id === "string" ? call.id : undefined;
               const message = formatToolCallLog(name, call.args);
+              const previewArgs = sanitizeToolPayloadPreview(call.args);
               logger.info(
                 `[canvas-ai] tool_call node=${nodeName || "unknown"} id=${callId || "none"} name=${name} summary="${message}"`,
               );
               if (callId) {
-                pendingToolCalls.set(callId, { name, message });
+                pendingToolCalls.set(callId, {
+                  name,
+                  message,
+                  ...(previewArgs ? { args: previewArgs } : {}),
+                });
               }
               res.write(
                 JSON.stringify({
@@ -557,8 +668,16 @@ canvasAiRouter.post("/", async (req, res) => {
                   ...(callId ? { id: callId } : {}),
                   name,
                   message,
+                  ...(previewArgs ? { args: previewArgs } : {}),
                 }) + "\n",
               );
+            }
+          } else if (event.event === "on_tool_start" && event.name && event.name !== "deliver_response") {
+            const expandedArgs = sanitizeToolPayloadPreview(event.data?.input);
+            if (expandedArgs) {
+              const queue = executedArgsByToolName.get(event.name) ?? [];
+              queue.push(expandedArgs);
+              executedArgsByToolName.set(event.name, queue);
             }
           } else if (event.event === "on_chain_end" && nodeName === "tools") {
             const outMessages = Array.isArray(event.data?.output?.messages)
@@ -577,8 +696,21 @@ canvasAiRouter.post("/", async (req, res) => {
                 pending?.name ||
                 "canvas_tool";
               if (name === "deliver_response") continue;
-              const message = pending?.message || formatToolCallLog(name, {});
+              const expandedQueue = executedArgsByToolName.get(name);
+              const executedArgs =
+                expandedQueue && expandedQueue.length > 0
+                  ? expandedQueue.shift()
+                  : undefined;
+              const finalArgs = executedArgs ?? pending?.args;
+              const formattedFromFinal = finalArgs
+                ? formatToolCallLog(name, finalArgs as ToolCallLogArgs)
+                : undefined;
+              const message =
+                (pending?.args && "intent" in pending.args && formattedFromFinal)
+                  ? formattedFromFinal
+                  : pending?.message || formattedFromFinal || formatToolCallLog(name, {});
               const outcome = inspectToolOutcome(tm);
+              const outputPreview = summarizeToolResultOutput(tm);
               const logFn = outcome.isError ? logger.error : logger.info;
               logFn(
                 `[canvas-ai] tool_result id=${callId || "none"} name=${name} status=${outcome.isError ? "error" : "success"}${outcome.error ? ` error="${outcome.error}"` : ""}`,
@@ -600,6 +732,8 @@ canvasAiRouter.post("/", async (req, res) => {
                   message,
                   status: outcome.isError ? "error" : "success",
                   ...(outcome.error ? { error: outcome.error } : {}),
+                  ...(finalArgs ? { args: finalArgs } : {}),
+                  ...(outputPreview !== undefined ? { output: outputPreview } : {}),
                 }) + "\n",
               );
             }
@@ -794,10 +928,22 @@ canvasAiRouter.post("/", async (req, res) => {
     }
 
     if (emittedCanvasMutation && !clientDisconnected) {
-      res.write(
-        JSON.stringify({ type: "canvas_action", action: "run_auto_layout" }) +
-        "\n",
-      );
+      const afterElements = await client.query(api.canvas.getBackendElements, {
+        projectId: typedProjectId,
+      });
+      const addedNodeIds = (afterElements.nodes ?? [])
+        .map((n) => n.nodeId)
+        .filter((nodeId) => !beforeNodeIds.has(nodeId));
+
+      if (addedNodeIds.length > 0 && !clientDisconnected) {
+        res.write(
+          JSON.stringify({
+            type: "canvas_action",
+            action: "run_auto_layout",
+            addedNodeIds,
+          }) + "\n",
+        );
+      }
     }
     if (
       !shouldAutoChainStages &&

@@ -15,7 +15,7 @@ import {
   isValidConnection,
 } from "@workspace/canvas";
 import { useCanvasHandlers } from "./hooks/useCanvasHandlers";
-import { useSchemaAutoLayout } from "./hooks/useAutoLayout";
+import { useSchemaAutoLayout, useAiAutoLayoutListener } from "./hooks/useAutoLayout";
 import { useAutoLayoutShortcut } from "./hooks/useAutoLayoutShortcut";
 import { useCanvasKeyboardZoom } from "./hooks/useCanvasKeyboardZoom";
 import { GraphControls } from "./GraphView/GraphControls";
@@ -88,6 +88,11 @@ export function SchemaView({ projectId }: SchemaViewProps) {
   });
 
   const { handleLayout } = useSchemaAutoLayout();
+  useAiAutoLayoutListener({
+    projectId,
+    view: "schema",
+    handleLayout,
+  });
   useAutoLayoutShortcut(useCallback(() => handleLayout("LR"), [handleLayout]));
   const aiPanelOpen = useSidebarStore((s) => s.aiPanelOpen);
   const aiPanelWidth = useSidebarStore((s) => s.aiPanelWidth);

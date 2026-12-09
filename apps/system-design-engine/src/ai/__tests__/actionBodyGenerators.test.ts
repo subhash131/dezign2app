@@ -310,4 +310,155 @@ describe("Action Body Generators", () => {
       formatToolCallLog("upsert_service_endpoint", { intent: "Add POST /orders" }),
     ).toBe("Endpoint: Add POST /orders");
   });
+
+  it("deterministically expands remove_web_page_action from subItem referencedEntities and prevents remove_graph_element from picking parent node", async () => {
+    const { model, bindToolsSpy } = makeSemanticStubLlm({
+      remove_graph_element: { nodeId: "page_demo" },
+    });
+    const state = {
+      ...makeBaseState([new HumanMessage("delete the action @demo-page:Sections:Main-Content:Actions:demo-action")]),
+      referencedEntities: [
+        {
+          kind: "subItem" as const,
+          subKind: "sectionAction" as const,
+          id: "act_demo",
+          name: "demo-action",
+          path: "demo-page > Main Content > Actions > demo-action",
+          parentNodeId: "page_demo",
+          parentNodeName: "demo-page",
+          parentNodeType: "webPage",
+          ancestorIds: ["sec_main"],
+        },
+      ],
+    };
+
+    const removeActionGen = getActionBodyGenerator("remove_web_page_action");
+    const expandedActionRemove = await removeActionGen!.generateFromRaw(
+      { intent: "delete demo-action" },
+      {
+        toolName: "remove_web_page_action",
+        state,
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes: [
+          {
+            id: "page_demo",
+            type: "webPage",
+            data: { label: "demo-page", route: "/demo-page", sections: [{ id: "sec_main", name: "Main Content" }] },
+          },
+        ],
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: model,
+      },
+    );
+    expect(bindToolsSpy).not.toHaveBeenCalled();
+    expect(expandedActionRemove).toEqual({
+      webPageNodeId: "page_demo",
+      sectionId: "sec_main",
+      actionId: "act_demo",
+      actionName: "demo-action",
+    });
+
+    const removeElementGen = getActionBodyGenerator("remove_graph_element");
+    const expandedElementRemove = await removeElementGen!.generateFromRaw(
+      { intent: "delete demo-action" },
+      {
+        toolName: "remove_graph_element",
+        state,
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes: [
+          {
+            id: "page_demo",
+            type: "webPage",
+            data: { label: "demo-page", route: "/demo-page" },
+          },
+        ],
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: model,
+      },
+    );
+    expect(bindToolsSpy).not.toHaveBeenCalled();
+    expect(expandedElementRemove).toEqual({});
+  });
+
+  it("deterministically expands rename_web_page_action from subItem referencedEntities", async () => {
+    const { model, bindToolsSpy } = makeSemanticStubLlm({});
+    const state = {
+      ...makeBaseState([
+        new HumanMessage(
+          "bro rename the action name to send message @ai-conversation-interface:Sections:Main-Content:Actions:invokeConversationApi",
+        ),
+      ]),
+      referencedEntities: [
+        {
+          kind: "subItem" as const,
+          subKind: "sectionAction" as const,
+          id: "act_invoke",
+          name: "invokeConversationApi",
+          path: "ai-conversation-interface > Main Content > Actions > invokeConversationApi",
+          parentNodeId: "page_conv",
+          parentNodeName: "ai-conversation-interface",
+          parentNodeType: "webPage",
+          ancestorIds: ["sec_main"],
+        },
+      ],
+    };
+
+    const renameActionGen = getActionBodyGenerator("rename_web_page_action");
+    const expanded = await renameActionGen!.generateFromRaw(
+      { newActionName: "send message" },
+      {
+        toolName: "rename_web_page_action",
+        state,
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes: [
+          {
+            id: "page_conv",
+            type: "webPage",
+            data: {
+              label: "ai-conversation-interface",
+              route: "/ai-conversation-interface",
+              sections: [{ id: "sec_main", name: "Main Content" }],
+            },
+          },
+        ],
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: model,
+      },
+    );
+    expect(bindToolsSpy).not.toHaveBeenCalled();
+    expect(expanded).toEqual({
+      webPageNodeId: "page_conv",
+      sectionId: "sec_main",
+      actionId: "act_invoke",
+      actionName: "invokeConversationApi",
+      newActionName: "send message",
+    });
+  });
 });
