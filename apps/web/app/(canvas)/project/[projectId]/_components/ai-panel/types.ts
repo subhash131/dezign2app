@@ -9,6 +9,34 @@ export interface AiPanelProps {
   setView?: (view: BackendCanvasView) => void;
 }
 
+export interface AiCheckpointChangeSummary {
+  nodesAdded: number;
+  nodesModified: number;
+  nodesDeleted: number;
+  edgesAdded: number;
+  edgesDeleted: number;
+  endpointsChanged: number;
+  eventsChanged: number;
+  identityProvidersChanged: number;
+  testCasesChanged: number;
+}
+
+export interface AiCheckpointChangedNode {
+  nodeId: string;
+  label: string;
+  type: string;
+  action: "added" | "modified" | "deleted";
+}
+
+export interface AiChatCheckpoint {
+  _id: Id<"project_ai_checkpoints">;
+  messageId: Id<"project_chat_messages">;
+  changeSummary: AiCheckpointChangeSummary;
+  changedNodes: AiCheckpointChangedNode[];
+  revertedAt?: number;
+  createdAt: number;
+}
+
 export interface Message {
   id?: Id<"project_chat_messages">;
   role: "user" | "assistant";

@@ -1358,5 +1358,20 @@ describe("designDocUtils fixed BetterAuth schema protection", () => {
       "*🔧 Tool used: `upsert_service`*Service: Orders\n",
     );
     expect(hasNodeAddingTools(addServiceSegments)).toBe(true);
+
+    const removeActionSegments = parseAssistantMessageSegments(
+      "*🔧 Tool used: `remove_web_page_action`*Remove Page Action: demo-action\n",
+    );
+    expect(removeActionSegments[0]).toEqual({
+      kind: "tools",
+      items: [
+        {
+          name: "remove_web_page_action",
+          summary: "Remove Page Action: demo-action",
+          category: "gateway",
+        },
+      ],
+    });
+    expect(hasNodeAddingTools(removeActionSegments)).toBe(false);
   });
 });

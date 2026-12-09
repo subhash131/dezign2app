@@ -457,6 +457,13 @@ export const removeProject = mutation({
       for (const message of messages) {
         await ctx.db.delete(message._id);
       }
+      const checkpoints = await ctx.db
+        .query("project_ai_checkpoints")
+        .withIndex("by_chat", (q) => q.eq("chatId", chat._id))
+        .collect();
+      for (const cp of checkpoints) {
+        await ctx.db.delete(cp._id);
+      }
       await ctx.db.delete(chat._id);
     }
 

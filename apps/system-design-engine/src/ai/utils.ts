@@ -452,6 +452,7 @@ export interface ToolCallLogArgs {
   collectionEntityId?: string;
   targetPageId?: string;
   action?: string;
+  actionId?: string;
   topics?: Array<{ name?: string }>;
   intent?: string;
 }
@@ -508,6 +509,8 @@ export function formatToolCallLog(
       return `WebPage: ${safeArgs.label || "Page"}${safeArgs.route ? ` (${safeArgs.route})` : ""}`;
     case "add_web_page_action":
       return `Page Action: ${safeArgs.buttonLabel || safeArgs.actionName || safeArgs.name || "Action"}`;
+    case "remove_web_page_action":
+      return `Remove Page Action: ${safeArgs.actionName || safeArgs.actionId || "Action"}`;
     case "upsert_web_page_section":
       return `Page Section: ${safeArgs.name || safeArgs.label || "Section"}`;
     case "configure_auth":
@@ -911,7 +914,7 @@ export function formatCanvasState(
                     return stType;
                   })
                   .join(" -> ");
-                return `${a.name}[event=${a.event || "click"}](outHandle="${getWebPageActionOutHandle(a.id)}", inHandle="${getWebPageActionInHandle(a.id, a.event)}", steps=${steps.length}${flow ? `, flow=[${flow}]` : ""})`;
+                return `${a.name}[id="${a.id}", event=${a.event || "click"}](outHandle="${getWebPageActionOutHandle(a.id)}", inHandle="${getWebPageActionInHandle(a.id, a.event)}", steps=${steps.length}${flow ? `, flow=[${flow}]` : ""})`;
               })
               .join(", ")}`,
           );

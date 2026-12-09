@@ -224,6 +224,7 @@ const CORE_RECOVERY_TOOL_NAMES = new Set([
   "upsert_database_and_entity",
   "upsert_db_ref",
   "add_web_page_action",
+  "remove_web_page_action",
   "upsert_web_page_section",
   "connect_graph_nodes",
   "patch_node_data",
@@ -269,7 +270,9 @@ function selectReducedCoreTools(
     if (isFrontendActionRequest && droppedForFrontend.has(name)) return false;
     if (
       !isFrontendActionRequest &&
-      (name === "upsert_web_page_section" || name === "add_web_page_action")
+      (name === "upsert_web_page_section" ||
+        name === "add_web_page_action" ||
+        name === "remove_web_page_action")
     ) {
       return false;
     }

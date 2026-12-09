@@ -672,11 +672,19 @@ export const removeGraphElementGenerator = defineActionGenerator({
       };
     }
 
+    const refs = ctx.state.referencedEntities ?? [];
+    const hasExplicitNodeRef = refs.some((r) => r.kind === "node");
+    const hasChildOnlyRef = refs.some((r) => r.kind !== "node");
+    if (hasChildOnlyRef && !hasExplicitNodeRef) {
+      return {};
+    }
+
     const semantic = await invokeSemanticGenerator({
       llm,
       toolName: "remove_graph_element",
       semanticSchema: removeElementOutputSchema,
-      systemPrompt: "Select the exact `nodeId` or `edgeId` to remove from the graph.",
+      systemPrompt:
+        "Select the exact `nodeId` or `edgeId` to remove from the graph. NEVER select a parent `nodeId` if the user only asked to remove a sub-item inside it (such as a section action, button, endpoint, step, or column).",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceGraphTopologyContext(nodes, edges, endpoints, events)}`,
       config,
     });

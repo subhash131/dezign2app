@@ -19,6 +19,7 @@ import {
   ChevronDown,
   ChevronRight,
   LocateFixed,
+  RotateCcw,
 } from "lucide-react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
@@ -36,6 +37,7 @@ import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
+  AiChatCheckpoint,
   AiWorkflowTab,
   Message,
   PersistedPlanStatus,
@@ -104,6 +106,10 @@ interface AiPanelChatViewProps {
   edgeCount?: number;
   requirements?: ProjectRequirementsData;
   plan?: ProjectPlanData;
+  checkpointsByMessageId?: Record<string, AiChatCheckpoint>;
+  latestActiveCheckpointId?: Id<"project_ai_checkpoints">;
+  revertingCheckpointId?: string | null;
+  onRevertCheckpoint?: (checkpointId: Id<"project_ai_checkpoints">) => void;
   onSavePlan?: (input: {
     content: string;
     status: PersistedPlanStatus;
@@ -121,6 +127,132 @@ interface AiPanelChatViewProps {
     submitOptions?: { forcePlanMode?: boolean },
   ) => void;
   onStop: () => void;
+}
+
+function MessageCheckpointBar({
+  checkpoint,
+  isLatestActive,
+  isReverting,
+  isDisabled,
+  onRevert,
+}: {
+  checkpoint: AiChatCheckpoint;
+  isLatestActive: boolean;
+  isReverting: boolean;
+  isDisabled: boolean;
+  onRevert: () => void;
+}) {
+  const s = checkpoint.changeSummary;
+  const stats: Array<{ label: string; className: string }> = [];
+  if (s.nodesAdded > 0) {
+    stats.push({
+      label: `+${s.nodesAdded} ${s.nodesAdded === 1 ? "node" : "nodes"}`,
+      className: "text-emerald-600 dark:text-emerald-400",
+    });
+  }
+  if (s.nodesModified > 0) {
+    stats.push({
+      label: `~${s.nodesModified} modified`,
+      className: "text-amber-600 dark:text-amber-400",
+    });
+  }
+  if (s.nodesDeleted > 0) {
+    stats.push({
+      label: `-${s.nodesDeleted} deleted`,
+      className: "text-rose-600 dark:text-rose-400",
+    });
+  }
+  if (s.edgesAdded > 0) {
+    stats.push({
+      label: `+${s.edgesAdded} ${s.edgesAdded === 1 ? "edge" : "edges"}`,
+      className: "text-sky-600 dark:text-sky-400",
+    });
+  }
+  if (s.edgesDeleted > 0) {
+    stats.push({
+      label: `-${s.edgesDeleted} ${s.edgesDeleted === 1 ? "edge" : "edges"}`,
+      className: "text-rose-500 dark:text-rose-400",
+    });
+  }
+  if (s.endpointsChanged > 0) {
+    stats.push({
+      label: `~${s.endpointsChanged} ${s.endpointsChanged === 1 ? "endpoint" : "endpoints"}`,
+      className: "text-blue-600 dark:text-blue-400",
+    });
+  }
+  if (s.eventsChanged > 0) {
+    stats.push({
+      label: `~${s.eventsChanged} ${s.eventsChanged === 1 ? "event" : "events"}`,
+      className: "text-orange-600 dark:text-orange-400",
+    });
+  }
+  if (s.identityProvidersChanged > 0) {
+    stats.push({
+      label: `~${s.identityProvidersChanged} auth`,
+      className: "text-emerald-600 dark:text-emerald-400",
+    });
+  }
+  if (s.testCasesChanged > 0) {
+    stats.push({
+      label: `~${s.testCasesChanged} ${s.testCasesChanged === 1 ? "test" : "tests"}`,
+      className: "text-violet-600 dark:text-violet-400",
+    });
+  }
+
+  const changedPreview = checkpoint.changedNodes.slice(0, 3);
+  const extraCount = Math.max(0, checkpoint.changedNodes.length - changedPreview.length);
+  const isReverted = checkpoint.revertedAt !== undefined;
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sidebar-border/70 bg-sidebar-accent/25 px-2.5 py-1.5 text-[10px]">
+      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+        {stats.map((st, i) => (
+          <span key={i} className={`font-mono font-medium ${st.className}`}>
+            {st.label}
+          </span>
+        ))}
+        {changedPreview.length > 0 && (
+          <span
+            className="text-muted-foreground truncate max-w-[190px]"
+            title={checkpoint.changedNodes
+              .map((n) => `${n.label} (${n.action})`)
+              .join(", ")}
+          >
+            · {changedPreview.map((n) => n.label).join(", ")}
+            {extraCount > 0 ? ` +${extraCount}` : ""}
+          </span>
+        )}
+      </div>
+
+      {isReverted ? (
+        <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground/80 font-medium shrink-0">
+          <RotateCcw className="w-2.5 h-2.5" />
+          Reverted
+        </span>
+      ) : (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={isDisabled || isReverting}
+          onClick={onRevert}
+          title={
+            isLatestActive
+              ? "Undo the canvas changes made by this message"
+              : "Revert canvas to the state right before this message (also rolls back newer AI changes)"
+          }
+          className="h-5 px-2 text-[10px] border-sidebar-border/80 bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1 rounded-md shrink-0"
+        >
+          {isReverting ? (
+            <Spinner className="size-2.5" />
+          ) : (
+            <RotateCcw className="w-2.5 h-2.5" />
+          )}
+          <span>{isLatestActive ? "Undo changes" : "Revert"}</span>
+        </Button>
+      )}
+    </div>
+  );
 }
 
 function AssistantThinkingIndicator({ status }: { status: string }) {
@@ -638,6 +770,10 @@ export function AiPanelChatView({
   edgeCount = 0,
   requirements,
   plan,
+  checkpointsByMessageId,
+  latestActiveCheckpointId,
+  revertingCheckpointId,
+  onRevertCheckpoint,
   onSavePlan,
   onUpdateMessage,
   onSelectWorkflowTab,
@@ -1598,6 +1734,23 @@ export function AiPanelChatView({
                     )}
                   </div>
                 )}
+
+                {(() => {
+                  const checkpoint =
+                    !msg.isStreaming && msg.id
+                      ? checkpointsByMessageId?.[msg.id]
+                      : undefined;
+                  if (!checkpoint || !onRevertCheckpoint) return null;
+                  return (
+                    <MessageCheckpointBar
+                      checkpoint={checkpoint}
+                      isLatestActive={checkpoint._id === latestActiveCheckpointId}
+                      isReverting={revertingCheckpointId === checkpoint._id}
+                      isDisabled={isLoading || Boolean(revertingCheckpointId)}
+                      onRevert={() => onRevertCheckpoint(checkpoint._id)}
+                    />
+                  );
+                })()}
               </div>
             </div>
           );

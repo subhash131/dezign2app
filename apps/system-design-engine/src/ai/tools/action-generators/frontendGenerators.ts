@@ -420,6 +420,101 @@ export const addWebPageActionGenerator = defineActionGenerator({
   },
 });
 
+// ─── 5b. remove_web_page_action ──────────────────────────────────────────────
+
+const removeWebPageActionOutputSchema = z.object({
+  webPageNodeId: z.string(),
+  sectionId: z.string().optional(),
+  sectionName: z.string().optional(),
+  actionId: z.string().optional(),
+  actionName: z.string().optional(),
+  removeBoundComponents: z.boolean().optional(),
+});
+
+const removeWebPageActionIntentSchema = z
+  .object({
+    webPageNodeId: z.string().optional(),
+    sectionId: z.string().optional(),
+    sectionName: z.string().optional(),
+    actionId: z.string().optional(),
+    actionName: z.string().optional(),
+    removeBoundComponents: z.boolean().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const removeWebPageActionGenerator = defineActionGenerator({
+  toolName: "remove_web_page_action",
+  intentSchema: removeWebPageActionIntentSchema,
+  outputSchema: removeWebPageActionOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "webPageNodeId") &&
+    (hasNonEmptyStringProp(raw, "actionId") || hasNonEmptyStringProp(raw, "actionName")),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const referencedAction = (ctx.state.referencedEntities ?? []).find(
+      (r) => r.kind === "subItem" && r.subKind === "sectionAction",
+    );
+    const refPageId =
+      referencedAction?.kind === "subItem" ? referencedAction.parentNodeId : undefined;
+    const refSectionId =
+      referencedAction?.kind === "subItem" ? referencedAction.ancestorIds?.[0] : undefined;
+    const refActionId = referencedAction?.kind === "subItem" ? referencedAction.id : undefined;
+    const refActionName =
+      referencedAction?.kind === "subItem" ? referencedAction.name : undefined;
+
+    const resolvedPageId = intentArgs.webPageNodeId ?? refPageId;
+    const resolvedActionId = intentArgs.actionId ?? refActionId;
+    const resolvedActionName = intentArgs.actionName ?? refActionName;
+    const resolvedSectionId = intentArgs.sectionId ?? refSectionId;
+
+    const page = findNodeByIdOrName(nodes, "webPage", resolvedPageId);
+
+    if (page && (resolvedActionId || resolvedActionName)) {
+      return {
+        webPageNodeId: page.id,
+        ...(resolvedSectionId ? { sectionId: resolvedSectionId } : {}),
+        ...(intentArgs.sectionName ? { sectionName: intentArgs.sectionName } : {}),
+        ...(resolvedActionId ? { actionId: resolvedActionId } : {}),
+        ...(resolvedActionName ? { actionName: resolvedActionName } : {}),
+        ...(intentArgs.removeBoundComponents !== undefined
+          ? { removeBoundComponents: intentArgs.removeBoundComponents }
+          : {}),
+      };
+    }
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "remove_web_page_action",
+      semanticSchema: removeWebPageActionOutputSchema,
+      systemPrompt:
+        "Select the exact `webPageNodeId`, optional `sectionId`, and `actionId`/`actionName` of the WebPage section action to delete.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
+      config,
+    });
+
+    return {
+      webPageNodeId:
+        semantic?.webPageNodeId ?? page?.id ?? resolvedPageId ?? "",
+      ...(semantic?.sectionId ?? resolvedSectionId
+        ? { sectionId: semantic?.sectionId ?? resolvedSectionId }
+        : {}),
+      ...(semantic?.sectionName ?? intentArgs.sectionName
+        ? { sectionName: semantic?.sectionName ?? intentArgs.sectionName }
+        : {}),
+      ...(semantic?.actionId ?? resolvedActionId
+        ? { actionId: semantic?.actionId ?? resolvedActionId }
+        : {}),
+      ...(semantic?.actionName ?? resolvedActionName
+        ? { actionName: semantic?.actionName ?? resolvedActionName }
+        : {}),
+      ...(semantic?.removeBoundComponents !== undefined
+        ? { removeBoundComponents: semantic.removeBoundComponents }
+        : {}),
+    };
+  },
+});
+
 // ─── 6. upsert_web_page_section ───────────────────────────────────────────────
 
 const upsertWebPageSectionIntentSchema = z
@@ -807,6 +902,7 @@ export const FRONTEND_GENERATORS: ActionBodyGenerator[] = [
   manageWebAppZoneGenerator,
   upsertWebPageGenerator,
   addWebPageActionGenerator,
+  removeWebPageActionGenerator,
   upsertWebPageSectionGenerator,
   upsertPageRefGenerator,
   upsertStateStoreGenerator,

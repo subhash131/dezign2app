@@ -23,6 +23,7 @@ import type * as canvas_elements from "../canvas/elements.js";
 import type * as canvas_entities from "../canvas/entities.js";
 import type * as canvas_frontend from "../canvas/frontend.js";
 import type * as canvas_nodes from "../canvas/nodes.js";
+import type * as canvas_snapshotHelpers from "../canvas/snapshotHelpers.js";
 import type * as canvas_testCases from "../canvas/testCases.js";
 import type * as canvas_versions from "../canvas/versions.js";
 import type * as health from "../health.js";
@@ -72,6 +73,7 @@ declare const fullApi: ApiFromModules<{
   "canvas/entities": typeof canvas_entities;
   "canvas/frontend": typeof canvas_frontend;
   "canvas/nodes": typeof canvas_nodes;
+  "canvas/snapshotHelpers": typeof canvas_snapshotHelpers;
   "canvas/testCases": typeof canvas_testCases;
   "canvas/versions": typeof canvas_versions;
   health: typeof health;

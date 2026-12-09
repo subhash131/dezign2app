@@ -1,0 +1,154 @@
+import React from "react";
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import type { Id } from "@workspace/backend/_generated/dataModel";
+import { TooltipProvider } from "@workspace/ui/components/tooltip";
+import { AiPanelChatView } from "../AiPanelChatView";
+import { AiPanelHeader } from "../AiPanelHeader";
+import type { AiChatCheckpoint, Message } from "../types";
+
+vi.mock("@/lib/stores/aiModelStore", () => ({
+  useAiModelStore: (selector: (s: { planModeEnabled: boolean }) => unknown) =>
+    selector({ planModeEnabled: false }),
+}));
+
+vi.mock("../AiModelSelector", () => ({
+  AiModelSelector: () => <div data-testid="mock-model-selector" />,
+  AiThinkingToggle: () => <div data-testid="mock-thinking-toggle" />,
+  AiPlanModeToggle: () => <div data-testid="mock-plan-toggle" />,
+}));
+
+describe("AI per-message change tracking & revert UI", () => {
+  const msg1Id = "msg_1" as Id<"project_chat_messages">;
+  const msg2Id = "msg_2" as Id<"project_chat_messages">;
+  const msg3Id = "msg_3" as Id<"project_chat_messages">;
+  const cp1Id = "cp_1" as Id<"project_ai_checkpoints">;
+  const cp2Id = "cp_2" as Id<"project_ai_checkpoints">;
+  const cp3Id = "cp_3" as Id<"project_ai_checkpoints">;
+
+  const checkpointsByMessageId: Record<string, AiChatCheckpoint> = {
+    [msg1Id]: {
+      _id: cp1Id,
+      messageId: msg1Id,
+      changeSummary: {
+        nodesAdded: 1,
+        nodesModified: 0,
+        nodesDeleted: 0,
+        edgesAdded: 0,
+        edgesDeleted: 0,
+        endpointsChanged: 0,
+        eventsChanged: 0,
+        identityProvidersChanged: 0,
+        testCasesChanged: 0,
+      },
+      changedNodes: [
+        { nodeId: "svc_1", label: "Orders API", type: "service", action: "added" },
+      ],
+      createdAt: 1000,
+    },
+    [msg2Id]: {
+      _id: cp2Id,
+      messageId: msg2Id,
+      changeSummary: {
+        nodesAdded: 0,
+        nodesModified: 1,
+        nodesDeleted: 1,
+        edgesAdded: 1,
+        edgesDeleted: 0,
+        endpointsChanged: 0,
+        eventsChanged: 0,
+        identityProvidersChanged: 0,
+        testCasesChanged: 0,
+      },
+      changedNodes: [
+        { nodeId: "page_1", label: "demo-page", type: "webPage", action: "deleted" },
+      ],
+      createdAt: 2000,
+    },
+    [msg3Id]: {
+      _id: cp3Id,
+      messageId: msg3Id,
+      changeSummary: {
+        nodesAdded: 0,
+        nodesModified: 1,
+        nodesDeleted: 0,
+        edgesAdded: 0,
+        edgesDeleted: 0,
+        endpointsChanged: 0,
+        eventsChanged: 0,
+        identityProvidersChanged: 0,
+        testCasesChanged: 0,
+      },
+      changedNodes: [
+        { nodeId: "page_1", label: "demo-page", type: "webPage", action: "modified" },
+      ],
+      revertedAt: 3500,
+      createdAt: 3000,
+    },
+  };
+
+  const messages: Message[] = [
+    { id: msg1Id, role: "assistant", content: "Added Orders API." },
+    { id: msg2Id, role: "assistant", content: "Deleted demo-page." },
+    { id: msg3Id, role: "assistant", content: "Already reverted edit." },
+  ];
+
+  it("renders change stats and Revert / Undo changes buttons per message and invokes callback", () => {
+    const onRevertCheckpoint = vi.fn();
+
+    render(
+      <AiPanelChatView
+        messages={messages}
+        input=""
+        setInput={vi.fn()}
+        isLoading={false}
+        streamingStatus=""
+        checkpointsByMessageId={checkpointsByMessageId}
+        latestActiveCheckpointId={cp2Id}
+        onRevertCheckpoint={onRevertCheckpoint}
+        onSubmit={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("+1 node")).toBeTruthy();
+    expect(screen.getAllByText("~1 modified")).toHaveLength(2);
+    expect(screen.getByText("-1 deleted")).toBeTruthy();
+    expect(screen.getByText("+1 edge")).toBeTruthy();
+    expect(screen.getByTitle("Orders API (added)")).toBeTruthy();
+    expect(screen.getByText("Reverted")).toBeTruthy();
+
+    const revertButtons = screen.getAllByRole("button", { name: /^Revert$/i });
+    expect(revertButtons).toHaveLength(1);
+    fireEvent.click(revertButtons[0]!);
+    expect(onRevertCheckpoint).toHaveBeenCalledWith(cp1Id);
+
+    const undoLatestBtn = screen.getByRole("button", { name: /Undo changes/i });
+    fireEvent.click(undoLatestBtn);
+    expect(onRevertCheckpoint).toHaveBeenCalledWith(cp2Id);
+  });
+
+  it("renders header Undo button when an active checkpoint exists and triggers undo", () => {
+    const onUndoLatestAiChange = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <AiPanelHeader
+          showHistory={false}
+          hasMessages={true}
+          isLoading={false}
+          latestActiveCheckpoint={checkpointsByMessageId[msg2Id]}
+          onUndoLatestAiChange={onUndoLatestAiChange}
+          onBackToChat={vi.fn()}
+          onOpenHistory={vi.fn()}
+          onNewChat={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </TooltipProvider>,
+    );
+
+    const headerUndo = screen.getByRole("button", { name: /^Undo$/i });
+    fireEvent.click(headerUndo);
+    expect(onUndoLatestAiChange).toHaveBeenCalledTimes(1);
+  });
+});

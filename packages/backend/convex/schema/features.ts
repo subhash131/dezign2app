@@ -93,6 +93,45 @@ export const featureTables = {
     createdAt: v.number(),
   }).index("by_chat", ["chatId"]),
 
+  project_ai_checkpoints: defineTable({
+    projectId: v.id("projects"),
+    chatId: v.id("project_chats"),
+    messageId: v.optional(v.id("project_chat_messages")),
+    snapshotJson: v.string(),
+    changeSummary: v.optional(
+      v.object({
+        nodesAdded: v.number(),
+        nodesModified: v.number(),
+        nodesDeleted: v.number(),
+        edgesAdded: v.number(),
+        edgesDeleted: v.number(),
+        endpointsChanged: v.number(),
+        eventsChanged: v.number(),
+        identityProvidersChanged: v.number(),
+        testCasesChanged: v.number(),
+      }),
+    ),
+    changedNodes: v.optional(
+      v.array(
+        v.object({
+          nodeId: v.string(),
+          label: v.string(),
+          type: v.string(),
+          action: v.union(
+            v.literal("added"),
+            v.literal("modified"),
+            v.literal("deleted"),
+          ),
+        }),
+      ),
+    ),
+    revertedAt: v.optional(v.number()),
+    createdAt: v.number(),
+  })
+    .index("by_project", ["projectId"])
+    .index("by_chat", ["chatId"])
+    .index("by_message", ["messageId"]),
+
   // Granular tldraw records — one row per shape/asset/camera
   canvas_frontend_records: defineTable({
     projectId: v.id("projects"),

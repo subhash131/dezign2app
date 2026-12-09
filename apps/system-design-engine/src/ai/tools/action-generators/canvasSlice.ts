@@ -108,7 +108,9 @@ export function sliceFrontendContext(
       ? parsed.data.sections
           .map((s) => {
             const states = (s.stateObjects ?? []).map((st) => st.name).join(",");
-            const acts = (s.actions ?? []).map((a) => a.name).join(",");
+            const acts = (s.actions ?? [])
+              .map((a) => (a.id ? `${a.id}:${a.name}` : a.name))
+              .join(",");
             return `${s.id}:"${s.name}"(states=[${states}],actions=[${acts}])`;
           })
           .join("; ")

@@ -40,6 +40,7 @@ function classifyToolCategory(toolName: string): ToolCategory {
     toolName === "manage_web_app_zone" ||
     toolName === "upsert_web_page" ||
     toolName === "add_web_page_action" ||
+    toolName === "remove_web_page_action" ||
     toolName === "upsert_web_page_section" ||
     toolName === "upsert_page_ref"
   ) {
