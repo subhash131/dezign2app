@@ -63,6 +63,10 @@ import {
   upsertServiceEndpointTool,
 } from "../tools/services";
 import {
+  extractRequestedPageRoutes,
+  getEffectiveUserRequestText,
+} from "../agent/nodes/verify";
+import {
   isCanvasErrorFixRequest,
   isDirectCanvasComponentEditRequest,
 } from "../agent/nodes/intent";
@@ -4651,5 +4655,20 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     if (analysis.status === "existing_component_conflict") {
       expect(analysis.existingId).toBe("lg_chat");
     }
+  });
+
+  it("preserves initiating web page request across clarification turns in verification and extracts requested routes", () => {
+    const messages = [
+      new HumanMessage("add private web pages /new and /chat/:id"),
+      new AIMessage(
+        "1. Access control: Who should be able to access this private webpage?\n2. Page requirements & actions",
+      ),
+      new HumanMessage("any signedin users"),
+    ];
+
+    const effectiveRequest = getEffectiveUserRequestText(messages);
+    expect(effectiveRequest).toContain("add private web pages /new and /chat/:id");
+    expect(effectiveRequest).toContain("any signedin users");
+    expect(extractRequestedPageRoutes(effectiveRequest)).toEqual(["/new", "/chat/id"]);
   });
 });

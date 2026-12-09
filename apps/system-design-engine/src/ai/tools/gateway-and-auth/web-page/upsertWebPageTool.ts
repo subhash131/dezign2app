@@ -32,6 +32,7 @@ import {
   readSectionSummaries,
   readStringArray,
 } from "../helpers";
+import { waitForInFlightAuth } from "../authAndPluginsTools";
 
 function resolveAuthNodeForWebApp(
   targetWebApp: NodeLike | undefined,
@@ -130,7 +131,11 @@ function validateProtectedPageRequirements(params: {
 export const upsertWebPageTool = tool(
   async (input, config) => {
     const { state, projectId, convex } = resolveToolContext(config);
-    const snapshot = await fetchCanvasElements(convex, projectId);
+    await waitForInFlightAuth(projectId);
+    let snapshot = await fetchCanvasElements(convex, projectId);
+    if (await waitForInFlightAuth(projectId)) {
+      snapshot = await fetchCanvasElements(convex, projectId);
+    }
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
     const userText = extractHumanConversationText(state);
     const sanitizedPageIdentity = sanitizeWebPageLabelAndRoute({
@@ -193,7 +198,9 @@ export const upsertWebPageTool = tool(
       accessType: readOptionalString(z, "accessType") || "public",
     }));
     const requestedZone = input.zoneId
-      ? webAppZones.find((z) => z.id === input.zoneId)
+      ? webAppZones.find(
+          (z) => z.id === input.zoneId || z.handleId === input.zoneId,
+        )
       : undefined;
 
     const existingAccessType = readOptionalString(existing?.data, "accessType") as
@@ -205,7 +212,10 @@ export const upsertWebPageTool = tool(
       | undefined;
     const inferredFromZone =
       requestedZone?.accessType === "protected" ||
-      (input.zoneId !== undefined && input.zoneId !== "public" && input.zoneId !== "zone-public")
+      (input.zoneId !== undefined &&
+        input.zoneId !== "public" &&
+        input.zoneId !== "public-in" &&
+        input.zoneId !== "zone-public")
         ? "private"
         : undefined;
     const effectiveAccessType =
@@ -243,6 +253,22 @@ export const upsertWebPageTool = tool(
     let resolvedAuthNode: NodeLike | undefined;
     if (isProtectedPage) {
       resolvedAuthNode = resolveAuthNodeForWebApp(targetWebApp, nodes, edges);
+      if (!resolvedAuthNode) {
+        // Allow any sibling auth tool call in the same parallel Promise.all batch to settle.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await waitForInFlightAuth(projectId);
+        const refreshed = snapshotToCanvasRecords(
+          await fetchCanvasElements(convex, projectId),
+        );
+        nodes.length = 0;
+        nodes.push(...refreshed.nodes);
+        edges.length = 0;
+        edges.push(...refreshed.edges);
+        targetWebApp = input.webAppNodeId
+          ? nodes.find((n) => n.id === input.webAppNodeId && n.type === "webApp")
+          : nodes.find((n) => n.type === "webApp");
+        resolvedAuthNode = resolveAuthNodeForWebApp(targetWebApp, nodes, edges);
+      }
       const authCheck = validateProtectedPageRequirements({
         effectiveAccessType,
         resolvedAuthNode,

@@ -1,6 +1,7 @@
 import { RunnableConfig } from "@langchain/core/runnables";
 import { AIMessage, BaseMessage, SystemMessage } from "@langchain/core/messages";
 import { api } from "@workspace/backend/_generated/api";
+import { normalizePageRoute } from "@workspace/canvas";
 import {
   DEFAULT_PLAN,
   DEFAULT_REQUIREMENTS,
@@ -79,16 +80,100 @@ function getLatestToolBatch(messages: BaseMessage[]): BaseMessage[] {
   return batch;
 }
 
-function getLatestUserMessageText(messages: BaseMessage[]): string {
+function getMessageText(msg: BaseMessage | undefined): string {
+  if (!msg) return "";
+  return typeof msg.content === "string"
+    ? msg.content
+    : JSON.stringify(msg.content ?? "");
+}
+
+function isClarificationPromptAiMessage(msg: BaseMessage | undefined): boolean {
+  if (!msg || msg.type !== "ai") return false;
+  if (getMessageToolCalls(msg).length > 0) return false;
+  const text = getMessageText(msg).trim();
+  if (!text) return false;
+  if (
+    text.includes("STAGE_APPROVAL_CARD") ||
+    text.startsWith("Verification found unresolved gaps")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Extracts the active user request for verification, preserving the initiating
+ * request when the latest HumanMessage is a short clarification answer
+ * (e.g. "add private web pages /new and /chat/:id" -> AI asks -> "any signedin users").
+ */
+export function getEffectiveUserRequestText(messages: BaseMessage[]): string {
+  let latestHumanIdx = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i];
-    if (msg?.type === "human") {
-      return typeof msg.content === "string"
-        ? msg.content
-        : JSON.stringify(msg.content ?? "");
+    if (messages[i]?.type === "human") {
+      latestHumanIdx = i;
+      break;
     }
   }
-  return "";
+  if (latestHumanIdx === -1) return "";
+
+  const humanTexts: string[] = [getMessageText(messages[latestHumanIdx])];
+  let cursor = latestHumanIdx - 1;
+  let rounds = 0;
+
+  while (cursor >= 0 && rounds < 3) {
+    let prevAiIdx = -1;
+    for (let i = cursor; i >= 0; i--) {
+      if (messages[i]?.type === "ai") {
+        prevAiIdx = i;
+        break;
+      }
+      if (messages[i]?.type === "human") break;
+    }
+    if (prevAiIdx === -1 || !isClarificationPromptAiMessage(messages[prevAiIdx])) {
+      break;
+    }
+
+    let prevHumanIdx = -1;
+    for (let i = prevAiIdx - 1; i >= 0; i--) {
+      if (messages[i]?.type === "human") {
+        prevHumanIdx = i;
+        break;
+      }
+    }
+    if (prevHumanIdx === -1) break;
+
+    const prevHumanText = getMessageText(messages[prevHumanIdx]);
+    if (prevHumanText.trim()) {
+      humanTexts.unshift(prevHumanText);
+    }
+    cursor = prevHumanIdx - 1;
+    rounds += 1;
+  }
+
+  if (humanTexts.length === 1) return humanTexts[0] ?? "";
+  return `${humanTexts[0]}\n${humanTexts
+    .slice(1)
+    .map((t) => `[User clarification]: ${t}`)
+    .join("\n")}`;
+}
+
+export function extractRequestedPageRoutes(text: string): string[] {
+  const routes: string[] = [];
+  const seen = new Set<string>();
+  const re =
+    /(?:^|[\s(,`'"])(\/(?:[a-z0-9_-]+|:[a-zA-Z0-9_]+|\[[^\]]+\])(?:\/(?:[a-z0-9_-]+|:[a-zA-Z0-9_]+|\[[^\]]+\]))*)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    const raw = match[1];
+    if (!raw) continue;
+    if (/^\/api(?:\/|$)/i.test(raw)) continue;
+    const normalized = normalizePageRoute(raw);
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      routes.push(normalized);
+    }
+  }
+  return routes;
 }
 
 function parseVerificationJson(raw: string): {
@@ -130,7 +215,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
   ): Promise<VerifyNodeResult> => {
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     const req = state.requirements ?? DEFAULT_REQUIREMENTS;
-    const latestUserMessage = getLatestUserMessageText(state.messages);
+    const latestUserMessage = getEffectiveUserRequestText(state.messages);
 
     const recentToolMsgs = state.messages
       .slice(-12)
@@ -178,14 +263,55 @@ export function createVerifyNode(llm: SupportedChatModel) {
       const recentToolNames = recentToolMsgs
         .map((m) => (typeof m.name === "string" ? m.name : ""))
         .filter(Boolean);
+      const webPageAnalysis = analyzeWebPageAdditionConversation(
+        state.messages,
+        currentCanvasState,
+        state.referencedEntities,
+      );
       const isWebPageOrAuthEdit =
         isWebPageOrAuthToolBatch(recentToolNames) ||
-        analyzeWebPageAdditionConversation(state.messages).status !== "not_applicable";
+        webPageAnalysis.status !== "not_applicable";
       auditWarnings = state.directCanvasEdit
         ? filterAuditWarningsForDirectEdit(rawWarnings, { isWebPageOrAuthEdit })
         : plan.status === "schema_approved"
           ? rawWarnings.filter((w) => !w.includes("is missing an edge from"))
           : rawWarnings;
+
+      if (webPageAnalysis.status === "ready") {
+        const requestedRoutes = extractRequestedPageRoutes(webPageAnalysis.pageHint);
+        const existingPageRoutes = new Set(
+          snapshot.rawNodes
+            .filter((n) => n.type === "webPage" && !n.data?.isLayout)
+            .map((n) => {
+              const rawRoute =
+                typeof n.data?.route === "string"
+                  ? n.data.route
+                  : typeof n.data?.path === "string"
+                    ? n.data.path
+                    : "";
+              return rawRoute ? normalizePageRoute(rawRoute) : "";
+            })
+            .filter(Boolean),
+        );
+        const targetZoneId =
+          webPageAnalysis.visibility === "public"
+            ? "public"
+            : webPageAnalysis.suggestedAccessType === "role-gated"
+              ? "roles"
+              : webPageAnalysis.suggestedAccessType === "org-gated"
+                ? "org"
+                : webPageAnalysis.suggestedAccessType === "payment-gated"
+                  ? "billing"
+                  : "private";
+        for (const reqRoute of requestedRoutes) {
+          if (!existingPageRoutes.has(reqRoute)) {
+            const msg = `Requested WebPage with route "${reqRoute}" is missing from the live canvas (call \`upsert_web_page\` with \`route: "${reqRoute}"\`, \`accessType: "${webPageAnalysis.suggestedAccessType}"\`, \`requireAuth: ${webPageAnalysis.visibility !== "public"}\`, \`zoneId: "${targetZoneId}"\`).`;
+            if (!auditWarnings.includes(msg)) {
+              auditWarnings.push(msg);
+            }
+          }
+        }
+      }
     }
 
     for (const msg of recentToolMsgs) {

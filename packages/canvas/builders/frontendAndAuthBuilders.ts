@@ -1,6 +1,10 @@
 import { getDefaultNodeEnvVars } from "../constants/envVars";
 import {
+  AUTH_FRAMEWORK_OPTIONS,
   BETTER_AUTH_TABLE_DEFINITIONS,
+  BETTER_AUTH_VERSIONS,
+  DEFAULT_AUTH_FRAMEWORK,
+  DEFAULT_BETTER_AUTH_VERSION,
   DEFAULT_CREEM_VERSION,
   DEFAULT_PAYMENT_PROVIDER,
   isBetterAuthTableRequired,
@@ -430,12 +434,42 @@ export interface BuildAuthInput {
   trustedOrigins?: string[];
 }
 
+function resolveAuthFrameworkAndProvider(rawFramework?: string): {
+  framework: (typeof AUTH_FRAMEWORK_OPTIONS)[number]["value"];
+  provider: string;
+} {
+  const normalized = (rawFramework || "").trim().toLowerCase().replace(/[-\s]+/g, "_");
+  const matched =
+    AUTH_FRAMEWORK_OPTIONS.find((opt) => opt.value === normalized) ||
+    AUTH_FRAMEWORK_OPTIONS.find((opt) => opt.value === DEFAULT_AUTH_FRAMEWORK) ||
+    AUTH_FRAMEWORK_OPTIONS[0];
+  return {
+    framework: matched.value,
+    provider: matched.label,
+  };
+}
+
+function resolveBetterAuthVersion(
+  rawVersion?: string,
+): (typeof BETTER_AUTH_VERSIONS)[number]["value"] {
+  const trimmed = (rawVersion || "").trim();
+  const withPrefix = trimmed && !trimmed.startsWith("v") ? `v${trimmed}` : trimmed;
+  const matched =
+    BETTER_AUTH_VERSIONS.find((v) => v.value === withPrefix) ||
+    BETTER_AUTH_VERSIONS.find((v) => v.value === DEFAULT_BETTER_AUTH_VERSION) ||
+    BETTER_AUTH_VERSIONS[0];
+  return matched.value;
+}
+
 export function buildAuthData(input: BuildAuthInput = {}) {
+  const { framework, provider } = resolveAuthFrameworkAndProvider(input.framework);
+  const version = resolveBetterAuthVersion(input.version);
   return {
     label: input.label || "Auth Service",
     description: input.description || "BetterAuth authentication & authorization server",
-    framework: input.framework || "better_auth",
-    version: input.version || "v1.6",
+    framework,
+    provider,
+    version,
     plugins: input.plugins || ["bearer", "jwt"],
     ...(input.databaseId ? { databaseId: input.databaseId } : {}),
     ...(input.dbEngine ? { dbEngine: input.dbEngine } : {}),

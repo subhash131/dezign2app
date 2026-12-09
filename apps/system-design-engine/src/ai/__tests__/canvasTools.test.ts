@@ -4334,4 +4334,64 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(epPluralRes.ok).toBe(true);
     expect(epPluralRes.route).toBe("/api/pages");
   });
+
+  it("serializes parallel configure_auth + upsert_auth_node into one singleton AuthNode (Better Auth v1.4) and unblocks parallel private WebPages", async () => {
+    const [auth1Raw, auth2Raw, newPageRaw, chatPageRaw] = await Promise.all([
+      upsertAuthNodeTool.invoke(
+        {
+          label: "Auth Node",
+          framework: "better-auth",
+          version: "v1.6",
+        },
+        RUN_CONFIG,
+      ),
+      configureAuthTool.invoke(
+        {
+          label: "Auth Configuration",
+        },
+        RUN_CONFIG,
+      ),
+      upsertWebPageTool.invoke(
+        {
+          label: "New",
+          route: "/new",
+          accessType: "private",
+          requireAuth: true,
+          zoneId: "private",
+        },
+        RUN_CONFIG,
+      ),
+      upsertWebPageTool.invoke(
+        {
+          label: "Chat",
+          route: "/chat/:id",
+          accessType: "private",
+          requireAuth: true,
+          zoneId: "private",
+        },
+        RUN_CONFIG,
+      ),
+    ]);
+
+    const auth1 = parseToolResult(auth1Raw);
+    const auth2 = parseToolResult(auth2Raw);
+    const newPage = parseToolResult(newPageRaw);
+    const chatPage = parseToolResult(chatPageRaw);
+
+    expect(auth1.ok).toBe(true);
+    expect(auth2.ok).toBe(true);
+    expect(auth1.nodeId).toBe(auth2.nodeId);
+
+    if (!newPage.ok) throw new Error(`newPage failed: ${JSON.stringify(newPage)}`);
+    if (!chatPage.ok) throw new Error(`chatPage failed: ${JSON.stringify(chatPage)}`);
+    expect(newPage).toMatchObject({ ok: true, route: "/new" });
+    expect(chatPage).toMatchObject({ ok: true, route: "/chat/id" });
+
+    const authNodes = Array.from(mockStore.nodes.values()).filter((n) => n.type === "auth");
+    expect(authNodes).toHaveLength(1);
+    const authData = authNodes[0]?.data as Record<string, unknown> | undefined;
+    expect(authData?.framework).toBe("better_auth");
+    expect(authData?.provider).toBe("Better Auth");
+    expect(authData?.version).toBe("v1.4");
+  });
 });

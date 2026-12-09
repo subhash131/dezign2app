@@ -27,6 +27,7 @@ import {
   extractHumanConversationText,
   sanitizeWebPageLabelAndRoute,
 } from "../routeNaming";
+import { waitForInFlightAuth } from "./authAndPluginsTools";
 import {
   authRedirectsSchema,
   readOptionalPort,
@@ -253,7 +254,11 @@ export const manageWebAppZoneTool = tool(
 export const designWebAppAndPagesTool = tool(
   async (input, config) => {
     const { state, projectId, convex } = resolveToolContext(config);
-    const snapshot = await fetchCanvasElements(convex, projectId);
+    await waitForInFlightAuth(projectId);
+    let snapshot = await fetchCanvasElements(convex, projectId);
+    if (await waitForInFlightAuth(projectId)) {
+      snapshot = await fetchCanvasElements(convex, projectId);
+    }
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
     const userText = extractHumanConversationText(state);
 
