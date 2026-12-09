@@ -17,9 +17,15 @@ import {
 } from "../constants/email";
 import { getWebAppZoneHandleId } from "../handles";
 import { generateCanvasId, toFolderName } from "../naming";
-import { normalizePageRoute, parseRouteWithQueryParams } from "../utils";
+import {
+  normalizePageRoute,
+  pageRouteToFolderPath,
+  parseRouteWithQueryParams,
+  syncRouteWithUpdatedPathParams,
+} from "../utils";
 import type { AuthNodeData } from "../schemas/nodes/auth";
 import type { ConditionNode } from "../types/auth";
+import type { Parameter } from "../types/simulation";
 import type { NodeLike } from "./types";
 import { allocateNextPort } from "./ports";
 
@@ -228,6 +234,8 @@ export function buildWebAppData(input: BuildWebAppInput) {
   };
 }
 
+export type WebPageParamInput = Partial<Parameter> & { name: string };
+
 export interface BuildWebPageInput {
   label: string;
   route?: string;
@@ -251,7 +259,45 @@ export interface BuildWebPageInput {
   renderMode?: "server" | "client";
   uiPrompt?: string;
   stackOrder?: number;
+  pathParams?: WebPageParamInput[];
+  queryParams?: WebPageParamInput[];
   sections?: Array<Record<string, unknown>>;
+}
+
+function mergeWebPageParameters(
+  extracted: Parameter[],
+  explicit: WebPageParamInput[] | undefined,
+  idPrefix: "param" | "query",
+  defaultRequired: boolean,
+): Parameter[] {
+  const merged = extracted.map((p) => ({ ...p }));
+  for (const exp of explicit ?? []) {
+    const cleanName = (exp.name || exp.key || "").trim();
+    if (!cleanName) continue;
+    const existingIdx = merged.findIndex(
+      (p) => p.name.toLowerCase() === cleanName.toLowerCase(),
+    );
+    if (existingIdx >= 0) {
+      const prev = merged[existingIdx]!;
+      merged[existingIdx] = {
+        ...prev,
+        ...exp,
+        id: exp.id || prev.id || `${idPrefix}-${cleanName}`,
+        name: cleanName,
+        type: exp.type || prev.type || "string",
+        required: exp.required ?? prev.required ?? defaultRequired,
+      };
+    } else {
+      merged.push({
+        ...exp,
+        id: exp.id || `${idPrefix}-${cleanName}`,
+        name: cleanName,
+        type: exp.type || "string",
+        required: exp.required ?? defaultRequired,
+      });
+    }
+  }
+  return merged;
 }
 
 function buildDefaultLayoutSections(input: {
@@ -350,10 +396,33 @@ function buildDefaultLayoutSections(input: {
 
 export function buildWebPageData(input: BuildWebPageInput) {
   const isLayout = Boolean(input.isLayout) || input.label.trim().toLowerCase() === "layout";
-  const rawRoute = isLayout ? "layout" : input.route || "/";
+  const trimmedLabel = input.label.trim();
+  const rawRoute = isLayout
+    ? "layout"
+    : input.route?.trim() ||
+      (trimmedLabel.startsWith("/") ? trimmedLabel : trimmedLabel ? `/${trimmedLabel}` : "/");
   const parsed = isLayout
     ? { route: "layout", extractedPathParams: [], extractedQueryParams: [] }
     : parseRouteWithQueryParams(rawRoute);
+
+  const mergedPathParams = isLayout
+    ? []
+    : mergeWebPageParameters(parsed.extractedPathParams, input.pathParams, "param", true);
+  const mergedQueryParams = isLayout
+    ? []
+    : mergeWebPageParameters(parsed.extractedQueryParams, input.queryParams, "query", false);
+
+  const baseRoute = isLayout ? "layout" : parsed.route || "/";
+  const canonicalRoute = isLayout
+    ? "layout"
+    : mergedPathParams.length > 0
+      ? syncRouteWithUpdatedPathParams({
+          currentRoute: baseRoute,
+          oldPathParams: parsed.extractedPathParams,
+          newPathParams: mergedPathParams,
+          isLayout: false,
+        })
+      : baseRoute;
 
   const isProtectedLayout =
     (input.accessType !== undefined && input.accessType !== "public") ||
@@ -383,12 +452,13 @@ export function buildWebPageData(input: BuildWebPageInput) {
           ];
 
   return {
-    label: isLayout ? "layout" : input.label,
+    // On WebPageNode & WebPageConfig, `label` and `route` are unified as the route (or "layout").
+    label: canonicalRoute,
     ...(input.description ? { description: input.description } : {}),
     ...(input.summary ? { summary: input.summary } : {}),
-    ...(isLayout ? {} : { route: parsed.route || "/", path: parsed.route || "/" }),
-    pageSlug: isLayout ? "layout" : toFolderName(input.label || "page"),
-    isRoot: !isLayout && (parsed.route === "/" || parsed.route === ""),
+    ...(isLayout ? {} : { route: canonicalRoute, path: canonicalRoute }),
+    pageSlug: isLayout ? "layout" : pageRouteToFolderPath(canonicalRoute),
+    isRoot: !isLayout && (canonicalRoute === "/" || canonicalRoute === ""),
     isLayout,
     ...(isLayout && input.layoutSidebarInitialized !== undefined
       ? { layoutSidebarInitialized: input.layoutSidebarInitialized }
@@ -409,8 +479,8 @@ export function buildWebPageData(input: BuildWebPageInput) {
     ...(input.uiPrompt ? { uiPrompt: input.uiPrompt } : {}),
     ...(isLayout ? { stackOrder: input.stackOrder ?? 0 } : input.stackOrder !== undefined ? { stackOrder: input.stackOrder } : {}),
     isWebClient: true,
-    ...(parsed.extractedPathParams.length > 0 ? { pathParams: parsed.extractedPathParams } : {}),
-    ...(parsed.extractedQueryParams.length > 0 ? { queryParams: parsed.extractedQueryParams } : {}),
+    ...(mergedPathParams.length > 0 ? { pathParams: mergedPathParams } : {}),
+    ...(mergedQueryParams.length > 0 ? { queryParams: mergedQueryParams } : {}),
     sections: normalizedSections,
     realtimeConnections: [],
   };
@@ -1105,7 +1175,7 @@ export function planBetterAuthSchemaTables(input: {
 
 export interface DesignWebAppPageSpec {
   route: string;
-  label: string;
+  label?: string;
   description?: string;
   zoneId?: string;
   accessType?: "public" | "private" | "role-gated" | "payment-gated" | "org-gated";
@@ -1114,6 +1184,8 @@ export interface DesignWebAppPageSpec {
   requiredPlans?: string[];
   renderMode?: "server" | "client";
   uiPrompt?: string;
+  pathParams?: WebPageParamInput[];
+  queryParams?: WebPageParamInput[];
 }
 
 export interface PlanWebAppAndPagesInput {
@@ -1513,7 +1585,7 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
         zoneId: zone.id,
         zoneHandleId,
         data: buildWebPageData({
-          label: p.label,
+          label: p.route || p.label || "/",
           route: p.route,
           description: p.description,
           zoneId: zone.id,
@@ -1529,6 +1601,8 @@ export function planWebAppAndPagesBundle(input: PlanWebAppAndPagesInput): {
           appSlug: webAppData.appSlug,
           renderMode: p.renderMode,
           uiPrompt: p.uiPrompt,
+          pathParams: p.pathParams,
+          queryParams: p.queryParams,
           stackOrder: stackOrder++,
         }),
       });

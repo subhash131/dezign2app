@@ -438,7 +438,10 @@ export const designWebAppAndPagesTool = tool(
 
       createdPages.push({
         nodeId: pageId,
+        label: planned.data.label,
         route: planned.data.route,
+        ...(planned.data.pathParams ? { pathParams: planned.data.pathParams } : {}),
+        ...(planned.data.queryParams ? { queryParams: planned.data.queryParams } : {}),
         isLayout: Boolean(planned.data.isLayout),
         zoneId: planned.zoneId,
         accessType: String(planned.data.accessType || "public"),
@@ -510,13 +513,40 @@ export const designWebAppAndPagesTool = tool(
             route: z
               .string()
               .describe(
-                "Navigation route path e.g. '/', '/chat', '/login', '/dashboard', '/admin'. Never append '-page' unless the user explicitly requested it (e.g. 'chat-page').",
+                "Navigation route path e.g. '/', '/chat', '/c/[id]', '/login', '/dashboard', '/admin'. Unified with WebPage `label`. Dynamic segments like '/c/[id]' and query strings like '?tab=overview' auto-configure pathParams and queryParams. Never append '-page' unless the user explicitly requested it (e.g. 'chat-page').",
               ),
             label: z
               .string()
+              .optional()
               .describe(
-                "Concise page title WITHOUT the word 'Page' (e.g. 'Chat', 'Landing', 'Dashboard', 'Sign In'). Never append 'Page' unless explicitly requested.",
+                "Optional display title for layout nav items; on the WebPage node itself `label` is set to the route (e.g. '/chat', '/c/[id]').",
               ),
+            pathParams: z
+              .array(
+                z.object({
+                  id: z.string().optional(),
+                  name: z.string(),
+                  type: z.string().optional().default("string"),
+                  required: z.boolean().optional().default(true),
+                  description: z.string().optional(),
+                  defaultValue: z.string().optional(),
+                }),
+              )
+              .optional()
+              .describe("Optional dynamic path parameters for this page route"),
+            queryParams: z
+              .array(
+                z.object({
+                  id: z.string().optional(),
+                  name: z.string(),
+                  type: z.string().optional().default("string"),
+                  required: z.boolean().optional().default(false),
+                  description: z.string().optional(),
+                  defaultValue: z.string().optional(),
+                }),
+              )
+              .optional()
+              .describe("Optional URL query parameters for this page route"),
             description: z.string().optional(),
             zoneId: z.string().optional(),
             accessType: z

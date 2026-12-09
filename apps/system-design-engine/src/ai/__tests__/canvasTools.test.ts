@@ -321,12 +321,27 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(dashRes.ok).toBe(true);
     const dashId = String(dashRes.nodeId);
 
-    const dupRouteRes = parseToolResult(
+    const settingsRes = parseToolResult(
       await upsertWebPageTool.invoke(
         {
           webAppNodeId: webAppId,
           zoneId: "private",
-          label: "Duplicate Dashboard",
+          label: "/settings",
+          route: "/settings",
+          accessType: "private",
+          requireAuth: true,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(settingsRes.ok).toBe(true);
+    const dupRouteRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          nodeId: String(settingsRes.nodeId),
+          webAppNodeId: webAppId,
+          zoneId: "private",
+          label: "/dashboard",
           route: "/dashboard",
         },
         RUN_CONFIG,
@@ -4207,7 +4222,7 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(chatPageRes.ok).toBe(true);
     expect(chatPageRes.route).toBe("/chat");
     const chatPageNode = mockStore.nodes.get(String(chatPageRes.nodeId))!.data as Record<string, unknown>;
-    expect(chatPageNode.label).toBe("Chat");
+    expect(chatPageNode.label).toBe("/chat");
     expect(chatPageNode.route).toBe("/chat");
     expect(chatPageNode.pageSlug).toBe("chat");
 
@@ -4393,5 +4408,62 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(authData?.framework).toBe("better_auth");
     expect(authData?.provider).toBe("Better Auth");
     expect(authData?.version).toBe("v1.4");
+  });
+
+  it("unifies WebPage label and route and configures pathParams/queryParams for dynamic routes in upsert_web_page", async () => {
+    const createRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          label: "Chat Thread",
+          route: "/c/[id]?tab=messages",
+          pathParams: [
+            { name: "id", type: "string", required: true, description: "Conversation ID" },
+          ],
+          queryParams: [
+            { name: "limit", type: "number", required: false, defaultValue: "20" },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(createRes.ok).toBe(true);
+    expect(createRes.label).toBe("/c/[id]");
+    expect(createRes.route).toBe("/c/[id]");
+
+    const pageId = String(createRes.nodeId);
+    const saved = mockStore.nodes.get(pageId)?.data as Record<string, unknown>;
+    expect(saved.label).toBe("/c/[id]");
+    expect(saved.route).toBe("/c/[id]");
+    expect(saved.path).toBe("/c/[id]");
+    expect(saved.pathParams).toEqual([
+      expect.objectContaining({
+        name: "id",
+        type: "string",
+        required: true,
+        description: "Conversation ID",
+      }),
+    ]);
+    expect(saved.queryParams).toEqual([
+      expect.objectContaining({ name: "tab", type: "string", defaultValue: "messages" }),
+      expect.objectContaining({ name: "limit", type: "number", defaultValue: "20" }),
+    ]);
+
+    // Updating the same route with a different human label reuses the existing nodeId
+    const updateRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          label: "Conversation View",
+          route: "/c/[id]",
+          description: "Updated dynamic chat thread",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(updateRes.ok).toBe(true);
+    expect(updateRes.nodeId).toBe(pageId);
+    expect(updateRes.label).toBe("/c/[id]");
+    expect((mockStore.nodes.get(pageId)?.data as Record<string, unknown>)?.description).toBe(
+      "Updated dynamic chat thread",
+    );
   });
 });

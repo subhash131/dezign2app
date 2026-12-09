@@ -499,7 +499,7 @@ describe("Action Body Generators", () => {
       },
     );
     expect(expandedImplicitPage).toMatchObject({
-      label: "Chat",
+      label: "/chat",
       route: "/chat",
     });
 

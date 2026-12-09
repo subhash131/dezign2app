@@ -138,17 +138,24 @@ export const upsertWebPageTool = tool(
     }
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
     const userText = extractHumanConversationText(state);
+    const rawRouteInput = !input.isLayout
+      ? input.route?.trim() ||
+        (input.label.trim().toLowerCase() !== "layout" ? input.label.trim() : undefined)
+      : undefined;
     const sanitizedPageIdentity = sanitizeWebPageLabelAndRoute({
       label: input.label,
-      route:
-        !input.isLayout && !input.route && input.label.trim().startsWith("/")
-          ? input.label.trim()
-          : input.route,
+      route: rawRouteInput,
       isLayout: input.isLayout,
       userText,
     });
-    const effectiveInputLabel = sanitizedPageIdentity.label;
-    const effectiveInputRoute = sanitizedPageIdentity.route;
+    const effectiveInputRoute = input.isLayout
+      ? undefined
+      : sanitizedPageIdentity.route ||
+        (sanitizedPageIdentity.label.startsWith("/")
+          ? sanitizedPageIdentity.label
+          : `/${sanitizedPageIdentity.label}`);
+    // On WebPageNode & WebPageConfig, label and route are unified as the route (or "layout").
+    const effectiveInputLabel = input.isLayout ? "layout" : effectiveInputRoute || "/";
 
     if (input.webAppNodeId) {
       const matchedWebApp = nodes.find((n) => n.id === input.webAppNodeId);
@@ -172,7 +179,6 @@ export const upsertWebPageTool = tool(
       ? nodes.find((n) => n.id === input.webAppNodeId && n.type === "webApp")
       : nodes.find((n) => n.type === "webApp");
 
-    const normalizedInputLabel = effectiveInputLabel.trim().toLowerCase();
     const normalizedInputRoute =
       !input.isLayout && effectiveInputRoute
         ? normalizePageRoute(effectiveInputRoute)
@@ -181,13 +187,13 @@ export const upsertWebPageTool = tool(
       (input.nodeId
         ? nodes.find((n) => n.id === input.nodeId && n.type === "webPage")
         : undefined) ??
-      (!input.isLayout
+      (!input.isLayout && normalizedInputRoute
         ? nodes.find((n) => {
             if (n.type !== "webPage" || n.data?.isLayout) return false;
-            const nLabel = (readOptionalString(n.data, "label") || "").trim().toLowerCase();
-            if (nLabel !== normalizedInputLabel) return false;
-            if (!normalizedInputRoute) return true;
-            return normalizePageRoute(readOptionalString(n.data, "route") || "/") === normalizedInputRoute;
+            const nRoute = normalizePageRoute(
+              readOptionalString(n.data, "route") || readOptionalString(n.data, "label") || "/",
+            );
+            return nRoute === normalizedInputRoute;
           })
         : undefined);
     const nodeId = existing?.id || generateCanvasId("page");
@@ -385,6 +391,8 @@ export const upsertWebPageTool = tool(
       layoutNavItems: derivedLayoutNavItems,
       renderMode: input.renderMode,
       uiPrompt: input.uiPrompt,
+      pathParams: input.pathParams,
+      queryParams: input.queryParams,
       sections: existingSections.length > 0 ? existingSections : undefined,
     });
 
@@ -508,7 +516,10 @@ export const upsertWebPageTool = tool(
     return JSON.stringify({
       ok: true,
       nodeId,
+      label: built.label,
       route: built.route,
+      ...(built.pathParams ? { pathParams: built.pathParams } : {}),
+      ...(built.queryParams ? { queryParams: built.queryParams } : {}),
       accessType: built.accessType,
       zoneId: effectiveZoneId,
       isLayout: built.isLayout,
@@ -530,13 +541,43 @@ export const upsertWebPageTool = tool(
       label: z
         .string()
         .describe(
-          "Concise page name or route WITHOUT the word 'Page' (e.g. '/chat' or 'Chat', 'Settings', '/', 'layout' when isLayout=true). Never append 'Page' or '-page' unless the user explicitly requested it (e.g. 'chat-page').",
+          "WebPage route (e.g. '/', '/chat', '/c/[id]', '/login', or 'layout' when isLayout=true). On WebPage nodes, label and route are unified as the route itself. Never append 'Page' or '-page' unless the user explicitly requested it (e.g. 'chat-page').",
         ),
       route: z
         .string()
         .optional()
         .describe(
-          "Navigation URL path e.g. '/', '/chat', '/login', '/dashboard', '/orders/[id]'. Never append '-page' unless the user explicitly requested it (e.g. 'chat-page').",
+          "Navigation URL path e.g. '/', '/chat', '/c/[id]', '/c/[id]?tab=overview'. Unified with `label`. Dynamic segments like '/c/[id]' and query strings like '?tab=overview' automatically configure pathParams and queryParams.",
+        ),
+      pathParams: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            name: z.string(),
+            type: z.string().optional().default("string"),
+            required: z.boolean().optional().default(true),
+            description: z.string().optional(),
+            defaultValue: z.string().optional(),
+          }),
+        )
+        .optional()
+        .describe(
+          "Dynamic route path parameters (e.g. [{ name: 'id', type: 'string', required: true }] for '/c/[id]'). Automatically extracted from '[param]' segments in route/label, or synced into the route if omitted.",
+        ),
+      queryParams: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            name: z.string(),
+            type: z.string().optional().default("string"),
+            required: z.boolean().optional().default(false),
+            description: z.string().optional(),
+            defaultValue: z.string().optional(),
+          }),
+        )
+        .optional()
+        .describe(
+          "URL query parameters (e.g. [{ name: 'tab', type: 'string', defaultValue: 'overview', required: false }]). Also automatically extracted from '?key=value' in route/label.",
         ),
       description: z.string().optional(),
       isLayout: z
