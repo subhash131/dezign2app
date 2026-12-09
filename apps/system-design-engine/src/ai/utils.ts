@@ -863,8 +863,27 @@ export function formatCanvasState(
         );
       }
     } else if (type === "webPage") {
+      const connectedWebAppEdge = rawEdges.find((e) => {
+        const isTarget = e.target === nid;
+        const isSource = e.source === nid;
+        if (!isTarget && !isSource) return false;
+        const otherId = isSource ? e.target : e.source;
+        const otherNode = rawNodes.find((node) => node.id === otherId);
+        return otherNode?.type === "webApp";
+      });
+      const connectedWebAppId = connectedWebAppEdge
+        ? connectedWebAppEdge.source === nid
+          ? connectedWebAppEdge.target
+          : connectedWebAppEdge.source
+        : null;
+      const isDisconnected = !connectedWebAppId;
+      if (isDisconnected) {
+        detectedErrors.push(
+          `WebPage "${label}" [id: \`${nid}\`, route: ${data.route ?? "/"}] is DISCONNECTED (not connected to any WebApp node — connect it to a WebApp node section handle to build).`,
+        );
+      }
       lines.push(
-        `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, renderMode=${data.renderMode ?? "client"}`,
+        `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, renderMode=${data.renderMode ?? "client"}, ${isDisconnected ? "connected=false (DISCONNECTED: not connected to any WebApp node)" : `connectedWebAppId=${connectedWebAppId}`}`,
       );
       lines.push(`  handles: target=\`page-in\``);
       const sections =
