@@ -2,10 +2,17 @@ import { tool } from "@langchain/core/tools";
 import type { CanvasContextReference } from "@workspace/types";
 import { z } from "zod";
 import {
+  getWebAppZoneHandleId,
   isCanonicalBetterAuthEntityName,
   isCanonicalLangGraphEntityName,
+  pageRouteToFolderPath,
+  parseRouteWithQueryParams,
+  WEB_PAGE_IN_HANDLE,
 } from "@workspace/canvas";
-import { targetedCanvasElementsInputSchema } from "@workspace/canvas/schemas";
+import {
+  targetedCanvasElementsInputSchema,
+  webPageDataSchema,
+} from "@workspace/canvas/schemas";
 import {
   convexPatchNodeData,
   convexRemoveEdge,
@@ -13,8 +20,9 @@ import {
   fetchCanvasElements,
   fetchTargetedCanvasElements,
   formatCanvasState,
+  formatToolErrorSummary,
 } from "../utils";
-import { resolveToolContext } from "./shared";
+import { applyConnectionWithEffects, resolveToolContext } from "./shared";
 
 export const inspectCanvasGraphTool = tool(
   async (input, config) => {
@@ -73,12 +81,119 @@ const READONLY_ENTITY_PROTECTED_KEYS = new Set([
   "dbType",
 ]);
 
+const WEB_PAGE_ALLOWED_PATCH_KEYS = new Set<string>([
+  ...Object.keys((webPageDataSchema as z.AnyZodObject).shape),
+  "summary",
+  "isWebPage",
+  "targetServiceId",
+  "targetServiceName",
+  "pageStores",
+]);
+
+const VALID_WEB_PAGE_ACCESS_TYPES = new Set([
+  "public",
+  "private",
+  "role-gated",
+  "payment-gated",
+  "org-gated",
+]);
+
+function normalizeWebPagePatch(
+  existingData: Record<string, unknown>,
+  rawPatch: Record<string, unknown>,
+): { ok: true; patch: Record<string, unknown> } | { ok: false; error: string; message: string } {
+  const patch: Record<string, unknown> = { ...rawPatch };
+
+  if ("access" in patch) {
+    if (patch.accessType === undefined && typeof patch.access === "string") {
+      patch.accessType = patch.access;
+    }
+    delete patch.access;
+  }
+  if ("zone" in patch) {
+    if (patch.zoneId === undefined && typeof patch.zone === "string") {
+      patch.zoneId = patch.zone;
+    }
+    delete patch.zone;
+  }
+  if ("requiresAuth" in patch) {
+    if (patch.requireAuth === undefined && typeof patch.requiresAuth === "boolean") {
+      patch.requireAuth = patch.requiresAuth;
+    }
+    delete patch.requiresAuth;
+  }
+
+  if (typeof patch.accessType === "string") {
+    if (!VALID_WEB_PAGE_ACCESS_TYPES.has(patch.accessType)) {
+      return {
+        ok: false,
+        error: "invalid_access_type",
+        message: `Invalid webPage accessType "${patch.accessType}". Expected one of: public, private, role-gated, payment-gated, org-gated.`,
+      };
+    }
+    if (patch.requireAuth === undefined) {
+      patch.requireAuth = patch.accessType !== "public";
+    }
+  }
+
+  const isLayout =
+    patch.isLayout === true ||
+    (patch.isLayout !== false && existingData.isLayout === true);
+
+  if (
+    !isLayout &&
+    (typeof patch.route === "string" ||
+      typeof patch.path === "string" ||
+      typeof patch.label === "string")
+  ) {
+    const rawRoute = String(patch.route ?? patch.path ?? patch.label ?? "").trim();
+    if (rawRoute && rawRoute.toLowerCase() !== "layout") {
+      const parsed = parseRouteWithQueryParams(
+        rawRoute.startsWith("/") ? rawRoute : `/${rawRoute}`,
+      );
+      const canonicalRoute = parsed.route || "/";
+      patch.label = canonicalRoute;
+      patch.route = canonicalRoute;
+      patch.path = canonicalRoute;
+      patch.pageSlug = pageRouteToFolderPath(canonicalRoute);
+      patch.isRoot = canonicalRoute === "/";
+      if (parsed.extractedPathParams.length > 0 && patch.pathParams === undefined) {
+        patch.pathParams = parsed.extractedPathParams;
+      }
+      if (parsed.extractedQueryParams.length > 0 && patch.queryParams === undefined) {
+        patch.queryParams = parsed.extractedQueryParams;
+      }
+    }
+  }
+
+  const unknownKeys = Object.keys(patch).filter(
+    (k) => !WEB_PAGE_ALLOWED_PATCH_KEYS.has(k),
+  );
+  if (unknownKeys.length > 0) {
+    return {
+      ok: false,
+      error: "invalid_patch_fields",
+      message: `Invalid webPage patch field(s): [${unknownKeys.join(", ")}]. Use valid fields (e.g. accessType, zoneId, requireAuth, label, route, description, pathParams, queryParams) or call \`upsert_web_page\`.`,
+    };
+  }
+
+  return { ok: true, patch };
+}
+
 export const patchNodeDataTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
     const targetNode = snapshot.rawNodes.find((n) => n.nodeId === input.nodeId);
-    if (targetNode?.type === "entity") {
+    if (!targetNode) {
+      return JSON.stringify({
+        ok: false,
+        error: "node_not_found",
+        message: `Node "${input.nodeId}" not found on canvas.`,
+      });
+    }
+
+    if (targetNode.type === "entity") {
       const data = (targetNode.data || {}) as Record<string, unknown>;
       const isProtectedEntity =
         data.readOnly === true ||
@@ -103,18 +218,85 @@ export const patchNodeDataTool = tool(
         }
       }
     }
-    await convexPatchNodeData(convex, projectId, input.nodeId, input.dataPatch);
+
+    let effectivePatch: Record<string, unknown> = { ...(input.dataPatch || {}) };
+    if (targetNode.type === "webPage") {
+      const normalized = normalizeWebPagePatch(
+        (targetNode.data || {}) as Record<string, unknown>,
+        effectivePatch,
+      );
+      if (!normalized.ok) {
+        return JSON.stringify({
+          ok: false,
+          error: normalized.error,
+          message: normalized.message,
+        });
+      }
+      effectivePatch = normalized.patch;
+    }
+
+    try {
+      await convexPatchNodeData(convex, projectId, input.nodeId, effectivePatch);
+    } catch (err) {
+      const rawErr = err instanceof Error ? err.message : String(err);
+      return JSON.stringify({
+        ok: false,
+        error: "patch_failed",
+        message: `Failed to patch node "${input.nodeId}" (${targetNode.type}): ${formatToolErrorSummary(rawErr)}`,
+      });
+    }
+
+    let wiringNote = "";
+    if (
+      targetNode.type === "webPage" &&
+      typeof effectivePatch.zoneId === "string" &&
+      effectivePatch.zoneId.trim()
+    ) {
+      const nextZoneId = effectivePatch.zoneId.trim();
+      const webAppEdges = snapshot.rawEdges.filter(
+        (e) =>
+          e.target === input.nodeId &&
+          e.targetHandle === WEB_PAGE_IN_HANDLE &&
+          snapshot.rawNodes.some((n) => n.nodeId === e.source && n.type === "webApp"),
+      );
+      for (const edge of webAppEdges) {
+        const parentWebApp = snapshot.rawNodes.find((n) => n.nodeId === edge.source);
+        const webAppZones = Array.isArray(parentWebApp?.data?.zones)
+          ? (parentWebApp!.data!.zones as Array<Record<string, unknown>>)
+          : [];
+        const matchedZone = webAppZones.find((z) => z.id === nextZoneId);
+        const nextHandle =
+          typeof matchedZone?.handleId === "string" && matchedZone.handleId
+            ? matchedZone.handleId
+            : getWebAppZoneHandleId(nextZoneId);
+        if (edge.sourceHandle !== nextHandle && (matchedZone || webAppZones.length === 0)) {
+          await convexRemoveEdge(convex, projectId, edge.edgeId);
+          const rewired = await applyConnectionWithEffects({
+            convex,
+            projectId,
+            sourceNodeId: edge.source,
+            targetNodeId: input.nodeId,
+            sourceHandle: nextHandle,
+            targetHandle: WEB_PAGE_IN_HANDLE,
+          });
+          if (rewired.ok) {
+            wiringNote = ` Re-wired WebApp ${edge.source} (${nextHandle} -> page-in).`;
+          }
+        }
+      }
+    }
+
     return JSON.stringify({
       ok: true,
       nodeId: input.nodeId,
-      nodeType: targetNode?.type,
-      message: `Patched node ${input.nodeId}.`,
+      nodeType: targetNode.type,
+      message: `Patched node ${input.nodeId}.${wiringNote}`,
     });
   },
   {
     name: "patch_node_data",
     description:
-      "Granularly merge partial updates into any existing node's `data` object without removing unrelated fields.",
+      "Granularly merge partial updates into any existing node's `data` object without removing unrelated fields. For `webPage` nodes, prefer `upsert_web_page` or use valid schema fields (`accessType`, `zoneId`, `requireAuth`, `label`, `route`, `pathParams`, `queryParams`) — never `access` or `zone`.",
     schema: z.object({
       nodeId: z.string(),
       dataPatch: z.record(z.any()),

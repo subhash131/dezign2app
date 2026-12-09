@@ -30,6 +30,7 @@ function makeState(
     backendToolTurns: 0,
     clientStateToolTurns: 0,
     verifyRetries: 0,
+    lastVerifyToolCallCount: 0,
     verificationResult: {
       passed: false,
       canRetry: false,

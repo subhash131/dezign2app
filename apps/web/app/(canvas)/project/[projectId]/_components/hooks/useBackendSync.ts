@@ -912,10 +912,37 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
           }),
         );
 
-        // Filter out edges whose source or target node failed to upsert to avoid SOURCE_NODE_NOT_FOUND
-        const validEdgesToSync = uniqueEdgesToSync.filter(
-          (e) => !failedNodeIds.has(e.source) && !failedNodeIds.has(e.target),
-        );
+        // Filter out edges whose source or target node failed to upsert to avoid SOURCE_NODE_NOT_FOUND,
+        // and skip edges whose exact handle pair already exists on the server to avoid DUPLICATE_EDGE.
+        const serverEdges = initialElements?.edges ?? [];
+        const duplicateServerEdgeIds = new Set<string>();
+        const validEdgesToSync = uniqueEdgesToSync.filter((e) => {
+          if (failedNodeIds.has(e.source) || failedNodeIds.has(e.target)) {
+            return false;
+          }
+          const alreadyOnServer = serverEdges.some(
+            (se) =>
+              se.edgeId !== e.id &&
+              se.source === e.source &&
+              se.target === e.target &&
+              (se.sourceHandle ?? undefined) === (e.sourceHandle ?? undefined) &&
+              (se.targetHandle ?? undefined) === (e.targetHandle ?? undefined),
+          );
+          if (alreadyOnServer) {
+            duplicateServerEdgeIds.add(e.id);
+            return false;
+          }
+          return true;
+        });
+        if (duplicateServerEdgeIds.size > 0) {
+          const currentStore = useBackendCanvasStore.getState();
+          useBackendCanvasStore.setState({
+            edges: currentStore.edges.filter((item) => !duplicateServerEdgeIds.has(item.id)),
+            pendingEdgeUpserts: currentStore.pendingEdgeUpserts.filter(
+              (item) => !duplicateServerEdgeIds.has(item.id),
+            ),
+          });
+        }
 
         // 2b. Execute edges, endpoints, events, and identity provider upserts after nodes are saved
         await Promise.all([

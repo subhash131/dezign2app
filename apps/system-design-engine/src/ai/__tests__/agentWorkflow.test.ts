@@ -63,6 +63,10 @@ import {
   upsertServiceEndpointTool,
 } from "../tools/services";
 import {
+  extractRequestedPageRoutes,
+  getEffectiveUserRequestText,
+} from "../agent/nodes/verify";
+import {
   isCanvasErrorFixRequest,
   isDirectCanvasComponentEditRequest,
 } from "../agent/nodes/intent";
@@ -111,6 +115,7 @@ function makeTestState(
     backendToolTurns: 0,
     clientStateToolTurns: 0,
     verifyRetries: 0,
+    lastVerifyToolCallCount: 0,
     verificationResult: {
       passed: false,
       canRetry: false,
@@ -4651,5 +4656,257 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     if (analysis.status === "existing_component_conflict") {
       expect(analysis.existingId).toBe("lg_chat");
     }
+  });
+
+  it("preserves initiating web page request across clarification turns in verification and extracts requested routes", () => {
+    const messages = [
+      new HumanMessage("add private web pages /new and /chat/:id"),
+      new AIMessage(
+        "1. Access control: Who should be able to access this private webpage?\n2. Page requirements & actions",
+      ),
+      new HumanMessage("any signedin users"),
+    ];
+
+    const effectiveRequest = getEffectiveUserRequestText(messages);
+    expect(effectiveRequest).toContain("add private web pages /new and /chat/:id");
+    expect(effectiveRequest).toContain("any signedin users");
+    expect(extractRequestedPageRoutes(effectiveRequest)).toEqual(["/new", "/chat/id"]);
+  });
+
+  it("loops verification feedback back to canvasAgent on public page contradiction without triggering existing_page_conflict or false gaveUpWithoutTools after reflectAgent", async () => {
+    const capturedBuilderInputs: BaseMessage[][] = [];
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Strict System Architecture Verification Agent") || sys.includes("System Architecture Verification Agent")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            passed: false,
+            missingItems: [],
+            summary: "Page /pricing is configured as private, which contradicts the requirement that it is a public page.",
+          }),
+        });
+      }
+      capturedBuilderInputs.push(msgs);
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "tc_fix_public",
+            name: "upsert_web_page",
+            args: { nodeId: "page_pricing", route: "/pricing", accessType: "public", requireAuth: false, zoneId: "public" },
+          },
+        ],
+      });
+    });
+
+    const nodes = createAgentNodes(mockLlm);
+    const canvasWithWrongPrivatePage = [
+      "### EXISTING CANVAS NODES (2)",
+      "- **WebApp** [id: `webapp_1`, type: `webApp`]",
+      "- **/pricing** [id: `page_pricing`, type: `webPage`]",
+      "  route=/pricing, access=private, requireAuth=true",
+    ].join("\n");
+    const mockSnapshot = {
+      rawNodes: [
+        {
+          nodeId: "auth_1",
+          type: "auth",
+          position: { x: -200, y: 0 },
+          data: {
+            label: "Auth",
+            tableMappings: { userEntityId: "entity_user" },
+          },
+        },
+        {
+          nodeId: "webapp_1",
+          type: "webApp",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "WebApp",
+            authNodeId: "auth_1",
+            zones: [
+              { id: "public", handleId: "public-in", accessType: "public" },
+              { id: "private", handleId: "private-in", accessType: "protected" },
+            ],
+          },
+        },
+        {
+          nodeId: "page_pricing",
+          type: "webPage",
+          position: { x: 200, y: 0 },
+          data: {
+            label: "/pricing",
+            route: "/pricing",
+            accessType: "private",
+            requireAuth: true,
+          },
+        },
+      ],
+      rawEdges: [
+        {
+          edgeId: "e_auth",
+          source: "auth_1",
+          target: "webapp_1",
+          type: "connection",
+          sourceHandle: "auth-out",
+          targetHandle: "auth-in",
+        },
+        {
+          edgeId: "e_bad",
+          source: "webapp_1",
+          target: "page_pricing",
+          type: "connection",
+          sourceHandle: "private-in",
+          targetHandle: "page-in",
+        },
+      ],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+    vi.mocked(fetchCanvasElements)
+      .mockResolvedValueOnce(mockSnapshot)
+      .mockResolvedValueOnce(mockSnapshot)
+      .mockResolvedValueOnce(mockSnapshot);
+
+    // Pass 1 verifyAgent fails (missingItems empty -> falls back to summary, canRetry = true)
+    const pass1State = makeTestState({
+      messages: [
+        new HumanMessage("add a public page /pricing"),
+        new AIMessage({ content: "", tool_calls: [{ id: "tc_1", name: "upsert_web_page", args: {} }] }),
+        new ToolMessage({ content: JSON.stringify({ ok: true }), tool_call_id: "tc_1", name: "upsert_web_page" }),
+        new AIMessage("Created /pricing."),
+      ],
+      canvasStateContext: canvasWithWrongPrivatePage,
+      directCanvasEdit: true,
+      planMode: false,
+      toolCallCount: 1,
+      verifyRetries: 0,
+      lastVerifyToolCallCount: 0,
+    });
+
+    const verify1 = await nodes.verifyAgent(pass1State, {});
+    expect(verify1.verificationResult.passed).toBe(false);
+    expect(verify1.verificationResult.canRetry).toBe(true);
+    expect(verify1.verificationResult.missingItems).toEqual([
+      "Page /pricing is configured as private, which contradicts the requirement that it is a public page.",
+    ]);
+    expect(verify1.lastVerifyToolCallCount).toBe(1);
+    expect(routeAfterVerify(makeTestState({ ...pass1State, ...verify1 }))).toBe("canvasAgent");
+
+    // Retry 1: canvasAgent must NOT stop at existing_page_conflict; it must call repair tools with feedback
+    const retry1BuilderState = makeTestState({
+      ...pass1State,
+      ...verify1,
+      verifyRetries: 1,
+    });
+    const repairRes = await nodes.canvasAgent(retry1BuilderState, {});
+    expect((repairRes.messages[0] as AIMessage).tool_calls?.[0]?.name).toBe("upsert_web_page");
+    const lastBuilderCall = capturedBuilderInputs[capturedBuilderInputs.length - 1] ?? [];
+    expect(String(lastBuilderCall[0]?.content ?? "")).toContain("VERIFICATION FEEDBACK");
+    const trailingMsg = lastBuilderCall[lastBuilderCall.length - 1];
+    expect(trailingMsg?.type).toBe("human");
+    expect(String(trailingMsg?.content ?? "")).toContain("contradicts the requirement that it is a public page");
+
+    // After tools increment toolCallCount and reflectAgent closes with plain AIMessage,
+    // verifyAgent on Retry 1 must still allow Retry 2 (toolCallCount 2 > lastVerifyToolCallCount 1)
+    const afterReflectState = makeTestState({
+      ...retry1BuilderState,
+      toolCallCount: 2,
+      messages: [
+        ...retry1BuilderState.messages,
+        repairRes.messages[0]!,
+        new ToolMessage({ content: JSON.stringify({ ok: true }), tool_call_id: "tc_fix_public", name: "upsert_web_page" }),
+        new AIMessage("Updated /pricing to public."),
+      ],
+    });
+    const verify2 = await nodes.verifyAgent(afterReflectState, {});
+    expect(verify2.verificationResult.passed).toBe(false);
+    expect(verify2.verificationResult.canRetry).toBe(true);
+    expect(routeAfterVerify(makeTestState({ ...afterReflectState, ...verify2, verifyRetries: 2 }))).toBe("canvasAgent");
+
+    // Also verify shouldContinue routes non-directCanvasEdit retries without tool calls to verifyAgent
+    expect(
+      shouldContinue(
+        makeTestState({
+          planMode: true,
+          directCanvasEdit: false,
+          implementationPlan: { content: "## Plan", status: "nodes_built" },
+          verifyRetries: 1,
+          verificationResult: verify1.verificationResult,
+          messages: [new HumanMessage("fix"), new AIMessage("Could not update")],
+        }),
+      ),
+    ).toBe("verifyAgent");
+  });
+
+  it("audits public WebPages wired to protected zones or with requireAuth=true", () => {
+    const warnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "app_1",
+          type: "webApp",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "WebApp",
+            zones: [
+              { id: "public", handleId: "public-in", accessType: "public" },
+              { id: "private", handleId: "private-in", accessType: "protected" },
+            ],
+          },
+        },
+        {
+          nodeId: "page_pub_bad_zone",
+          type: "webPage",
+          position: { x: 200, y: 0 },
+          data: {
+            label: "/pricing",
+            route: "/pricing",
+            accessType: "public",
+            requireAuth: false,
+          },
+        },
+        {
+          nodeId: "page_pub_bad_auth",
+          type: "webPage",
+          position: { x: 200, y: 120 },
+          data: {
+            label: "/about",
+            route: "/about",
+            accessType: "public",
+            requireAuth: true,
+          },
+        },
+      ],
+      rawEdges: [
+        {
+          edgeId: "e_pub_to_priv",
+          source: "app_1",
+          target: "page_pub_bad_zone",
+          type: "connection",
+          sourceHandle: "private-in",
+          targetHandle: "page-in",
+        },
+        {
+          edgeId: "e_pub_bad_auth",
+          source: "app_1",
+          target: "page_pub_bad_auth",
+          type: "connection",
+          sourceHandle: "public-in",
+          targetHandle: "page-in",
+        },
+      ],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+
+    expect(warnings.some((w) => w.includes('Public WebPage "page_pub_bad_zone"') && w.includes('protected zone "private"'))).toBe(true);
+    expect(warnings.some((w) => w.includes('WebPage "page_pub_bad_auth"') && w.includes("requireAuth is true"))).toBe(true);
   });
 });

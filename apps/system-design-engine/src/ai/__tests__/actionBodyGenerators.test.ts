@@ -37,6 +37,7 @@ function makeBaseState(messages: Array<HumanMessage | AIMessage>): typeof GraphA
     backendToolTurns: 0,
     clientStateToolTurns: 0,
     verifyRetries: 0,
+    lastVerifyToolCallCount: 0,
     toolCallCount: 0,
     verificationResult: {
       passed: true,
@@ -499,7 +500,7 @@ describe("Action Body Generators", () => {
       },
     );
     expect(expandedImplicitPage).toMatchObject({
-      label: "Chat",
+      label: "/chat",
       route: "/chat",
     });
 
