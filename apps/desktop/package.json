@@ -146,7 +146,7 @@
     },
     "dmg": {
       "format": "ULFO",
-      "artifactName": "${productName}.${ext}"
+      "artifactName": "${productName}-${arch}.${ext}"
     },
     "linux": {
       "maintainer": "Dezign2App Team <founder@dezign2app.com>",
