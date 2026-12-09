@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { HumanMessage } from "@langchain/core/messages";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getFunctionName } from "convex/server";
 import {
@@ -4174,5 +4175,163 @@ describe("system-design-engine modern canvas AI tools", () => {
         newActionName: "send message",
       }),
     ).toBe("Rename Page Action: invokeConversationApi → send message");
+  });
+
+  it("strips spurious 'Page'/'-page' and endpoint '-endpoint'/'-route'/'-page' suffixes unless explicitly requested by user", async () => {
+    const webAppRes = parseToolResult(
+      await upsertWebAppTool.invoke({ label: "Main App" }, RUN_CONFIG),
+    );
+    const webAppId = String(webAppRes.nodeId);
+
+    // 1. User asked "add a web page /chat" -> AI passed "Chat Page" / "/chat-page" -> cleaned to "Chat" / "/chat"
+    const chatPageConfig = {
+      configurable: {
+        state: {
+          projectId: "proj_test_1",
+          convexUrl: "https://mock.convex.cloud",
+          messages: [new HumanMessage("add a web page /chat"), new HumanMessage("public no actions")],
+        },
+      },
+    };
+    const chatPageRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          label: "Chat Page",
+          route: "/chat-page",
+          accessType: "public",
+        },
+        chatPageConfig,
+      ),
+    );
+    expect(chatPageRes.ok).toBe(true);
+    expect(chatPageRes.route).toBe("/chat");
+    const chatPageNode = mockStore.nodes.get(String(chatPageRes.nodeId))!.data as Record<string, unknown>;
+    expect(chatPageNode.label).toBe("Chat");
+    expect(chatPageNode.route).toBe("/chat");
+    expect(chatPageNode.pageSlug).toBe("chat");
+
+    // 2. User explicitly asked for "chat-page" -> "/chat-page" is preserved
+    const explicitChatPageConfig = {
+      configurable: {
+        state: {
+          projectId: "proj_test_1",
+          convexUrl: "https://mock.convex.cloud",
+          messages: [new HumanMessage("add a web page /chat-page"), new HumanMessage("public")],
+        },
+      },
+    };
+    const explicitChatPageRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          label: "Chat Page",
+          route: "/chat-page",
+          accessType: "public",
+        },
+        explicitChatPageConfig,
+      ),
+    );
+    expect(explicitChatPageRes.ok).toBe(true);
+    expect(explicitChatPageRes.route).toBe("/chat-page");
+    const explicitNode = mockStore.nodes.get(String(explicitChatPageRes.nodeId))!.data as Record<string, unknown>;
+    expect(explicitNode.route).toBe("/chat-page");
+    expect(explicitNode.pageSlug).toBe("chat-page");
+
+    // 3. design_web_app_and_pages also strips "Page"/"-page" when not explicitly requested
+    const bundleRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          appName: "Main App",
+          securityPosture: "public",
+          pages: [
+            { route: "/settings-page", label: "Settings Page", accessType: "public" },
+            { route: "/profile", label: "Profile Page", accessType: "public" },
+          ],
+        },
+        {
+          configurable: {
+            state: {
+              projectId: "proj_test_1",
+              convexUrl: "https://mock.convex.cloud",
+              messages: [new HumanMessage("add settings page and profile page")],
+            },
+          },
+        },
+      ),
+    );
+    expect(bundleRes.ok).toBe(true);
+    const createdRoutes = (bundleRes.pages as Array<{ route?: string; isLayout: boolean }>)
+      .filter((p) => !p.isLayout)
+      .map((p) => p.route);
+    expect(createdRoutes).toEqual(expect.arrayContaining(["/settings", "/profile"]));
+    expect(createdRoutes).not.toContain("/settings-page");
+
+    // 4. Service endpoints strip spurious -endpoint / -route / -page unless explicitly requested, while preserving plurals
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke({ label: "Chat Service" }, RUN_CONFIG),
+    );
+    const svcId = String(svcRes.nodeId);
+
+    const epCleanRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        { serviceNodeId: svcId, method: "POST", route: "/chat-endpoint" },
+        {
+          configurable: {
+            state: {
+              projectId: "proj_test_1",
+              convexUrl: "https://mock.convex.cloud",
+              messages: [new HumanMessage("add a chat endpoint")],
+            },
+          },
+        },
+      ),
+    );
+    expect(epCleanRes.ok).toBe(true);
+    expect(epCleanRes.route).toBe("/chat");
+
+    const epRouteSuffixRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        { serviceNodeId: svcId, method: "GET", route: "/users-route/:id" },
+        {
+          configurable: {
+            state: {
+              projectId: "proj_test_1",
+              convexUrl: "https://mock.convex.cloud",
+              messages: [new HumanMessage("add a users endpoint")],
+            },
+          },
+        },
+      ),
+    );
+    expect(epRouteSuffixRes.ok).toBe(true);
+    expect(epRouteSuffixRes.route).toBe("/users/:id");
+
+    const epExplicitRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        { serviceNodeId: svcId, method: "GET", route: "/chat-page" },
+        {
+          configurable: {
+            state: {
+              projectId: "proj_test_1",
+              convexUrl: "https://mock.convex.cloud",
+              messages: [new HumanMessage("add GET /chat-page endpoint")],
+            },
+          },
+        },
+      ),
+    );
+    expect(epExplicitRes.ok).toBe(true);
+    expect(epExplicitRes.route).toBe("/chat-page");
+
+    const epPluralRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        { serviceNodeId: svcId, method: "GET", route: "/api/pages" },
+        RUN_CONFIG,
+      ),
+    );
+    expect(epPluralRes.ok).toBe(true);
+    expect(epPluralRes.route).toBe("/api/pages");
   });
 });

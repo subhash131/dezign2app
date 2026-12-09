@@ -28,6 +28,11 @@ import {
   normalizeRoute,
 } from "./generatorRuntime";
 import { defineActionGenerator, type ActionBodyGenerator } from "./types";
+import {
+  extractHumanConversationText,
+  sanitizeServiceEndpointRoute,
+  sanitizeWebPageLabelAndRoute,
+} from "../routeNaming";
 
 // ─── 1. design_web_app_and_pages ──────────────────────────────────────────────
 
@@ -92,15 +97,40 @@ export const designWebAppAndPagesGenerator = defineActionGenerator({
       toolName: "design_web_app_and_pages",
       semanticSchema: designWebAppOutputSchema.omit({ webAppNodeId: true, authNodeId: true }),
       systemPrompt:
-        "Design the Next.js v16 WebApp metadata, securityPosture, zones[], and pages[] (routes, accessType, zoneId, renderMode).",
+        "Design the Next.js v16 WebApp metadata, securityPosture, zones[], and pages[] (routes, accessType, zoneId, renderMode). Never include 'Page'/'page' or '-page' in page labels or routes (e.g. use '/chat' + 'Chat', NEVER 'Chat Page' or '/chat-page') unless the user explicitly requested that literal name (e.g. 'chat-page').",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}`,
       config,
     });
 
+    const userText = extractHumanConversationText(ctx.state);
     const fallbackPages = (intentArgs.routes ?? ["/"]).map((r) => {
       const route = normalizeRoute(r);
-      const label = route === "/" ? "Home" : route.replace(/^\//, "").replace(/\//g, " ");
-      return { route, label, accessType: "public" as const, zoneId: "public" };
+      const rawLabel = route === "/" ? "Home" : route.replace(/^\//, "").replace(/\//g, " ");
+      const sanitized = sanitizeWebPageLabelAndRoute({
+        label: rawLabel,
+        route,
+        userText,
+      });
+      return {
+        route: sanitized.route || route,
+        label: sanitized.label,
+        accessType: "public" as const,
+        zoneId: "public",
+      };
+    });
+
+    const rawPages = semantic?.pages?.length ? semantic.pages : fallbackPages;
+    const sanitizedPages = rawPages.map((p) => {
+      const sanitized = sanitizeWebPageLabelAndRoute({
+        label: p.label,
+        route: p.route,
+        userText,
+      });
+      return {
+        ...p,
+        label: sanitized.label,
+        route: sanitized.route || p.route,
+      };
     });
 
     return {
@@ -115,7 +145,7 @@ export const designWebAppAndPagesGenerator = defineActionGenerator({
         semantic?.securityPosture ??
         intentArgs.securityPosture ??
         (existingAuth ? "hybrid" : "public"),
-      pages: semantic?.pages?.length ? semantic.pages : fallbackPages,
+      pages: sanitizedPages,
     };
   },
 });
@@ -297,23 +327,35 @@ export const upsertWebPageGenerator = defineActionGenerator({
       toolName: "upsert_web_page",
       semanticSchema: upsertWebPageOutputSchema.omit({ nodeId: true, webAppNodeId: true }),
       systemPrompt:
-        "Configure the WebPage (`label`, `route`, `zoneId`, `accessType`, `requireAuth`, `isLayout`, `layoutNavVariant`, `renderMode`, `uiPrompt`).",
+        "Configure the WebPage (`label`, `route`, `zoneId`, `accessType`, `requireAuth`, `isLayout`, `layoutNavVariant`, `renderMode`, `uiPrompt`). Never include 'Page'/'page' or '-page' in `label` or `route` (e.g. use '/chat' + 'Chat', NEVER 'Chat Page' or '/chat-page') unless the user explicitly asked for 'chat-page'.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}`,
       config,
     });
 
-    const route = semantic?.route ?? intentArgs.route ?? (parsedPage?.success ? parsedPage.data.route : undefined);
+    const userText = extractHumanConversationText(ctx.state);
+    const rawRoute =
+      semantic?.route ??
+      intentArgs.route ??
+      (parsedPage?.success ? parsedPage.data.route : undefined);
     const isLayout = semantic?.isLayout ?? intentArgs.isLayout ?? false;
+    const rawLabel =
+      semantic?.label ??
+      intentArgs.label ??
+      (isLayout ? "layout" : undefined) ??
+      ((parsedPage?.success ? parsedPage.data.label : undefined) ||
+        (rawRoute ? normalizeRoute(rawRoute) : "Home"));
+    const sanitized = sanitizeWebPageLabelAndRoute({
+      label: rawLabel,
+      route: rawRoute && !isLayout ? normalizeRoute(rawRoute) : rawRoute,
+      isLayout,
+      userText,
+    });
     return {
       ...(existingPage ? { nodeId: existingPage.id } : {}),
       ...(webApp ? { webAppNodeId: webApp.id } : {}),
       ...semantic,
-      label:
-        semantic?.label ??
-        intentArgs.label ??
-        (isLayout ? "layout" : undefined) ??
-        ((parsedPage?.success ? parsedPage.data.label : undefined) || "Page"),
-      ...(route && !isLayout ? { route: normalizeRoute(route) } : {}),
+      label: sanitized.label,
+      ...(sanitized.route && !isLayout ? { route: normalizeRoute(sanitized.route) } : {}),
       zoneId: semantic?.zoneId ?? intentArgs.zoneId ?? "public",
       isLayout,
     };
@@ -412,7 +454,12 @@ export const addWebPageActionGenerator = defineActionGenerator({
               ? { method: semantic?.method ?? intentArgs.method }
               : {}),
             ...(semantic?.route ?? intentArgs.route
-              ? { route: semantic?.route ?? intentArgs.route }
+              ? {
+                  route: sanitizeServiceEndpointRoute(
+                    semantic?.route ?? intentArgs.route ?? "",
+                    extractHumanConversationText(ctx.state),
+                  ),
+                }
               : {}),
           }),
       ...(semantic?.notifyMessage ? { notifyMessage: semantic.notifyMessage } : {}),
