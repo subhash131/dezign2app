@@ -486,7 +486,7 @@ export function useCanvasAiAssistant({
           if (kind === "error") {
             const cleanErr =
               typeof error === "string" && error.trim()
-                ? ` :: ${error.replace(/\s+/g, " ").trim().slice(0, 180)}`
+                ? ` :: ${error.replace(/\s+/g, " ").trim().slice(0, 420)}`
                 : "";
             return `*❌ Tool failed: \`${name}\`*${summary}${cleanErr}`;
           }

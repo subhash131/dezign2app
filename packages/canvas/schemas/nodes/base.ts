@@ -131,9 +131,38 @@ export const simpleDataSchema = baseNodeDataSchema
   })
   .strict();
 
+export const entityColumnSchema = z.object({
+  name: z.string(),
+  type: z.string(),
+  isPrimaryKey: z.boolean().optional(),
+  isPrimary: z.boolean().optional(),
+  primaryKey: z.boolean().optional(),
+  isForeignKey: z.boolean().optional(),
+  isNotNull: z.boolean().optional(),
+  isUnique: z.boolean().optional(),
+  references: z
+    .object({
+      table: z.string(),
+      column: z.string(),
+    })
+    .optional(),
+  enumValues: z.array(z.string()).optional(),
+  options: z.array(z.string()).optional(),
+  defaultValue: z.string().optional(),
+  description: z.string().optional(),
+  required: z.boolean().optional(),
+});
+
+export const entityIndexSchema = z.object({
+  name: z.string(),
+  columns: z.string(),
+  isUnique: z.boolean().optional(),
+});
+
 export const dbRefDataSchema = baseNodeDataSchema
   .extend({
     description: z.string().optional(),
+    tableName: z.string().optional(),
     tableRef: z.string().optional(),
     databaseId: z.string().optional(),
     targetServiceId: z.string().optional(),
@@ -142,6 +171,8 @@ export const dbRefDataSchema = baseNodeDataSchema
     endpointId: z.string().optional(),
     consumedEventId: z.string().optional(),
     graphPosition: z.object({ x: z.number(), y: z.number() }).optional(),
+    columns: z.array(entityColumnSchema).optional(),
+    indexes: z.array(entityIndexSchema).optional(),
   })
   .strict();
 

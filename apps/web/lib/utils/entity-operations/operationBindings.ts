@@ -257,12 +257,18 @@ export function computeDbOpBindings(
       continue;
     }
 
-    // Default if unmapped: query param for limit/offset
+    // Default if unmapped: query param for limit/offset only when query param exists or arg is required
     if (normArg === "limit" || normArg === "offset") {
-      mappedBindings.push({
-        argName: arg.name,
-        source: { kind: "req_query", field: reqQuerySource ? normArg : "" },
-      });
+      if (reqQuerySource && arg.required !== false) {
+        mappedBindings.push({
+          argName: arg.name,
+          source: { kind: "req_query", field: normArg },
+        });
+      }
+      continue;
+    }
+
+    if (arg.required === false) {
       continue;
     }
 

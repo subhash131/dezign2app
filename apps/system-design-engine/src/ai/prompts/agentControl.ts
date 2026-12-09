@@ -151,6 +151,7 @@ export function buildReflectionPrompt(params: {
   auditBlock: string;
   stageClosingInstruction: string;
   isDirectCanvasEdit?: boolean;
+  omitCanvasState?: boolean;
 }): string {
   const {
     hasFailure,
@@ -160,10 +161,15 @@ export function buildReflectionPrompt(params: {
     auditBlock,
     stageClosingInstruction,
     isDirectCanvasEdit,
+    omitCanvasState,
   } = params;
 
+  const canvasBlock = omitCanvasState
+    ? ""
+    : `\n\nCurrent Canvas State:\n${currentCanvasState}`;
+
   if (hasFailure) {
-    return `Some tool calls returned errors or validation rejections. Inspect the messages below, fix ONLY the failing calls with accurate node IDs and modern handles via \`connect_graph_nodes\` / cluster upsert tools, and do not re-create already succeeded nodes.\n\nRecent tool results:\n${recentToolOutput}\n\nCurrent Canvas State:\n${currentCanvasState}${auditBlock}`;
+    return `Some tool calls returned errors or validation rejections. Inspect the messages below, fix ONLY the failing calls with accurate node IDs and modern handles via \`connect_graph_nodes\` / cluster upsert tools, and do not re-create already succeeded nodes.\n\nRecent tool results:\n${recentToolOutput}${canvasBlock}${auditBlock}`;
   }
 
   if (isDirectCanvasEdit) {
@@ -173,10 +179,7 @@ If the requested component(s) and their sub-configs are complete — for example
 - if the user asked to add a button/control or action on a page to invoke/call a service endpoint (or connect a page to an endpoint), verify BOTH that the \`webPage\` component section contains the action with its \`api_call\` step (and \`componentBindings[]\` such as a \`button\` bound to \`actionName\` when a UI control was requested) via \`add_web_page_action\` or \`upsert_web_page_section\` (reusing the existing \`secId\` and existing \`endpointId\` — never duplicating an existing \`service\` endpoint or \`webPage\`) AND that ONE edge in \`EXISTING CONNECTIONS\` connects \`webPage\` (\`events-<actId>\`) to \`service\` (\`endpoint-in-<epId>\`) (\`connect_graph_nodes\`) —
 - if the user asked to add a new \`webPage\`, verify its \`accessType\` (\`public\` vs \`private\`/\`role-gated\`/\`org-gated\`/\`payment-gated\`) and \`webApp\` zone handle match what the user confirmed, and when protected, verify an \`auth\` node (\`AuthNode\`) is configured and wired (\`auth-out -> auth-in\`) with any required RBAC/Org/Payments config —
 respond concisely WITHOUT calling tools.
-If a requested action, endpoint, DB ref, or connection from the user's edit request is still missing, call the exact modern tools now.${auditBlock}
-
-Current Canvas State:
-${currentCanvasState}
+If a requested action, endpoint, DB ref, or connection from the user's edit request is still missing, call the exact modern tools now.${auditBlock}${canvasBlock}
 
 Recent tool results:
 ${recentToolOutput}`;
@@ -184,10 +187,7 @@ ${recentToolOutput}`;
 
   return `Verify the live Canvas State against the approved plan for the CURRENT STAGE ONLY.
 If everything required for this stage is created and properly wired (no missing entities, zones, layouts, sections, state stores, endpoints, or connections), respond concisely WITHOUT calling tools.
-If anything is still missing or disconnected for the current stage, call the exact modern tools now.${auditBlock}
-
-Current Canvas State:
-${currentCanvasState}
+If anything is still missing or disconnected for the current stage, call the exact modern tools now.${auditBlock}${canvasBlock}
 
 Approved Implementation Plan:
 ${approvedPlanContent || "none"}

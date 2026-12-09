@@ -593,12 +593,19 @@ export function useCanvasStepSync({
 
     const missingDbRefs = connectedDbRefs.filter(
       (cdb) =>
-        !allFlatSteps.some(
-          (s) =>
-            s.type === "db_operation" &&
-            (s.dbRefNodeId === cdb.dbRefNodeId || (cdb.tableNodeId && s.tableNodeId === cdb.tableNodeId)) &&
-            (!cdb.operationName || s.operationId === cdb.operationName || s.functionRef?.name === cdb.operationName),
-        ),
+        !allFlatSteps.some((s) => {
+          if (s.type !== "db_operation") return false;
+          const matchesTarget =
+            s.dbRefNodeId === cdb.dbRefNodeId ||
+            (cdb.tableNodeId && s.tableNodeId === cdb.tableNodeId);
+          if (!matchesTarget) return false;
+          if (!cdb.operationName) return true;
+          const targetOp = cdb.operationName.trim().toLowerCase();
+          return (
+            s.operationId?.trim().toLowerCase() === targetOp ||
+            s.functionRef?.name?.trim().toLowerCase() === targetOp
+          );
+        }),
     );
 
     if (missingDbRefs.length > 0) {

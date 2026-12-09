@@ -47,6 +47,7 @@ export * from "./databases";
 export * from "./brokers";
 export * from "./langgraph";
 export * from "./langgraphInvokeStep";
+export * from "./action-generators";
 
 export const SCHEMA_FOUNDATION_TOOLS = [
   inspectCanvasGraphTool,

@@ -1,9 +1,10 @@
 import type { RunnableConfig } from "@langchain/core/runnables";
-import { ToolMessage } from "@langchain/core/messages";
+import { AIMessage, ToolMessage } from "@langchain/core/messages";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
 import { logger } from "@workspace/logger";
+import type { SupportedChatModel } from "../../llmFactory";
 import { GraphAnnotation } from "../../state";
-import { allTools } from "../../tools";
+import { allTools, expandToolCallsWithActionGenerators } from "../../tools";
 import { getMessageToolCalls } from "../utils";
 
 const SCHEMA_HINTS_BY_TOOL: Record<string, string> = {
@@ -17,7 +18,7 @@ const SCHEMA_HINTS_BY_TOOL: Record<string, string> = {
     '\nFix the exact validation issue(s) listed above (✖ ... → at <field>). Include `label` (string, e.g. "AI Consultant Agent") and optional `provider`, `model`, `checkpointer`, `stateChannels`, `graphSteps`, `graphEdges`.',
 };
 
-export function createToolExecutorNode() {
+export function createToolExecutorNode(generatorLlm?: SupportedChatModel) {
   const toolNode = new ToolNode(allTools);
 
   const customToolNode = async (
@@ -30,12 +31,28 @@ export function createToolExecutorNode() {
       return { messages: [] };
     }
 
-    const numCalls = toolCalls.length;
+    const expandedToolCalls = await expandToolCallsWithActionGenerators({
+      toolCalls,
+      state,
+      generatorLlm,
+      config,
+    });
+    const executionMessage = new AIMessage({
+      content: typeof lastMessage.content === "string" ? lastMessage.content : "",
+      tool_calls: expandedToolCalls,
+    });
+
+    const numCalls = expandedToolCalls.length;
+    const toolCallById = new Map(
+      expandedToolCalls
+        .filter((c): c is typeof c & { id: string } => typeof c.id === "string" && c.id.length > 0)
+        .map((c) => [c.id, c]),
+    );
     logger.info(
-      `[customToolNode] Executing ${numCalls} tool call(s): ${toolCalls.map((c) => `${c.name}(keys=[${Object.keys(c.args || {}).join(",")}])`).join("; ")}`,
+      `[customToolNode] Executing ${numCalls} tool call(s): ${expandedToolCalls.map((c) => `${c.name}(keys=[${Object.keys(c.args || {}).join(",")}])`).join("; ")}`,
     );
     const result = (await toolNode.invoke(
-      { messages: [lastMessage] },
+      { messages: [executionMessage] },
       {
         ...config,
         configurable: {
@@ -48,14 +65,37 @@ export function createToolExecutorNode() {
     const messages = Array.isArray(result?.messages)
       ? result.messages.map((msg) => {
           if (msg instanceof ToolMessage) {
-            const contentPreview =
+            const rawContent =
               typeof msg.content === "string"
-                ? msg.content.replace(/\s+/g, " ").slice(0, 240)
-                : "";
-            const logFn = msg.status === "error" ? logger.error : logger.info;
-            logFn(
-              `[customToolNode] Result name=${msg.name} status=${msg.status ?? "success"} preview="${contentPreview}"`,
-            );
+                ? msg.content
+                : JSON.stringify(msg.content ?? "");
+            const isErrorResult =
+              msg.status === "error" ||
+              rawContent.startsWith("Error:") ||
+              rawContent.startsWith("Failed") ||
+              rawContent.includes("Received tool input did not match expected schema") ||
+              /"ok"\s*:\s*false/.test(rawContent);
+            if (isErrorResult) {
+              const failedCall = msg.tool_call_id
+                ? toolCallById.get(msg.tool_call_id)
+                : undefined;
+              let serializedArgs = "";
+              if (failedCall?.args !== undefined) {
+                try {
+                  serializedArgs = JSON.stringify(failedCall.args).slice(0, 2000);
+                } catch {
+                  serializedArgs = "<unserializable>";
+                }
+              }
+              logger.error(
+                `[customToolNode] Error name=${msg.name} status=${msg.status ?? "error"} detail=${JSON.stringify(rawContent.slice(0, 2000))}${serializedArgs ? ` args=${serializedArgs}` : ""}`,
+              );
+            } else {
+              const contentPreview = rawContent.replace(/\s+/g, " ").slice(0, 240);
+              logger.info(
+                `[customToolNode] Result name=${msg.name} status=${msg.status ?? "success"} preview="${contentPreview}"`,
+              );
+            }
           }
           const schemaHint = msg instanceof ToolMessage && msg.name ? SCHEMA_HINTS_BY_TOOL[msg.name] : undefined;
           if (

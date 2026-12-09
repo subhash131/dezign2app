@@ -9,6 +9,7 @@ import {
   getEndpointInHandle,
   getEndpointOutHandle,
   getTypeItemOutHandle,
+  type EdgeLike,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../layout/tierLayout";
 import {
@@ -30,6 +31,11 @@ import type {
   ParamFieldLike,
   PipelineStepLike,
 } from "@workspace/types";
+import {
+  normalizeIdentifier,
+  resolveDbOperationForEntity,
+  resolveDbOperationTargetEntity,
+} from "./dbOperationBindings";
 import { enrichEndpointPipelineSteps } from "./pipelineStepConfig";
 import {
   normalizeUpsertEndpointPipelineStepsInput,
@@ -196,34 +202,205 @@ export function resolveServiceNodeAndEndpoint<
   return { serviceNode, existingEp, cleanedInputEpId };
 }
 
+function findConnectedDbRefId(
+  step: PipelineStepLike,
+  nodes: readonly NodeLike[],
+  edges: readonly EdgeLike[],
+  endpointId?: string,
+): string | undefined {
+  if (!endpointId) return undefined;
+  const { entity } = resolveDbOperationTargetEntity(step, nodes);
+  if (!entity) return undefined;
+  const epInHandle = getEndpointInHandle(endpointId);
+  const dbRefNodes = nodes.filter(
+    (n) => n.type === "db_ref" && n.data?.tableRef === entity.id,
+  );
+  for (const dbRef of dbRefNodes) {
+    const isConnected = edges.some(
+      (e) =>
+        (e.source === dbRef.id && e.targetHandle === epInHandle) ||
+        (e.target === dbRef.id && e.sourceHandle === epInHandle),
+    );
+    if (isConnected) return dbRef.id;
+  }
+  return undefined;
+}
+
+function getDbStepDedupeKey(
+  step: PipelineStepLike,
+  nodes: readonly NodeLike[],
+): { tableKey: string; opKey: string } | undefined {
+  if (step.type !== "db_operation") return undefined;
+  const { entity } = resolveDbOperationTargetEntity(step, nodes);
+  const resolvedOp = entity ? resolveDbOperationForEntity(step, entity) : undefined;
+  const tableKey =
+    entity?.id ||
+    normalizeIdentifier(step.tableNodeId) ||
+    normalizeIdentifier(step.dbRefNodeId);
+  const opKey =
+    resolvedOp?.id ||
+    normalizeIdentifier(resolvedOp?.name) ||
+    normalizeIdentifier(step.operationId || step.functionRef?.name);
+  if (!tableKey || !opKey) return undefined;
+  return { tableKey, opKey };
+}
+
+function isReturnLikeStep(s: {
+  type: string;
+  name?: string;
+  outputVariable?: string;
+  tableNodeId?: string;
+  dbRefNodeId?: string;
+  operationId?: string;
+  functionRef?: unknown;
+  statusCode?: number;
+}): boolean {
+  if (s.type !== "db_operation") return false;
+  const hasDbIds = Boolean(
+    s.tableNodeId?.trim() ||
+      s.dbRefNodeId?.trim() ||
+      s.operationId?.trim() ||
+      s.functionRef,
+  );
+  if (hasDbIds) return false;
+  const labelKey = normalizeIdentifier(s.name || s.outputVariable);
+  return (
+    labelKey === "returnresponse" ||
+    labelKey === "earlyreturn" ||
+    labelKey === "sendresponse" ||
+    labelKey === "returnjson" ||
+    labelKey === "httpresponse"
+  );
+}
+
 function buildNormalizedPipelineSteps(
   inputSteps: Array<z.infer<typeof pipelineStepToolSchema>>,
   existingSteps: PipelineStepLike[],
+  nodes: readonly NodeLike[],
+  edges: readonly EdgeLike[],
+  endpointId?: string,
 ): PipelineStepLike[] {
   return inputSteps.map((s) => {
-    const priorMatch =
-      s.type === "db_operation" && !s.dbRefNodeId
-        ? existingSteps.find(
-          (es) =>
-            es.type === "db_operation" &&
-            typeof es.dbRefNodeId === "string" &&
-            ((s.id && es.id === s.id) ||
-              (s.tableNodeId && es.tableNodeId === s.tableNodeId) ||
-              (s.operationId && es.operationId === s.operationId)),
-        )
-        : undefined;
-    return {
+    const recoveredType = isReturnLikeStep(s)
+      ? typeof s.statusCode === "number" && s.statusCode >= 400
+        ? "early_return"
+        : "return_response"
+      : s.type;
+
+    const normalizedBase: PipelineStepLike = {
       ...s,
-      ...(priorMatch?.dbRefNodeId ? { dbRefNodeId: String(priorMatch.dbRefNodeId) } : {}),
+      type: recoveredType,
       name:
         s.name?.trim() ||
         s.outputVariable?.trim() ||
         s.operationId?.trim() ||
-        s.type,
+        recoveredType,
       enabled: s.enabled ?? true,
       inputBindings: s.inputBindings || [],
     };
+
+    if (recoveredType === "db_operation" && !normalizedBase.dbRefNodeId) {
+      const incomingEntity = resolveDbOperationTargetEntity(normalizedBase, nodes).entity;
+      const incomingOpNorm = normalizeIdentifier(
+        normalizedBase.operationId || normalizedBase.functionRef?.name,
+      );
+      const priorMatch = existingSteps.find((es) => {
+        if (es.type !== "db_operation" || typeof es.dbRefNodeId !== "string") return false;
+        if (normalizedBase.id && es.id === normalizedBase.id) return true;
+        if (
+          normalizedBase.tableNodeId &&
+          normalizeIdentifier(es.tableNodeId) === normalizeIdentifier(normalizedBase.tableNodeId)
+        ) {
+          return true;
+        }
+        const existingEntity = resolveDbOperationTargetEntity(es, nodes).entity;
+        if (incomingEntity && existingEntity && incomingEntity.id === existingEntity.id) {
+          const existingOpNorm = normalizeIdentifier(
+            es.operationId || es.functionRef?.name,
+          );
+          if (!incomingOpNorm || !existingOpNorm || incomingOpNorm === existingOpNorm) {
+            return true;
+          }
+        }
+        return Boolean(
+          incomingOpNorm &&
+            (normalizeIdentifier(es.operationId) === incomingOpNorm ||
+              normalizeIdentifier(es.functionRef?.name) === incomingOpNorm),
+        );
+      });
+      const connectedDbRefId =
+        priorMatch?.dbRefNodeId ||
+        findConnectedDbRefId(normalizedBase, nodes, edges, endpointId);
+      if (connectedDbRefId) {
+        normalizedBase.dbRefNodeId = String(connectedDbRefId);
+      }
+    }
+
+    return normalizedBase;
   });
+}
+
+function deduplicateEndpointPipelineSteps(
+  steps: PipelineStepLike[],
+  nodes: readonly NodeLike[],
+): PipelineStepLike[] {
+  const nonReturnSteps: PipelineStepLike[] = [];
+  let lastReturnStep: PipelineStepLike | undefined;
+  const seenDbStepIndex = new Map<string, number>();
+
+  for (const step of steps) {
+    if (step.type === "return_response") {
+      lastReturnStep = step;
+      continue;
+    }
+
+    if (step.type === "db_operation") {
+      const keyParts = getDbStepDedupeKey(step, nodes);
+      if (keyParts) {
+        const key = `${keyParts.tableKey}::${keyParts.opKey}`;
+        const existingIdx = seenDbStepIndex.get(key);
+        if (existingIdx !== undefined) {
+          const prev = nonReturnSteps[existingIdx]!;
+          const mergedBindings =
+            (step.inputBindings?.length ?? 0) >= (prev.inputBindings?.length ?? 0)
+              ? step.inputBindings
+              : prev.inputBindings;
+          nonReturnSteps[existingIdx] = {
+            ...prev,
+            ...step,
+            id: prev.id || step.id,
+            dbRefNodeId: step.dbRefNodeId || prev.dbRefNodeId,
+            tableNodeId: step.tableNodeId || prev.tableNodeId,
+            inputBindings: mergedBindings || [],
+          };
+          continue;
+        }
+        seenDbStepIndex.set(key, nonReturnSteps.length);
+      }
+    }
+
+    nonReturnSteps.push(step);
+  }
+
+  return lastReturnStep ? [...nonReturnSteps, lastReturnStep] : nonReturnSteps;
+}
+
+function collectPipelineStepWarnings(
+  steps: readonly PipelineStepLike[] | undefined,
+  nodes: readonly NodeLike[],
+): string[] {
+  if (!Array.isArray(steps)) return [];
+  const warnings: string[] = [];
+  for (const step of steps) {
+    if (step.type !== "db_operation") continue;
+    const { entity } = resolveDbOperationTargetEntity(step, nodes);
+    if (!entity) {
+      warnings.push(
+        `DB operation step "${step.name || step.outputVariable || "db_operation"}" did not match any SchemaView entity on the canvas.`,
+      );
+    }
+  }
+  return warnings;
 }
 
 // ─── 1. Service Node & Normalized Endpoints ───────────────────────────────────
@@ -346,7 +523,7 @@ export const upsertServiceEndpointTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
-    const { nodes } = snapshotToCanvasRecords(snapshot);
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
     const resolved = resolveServiceNodeAndEndpoint(nodes, snapshot.endpoints, input);
     if (resolved.error || !resolved.serviceNode) {
@@ -375,7 +552,16 @@ export const upsertServiceEndpointTool = tool(
     const existingSteps = extractExistingPipelineSteps(existingEp);
 
     const pipelineSteps = input.pipelineSteps
-      ? buildNormalizedPipelineSteps(input.pipelineSteps, existingSteps)
+      ? deduplicateEndpointPipelineSteps(
+          buildNormalizedPipelineSteps(
+            input.pipelineSteps,
+            existingSteps,
+            nodes,
+            edges,
+            endpointId,
+          ),
+          nodes,
+        )
       : existingSteps;
 
     const existingReqBody = extractExistingBody(existingEp?.requestBody);
@@ -432,6 +618,11 @@ export const upsertServiceEndpointTool = tool(
 
     await convexUpsertEndpoint(convex, projectId, serviceNode.id, endpointId, endpointData);
 
+    const savedSteps = Array.isArray(endpointData.pipelineSteps)
+      ? endpointData.pipelineSteps
+      : [];
+    const warnings = collectPipelineStepWarnings(savedSteps, nodes);
+
     return JSON.stringify({
       ok: true,
       serviceNodeId: serviceNode.id,
@@ -440,15 +631,20 @@ export const upsertServiceEndpointTool = tool(
       route: endpointRoute,
       inHandle: getEndpointInHandle(endpointId),
       outHandle: getEndpointOutHandle(endpointId),
-      pipelineStepsCount: Array.isArray(endpointData.pipelineSteps)
-        ? endpointData.pipelineSteps.length
-        : 0,
+      pipelineStepsCount: savedSteps.length,
+      steps: savedSteps.map((s) => ({
+        id: s.id,
+        name: s.name,
+        type: s.type,
+      })),
+      ...(warnings.length > 0 ? { warnings } : {}),
     });
   },
   {
     name: "upsert_service_endpoint",
     description:
       "Create or update a normalized backend Endpoint on a ServiceNode (`endpoint-in-<epId>`, `endpoint-out-<epId>`), including request/response schemas, `businessLogic` pseudo-code, and ordered `pipelineSteps[]` (`auth_verify`, `db_operation`, `redis_operation`, `storage_operation`, `transform`, `external_call`, `kafka_publish`, `langgraph_invoke`, `push_to_client`, `return_response`). Always include `tableNodeId`, `operationId`, and `inputBindings[]` on `db_operation` steps.",
+    verboseParsingErrors: true,
     schema: z.preprocess(
       normalizeUpsertServiceEndpointInput,
       upsertServiceEndpointBaseSchema,
@@ -460,7 +656,7 @@ export const upsertEndpointPipelineStepsTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
-    const { nodes } = snapshotToCanvasRecords(snapshot);
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
     const resolved = resolveServiceNodeAndEndpoint(nodes, snapshot.endpoints, input);
     if (resolved.error || !resolved.serviceNode) {
@@ -474,23 +670,29 @@ export const upsertEndpointPipelineStepsTool = tool(
     }
 
     const existingSteps = extractExistingPipelineSteps(existingEp);
-    const normalizedNewSteps = buildNormalizedPipelineSteps(input.pipelineSteps, existingSteps);
+    const normalizedNewSteps = buildNormalizedPipelineSteps(
+      input.pipelineSteps,
+      existingSteps,
+      nodes,
+      edges,
+      existingEp.id,
+    );
 
     let nextSteps: PipelineStepLike[];
     if (input.mode === "append") {
       const returnIdx = existingSteps.findIndex((s) => s.type === "return_response");
       const newHasReturn = normalizedNewSteps.some((s) => s.type === "return_response");
-      if (returnIdx >= 0 && !newHasReturn) {
-        nextSteps = [
-          ...existingSteps.slice(0, returnIdx),
-          ...normalizedNewSteps,
-          ...existingSteps.slice(returnIdx),
-        ];
-      } else {
-        nextSteps = [...existingSteps, ...normalizedNewSteps];
-      }
+      const combined =
+        returnIdx >= 0 && !newHasReturn
+          ? [
+              ...existingSteps.slice(0, returnIdx),
+              ...normalizedNewSteps,
+              ...existingSteps.slice(returnIdx),
+            ]
+          : [...existingSteps, ...normalizedNewSteps];
+      nextSteps = deduplicateEndpointPipelineSteps(combined, nodes);
     } else {
-      nextSteps = normalizedNewSteps;
+      nextSteps = deduplicateEndpointPipelineSteps(normalizedNewSteps, nodes);
     }
 
     const { nodeId: _drop, ...existingRest } = existingEp;
@@ -511,28 +713,31 @@ export const upsertEndpointPipelineStepsTool = tool(
 
     await convexUpsertEndpoint(convex, projectId, serviceNode.id, existingEp.id, endpointData);
 
+    const savedSteps = Array.isArray(endpointData.pipelineSteps)
+      ? endpointData.pipelineSteps
+      : [];
+    const warnings = collectPipelineStepWarnings(savedSteps, nodes);
+
     return JSON.stringify({
       ok: true,
       serviceNodeId: serviceNode.id,
       endpointId: existingEp.id,
       method: existingEp.type,
       route: existingEp.name,
-      pipelineStepsCount: Array.isArray(endpointData.pipelineSteps)
-        ? endpointData.pipelineSteps.length
-        : 0,
-      steps: (Array.isArray(endpointData.pipelineSteps) ? endpointData.pipelineSteps : []).map(
-        (s) => ({
-          id: s.id,
-          name: s.name,
-          type: s.type,
-        }),
-      ),
+      pipelineStepsCount: savedSteps.length,
+      steps: savedSteps.map((s) => ({
+        id: s.id,
+        name: s.name,
+        type: s.type,
+      })),
+      ...(warnings.length > 0 ? { warnings } : {}),
     });
   },
   {
     name: "upsert_endpoint_pipeline_steps",
     description:
       "Add or replace ordered declarative `pipelineSteps[]` on an existing Service endpoint (without overwriting its request/response schemas or headers). Matches the `PipelineStepEditor` schema (`auth_verify`, `variable`, `condition`, `try_catch`, `switch`, `parallel`, `loop`, `early_return`, `db_operation`, `redis_operation`, `storage_operation`, `transform`, `payments_operation`, `email_send`, `kafka_publish`, `service_call`, `external_call`, `langgraph_invoke`, `push_to_client`, `return_response`).",
+    verboseParsingErrors: true,
     schema: z.preprocess(
       normalizeUpsertEndpointPipelineStepsInput,
       upsertEndpointPipelineStepsBaseSchema,

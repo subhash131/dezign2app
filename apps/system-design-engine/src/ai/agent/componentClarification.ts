@@ -1,4 +1,5 @@
 import { BaseMessage } from "@langchain/core/messages";
+import type { CanvasContextReference } from "@workspace/types";
 import type { SupportedChatModel } from "../llmFactory";
 import { hasLiveCanvasState } from "../prompts";
 import { isAddWebPageRequest } from "./webpageClarification";
@@ -776,9 +777,32 @@ function resolveServiceHasEnoughDetails(
  * canvas component OR needs feature/action/config clarification (for services
  * and endpoints) before modifying the canvas.
  */
+const REFERENCE_AS_TEMPLATE_RE =
+  /\b(?:like|similar\s+to|based\s+on|inspired\s+by|mirror(?:ing)?|clone|copy|v2|-v2|second|separate|different|another)\b/i;
+
+function isTargetExplicitlyReferenced(
+  matched: { kind: string; existingId: string; parentServiceId?: string },
+  referencedEntities?: readonly CanvasContextReference[],
+): boolean {
+  if (!referencedEntities || referencedEntities.length === 0) return false;
+  return referencedEntities.some((ref) => {
+    if (ref.kind === "node") return ref.id === matched.existingId;
+    if (ref.kind === "endpoint") {
+      return (
+        matched.kind === "endpoint" &&
+        ref.id === matched.existingId &&
+        (!matched.parentServiceId || ref.parentNodeId === matched.parentServiceId)
+      );
+    }
+    if (ref.kind === "subItem") return ref.parentNodeId === matched.existingId;
+    return false;
+  });
+}
+
 export function analyzeDirectComponentConflict(
   messages: BaseMessage[],
   canvasStateContext?: string,
+  referencedEntities?: readonly CanvasContextReference[],
 ): DirectComponentConflictAnalysis {
   const existingNodes = parseExistingComponentsFromContext(canvasStateContext);
 
@@ -870,6 +894,9 @@ export function analyzeDirectComponentConflict(
   if (matched) {
     const wantsUpdateExisting =
       UPDATE_EXISTING_REPLY_RE.test(latestText) ||
+      (isTargetExplicitlyReferenced(matched, referencedEntities) &&
+        !CREATE_NEW_FROM_CONFLICT_RE.test(combinedDetails) &&
+        !REFERENCE_AS_TEMPLATE_RE.test(combinedDetails)) ||
       (prevWasConflict &&
         /\b(?:update|edit|modify|extend|reuse|same|existing)\b/i.test(latestText) &&
         !/\b(?:new|separate|different|another)\b/i.test(latestText));
@@ -1281,10 +1308,12 @@ export async function analyzeDirectComponentConflictWithAI(
   messages: BaseMessage[],
   canvasStateContext?: string,
   llm?: SupportedChatModel,
+  referencedEntities?: readonly CanvasContextReference[],
 ): Promise<DirectComponentConflictAnalysis> {
   const deterministic = analyzeDirectComponentConflict(
     messages,
     canvasStateContext,
+    referencedEntities,
   );
   if (!llm) return deterministic;
 

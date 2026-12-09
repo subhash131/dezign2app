@@ -9,6 +9,8 @@ import { SupportedChatModel } from "../llmFactory";
 const TOOL_CHOICE_NONE_ERROR_RE = /tool choice is none|model called a tool/i;
 const TOOL_CALL_ARGS_ERROR_RE =
   /failed to parse tool call arguments as json|tool_use_failed|failed to call a function|tool call validation failed|invalid arguments in call to tool|repair failed to produce valid json|unexpected end of json input/i;
+const CONTEXT_LENGTH_ERROR_RE =
+  /context length|prompt is longer than|maximum context|too many tokens|context_length_exceeded|reduce the length/i;
 
 const deliverResponseFallbackTool = tool(
   async ({ content }: { content: string }) => content,
@@ -108,15 +110,16 @@ export function sliceCurrentTurnMessages(
   }
 
   const compactedTurn = currentTurn.map((msg, idx) => {
-    if (msg.type === "tool" && idx < lastToolCallAiIdx) {
+    if (msg.type === "tool") {
+      const limit = idx < lastToolCallAiIdx ? 350 : 1600;
       const contentStr =
         typeof msg.content === "string"
           ? msg.content
           : JSON.stringify(msg.content ?? "");
-      if (contentStr.length > 350) {
+      if (contentStr.length > limit) {
         const tm = msg as ToolMessage;
         return new ToolMessage({
-          content: `${contentStr.slice(0, 350)}... [truncated; see Live Canvas State]`,
+          content: `${contentStr.slice(0, limit)}... [truncated; see Live Canvas State]`,
           tool_call_id: tm.tool_call_id,
           name: tm.name,
         });
@@ -126,6 +129,36 @@ export function sliceCurrentTurnMessages(
   });
 
   return [...priorHistory, ...compactedTurn];
+}
+
+function compactMessagesForContextOverflow(messages: BaseMessage[], maxSystemChars = 6000): BaseMessage[] {
+  const systemHead = messages[0]?.type === "system" ? [messages[0]] : [];
+  const restMessages = messages[0]?.type === "system" ? messages.slice(1) : messages;
+  const trimmedSystem = systemHead.map((sys) => {
+    const raw = typeof sys.content === "string" ? sys.content : JSON.stringify(sys.content ?? "");
+    if (raw.length <= maxSystemChars) return sys;
+    const canvasIdx = raw.indexOf("Current Canvas State:");
+    if (canvasIdx !== -1) {
+      const head = raw.slice(0, Math.min(1800, canvasIdx));
+      const tail = raw.slice(canvasIdx);
+      const remaining = Math.max(800, maxSystemChars - head.length);
+      return new SystemMessage(
+        `${head}\n...\n${tail.slice(0, remaining)}${tail.length > remaining ? "\n... [canvas truncated]" : ""}`,
+      );
+    }
+    return new SystemMessage(`${raw.slice(0, maxSystemChars)}... [truncated]`);
+  });
+
+  const compactTail = sanitizeMessages(restMessages)
+    .slice(-4)
+    .map((m) => {
+      const raw = typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? "");
+      if (raw.length <= 1200) return m;
+      const truncated = `${raw.slice(0, 1200)}... [truncated]`;
+      return m.type === "ai" ? new AIMessage(truncated) : m;
+    });
+
+  return [...trimmedSystem, ...compactTail];
 }
 
 /**
@@ -141,6 +174,10 @@ export async function invokeTextOnlyLLM(
     return await llm.invoke(messages, config);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    if (CONTEXT_LENGTH_ERROR_RE.test(msg)) {
+      logger.warn(`[invokeTextOnlyLLM] Context length exceeded; retrying with compacted history: ${msg}`);
+      return await llm.invoke(compactMessagesForContextOverflow(messages, 4500), config);
+    }
     if (!TOOL_CHOICE_NONE_ERROR_RE.test(msg)) {
       throw err;
     }
@@ -311,8 +348,23 @@ export async function invokeWithToolsRecovery(
   } catch (err) {
     const msg = extractErrorMessage(err);
     logger.warn(
-      `[invokeWithToolsRecovery] Initial invoke threw error (matchesArgsRegex=${TOOL_CALL_ARGS_ERROR_RE.test(msg)}): ${msg}`,
+      `[invokeWithToolsRecovery] Initial invoke threw error (matchesArgsRegex=${TOOL_CALL_ARGS_ERROR_RE.test(msg)}, matchesContextRegex=${CONTEXT_LENGTH_ERROR_RE.test(msg)}): ${msg}`,
     );
+    if (CONTEXT_LENGTH_ERROR_RE.test(msg)) {
+      const coreTools = selectReducedCoreTools(tools, messages, true);
+      const reducedTools =
+        coreTools.length > 0 && coreTools.length < tools.length
+          ? coreTools
+          : tools.slice(0, 8);
+      logger.warn(
+        `[invokeWithToolsRecovery] Context overflow recovery with ${reducedTools.length} tool(s)`,
+      );
+      const reducedModel = bindToolsSequential(llm, reducedTools);
+      return await reducedModel.invoke(
+        compactMessagesForContextOverflow(messages),
+        config,
+      );
+    }
     if (!TOOL_CALL_ARGS_ERROR_RE.test(msg)) {
       throw err;
     }

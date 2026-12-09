@@ -1,4 +1,5 @@
 import { BaseMessage } from "@langchain/core/messages";
+import type { CanvasContextReference } from "@workspace/types";
 import type { SupportedChatModel } from "../llmFactory";
 import { hasLiveCanvasState } from "../prompts";
 import {
@@ -143,7 +144,7 @@ const CREATE_WEB_APP_RE =
   /\b(?:add|create|make|build|spin\s*up|set\s*up)\b(?:\s+[^\s,;.!?]+){0,4}\s+(?:web\s*app|webapp|web\s*application)s?\b/i;
 
 const PAGE_SUBELEMENT_ON_PAGE_RE =
-  /\b(?:page\s*section|section|ui\s*action|action|event|handler|button|form|field|state|hook|api\s*call|endpoint|component|widget|table|modal|card)\b[\s\S]{0,45}\b(?:on|to|in|for|inside)\s+(?:the\s+|this\s+|that\s+|a\s+)?(?:[^\s,;.!?]+\s+){0,4}(?:web\s*page|webpage|page|route|layout)s?\b/i;
+  /\b(?:page\s*section|section|ui\s*action|action|event|handler|button|form|field|state|hook|api\s*call|endpoint|component|widget|table|modal|card)\b[\s\S]{0,45}\b(?:on|to|in|for|inside)\s+(?:the\s+|this\s+|that\s+|a\s+)?(?:[^\s,;.!?]+\s+){0,4}?(?:@?[^\s,;.!?]*[-/])?(?:web\s*page|webpage|page|route|layout)s?\b/i;
 
 const LAYOUT_SUBELEMENT_RE =
   /\b(?:page\s*section|section|ui\s*action|action|event|handler|button|form|field|state|hook|api\s*call|endpoint|component|widget|nav\s*item|link|topbar|sidebar)\b[\s\S]{0,45}\b(?:on|to|in|for|inside)\s+(?:the\s+|this\s+|that\s+|a\s+)?(?:[^\s,;.!?]+\s+){0,4}(?:section\s+|zone\s+)?layout\b/i;
@@ -295,6 +296,13 @@ export function isWebPageAppSelectionQuestion(aiText: string): boolean {
 export function isWebPageDetailsQuestion(aiText: string): boolean {
   const trimmed = aiText.trim();
   if (!trimmed || hasCardMarker(trimmed) || !trimmed.includes("?")) return false;
+  if (
+    /\b(?:which\s+section|section\s*id|section\s*:|http\s+method|action\s+name|what\s+action|modify\s+the\s+existing\s+action|add\s+(?:a\s+)?(?:new\s+)?action|target\s+service\s+endpoint|route\s*\/\s*endpoint|reside\s+in)\b/i.test(
+      trimmed,
+    )
+  ) {
+    return false;
+  }
   const mentionsPage = /\b(?:web\s*page|webpage|page)\b/i.test(trimmed);
   const asksRoute = /\broute\b/i.test(trimmed);
   const asksDetails =
@@ -793,9 +801,9 @@ function findShortlistedWebPagesStep1(
   if (latestRoute) {
     const exact = existingPages.find((p) => p.route === latestRoute);
     if (exact) return [{ page: exact, algoScore: 100 }];
-    // If user explicitly proposed a brand-new route after being asked about conflict,
-    // allow that distinct route without re-triggering similarity conflict.
-    if (isFollowUp) return [];
+    // If user explicitly proposed a brand-new route (after a conflict or with explicit
+    // separate/template phrasing like "based on @demo-page"), allow that distinct route.
+    if (isFollowUp || EXPLICIT_SEPARATE_PAGE_RE.test(latestText)) return [];
   }
 
   const hintRoute = !latestRoute ? extractExplicitRoute(pageHint) : undefined;
@@ -972,9 +980,28 @@ function resolveWebPageVisibilityAndDetails(params: {
  * the requested page already exists, or the assistant must ask (1) public vs
  * private, or (2) access control for a private page, or (3) can build/update it.
  */
+function extractReferencedWebPageIds(
+  referencedEntities?: readonly CanvasContextReference[],
+): string[] {
+  if (!referencedEntities || referencedEntities.length === 0) return [];
+  const ids = new Set<string>();
+  for (const ref of referencedEntities) {
+    if (ref.kind === "node" && ref.nodeType === "webPage") {
+      ids.add(ref.id);
+    } else if (ref.kind === "subItem" && ref.parentNodeType === "webPage") {
+      ids.add(ref.parentNodeId);
+    }
+  }
+  return [...ids];
+}
+
+const EXPLICIT_SEPARATE_PAGE_RE =
+  /\b(?:like|similar\s+to|based\s+on|inspired\s+by|mirror(?:ing)?|new\s+separate|separate\s+(?:page|route)|different\s+route|duplicate|clone|copy|second|another|v2|-v2)\b/i;
+
 export function analyzeWebPageAdditionConversation(
   messages: BaseMessage[],
   canvasStateContext?: string,
+  referencedEntities?: readonly CanvasContextReference[],
 ): WebPageAdditionAnalysis {
   let latestHumanIdx = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -1035,6 +1062,9 @@ export function analyzeWebPageAdditionConversation(
 
   const combinedUserText = exchangeHumanTexts.join("\n");
   const pageHint = exchangeHumanTexts[0] || latestText;
+  if (isFollowUp && !isAddWebPageRequest(pageHint)) {
+    return { status: "not_applicable" };
+  }
   const webApps = parseExistingWebAppsFromContext(canvasStateContext);
   const noWebAppExists = webApps.length === 0;
   const targetWebApp = resolveTargetWebAppFromTexts(
@@ -1060,8 +1090,13 @@ export function analyzeWebPageAdditionConversation(
   );
   const existingMatch = existingResult?.page;
 
+  const referencedWebPageIds = extractReferencedWebPageIds(referencedEntities);
+  const explicitlyWantsSeparatePage = EXPLICIT_SEPARATE_PAGE_RE.test(combinedUserText);
+
   const wantsUpdateExisting =
     UPDATE_EXISTING_PAGE_RE.test(combinedUserText) ||
+    (!explicitlyWantsSeparatePage &&
+      Boolean(existingMatch && referencedWebPageIds.includes(existingMatch.id))) ||
     (prevAiAskedConflict &&
       /\b(?:update|edit|modify|extend|reuse|same|existing)\b/i.test(latestText) &&
       !/\b(?:new|separate|different|another)\b/i.test(latestText));
@@ -1180,16 +1215,21 @@ export async function analyzeWebPageAdditionConversationWithAI(
   messages: BaseMessage[],
   canvasStateContext?: string,
   llm?: SupportedChatModel,
+  referencedEntities?: readonly CanvasContextReference[],
 ): Promise<WebPageAdditionAnalysis> {
   const deterministic = analyzeWebPageAdditionConversation(
     messages,
     canvasStateContext,
+    referencedEntities,
   );
   if (
     !llm ||
     deterministic.status === "not_applicable" ||
     deterministic.status === "needs_webapp_selection"
   ) {
+    return deterministic;
+  }
+  if (deterministic.status === "ready" && deterministic.mode === "update_existing") {
     return deterministic;
   }
 

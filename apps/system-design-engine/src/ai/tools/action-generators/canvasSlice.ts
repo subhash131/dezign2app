@@ -1,0 +1,276 @@
+import {
+  databaseDataSchema,
+  endpointSchema,
+  entityDataSchema,
+  kafkaDataSchema,
+  stateStoreNodeDataSchema,
+  storageDataSchema,
+  typesNodeDataSchema,
+  webAppDataSchema,
+  webPageDataSchema,
+  type EdgeLike,
+  type EndpointLikeRecord,
+  type EventLikeRecord,
+  type NodeLike,
+} from "@workspace/canvas";
+
+function truncate(text: unknown, max = 140): string {
+  if (typeof text !== "string") return "";
+  const clean = text.replace(/\s+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, max)}...` : clean;
+}
+
+export function sliceSchemaContext(nodes: readonly NodeLike[]): string {
+  const lines: string[] = [];
+  const dbs = nodes.filter((n) => n.type === "database");
+  if (dbs.length > 0) {
+    const dbParts = dbs.map((d) => {
+      const parsed = databaseDataSchema.safeParse(d.data);
+      const label = parsed.success ? parsed.data.label : "DB";
+      const engine = parsed.success ? parsed.data.dbEngine ?? parsed.data.dbType ?? "postgres" : "postgres";
+      return `${d.id} ("${label}", engine=${engine})`;
+    });
+    lines.push(`Databases: ${dbParts.join("; ")}`);
+  }
+
+  const entities = nodes.filter((n) => n.type === "entity");
+  if (entities.length > 0) {
+    lines.push("Entities:");
+    for (const e of entities) {
+      const parsed = entityDataSchema.safeParse(e.data);
+      const tableName = parsed.success ? parsed.data.tableName || parsed.data.label : e.id;
+      const dbId = parsed.success ? parsed.data.databaseId ?? "" : "";
+      const cols = parsed.success
+        ? parsed.data.columns
+            .map((c) => `${c.name}:${c.type}${c.isPrimaryKey ? "(PK)" : ""}`)
+            .join(", ")
+        : "";
+      lines.push(`- ${e.id} table="${tableName}" db=${dbId} cols=[${cols}]`);
+    }
+  }
+
+  const redisNodes = nodes.filter((n) => n.type === "redis_instance" || n.type === "redis_schema");
+  if (redisNodes.length > 0) {
+    lines.push(
+      "Redis: " +
+        redisNodes
+          .map((r) => `${r.id} (${r.type}: "${truncate(r.data?.label, 50)}")`)
+          .join("; "),
+    );
+  }
+  return lines.join("\n") || "(no SchemaView nodes yet)";
+}
+
+export function sliceAuthAndWebAppContext(nodes: readonly NodeLike[]): string {
+  const relevant = nodes.filter(
+    (n) => n.type !== undefined && ["auth", "payments", "email", "webApp", "webPage"].includes(n.type),
+  );
+  if (relevant.length === 0) return "(no auth/webApp/webPage nodes yet)";
+
+  const lines: string[] = [];
+  for (const n of relevant) {
+    if (n.type === "webApp") {
+      const parsed = webAppDataSchema.safeParse(n.data);
+      const label = parsed.success ? parsed.data.label : n.id;
+      const zones = parsed.success && parsed.data.zones
+        ? parsed.data.zones.map((z) => `${z.id}(${z.accessType})`).join(", ")
+        : "";
+      lines.push(`- webApp ${n.id} "${label}" zones=[${zones}]`);
+    } else if (n.type === "webPage") {
+      const parsed = webPageDataSchema.safeParse(n.data);
+      const label = parsed.success ? parsed.data.label : n.id;
+      const route = parsed.success ? parsed.data.route ?? "" : "";
+      const zoneId = parsed.success ? parsed.data.zoneId ?? "" : "";
+      const isLayout = parsed.success ? Boolean(parsed.data.isLayout) : false;
+      lines.push(`- webPage ${n.id} "${label}" route="${route}" zone=${zoneId} isLayout=${isLayout}`);
+    } else {
+      lines.push(`- ${n.type} ${n.id} "${truncate(n.data?.label, 60)}"`);
+    }
+  }
+  return lines.join("\n");
+}
+
+export function sliceFrontendContext(
+  nodes: readonly NodeLike[],
+  endpoints: readonly EndpointLikeRecord[],
+  targetPageId?: string,
+): string {
+  const lines: string[] = [];
+  const pages = nodes.filter((n) => n.type === "webPage");
+  const targetPage = targetPageId ? pages.find((p) => p.id === targetPageId) : undefined;
+  const shownPages = targetPage ? [targetPage] : pages;
+
+  for (const p of shownPages) {
+    const parsed = webPageDataSchema.safeParse(p.data);
+    const label = parsed.success ? parsed.data.label : p.id;
+    const route = parsed.success ? parsed.data.route ?? "" : "";
+    const sections = parsed.success && parsed.data.sections
+      ? parsed.data.sections
+          .map((s) => {
+            const states = (s.stateObjects ?? []).map((st) => st.name).join(",");
+            const acts = (s.actions ?? []).map((a) => a.name).join(",");
+            return `${s.id}:"${s.name}"(states=[${states}],actions=[${acts}])`;
+          })
+          .join("; ")
+      : "";
+    lines.push(`WebPage ${p.id} "${label}" route="${route}" sections=[${sections}]`);
+  }
+
+  const stores = nodes.filter((n) => n.type === "state_store");
+  if (stores.length > 0) {
+    lines.push("StateStores:");
+    for (const s of stores) {
+      const parsed = stateStoreNodeDataSchema.safeParse(s.data);
+      const storeName = parsed.success ? parsed.data.storeName : s.id;
+      const fields = parsed.success && parsed.data.fields
+        ? parsed.data.fields.map((f) => `${f.id}:${f.name}:${f.type}`).join(", ")
+        : "";
+      lines.push(`- ${s.id} storeName="${storeName}" fields=[${fields}]`);
+    }
+  }
+
+  const typesNode = nodes.find((n) => n.type === "types");
+  if (typesNode) {
+    const parsed = typesNodeDataSchema.safeParse(typesNode.data);
+    if (parsed.success && parsed.data.types && parsed.data.types.length > 0) {
+      const items = parsed.data.types.slice(0, 20).map((t) => `${t.id}:${t.name}`).join(", ");
+      lines.push(`TypesNode ${typesNode.id}: [${items}]`);
+    }
+  }
+
+  const serviceIds = new Set(nodes.filter((n) => n.type === "service").map((n) => n.id));
+  const svcEndpoints = endpoints.filter((e) => serviceIds.has(e.nodeId));
+  if (svcEndpoints.length > 0) {
+    lines.push("Service Endpoints:");
+    for (const ep of svcEndpoints.slice(0, 30)) {
+      const parsedEp = endpointSchema.safeParse(ep);
+      const pathParams = parsedEp.success ? (parsedEp.data.pathParams ?? []).map((f) => f.name).join(",") : "";
+      const queryParams = parsedEp.success ? (parsedEp.data.queryParams ?? []).map((f) => f.name).join(",") : "";
+      const bodyFields = parsedEp.success ? (parsedEp.data.requestBody?.fields ?? []).map((f) => f.name).join(",") : "";
+      lines.push(
+        `- endpointId=${ep.id} serviceNodeId=${ep.nodeId} ${ep.type} ${ep.name} params=[${pathParams}] query=[${queryParams}] body=[${bodyFields}]`,
+      );
+    }
+  }
+
+  return lines.join("\n") || "(no frontend context yet)";
+}
+
+export function sliceBackendContext(
+  nodes: readonly NodeLike[],
+  endpoints: readonly EndpointLikeRecord[],
+  targetServiceId?: string,
+): string {
+  const lines: string[] = [];
+  const services = nodes.filter((n) => n.type === "service");
+  if (services.length > 0) {
+    lines.push(
+      "Services: " +
+        services.map((s) => `${s.id} ("${truncate(s.data?.label, 50)}")`).join("; "),
+    );
+  }
+
+  const eps = targetServiceId
+    ? endpoints.filter((e) => e.nodeId === targetServiceId)
+    : endpoints;
+  if (eps.length > 0) {
+    lines.push("Existing Endpoints:");
+    for (const ep of eps.slice(0, 25)) {
+      const parsedEp = endpointSchema.safeParse(ep);
+      const stepCount = parsedEp.success ? parsedEp.data.pipelineSteps?.length ?? 0 : 0;
+      lines.push(`- ${ep.id} (svc=${ep.nodeId}) ${ep.type} ${ep.name} steps=${stepCount}`);
+    }
+  }
+
+  const entities = nodes.filter((n) => n.type === "entity");
+  if (entities.length > 0) {
+    lines.push("Schema Entities:");
+    for (const e of entities) {
+      const parsed = entityDataSchema.safeParse(e.data);
+      const tableName = parsed.success ? parsed.data.tableName || parsed.data.label : e.id;
+      const dbId = parsed.success ? parsed.data.databaseId ?? "" : "";
+      const cols = parsed.success
+        ? parsed.data.columns
+            .map((c) => `${c.name}:${c.type}${c.isPrimaryKey ? "(PK)" : ""}`)
+            .join(", ")
+        : "";
+      lines.push(`- tableNodeId=${e.id} table="${tableName}" db=${dbId} cols=[${cols}]`);
+    }
+  }
+
+  const supportingTypes = new Set([
+    "auth",
+    "payments",
+    "email",
+    "db_ref",
+    "redis_schema",
+    "redis_instance",
+    "storage",
+    "kafka",
+    "external",
+    "langgraph",
+    "transformer",
+    "webPage",
+  ]);
+  const infraNodes = nodes.filter((n) => n.type !== undefined && supportingTypes.has(n.type));
+  if (infraNodes.length > 0) {
+    lines.push("Supporting Nodes:");
+    for (const n of infraNodes) {
+      let extra = "";
+      if (n.type === "db_ref") {
+        const tableRef = typeof n.data?.tableRef === "string" ? n.data.tableRef : "";
+        const dbId = typeof n.data?.databaseId === "string" ? n.data.databaseId : "";
+        extra = `${tableRef ? ` tableRef=${tableRef}` : ""}${dbId ? ` db=${dbId}` : ""}`;
+      } else if (n.type === "webPage") {
+        const parsed = webPageDataSchema.safeParse(n.data);
+        if (parsed.success && parsed.data.route) extra = ` route="${parsed.data.route}"`;
+      } else if (n.type === "storage") {
+        const parsed = storageDataSchema.safeParse(n.data);
+        if (parsed.success && parsed.data.buckets?.length) {
+          extra = ` buckets=[${parsed.data.buckets.map((b) => `${b.id}:${b.name}`).join(",")}]`;
+        }
+      } else if (n.type === "kafka") {
+        const parsed = kafkaDataSchema.safeParse(n.data);
+        if (parsed.success && parsed.data.topics?.length) {
+          extra = ` topics=[${parsed.data.topics.map((t) => `${t.id}:${t.name}`).join(",")}]`;
+        }
+      }
+      lines.push(`- ${n.type} ${n.id} "${truncate(n.data?.label, 60)}"${extra}`);
+    }
+  }
+
+  return lines.join("\n") || "(no backend context yet)";
+}
+
+export function sliceGraphTopologyContext(
+  nodes: readonly NodeLike[],
+  edges: readonly EdgeLike[],
+  endpoints: readonly EndpointLikeRecord[],
+  events: readonly EventLikeRecord[],
+): string {
+  const lines: string[] = ["Nodes:"];
+  for (const n of nodes.slice(0, 60)) {
+    lines.push(`- ${n.id} [${n.type ?? "unknown"}] "${truncate(n.data?.label || n.data?.tableName || n.data?.route, 50)}"`);
+  }
+  if (endpoints.length > 0) {
+    lines.push("Endpoints:");
+    for (const ep of endpoints.slice(0, 30)) {
+      lines.push(`- ${ep.id} on ${ep.nodeId}: ${ep.type} ${ep.name}`);
+    }
+  }
+  if (events.length > 0) {
+    lines.push("Events:");
+    for (const ev of events.slice(0, 20)) {
+      lines.push(`- ${ev.id} on ${ev.nodeId}: ${ev.name} (${ev.variant ?? ""})`);
+    }
+  }
+  if (edges.length > 0) {
+    lines.push("Existing Edges:");
+    for (const e of edges.slice(0, 40)) {
+      lines.push(
+        `- ${e.id}: ${e.source} (${e.sourceHandle || "?"}) -> ${e.target} (${e.targetHandle || "?"})`,
+      );
+    }
+  }
+  return lines.join("\n");
+}
