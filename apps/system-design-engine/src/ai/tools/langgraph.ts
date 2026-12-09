@@ -209,7 +209,7 @@ const langGraphStepTypeSchema = z.enum([
   "router",
 ]);
 
-const langGraphStepInputSchema = z
+export const langGraphStepInputSchema = z
   .object({
     id: z.string().optional(),
     name: z.string(),
@@ -266,7 +266,7 @@ const langGraphStepInputSchema = z
   })
   .passthrough();
 
-const langGraphEdgeInputSchema = z
+export const langGraphEdgeInputSchema = z
   .object({
     id: z.string().optional(),
     source: z.string().describe("'START', step id, or step name"),
@@ -290,28 +290,28 @@ const langGraphEdgeInputSchema = z
   })
   .passthrough();
 
-const langGraphStateChannelInputSchema = z.object({
+export const langGraphStateChannelInputSchema = z.object({
   key: z.string(),
   type: z.enum(["messages", "string", "number", "boolean", "array", "object"]),
   reducer: z.string(),
   defaultValue: z.unknown().optional(),
 });
 
-const langGraphInputChannelInputSchema = z.object({
+export const langGraphInputChannelInputSchema = z.object({
   key: z.string(),
   type: z.enum(["string", "messages", "json", "number", "boolean", "object", "array"]).optional(),
   required: z.boolean().optional(),
   stateChannelKey: z.string().optional(),
 });
 
-const langGraphOutputChannelInputSchema = z.object({
+export const langGraphOutputChannelInputSchema = z.object({
   id: z.string().optional(),
   name: z.string(),
   type: z.enum(["sse", "websocket", "event", "webhook", "rest"]).optional(),
   targetStateChannel: z.string().optional(),
 });
 
-const upsertLangGraphAgentBaseSchema = z.object({
+export const upsertLangGraphAgentBaseSchema = z.object({
   nodeId: z.string().optional(),
   label: z.string().default("AI Agent"),
   description: z.string().optional(),
@@ -511,6 +511,7 @@ export const upsertLangGraphAgentTool = tool(
     name: "upsert_langgraph_agent",
     description:
       "Create or update a LangGraph AI Agent node (`stateChannels`, `inputChannels`, `outputChannels`, multi-step `graphSteps`, `graphEdges` including conditional/router branches, `toolDefinitions`, `middlewareDefinitions`, LLM provider/model, memory checkpointer; auto-provisions canonical SchemaView checkpointer tables for `postgres`/`redis`) and optionally wire `langgraph-out` -> a Service endpoint (`langgraph_invoke` pipeline step).",
+    verboseParsingErrors: true,
     schema: z.preprocess(
       normalizeUpsertLangGraphAgentInput,
       upsertLangGraphAgentBaseSchema,

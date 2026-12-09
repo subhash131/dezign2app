@@ -616,18 +616,23 @@ export const storeActionBindingConvexValidator = v.object({
     v.union(
       v.literal("set"),
       v.literal("append"),
+      v.literal("prepend"),
       v.literal("pop"),
       v.literal("remove"),
       v.literal("toggle"),
       v.literal("increment"),
+      v.literal("decrement"),
+      v.literal("update"),
       v.literal("reset"),
       v.literal("populate"),
       v.literal("custom"),
       v.literal("mutate"),
+      v.literal("stream"),
     ),
   ),
   targetFieldId: v.optional(v.string()),
   targetFieldName: v.optional(v.string()),
+  targetFieldType: v.optional(v.string()),
   updateSource: v.optional(
     v.union(
       v.literal("response"),
@@ -738,7 +743,14 @@ export const webPageEventConvexValidator = v.object({
   storeActionBinding: v.optional(storeActionBindingConvexValidator),
   storeActionBindings: v.optional(v.array(storeActionBindingConvexValidator)),
   storageOperationBinding: v.optional(storageOperationBindingConvexValidator),
+  storageNodeId: v.optional(v.string()),
+  uploadBucketId: v.optional(v.string()),
+  uploadMaxFileSizeMb: v.optional(v.number()),
+  uploadAcceptedMimeTypes: v.optional(v.union(v.string(), v.array(v.string()))),
+  eventType: v.optional(v.string()),
   actionSteps: v.optional(v.array(v.any())),
+  pathParamBindings: v.optional(v.any()),
+  queryParamBindings: v.optional(v.any()),
   scope: v.optional(v.union(v.literal("section"), v.literal("item"))),
   itemSourceStateId: v.optional(v.string()),
   itemContextFields: v.optional(v.array(v.string())),
@@ -788,6 +800,9 @@ export const pageStateObjectConvexValidator = v.object({
   storeNodeId: v.optional(v.string()),
   storeName: v.optional(v.string()),
   fieldId: v.optional(v.string()),
+  storeFieldId: v.optional(v.string()),
+  customTypeId: v.optional(v.string()),
+  customTypeGroupId: v.optional(v.string()),
   description: v.optional(v.string()),
   renderConfig: v.optional(v.any()),
   itemKeyField: v.optional(v.string()),
@@ -981,6 +996,7 @@ export const webPageConvexDataValidator = v.object({
   summary: v.optional(v.string()),
   appName: v.optional(v.string()),
   appSlug: v.optional(v.string()),
+  showNav: v.optional(v.boolean()),
   accessType: v.optional(
     v.union(
       v.literal("public"),
@@ -1317,11 +1333,13 @@ export const browserStorageConvexDataValidator = v.object({
   stackOrder: v.optional(v.number()),
 });
 
+export const backendDbRefDataValidator = zodToConvex(dbRefDataSchema);
+
 // Node Data Validator
 // Using zodToConvex & explicit validators to keep database schemas in sync
 export const backendNodeDataValidator = v.union(
   zodToConvex(safeServiceDataSchema),
-  zodToConvex(dbRefDataSchema),
+  backendDbRefDataValidator,
   webPageConvexDataValidator,
   zodToConvex(pageRefDataSchema),
   zodToConvex(webAppDataSchema),

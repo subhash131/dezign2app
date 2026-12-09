@@ -189,10 +189,26 @@ export const storeActionBindingSchema = z.object({
   storeName: z.string().optional(),
   actionName: z.string().optional(),
   actionType: z
-    .enum(["set", "append", "pop", "remove", "toggle", "increment", "reset", "populate", "custom", "mutate"])
+    .enum([
+      "set",
+      "append",
+      "prepend",
+      "pop",
+      "remove",
+      "toggle",
+      "increment",
+      "decrement",
+      "update",
+      "reset",
+      "populate",
+      "custom",
+      "mutate",
+      "stream",
+    ])
     .optional(),
   targetFieldId: z.string().optional(),
   targetFieldName: z.string().optional(),
+  targetFieldType: z.string().optional(),
   updateSource: z
     .enum(["response", "response_property", "payload", "direct", "static", "full_message", "nested_property"])
     .optional(),
@@ -280,7 +296,14 @@ export const clientEventInputSchema = z.object({
   storeActionBinding: storeActionBindingSchema.optional(),
   storeActionBindings: z.array(storeActionBindingSchema).optional(),
   storageOperationBinding: storageOperationBindingSchema.optional(),
+  storageNodeId: z.string().optional(),
+  uploadBucketId: z.string().optional(),
+  uploadMaxFileSizeMb: z.number().optional(),
+  uploadAcceptedMimeTypes: z.union([z.string(), z.array(z.string())]).optional(),
+  eventType: z.string().optional(),
   actionSteps: z.array(z.any()).optional(),
+  pathParamBindings: z.any().optional(),
+  queryParamBindings: z.any().optional(),
   url: z.string().optional(),
   method: z.string().optional(),
   targetServiceId: z.string().optional(),
@@ -361,6 +384,9 @@ export const pageStateObjectSchema = z.object({
   storeNodeId: z.string().optional().describe("Source Zustand StateStoreNode ID"),
   storeName: z.string().optional().describe("Source Zustand StateStore name"),
   fieldId: z.string().optional().describe("Source field ID within store"),
+  storeFieldId: z.string().optional().describe("Alias for source field ID within store"),
+  customTypeId: z.string().optional().describe("Linked TypesNode item ID or type-entity-<entityId>"),
+  customTypeGroupId: z.string().optional().describe("Linked TypesNode group ID"),
   description: z.string().optional().describe("Description of state object"),
   renderConfig: stateRenderConfigSchema.describe("Rendering and interaction configuration for this state variable"),
   itemEvents: z.array(z.any()).optional().describe("Item-level event actions for array state objects"),
@@ -517,6 +543,7 @@ export const pageUnmountCleanupSchema = z.object({
 export const webPageDataSchema = simpleDataSchema.extend({
   appName: z.string().optional().describe("Parent web application display name"),
   appSlug: z.string().optional().describe("Parent web application slug (e.g. customer-portal)"),
+  showNav: z.boolean().optional(),
   accessType: z
     .enum(["public", "private", "role-gated", "payment-gated", "org-gated"])
     .optional()

@@ -1,5 +1,6 @@
 import React from "react";
 import { NodeProps, Handle, Position } from "@xyflow/react";
+import { useShallow } from "zustand/react/shallow";
 import { ShieldCheck, Settings, Database, Table, Wand2, CheckCircle2, KeyRound, Copy, Check, ExternalLink, AlertTriangle } from "lucide-react";
 import { BackendNode } from "@/types/canvas";
 import { cn } from "@workspace/ui/lib/utils";
@@ -29,7 +30,7 @@ import { useTestUsersStore } from "../../../../test-users/useTestUsersStore";
 import { isRealJwt, formatBearerHeader } from "../../../../test-users/tokenGenerator";
 import { toast } from "sonner";
 
-export const AuthNode = ({
+export const AuthNode = React.memo(({
   id,
   data,
   selected,
@@ -38,35 +39,45 @@ export const AuthNode = ({
   const setActiveConfigItem = useBackendCanvasStore(
     (s) => s.setActiveConfigItem,
   );
-  const edges = useBackendCanvasStore((s) => s.edges);
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
 
-  const updateData = (changes: Partial<BackendNode["data"]>) =>
-    updateNode(id, { data: { ...data, ...changes } });
+  const dataRef = React.useRef(data);
+  dataRef.current = data;
+
+  const updateData = React.useCallback(
+    (changes: Partial<BackendNode["data"]>) =>
+      updateNode(id, { data: { ...dataRef.current, ...changes } }),
+    [id, updateNode],
+  );
 
   const framework = data.framework || DEFAULT_AUTH_FRAMEWORK;
   // Gate Better Auth–specific node controls (plugins, DB table sync, Redis secondaryStorage, JWKS pills)
   // so future auth providers can render their own provider-native configuration cleanly.
   const isBetterAuth = framework === AUTH_FRAMEWORK_BETTER_AUTH;
-  const databaseNodes = allNodes.filter((n) => n.type === "database");
+  const databaseNodes = useBackendCanvasStore(
+    useShallow((s) => s.nodes.filter((n) => n.type === "database")),
+  );
 
   // Calculate connected WebApp / service apps
-  const connectedAppsCount = edges.filter(
-    (e) => e.source === id || e.target === id,
-  ).length;
+  const connectedAppsCount = useBackendCanvasStore(
+    (s) => s.edges.filter((e) => e.source === id || e.target === id).length,
+  );
 
   // Check if Payments node is connected via injects-plugin handle
-  const isPaymentsPluginInjected = edges.some(
-    (e) => e.target === id && e.targetHandle === "payments-plugin-in",
+  const isPaymentsPluginInjected = useBackendCanvasStore((s) =>
+    s.edges.some(
+      (e) => e.target === id && e.targetHandle === "payments-plugin-in",
+    ),
   );
   // Check if Email (Resend) node is connected via email-plugin-in handle
-  const isEmailPluginInjected =
-    Boolean(data.emailPlugin) ||
-    edges.some(
+  const hasEmailPluginEdge = useBackendCanvasStore((s) =>
+    s.edges.some(
       (e) =>
         (e.target === id && e.targetHandle === "email-plugin-in") ||
         (e.source === id && e.sourceHandle === "email-plugin-in"),
-    );
+    ),
+  );
+  const isEmailPluginInjected =
+    Boolean(data.emailPlugin) || hasEmailPluginEdge;
 
   const enabledPlugins = data.plugins || ["bearer", "admin", "organization", "jwt"];
   const isJwksEnabled = enabledPlugins.includes("jwt");
@@ -85,14 +96,14 @@ export const AuthNode = ({
   const isOrgEnabled = orgConfig.enabled ?? true;
   const selectedDatabaseId = data.databaseId;
 
-  const schemaEntities = React.useMemo(
-    () =>
-      allNodes.filter(
+  const schemaEntities = useBackendCanvasStore(
+    useShallow((s) =>
+      s.nodes.filter(
         (n) =>
           n.type === BACKEND_NODE_ENTITY &&
           (!selectedDatabaseId || n.data?.databaseId === selectedDatabaseId),
       ),
-    [allNodes, selectedDatabaseId],
+    ),
   );
 
   const {
@@ -139,6 +150,26 @@ export const AuthNode = ({
     });
     setTimeout(() => setCopiedToken(false), 2000);
   };
+
+  const headerRightElement = React.useMemo(
+    () => (
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          setActiveConfigItem({
+            type: "auth",
+            id,
+            nodeId: id,
+          });
+        }}
+        className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 text-muted-foreground hover:text-foreground transition-all cursor-pointer flex items-center justify-center nodrag"
+        title="Configure Auth Details"
+      >
+        <Settings className="w-3.5 h-3.5" />
+      </button>
+    ),
+    [id, setActiveConfigItem],
+  );
 
   return (
     <div
@@ -197,22 +228,7 @@ export const AuthNode = ({
         title="Auth Server"
         colorClass="bg-indigo-500/10 text-indigo-700 dark:text-indigo-400"
         selected={selected}
-        rightElement={
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setActiveConfigItem({
-                type: "auth",
-                id,
-                nodeId: id,
-              });
-            }}
-            className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 text-muted-foreground hover:text-foreground transition-all cursor-pointer flex items-center justify-center nodrag"
-            title="Configure Auth Details"
-          >
-            <Settings className="w-3.5 h-3.5" />
-          </button>
-        }
+        rightElement={headerRightElement}
       />
 
       {/* Info bar: Connected Apps & Configured Roles Count */}
@@ -500,4 +516,6 @@ export const AuthNode = ({
       </div>
     </div>
   );
-};
+});
+
+AuthNode.displayName = "AuthNode";

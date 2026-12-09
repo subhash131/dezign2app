@@ -176,9 +176,22 @@ export function formatConvexMutationError(
     );
   }
 
-  const formatted = new Error(parts.join(" "));
-  logger.error(`[convex:${op}] ${formatted.message}`);
-  return formatted;
+  const fullMessage = parts.join(" ");
+  logger.error(`[convex:${op}] ${fullMessage}`);
+
+  // Prevent giant Convex `.data` schema-mismatch dumps from bloating LLM tool error context.
+  const MAX_RETURNED_CONVEX_ERROR_CHARS = 750;
+  let conciseMessage = fullMessage;
+  if (conciseMessage.length > MAX_RETURNED_CONVEX_ERROR_CHARS) {
+    const valueIdx = conciseMessage.indexOf(" Value: ");
+    if (valueIdx !== -1 && valueIdx < MAX_RETURNED_CONVEX_ERROR_CHARS - 80) {
+      const remaining = MAX_RETURNED_CONVEX_ERROR_CHARS - valueIdx;
+      conciseMessage = `${conciseMessage.slice(0, valueIdx)}${conciseMessage.slice(valueIdx, valueIdx + remaining)}... [truncated]`;
+    } else {
+      conciseMessage = `${conciseMessage.slice(0, MAX_RETURNED_CONVEX_ERROR_CHARS)}... [truncated]`;
+    }
+  }
+  return new Error(conciseMessage);
 }
 
 async function runConvexMutation(
@@ -440,6 +453,7 @@ export interface ToolCallLogArgs {
   targetPageId?: string;
   action?: string;
   topics?: Array<{ name?: string }>;
+  intent?: string;
 }
 
 export function formatToolCallLog(
@@ -518,6 +532,7 @@ export function formatToolCallLog(
         [safeArgs.method, safeArgs.route].filter(Boolean).join(" ") ||
         safeArgs.name ||
         safeArgs.endpointId ||
+        (safeArgs.intent ? safeArgs.intent.slice(0, 60) : "") ||
         "Endpoint";
       return `Endpoint: ${endpointLabel}`;
     }
@@ -563,21 +578,124 @@ export function formatToolCallLog(
       return `LangGraph Agent: ${safeArgs.label || "Agent"}`;
     case "upsert_langgraph_studio_graph":
       return `LangGraph Studio: ${safeArgs.nodeId || "Graph"}`;
-    case "connect_graph_nodes":
-      return `Wiring ${safeArgs.sourceNodeId || safeArgs.source || ""} -> ${safeArgs.targetNodeId || safeArgs.target || ""}`.trim();
+    case "connect_graph_nodes": {
+      const src = safeArgs.sourceNodeId || safeArgs.source || "";
+      const tgt = safeArgs.targetNodeId || safeArgs.target || "";
+      if (src && tgt) return `Wiring ${src} -> ${tgt}`;
+      return safeArgs.intent ? `Wiring: ${safeArgs.intent.slice(0, 60)}` : "Wiring nodes";
+    }
     case "delete_graph_edge":
-      return `Removing edge ${safeArgs.edgeId || ""}`.trim();
+      return safeArgs.edgeId ? `Removing edge ${safeArgs.edgeId}` : "Removing edge";
     case "patch_node_data":
-      return `Patching node ${safeArgs.nodeId || ""}`.trim();
-    case "remove_graph_element":
-      return `Removing element ${safeArgs.nodeId || safeArgs.edgeId || ""}`.trim();
+      return safeArgs.nodeId ? `Patching node ${safeArgs.nodeId}` : "Patching node";
+    case "remove_graph_element": {
+      const target = safeArgs.nodeId || safeArgs.edgeId;
+      return target ? `Removing element ${target}` : "Removing element";
+    }
     case "addNode":
       return `Adding node [${safeArgs.type || ""}] ${safeArgs.label || ""}`.trim();
-    case "addEdge":
-      return `Connecting ${safeArgs.source || ""} -> ${safeArgs.target || ""}`.trim();
+    case "addEdge": {
+      const src = safeArgs.source || "";
+      const tgt = safeArgs.target || "";
+      return src && tgt ? `Connecting ${src} -> ${tgt}` : "Connecting nodes";
+    }
     default:
-      return `${toolName}`;
+      return safeArgs.intent
+        ? `${toolName}: ${safeArgs.intent.slice(0, 60)}`
+        : `${toolName}`;
   }
+}
+
+function extractSchemaDetailsFromRaw(raw: string): string {
+  const lines = raw
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const prettyLines = lines
+    .filter((l) => l.startsWith("✖") || l.startsWith("→"))
+    .slice(0, 6);
+  if (prettyLines.length > 0) {
+    return prettyLines.join(" ");
+  }
+
+  const detailsMatch = raw.match(
+    /Details:\s*([\s\S]*?)(?:\n\s*Please fix your mistakes\.|\n\s*Fix the exact validation issue|$)/i,
+  );
+  const detailsBody = detailsMatch?.[1]?.trim();
+  if (!detailsBody) return "";
+
+  if (detailsBody.startsWith("[")) {
+    try {
+      const parsedIssues = JSON.parse(detailsBody) as unknown;
+      if (Array.isArray(parsedIssues)) {
+        const formatted = parsedIssues
+          .slice(0, 3)
+          .map((item) => {
+            if (!item || typeof item !== "object") return "";
+            const rec = item as { message?: unknown; path?: unknown };
+            const msg = typeof rec.message === "string" ? rec.message.trim() : "";
+            const path = Array.isArray(rec.path)
+              ? rec.path.map((p) => String(p)).join(".")
+              : "";
+            if (!msg && !path) return "";
+            return path ? `✖ ${msg || "Invalid value"} → at ${path}` : `✖ ${msg}`;
+          })
+          .filter(Boolean);
+        if (formatted.length > 0) {
+          return formatted.join(" ");
+        }
+      }
+    } catch {
+      // Fall through to plain-text Details normalization
+    }
+  }
+
+  return detailsBody.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Summarizes a tool error payload (JSON `{ ok: false }`, LangChain Zod schema validation
+ * errors, or plain-text errors) into a single concise line preserving field-level details.
+ */
+export function formatToolErrorSummary(
+  raw: string,
+  options?: { stripErrorPrefix?: boolean; maxLength?: number },
+): string {
+  const maxLength = options?.maxLength ?? 420;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const jsonMsg =
+        typeof parsed.message === "string" && parsed.message.trim()
+          ? parsed.message.trim()
+          : typeof parsed.error === "string" && parsed.error.trim()
+            ? parsed.error.trim()
+            : "";
+      if (jsonMsg) {
+        return jsonMsg.replace(/\s+/g, " ").trim().slice(0, maxLength);
+      }
+    }
+  } catch {
+    // Non-JSON tool output
+  }
+
+  const lines = raw
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const rawFirstLine = lines[0] ?? "";
+  const firstLine = options?.stripErrorPrefix
+    ? rawFirstLine.replace(/^Error:\s*/i, "")
+    : rawFirstLine;
+
+  const schemaDetails = raw.includes("Received tool input did not match expected schema")
+    ? extractSchemaDetailsFromRaw(raw)
+    : "";
+  const combined =
+    schemaDetails && firstLine ? `${firstLine} (${schemaDetails})` : firstLine;
+
+  return combined.replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
 export interface CanvasSnapshotNodeData {

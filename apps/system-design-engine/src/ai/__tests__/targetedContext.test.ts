@@ -6,6 +6,7 @@ import { buildChatAssistantPrompt } from "../prompts/agentControl";
 import { systemPromptTemplate } from "../prompts/canvasBuild";
 import { formatCanvasState } from "../utils";
 import { inspectCanvasGraphTool } from "../tools/nodes";
+import { resolveReferencedEntitiesForTurn } from "../../routes/canvas-ai";
 
 const { mockQuery } = vi.hoisted(() => ({
   mockQuery: vi.fn(),
@@ -171,5 +172,63 @@ describe("Targeted context references in system-design-engine", () => {
       includeConnectedEdges: true,
     });
     expect(output).toContain("Orders Service");
+  });
+
+  it("carries forward multiple @ references across follow-up clarification turns and clears on new unrelated turns", () => {
+    const pageRef: CanvasContextReference = {
+      kind: "node",
+      id: "page_demo",
+      name: "demo-page",
+      nodeType: "webPage",
+    };
+    const svcRef: CanvasContextReference = {
+      kind: "node",
+      id: "service_orders",
+      name: "Orders Service",
+      nodeType: "service",
+    };
+
+    const followUpRefs = resolveReferencedEntitiesForTurn(
+      [
+        {
+          role: "user",
+          content: "add a new action on @demo-page calling @Orders Service",
+          references: [pageRef, svcRef],
+        },
+        {
+          role: "assistant",
+          content: "What should the action be called?",
+        },
+        {
+          role: "user",
+          content: "demo action",
+          references: [],
+        },
+      ],
+      undefined,
+    );
+    expect(followUpRefs.map((r) => r.id)).toEqual(["page_demo", "service_orders"]);
+
+    // New turn after completed non-question response does not inherit stale refs
+    const unrelatedTurnRefs = resolveReferencedEntitiesForTurn(
+      [
+        {
+          role: "user",
+          content: "add a new action on @demo-page",
+          references: [pageRef],
+        },
+        {
+          role: "assistant",
+          content: "Added demo action to demo-page.",
+        },
+        {
+          role: "user",
+          content: "create a new billing service",
+          references: [],
+        },
+      ],
+      undefined,
+    );
+    expect(unrelatedTurnRefs).toEqual([]);
   });
 });

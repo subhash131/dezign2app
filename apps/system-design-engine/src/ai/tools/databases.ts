@@ -465,14 +465,21 @@ export const upsertDbRefTool = tool(
       if (!opName) {
         const rawEpSteps = (targetEp as { pipelineSteps?: PipelineStepLike[] } | undefined)?.pipelineSteps;
         const epSteps = Array.isArray(rawEpSteps) ? rawEpSteps : [];
-        const existingDbStep = epSteps.find(
-          (s) =>
-            s.type === "db_operation" &&
-            (!s.tableNodeId ||
-              s.tableNodeId === entity.id ||
-              normalizeIdentifier(s.tableNodeId) ===
-                normalizeIdentifier(String(entity.data?.tableName || entity.data?.label || ""))),
-        );
+        const existingDbStep = epSteps.find((s) => {
+          if (s.type !== "db_operation") return false;
+          if (!s.tableNodeId || s.tableNodeId === entity.id) return true;
+          const stepTbl = normalizeIdentifier(s.tableNodeId);
+          const entTbl = normalizeIdentifier(
+            String(entity.data?.tableName || entity.data?.label || ""),
+          );
+          return Boolean(
+            stepTbl &&
+              entTbl &&
+              (stepTbl === entTbl ||
+                `${stepTbl}s` === entTbl ||
+                stepTbl === `${entTbl}s`),
+          );
+        });
         const existingResolved = existingDbStep
           ? resolveDbOperationForEntity(existingDbStep, entity)
           : undefined;

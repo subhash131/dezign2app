@@ -316,6 +316,7 @@ export const addWebPageActionTool = tool(
     name: "add_web_page_action",
     description:
       "Lightweight tool to add or update a UI action (click/submit/onMount) and optional UI button/component inside an existing WebPage component section, and auto-wire it to a Service endpoint. Prefer this flat tool over `upsert_web_page_section` when adding a button or action to an existing page.",
+    verboseParsingErrors: true,
     schema: z.preprocess(normalizeAddWebPageActionInput, addWebPageActionSchema),
   },
 );
