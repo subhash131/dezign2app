@@ -1,11 +1,16 @@
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
 import {
+  AUTH_FRAMEWORK_OPTIONS,
+  authDataSchema,
+  BETTER_AUTH_VERSIONS,
   buildAuthData,
   buildDatabaseData,
   buildEmailData,
   buildEntityData,
   buildPaymentsData,
+  DEFAULT_AUTH_FRAMEWORK,
+  DEFAULT_BETTER_AUTH_VERSION,
   generateCanvasId,
   planBetterAuthSchemaTables,
   type NodeLike,
@@ -101,6 +106,57 @@ const authInputSchema = z.object({
   autoProvisionAuthTables: z.boolean().optional(),
 });
 
+const inFlightAuthByProject = new Map<string, Promise<unknown>>();
+
+/**
+ * Waits for any in-flight `upsert_auth_node` / `configure_auth` call on `projectId`
+ * to finish so concurrent `upsert_web_page` / `design_web_app_and_pages` calls in
+ * the same tool batch see the newly created AuthNode.
+ */
+export async function waitForInFlightAuth(projectId: string): Promise<boolean> {
+  const pending = inFlightAuthByProject.get(projectId);
+  if (!pending) return false;
+  try {
+    await pending;
+  } catch {
+    // Ignore errors from the auth call; caller will re-check live canvas state.
+  }
+  return true;
+}
+
+function withProjectAuthLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+  const previous = inFlightAuthByProject.get(projectId) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(fn);
+  const tracked = next.finally(() => {
+    if (inFlightAuthByProject.get(projectId) === tracked) {
+      inFlightAuthByProject.delete(projectId);
+    }
+  });
+  inFlightAuthByProject.set(projectId, tracked);
+  return next;
+}
+
+function isDuplicateEdgeError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /DUPLICATE_EDGE|already exists between these exact handles/i.test(msg);
+}
+
+async function upsertEdgeIdempotent(
+  convex: Parameters<typeof convexUpsertEdge>[0],
+  projectId: string,
+  edge: Parameters<typeof convexUpsertEdge>[2],
+): Promise<boolean> {
+  try {
+    await convexUpsertEdge(convex, projectId, edge);
+    return true;
+  } catch (err) {
+    if (isDuplicateEdgeError(err)) {
+      return false;
+    }
+    throw err;
+  }
+}
+
 export interface EnsureBetterAuthSchemaParams {
   convex: Parameters<typeof convexUpsertNode>[0];
   projectId: string;
@@ -189,13 +245,15 @@ export async function ensureBetterAuthSchemaTablesOnCanvas(
 
     const hasDbConn = edges.some(
       (e) =>
-        e.type === "database-connection" &&
         e.source === databaseId &&
-        e.target === ent.entityId,
+        e.target === ent.entityId &&
+        (e.type === "database-connection" ||
+          (e.sourceHandle === "database-source" &&
+            e.targetHandle === "database-entity-target")),
     );
     if (!hasDbConn) {
       const edgeId = generateCanvasId("edge");
-      await convexUpsertEdge(convex, projectId, {
+      const inserted = await upsertEdgeIdempotent(convex, projectId, {
         edgeId,
         source: databaseId,
         target: ent.entityId,
@@ -203,43 +261,49 @@ export async function ensureBetterAuthSchemaTablesOnCanvas(
         sourceHandle: "database-source",
         targetHandle: "database-entity-target",
       });
-      edges.push({
-        id: edgeId,
-        source: databaseId,
-        target: ent.entityId,
-        type: "database-connection",
-        sourceHandle: "database-source",
-        targetHandle: "database-entity-target",
-      });
+      if (inserted) {
+        edges.push({
+          id: edgeId,
+          source: databaseId,
+          target: ent.entityId,
+          type: "database-connection",
+          sourceHandle: "database-source",
+          targetHandle: "database-entity-target",
+        });
+      }
     }
   }
 
   for (const fk of plannedSchema.foreignKeys) {
+    const sourceHandle = `source-${fk.sourceColIdx}`;
+    const targetHandle = `target-${fk.targetColIdx}`;
     const fkExists = edges.some(
       (e) =>
-        e.type === "foreign-key" &&
         e.source === fk.sourceEntityId &&
         e.target === fk.targetEntityId &&
-        e.targetHandle === `target-${fk.targetColIdx}`,
+        (e.sourceHandle === sourceHandle || !e.sourceHandle) &&
+        e.targetHandle === targetHandle,
     );
     if (!fkExists) {
       const edgeId = generateCanvasId("fk");
-      await convexUpsertEdge(convex, projectId, {
+      const inserted = await upsertEdgeIdempotent(convex, projectId, {
         edgeId,
         source: fk.sourceEntityId,
         target: fk.targetEntityId,
         type: "foreign-key",
-        sourceHandle: `source-${fk.sourceColIdx}`,
-        targetHandle: `target-${fk.targetColIdx}`,
+        sourceHandle,
+        targetHandle,
       });
-      edges.push({
-        id: edgeId,
-        source: fk.sourceEntityId,
-        target: fk.targetEntityId,
-        type: "foreign-key",
-        sourceHandle: `source-${fk.sourceColIdx}`,
-        targetHandle: `target-${fk.targetColIdx}`,
-      });
+      if (inserted) {
+        edges.push({
+          id: edgeId,
+          source: fk.sourceEntityId,
+          target: fk.targetEntityId,
+          type: "foreign-key",
+          sourceHandle,
+          targetHandle,
+        });
+      }
     }
   }
 
@@ -255,12 +319,13 @@ async function runUpsertAuth(
   config: Parameters<typeof resolveToolContext>[0],
 ): Promise<string> {
   const { projectId, convex } = resolveToolContext(config);
+  return withProjectAuthLock(projectId, async () => {
   const snapshot = await fetchCanvasElements(convex, projectId);
   const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
-  const existing = input.nodeId
-    ? nodes.find((n) => n.id === input.nodeId && n.type === "auth")
-    : nodes.find((n) => n.type === "auth");
+  const existing =
+    (input.nodeId ? nodes.find((n) => n.id === input.nodeId && n.type === "auth") : undefined) ||
+    nodes.find((n) => n.type === "auth");
   const nodeId = existing?.id || generateCanvasId("auth");
 
   const plugins = new Set(input.plugins || ["bearer", "jwt"]);
@@ -348,11 +413,23 @@ async function runUpsertAuth(
   };
   const resolvedRedirects = resolveAuthRedirectLinks(baseRedirects, nodes);
 
+  const normalizedFrameworkInput = (input.framework || "").trim().toLowerCase().replace(/[-\s]+/g, "_");
+  const matchedFramework =
+    AUTH_FRAMEWORK_OPTIONS.find((opt) => opt.value === normalizedFrameworkInput) ||
+    AUTH_FRAMEWORK_OPTIONS.find((opt) => opt.value === DEFAULT_AUTH_FRAMEWORK) ||
+    AUTH_FRAMEWORK_OPTIONS[0];
+  const rawVersion = (input.version || "").trim();
+  const prefixedVersion = rawVersion && !rawVersion.startsWith("v") ? `v${rawVersion}` : rawVersion;
+  const matchedVersion =
+    BETTER_AUTH_VERSIONS.find((v) => v.value === prefixedVersion) ||
+    BETTER_AUTH_VERSIONS.find((v) => v.value === DEFAULT_BETTER_AUTH_VERSION) ||
+    BETTER_AUTH_VERSIONS[0];
+
   const built = buildAuthData({
     label: input.label,
     description: input.description,
-    framework: input.framework || "better_auth",
-    version: input.version || "v1.6",
+    framework: matchedFramework.value,
+    version: matchedVersion.value,
     plugins: pluginList,
     databaseId,
     dbAdapter: input.dbAdapter || "drizzle",
@@ -365,7 +442,25 @@ async function runUpsertAuth(
     trustedOrigins: input.trustedOrigins,
   });
 
-  const mergedData = existing ? { ...existing.data, ...built } : built;
+  const mergedData = existing
+    ? {
+        ...existing.data,
+        ...built,
+        framework: matchedFramework.value,
+        provider: matchedFramework.label,
+        version: matchedVersion.value,
+      }
+    : built;
+  const schemaCheck = authDataSchema.safeParse(mergedData);
+  if (!schemaCheck.success) {
+    return JSON.stringify({
+      ok: false,
+      error: "invalid_auth_schema",
+      message: `AuthNode data failed schema validation: ${schemaCheck.error.issues
+        .map((i) => `${i.path.join(".") || "root"}: ${i.message}`)
+        .join("; ")}`,
+    });
+  }
   const position =
     existing?.position ||
     computeNextTierPosition(nodes, "auth", {
@@ -445,7 +540,8 @@ async function runUpsertAuth(
     tableMappings,
     redirects: resolvedRedirects,
     outHandle: "auth-out",
-    message: `${existing ? "Updated" : "Created"} AuthNode "${built.label}" (id=${nodeId}, framework=${built.framework}).${wireNote}`,
+    message: `${existing ? "Updated" : "Created"} AuthNode "${built.label}" (id=${nodeId}, framework=${built.framework}, provider=${built.provider}, version=${built.version}).${wireNote}`,
+  });
   });
 }
 

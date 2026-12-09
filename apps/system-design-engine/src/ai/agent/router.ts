@@ -100,7 +100,6 @@ function hasMessageToolCalls(state: typeof GraphAnnotation.State): boolean {
 export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   if (hasMessageToolCalls(state)) return "tools";
   if (
-    (state.directCanvasEdit || state.planMode === false) &&
     (state.verifyRetries ?? 0) > 0 &&
     state.verificationResult &&
     !state.verificationResult.passed &&

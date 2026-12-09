@@ -321,12 +321,27 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(dashRes.ok).toBe(true);
     const dashId = String(dashRes.nodeId);
 
-    const dupRouteRes = parseToolResult(
+    const settingsRes = parseToolResult(
       await upsertWebPageTool.invoke(
         {
           webAppNodeId: webAppId,
           zoneId: "private",
-          label: "Duplicate Dashboard",
+          label: "/settings",
+          route: "/settings",
+          accessType: "private",
+          requireAuth: true,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(settingsRes.ok).toBe(true);
+    const dupRouteRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          nodeId: String(settingsRes.nodeId),
+          webAppNodeId: webAppId,
+          zoneId: "private",
+          label: "/dashboard",
           route: "/dashboard",
         },
         RUN_CONFIG,
@@ -4207,7 +4222,7 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(chatPageRes.ok).toBe(true);
     expect(chatPageRes.route).toBe("/chat");
     const chatPageNode = mockStore.nodes.get(String(chatPageRes.nodeId))!.data as Record<string, unknown>;
-    expect(chatPageNode.label).toBe("Chat");
+    expect(chatPageNode.label).toBe("/chat");
     expect(chatPageNode.route).toBe("/chat");
     expect(chatPageNode.pageSlug).toBe("chat");
 
@@ -4333,5 +4348,195 @@ describe("system-design-engine modern canvas AI tools", () => {
     );
     expect(epPluralRes.ok).toBe(true);
     expect(epPluralRes.route).toBe("/api/pages");
+  });
+
+  it("serializes parallel configure_auth + upsert_auth_node into one singleton AuthNode (Better Auth v1.4) and unblocks parallel private WebPages", async () => {
+    const [auth1Raw, auth2Raw, newPageRaw, chatPageRaw] = await Promise.all([
+      upsertAuthNodeTool.invoke(
+        {
+          label: "Auth Node",
+          framework: "better-auth",
+          version: "v1.6",
+        },
+        RUN_CONFIG,
+      ),
+      configureAuthTool.invoke(
+        {
+          label: "Auth Configuration",
+        },
+        RUN_CONFIG,
+      ),
+      upsertWebPageTool.invoke(
+        {
+          label: "New",
+          route: "/new",
+          accessType: "private",
+          requireAuth: true,
+          zoneId: "private",
+        },
+        RUN_CONFIG,
+      ),
+      upsertWebPageTool.invoke(
+        {
+          label: "Chat",
+          route: "/chat/:id",
+          accessType: "private",
+          requireAuth: true,
+          zoneId: "private",
+        },
+        RUN_CONFIG,
+      ),
+    ]);
+
+    const auth1 = parseToolResult(auth1Raw);
+    const auth2 = parseToolResult(auth2Raw);
+    const newPage = parseToolResult(newPageRaw);
+    const chatPage = parseToolResult(chatPageRaw);
+
+    expect(auth1.ok).toBe(true);
+    expect(auth2.ok).toBe(true);
+    expect(auth1.nodeId).toBe(auth2.nodeId);
+
+    if (!newPage.ok) throw new Error(`newPage failed: ${JSON.stringify(newPage)}`);
+    if (!chatPage.ok) throw new Error(`chatPage failed: ${JSON.stringify(chatPage)}`);
+    expect(newPage).toMatchObject({ ok: true, route: "/new" });
+    expect(chatPage).toMatchObject({ ok: true, route: "/chat/id" });
+
+    const authNodes = Array.from(mockStore.nodes.values()).filter((n) => n.type === "auth");
+    expect(authNodes).toHaveLength(1);
+    const authData = authNodes[0]?.data as Record<string, unknown> | undefined;
+    expect(authData?.framework).toBe("better_auth");
+    expect(authData?.provider).toBe("Better Auth");
+    expect(authData?.version).toBe("v1.4");
+  });
+
+  it("unifies WebPage label and route and configures pathParams/queryParams for dynamic routes in upsert_web_page", async () => {
+    const createRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          label: "Chat Thread",
+          route: "/c/[id]?tab=messages",
+          pathParams: [
+            { name: "id", type: "string", required: true, description: "Conversation ID" },
+          ],
+          queryParams: [
+            { name: "limit", type: "number", required: false, defaultValue: "20" },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(createRes.ok).toBe(true);
+    expect(createRes.label).toBe("/c/[id]");
+    expect(createRes.route).toBe("/c/[id]");
+
+    const pageId = String(createRes.nodeId);
+    const saved = mockStore.nodes.get(pageId)?.data as Record<string, unknown>;
+    expect(saved.label).toBe("/c/[id]");
+    expect(saved.route).toBe("/c/[id]");
+    expect(saved.path).toBe("/c/[id]");
+    expect(saved.pathParams).toEqual([
+      expect.objectContaining({
+        name: "id",
+        type: "string",
+        required: true,
+        description: "Conversation ID",
+      }),
+    ]);
+    expect(saved.queryParams).toEqual([
+      expect.objectContaining({ name: "tab", type: "string", defaultValue: "messages" }),
+      expect.objectContaining({ name: "limit", type: "number", defaultValue: "20" }),
+    ]);
+
+    // Updating the same route with a different human label reuses the existing nodeId
+    const updateRes = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          label: "Conversation View",
+          route: "/c/[id]",
+          description: "Updated dynamic chat thread",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(updateRes.ok).toBe(true);
+    expect(updateRes.nodeId).toBe(pageId);
+    expect(updateRes.label).toBe("/c/[id]");
+    expect((mockStore.nodes.get(pageId)?.data as Record<string, unknown>)?.description).toBe(
+      "Updated dynamic chat thread",
+    );
+  });
+
+  it("normalizes webPage aliases (access/zone), syncs zone edge, unifies route/label, and rejects invalid fields in patch_node_data", async () => {
+    const appRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Auth App",
+          securityPosture: "hybrid",
+          pages: [
+            { route: "/", label: "Landing", accessType: "public" },
+            { route: "/dashboard", label: "Dashboard", accessType: "private" },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const webAppId = String(appRes.webAppNodeId);
+    const publicPage = parseToolResult(
+      await upsertWebPageTool.invoke(
+        {
+          webAppNodeId: webAppId,
+          label: "/notes",
+          route: "/notes",
+          zoneId: "public",
+          accessType: "public",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const pageId = String(publicPage.nodeId);
+
+    const patchRes = parseToolResult(
+      await patchNodeDataTool.invoke(
+        {
+          nodeId: pageId,
+          dataPatch: { access: "private", zone: "private", route: "/notes/[noteId]?view=edit" },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(patchRes.ok).toBe(true);
+    const patchedData = mockStore.nodes.get(pageId)?.data as Record<string, unknown>;
+    expect(patchedData.access).toBeUndefined();
+    expect(patchedData.zone).toBeUndefined();
+    expect(patchedData.accessType).toBe("private");
+    expect(patchedData.requireAuth).toBe(true);
+    expect(patchedData.zoneId).toBe("private");
+    expect(patchedData.label).toBe("/notes/[noteId]");
+    expect(patchedData.route).toBe("/notes/[noteId]");
+    expect(patchedData.path).toBe("/notes/[noteId]");
+    expect(patchedData.pathParams).toEqual([
+      expect.objectContaining({ name: "noteId" }),
+    ]);
+    expect(patchedData.queryParams).toEqual([
+      expect.objectContaining({ name: "view", defaultValue: "edit" }),
+    ]);
+
+    const rewiredEdge = Array.from(mockStore.edges.values()).find(
+      (e) => e.source === webAppId && e.target === pageId,
+    );
+    expect(rewiredEdge?.sourceHandle).toBe("private-in");
+
+    const invalidPatchRes = parseToolResult(
+      await patchNodeDataTool.invoke(
+        {
+          nodeId: pageId,
+          dataPatch: { unknownField: 123 },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(invalidPatchRes.ok).toBe(false);
+    expect(invalidPatchRes.error).toBe("invalid_patch_fields");
   });
 });

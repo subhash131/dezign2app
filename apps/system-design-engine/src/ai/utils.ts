@@ -3,6 +3,8 @@ import { logger } from "@workspace/logger";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
+  DEFAULT_AUTH_FRAMEWORK,
+  DEFAULT_BETTER_AUTH_VERSION,
   endpointSchema,
   flattenAllPipelineSteps,
   getEmailTemplateOutHandle,
@@ -946,7 +948,7 @@ export function formatCanvasState(
       }
     } else if (type === "auth") {
       lines.push(
-        `  framework=${data.framework || "better_auth"}, version=${data.version || "v1.6"}, plugins=[${((data.plugins as string[]) || []).join(",")}], dbId=${data.databaseId ?? "none"}`,
+        `  framework=${data.framework || DEFAULT_AUTH_FRAMEWORK}, version=${data.version || DEFAULT_BETTER_AUTH_VERSION}, plugins=[${((data.plugins as string[]) || []).join(",")}], dbId=${data.databaseId ?? "none"}`,
       );
       if (data.tableMappings) {
         lines.push(`  tableMappings=${JSON.stringify(data.tableMappings)}`);

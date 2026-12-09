@@ -184,9 +184,18 @@ export function auditCanvasInvariants(
       if (!zone) continue;
       const pageAccess = String(page.data?.accessType || "public");
       const pageProtected = Boolean(page.data?.requireAuth) || pageAccess !== "public";
+      if (pageAccess === "public" && Boolean(page.data?.requireAuth)) {
+        warnings.push(
+          `WebPage "${page.id}" (${page.data?.route || page.data?.label}) has accessType "public" but requireAuth is true; set requireAuth to false.`,
+        );
+      }
       if (pageProtected && zone.accessType === "public") {
         warnings.push(
           `Protected WebPage "${page.id}" (${page.data?.route || page.data?.label}) is wired to public zone "${zone.id}"; wire it to a protected zone handle instead.`,
+        );
+      } else if (!pageProtected && zone.accessType === "protected") {
+        warnings.push(
+          `Public WebPage "${page.id}" (${page.data?.route || page.data?.label}) is wired to protected zone "${zone.id}"; wire it to public zone "public-in" instead.`,
         );
       }
     }

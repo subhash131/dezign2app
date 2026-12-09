@@ -86,6 +86,12 @@ export const upsertBackendEdge = mutation({
     );
 
     if (!result.valid) {
+      if (result.code === "DUPLICATE_EDGE") {
+        log(
+          `[upsertBackendEdge] Edge ${args.edgeId} (${args.source} -> ${args.target}) already exists between these exact handles; skipping duplicate insert.`,
+        );
+        return;
+      }
       throw new ConvexError({
         code: result.code,
         message: result.message,

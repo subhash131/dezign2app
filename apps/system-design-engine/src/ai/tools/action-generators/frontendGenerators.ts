@@ -97,7 +97,7 @@ export const designWebAppAndPagesGenerator = defineActionGenerator({
       toolName: "design_web_app_and_pages",
       semanticSchema: designWebAppOutputSchema.omit({ webAppNodeId: true, authNodeId: true }),
       systemPrompt:
-        "Design the Next.js v16 WebApp metadata, securityPosture, zones[], and pages[] (routes, accessType, zoneId, renderMode). Never include 'Page'/'page' or '-page' in page labels or routes (e.g. use '/chat' + 'Chat', NEVER 'Chat Page' or '/chat-page') unless the user explicitly requested that literal name (e.g. 'chat-page').",
+        "Design the Next.js v16 WebApp metadata, securityPosture, zones[], and pages[] (routes, accessType, zoneId, renderMode). On WebPage nodes, `label` and `route` are unified as the route itself (e.g. '/chat', '/c/[id]', NEVER 'Chat Page' or '/chat-page') unless the user explicitly requested that literal name (e.g. 'chat-page').",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}`,
       config,
     });
@@ -327,7 +327,7 @@ export const upsertWebPageGenerator = defineActionGenerator({
       toolName: "upsert_web_page",
       semanticSchema: upsertWebPageOutputSchema.omit({ nodeId: true, webAppNodeId: true }),
       systemPrompt:
-        "Configure the WebPage (`label`, `route`, `zoneId`, `accessType`, `requireAuth`, `isLayout`, `layoutNavVariant`, `renderMode`, `uiPrompt`). Never include 'Page'/'page' or '-page' in `label` or `route` (e.g. use '/chat' + 'Chat', NEVER 'Chat Page' or '/chat-page') unless the user explicitly asked for 'chat-page'.",
+        "Configure the WebPage (`label`, `route`, `zoneId`, `accessType`, `requireAuth`, `isLayout`, `layoutNavVariant`, `renderMode`, `uiPrompt`). On WebPage nodes, `label` and `route` are unified as the route itself (e.g. '/chat', '/c/[id]', or 'layout' when isLayout=true; NEVER 'Chat Page' or '/chat-page') unless the user explicitly asked for 'chat-page'.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}`,
       config,
     });
@@ -350,12 +350,17 @@ export const upsertWebPageGenerator = defineActionGenerator({
       isLayout,
       userText,
     });
+    const unifiedRoute =
+      !isLayout
+        ? sanitized.route ||
+          (sanitized.label.startsWith("/") ? sanitized.label : `/${sanitized.label}`)
+        : undefined;
     return {
       ...(existingPage ? { nodeId: existingPage.id } : {}),
       ...(webApp ? { webAppNodeId: webApp.id } : {}),
       ...semantic,
-      label: sanitized.label,
-      ...(sanitized.route && !isLayout ? { route: normalizeRoute(sanitized.route) } : {}),
+      label: isLayout ? "layout" : unifiedRoute || "/",
+      ...(unifiedRoute && !isLayout ? { route: normalizeRoute(unifiedRoute) } : {}),
       zoneId: semantic?.zoneId ?? intentArgs.zoneId ?? "public",
       isLayout,
     };

@@ -78,6 +78,18 @@ describe("@workspace/canvas builders & effects", () => {
   it("validates all Cluster 1 builders against canonical Zod schemas", () => {
     const authData = buildAuthData({ label: "BetterAuth" });
     expect(() => authDataSchema.parse(authData)).not.toThrow();
+    expect(authData.framework).toBe("better_auth");
+    expect(authData.provider).toBe("Better Auth");
+    expect(authData.version).toBe("v1.4");
+
+    const normalizedAuthData = buildAuthData({
+      label: "BetterAuth",
+      framework: "better-auth" as never,
+      version: "v1.6",
+    });
+    expect(normalizedAuthData.framework).toBe("better_auth");
+    expect(normalizedAuthData.provider).toBe("Better Auth");
+    expect(normalizedAuthData.version).toBe("v1.4");
 
     const paymentsData = buildPaymentsData({ label: "Creem Billing" });
     expect(() => paymentsDataSchema.parse(paymentsData)).not.toThrow();
@@ -116,8 +128,22 @@ describe("@workspace/canvas builders & effects", () => {
       accessType: "private",
     });
     expect(() => webPageDataSchema.parse(pageData)).not.toThrow();
+    expect(pageData.label).toBe("/orders/[orderId]");
     expect(pageData.route).toBe("/orders/[orderId]");
     expect(pageData.pathParams?.some((p) => p.name === "orderId")).toBe(true);
+    expect(pageData.queryParams?.some((q) => q.name === "tab" && q.defaultValue === "summary")).toBe(true);
+
+    const syncedParamPage = buildWebPageData({
+      label: "/c",
+      route: "/c",
+      pathParams: [{ name: "id", type: "string", required: true, description: "Thread ID" }],
+      queryParams: [{ name: "mode", type: "string", defaultValue: "stream", required: false }],
+    });
+    expect(() => webPageDataSchema.parse(syncedParamPage)).not.toThrow();
+    expect(syncedParamPage.label).toBe("/c/[id]");
+    expect(syncedParamPage.route).toBe("/c/[id]");
+    expect(syncedParamPage.pathParams?.find((p) => p.name === "id")?.description).toBe("Thread ID");
+    expect(syncedParamPage.queryParams?.find((q) => q.name === "mode")?.defaultValue).toBe("stream");
 
     const layoutData = buildWebPageData({
       label: "layout",
