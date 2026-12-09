@@ -853,7 +853,7 @@ export function formatCanvasState(
         }> | undefined) || [];
       if (zones.length > 0) {
         lines.push(
-          `  zones: ${zones
+          `  zones (wire to WebPage \`page-in\` via sourceNodeId=\`${nid}\`, sourceHandle=<handleId>): ${zones
             .map((z) => {
               const condSummary = summarizeConditionNode(z.rule?.conditions);
               const extras = [
@@ -887,7 +887,7 @@ export function formatCanvasState(
       const isDisconnected = !connectedWebAppId;
       if (isDisconnected) {
         detectedErrors.push(
-          `WebPage "${label}" [id: \`${nid}\`, route: ${data.route ?? "/"}] is DISCONNECTED (not connected to any WebApp node — connect it to a WebApp node section handle to build).`,
+          `WebPage "${label}" [id: \`${nid}\`, route: ${data.route ?? "/"}] is DISCONNECTED (not connected to any WebApp node — call \`connect_web_page_to_zone(webPageNodeId='${nid}', zone='<zoneId or handleId>')\` to connect it).`,
         );
       }
       lines.push(

@@ -295,9 +295,12 @@ export async function applyConnectionWithEffects({
 
   if (!sourceNode || !targetNode) {
     const missingId = !sourceNode ? sourceNodeId : targetNodeId;
+    const isSectionId = missingId.startsWith("sec-");
     return {
       ok: false,
-      message: `Cannot connect: missing node (${missingId}). Note: sourceNodeId/targetNodeId must be node IDs (e.g. 'page-...' or 'service-...'), not handle IDs like 'endpoint-in-...'.`,
+      message: isSectionId
+        ? `Cannot connect: '${missingId}' is a WebPage section ID, not a node ID. To connect a WebPage to a WebApp zone/section (e.g. private, protected, or public), call \`connect_web_page_to_zone(webPageNodeId, zone)\` instead.`
+        : `Cannot connect: missing node (${missingId}). Note: sourceNodeId/targetNodeId must be node IDs (e.g. 'page-...' or 'service-...'), not handle IDs like 'endpoint-in-...'.`,
       createdNodeIds: [],
     };
   }
