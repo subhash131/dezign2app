@@ -461,4 +461,96 @@ describe("Action Body Generators", () => {
       newActionName: "send message",
     });
   });
+
+  it("strips 'Page'/'-page' and '-endpoint'/'-route' in action generators unless explicitly requested", async () => {
+    const { model } = makeSemanticStubLlm({
+      upsert_web_page: {
+        label: "Chat Page",
+        route: "/chat-page",
+        zoneId: "public",
+        accessType: "public",
+      },
+      upsert_service_endpoint: {
+        method: "POST",
+        route: "/chat-endpoint",
+        pipelineSteps: [{ name: "Return", type: "return_response", statusCode: 200 }],
+      },
+    });
+
+    const pageGen = getActionBodyGenerator("upsert_web_page")!;
+    const expandedImplicitPage = await pageGen.generateFromRaw(
+      { intent: "add a web page /chat" },
+      {
+        toolName: "upsert_web_page",
+        state: makeBaseState([new HumanMessage("add a web page /chat")]),
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes: [{ id: "app_1", type: "webApp", data: { label: "App" } }],
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: model,
+      },
+    );
+    expect(expandedImplicitPage).toMatchObject({
+      label: "Chat",
+      route: "/chat",
+    });
+
+    const expandedExplicitPage = await pageGen.generateFromRaw(
+      { intent: "add a web page /chat-page" },
+      {
+        toolName: "upsert_web_page",
+        state: makeBaseState([new HumanMessage("add a web page /chat-page")]),
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes: [{ id: "app_1", type: "webApp", data: { label: "App" } }],
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: model,
+      },
+    );
+    expect(expandedExplicitPage).toMatchObject({
+      route: "/chat-page",
+    });
+
+    const epGen = getActionBodyGenerator("upsert_service_endpoint")!;
+    const expandedEp = await epGen.generateFromRaw(
+      { intent: "add a chat endpoint" },
+      {
+        toolName: "upsert_service_endpoint",
+        state: makeBaseState([new HumanMessage("add a chat endpoint")]),
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes: [{ id: "svc_1", type: "service", data: { label: "API" } }],
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: model,
+      },
+    );
+    expect(expandedEp).toMatchObject({
+      method: "POST",
+      route: "/chat",
+    });
+  });
 });

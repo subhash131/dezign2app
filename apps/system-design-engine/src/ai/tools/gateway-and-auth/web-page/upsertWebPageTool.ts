@@ -22,6 +22,10 @@ import {
   snapshotToCanvasRecords,
 } from "../../shared";
 import {
+  extractHumanConversationText,
+  sanitizeWebPageLabelAndRoute,
+} from "../../routeNaming";
+import {
   isPlainObject,
   readOptionalString,
   readPlainObjectArray,
@@ -125,9 +129,21 @@ function validateProtectedPageRequirements(params: {
  */
 export const upsertWebPageTool = tool(
   async (input, config) => {
-    const { projectId, convex } = resolveToolContext(config);
+    const { state, projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+    const userText = extractHumanConversationText(state);
+    const sanitizedPageIdentity = sanitizeWebPageLabelAndRoute({
+      label: input.label,
+      route:
+        !input.isLayout && !input.route && input.label.trim().startsWith("/")
+          ? input.label.trim()
+          : input.route,
+      isLayout: input.isLayout,
+      userText,
+    });
+    const effectiveInputLabel = sanitizedPageIdentity.label;
+    const effectiveInputRoute = sanitizedPageIdentity.route;
 
     if (input.webAppNodeId) {
       const matchedWebApp = nodes.find((n) => n.id === input.webAppNodeId);
@@ -151,9 +167,11 @@ export const upsertWebPageTool = tool(
       ? nodes.find((n) => n.id === input.webAppNodeId && n.type === "webApp")
       : nodes.find((n) => n.type === "webApp");
 
-    const normalizedInputLabel = input.label.trim().toLowerCase();
+    const normalizedInputLabel = effectiveInputLabel.trim().toLowerCase();
     const normalizedInputRoute =
-      !input.isLayout && input.route ? normalizePageRoute(input.route) : undefined;
+      !input.isLayout && effectiveInputRoute
+        ? normalizePageRoute(effectiveInputRoute)
+        : undefined;
     const existing =
       (input.nodeId
         ? nodes.find((n) => n.id === input.nodeId && n.type === "webPage")
@@ -315,8 +333,8 @@ export const upsertWebPageTool = tool(
     }
 
     const built = buildWebPageData({
-      label: input.isLayout ? "layout" : input.label,
-      route: input.route,
+      label: input.isLayout ? "layout" : effectiveInputLabel,
+      route: effectiveInputRoute,
       description: input.description,
       zoneId: effectiveZoneId,
       accessType: effectiveAccessType,
@@ -483,11 +501,17 @@ export const upsertWebPageTool = tool(
         .optional()
         .describe("Parent WebApp node ID to auto-connect into the specified zone"),
       zoneId: z.string().optional().describe("Target zone ID on WebApp, e.g. 'public', 'private'"),
-      label: z.string().describe("Page name or 'layout' when isLayout=true"),
+      label: z
+        .string()
+        .describe(
+          "Concise page name or route WITHOUT the word 'Page' (e.g. '/chat' or 'Chat', 'Settings', '/', 'layout' when isLayout=true). Never append 'Page' or '-page' unless the user explicitly requested it (e.g. 'chat-page').",
+        ),
       route: z
         .string()
         .optional()
-        .describe("URL path e.g. '/', '/login', '/dashboard', '/orders/[id]'"),
+        .describe(
+          "Navigation URL path e.g. '/', '/chat', '/login', '/dashboard', '/orders/[id]'. Never append '-page' unless the user explicitly requested it (e.g. 'chat-page').",
+        ),
       description: z.string().optional(),
       isLayout: z
         .boolean()

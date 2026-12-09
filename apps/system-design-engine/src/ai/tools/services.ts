@@ -25,6 +25,10 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
+import {
+  extractHumanConversationText,
+  sanitizeServiceEndpointRoute,
+} from "./routeNaming";
 import type {
   EndpointDataForBinding,
   NodeLike,
@@ -521,17 +525,24 @@ export const upsertServiceTool = tool(
 
 export const upsertServiceEndpointTool = tool(
   async (input, config) => {
-    const { projectId, convex } = resolveToolContext(config);
+    const { state, projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+    const userText = extractHumanConversationText(state);
+    const sanitizedInputRoute = input.route?.trim()
+      ? sanitizeServiceEndpointRoute(input.route.trim(), userText)
+      : undefined;
 
-    const resolved = resolveServiceNodeAndEndpoint(nodes, snapshot.endpoints, input);
+    const resolved = resolveServiceNodeAndEndpoint(nodes, snapshot.endpoints, {
+      ...input,
+      ...(sanitizedInputRoute ? { route: sanitizedInputRoute } : {}),
+    });
     if (resolved.error || !resolved.serviceNode) {
       return resolved.error || `Error: service node "${input.serviceNodeId || ""}" not found.`;
     }
     const { serviceNode, existingEp, cleanedInputEpId } = resolved;
     const endpointId = existingEp?.id || cleanedInputEpId || generateCanvasId("ep");
-    const endpointRoute = input.route?.trim() || existingEp?.name;
+    const endpointRoute = sanitizedInputRoute || existingEp?.name;
     if (!endpointRoute) {
       return `Error: \`route\` is required when creating a new endpoint (or pass an existing \`endpointId\` to update).`;
     }
@@ -654,11 +665,18 @@ export const upsertServiceEndpointTool = tool(
 
 export const upsertEndpointPipelineStepsTool = tool(
   async (input, config) => {
-    const { projectId, convex } = resolveToolContext(config);
+    const { state, projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+    const userText = extractHumanConversationText(state);
+    const sanitizedInputRoute = input.route?.trim()
+      ? sanitizeServiceEndpointRoute(input.route.trim(), userText)
+      : undefined;
 
-    const resolved = resolveServiceNodeAndEndpoint(nodes, snapshot.endpoints, input);
+    const resolved = resolveServiceNodeAndEndpoint(nodes, snapshot.endpoints, {
+      ...input,
+      ...(sanitizedInputRoute ? { route: sanitizedInputRoute } : {}),
+    });
     if (resolved.error || !resolved.serviceNode) {
       return resolved.error || `Error: service node "${input.serviceNodeId || ""}" not found.`;
     }

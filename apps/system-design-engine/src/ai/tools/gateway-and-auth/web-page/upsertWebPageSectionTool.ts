@@ -20,10 +20,16 @@ import { enrichActionSteps } from "../../frontendStepConfig";
 import {
   applyConnectionWithEffects,
   ensureCustomTypesOnGlobalNode,
+  findMatchingServiceEndpointForApiCall,
   resolveCustomTypeRef,
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "../../shared";
+import {
+  extractHumanConversationText,
+  sanitizeServiceEndpointRoute,
+  sanitizeWebPageLabelAndRoute,
+} from "../../routeNaming";
 import {
   isPlainObject,
   readOptionalBoolean,
@@ -225,6 +231,52 @@ function deriveStoreActionBindings(
   return derivedStoreBindings;
 }
 
+type InputActionSteps = NonNullable<UpsertWebPageSectionInput["actions"]>[number]["actionSteps"];
+
+function sanitizeActionStepRoutes(
+  steps: InputActionSteps,
+  nodes: readonly NodeLike[],
+  endpoints: readonly EndpointLikeRecord[],
+  userText: string,
+): InputActionSteps {
+  if (!Array.isArray(steps)) return steps;
+  return steps.map((step) => {
+    if (!isPlainObject(step)) return step;
+    const nextStep: Record<string, unknown> = { ...step };
+    if (nextStep.type === "api_call" && typeof nextStep.route === "string" && nextStep.route.trim()) {
+      const exactMatch = findMatchingServiceEndpointForApiCall(nextStep, nodes, endpoints);
+      if (!exactMatch) {
+        nextStep.route = sanitizeServiceEndpointRoute(nextStep.route, userText);
+      }
+    } else if (
+      nextStep.type === "navigation" &&
+      typeof nextStep.targetRoute === "string" &&
+      nextStep.targetRoute.trim() &&
+      !nextStep.targetPageId
+    ) {
+      const sanitizedNav = sanitizeWebPageLabelAndRoute({
+        label: nextStep.targetRoute,
+        route: nextStep.targetRoute,
+        userText,
+      });
+      if (sanitizedNav.route) {
+        nextStep.targetRoute = sanitizedNav.route;
+      }
+    }
+    for (const nestedKey of ["thenSteps", "elseSteps", "onSuccessSteps", "onErrorSteps"] as const) {
+      if (Array.isArray(nextStep[nestedKey])) {
+        nextStep[nestedKey] = sanitizeActionStepRoutes(
+          nextStep[nestedKey] as InputActionSteps,
+          nodes,
+          endpoints,
+          userText,
+        );
+      }
+    }
+    return nextStep as NonNullable<InputActionSteps>[number];
+  });
+}
+
 function buildSectionActions(params: {
   inputActions: UpsertWebPageSectionInput["actions"];
   prevActions: ReturnType<typeof readPlainObjectArray>;
@@ -232,8 +284,9 @@ function buildSectionActions(params: {
   nodes: readonly NodeLike[];
   endpoints: readonly EndpointLikeRecord[];
   stateStores: readonly NodeLike[];
+  userText: string;
 }) {
-  const { inputActions, prevActions, builtStates, nodes, endpoints, stateStores } = params;
+  const { inputActions, prevActions, builtStates, nodes, endpoints, stateStores, userText } = params;
   return (inputActions || []).map((act) => {
     const matchedPrevAction =
       !act.id && act.name
@@ -248,7 +301,13 @@ function buildSectionActions(params: {
       act.id ||
       (typeof matchedPrevAction?.id === "string" ? matchedPrevAction.id : undefined) ||
       generateCanvasId("act");
-    const builtSteps = enrichActionSteps(act.actionSteps || [], {
+    const sanitizedInputSteps = sanitizeActionStepRoutes(
+      act.actionSteps || [],
+      nodes,
+      endpoints,
+      userText,
+    );
+    const builtSteps = enrichActionSteps(sanitizedInputSteps || [], {
       nodes,
       endpoints,
       sectionStates: builtStates,
@@ -404,9 +463,10 @@ async function wireSectionEdges(params: {
  */
 export const upsertWebPageSectionTool = tool(
   async (input, config) => {
-    const { projectId, convex } = resolveToolContext(config);
+    const { state, projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes, edges, endpoints } = snapshotToCanvasRecords(snapshot);
+    const userText = extractHumanConversationText(state);
 
     const webPages = nodes.filter((n) => n.type === "webPage");
     const page = resolveTargetWebPage(webPages, input.webPageNodeId);
@@ -452,6 +512,7 @@ export const upsertWebPageSectionTool = tool(
       nodes,
       endpoints,
       stateStores,
+      userText,
     });
     const builtComponents = buildSectionComponents(
       input.componentBindings,

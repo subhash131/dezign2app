@@ -24,6 +24,10 @@ import {
   snapshotToCanvasRecords,
 } from "../shared";
 import {
+  extractHumanConversationText,
+  sanitizeWebPageLabelAndRoute,
+} from "../routeNaming";
+import {
   authRedirectsSchema,
   readOptionalPort,
   readOptionalString,
@@ -248,9 +252,10 @@ export const manageWebAppZoneTool = tool(
 
 export const designWebAppAndPagesTool = tool(
   async (input, config) => {
-    const { projectId, convex } = resolveToolContext(config);
+    const { state, projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+    const userText = extractHumanConversationText(state);
 
     if (input.webAppNodeId) {
       const matchedNode = nodes.find((n) => n.id === input.webAppNodeId);
@@ -299,7 +304,18 @@ export const designWebAppAndPagesTool = tool(
           : (existingAuth?.id ?? readOptionalString(existingWebApp?.data, "authNodeId")),
       includeZoneLayouts: input.includeZoneLayouts,
       zones: input.zones?.map(toBuildWebAppZoneInput),
-      pages: input.pages,
+      pages: input.pages.map((p) => {
+        const sanitized = sanitizeWebPageLabelAndRoute({
+          label: p.label,
+          route: p.route,
+          userText,
+        });
+        return {
+          ...p,
+          label: sanitized.label,
+          route: sanitized.route || p.route,
+        };
+      }),
       existingNodes: nodes.filter((n) => n.id !== webAppId),
     });
 
@@ -486,8 +502,16 @@ export const designWebAppAndPagesTool = tool(
       pages: z
         .array(
           z.object({
-            route: z.string().describe("Route path e.g. '/', '/login', '/dashboard', '/admin'"),
-            label: z.string().describe("Human-readable page title"),
+            route: z
+              .string()
+              .describe(
+                "Navigation route path e.g. '/', '/chat', '/login', '/dashboard', '/admin'. Never append '-page' unless the user explicitly requested it (e.g. 'chat-page').",
+              ),
+            label: z
+              .string()
+              .describe(
+                "Concise page title WITHOUT the word 'Page' (e.g. 'Chat', 'Landing', 'Dashboard', 'Sign In'). Never append 'Page' unless explicitly requested.",
+              ),
             description: z.string().optional(),
             zoneId: z.string().optional(),
             accessType: z

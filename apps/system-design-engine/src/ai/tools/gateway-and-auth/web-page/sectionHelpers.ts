@@ -68,7 +68,18 @@ export function resolveTargetWebPage(
       normalizePageLookupKey(n.data?.label) === lookupKey ||
       normalizePageLookupKey(n.data?.route) === lookupKey,
   );
-  return bySlug.length === 1 ? bySlug[0] : undefined;
+  if (bySlug.length === 1) return bySlug[0];
+
+  if (lookupKey.endsWith("page") && lookupKey.length > 4) {
+    const strippedKey = lookupKey.slice(0, -4);
+    const byStrippedSlug = webPages.filter(
+      (n) =>
+        normalizePageLookupKey(n.data?.label) === strippedKey ||
+        normalizePageLookupKey(n.data?.route) === strippedKey,
+    );
+    if (byStrippedSlug.length === 1) return byStrippedSlug[0];
+  }
+  return undefined;
 }
 
 /**

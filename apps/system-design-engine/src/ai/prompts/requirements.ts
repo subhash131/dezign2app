@@ -7,11 +7,11 @@ Keep "functional" focused on user-facing pages/screens, external clients, and in
 - Page format (REQUIRED \`Page\` keyword inside brackets — NEVER write \`[ /route | ... ]\` without \`Page\`):
   "[Page /route | Page Name | public OR one or more '+'-joined gates: private + role-gated: role1, role2 + org-gated: owner, member + payment-gated: pro] Should be able to <what users do on this page>"
   Examples:
-  - "[Page / | Landing Page | public] Should be able to view the product overview and primary CTA"
+  - "[Page / | Landing | public] Should be able to view the product overview and primary CTA"
   - "[Page /login | Sign In | public] Should be able to sign in with email/password or OAuth"
   - "[Page /dashboard | Dashboard | private] Should be able to view key metrics and manage workspace items"
   - "[Page /admin | Admin Console | role-gated: admin] Should be able to manage users and audit logs"
-  Create ONE separate entry per distinct page/feature — NEVER group multiple routes inside \`/app\` or \`Core App\`.
+  Create ONE separate entry per distinct page/feature — NEVER group multiple routes inside \`/app\` or \`Core App\`, and NEVER include the word "Page" or "-page" in page names or routes (e.g. use \`/chat | Chat\`, not \`/chat-page | Chat Page\`) unless the user explicitly requested it (e.g. \`"chat-page"\`).
 - External client format (CLI, SDK, desktop, browser extension, IoT, etc.): "[Client cli|sdk|desktop|extension|iot|other | Client Name] <capability>"
 - Webhook consumer format (inbound events from Stripe, GitHub, Slack, etc.): "[Webhook stripe|github|slack|sendgrid|twilio|shopify|linear|custom | Consumer Name] event1, event2"
 Put scale, user count, latency, concurrency, realtime targets, and security/auth configuration into "nonFunctional" using these canonical labels where applicable so the Specs UI controls stay in sync:
