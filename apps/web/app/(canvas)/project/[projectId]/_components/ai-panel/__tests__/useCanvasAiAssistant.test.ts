@@ -573,6 +573,49 @@ describe("requirementsUtils", () => {
     expect(togglePageAccessLevel(["private"], "private")).toEqual(["public"]);
   });
 
+  it("parses bracketed page entries missing the Page keyword and unwraps entries trapped under /app Core App", () => {
+    const model = parseRequirementsModel({
+      functional: [
+        "[ / | Landing Page | public ] Should be able to display a hero overview",
+        "[ /not-found | Not Found Page | public ] Should be able to display a 404 fallback page",
+        "[Page /app | Core App | private] [ /login | Sign In Page | public ] Should be able to display a sign-in form",
+        "[Page /app | Core App | private] [ /dashboard | Dashboard | private ] Should be able to view KPIs",
+        "[ /chat/[id] | Chat Thread | private ] Should be able to stream replies",
+        "[Page /app | Core App | private] Legacy app behavior",
+      ],
+      nonFunctional: ["Protected / Hybrid"],
+    });
+
+    expect(model.pages.map((p) => p.route)).toEqual([
+      "/",
+      "/not-found",
+      "/login",
+      "/dashboard",
+      "/chat/[id]",
+      "/app",
+    ]);
+    expect(model.pages[0]?.name).toBe("Landing Page");
+    expect(model.pages[0]?.access).toEqual(["public"]);
+    expect(model.pages[0]?.features).toEqual(["Should be able to display a hero overview"]);
+    expect(model.pages[2]?.name).toBe("Sign In Page");
+    expect(model.pages[2]?.access).toEqual(["public"]);
+    expect(model.pages[3]?.name).toBe("Dashboard");
+    expect(model.pages[3]?.access).toEqual(["private"]);
+    expect(model.pages[4]?.name).toBe("Chat Thread");
+    expect(model.pages[4]?.access).toEqual(["private"]);
+    expect(model.pages[5]?.features).toEqual(["Legacy app behavior"]);
+
+    const serialized = serializeRequirementsModel(model);
+    expect(serialized.functional).toEqual([
+      "[Page / | Landing Page | public] Should be able to display a hero overview",
+      "[Page /not-found | Not Found Page | public] Should be able to display a 404 fallback page",
+      "[Page /login | Sign In Page | public] Should be able to display a sign-in form",
+      "[Page /dashboard | Dashboard | private] Should be able to view KPIs",
+      "[Page /chat/[id] | Chat Thread | private] Should be able to stream replies",
+      "[Page /app | Core App | private] Legacy app behavior",
+    ]);
+  });
+
   it("extracts page specs including roles, org roles, and plans from GraphView webPage nodes", () => {
     const nodes: BackendNode[] = [
       {

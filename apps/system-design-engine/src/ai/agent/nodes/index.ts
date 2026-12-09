@@ -18,13 +18,15 @@ export { createChatNode } from "./chat";
 export { createIntentIdentifierNode } from "./intent";
 export { createPlanNodes } from "./plan";
 export { createReflectNode } from "./reflect";
-export { createRequirementsNodes } from "./requirements";
+export {
+  canonicalizeRequirementsPayload,
+  createRequirementsNodes,
+} from "./requirements";
 export { createToolExecutorNode } from "./tools";
 export { createVerifyNode, MAX_VERIFY_RETRIES } from "./verify";
 
 export const STREAMING_TEXT_NODES = new Set([
   "chatAgent",
-  "requirementsAgent",
   "planAgent",
   "schemaBuilder",
   "frontendAuthBuilder",

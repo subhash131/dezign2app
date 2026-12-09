@@ -72,6 +72,9 @@ const EXISTING_CANVAS_COMPONENT_BUILD_RE = new RegExp(
   "i",
 );
 
+const AI_AGENT_SYSTEM_REQUEST_RE =
+  /\b(?:help\s+(?:me|us)\s+)?(?:add|create|make|spin\s*up|set\s*up|build|implement|scaffold|design)\s+(?:a\s+|an\s+|new\s+|simple\s+|my\s+|our\s+){0,3}(?:ai\s+agent|langgraph\s+(?:agent|workflow))s?\b/i;
+
 const DIRECT_PAGE_TO_ENDPOINT_EDIT_RE =
   /\b(invoke|call|trigger|hook\s*up|connect|wire|link|bind|attach|remove|delete|drop|rename|disconnect|unwire)\b[\s\S]{0,80}\b(web\s*page|webpage|page|layout|endpoint|service|action)\b/i;
 
@@ -127,6 +130,9 @@ export function isDirectCanvasComponentEditRequest(
 ): boolean {
   const trimmed = userText.trim();
   if (!trimmed || PLAN_OR_REQUIREMENTS_TERM_RE.test(trimmed)) return false;
+  if (!hasExistingCanvas && AI_AGENT_SYSTEM_REQUEST_RE.test(trimmed)) {
+    return false;
+  }
   return (
     DIRECT_CANVAS_COMPONENT_EDIT_RE.test(trimmed) ||
     (hasExistingCanvas && EXISTING_CANVAS_COMPONENT_BUILD_RE.test(trimmed)) ||
@@ -449,14 +455,16 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     } else if (
       existing.status === "confirmed" &&
       !hasDummyOrEmptySpecs &&
-      plan.status === "none" &&
+      (plan.status === "none" || (isCanvasEmpty && plan.status === "proposed")) &&
+      !isActiveDesignSpecDiscussion &&
       !isDesignPlanFromConfirmedReq &&
       !isUiDesignTrigger &&
       !isConfirmAndGenerateTrigger &&
       !isConfirmedCardSubmission &&
       !isConfirmedDesignSpecSubmission &&
       !isStageExecutionCommand &&
-      intent === "CREATE_SYSTEM" &&
+      !isDirectComponentEdit &&
+      (intent === "CREATE_SYSTEM" || (isCanvasEmpty && intent === "EDIT_SYSTEM")) &&
       !affectsRequirements
     ) {
       const isQuestionLike =
@@ -491,6 +499,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
       !isStageExecutionCommand &&
       !isActiveStageExecution &&
       existing.status === "confirmed" &&
+      (!isCanvasEmpty || plan.status === "edges_built") &&
       (plan.status === "none" ||
         plan.status === "proposed" ||
         plan.status === "edges_built");

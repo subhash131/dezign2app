@@ -658,6 +658,61 @@ export function createTieredModels(override?: LlmRuntimeOverride): TieredChatMod
   };
 }
 
+export interface ParsedLlmRequestConfig {
+  connectionId?: string;
+  override?: LlmRuntimeOverride;
+}
+
+/**
+ * Parses an incoming request's `llmConfig` payload into an optional saved
+ * connection ID and runtime LLM override fields.
+ */
+export function parseLlmRequestConfig(raw: unknown): ParsedLlmRequestConfig {
+  if (!raw || typeof raw !== "object") return {};
+  const obj = raw as Record<string, unknown>;
+  const connectionId =
+    typeof obj.connectionId === "string" ? obj.connectionId.trim() : undefined;
+  const provider =
+    typeof obj.provider === "string" ? obj.provider.trim() : undefined;
+  const baseURL =
+    typeof obj.baseURL === "string" ? obj.baseURL.trim() : undefined;
+  const model = typeof obj.model === "string" ? obj.model.trim() : undefined;
+  const fastModel =
+    typeof obj.fastModel === "string" ? obj.fastModel.trim() : undefined;
+  const apiKey = typeof obj.apiKey === "string" ? obj.apiKey.trim() : undefined;
+  const streamUsage =
+    typeof obj.streamUsage === "boolean" ? obj.streamUsage : undefined;
+  const thinkingEnabled =
+    typeof obj.thinkingEnabled === "boolean" ? obj.thinkingEnabled : undefined;
+
+  const hasOverrideFields = Boolean(
+    provider ||
+      baseURL ||
+      model ||
+      fastModel ||
+      apiKey ||
+      streamUsage !== undefined ||
+      thinkingEnabled !== undefined,
+  );
+
+  return {
+    ...(connectionId ? { connectionId } : {}),
+    ...(hasOverrideFields
+      ? {
+          override: {
+            ...(provider ? { provider } : {}),
+            ...(baseURL ? { baseURL } : {}),
+            ...(model ? { model } : {}),
+            ...(fastModel ? { fastModel } : {}),
+            ...(apiKey ? { apiKey } : {}),
+            ...(streamUsage !== undefined ? { streamUsage } : {}),
+            ...(thinkingEnabled !== undefined ? { thinkingEnabled } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
 export interface DiscoveredModelItem {
   id: string;
   label?: string;

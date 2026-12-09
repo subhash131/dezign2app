@@ -33,21 +33,26 @@ export function buildIntentIdentifierPrompt(params: {
     canvasStateContext,
     referencedEntities,
   } = params;
-  const liveCanvasSummary = hasLiveCanvasState(canvasStateContext)
+  const isCanvasEmpty = !hasLiveCanvasState(canvasStateContext);
+  const liveCanvasSummary = !isCanvasEmpty
     ? canvasStateContext!.trim().slice(0, 800)
     : "Canvas is empty.";
   const referencedBlock = formatReferencedEntitiesBlock(referencedEntities);
+
+  const existingCanvasComponentRule = isCanvasEmpty
+    ? `- Note: The canvas is currently EMPTY. If the user asks to build an app or AI Agent (e.g. "help me build an AI Agent"), set "intent": "CREATE_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable". Only set "intent": "EDIT_SYSTEM", "affectsRequirements": false when they explicitly ask to add a single concrete infrastructure node (e.g. "add a simple server").`
+    : `- If the user asks to directly build, add, edit, fix, resolve, map, remove, or connect specific components/features/errors on the existing canvas (e.g. "build a simple ai agent", "add a simple server", "add an endpoint", "can you fix it?", "fix the mapping"), or is replying to an assistant clarification question (e.g. "public", "private", access control), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".`;
 
   const gateContext =
     existing.status === "confirmed" && plan.status === "none"
       ? `Requirements are already confirmed, and no architecture design plan exists yet.
 Do NOT automatically return CREATE_SYSTEM unless the user EXPLICITLY asks to generate, propose, create, or move to the architecture design plan / design specification from the confirmed specs.
 - If the user says something is missing in req/specs/requirements, or asks to add, update, change, or include an app-level feature/page/capability in requirements or specs, set "intent": "EDIT_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable".
-- If the user asks to directly build, add, edit, fix, resolve, map, remove, or connect specific components/features/errors on an existing canvas (e.g. "build a simple ai agent", "add a simple server", "add an endpoint", "can you fix it?", "fix the mapping"), or is replying to an assistant clarification question (e.g. "public", "private", access control), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
+${existingCanvasComponentRule}
 - If the user is asking a question, discussing tradeoffs, or asking for an explanation (not requesting a Design Spec or canvas edit), set "intent": "CHAT", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
 - ONLY set "intent": "CREATE_SYSTEM", "affectsRequirements": false when the user explicitly requests generating/proposing the architecture design plan or starting a full-system design spec.`
       : !hasPriorAssistantTurns
-        ? `This is the FIRST message in a brand-new chat (the assistant has not asked discovery questions or proposed a plan in this chat yet). If the user is asking to design or build an app/system (e.g. "help me build a simple chat app"), set "intent": "CREATE_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable". If they are asking to directly add/modify/remove/connect a specific canvas component (e.g. a server/service, endpoint, table, cache, or edge), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".`
+        ? `This is the FIRST message in a brand-new chat (the assistant has not asked discovery questions or proposed a plan in this chat yet). If the user is asking to design or build an app, system, or AI agent from scratch on an empty canvas (e.g. "help me build a simple chat app", "help me build an AI Agent"), set "intent": "CREATE_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable". ${isCanvasEmpty ? 'Only if they ask to add a single concrete infrastructure node (e.g. "add a simple server"), set "intent": "EDIT_SYSTEM", "affectsRequirements": false.' : 'If they are asking to directly add/modify/remove/connect a specific canvas component (e.g. a server/service, endpoint, table, cache, or edge), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".'}`
         : existing.status !== "confirmed"
           ? `The assistant is currently gathering or refining requirements in Discovery. The UI already provides a "Confirm & Generate Design" button, so users will chat to discuss or edit requirements before confirming.
 Set "readyForRequirementsSync": true ONLY if the user explicitly confirms the specs or asks to proceed/use defaults (e.g. "confirm requirements", "looks good, proceed to design", "use defaults", "skip questions").

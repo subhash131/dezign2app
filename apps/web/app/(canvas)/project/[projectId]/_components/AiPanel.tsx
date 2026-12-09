@@ -272,6 +272,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
           />
         ) : planModeEnabled && activeTab === "requirements" ? (
           <AiPanelRequirementsView
+            projectId={projectId}
             requirements={requirements}
             activePhase={activePhase}
             priorPhases={priorPhases}
@@ -280,8 +281,6 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             isSaving={isSavingSpecs}
             isLoadingChat={isLoading}
             onSaveRequirements={saveRequirements}
-            onAskAiForRequirements={handleTriggerInBuildChat}
-            onConfirmAndGenerateDesign={handleTriggerInBuildChat}
           />
         ) : planModeEnabled && activeTab === "design" ? (
           <AiPanelDesignView
