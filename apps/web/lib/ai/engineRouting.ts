@@ -74,6 +74,83 @@ export async function resolveCanvasAiRequestTarget(params: {
   throw new Error(DESKTOP_REQUIRED_MESSAGE);
 }
 
+export interface DraftRequirementsResult {
+  functional: string[];
+  nonFunctional: string[];
+  assumptions: string[];
+}
+
+export async function draftRequirementsWithRouting(params: {
+  projectId?: string;
+  phase?: number;
+  instruction: string;
+  existing: {
+    functional: string[];
+    nonFunctional: string[];
+    assumptions: string[];
+  };
+  priorPhasesContext?: string;
+  canvasStateContext?: string;
+  targetBaseUrl?: string;
+  llmConfig?: unknown;
+  token?: string;
+}): Promise<DraftRequirementsResult> {
+  const needsLocalAccess = isLocalEndpointUrl(params.targetBaseUrl);
+  const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+
+  let fetchUrl = `${window.location.origin}/api/requirements-draft`;
+  let isDirectSidecar = false;
+
+  if (needsLocalAccess) {
+    if (isElectronEngineAvailable()) {
+      const { url } = await window.electronAPI!.engine!.ensureRunning(convexUrl);
+      fetchUrl = `${url}/requirements/draft`;
+      isDirectSidecar = true;
+    } else if (!isLocalWebOrigin()) {
+      throw new Error(DESKTOP_REQUIRED_MESSAGE);
+    }
+  }
+
+  const res = await fetch(fetchUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(isDirectSidecar && params.token
+        ? { Authorization: `Bearer ${params.token}` }
+        : {}),
+    },
+    body: JSON.stringify({
+      projectId: params.projectId,
+      phase: params.phase,
+      instruction: params.instruction,
+      existing: params.existing,
+      ...(params.priorPhasesContext
+        ? { priorPhasesContext: params.priorPhasesContext }
+        : {}),
+      ...(params.canvasStateContext
+        ? { canvasStateContext: params.canvasStateContext }
+        : {}),
+      ...(isDirectSidecar && convexUrl ? { convexUrl } : {}),
+      ...(params.token ? { token: params.token } : {}),
+      ...(params.llmConfig ? { llmConfig: params.llmConfig } : {}),
+    }),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    requirements?: DraftRequirementsResult;
+    error?: string;
+  };
+
+  if (!res.ok || !data.ok || !data.requirements) {
+    throw new Error(
+      data.error || `Failed to draft specifications (HTTP ${res.status})`,
+    );
+  }
+
+  return data.requirements;
+}
+
 export async function discoverModelsWithRouting(params: {
   connectionId?: string;
   provider?: string;

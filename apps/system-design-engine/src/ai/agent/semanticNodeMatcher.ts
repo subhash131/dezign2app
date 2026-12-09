@@ -84,10 +84,14 @@ Rules:
     .join("\n");
 
   try {
-    const res = await invokeTextOnlyLLM(llm, [
-      new SystemMessage(systemPrompt),
-      new HumanMessage(userPayload),
-    ]);
+    const res = await invokeTextOnlyLLM(
+      llm,
+      [new SystemMessage(systemPrompt), new HumanMessage(userPayload)],
+      {
+        tags: ["internal_silent"],
+        metadata: { internalSilent: true },
+      },
+    );
     const raw =
       typeof res.content === "string"
         ? res.content
@@ -103,12 +107,21 @@ Rules:
         ? parsed.matchedCandidateId
         : null;
 
-    const intent =
+    const hasExplicitUpdateSignal =
+      Boolean(params.prevAiText?.trim()) ||
+      /\b(?:update|modify|edit|reuse|extend|configure|change|patch|fix|rename|delete|remove)\b/i.test(
+        params.latestText,
+      );
+    const rawIntent =
       parsed.intent === "update_existing" ||
       parsed.intent === "create_new" ||
       parsed.intent === "unresolved"
         ? parsed.intent
         : "unresolved";
+    const intent =
+      rawIntent === "update_existing" && !hasExplicitUpdateSignal
+        ? "unresolved"
+        : rawIntent;
 
     const rawPercent =
       typeof parsed.similarityPercent === "number" &&

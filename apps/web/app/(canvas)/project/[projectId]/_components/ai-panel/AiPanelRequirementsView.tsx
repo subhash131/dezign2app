@@ -6,7 +6,6 @@ import {
   Plus,
   Trash2,
   Sparkles,
-  ArrowRight,
   Loader2,
   ChevronDown,
   ChevronRight,
@@ -24,12 +23,18 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@workspace/ui/components/popover";
+import { toast } from "sonner";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
+import { authClient } from "@/lib/auth-client";
+import { draftRequirementsWithRouting } from "@/lib/ai/engineRouting";
+import { useAiModelStore } from "@/lib/stores/aiModelStore";
 import { AiModelSelector, AiThinkingToggle } from "./AiModelSelector";
+import { serializeBackendCanvasForAI } from "./serializeCanvasForAI";
 import {
   ProjectPhaseSummary,
   ProjectRequirementsData,
   ProjectRequirementsStatus,
+  SerializedNodeData,
 } from "./types";
 import {
   ACCESS_MODEL_CHIPS,
@@ -57,6 +62,7 @@ import {
 } from "./requirementsUtils";
 
 interface AiPanelRequirementsViewProps {
+  projectId?: string;
   requirements: ProjectRequirementsData;
   activePhase?: number;
   priorPhases?: ProjectPhaseSummary[];
@@ -70,8 +76,8 @@ interface AiPanelRequirementsViewProps {
     assumptions: string[];
     status: ProjectRequirementsStatus;
   }) => Promise<boolean>;
-  onAskAiForRequirements: (goalText: string) => void;
-  onConfirmAndGenerateDesign: (confirmedSummary: string) => void;
+  onAskAiForRequirements?: (goalText: string) => void;
+  onConfirmAndGenerateDesign?: (confirmedSummary: string) => void;
 }
 
 function getPrimaryAccessStyle(levels: readonly PageAccessLevel[]): string {
@@ -854,6 +860,7 @@ function ScaleListEditor({
 }
 
 export function AiPanelRequirementsView({
+  projectId,
   requirements,
   activePhase = 1,
   priorPhases = [],
@@ -862,8 +869,6 @@ export function AiPanelRequirementsView({
   isSaving,
   isLoadingChat,
   onSaveRequirements,
-  onAskAiForRequirements,
-  onConfirmAndGenerateDesign,
 }: AiPanelRequirementsViewProps) {
   const initialModel = useMemo(
     () => parseRequirementsModel(requirements),
@@ -879,6 +884,7 @@ export function AiPanelRequirementsView({
   const [showPriorPhases, setShowPriorPhases] = useState(false);
 
   const [goalBrief, setGoalBrief] = useState("");
+  const [isDraftingWithAi, setIsDraftingWithAi] = useState(false);
   const [newRoute, setNewRoute] = useState("");
   const [newPageName, setNewPageName] = useState("");
   const [newPageAccess, setNewPageAccess] = useState<PageAccessLevel[]>(["public"]);
@@ -1080,7 +1086,8 @@ export function AiPanelRequirementsView({
 
   const hasAnySpec =
     serializedDraft.functional.length > 0 ||
-    serializedDraft.nonFunctional.length > 0;
+    serializedDraft.nonFunctional.length > 0 ||
+    requirements.assumptions.length > 0;
 
   const withAccessChipsForPolicies = (
     currentNfr: string[],
@@ -1265,48 +1272,160 @@ export function AiPanelRequirementsView({
     applyDraftUpdate(pages, clients, webhooks, nextNfr, true);
   };
 
-  const handleConfirm = async () => {
-    if (!hasAnySpec) return;
+  const handleDraftOrEditWithAi = async () => {
+    const instruction = goalBrief.trim();
+    if (!instruction || isDraftingWithAi || isLoadingChat) return;
+
+    setIsDraftingWithAi(true);
+    try {
+      const currentSerialized = serializeRequirementsModel(
+        { pages, clients, webhooks, nonFunctional },
+        requirements.assumptions,
+      );
+
+      let token: string | undefined;
+      try {
+        const tokenRes = await authClient.convex.token({
+          fetchOptions: { throw: false },
+        });
+        token = tokenRes?.data?.token || undefined;
+      } catch {
+        // Server route falls back to cookie-based auth
+      }
+
+      const modelState = useAiModelStore.getState();
+      const llmConfig = modelState.getActiveLlmConfig();
+      const activeSelection = modelState.activeSelection;
+      const activeConnection =
+        activeSelection.mode === "connection"
+          ? modelState.connections.find(
+              (c) => c._id === activeSelection.connectionId,
+            )
+          : undefined;
+
+      const priorPhasesContext =
+        activePhase > 1 && priorPhases.length > 0
+          ? priorPhases
+              .map(
+                (p) =>
+                  `Phase ${p.phase}${p.phaseLabel ? ` (${p.phaseLabel})` : ""}: ${
+                    [...p.functional, ...p.nonFunctional].join("; ") ||
+                    "baseline built"
+                  }`,
+              )
+              .join("\n")
+          : undefined;
+
+      const canvasStateContext =
+        nodes.length > 0
+          ? serializeBackendCanvasForAI(
+              [...nodes] as unknown as Array<{
+                id: string;
+                type: string;
+                data?: SerializedNodeData;
+              }>,
+              [...edges] as unknown as Parameters<typeof serializeBackendCanvasForAI>[1],
+            )
+          : undefined;
+
+      const drafted = await draftRequirementsWithRouting({
+        projectId,
+        phase: activePhase,
+        instruction,
+        existing: currentSerialized,
+        priorPhasesContext,
+        canvasStateContext,
+        targetBaseUrl: activeConnection?.baseURL,
+        llmConfig,
+        token,
+      });
+
+      const parsed = parseRequirementsModel(drafted);
+      const nextSerialized = serializeRequirementsModel(
+        parsed,
+        drafted.assumptions,
+      );
+      const isEmpty =
+        nextSerialized.functional.length === 0 &&
+        nextSerialized.nonFunctional.length === 0;
+      const targetStatus: ProjectRequirementsStatus = isEmpty
+        ? "pending"
+        : requirements.status;
+
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      pendingFlushRef.current = null;
+
+      setPages(parsed.pages);
+      setClients(parsed.clients);
+      setWebhooks(parsed.webhooks);
+      setNonFunctional(parsed.nonFunctional);
+
+      const nextKey = JSON.stringify({
+        phase: activePhase,
+        functional: nextSerialized.functional,
+        nonFunctional: nextSerialized.nonFunctional,
+      });
+      lastSubmittedKeyRef.current = nextKey;
+
+      const saved = await onSaveRequirements({
+        ...nextSerialized,
+        status: targetStatus,
+      });
+      if (saved) {
+        setGoalBrief("");
+        toast.success(
+          hasAnySpec
+            ? `Updated ${parsed.pages.length} ${parsed.pages.length === 1 ? "page" : "pages"} in specs`
+            : `Drafted ${parsed.pages.length} ${parsed.pages.length === 1 ? "page" : "pages"} in specs`,
+        );
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to update specs with AI";
+      toast.error(msg);
+    } finally {
+      setIsDraftingWithAi(false);
+    }
+  };
+
+  const handleErase = async () => {
+    if (!hasAnySpec || isSaving || isLoadingChat || isDraftingWithAi) return;
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
     pendingFlushRef.current = null;
-    const confirmKey = JSON.stringify({
+    lastSubmittedKeyRef.current = JSON.stringify({
       phase: activePhase,
-      functional: serializedDraft.functional,
-      nonFunctional: serializedDraft.nonFunctional,
+      functional: [],
+      nonFunctional: [],
     });
-    lastSubmittedKeyRef.current = confirmKey;
+
+    setPages([]);
+    setClients([]);
+    setWebhooks([]);
+    setNonFunctional([]);
+    setGoalBrief("");
+    setNewRoute("");
+    setNewPageName("");
+    setNewPageAccess(["public"]);
+    setNewPageRoleTargets([]);
+    setNewPageOrgRoleTargets([]);
+    setNewPagePlanTargets([]);
+    setNewClientName("");
+    setNewWebhookName("");
 
     const ok = await onSaveRequirements({
-      ...serializedDraft,
-      status: "confirmed",
+      functional: [],
+      nonFunctional: [],
+      assumptions: [],
+      status: "pending",
     });
     if (ok) {
-      const priorSummaryLines =
-        activePhase > 1 && priorPhases.length > 0
-          ? priorPhases
-            .map(
-              (p) =>
-                `Phase ${p.phase}${p.phaseLabel ? ` (${p.phaseLabel})` : ""}: ${[...p.functional, ...p.nonFunctional].join("; ") || "baseline built"
-                }`,
-            )
-            .join("\n- ")
-          : "";
-      const promptLines = [
-        activePhase > 1
-          ? `Phase ${activePhase} requirements are confirmed. Propose the incremental system architecture design updates in 2. Design on top of the existing canvas & prior phases (add/update Databases & Schemas, Auth/Organizations & Billing, WebPages/Sections, Services, Caching, Storage, Brokers, AI Agents).`
-          : "Requirements are confirmed. Propose the complete system architecture design in 2. Design (Databases & Schemas, Auth/Organizations & Billing, WebApp & WebPages, Backend Services, Caching, Storage, Brokers, AI Agents) scaled to the Non-Functional scale targets.",
-        priorSummaryLines ? `Earlier Phases Baseline:\n- ${priorSummaryLines}` : "",
-        serializedDraft.functional.length > 0
-          ? `Phase ${activePhase} Functionalities (Pages, External Clients & Webhooks):\n- ${serializedDraft.functional.join("\n- ")}`
-          : "",
-        serializedDraft.nonFunctional.length > 0
-          ? `Phase ${activePhase} Scale & Access Model Requirements:\n- ${serializedDraft.nonFunctional.join("\n- ")}`
-          : "",
-      ].filter(Boolean);
-      onConfirmAndGenerateDesign(promptLines.join("\n\n"));
+      toast.success("Cleared requirements");
     }
   };
 
@@ -1827,17 +1946,17 @@ export function AiPanelRequirementsView({
         </div>
       </div>
 
-      {/* Footer Actions (AI Draft Bar + Generate Design) */}
+      {/* Footer Actions (AI Draft / Edit Bar + Generate Design) */}
       <div className="p-2.5 border-t border-sidebar-border bg-sidebar shrink-0 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[10px] font-medium text-muted-foreground">
             Model
           </span>
           <div className="flex items-center gap-1.5 min-w-0">
-            <AiThinkingToggle compact disabled={isLoadingChat} />
+            <AiThinkingToggle compact disabled={isLoadingChat || isDraftingWithAi} />
             <AiModelSelector
               compact
-              disabled={isLoadingChat}
+              disabled={isLoadingChat || isDraftingWithAi}
               side="top"
               align="end"
             />
@@ -1849,48 +1968,67 @@ export function AiPanelRequirementsView({
             value={goalBrief}
             onChange={(e) => setGoalBrief(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && goalBrief.trim() && !isLoadingChat) {
+              if (
+                e.key === "Enter" &&
+                goalBrief.trim() &&
+                !isLoadingChat &&
+                !isDraftingWithAi
+              ) {
                 e.preventDefault();
-                persistDraftNow(pages, clients, webhooks, nonFunctional);
-                onAskAiForRequirements(goalBrief.trim());
-                setGoalBrief("");
+                void handleDraftOrEditWithAi();
               }
             }}
-            placeholder="Describe your app idea to auto-draft with AI..."
-            disabled={isLoadingChat}
+            placeholder={
+              hasAnySpec
+                ? "Edit specs with AI (e.g. add /pricing, Google auth)..."
+                : "Describe your app idea to auto-draft with AI..."
+            }
+            disabled={isLoadingChat || isDraftingWithAi}
             className="flex-1 min-w-0 text-[11px] bg-sidebar-accent/60 border border-sidebar-border rounded-md px-2.5 py-1.5 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
           />
           <Button
             type="button"
             size="sm"
             variant="outline"
-            disabled={!goalBrief.trim() || isLoadingChat}
-            onClick={() => {
-              persistDraftNow(pages, clients, webhooks, nonFunctional);
-              onAskAiForRequirements(goalBrief.trim());
-              setGoalBrief("");
-            }}
+            disabled={!goalBrief.trim() || isLoadingChat || isDraftingWithAi}
+            onClick={() => void handleDraftOrEditWithAi()}
             className="h-7 px-2.5 text-[11px] border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1 shrink-0"
-            title="Start AI Requirements Q&A"
+            title={
+              hasAnySpec
+                ? "Edit specifications in-place with AI"
+                : "Auto-draft specifications in-place with AI"
+            }
           >
-            <Sparkles className="w-3 h-3 text-primary" />
-            Draft
+            {isDraftingWithAi ? (
+              <Loader2 className="w-3 h-3 animate-spin text-primary" />
+            ) : (
+              <Sparkles className="w-3 h-3 text-primary" />
+            )}
+            {isDraftingWithAi
+              ? hasAnySpec
+                ? "Editing"
+                : "Drafting"
+              : hasAnySpec
+                ? "Edit with AI"
+                : "Draft"}
           </Button>
         </div>
 
         <Button
           type="button"
           size="sm"
-          disabled={!hasAnySpec || isLoadingChat}
-          onClick={handleConfirm}
-          className="w-full h-7 text-[11px] bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5"
+          variant="outline"
+          disabled={!hasAnySpec || isSaving || isLoadingChat || isDraftingWithAi}
+          onClick={handleErase}
+          className="w-full h-7 text-[11px] border-destructive/40 bg-destructive/10 hover:bg-destructive/20 text-destructive gap-1.5"
+          title="Erase all requirements in this phase"
         >
           {isSaving ? (
             <Loader2 className="w-3 h-3 animate-spin" />
           ) : (
-            <ArrowRight className="w-3 h-3" />
+            <Trash2 className="w-3 h-3" />
           )}
-          Confirm &amp; Generate Design
+          Erase
         </Button>
       </div>
     </div>
