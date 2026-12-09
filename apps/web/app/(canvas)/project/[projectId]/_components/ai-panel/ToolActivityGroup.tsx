@@ -23,6 +23,40 @@ import {
   XCircle,
 } from "lucide-react";
 import { ToolActivityItem, ToolCategory } from "./aiMessageUtils";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+
+function parseWiringEndpoints(item: ToolActivityItem): {
+  src: string;
+  tgt: string;
+  srcHandle: string;
+  tgtHandle: string;
+} | null {
+  if (item.name !== "connect_graph_nodes" && item.name !== "addEdge") {
+    return null;
+  }
+  const args = item.args as Record<string, unknown> | undefined;
+  if (args) {
+    const src = String(args.sourceNodeId || args.source || "").trim();
+    const tgt = String(args.targetNodeId || args.target || "").trim();
+    if (src && tgt) {
+      return {
+        src,
+        tgt,
+        srcHandle: String(args.sourceHandle || "").trim(),
+        tgtHandle: String(args.targetHandle || "").trim(),
+      };
+    }
+  }
+  const match = item.summary.match(/^(?:Wiring|Connecting)\s+(.+?)\s*(?:->|→)\s*(.+)$/);
+  if (!match?.[1] || !match?.[2]) return null;
+  const leftParts = match[1].split(" : ").map((s) => s.trim());
+  const rightParts = match[2].split(" : ").map((s) => s.trim());
+  const src = leftParts[0] || "";
+  const srcHandle = leftParts[1] || "";
+  const tgtHandle = rightParts.length > 1 ? rightParts[0] || "" : "";
+  const tgt = rightParts.length > 1 ? rightParts[1] || "" : rightParts[0] || "";
+  return src && tgt ? { src, tgt, srcHandle, tgtHandle } : null;
+}
 
 export function ToolCategoryIcon({ category }: { category: ToolCategory }) {
   switch (category) {
@@ -81,6 +115,9 @@ export function ToolActivityGroup({
     () => new Set(),
   );
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const setHighlightedNodeId = useBackendCanvasStore((s) => s.setHighlightedNodeId);
+  const setHighlightedHandle = useBackendCanvasStore((s) => s.setHighlightedHandle);
+  const focusNodeOnCanvas = useBackendCanvasStore((s) => s.focusNodeOnCanvas);
 
   useEffect(() => {
     setExpanded(Boolean(isStreaming) || hasFailures);
@@ -144,11 +181,10 @@ export function ToolActivityGroup({
 
   return (
     <div
-      className={`my-1.5 rounded-lg border overflow-hidden ${
-        !isStreaming && failedItems.length > 0 && appliedItems.length === 0
-          ? "border-destructive/40 bg-destructive/5"
-          : "border-sidebar-border/80 bg-sidebar/70"
-      }`}
+      className={`my-1.5 rounded-lg border overflow-hidden ${!isStreaming && failedItems.length > 0 && appliedItems.length === 0
+        ? "border-destructive/40 bg-destructive/5"
+        : "border-sidebar-border/80 bg-sidebar/70"
+        }`}
     >
       <button
         type="button"
@@ -171,9 +207,8 @@ export function ToolActivityGroup({
 
       {expanded && (
         <div
-          className={`border-t border-sidebar-border/60 px-2.5 py-1.5 space-y-1.5 overflow-y-auto bg-sidebar/40 ${
-            expandedBodyIndexes.size > 0 ? "max-h-80" : "max-h-44"
-          }`}
+          className={`border-t border-sidebar-border/60 px-2.5 py-1.5 space-y-1.5 overflow-y-auto bg-sidebar/40 ${expandedBodyIndexes.size > 0 ? "max-h-80" : "max-h-44"
+            }`}
         >
           {items.map((item, idx) => {
             const isItemError =
@@ -202,15 +237,84 @@ export function ToolActivityGroup({
                     ) : (
                       <ToolCategoryIcon category={item.category} />
                     )}
-                    <span
-                      className={`truncate ${
-                        isItemError
-                          ? "text-destructive"
-                          : "text-sidebar-foreground/90"
-                      }`}
-                    >
-                      {item.summary}
-                    </span>
+                    {(() => {
+                      const wiring = parseWiringEndpoints(item);
+                      if (wiring) {
+                        const { src, tgt, srcHandle, tgtHandle } = wiring;
+                        return (
+                          <span
+                            className={`flex items-center gap-1 flex-wrap min-w-0 font-mono text-[10px] ${isItemError
+                              ? "text-destructive"
+                              : "text-sidebar-foreground/90"
+                              }`}
+                          >
+                            <button
+                              type="button"
+                              onMouseEnter={() => setHighlightedNodeId(src)}
+                              onMouseLeave={() => setHighlightedNodeId(null)}
+                              onClick={() => focusNodeOnCanvas(src)}
+                              title={`Highlight & locate ${src}`}
+                              className="hover:text-primary hover:underline cursor-pointer truncate max-w-[140px] transition-colors"
+                            >
+                              {src}
+                            </button>
+                            {srcHandle && (
+                              <>
+                                <span className="text-muted-foreground">:</span>
+                                <span
+                                  onMouseEnter={() =>
+                                    setHighlightedHandle({ nodeId: src, handleId: srcHandle })
+                                  }
+                                  onMouseLeave={() => setHighlightedHandle(null)}
+                                  title={`Highlight handle ${srcHandle}`}
+                                  className="inline-flex items-center gap-1 px-1 py-0.5 rounded hover:bg-primary/15 hover:text-primary cursor-pointer transition-colors"
+                                >
+                                  <span className="truncate max-w-[120px]">{srcHandle}</span>
+                                  <span className="w-1.5 h-1.5 rounded-full bg-pink-400 inline-block shrink-0" />
+                                </span>
+                              </>
+                            )}
+                            <span className="text-muted-foreground">→</span>
+                            {tgtHandle && (
+                              <>
+                                <span
+                                  onMouseEnter={() =>
+                                    setHighlightedHandle({ nodeId: tgt, handleId: tgtHandle })
+                                  }
+                                  onMouseLeave={() => setHighlightedHandle(null)}
+                                  title={`Highlight handle ${tgtHandle}`}
+                                  className="inline-flex items-center gap-1 px-1 py-0.5 rounded hover:bg-primary/15 hover:text-primary cursor-pointer transition-colors"
+                                >
+                                  <span className="w-1.5 h-1.5 rounded-full bg-pink-400 inline-block shrink-0" />
+                                  <span className="truncate max-w-[120px]">{tgtHandle}</span>
+                                </span>
+                                <span className="text-muted-foreground">:</span>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onMouseEnter={() => setHighlightedNodeId(tgt)}
+                              onMouseLeave={() => setHighlightedNodeId(null)}
+                              onClick={() => focusNodeOnCanvas(tgt)}
+                              title={`Highlight & locate ${tgt}`}
+                              className="hover:text-primary hover:underline cursor-pointer truncate max-w-[140px] transition-colors"
+                            >
+                              {tgt}
+                            </button>
+                          </span>
+                        );
+                      }
+                      return (
+                        <span
+                          className={`truncate ${isItemError
+                            ? "text-destructive"
+                            : "text-sidebar-foreground/90"
+                            }`}
+                        >
+                          {item.summary}
+                        </span>
+                      );
+                    })()}
                   </div>
                   {hasBody && (
                     <button

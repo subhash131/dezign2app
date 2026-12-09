@@ -32,7 +32,10 @@ export interface NodeSlice {
     nonce: number;
   } | null;
   highlightedNodeId: string | null;
+  highlightedHandle: { nodeId: string; handleId: string } | null;
   focusNodeOnCanvas: (nodeId: string) => void;
+  setHighlightedNodeId: (nodeId: string | null) => void;
+  setHighlightedHandle: (handle: { nodeId: string; handleId: string } | null) => void;
   clearFocusNodeRequest: () => void;
   clearHighlightedNode: () => void;
   onNodesChange: (changes: NodeChange[]) => void;
@@ -69,12 +72,17 @@ export const createNodeSlice = (
   nodesPendingDeletion: [],
   focusNodeRequest: null,
   highlightedNodeId: null,
+  highlightedHandle: null,
 
   setNodesPendingDeletion: (nodes) => set({ nodesPendingDeletion: nodes }),
 
   clearFocusNodeRequest: () => set({ focusNodeRequest: null }),
 
   clearHighlightedNode: () => set({ highlightedNodeId: null }),
+
+  setHighlightedNodeId: (nodeId) => set({ highlightedNodeId: nodeId }),
+
+  setHighlightedHandle: (handle) => set({ highlightedHandle: handle }),
 
   focusNodeOnCanvas: (nodeId) => {
     const state = get();

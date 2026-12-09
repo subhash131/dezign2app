@@ -426,6 +426,8 @@ export interface ToolCallLogArgs {
   target?: string;
   sourceNodeId?: string;
   targetNodeId?: string;
+  sourceHandle?: string;
+  targetHandle?: string;
   storeName?: string;
   route?: string;
   method?: string;
@@ -592,7 +594,13 @@ export function formatToolCallLog(
     case "connect_graph_nodes": {
       const src = safeArgs.sourceNodeId || safeArgs.source || "";
       const tgt = safeArgs.targetNodeId || safeArgs.target || "";
-      if (src && tgt) return `Wiring ${src} -> ${tgt}`;
+      const srcHandle = safeArgs.sourceHandle || "";
+      const tgtHandle = safeArgs.targetHandle || "";
+      if (src && tgt) {
+        const srcPart = srcHandle ? `${src} : ${srcHandle}` : src;
+        const tgtPart = tgtHandle ? `${tgtHandle} : ${tgt}` : tgt;
+        return `Wiring ${srcPart} -> ${tgtPart}`;
+      }
       return safeArgs.intent ? `Wiring: ${safeArgs.intent.slice(0, 60)}` : "Wiring nodes";
     }
     case "delete_graph_edge":

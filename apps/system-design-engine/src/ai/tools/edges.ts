@@ -27,16 +27,24 @@ export const connectGraphNodesTool = tool(
     description:
       "Validate and wire ANY two GraphView or SchemaView nodes using `@workspace/canvas` `isValidConnection()` and automatic side-effect resolution (`actionSteps`, `sequenceOrder`, `pipelineSteps`, orphan-safe `stateObjects`, `authNodeId`, `transformer_ref` auto-bridging, `envVars`, and `brokerNodeId`).",
     schema: z.object({
-      sourceNodeId: z.string(),
-      targetNodeId: z.string(),
+      sourceNodeId: z
+        .string()
+        .describe("Source node ID (e.g. the WebApp node ID when connecting a WebApp zone to a WebPage)"),
+      targetNodeId: z
+        .string()
+        .describe("Target node ID (e.g. the WebPage node ID when connecting a WebApp zone to a WebPage)"),
       sourceHandle: z
         .string()
         .optional()
-        .describe("Exact ReactFlow source handle ID, e.g. 'auth-out', 'public-in', 'events-act_1', 'store-field-out-f_1', 'endpoint-out-ep_1', 'publishedEvents-out-ev_1', 'topics:out:t_1', 'func-out-createOrder', 'buckets:out:b_1', 'langgraph-out', 'ref-out'"),
+        .describe(
+          "Exact ReactFlow source handle ID. For WebApp -> WebPage, use the zone's `handleId` from `webApp.data.zones[].handleId` (e.g. 'protected-in', 'public-in', 'private-in'). Other examples: 'auth-out', 'events-act_1', 'store-field-out-f_1', 'endpoint-out-ep_1', 'publishedEvents-out-ev_1', 'topics:out:t_1', 'func-out-createOrder', 'buckets:out:b_1', 'langgraph-out', 'ref-out'",
+        ),
       targetHandle: z
         .string()
         .optional()
-        .describe("Exact ReactFlow target handle ID, e.g. 'auth-in', 'payments-plugin-in', 'page-in', 'section-state-in-sec_1-st_1', 'event-in-act_1', 'pageload-in-act_1', 'endpoint-in-ep_1', 'consumedEvents-in-ev_1', 'topics:in:t_1', 'store-field-in-f_1', 'page-ref-in', 'rtc-right-in-rtc_1', 'database-target', 'storage-ref-header'"),
+        .describe(
+          "Exact ReactFlow target handle ID. For WebApp zone -> WebPage, use 'page-in'. Other examples: 'auth-in', 'payments-plugin-in', 'section-state-in-sec_1-st_1', 'event-in-act_1', 'pageload-in-act_1', 'endpoint-in-ep_1', 'consumedEvents-in-ev_1', 'topics:in:t_1', 'store-field-in-f_1', 'page-ref-in', 'rtc-right-in-rtc_1', 'database-target', 'storage-ref-header'",
+        ),
       sequenceOrder: z.number().optional().describe("Optional execution order for multi-step WebPage action wires"),
     }),
   },

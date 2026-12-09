@@ -2,6 +2,7 @@ import type { ConvexHttpClient } from "convex/browser";
 import {
   buildTypesNodeData,
   generateCanvasId,
+  getWebAppZoneHandleId,
   resolveConnectionSideEffects,
   type CustomTypeItem,
   type EdgeLike,
@@ -205,6 +206,26 @@ function resolveStateStoreFieldOwnerNode(
   return undefined;
 }
 
+function resolveWebAppZoneOwnerNode(
+  candidateId: string,
+  nodes: readonly NodeLike[],
+): { nodeId: string; handleId: string } | undefined {
+  for (const node of nodes) {
+    if (node.type !== "webApp" || !Array.isArray(node.data?.zones)) continue;
+    const zones = node.data.zones as Array<{ id?: string; handleId?: string }>;
+    const matched = zones.find(
+      (z) => z?.handleId === candidateId || z?.id === candidateId,
+    );
+    if (matched) {
+      return {
+        nodeId: node.id,
+        handleId: matched.handleId || getWebAppZoneHandleId(matched.id || candidateId),
+      };
+    }
+  }
+  return undefined;
+}
+
 /**
  * Validates and persists a connection edge along with ALL declarative
  * `@workspace/canvas` side-effects (created bridge nodes, node data patches,
@@ -245,7 +266,8 @@ export async function applyConnectionWithEffects({
     const resolved =
       resolveWebPageActionOwnerNode(sourceNodeId, nodes) ??
       resolveEndpointOwnerNode(sourceNodeId, endpoints) ??
-      resolveStateStoreFieldOwnerNode(sourceNodeId, nodes);
+      resolveStateStoreFieldOwnerNode(sourceNodeId, nodes) ??
+      resolveWebAppZoneOwnerNode(sourceNodeId, nodes);
     if (resolved) {
       sourceNode = nodes.find((n) => n.id === resolved.nodeId);
       if (sourceNode) {
@@ -260,7 +282,8 @@ export async function applyConnectionWithEffects({
     const resolved =
       resolveEndpointOwnerNode(targetNodeId, endpoints) ??
       resolveWebPageActionOwnerNode(targetNodeId, nodes) ??
-      resolveStateStoreFieldOwnerNode(targetNodeId, nodes);
+      resolveStateStoreFieldOwnerNode(targetNodeId, nodes) ??
+      resolveWebAppZoneOwnerNode(targetNodeId, nodes);
     if (resolved) {
       targetNode = nodes.find((n) => n.id === resolved.nodeId);
       if (targetNode) {
@@ -277,6 +300,13 @@ export async function applyConnectionWithEffects({
       message: `Cannot connect: missing node (${missingId}). Note: sourceNodeId/targetNodeId must be node IDs (e.g. 'page-...' or 'service-...'), not handle IDs like 'endpoint-in-...'.`,
       createdNodeIds: [],
     };
+  }
+
+  // Normalize reversed WebPage -> WebApp calls to canonical WebApp zone -> WebPage
+  if (sourceNode.type === "webPage" && targetNode.type === "webApp") {
+    [sourceNode, targetNode] = [targetNode, sourceNode];
+    [sourceNodeId, targetNodeId] = [targetNodeId, sourceNodeId];
+    [sourceHandle, targetHandle] = [targetHandle, sourceHandle];
   }
 
   const effects = resolveConnectionSideEffects({

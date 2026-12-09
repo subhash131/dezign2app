@@ -1236,5 +1236,38 @@ describe("@workspace/canvas builders & effects", () => {
     });
     expect(privateLayout.sections).toHaveLength(2);
     expect((privateLayout.sections[0] as { componentBindings?: Array<{ componentType?: string }> }).componentBindings?.[0]?.componentType).toBe("sidebar");
+
+    // Partial handles and zone.id -> zone.handleId resolution (e.g. id="protected", handleId="protected-in")
+    const protectedAppNode = {
+      id: "app-protected",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "Protected App",
+        zones: [
+          { id: "protected", handleId: "protected-in", accessType: "protected" },
+          { id: "public-in", handleId: "public-in", accessType: "public" },
+        ],
+      },
+    };
+    const dashboardPage = {
+      id: "page-dashboard",
+      type: "webPage",
+      position: { x: 300, y: 0 },
+      data: buildWebPageData({ label: "/dashboard", route: "/dashboard" }),
+    };
+    const partialEffect = resolveConnectionSideEffects({
+      nodes: [protectedAppNode, dashboardPage],
+      edges: [],
+      sourceNode: protectedAppNode,
+      targetNode: dashboardPage,
+      sourceHandle: "protected",
+    });
+    expect(partialEffect.valid).toBe(true);
+    expect(partialEffect.sourceHandle).toBe("protected-in");
+    expect(partialEffect.targetHandle).toBe(WEB_PAGE_IN_HANDLE);
+    expect(partialEffect.nodePatches[0]?.dataPatch.zoneId).toBe("protected");
+    expect(partialEffect.nodePatches[0]?.dataPatch.accessType).toBe("private");
+    expect(partialEffect.nodePatches[0]?.dataPatch.requireAuth).toBe(true);
   });
 });
