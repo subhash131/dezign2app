@@ -5,6 +5,7 @@ import type { Id } from "@workspace/backend/_generated/dataModel";
 import { TooltipProvider } from "@workspace/ui/components/tooltip";
 import { AiPanelChatView } from "../AiPanelChatView";
 import { AiPanelHeader } from "../AiPanelHeader";
+import { encodeToolDetailComment } from "../aiMessageUtils";
 import type { AiChatCheckpoint, Message } from "../types";
 
 vi.mock("@/lib/stores/aiModelStore", () => ({
@@ -82,6 +83,22 @@ describe("AI per-message change tracking & revert UI", () => {
       changedNodes: [
         { nodeId: "page_1", label: "demo-page", type: "webPage", action: "modified" },
       ],
+      changeDetails: [
+        {
+          kind: "node",
+          targetId: "page_1",
+          label: "demo-page",
+          subType: "webPage",
+          action: "modified",
+          entries: [
+            {
+              path: 'sections["Main Content"].actions["invokeConversationApi"].name',
+              previous: '"invokeConversationApi"',
+              now: '"send message"',
+            },
+          ],
+        },
+      ],
       revertedAt: 3500,
       createdAt: 3000,
     },
@@ -150,5 +167,49 @@ describe("AI per-message change tracking & revert UI", () => {
     const headerUndo = screen.getByRole("button", { name: /^Undo$/i });
     fireEvent.click(headerUndo);
     expect(onUndoLatestAiChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("expands previous vs now checkpoint diff and tool upsert body directly in the chat", () => {
+    const toolDetail = encodeToolDetailComment({
+      args: {
+        webPageNodeId: "page_1",
+        actionName: "invokeConversationApi",
+        newActionName: "send message",
+      },
+      output: { ok: true, preservedStepCount: 2 },
+    });
+    const diffMessages: Message[] = [
+      {
+        id: msg3Id,
+        role: "assistant",
+        content: `*🔧 Tool used: \`rename_web_page_action\`* Rename Page Action: invokeConversationApi → send message${toolDetail}\n\nRenamed action in place.`,
+      },
+    ];
+
+    render(
+      <AiPanelChatView
+        messages={diffMessages}
+        input=""
+        setInput={vi.fn()}
+        isLoading={false}
+        streamingStatus=""
+        checkpointsByMessageId={{ [msg3Id]: checkpointsByMessageId[msg3Id]! }}
+        onRevertCheckpoint={vi.fn()}
+        onSubmit={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+
+    // Expand tool activity group, then expand upsert body
+    fireEvent.click(screen.getByRole("button", { name: /Applied 1 canvas change/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Body$/i }));
+    expect(screen.getByText(/rename_web_page_action · Upsert Body/i)).toBeTruthy();
+    expect(screen.getByText(/"newActionName": "send message"/)).toBeTruthy();
+    expect(screen.getByText(/"preservedStepCount": 2/)).toBeTruthy();
+
+    // Expand checkpoint previous vs now diff
+    fireEvent.click(screen.getByRole("button", { name: /View diff/i }));
+    expect(screen.getByText(/- prev: "invokeConversationApi"/)).toBeTruthy();
+    expect(screen.getByText(/\+ now: "send message"/)).toBeTruthy();
   });
 });

@@ -453,6 +453,7 @@ export interface ToolCallLogArgs {
   targetPageId?: string;
   action?: string;
   actionId?: string;
+  newActionName?: string;
   topics?: Array<{ name?: string }>;
   intent?: string;
 }
@@ -511,6 +512,11 @@ export function formatToolCallLog(
       return `Page Action: ${safeArgs.buttonLabel || safeArgs.actionName || safeArgs.name || "Action"}`;
     case "remove_web_page_action":
       return `Remove Page Action: ${safeArgs.actionName || safeArgs.actionId || "Action"}`;
+    case "rename_web_page_action": {
+      const from = safeArgs.actionName || safeArgs.actionId || "Action";
+      const to = safeArgs.newActionName || safeArgs.name || "";
+      return to ? `Rename Page Action: ${from} → ${to}` : `Rename Page Action: ${from}`;
+    }
     case "upsert_web_page_section":
       return `Page Section: ${safeArgs.name || safeArgs.label || "Section"}`;
     case "configure_auth":

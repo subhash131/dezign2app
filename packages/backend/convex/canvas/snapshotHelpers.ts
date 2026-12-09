@@ -82,6 +82,21 @@ export type AiCheckpointChangedNode = {
   action: "added" | "modified" | "deleted";
 };
 
+export type AiCheckpointChangeEntry = {
+  path: string;
+  previous?: string;
+  now?: string;
+};
+
+export type AiCheckpointChangeDetail = {
+  kind: "node" | "edge" | "endpoint" | "event" | "identityProvider" | "testCase";
+  targetId: string;
+  label: string;
+  subType?: string;
+  action: "added" | "modified" | "deleted";
+  entries: AiCheckpointChangeEntry[];
+};
+
 export function parseSnapshot(json: string): WireSnapshot {
   return JSON.parse(json) as WireSnapshot;
 }
@@ -317,11 +332,191 @@ function countRecordMapDiff<T>(
   return changed;
 }
 
+function formatDiffValuePreview(value: unknown, maxLen = 420): string {
+  if (value === undefined) return "—";
+  if (typeof value === "string") {
+    const quoted = JSON.stringify(value);
+    return quoted.length > maxLen ? `${quoted.slice(0, maxLen - 1)}…"` : quoted;
+  }
+  try {
+    const serialized = JSON.stringify(value);
+    if (serialized === undefined) return "—";
+    return serialized.length > maxLen
+      ? `${serialized.slice(0, maxLen - 1)}…`
+      : serialized;
+  } catch {
+    return String(value).slice(0, maxLen);
+  }
+}
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+}
+
+function readArrayItemIdentityKey(item: unknown): string | null {
+  if (!isPlainRecord(item)) return null;
+  if (typeof item.id === "string" && item.id.trim()) return `id:${item.id.trim()}`;
+  if (typeof item.name === "string" && item.name.trim()) return `name:${item.name.trim()}`;
+  return null;
+}
+
+function readArrayItemDisplayLabel(item: unknown, fallbackKey: string): string {
+  if (isPlainRecord(item)) {
+    if (typeof item.name === "string" && item.name.trim()) return item.name.trim();
+    if (typeof item.label === "string" && item.label.trim()) return item.label.trim();
+    if (typeof item.id === "string" && item.id.trim()) return item.id.trim();
+  }
+  return fallbackKey;
+}
+
+function collectValueDiffEntries(
+  prevVal: unknown,
+  currVal: unknown,
+  path: string,
+  entries: AiCheckpointChangeEntry[],
+  depth = 0,
+  maxEntries = 14,
+): void {
+  if (entries.length >= maxEntries) return;
+  if (JSON.stringify(prevVal) === JSON.stringify(currVal)) return;
+
+  if (depth >= 6 || prevVal === undefined || currVal === undefined) {
+    entries.push({
+      path: path || "value",
+      ...(prevVal !== undefined ? { previous: formatDiffValuePreview(prevVal) } : {}),
+      ...(currVal !== undefined ? { now: formatDiffValuePreview(currVal) } : {}),
+    });
+    return;
+  }
+
+  if (Array.isArray(prevVal) && Array.isArray(currVal)) {
+    const prevKeyed = prevVal.map((item) => readArrayItemIdentityKey(item));
+    const currKeyed = currVal.map((item) => readArrayItemIdentityKey(item));
+    const allKeyed =
+      (prevVal.length === 0 || prevKeyed.every((k) => k !== null)) &&
+      (currVal.length === 0 || currKeyed.every((k) => k !== null)) &&
+      (prevVal.length > 0 || currVal.length > 0);
+
+    if (allKeyed) {
+      const prevMap = new Map<string, unknown>();
+      for (let i = 0; i < prevVal.length; i++) {
+        const k = prevKeyed[i]!;
+        if (!prevMap.has(k)) prevMap.set(k, prevVal[i]);
+      }
+      const currMap = new Map<string, unknown>();
+      for (let i = 0; i < currVal.length; i++) {
+        const k = currKeyed[i]!;
+        if (!currMap.has(k)) currMap.set(k, currVal[i]);
+      }
+
+      for (const [key, prevItem] of prevMap) {
+        if (entries.length >= maxEntries) return;
+        const label = readArrayItemDisplayLabel(prevItem, key);
+        const itemPath = `${path}[${JSON.stringify(label)}]`;
+        if (!currMap.has(key)) {
+          entries.push({
+            path: itemPath,
+            previous: formatDiffValuePreview(prevItem),
+          });
+        } else {
+          collectValueDiffEntries(
+            prevItem,
+            currMap.get(key),
+            itemPath,
+            entries,
+            depth + 1,
+            maxEntries,
+          );
+        }
+      }
+      for (const [key, currItem] of currMap) {
+        if (entries.length >= maxEntries) return;
+        if (prevMap.has(key)) continue;
+        const label = readArrayItemDisplayLabel(currItem, key);
+        entries.push({
+          path: `${path}[${JSON.stringify(label)}]`,
+          now: formatDiffValuePreview(currItem),
+        });
+      }
+      return;
+    }
+
+    entries.push({
+      path: path || "items",
+      previous: formatDiffValuePreview(prevVal),
+      now: formatDiffValuePreview(currVal),
+    });
+    return;
+  }
+
+  if (isPlainRecord(prevVal) && isPlainRecord(currVal)) {
+    const keys = new Set([...Object.keys(prevVal), ...Object.keys(currVal)]);
+    for (const key of keys) {
+      if (entries.length >= maxEntries) return;
+      const nextPath = path ? `${path}.${key}` : key;
+      collectValueDiffEntries(
+        prevVal[key],
+        currVal[key],
+        nextPath,
+        entries,
+        depth + 1,
+        maxEntries,
+      );
+    }
+    return;
+  }
+
+  entries.push({
+    path: path || "value",
+    previous: formatDiffValuePreview(prevVal),
+    now: formatDiffValuePreview(currVal),
+  });
+}
+
+function buildNodeDiffEntries(
+  prevNode: WireSnapshotNode,
+  currNode: { position: { x: number; y: number }; data?: unknown },
+): AiCheckpointChangeEntry[] {
+  const entries: AiCheckpointChangeEntry[] = [];
+  collectValueDiffEntries(prevNode.data ?? {}, currNode.data ?? {}, "", entries, 0, 14);
+  if (
+    entries.length === 0 &&
+    (prevNode.position.x !== currNode.position.x ||
+      prevNode.position.y !== currNode.position.y)
+  ) {
+    entries.push({
+      path: "position",
+      previous: formatDiffValuePreview(prevNode.position),
+      now: formatDiffValuePreview(currNode.position),
+    });
+  }
+  return entries;
+}
+
+function formatEdgeLabel(edge: {
+  edgeId: string;
+  source?: string;
+  target?: string;
+  sourceHandle?: string;
+  targetHandle?: string;
+}): string {
+  if (!edge.source || !edge.target) return edge.edgeId;
+  const srcPart = edge.sourceHandle ? `${edge.source} (${edge.sourceHandle})` : edge.source;
+  const tgtPart = edge.targetHandle ? `${edge.target} (${edge.targetHandle})` : edge.target;
+  return `${srcPart} → ${tgtPart}`;
+}
+
 export function computeDetailedCanvasDiff(
   before: WireSnapshot,
   after: {
     nodes: Array<{ nodeId: string; type: string; position: { x: number; y: number }; data?: unknown }>;
-    edges: Array<{ edgeId: string }>;
+    edges: Array<{
+      edgeId: string;
+      source?: string;
+      target?: string;
+      sourceHandle?: string;
+      targetHandle?: string;
+    }>;
     endpoints: Array<{ nodeId: string; endpointId: string; data: unknown }>;
     events: Array<{ nodeId: string; eventId: string; variant: string; data: unknown }>;
     identityProviders: Array<{ nodeId: string; providerId: string; data: unknown }>;
@@ -330,6 +525,7 @@ export function computeDetailedCanvasDiff(
 ): {
   summary: AiCheckpointChangeSummary;
   changedNodes: AiCheckpointChangedNode[];
+  changeDetails: AiCheckpointChangeDetail[];
   hasChanges: boolean;
 } {
   const beforeNodesMap = new Map((before.nodes || []).map((n) => [n.nodeId, n]));
@@ -339,19 +535,37 @@ export function computeDetailedCanvasDiff(
   let nodesModified = 0;
   let nodesDeleted = 0;
   const changedNodes: AiCheckpointChangedNode[] = [];
+  const changeDetails: AiCheckpointChangeDetail[] = [];
   const changedNodeIds = new Set<string>();
+  const MAX_DETAILS = 25;
 
   for (const [nodeId, currNode] of afterNodesMap) {
     const prevNode = beforeNodesMap.get(nodeId);
     if (!prevNode) {
       nodesAdded++;
       changedNodeIds.add(nodeId);
+      const label = readNodeDisplayLabel(currNode);
       if (changedNodes.length < 25) {
         changedNodes.push({
           nodeId,
-          label: readNodeDisplayLabel(currNode),
+          label,
           type: currNode.type,
           action: "added",
+        });
+      }
+      if (changeDetails.length < MAX_DETAILS) {
+        changeDetails.push({
+          kind: "node",
+          targetId: nodeId,
+          label,
+          subType: currNode.type,
+          action: "added",
+          entries: [
+            {
+              path: "node",
+              now: formatDiffValuePreview(currNode.data ?? { type: currNode.type }),
+            },
+          ],
         });
       }
     } else {
@@ -363,13 +577,27 @@ export function computeDetailedCanvasDiff(
       if (posChanged || dataChanged) {
         nodesModified++;
         changedNodeIds.add(nodeId);
+        const label = readNodeDisplayLabel(currNode);
         if (changedNodes.length < 25) {
           changedNodes.push({
             nodeId,
-            label: readNodeDisplayLabel(currNode),
+            label,
             type: currNode.type,
             action: "modified",
           });
+        }
+        if (changeDetails.length < MAX_DETAILS) {
+          const entries = buildNodeDiffEntries(prevNode, currNode);
+          if (entries.length > 0) {
+            changeDetails.push({
+              kind: "node",
+              targetId: nodeId,
+              label,
+              subType: currNode.type,
+              action: "modified",
+              entries,
+            });
+          }
         }
       }
     }
@@ -379,26 +607,66 @@ export function computeDetailedCanvasDiff(
     if (!afterNodesMap.has(nodeId)) {
       nodesDeleted++;
       changedNodeIds.add(nodeId);
+      const label = readNodeDisplayLabel(prevNode);
       if (changedNodes.length < 25) {
         changedNodes.push({
           nodeId,
-          label: readNodeDisplayLabel(prevNode),
+          label,
           type: prevNode.type,
           action: "deleted",
+        });
+      }
+      if (changeDetails.length < MAX_DETAILS) {
+        changeDetails.push({
+          kind: "node",
+          targetId: nodeId,
+          label,
+          subType: prevNode.type,
+          action: "deleted",
+          entries: [
+            {
+              path: "node",
+              previous: formatDiffValuePreview(prevNode.data ?? { type: prevNode.type }),
+            },
+          ],
         });
       }
     }
   }
 
-  const beforeEdgesSet = new Set((before.edges || []).map((e) => e.edgeId));
-  const afterEdgesSet = new Set((after.edges || []).map((e) => e.edgeId));
+  const beforeEdgesMap = new Map((before.edges || []).map((e) => [e.edgeId, e]));
+  const afterEdgesMap = new Map((after.edges || []).map((e) => [e.edgeId, e]));
   let edgesAdded = 0;
   let edgesDeleted = 0;
-  for (const eid of afterEdgesSet) {
-    if (!beforeEdgesSet.has(eid)) edgesAdded++;
+  for (const [eid, edge] of afterEdgesMap) {
+    if (!beforeEdgesMap.has(eid)) {
+      edgesAdded++;
+      if (changeDetails.length < MAX_DETAILS) {
+        const edgeLabel = formatEdgeLabel(edge);
+        changeDetails.push({
+          kind: "edge",
+          targetId: eid,
+          label: edgeLabel,
+          action: "added",
+          entries: [{ path: "edge", now: edgeLabel }],
+        });
+      }
+    }
   }
-  for (const eid of beforeEdgesSet) {
-    if (!afterEdgesSet.has(eid)) edgesDeleted++;
+  for (const [eid, edge] of beforeEdgesMap) {
+    if (!afterEdgesMap.has(eid)) {
+      edgesDeleted++;
+      if (changeDetails.length < MAX_DETAILS) {
+        const edgeLabel = formatEdgeLabel(edge);
+        changeDetails.push({
+          kind: "edge",
+          targetId: eid,
+          label: edgeLabel,
+          action: "deleted",
+          entries: [{ path: "edge", previous: edgeLabel }],
+        });
+      }
+    }
   }
 
   const endpointsChanged = countRecordMapDiff(
@@ -407,6 +675,58 @@ export function computeDetailedCanvasDiff(
     (ep) => `${ep.nodeId}::${ep.endpointId}`,
     (ep) => ep.data,
   );
+  if (endpointsChanged > 0 && changeDetails.length < MAX_DETAILS) {
+    const beforeEpMap = new Map(
+      (before.endpoints || []).map((e) => [`${e.nodeId}::${e.endpointId}`, e]),
+    );
+    const afterEpMap = new Map(
+      (after.endpoints || []).map((e) => [`${e.nodeId}::${e.endpointId}`, e]),
+    );
+    for (const [k, afterEp] of afterEpMap) {
+      if (changeDetails.length >= MAX_DETAILS) break;
+      const prevEp = beforeEpMap.get(k);
+      const epRec: Record<string, unknown> = isPlainRecord(afterEp.data) ? afterEp.data : {};
+      const epLabel =
+        [epRec.type, epRec.name].filter((v) => typeof v === "string" && v).join(" ") ||
+        afterEp.endpointId;
+      if (!prevEp) {
+        changeDetails.push({
+          kind: "endpoint",
+          targetId: afterEp.endpointId,
+          label: epLabel,
+          action: "added",
+          entries: [{ path: "endpoint", now: formatDiffValuePreview(afterEp.data) }],
+        });
+      } else if (JSON.stringify(prevEp.data) !== JSON.stringify(afterEp.data)) {
+        const entries: AiCheckpointChangeEntry[] = [];
+        collectValueDiffEntries(prevEp.data, afterEp.data, "", entries, 0, 12);
+        if (entries.length > 0) {
+          changeDetails.push({
+            kind: "endpoint",
+            targetId: afterEp.endpointId,
+            label: epLabel,
+            action: "modified",
+            entries,
+          });
+        }
+      }
+    }
+    for (const [k, prevEp] of beforeEpMap) {
+      if (changeDetails.length >= MAX_DETAILS) break;
+      if (afterEpMap.has(k)) continue;
+      const epRec: Record<string, unknown> = isPlainRecord(prevEp.data) ? prevEp.data : {};
+      const epLabel =
+        [epRec.type, epRec.name].filter((v) => typeof v === "string" && v).join(" ") ||
+        prevEp.endpointId;
+      changeDetails.push({
+        kind: "endpoint",
+        targetId: prevEp.endpointId,
+        label: epLabel,
+        action: "deleted",
+        entries: [{ path: "endpoint", previous: formatDiffValuePreview(prevEp.data) }],
+      });
+    }
+  }
   const eventsChanged = countRecordMapDiff(
     before.events || [],
     after.events || [],
@@ -485,5 +805,5 @@ export function computeDetailedCanvasDiff(
     identityProvidersChanged > 0 ||
     testCasesChanged > 0;
 
-  return { summary, changedNodes, hasChanges };
+  return { summary, changedNodes, changeDetails, hasChanges };
 }

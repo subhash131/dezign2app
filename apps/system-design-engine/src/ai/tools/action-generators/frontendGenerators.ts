@@ -515,6 +515,107 @@ export const removeWebPageActionGenerator = defineActionGenerator({
   },
 });
 
+// ─── 5c. rename_web_page_action ──────────────────────────────────────────────
+
+const renameWebPageActionOutputSchema = z.object({
+  webPageNodeId: z.string(),
+  sectionId: z.string().optional(),
+  sectionName: z.string().optional(),
+  actionId: z.string().optional(),
+  actionName: z.string().optional(),
+  newActionName: z.string(),
+  updateBoundComponentLabels: z.boolean().optional(),
+});
+
+const renameWebPageActionIntentSchema = z
+  .object({
+    webPageNodeId: z.string().optional(),
+    sectionId: z.string().optional(),
+    sectionName: z.string().optional(),
+    actionId: z.string().optional(),
+    actionName: z.string().optional(),
+    newActionName: z.string().optional(),
+    updateBoundComponentLabels: z.boolean().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const renameWebPageActionGenerator = defineActionGenerator({
+  toolName: "rename_web_page_action",
+  intentSchema: renameWebPageActionIntentSchema,
+  outputSchema: renameWebPageActionOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "webPageNodeId") &&
+    hasNonEmptyStringProp(raw, "newActionName") &&
+    (hasNonEmptyStringProp(raw, "actionId") || hasNonEmptyStringProp(raw, "actionName")),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const referencedAction = (ctx.state.referencedEntities ?? []).find(
+      (r) => r.kind === "subItem" && r.subKind === "sectionAction",
+    );
+    const refPageId =
+      referencedAction?.kind === "subItem" ? referencedAction.parentNodeId : undefined;
+    const refSectionId =
+      referencedAction?.kind === "subItem" ? referencedAction.ancestorIds?.[0] : undefined;
+    const refActionId = referencedAction?.kind === "subItem" ? referencedAction.id : undefined;
+    const refActionName =
+      referencedAction?.kind === "subItem" ? referencedAction.name : undefined;
+
+    const resolvedPageId = intentArgs.webPageNodeId ?? refPageId;
+    const resolvedActionId = intentArgs.actionId ?? refActionId;
+    const resolvedActionName = intentArgs.actionName ?? refActionName;
+    const resolvedSectionId = intentArgs.sectionId ?? refSectionId;
+    const resolvedNewName = intentArgs.newActionName;
+
+    const page = findNodeByIdOrName(nodes, "webPage", resolvedPageId);
+
+    if (page && resolvedNewName && (resolvedActionId || resolvedActionName)) {
+      return {
+        webPageNodeId: page.id,
+        ...(resolvedSectionId ? { sectionId: resolvedSectionId } : {}),
+        ...(intentArgs.sectionName ? { sectionName: intentArgs.sectionName } : {}),
+        ...(resolvedActionId ? { actionId: resolvedActionId } : {}),
+        ...(resolvedActionName ? { actionName: resolvedActionName } : {}),
+        newActionName: resolvedNewName,
+        ...(intentArgs.updateBoundComponentLabels !== undefined
+          ? { updateBoundComponentLabels: intentArgs.updateBoundComponentLabels }
+          : {}),
+      };
+    }
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "rename_web_page_action",
+      semanticSchema: renameWebPageActionOutputSchema,
+      systemPrompt:
+        "Select the exact `webPageNodeId`, optional `sectionId`, existing `actionId`/`actionName`, and `newActionName` to rename the WebPage section action in place.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
+      config,
+    });
+
+    return {
+      webPageNodeId:
+        semantic?.webPageNodeId ?? page?.id ?? resolvedPageId ?? "",
+      ...(semantic?.sectionId ?? resolvedSectionId
+        ? { sectionId: semantic?.sectionId ?? resolvedSectionId }
+        : {}),
+      ...(semantic?.sectionName ?? intentArgs.sectionName
+        ? { sectionName: semantic?.sectionName ?? intentArgs.sectionName }
+        : {}),
+      ...(semantic?.actionId ?? resolvedActionId
+        ? { actionId: semantic?.actionId ?? resolvedActionId }
+        : {}),
+      ...(semantic?.actionName ?? resolvedActionName
+        ? { actionName: semantic?.actionName ?? resolvedActionName }
+        : {}),
+      newActionName: semantic?.newActionName ?? resolvedNewName ?? "renamedAction",
+      ...(semantic?.updateBoundComponentLabels !== undefined
+        ? { updateBoundComponentLabels: semantic.updateBoundComponentLabels }
+        : {}),
+    };
+  },
+});
+
 // ─── 6. upsert_web_page_section ───────────────────────────────────────────────
 
 const upsertWebPageSectionIntentSchema = z
@@ -903,6 +1004,7 @@ export const FRONTEND_GENERATORS: ActionBodyGenerator[] = [
   upsertWebPageGenerator,
   addWebPageActionGenerator,
   removeWebPageActionGenerator,
+  renameWebPageActionGenerator,
   upsertWebPageSectionGenerator,
   upsertPageRefGenerator,
   upsertStateStoreGenerator,

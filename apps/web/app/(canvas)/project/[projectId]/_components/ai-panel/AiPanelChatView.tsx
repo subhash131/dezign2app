@@ -142,6 +142,7 @@ function MessageCheckpointBar({
   isDisabled: boolean;
   onRevert: () => void;
 }) {
+  const [showDiff, setShowDiff] = useState(false);
   const s = checkpoint.changeSummary;
   const stats: Array<{ label: string; className: string }> = [];
   if (s.nodesAdded > 0) {
@@ -202,54 +203,148 @@ function MessageCheckpointBar({
   const changedPreview = checkpoint.changedNodes.slice(0, 3);
   const extraCount = Math.max(0, checkpoint.changedNodes.length - changedPreview.length);
   const isReverted = checkpoint.revertedAt !== undefined;
+  const changeDetails = checkpoint.changeDetails ?? [];
+  const hasDiffContent =
+    changeDetails.length > 0 || checkpoint.changedNodes.length > 0;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sidebar-border/70 bg-sidebar-accent/25 px-2.5 py-1.5 text-[10px]">
-      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-        {stats.map((st, i) => (
-          <span key={i} className={`font-mono font-medium ${st.className}`}>
-            {st.label}
-          </span>
-        ))}
-        {changedPreview.length > 0 && (
-          <span
-            className="text-muted-foreground truncate max-w-[190px]"
-            title={checkpoint.changedNodes
-              .map((n) => `${n.label} (${n.action})`)
-              .join(", ")}
-          >
-            · {changedPreview.map((n) => n.label).join(", ")}
-            {extraCount > 0 ? ` +${extraCount}` : ""}
-          </span>
-        )}
+    <div className="rounded-lg border border-sidebar-border/70 bg-sidebar-accent/25 overflow-hidden text-[10px]">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          {stats.map((st, i) => (
+            <span key={i} className={`font-mono font-medium ${st.className}`}>
+              {st.label}
+            </span>
+          ))}
+          {changedPreview.length > 0 && (
+            <span
+              className="text-muted-foreground truncate max-w-[190px]"
+              title={checkpoint.changedNodes
+                .map((n) => `${n.label} (${n.action})`)
+                .join(", ")}
+            >
+              · {changedPreview.map((n) => n.label).join(", ")}
+              {extraCount > 0 ? ` +${extraCount}` : ""}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {hasDiffContent && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setShowDiff((prev) => !prev)}
+              className="h-5 px-1.5 text-[10px] text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent gap-0.5 rounded-md"
+              title="Inspect previous vs now canvas changes"
+            >
+              {showDiff ? (
+                <ChevronDown className="w-2.5 h-2.5" />
+              ) : (
+                <ChevronRight className="w-2.5 h-2.5" />
+              )}
+              <span>{showDiff ? "Hide diff" : "View diff"}</span>
+            </Button>
+          )}
+          {isReverted ? (
+            <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground/80 font-medium shrink-0">
+              <RotateCcw className="w-2.5 h-2.5" />
+              Reverted
+            </span>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={isDisabled || isReverting}
+              onClick={onRevert}
+              title={
+                isLatestActive
+                  ? "Undo the canvas changes made by this message"
+                  : "Revert canvas to the state right before this message (also rolls back newer AI changes)"
+              }
+              className="h-5 px-2 text-[10px] border-sidebar-border/80 bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1 rounded-md shrink-0"
+            >
+              {isReverting ? (
+                <Spinner className="size-2.5" />
+              ) : (
+                <RotateCcw className="w-2.5 h-2.5" />
+              )}
+              <span>{isLatestActive ? "Undo changes" : "Revert"}</span>
+            </Button>
+          )}
+        </div>
       </div>
 
-      {isReverted ? (
-        <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground/80 font-medium shrink-0">
-          <RotateCcw className="w-2.5 h-2.5" />
-          Reverted
-        </span>
-      ) : (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={isDisabled || isReverting}
-          onClick={onRevert}
-          title={
-            isLatestActive
-              ? "Undo the canvas changes made by this message"
-              : "Revert canvas to the state right before this message (also rolls back newer AI changes)"
-          }
-          className="h-5 px-2 text-[10px] border-sidebar-border/80 bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1 rounded-md shrink-0"
-        >
-          {isReverting ? (
-            <Spinner className="size-2.5" />
+      {showDiff && hasDiffContent && (
+        <div className="border-t border-sidebar-border/60 bg-background/70 dark:bg-sidebar/80 px-2.5 py-2 space-y-2 max-h-64 overflow-y-auto">
+          {changeDetails.length > 0 ? (
+            changeDetails.map((detail, dIdx) => {
+              const badgeColor =
+                detail.action === "added"
+                  ? "text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+                  : detail.action === "deleted"
+                    ? "text-rose-600 dark:text-rose-400 border-rose-500/30 bg-rose-500/10"
+                    : "text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/10";
+              return (
+                <div
+                  key={`${detail.kind}-${detail.targetId}-${dIdx}`}
+                  className="space-y-1 pb-1.5 border-b border-sidebar-border/40 last:border-b-0 last:pb-0"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className={`px-1 py-0.2 rounded border text-[9px] font-mono uppercase shrink-0 ${badgeColor}`}
+                    >
+                      {detail.action}
+                    </span>
+                    <span className="font-medium text-sidebar-foreground truncate">
+                      {detail.label}
+                    </span>
+                    <span className="text-[9px] text-muted-foreground font-mono shrink-0">
+                      ({detail.subType || detail.kind})
+                    </span>
+                  </div>
+                  <div className="pl-1 space-y-1 font-mono text-[10px]">
+                    {detail.entries.map((entry, eIdx) => (
+                      <div key={eIdx} className="space-y-0.5">
+                        {entry.path !== "node" &&
+                          entry.path !== "edge" &&
+                          entry.path !== "endpoint" && (
+                            <div className="text-[9px] text-muted-foreground break-all">
+                              {entry.path}
+                            </div>
+                          )}
+                        {entry.previous !== undefined && (
+                          <div className="rounded px-1.5 py-0.5 bg-rose-500/10 text-rose-700 dark:text-rose-300 break-all whitespace-pre-wrap">
+                            - prev: {entry.previous}
+                          </div>
+                        )}
+                        {entry.now !== undefined && (
+                          <div className="rounded px-1.5 py-0.5 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 break-all whitespace-pre-wrap">
+                            + now: {entry.now}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })
           ) : (
-            <RotateCcw className="w-2.5 h-2.5" />
+            <div className="space-y-1">
+              {checkpoint.changedNodes.map((n, i) => (
+                <div key={`${n.nodeId}-${i}`} className="flex items-center gap-1.5 font-mono">
+                  <span className="text-muted-foreground uppercase text-[9px]">
+                    {n.action}
+                  </span>
+                  <span className="text-sidebar-foreground">{n.label}</span>
+                  <span className="text-muted-foreground text-[9px]">({n.type})</span>
+                </div>
+              ))}
+            </div>
           )}
-          <span>{isLatestActive ? "Undo changes" : "Revert"}</span>
-        </Button>
+        </div>
       )}
     </div>
   );

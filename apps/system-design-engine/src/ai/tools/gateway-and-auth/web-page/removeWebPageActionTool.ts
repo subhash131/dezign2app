@@ -9,7 +9,11 @@ import {
 } from "../../../utils";
 import { resolveToolContext, snapshotToCanvasRecords } from "../../shared";
 import { isPlainObject, readPlainObjectArray } from "../helpers";
-import { normalizePageLookupKey, resolveTargetWebPage } from "./sectionHelpers";
+import {
+  findSectionAndActionInPage,
+  readLatestHumanTextFromState,
+  resolveTargetWebPage,
+} from "./sectionHelpers";
 import { pickNonEmptyString, stripNullishFields } from "./sectionInputNormalization";
 
 const ACTION_HANDLE_PREFIXES = [
@@ -85,33 +89,20 @@ const removeWebPageActionSchema = z.object({
     .describe("Also remove UI componentBindings in the section bound to this action (default true)"),
 });
 
-function findMatchingActionInSection(
-  actions: readonly Record<string, unknown>[],
-  actionId?: string,
-  actionName?: string,
-): Record<string, unknown> | undefined {
-  if (actionId) {
-    const byId = actions.find(
-      (a) => typeof a.id === "string" && a.id.trim() === actionId.trim(),
-    );
-    if (byId) return byId;
-  }
-  if (actionName) {
-    const lower = actionName.trim().toLowerCase();
-    const byExactName = actions.find(
-      (a) => typeof a.name === "string" && a.name.trim().toLowerCase() === lower,
-    );
-    if (byExactName) return byExactName;
+const RENAME_ONLY_PHRASE_RE =
+  /\b(?:rename|change\s+(?:the\s+)?(?:action\s+)?name)\b/i;
+const DELETE_ACTION_PHRASE_RE = /\b(?:delete|remove|drop)\b/i;
 
-    const slug = normalizePageLookupKey(actionName);
-    if (slug) {
-      const bySlug = actions.find(
-        (a) => typeof a.name === "string" && normalizePageLookupKey(a.name) === slug,
-      );
-      if (bySlug) return bySlug;
-    }
+export function checkRemoveWebPageActionGuard(state: unknown): string | null {
+  const humanText = readLatestHumanTextFromState(state);
+  if (
+    humanText &&
+    RENAME_ONLY_PHRASE_RE.test(humanText) &&
+    !DELETE_ACTION_PHRASE_RE.test(humanText)
+  ) {
+    return "Blocked: the user asked to rename an existing action, not remove it. Call `rename_web_page_action` instead so its `actionId`, `actionSteps`, `componentBindings`, and connected edges are preserved.";
   }
-  return undefined;
+  return null;
 }
 
 /**
@@ -129,7 +120,15 @@ export const removeWebPageActionTool = tool(
       });
     }
 
-    const { projectId, convex } = resolveToolContext(config);
+    const { state, projectId, convex } = resolveToolContext(config);
+    const renameGuardError = checkRemoveWebPageActionGuard(state);
+    if (renameGuardError) {
+      return JSON.stringify({
+        ok: false,
+        error: "cannot_remove_action_on_rename",
+        message: renameGuardError,
+      });
+    }
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
@@ -158,44 +157,15 @@ export const removeWebPageActionTool = tool(
       });
     }
 
-    const preferredSections = prevSections.filter((s) => {
-      if (input.sectionId && typeof s.id === "string" && s.id === input.sectionId) {
-        return true;
-      }
-      if (
-        input.sectionName &&
-        typeof s.name === "string" &&
-        s.name.trim().toLowerCase() === input.sectionName.trim().toLowerCase()
-      ) {
-        return true;
-      }
-      return false;
+    const found = findSectionAndActionInPage({
+      sections: prevSections,
+      sectionId: input.sectionId,
+      sectionName: input.sectionName,
+      actionId: input.actionId,
+      actionName: input.actionName,
     });
-    const searchOrder =
-      preferredSections.length > 0
-        ? [
-            ...preferredSections,
-            ...prevSections.filter((s) => !preferredSections.includes(s)),
-          ]
-        : prevSections;
 
-    let targetSectionIdx = -1;
-    let targetAction: Record<string, unknown> | undefined;
-    for (const sec of searchOrder) {
-      const secActions = readPlainObjectArray(sec.actions);
-      const matched = findMatchingActionInSection(
-        secActions,
-        input.actionId,
-        input.actionName,
-      );
-      if (matched) {
-        targetSectionIdx = prevSections.indexOf(sec);
-        targetAction = matched;
-        break;
-      }
-    }
-
-    if (targetSectionIdx === -1 || !targetAction) {
+    if (!found) {
       const availableActions = prevSections.flatMap((s) =>
         readPlainObjectArray(s.actions).map(
           (a) => `${String(s.name || s.id)} > ${String(a.name || a.id)} (id="${String(a.id || "")}")`,
@@ -209,6 +179,8 @@ export const removeWebPageActionTool = tool(
       });
     }
 
+    const targetSectionIdx = found.sectionIndex;
+    const targetAction = found.action;
     const targetSection = prevSections[targetSectionIdx]!;
     const sectionId = String(targetSection.id || "");
     const sectionName = String(targetSection.name || sectionId || "Main Content");
@@ -305,7 +277,7 @@ export const removeWebPageActionTool = tool(
   {
     name: "remove_web_page_action",
     description:
-      "Delete a single action (and its bound UI button/component and connected action edges) from an existing WebPage section WITHOUT deleting the WebPage node or section. Always use this instead of `remove_graph_element` when removing a WebPage action.",
+      "Delete a single action (and its bound UI button/component and connected action edges) from an existing WebPage section WITHOUT deleting the WebPage node or section. Always use this instead of `remove_graph_element` when removing a WebPage action. NEVER use this when renaming an action (use `rename_web_page_action` instead).",
     verboseParsingErrors: true,
     schema: z.preprocess(normalizeRemoveWebPageActionInput, removeWebPageActionSchema),
   },

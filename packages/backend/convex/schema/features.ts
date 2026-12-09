@@ -125,6 +125,35 @@ export const featureTables = {
         }),
       ),
     ),
+    changeDetails: v.optional(
+      v.array(
+        v.object({
+          kind: v.union(
+            v.literal("node"),
+            v.literal("edge"),
+            v.literal("endpoint"),
+            v.literal("event"),
+            v.literal("identityProvider"),
+            v.literal("testCase"),
+          ),
+          targetId: v.string(),
+          label: v.string(),
+          subType: v.optional(v.string()),
+          action: v.union(
+            v.literal("added"),
+            v.literal("modified"),
+            v.literal("deleted"),
+          ),
+          entries: v.array(
+            v.object({
+              path: v.string(),
+              previous: v.optional(v.string()),
+              now: v.optional(v.string()),
+            }),
+          ),
+        }),
+      ),
+    ),
     revertedAt: v.optional(v.number()),
     createdAt: v.number(),
   })

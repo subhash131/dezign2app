@@ -129,6 +129,7 @@ import {
   patchNodeDataTool,
   removeGraphElementTool,
   removeWebPageActionTool,
+  renameWebPageActionTool,
   selectToolsForPlanStatus,
   upsertAuthNodeTool,
   upsertBrowserStorageTool,
@@ -4039,5 +4040,139 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(allowedDelete.ok).toBe(true);
     expect(allowedDelete.removedNodeId).toBe(pageId);
     expect(mockStore.nodes.has(pageId)).toBe(false);
+  });
+
+  it("rename_web_page_action renames an action in-place preserving actionSteps, bindings, and edges while remove_web_page_action blocks rename-only requests", async () => {
+    const appRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Chat App",
+          pages: [
+            {
+              route: "/ai-conversation-interface",
+              label: "ai-conversation-interface",
+              accessType: "public",
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    ) as { pages: Array<{ nodeId: string; route: string }> };
+    const pageId = appRes.pages.find((p) => p.route === "/ai-conversation-interface")!.nodeId;
+
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke({ label: "Chat API", port: 3001 }, RUN_CONFIG),
+    ) as { nodeId: string };
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        { serviceNodeId: svcRes.nodeId, method: "POST", route: "/conversations/invoke" },
+        RUN_CONFIG,
+      ),
+    ) as { endpointId: string };
+
+    const addRes = parseToolResult(
+      await addWebPageActionTool.invoke(
+        {
+          webPageNodeId: pageId,
+          actionName: "invokeConversationApi",
+          event: "click",
+          buttonLabel: "Send",
+          serviceNodeId: svcRes.nodeId,
+          endpointId: epRes.endpointId,
+          method: "POST",
+          route: "/conversations/invoke",
+          notifyMessage: "Sent!",
+        },
+        RUN_CONFIG,
+      ),
+    ) as { sectionId: string; action: { id: string } };
+
+    // Guardrail: remove_web_page_action blocks when the user asked to rename (not delete)
+    const blockedRemove = parseToolResult(
+      await removeWebPageActionTool.invoke(
+        {
+          webPageNodeId: pageId,
+          sectionId: addRes.sectionId,
+          actionName: "invokeConversationApi",
+        },
+        {
+          configurable: {
+            state: {
+              ...RUN_CONFIG.configurable.state,
+              messages: [
+                {
+                  type: "human",
+                  content: "bro rename the action name to send message",
+                },
+              ],
+            },
+          },
+        },
+      ),
+    ) as { ok: boolean; error?: string; message?: string };
+    expect(blockedRemove.ok).toBe(false);
+    expect(blockedRemove.error).toBe("cannot_remove_action_on_rename");
+    expect(blockedRemove.message).toContain("rename_web_page_action");
+
+    // Rename in-place with rename_web_page_action
+    const renameRes = parseToolResult(
+      await renameWebPageActionTool.invoke(
+        {
+          webPageNodeId: "ai-conversation-interface",
+          sectionId: addRes.sectionId,
+          actionName: "invokeConversationApi",
+          newActionName: "send message",
+        },
+        RUN_CONFIG,
+      ),
+    ) as {
+      ok: boolean;
+      actionId: string;
+      previousActionName: string;
+      newActionName: string;
+      preservedStepCount: number;
+      updatedBindingsCount: number;
+    };
+    expect(renameRes.ok).toBe(true);
+    expect(renameRes.actionId).toBe(addRes.action.id);
+    expect(renameRes.previousActionName).toBe("invokeConversationApi");
+    expect(renameRes.newActionName).toBe("send message");
+    expect(renameRes.preservedStepCount).toBe(2);
+    expect(renameRes.updatedBindingsCount).toBe(1);
+
+    const savedPage = mockStore.nodes.get(pageId)!.data as {
+      sections?: Array<{
+        id: string;
+        actions: Array<{ id: string; name: string; actionSteps: Array<{ type: string }> }>;
+        componentBindings: Array<{ actionId?: string; actionName?: string; label?: string }>;
+      }>;
+    };
+    const sec = savedPage.sections?.find((s) => s.id === addRes.sectionId)!;
+    expect(sec.actions).toHaveLength(1);
+    expect(sec.actions[0]!.id).toBe(addRes.action.id);
+    expect(sec.actions[0]!.name).toBe("send message");
+    expect(sec.actions[0]!.actionSteps.map((s) => s.type)).toEqual([
+      "api_call",
+      "notification",
+    ]);
+    expect(sec.componentBindings[0]!.actionId).toBe(addRes.action.id);
+    expect(sec.componentBindings[0]!.actionName).toBe("send message");
+    expect(sec.componentBindings[0]!.label).toBe("Send");
+
+    // Existing edge stays connected on events-<actionId>
+    expect(
+      Array.from(mockStore.edges.values()).some(
+        (e) =>
+          e.source === pageId &&
+          e.sourceHandle === getWebPageActionOutHandle(addRes.action.id),
+      ),
+    ).toBe(true);
+
+    expect(
+      formatToolCallLog("rename_web_page_action", {
+        actionName: "invokeConversationApi",
+        newActionName: "send message",
+      }),
+    ).toBe("Rename Page Action: invokeConversationApi → send message");
   });
 });

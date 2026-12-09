@@ -28,11 +28,27 @@ export interface AiCheckpointChangedNode {
   action: "added" | "modified" | "deleted";
 }
 
+export interface AiCheckpointChangeEntry {
+  path: string;
+  previous?: string;
+  now?: string;
+}
+
+export interface AiCheckpointChangeDetail {
+  kind: "node" | "edge" | "endpoint" | "event" | "identityProvider" | "testCase";
+  targetId: string;
+  label: string;
+  subType?: string;
+  action: "added" | "modified" | "deleted";
+  entries: AiCheckpointChangeEntry[];
+}
+
 export interface AiChatCheckpoint {
   _id: Id<"project_ai_checkpoints">;
   messageId: Id<"project_chat_messages">;
   changeSummary: AiCheckpointChangeSummary;
   changedNodes: AiCheckpointChangedNode[];
+  changeDetails?: AiCheckpointChangeDetail[];
   revertedAt?: number;
   createdAt: number;
 }

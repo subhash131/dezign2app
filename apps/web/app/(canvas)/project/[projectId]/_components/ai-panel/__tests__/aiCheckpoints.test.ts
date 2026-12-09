@@ -139,5 +139,78 @@ describe("computeDetailedCanvasDiff", () => {
       { nodeId: "page_demo", label: "demo-page", type: "webPage", action: "deleted" },
       { nodeId: "svc_orders", label: "Orders API", type: "service", action: "modified" },
     ]);
+    expect(diff.changeDetails.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("captures field-level previous vs now entries when a WebPage action is renamed", () => {
+    const before: WireSnapshot = {
+      ...makeEmptySnapshot(),
+      nodes: [
+        {
+          nodeId: "page_conv",
+          type: "webPage",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "ai-conversation-interface",
+            sections: [
+              {
+                id: "sec_main",
+                name: "Main Content",
+                actions: [
+                  {
+                    id: "act_1",
+                    name: "invokeConversationApi",
+                    event: "click",
+                    actionSteps: [{ type: "api_call", route: "/invoke" }],
+                  },
+                ],
+              },
+            ],
+          } as unknown as WireSnapshot["nodes"][number]["data"],
+          fractionalIndex: "a0",
+        },
+      ],
+    };
+
+    const after: WireSnapshot = {
+      ...makeEmptySnapshot(),
+      nodes: [
+        {
+          nodeId: "page_conv",
+          type: "webPage",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "ai-conversation-interface",
+            sections: [
+              {
+                id: "sec_main",
+                name: "Main Content",
+                actions: [
+                  {
+                    id: "act_1",
+                    name: "send message",
+                    event: "click",
+                    actionSteps: [{ type: "api_call", route: "/invoke" }],
+                  },
+                ],
+              },
+            ],
+          } as unknown as WireSnapshot["nodes"][number]["data"],
+          fractionalIndex: "a0",
+        },
+      ],
+    };
+
+    const diff = computeDetailedCanvasDiff(before, after);
+    expect(diff.hasChanges).toBe(true);
+    const nodeDetail = diff.changeDetails.find((d) => d.targetId === "page_conv");
+    expect(nodeDetail).toBeDefined();
+    expect(nodeDetail!.entries).toEqual([
+      {
+        path: 'sections["Main Content"].actions["invokeConversationApi"].name',
+        previous: '"invokeConversationApi"',
+        now: '"send message"',
+      },
+    ]);
   });
 });

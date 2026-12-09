@@ -5,9 +5,12 @@ import {
   AlertTriangle,
   Bot,
   Boxes,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Code2,
+  Copy,
   Database,
   Eye,
   GitBranch,
@@ -74,10 +77,34 @@ export function ToolActivityGroup({
   const [expanded, setExpanded] = useState(
     Boolean(isStreaming) || hasFailures,
   );
+  const [expandedBodyIndexes, setExpandedBodyIndexes] = useState<Set<number>>(
+    () => new Set(),
+  );
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
 
   useEffect(() => {
     setExpanded(Boolean(isStreaming) || hasFailures);
   }, [isStreaming, hasFailures]);
+
+  const toggleItemBody = (idx: number) => {
+    setExpandedBodyIndexes((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+  };
+
+  const handleCopyBody = (idx: number, payload: unknown) => {
+    const text =
+      typeof payload === "string"
+        ? payload
+        : JSON.stringify(payload, null, 2);
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedIndex(idx);
+      setTimeout(() => setCopiedIndex((cur) => (cur === idx ? null : cur)), 1500);
+    });
+  };
 
   const latest = runningItems[runningItems.length - 1] ?? items[items.length - 1];
 
@@ -143,7 +170,11 @@ export function ToolActivityGroup({
       </button>
 
       {expanded && (
-        <div className="border-t border-sidebar-border/60 px-2.5 py-1.5 space-y-1 max-h-44 overflow-y-auto bg-sidebar/40">
+        <div
+          className={`border-t border-sidebar-border/60 px-2.5 py-1.5 space-y-1.5 overflow-y-auto bg-sidebar/40 ${
+            expandedBodyIndexes.size > 0 ? "max-h-80" : "max-h-44"
+          }`}
+        >
           {items.map((item, idx) => {
             const isItemError =
               item.status === "error" || (!isStreaming && item.status === "running");
@@ -153,29 +184,95 @@ export function ToolActivityGroup({
               (!isStreaming && item.status === "running"
                 ? "Tool execution did not complete"
                 : undefined);
+            const hasArgs =
+              Boolean(item.args) && Object.keys(item.args ?? {}).length > 0;
+            const hasOutput = item.output !== undefined;
+            const hasBody = hasArgs || hasOutput;
+            const isBodyOpen = expandedBodyIndexes.has(idx);
+            const copyPayload = hasArgs ? item.args : item.output;
+
             return (
-              <div key={`${item.name}-${idx}`} className="space-y-0.5">
-                <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground leading-tight">
-                  {isItemError ? (
-                    <XCircle className="w-3 h-3 text-destructive shrink-0" />
-                  ) : isItemRunning ? (
-                    <Loader2 className="w-3 h-3 animate-spin text-primary shrink-0" />
-                  ) : (
-                    <ToolCategoryIcon category={item.category} />
+              <div key={`${item.name}-${idx}`} className="space-y-1">
+                <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground leading-tight">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {isItemError ? (
+                      <XCircle className="w-3 h-3 text-destructive shrink-0" />
+                    ) : isItemRunning ? (
+                      <Loader2 className="w-3 h-3 animate-spin text-primary shrink-0" />
+                    ) : (
+                      <ToolCategoryIcon category={item.category} />
+                    )}
+                    <span
+                      className={`truncate ${
+                        isItemError
+                          ? "text-destructive"
+                          : "text-sidebar-foreground/90"
+                      }`}
+                    >
+                      {item.summary}
+                    </span>
+                  </div>
+                  {hasBody && (
+                    <button
+                      type="button"
+                      onClick={() => toggleItemBody(idx)}
+                      title={isBodyOpen ? "Hide tool body" : "Show upsert / tool body"}
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-sidebar-border/70 bg-sidebar hover:bg-sidebar-accent text-[10px] font-mono text-muted-foreground hover:text-sidebar-foreground shrink-0 transition-colors"
+                    >
+                      <Code2 className="w-2.5 h-2.5" />
+                      <span>{isBodyOpen ? "Hide" : "Body"}</span>
+                    </button>
                   )}
-                  <span
-                    className={`truncate ${
-                      isItemError
-                        ? "text-destructive"
-                        : "text-sidebar-foreground/90"
-                    }`}
-                  >
-                    {item.summary}
-                  </span>
                 </div>
                 {isItemError && itemErrorText && (
                   <div className="pl-4.5 text-[10px] text-destructive/85 leading-snug break-words">
                     {itemErrorText}
+                  </div>
+                )}
+                {hasBody && isBodyOpen && (
+                  <div className="ml-4 rounded-md border border-sidebar-border/80 bg-background/80 dark:bg-sidebar/90 p-2 space-y-1.5 text-[10px] font-mono">
+                    {hasArgs && (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+                          <span className="font-sans font-medium uppercase tracking-wider text-[9px]">
+                            {item.name} · Upsert Body
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyBody(idx, copyPayload)}
+                            className="inline-flex items-center gap-1 text-[9px] font-sans hover:text-sidebar-foreground transition-colors"
+                            title="Copy tool JSON body"
+                          >
+                            {copiedIndex === idx ? (
+                              <>
+                                <Check className="w-2.5 h-2.5 text-emerald-500" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-2.5 h-2.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <pre className="whitespace-pre-wrap break-all text-[10px] leading-relaxed text-sidebar-foreground/90 max-h-40 overflow-y-auto">
+                          {JSON.stringify(item.args, null, 2)}
+                        </pre>
+                      </div>
+                    )}
+                    {hasOutput && (
+                      <div className="space-y-0.5 pt-1 border-t border-sidebar-border/50">
+                        <div className="font-sans font-medium uppercase tracking-wider text-[9px] text-muted-foreground">
+                          Result
+                        </div>
+                        <pre className="whitespace-pre-wrap break-all text-[10px] leading-relaxed text-muted-foreground max-h-28 overflow-y-auto">
+                          {typeof item.output === "string"
+                            ? item.output
+                            : JSON.stringify(item.output, null, 2)}
+                        </pre>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

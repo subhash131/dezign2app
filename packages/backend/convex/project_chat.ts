@@ -197,12 +197,14 @@ export const finalizeAiTurnCheckpoint = mutation({
       messageId: args.messageId,
       changeSummary: diff.summary,
       changedNodes: diff.changedNodes,
+      changeDetails: diff.changeDetails,
     });
 
     return {
       saved: true,
       changeSummary: diff.summary,
       changedNodes: diff.changedNodes,
+      changeDetails: diff.changeDetails,
     };
   },
 });
@@ -239,6 +241,7 @@ export const getChatCheckpoints = query({
         messageId: cp.messageId!,
         changeSummary: cp.changeSummary!,
         changedNodes: cp.changedNodes ?? [],
+        changeDetails: cp.changeDetails ?? [],
         revertedAt: cp.revertedAt,
         createdAt: cp.createdAt,
       }));

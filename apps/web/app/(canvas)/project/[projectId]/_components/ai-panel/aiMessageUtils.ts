@@ -23,15 +23,71 @@ export type ToolCategory =
 
 export type ToolExecutionStatus = "running" | "success" | "error";
 
+export interface ToolActivityDetail {
+  args?: Record<string, unknown>;
+  output?: unknown;
+}
+
 export interface ToolActivityItem {
   name: string;
   summary: string;
   category: ToolCategory;
   status?: ToolExecutionStatus;
   error?: string;
+  args?: Record<string, unknown>;
+  output?: unknown;
 }
 
 const TOOL_LINE_REGEX = /^\*(🔧 Tool used|⏳ Tool running|❌ Tool failed): `([^`]+)`\*(.*)$/;
+const TOOL_DETAIL_REGEX = /<!--\s*TOOL_DETAIL:([\s\S]*?)\s*-->/;
+
+export function encodeToolDetailComment(detail: ToolActivityDetail | undefined): string {
+  if (!detail) return "";
+  const hasArgs = detail.args && typeof detail.args === "object" && Object.keys(detail.args).length > 0;
+  const hasOutput = detail.output !== undefined;
+  if (!hasArgs && !hasOutput) return "";
+  try {
+    const json = JSON.stringify({
+      ...(hasArgs ? { args: detail.args } : {}),
+      ...(hasOutput ? { output: detail.output } : {}),
+    }).replace(/-->/g, "--\\u003E");
+    return `<!-- TOOL_DETAIL:${json} -->`;
+  } catch {
+    return "";
+  }
+}
+
+function extractToolDetailFromSuffix(rawSuffix: string): {
+  cleanSuffix: string;
+  detail?: ToolActivityDetail;
+} {
+  const match = rawSuffix.match(TOOL_DETAIL_REGEX);
+  if (!match) return { cleanSuffix: rawSuffix };
+  const cleanSuffix = rawSuffix.replace(TOOL_DETAIL_REGEX, "").trim();
+  const rawJson = match[1]?.trim();
+  if (!rawJson) return { cleanSuffix };
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { cleanSuffix };
+    }
+    const args =
+      parsed.args && typeof parsed.args === "object" && !Array.isArray(parsed.args)
+        ? (parsed.args as Record<string, unknown>)
+        : undefined;
+    const output = "output" in parsed ? parsed.output : undefined;
+    if (!args && output === undefined) return { cleanSuffix };
+    return {
+      cleanSuffix,
+      detail: {
+        ...(args ? { args } : {}),
+        ...(output !== undefined ? { output } : {}),
+      },
+    };
+  } catch {
+    return { cleanSuffix };
+  }
+}
 
 function classifyToolCategory(toolName: string): ToolCategory {
   if (
@@ -41,6 +97,7 @@ function classifyToolCategory(toolName: string): ToolCategory {
     toolName === "upsert_web_page" ||
     toolName === "add_web_page_action" ||
     toolName === "remove_web_page_action" ||
+    toolName === "rename_web_page_action" ||
     toolName === "upsert_web_page_section" ||
     toolName === "upsert_page_ref"
   ) {
@@ -148,31 +205,38 @@ export function parseAssistantMessageSegments(content: string): MessageSegment[]
       const markerKind = match[1] ?? "🔧 Tool used";
       const toolName = match[2] ?? "canvas_tool";
       const rawSuffix = match[3] ?? "";
+      const { cleanSuffix, detail } = extractToolDetailFromSuffix(rawSuffix);
       if (markerKind === "❌ Tool failed") {
-        const errorSplitIdx = rawSuffix.indexOf(" :: ");
+        const errorSplitIdx = cleanSuffix.indexOf(" :: ");
         const summaryPart =
-          errorSplitIdx >= 0 ? rawSuffix.slice(0, errorSplitIdx) : rawSuffix;
+          errorSplitIdx >= 0 ? cleanSuffix.slice(0, errorSplitIdx) : cleanSuffix;
         const errorPart =
-          errorSplitIdx >= 0 ? rawSuffix.slice(errorSplitIdx + 4).trim() : "";
+          errorSplitIdx >= 0 ? cleanSuffix.slice(errorSplitIdx + 4).trim() : "";
         toolBuffer.push({
           name: toolName,
           summary: cleanToolSummary(toolName, summaryPart),
           category: classifyToolCategory(toolName),
           status: "error",
           ...(errorPart ? { error: errorPart } : {}),
+          ...(detail?.args ? { args: detail.args } : {}),
+          ...(detail?.output !== undefined ? { output: detail.output } : {}),
         });
       } else if (markerKind === "⏳ Tool running") {
         toolBuffer.push({
           name: toolName,
-          summary: cleanToolSummary(toolName, rawSuffix),
+          summary: cleanToolSummary(toolName, cleanSuffix),
           category: classifyToolCategory(toolName),
           status: "running",
+          ...(detail?.args ? { args: detail.args } : {}),
+          ...(detail?.output !== undefined ? { output: detail.output } : {}),
         });
       } else {
         toolBuffer.push({
           name: toolName,
-          summary: cleanToolSummary(toolName, rawSuffix),
+          summary: cleanToolSummary(toolName, cleanSuffix),
           category: classifyToolCategory(toolName),
+          ...(detail?.args ? { args: detail.args } : {}),
+          ...(detail?.output !== undefined ? { output: detail.output } : {}),
         });
       }
     } else if (toolBuffer.length > 0 && line.trim() === "") {
@@ -199,6 +263,7 @@ const NON_NODE_ADDING_TOOL_NAMES = new Set([
   "connect_graph_nodes",
   "add_web_page_action",
   "remove_web_page_action",
+  "rename_web_page_action",
   "upsert_web_page_section",
   "manage_web_app_zone",
   "upsert_service_endpoint",

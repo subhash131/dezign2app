@@ -34,6 +34,10 @@ import { authClient } from "@/lib/auth-client";
 import { useAiModelStore } from "@/lib/stores/aiModelStore";
 import { resolveCanvasAiRequestTarget } from "@/lib/ai/engineRouting";
 import {
+  encodeToolDetailComment,
+  type ToolActivityDetail,
+} from "./aiMessageUtils";
+import {
   ChatSessionStreamState,
   completeChatSessionStream,
   failChatSessionStream,
@@ -519,18 +523,20 @@ export function useCanvasAiAssistant({
           name: string,
           summary: string,
           error?: string,
+          detail?: ToolActivityDetail,
         ) => {
+          const detailSuffix = encodeToolDetailComment(detail);
           if (kind === "running") {
-            return `*⏳ Tool running: \`${name}\`*${summary}`;
+            return `*⏳ Tool running: \`${name}\`*${summary}${detailSuffix}`;
           }
           if (kind === "error") {
             const cleanErr =
               typeof error === "string" && error.trim()
                 ? ` :: ${error.replace(/\s+/g, " ").trim().slice(0, 420)}`
                 : "";
-            return `*❌ Tool failed: \`${name}\`*${summary}${cleanErr}`;
+            return `*❌ Tool failed: \`${name}\`*${summary}${cleanErr}${detailSuffix}`;
           }
-          return `*🔧 Tool used: \`${name}\`*${summary}`;
+          return `*🔧 Tool used: \`${name}\`*${summary}${detailSuffix}`;
         };
 
         const processStreamLine = (line: string) => {
@@ -578,7 +584,17 @@ export function useCanvasAiAssistant({
             }));
           } else if (data.type === "tool_call") {
             const argsStr = data.message || "";
-            const lineText = formatToolMarkerLine("running", data.name, argsStr);
+            const detail: ToolActivityDetail | undefined =
+              data.args && typeof data.args === "object"
+                ? { args: data.args as Record<string, unknown> }
+                : undefined;
+            const lineText = formatToolMarkerLine(
+              "running",
+              data.name,
+              argsStr,
+              undefined,
+              detail,
+            );
             const prefix =
               assistantContent && !assistantContent.endsWith("\n") ? "\n" : "";
             assistantContent += `${prefix}${lineText}\n`;
@@ -618,11 +634,21 @@ export function useCanvasAiAssistant({
           } else if (data.type === "tool_result") {
             const argsStr = data.message || "";
             const status = data.status === "error" ? "error" : "success";
+            const detail: ToolActivityDetail | undefined =
+              (data.args && typeof data.args === "object") || data.output !== undefined
+                ? {
+                    ...(data.args && typeof data.args === "object"
+                      ? { args: data.args as Record<string, unknown> }
+                      : {}),
+                    ...(data.output !== undefined ? { output: data.output } : {}),
+                  }
+                : undefined;
             const nextLine = formatToolMarkerLine(
               status,
               data.name,
               argsStr,
               typeof data.error === "string" ? data.error : undefined,
+              detail,
             );
 
             let previousLine: string | undefined;

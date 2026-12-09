@@ -11,6 +11,8 @@ import {
   findMatchingServiceEndpointForApiCall,
 } from "../../shared";
 
+import { isPlainObject, readPlainObjectArray } from "../helpers";
+
 export interface WiredEndpointSummary {
   actionId: string;
   actionName: string;
@@ -146,4 +148,108 @@ export function buildWiredEdgeKeySet(edges: readonly EdgeLike[]): Set<string> {
       (e) => `${e.source}::${e.sourceHandle || ""}->${e.target}::${e.targetHandle || ""}`,
     ),
   );
+}
+
+/**
+ * Finds an action inside a single WebPage section by exact `actionId`, exact
+ * case-insensitive `actionName`, or normalized slug match.
+ */
+export function findMatchingActionInSection(
+  actions: readonly Record<string, unknown>[],
+  actionId?: string,
+  actionName?: string,
+): Record<string, unknown> | undefined {
+  if (actionId) {
+    const byId = actions.find(
+      (a) => typeof a.id === "string" && a.id.trim() === actionId.trim(),
+    );
+    if (byId) return byId;
+  }
+  if (actionName) {
+    const lower = actionName.trim().toLowerCase();
+    const byExactName = actions.find(
+      (a) => typeof a.name === "string" && a.name.trim().toLowerCase() === lower,
+    );
+    if (byExactName) return byExactName;
+
+    const slug = normalizePageLookupKey(actionName);
+    if (slug) {
+      const bySlug = actions.find(
+        (a) => typeof a.name === "string" && normalizePageLookupKey(a.name) === slug,
+      );
+      if (bySlug) return bySlug;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Searches WebPage `sections[]` (prioritizing optional `sectionId`/`sectionName`)
+ * for a matching action by `actionId` or `actionName`.
+ */
+export function findSectionAndActionInPage(params: {
+  sections: readonly Record<string, unknown>[];
+  sectionId?: string;
+  sectionName?: string;
+  actionId?: string;
+  actionName?: string;
+}): {
+  sectionIndex: number;
+  action: Record<string, unknown>;
+} | null {
+  const { sections, sectionId, sectionName, actionId, actionName } = params;
+  const preferredSections = sections.filter((s) => {
+    if (sectionId && typeof s.id === "string" && s.id === sectionId) {
+      return true;
+    }
+    if (
+      sectionName &&
+      typeof s.name === "string" &&
+      s.name.trim().toLowerCase() === sectionName.trim().toLowerCase()
+    ) {
+      return true;
+    }
+    return false;
+  });
+  const searchOrder =
+    preferredSections.length > 0
+      ? [
+          ...preferredSections,
+          ...sections.filter((s) => !preferredSections.includes(s)),
+        ]
+      : sections;
+
+  for (const sec of searchOrder) {
+    const secActions = readPlainObjectArray(sec.actions);
+    const matched = findMatchingActionInSection(secActions, actionId, actionName);
+    if (matched) {
+      return {
+        sectionIndex: sections.indexOf(sec),
+        action: matched,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Reads the latest human message text from LangGraph agent state (if present).
+ */
+export function readLatestHumanTextFromState(state: unknown): string {
+  if (!isPlainObject(state) || !Array.isArray(state.messages)) return "";
+  for (let i = state.messages.length - 1; i >= 0; i--) {
+    const msg = state.messages[i];
+    if (!isPlainObject(msg)) continue;
+    const msgType = typeof msg.type === "string" ? msg.type : "";
+    const role = typeof msg.role === "string" ? msg.role : "";
+    const isHuman =
+      msgType === "human" ||
+      role === "user" ||
+      (typeof msg._getType === "function" &&
+        (msg._getType as () => unknown)() === "human");
+    if (!isHuman) continue;
+    if (typeof msg.content === "string") return msg.content.trim();
+    if (msg.content !== undefined) return JSON.stringify(msg.content);
+  }
+  return "";
 }

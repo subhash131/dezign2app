@@ -397,4 +397,68 @@ describe("Action Body Generators", () => {
     expect(bindToolsSpy).not.toHaveBeenCalled();
     expect(expandedElementRemove).toEqual({});
   });
+
+  it("deterministically expands rename_web_page_action from subItem referencedEntities", async () => {
+    const { model, bindToolsSpy } = makeSemanticStubLlm({});
+    const state = {
+      ...makeBaseState([
+        new HumanMessage(
+          "bro rename the action name to send message @ai-conversation-interface:Sections:Main-Content:Actions:invokeConversationApi",
+        ),
+      ]),
+      referencedEntities: [
+        {
+          kind: "subItem" as const,
+          subKind: "sectionAction" as const,
+          id: "act_invoke",
+          name: "invokeConversationApi",
+          path: "ai-conversation-interface > Main Content > Actions > invokeConversationApi",
+          parentNodeId: "page_conv",
+          parentNodeName: "ai-conversation-interface",
+          parentNodeType: "webPage",
+          ancestorIds: ["sec_main"],
+        },
+      ],
+    };
+
+    const renameActionGen = getActionBodyGenerator("rename_web_page_action");
+    const expanded = await renameActionGen!.generateFromRaw(
+      { newActionName: "send message" },
+      {
+        toolName: "rename_web_page_action",
+        state,
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes: [
+          {
+            id: "page_conv",
+            type: "webPage",
+            data: {
+              label: "ai-conversation-interface",
+              route: "/ai-conversation-interface",
+              sections: [{ id: "sec_main", name: "Main Content" }],
+            },
+          },
+        ],
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: model,
+      },
+    );
+    expect(bindToolsSpy).not.toHaveBeenCalled();
+    expect(expanded).toEqual({
+      webPageNodeId: "page_conv",
+      sectionId: "sec_main",
+      actionId: "act_invoke",
+      actionName: "invokeConversationApi",
+      newActionName: "send message",
+    });
+  });
 });
