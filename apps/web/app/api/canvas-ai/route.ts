@@ -14,6 +14,7 @@ export async function POST(req: NextRequest) {
       buildAllStages,
       canvasStateContext,
       references,
+      knownNodeIds,
       token,
       viewportCenter,
       llmConfig,
@@ -45,6 +46,7 @@ export async function POST(req: NextRequest) {
       ...(Array.isArray(references) && references.length > 0
         ? { references }
         : {}),
+      ...(Array.isArray(knownNodeIds) ? { knownNodeIds } : {}),
       convexUrl: process.env.NEXT_PUBLIC_CONVEX_URL,
       token: resolvedToken,
       ...(viewportCenter ? { viewportCenter } : {}),

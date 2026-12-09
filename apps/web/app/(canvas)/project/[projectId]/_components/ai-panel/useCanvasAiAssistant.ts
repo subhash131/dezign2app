@@ -375,6 +375,10 @@ export function useCanvasAiAssistant({
       let didPersistAssistant = false;
 
       try {
+        const currentStoreNodes = useBackendCanvasStore.getState().nodes;
+        const knownNodeIds = currentStoreNodes.map((n) => n.id);
+        const beforeNodeIds = new Set(knownNodeIds);
+
         const canvasStateContext =
           submittedReferences.length > 0
             ? undefined
@@ -437,6 +441,7 @@ export function useCanvasAiAssistant({
           ...(submittedReferences.length > 0
             ? { references: submittedReferences }
             : {}),
+          knownNodeIds,
           ...(isDirectSidecar && convexUrl ? { convexUrl } : {}),
           token,
           viewportCenter,
@@ -470,6 +475,7 @@ export function useCanvasAiAssistant({
         const decoder = new TextDecoder();
         let ndjsonBuffer = "";
         let shouldRunAutoLayout = false;
+        const addedNodeIdsFromStream: string[] = [];
         let langGraphStudioNodeIdToOpen: string | null = null;
         const pendingToolLinesById = new Map<string, string>();
         const pendingToolLinesByName = new Map<string, string[]>();
@@ -626,6 +632,17 @@ export function useCanvasAiAssistant({
           } else if (data.type === "canvas_action") {
             if (data.action === "run_auto_layout") {
               shouldRunAutoLayout = true;
+              if (Array.isArray(data.addedNodeIds)) {
+                for (const id of data.addedNodeIds) {
+                  if (
+                    typeof id === "string" &&
+                    id.trim() &&
+                    !addedNodeIdsFromStream.includes(id.trim())
+                  ) {
+                    addedNodeIdsFromStream.push(id.trim());
+                  }
+                }
+              }
             } else if (
               data.action === "open_langgraph_studio" &&
               typeof data.nodeId === "string" &&
@@ -659,10 +676,18 @@ export function useCanvasAiAssistant({
           }
         }
 
-        if (shouldRunAutoLayout && isActiveRequest()) {
+        const addedNodeIds =
+          addedNodeIdsFromStream.length > 0
+            ? addedNodeIdsFromStream
+            : useBackendCanvasStore
+                .getState()
+                .nodes.filter((n) => !beforeNodeIds.has(n.id))
+                .map((n) => n.id);
+
+        if (shouldRunAutoLayout && addedNodeIds.length > 0 && isActiveRequest()) {
           window.dispatchEvent(
             new CustomEvent("canvas:ai-run-auto-layout", {
-              detail: { projectId },
+              detail: { projectId, addedNodeIds },
             }),
           );
         }

@@ -19,6 +19,7 @@ import {
   extractAuthRedirectsBlock,
   extractPagesBlock,
   extractScaleLine,
+  hasNodeAddingTools,
   isConfirmedDesignSpecPrompt,
   isConfirmedDiscoveryPrompt,
   isConfirmedStageApprovalPrompt,
@@ -1335,5 +1336,27 @@ describe("designDocUtils fixed BetterAuth schema protection", () => {
     expect(stopped.isLoading).toBe(false);
     expect(stopped.transientMessages[0]?.content).toContain("*❌ Tool failed: `upsert_web_page_section`*");
     expect(stopped.transientMessages[0]?.content).not.toContain("*⏳ Tool running:");
+  });
+
+  it("hasNodeAddingTools returns false for pure deletion/patch/wiring/inspect turns and true when node-creating tools succeed", () => {
+    const deleteActionSegments = parseAssistantMessageSegments(
+      "*🔧 Tool used: `patch_node_data`*Patched node demo-page\n\nVerified the live canvas.",
+    );
+    expect(hasNodeAddingTools(deleteActionSegments)).toBe(false);
+
+    const removeElementSegments = parseAssistantMessageSegments(
+      "*🔧 Tool used: `remove_graph_element`*Removed node\n",
+    );
+    expect(hasNodeAddingTools(removeElementSegments)).toBe(false);
+
+    const inspectOnlySegments = parseAssistantMessageSegments(
+      "*🔧 Tool used: `inspect_canvas_graph`*\n",
+    );
+    expect(hasNodeAddingTools(inspectOnlySegments)).toBe(false);
+
+    const addServiceSegments = parseAssistantMessageSegments(
+      "*🔧 Tool used: `upsert_service`*Service: Orders\n",
+    );
+    expect(hasNodeAddingTools(addServiceSegments)).toBe(true);
   });
 });

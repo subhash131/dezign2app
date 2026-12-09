@@ -170,6 +170,7 @@ export interface CanvasAiRequestPayload {
   buildAllStages?: boolean;
   canvasStateContext?: string;
   references?: CanvasContextReference[];
+  knownNodeIds?: string[];
   convexUrl?: string;
   token?: string;
   viewportCenter?: { x: number; y: number };

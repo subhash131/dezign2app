@@ -33,7 +33,9 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
 
   const handleAutoLayout = useCallback(() => {
     window.dispatchEvent(
-      new CustomEvent("canvas:ai-run-auto-layout", { detail: { projectId } }),
+      new CustomEvent("canvas:ai-run-auto-layout", {
+        detail: { projectId, manual: true },
+      }),
     );
   }, [projectId]);
 

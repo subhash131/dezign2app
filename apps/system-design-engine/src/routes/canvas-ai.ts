@@ -367,6 +367,20 @@ canvasAiRouter.post("/", async (req, res) => {
         });
     const backendCanvasState = formatCanvasState(elements);
 
+    let beforeNodeIds: Set<string>;
+    if (!useTargetedFetch) {
+      beforeNodeIds = new Set((elements.nodes ?? []).map((n) => n.nodeId));
+    } else if (Array.isArray(body.knownNodeIds)) {
+      beforeNodeIds = new Set(
+        body.knownNodeIds.filter((id): id is string => typeof id === "string"),
+      );
+    } else {
+      const fullBeforeElements = await client.query(api.canvas.getBackendElements, {
+        projectId: typedProjectId,
+      });
+      beforeNodeIds = new Set((fullBeforeElements.nodes ?? []).map((n) => n.nodeId));
+    }
+
     // Prepare initial state
     const formattedMessages = messages.map((m) =>
       m.role === "assistant"
@@ -794,10 +808,22 @@ canvasAiRouter.post("/", async (req, res) => {
     }
 
     if (emittedCanvasMutation && !clientDisconnected) {
-      res.write(
-        JSON.stringify({ type: "canvas_action", action: "run_auto_layout" }) +
-        "\n",
-      );
+      const afterElements = await client.query(api.canvas.getBackendElements, {
+        projectId: typedProjectId,
+      });
+      const addedNodeIds = (afterElements.nodes ?? [])
+        .map((n) => n.nodeId)
+        .filter((nodeId) => !beforeNodeIds.has(nodeId));
+
+      if (addedNodeIds.length > 0 && !clientDisconnected) {
+        res.write(
+          JSON.stringify({
+            type: "canvas_action",
+            action: "run_auto_layout",
+            addedNodeIds,
+          }) + "\n",
+        );
+      }
     }
     if (
       !shouldAutoChainStages &&

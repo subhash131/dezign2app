@@ -188,6 +188,40 @@ export function parseAssistantMessageSegments(content: string): MessageSegment[]
   return segments;
 }
 
+const NON_NODE_ADDING_TOOL_NAMES = new Set([
+  "inspect_canvas_graph",
+  "deliver_response",
+  "patch_node_data",
+  "remove_graph_element",
+  "delete_graph_edge",
+  "delete_edge",
+  "connect_graph_nodes",
+  "add_web_page_action",
+  "remove_web_page_action",
+  "upsert_web_page_section",
+  "manage_web_app_zone",
+  "upsert_service_endpoint",
+  "upsert_endpoint_pipeline_steps",
+]);
+
+/**
+ * Returns true if any tool call in `segments` succeeded and belongs to a tool
+ * capable of adding nodes (used to avoid showing the Auto-Layout chip after
+ * pure inspection, deletion, patching, or edge-wiring turns).
+ */
+export function hasNodeAddingTools(segments: readonly MessageSegment[]): boolean {
+  return segments.some(
+    (seg) =>
+      seg.kind === "tools" &&
+      seg.items.some(
+        (item) =>
+          item.status !== "error" &&
+          item.status !== "running" &&
+          !NON_NODE_ADDING_TOOL_NAMES.has(item.name),
+      ),
+  );
+}
+
 export const DISCOVERY_CARD_MARKER = "<!-- DISCOVERY_CARD -->";
 export const CONFIRMED_DISCOVERY_MARKER = "<!-- CONFIRMED_DISCOVERY -->";
 export const DISCOVERY_DRAFT_START_MARKER = "<!-- DISCOVERY_DRAFT -->";

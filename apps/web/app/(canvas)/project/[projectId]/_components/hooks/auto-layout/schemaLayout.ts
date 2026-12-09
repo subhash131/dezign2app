@@ -3,6 +3,7 @@ import dagre from "@dagrejs/dagre";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import type { BackendNode, BackendNodeData } from "@/types/canvas";
 import type { LayoutNode, LayoutEdge, PositionNodeChange } from "./types";
+import { scheduleAutoLayoutViewportFit } from "./focusViewport";
 import { getNodeDimensions, getIsPkNode } from "./nodeDimensions";
 import { layoutSchemaRanks } from "./schemaRankLayout";
 import {
@@ -14,8 +15,9 @@ export interface PerformSchemaLayoutOptions {
   nodes: LayoutNode[];
   edges: LayoutEdge[];
   onNodesChange?: (changes: PositionNodeChange[]) => void;
-  fitView: (options?: { duration?: number; padding?: number; maxZoom?: number }) => void;
+  fitView: (options?: { duration?: number; padding?: number; maxZoom?: number; nodes?: { id: string }[] }) => void;
   direction?: string;
+  focusNodeIds?: string[];
 }
 
 interface StorageCluster {
@@ -293,6 +295,7 @@ export function performSchemaLayout({
   edges,
   onNodesChange,
   fitView,
+  focusNodeIds,
 }: PerformSchemaLayoutOptions) {
   // Filter for Schema nodes (entity, redis_schema, database, redis_instance, transformer, group) and schema edges
   const schemaNodes = nodes.filter(
@@ -843,7 +846,12 @@ export function performSchemaLayout({
     // In headless test environments where store is mocked/not mounted, safely ignore
   }
 
-  setTimeout(() => {
-    fitView({ duration: 300, padding: 0.2, maxZoom: 0.85 });
-  }, 50);
+  scheduleAutoLayoutViewportFit({
+    fitView,
+    nodes: allFinalNodes,
+    focusNodeIds,
+    fallbackFit: () => {
+      fitView({ duration: 300, padding: 0.2, maxZoom: 0.85 });
+    },
+  });
 }

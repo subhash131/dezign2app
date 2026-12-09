@@ -54,6 +54,7 @@ import {
   extractPagesBlock,
   extractScaleLine,
   formatCanvasNodeMentions,
+  hasNodeAddingTools,
   isConfirmedDesignSpecPrompt,
   isConfirmedDiscoveryPrompt,
   isConfirmedStageApprovalPrompt,
@@ -1122,6 +1123,7 @@ export function AiPanelChatView({
               ? parseAssistantMessageSegments(msg.content)
               : [];
           const hasTools = segments.some((s) => s.kind === "tools");
+          const hasNodeAdditions = hasNodeAddingTools(segments);
           const isStageApproval =
             planModeEnabled &&
             msg.role === "assistant" &&
@@ -1156,7 +1158,7 @@ export function AiPanelChatView({
             !isLoading &&
             !isStageApproval &&
             !isConfirmedStageApproval &&
-            hasTools &&
+            hasNodeAdditions &&
             Boolean(onAutoLayout);
 
           const approveLabel =
