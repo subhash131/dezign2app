@@ -957,7 +957,9 @@ export const upsertServiceEndpointBaseSchema = z.object({
   route: z
     .string()
     .optional()
-    .describe("Route path e.g. '/api/orders/:id' (optional when updating existing `endpointId`)"),
+    .describe(
+      "Clean API route path e.g. '/api/orders/:id', '/chat' (optional when updating existing `endpointId`). Never append '-endpoint', '-route', or '-page' unless the user explicitly requested that exact path.",
+    ),
   summary: z.string().optional(),
   businessLogic: z
     .string()
@@ -982,7 +984,12 @@ export const upsertEndpointPipelineStepsBaseSchema = z.object({
     .describe("Existing `service` node ID (optional if `endpointId` is provided)"),
   endpointId: z.string().optional().describe("Existing endpoint ID on the service (or identify via method + route)"),
   method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).optional(),
-  route: z.string().optional().describe("Endpoint route e.g. '/conversations/ai'"),
+  route: z
+    .string()
+    .optional()
+    .describe(
+      "Endpoint route e.g. '/conversations/ai' (never append '-endpoint', '-route', or '-page' unless explicitly requested)",
+    ),
   mode: z
     .enum(["replace", "append"])
     .default("replace")

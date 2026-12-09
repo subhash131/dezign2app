@@ -31,6 +31,10 @@ import {
   normalizeRoute,
 } from "./generatorRuntime";
 import { defineActionGenerator, type ActionBodyGenerator } from "./types";
+import {
+  extractHumanConversationText,
+  sanitizeServiceEndpointRoute,
+} from "../routeNaming";
 
 // ─── 1. upsert_service ────────────────────────────────────────────────────────
 
@@ -130,7 +134,7 @@ export const upsertServiceEndpointGenerator = defineActionGenerator({
         endpointId: true,
       }),
       systemPrompt:
-        "Design the complete backend endpoint contract (`method`, `route`, `summary`, `businessLogic`, `requireAuth`, `requiredRoles`, `headers`, `pathParams`, `queryParams`, `requestBodyFields`, `responseBodyFields`) AND ordered declarative `pipelineSteps[]` (using ONLY valid `tableNodeId`, `databaseId`, `langGraphTargetNodeId`, `storageNodeId`, `brokerNodeId`, `externalNodeId` IDs from context; NO `custom_code`; emit ONLY one `db_operation` per distinct query — never duplicate DB steps; ALWAYS set `type: \"return_response\"` on the final response step, never `db_operation`; include `inputBindings[]` + `outputVariable`).",
+        "Design the complete backend endpoint contract (`method`, `route`, `summary`, `businessLogic`, `requireAuth`, `requiredRoles`, `headers`, `pathParams`, `queryParams`, `requestBodyFields`, `responseBodyFields`) AND ordered declarative `pipelineSteps[]` (using ONLY valid `tableNodeId`, `databaseId`, `langGraphTargetNodeId`, `storageNodeId`, `brokerNodeId`, `externalNodeId` IDs from context; NO `custom_code`; emit ONLY one `db_operation` per distinct query — never duplicate DB steps; ALWAYS set `type: \"return_response\"` on the final response step, never `db_operation`; include `inputBindings[]` + `outputVariable`). Keep `route` clean for navigation/API calls — never append '-endpoint', '-route', or '-page' unless the user explicitly requested that literal route.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints, matchedService?.id)}`,
       config,
     });
@@ -145,7 +149,11 @@ export const upsertServiceEndpointGenerator = defineActionGenerator({
       matchedEp?.type === "DELETE"
         ? matchedEp.type
         : "POST");
-    const route = normalizeRoute(semantic?.route ?? intentArgs.route ?? matchedEp?.name ?? "/resource");
+    const userText = extractHumanConversationText(ctx.state);
+    const route = sanitizeServiceEndpointRoute(
+      normalizeRoute(semantic?.route ?? intentArgs.route ?? matchedEp?.name ?? "/resource"),
+      userText,
+    );
 
     return {
       ...(matchedService ? { serviceNodeId: matchedService.id } : {}),
@@ -211,7 +219,14 @@ export const upsertEndpointPipelineStepsGenerator = defineActionGenerator({
       ...(matchedService ? { serviceNodeId: matchedService.id } : {}),
       ...(matchedEp ? { endpointId: matchedEp.id } : intentArgs.endpointId ? { endpointId: intentArgs.endpointId } : {}),
       ...(intentArgs.method ? { method: intentArgs.method } : {}),
-      ...(intentArgs.route ? { route: normalizeRoute(intentArgs.route) } : {}),
+      ...(intentArgs.route
+        ? {
+            route: sanitizeServiceEndpointRoute(
+              normalizeRoute(intentArgs.route),
+              extractHumanConversationText(ctx.state),
+            ),
+          }
+        : {}),
       mode: semantic?.mode ?? intentArgs.mode ?? "replace",
       pipelineSteps: semantic?.pipelineSteps ?? [
         { name: "Return response", type: "return_response", statusCode: 200 },
@@ -284,7 +299,12 @@ export const upsertLangGraphInvokeStepGenerator = defineActionGenerator({
         ? { method: semantic?.method ?? intentArgs.method }
         : {}),
       ...(semantic?.route ?? intentArgs.route
-        ? { route: normalizeRoute(semantic?.route ?? intentArgs.route) }
+        ? {
+            route: sanitizeServiceEndpointRoute(
+              normalizeRoute(semantic?.route ?? intentArgs.route),
+              extractHumanConversationText(ctx.state),
+            ),
+          }
         : {}),
     };
   },

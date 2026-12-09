@@ -10,6 +10,10 @@ import { z } from "zod";
 import { convexPatchNodeData, fetchCanvasElements } from "../../../utils";
 import { enrichActionSteps } from "../../frontendStepConfig";
 import { resolveToolContext, snapshotToCanvasRecords } from "../../shared";
+import {
+  extractHumanConversationText,
+  sanitizeServiceEndpointRoute,
+} from "../../routeNaming";
 import { isPlainObject, readPlainObjectArray } from "../helpers";
 import {
   buildWiredEdgeKeySet,
@@ -85,7 +89,12 @@ const addWebPageActionSchema = z.object({
   serviceNodeId: z.string().optional().describe("Target Service node ID for api_call"),
   endpointId: z.string().optional().describe("Target Service endpoint ID for api_call"),
   method: z.string().optional().describe("HTTP method e.g. 'GET', 'POST'"),
-  route: z.string().optional().describe("Endpoint route e.g. '/health'"),
+  route: z
+    .string()
+    .optional()
+    .describe(
+      "Endpoint route e.g. '/health', '/chat' (never append '-endpoint', '-route', or '-page' unless explicitly requested)",
+    ),
   notifyMessage: z.string().optional().describe("Optional toast message after the call"),
 });
 
@@ -96,9 +105,10 @@ const addWebPageActionSchema = z.object({
  */
 export const addWebPageActionTool = tool(
   async (input, config) => {
-    const { projectId, convex } = resolveToolContext(config);
+    const { state, projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes, edges, endpoints } = snapshotToCanvasRecords(snapshot);
+    const userText = extractHumanConversationText(state);
 
     const webPages = nodes.filter((n) => n.type === "webPage");
     const page = resolveTargetWebPage(webPages, input.webPageNodeId);
@@ -151,12 +161,15 @@ export const addWebPageActionTool = tool(
       (typeof matchedPrevAction?.id === "string" ? matchedPrevAction.id : undefined) ||
       generateCanvasId("act");
 
+    const sanitizedInputRoute = input.route
+      ? sanitizeServiceEndpointRoute(input.route, userText)
+      : undefined;
     const rawSteps: FrontendActionStepLike[] = [];
-    if (input.endpointId || input.route || input.method || input.serviceNodeId) {
+    if (input.endpointId || sanitizedInputRoute || input.method || input.serviceNodeId) {
       rawSteps.push({
         type: "api_call",
         ...(input.method ? { method: input.method } : {}),
-        ...(input.route ? { route: input.route } : {}),
+        ...(sanitizedInputRoute ? { route: sanitizedInputRoute } : {}),
         ...(input.serviceNodeId ? { serviceNodeId: input.serviceNodeId } : {}),
         ...(input.endpointId ? { endpointId: input.endpointId } : {}),
       });
