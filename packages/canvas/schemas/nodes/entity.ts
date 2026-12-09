@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { baseNodeDataSchema } from "./base";
+import {
+  baseNodeDataSchema,
+  entityColumnSchema,
+  entityIndexSchema,
+} from "./base";
 
 export const dbOperationTestCaseSchema = z.object({
   id: z.string(),
@@ -78,28 +82,6 @@ export const redisHashFieldSchema = z.object({
   defaultValue: z.string().optional(),
   description: z.string().optional(),
   ttl: redisDurationSchema.optional(),
-});
-
-export const entityColumnSchema = z.object({
-  name: z.string(),
-  type: z.string(),
-  isPrimaryKey: z.boolean().optional(),
-  isPrimary: z.boolean().optional(),
-  primaryKey: z.boolean().optional(),
-  isForeignKey: z.boolean().optional(),
-  isNotNull: z.boolean().optional(),
-  isUnique: z.boolean().optional(),
-  references: z
-    .object({
-      table: z.string(),
-      column: z.string(),
-    })
-    .optional(),
-  enumValues: z.array(z.string()).optional(),
-  options: z.array(z.string()).optional(),
-  defaultValue: z.string().optional(),
-  description: z.string().optional(),
-  required: z.boolean().optional(),
 });
 
 export const entityDataSchema = baseNodeDataSchema
@@ -275,15 +257,7 @@ export const entityDataSchema = baseNodeDataSchema
     rawJsonSchema: z.string().optional(),
     jsonRootType: z.enum(["object", "array"]).optional(),
     columns: z.array(entityColumnSchema),
-    indexes: z
-      .array(
-        z.object({
-          name: z.string(),
-          columns: z.string(),
-          isUnique: z.boolean().optional(),
-        }),
-      )
-      .optional(),
+    indexes: z.array(entityIndexSchema).optional(),
     dbOperations: z.array(dbOperationFunctionSchema).optional(),
     databaseId: z.string().optional(),
     systemBadge: z.string().optional(),

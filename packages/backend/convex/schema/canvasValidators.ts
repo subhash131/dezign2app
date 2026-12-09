@@ -1333,11 +1333,13 @@ export const browserStorageConvexDataValidator = v.object({
   stackOrder: v.optional(v.number()),
 });
 
+export const backendDbRefDataValidator = zodToConvex(dbRefDataSchema);
+
 // Node Data Validator
 // Using zodToConvex & explicit validators to keep database schemas in sync
 export const backendNodeDataValidator = v.union(
   zodToConvex(safeServiceDataSchema),
-  zodToConvex(dbRefDataSchema),
+  backendDbRefDataValidator,
   webPageConvexDataValidator,
   zodToConvex(pageRefDataSchema),
   zodToConvex(webAppDataSchema),

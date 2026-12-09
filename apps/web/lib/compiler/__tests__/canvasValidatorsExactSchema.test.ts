@@ -2003,6 +2003,60 @@ describe("Convex canvasValidators exact schema", () => {
     expect(webPageEventConvexValidator.fields.pathParamBindings).toBeDefined();
     expect(webPageEventConvexValidator.fields.queryParamBindings).toBeDefined();
   });
+
+  it("validates db_ref node data carrying entity columns and indexes alongside endpointId and tableRef", async () => {
+    const { dbRefDataSchema } = await import("@workspace/canvas/schemas");
+    const { backendDbRefDataValidator } = await import(
+      "../../../../../packages/backend/convex/schema/canvasValidators"
+    );
+
+    // Exact payload reported in user's Convex upsertBackendNode error
+    const userDbRefPayload = {
+      columns: [
+        { isNotNull: true, isPrimaryKey: true, name: "id", type: "UUID" },
+        {
+          isForeignKey: true,
+          isNotNull: true,
+          name: "userId",
+          references: { column: "id", table: "user" },
+          type: "UUID",
+        },
+        { isNotNull: true, isUnique: true, name: "token", type: "TEXT" },
+        { isNotNull: true, name: "expiresAt", type: "TIMESTAMPTZ" },
+        { name: "ipAddress", type: "TEXT" },
+        { name: "userAgent", type: "TEXT" },
+        { name: "impersonatedBy", type: "TEXT" },
+        { name: "activeOrganizationId", type: "UUID" },
+        { name: "activeTeamId", type: "UUID" },
+        { isNotNull: false, name: "createdAt", type: "TIMESTAMPTZ" },
+        { isNotNull: false, name: "updatedAt", type: "TIMESTAMPTZ" },
+      ],
+      databaseId: "db-876a3ee0-4be7-44ca-9d22-96e55b152939",
+      endpointId: "ep-get-conversations",
+      indexes: [
+        { columns: "userId", name: "idx_session_userId" },
+        { columns: "token", isUnique: true, name: "idx_session_token" },
+        {
+          columns: "activeOrganizationId",
+          name: "idx_session_activeOrganizationId",
+        },
+      ],
+      label: "session",
+      position: { x: 3585.0, y: 616.0 },
+      tableRef: "entity-19fbafc0-ba0b-4acc-9eea-20d757fe3e60",
+      targetServiceId: "service-a3512ea2-b47e-4156-9201-52b844c65b5f",
+    };
+
+    const parsed = dbRefDataSchema.safeParse(userDbRefPayload);
+    expect(parsed.success).toBe(true);
+
+    expect(backendDbRefDataValidator.fields.columns).toBeDefined();
+    expect(backendDbRefDataValidator.fields.indexes).toBeDefined();
+    expect(backendDbRefDataValidator.fields.tableName).toBeDefined();
+    expect(backendDbRefDataValidator.fields.endpointId).toBeDefined();
+    expect(backendDbRefDataValidator.fields.tableRef).toBeDefined();
+    expect(backendDbRefDataValidator.fields.targetServiceId).toBeDefined();
+  });
 });
 
 
