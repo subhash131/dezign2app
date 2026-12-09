@@ -712,6 +712,48 @@ export const removeGraphElementGenerator = defineActionGenerator({
   },
 });
 
+export const connectWebPageToZoneGenerator = defineActionGenerator({
+  toolName: "connect_web_page_to_zone",
+  intentSchema: z
+    .object({
+      webPageNodeId: z.string().optional(),
+      zone: z.string().optional(),
+      webAppNodeId: z.string().optional(),
+      intent: z.string().optional(),
+    })
+    .passthrough(),
+  outputSchema: z.object({
+    webPageNodeId: z.string(),
+    zone: z.string(),
+    webAppNodeId: z.string().optional(),
+  }),
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "webPageNodeId") && hasNonEmptyStringProp(raw, "zone"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, edges, endpoints, events, llm, config } = ctx;
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "connect_web_page_to_zone",
+      semanticSchema: z.object({
+        webPageNodeId: z.string(),
+        zone: z.string(),
+        webAppNodeId: z.string().optional(),
+      }),
+      systemPrompt:
+        "Resolve the target `webPageNodeId` (a `webPage` node ID or route, NEVER a `sec-...` section ID), `zone` (exact zone `handleId`, `id`, `name`, or access keyword like `'protected-in'`, `'private'`, `'public-in'`), and optional `webAppNodeId`.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceGraphTopologyContext(nodes, edges, endpoints, events)}`,
+      config,
+    });
+    return {
+      webPageNodeId: semantic?.webPageNodeId ?? intentArgs.webPageNodeId ?? "",
+      zone: semantic?.zone ?? intentArgs.zone ?? "",
+      ...(semantic?.webAppNodeId ?? intentArgs.webAppNodeId
+        ? { webAppNodeId: semantic?.webAppNodeId ?? intentArgs.webAppNodeId }
+        : {}),
+    };
+  },
+});
+
 export const BACKEND_LANGGRAPH_EDIT_GENERATORS: ActionBodyGenerator[] = [
   upsertServiceGenerator,
   upsertServiceEndpointGenerator,
@@ -721,6 +763,7 @@ export const BACKEND_LANGGRAPH_EDIT_GENERATORS: ActionBodyGenerator[] = [
   upsertLangGraphAgentGenerator,
   upsertLangGraphStudioGraphGenerator,
   connectGraphNodesGenerator,
+  connectWebPageToZoneGenerator,
   deleteGraphEdgeGenerator,
   patchNodeDataGenerator,
   removeGraphElementGenerator,

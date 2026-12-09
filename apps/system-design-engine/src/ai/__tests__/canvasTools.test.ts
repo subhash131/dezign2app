@@ -124,6 +124,7 @@ import {
   allTools,
   configureAuthTool,
   connectGraphNodesTool,
+  connectWebPageToZoneTool,
   designWebAppAndPagesTool,
   inspectCanvasGraphTool,
   manageWebAppZoneTool,
@@ -4538,5 +4539,181 @@ describe("system-design-engine modern canvas AI tools", () => {
     );
     expect(invalidPatchRes.ok).toBe(false);
     expect(invalidPatchRes.error).toBe("invalid_patch_fields");
+  });
+
+  it("connects WebApp zone handles (zones[].handleId) with WebPage page-in across partial, zone-id, handle-as-nodeId, and reversed calls", async () => {
+    const webAppId = "webapp-zone-test";
+    const protectedPageId = "page-protected-test";
+    const loginPageId = "page-login-test";
+
+    mockStore.nodes.set(webAppId, {
+      nodeId: webAppId,
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "Web App",
+        appSlug: "web-app",
+        authMode: "better_auth",
+        zones: [
+          {
+            accessType: "protected",
+            handleId: "protected-in",
+            hasLayout: true,
+            id: "protected",
+            name: "Protected Area",
+            protectionMode: "middleware",
+          },
+          {
+            accessType: "public",
+            handleId: "public-in",
+            id: "public-in",
+            name: "Public Login Zone",
+          },
+        ],
+      },
+    });
+    mockStore.nodes.set(protectedPageId, {
+      nodeId: protectedPageId,
+      type: "webPage",
+      position: { x: 400, y: 0 },
+      data: { label: "/dashboard", route: "/dashboard" },
+    });
+    mockStore.nodes.set(loginPageId, {
+      nodeId: loginPageId,
+      type: "webPage",
+      position: { x: 400, y: 200 },
+      data: { label: "/login", route: "/login" },
+    });
+
+    // 1. Partial handle: sourceHandle="protected-in", omitted targetHandle -> resolves targetHandle="page-in"
+    const res1 = parseToolResult(
+      await connectGraphNodesTool.invoke(
+        {
+          sourceNodeId: webAppId,
+          targetNodeId: protectedPageId,
+          sourceHandle: "protected-in",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(res1.ok).toBe(true);
+    expect(res1.sourceHandle).toBe("protected-in");
+    expect(res1.targetHandle).toBe(WEB_PAGE_IN_HANDLE);
+    expect((mockStore.nodes.get(protectedPageId)?.data as Record<string, unknown>)?.zoneId).toBe(
+      "protected",
+    );
+    expect((mockStore.nodes.get(protectedPageId)?.data as Record<string, unknown>)?.requireAuth).toBe(
+      true,
+    );
+
+    // 2. Reversed direction: WebPage -> WebApp zone
+    const res2 = parseToolResult(
+      await connectGraphNodesTool.invoke(
+        {
+          sourceNodeId: loginPageId,
+          targetNodeId: webAppId,
+          sourceHandle: WEB_PAGE_IN_HANDLE,
+          targetHandle: "public-in",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(res2.ok).toBe(true);
+    expect(res2.sourceHandle).toBe("public-in");
+    expect(res2.targetHandle).toBe(WEB_PAGE_IN_HANDLE);
+    const loginEdge = Array.from(mockStore.edges.values()).find(
+      (e) => e.source === webAppId && e.target === loginPageId,
+    );
+    expect(loginEdge?.sourceHandle).toBe("public-in");
+    expect(loginEdge?.targetHandle).toBe(WEB_PAGE_IN_HANDLE);
+
+    // 3. Zone handleId passed as sourceNodeId (and zone.id passed as sourceHandle)
+    mockStore.edges.clear();
+    const res3 = parseToolResult(
+      await connectGraphNodesTool.invoke(
+        {
+          sourceNodeId: "protected-in",
+          targetNodeId: protectedPageId,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(res3.ok).toBe(true);
+    expect(res3.sourceHandle).toBe("protected-in");
+    expect(res3.targetHandle).toBe(WEB_PAGE_IN_HANDLE);
+  });
+
+  it("connect_web_page_to_zone resolves WebApp, page by route/label or ID, and zone by keyword/id/handleId while replacing stale zone edges", async () => {
+    const webAppId = "webapp-dedicated-tool";
+    const dashboardId = "page-dashboard-dedicated";
+
+    mockStore.nodes.set(webAppId, {
+      nodeId: webAppId,
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "Web App",
+        appSlug: "web-app",
+        authMode: "better_auth",
+        zones: [
+          {
+            accessType: "protected",
+            handleId: "protected-in",
+            hasLayout: true,
+            id: "protected",
+            name: "Protected Area",
+            protectionMode: "middleware",
+          },
+          {
+            accessType: "public",
+            handleId: "public-in",
+            id: "public-in",
+            name: "Public Login Zone",
+          },
+        ],
+      },
+    });
+    mockStore.nodes.set(dashboardId, {
+      nodeId: dashboardId,
+      type: "webPage",
+      position: { x: 400, y: 0 },
+      data: { label: "/dashboard", route: "/dashboard" },
+    });
+    // Pre-existing public-in edge that should be replaced when moving to private/protected
+    mockStore.edges.set("edge-old-public", {
+      edgeId: "edge-old-public",
+      source: webAppId,
+      target: dashboardId,
+      type: "connection",
+      sourceHandle: "public-in",
+      targetHandle: WEB_PAGE_IN_HANDLE,
+    });
+
+    const moveRes = parseToolResult(
+      await connectWebPageToZoneTool.invoke(
+        {
+          webPageNodeId: "dashboard",
+          zone: "private section",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(moveRes.ok).toBe(true);
+    expect(moveRes.webAppNodeId).toBe(webAppId);
+    expect(moveRes.webPageNodeId).toBe(dashboardId);
+    expect(moveRes.zoneId).toBe("protected");
+    expect(moveRes.zoneHandleId).toBe("protected-in");
+    expect(mockStore.edges.has("edge-old-public")).toBe(false);
+
+    const newEdge = Array.from(mockStore.edges.values()).find(
+      (e) => e.source === webAppId && e.target === dashboardId,
+    );
+    expect(newEdge?.sourceHandle).toBe("protected-in");
+    expect(newEdge?.targetHandle).toBe(WEB_PAGE_IN_HANDLE);
+
+    const dashData = mockStore.nodes.get(dashboardId)?.data as Record<string, unknown>;
+    expect(dashData.zoneId).toBe("protected");
+    expect(dashData.accessType).toBe("private");
+    expect(dashData.requireAuth).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 import { inspectCanvasGraphTool, patchNodeDataTool, removeGraphElementTool } from "./nodes";
-import { connectGraphNodesTool, deleteEdgeTool } from "./edges";
+import { connectGraphNodesTool, connectWebPageToZoneTool, deleteEdgeTool } from "./edges";
 import {
   addWebPageActionTool,
   configureAuthTool,
@@ -116,6 +116,7 @@ export const BACKEND_AND_INFRA_TOOLS = [
 export const UNIVERSAL_WIRING_AND_EDIT_TOOLS = [
   inspectCanvasGraphTool,
   connectGraphNodesTool,
+  connectWebPageToZoneTool,
   deleteEdgeTool,
   patchNodeDataTool,
   removeGraphElementTool,
@@ -161,6 +162,7 @@ export const allTools = [
   upsertBrowserStorageTool,
   upsertCustomHookTool,
   connectGraphNodesTool,
+  connectWebPageToZoneTool,
   deleteEdgeTool,
   patchNodeDataTool,
   removeGraphElementTool,

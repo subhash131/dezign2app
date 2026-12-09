@@ -426,6 +426,8 @@ export interface ToolCallLogArgs {
   target?: string;
   sourceNodeId?: string;
   targetNodeId?: string;
+  sourceHandle?: string;
+  targetHandle?: string;
   storeName?: string;
   route?: string;
   method?: string;
@@ -592,7 +594,13 @@ export function formatToolCallLog(
     case "connect_graph_nodes": {
       const src = safeArgs.sourceNodeId || safeArgs.source || "";
       const tgt = safeArgs.targetNodeId || safeArgs.target || "";
-      if (src && tgt) return `Wiring ${src} -> ${tgt}`;
+      const srcHandle = safeArgs.sourceHandle || "";
+      const tgtHandle = safeArgs.targetHandle || "";
+      if (src && tgt) {
+        const srcPart = srcHandle ? `${src} : ${srcHandle}` : src;
+        const tgtPart = tgtHandle ? `${tgtHandle} : ${tgt}` : tgt;
+        return `Wiring ${srcPart} -> ${tgtPart}`;
+      }
       return safeArgs.intent ? `Wiring: ${safeArgs.intent.slice(0, 60)}` : "Wiring nodes";
     }
     case "delete_graph_edge":
@@ -845,7 +853,7 @@ export function formatCanvasState(
         }> | undefined) || [];
       if (zones.length > 0) {
         lines.push(
-          `  zones: ${zones
+          `  zones (wire to WebPage \`page-in\` via sourceNodeId=\`${nid}\`, sourceHandle=<handleId>): ${zones
             .map((z) => {
               const condSummary = summarizeConditionNode(z.rule?.conditions);
               const extras = [
@@ -863,8 +871,27 @@ export function formatCanvasState(
         );
       }
     } else if (type === "webPage") {
+      const connectedWebAppEdge = rawEdges.find((e) => {
+        const isTarget = e.target === nid;
+        const isSource = e.source === nid;
+        if (!isTarget && !isSource) return false;
+        const otherId = isSource ? e.target : e.source;
+        const otherNode = rawNodes.find((node) => node.id === otherId);
+        return otherNode?.type === "webApp";
+      });
+      const connectedWebAppId = connectedWebAppEdge
+        ? connectedWebAppEdge.source === nid
+          ? connectedWebAppEdge.target
+          : connectedWebAppEdge.source
+        : null;
+      const isDisconnected = !connectedWebAppId;
+      if (isDisconnected) {
+        detectedErrors.push(
+          `WebPage "${label}" [id: \`${nid}\`, route: ${data.route ?? "/"}] is DISCONNECTED (not connected to any WebApp node — call \`connect_web_page_to_zone(webPageNodeId='${nid}', zone='<zoneId or handleId>')\` to connect it).`,
+        );
+      }
       lines.push(
-        `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, renderMode=${data.renderMode ?? "client"}`,
+        `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, renderMode=${data.renderMode ?? "client"}, ${isDisconnected ? "connected=false (DISCONNECTED: not connected to any WebApp node)" : `connectedWebAppId=${connectedWebAppId}`}`,
       );
       lines.push(`  handles: target=\`page-in\``);
       const sections =
