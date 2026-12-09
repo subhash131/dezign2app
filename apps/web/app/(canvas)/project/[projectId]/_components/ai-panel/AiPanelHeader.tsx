@@ -13,6 +13,7 @@ import {
   Check,
   Loader2,
   Pencil,
+  RotateCcw,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
@@ -30,7 +31,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@workspace/ui/components/tooltip";
-import { ProjectPhaseSummary } from "./types";
+import { AiChatCheckpoint, ProjectPhaseSummary } from "./types";
 
 interface AiPanelHeaderProps {
   showHistory: boolean;
@@ -42,6 +43,9 @@ interface AiPanelHeaderProps {
   activePhase?: number;
   phases?: ProjectPhaseSummary[];
   isCreatingPhase?: boolean;
+  latestActiveCheckpoint?: AiChatCheckpoint;
+  revertingCheckpointId?: string | null;
+  onUndoLatestAiChange?: () => void;
   onSelectPhase?: (phase: number) => void;
   onCreatePhase?: (phaseLabel?: string) => void;
   onRenamePhase?: (phase: number, phaseLabel: string) => void;
@@ -77,6 +81,9 @@ export function AiPanelHeader({
   activePhase = 1,
   phases = [],
   isCreatingPhase = false,
+  latestActiveCheckpoint,
+  revertingCheckpointId,
+  onUndoLatestAiChange,
   onSelectPhase,
   onCreatePhase,
   onRenamePhase,
@@ -405,6 +412,29 @@ export function AiPanelHeader({
               </DropdownMenu>
               <Separator orientation="vertical" className="h-4 mx-1 bg-sidebar-border/70" />
               </>
+            )}
+
+            {latestActiveCheckpoint && onUndoLatestAiChange && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isLoading || Boolean(revertingCheckpointId)}
+                    className="h-7 px-2 text-[11px] border-sidebar-border/80 bg-background/40 text-sidebar-foreground hover:bg-sidebar-accent gap-1 rounded-md"
+                    onClick={onUndoLatestAiChange}
+                  >
+                    {revertingCheckpointId === latestActiveCheckpoint._id ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <RotateCcw className="w-3 h-3" />
+                    )}
+                    <span>Undo</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Undo last AI canvas changes</TooltipContent>
+              </Tooltip>
             )}
 
             <Tooltip>

@@ -34,6 +34,10 @@ import { authClient } from "@/lib/auth-client";
 import { useAiModelStore } from "@/lib/stores/aiModelStore";
 import { resolveCanvasAiRequestTarget } from "@/lib/ai/engineRouting";
 import {
+  encodeToolDetailComment,
+  type ToolActivityDetail,
+} from "./aiMessageUtils";
+import {
   ChatSessionStreamState,
   completeChatSessionStream,
   failChatSessionStream,
@@ -62,6 +66,17 @@ interface UseCanvasAiAssistantOptions {
     role: "user" | "assistant";
     content: string;
     references?: CanvasContextReference[];
+  }) => Promise<Id<"project_chat_messages"> | unknown>;
+  captureAiCheckpoint?: (args: {
+    projectId: Id<"projects">;
+    chatId: Id<"project_chats">;
+  }) => Promise<Id<"project_ai_checkpoints">>;
+  finalizeAiCheckpoint?: (args: {
+    checkpointId: Id<"project_ai_checkpoints">;
+    messageId: Id<"project_chat_messages">;
+  }) => Promise<unknown>;
+  discardAiCheckpoint?: (args: {
+    checkpointId: Id<"project_ai_checkpoints">;
   }) => Promise<unknown>;
   updateChatTitleMutation: (args: {
     chatId: Id<"project_chats">;
@@ -80,6 +95,9 @@ export function useCanvasAiAssistant({
   persistedMessages = [],
   createChat,
   addMessage,
+  captureAiCheckpoint,
+  finalizeAiCheckpoint,
+  discardAiCheckpoint,
   updateChatTitleMutation,
   setView,
 }: UseCanvasAiAssistantOptions) {
@@ -373,8 +391,32 @@ export function useCanvasAiAssistant({
       let assistantReasoning = "";
       let didFail = false;
       let didPersistAssistant = false;
+      let checkpointId: Id<"project_ai_checkpoints"> | null = null;
 
       try {
+        if (captureAiCheckpoint && targetChatId && projectId) {
+          try {
+            checkpointId = await captureAiCheckpoint({
+              projectId: projectId as Id<"projects">,
+              chatId: targetChatId,
+            });
+          } catch (cpErr) {
+            console.warn("[useCanvasAiAssistant] Failed to capture pre-edit checkpoint:", cpErr);
+          }
+        }
+
+        if (!isActiveRequest()) {
+          if (checkpointId && discardAiCheckpoint) {
+            await discardAiCheckpoint({ checkpointId }).catch(() => {});
+            checkpointId = null;
+          }
+          return;
+        }
+
+        const currentStoreNodes = useBackendCanvasStore.getState().nodes;
+        const knownNodeIds = currentStoreNodes.map((n) => n.id);
+        const beforeNodeIds = new Set(knownNodeIds);
+
         const canvasStateContext =
           submittedReferences.length > 0
             ? undefined
@@ -437,6 +479,7 @@ export function useCanvasAiAssistant({
           ...(submittedReferences.length > 0
             ? { references: submittedReferences }
             : {}),
+          knownNodeIds,
           ...(isDirectSidecar && convexUrl ? { convexUrl } : {}),
           token,
           viewportCenter,
@@ -470,6 +513,7 @@ export function useCanvasAiAssistant({
         const decoder = new TextDecoder();
         let ndjsonBuffer = "";
         let shouldRunAutoLayout = false;
+        const addedNodeIdsFromStream: string[] = [];
         let langGraphStudioNodeIdToOpen: string | null = null;
         const pendingToolLinesById = new Map<string, string>();
         const pendingToolLinesByName = new Map<string, string[]>();
@@ -479,18 +523,20 @@ export function useCanvasAiAssistant({
           name: string,
           summary: string,
           error?: string,
+          detail?: ToolActivityDetail,
         ) => {
+          const detailSuffix = encodeToolDetailComment(detail);
           if (kind === "running") {
-            return `*⏳ Tool running: \`${name}\`*${summary}`;
+            return `*⏳ Tool running: \`${name}\`*${summary}${detailSuffix}`;
           }
           if (kind === "error") {
             const cleanErr =
               typeof error === "string" && error.trim()
                 ? ` :: ${error.replace(/\s+/g, " ").trim().slice(0, 420)}`
                 : "";
-            return `*❌ Tool failed: \`${name}\`*${summary}${cleanErr}`;
+            return `*❌ Tool failed: \`${name}\`*${summary}${cleanErr}${detailSuffix}`;
           }
-          return `*🔧 Tool used: \`${name}\`*${summary}`;
+          return `*🔧 Tool used: \`${name}\`*${summary}${detailSuffix}`;
         };
 
         const processStreamLine = (line: string) => {
@@ -538,7 +584,17 @@ export function useCanvasAiAssistant({
             }));
           } else if (data.type === "tool_call") {
             const argsStr = data.message || "";
-            const lineText = formatToolMarkerLine("running", data.name, argsStr);
+            const detail: ToolActivityDetail | undefined =
+              data.args && typeof data.args === "object"
+                ? { args: data.args as Record<string, unknown> }
+                : undefined;
+            const lineText = formatToolMarkerLine(
+              "running",
+              data.name,
+              argsStr,
+              undefined,
+              detail,
+            );
             const prefix =
               assistantContent && !assistantContent.endsWith("\n") ? "\n" : "";
             assistantContent += `${prefix}${lineText}\n`;
@@ -578,11 +634,21 @@ export function useCanvasAiAssistant({
           } else if (data.type === "tool_result") {
             const argsStr = data.message || "";
             const status = data.status === "error" ? "error" : "success";
+            const detail: ToolActivityDetail | undefined =
+              (data.args && typeof data.args === "object") || data.output !== undefined
+                ? {
+                    ...(data.args && typeof data.args === "object"
+                      ? { args: data.args as Record<string, unknown> }
+                      : {}),
+                    ...(data.output !== undefined ? { output: data.output } : {}),
+                  }
+                : undefined;
             const nextLine = formatToolMarkerLine(
               status,
               data.name,
               argsStr,
               typeof data.error === "string" ? data.error : undefined,
+              detail,
             );
 
             let previousLine: string | undefined;
@@ -626,6 +692,17 @@ export function useCanvasAiAssistant({
           } else if (data.type === "canvas_action") {
             if (data.action === "run_auto_layout") {
               shouldRunAutoLayout = true;
+              if (Array.isArray(data.addedNodeIds)) {
+                for (const id of data.addedNodeIds) {
+                  if (
+                    typeof id === "string" &&
+                    id.trim() &&
+                    !addedNodeIdsFromStream.includes(id.trim())
+                  ) {
+                    addedNodeIdsFromStream.push(id.trim());
+                  }
+                }
+              }
             } else if (
               data.action === "open_langgraph_studio" &&
               typeof data.nodeId === "string" &&
@@ -659,10 +736,18 @@ export function useCanvasAiAssistant({
           }
         }
 
-        if (shouldRunAutoLayout && isActiveRequest()) {
+        const addedNodeIds =
+          addedNodeIdsFromStream.length > 0
+            ? addedNodeIdsFromStream
+            : useBackendCanvasStore
+                .getState()
+                .nodes.filter((n) => !beforeNodeIds.has(n.id))
+                .map((n) => n.id);
+
+        if (shouldRunAutoLayout && addedNodeIds.length > 0 && isActiveRequest()) {
           window.dispatchEvent(
             new CustomEvent("canvas:ai-run-auto-layout", {
-              detail: { projectId },
+              detail: { projectId, addedNodeIds },
             }),
           );
         }
@@ -688,15 +773,25 @@ export function useCanvasAiAssistant({
 
         if (assistantContent && targetChatId && isActiveRequest()) {
           try {
-            await addMessage({
+            const savedMsgId = await addMessage({
               chatId: targetChatId,
               role: "assistant",
               content: assistantContent,
             });
             didPersistAssistant = true;
+            if (checkpointId && finalizeAiCheckpoint && typeof savedMsgId === "string") {
+              await finalizeAiCheckpoint({
+                checkpointId,
+                messageId: savedMsgId as Id<"project_chat_messages">,
+              }).catch(console.error);
+              checkpointId = null;
+            }
           } catch (err) {
             console.error(err);
           }
+        } else if (checkpointId && discardAiCheckpoint && isActiveRequest()) {
+          await discardAiCheckpoint({ checkpointId }).catch(() => {});
+          checkpointId = null;
         }
 
         if (langGraphStudioNodeIdToOpen && isActiveRequest()) {
@@ -712,6 +807,36 @@ export function useCanvasAiAssistant({
           abortControllersRef.current.get(sessionKey) !== abortController
         ) {
           log("[useCanvasAiAssistant] Generation cancelled by user.");
+          if (checkpointId && targetChatId && assistantContent.trim()) {
+            const finalizedStopped = finalizePendingToolMarkers(
+              assistantContent,
+              "Generation stopped before tool completed",
+            );
+            try {
+              const savedMsgId = await addMessage({
+                chatId: targetChatId,
+                role: "assistant",
+                content: finalizedStopped,
+              });
+              if (finalizeAiCheckpoint && typeof savedMsgId === "string") {
+                await finalizeAiCheckpoint({
+                  checkpointId,
+                  messageId: savedMsgId as Id<"project_chat_messages">,
+                }).catch(console.error);
+              }
+              updateSession(sessionKey, (prev) => ({
+                ...prev,
+                transientMessages: [],
+              }));
+            } catch {
+              if (discardAiCheckpoint) {
+                await discardAiCheckpoint({ checkpointId }).catch(() => {});
+              }
+            }
+          } else if (checkpointId && discardAiCheckpoint) {
+            await discardAiCheckpoint({ checkpointId }).catch(() => {});
+          }
+          checkpointId = null;
           return;
         }
         console.error("[useCanvasAiAssistant] Submission error:", error);
@@ -719,10 +844,50 @@ export function useCanvasAiAssistant({
           error instanceof Error ? error.message : "Unknown error";
         const errorContent = `Sorry, I encountered an error while designing the architecture: ${errorMessage}`;
         didFail = true;
+        if (checkpointId && targetChatId) {
+          const pendingCheckpointId = checkpointId;
+          const combinedErr = assistantContent.trim()
+            ? `${finalizePendingToolMarkers(assistantContent, errorMessage)}\n\n${errorContent}`
+            : errorContent;
+          try {
+            const savedMsgId = await addMessage({
+              chatId: targetChatId,
+              role: "assistant",
+              content: combinedErr,
+            });
+            didPersistAssistant = true;
+            if (finalizeAiCheckpoint && typeof savedMsgId === "string") {
+              await finalizeAiCheckpoint({
+                checkpointId: pendingCheckpointId,
+                messageId: savedMsgId as Id<"project_chat_messages">,
+              }).catch(console.error);
+              checkpointId = null;
+            }
+          } catch {
+            if (discardAiCheckpoint) {
+              await discardAiCheckpoint({ checkpointId: pendingCheckpointId }).catch(() => {});
+            }
+            checkpointId = null;
+            updateSession(sessionKey, (prev) =>
+              failChatSessionStream(prev, errorContent),
+            );
+            return;
+          }
+          updateSession(sessionKey, (prev) =>
+            completeChatSessionStream(prev, {
+              assistantContent: combinedErr,
+              assistantReasoning,
+            }),
+          );
+          return;
+        }
         updateSession(sessionKey, (prev) =>
           failChatSessionStream(prev, errorContent),
         );
       } finally {
+        if (checkpointId && discardAiCheckpoint) {
+          await discardAiCheckpoint({ checkpointId }).catch(() => {});
+        }
         if (abortControllersRef.current.get(sessionKey) === abortController) {
           abortControllersRef.current.delete(sessionKey);
           if (!didFail && !abortController.signal.aborted) {
@@ -751,6 +916,9 @@ export function useCanvasAiAssistant({
       setActiveChatId,
       updateChatTitleMutation,
       addMessage,
+      captureAiCheckpoint,
+      finalizeAiCheckpoint,
+      discardAiCheckpoint,
       backendNodes,
       backendEdges,
       backendEndpoints,

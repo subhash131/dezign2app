@@ -1,10 +1,12 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { isSchemaNodeType } from "@/lib/stores/backendCanvas/node/types";
 import {
   type LayoutNode,
   type LayoutEdge,
   type PositionNodeChange,
+  type HandleLayoutOptions,
   type UseAutoLayoutOptions,
   type UseGraphAutoLayoutOptions,
   type UseSchemaAutoLayoutOptions,
@@ -16,6 +18,7 @@ import {
 import { performSchemaLayout } from "./auto-layout/schemaLayout";
 import { performGraphLayout, getGraphFlowNodes } from "./auto-layout/graphLayout";
 import { performLangGraphLayout, getLangGraphFlowNodes } from "./auto-layout/langGraphLayout";
+import { panToTargetNodes } from "./auto-layout/focusViewport";
 import {
   computeWebAppCenterViewport,
   getGraphNodesFromStore,
@@ -30,6 +33,7 @@ export type {
   LayoutNode,
   LayoutEdge,
   PositionNodeChange,
+  HandleLayoutOptions,
   UseAutoLayoutOptions,
   UseGraphAutoLayoutOptions,
   UseSchemaAutoLayoutOptions,
@@ -41,6 +45,135 @@ export type {
   WebAppCenteredViewport,
 };
 
+export interface AiAutoLayoutEventDetail {
+  projectId?: string;
+  addedNodeIds?: string[];
+  manual?: boolean;
+}
+
+export interface UseAiAutoLayoutListenerOptions {
+  projectId: string;
+  view: "graph" | "schema";
+  handleLayout: (direction?: string, layoutOptions?: HandleLayoutOptions) => void;
+}
+
+/**
+ * Listens for `canvas:ai-run-auto-layout` events and runs auto-layout ONLY when
+ * nodes were added (or when manually triggered from the chat chip), panning the
+ * viewport directly onto the newly added node(s).
+ */
+export function useAiAutoLayoutListener({
+  projectId,
+  view,
+  handleLayout,
+}: UseAiAutoLayoutListenerOptions): void {
+  const handleLayoutRef = useRef(handleLayout);
+  handleLayoutRef.current = handleLayout;
+
+  useEffect(() => {
+    let settleTimerId: ReturnType<typeof setTimeout> | null = null;
+    let waitTimerId: ReturnType<typeof setTimeout> | null = null;
+    let unsubscribeStore: (() => void) | null = null;
+
+    const cleanupPending = () => {
+      if (settleTimerId) {
+        clearTimeout(settleTimerId);
+        settleTimerId = null;
+      }
+      if (waitTimerId) {
+        clearTimeout(waitTimerId);
+        waitTimerId = null;
+      }
+      if (unsubscribeStore) {
+        unsubscribeStore();
+        unsubscribeStore = null;
+      }
+    };
+
+    const onAiAutoLayout = (event: Event) => {
+      const customEvent = event as CustomEvent<AiAutoLayoutEventDetail>;
+      const detail = customEvent.detail;
+      if (detail?.projectId && detail.projectId !== projectId) {
+        return;
+      }
+
+      cleanupPending();
+
+      if (detail?.manual) {
+        settleTimerId = setTimeout(() => {
+          handleLayoutRef.current("LR");
+        }, 150);
+        return;
+      }
+
+      const rawAddedIds = Array.isArray(detail?.addedNodeIds)
+        ? detail.addedNodeIds.filter(
+            (id): id is string => typeof id === "string" && id.trim().length > 0,
+          )
+        : [];
+
+      // Automatic AI auto-layout runs strictly when new nodes were added
+      if (rawAddedIds.length === 0) {
+        return;
+      }
+
+      const addedIdSet = new Set(rawAddedIds);
+
+      const getMatchingViewNodeIds = () => {
+        const storeNodes = useBackendCanvasStore.getState().nodes;
+        return storeNodes
+          .filter((n) => {
+            if (!addedIdSet.has(n.id)) return false;
+            return view === "schema"
+              ? isSchemaNodeType(n.type)
+              : !isSchemaNodeType(n.type);
+          })
+          .map((n) => n.id);
+      };
+
+      const areAllAddedNodesInStore = () => {
+        const storeNodeIds = new Set(
+          useBackendCanvasStore.getState().nodes.map((n) => n.id),
+        );
+        return rawAddedIds.every((id) => storeNodeIds.has(id));
+      };
+
+      const runWithFocus = () => {
+        cleanupPending();
+        const viewAddedIds = getMatchingViewNodeIds();
+        if (viewAddedIds.length === 0) {
+          return;
+        }
+        settleTimerId = setTimeout(() => {
+          handleLayoutRef.current("LR", { focusNodeIds: viewAddedIds });
+        }, 150);
+      };
+
+      if (areAllAddedNodesInStore()) {
+        runWithFocus();
+        return;
+      }
+
+      unsubscribeStore = useBackendCanvasStore.subscribe(() => {
+        if (areAllAddedNodesInStore()) {
+          runWithFocus();
+        }
+      });
+
+      // Fallback in case some added IDs belong to another view or take longer to sync
+      waitTimerId = setTimeout(() => {
+        runWithFocus();
+      }, 2200);
+    };
+
+    window.addEventListener("canvas:ai-run-auto-layout", onAiAutoLayout);
+    return () => {
+      window.removeEventListener("canvas:ai-run-auto-layout", onAiAutoLayout);
+      cleanupPending();
+    };
+  }, [projectId, view]);
+}
+
 /**
  * Dedicated Auto Layout Hook for Schema View (Database & Entity Tables)
  */
@@ -48,7 +181,7 @@ export function useSchemaAutoLayout(options?: UseSchemaAutoLayoutOptions) {
   const { fitView } = useReactFlow();
 
   const handleLayout = useCallback(
-    (direction: string = "LR") => {
+    (direction: string = "LR", layoutOptions?: HandleLayoutOptions) => {
       const currentStore = useBackendCanvasStore.getState();
       const nodes: LayoutNode[] =
         options?.nodes ??
@@ -77,12 +210,34 @@ export function useSchemaAutoLayout(options?: UseSchemaAutoLayoutOptions) {
         onNodesChange,
         fitView,
         direction,
+        focusNodeIds: layoutOptions?.focusNodeIds,
       });
     },
     [options?.nodes, options?.edges, options?.onNodesChange, fitView],
   );
 
-  return { handleLayout };
+  const panToNodes = useCallback(
+    (
+      nodeIds: string[],
+      fitOptions?: { duration?: number; padding?: number; maxZoom?: number },
+    ) => {
+      const currentStore = useBackendCanvasStore.getState();
+      const targetNodes: LayoutNodeLike[] =
+        options?.nodes ??
+        currentStore.nodes.filter(
+          (n) =>
+            n.type === "entity" ||
+            n.type === "database" ||
+            n.type === "redis_instance" ||
+            n.type === "redis_schema" ||
+            n.type === "group",
+        );
+      panToTargetNodes({ fitView, nodes: targetNodes, nodeIds, fitOptions });
+    },
+    [options?.nodes, fitView],
+  );
+
+  return { handleLayout, panToNodes };
 }
 
 export interface PanToWebAppOptions {
@@ -101,7 +256,7 @@ export function useGraphAutoLayout(options?: UseGraphAutoLayoutOptions) {
   const { fitView, setViewport, getNodes } = useReactFlow();
 
   const handleLayout = useCallback(
-    (direction: string = "LR") => {
+    (direction: string = "LR", layoutOptions?: HandleLayoutOptions) => {
       const currentStore = useBackendCanvasStore.getState();
       const nodes: LayoutNode[] =
         options?.nodes ??
@@ -141,9 +296,31 @@ export function useGraphAutoLayout(options?: UseGraphAutoLayoutOptions) {
         direction,
         storeEndpoints,
         storeEvents,
+        focusNodeIds: layoutOptions?.focusNodeIds,
       });
     },
     [options?.nodes, options?.edges, options?.onNodesChange, fitView],
+  );
+
+  const panToNodes = useCallback(
+    (
+      nodeIds: string[],
+      fitOptions?: { duration?: number; padding?: number; maxZoom?: number },
+    ) => {
+      const currentStore = useBackendCanvasStore.getState();
+      const targetNodes: LayoutNodeLike[] =
+        options?.nodes ??
+        currentStore.nodes.filter(
+          (n) =>
+            n.type !== "group" &&
+            n.type !== "entity" &&
+            n.type !== "database" &&
+            n.type !== "redis_instance" &&
+            n.type !== "redis_schema",
+        );
+      panToTargetNodes({ fitView, nodes: targetNodes, nodeIds, fitOptions });
+    },
+    [options?.nodes, fitView],
   );
 
   const panToFlow = useCallback(
@@ -235,7 +412,7 @@ export function useGraphAutoLayout(options?: UseGraphAutoLayoutOptions) {
     [options?.nodes, options?.edges, getNodes, setViewport, panToFlow],
   );
 
-  return { handleLayout, panToFlow, panToWebApp };
+  return { handleLayout, panToFlow, panToWebApp, panToNodes };
 }
 
 /**
@@ -265,20 +442,31 @@ export function useLangGraphAutoLayout<
     [nodes, edges, fitView],
   );
 
+  const panToNodes = useCallback(
+    (
+      nodeIds: string[],
+      fitOptions?: { duration?: number; padding?: number; maxZoom?: number },
+    ) => {
+      panToTargetNodes({ fitView, nodes, nodeIds, fitOptions });
+    },
+    [nodes, fitView],
+  );
+
   const handleLayout = useCallback(
-    (direction: string = "LR") => {
+    (direction: string = "LR", layoutOptions?: HandleLayoutOptions) => {
       performLangGraphLayout({
         nodes,
         edges,
         onNodesChange,
         fitView,
         direction,
+        focusNodeIds: layoutOptions?.focusNodeIds,
       });
     },
     [nodes, edges, onNodesChange, fitView],
   );
 
-  return { handleLayout, panToFlow };
+  return { handleLayout, panToFlow, panToNodes };
 }
 
 /**
@@ -288,7 +476,7 @@ export function useAutoLayout(options?: UseAutoLayoutOptions) {
   const { fitView } = useReactFlow();
 
   const handleLayout = useCallback(
-    (direction: string = "LR") => {
+    (direction: string = "LR", layoutOptions?: HandleLayoutOptions) => {
       const currentStore = useBackendCanvasStore.getState();
       const nodes: LayoutNode[] = options?.nodes ?? currentStore.nodes;
       const edges: LayoutEdge[] = options?.edges ?? currentStore.edges;
@@ -336,6 +524,7 @@ export function useAutoLayout(options?: UseAutoLayoutOptions) {
           onNodesChange,
           fitView,
           direction,
+          focusNodeIds: layoutOptions?.focusNodeIds,
         });
       } else if (isLangGraphView) {
         performLangGraphLayout({
@@ -344,6 +533,7 @@ export function useAutoLayout(options?: UseAutoLayoutOptions) {
           onNodesChange,
           fitView,
           direction,
+          focusNodeIds: layoutOptions?.focusNodeIds,
         });
       } else {
         const storeEndpoints = currentStore.endpoints;
@@ -362,11 +552,24 @@ export function useAutoLayout(options?: UseAutoLayoutOptions) {
           direction,
           storeEndpoints,
           storeEvents,
+          focusNodeIds: layoutOptions?.focusNodeIds,
         });
       }
     },
     [options?.nodes, options?.edges, options?.onNodesChange, options?.layoutType, fitView],
   );
 
-  return { handleLayout };
+  const panToNodes = useCallback(
+    (
+      nodeIds: string[],
+      fitOptions?: { duration?: number; padding?: number; maxZoom?: number },
+    ) => {
+      const currentStore = useBackendCanvasStore.getState();
+      const targetNodes: LayoutNodeLike[] = options?.nodes ?? currentStore.nodes;
+      panToTargetNodes({ fitView, nodes: targetNodes, nodeIds, fitOptions });
+    },
+    [options?.nodes, fitView],
+  );
+
+  return { handleLayout, panToNodes };
 }

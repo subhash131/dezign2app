@@ -29,6 +29,10 @@ export type PositionNodeChange = {
   targetPosition?: string;
 };
 
+export interface HandleLayoutOptions {
+  focusNodeIds?: string[];
+}
+
 export interface UseAutoLayoutOptions {
   nodes?: LayoutNode[];
   edges?: LayoutEdge[];

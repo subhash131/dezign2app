@@ -1,4 +1,5 @@
 import { tool } from "@langchain/core/tools";
+import type { CanvasContextReference } from "@workspace/types";
 import { z } from "zod";
 import {
   isCanonicalBetterAuthEntityName,
@@ -121,11 +122,117 @@ export const patchNodeDataTool = tool(
   },
 );
 
+const SUBITEM_DELETE_PHRASE_RE =
+  /\b(?:delete|remove|drop)\s+(?:the\s+|this\s+|that\s+)?(?:ui\s+)?(?:action|button|component|section|state(?:\s+object|\s+variable)?|endpoint|route|pipeline\s+step|action\s+step|step|column|field|index|topic|bucket|plan|template|handler)\b/i;
+
+const PARENT_NODE_DELETE_PHRASE_RE =
+  /\b(?:delete|remove|drop)\s+(?:the\s+|this\s+|that\s+)?(?:web\s*page|webpage|page|layout|service|server|api|table|entity|database|db|store|state\s*store|broker|kafka|storage|auth|payments|email|langgraph|agent|node|element)\b/i;
+
+const CONTAINER_NODE_TYPES = new Set([
+  "webPage",
+  "service",
+  "entity",
+  "webApp",
+  "state_store",
+  "kafka",
+  "storage",
+  "auth",
+  "payments",
+  "email",
+  "langgraph",
+  "types",
+  "database",
+  "redis_schema",
+  "redis_instance",
+]);
+
+function readLatestHumanMessageText(messages: unknown): string {
+  if (!Array.isArray(messages)) return "";
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i] as { type?: string; role?: string; content?: unknown } | undefined;
+    if (!msg) continue;
+    if (msg.type === "human" || msg.role === "user") {
+      return typeof msg.content === "string"
+        ? msg.content
+        : JSON.stringify(msg.content ?? "");
+    }
+  }
+  return "";
+}
+
+export function getReferenceParentNodeId(ref: CanvasContextReference): string | undefined {
+  switch (ref.kind) {
+    case "subItem":
+    case "endpoint":
+    case "event":
+    case "identityProvider":
+      return ref.parentNodeId;
+    case "testCase":
+      return ref.targetNodeId;
+    default:
+      return undefined;
+  }
+}
+
+export function checkParentNodeDeletionGuard(
+  nodeId: string,
+  state:
+    | {
+        referencedEntities?: readonly CanvasContextReference[];
+        messages?: unknown;
+      }
+    | undefined,
+  targetNodeType?: string,
+): string | null {
+  const refs = state?.referencedEntities ?? [];
+  if (refs.some((r) => r.kind === "node" && r.id === nodeId)) {
+    return null;
+  }
+
+  const childRef = refs.find((r) => getReferenceParentNodeId(r) === nodeId);
+  if (childRef) {
+    const childKind = childRef.kind === "subItem" ? childRef.subKind : childRef.kind;
+    if (childRef.kind === "subItem" && childRef.subKind === "sectionAction") {
+      return `Blocked: cannot delete parent node "${nodeId}" because the user targeted section action "${childRef.name}" (id="${childRef.id}") inside it. Call \`remove_web_page_action\` with webPageNodeId="${nodeId}", actionId="${childRef.id}", actionName="${childRef.name}" instead.`;
+    }
+    return `Blocked: cannot delete parent node "${nodeId}" because the user targeted ${childKind} "${childRef.name}" (id="${childRef.id}") inside it rather than the parent node itself. Use the specific sub-item edit/removal tool instead.`;
+  }
+
+  const humanText = readLatestHumanMessageText(state?.messages);
+  if (
+    humanText &&
+    SUBITEM_DELETE_PHRASE_RE.test(humanText) &&
+    !PARENT_NODE_DELETE_PHRASE_RE.test(humanText) &&
+    (!targetNodeType || CONTAINER_NODE_TYPES.has(targetNodeType))
+  ) {
+    if (targetNodeType === "webPage") {
+      return `Blocked: cannot delete WebPage node "${nodeId}" when the user asked to delete an action, button, component, or section inside it. Call \`remove_web_page_action\` to remove a WebPage action (or update the section instead).`;
+    }
+    return `Blocked: cannot delete container node "${nodeId}" (${targetNodeType || "node"}) when the user asked to delete a sub-item inside it. Use the specific sub-item removal or update tool instead.`;
+  }
+
+  return null;
+}
+
 export const removeGraphElementTool = tool(
   async (input, config) => {
-    const { projectId, convex } = resolveToolContext(config);
+    const { state, projectId, convex } = resolveToolContext(config);
     if (input.nodeId) {
       const snapshot = await fetchCanvasElements(convex, projectId);
+      const targetNode = snapshot.rawNodes.find((n) => n.nodeId === input.nodeId);
+      const guardError = checkParentNodeDeletionGuard(
+        input.nodeId,
+        state,
+        targetNode?.type,
+      );
+      if (guardError) {
+        return JSON.stringify({
+          ok: false,
+          error: "cannot_delete_parent_node_for_subitem",
+          nodeId: input.nodeId,
+          message: guardError,
+        });
+      }
       const attachedEdges = snapshot.rawEdges.filter(
         (e) => e.source === input.nodeId || e.target === input.nodeId,
       );
@@ -148,7 +255,7 @@ export const removeGraphElementTool = tool(
   {
     name: "remove_graph_element",
     description:
-      "Remove a node (plus all incident edges) OR remove a single edge by ID.",
+      "Remove an ENTIRE node (plus all incident edges) OR remove a single edge by ID. NEVER use this on a WebPage or other parent node when removing a sub-item such as a WebPage action (use `remove_web_page_action` instead).",
     schema: z.object({
       nodeId: z.string().optional(),
       edgeId: z.string().optional(),

@@ -22,6 +22,7 @@ import {
   isWebPageOrAuthToolBatch,
 } from "./audit";
 import { analyzeWebPageAdditionConversation } from "../webpageClarification";
+import { getReferenceParentNodeId } from "../../tools/nodes";
 
 export const MAX_VERIFY_RETRIES = 2;
 
@@ -145,12 +146,33 @@ export function createVerifyNode(llm: SupportedChatModel) {
 
     let currentCanvasState = state.canvasStateContext ?? "";
     let auditWarnings: string[] = [];
+    const missingParentErrors: string[] = [];
+    let parentMissingFromLiveCanvas = false;
+    const refs = state.referencedEntities ?? [];
+    const explicitNodeRefIds = new Set(
+      refs.filter((r) => r.kind === "node").map((r) => r.id),
+    );
     const hasConvex = Boolean(state.projectId && state.convexUrl);
     const convex = hasConvex ? getConvexClient(state) : null;
 
     if (convex && state.projectId) {
       const snapshot = await fetchCanvasElements(convex, state.projectId);
       currentCanvasState = formatSnapshotCanvasState(snapshot);
+      const liveNodeIds = new Set(snapshot.rawNodes.map((n) => n.nodeId));
+      for (const ref of refs) {
+        const parentId = getReferenceParentNodeId(ref);
+        if (!parentId || explicitNodeRefIds.has(parentId)) continue;
+        if (!liveNodeIds.has(parentId)) {
+          parentMissingFromLiveCanvas = true;
+          const parentLabel =
+            ref.kind !== "node" && ref.kind !== "testCase"
+              ? ref.parentNodeName || parentId
+              : parentId;
+          missingParentErrors.push(
+            `Parent node "${parentLabel}" (${parentId}) is missing from the live canvas even though only "${ref.name}" was targeted.`,
+          );
+        }
+      }
       const rawWarnings =
         plan.status === "approved" ? [] : auditCanvasInvariants(snapshot);
       const recentToolNames = recentToolMsgs
@@ -166,6 +188,31 @@ export function createVerifyNode(llm: SupportedChatModel) {
           : rawWarnings;
     }
 
+    for (const msg of recentToolMsgs) {
+      if ((msg as { name?: string }).name !== "remove_graph_element") continue;
+      const content =
+        typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content ?? "");
+      try {
+        const parsedTool = JSON.parse(content) as { ok?: boolean; removedNodeId?: string };
+        if (parsedTool.ok && parsedTool.removedNodeId) {
+          const matchingRef = refs.find(
+            (r) =>
+              getReferenceParentNodeId(r) === parsedTool.removedNodeId &&
+              !explicitNodeRefIds.has(parsedTool.removedNodeId!),
+          );
+          if (matchingRef) {
+            parentMissingFromLiveCanvas = true;
+            const err = `\`remove_graph_element\` deleted parent node "${parsedTool.removedNodeId}" even though only "${matchingRef.name}" was targeted.`;
+            if (!missingParentErrors.includes(err)) {
+              missingParentErrors.push(err);
+            }
+          }
+        }
+      } catch {
+        // Ignore non-JSON tool output
+      }
+    }
+
     const verificationPrompt = new SystemMessage(
       buildVerificationPrompt({
         latestUserMessage,
@@ -176,8 +223,9 @@ export function createVerifyNode(llm: SupportedChatModel) {
         approvedPlanContent: plan.content,
         currentCanvasState,
         recentToolOutput,
-        auditWarnings,
+        auditWarnings: [...auditWarnings, ...missingParentErrors],
         isDirectCanvasEdit: state.directCanvasEdit,
+        referencedEntities: state.referencedEntities,
       }),
     );
 
@@ -190,7 +238,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const parsed = parseVerificationJson(rawContent);
     const missingItems = [...(parsed?.missingItems ?? [])];
 
-    for (const warning of auditWarnings) {
+    for (const warning of [...auditWarnings, ...missingParentErrors]) {
       if (!missingItems.includes(warning)) {
         missingItems.push(warning);
       }
@@ -207,19 +255,26 @@ export function createVerifyNode(llm: SupportedChatModel) {
       }
     }
 
+    const hasMissingParent = missingParentErrors.length > 0;
     const llmPassed =
       parsed?.passed === false &&
       parsed.hadOnlyNonePlaceholder &&
       !hasTrailingToolFailure &&
-      auditWarnings.length === 0
+      auditWarnings.length === 0 &&
+      !hasMissingParent
         ? true
-        : (parsed?.passed ?? (!hasTrailingToolFailure && auditWarnings.length === 0));
+        : (parsed?.passed ??
+          (!hasTrailingToolFailure && auditWarnings.length === 0 && !hasMissingParent));
 
     const passed =
-      llmPassed && auditWarnings.length === 0 && !hasTrailingToolFailure;
+      llmPassed &&
+      auditWarnings.length === 0 &&
+      !hasTrailingToolFailure &&
+      !hasMissingParent;
 
-    const summary =
-      hasTrailingToolFailure && !passed
+    const summary = hasMissingParent
+      ? "Verification failed: a parent node was deleted when only a child sub-item was targeted."
+      : hasTrailingToolFailure && !passed
         ? "One or more canvas tool calls failed, so the requested update could not be completed."
         : parsed?.summary ||
           (passed
@@ -234,7 +289,9 @@ export function createVerifyNode(llm: SupportedChatModel) {
       const gaveUpWithoutTools =
         (state.verifyRetries ?? 0) > 0 && !repairAttemptedTools;
       const canRetry =
-        !gaveUpWithoutTools && (state.verifyRetries ?? 0) < MAX_VERIFY_RETRIES;
+        !parentMissingFromLiveCanvas &&
+        !gaveUpWithoutTools &&
+        (state.verifyRetries ?? 0) < MAX_VERIFY_RETRIES;
       if (canRetry) {
         return {
           messages: [],

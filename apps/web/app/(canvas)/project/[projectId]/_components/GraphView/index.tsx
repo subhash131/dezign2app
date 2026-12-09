@@ -14,7 +14,11 @@ import { nodeTypes } from "../backend-nodes/Nodes";
 import { canvasEdgeTypes } from "../backend-nodes/CustomEdges";
 import { isValidConnection, PageSection, type BackendEdge } from "@workspace/canvas";
 import { useCanvasHandlers } from "../hooks/useCanvasHandlers";
-import { useGraphAutoLayout, getGraphFlowNodes } from "../hooks/useAutoLayout";
+import {
+  useGraphAutoLayout,
+  useAiAutoLayoutListener,
+  getGraphFlowNodes,
+} from "../hooks/useAutoLayout";
 import { useAutoLayoutShortcut } from "../hooks/useAutoLayoutShortcut";
 import { useCanvasKeyboardZoom } from "../hooks/useCanvasKeyboardZoom";
 import { TopToolbarPanel } from "./TopToolbarPanel";
@@ -543,29 +547,14 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     edges: graphEdges,
   });
 
-  const handleLayoutRef = useRef(handleLayout);
-  handleLayoutRef.current = handleLayout;
   const panToWebAppRef = useRef(panToWebApp);
   panToWebAppRef.current = panToWebApp;
 
-  useEffect(() => {
-    let timerId: ReturnType<typeof setTimeout> | null = null;
-    const onAiAutoLayout = (event: Event) => {
-      const customEvent = event as CustomEvent<{ projectId?: string }>;
-      if (customEvent.detail?.projectId && customEvent.detail.projectId !== projectId) {
-        return;
-      }
-      if (timerId) clearTimeout(timerId);
-      timerId = setTimeout(() => {
-        handleLayoutRef.current("LR");
-      }, 350);
-    };
-    window.addEventListener("canvas:ai-run-auto-layout", onAiAutoLayout);
-    return () => {
-      window.removeEventListener("canvas:ai-run-auto-layout", onAiAutoLayout);
-      if (timerId) clearTimeout(timerId);
-    };
-  }, [projectId]);
+  useAiAutoLayoutListener({
+    projectId,
+    view: "graph",
+    handleLayout,
+  });
 
   useAutoLayoutShortcut(
     React.useCallback(() => handleLayout("LR"), [handleLayout]),

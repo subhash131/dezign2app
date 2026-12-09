@@ -1,6 +1,7 @@
 import { Position } from "@xyflow/react";
 import dagre from "@dagrejs/dagre";
 import type { PositionNodeChange, LayoutNodeLike, LayoutEdgeLike } from "./types";
+import { scheduleAutoLayoutViewportFit } from "./focusViewport";
 import { getNodeDimensions } from "./nodeDimensions";
 import { layoutHeadNodes } from "./headNodeLayout";
 
@@ -13,6 +14,7 @@ export interface PerformLangGraphLayoutOptions<
   onNodesChange?: (changes: PositionNodeChange[]) => void;
   fitView: (options?: { duration?: number; padding?: number; maxZoom?: number; nodes?: { id: string }[] }) => void;
   direction?: string;
+  focusNodeIds?: string[];
 }
 
 const LANGGRAPH_HEAD_HANDLES = new Set([
@@ -280,6 +282,7 @@ export function performLangGraphLayout<
   onNodesChange,
   fitView,
   direction = "LR",
+  focusNodeIds,
 }: PerformLangGraphLayoutOptions<TNode, TEdge>) {
   if (nodes.length === 0) return;
   const isHorizontal = direction === "LR";
@@ -536,12 +539,17 @@ export function performLangGraphLayout<
         ? topologyNodes
         : nodes;
 
-  setTimeout(() => {
-    fitView({
-      nodes: targetNodes.map((n) => ({ id: n.id })),
-      duration: 300,
-      padding: 0.2,
-      maxZoom: 0.85,
-    });
-  }, 50);
+  scheduleAutoLayoutViewportFit({
+    fitView,
+    nodes,
+    focusNodeIds,
+    fallbackFit: () => {
+      fitView({
+        nodes: targetNodes.map((n) => ({ id: n.id })),
+        duration: 300,
+        padding: 0.2,
+        maxZoom: 0.85,
+      });
+    },
+  });
 }

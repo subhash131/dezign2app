@@ -9,6 +9,7 @@ import {
   type LayoutEdge,
   type PositionNodeChange,
 } from "./types";
+import { scheduleAutoLayoutViewportFit } from "./focusViewport";
 import { getNodeDimensions } from "./nodeDimensions";
 import { runBarycenterRefinement } from "./barycenterLayout";
 import { layoutHeadNodes } from "./headNodeLayout";
@@ -37,6 +38,7 @@ export interface PerformGraphLayoutOptions {
   direction?: string;
   storeEndpoints?: EndpointWithNode[];
   storeEvents?: EventWithNode[];
+  focusNodeIds?: string[];
 }
 
 /**
@@ -178,6 +180,7 @@ export function performGraphLayout({
   direction = "LR",
   storeEndpoints = [],
   storeEvents = [],
+  focusNodeIds,
 }: PerformGraphLayoutOptions) {
   const isHorizontal = direction === "LR";
 
@@ -1125,12 +1128,17 @@ export function performGraphLayout({
         ? graphNodes
         : nodes;
 
-  setTimeout(() => {
-    fitView({
-      nodes: targetNodes.map((n) => ({ id: n.id })),
-      duration: 300,
-      padding: 0.2,
-      maxZoom: 0.85,
-    });
-  }, 50);
+  scheduleAutoLayoutViewportFit({
+    fitView,
+    nodes,
+    focusNodeIds,
+    fallbackFit: () => {
+      fitView({
+        nodes: targetNodes.map((n) => ({ id: n.id })),
+        duration: 300,
+        padding: 0.2,
+        maxZoom: 0.85,
+      });
+    },
+  });
 }

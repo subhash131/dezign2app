@@ -1,0 +1,809 @@
+import type {
+  AnyMessagingResource,
+  BackendNodeData,
+  BackendNodeType,
+  EdgeData,
+  Endpoint,
+  IdentityProvider,
+  SimulationTestCase,
+} from "@workspace/canvas/types";
+import type { Id } from "../_generated/dataModel";
+import type { MutationCtx } from "../_generated/server";
+
+export type WireSnapshotNode = {
+  nodeId: string;
+  type: BackendNodeType;
+  position: { x: number; y: number };
+  data: BackendNodeData;
+  fractionalIndex: string;
+};
+
+export type WireSnapshotEdge = {
+  edgeId: string;
+  source: string;
+  target: string;
+  type: string;
+  sourceHandle?: string;
+  targetHandle?: string;
+  data: EdgeData;
+  fractionalIndex: string;
+  rulesVersion?: number;
+};
+
+export type WireSnapshotEndpoint = {
+  nodeId: string;
+  endpointId: string;
+  data: Endpoint;
+};
+
+export type WireSnapshotEvent = {
+  nodeId: string;
+  eventId: string;
+  variant: "publish" | "consume";
+  data: AnyMessagingResource;
+};
+
+export type WireSnapshotIdentityProvider = {
+  nodeId: string;
+  providerId: string;
+  data: IdentityProvider;
+};
+
+export type WireSnapshotTestCase = {
+  testCaseId: string;
+  data: SimulationTestCase;
+};
+
+export type WireSnapshot = {
+  nodes: WireSnapshotNode[];
+  edges: WireSnapshotEdge[];
+  endpoints: WireSnapshotEndpoint[];
+  events: WireSnapshotEvent[];
+  identityProviders: WireSnapshotIdentityProvider[];
+  testCases: WireSnapshotTestCase[];
+};
+
+export type AiCheckpointChangeSummary = {
+  nodesAdded: number;
+  nodesModified: number;
+  nodesDeleted: number;
+  edgesAdded: number;
+  edgesDeleted: number;
+  endpointsChanged: number;
+  eventsChanged: number;
+  identityProvidersChanged: number;
+  testCasesChanged: number;
+};
+
+export type AiCheckpointChangedNode = {
+  nodeId: string;
+  label: string;
+  type: string;
+  action: "added" | "modified" | "deleted";
+};
+
+export type AiCheckpointChangeEntry = {
+  path: string;
+  previous?: string;
+  now?: string;
+};
+
+export type AiCheckpointChangeDetail = {
+  kind: "node" | "edge" | "endpoint" | "event" | "identityProvider" | "testCase";
+  targetId: string;
+  label: string;
+  subType?: string;
+  action: "added" | "modified" | "deleted";
+  entries: AiCheckpointChangeEntry[];
+};
+
+export function parseSnapshot(json: string): WireSnapshot {
+  return JSON.parse(json) as WireSnapshot;
+}
+
+export async function collectCanvasSnapshot(
+  ctx: MutationCtx,
+  projectId: Id<"projects">,
+) {
+  const rawNodes = await ctx.db
+    .query("canvas_backend_nodes")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .collect();
+
+  const rawEdges = await ctx.db
+    .query("canvas_backend_edges")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .collect();
+
+  const rawEndpoints = await ctx.db
+    .query("canvas_backend_endpoints")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .collect();
+
+  const rawEvents = await ctx.db
+    .query("canvas_backend_events")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .collect();
+
+  const rawIdentityProviders = await ctx.db
+    .query("canvas_backend_identity_providers")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .collect();
+
+  const rawTestCases = await ctx.db
+    .query("canvas_backend_test_cases")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .collect();
+
+  return {
+    nodes: rawNodes.map((n) => ({
+      nodeId: n.nodeId,
+      type: n.type,
+      position: n.position,
+      data: n.data,
+      fractionalIndex: n.fractionalIndex,
+    })),
+    edges: rawEdges.map((e) => ({
+      edgeId: e.edgeId,
+      source: e.source,
+      target: e.target,
+      type: e.type,
+      sourceHandle: e.sourceHandle,
+      targetHandle: e.targetHandle,
+      data: e.data,
+      fractionalIndex: e.fractionalIndex,
+      rulesVersion: e.rulesVersion,
+    })),
+    endpoints: rawEndpoints.map((ep) => ({
+      nodeId: ep.nodeId,
+      endpointId: ep.endpointId,
+      data: ep.data,
+    })),
+    events: rawEvents.map((ev) => ({
+      nodeId: ev.nodeId,
+      eventId: ev.eventId,
+      variant: ev.variant,
+      data: ev.data,
+    })),
+    identityProviders: rawIdentityProviders.map((idp) => ({
+      nodeId: idp.nodeId,
+      providerId: idp.providerId,
+      data: idp.data,
+    })),
+    testCases: rawTestCases.map((tc) => ({
+      testCaseId: tc.testCaseId,
+      data: tc.data,
+    })),
+  };
+}
+
+export async function applyCanvasSnapshot(
+  ctx: MutationCtx,
+  projectId: Id<"projects">,
+  snapshot: WireSnapshot,
+): Promise<{ deletedNodesCount: number; deletedEdgesCount: number }> {
+  const currentNodes = await ctx.db
+    .query("canvas_backend_nodes")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .collect();
+  for (const n of currentNodes) {
+    await ctx.db.delete(n._id);
+  }
+
+  const currentEdges = await ctx.db
+    .query("canvas_backend_edges")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .collect();
+  for (const e of currentEdges) {
+    await ctx.db.delete(e._id);
+  }
+
+  const currentEndpoints = await ctx.db
+    .query("canvas_backend_endpoints")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .collect();
+  for (const ep of currentEndpoints) {
+    await ctx.db.delete(ep._id);
+  }
+
+  const currentEvents = await ctx.db
+    .query("canvas_backend_events")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .collect();
+  for (const ev of currentEvents) {
+    await ctx.db.delete(ev._id);
+  }
+
+  const currentIdentityProviders = await ctx.db
+    .query("canvas_backend_identity_providers")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .collect();
+  for (const idp of currentIdentityProviders) {
+    await ctx.db.delete(idp._id);
+  }
+
+  const currentTestCases = await ctx.db
+    .query("canvas_backend_test_cases")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .collect();
+  for (const tc of currentTestCases) {
+    await ctx.db.delete(tc._id);
+  }
+
+  for (const node of snapshot.nodes || []) {
+    await ctx.db.insert("canvas_backend_nodes", {
+      projectId,
+      nodeId: node.nodeId,
+      type: node.type,
+      position: node.position,
+      data: node.data,
+      fractionalIndex: node.fractionalIndex,
+    });
+  }
+
+  for (const edge of snapshot.edges || []) {
+    await ctx.db.insert("canvas_backend_edges", {
+      projectId,
+      edgeId: edge.edgeId,
+      source: edge.source,
+      target: edge.target,
+      type: edge.type,
+      sourceHandle: edge.sourceHandle,
+      targetHandle: edge.targetHandle,
+      data: edge.data,
+      fractionalIndex: edge.fractionalIndex,
+      rulesVersion: edge.rulesVersion,
+    });
+  }
+
+  for (const ep of snapshot.endpoints || []) {
+    await ctx.db.insert("canvas_backend_endpoints", {
+      projectId,
+      nodeId: ep.nodeId,
+      endpointId: ep.endpointId,
+      data: ep.data,
+    });
+  }
+
+  for (const ev of snapshot.events || []) {
+    await ctx.db.insert("canvas_backend_events", {
+      projectId,
+      nodeId: ev.nodeId,
+      eventId: ev.eventId,
+      variant: ev.variant,
+      data: ev.data,
+    });
+  }
+
+  for (const idp of snapshot.identityProviders || []) {
+    await ctx.db.insert("canvas_backend_identity_providers", {
+      projectId,
+      nodeId: idp.nodeId,
+      providerId: idp.providerId,
+      data: idp.data,
+    });
+  }
+
+  for (const tc of snapshot.testCases || []) {
+    await ctx.db.insert("canvas_backend_test_cases", {
+      projectId,
+      testCaseId: tc.testCaseId,
+      data: tc.data,
+    });
+  }
+
+  return {
+    deletedNodesCount: currentNodes.length,
+    deletedEdgesCount: currentEdges.length,
+  };
+}
+
+function readNodeDisplayLabel(node: { nodeId: string; type: string; data?: unknown }): string {
+  const data = (node.data && typeof node.data === "object" ? node.data : {}) as Record<string, unknown>;
+  const candidates = [
+    data.label,
+    data.tableName,
+    data.storeName,
+    data.hookName,
+    data.functionName,
+    data.route,
+  ];
+  for (const c of candidates) {
+    if (typeof c === "string" && c.trim()) return c.trim();
+  }
+  return node.type || node.nodeId;
+}
+
+function countRecordMapDiff<T>(
+  beforeItems: readonly T[],
+  afterItems: readonly T[],
+  getKey: (item: T) => string,
+  getComparable: (item: T) => unknown,
+): number {
+  const beforeMap = new Map(beforeItems.map((item) => [getKey(item), JSON.stringify(getComparable(item))]));
+  const afterMap = new Map(afterItems.map((item) => [getKey(item), JSON.stringify(getComparable(item))]));
+  let changed = 0;
+  for (const [k, v] of afterMap) {
+    if (beforeMap.get(k) !== v) changed++;
+  }
+  for (const k of beforeMap.keys()) {
+    if (!afterMap.has(k)) changed++;
+  }
+  return changed;
+}
+
+function formatDiffValuePreview(value: unknown, maxLen = 420): string {
+  if (value === undefined) return "—";
+  if (typeof value === "string") {
+    const quoted = JSON.stringify(value);
+    return quoted.length > maxLen ? `${quoted.slice(0, maxLen - 1)}…"` : quoted;
+  }
+  try {
+    const serialized = JSON.stringify(value);
+    if (serialized === undefined) return "—";
+    return serialized.length > maxLen
+      ? `${serialized.slice(0, maxLen - 1)}…`
+      : serialized;
+  } catch {
+    return String(value).slice(0, maxLen);
+  }
+}
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+}
+
+function readArrayItemIdentityKey(item: unknown): string | null {
+  if (!isPlainRecord(item)) return null;
+  if (typeof item.id === "string" && item.id.trim()) return `id:${item.id.trim()}`;
+  if (typeof item.name === "string" && item.name.trim()) return `name:${item.name.trim()}`;
+  return null;
+}
+
+function readArrayItemDisplayLabel(item: unknown, fallbackKey: string): string {
+  if (isPlainRecord(item)) {
+    if (typeof item.name === "string" && item.name.trim()) return item.name.trim();
+    if (typeof item.label === "string" && item.label.trim()) return item.label.trim();
+    if (typeof item.id === "string" && item.id.trim()) return item.id.trim();
+  }
+  return fallbackKey;
+}
+
+function collectValueDiffEntries(
+  prevVal: unknown,
+  currVal: unknown,
+  path: string,
+  entries: AiCheckpointChangeEntry[],
+  depth = 0,
+  maxEntries = 14,
+): void {
+  if (entries.length >= maxEntries) return;
+  if (JSON.stringify(prevVal) === JSON.stringify(currVal)) return;
+
+  if (depth >= 6 || prevVal === undefined || currVal === undefined) {
+    entries.push({
+      path: path || "value",
+      ...(prevVal !== undefined ? { previous: formatDiffValuePreview(prevVal) } : {}),
+      ...(currVal !== undefined ? { now: formatDiffValuePreview(currVal) } : {}),
+    });
+    return;
+  }
+
+  if (Array.isArray(prevVal) && Array.isArray(currVal)) {
+    const prevKeyed = prevVal.map((item) => readArrayItemIdentityKey(item));
+    const currKeyed = currVal.map((item) => readArrayItemIdentityKey(item));
+    const allKeyed =
+      (prevVal.length === 0 || prevKeyed.every((k) => k !== null)) &&
+      (currVal.length === 0 || currKeyed.every((k) => k !== null)) &&
+      (prevVal.length > 0 || currVal.length > 0);
+
+    if (allKeyed) {
+      const prevMap = new Map<string, unknown>();
+      for (let i = 0; i < prevVal.length; i++) {
+        const k = prevKeyed[i]!;
+        if (!prevMap.has(k)) prevMap.set(k, prevVal[i]);
+      }
+      const currMap = new Map<string, unknown>();
+      for (let i = 0; i < currVal.length; i++) {
+        const k = currKeyed[i]!;
+        if (!currMap.has(k)) currMap.set(k, currVal[i]);
+      }
+
+      for (const [key, prevItem] of prevMap) {
+        if (entries.length >= maxEntries) return;
+        const label = readArrayItemDisplayLabel(prevItem, key);
+        const itemPath = `${path}[${JSON.stringify(label)}]`;
+        if (!currMap.has(key)) {
+          entries.push({
+            path: itemPath,
+            previous: formatDiffValuePreview(prevItem),
+          });
+        } else {
+          collectValueDiffEntries(
+            prevItem,
+            currMap.get(key),
+            itemPath,
+            entries,
+            depth + 1,
+            maxEntries,
+          );
+        }
+      }
+      for (const [key, currItem] of currMap) {
+        if (entries.length >= maxEntries) return;
+        if (prevMap.has(key)) continue;
+        const label = readArrayItemDisplayLabel(currItem, key);
+        entries.push({
+          path: `${path}[${JSON.stringify(label)}]`,
+          now: formatDiffValuePreview(currItem),
+        });
+      }
+      return;
+    }
+
+    entries.push({
+      path: path || "items",
+      previous: formatDiffValuePreview(prevVal),
+      now: formatDiffValuePreview(currVal),
+    });
+    return;
+  }
+
+  if (isPlainRecord(prevVal) && isPlainRecord(currVal)) {
+    const keys = new Set([...Object.keys(prevVal), ...Object.keys(currVal)]);
+    for (const key of keys) {
+      if (entries.length >= maxEntries) return;
+      const nextPath = path ? `${path}.${key}` : key;
+      collectValueDiffEntries(
+        prevVal[key],
+        currVal[key],
+        nextPath,
+        entries,
+        depth + 1,
+        maxEntries,
+      );
+    }
+    return;
+  }
+
+  entries.push({
+    path: path || "value",
+    previous: formatDiffValuePreview(prevVal),
+    now: formatDiffValuePreview(currVal),
+  });
+}
+
+function buildNodeDiffEntries(
+  prevNode: WireSnapshotNode,
+  currNode: { position: { x: number; y: number }; data?: unknown },
+): AiCheckpointChangeEntry[] {
+  const entries: AiCheckpointChangeEntry[] = [];
+  collectValueDiffEntries(prevNode.data ?? {}, currNode.data ?? {}, "", entries, 0, 14);
+  if (
+    entries.length === 0 &&
+    (prevNode.position.x !== currNode.position.x ||
+      prevNode.position.y !== currNode.position.y)
+  ) {
+    entries.push({
+      path: "position",
+      previous: formatDiffValuePreview(prevNode.position),
+      now: formatDiffValuePreview(currNode.position),
+    });
+  }
+  return entries;
+}
+
+function formatEdgeLabel(edge: {
+  edgeId: string;
+  source?: string;
+  target?: string;
+  sourceHandle?: string;
+  targetHandle?: string;
+}): string {
+  if (!edge.source || !edge.target) return edge.edgeId;
+  const srcPart = edge.sourceHandle ? `${edge.source} (${edge.sourceHandle})` : edge.source;
+  const tgtPart = edge.targetHandle ? `${edge.target} (${edge.targetHandle})` : edge.target;
+  return `${srcPart} → ${tgtPart}`;
+}
+
+export function computeDetailedCanvasDiff(
+  before: WireSnapshot,
+  after: {
+    nodes: Array<{ nodeId: string; type: string; position: { x: number; y: number }; data?: unknown }>;
+    edges: Array<{
+      edgeId: string;
+      source?: string;
+      target?: string;
+      sourceHandle?: string;
+      targetHandle?: string;
+    }>;
+    endpoints: Array<{ nodeId: string; endpointId: string; data: unknown }>;
+    events: Array<{ nodeId: string; eventId: string; variant: string; data: unknown }>;
+    identityProviders: Array<{ nodeId: string; providerId: string; data: unknown }>;
+    testCases: Array<{ testCaseId: string; data: unknown }>;
+  },
+): {
+  summary: AiCheckpointChangeSummary;
+  changedNodes: AiCheckpointChangedNode[];
+  changeDetails: AiCheckpointChangeDetail[];
+  hasChanges: boolean;
+} {
+  const beforeNodesMap = new Map((before.nodes || []).map((n) => [n.nodeId, n]));
+  const afterNodesMap = new Map((after.nodes || []).map((n) => [n.nodeId, n]));
+
+  let nodesAdded = 0;
+  let nodesModified = 0;
+  let nodesDeleted = 0;
+  const changedNodes: AiCheckpointChangedNode[] = [];
+  const changeDetails: AiCheckpointChangeDetail[] = [];
+  const changedNodeIds = new Set<string>();
+  const MAX_DETAILS = 25;
+
+  for (const [nodeId, currNode] of afterNodesMap) {
+    const prevNode = beforeNodesMap.get(nodeId);
+    if (!prevNode) {
+      nodesAdded++;
+      changedNodeIds.add(nodeId);
+      const label = readNodeDisplayLabel(currNode);
+      if (changedNodes.length < 25) {
+        changedNodes.push({
+          nodeId,
+          label,
+          type: currNode.type,
+          action: "added",
+        });
+      }
+      if (changeDetails.length < MAX_DETAILS) {
+        changeDetails.push({
+          kind: "node",
+          targetId: nodeId,
+          label,
+          subType: currNode.type,
+          action: "added",
+          entries: [
+            {
+              path: "node",
+              now: formatDiffValuePreview(currNode.data ?? { type: currNode.type }),
+            },
+          ],
+        });
+      }
+    } else {
+      const posChanged =
+        prevNode.position.x !== currNode.position.x ||
+        prevNode.position.y !== currNode.position.y;
+      const dataChanged =
+        JSON.stringify(prevNode.data) !== JSON.stringify(currNode.data);
+      if (posChanged || dataChanged) {
+        nodesModified++;
+        changedNodeIds.add(nodeId);
+        const label = readNodeDisplayLabel(currNode);
+        if (changedNodes.length < 25) {
+          changedNodes.push({
+            nodeId,
+            label,
+            type: currNode.type,
+            action: "modified",
+          });
+        }
+        if (changeDetails.length < MAX_DETAILS) {
+          const entries = buildNodeDiffEntries(prevNode, currNode);
+          if (entries.length > 0) {
+            changeDetails.push({
+              kind: "node",
+              targetId: nodeId,
+              label,
+              subType: currNode.type,
+              action: "modified",
+              entries,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  for (const [nodeId, prevNode] of beforeNodesMap) {
+    if (!afterNodesMap.has(nodeId)) {
+      nodesDeleted++;
+      changedNodeIds.add(nodeId);
+      const label = readNodeDisplayLabel(prevNode);
+      if (changedNodes.length < 25) {
+        changedNodes.push({
+          nodeId,
+          label,
+          type: prevNode.type,
+          action: "deleted",
+        });
+      }
+      if (changeDetails.length < MAX_DETAILS) {
+        changeDetails.push({
+          kind: "node",
+          targetId: nodeId,
+          label,
+          subType: prevNode.type,
+          action: "deleted",
+          entries: [
+            {
+              path: "node",
+              previous: formatDiffValuePreview(prevNode.data ?? { type: prevNode.type }),
+            },
+          ],
+        });
+      }
+    }
+  }
+
+  const beforeEdgesMap = new Map((before.edges || []).map((e) => [e.edgeId, e]));
+  const afterEdgesMap = new Map((after.edges || []).map((e) => [e.edgeId, e]));
+  let edgesAdded = 0;
+  let edgesDeleted = 0;
+  for (const [eid, edge] of afterEdgesMap) {
+    if (!beforeEdgesMap.has(eid)) {
+      edgesAdded++;
+      if (changeDetails.length < MAX_DETAILS) {
+        const edgeLabel = formatEdgeLabel(edge);
+        changeDetails.push({
+          kind: "edge",
+          targetId: eid,
+          label: edgeLabel,
+          action: "added",
+          entries: [{ path: "edge", now: edgeLabel }],
+        });
+      }
+    }
+  }
+  for (const [eid, edge] of beforeEdgesMap) {
+    if (!afterEdgesMap.has(eid)) {
+      edgesDeleted++;
+      if (changeDetails.length < MAX_DETAILS) {
+        const edgeLabel = formatEdgeLabel(edge);
+        changeDetails.push({
+          kind: "edge",
+          targetId: eid,
+          label: edgeLabel,
+          action: "deleted",
+          entries: [{ path: "edge", previous: edgeLabel }],
+        });
+      }
+    }
+  }
+
+  const endpointsChanged = countRecordMapDiff(
+    before.endpoints || [],
+    after.endpoints || [],
+    (ep) => `${ep.nodeId}::${ep.endpointId}`,
+    (ep) => ep.data,
+  );
+  if (endpointsChanged > 0 && changeDetails.length < MAX_DETAILS) {
+    const beforeEpMap = new Map(
+      (before.endpoints || []).map((e) => [`${e.nodeId}::${e.endpointId}`, e]),
+    );
+    const afterEpMap = new Map(
+      (after.endpoints || []).map((e) => [`${e.nodeId}::${e.endpointId}`, e]),
+    );
+    for (const [k, afterEp] of afterEpMap) {
+      if (changeDetails.length >= MAX_DETAILS) break;
+      const prevEp = beforeEpMap.get(k);
+      const epRec: Record<string, unknown> = isPlainRecord(afterEp.data) ? afterEp.data : {};
+      const epLabel =
+        [epRec.type, epRec.name].filter((v) => typeof v === "string" && v).join(" ") ||
+        afterEp.endpointId;
+      if (!prevEp) {
+        changeDetails.push({
+          kind: "endpoint",
+          targetId: afterEp.endpointId,
+          label: epLabel,
+          action: "added",
+          entries: [{ path: "endpoint", now: formatDiffValuePreview(afterEp.data) }],
+        });
+      } else if (JSON.stringify(prevEp.data) !== JSON.stringify(afterEp.data)) {
+        const entries: AiCheckpointChangeEntry[] = [];
+        collectValueDiffEntries(prevEp.data, afterEp.data, "", entries, 0, 12);
+        if (entries.length > 0) {
+          changeDetails.push({
+            kind: "endpoint",
+            targetId: afterEp.endpointId,
+            label: epLabel,
+            action: "modified",
+            entries,
+          });
+        }
+      }
+    }
+    for (const [k, prevEp] of beforeEpMap) {
+      if (changeDetails.length >= MAX_DETAILS) break;
+      if (afterEpMap.has(k)) continue;
+      const epRec: Record<string, unknown> = isPlainRecord(prevEp.data) ? prevEp.data : {};
+      const epLabel =
+        [epRec.type, epRec.name].filter((v) => typeof v === "string" && v).join(" ") ||
+        prevEp.endpointId;
+      changeDetails.push({
+        kind: "endpoint",
+        targetId: prevEp.endpointId,
+        label: epLabel,
+        action: "deleted",
+        entries: [{ path: "endpoint", previous: formatDiffValuePreview(prevEp.data) }],
+      });
+    }
+  }
+  const eventsChanged = countRecordMapDiff(
+    before.events || [],
+    after.events || [],
+    (ev) => `${ev.nodeId}::${ev.variant}::${ev.eventId}`,
+    (ev) => ev.data,
+  );
+  const identityProvidersChanged = countRecordMapDiff(
+    before.identityProviders || [],
+    after.identityProviders || [],
+    (p) => `${p.nodeId}::${p.providerId}`,
+    (p) => p.data,
+  );
+  const testCasesChanged = countRecordMapDiff(
+    before.testCases || [],
+    after.testCases || [],
+    (tc) => tc.testCaseId,
+    (tc) => tc.data,
+  );
+
+  // Also surface parent nodes whose sub-records (endpoints/events/idps) changed when the node doc itself didn't
+  const subRecordTouchedNodeIds = new Set<string>();
+  if (endpointsChanged > 0) {
+    const beforeEp = new Map((before.endpoints || []).map((e) => [`${e.nodeId}::${e.endpointId}`, JSON.stringify(e.data)]));
+    const afterEp = new Map((after.endpoints || []).map((e) => [`${e.nodeId}::${e.endpointId}`, JSON.stringify(e.data)]));
+    for (const [k, v] of afterEp) {
+      if (beforeEp.get(k) !== v) subRecordTouchedNodeIds.add(k.split("::")[0]!);
+    }
+    for (const k of beforeEp.keys()) {
+      if (!afterEp.has(k)) subRecordTouchedNodeIds.add(k.split("::")[0]!);
+    }
+  }
+  if (eventsChanged > 0) {
+    const beforeEv = new Map((before.events || []).map((e) => [`${e.nodeId}::${e.variant}::${e.eventId}`, JSON.stringify(e.data)]));
+    const afterEv = new Map((after.events || []).map((e) => [`${e.nodeId}::${e.variant}::${e.eventId}`, JSON.stringify(e.data)]));
+    for (const [k, v] of afterEv) {
+      if (beforeEv.get(k) !== v) subRecordTouchedNodeIds.add(k.split("::")[0]!);
+    }
+    for (const k of beforeEv.keys()) {
+      if (!afterEv.has(k)) subRecordTouchedNodeIds.add(k.split("::")[0]!);
+    }
+  }
+  for (const nid of subRecordTouchedNodeIds) {
+    if (changedNodeIds.has(nid)) continue;
+    const node = afterNodesMap.get(nid) ?? beforeNodesMap.get(nid);
+    if (node && changedNodes.length < 25) {
+      changedNodeIds.add(nid);
+      changedNodes.push({
+        nodeId: nid,
+        label: readNodeDisplayLabel(node),
+        type: node.type,
+        action: "modified",
+      });
+    }
+  }
+
+  const summary: AiCheckpointChangeSummary = {
+    nodesAdded,
+    nodesModified,
+    nodesDeleted,
+    edgesAdded,
+    edgesDeleted,
+    endpointsChanged,
+    eventsChanged,
+    identityProvidersChanged,
+    testCasesChanged,
+  };
+
+  const hasChanges =
+    nodesAdded > 0 ||
+    nodesModified > 0 ||
+    nodesDeleted > 0 ||
+    edgesAdded > 0 ||
+    edgesDeleted > 0 ||
+    endpointsChanged > 0 ||
+    eventsChanged > 0 ||
+    identityProvidersChanged > 0 ||
+    testCasesChanged > 0;
+
+  return { summary, changedNodes, changeDetails, hasChanges };
+}
