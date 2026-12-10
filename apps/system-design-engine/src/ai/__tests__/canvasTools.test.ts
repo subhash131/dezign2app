@@ -31,7 +31,7 @@ const mockStore = {
 
 vi.mock("convex/browser", () => {
   class MockConvexHttpClient {
-    setAuth(_token: string) {}
+    setAuth(_token: string) { }
     async query(ref: unknown) {
       const name = getFunctionName(ref as Parameters<typeof getFunctionName>[0]);
       if (name === "canvas:getBackendElements") {
@@ -518,11 +518,11 @@ describe("system-design-engine modern canvas AI tools", () => {
     );
     const updatedTxData = mockStore.nodes.get(txRes.nodeId as string)?.data as
       | {
-          packageImports?: Array<{ packageName: string; namedImports?: string[] }>;
-          customDependencies?: Array<{ name: string; version?: string }>;
-          code?: string;
-          logicMode?: string;
-        }
+        packageImports?: Array<{ packageName: string; namedImports?: string[] }>;
+        customDependencies?: Array<{ name: string; version?: string }>;
+        code?: string;
+        logicMode?: string;
+      }
       | undefined;
     expect(updatedTxData?.packageImports).toHaveLength(3);
     expect(updatedTxData?.customDependencies).toHaveLength(3);
@@ -5062,11 +5062,41 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(String(updatedWithWrapper.compiledCode)).toContain("export function generateUuid(");
 
     const savedUuidNode = mockStore.nodes.get(uuidNodeId);
-    expect(savedUuidNode?.data?.code).toBe(
+    const savedUuidData = (savedUuidNode?.data ?? {}) as Record<string, unknown>;
+    expect(savedUuidData.code).toBe(
       "const resolved = inputId || v4();\nreturn { id: resolved };",
     );
-    expect(savedUuidNode?.data?.inputSchema).toHaveLength(1);
-    expect(savedUuidNode?.data?.returnSchema).toHaveLength(1);
-    expect(savedUuidNode?.data?.packageImports).toHaveLength(1);
+    expect(savedUuidData.inputSchema).toHaveLength(1);
+    expect(savedUuidData.returnSchema).toHaveLength(1);
+    expect(savedUuidData.packageImports).toHaveLength(1);
+
+    // 8. update_transformer_function rejects require(...) and function(input) / input.field
+    const requireRejected = parseToolResult(
+      await updateTransformerFunctionTool.invoke(
+        {
+          nodeId: uuidNodeId,
+          functionBody:
+            "const { v4: uuidv4 } = require('uuid');\nreturn { id: inputId || uuidv4() };",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(requireRejected.ok).toBe(false);
+    expect(requireRejected.error).toBe("FORBIDDEN_REQUIRE_IN_FUNCTION_BODY");
+    expect(String(requireRejected.message)).toContain('v4 (from "uuid")');
+
+    const inputWrapperRejected = parseToolResult(
+      await updateTransformerFunctionTool.invoke(
+        {
+          nodeId: uuidNodeId,
+          functionBody:
+            "function generateUuid(input) {\n  if (input && input.inputId) return { id: input.inputId };\n  return { id: v4() };\n}",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(inputWrapperRejected.ok).toBe(false);
+    expect(inputWrapperRejected.error).toBe("INVALID_INPUT_PARAMETER_OR_WRAPPER");
+    expect(String(inputWrapperRejected.message)).toContain("inputId");
   });
 });

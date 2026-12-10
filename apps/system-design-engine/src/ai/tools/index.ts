@@ -21,16 +21,18 @@ import {
   upsertStateStoreTool,
 } from "./frontendState";
 import {
-  configureTransformerPackagesTool,
-  updateTransformerFunctionTool,
-  runTransformerTestsTool,
-  searchNpmPackagesTool,
   upsertEndpointPipelineStepsTool,
   upsertServiceEndpointTool,
   upsertServiceTool,
-  upsertTransformerTool,
   upsertTypesNodeTool,
 } from "./services";
+import {
+  configureTransformerPackagesTool,
+  runTransformerTestsTool,
+  searchNpmPackagesTool,
+  updateTransformerFunctionTool,
+  upsertTransformerTool,
+} from "./transformer";
 import {
   upsertDatabaseAndEntityTool,
   upsertDbRefTool,
@@ -49,6 +51,7 @@ export * from "./edges";
 export * from "./gatewayAndAuth";
 export * from "./frontendState";
 export * from "./services";
+export * from "./transformer";
 export * from "./databases";
 export * from "./brokers";
 export * from "./langgraph";

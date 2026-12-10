@@ -5,6 +5,7 @@ import {
   backendNodeDataValidator,
   backendEdgeDataValidator,
   backendTestCaseDataValidator,
+  transformerTestCaseDataValidator,
   backendEndpointDataValidator,
   backendEventDataValidator,
   backendIdentityProviderDataValidator,
@@ -243,6 +244,17 @@ export const featureTables = {
     data: backendTestCaseDataValidator,
   })
     .index("by_project", ["projectId"])
+    .index("by_project_test_case", ["projectId", "testCaseId"]),
+
+  // Transformer node test cases
+  canvas_backend_transformer_test_cases: defineTable({
+    projectId: v.id("projects"),
+    nodeId: v.string(),
+    testCaseId: v.string(),
+    data: transformerTestCaseDataValidator,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_node", ["projectId", "nodeId"])
     .index("by_project_test_case", ["projectId", "testCaseId"]),
 
   // Long-term project versions and commit history
