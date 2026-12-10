@@ -1369,8 +1369,15 @@ export function formatCanvasState(
         );
       }
     } else if (type === "transformer") {
+      const installedPkgs = Array.isArray(data.customDependencies)
+        ? (data.customDependencies as Array<{ name?: string; version?: string }>)
+            .filter((d) => Boolean(d?.name?.trim()))
+            .map((d) => `${d.name!.trim()}@${d.version?.trim() || "latest"}`)
+        : [];
+      const installedSuffix =
+        installedPkgs.length > 0 ? `, installedPackages=[${installedPkgs.join(", ")}]` : "";
       lines.push(
-        `  fn=${data.functionName ?? label}, scope=${data.scope ?? "global"}, ref=${data.transformerRef ?? ""}; handles=\`transformer-in\`, \`transformer-out\``,
+        `  fn=${data.functionName ?? label}, scope=${data.scope ?? "global"}, ref=${data.transformerRef ?? ""}${installedSuffix}; handles=\`transformer-in\`, \`transformer-out\``,
       );
       lines.push(`  data: ${JSON.stringify(data)}`);
       lines.push(
