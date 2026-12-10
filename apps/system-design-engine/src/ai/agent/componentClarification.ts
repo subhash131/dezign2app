@@ -30,6 +30,7 @@ export interface ExistingCanvasNodeInfo {
   tableName?: string;
   storeName?: string;
   hookName?: string;
+  functionName?: string;
   endpoints: ExistingCanvasEndpointInfo[];
 }
 
@@ -39,7 +40,7 @@ export type DirectComponentConflictAnalysis =
   | { status: "not_applicable" }
   | {
     status: "existing_component_conflict";
-    kind: "service" | "endpoint" | "entity" | "node";
+    kind: "service" | "endpoint" | "entity" | "transformer" | "node";
     matchKind?: "exact" | "similar" | "existing_present";
     userHint: string;
     matchSummary: string;
@@ -51,7 +52,7 @@ export type DirectComponentConflictAnalysis =
   }
   | {
     status: "update_existing";
-    kind: "service" | "endpoint" | "entity" | "node";
+    kind: "service" | "endpoint" | "entity" | "transformer" | "node";
     userHint: string;
     existingId: string;
     existingLabel: string;
@@ -61,6 +62,12 @@ export type DirectComponentConflictAnalysis =
   }
   | {
     status: "needs_service_details";
+    userHint: string;
+    targetLabel?: string;
+    needsDistinctName?: boolean;
+  }
+  | {
+    status: "needs_transformer_details";
     userHint: string;
     targetLabel?: string;
     needsDistinctName?: boolean;
@@ -83,7 +90,7 @@ export type DirectComponentConflictAnalysis =
   }
   | {
     status: "ready";
-    kind: "service" | "endpoint";
+    kind: "service" | "endpoint" | "transformer";
     userHint: string;
     combinedDetails: string;
     targetLabel?: string;
@@ -125,6 +132,23 @@ const SERVICE_EXPLICIT_ENDPOINTS_RE =
 
 const SERVICE_CONFIG_OR_DEFAULTS_RE =
   /\b(?:use\s+defaults?|with\s+defaults?|default\s+(?:config|settings|setup|server|options)|defaults?\s+(?:are\s+)?fine|skip\s+config|no\s+extra\s+config|port\s*[:=]?\s*\d+|cors|allowed\s+origins?|rate[\s-]*limit|grpc|inter[\s-]?service|websocket|sse|express(?:\.js)?|fastapi|golang|next\.?js\s+api|env\s*(?:vars?|variables?)|consume\s+events?|publish\s+events?)\b/i;
+
+const TRANSFORMER_PACKAGE_OR_REUSE_RE =
+  /\b(?:npm|packages?|install|imports?|from\s+['"][^'"]+['"]|require\s*\(|built[\s-]?in|native|no\s+(?:external\s+)?packages?|no\s+deps?|no\s+dependencies|crypto\.randomUUID|reuse|existing\s+transformer|other\s+transformer)\b/i;
+
+const TRANSFORMER_INPUT_VARS_RE =
+  /\b(?:input\s*(?:vars?|variables?|schema|fields?|params?|parameters?)?|params?|parameters?|args?|arguments?|no\s+inputs?|zero[\s-]arg|takes?\s+nothing|empty\s+input)\b/i;
+
+const TRANSFORMER_OUTPUT_VARS_RE =
+  /\b(?:output\s*(?:vars?|variables?|schema|fields?|type)?|returns?|return\s*(?:vars?|variables?|type|schema|fields?|object|value))\b/i;
+
+const TRANSFORMER_LOGIC_RE =
+  /\b(?:logic|code|prompt|impl(?:ementation)?|behavior|algorithm|body)\b|\breturn\s+\{/i;
+
+const TRANSFORMER_DETAIL_SIGNAL_RE = new RegExp(
+  `(?:${TRANSFORMER_PACKAGE_OR_REUSE_RE.source}|${TRANSFORMER_INPUT_VARS_RE.source}|${TRANSFORMER_OUTPUT_VARS_RE.source}|${TRANSFORMER_LOGIC_RE.source})`,
+  "i",
+);
 
 const ENDPOINT_ACTION_VERB_RE =
   /\b(?:validat|verif|check|authenticat|authoriz|quer(?:y|ies)|fetch|select|find|list|paginat|creat|insert|save|writ|upsert|updat|patch|modif|delet|remov|calculat|aggregat|transform|hash|send|email|notify|publish|emit|enqueue|webhook|prox(?:y|ies)|call\s+\S+|stripe|creem|redis|cache|upload|download|s3|storage|langgraph|return|respond|redirect)\w*\b|\b(?:action|business\s*logic|pipeline|steps?|behavior|logic)\s*[:=-]/i;
@@ -171,7 +195,7 @@ export function isExistingComponentConflictQuestion(aiText: string): boolean {
       /\bsimilar\s+(?:service|server|endpoint|table|entity|node|component)\b/i.test(
         trimmed,
       )) &&
-    /\b(?:service|server|endpoint|table|entity|database|redis|cache|kafka|storage|bucket|state\s*store|hook|auth|payments|email|langgraph|node|component)\b/i.test(
+    /\b(?:service|server|endpoint|table|entity|transformer|database|redis|cache|kafka|storage|bucket|state\s*store|hook|auth|payments|email|langgraph|node|component)\b/i.test(
       trimmed,
     ) &&
     /\b(?:edit|update|existing|extend|different|separate|new)\b/i.test(trimmed)
@@ -217,11 +241,27 @@ export function isDistinctComponentDetailsQuestion(aiText: string): boolean {
   );
 }
 
+export function isTransformerDetailsQuestion(aiText: string): boolean {
+  const trimmed = aiText.trim();
+  if (!trimmed || hasCardMarker(trimmed) || !trimmed.includes("?")) return false;
+  if (isExistingComponentConflictQuestion(trimmed)) return false;
+  return (
+    /\btransformer\b/i.test(trimmed) &&
+    (/\b(?:external\s+packages?|npm\s+packages?|install|import\s+(?:a\s+)?function|reuse)\b/i.test(
+      trimmed,
+    ) ||
+      /\b(?:input\s*(?:vars?|variables?)|output\s*(?:vars?|variables?))\b/i.test(
+        trimmed,
+      ))
+  );
+}
+
 export function isComponentClarificationQuestion(aiText: string): boolean {
   return (
     isExistingComponentConflictQuestion(aiText) ||
     isServiceDetailsQuestion(aiText) ||
     isEndpointDetailsQuestion(aiText) ||
+    isTransformerDetailsQuestion(aiText) ||
     isDistinctComponentDetailsQuestion(aiText)
   );
 }
@@ -245,6 +285,7 @@ export function isComponentClarificationFollowUp(
     PROTECTED_ENDPOINT_RE.test(trimmed) ||
     SERVICE_EXPLICIT_ENDPOINTS_RE.test(trimmed) ||
     SERVICE_CONFIG_OR_DEFAULTS_RE.test(trimmed) ||
+    TRANSFORMER_DETAIL_SIGNAL_RE.test(trimmed) ||
     ENDPOINT_ACTION_VERB_RE.test(trimmed) ||
     UPDATE_EXISTING_REPLY_RE.test(trimmed);
   const looksLikePureQuestion =
@@ -306,6 +347,9 @@ export function parseExistingComponentsFromContext(
       const hookMatch = sub.match(/\bhookName=([^\s,;]+)/i);
       if (hookMatch?.[1]) info.hookName = hookMatch[1].trim();
 
+      const fnMatch = sub.match(/\bfn=([^\s,;]+)/i);
+      if (fnMatch?.[1]) info.functionName = fnMatch[1].trim();
+
       // Format A (utils.ts): endpoints: POST /conversations(id="ep_1", ...); GET /health(...)
       const epsInlineMatch = sub.match(/^\s*endpoints:\s*(.+)$/i);
       if (epsInlineMatch?.[1]) {
@@ -347,6 +391,7 @@ export function parseExistingComponentsFromContext(
 type DetectedComponentTarget =
   | { kind: "endpoint"; method?: string; route?: string; nameSlug?: string }
   | { kind: "service"; nameSlug?: string; generic: boolean }
+  | { kind: "transformer"; nameSlug?: string; generic: boolean }
   | { kind: "entity"; nameSlug?: string }
   | { kind: "node"; nodeType: string; nameSlug?: string; singleton: boolean };
 
@@ -420,6 +465,34 @@ function extractTargetFromAddPhrase(userText: string): DetectedComponentTarget |
     const slug = rawName ? normalizeServiceSlug(rawName) : "";
     return {
       kind: "service",
+      nameSlug: slug || undefined,
+      generic: !slug,
+    };
+  }
+
+  // 2b. TransformerNode
+  const transformerMatch = trimmed.match(
+    /\b(?:add|create|insert|put|make|spin\s*up|set\s*up|build|need|want)\b([\s\S]{0,40}?)\b(?:transformers?(?:\s*node)?|transformernode)\b(?:\s+(?:for|to|called|named)\s+([a-z0-9 _-]+?))?(?=$|[,.!?\n]|\s+(?:with|using|that|which|from|returning|inputs?|outputs?)\b)/i,
+  );
+  if (transformerMatch) {
+    const rawPre = (transformerMatch[1] || "")
+      .replace(
+        /\b(?:a|an|the|new|another|extra|custom|simple|basic|separate|node|function|helper|for|to|called|named)\b/gi,
+        " ",
+      )
+      .replace(/\s+/g, " ")
+      .trim();
+    const rawPost = (transformerMatch[2] || "")
+      .replace(
+        /\b(?:a|an|the|new|another|extra|custom|simple|basic|separate|node|function|helper|for|to|called|named)\b/gi,
+        " ",
+      )
+      .replace(/\s+/g, " ")
+      .trim();
+    const rawName = rawPre || rawPost;
+    const slug = rawName ? normalizeComponentSlug(rawName, ["transformer"]) : "";
+    return {
+      kind: "transformer",
       nameSlug: slug || undefined,
       generic: !slug,
     };
@@ -503,9 +576,13 @@ function pickBestMatchingNode(
   let bestScore = 0;
 
   for (const node of candidates) {
-    const names = [node.label, node.tableName, node.storeName, node.hookName].filter(
-      (v): v is string => Boolean(v && v.trim()),
-    );
+    const names = [
+      node.label,
+      node.tableName,
+      node.storeName,
+      node.hookName,
+      node.functionName,
+    ].filter((v): v is string => Boolean(v && v.trim()));
     let nodeScore = 0;
     for (const raw of names) {
       const normalized = normalizeComponentSlug(raw, extraNoiseWords);
@@ -534,7 +611,7 @@ function findMatchingExistingComponent(
   existingNodes: ExistingCanvasNodeInfo[],
 ):
   | {
-    kind: "service" | "endpoint" | "entity" | "node";
+    kind: "service" | "endpoint" | "entity" | "transformer" | "node";
     matchKind: "exact" | "similar" | "existing_present";
     existingId: string;
     existingLabel: string;
@@ -645,6 +722,30 @@ function findMatchingExistingComponent(
       existingId: best.node.id,
       existingLabel: best.node.tableName || best.node.label,
       matchSummary: `Table **${best.node.tableName || best.node.label}** (\`${best.node.id}\`)`,
+    };
+  }
+
+  if (target.kind === "transformer") {
+    const transformers = existingNodes.filter((n) => n.type === "transformer");
+    if (transformers.length === 0) return undefined;
+    if (!target.nameSlug) {
+      const first = transformers[0]!;
+      return {
+        kind: "transformer",
+        matchKind: "existing_present",
+        existingId: first.id,
+        existingLabel: first.functionName || first.label,
+        matchSummary: `Transformer **${first.functionName || first.label}** (\`${first.id}\`)`,
+      };
+    }
+    const best = pickBestMatchingNode(target.nameSlug, transformers, ["transformer"]);
+    if (!best) return undefined;
+    return {
+      kind: "transformer",
+      matchKind: best.matchKind,
+      existingId: best.node.id,
+      existingLabel: best.node.functionName || best.node.label,
+      matchSummary: `Transformer **${best.node.functionName || best.node.label}** (\`${best.node.id}\`)`,
     };
   }
 
@@ -772,6 +873,18 @@ function resolveServiceHasEnoughDetails(
   return hasEndpoints && hasConfig;
 }
 
+function resolveTransformerHasEnoughDetails(
+  combinedText: string,
+  prevAiAskedTransformer: boolean,
+): boolean {
+  if (prevAiAskedTransformer) return true;
+  const hasPackageOrReuse = TRANSFORMER_PACKAGE_OR_REUSE_RE.test(combinedText);
+  const hasInputs = TRANSFORMER_INPUT_VARS_RE.test(combinedText);
+  const hasOutputs = TRANSFORMER_OUTPUT_VARS_RE.test(combinedText);
+  const hasLogic = TRANSFORMER_LOGIC_RE.test(combinedText);
+  return hasPackageOrReuse && hasInputs && hasOutputs && hasLogic;
+}
+
 /**
  * Checks whether a direct-edit component addition request matches an existing
  * canvas component OR needs feature/action/config clarification (for services
@@ -843,6 +956,7 @@ export function analyzeDirectComponentConflict(
   const prevWasConflict = isExistingComponentConflictQuestion(prevAiText);
   const prevWasServiceQ = isServiceDetailsQuestion(prevAiText);
   const prevWasEndpointQ = isEndpointDetailsQuestion(prevAiText);
+  const prevWasTransformerQ = isTransformerDetailsQuestion(prevAiText);
   const prevWasDistinctDetailsQ = isDistinctComponentDetailsQuestion(prevAiText);
 
   let effectiveTarget = directTarget ?? extractTargetFromAddPhrase(originalHint);
@@ -886,6 +1000,7 @@ export function analyzeDirectComponentConflict(
   const matched =
     !prevWasServiceQ &&
       !prevWasEndpointQ &&
+      !prevWasTransformerQ &&
       !prevWasDistinctDetailsQ &&
       existingNodes.length > 0
       ? findMatchingExistingComponent(effectiveTarget, existingNodes)
@@ -944,6 +1059,7 @@ export function analyzeDirectComponentConflict(
     latestText,
     prevWasServiceQ,
     prevWasEndpointQ,
+    prevWasTransformerQ,
     prevWasDistinctDetailsQ,
     needsDistinctName,
   });
@@ -985,6 +1101,15 @@ function buildCandidatesForTarget(
         label: e.tableName || e.label,
       }));
   }
+  if (target.kind === "transformer") {
+    return existingNodes
+      .filter((n) => n.type === "transformer")
+      .map((t) => ({
+        id: t.id,
+        type: t.type,
+        label: t.functionName || t.label,
+      }));
+  }
   return existingNodes
     .filter((n) => n.type === target.nodeType)
     .map((n) => ({
@@ -1000,7 +1125,7 @@ function buildMatchedInfoFromCandidateId(
   existingNodes: ExistingCanvasNodeInfo[],
 ):
   | {
-    kind: "service" | "endpoint" | "entity" | "node";
+    kind: "service" | "endpoint" | "entity" | "transformer" | "node";
     existingId: string;
     existingLabel: string;
     matchSummary: string;
@@ -1039,6 +1164,15 @@ function buildMatchedInfoFromCandidateId(
       existingId: node.id,
       existingLabel: lbl,
       matchSummary: `Table **${lbl}** (\`${node.id}\`)`,
+    };
+  }
+  if (node.type === "transformer") {
+    const lbl = node.functionName || node.label;
+    return {
+      kind: "transformer",
+      existingId: node.id,
+      existingLabel: lbl,
+      matchSummary: `Transformer **${lbl}** (\`${node.id}\`)`,
     };
   }
   return {
@@ -1159,17 +1293,17 @@ function findShortlistedCandidatesStep1(
     return results.sort((a, b) => (b.algoScore ?? 0) - (a.algoScore ?? 0));
   }
 
-  const matchingTypeNodes = existingNodes.filter(
-    (n) => n.type === target.nodeType,
+  const matchingTypeNodes = existingNodes.filter((n) =>
+    target.kind === "transformer" ? n.type === "transformer" : n.type === target.nodeType,
   );
   for (const n of matchingTypeNodes) {
     let score = 0;
-    if (target.singleton) {
+    if (target.kind === "node" && target.singleton) {
       score = 90;
     } else if (!target.nameSlug) {
       score = 80;
     } else {
-      const names = [n.label, n.storeName, n.hookName].filter(
+      const names = [n.label, n.storeName, n.hookName, n.functionName].filter(
         (v): v is string => Boolean(v && v.trim()),
       );
       for (const raw of names) {
@@ -1206,6 +1340,7 @@ function resolveNewComponentFlow(params: {
   latestText: string;
   prevWasServiceQ: boolean;
   prevWasEndpointQ: boolean;
+  prevWasTransformerQ?: boolean;
   prevWasDistinctDetailsQ?: boolean;
   overrideLabel?: string;
   overrideRoute?: string;
@@ -1275,6 +1410,31 @@ function resolveNewComponentFlow(params: {
       accessControlSummary: epState.accessSummary,
       method: resolvedMethod,
       route: resolvedRoute,
+    };
+  }
+
+  if (target.kind === "transformer") {
+    const explicitFnName = latestText
+      .match(/\b(?:called|named)\s+["']?([a-z0-9 _-]+)["']?/i)?.[1]
+      ?.trim();
+    const targetLabel =
+      params.overrideLabel ||
+      explicitFnName ||
+      (!params.needsDistinctName ? target.nameSlug : undefined);
+    if (!resolveTransformerHasEnoughDetails(combinedDetails, Boolean(params.prevWasTransformerQ))) {
+      return {
+        status: "needs_transformer_details",
+        userHint: combinedDetails,
+        targetLabel,
+        needsDistinctName: params.needsDistinctName,
+      };
+    }
+    return {
+      status: "ready",
+      kind: "transformer",
+      userHint: originalHint,
+      combinedDetails,
+      targetLabel,
     };
   }
 
@@ -1354,9 +1514,10 @@ export async function analyzeDirectComponentConflictWithAI(
   const prevWasConflict = isExistingComponentConflictQuestion(prevAiText);
   const prevWasServiceQ = isServiceDetailsQuestion(prevAiText);
   const prevWasEndpointQ = isEndpointDetailsQuestion(prevAiText);
+  const prevWasTransformerQ = isTransformerDetailsQuestion(prevAiText);
   const prevWasDistinctDetailsQ = isDistinctComponentDetailsQuestion(prevAiText);
 
-  if (prevWasServiceQ || prevWasEndpointQ || prevWasDistinctDetailsQ) {
+  if (prevWasServiceQ || prevWasEndpointQ || prevWasTransformerQ || prevWasDistinctDetailsQ) {
     return deterministic;
   }
 
@@ -1519,6 +1680,7 @@ export async function analyzeDirectComponentConflictWithAI(
     latestText,
     prevWasServiceQ,
     prevWasEndpointQ,
+    prevWasTransformerQ,
     overrideLabel: decision.extractedNewName ?? undefined,
     overrideRoute: decision.extractedNewRoute
       ? normalizeRoute(decision.extractedNewRoute)
@@ -1537,6 +1699,7 @@ export function buildComponentConflictClarificationPrompt(
       status:
       | "existing_component_conflict"
       | "needs_service_details"
+      | "needs_transformer_details"
       | "needs_endpoint_details"
       | "needs_component_details";
     }
@@ -1581,6 +1744,35 @@ ${informLine}
    - **Add a new separate one** — and what distinct name/route it should use.
 
 Reply in plain markdown text only (must mention that a same/similar component already exists and include a \`?\`).`;
+  }
+
+  if (analysis.status === "needs_transformer_details") {
+    const existingTransformers = parseExistingComponentsFromContext(canvasStateContext).filter(
+      (n) => n.type === "transformer",
+    );
+    const existingTransformerNote =
+      existingTransformers.length > 0
+        ? `\nExisting transformers on the canvas you can reuse/import: ${existingTransformers
+            .map((t) => `\`${t.functionName || t.label}\` (\`${t.id}\`)`)
+            .join(", ")}.`
+        : "\n(No other transformers currently exist on the canvas.)";
+    const trTitle = analysis.targetLabel
+      ? `transformer "${analysis.targetLabel}"`
+      : "this new transformer";
+    const nameAsk = analysis.needsDistinctName
+      ? "1. **Transformer name**: What distinct `functionName` / label should this new transformer have?\n"
+      : "";
+    const offset = analysis.needsDistinctName ? 1 : 0;
+    return `You are a concise Dezign2App assistant helping configure ONE Transformer node (${trTitle}).
+User request so far: "${analysis.userHint}".
+Do NOT create the transformer node yet, do NOT install packages yet, and do NOT show a full-app discovery checklist.
+Before creating ${trTitle}, ask clearly and concisely for:
+${nameAsk}${1 + offset}. **External packages & imports OR reuse another transformer**: Should this transformer install any external npm package(s) and import a function/symbol from it (e.g. \`uuid\` -> \`v4\`, or \`nanoid\`), use built-in APIs with no external package (e.g. \`crypto.randomUUID()\`), OR reuse/import another transformer?${existingTransformerNote}
+${2 + offset}. **Input variables**: What input variables/parameters (name, type, required) should it accept (or none)?
+${3 + offset}. **Logic**: What transformation logic should it run (how should it compute the result)?
+${4 + offset}. **Output variables**: What output variable(s) (name, type) should it return?
+
+Reply in plain markdown text only (must explicitly ask for external packages to install / function to import or reusing another transformer, input variables, logic, output variables, and include a \`?\`).`;
   }
 
   const hasAuth = Boolean(canvasStateContext && /type:\s*`?auth`?/i.test(canvasStateContext));

@@ -7,6 +7,7 @@ import {
   DEFAULT_BETTER_AUTH_VERSION,
   endpointSchema,
   flattenAllPipelineSteps,
+  generateCanvasId,
   getEmailTemplateOutHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
@@ -14,9 +15,12 @@ import {
   getStepValidationIssues,
   getWebPageActionInHandle,
   getWebPageActionOutHandle,
+  toPascalCase,
+  toVarName,
   type CanvasElements,
   type RawEdgeRecord,
   type RawNodeRecord,
+  type TransformerTestCase,
 } from "@workspace/canvas";
 import { buildGraph } from "../graph/engine/builder";
 import { resolveHandleLabel } from "../graph/engine/formatters";
@@ -33,6 +37,7 @@ import {
   sanitizeEndpointDataForConvex,
   stripLegacyUnsupportedConvexFields,
 } from "./tools/pipeline-steps/inputNormalization";
+import { encodeToon } from "./toon";
 import { GraphAnnotation } from "./state";
 
 let fractionalSeq = 0;
@@ -95,6 +100,117 @@ export async function fetchTargetedCanvasElements(
     identityProviders: (elements.identityProviders || []) as Array<Record<string, unknown> & { id: string; nodeId: string; name: string }>,
     testCases: (elements.testCases || []) as TestCaseLikeRecord[],
   };
+}
+
+export function renderCompiledTransformerPreview(
+  data: Record<string, unknown>,
+  label: string,
+): string {
+  const fnName = toVarName(String(data.functionName || label || "transform")) || "transform";
+  const pascal = toPascalCase(fnName) || "Transform";
+  const inputTypeName = `${pascal}Input`;
+  const outputTypeName = `${pascal}Output`;
+
+  const packageImports = Array.isArray(data.packageImports)
+    ? (data.packageImports as Array<{
+        packageName?: string;
+        namedImports?: string[];
+        defaultImport?: string;
+        namespaceImport?: string;
+        isTypeOnly?: boolean;
+      }>)
+    : [];
+
+  const importsStr = packageImports
+    .map((item) => {
+      const pkg = item?.packageName?.trim();
+      if (!pkg) return "";
+      const typePrefix = item.isTypeOnly ? "type " : "";
+      if (item.namespaceImport) {
+        const ns = item.namespaceImport.replace(/^\*\s+as\s+/, "").trim();
+        return `import ${typePrefix}* as ${ns || "_"} from "${pkg}";`;
+      }
+      const parts: string[] = [];
+      if (item.defaultImport?.trim()) {
+        parts.push(item.defaultImport.trim());
+      }
+      const named = (item.namedImports || []).map((s) => s.trim()).filter(Boolean);
+      if (named.length > 0) {
+        parts.push(`{ ${named.join(", ")} }`);
+      }
+      if (parts.length === 0) {
+        return `import "${pkg}";`;
+      }
+      return `import ${typePrefix}${parts.join(", ")} from "${pkg}";`;
+    })
+    .filter(Boolean)
+    .join("\n");
+
+  const inputSchema = Array.isArray(data.inputSchema)
+    ? (data.inputSchema as Array<{
+        name?: string;
+        type?: string;
+        required?: boolean;
+        isArray?: boolean;
+      }>)
+    : [];
+  const validInputs = inputSchema.filter((f) => Boolean(f?.name?.trim()));
+  const inputParamNames = validInputs.map((f) => f.name!.trim());
+
+  const formatFieldType = (f: { type?: string; isArray?: boolean }) => {
+    const base = f.type?.trim() || "string";
+    return f.isArray && !base.endsWith("[]") ? `${base}[]` : base;
+  };
+
+  const inputInterface =
+    validInputs.length > 0
+      ? `export interface ${inputTypeName} {\n${validInputs
+          .map(
+            (f) =>
+              `  ${f.name!.trim()}${f.required === false ? "?" : ""}: ${formatFieldType(f)};`,
+          )
+          .join("\n")}\n}\n\n`
+      : "";
+
+  const returnSchema = Array.isArray(data.returnSchema)
+    ? (data.returnSchema as Array<{
+        name?: string;
+        type?: string;
+        required?: boolean;
+        isArray?: boolean;
+      }>)
+    : [];
+  const validReturns = returnSchema.filter((f) => Boolean(f?.name?.trim()));
+  const outputFields =
+    validReturns.length > 0
+      ? validReturns
+          .map(
+            (f) =>
+              `  ${f.name!.trim()}${f.required === false ? "?" : ""}: ${formatFieldType(f)};`,
+          )
+          .join("\n")
+      : "  [key: string]: string | number | boolean | null;";
+  const outputInterface = `export interface ${outputTypeName} {\n${outputFields}\n}\n\n`;
+
+  const isAsync = Boolean(data.isAsync);
+  const asyncKw = isAsync ? "async " : "";
+  const returnTypeAnnotation = isAsync ? `Promise<${outputTypeName}>` : outputTypeName;
+  const paramSignature =
+    inputParamNames.length > 0 ? `{ ${inputParamNames.join(", ")} }: ${inputTypeName}` : "";
+
+  const rawCode = typeof data.code === "string" ? data.code.trim() : "";
+  const rawPrompt = typeof data.prompt === "string" ? data.prompt.trim() : "";
+  const body = rawCode
+    ? rawCode
+        .split("\n")
+        .map((l) => `  ${l}`)
+        .join("\n")
+    : rawPrompt
+      ? `  // TODO: Implement transformation\n  // Description: ${rawPrompt}`
+      : `  // [no implementation provided]`;
+
+  const importsPrefix = importsStr ? `${importsStr}\n\n` : "";
+  return `${importsPrefix}${inputInterface}${outputInterface}export ${asyncKw}function ${fnName}(${paramSignature}): ${returnTypeAnnotation} {\n${body}\n}`;
 }
 
 export function formatSnapshotCanvasState(
@@ -269,6 +385,79 @@ export async function convexRemoveNode(
       }),
     { nodeId },
   );
+}
+
+export async function fetchTransformerTestCases(
+  convex: ConvexHttpClient,
+  projectId: string,
+  nodeId: string,
+): Promise<TransformerTestCase[]> {
+  return await convex.query(api.canvas.getTransformerTestCases, {
+    projectId: projectId as Id<"projects">,
+    nodeId,
+  });
+}
+
+export async function syncTransformerTestCases(
+  convex: ConvexHttpClient,
+  projectId: string,
+  nodeId: string,
+  testCases: Array<{
+    id?: string;
+    label: string;
+    inputs?: Record<string, unknown>;
+    expectedOutput?: unknown;
+    expectedPattern?: string;
+    lastOutput?: unknown;
+    lastError?: string;
+    lastRunAt?: string;
+  }>,
+  options?: { replace?: boolean },
+): Promise<TransformerTestCase[]> {
+  const normalized: TransformerTestCase[] = testCases.map((tc) => ({
+    id: tc.id?.trim() || generateCanvasId("tc"),
+    label: tc.label,
+    inputs: tc.inputs ?? {},
+    ...(tc.expectedOutput !== undefined ? { expectedOutput: tc.expectedOutput } : {}),
+    ...(tc.expectedPattern !== undefined ? { expectedPattern: tc.expectedPattern } : {}),
+    ...(tc.lastOutput !== undefined ? { lastOutput: tc.lastOutput } : {}),
+    ...(tc.lastError !== undefined ? { lastError: tc.lastError } : {}),
+    ...(tc.lastRunAt !== undefined ? { lastRunAt: tc.lastRunAt } : {}),
+  }));
+
+  if (options?.replace) {
+    const existing = await fetchTransformerTestCases(convex, projectId, nodeId);
+    const keepIds = new Set(normalized.map((tc) => tc.id));
+    for (const oldTc of existing) {
+      if (!keepIds.has(oldTc.id)) {
+        await runConvexMutation(
+          "removeTransformerTestCase",
+          () =>
+            convex.mutation(api.canvas.removeTransformerTestCase, {
+              projectId: projectId as Id<"projects">,
+              testCaseId: oldTc.id,
+            }),
+          { nodeId, testCaseId: oldTc.id },
+        );
+      }
+    }
+  }
+
+  for (const tc of normalized) {
+    await runConvexMutation(
+      "upsertTransformerTestCase",
+      () =>
+        convex.mutation(api.canvas.upsertTransformerTestCase, {
+          projectId: projectId as Id<"projects">,
+          nodeId,
+          testCaseId: tc.id,
+          data: tc,
+        }),
+      { nodeId, testCaseId: tc.id },
+    );
+  }
+
+  return normalized;
 }
 
 export async function convexUpsertEdge(
@@ -1039,12 +1228,12 @@ export function formatCanvasState(
         const readFieldNames = (arr: unknown): string[] =>
           Array.isArray(arr)
             ? arr
-                .map((item) =>
-                  item && typeof item === "object" && "name" in item
-                    ? String((item as { name?: unknown }).name || "").trim()
-                    : "",
-                )
-                .filter(Boolean)
+              .map((item) =>
+                item && typeof item === "object" && "name" in item
+                  ? String((item as { name?: unknown }).name || "").trim()
+                  : "",
+              )
+              .filter(Boolean)
             : [];
         lines.push(
           `  endpoints: ${nodeEps
@@ -1103,68 +1292,68 @@ export function formatCanvasState(
               const pipelineSummary =
                 (stepErrors.length > 0 || unmapped.length > 0) && steps.length > 0
                   ? `, pipeline=[${steps
-                      .map((s, idx) => {
-                        const outVar =
-                          typeof s.outputVariable === "string" && s.outputVariable.trim()
-                            ? `->${s.outputVariable.trim()}`
-                            : "";
-                        const tgt =
-                          s.type === "langgraph_invoke" &&
+                    .map((s, idx) => {
+                      const outVar =
+                        typeof s.outputVariable === "string" && s.outputVariable.trim()
+                          ? `->${s.outputVariable.trim()}`
+                          : "";
+                      const tgt =
+                        s.type === "langgraph_invoke" &&
                           typeof (s as Record<string, unknown>).langGraphTargetNodeId === "string"
-                            ? `(target=${String((s as Record<string, unknown>).langGraphTargetNodeId)})`
-                            : "";
-                        return `${idx + 1}:${s.type}:${s.name || s.type}${tgt}${outVar}`;
-                      })
-                      .join(", ")}]`
+                          ? `(target=${String((s as Record<string, unknown>).langGraphTargetNodeId)})`
+                          : "";
+                      return `${idx + 1}:${s.type}:${s.name || s.type}${tgt}${outVar}`;
+                    })
+                    .join(", ")}]`
                   : "";
               const lgSteps = steps.filter((s) => s.type === "langgraph_invoke");
               const langGraphSummary =
                 lgSteps.length > 0
                   ? `, langgraph=[${lgSteps
-                      .map((s) => {
-                        const rec = s as Record<string, unknown>;
-                        const lgParts: string[] = [];
-                        if (typeof rec.langGraphTargetNodeId === "string" && rec.langGraphTargetNodeId) {
-                          lgParts.push(`target=${rec.langGraphTargetNodeId}`);
+                    .map((s) => {
+                      const rec = s as Record<string, unknown>;
+                      const lgParts: string[] = [];
+                      if (typeof rec.langGraphTargetNodeId === "string" && rec.langGraphTargetNodeId) {
+                        lgParts.push(`target=${rec.langGraphTargetNodeId}`);
+                      }
+                      lgParts.push(`action=${rec.langGraphAction === "history" ? "history" : "invoke"}`);
+                      if (typeof rec.langGraphThreadIdSource === "string" && rec.langGraphThreadIdSource) {
+                        lgParts.push(`thread=${rec.langGraphThreadIdSource}`);
+                      }
+                      if (rec.langGraphAction === "history") {
+                        if (typeof rec.langGraphHistoryFormat === "string") {
+                          lgParts.push(`format=${rec.langGraphHistoryFormat}`);
                         }
-                        lgParts.push(`action=${rec.langGraphAction === "history" ? "history" : "invoke"}`);
-                        if (typeof rec.langGraphThreadIdSource === "string" && rec.langGraphThreadIdSource) {
-                          lgParts.push(`thread=${rec.langGraphThreadIdSource}`);
+                        if (rec.langGraphHistoryPaginationEnabled) {
+                          lgParts.push("paginated=true");
                         }
-                        if (rec.langGraphAction === "history") {
-                          if (typeof rec.langGraphHistoryFormat === "string") {
-                            lgParts.push(`format=${rec.langGraphHistoryFormat}`);
-                          }
-                          if (rec.langGraphHistoryPaginationEnabled) {
-                            lgParts.push("paginated=true");
-                          }
-                        } else if (rec.langGraphStreamingEnabled) {
-                          const proto = String(rec.langGraphStreamingProtocol || "sse");
-                          const modes = Array.isArray(rec.langGraphStreamModes)
-                            ? rec.langGraphStreamModes.join("+")
-                            : "messages";
-                          lgParts.push(`stream=${proto}[${modes}]`);
-                          if (typeof rec.clientDeliveryTargetPageId === "string" && rec.clientDeliveryTargetPageId) {
-                            lgParts.push(`targetPage=${rec.clientDeliveryTargetPageId}`);
-                          }
-                          if (typeof rec.clientDeliveryEventName === "string" && rec.clientDeliveryEventName) {
-                            lgParts.push(`event=${rec.clientDeliveryEventName}`);
-                          }
-                          if (rec.langGraphStreamIncludeReasoning === false) {
-                            lgParts.push("reasoning=off");
-                          }
-                          if (rec.langGraphStreamSubgraphs) {
-                            lgParts.push("subgraphs=true");
-                          }
-                        } else if (typeof rec.langGraphOutputMode === "string") {
-                          lgParts.push(`output=${rec.langGraphOutputMode}`);
+                      } else if (rec.langGraphStreamingEnabled) {
+                        const proto = String(rec.langGraphStreamingProtocol || "sse");
+                        const modes = Array.isArray(rec.langGraphStreamModes)
+                          ? rec.langGraphStreamModes.join("+")
+                          : "messages";
+                        lgParts.push(`stream=${proto}[${modes}]`);
+                        if (typeof rec.clientDeliveryTargetPageId === "string" && rec.clientDeliveryTargetPageId) {
+                          lgParts.push(`targetPage=${rec.clientDeliveryTargetPageId}`);
                         }
-                        if (rec.langGraphTrackTokenUsage) {
-                          lgParts.push("tokenUsage=true");
+                        if (typeof rec.clientDeliveryEventName === "string" && rec.clientDeliveryEventName) {
+                          lgParts.push(`event=${rec.clientDeliveryEventName}`);
                         }
-                        return `${s.name || "langgraph_invoke"}(${lgParts.join(", ")})`;
-                      })
-                      .join("; ")}]`
+                        if (rec.langGraphStreamIncludeReasoning === false) {
+                          lgParts.push("reasoning=off");
+                        }
+                        if (rec.langGraphStreamSubgraphs) {
+                          lgParts.push("subgraphs=true");
+                        }
+                      } else if (typeof rec.langGraphOutputMode === "string") {
+                        lgParts.push(`output=${rec.langGraphOutputMode}`);
+                      }
+                      if (rec.langGraphTrackTokenUsage) {
+                        lgParts.push("tokenUsage=true");
+                      }
+                      return `${s.name || "langgraph_invoke"}(${lgParts.join(", ")})`;
+                    })
+                    .join("; ")}]`
                   : "";
               return `${ep.type} ${ep.name}(id="${ep.id}", in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${steps.length}${contractSuffix}${pipelineSummary}${langGraphSummary}${unmappedSuffix}${stepErrorsSuffix})`;
             })
@@ -1179,10 +1368,19 @@ export function formatCanvasState(
             .join(", ")}`,
         );
       }
-    } else if (type === "transformer" || type === "transformer_ref") {
+    } else if (type === "transformer") {
       lines.push(
         `  fn=${data.functionName ?? label}, scope=${data.scope ?? "global"}, ref=${data.transformerRef ?? ""}; handles=\`transformer-in\`, \`transformer-out\``,
       );
+      lines.push(`  data: ${JSON.stringify(data)}`);
+      lines.push(
+        `  compiledCode:\n\`\`\`ts\n${renderCompiledTransformerPreview(data, label)}\n\`\`\``,
+      );
+    } else if (type === "transformer_ref") {
+      lines.push(
+        `  fn=${data.functionName ?? label}, scope=${data.scope ?? "global"}, ref=${data.transformerRef ?? ""}; handles=\`transformer-in\`, \`transformer-out\``,
+      );
+      lines.push(`  data: ${JSON.stringify(data)}`);
     } else if (type === "types") {
       const typesList =
         (data.types as
@@ -1374,7 +1572,52 @@ export function formatCanvasState(
     );
   }
 
+  const fullCanvasPayload: Record<string, unknown> = {};
+  if (rawNodes.length > 0) {
+    fullCanvasPayload.nodes = rawNodes.map((n) => stripTransientUiFields(n));
+  }
+  if (rawEdges.length > 0) {
+    fullCanvasPayload.edges = rawEdges.map((e) => stripTransientUiFields(e));
+  }
+  if (endpoints.length > 0) {
+    fullCanvasPayload.endpoints = endpoints;
+  }
+  if (events.length > 0) {
+    fullCanvasPayload.events = events;
+  }
+  const identityProviders = elements?.identityProviders || [];
+  if (identityProviders.length > 0) {
+    fullCanvasPayload.identityProviders = identityProviders;
+  }
+  if (testCases.length > 0) {
+    fullCanvasPayload.testCases = testCases;
+  }
+  if (Object.keys(fullCanvasPayload).length > 0) {
+    lines.push(`\n### FULL CANVAS DATA (TOON)\n\`\`\`toon\n${encodeToon(fullCanvasPayload)}\n\`\`\``);
+  }
+
   return lines.join("\n");
+}
+
+const TRANSIENT_UI_KEYS = new Set([
+  "selected",
+  "dragging",
+  "measured",
+  "positionAbsolute",
+  "resizing",
+  "hidden",
+]);
+
+function stripTransientUiFields<T extends Record<string, unknown>>(
+  record: T,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (!TRANSIENT_UI_KEYS.has(key)) {
+      out[key] = value;
+    }
+  }
+  return out;
 }
 
 const WEB_APP_CONFUSED_LABEL_RE =

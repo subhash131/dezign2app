@@ -231,4 +231,49 @@ describe("Targeted context references in system-design-engine", () => {
     );
     expect(unrelatedTurnRefs).toEqual([]);
   });
+
+  it("includes full compiled TypeScript preview alongside raw JSON for transformer nodes in formatCanvasState", () => {
+    const formatted = formatCanvasState({
+      nodes: [
+        {
+          id: "tr_uuid",
+          type: "transformer",
+          position: { x: 490, y: 60 },
+          data: {
+            label: "generateUuid",
+            functionName: "generateUuid",
+            scope: "global",
+            logicMode: "code",
+            isAsync: false,
+            packageImports: [
+              { id: "uuid", packageName: "uuid", namedImports: ["v4"] },
+            ],
+            inputSchema: [
+              { id: "tparam-1", name: "inputId", type: "string", required: true },
+            ],
+            returnSchema: [
+              { id: "tret-1", name: "id", type: "string", required: true },
+            ],
+            code: "return { id: inputId || v4() };",
+          },
+        },
+      ],
+      edges: [],
+      endpoints: [],
+      events: [],
+      testCases: [],
+    });
+
+    expect(formatted).toContain("data: ");
+    expect(formatted).toContain("compiledCode:");
+    expect(formatted).toContain('import { v4 } from "uuid";');
+    expect(formatted).toContain("export interface GenerateUuidInput {");
+    expect(formatted).toContain("  inputId: string;");
+    expect(formatted).toContain("export interface GenerateUuidOutput {");
+    expect(formatted).toContain("  id: string;");
+    expect(formatted).toContain(
+      "export function generateUuid({ inputId }: GenerateUuidInput): GenerateUuidOutput {",
+    );
+    expect(formatted).toContain("  return { id: inputId || v4() };");
+  });
 });

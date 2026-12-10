@@ -1,6 +1,10 @@
 "use client";
 
 import React from "react";
+import { useParams } from "next/navigation";
+import { useQuery, useMutation } from "convex/react";
+import { api } from "@workspace/backend/_generated/api";
+import type { Id } from "@workspace/backend/_generated/dataModel";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
@@ -66,10 +70,25 @@ const TransformerConfigContent: React.FC<
   const allNodes = useBackendCanvasStore((s) => s.nodes);
   const allEdges = useBackendCanvasStore((s) => s.edges);
   const endpoints = useBackendCanvasStore((s) => s.endpoints);
+  const params = useParams();
+  const storeProjectId = useBackendCanvasStore((s) => s.projectId);
+  const projectId = (params?.projectId as Id<"projects"> | undefined) ??
+    (storeProjectId as Id<"projects"> | null);
+
+  const remoteTestCases = useQuery(
+    api.canvas.getTransformerTestCases,
+    projectId && node.id ? { projectId, nodeId: node.id } : "skip",
+  );
+  const upsertTransformerTestCase = useMutation(api.canvas.upsertTransformerTestCase);
+  const removeTransformerTestCase = useMutation(api.canvas.removeTransformerTestCase);
 
   const data = node.data;
   const customDependencies: NodeDependencyItem[] = data.customDependencies || [];
   const packageImports: TransformerPackageImport[] = data.packageImports || [];
+  const transformerTestCases: TransformerTestCase[] = React.useMemo(
+    () => remoteTestCases ?? data.transformerTestCases ?? [],
+    [remoteTestCases, data.transformerTestCases],
+  );
   const [activeTab, setActiveTab] = React.useState<string>(initialTab || "logic");
 
   React.useEffect(() => {
@@ -346,35 +365,6 @@ const TransformerConfigContent: React.FC<
       updateData({ returnSchema: inferredReturnSchema });
     }
   }, [inferredReturnSchema, data.returnSchema, updateData]);
-
-  // Auto-upgrade legacy flawed code or empty code to match current input schema
-  React.useEffect(() => {
-    if (isLegacyOrEmptyTransformerCode(data.code)) {
-      const nextCode = generateDefaultTransformerCode({
-        functionName,
-        inputSchema,
-        returnSchema,
-        outputTypeName,
-        prompt: data.prompt,
-      });
-      const inferred = inferReturnSchemaFromCode(nextCode, inputSchema);
-      updateData({
-        code: nextCode,
-        ...(inferred.length > 0 && (!data.returnSchema || data.returnSchema.length === 0)
-          ? { returnSchema: inferred }
-          : {}),
-      });
-    }
-  }, [
-    data.code,
-    functionName,
-    inputSchema,
-    returnSchema,
-    outputTypeName,
-    data.prompt,
-    data.returnSchema,
-    updateData,
-  ]);
 
   // Handler to explicitly re-infer from code
   const handleInferFromCode = React.useCallback(() => {
@@ -959,9 +949,9 @@ const TransformerConfigContent: React.FC<
           <TabsTrigger value="testing" className="text-xs flex items-center gap-1.5 data-[state=active]:bg-background">
             <FlaskConical className="w-3.5 h-3.5 text-emerald-400" />
             Test
-            {(data.transformerTestCases?.length ?? 0) > 0 && (
+            {transformerTestCases.length > 0 && (
               <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500/20 text-emerald-400 font-mono font-bold">
-                {data.transformerTestCases?.length}
+                {transformerTestCases.length}
               </span>
             )}
           </TabsTrigger>
@@ -1101,6 +1091,8 @@ const TransformerConfigContent: React.FC<
               returnSchema,
               outputTypeName,
               prompt: data.prompt,
+              packageImports,
+              importedTransformers: importedTransformersForLogic,
             });
             const inferred = inferReturnSchemaFromCode(nextCode, fields);
             updateData({
@@ -1163,6 +1155,8 @@ const TransformerConfigContent: React.FC<
             returnSchema,
             outputTypeName,
             prompt: data.prompt,
+            packageImports,
+            importedTransformers: importedTransformersForLogic,
           });
           const inferred = inferReturnSchemaFromCode(generatedCode, inputSchema);
           updateData({
@@ -1212,18 +1206,22 @@ const TransformerConfigContent: React.FC<
             isAsync={Boolean(data.isAsync)}
             inputSchema={inputSchema}
             packageImports={packageImports}
-            testCases={data.transformerTestCases || []}
+            testCases={transformerTestCases}
             onSaveTestCase={(tc: TransformerTestCase) => {
-              const existing = data.transformerTestCases || [];
-              const idx = existing.findIndex((t) => t.id === tc.id);
-              const next = idx >= 0
-                ? existing.map((t) => (t.id === tc.id ? tc : t))
-                : [...existing, tc];
-              updateData({ transformerTestCases: next });
+              if (!projectId) return;
+              void upsertTransformerTestCase({
+                projectId,
+                nodeId: node.id,
+                testCaseId: tc.id,
+                data: tc,
+              });
             }}
             onDeleteTestCase={(id: string) => {
-              const next = (data.transformerTestCases || []).filter((t) => t.id !== id);
-              updateData({ transformerTestCases: next });
+              if (!projectId) return;
+              void removeTransformerTestCase({
+                projectId,
+                testCaseId: id,
+              });
             }}
           />
         </TabsContent>

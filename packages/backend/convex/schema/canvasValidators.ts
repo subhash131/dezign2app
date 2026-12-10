@@ -416,6 +416,18 @@ export const backendTestCaseDataValidator = zodToConvex(
   simulationTestCaseSchema,
 );
 
+// Transformer Test Case Data Validator
+export const transformerTestCaseDataValidator = v.object({
+  id: v.string(),
+  label: v.string(),
+  inputs: v.record(v.string(), v.any()),
+  expectedOutput: v.optional(v.any()),
+  expectedPattern: v.optional(v.string()),
+  lastOutput: v.optional(v.any()),
+  lastError: v.optional(v.string()),
+  lastRunAt: v.optional(v.string()),
+});
+
 // Edge Data Validator
 export const backendEdgeDataValidator = v.object({
   label: v.optional(v.string()),

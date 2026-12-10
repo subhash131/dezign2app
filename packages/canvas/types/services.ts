@@ -9,6 +9,8 @@ export interface TransformerTestCase {
   id: string;
   label: string;
   inputs: Record<string, unknown>;
+  expectedOutput?: unknown;
+  expectedPattern?: string;
   lastOutput?: unknown;
   lastError?: string;
   lastRunAt?: string;

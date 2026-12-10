@@ -1,7 +1,9 @@
 import {
   langgraphDataSchema,
+  nodeDependencyItemInputSchema,
   serviceDataSchema,
   transformerNodeDataSchema,
+  transformerPackageImportInputSchema,
   transformerParameterInputSchema,
 } from "@workspace/canvas";
 import { z } from "zod";
@@ -330,6 +332,8 @@ const upsertTransformerOutputSchema = z.object({
   prompt: z.string().optional(),
   code: z.string().optional(),
   isAsync: z.boolean().optional(),
+  customDependencies: z.array(nodeDependencyItemInputSchema).optional(),
+  packageImports: z.array(transformerPackageImportInputSchema).optional(),
   attachToTargetNodeId: z.string().optional(),
   attachToTargetHandle: z.string().optional(),
 });
@@ -367,7 +371,7 @@ export const upsertTransformerGenerator = defineActionGenerator({
       toolName: "upsert_transformer",
       semanticSchema: upsertTransformerOutputSchema.omit({ nodeId: true }),
       systemPrompt:
-        "Configure the pure Transformer helper (`functionName`, `inputSchema`, `returnSchema`, `logicMode`, `prompt` or `code`).",
+        "Configure the pure Transformer helper (`functionName`, `inputSchema`, `returnSchema`, `logicMode`, `prompt` or `code`, and optional npm `customDependencies` / `packageImports`). When third-party npm packages are requested (e.g. `uuid`, `lodash-es`, `date-fns`, `slugify`, `zod`), set `logicMode: 'code'`, populate `customDependencies` + `packageImports` (e.g. `packageName: 'uuid'`, `namedImports: ['v4']`), and write real TypeScript body `code` calling the imported symbols (without `import` statements inside `code`).",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints)}`,
       config,
     });
@@ -385,6 +389,111 @@ export const upsertTransformerGenerator = defineActionGenerator({
       scope: semantic?.scope ?? intentArgs.scope ?? "global",
     };
   },
+});
+
+// ─── 5b. configure_transformer_packages ─────────────────────────────────────────
+
+const transformerPackageSpecSchema = z.object({
+  packageName: z.string(),
+  version: z.string().optional(),
+  isDev: z.boolean().optional(),
+  namedImports: z.array(z.string()).optional(),
+  defaultImport: z.string().optional(),
+  namespaceImport: z.string().optional(),
+  isTypeOnly: z.boolean().optional(),
+});
+
+const configureTransformerPackagesOutputSchema = z.object({
+  nodeId: z.string().optional(),
+  functionName: z.string().optional(),
+  action: z.enum(["add", "replace", "remove"]).default("add"),
+  packages: z.array(transformerPackageSpecSchema).min(1),
+  logicMode: z.enum(["code", "natural_language"]).optional(),
+  code: z.string().optional(),
+});
+
+const configureTransformerPackagesIntentSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    functionName: z.string().optional(),
+    action: z.enum(["add", "replace", "remove"]).optional(),
+    packages: z.array(transformerPackageSpecSchema).optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const configureTransformerPackagesGenerator = defineActionGenerator({
+  toolName: "configure_transformer_packages",
+  intentSchema: configureTransformerPackagesIntentSchema,
+  outputSchema: configureTransformerPackagesOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyArrayProp(raw, "packages") &&
+    (hasNonEmptyStringProp(raw, "nodeId") || hasNonEmptyStringProp(raw, "functionName")),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const existing = findNodeByIdOrName(
+      nodes,
+      "transformer",
+      intentArgs.nodeId,
+      intentArgs.functionName,
+    );
+    const parsedExisting = existing
+      ? transformerNodeDataSchema.safeParse(existing.data)
+      : undefined;
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "configure_transformer_packages",
+      semanticSchema: configureTransformerPackagesOutputSchema.omit({ nodeId: true }),
+      systemPrompt:
+        "Configure npm packages and ES/TS imports (`packages`: `packageName`, optional `version`, `namedImports`, `defaultImport`, `namespaceImport`, `isTypeOnly`) for the TransformerNode, and optionally update `code` (`logicMode: 'code'`) to call the imported symbols without writing `import` statements inside `code`.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints)}`,
+      config,
+    });
+
+    const resolvedFunctionName =
+      semantic?.functionName ??
+      intentArgs.functionName ??
+      (parsedExisting?.success ? parsedExisting.data.functionName : undefined);
+
+    return {
+      ...(existing ? { nodeId: existing.id } : {}),
+      ...(resolvedFunctionName ? { functionName: resolvedFunctionName } : {}),
+      action: semantic?.action ?? intentArgs.action ?? "add",
+      packages:
+        semantic?.packages && semantic.packages.length > 0
+          ? semantic.packages
+          : intentArgs.packages || [],
+      ...(semantic?.logicMode ? { logicMode: semantic.logicMode } : {}),
+      ...(semantic?.code ? { code: semantic.code } : {}),
+    };
+  },
+});
+
+// ─── 5c. search_npm_packages ──────────────────────────────────────────────────
+
+const searchNpmPackagesSchema = z.object({
+  query: z.string(),
+  limit: z.number().int().min(1).max(20).optional(),
+});
+
+const searchNpmPackagesIntentSchema = z
+  .object({
+    query: z.string().optional(),
+    limit: z.number().int().min(1).max(20).optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const searchNpmPackagesGenerator = defineActionGenerator({
+  toolName: "search_npm_packages",
+  intentSchema: searchNpmPackagesIntentSchema,
+  outputSchema: searchNpmPackagesSchema,
+  hasRequiredStructure: (raw) => hasNonEmptyStringProp(raw, "query"),
+  generate: async ({ intentArgs }) => ({
+    query: String(intentArgs.query || intentArgs.intent || "").trim(),
+    ...(typeof intentArgs.limit === "number" ? { limit: intentArgs.limit } : {}),
+  }),
 });
 
 // ─── 6. upsert_langgraph_agent ────────────────────────────────────────────────
@@ -754,12 +863,46 @@ export const connectWebPageToZoneGenerator = defineActionGenerator({
   },
 });
 
+export const runTransformerTestsGenerator = defineActionGenerator({
+  toolName: "run_transformer_tests",
+  intentSchema: z
+    .object({
+      nodeId: z.string().optional(),
+      functionName: z.string().optional(),
+      saveResults: z.boolean().optional(),
+    })
+    .passthrough(),
+  outputSchema: z.object({
+    nodeId: z.string().optional(),
+    functionName: z.string().optional(),
+    saveResults: z.boolean().optional(),
+  }),
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "nodeId") || hasNonEmptyStringProp(raw, "functionName"),
+  generate: async ({ intentArgs, nodes }) => {
+    const existing = findNodeByIdOrName(
+      nodes,
+      "transformer",
+      intentArgs.nodeId,
+      intentArgs.functionName,
+    );
+    return {
+      ...(existing ? { nodeId: existing.id } : intentArgs.nodeId ? { nodeId: intentArgs.nodeId } : {}),
+      ...(intentArgs.functionName ? { functionName: intentArgs.functionName } : {}),
+      ...(intentArgs.saveResults !== undefined ? { saveResults: intentArgs.saveResults } : {}),
+    };
+  },
+});
+
 export const BACKEND_LANGGRAPH_EDIT_GENERATORS: ActionBodyGenerator[] = [
   upsertServiceGenerator,
   upsertServiceEndpointGenerator,
   upsertEndpointPipelineStepsGenerator,
   upsertLangGraphInvokeStepGenerator,
   upsertTransformerGenerator,
+  configureTransformerPackagesGenerator,
+  searchNpmPackagesGenerator,
+  runTransformerTestsGenerator,
   upsertLangGraphAgentGenerator,
   upsertLangGraphStudioGraphGenerator,
   connectGraphNodesGenerator,

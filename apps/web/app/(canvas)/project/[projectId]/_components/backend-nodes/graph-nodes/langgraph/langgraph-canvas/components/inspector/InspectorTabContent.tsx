@@ -210,6 +210,7 @@ export function InspectorTabContent({
         />
       ) : selectedTransformerData || selectedTransformerRefData ? (
         <TransformerNodeInspector
+          selectedNodeId={selectedNodeId}
           selectedTransformerData={selectedTransformerData}
           selectedTransformerRefData={selectedTransformerRefData}
           onDeleteTransformer={onDeleteStep}

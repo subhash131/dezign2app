@@ -39,6 +39,9 @@ import {
 import {
   analyzeDirectComponentConflict,
   analyzeDirectComponentConflictWithAI,
+  buildComponentConflictClarificationPrompt,
+  isComponentClarificationFollowUp,
+  isTransformerDetailsQuestion,
 } from "../agent/componentClarification";
 import {
   buildArchitecturePlanPrompt,
@@ -4908,5 +4911,122 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     expect(warnings.some((w) => w.includes('Public WebPage "page_pub_bad_zone"') && w.includes('protected zone "private"'))).toBe(true);
     expect(warnings.some((w) => w.includes('WebPage "page_pub_bad_auth"') && w.includes("requireAuth is true"))).toBe(true);
+  });
+
+  it("asks for clarity on external packages/imports or reusing transformers, inputs, logic, and outputs when adding a transformer", async () => {
+    // 1. Underspecified request -> needs_transformer_details
+    const initial = analyzeDirectComponentConflict([
+      new HumanMessage("add a transformer to generate a uuid"),
+    ]);
+    expect(initial.status).toBe("needs_transformer_details");
+    if (initial.status !== "needs_transformer_details") return;
+
+    const prompt = buildComponentConflictClarificationPrompt(initial);
+    expect(prompt).toMatch(/external npm package/i);
+    expect(prompt).toMatch(/import a function/i);
+    expect(prompt).toMatch(/reuse\/import another transformer/i);
+    expect(prompt).toMatch(/input variables/i);
+    expect(prompt).toMatch(/logic/i);
+    expect(prompt).toMatch(/output variables/i);
+
+    // 2. Existing unrelated transformer on canvas -> no false conflict, lists reusable transformer
+    const canvasWithFormatDate = `### Live Canvas State
+- **formatDate** [id: \`tr_fmt\`, type: \`transformer\`]
+  fn=formatDate, scope=global, ref=; handles=\`transformer-in\`, \`transformer-out\``;
+
+    const withUnrelated = analyzeDirectComponentConflict(
+      [new HumanMessage("add a transformer to generate a uuid")],
+      canvasWithFormatDate,
+    );
+    expect(withUnrelated.status).toBe("needs_transformer_details");
+    if (withUnrelated.status === "needs_transformer_details") {
+      const promptWithExisting = buildComponentConflictClarificationPrompt(
+        withUnrelated,
+        canvasWithFormatDate,
+      );
+      expect(promptWithExisting).toContain("`formatDate` (`tr_fmt`)");
+    }
+
+    // 3. Follow-up answer after clarification question -> ready
+    const aiClarification =
+      "Before creating this transformer, could you clarify:\n1. External packages to install & function to import, or reuse another transformer?\n2. Input variables?\n3. Logic?\n4. Output variables?";
+    expect(isTransformerDetailsQuestion(aiClarification)).toBe(true);
+    const followUpReply =
+      "Install uuid and import v4, no input variables, logic: return { id: v4() }, output variable id: string";
+    expect(isComponentClarificationFollowUp(followUpReply, aiClarification)).toBe(true);
+
+    const resolved = analyzeDirectComponentConflict([
+      new HumanMessage("add a transformer to generate a uuid"),
+      new AIMessage(aiClarification),
+      new HumanMessage(followUpReply),
+    ]);
+    expect(resolved.status).toBe("ready");
+    if (resolved.status === "ready") {
+      expect(resolved.kind).toBe("transformer");
+      expect(resolved.combinedDetails).toContain("Install uuid");
+    }
+
+    // 4. Matching existing transformer on canvas -> existing_component_conflict
+    const canvasWithUuid = `### Live Canvas State
+- **generateUuid** [id: \`tr_uuid\`, type: \`transformer\`]
+  fn=generateUuid, scope=global, ref=; handles=\`transformer-in\`, \`transformer-out\``;
+    const conflict = analyzeDirectComponentConflict(
+      [new HumanMessage("add a transformer to generate a uuid")],
+      canvasWithUuid,
+    );
+    expect(conflict.status).toBe("existing_component_conflict");
+    if (conflict.status === "existing_component_conflict") {
+      expect(conflict.kind).toBe("transformer");
+      expect(conflict.existingId).toBe("tr_uuid");
+    }
+
+    // 5. Initial request with all details specified -> ready immediately
+    const fullySpecified = analyzeDirectComponentConflict([
+      new HumanMessage(
+        "add a transformer to generate a uuid using npm package uuid (import v4), no input variables, logic: call v4(), output variable uuid: string",
+      ),
+    ]);
+    expect(fullySpecified.status).toBe("ready");
+    if (fullySpecified.status === "ready") {
+      expect(fullySpecified.kind).toBe("transformer");
+    }
+  });
+
+  it("routes directCanvasEdit transformer turns to verifyAgent on first completion", () => {
+    expect(
+      shouldContinue(
+        makeTestState({
+          planMode: false,
+          directCanvasEdit: true,
+          messages: [
+            new HumanMessage("add a transformer to generate a uuid"),
+            new ToolMessage({
+              content: JSON.stringify({ ok: true, nodeId: "tr_1" }),
+              tool_call_id: "tc_tr_1",
+              name: "upsert_transformer",
+            }),
+            new AIMessage("Created transformer."),
+          ],
+        }),
+      ),
+    ).toBe("verifyAgent");
+
+    expect(
+      shouldContinue(
+        makeTestState({
+          planMode: false,
+          directCanvasEdit: true,
+          messages: [
+            new HumanMessage("add a service"),
+            new ToolMessage({
+              content: JSON.stringify({ ok: true, nodeId: "svc_1" }),
+              tool_call_id: "tc_svc_1",
+              name: "upsert_service",
+            }),
+            new AIMessage("Created service."),
+          ],
+        }),
+      ),
+    ).toBe("__end__");
   });
 });

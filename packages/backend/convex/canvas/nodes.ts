@@ -154,6 +154,17 @@ export const removeBackendNode = mutation({
     if (removedEdgeCount > 0) {
       log(`[removeBackendNode] Deleted ${removedEdgeCount} connected edges for node ${args.nodeId}`);
     }
+
+    // Also remove any transformer test cases belonging to this node
+    const transformerTestCases = await ctx.db
+      .query("canvas_backend_transformer_test_cases")
+      .withIndex("by_project_node", (q) =>
+        q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+      )
+      .collect();
+    for (const tc of transformerTestCases) {
+      await ctx.db.delete(tc._id);
+    }
   },
 });
 

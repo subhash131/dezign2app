@@ -22,6 +22,7 @@ async function deepCopyProjectData(
     events,
     idps,
     testCases,
+    transformerTestCases,
     frontendRecords,
     langgraphSteps,
     langgraphEdges,
@@ -50,6 +51,10 @@ async function deepCopyProjectData(
       .collect(),
     ctx.db
       .query("canvas_backend_test_cases")
+      .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
+      .collect(),
+    ctx.db
+      .query("canvas_backend_transformer_test_cases")
       .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
       .collect(),
     ctx.db
@@ -114,6 +119,13 @@ async function deepCopyProjectData(
     ...testCases.map((tc) => {
       const { _id, _creationTime, projectId, ...tcRest } = tc;
       return ctx.db.insert("canvas_backend_test_cases", {
+        ...tcRest,
+        projectId: targetProjectId,
+      });
+    }),
+    ...transformerTestCases.map((tc) => {
+      const { _id, _creationTime, projectId, ...tcRest } = tc;
+      return ctx.db.insert("canvas_backend_transformer_test_cases", {
         ...tcRest,
         projectId: targetProjectId,
       });
@@ -518,6 +530,15 @@ export const removeProject = mutation({
       .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
       .collect();
     for (const tc of testCases) {
+      await ctx.db.delete(tc._id);
+    }
+
+    // Cascade-delete: canvas backend transformer test cases
+    const transformerTestCases = await ctx.db
+      .query("canvas_backend_transformer_test_cases")
+      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+      .collect();
+    for (const tc of transformerTestCases) {
       await ctx.db.delete(tc._id);
     }
 
