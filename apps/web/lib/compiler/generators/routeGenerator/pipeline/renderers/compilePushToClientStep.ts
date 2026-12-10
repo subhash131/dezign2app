@@ -7,6 +7,45 @@
 import { PipelineStep } from "@workspace/canvas/types";
 import { PipelineRenderContext } from "../types";
 import { resolveBinding } from "../sourceResolver";
+import { compileTemplateString, resolveTemplateToken } from "../../jsonInterpolation";
+
+function isKnownAccessor(raw: string, ctx: PipelineRenderContext): boolean {
+  const trimmed = raw.trim();
+  if (
+    trimmed === "body" ||
+    trimmed.startsWith("body.") ||
+    trimmed === "params" ||
+    trimmed.startsWith("params.") ||
+    trimmed === "query" ||
+    trimmed.startsWith("query.") ||
+    trimmed === "headers" ||
+    trimmed.startsWith("headers.") ||
+    trimmed === "auth" ||
+    trimmed.startsWith("auth.") ||
+    trimmed === "env" ||
+    trimmed === "process.env" ||
+    trimmed.startsWith("env.") ||
+    trimmed.startsWith("process.env.")
+  ) {
+    return true;
+  }
+  const dotIdx = trimmed.indexOf(".");
+  const head = dotIdx > 0 ? trimmed.substring(0, dotIdx) : trimmed;
+  for (const [stepId, outVar] of ctx.priorOutputs.entries()) {
+    if (stepId === head || outVar.toLowerCase() === head.toLowerCase()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolveDeliveryStringExpr(raw: string, ctx: PipelineRenderContext): string {
+  const trimmed = raw.trim();
+  if (isKnownAccessor(trimmed, ctx)) {
+    return resolveTemplateToken(trimmed, ctx);
+  }
+  return compileTemplateString(trimmed, ctx);
+}
 
 /**
  * Renders a push_to_client pipeline step (delivering real-time events via SSE, WebSocket, WebRTC, or Webhook).
@@ -22,6 +61,7 @@ export function renderPushToClientStep(
     outputVariable = "deliveryResult",
   } = step;
   const eventName = clientDeliveryEventName || "message";
+  const eventNameExpr = resolveDeliveryStringExpr(eventName, ctx);
 
   const spreadBinding = inputBindings.find(
     (b) =>
@@ -74,11 +114,13 @@ export function renderPushToClientStep(
   const rawLines: string[] = [];
   if (clientDeliveryProtocol === "SSE") {
     rawLines.push(`// --- Push to Client via Server-Sent Events (SSE) ---`);
-    rawLines.push(`sseBroadcast(${JSON.stringify(eventName)}, ${payloadExpr});`);
+    rawLines.push(`sseBroadcast(${eventNameExpr}, ${payloadExpr});`);
   } else if (clientDeliveryProtocol === "WEBSOCKET") {
-    const roomParam = step.clientDeliveryRoom ? `, ${JSON.stringify(step.clientDeliveryRoom)}` : "";
+    const roomParam = step.clientDeliveryRoom
+      ? `, ${resolveDeliveryStringExpr(step.clientDeliveryRoom, ctx)}`
+      : "";
     rawLines.push(`// --- Push to Client via WebSocket ---`);
-    rawLines.push(`wsBroadcast(${JSON.stringify(eventName)}, ${payloadExpr}${roomParam});`);
+    rawLines.push(`wsBroadcast(${eventNameExpr}, ${payloadExpr}${roomParam});`);
   } else if (clientDeliveryProtocol === "API_PUSH") {
     const url = JSON.stringify(step.clientDeliveryWebhookUrl || "https://example.com/webhook");
     const method = JSON.stringify(step.clientDeliveryWebhookMethod || "POST");
@@ -89,14 +131,16 @@ export function renderPushToClientStep(
     rawLines.push(`  body: JSON.stringify(${payloadExpr}),`);
     rawLines.push(`});`);
   } else {
-    const roomParam = step.clientDeliveryRoom ? `, ${JSON.stringify(step.clientDeliveryRoom)}` : "";
+    const roomParam = step.clientDeliveryRoom
+      ? `, ${resolveDeliveryStringExpr(step.clientDeliveryRoom, ctx)}`
+      : "";
     rawLines.push(`// --- Push to Client via WebRTC Data Channel ---`);
-    rawLines.push(`webrtcBroadcast(${JSON.stringify(eventName)}, ${payloadExpr}${roomParam});`);
+    rawLines.push(`webrtcBroadcast(${eventNameExpr}, ${payloadExpr}${roomParam});`);
   }
 
   if (outputVariable) {
     rawLines.push(
-      `const ${outputVariable} = { delivered: true, event: ${JSON.stringify(eventName)} };`,
+      `const ${outputVariable} = { delivered: true, event: ${eventNameExpr} };`,
     );
   }
 

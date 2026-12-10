@@ -210,4 +210,31 @@ describe("compilePushToClientStep", () => {
     expect(indexFile).toBeDefined();
     expect(indexFile?.content).toContain('export * from "./realtime";');
   });
+
+  it("renders WebSocket delivery with dynamic eventName and room accessors or templates", () => {
+    const step: PipelineStep = {
+      id: "step-push-ws-dynamic",
+      name: "wsBroadcastDynamic",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliveryEventName: "body.eventType",
+      clientDeliveryRoom: "room:${params.roomId}",
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain("wsBroadcast(payload.eventType, payload, `room:${req.params.roomId}`);");
+    expect(code).toContain("const deliveryResult = { delivered: true, event: payload.eventType };");
+  });
 });

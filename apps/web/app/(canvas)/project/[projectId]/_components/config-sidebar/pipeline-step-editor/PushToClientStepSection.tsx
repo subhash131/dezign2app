@@ -36,7 +36,7 @@ import {
 import { Button } from "@workspace/ui/components/button";
 import { Label } from "@workspace/ui/components/label";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { PipelineStepDraft, AvailableSource, ExpectedArg } from "./types";
+import { PipelineStepDraft, AvailableSource, ExpectedArg, StepSource } from "./types";
 import { ensurePageRefConnection } from "./utils";
 import { BindingSourceEditor } from "./BindingSourceEditor";
 import {
@@ -86,6 +86,56 @@ export interface PushToClientStepSectionProps {
   onChange: (updated: PipelineStepDraft) => void;
   onAutoMapArguments?: () => void;
   children?: React.ReactNode;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function accessorOrInlineToStepSource(
+  value: string | undefined,
+  availableSources: AvailableSource[],
+): StepSource {
+  const trimmed = (value || "").trim();
+  if (!trimmed) {
+    return { kind: "inline", value: "" };
+  }
+  if (trimmed.startsWith("inline:")) {
+    return { kind: "inline", value: trimmed.slice(7).trim() };
+  }
+  if (
+    trimmed === "body" ||
+    trimmed.startsWith("body.") ||
+    trimmed === "event" ||
+    trimmed.startsWith("event.") ||
+    trimmed === "params" ||
+    trimmed.startsWith("params.") ||
+    trimmed === "query" ||
+    trimmed.startsWith("query.") ||
+    trimmed === "headers" ||
+    trimmed.startsWith("headers.") ||
+    trimmed === "auth" ||
+    trimmed.startsWith("auth.") ||
+    trimmed === "env" ||
+    trimmed === "process.env" ||
+    trimmed.startsWith("env.") ||
+    trimmed.startsWith("process.env.")
+  ) {
+    return accessorToStepSource(trimmed, availableSources);
+  }
+  const matchesStepOutput = availableSources.some(
+    (src) =>
+      src.kind === "step_output" &&
+      src.stepId &&
+      ((src.variableName &&
+        (trimmed === src.variableName || trimmed.startsWith(`${src.variableName}.`))) ||
+        trimmed === src.stepId ||
+        trimmed.startsWith(`${src.stepId}.`)),
+  );
+  if (matchesStepOutput) {
+    return accessorToStepSource(trimmed, availableSources);
+  }
+  return { kind: "inline", value: trimmed };
 }
 
 // ---------------------------------------------------------------------------
@@ -585,6 +635,61 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
     [step, availableSources, getFallbackQueryParamAccessor, update],
   );
 
+  const eventNameBinding: StepBinding = useMemo(
+    () => ({
+      argName: "event",
+      source: accessorOrInlineToStepSource(step.clientDeliveryEventName, availableSources || []),
+    }),
+    [step.clientDeliveryEventName, availableSources],
+  );
+
+  const handleEventNameBindingChange = useCallback(
+    (updated: StepBinding) => {
+      if (updated.source.kind === "inline") {
+        const raw = String(updated.source.value ?? "");
+        const nextVal = !raw
+          ? undefined
+          : raw.includes("${")
+            ? raw
+            : sanitizeEventName(raw);
+        update({ clientDeliveryEventName: nextVal || undefined });
+      } else {
+        const accessor = stepSourceToAccessor(updated.source, availableSources || []);
+        update({ clientDeliveryEventName: accessor || undefined });
+      }
+    },
+    [availableSources, update],
+  );
+
+  const handleResetEventNameBinding = useCallback(() => {
+    update({ clientDeliveryEventName: undefined });
+  }, [update]);
+
+  const roomBinding: StepBinding = useMemo(
+    () => ({
+      argName: "room",
+      source: accessorOrInlineToStepSource(step.clientDeliveryRoom, availableSources || []),
+    }),
+    [step.clientDeliveryRoom, availableSources],
+  );
+
+  const handleRoomBindingChange = useCallback(
+    (updated: StepBinding) => {
+      if (updated.source.kind === "inline") {
+        const raw = String(updated.source.value ?? "");
+        update({ clientDeliveryRoom: raw || undefined });
+      } else {
+        const accessor = stepSourceToAccessor(updated.source, availableSources || []);
+        update({ clientDeliveryRoom: accessor || undefined });
+      }
+    },
+    [availableSources, update],
+  );
+
+  const handleResetRoomBinding = useCallback(() => {
+    update({ clientDeliveryRoom: undefined });
+  }, [update]);
+
   return (
     <div className="flex flex-col gap-3 pt-1">
       {/* Target WebApp Selector (Optional filter) */}
@@ -914,25 +1019,52 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
 
       {/* Event / Message Name (Optional) */}
       {(protocol === "SSE" || protocol === "WEBSOCKET" || protocol === "WEBRTC") && (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-2 p-2.5 rounded-lg bg-background/50 border border-border/40">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
               {protocol === "WEBRTC" ? "Data Channel Label" : "Event / Message Name"}
             </span>
             <span className="text-[9px] text-muted-foreground/60">Optional (defaults to &quot;message&quot;)</span>
           </div>
-          <LocalInput
-            className="h-7 text-xs bg-background"
-            placeholder={
-              protocol === "SSE"
-                ? "e.g. order.updated (or leave empty for default)"
-                : protocol === "WEBSOCKET"
-                ? "e.g. chat.message (or leave empty for default)"
-                : "e.g. data-channel"
-            }
-            value={step.clientDeliveryEventName || ""}
-            onBlur={(e) => update({ clientDeliveryEventName: sanitizeEventName(e.target.value) })}
-          />
+          <div className="grid grid-cols-[140px_auto_1fr_auto] gap-2 items-center text-xs bg-background/60 p-1.5 rounded-lg border border-border/40">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-mono font-bold text-primary text-[11px] truncate bg-primary/10 px-1.5 py-0.5 rounded border border-primary/20">
+                {protocol === "WEBRTC" ? "channel" : "event"}
+              </span>
+              <span className="text-[9px] text-muted-foreground font-mono">string</span>
+            </div>
+            <span className="text-[10px] text-muted-foreground/50 px-0.5 select-none">←</span>
+            <div className="min-w-0">
+              <BindingSourceEditor
+                binding={eventNameBinding}
+                availableSources={availableSources || []}
+                serviceNodeId={serviceNodeId}
+                placeholder={
+                  protocol === "SSE"
+                    ? "e.g. order.updated (or leave empty for default)"
+                    : protocol === "WEBSOCKET"
+                    ? "e.g. chat.message (or leave empty for default)"
+                    : "e.g. data-channel"
+                }
+                onChange={handleEventNameBindingChange}
+              />
+            </div>
+            <div className="flex justify-end">
+              {step.clientDeliveryEventName ? (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={handleResetEventNameBinding}
+                  className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                  title="Reset event name to default"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </Button>
+              ) : (
+                <div className="w-6" />
+              )}
+            </div>
+          </div>
           <span className="text-[9px] text-muted-foreground/70">
             {protocol === "SSE"
               ? "Browser listens via eventSource.addEventListener('name'). If empty, uses standard onmessage."
@@ -945,20 +1077,50 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
 
       {/* WebSocket / WebRTC room */}
       {(protocol === "WEBSOCKET" || protocol === "WEBRTC") && (
-        <div className="flex flex-col gap-1">
-          <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-            {protocol === "WEBRTC" ? "Signaling Room / Peer Channel" : "Broadcast Room / Channel"}
-          </span>
-          <LocalInput
-            className="h-7 text-xs bg-background"
-            placeholder={
-              protocol === "WEBRTC"
-                ? "e.g. room:conference or lobby"
-                : "e.g. global or room:${userId}"
-            }
-            value={step.clientDeliveryRoom || ""}
-            onBlur={(e) => update({ clientDeliveryRoom: e.target.value })}
-          />
+        <div className="flex flex-col gap-2 p-2.5 rounded-lg bg-background/50 border border-border/40">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+              {protocol === "WEBRTC" ? "Signaling Room / Peer Channel" : "Broadcast Room / Channel"}
+            </span>
+            <span className="text-[9px] text-muted-foreground/60">Optional</span>
+          </div>
+          <div className="grid grid-cols-[140px_auto_1fr_auto] gap-2 items-center text-xs bg-background/60 p-1.5 rounded-lg border border-sky-500/20">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-mono font-bold text-sky-400 text-[11px] truncate bg-sky-500/10 px-1.5 py-0.5 rounded border border-sky-500/20">
+                room
+              </span>
+              <span className="text-[9px] text-muted-foreground font-mono">string</span>
+            </div>
+            <span className="text-[10px] text-muted-foreground/50 px-0.5 select-none">←</span>
+            <div className="min-w-0">
+              <BindingSourceEditor
+                binding={roomBinding}
+                availableSources={availableSources || []}
+                serviceNodeId={serviceNodeId}
+                placeholder={
+                  protocol === "WEBRTC"
+                    ? "e.g. room:conference or lobby"
+                    : "e.g. global or room:${userId}"
+                }
+                onChange={handleRoomBindingChange}
+              />
+            </div>
+            <div className="flex justify-end">
+              {step.clientDeliveryRoom ? (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={handleResetRoomBinding}
+                  className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                  title="Reset room / channel"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </Button>
+              ) : (
+                <div className="w-6" />
+              )}
+            </div>
+          </div>
         </div>
       )}
 
