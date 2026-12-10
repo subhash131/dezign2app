@@ -220,6 +220,26 @@ export const patchNodeDataTool = tool(
     }
 
     let effectivePatch: Record<string, unknown> = { ...(input.dataPatch || {}) };
+    if (targetNode.type === "transformer") {
+      const patchKeys = Object.keys(effectivePatch);
+      if (patchKeys.includes("packageImports") || patchKeys.includes("customDependencies")) {
+        return JSON.stringify({
+          ok: false,
+          error: "use_configure_transformer_packages",
+          message:
+            'Do NOT use `patch_node_data` to modify `packageImports` or `customDependencies` on a `transformer` node. Call `configure_transformer_packages` with `packages: [{ packageName: "...", namedImports: ["..."] }]` (never pass plain strings like `["v4"]` in `packageImports`).',
+        });
+      }
+      if (patchKeys.includes("code") || patchKeys.includes("functionBody")) {
+        return JSON.stringify({
+          ok: false,
+          error: "use_update_transformer_function",
+          message:
+            "Do NOT use `patch_node_data` to modify `code` on a `transformer` node. Call `update_transformer_function` with `functionBody` instead.",
+        });
+      }
+    }
+
     if (targetNode.type === "webPage") {
       const normalized = normalizeWebPagePatch(
         (targetNode.data || {}) as Record<string, unknown>,

@@ -71,6 +71,7 @@ describe("Targeted context references in system-design-engine", () => {
     });
     expect(chatPrompt).toContain("USER-REFERENCED TARGET ENTITIES");
     expect(chatPrompt).toContain("service_orders");
+    expect(chatPrompt).toContain("data.customDependencies");
 
     const buildPrompt = systemPromptTemplate(
       "### EXISTING CANVAS NODES (1)",
@@ -248,6 +249,9 @@ describe("Targeted context references in system-design-engine", () => {
             packageImports: [
               { id: "uuid", packageName: "uuid", namedImports: ["v4"] },
             ],
+            customDependencies: [
+              { name: "uuid", version: "^11.1.0", isDev: false, source: "manual" },
+            ],
             inputSchema: [
               { id: "tparam-1", name: "inputId", type: "string", required: true },
             ],
@@ -264,6 +268,7 @@ describe("Targeted context references in system-design-engine", () => {
       testCases: [],
     });
 
+    expect(formatted).toContain("installedPackages=[uuid@^11.1.0]");
     expect(formatted).toContain("data: ");
     expect(formatted).toContain("compiledCode:");
     expect(formatted).toContain('import { v4 } from "uuid";');

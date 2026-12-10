@@ -42,6 +42,48 @@ type TransformerPackageImportInput = {
   isTypeOnly?: boolean;
 };
 
+function findTransformerNode(
+  nodes: Array<{ id: string; type?: string; position?: { x: number; y: number }; data?: Record<string, unknown> }>,
+  nodeId?: string,
+  functionName?: string,
+) {
+  const normalizedName = functionName?.trim().toLowerCase();
+  return (
+    (nodeId
+      ? nodes.find((n) => n.id === nodeId && n.type === "transformer")
+      : undefined) ??
+    (normalizedName
+      ? nodes.find(
+          (n) =>
+            n.type === "transformer" &&
+            (String(n.data?.functionName || "").trim().toLowerCase() === normalizedName ||
+              String(n.data?.label || "").trim().toLowerCase() === normalizedName),
+        )
+      : undefined)
+  );
+}
+
+function formatInstalledPackagesList(deps: readonly TransformerDependencyInput[]): string[] {
+  return deps
+    .filter((d) => Boolean(d?.name?.trim()))
+    .map((d) => `${d.name.trim()}@${d.version?.trim() || "latest"}`);
+}
+
+function getUnimportedInstalledPackages(
+  deps: readonly TransformerDependencyInput[],
+  packageImports: readonly TransformerPackageImportInput[],
+): string[] {
+  const importedNames = new Set(
+    packageImports.map((imp) => imp?.packageName?.trim()).filter((n): n is string => Boolean(n)),
+  );
+  return deps
+    .map((d) => d?.name?.trim())
+    .filter(
+      (name): name is string =>
+        Boolean(name) && !name.startsWith("@workspace/") && !importedNames.has(name),
+    );
+}
+
 async function resolveNpmPackageVersions(
   deps: TransformerDependencyInput[],
 ): Promise<TransformerDependencyInput[]> {
@@ -180,7 +222,7 @@ export const upsertTransformerTool = tool(
       functionName: built.functionName,
       scope: built.scope,
       outHandle: "transformer-out",
-      installedPackages: (built.customDependencies || []).map((d) => `${d.name}@${d.version}`),
+      installedPackages: formatInstalledPackagesList(built.customDependencies || []),
       packageImportsCount: (built.packageImports || []).length,
       wireNote,
     });
@@ -250,19 +292,7 @@ export const runTransformerTestsTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
-    const normalizedName = input.functionName?.trim().toLowerCase();
-    const targetNode =
-      (input.nodeId
-        ? nodes.find((n) => n.id === input.nodeId && n.type === "transformer")
-        : undefined) ??
-      (normalizedName
-        ? nodes.find(
-            (n) =>
-              n.type === "transformer" &&
-              (String(n.data?.functionName || "").trim().toLowerCase() === normalizedName ||
-                String(n.data?.label || "").trim().toLowerCase() === normalizedName),
-          )
-        : undefined);
+    const targetNode = findTransformerNode(nodes, input.nodeId, input.functionName);
 
     if (!targetNode) {
       return JSON.stringify({
@@ -295,11 +325,18 @@ export const runTransformerTestsTool = tool(
       testCases: dbTestCases.length > 0 ? dbTestCases : undefined,
     });
 
+    const installedDeps = Array.isArray(targetNode.data?.customDependencies)
+      ? (targetNode.data.customDependencies as TransformerDependencyInput[])
+      : [];
+
     if (input.saveResults !== false && !result.skipped && !result.skippedExecution) {
       await syncTransformerTestCases(convex, projectId, targetNode.id, result.updatedTestCases);
     }
 
-    return JSON.stringify(result);
+    return JSON.stringify({
+      ...result,
+      installedPackages: formatInstalledPackagesList(installedDeps),
+    });
   },
   {
     name: "run_transformer_tests",
@@ -411,19 +448,7 @@ export const configureTransformerPackagesTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes } = snapshotToCanvasRecords(snapshot);
 
-    const normalizedName = input.functionName?.trim().toLowerCase();
-    const targetNode =
-      (input.nodeId
-        ? nodes.find((n) => n.id === input.nodeId && n.type === "transformer")
-        : undefined) ??
-      (normalizedName
-        ? nodes.find(
-            (n) =>
-              n.type === "transformer" &&
-              (String(n.data?.functionName || "").trim().toLowerCase() === normalizedName ||
-                String(n.data?.label || "").trim().toLowerCase() === normalizedName),
-          )
-        : undefined);
+    const targetNode = findTransformerNode(nodes, input.nodeId, input.functionName);
 
     if (!targetNode) {
       return JSON.stringify({
@@ -442,6 +467,36 @@ export const configureTransformerPackagesTool = tool(
       ? (targetNode.data.packageImports as TransformerPackageImportInput[])
       : [];
 
+    if (action === "list") {
+      return JSON.stringify({
+        ok: true,
+        nodeId: targetNode.id,
+        functionName: targetNode.data?.functionName || targetNode.data?.label,
+        action: "list",
+        installedPackages: formatInstalledPackagesList(existingDeps),
+        customDependencies: existingDeps,
+        packageImports: existingImports.map((imp) => ({
+          packageName: imp.packageName,
+          namedImports: imp.namedImports,
+          defaultImport: imp.defaultImport,
+          namespaceImport: imp.namespaceImport,
+        })),
+        unimportedInstalledPackages: getUnimportedInstalledPackages(
+          existingDeps,
+          existingImports,
+        ),
+      });
+    }
+
+    const packages = input.packages || [];
+    if (packages.length === 0) {
+      return JSON.stringify({
+        ok: false,
+        error: "MISSING_PACKAGES",
+        message: "`packages` must contain at least one package when `action` is 'add', 'replace', or 'remove'.",
+      });
+    }
+
     const depsMap = new Map<string, TransformerDependencyInput>();
     const importsMap = new Map<string, TransformerPackageImportInput>();
 
@@ -455,13 +510,13 @@ export const configureTransformerPackagesTool = tool(
     }
 
     if (action === "remove") {
-      for (const pkg of input.packages) {
+      for (const pkg of packages) {
         const pkgName = pkg.packageName.trim();
         depsMap.delete(pkgName);
         importsMap.delete(pkgName);
       }
     } else {
-      for (const pkg of input.packages) {
+      for (const pkg of packages) {
         const pkgName = pkg.packageName.trim();
         if (!pkgName || pkgName.startsWith("@workspace/")) continue;
 
@@ -531,19 +586,20 @@ export const configureTransformerPackagesTool = tool(
       nodeId: targetNode.id,
       functionName: targetNode.data?.functionName || targetNode.data?.label,
       action,
-      installedPackages: resolvedDeps.map((d) => `${d.name}@${d.version}`),
+      installedPackages: formatInstalledPackagesList(resolvedDeps),
       packageImports: nextImports.map((imp) => ({
         packageName: imp.packageName,
         namedImports: imp.namedImports,
         defaultImport: imp.defaultImport,
         namespaceImport: imp.namespaceImport,
       })),
+      unimportedInstalledPackages: getUnimportedInstalledPackages(resolvedDeps, nextImports),
     });
   },
   {
     name: "configure_transformer_packages",
     description:
-      "Install npm packages (`customDependencies`) and configure ES/TS `packageImports` on an existing TransformerNode (plus optionally update `code`/`logicMode` to use those imports). Use this whenever adding, updating, or removing npm packages/imports on a TransformerNode.",
+      "Inspect (`action='list'`), install, update, or remove npm packages (`customDependencies`, including packages installed in the UI Packages tab) and configure ES/TS `packageImports` on an existing TransformerNode (plus optionally update `code`/`logicMode` to use those imports).",
     schema: z.object({
       nodeId: z
         .string()
@@ -554,9 +610,9 @@ export const configureTransformerPackagesTool = tool(
         .optional()
         .describe("Existing transformer `functionName` or `label` to match if `nodeId` is not provided."),
       action: z
-        .enum(["add", "replace", "remove"])
+        .enum(["add", "replace", "remove", "list"])
         .default("add")
-        .describe("'add' merges packages/imports with existing ones; 'replace' overwrites them; 'remove' deletes matching packages/imports."),
+        .describe("'add' merges packages/imports with existing ones; 'replace' overwrites them; 'remove' deletes matching packages/imports; 'list' returns currently installed packages and imports without modifying the node."),
       packages: z
         .array(
           z.object({
@@ -569,7 +625,8 @@ export const configureTransformerPackagesTool = tool(
             isTypeOnly: z.boolean().optional(),
           }),
         )
-        .min(1),
+        .optional()
+        .describe("Packages to add, replace, or remove (omit when `action='list'`)."),
       logicMode: z.enum(["code", "natural_language"]).optional(),
       code: z
         .string()
@@ -722,25 +779,116 @@ export function extractTransformerFunctionBody(rawInput: string): string {
   return text;
 }
 
+/**
+ * Extracts top-level ES/TS `import ... from "<pkg>"` statements from raw code
+ * so `update_transformer_function` can automatically register them in
+ * `packageImports` (and `customDependencies`) even if the caller wrote them
+ * inline inside `functionBody`.
+ */
+export function extractPackageImportsFromCode(
+  rawInput: string,
+): TransformerPackageImportInput[] {
+  const results: TransformerPackageImportInput[] = [];
+  const text = rawInput.trim();
+  if (!text) return results;
+
+  const importRegex =
+    /^\s*import\s+(?:(type)\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]\s*;?/gm;
+  let match: RegExpExecArray | null;
+  while ((match = importRegex.exec(text)) !== null) {
+    const isTypeOnly = Boolean(match[1]);
+    const clause = (match[2] || "").trim();
+    const pkgName = (match[3] || "").trim();
+    if (!pkgName || pkgName.startsWith(".") || pkgName.startsWith("@workspace/")) {
+      continue;
+    }
+
+    let defaultImport: string | undefined;
+    let namespaceImport: string | undefined;
+    let namedImports: string[] = [];
+
+    let rest = clause;
+    const namedMatch = rest.match(/\{([\s\S]*)\}/);
+    if (namedMatch && namedMatch[1]) {
+      namedImports = namedMatch[1]
+        .split(",")
+        .map((s) => s.trim().replace(/^type\s+/, "").trim())
+        .filter(Boolean);
+      rest = rest.replace(namedMatch[0], "").trim().replace(/,$/, "").trim();
+    }
+
+    const nsMatch = rest.match(/\*\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
+    if (nsMatch) {
+      namespaceImport = nsMatch[1];
+      rest = rest.replace(nsMatch[0], "").trim().replace(/,$/, "").trim();
+    }
+
+    if (rest && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(rest)) {
+      defaultImport = rest;
+    }
+
+    if (namedImports.length > 0 || defaultImport || namespaceImport) {
+      results.push({
+        id: generateCanvasId("pkgimp"),
+        packageName: pkgName,
+        ...(namedImports.length > 0 ? { namedImports } : {}),
+        ...(defaultImport ? { defaultImport } : {}),
+        ...(namespaceImport ? { namespaceImport } : {}),
+        ...(isTypeOnly ? { isTypeOnly: true } : {}),
+      });
+    }
+  }
+
+  return results;
+}
+
+function mergeTransformerPackageImports(
+  existing: TransformerPackageImportInput[],
+  incoming: TransformerPackageImportInput[],
+): TransformerPackageImportInput[] {
+  const map = new Map<string, TransformerPackageImportInput>();
+  for (const imp of existing) {
+    const pkg = imp?.packageName?.trim();
+    if (pkg) map.set(pkg, imp);
+  }
+  for (const imp of incoming) {
+    const pkg = imp?.packageName?.trim();
+    if (!pkg) continue;
+    const prev = map.get(pkg);
+    if (!prev) {
+      map.set(pkg, { ...imp, id: imp.id || generateCanvasId("pkgimp"), packageName: pkg });
+      continue;
+    }
+    const mergedNamed = Array.from(
+      new Set([...(prev.namedImports || []), ...(imp.namedImports || [])]),
+    );
+    map.set(pkg, {
+      id: prev.id || imp.id || generateCanvasId("pkgimp"),
+      packageName: pkg,
+      ...(mergedNamed.length > 0 ? { namedImports: mergedNamed } : {}),
+      ...(imp.defaultImport || prev.defaultImport
+        ? { defaultImport: imp.defaultImport || prev.defaultImport }
+        : {}),
+      ...(imp.namespaceImport || prev.namespaceImport
+        ? { namespaceImport: imp.namespaceImport || prev.namespaceImport }
+        : {}),
+      ...(imp.isTypeOnly !== undefined
+        ? { isTypeOnly: imp.isTypeOnly }
+        : prev.isTypeOnly !== undefined
+          ? { isTypeOnly: prev.isTypeOnly }
+          : {}),
+    });
+  }
+  return Array.from(map.values());
+}
+
 export const updateTransformerFunctionTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes } = snapshotToCanvasRecords(snapshot);
 
-    const normalizedName = input.functionName?.trim().toLowerCase();
-    const targetNode =
-      (input.nodeId
-        ? nodes.find((n) => n.id === input.nodeId && n.type === "transformer")
-        : undefined) ??
-      (normalizedName
-        ? nodes.find(
-            (n) =>
-              n.type === "transformer" &&
-              (String(n.data?.functionName || "").trim().toLowerCase() === normalizedName ||
-                String(n.data?.label || "").trim().toLowerCase() === normalizedName),
-          )
-        : undefined);
+    const targetNode = findTransformerNode(nodes, input.nodeId, input.functionName);
 
     if (!targetNode) {
       return JSON.stringify({
@@ -792,15 +940,23 @@ export const updateTransformerFunctionTool = tool(
       ])
       .filter(Boolean);
 
+    const existingDeps = Array.isArray(existingData.customDependencies)
+      ? (existingData.customDependencies as TransformerDependencyInput[])
+      : [];
+    const installedPkgList = formatInstalledPackagesList(existingDeps);
+
     if (/\brequire\s*\(/.test(rawTrimmed)) {
+      const installedHint =
+        installedPkgList.length > 0
+          ? ` Installed packages on this node: ${installedPkgList.join(", ")}.`
+          : "";
       return JSON.stringify({
         ok: false,
         error: "FORBIDDEN_REQUIRE_IN_FUNCTION_BODY",
-        message: `Do NOT use \`require(...)\` inside \`functionBody\`. Top-level ES \`import\` statements are auto-generated from \`packageImports\`. ${
-          inScopeSymbols.length > 0
-            ? `Already imported and in scope: ${inScopeSymbols.join(", ")}. Call those symbols directly.`
-            : "Configure packages via `packageImports` / `configure_transformer_packages` and call the imported symbols directly."
-        }`,
+        message: `Do NOT use \`require(...)\` inside \`functionBody\`. Top-level ES \`import\` statements are auto-generated from \`packageImports\`. ${inScopeSymbols.length > 0
+          ? `Already imported and in scope: ${inScopeSymbols.join(", ")}. Call those symbols directly.`
+          : "Configure packages via `packageImports` / `configure_transformer_packages` and call the imported symbols directly."
+          }${installedHint}`,
       });
     }
 
@@ -821,31 +977,36 @@ export const updateTransformerFunctionTool = tool(
       return JSON.stringify({
         ok: false,
         error: "INVALID_INPUT_PARAMETER_OR_WRAPPER",
-        message: `Do NOT wrap in \`function ...(input)\`, destructure \`input\` (\`const { ... } = input\`), or access \`input.<field>\`. The compiler already wraps \`functionBody\` with destructured parameters (${
-          inputParamNames.length > 0 ? `{ ${inputParamNames.join(", ")} }` : "no inputs"
-        }). Pass ONLY the inner statements referencing ${
-          inputParamNames.length > 0 ? inputParamNames.map((n) => `\`${n}\``).join(", ") : "local variables"
-        } directly, and ALWAYS \`return\` a plain object${
-          returnFieldNames.length > 0 ? ` matching { ${returnFieldNames.join(", ")} }` : ""
-        }.`,
+        message: `Do NOT wrap in \`function ...(input)\`, destructure \`input\` (\`const { ... } = input\`), or access \`input.<field>\`. The compiler already wraps \`functionBody\` with destructured parameters (${inputParamNames.length > 0 ? `{ ${inputParamNames.join(", ")} }` : "no inputs"
+          }). Pass ONLY the inner statements referencing ${inputParamNames.length > 0 ? inputParamNames.map((n) => `\`${n}\``).join(", ") : "local variables"
+          } directly, and ALWAYS \`return\` a plain object${returnFieldNames.length > 0 ? ` matching { ${returnFieldNames.join(", ")} }` : ""
+          }.`,
       });
     }
 
     const extractedBody = extractTransformerFunctionBody(rawTrimmed);
+    const existingPackageImports = Array.isArray(existingData.packageImports)
+      ? (existingData.packageImports as TransformerPackageImportInput[])
+      : [];
+    const inferredImports =
+      input.packageImports === undefined
+        ? extractPackageImportsFromCode(rawTrimmed)
+        : [];
+    const hasInferredImports = inferredImports.length > 0;
 
     const resolvedPackageImports =
       input.packageImports !== undefined
         ? input.packageImports
-        : Array.isArray(existingData.packageImports)
-          ? (existingData.packageImports as TransformerPackageImportInput[])
-          : [];
-
-    const existingDeps = Array.isArray(existingData.customDependencies)
-      ? (existingData.customDependencies as TransformerDependencyInput[])
-      : [];
+        : hasInferredImports
+          ? mergeTransformerPackageImports(existingPackageImports, inferredImports)
+          : existingPackageImports;
 
     let resolvedDeps: TransformerDependencyInput[] | undefined;
-    if (input.customDependencies !== undefined || input.packageImports !== undefined) {
+    if (
+      input.customDependencies !== undefined ||
+      input.packageImports !== undefined ||
+      hasInferredImports
+    ) {
       const depsMap = new Map<string, TransformerDependencyInput>();
       for (const d of existingDeps) {
         if (d?.name?.trim()) depsMap.set(d.name.trim(), d);
@@ -877,7 +1038,9 @@ export const updateTransformerFunctionTool = tool(
       ...(input.inputSchema !== undefined ? { inputSchema: input.inputSchema } : {}),
       ...(input.returnSchema !== undefined ? { returnSchema: input.returnSchema } : {}),
       ...(input.isAsync !== undefined ? { isAsync: input.isAsync } : {}),
-      ...(input.packageImports !== undefined ? { packageImports: resolvedPackageImports } : {}),
+      ...(input.packageImports !== undefined || hasInferredImports
+        ? { packageImports: resolvedPackageImports }
+        : {}),
       ...(resolvedDeps !== undefined ? { customDependencies: resolvedDeps } : {}),
     };
 
@@ -896,12 +1059,24 @@ export const updateTransformerFunctionTool = tool(
       });
     }
 
+    const finalDeps = resolvedDeps ?? existingDeps;
     const fnName = String(updatedData.functionName || updatedData.label || "transform");
     return JSON.stringify({
       ok: true,
       nodeId: targetNode.id,
       functionName: fnName,
       strippedWrapper: extractedBody !== rawTrimmed,
+      installedPackages: formatInstalledPackagesList(finalDeps),
+      packageImports: resolvedPackageImports.map((imp) => ({
+        packageName: imp.packageName,
+        namedImports: imp.namedImports,
+        defaultImport: imp.defaultImport,
+        namespaceImport: imp.namespaceImport,
+      })),
+      unimportedInstalledPackages: getUnimportedInstalledPackages(
+        finalDeps,
+        resolvedPackageImports,
+      ),
       compiledCode: renderCompiledTransformerPreview(updatedData, fnName),
     });
   },

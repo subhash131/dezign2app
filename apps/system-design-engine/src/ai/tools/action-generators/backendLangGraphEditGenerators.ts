@@ -654,7 +654,7 @@ export const connectGraphNodesGenerator = defineActionGenerator({
       toolName: "connect_graph_nodes",
       semanticSchema: connectNodesOutputSchema,
       systemPrompt:
-        "Resolve exact `sourceNodeId`, `targetNodeId`, `sourceHandle`, and `targetHandle` using canonical handle IDs (`auth-out`->`auth-in`, `public-in`/`private-in`->`page-in`, `events-<actId>`->`endpoint-in-<epId>`, `func-out-<op>`->`endpoint-in-<epId>`, `endpoint-out-<epId>`->`database-target`, `langgraph-out`->`endpoint-in-<epId>`, `ref-out`->`rtc-right-in-<rtcId>`).",
+        "Resolve exact `sourceNodeId`, `targetNodeId`, `sourceHandle`, and `targetHandle` using canonical handle IDs: for WebApp -> WebPage, `sourceNodeId` is the `webApp` node ID, `sourceHandle` is the exact `zone.handleId` from `WebApp Zones` (e.g. `zone-...-in`, `public-in`, `private-in`, `protected-in`), `targetNodeId` is the `webPage` node ID, and `targetHandle` is `page-in` (NEVER use `webPage` as source to a `webApp`, and NEVER pass a `sec-...` section ID as a node ID). Other canonical handles: `auth-out`->`auth-in`, `events-<actId>`->`endpoint-in-<epId>`, `func-out-<op>`->`endpoint-in-<epId>`, `endpoint-out-<epId>`->`database-target`, `langgraph-out`->`endpoint-in-<epId>`, `ref-out`->`rtc-right-in-<rtcId>`.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceGraphTopologyContext(nodes, edges, endpoints, events)}`,
       config,
     });
@@ -849,16 +849,22 @@ export const connectWebPageToZoneGenerator = defineActionGenerator({
         webAppNodeId: z.string().optional(),
       }),
       systemPrompt:
-        "Resolve the target `webPageNodeId` (a `webPage` node ID or route, NEVER a `sec-...` section ID), `zone` (exact zone `handleId`, `id`, `name`, or access keyword like `'protected-in'`, `'private'`, `'public-in'`), and optional `webAppNodeId`.",
+        "Connect a WebApp zone (source) to a WebPage (target, handle `'page-in'`). Pick the exact `zone.handleId` from `WebApp Zones` (e.g. `'zone-...-in'`, `'protected-in'`, `'private-in'`, `'public-in'`; NEVER a `'sec-...'` section ID) for `zone`, the target `webPage` node ID (or route) for `webPageNodeId`, and optional `webAppNodeId`.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceGraphTopologyContext(nodes, edges, endpoints, events)}`,
       config,
     });
+    const resolvedWebApp =
+      findNodeByIdOrName(
+        nodes,
+        "webApp",
+        semantic?.webAppNodeId ?? intentArgs.webAppNodeId,
+      ) ?? nodes.find((n) => n.type === "webApp");
+    const webAppNodeId =
+      resolvedWebApp?.id ?? semantic?.webAppNodeId ?? intentArgs.webAppNodeId;
     return {
       webPageNodeId: semantic?.webPageNodeId ?? intentArgs.webPageNodeId ?? "",
       zone: semantic?.zone ?? intentArgs.zone ?? "",
-      ...(semantic?.webAppNodeId ?? intentArgs.webAppNodeId
-        ? { webAppNodeId: semantic?.webAppNodeId ?? intentArgs.webAppNodeId }
-        : {}),
+      ...(webAppNodeId ? { webAppNodeId } : {}),
     };
   },
 });

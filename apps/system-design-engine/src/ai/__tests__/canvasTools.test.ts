@@ -5113,4 +5113,125 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(inputDestructureRejected.error).toBe("INVALID_INPUT_PARAMETER_OR_WRAPPER");
     expect(String(inputDestructureRejected.message)).toContain("inputId");
   });
+
+  it("auto-extracts ES imports from functionBody into packageImports in update_transformer_function", async () => {
+    const created = parseToolResult(
+      await upsertTransformerTool.invoke(
+        {
+          functionName: "generateUuid",
+          scope: "global",
+          customDependencies: [{ name: "uuid", version: "^11.1.0", isDev: false }],
+          inputSchema: [{ name: "id", type: "string", required: false }],
+          returnSchema: [{ name: "id", type: "string", required: true }],
+          logicMode: "code",
+          code: 'return { id: id || "" };',
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(created.ok).toBe(true);
+    const nodeId = String(created.nodeId);
+
+    const updated = parseToolResult(
+      await updateTransformerFunctionTool.invoke(
+        {
+          nodeId,
+          functionBody: [
+            'import { v5 } from "uuid";',
+            "export function generateUuid({ id }: GenerateUuidInput): GenerateUuidOutput {",
+            '  return { id: id || v5("test", "6ba7b810-9dad-11d1-80b4-00c04fd430c8") };',
+            "}",
+          ].join("\n"),
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(updated.ok).toBe(true);
+    expect(String(updated.compiledCode)).toContain('import { v5 } from "uuid";');
+
+    const saved = (mockStore.nodes.get(nodeId)?.data ?? {}) as {
+      packageImports?: Array<{ packageName: string; namedImports?: string[] }>;
+      code?: string;
+    };
+    expect(saved.packageImports).toHaveLength(1);
+    expect(saved.packageImports?.[0]?.packageName).toBe("uuid");
+    expect(saved.packageImports?.[0]?.namedImports).toEqual(["v5"]);
+    expect(saved.code).not.toContain("import ");
+
+    // patch_node_data must reject raw packageImports / code patches on transformer nodes
+    const badPatch = parseToolResult(
+      await patchNodeDataTool.invoke(
+        {
+          nodeId,
+          dataPatch: { packageImports: ["v4"] },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(badPatch.ok).toBe(false);
+    expect(badPatch.error).toBe("use_configure_transformer_packages");
+  });
+
+  it("exposes TransformerConfig installed customDependencies across configure_transformer_packages(list) and update_transformer_function", async () => {
+    const created = parseToolResult(
+      await upsertTransformerTool.invoke(
+        {
+          functionName: "formatDateSlug",
+          scope: "global",
+          customDependencies: [
+            { name: "date-fns", version: "^3.6.0", isDev: false, source: "manual" },
+            { name: "slugify", version: "^1.6.6", isDev: false, source: "manual" },
+          ],
+          inputSchema: [{ name: "title", type: "string", required: true }],
+          returnSchema: [{ name: "slug", type: "string", required: true }],
+          logicMode: "code",
+          code: "return { slug: title.toLowerCase() };",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(created.ok).toBe(true);
+    const nodeId = String(created.nodeId);
+
+    const listed = parseToolResult(
+      await configureTransformerPackagesTool.invoke(
+        {
+          nodeId,
+          action: "list",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(listed.ok).toBe(true);
+    expect(listed.action).toBe("list");
+    expect(listed.installedPackages).toEqual(["date-fns@^3.6.0", "slugify@^1.6.6"]);
+    expect(listed.unimportedInstalledPackages).toEqual(["date-fns", "slugify"]);
+
+    const requireRejected = parseToolResult(
+      await updateTransformerFunctionTool.invoke(
+        {
+          nodeId,
+          functionBody: "const slugify = require('slugify');\nreturn { slug: slugify(title) };",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(requireRejected.ok).toBe(false);
+    expect(requireRejected.error).toBe("FORBIDDEN_REQUIRE_IN_FUNCTION_BODY");
+    expect(String(requireRejected.message)).toContain("date-fns@^3.6.0");
+    expect(String(requireRejected.message)).toContain("slugify@^1.6.6");
+
+    const updated = parseToolResult(
+      await updateTransformerFunctionTool.invoke(
+        {
+          nodeId,
+          functionBody: 'import slugify from "slugify";\nreturn { slug: slugify(title) };',
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(updated.ok).toBe(true);
+    expect(updated.installedPackages).toEqual(["date-fns@^3.6.0", "slugify@^1.6.6"]);
+    expect(updated.unimportedInstalledPackages).toEqual(["date-fns"]);
+  });
 });
