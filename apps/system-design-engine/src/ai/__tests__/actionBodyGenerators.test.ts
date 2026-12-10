@@ -11,6 +11,7 @@ import {
   getActionBodyGenerator,
   toActionIntentTools,
 } from "../tools";
+import { sliceGraphTopologyContext } from "../tools/action-generators/canvasSlice";
 import { formatToolCallLog } from "../utils";
 
 function makeBaseState(messages: Array<HumanMessage | AIMessage>): typeof GraphAnnotation.State {
@@ -552,6 +553,72 @@ describe("Action Body Generators", () => {
     expect(expandedEp).toMatchObject({
       method: "POST",
       route: "/chat",
+    });
+  });
+
+  it("exposes webApp.zones[].handleId as source and webPage page-in as target in topology context and connect_web_page_to_zone", async () => {
+    const nodes = [
+      {
+        id: "webapp-480f4162-f60c-44cf-a223-931243e5bb19",
+        type: "webApp",
+        data: {
+          label: "My WebApp",
+          zones: [
+            {
+              id: "zone-1796837806139",
+              name: "Private Area",
+              handleId: "zone-1796837806139-in",
+              accessType: "protected",
+            },
+          ],
+        },
+      },
+      {
+        id: "b3bda8a7-03e0-4b96-a2c7-22d13076afed",
+        type: "webPage",
+        data: {
+          label: "/dashboard",
+          route: "/dashboard",
+        },
+      },
+    ];
+
+    const topology = sliceGraphTopologyContext(nodes, [], [], []);
+    expect(topology).toContain('sourceNodeId=webapp-480f4162-f60c-44cf-a223-931243e5bb19 sourceHandle="zone-1796837806139-in"');
+    expect(topology).toContain('targetHandle="page-in"');
+    expect(topology).toContain('route="/dashboard"');
+
+    const { model } = makeSemanticStubLlm({
+      connect_web_page_to_zone: {
+        webPageNodeId: "b3bda8a7-03e0-4b96-a2c7-22d13076afed",
+        zone: "zone-1796837806139-in",
+      },
+    });
+    const gen = getActionBodyGenerator("connect_web_page_to_zone")!;
+    const expanded = await gen.generateFromRaw(
+      { intent: "connect /dashboard to Private Area zone" },
+      {
+        toolName: "connect_web_page_to_zone",
+        state: makeBaseState([new HumanMessage("connect /dashboard to Private Area zone")]),
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes,
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: model,
+      },
+    );
+    expect(expanded).toEqual({
+      webPageNodeId: "b3bda8a7-03e0-4b96-a2c7-22d13076afed",
+      zone: "zone-1796837806139-in",
+      webAppNodeId: "webapp-480f4162-f60c-44cf-a223-931243e5bb19",
     });
   });
 });

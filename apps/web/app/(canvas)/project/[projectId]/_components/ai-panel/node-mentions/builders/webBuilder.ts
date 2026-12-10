@@ -464,6 +464,8 @@ export function buildTypesChildren(node: BackendNode): MentionPartItem[] {
 
 export function buildTransformerChildren(node: BackendNode): MentionPartItem[] {
   const data = node.data;
+  const customDependencies = data.customDependencies ?? [];
+  const packageImports = data.packageImports ?? [];
   return [
     makePart(`${node.id}-in`, "Input Schema", "section", {
       detail: data.inputSchema?.length ? `${data.inputSchema.length}` : "empty",
@@ -478,6 +480,34 @@ export function buildTransformerChildren(node: BackendNode): MentionPartItem[] {
         : "empty",
       children: buildSchemaFieldParts(`${node.id}-out`, data.returnSchema),
     }),
+    makePart(`${node.id}-packages`, "Packages", "section", {
+      detail: customDependencies.length ? `${customDependencies.length}` : "empty",
+      children: customDependencies.map((dep, idx) =>
+        makePart(`${node.id}-pkg-${idx}`, dep.name, "dependency", {
+          detail: dep.version || "latest",
+        }),
+      ),
+    }),
+    ...(packageImports.length
+      ? [
+          makePart(`${node.id}-pkg-imports`, "Package Imports", "section", {
+            detail: `${packageImports.length}`,
+            children: packageImports.map((imp, idx) => {
+              const symbols = [
+                ...(imp.defaultImport ? [imp.defaultImport] : []),
+                ...(imp.namedImports ?? []),
+                ...(imp.namespaceImport ? [`* as ${imp.namespaceImport}`] : []),
+              ].join(", ");
+              return makePart(
+                imp.id || `${node.id}-pkgimp-${idx}`,
+                imp.packageName,
+                "dependency",
+                { detail: symbols || undefined },
+              );
+            }),
+          }),
+        ]
+      : []),
     ...(data.transformerTestCases?.length
       ? [
           makePart(`${node.id}-tests`, "Test Cases", "section", {

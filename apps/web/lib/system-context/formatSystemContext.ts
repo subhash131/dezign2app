@@ -940,6 +940,14 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
 
         if (tf.data.description) lines.push(`- **Description**: ${tf.data.description}`);
 
+        if (tf.data.customDependencies && tf.data.customDependencies.length > 0) {
+          const installed = tf.data.customDependencies
+            .map((d) => (d.name ? `${d.name}${d.version ? `@${d.version}` : ""}` : ""))
+            .filter(Boolean)
+            .join(", ");
+          if (installed) lines.push(`- **Installed Packages**: \`${installed}\``);
+        }
+
         if (tf.data.packageImports && tf.data.packageImports.length > 0) {
           const pkgs = tf.data.packageImports.map((p) => p.packageName).filter(Boolean).join(", ");
           if (pkgs) lines.push(`- **External Packages**: \`${pkgs}\``);

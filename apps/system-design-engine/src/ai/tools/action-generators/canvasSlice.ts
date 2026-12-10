@@ -73,7 +73,9 @@ export function sliceAuthAndWebAppContext(nodes: readonly NodeLike[]): string {
       const parsed = webAppDataSchema.safeParse(n.data);
       const label = parsed.success ? parsed.data.label : n.id;
       const zones = parsed.success && parsed.data.zones
-        ? parsed.data.zones.map((z) => `${z.id}(${z.accessType})`).join(", ")
+        ? parsed.data.zones
+            .map((z) => `${z.id}(handleId="${z.handleId}", name="${z.name}", access=${z.accessType})`)
+            .join(", ")
         : "";
       lines.push(`- webApp ${n.id} "${label}" zones=[${zones}]`);
     } else if (n.type === "webPage") {
@@ -251,8 +253,29 @@ export function sliceGraphTopologyContext(
   events: readonly EventLikeRecord[],
 ): string {
   const lines: string[] = ["Nodes:"];
+  const webAppZoneLines: string[] = [];
   for (const n of nodes.slice(0, 60)) {
-    lines.push(`- ${n.id} [${n.type ?? "unknown"}] "${truncate(n.data?.label || n.data?.tableName || n.data?.route, 50)}"`);
+    const routeSuffix =
+      n.type === "webPage" && typeof n.data?.route === "string" && n.data.route
+        ? ` route="${truncate(n.data.route, 50)}"`
+        : "";
+    lines.push(
+      `- ${n.id} [${n.type ?? "unknown"}] "${truncate(n.data?.label || n.data?.tableName || n.data?.route, 50)}"${routeSuffix}`,
+    );
+    if (n.type === "webApp") {
+      const parsed = webAppDataSchema.safeParse(n.data);
+      if (parsed.success && parsed.data.zones?.length) {
+        for (const z of parsed.data.zones) {
+          webAppZoneLines.push(
+            `- sourceNodeId=${n.id} sourceHandle="${z.handleId}" (zoneId="${z.id}", name="${truncate(z.name, 40)}", access=${z.accessType}) -> targetHandle="page-in"`,
+          );
+        }
+      }
+    }
+  }
+  if (webAppZoneLines.length > 0) {
+    lines.push("WebApp Zones (source=webApp, target=webPage page-in):");
+    lines.push(...webAppZoneLines);
   }
   if (endpoints.length > 0) {
     lines.push("Endpoints:");
