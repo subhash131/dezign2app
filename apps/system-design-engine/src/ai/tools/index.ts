@@ -22,6 +22,7 @@ import {
 } from "./frontendState";
 import {
   configureTransformerPackagesTool,
+  updateTransformerFunctionTool,
   runTransformerTestsTool,
   searchNpmPackagesTool,
   upsertEndpointPipelineStepsTool,
@@ -107,6 +108,7 @@ export const BACKEND_AND_INFRA_TOOLS = [
   upsertLangGraphInvokeStepTool,
   upsertTransformerTool,
   configureTransformerPackagesTool,
+  updateTransformerFunctionTool,
   searchNpmPackagesTool,
   runTransformerTestsTool,
   upsertDbRefTool,
@@ -148,6 +150,7 @@ export const allTools = [
   upsertLangGraphInvokeStepTool,
   upsertTransformerTool,
   configureTransformerPackagesTool,
+  updateTransformerFunctionTool,
   searchNpmPackagesTool,
   runTransformerTestsTool,
   upsertDbRefTool,
@@ -199,6 +202,7 @@ export function selectToolsForPlanStatus(planStatus?: string) {
       upsertEndpointPipelineStepsTool,
       upsertLangGraphInvokeStepTool,
       configureTransformerPackagesTool,
+      updateTransformerFunctionTool,
       searchNpmPackagesTool,
       runTransformerTestsTool,
       upsertStateStoreTool,

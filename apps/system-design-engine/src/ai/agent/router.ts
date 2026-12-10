@@ -110,6 +110,7 @@ function didTurnTouchTransformerTools(
         : "";
       if (
         name === "upsert_transformer" ||
+        name === "update_transformer_function" ||
         name === "configure_transformer_packages" ||
         name === "run_transformer_tests"
       ) {

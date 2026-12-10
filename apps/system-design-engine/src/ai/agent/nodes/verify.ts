@@ -283,6 +283,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
       const touchedTransformerTool = recentToolNames.some(
         (n) =>
           n === "upsert_transformer" ||
+          n === "update_transformer_function" ||
           n === "configure_transformer_packages" ||
           n === "run_transformer_tests",
       );
@@ -292,6 +293,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
           const tName = typeof tm.name === "string" ? tm.name : "";
           if (
             tName !== "upsert_transformer" &&
+            tName !== "update_transformer_function" &&
             tName !== "configure_transformer_packages" &&
             tName !== "run_transformer_tests"
           ) {

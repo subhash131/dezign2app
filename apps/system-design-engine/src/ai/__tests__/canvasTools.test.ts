@@ -152,6 +152,7 @@ import {
   upsertServiceTool,
   upsertStateStoreTool,
   upsertTransformerTool,
+  updateTransformerFunctionTool,
   upsertTypesNodeTool,
   upsertWebAppTool,
   upsertWebPageSectionTool,
@@ -5013,5 +5014,59 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(String((nonObjectFailRes.results as Array<{ error?: string }>)[0]?.error)).toContain(
       "Return value must always be an object",
     );
+
+    // 7. update_transformer_function preserves schemas/imports and unwraps full function declarations
+    const uuidCreated = parseToolResult(
+      await upsertTransformerTool.invoke(
+        {
+          functionName: "generateUuid",
+          scope: "global",
+          packageImports: [{ packageName: "uuid", namedImports: ["v4"] }],
+          inputSchema: [{ name: "inputId", type: "string", required: true }],
+          returnSchema: [{ name: "id", type: "string", required: true }],
+          logicMode: "code",
+          code: 'return { id: "" };',
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const uuidNodeId = String(uuidCreated.nodeId);
+
+    const updatedWithWrapper = parseToolResult(
+      await updateTransformerFunctionTool.invoke(
+        {
+          nodeId: uuidNodeId,
+          functionBody: [
+            'import { v4 } from "uuid";',
+            "",
+            "export interface GenerateUuidInput {",
+            "  inputId: string;",
+            "}",
+            "",
+            "export interface GenerateUuidOutput {",
+            "  id: string;",
+            "}",
+            "",
+            "export function generateUuid({ inputId }: GenerateUuidInput): GenerateUuidOutput {",
+            "  const resolved = inputId || v4();",
+            "  return { id: resolved };",
+            "}",
+          ].join("\n"),
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(updatedWithWrapper.ok).toBe(true);
+    expect(updatedWithWrapper.strippedWrapper).toBe(true);
+    expect(String(updatedWithWrapper.compiledCode)).toContain('import { v4 } from "uuid";');
+    expect(String(updatedWithWrapper.compiledCode)).toContain("export function generateUuid(");
+
+    const savedUuidNode = mockStore.nodes.get(uuidNodeId);
+    expect(savedUuidNode?.data?.code).toBe(
+      "const resolved = inputId || v4();\nreturn { id: resolved };",
+    );
+    expect(savedUuidNode?.data?.inputSchema).toHaveLength(1);
+    expect(savedUuidNode?.data?.returnSchema).toHaveLength(1);
+    expect(savedUuidNode?.data?.packageImports).toHaveLength(1);
   });
 });

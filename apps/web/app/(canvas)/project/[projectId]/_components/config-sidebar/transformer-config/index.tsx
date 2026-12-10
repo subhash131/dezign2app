@@ -347,39 +347,6 @@ const TransformerConfigContent: React.FC<
     }
   }, [inferredReturnSchema, data.returnSchema, updateData]);
 
-  // Auto-upgrade legacy flawed code or empty code to match current input schema
-  React.useEffect(() => {
-    if (isLegacyOrEmptyTransformerCode(data.code)) {
-      const nextCode = generateDefaultTransformerCode({
-        functionName,
-        inputSchema,
-        returnSchema,
-        outputTypeName,
-        prompt: data.prompt,
-        packageImports,
-        importedTransformers: importedTransformersForLogic,
-      });
-      const inferred = inferReturnSchemaFromCode(nextCode, inputSchema);
-      updateData({
-        code: nextCode,
-        ...(inferred.length > 0 && (!data.returnSchema || data.returnSchema.length === 0)
-          ? { returnSchema: inferred }
-          : {}),
-      });
-    }
-  }, [
-    data.code,
-    functionName,
-    inputSchema,
-    returnSchema,
-    outputTypeName,
-    data.prompt,
-    data.returnSchema,
-    packageImports,
-    importedTransformersForLogic,
-    updateData,
-  ]);
-
   // Handler to explicitly re-infer from code
   const handleInferFromCode = React.useCallback(() => {
     const fresh = inferReturnSchemaFromCode(data.code || "", inputSchema);

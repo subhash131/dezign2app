@@ -20,6 +20,7 @@ import {
   convexUpsertNode,
   detectWebAppServiceConfusion,
   fetchCanvasElements,
+  renderCompiledTransformerPreview,
 } from "../utils";
 import {
   applyConnectionWithEffects,
@@ -1317,6 +1318,301 @@ export const configureTransformerPackagesTool = tool(
         .string()
         .optional()
         .describe("Optional updated TypeScript function body using the imported symbols (no `import` statements inside `code`)."),
+    }),
+  },
+);
+
+/**
+ * Finds the index of the matching closing brace `}` for the opening `{` at `openIdx`,
+ * skipping string literals, template literals, and comments. Returns -1 if unbalanced.
+ */
+function findMatchingBrace(source: string, openIdx: number): number {
+  let depth = 0;
+  let i = openIdx;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === "/" && next === "/") {
+      const nl = source.indexOf("\n", i + 2);
+      i = nl === -1 ? source.length : nl + 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      const end = source.indexOf("*/", i + 2);
+      i = end === -1 ? source.length : end + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      i += 1;
+      while (i < source.length) {
+        if (source[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (source[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+function dedentBlock(block: string): string {
+  const lines = block.replace(/^\r?\n/, "").replace(/\r?\n\s*$/, "").split("\n");
+  const indents = lines
+    .filter((l) => l.trim().length > 0)
+    .map((l) => l.match(/^[ \t]*/)?.[0].length ?? 0);
+  const minIndent = indents.length > 0 ? Math.min(...indents) : 0;
+  return lines.map((l) => l.slice(minIndent)).join("\n").trim();
+}
+
+/**
+ * Extracts only the inner function body from `rawInput`.
+ * If the caller accidentally provided top-level `import` statements, `export interface`
+ * declarations, or a full `export [async] function name(...) { ... }` wrapper, strips
+ * the outer wrapper and returns only the inner body statements.
+ */
+export function extractTransformerFunctionBody(rawInput: string): string {
+  let text = rawInput.trim();
+  if (!text) return "";
+
+  // Strip leading import statements and interface/type declarations
+  let progress = true;
+  while (progress) {
+    progress = false;
+    const importMatch = text.match(
+      /^(?:import\s+(?:type\s+)?[\s\S]*?\s+from\s+['"][^'"]+['"];?|import\s+['"][^'"]+['"];?)\s*/m,
+    );
+    if (importMatch && text.startsWith(importMatch[0])) {
+      text = text.slice(importMatch[0].length).trimStart();
+      progress = true;
+      continue;
+    }
+    const ifaceMatch = text.match(/^(?:export\s+)?interface\s+[A-Za-z_$][A-Za-z0-9_$]*[^{]*\{/);
+    if (ifaceMatch && text.startsWith(ifaceMatch[0])) {
+      const openIdx = ifaceMatch[0].length - 1;
+      const closeIdx = findMatchingBrace(text, openIdx);
+      if (closeIdx !== -1) {
+        text = text.slice(closeIdx + 1).trimStart();
+        progress = true;
+        continue;
+      }
+    }
+    const typeAliasMatch = text.match(/^(?:export\s+)?type\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=[^;]+;\s*/);
+    if (typeAliasMatch && text.startsWith(typeAliasMatch[0])) {
+      text = text.slice(typeAliasMatch[0].length).trimStart();
+      progress = true;
+    }
+  }
+
+  // Unwrap `export [default] [async] function [name](...) [: ReturnType] { body }`
+  const fnMatch = text.match(
+    /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function(?:\s+[A-Za-z_$][A-Za-z0-9_$]*)?\s*\(/,
+  );
+  if (fnMatch) {
+    let parenDepth = 0;
+    let i = fnMatch[0].length - 1;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === "(") parenDepth += 1;
+      else if (ch === ")") {
+        parenDepth -= 1;
+        if (parenDepth === 0) {
+          i += 1;
+          break;
+        }
+      }
+      i += 1;
+    }
+    // Find the function's opening `{` (skipping optional `: ReturnType`, including object return types)
+    let openBrace = -1;
+    while (i < text.length) {
+      if (text[i] === "{") {
+        // Check if this `{` is followed by a closing `}` that still has `=>` or `{` later? No, in `function f(): RetType { body }`,
+        // if return type is inline object `{ a: string } { body }`, findMatchingBrace skips the inline type and we look for the last `{` before body.
+        const candidateClose = findMatchingBrace(text, i);
+        if (candidateClose !== -1 && candidateClose === text.length - 1) {
+          openBrace = i;
+          break;
+        }
+        if (candidateClose !== -1) {
+          i = candidateClose + 1;
+          continue;
+        }
+      }
+      i += 1;
+    }
+    if (openBrace !== -1) {
+      const closeBrace = findMatchingBrace(text, openBrace);
+      if (closeBrace !== -1) {
+        return dedentBlock(text.slice(openBrace + 1, closeBrace));
+      }
+    }
+  }
+
+  return text;
+}
+
+export const updateTransformerFunctionTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
+
+    const normalizedName = input.functionName?.trim().toLowerCase();
+    const targetNode =
+      (input.nodeId
+        ? nodes.find((n) => n.id === input.nodeId && n.type === "transformer")
+        : undefined) ??
+      (normalizedName
+        ? nodes.find(
+            (n) =>
+              n.type === "transformer" &&
+              (String(n.data?.functionName || "").trim().toLowerCase() === normalizedName ||
+                String(n.data?.label || "").trim().toLowerCase() === normalizedName),
+          )
+        : undefined);
+
+    if (!targetNode) {
+      return JSON.stringify({
+        ok: false,
+        error: "TRANSFORMER_NOT_FOUND",
+        message:
+          "No matching TransformerNode found. Create the transformer first with `upsert_transformer` (or pass a valid `nodeId` / `functionName`).",
+      });
+    }
+
+    const existingData = (targetNode.data || {}) as Record<string, unknown>;
+    const rawTrimmed = input.functionBody.trim();
+    const extractedBody = extractTransformerFunctionBody(rawTrimmed);
+
+    const resolvedPackageImports =
+      input.packageImports !== undefined
+        ? input.packageImports
+        : Array.isArray(existingData.packageImports)
+          ? (existingData.packageImports as TransformerPackageImportInput[])
+          : [];
+
+    const existingDeps = Array.isArray(existingData.customDependencies)
+      ? (existingData.customDependencies as TransformerDependencyInput[])
+      : [];
+
+    let resolvedDeps: TransformerDependencyInput[] | undefined;
+    if (input.customDependencies !== undefined || input.packageImports !== undefined) {
+      const depsMap = new Map<string, TransformerDependencyInput>();
+      for (const d of existingDeps) {
+        if (d?.name?.trim()) depsMap.set(d.name.trim(), d);
+      }
+      for (const d of input.customDependencies || []) {
+        const name = d.name?.trim();
+        if (!name || name.startsWith("@workspace/")) continue;
+        depsMap.set(name, { ...d, name, source: d.source || "ai_inferred" });
+      }
+      for (const imp of resolvedPackageImports) {
+        const pkgName = imp.packageName?.trim();
+        if (!pkgName || pkgName.startsWith("@workspace/") || depsMap.has(pkgName)) {
+          continue;
+        }
+        depsMap.set(pkgName, {
+          name: pkgName,
+          version: "latest",
+          isDev: false,
+          source: "ai_inferred",
+        });
+      }
+      resolvedDeps = await resolveNpmPackageVersions(Array.from(depsMap.values()));
+    }
+
+    const updatedData: Record<string, unknown> = {
+      ...existingData,
+      logicMode: "code",
+      code: extractedBody,
+      ...(input.inputSchema !== undefined ? { inputSchema: input.inputSchema } : {}),
+      ...(input.returnSchema !== undefined ? { returnSchema: input.returnSchema } : {}),
+      ...(input.isAsync !== undefined ? { isAsync: input.isAsync } : {}),
+      ...(input.packageImports !== undefined ? { packageImports: resolvedPackageImports } : {}),
+      ...(resolvedDeps !== undefined ? { customDependencies: resolvedDeps } : {}),
+      ...(input.testCases !== undefined ? { testCases: input.testCases } : {}),
+    };
+
+    await convexUpsertNode(
+      convex,
+      projectId,
+      targetNode.id,
+      "transformer",
+      targetNode.position || { x: 0, y: 0 },
+      updatedData,
+    );
+
+    const fnName = String(updatedData.functionName || updatedData.label || "transform");
+    return JSON.stringify({
+      ok: true,
+      nodeId: targetNode.id,
+      functionName: fnName,
+      strippedWrapper: extractedBody !== rawTrimmed,
+      compiledCode: renderCompiledTransformerPreview(updatedData, fnName),
+    });
+  },
+  {
+    name: "update_transformer_function",
+    description:
+      "Update an existing TransformerNode's TypeScript function implementation (`functionBody`) while preserving its existing configuration (`functionName`, `scope`, `inputSchema`, `returnSchema`, `packageImports`, `customDependencies`, `isAsync`, `testCases`) unless explicitly overridden. Pass ONLY the inner function body in `functionBody` (no `import`, `export interface`, or `export function` wrapper; if a full function wrapper is accidentally included, it will be unwrapped automatically). Returns the resulting `compiledCode`.",
+    schema: z.object({
+      nodeId: z
+        .string()
+        .optional()
+        .describe("Target TransformerNode ID. Optional if `functionName` matches an existing transformer."),
+      functionName: z
+        .string()
+        .optional()
+        .describe("Existing transformer `functionName` or `label` to match if `nodeId` is not provided."),
+      functionBody: z
+        .string()
+        .min(1)
+        .describe(
+          "Inner TypeScript function body ONLY (statements + `return { ... };` matching `returnSchema`). Reference `inputSchema` fields directly as destructured parameters (e.g. `inputId`) and call `packageImports` symbols directly (e.g. `v4()`). Do NOT include `import`, `export interface`, or `export function`.",
+        ),
+      inputSchema: z
+        .array(z.object({ name: z.string(), type: z.string(), required: z.boolean().optional(), isArray: z.boolean().optional() }))
+        .optional()
+        .describe("Optional replacement inputSchema; omit to preserve existing inputSchema."),
+      returnSchema: z
+        .array(z.object({ name: z.string(), type: z.string(), required: z.boolean().optional(), isArray: z.boolean().optional() }))
+        .optional()
+        .describe("Optional replacement returnSchema; omit to preserve existing returnSchema."),
+      isAsync: z.boolean().optional().describe("Optional replacement isAsync flag; omit to preserve existing."),
+      packageImports: z
+        .array(transformerPackageImportInputSchema)
+        .optional()
+        .describe("Optional replacement packageImports; omit to preserve existing."),
+      customDependencies: z
+        .array(nodeDependencyItemInputSchema)
+        .optional()
+        .describe("Optional additional npm dependencies; omit to preserve existing."),
+      testCases: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            label: z.string(),
+            inputs: z.record(z.unknown()).optional().default({}),
+            expectedOutput: z.unknown().optional(),
+            expectedPattern: z.string().optional(),
+          }),
+        )
+        .optional()
+        .describe("Optional replacement testCases; omit to preserve existing."),
     }),
   },
 );
