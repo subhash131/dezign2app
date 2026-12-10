@@ -542,6 +542,7 @@ export function createCanvasBuilderNodes(
         if (
           componentConflict.status === "existing_component_conflict" ||
           componentConflict.status === "needs_service_details" ||
+          componentConflict.status === "needs_transformer_details" ||
           componentConflict.status === "needs_endpoint_details" ||
           componentConflict.status === "needs_component_details"
         ) {
@@ -572,6 +573,11 @@ export function createCanvasBuilderNodes(
               ? ` (${componentConflict.targetLabel})`
               : "";
             focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED SERVICE REQUIREMENTS${labelNote}:\n- User requirements & config:\n${componentConflict.combinedDetails}\n- Call \`upsert_service\` applying the confirmed runtime (\`techStack\`), \`port\`, \`cors\`, \`enableWebSocket\`, \`enableSse\`, \`interServiceProtocol\`, and any additional config via \`patch_node_data\` (e.g. allowed origins / rate limits / env vars).\n- For EVERY endpoint requested by the user, call \`upsert_service_endpoint\` on that \`serviceNodeId\` with full \`requestBodyFields\`/\`responseBodyFields\`, \`requireAuth\` (protected vs public), \`requiredRoles\` if specified, concise \`businessLogic\`, and ordered \`pipelineSteps[]\`. Keep your reply concise and scoped ONLY to this service.`;
+          } else if (componentConflict.kind === "transformer") {
+            const labelNote = componentConflict.targetLabel
+              ? ` (${componentConflict.targetLabel})`
+              : "";
+            focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED TRANSFORMER REQUIREMENTS${labelNote}:\n- User requirements & config:\n${componentConflict.combinedDetails}\n- If an external npm package was requested and its exact package name/version is uncertain, call \`search_npm_packages\` first.\n- Call \`upsert_transformer\` with \`functionName\`, \`label\`, \`scope\` (default \`"global"\` unless local was requested), \`customDependencies\` + \`packageImports\` (for any external npm packages & imported functions/symbols — NEVER put raw \`import\` statements inside \`code\`), \`inputSchema\` (confirmed input variables, or \`[]\` if none), \`returnSchema\` (confirmed output variables), and \`logicMode: "code"\` with \`code\` implementing the confirmed logic (or \`logicMode: "natural_language"\` + \`prompt\` if only a natural-language prompt was given).\n- If the user chose to reuse/import another existing transformer on the canvas, ALSO call \`connect_graph_nodes\` wiring that existing transformer's \`transformer-out\` handle to the new transformer's \`transformer-in\` handle (\`sourceHandle: "transformer-out"\`, \`targetHandle: "transformer-in"\`). Keep your reply concise and scoped ONLY to this transformer.`;
           } else {
             const epName =
               [componentConflict.method, componentConflict.route].filter(Boolean).join(" ") ||

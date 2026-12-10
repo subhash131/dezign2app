@@ -169,6 +169,7 @@ export function TransformerNodeInspector({
         returnSchema,
         outputTypeName,
         prompt: data.prompt,
+        packageImports: data.packageImports || [],
       });
       const inferred = inferReturnSchemaFromCode(nextCode, inputSchema);
       onUpdateTransformer({
@@ -187,6 +188,7 @@ export function TransformerNodeInspector({
     outputTypeName,
     data.prompt,
     data.returnSchema,
+    data.packageImports,
     onUpdateTransformer,
   ]);
 
@@ -507,6 +509,7 @@ export function TransformerNodeInspector({
                   returnSchema,
                   outputTypeName,
                   prompt: data.prompt,
+                  packageImports,
                 });
                 const inferred = inferReturnSchemaFromCode(nextCode, updatedFields);
                 onUpdateTransformer({
@@ -547,6 +550,7 @@ export function TransformerNodeInspector({
                 returnSchema,
                 outputTypeName,
                 prompt: data.prompt,
+                packageImports,
               });
               const inferred = inferReturnSchemaFromCode(generatedCode, inputSchema);
               onUpdateTransformer({

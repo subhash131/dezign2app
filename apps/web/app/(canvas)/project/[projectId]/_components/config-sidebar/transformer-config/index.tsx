@@ -356,6 +356,8 @@ const TransformerConfigContent: React.FC<
         returnSchema,
         outputTypeName,
         prompt: data.prompt,
+        packageImports,
+        importedTransformers: importedTransformersForLogic,
       });
       const inferred = inferReturnSchemaFromCode(nextCode, inputSchema);
       updateData({
@@ -373,6 +375,8 @@ const TransformerConfigContent: React.FC<
     outputTypeName,
     data.prompt,
     data.returnSchema,
+    packageImports,
+    importedTransformersForLogic,
     updateData,
   ]);
 
@@ -1101,6 +1105,8 @@ const TransformerConfigContent: React.FC<
               returnSchema,
               outputTypeName,
               prompt: data.prompt,
+              packageImports,
+              importedTransformers: importedTransformersForLogic,
             });
             const inferred = inferReturnSchemaFromCode(nextCode, fields);
             updateData({
@@ -1163,6 +1169,8 @@ const TransformerConfigContent: React.FC<
             returnSchema,
             outputTypeName,
             prompt: data.prompt,
+            packageImports,
+            importedTransformers: importedTransformersForLogic,
           });
           const inferred = inferReturnSchemaFromCode(generatedCode, inputSchema);
           updateData({

@@ -68,4 +68,60 @@ describe("transformerCodeGenerator", () => {
     const custom = "const trimmed = demo.trim();\nreturn { result: trimmed, length: trimmed.length };";
     expect(isDefaultStarterTransformerCode(custom)).toBe(false);
   });
+
+  it("scaffolds calls to imported library functions from packageImports", () => {
+    const code = generateDefaultTransformerCode({
+      inputSchema: [{ name: "title", type: "string" }],
+      returnSchema: [{ name: "slug", type: "string" }],
+      packageImports: [
+        { packageName: "slugify", defaultImport: "slugify" },
+        { packageName: "uuid", namedImports: ["v4"] },
+        { packageName: "dayjs", namedImports: ["Dayjs"], isTypeOnly: false },
+      ],
+    });
+
+    expect(code).toContain("const slugifyResult = slugify(title); // from slugify");
+    expect(code).toContain("const v4Result = v4(); // from uuid");
+    expect(code).not.toContain("Dayjs(");
+    expect(code).toContain("slug: slugifyResult,");
+  });
+
+  it("scaffolds calls to importedTransformers and namespace imports", () => {
+    const code = generateDefaultTransformerCode({
+      inputSchema: [{ name: "email", type: "string" }],
+      packageImports: [{ packageName: "lodash-es", namespaceImport: "* as _" }],
+      importedTransformers: [
+        {
+          functionName: "normalizeEmail",
+          isAsync: true,
+          inputParamNames: ["email"],
+        },
+      ],
+    });
+
+    expect(code).toContain('// Available library namespace: _ (from "lodash-es")');
+    expect(code).toContain("const normalizeEmailResult = await normalizeEmail({ email });");
+    expect(code).toContain("result: normalizeEmailResult,");
+  });
+
+  it("supports ImportedTransformerItem shape with name, inputSignature, and isCircular", () => {
+    const code = generateDefaultTransformerCode({
+      inputSchema: [{ name: "email", type: "string" }],
+      importedTransformers: [
+        {
+          name: "formatEmail",
+          inputSignature: "{ email }: FormatEmailInput",
+          isAsync: false,
+        },
+        {
+          name: "circularHelper",
+          isCircular: true,
+        },
+      ],
+    });
+
+    expect(code).toContain("const formatEmailResult = formatEmail({ email });");
+    expect(code).not.toContain("circularHelper");
+    expect(code).toContain("result: formatEmailResult,");
+  });
 });
