@@ -123,6 +123,7 @@ import {
   addWebPageActionTool,
   allTools,
   configureAuthTool,
+  configureTransformerPackagesTool,
   connectGraphNodesTool,
   connectWebPageToZoneTool,
   designWebAppAndPagesTool,
@@ -132,6 +133,7 @@ import {
   removeGraphElementTool,
   removeWebPageActionTool,
   renameWebPageActionTool,
+  searchNpmPackagesTool,
   selectToolsForPlanStatus,
   upsertAuthNodeTool,
   upsertBrowserStorageTool,
@@ -473,6 +475,11 @@ describe("system-design-engine modern canvas AI tools", () => {
           scope: "global",
           inputSchema: [{ name: "raw", type: "object" }],
           returnSchema: [{ name: "normalized", type: "object" }],
+          customDependencies: [{ name: "lodash-es", version: "^4.17.21" }],
+          packageImports: [
+            { packageName: "lodash-es", namedImports: ["omit"] },
+            { packageName: "slugify", defaultImport: "slugify" },
+          ],
           attachToTargetNodeId: serviceId,
           attachToTargetHandle: getEndpointInHandle(endpointId),
         },
@@ -480,6 +487,94 @@ describe("system-design-engine modern canvas AI tools", () => {
       ),
     );
     expect(txRes.ok).toBe(true);
+    expect(txRes.packageImportsCount).toBe(2);
+    expect(txRes.installedPackages).toEqual(
+      expect.arrayContaining(["lodash-es@^4.17.21", "slugify@latest"]),
+    );
+    const txNode = mockStore.nodes.get(txRes.nodeId as string);
+    const txData = txNode?.data as
+      | { packageImports?: unknown[]; customDependencies?: unknown[] }
+      | undefined;
+    expect(txData?.packageImports).toHaveLength(2);
+    expect(txData?.customDependencies).toHaveLength(2);
+
+    // configure_transformer_packages: add another package + update code by functionName
+    const pkgAddRes = parseToolResult(
+      await configureTransformerPackagesTool.invoke(
+        {
+          functionName: "normalizeOrderInput",
+          action: "add",
+          packages: [{ packageName: "uuid", version: "^11.1.0", namedImports: ["v4"] }],
+          code: "return { id: v4(), ...omit(raw, ['internal']) };",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(pkgAddRes.ok).toBe(true);
+    expect(pkgAddRes.installedPackages).toEqual(
+      expect.arrayContaining(["lodash-es@^4.17.21", "slugify@latest", "uuid@^11.1.0"]),
+    );
+    const updatedTxData = mockStore.nodes.get(txRes.nodeId as string)?.data as
+      | {
+          packageImports?: Array<{ packageName: string; namedImports?: string[] }>;
+          customDependencies?: Array<{ name: string; version?: string }>;
+          code?: string;
+          logicMode?: string;
+        }
+      | undefined;
+    expect(updatedTxData?.packageImports).toHaveLength(3);
+    expect(updatedTxData?.customDependencies).toHaveLength(3);
+    expect(updatedTxData?.logicMode).toBe("code");
+    expect(updatedTxData?.code).toContain("v4()");
+
+    // configure_transformer_packages: remove slugify
+    const pkgRemoveRes = parseToolResult(
+      await configureTransformerPackagesTool.invoke(
+        {
+          nodeId: txRes.nodeId as string,
+          action: "remove",
+          packages: [{ packageName: "slugify" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(pkgRemoveRes.ok).toBe(true);
+    expect(pkgRemoveRes.installedPackages).toHaveLength(2);
+
+    // search_npm_packages: queries registry.npmjs.org/-/v1/search
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        objects: [
+          {
+            package: {
+              name: "uuid",
+              version: "11.1.0",
+              description: "RFC4122 (v1, v4, and v5) UUIDs",
+              keywords: ["uuid", "guid", "rfc4122"],
+              links: { npm: "https://www.npmjs.com/package/uuid" },
+            },
+          },
+        ],
+      }),
+    } as Response);
+    try {
+      const searchRes = parseToolResult(
+        await searchNpmPackagesTool.invoke({ query: "uuid", limit: 3 }, RUN_CONFIG),
+      );
+      expect(searchRes.ok).toBe(true);
+      expect(searchRes.count).toBe(1);
+      expect(searchRes.packages).toEqual([
+        expect.objectContaining({
+          name: "uuid",
+          version: "11.1.0",
+          npmUrl: "https://www.npmjs.com/package/uuid",
+        }),
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
     const refNodes = Array.from(mockStore.nodes.values()).filter((n) => n.type === "transformer_ref");
     expect(refNodes).toHaveLength(1);
 

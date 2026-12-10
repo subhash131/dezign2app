@@ -9,6 +9,8 @@ import {
   getEndpointInHandle,
   getEndpointOutHandle,
   getTypeItemOutHandle,
+  nodeDependencyItemInputSchema,
+  transformerPackageImportInputSchema,
   type EdgeLike,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../layout/tierLayout";
@@ -765,6 +767,59 @@ export const upsertEndpointPipelineStepsTool = tool(
 
 // ─── 2. Transformer & Types Tools ─────────────────────────────────────────────
 
+type TransformerDependencyInput = {
+  name: string;
+  version?: string;
+  isDev?: boolean;
+  description?: string;
+  category?: string;
+  source?: "manual" | "ai_inferred" | "canvas_inferred";
+};
+
+type TransformerPackageImportInput = {
+  id?: string;
+  packageName: string;
+  namedImports?: string[];
+  defaultImport?: string;
+  namespaceImport?: string;
+  isTypeOnly?: boolean;
+};
+
+async function resolveNpmPackageVersions(
+  deps: TransformerDependencyInput[],
+): Promise<TransformerDependencyInput[]> {
+  if (deps.length === 0 || process.env.VITEST) {
+    return deps.map((d) => ({ ...d, version: d.version?.trim() || "latest" }));
+  }
+
+  return Promise.all(
+    deps.map(async (dep) => {
+      const trimmedName = dep.name.trim();
+      const rawVersion = dep.version?.trim();
+      if (!trimmedName || (rawVersion && rawVersion !== "latest")) {
+        return { ...dep, name: trimmedName, version: rawVersion || "latest" };
+      }
+
+      try {
+        const res = await fetch(
+          `https://registry.npmjs.org/${encodeURIComponent(trimmedName)}/latest`,
+          { signal: AbortSignal.timeout(2500) },
+        );
+        if (res.ok) {
+          const data = (await res.json()) as { version?: unknown };
+          if (typeof data.version === "string" && data.version.trim()) {
+            return { ...dep, name: trimmedName, version: `^${data.version.trim()}` };
+          }
+        }
+      } catch {
+        // Offline or registry timeout — keep fallback version
+      }
+
+      return { ...dep, name: trimmedName, version: rawVersion || "latest" };
+    }),
+  );
+}
+
 export const upsertTransformerTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
@@ -775,6 +830,46 @@ export const upsertTransformerTool = tool(
       ? nodes.find((n) => n.id === input.nodeId && n.type === "transformer")
       : undefined;
     const nodeId = existing?.id || generateCanvasId("transformer");
+
+    const existingDeps = Array.isArray(existing?.data?.customDependencies)
+      ? (existing.data.customDependencies as TransformerDependencyInput[])
+      : [];
+    const existingImports = Array.isArray(existing?.data?.packageImports)
+      ? (existing.data.packageImports as TransformerPackageImportInput[])
+      : [];
+
+    const resolvedPackageImports =
+      input.packageImports !== undefined ? input.packageImports : existingImports;
+
+    const mergedDepsMap = new Map<string, TransformerDependencyInput>();
+    for (const d of existingDeps) {
+      if (d?.name?.trim()) mergedDepsMap.set(d.name.trim(), d);
+    }
+    for (const d of input.customDependencies || []) {
+      const name = d.name?.trim();
+      if (!name || name.startsWith("@workspace/")) continue;
+      mergedDepsMap.set(name, { ...d, name, source: d.source || "ai_inferred" });
+    }
+    for (const imp of resolvedPackageImports) {
+      const pkgName = imp.packageName?.trim();
+      if (!pkgName || pkgName.startsWith("@workspace/") || mergedDepsMap.has(pkgName)) {
+        continue;
+      }
+      mergedDepsMap.set(pkgName, {
+        name: pkgName,
+        version: "latest",
+        isDev: false,
+        source: "ai_inferred",
+      });
+    }
+
+    const shouldSetDeps =
+      input.customDependencies !== undefined ||
+      resolvedPackageImports.length > 0 ||
+      existingDeps.length > 0;
+    const resolvedCustomDependencies = shouldSetDeps
+      ? await resolveNpmPackageVersions(Array.from(mergedDepsMap.values()))
+      : undefined;
 
     const built = buildTransformerData({
       label: input.label,
@@ -789,6 +884,12 @@ export const upsertTransformerTool = tool(
       prompt: input.prompt,
       code: input.code,
       isAsync: input.isAsync,
+      ...(resolvedCustomDependencies !== undefined
+        ? { customDependencies: resolvedCustomDependencies }
+        : {}),
+      ...(input.packageImports !== undefined || existingImports.length > 0
+        ? { packageImports: resolvedPackageImports }
+        : {}),
     });
 
     const position = existing?.position || computeNextTierPosition(nodes, "transformer");
@@ -816,13 +917,15 @@ export const upsertTransformerTool = tool(
       functionName: built.functionName,
       scope: built.scope,
       outHandle: "transformer-out",
+      installedPackages: (built.customDependencies || []).map((d) => `${d.name}@${d.version}`),
+      packageImportsCount: (built.packageImports || []).length,
       wireNote,
     });
   },
   {
     name: "upsert_transformer",
     description:
-      "Create or update a TransformerNode (`functionName`, `inputSchema`, `returnSchema`, `code` or `prompt`). If `scope='global'` and `attachToTargetNodeId`/`attachToTargetHandle` are provided, automatically bridges through a `transformer_ref` node.",
+      "Create or update a TransformerNode (`functionName`, `inputSchema`, `returnSchema`, `code` or `prompt`, plus optional npm `customDependencies` and `packageImports`). Any package in `packageImports` is automatically registered in `customDependencies` with its npm version resolved. If `scope='global'` and `attachToTargetNodeId`/`attachToTargetHandle` are provided, automatically bridges through a `transformer_ref` node.",
     schema: z.object({
       nodeId: z.string().optional(),
       label: z.string().optional(),
@@ -841,8 +944,275 @@ export const upsertTransformerTool = tool(
       prompt: z.string().optional(),
       code: z.string().optional(),
       isAsync: z.boolean().optional(),
+      customDependencies: z
+        .array(nodeDependencyItemInputSchema)
+        .optional()
+        .describe("Npm packages to install for this transformer (e.g. [{ name: 'lodash-es', version: '^4.17.21' }])."),
+      packageImports: z
+        .array(transformerPackageImportInputSchema)
+        .optional()
+        .describe("ES/TS imports from installed npm packages to inject at the top of the transformer (e.g. [{ packageName: 'date-fns', namedImports: ['format'] }])."),
       attachToTargetNodeId: z.string().optional(),
       attachToTargetHandle: z.string().optional(),
+    }),
+  },
+);
+
+export const searchNpmPackagesTool = tool(
+  async (input) => {
+    const query = input.query.trim();
+    const limit = Math.min(Math.max(input.limit ?? 5, 1), 20);
+    if (!query) {
+      return JSON.stringify({
+        ok: false,
+        error: "INVALID_QUERY",
+        message: "Search query must be non-empty.",
+      });
+    }
+
+    try {
+      const res = await fetch(
+        `https://registry.npmjs.org/-/v1/search?text=${encodeURIComponent(query)}&size=${limit}`,
+        { signal: AbortSignal.timeout(4000) },
+      );
+      if (!res.ok) {
+        return JSON.stringify({
+          ok: false,
+          error: "NPM_SEARCH_FAILED",
+          message: `npm registry search returned HTTP ${res.status}.`,
+        });
+      }
+
+      const data = (await res.json()) as {
+        objects?: Array<{
+          package?: {
+            name?: string;
+            version?: string;
+            description?: string;
+            keywords?: string[];
+            links?: { npm?: string; homepage?: string };
+          };
+        }>;
+      };
+
+      const packages = (data.objects || [])
+        .map((obj) => obj.package)
+        .filter((pkg): pkg is NonNullable<typeof pkg> => Boolean(pkg?.name))
+        .map((pkg) => ({
+          name: pkg.name!,
+          version: pkg.version || "latest",
+          ...(pkg.description ? { description: pkg.description } : {}),
+          ...(Array.isArray(pkg.keywords) && pkg.keywords.length > 0
+            ? { keywords: pkg.keywords.slice(0, 6) }
+            : {}),
+          ...(pkg.links?.npm ? { npmUrl: pkg.links.npm } : {}),
+        }));
+
+      return JSON.stringify({
+        ok: true,
+        query,
+        count: packages.length,
+        packages,
+      });
+    } catch (err) {
+      return JSON.stringify({
+        ok: false,
+        error: "NPM_SEARCH_FAILED",
+        message: err instanceof Error ? err.message : "Failed to query npm registry.",
+      });
+    }
+  },
+  {
+    name: "search_npm_packages",
+    description:
+      "Search the public npm registry by keyword or package name to discover exact package names, latest versions, and descriptions before installing/importing them into a TransformerNode via `upsert_transformer` or `configure_transformer_packages`.",
+    schema: z.object({
+      query: z
+        .string()
+        .min(1)
+        .describe("Search keywords or package name (e.g. 'uuid', 'csv parser', 'date formatting')."),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(20)
+        .optional()
+        .default(5)
+        .describe("Maximum number of npm results to return (1-20, default 5)."),
+    }),
+  },
+);
+
+export const configureTransformerPackagesTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
+
+    const normalizedName = input.functionName?.trim().toLowerCase();
+    const targetNode =
+      (input.nodeId
+        ? nodes.find((n) => n.id === input.nodeId && n.type === "transformer")
+        : undefined) ??
+      (normalizedName
+        ? nodes.find(
+            (n) =>
+              n.type === "transformer" &&
+              (String(n.data?.functionName || "").trim().toLowerCase() === normalizedName ||
+                String(n.data?.label || "").trim().toLowerCase() === normalizedName),
+          )
+        : undefined);
+
+    if (!targetNode) {
+      return JSON.stringify({
+        ok: false,
+        error: "TRANSFORMER_NOT_FOUND",
+        message:
+          "No matching TransformerNode found. Create the transformer first with `upsert_transformer` (or pass a valid `nodeId` / `functionName`).",
+      });
+    }
+
+    const action = input.action || "add";
+    const existingDeps = Array.isArray(targetNode.data?.customDependencies)
+      ? (targetNode.data.customDependencies as TransformerDependencyInput[])
+      : [];
+    const existingImports = Array.isArray(targetNode.data?.packageImports)
+      ? (targetNode.data.packageImports as TransformerPackageImportInput[])
+      : [];
+
+    const depsMap = new Map<string, TransformerDependencyInput>();
+    const importsMap = new Map<string, TransformerPackageImportInput>();
+
+    if (action !== "replace") {
+      for (const dep of existingDeps) {
+        if (dep?.name?.trim()) depsMap.set(dep.name.trim(), dep);
+      }
+      for (const imp of existingImports) {
+        if (imp?.packageName?.trim()) importsMap.set(imp.packageName.trim(), imp);
+      }
+    }
+
+    if (action === "remove") {
+      for (const pkg of input.packages) {
+        const pkgName = pkg.packageName.trim();
+        depsMap.delete(pkgName);
+        importsMap.delete(pkgName);
+      }
+    } else {
+      for (const pkg of input.packages) {
+        const pkgName = pkg.packageName.trim();
+        if (!pkgName || pkgName.startsWith("@workspace/")) continue;
+
+        const prevDep = depsMap.get(pkgName);
+        depsMap.set(pkgName, {
+          name: pkgName,
+          version: pkg.version?.trim() || prevDep?.version || "latest",
+          isDev: pkg.isDev ?? prevDep?.isDev ?? false,
+          source: "ai_inferred",
+        });
+
+        const hasImportSpec =
+          (pkg.namedImports && pkg.namedImports.length > 0) ||
+          Boolean(pkg.defaultImport?.trim()) ||
+          Boolean(pkg.namespaceImport?.trim());
+
+        if (hasImportSpec) {
+          const prevImp = importsMap.get(pkgName);
+          const mergedNamed = Array.from(
+            new Set([
+              ...(action === "add" ? prevImp?.namedImports || [] : []),
+              ...(pkg.namedImports || []).map((s) => s.trim()).filter(Boolean),
+            ]),
+          );
+          importsMap.set(pkgName, {
+            id: prevImp?.id || generateCanvasId("pkgimp"),
+            packageName: pkgName,
+            ...(mergedNamed.length > 0 ? { namedImports: mergedNamed } : {}),
+            ...(pkg.defaultImport?.trim()
+              ? { defaultImport: pkg.defaultImport.trim() }
+              : prevImp?.defaultImport && action === "add"
+                ? { defaultImport: prevImp.defaultImport }
+                : {}),
+            ...(pkg.namespaceImport?.trim()
+              ? { namespaceImport: pkg.namespaceImport.trim() }
+              : prevImp?.namespaceImport && action === "add"
+                ? { namespaceImport: prevImp.namespaceImport }
+                : {}),
+            ...(pkg.isTypeOnly !== undefined
+              ? { isTypeOnly: pkg.isTypeOnly }
+              : prevImp?.isTypeOnly !== undefined
+                ? { isTypeOnly: prevImp.isTypeOnly }
+                : {}),
+          });
+        }
+      }
+    }
+
+    const resolvedDeps = await resolveNpmPackageVersions(Array.from(depsMap.values()));
+    const nextImports = Array.from(importsMap.values());
+
+    const patch: Record<string, unknown> = {
+      customDependencies: resolvedDeps,
+      packageImports: nextImports,
+    };
+    if (input.code !== undefined) {
+      patch.code = input.code;
+      patch.logicMode = input.logicMode || "code";
+    } else if (input.logicMode !== undefined) {
+      patch.logicMode = input.logicMode;
+    }
+
+    await convexPatchNodeData(convex, projectId, targetNode.id, patch);
+
+    return JSON.stringify({
+      ok: true,
+      nodeId: targetNode.id,
+      functionName: targetNode.data?.functionName || targetNode.data?.label,
+      action,
+      installedPackages: resolvedDeps.map((d) => `${d.name}@${d.version}`),
+      packageImports: nextImports.map((imp) => ({
+        packageName: imp.packageName,
+        namedImports: imp.namedImports,
+        defaultImport: imp.defaultImport,
+        namespaceImport: imp.namespaceImport,
+      })),
+    });
+  },
+  {
+    name: "configure_transformer_packages",
+    description:
+      "Install npm packages (`customDependencies`) and configure ES/TS `packageImports` on an existing TransformerNode (plus optionally update `code`/`logicMode` to use those imports). Use this whenever adding, updating, or removing npm packages/imports on a TransformerNode.",
+    schema: z.object({
+      nodeId: z
+        .string()
+        .optional()
+        .describe("Target TransformerNode ID. Optional if `functionName` matches an existing transformer."),
+      functionName: z
+        .string()
+        .optional()
+        .describe("Existing transformer `functionName` or `label` to match if `nodeId` is not provided."),
+      action: z
+        .enum(["add", "replace", "remove"])
+        .default("add")
+        .describe("'add' merges packages/imports with existing ones; 'replace' overwrites them; 'remove' deletes matching packages/imports."),
+      packages: z
+        .array(
+          z.object({
+            packageName: z.string().describe("Exact npm package name (e.g. 'uuid', 'lodash-es', 'date-fns')."),
+            version: z.string().optional().describe("Semver range (defaults to resolved latest npm version)."),
+            isDev: z.boolean().optional(),
+            namedImports: z.array(z.string()).optional().describe("Named exports to import (e.g. ['v4'] or ['format', 'parseISO'])."),
+            defaultImport: z.string().optional().describe("Default import identifier (e.g. 'slugify')."),
+            namespaceImport: z.string().optional().describe("Namespace import identifier (e.g. '_' for `import * as _`)."),
+            isTypeOnly: z.boolean().optional(),
+          }),
+        )
+        .min(1),
+      logicMode: z.enum(["code", "natural_language"]).optional(),
+      code: z
+        .string()
+        .optional()
+        .describe("Optional updated TypeScript function body using the imported symbols (no `import` statements inside `code`)."),
     }),
   },
 );
