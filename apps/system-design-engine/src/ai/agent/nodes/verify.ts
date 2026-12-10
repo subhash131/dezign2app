@@ -11,11 +11,13 @@ import {
 import { SupportedChatModel } from "../../llmFactory";
 import { buildVerificationPrompt } from "../../prompts";
 import {
+  convexPatchNodeData,
   fetchCanvasElements,
   formatSnapshotCanvasState,
   formatToolErrorSummary,
   getConvexClient,
 } from "../../utils";
+import { executeTransformerTests } from "../../tools/transformerRunner";
 import { getMessageToolCalls, invokeTextOnlyLLM } from "../utils";
 import {
   auditCanvasInvariants,
@@ -277,6 +279,70 @@ export function createVerifyNode(llm: SupportedChatModel) {
         : plan.status === "schema_approved"
           ? rawWarnings.filter((w) => !w.includes("is missing an edge from"))
           : rawWarnings;
+
+      const touchedTransformerTool = recentToolNames.some(
+        (n) =>
+          n === "upsert_transformer" ||
+          n === "configure_transformer_packages" ||
+          n === "run_transformer_tests",
+      );
+      if (touchedTransformerTool) {
+        const touchedIds = new Set<string>();
+        for (const tm of recentToolMsgs) {
+          const tName = typeof tm.name === "string" ? tm.name : "";
+          if (
+            tName !== "upsert_transformer" &&
+            tName !== "configure_transformer_packages" &&
+            tName !== "run_transformer_tests"
+          ) {
+            continue;
+          }
+          const contentStr = typeof tm.content === "string" ? tm.content : "";
+          const idMatch = contentStr.match(/"nodeId"\s*:\s*"([^"]+)"/);
+          if (idMatch?.[1]) touchedIds.add(idMatch[1]);
+        }
+
+        const transformerNodes = snapshot.rawNodes.filter(
+          (n) =>
+            n.type === "transformer" &&
+            (touchedIds.size === 0 || touchedIds.has(n.nodeId)),
+        );
+        const runnerNodes = snapshot.rawNodes.map((n) => ({
+          id: n.nodeId,
+          type: n.type,
+          data: (n.data || {}) as Record<string, unknown>,
+        }));
+        const runnerEdges = snapshot.rawEdges.map((e) => ({
+          source: e.source,
+          target: e.target,
+          sourceHandle: e.sourceHandle,
+          targetHandle: e.targetHandle,
+        }));
+
+        for (const trNode of transformerNodes) {
+          const testResult = await executeTransformerTests({
+            targetNode: {
+              id: trNode.nodeId,
+              type: trNode.type,
+              data: (trNode.data || {}) as Record<string, unknown>,
+            },
+            allNodes: runnerNodes,
+            allEdges: runnerEdges,
+          });
+          if (!testResult.skipped && !testResult.skippedExecution) {
+            await convexPatchNodeData(convex, state.projectId, trNode.nodeId, {
+              testCases: testResult.updatedTestCases,
+            });
+          }
+          if (!testResult.allPassed) {
+            for (const f of testResult.results.filter((r) => !r.passed)) {
+              auditWarnings.push(
+                `Transformer "${testResult.functionName}" (${trNode.nodeId}) failed test "${f.label}": ${f.error ?? "Assertion failed"}. Fix the transformer \`code\` or \`packageImports\` via \`upsert_transformer\` and re-run \`run_transformer_tests\`.`,
+              );
+            }
+          }
+        }
+      }
 
       if (webPageAnalysis.status === "ready") {
         const requestedRoutes = extractRequestedPageRoutes(webPageAnalysis.pageHint);

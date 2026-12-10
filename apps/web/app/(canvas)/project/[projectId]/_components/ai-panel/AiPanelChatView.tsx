@@ -203,7 +203,12 @@ function MessageCheckpointBar({
   const changedPreview = checkpoint.changedNodes.slice(0, 3);
   const extraCount = Math.max(0, checkpoint.changedNodes.length - changedPreview.length);
   const isReverted = checkpoint.revertedAt !== undefined;
-  const changeDetails = checkpoint.changeDetails ?? [];
+  const changeDetails = (checkpoint.changeDetails ?? [])
+    .map((detail) => ({
+      ...detail,
+      entries: detail.entries.filter((entry) => entry.path !== "position"),
+    }))
+    .filter((detail) => detail.entries.length > 0);
   const hasDiffContent =
     changeDetails.length > 0 || checkpoint.changedNodes.length > 0;
 

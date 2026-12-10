@@ -114,6 +114,14 @@ export function buildTransformerData(input: {
     namespaceImport?: string;
     isTypeOnly?: boolean;
   }>;
+  testCases?: Array<{
+    id?: string;
+    label: string;
+    inputs?: Record<string, unknown>;
+    lastOutput?: unknown;
+    lastError?: string;
+    lastRunAt?: string;
+  }>;
 }) {
   const normalizedImports = (input.packageImports || [])
     .map((imp) => {
@@ -208,6 +216,18 @@ export function buildTransformerData(input: {
       : {}),
     ...(input.packageImports !== undefined || normalizedImports.length > 0
       ? { packageImports: normalizedImports }
+      : {}),
+    ...(input.testCases !== undefined
+      ? {
+          testCases: input.testCases.map((tc) => ({
+            id: tc.id || generateCanvasId("tc"),
+            label: tc.label || "Test case",
+            inputs: tc.inputs ?? {},
+            ...(tc.lastOutput !== undefined ? { lastOutput: tc.lastOutput } : {}),
+            ...(tc.lastError !== undefined ? { lastError: tc.lastError } : {}),
+            ...(tc.lastRunAt !== undefined ? { lastRunAt: tc.lastRunAt } : {}),
+          })),
+        }
       : {}),
   };
 }

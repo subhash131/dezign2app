@@ -27,6 +27,7 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
+import { executeTransformerTests } from "./transformerRunner";
 import {
   extractHumanConversationText,
   sanitizeServiceEndpointRoute,
@@ -890,6 +891,11 @@ export const upsertTransformerTool = tool(
       ...(input.packageImports !== undefined || existingImports.length > 0
         ? { packageImports: resolvedPackageImports }
         : {}),
+      ...(input.testCases !== undefined
+        ? { testCases: input.testCases }
+        : Array.isArray(existing?.data?.testCases)
+          ? { testCases: existing.data.testCases as Array<{ id?: string; label: string; inputs?: Record<string, unknown> }> }
+          : {}),
     });
 
     const position = existing?.position || computeNextTierPosition(nodes, "transformer");
@@ -952,8 +958,93 @@ export const upsertTransformerTool = tool(
         .array(transformerPackageImportInputSchema)
         .optional()
         .describe("ES/TS imports from installed npm packages to inject at the top of the transformer (e.g. [{ packageName: 'date-fns', namedImports: ['format'] }])."),
+      testCases: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            label: z.string(),
+            inputs: z.record(z.unknown()).optional().default({}),
+          }),
+        )
+        .optional()
+        .describe("Test cases for the transformer Testing tab (e.g. [{ label: 'valid input', inputs: { prefix: 'usr' } }])."),
       attachToTargetNodeId: z.string().optional(),
       attachToTargetHandle: z.string().optional(),
+    }),
+  },
+);
+
+export const runTransformerTestsTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+
+    const normalizedName = input.functionName?.trim().toLowerCase();
+    const targetNode =
+      (input.nodeId
+        ? nodes.find((n) => n.id === input.nodeId && n.type === "transformer")
+        : undefined) ??
+      (normalizedName
+        ? nodes.find(
+            (n) =>
+              n.type === "transformer" &&
+              (String(n.data?.functionName || "").trim().toLowerCase() === normalizedName ||
+                String(n.data?.label || "").trim().toLowerCase() === normalizedName),
+          )
+        : undefined);
+
+    if (!targetNode) {
+      return JSON.stringify({
+        ok: false,
+        error: "TRANSFORMER_NOT_FOUND",
+        message:
+          "No matching TransformerNode found. Pass a valid `nodeId` or `functionName`.",
+      });
+    }
+
+    const result = await executeTransformerTests({
+      targetNode: {
+        id: targetNode.id,
+        type: targetNode.type,
+        data: targetNode.data as Record<string, unknown>,
+      },
+      allNodes: nodes.map((n) => ({
+        id: n.id,
+        type: n.type,
+        data: n.data as Record<string, unknown>,
+      })),
+      allEdges: edges.map((e) => ({
+        source: e.source,
+        target: e.target,
+        sourceHandle: e.sourceHandle,
+        targetHandle: e.targetHandle,
+      })),
+    });
+
+    if (input.saveResults !== false && !result.skipped && !result.skippedExecution) {
+      await convexPatchNodeData(convex, projectId, targetNode.id, {
+        testCases: result.updatedTestCases,
+      });
+    }
+
+    return JSON.stringify(result);
+  },
+  {
+    name: "run_transformer_tests",
+    description:
+      "Compile and execute a TransformerNode's `code` against its saved `testCases` (or a synthesized smoke-test input from `inputSchema` if none exist), validate `returnSchema`, and save `lastOutput`/`lastError`/`lastRunAt` back to the node's `testCases`.",
+    schema: z.object({
+      nodeId: z.string().optional().describe("Target TransformerNode ID."),
+      functionName: z
+        .string()
+        .optional()
+        .describe("Existing transformer `functionName` or label (used if `nodeId` is omitted)."),
+      saveResults: z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe("Persist `lastOutput`, `lastError`, and `lastRunAt` back to `node.data.testCases` (default true)."),
     }),
   },
 );

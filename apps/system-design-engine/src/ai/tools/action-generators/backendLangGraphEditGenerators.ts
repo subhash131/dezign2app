@@ -863,6 +863,37 @@ export const connectWebPageToZoneGenerator = defineActionGenerator({
   },
 });
 
+export const runTransformerTestsGenerator = defineActionGenerator({
+  toolName: "run_transformer_tests",
+  intentSchema: z
+    .object({
+      nodeId: z.string().optional(),
+      functionName: z.string().optional(),
+      saveResults: z.boolean().optional(),
+    })
+    .passthrough(),
+  outputSchema: z.object({
+    nodeId: z.string().optional(),
+    functionName: z.string().optional(),
+    saveResults: z.boolean().optional(),
+  }),
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "nodeId") || hasNonEmptyStringProp(raw, "functionName"),
+  generate: async ({ intentArgs, nodes }) => {
+    const existing = findNodeByIdOrName(
+      nodes,
+      "transformer",
+      intentArgs.nodeId,
+      intentArgs.functionName,
+    );
+    return {
+      ...(existing ? { nodeId: existing.id } : intentArgs.nodeId ? { nodeId: intentArgs.nodeId } : {}),
+      ...(intentArgs.functionName ? { functionName: intentArgs.functionName } : {}),
+      ...(intentArgs.saveResults !== undefined ? { saveResults: intentArgs.saveResults } : {}),
+    };
+  },
+});
+
 export const BACKEND_LANGGRAPH_EDIT_GENERATORS: ActionBodyGenerator[] = [
   upsertServiceGenerator,
   upsertServiceEndpointGenerator,
@@ -871,6 +902,7 @@ export const BACKEND_LANGGRAPH_EDIT_GENERATORS: ActionBodyGenerator[] = [
   upsertTransformerGenerator,
   configureTransformerPackagesGenerator,
   searchNpmPackagesGenerator,
+  runTransformerTestsGenerator,
   upsertLangGraphAgentGenerator,
   upsertLangGraphStudioGraphGenerator,
   connectGraphNodesGenerator,

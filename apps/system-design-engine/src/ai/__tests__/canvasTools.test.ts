@@ -133,6 +133,7 @@ import {
   removeGraphElementTool,
   removeWebPageActionTool,
   renameWebPageActionTool,
+  runTransformerTestsTool,
   searchNpmPackagesTool,
   selectToolsForPlanStatus,
   upsertAuthNodeTool,
@@ -4810,5 +4811,98 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(dashData.zoneId).toBe("protected");
     expect(dashData.accessType).toBe("private");
     expect(dashData.requireAuth).toBe(true);
+  });
+
+  it("creates TransformerNode with testCases, executes generated logic, validates returnSchema, and supports reused transformers", async () => {
+    // 1. Create a helper transformer to reuse
+    const helperRes = parseToolResult(
+      await upsertTransformerTool.invoke(
+        {
+          functionName: "formatPrefix",
+          scope: "global",
+          inputSchema: [{ name: "prefix", type: "string", required: true }],
+          returnSchema: [{ name: "formatted", type: "string", required: true }],
+          logicMode: "code",
+          code: "return { formatted: String(prefix).trim().toUpperCase() };",
+          testCases: [{ label: "uppercases prefix", inputs: { prefix: "usr" } }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(helperRes.ok).toBe(true);
+    const helperId = String(helperRes.nodeId);
+
+    const helperTestRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: helperId }, RUN_CONFIG),
+    );
+    expect(helperTestRes.ok).toBe(true);
+    expect(helperTestRes.allPassed).toBe(true);
+    expect(helperTestRes.passed).toBe(1);
+    const helperNodeData = mockStore.nodes.get(helperId)?.data as {
+      testCases?: Array<{ lastOutput?: unknown; lastError?: string; lastRunAt?: string }>;
+    };
+    expect(helperNodeData.testCases?.[0]?.lastOutput).toEqual({ formatted: "USR" });
+    expect(helperNodeData.testCases?.[0]?.lastError).toBeUndefined();
+    expect(helperNodeData.testCases?.[0]?.lastRunAt).toBeTruthy();
+
+    // 2. Create a UUID transformer using node:crypto + reusing formatPrefix
+    const uuidRes = parseToolResult(
+      await upsertTransformerTool.invoke(
+        {
+          functionName: "generatePrefixedUuid",
+          scope: "global",
+          inputSchema: [{ name: "prefix", type: "string", required: true }],
+          returnSchema: [{ name: "id", type: "string", required: true }],
+          packageImports: [{ packageName: "node:crypto", namedImports: ["randomUUID"] }],
+          logicMode: "code",
+          code: "const { formatted } = await formatPrefix({ prefix }); return { id: `${formatted}_${randomUUID()}` };",
+          isAsync: true,
+          testCases: [{ label: "prefixed uuid", inputs: { prefix: "ord" } }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(uuidRes.ok).toBe(true);
+    const uuidId = String(uuidRes.nodeId);
+
+    await connectGraphNodesTool.invoke(
+      {
+        sourceNodeId: helperId,
+        targetNodeId: uuidId,
+        sourceHandle: "transformer-out",
+        targetHandle: "transformer-in",
+      },
+      RUN_CONFIG,
+    );
+
+    const uuidTestRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: uuidId }, RUN_CONFIG),
+    );
+    expect(uuidTestRes.ok).toBe(true);
+    expect(uuidTestRes.allPassed).toBe(true);
+    expect(uuidTestRes.passed).toBe(1);
+    const uuidData = mockStore.nodes.get(uuidId)?.data as {
+      testCases?: Array<{ lastOutput?: { id?: string } }>;
+    };
+    expect(uuidData.testCases?.[0]?.lastOutput?.id).toMatch(/^ORD_[0-9a-f-]{36}$/i);
+
+    // 3. Failing returnSchema validation catches bug and records lastError
+    await upsertTransformerTool.invoke(
+      {
+        nodeId: uuidId,
+        functionName: "generatePrefixedUuid",
+        inputSchema: [{ name: "prefix", type: "string", required: true }],
+        returnSchema: [{ name: "id", type: "string", required: true }],
+        logicMode: "code",
+        code: "return { wrongKey: 123 };",
+      },
+      RUN_CONFIG,
+    );
+    const failRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: uuidId }, RUN_CONFIG),
+    );
+    expect(failRes.ok).toBe(false);
+    expect(failRes.allPassed).toBe(false);
+    expect(failRes.failed).toBe(1);
   });
 });
