@@ -24,9 +24,15 @@ import {
   upsertEndpointPipelineStepsTool,
   upsertServiceEndpointTool,
   upsertServiceTool,
-  upsertTransformerTool,
   upsertTypesNodeTool,
 } from "./services";
+import {
+  configureTransformerPackagesTool,
+  runTransformerTestsTool,
+  searchNpmPackagesTool,
+  updateTransformerFunctionTool,
+  upsertTransformerTool,
+} from "./transformer";
 import {
   upsertDatabaseAndEntityTool,
   upsertDbRefTool,
@@ -45,6 +51,7 @@ export * from "./edges";
 export * from "./gatewayAndAuth";
 export * from "./frontendState";
 export * from "./services";
+export * from "./transformer";
 export * from "./databases";
 export * from "./brokers";
 export * from "./langgraph";
@@ -103,6 +110,10 @@ export const BACKEND_AND_INFRA_TOOLS = [
   upsertEndpointPipelineStepsTool,
   upsertLangGraphInvokeStepTool,
   upsertTransformerTool,
+  configureTransformerPackagesTool,
+  updateTransformerFunctionTool,
+  searchNpmPackagesTool,
+  runTransformerTestsTool,
   upsertDbRefTool,
   upsertRedisCacheRefTool,
   upsertVectorDbRefTool,
@@ -141,6 +152,10 @@ export const allTools = [
   upsertEndpointPipelineStepsTool,
   upsertLangGraphInvokeStepTool,
   upsertTransformerTool,
+  configureTransformerPackagesTool,
+  updateTransformerFunctionTool,
+  searchNpmPackagesTool,
+  runTransformerTestsTool,
   upsertDbRefTool,
   upsertRedisCacheRefTool,
   upsertVectorDbRefTool,
@@ -189,6 +204,10 @@ export function selectToolsForPlanStatus(planStatus?: string) {
       upsertServiceEndpointTool,
       upsertEndpointPipelineStepsTool,
       upsertLangGraphInvokeStepTool,
+      configureTransformerPackagesTool,
+      updateTransformerFunctionTool,
+      searchNpmPackagesTool,
+      runTransformerTestsTool,
       upsertStateStoreTool,
       configureAuthTool,
       upsertAuthNodeTool,

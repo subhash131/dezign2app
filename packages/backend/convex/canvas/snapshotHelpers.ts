@@ -475,21 +475,10 @@ function collectValueDiffEntries(
 
 function buildNodeDiffEntries(
   prevNode: WireSnapshotNode,
-  currNode: { position: { x: number; y: number }; data?: unknown },
+  currNode: { data?: unknown },
 ): AiCheckpointChangeEntry[] {
   const entries: AiCheckpointChangeEntry[] = [];
   collectValueDiffEntries(prevNode.data ?? {}, currNode.data ?? {}, "", entries, 0, 14);
-  if (
-    entries.length === 0 &&
-    (prevNode.position.x !== currNode.position.x ||
-      prevNode.position.y !== currNode.position.y)
-  ) {
-    entries.push({
-      path: "position",
-      previous: formatDiffValuePreview(prevNode.position),
-      now: formatDiffValuePreview(currNode.position),
-    });
-  }
   return entries;
 }
 
@@ -569,12 +558,9 @@ export function computeDetailedCanvasDiff(
         });
       }
     } else {
-      const posChanged =
-        prevNode.position.x !== currNode.position.x ||
-        prevNode.position.y !== currNode.position.y;
       const dataChanged =
         JSON.stringify(prevNode.data) !== JSON.stringify(currNode.data);
-      if (posChanged || dataChanged) {
+      if (dataChanged) {
         nodesModified++;
         changedNodeIds.add(nodeId);
         const label = readNodeDisplayLabel(currNode);

@@ -3,7 +3,6 @@ import { z } from "zod";
 import {
   buildDefaultHealthEndpoint,
   buildServiceData,
-  buildTransformerData,
   buildTypesNodeData,
   generateCanvasId,
   getEndpointInHandle,
@@ -763,89 +762,7 @@ export const upsertEndpointPipelineStepsTool = tool(
   },
 );
 
-// ─── 2. Transformer & Types Tools ─────────────────────────────────────────────
-
-export const upsertTransformerTool = tool(
-  async (input, config) => {
-    const { projectId, convex } = resolveToolContext(config);
-    const snapshot = await fetchCanvasElements(convex, projectId);
-    const { nodes } = snapshotToCanvasRecords(snapshot);
-
-    const existing = input.nodeId
-      ? nodes.find((n) => n.id === input.nodeId && n.type === "transformer")
-      : undefined;
-    const nodeId = existing?.id || generateCanvasId("transformer");
-
-    const built = buildTransformerData({
-      label: input.label,
-      functionName: input.functionName,
-      description: input.description,
-      scope: input.scope || "global",
-      targetServiceId: input.targetServiceId,
-      targetWebPageId: input.targetWebPageId,
-      inputSchema: input.inputSchema,
-      returnSchema: input.returnSchema,
-      logicMode: input.logicMode,
-      prompt: input.prompt,
-      code: input.code,
-      isAsync: input.isAsync,
-    });
-
-    const position = existing?.position || computeNextTierPosition(nodes, "transformer");
-    await convexUpsertNode(convex, projectId, nodeId, "transformer", position, {
-      ...(existing?.data || {}),
-      ...built,
-    });
-
-    let wireNote = "";
-    if (input.attachToTargetNodeId && input.attachToTargetHandle) {
-      const res = await applyConnectionWithEffects({
-        convex,
-        projectId,
-        sourceNodeId: nodeId,
-        targetNodeId: input.attachToTargetNodeId,
-        sourceHandle: "transformer-out",
-        targetHandle: input.attachToTargetHandle,
-      });
-      wireNote = res.message;
-    }
-
-    return JSON.stringify({
-      ok: true,
-      nodeId,
-      functionName: built.functionName,
-      scope: built.scope,
-      outHandle: "transformer-out",
-      wireNote,
-    });
-  },
-  {
-    name: "upsert_transformer",
-    description:
-      "Create or update a TransformerNode (`functionName`, `inputSchema`, `returnSchema`, `code` or `prompt`). If `scope='global'` and `attachToTargetNodeId`/`attachToTargetHandle` are provided, automatically bridges through a `transformer_ref` node.",
-    schema: z.object({
-      nodeId: z.string().optional(),
-      label: z.string().optional(),
-      functionName: z.string(),
-      description: z.string().optional(),
-      scope: z.enum(["global", "local"]).default("global"),
-      targetServiceId: z.string().optional(),
-      targetWebPageId: z.string().optional(),
-      inputSchema: z
-        .array(z.object({ name: z.string(), type: z.string(), required: z.boolean().optional(), isArray: z.boolean().optional() }))
-        .optional(),
-      returnSchema: z
-        .array(z.object({ name: z.string(), type: z.string(), required: z.boolean().optional(), isArray: z.boolean().optional() }))
-        .optional(),
-      logicMode: z.enum(["natural_language", "code"]).optional(),
-      prompt: z.string().optional(),
-      code: z.string().optional(),
-      isAsync: z.boolean().optional(),
-      attachToTargetNodeId: z.string().optional(),
-      attachToTargetHandle: z.string().optional(),
-    }),
-  },
-);
+// ─── 2. Types Tools ───────────────────────────────────────────────────────────
 
 export const upsertTypesNodeTool = tool(
   async (input, config) => {

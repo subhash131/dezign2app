@@ -98,7 +98,92 @@ export function buildTransformerData(input: {
   prompt?: string;
   code?: string;
   isAsync?: boolean;
+  customDependencies?: Array<{
+    name: string;
+    version?: string;
+    isDev?: boolean;
+    description?: string;
+    category?: string;
+    source?: "manual" | "ai_inferred" | "canvas_inferred";
+  }>;
+  packageImports?: Array<{
+    id?: string;
+    packageName: string;
+    namedImports?: string[];
+    defaultImport?: string;
+    namespaceImport?: string;
+    isTypeOnly?: boolean;
+  }>;
+  testCases?: Array<{
+    id?: string;
+    label: string;
+    inputs?: Record<string, unknown>;
+    expectedOutput?: unknown;
+    expectedPattern?: string;
+    lastOutput?: unknown;
+    lastError?: string;
+    lastRunAt?: string;
+  }>;
 }) {
+  const normalizedImports = (input.packageImports || [])
+    .map((imp) => {
+      const packageName = imp.packageName?.trim();
+      if (!packageName || packageName.startsWith("@workspace/")) return null;
+      const namedImports = Array.isArray(imp.namedImports)
+        ? Array.from(new Set(imp.namedImports.map((s) => s.trim()).filter(Boolean)))
+        : undefined;
+      const defaultImport = imp.defaultImport?.trim() || undefined;
+      const namespaceImport = imp.namespaceImport?.trim() || undefined;
+      return {
+        id: imp.id || generateCanvasId("pkgimp"),
+        packageName,
+        ...(namedImports && namedImports.length > 0 ? { namedImports } : {}),
+        ...(defaultImport ? { defaultImport } : {}),
+        ...(namespaceImport ? { namespaceImport } : {}),
+        ...(imp.isTypeOnly !== undefined ? { isTypeOnly: imp.isTypeOnly } : {}),
+      };
+    })
+    .filter((imp): imp is NonNullable<typeof imp> => imp !== null);
+
+  const depsByName = new Map<
+    string,
+    {
+      name: string;
+      version: string;
+      isDev: boolean;
+      description?: string;
+      category?: string;
+      source: "manual" | "ai_inferred" | "canvas_inferred";
+    }
+  >();
+
+  for (const dep of input.customDependencies || []) {
+    const name = dep.name?.trim();
+    if (!name || name.startsWith("@workspace/")) continue;
+    depsByName.set(name, {
+      name,
+      version: dep.version?.trim() || "latest",
+      isDev: dep.isDev ?? false,
+      ...(dep.description ? { description: dep.description } : {}),
+      ...(dep.category ? { category: dep.category } : {}),
+      source: dep.source || "ai_inferred",
+    });
+  }
+
+  // Ensure every imported npm package is also registered in customDependencies
+  for (const imp of normalizedImports) {
+    if (!depsByName.has(imp.packageName)) {
+      depsByName.set(imp.packageName, {
+        name: imp.packageName,
+        version: "latest",
+        isDev: false,
+        source: "ai_inferred",
+      });
+    }
+  }
+
+  const normalizedDeps = Array.from(depsByName.values());
+
   return {
     label: input.label || input.functionName,
     functionName: input.functionName,
@@ -128,6 +213,26 @@ export function buildTransformerData(input: {
     ...(input.prompt ? { prompt: input.prompt } : {}),
     ...(input.code ? { code: input.code } : {}),
     isAsync: input.isAsync ?? false,
+    ...(input.customDependencies !== undefined || normalizedDeps.length > 0
+      ? { customDependencies: normalizedDeps }
+      : {}),
+    ...(input.packageImports !== undefined || normalizedImports.length > 0
+      ? { packageImports: normalizedImports }
+      : {}),
+    ...(input.testCases !== undefined
+      ? {
+          testCases: input.testCases.map((tc) => ({
+            id: tc.id || generateCanvasId("tc"),
+            label: tc.label || "Test case",
+            inputs: tc.inputs ?? {},
+            ...(tc.expectedOutput !== undefined ? { expectedOutput: tc.expectedOutput } : {}),
+            ...(tc.expectedPattern ? { expectedPattern: tc.expectedPattern } : {}),
+            ...(tc.lastOutput !== undefined ? { lastOutput: tc.lastOutput } : {}),
+            ...(tc.lastError !== undefined ? { lastError: tc.lastError } : {}),
+            ...(tc.lastRunAt !== undefined ? { lastRunAt: tc.lastRunAt } : {}),
+          })),
+        }
+      : {}),
   };
 }
 

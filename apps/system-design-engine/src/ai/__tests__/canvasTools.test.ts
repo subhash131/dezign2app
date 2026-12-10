@@ -31,7 +31,7 @@ const mockStore = {
 
 vi.mock("convex/browser", () => {
   class MockConvexHttpClient {
-    setAuth(_token: string) {}
+    setAuth(_token: string) { }
     async query(ref: unknown) {
       const name = getFunctionName(ref as Parameters<typeof getFunctionName>[0]);
       if (name === "canvas:getBackendElements") {
@@ -123,6 +123,7 @@ import {
   addWebPageActionTool,
   allTools,
   configureAuthTool,
+  configureTransformerPackagesTool,
   connectGraphNodesTool,
   connectWebPageToZoneTool,
   designWebAppAndPagesTool,
@@ -132,6 +133,8 @@ import {
   removeGraphElementTool,
   removeWebPageActionTool,
   renameWebPageActionTool,
+  runTransformerTestsTool,
+  searchNpmPackagesTool,
   selectToolsForPlanStatus,
   upsertAuthNodeTool,
   upsertBrowserStorageTool,
@@ -149,6 +152,7 @@ import {
   upsertServiceTool,
   upsertStateStoreTool,
   upsertTransformerTool,
+  updateTransformerFunctionTool,
   upsertTypesNodeTool,
   upsertWebAppTool,
   upsertWebPageSectionTool,
@@ -473,6 +477,11 @@ describe("system-design-engine modern canvas AI tools", () => {
           scope: "global",
           inputSchema: [{ name: "raw", type: "object" }],
           returnSchema: [{ name: "normalized", type: "object" }],
+          customDependencies: [{ name: "lodash-es", version: "^4.17.21" }],
+          packageImports: [
+            { packageName: "lodash-es", namedImports: ["omit"] },
+            { packageName: "slugify", defaultImport: "slugify" },
+          ],
           attachToTargetNodeId: serviceId,
           attachToTargetHandle: getEndpointInHandle(endpointId),
         },
@@ -480,6 +489,94 @@ describe("system-design-engine modern canvas AI tools", () => {
       ),
     );
     expect(txRes.ok).toBe(true);
+    expect(txRes.packageImportsCount).toBe(2);
+    expect(txRes.installedPackages).toEqual(
+      expect.arrayContaining(["lodash-es@^4.17.21", "slugify@latest"]),
+    );
+    const txNode = mockStore.nodes.get(txRes.nodeId as string);
+    const txData = txNode?.data as
+      | { packageImports?: unknown[]; customDependencies?: unknown[] }
+      | undefined;
+    expect(txData?.packageImports).toHaveLength(2);
+    expect(txData?.customDependencies).toHaveLength(2);
+
+    // configure_transformer_packages: add another package + update code by functionName
+    const pkgAddRes = parseToolResult(
+      await configureTransformerPackagesTool.invoke(
+        {
+          functionName: "normalizeOrderInput",
+          action: "add",
+          packages: [{ packageName: "uuid", version: "^11.1.0", namedImports: ["v4"] }],
+          code: "return { id: v4(), ...omit(raw, ['internal']) };",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(pkgAddRes.ok).toBe(true);
+    expect(pkgAddRes.installedPackages).toEqual(
+      expect.arrayContaining(["lodash-es@^4.17.21", "slugify@latest", "uuid@^11.1.0"]),
+    );
+    const updatedTxData = mockStore.nodes.get(txRes.nodeId as string)?.data as
+      | {
+        packageImports?: Array<{ packageName: string; namedImports?: string[] }>;
+        customDependencies?: Array<{ name: string; version?: string }>;
+        code?: string;
+        logicMode?: string;
+      }
+      | undefined;
+    expect(updatedTxData?.packageImports).toHaveLength(3);
+    expect(updatedTxData?.customDependencies).toHaveLength(3);
+    expect(updatedTxData?.logicMode).toBe("code");
+    expect(updatedTxData?.code).toContain("v4()");
+
+    // configure_transformer_packages: remove slugify
+    const pkgRemoveRes = parseToolResult(
+      await configureTransformerPackagesTool.invoke(
+        {
+          nodeId: txRes.nodeId as string,
+          action: "remove",
+          packages: [{ packageName: "slugify" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(pkgRemoveRes.ok).toBe(true);
+    expect(pkgRemoveRes.installedPackages).toHaveLength(2);
+
+    // search_npm_packages: queries registry.npmjs.org/-/v1/search
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        objects: [
+          {
+            package: {
+              name: "uuid",
+              version: "11.1.0",
+              description: "RFC4122 (v1, v4, and v5) UUIDs",
+              keywords: ["uuid", "guid", "rfc4122"],
+              links: { npm: "https://www.npmjs.com/package/uuid" },
+            },
+          },
+        ],
+      }),
+    } as Response);
+    try {
+      const searchRes = parseToolResult(
+        await searchNpmPackagesTool.invoke({ query: "uuid", limit: 3 }, RUN_CONFIG),
+      );
+      expect(searchRes.ok).toBe(true);
+      expect(searchRes.count).toBe(1);
+      expect(searchRes.packages).toEqual([
+        expect.objectContaining({
+          name: "uuid",
+          version: "11.1.0",
+          npmUrl: "https://www.npmjs.com/package/uuid",
+        }),
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
     const refNodes = Array.from(mockStore.nodes.values()).filter((n) => n.type === "transformer_ref");
     expect(refNodes).toHaveLength(1);
 
@@ -4715,5 +4812,305 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(dashData.zoneId).toBe("protected");
     expect(dashData.accessType).toBe("private");
     expect(dashData.requireAuth).toBe(true);
+  });
+
+  it("creates TransformerNode with testCases, executes generated logic, validates returnSchema, and supports reused transformers", async () => {
+    // 1. Create a helper transformer to reuse
+    const helperRes = parseToolResult(
+      await upsertTransformerTool.invoke(
+        {
+          functionName: "formatPrefix",
+          scope: "global",
+          inputSchema: [{ name: "prefix", type: "string", required: true }],
+          returnSchema: [{ name: "formatted", type: "string", required: true }],
+          logicMode: "code",
+          code: "return { formatted: String(prefix).trim().toUpperCase() };",
+          testCases: [{ label: "uppercases prefix", inputs: { prefix: "usr" } }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(helperRes.ok).toBe(true);
+    const helperId = String(helperRes.nodeId);
+
+    const helperTestRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: helperId }, RUN_CONFIG),
+    );
+    expect(helperTestRes.ok).toBe(true);
+    expect(helperTestRes.allPassed).toBe(true);
+    expect(helperTestRes.passed).toBe(1);
+    const helperNodeData = mockStore.nodes.get(helperId)?.data as {
+      testCases?: Array<{ lastOutput?: unknown; lastError?: string; lastRunAt?: string }>;
+    };
+    expect(helperNodeData.testCases?.[0]?.lastOutput).toEqual({ formatted: "USR" });
+    expect(helperNodeData.testCases?.[0]?.lastError).toBeUndefined();
+    expect(helperNodeData.testCases?.[0]?.lastRunAt).toBeTruthy();
+
+    // 2. Create a UUID transformer using node:crypto + reusing formatPrefix
+    const uuidRes = parseToolResult(
+      await upsertTransformerTool.invoke(
+        {
+          functionName: "generatePrefixedUuid",
+          scope: "global",
+          inputSchema: [{ name: "prefix", type: "string", required: true }],
+          returnSchema: [{ name: "id", type: "string", required: true }],
+          packageImports: [{ packageName: "node:crypto", namedImports: ["randomUUID"] }],
+          logicMode: "code",
+          code: "const { formatted } = await formatPrefix({ prefix }); return { id: `${formatted}_${randomUUID()}` };",
+          isAsync: true,
+          testCases: [{ label: "prefixed uuid", inputs: { prefix: "ord" } }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(uuidRes.ok).toBe(true);
+    const uuidId = String(uuidRes.nodeId);
+
+    await connectGraphNodesTool.invoke(
+      {
+        sourceNodeId: helperId,
+        targetNodeId: uuidId,
+        sourceHandle: "transformer-out",
+        targetHandle: "transformer-in",
+      },
+      RUN_CONFIG,
+    );
+
+    const uuidTestRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: uuidId }, RUN_CONFIG),
+    );
+    expect(uuidTestRes.ok).toBe(true);
+    expect(uuidTestRes.allPassed).toBe(true);
+    expect(uuidTestRes.passed).toBe(1);
+    const uuidData = mockStore.nodes.get(uuidId)?.data as {
+      testCases?: Array<{ lastOutput?: { id?: string } }>;
+    };
+    expect(uuidData.testCases?.[0]?.lastOutput?.id).toMatch(/^ORD_[0-9a-f-]{36}$/i);
+
+    // 3. Failing returnSchema validation catches bug and records lastError
+    await upsertTransformerTool.invoke(
+      {
+        nodeId: uuidId,
+        functionName: "generatePrefixedUuid",
+        inputSchema: [{ name: "prefix", type: "string", required: true }],
+        returnSchema: [{ name: "id", type: "string", required: true }],
+        logicMode: "code",
+        code: "return { wrongKey: 123 };",
+      },
+      RUN_CONFIG,
+    );
+    const failRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: uuidId }, RUN_CONFIG),
+    );
+    expect(failRes.ok).toBe(false);
+    expect(failRes.allPassed).toBe(false);
+    expect(failRes.failed).toBe(1);
+
+    // 4. expectedOutput & expectedPattern assertions catch semantic requirement mismatches
+    await upsertTransformerTool.invoke(
+      {
+        nodeId: uuidId,
+        functionName: "generatePrefixedUuid",
+        inputSchema: [{ name: "prefix", type: "string", required: true }],
+        returnSchema: [{ name: "id", type: "string", required: true }],
+        packageImports: [{ packageName: "node:crypto", namedImports: ["randomUUID"] }],
+        logicMode: "code",
+        code: "const { formatted } = await formatPrefix({ prefix }); return { id: `${formatted}_${randomUUID()}` };",
+        isAsync: true,
+        testCases: [
+          {
+            label: "matches prefixed UUID v4 format",
+            inputs: { prefix: "ord" },
+            expectedPattern: "ORD_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+          },
+        ],
+      },
+      RUN_CONFIG,
+    );
+    const patternPassRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: uuidId }, RUN_CONFIG),
+    );
+    expect(patternPassRes.ok).toBe(true);
+    expect(patternPassRes.allPassed).toBe(true);
+
+    // Mismatched expectedOutput fails verification
+    await upsertTransformerTool.invoke(
+      {
+        nodeId: helperId,
+        functionName: "formatPrefix",
+        inputSchema: [{ name: "prefix", type: "string", required: true }],
+        returnSchema: [{ name: "formatted", type: "string", required: true }],
+        logicMode: "code",
+        code: "return { formatted: String(prefix).trim().toLowerCase() };",
+        testCases: [
+          {
+            label: "must uppercase prefix",
+            inputs: { prefix: "usr" },
+            expectedOutput: { formatted: "USR" },
+          },
+        ],
+      },
+      RUN_CONFIG,
+    );
+    const expectedFailRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: helperId }, RUN_CONFIG),
+    );
+    expect(expectedFailRes.ok).toBe(false);
+    expect(expectedFailRes.allPassed).toBe(false);
+    expect(expectedFailRes.failed).toBe(1);
+
+    // 5. Rejects require(...) and export declarations inside transformer code
+    await upsertTransformerTool.invoke(
+      {
+        nodeId: helperId,
+        functionName: "formatPrefix",
+        inputSchema: [{ name: "prefix", type: "string", required: true }],
+        returnSchema: [{ name: "formatted", type: "string", required: true }],
+        logicMode: "code",
+        code: "const { v4 } = require('uuid'); return { formatted: v4() };",
+      },
+      RUN_CONFIG,
+    );
+    const requireFailRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: helperId }, RUN_CONFIG),
+    );
+    expect(requireFailRes.ok).toBe(false);
+    expect(String((requireFailRes.results as Array<{ error?: string }>)[0]?.error)).toContain("require(...)");
+
+    await upsertTransformerTool.invoke(
+      {
+        nodeId: helperId,
+        functionName: "formatPrefix",
+        inputSchema: [{ name: "prefix", type: "string", required: true }],
+        returnSchema: [{ name: "formatted", type: "string", required: true }],
+        logicMode: "code",
+        code: "export function formatPrefix({ prefix }) { return { formatted: prefix }; }",
+      },
+      RUN_CONFIG,
+    );
+    const exportFailRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: helperId }, RUN_CONFIG),
+    );
+    expect(exportFailRes.ok).toBe(false);
+    expect(String((exportFailRes.results as Array<{ error?: string }>)[0]?.error)).toContain("export function");
+
+    // 6. Enforces that return value is ALWAYS a plain object (even for single-field or empty returnSchema)
+    await upsertTransformerTool.invoke(
+      {
+        nodeId: helperId,
+        functionName: "formatPrefix",
+        inputSchema: [{ name: "prefix", type: "string", required: true }],
+        returnSchema: [{ name: "formatted", type: "string", required: true }],
+        logicMode: "code",
+        code: "return String(prefix).toUpperCase();",
+        testCases: [{ label: "must return object", inputs: { prefix: "usr" } }],
+      },
+      RUN_CONFIG,
+    );
+    const nonObjectFailRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: helperId }, RUN_CONFIG),
+    );
+    expect(nonObjectFailRes.ok).toBe(false);
+    expect(String((nonObjectFailRes.results as Array<{ error?: string }>)[0]?.error)).toContain(
+      "Return value must always be an object",
+    );
+
+    // 7. update_transformer_function preserves schemas/imports and unwraps full function declarations
+    const uuidCreated = parseToolResult(
+      await upsertTransformerTool.invoke(
+        {
+          functionName: "generateUuid",
+          scope: "global",
+          packageImports: [{ packageName: "uuid", namedImports: ["v4"] }],
+          inputSchema: [{ name: "inputId", type: "string", required: true }],
+          returnSchema: [{ name: "id", type: "string", required: true }],
+          logicMode: "code",
+          code: 'return { id: "" };',
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const uuidNodeId = String(uuidCreated.nodeId);
+
+    const updatedWithWrapper = parseToolResult(
+      await updateTransformerFunctionTool.invoke(
+        {
+          nodeId: uuidNodeId,
+          functionBody: [
+            'import { v4 } from "uuid";',
+            "",
+            "export interface GenerateUuidInput {",
+            "  inputId: string;",
+            "}",
+            "",
+            "export interface GenerateUuidOutput {",
+            "  id: string;",
+            "}",
+            "",
+            "export function generateUuid({ inputId }: GenerateUuidInput): GenerateUuidOutput {",
+            "  const resolved = inputId || v4();",
+            "  return { id: resolved };",
+            "}",
+          ].join("\n"),
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(updatedWithWrapper.ok).toBe(true);
+    expect(updatedWithWrapper.strippedWrapper).toBe(true);
+    expect(String(updatedWithWrapper.compiledCode)).toContain('import { v4 } from "uuid";');
+    expect(String(updatedWithWrapper.compiledCode)).toContain("export function generateUuid(");
+
+    const savedUuidNode = mockStore.nodes.get(uuidNodeId);
+    const savedUuidData = (savedUuidNode?.data ?? {}) as Record<string, unknown>;
+    expect(savedUuidData.code).toBe(
+      "const resolved = inputId || v4();\nreturn { id: resolved };",
+    );
+    expect(savedUuidData.inputSchema).toHaveLength(1);
+    expect(savedUuidData.returnSchema).toHaveLength(1);
+    expect(savedUuidData.packageImports).toHaveLength(1);
+
+    // 8. update_transformer_function rejects require(...) and function(input) / input.field
+    const requireRejected = parseToolResult(
+      await updateTransformerFunctionTool.invoke(
+        {
+          nodeId: uuidNodeId,
+          functionBody:
+            "const { v4: uuidv4 } = require('uuid');\nreturn { id: inputId || uuidv4() };",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(requireRejected.ok).toBe(false);
+    expect(requireRejected.error).toBe("FORBIDDEN_REQUIRE_IN_FUNCTION_BODY");
+    expect(String(requireRejected.message)).toContain('v4 (from "uuid")');
+
+    const inputWrapperRejected = parseToolResult(
+      await updateTransformerFunctionTool.invoke(
+        {
+          nodeId: uuidNodeId,
+          functionBody:
+            "function generateUuid(input) {\n  if (input && input.inputId) return { id: input.inputId };\n  return { id: v4() };\n}",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(inputWrapperRejected.ok).toBe(false);
+    expect(inputWrapperRejected.error).toBe("INVALID_INPUT_PARAMETER_OR_WRAPPER");
+    expect(String(inputWrapperRejected.message)).toContain("inputId");
+
+    const inputDestructureRejected = parseToolResult(
+      await updateTransformerFunctionTool.invoke(
+        {
+          nodeId: uuidNodeId,
+          functionBody:
+            "const { inputId } = input;\nif (inputId) {\n  return { id: inputId };\n}\nreturn { id: v4() };",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(inputDestructureRejected.ok).toBe(false);
+    expect(inputDestructureRejected.error).toBe("INVALID_INPUT_PARAMETER_OR_WRAPPER");
+    expect(String(inputDestructureRejected.message)).toContain("inputId");
   });
 });

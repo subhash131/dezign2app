@@ -25,6 +25,19 @@ export const transformerParameterInputSchema = transformerParameterSchema.extend
   required: z.boolean().optional(),
 });
 
+export const transformerPackageImportSchema = z.object({
+  id: z.string(),
+  packageName: z.string(),
+  namedImports: z.array(z.string()).optional(),
+  defaultImport: z.string().optional(),
+  namespaceImport: z.string().optional(),
+  isTypeOnly: z.boolean().optional(),
+});
+
+export const transformerPackageImportInputSchema = transformerPackageImportSchema.extend({
+  id: z.string().optional(),
+});
+
 export const transformerNodeDataSchema = baseNodeDataSchema
   .extend({
     description: z.string().optional(),
@@ -51,18 +64,7 @@ export const transformerNodeDataSchema = baseNodeDataSchema
     isAsync: z.boolean().optional().default(false),
     transformerHelpers: z.array(transformerHelperSchema).optional(),
     importedTransformerIds: z.array(z.string()).optional(),
-    packageImports: z
-      .array(
-        z.object({
-          id: z.string(),
-          packageName: z.string(),
-          namedImports: z.array(z.string()).optional(),
-          defaultImport: z.string().optional(),
-          namespaceImport: z.string().optional(),
-          isTypeOnly: z.boolean().optional(),
-        }),
-      )
-      .optional(),
+    packageImports: z.array(transformerPackageImportSchema).optional(),
     returnType: z.string().optional(),
     returnTypeMode: z.string().optional(),
     customDependencies: z.array(nodeDependencyItemSchema).optional(),
@@ -96,6 +98,7 @@ export const transformerNodeDataInputSchema = baseNodeDataSchema
     isAsync: z.boolean().optional(),
     transformerHelpers: z.array(transformerHelperInputSchema).optional(),
     importedTransformerIds: z.array(z.string()).optional(),
+    packageImports: z.array(transformerPackageImportInputSchema).optional(),
     returnType: z.string().optional(),
     returnTypeMode: z.string().optional(),
     customDependencies: z.array(nodeDependencyItemInputSchema).optional(),

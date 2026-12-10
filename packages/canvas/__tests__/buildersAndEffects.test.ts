@@ -197,8 +197,21 @@ describe("@workspace/canvas builders & effects", () => {
       inputSchema: [{ name: "raw", type: "object" }],
       returnSchema: [{ name: "order", type: "Order" }],
       prompt: "Convert raw payload to normalized Order",
+      customDependencies: [{ name: "lodash-es", version: "^4.17.21" }],
+      packageImports: [
+        { packageName: "lodash-es", namedImports: ["pick"] },
+        { packageName: "uuid", namedImports: ["v4"] },
+      ],
     });
     expect(() => transformerNodeDataSchema.parse(transformerData)).not.toThrow();
+    expect(transformerData.packageImports).toHaveLength(2);
+    expect(transformerData.packageImports?.[0]?.id).toMatch(/^pkgimp-/);
+    expect(transformerData.customDependencies).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "lodash-es", version: "^4.17.21" }),
+        expect.objectContaining({ name: "uuid", version: "latest" }),
+      ]),
+    );
 
     const transformerRefData = buildTransformerRefData({
       transformerRef: "tr-1",

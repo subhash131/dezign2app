@@ -1,6 +1,10 @@
 "use client";
 
 import React, { useState, useMemo, useCallback, useEffect } from "react";
+import { useParams } from "next/navigation";
+import { useQuery, useMutation } from "convex/react";
+import { api } from "@workspace/backend/_generated/api";
+import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
   Shuffle,
   Trash,
@@ -57,6 +61,7 @@ import { NodePackageManager } from "../../../../../../config-sidebar/NodePackage
 import type { RequestBodyMode } from "../../../../../../config-sidebar/RequestBodyEditor";
 
 export interface TransformerNodeInspectorProps {
+  selectedNodeId?: string | null;
   selectedTransformerData?: TransformerCanvasNodeData | null;
   selectedTransformerRefData?: TransformerCanvasNodeData | null;
   onDeleteTransformer: () => void;
@@ -77,6 +82,7 @@ const DEFAULT_TRANSFORMER_DATA: TransformerCanvasNodeData = {
 };
 
 export function TransformerNodeInspector({
+  selectedNodeId,
   selectedTransformerData,
   selectedTransformerRefData,
   onDeleteTransformer,
@@ -169,6 +175,7 @@ export function TransformerNodeInspector({
         returnSchema,
         outputTypeName,
         prompt: data.prompt,
+        packageImports: data.packageImports || [],
       });
       const inferred = inferReturnSchemaFromCode(nextCode, inputSchema);
       onUpdateTransformer({
@@ -187,6 +194,7 @@ export function TransformerNodeInspector({
     outputTypeName,
     data.prompt,
     data.returnSchema,
+    data.packageImports,
     onUpdateTransformer,
   ]);
 
@@ -200,9 +208,19 @@ export function TransformerNodeInspector({
     [data.packageImports],
   );
 
+  const params = useParams();
+  const projectId = params?.projectId as Id<"projects"> | undefined;
+
+  const remoteTestCases = useQuery(
+    api.canvas.getTransformerTestCases,
+    projectId && selectedNodeId ? { projectId, nodeId: selectedNodeId } : "skip",
+  );
+  const upsertTransformerTestCase = useMutation(api.canvas.upsertTransformerTestCase);
+  const removeTransformerTestCase = useMutation(api.canvas.removeTransformerTestCase);
+
   const testCases: TransformerTestCase[] = useMemo(
-    () => data.transformerTestCases || [],
-    [data.transformerTestCases],
+    () => remoteTestCases ?? data.transformerTestCases ?? [],
+    [remoteTestCases, data.transformerTestCases],
   );
 
   const inputSchemaMode: RequestBodyMode =
@@ -507,6 +525,7 @@ export function TransformerNodeInspector({
                   returnSchema,
                   outputTypeName,
                   prompt: data.prompt,
+                  packageImports,
                 });
                 const inferred = inferReturnSchemaFromCode(nextCode, updatedFields);
                 onUpdateTransformer({
@@ -547,6 +566,7 @@ export function TransformerNodeInspector({
                 returnSchema,
                 outputTypeName,
                 prompt: data.prompt,
+                packageImports,
               });
               const inferred = inferReturnSchemaFromCode(generatedCode, inputSchema);
               onUpdateTransformer({
@@ -646,6 +666,15 @@ export function TransformerNodeInspector({
             testCases={testCases}
             packageImports={packageImports}
             onSaveTestCase={(tc) => {
+              if (projectId && selectedNodeId) {
+                void upsertTransformerTestCase({
+                  projectId,
+                  nodeId: selectedNodeId,
+                  testCaseId: tc.id,
+                  data: tc,
+                });
+                return;
+              }
               const idx = testCases.findIndex((c) => c.id === tc.id);
               const next =
                 idx >= 0
@@ -654,6 +683,13 @@ export function TransformerNodeInspector({
               onUpdateTransformer({ transformerTestCases: next });
             }}
             onDeleteTestCase={(id) => {
+              if (projectId && selectedNodeId) {
+                void removeTransformerTestCase({
+                  projectId,
+                  testCaseId: id,
+                });
+                return;
+              }
               onUpdateTransformer({
                 transformerTestCases: testCases.filter((c) => c.id !== id),
               });

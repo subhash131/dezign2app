@@ -97,6 +97,30 @@ function hasMessageToolCalls(state: typeof GraphAnnotation.State): boolean {
   return getMessageToolCalls(lastMessage).length > 0;
 }
 
+function didTurnTouchTransformerTools(
+  messages: typeof GraphAnnotation.State["messages"],
+): boolean {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg) continue;
+    if (msg.type === "human") break;
+    if (msg.type === "tool") {
+      const name = typeof (msg as { name?: string }).name === "string"
+        ? (msg as { name?: string }).name
+        : "";
+      if (
+        name === "upsert_transformer" ||
+        name === "update_transformer_function" ||
+        name === "configure_transformer_packages" ||
+        name === "run_transformer_tests"
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   if (hasMessageToolCalls(state)) return "tools";
   if (
@@ -107,7 +131,12 @@ export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   ) {
     return "verifyAgent";
   }
-  if (state.directCanvasEdit || state.planMode === false) return "__end__";
+  if (state.directCanvasEdit || state.planMode === false) {
+    if ((state.verifyRetries ?? 0) === 0 && didTurnTouchTransformerTools(state.messages)) {
+      return "verifyAgent";
+    }
+    return "__end__";
+  }
 
   const status = state.implementationPlan?.status;
   if (status === "schema_approved" && state.activeBuilder === "backendBuilder") {
