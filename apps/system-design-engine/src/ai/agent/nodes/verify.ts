@@ -11,11 +11,12 @@ import {
 import { SupportedChatModel } from "../../llmFactory";
 import { buildVerificationPrompt } from "../../prompts";
 import {
-  convexPatchNodeData,
   fetchCanvasElements,
+  fetchTransformerTestCases,
   formatSnapshotCanvasState,
   formatToolErrorSummary,
   getConvexClient,
+  syncTransformerTestCases,
 } from "../../utils";
 import { executeTransformerTests } from "../../tools/transformerRunner";
 import { getMessageToolCalls, invokeTextOnlyLLM } from "../utils";
@@ -323,6 +324,11 @@ export function createVerifyNode(llm: SupportedChatModel) {
 
         const transformerRunSummaries: string[] = [];
         for (const trNode of transformerNodes) {
+          const dbTestCases = await fetchTransformerTestCases(
+            convex,
+            state.projectId,
+            trNode.nodeId,
+          );
           const testResult = await executeTransformerTests({
             targetNode: {
               id: trNode.nodeId,
@@ -331,11 +337,15 @@ export function createVerifyNode(llm: SupportedChatModel) {
             },
             allNodes: runnerNodes,
             allEdges: runnerEdges,
+            testCases: dbTestCases.length > 0 ? dbTestCases : undefined,
           });
           if (!testResult.skipped && !testResult.skippedExecution) {
-            await convexPatchNodeData(convex, state.projectId, trNode.nodeId, {
-              testCases: testResult.updatedTestCases,
-            });
+            await syncTransformerTestCases(
+              convex,
+              state.projectId,
+              trNode.nodeId,
+              testResult.updatedTestCases,
+            );
             for (const r of testResult.results) {
               transformerRunSummaries.push(
                 `- Transformer \`${testResult.functionName}\` (${trNode.nodeId}) test "${r.label}" inputs=${JSON.stringify(r.inputs)} -> ${r.passed ? `PASSED output=${JSON.stringify(r.output)}` : `FAILED error=${r.error}`}`,

@@ -11,7 +11,9 @@ import {
   convexPatchNodeData,
   convexUpsertNode,
   fetchCanvasElements,
+  fetchTransformerTestCases,
   renderCompiledTransformerPreview,
+  syncTransformerTestCases,
 } from "../utils";
 import {
   applyConnectionWithEffects,
@@ -145,11 +147,6 @@ export const upsertTransformerTool = tool(
       ...(input.packageImports !== undefined || existingImports.length > 0
         ? { packageImports: resolvedPackageImports }
         : {}),
-      ...(input.testCases !== undefined
-        ? { testCases: input.testCases }
-        : Array.isArray(existing?.data?.testCases)
-          ? { testCases: existing.data.testCases as Array<{ id?: string; label: string; inputs?: Record<string, unknown> }> }
-          : {}),
     });
 
     const position = existing?.position || computeNextTierPosition(nodes, "transformer");
@@ -157,6 +154,12 @@ export const upsertTransformerTool = tool(
       ...(existing?.data || {}),
       ...built,
     });
+
+    if (input.testCases !== undefined) {
+      await syncTransformerTestCases(convex, projectId, nodeId, input.testCases, {
+        replace: true,
+      });
+    }
 
     let wireNote = "";
     if (input.attachToTargetNodeId && input.attachToTargetHandle) {
@@ -270,6 +273,8 @@ export const runTransformerTestsTool = tool(
       });
     }
 
+    const dbTestCases = await fetchTransformerTestCases(convex, projectId, targetNode.id);
+
     const result = await executeTransformerTests({
       targetNode: {
         id: targetNode.id,
@@ -287,12 +292,11 @@ export const runTransformerTestsTool = tool(
         sourceHandle: e.sourceHandle ?? undefined,
         targetHandle: e.targetHandle ?? undefined,
       })),
+      testCases: dbTestCases.length > 0 ? dbTestCases : undefined,
     });
 
     if (input.saveResults !== false && !result.skipped && !result.skippedExecution) {
-      await convexPatchNodeData(convex, projectId, targetNode.id, {
-        testCases: result.updatedTestCases,
-      });
+      await syncTransformerTestCases(convex, projectId, targetNode.id, result.updatedTestCases);
     }
 
     return JSON.stringify(result);
@@ -300,7 +304,7 @@ export const runTransformerTestsTool = tool(
   {
     name: "run_transformer_tests",
     description:
-      "Compile and execute a TransformerNode's `code` against its saved `testCases` (or a synthesized smoke-test input from `inputSchema` if none exist), validate `returnSchema`, and save `lastOutput`/`lastError`/`lastRunAt` back to the node's `testCases`.",
+      "Compile and execute a TransformerNode's `code` against its saved `canvas_backend_transformer_test_cases` (or a synthesized smoke-test input from `inputSchema` if none exist), validate `returnSchema`, and save `lastOutput`/`lastError`/`lastRunAt` back to `canvas_backend_transformer_test_cases`.",
     schema: z.object({
       nodeId: z.string().optional().describe("Target TransformerNode ID."),
       functionName: z
@@ -311,7 +315,7 @@ export const runTransformerTestsTool = tool(
         .boolean()
         .optional()
         .default(true)
-        .describe("Persist `lastOutput`, `lastError`, and `lastRunAt` back to `node.data.testCases` (default true)."),
+        .describe("Persist `lastOutput`, `lastError`, and `lastRunAt` back to `canvas_backend_transformer_test_cases` (default true)."),
     }),
   },
 );
@@ -800,18 +804,24 @@ export const updateTransformerFunctionTool = tool(
       });
     }
 
+    const referencesUnboundInput =
+      !inputParamNames.includes("input") &&
+      (/\b(?:const|let|var)\s+(?:\{[^{};]*\}|[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*input\b/.test(
+        rawTrimmed,
+      ) ||
+        (inputParamNames.length > 0 &&
+          new RegExp(`\\binput\\??\\.(?:${inputParamNames.join("|")})\\b`).test(rawTrimmed)));
+
     if (
       /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function(?:\s+[A-Za-z_$][A-Za-z0-9_$]*)?\s*\(\s*input\b/m.test(
         rawTrimmed,
       ) ||
-      (inputParamNames.length > 0 &&
-        !inputParamNames.includes("input") &&
-        new RegExp(`\\binput\\.(?:${inputParamNames.join("|")})\\b`).test(rawTrimmed))
+      referencesUnboundInput
     ) {
       return JSON.stringify({
         ok: false,
         error: "INVALID_INPUT_PARAMETER_OR_WRAPPER",
-        message: `Do NOT wrap in \`function ...(input)\` or access \`input.<field>\`. The compiler already wraps \`functionBody\` with destructured parameters (${
+        message: `Do NOT wrap in \`function ...(input)\`, destructure \`input\` (\`const { ... } = input\`), or access \`input.<field>\`. The compiler already wraps \`functionBody\` with destructured parameters (${
           inputParamNames.length > 0 ? `{ ${inputParamNames.join(", ")} }` : "no inputs"
         }). Pass ONLY the inner statements referencing ${
           inputParamNames.length > 0 ? inputParamNames.map((n) => `\`${n}\``).join(", ") : "local variables"
@@ -869,7 +879,6 @@ export const updateTransformerFunctionTool = tool(
       ...(input.isAsync !== undefined ? { isAsync: input.isAsync } : {}),
       ...(input.packageImports !== undefined ? { packageImports: resolvedPackageImports } : {}),
       ...(resolvedDeps !== undefined ? { customDependencies: resolvedDeps } : {}),
-      ...(input.testCases !== undefined ? { testCases: input.testCases } : {}),
     };
 
     await convexUpsertNode(
@@ -880,6 +889,12 @@ export const updateTransformerFunctionTool = tool(
       targetNode.position || { x: 0, y: 0 },
       updatedData,
     );
+
+    if (input.testCases !== undefined) {
+      await syncTransformerTestCases(convex, projectId, targetNode.id, input.testCases, {
+        replace: true,
+      });
+    }
 
     const fnName = String(updatedData.functionName || updatedData.label || "transform");
     return JSON.stringify({

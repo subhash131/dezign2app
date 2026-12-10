@@ -5098,5 +5098,19 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(inputWrapperRejected.ok).toBe(false);
     expect(inputWrapperRejected.error).toBe("INVALID_INPUT_PARAMETER_OR_WRAPPER");
     expect(String(inputWrapperRejected.message)).toContain("inputId");
+
+    const inputDestructureRejected = parseToolResult(
+      await updateTransformerFunctionTool.invoke(
+        {
+          nodeId: uuidNodeId,
+          functionBody:
+            "const { inputId } = input;\nif (inputId) {\n  return { id: inputId };\n}\nreturn { id: v4() };",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(inputDestructureRejected.ok).toBe(false);
+    expect(inputDestructureRejected.error).toBe("INVALID_INPUT_PARAMETER_OR_WRAPPER");
+    expect(String(inputDestructureRejected.message)).toContain("inputId");
   });
 });

@@ -316,6 +316,20 @@ async function compileTransformerCallable(
     .map((f) => f?.name?.trim())
     .filter((n): n is string => Boolean(n && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(n)));
 
+  if (
+    !inputNames.includes("input") &&
+    (/\b(?:const|let|var)\s+(?:\{[^{};]*\}|[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*input\b/.test(code) ||
+      (inputNames.length > 0 &&
+        new RegExp(`\\binput\\??\\.(?:${inputNames.join("|")})\\b`).test(code)))
+  ) {
+    return {
+      unresolvedPackages: Array.from(new Set(unresolvedPackages)),
+      compileError: `Do not destructure \`input\` (\`const { ... } = input\`) or access \`input.<field>\` inside transformer \`code\`; input parameters (${
+        inputNames.length > 0 ? inputNames.join(", ") : "none"
+      }) are already destructured in scope.`,
+    };
+  }
+
   const bodyLines: string[] = [];
   if (inputNames.length > 0) {
     bodyLines.push(`const { ${inputNames.join(", ")} } = __inputs__ ?? {};`);
@@ -349,9 +363,10 @@ export async function executeTransformerTests(params: {
   targetNode: CanvasNodeLike;
   allNodes: readonly CanvasNodeLike[];
   allEdges: readonly CanvasEdgeLike[];
+  testCases?: TransformerTestCaseRecord[];
   timeoutMs?: number;
 }): Promise<TransformerTestSuiteResult> {
-  const { targetNode, allNodes, allEdges, timeoutMs = 5000 } = params;
+  const { targetNode, allNodes, allEdges, testCases: providedCases, timeoutMs = 5000 } = params;
   const data = targetNode.data || {};
   const functionName = String(data.functionName || data.label || targetNode.id);
   const logicMode = String(data.logicMode || (data.code ? "code" : "natural_language"));
@@ -362,9 +377,12 @@ export async function executeTransformerTests(params: {
   const returnSchema = Array.isArray(data.returnSchema)
     ? (data.returnSchema as TransformerSchemaField[])
     : [];
-  const existingCases = Array.isArray(data.testCases)
-    ? (data.testCases as TransformerTestCaseRecord[])
-    : [];
+  const existingCases =
+    providedCases !== undefined
+      ? providedCases
+      : Array.isArray(data.testCases)
+        ? (data.testCases as TransformerTestCaseRecord[])
+        : [];
 
   if (logicMode === "natural_language" && !code.trim()) {
     return {

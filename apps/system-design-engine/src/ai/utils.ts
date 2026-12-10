@@ -7,6 +7,7 @@ import {
   DEFAULT_BETTER_AUTH_VERSION,
   endpointSchema,
   flattenAllPipelineSteps,
+  generateCanvasId,
   getEmailTemplateOutHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
@@ -19,6 +20,7 @@ import {
   type CanvasElements,
   type RawEdgeRecord,
   type RawNodeRecord,
+  type TransformerTestCase,
 } from "@workspace/canvas";
 import { buildGraph } from "../graph/engine/builder";
 import { resolveHandleLabel } from "../graph/engine/formatters";
@@ -383,6 +385,79 @@ export async function convexRemoveNode(
       }),
     { nodeId },
   );
+}
+
+export async function fetchTransformerTestCases(
+  convex: ConvexHttpClient,
+  projectId: string,
+  nodeId: string,
+): Promise<TransformerTestCase[]> {
+  return await convex.query(api.canvas.getTransformerTestCases, {
+    projectId: projectId as Id<"projects">,
+    nodeId,
+  });
+}
+
+export async function syncTransformerTestCases(
+  convex: ConvexHttpClient,
+  projectId: string,
+  nodeId: string,
+  testCases: Array<{
+    id?: string;
+    label: string;
+    inputs?: Record<string, unknown>;
+    expectedOutput?: unknown;
+    expectedPattern?: string;
+    lastOutput?: unknown;
+    lastError?: string;
+    lastRunAt?: string;
+  }>,
+  options?: { replace?: boolean },
+): Promise<TransformerTestCase[]> {
+  const normalized: TransformerTestCase[] = testCases.map((tc) => ({
+    id: tc.id?.trim() || generateCanvasId("tc"),
+    label: tc.label,
+    inputs: tc.inputs ?? {},
+    ...(tc.expectedOutput !== undefined ? { expectedOutput: tc.expectedOutput } : {}),
+    ...(tc.expectedPattern !== undefined ? { expectedPattern: tc.expectedPattern } : {}),
+    ...(tc.lastOutput !== undefined ? { lastOutput: tc.lastOutput } : {}),
+    ...(tc.lastError !== undefined ? { lastError: tc.lastError } : {}),
+    ...(tc.lastRunAt !== undefined ? { lastRunAt: tc.lastRunAt } : {}),
+  }));
+
+  if (options?.replace) {
+    const existing = await fetchTransformerTestCases(convex, projectId, nodeId);
+    const keepIds = new Set(normalized.map((tc) => tc.id));
+    for (const oldTc of existing) {
+      if (!keepIds.has(oldTc.id)) {
+        await runConvexMutation(
+          "removeTransformerTestCase",
+          () =>
+            convex.mutation(api.canvas.removeTransformerTestCase, {
+              projectId: projectId as Id<"projects">,
+              testCaseId: oldTc.id,
+            }),
+          { nodeId, testCaseId: oldTc.id },
+        );
+      }
+    }
+  }
+
+  for (const tc of normalized) {
+    await runConvexMutation(
+      "upsertTransformerTestCase",
+      () =>
+        convex.mutation(api.canvas.upsertTransformerTestCase, {
+          projectId: projectId as Id<"projects">,
+          nodeId,
+          testCaseId: tc.id,
+          data: tc,
+        }),
+      { nodeId, testCaseId: tc.id },
+    );
+  }
+
+  return normalized;
 }
 
 export async function convexUpsertEdge(
