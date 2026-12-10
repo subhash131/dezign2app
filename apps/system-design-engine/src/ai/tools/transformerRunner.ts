@@ -20,6 +20,8 @@ export interface TransformerTestCaseRecord {
   id: string;
   label: string;
   inputs: Record<string, unknown>;
+  expectedOutput?: unknown;
+  expectedPattern?: string;
   lastOutput?: unknown;
   lastError?: string;
   lastRunAt?: string;
@@ -88,20 +90,62 @@ function synthesizeDefaultInputs(
   return inputs;
 }
 
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== typeof b || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((v, i) => deepEqual(v, b[i]));
+  }
+  if (typeof a === "object") {
+    const aObj = a as Record<string, unknown>;
+    const bObj = b as Record<string, unknown>;
+    const aKeys = Object.keys(aObj).filter((k) => aObj[k] !== undefined);
+    const bKeys = Object.keys(bObj).filter((k) => bObj[k] !== undefined);
+    if (aKeys.length !== bKeys.length) return false;
+    return aKeys.every((k) => Object.prototype.hasOwnProperty.call(bObj, k) && deepEqual(aObj[k], bObj[k]));
+  }
+  return false;
+}
+
+function assertExpectedCaseOutcome(
+  output: unknown,
+  tc: TransformerTestCaseRecord,
+): string | undefined {
+  if (tc.expectedOutput !== undefined && !deepEqual(output, tc.expectedOutput)) {
+    return `Expected output ${JSON.stringify(tc.expectedOutput)}, got ${JSON.stringify(output)}.`;
+  }
+  if (tc.expectedPattern) {
+    let re: RegExp;
+    try {
+      re = new RegExp(tc.expectedPattern);
+    } catch (err) {
+      return `Invalid expectedPattern "${tc.expectedPattern}": ${err instanceof Error ? err.message : String(err)}`;
+    }
+    const serialized = typeof output === "string" ? output : JSON.stringify(output);
+    if (!re.test(serialized ?? "")) {
+      return `Output ${serialized} did not match expectedPattern /${tc.expectedPattern}/.`;
+    }
+  }
+  return undefined;
+}
+
 function validateOutputAgainstReturnSchema(
   output: unknown,
   returnSchema: readonly TransformerSchemaField[],
 ): string | undefined {
-  if (!returnSchema || returnSchema.length === 0) return undefined;
   if (output === undefined) {
-    return "Transformer returned undefined (expected returnSchema output).";
+    return "Transformer returned undefined (return value must always be an object).";
   }
   if (typeof output !== "object" || output === null || Array.isArray(output)) {
-    if (returnSchema.length === 1) {
-      return undefined;
-    }
-    return `Expected an object matching returnSchema (${returnSchema.map((f) => f.name).join(", ")}), got ${output === null ? "null" : typeof output}.`;
+    const schemaNames =
+      returnSchema && returnSchema.length > 0
+        ? ` matching returnSchema (${returnSchema.map((f) => f.name).join(", ")})`
+        : "";
+    return `Expected a plain object${schemaNames}, got ${output === null ? "null" : Array.isArray(output) ? "array" : typeof output}. Return value must always be an object.`;
   }
+
+  if (!returnSchema || returnSchema.length === 0) return undefined;
 
   const record = output as Record<string, unknown>;
   for (const field of returnSchema) {
@@ -225,6 +269,20 @@ async function compileTransformerCallable(
       unresolvedPackages: [],
       compileError:
         "Raw `import` statements are not allowed inside transformer `code`; use `packageImports` instead.",
+    };
+  }
+  if (/\brequire\s*\(/.test(code)) {
+    return {
+      unresolvedPackages: [],
+      compileError:
+        "Raw `require(...)` calls are not allowed inside transformer `code`; configure external packages via `packageImports` and `customDependencies` instead.",
+    };
+  }
+  if (/^\s*export\s+(?:async\s+)?(?:function|interface|type)\b/m.test(code)) {
+    return {
+      unresolvedPackages: [],
+      compileError:
+        "Do not declare `export function`, `export interface`, or `export type` inside transformer `code`; they are auto-generated from `functionName`, `inputSchema`, and `returnSchema`.",
     };
   }
 
@@ -401,7 +459,9 @@ export async function executeTransformerTests(params: {
         setTimeout(() => reject(new Error(`Timeout after ${timeoutMs / 1000}s`)), timeoutMs),
       );
       output = await Promise.race([compiled.fn(runInputs), timeoutPromise]);
-      error = validateOutputAgainstReturnSchema(output, returnSchema);
+      error =
+        validateOutputAgainstReturnSchema(output, returnSchema) ??
+        assertExpectedCaseOutcome(output, tc);
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     }

@@ -4904,5 +4904,114 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(failRes.ok).toBe(false);
     expect(failRes.allPassed).toBe(false);
     expect(failRes.failed).toBe(1);
+
+    // 4. expectedOutput & expectedPattern assertions catch semantic requirement mismatches
+    await upsertTransformerTool.invoke(
+      {
+        nodeId: uuidId,
+        functionName: "generatePrefixedUuid",
+        inputSchema: [{ name: "prefix", type: "string", required: true }],
+        returnSchema: [{ name: "id", type: "string", required: true }],
+        packageImports: [{ packageName: "node:crypto", namedImports: ["randomUUID"] }],
+        logicMode: "code",
+        code: "const { formatted } = await formatPrefix({ prefix }); return { id: `${formatted}_${randomUUID()}` };",
+        isAsync: true,
+        testCases: [
+          {
+            label: "matches prefixed UUID v4 format",
+            inputs: { prefix: "ord" },
+            expectedPattern: "ORD_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+          },
+        ],
+      },
+      RUN_CONFIG,
+    );
+    const patternPassRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: uuidId }, RUN_CONFIG),
+    );
+    expect(patternPassRes.ok).toBe(true);
+    expect(patternPassRes.allPassed).toBe(true);
+
+    // Mismatched expectedOutput fails verification
+    await upsertTransformerTool.invoke(
+      {
+        nodeId: helperId,
+        functionName: "formatPrefix",
+        inputSchema: [{ name: "prefix", type: "string", required: true }],
+        returnSchema: [{ name: "formatted", type: "string", required: true }],
+        logicMode: "code",
+        code: "return { formatted: String(prefix).trim().toLowerCase() };",
+        testCases: [
+          {
+            label: "must uppercase prefix",
+            inputs: { prefix: "usr" },
+            expectedOutput: { formatted: "USR" },
+          },
+        ],
+      },
+      RUN_CONFIG,
+    );
+    const expectedFailRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: helperId }, RUN_CONFIG),
+    );
+    expect(expectedFailRes.ok).toBe(false);
+    expect(expectedFailRes.allPassed).toBe(false);
+    expect(expectedFailRes.failed).toBe(1);
+
+    // 5. Rejects require(...) and export declarations inside transformer code
+    await upsertTransformerTool.invoke(
+      {
+        nodeId: helperId,
+        functionName: "formatPrefix",
+        inputSchema: [{ name: "prefix", type: "string", required: true }],
+        returnSchema: [{ name: "formatted", type: "string", required: true }],
+        logicMode: "code",
+        code: "const { v4 } = require('uuid'); return { formatted: v4() };",
+      },
+      RUN_CONFIG,
+    );
+    const requireFailRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: helperId }, RUN_CONFIG),
+    );
+    expect(requireFailRes.ok).toBe(false);
+    expect(String((requireFailRes.results as Array<{ error?: string }>)[0]?.error)).toContain("require(...)");
+
+    await upsertTransformerTool.invoke(
+      {
+        nodeId: helperId,
+        functionName: "formatPrefix",
+        inputSchema: [{ name: "prefix", type: "string", required: true }],
+        returnSchema: [{ name: "formatted", type: "string", required: true }],
+        logicMode: "code",
+        code: "export function formatPrefix({ prefix }) { return { formatted: prefix }; }",
+      },
+      RUN_CONFIG,
+    );
+    const exportFailRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: helperId }, RUN_CONFIG),
+    );
+    expect(exportFailRes.ok).toBe(false);
+    expect(String((exportFailRes.results as Array<{ error?: string }>)[0]?.error)).toContain("export function");
+
+    // 6. Enforces that return value is ALWAYS a plain object (even for single-field or empty returnSchema)
+    await upsertTransformerTool.invoke(
+      {
+        nodeId: helperId,
+        functionName: "formatPrefix",
+        inputSchema: [{ name: "prefix", type: "string", required: true }],
+        returnSchema: [{ name: "formatted", type: "string", required: true }],
+        logicMode: "code",
+        code: "return String(prefix).toUpperCase();",
+        testCases: [{ label: "must return object", inputs: { prefix: "usr" } }],
+      },
+      RUN_CONFIG,
+    );
+    const nonObjectFailRes = parseToolResult(
+      await runTransformerTestsTool.invoke({ nodeId: helperId }, RUN_CONFIG),
+    );
+    expect(nonObjectFailRes.ok).toBe(false);
+    expect(String((nonObjectFailRes.results as Array<{ error?: string }>)[0]?.error)).toContain(
+      "Return value must always be an object",
+    );
   });
 });

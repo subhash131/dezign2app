@@ -948,7 +948,12 @@ export const upsertTransformerTool = tool(
         .optional(),
       logicMode: z.enum(["natural_language", "code"]).optional(),
       prompt: z.string().optional(),
-      code: z.string().optional(),
+      code: z
+        .string()
+        .optional()
+        .describe(
+          "Inner TypeScript function body ONLY (imports, Input/Output interfaces, and `export function` wrapper are auto-generated from `packageImports`, `inputSchema`, and `returnSchema`). Never include `import`, `require()`, `export interface`, `export function`, or `const input = {}`; reference `inputSchema` fields directly as destructured parameters and ALWAYS return a plain object matching `returnSchema`.",
+        ),
       isAsync: z.boolean().optional(),
       customDependencies: z
         .array(nodeDependencyItemInputSchema)
@@ -964,10 +969,18 @@ export const upsertTransformerTool = tool(
             id: z.string().optional(),
             label: z.string(),
             inputs: z.record(z.unknown()).optional().default({}),
+            expectedOutput: z
+              .unknown()
+              .optional()
+              .describe("Optional exact expected output value/object to assert against."),
+            expectedPattern: z
+              .string()
+              .optional()
+              .describe("Optional regex pattern string to assert against the serialized/string output (e.g. UUID v4 format)."),
           }),
         )
         .optional()
-        .describe("Test cases for the transformer Testing tab (e.g. [{ label: 'valid input', inputs: { prefix: 'usr' } }])."),
+        .describe("Test cases for the transformer Testing tab (e.g. [{ label: 'valid input', inputs: { prefix: 'usr' }, expectedPattern: '^USR_' }])."),
       attachToTargetNodeId: z.string().optional(),
       attachToTargetHandle: z.string().optional(),
     }),

@@ -118,6 +118,8 @@ export function buildTransformerData(input: {
     id?: string;
     label: string;
     inputs?: Record<string, unknown>;
+    expectedOutput?: unknown;
+    expectedPattern?: string;
     lastOutput?: unknown;
     lastError?: string;
     lastRunAt?: string;
@@ -223,6 +225,8 @@ export function buildTransformerData(input: {
             id: tc.id || generateCanvasId("tc"),
             label: tc.label || "Test case",
             inputs: tc.inputs ?? {},
+            ...(tc.expectedOutput !== undefined ? { expectedOutput: tc.expectedOutput } : {}),
+            ...(tc.expectedPattern ? { expectedPattern: tc.expectedPattern } : {}),
             ...(tc.lastOutput !== undefined ? { lastOutput: tc.lastOutput } : {}),
             ...(tc.lastError !== undefined ? { lastError: tc.lastError } : {}),
             ...(tc.lastRunAt !== undefined ? { lastRunAt: tc.lastRunAt } : {}),

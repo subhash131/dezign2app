@@ -319,6 +319,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
           targetHandle: e.targetHandle,
         }));
 
+        const transformerRunSummaries: string[] = [];
         for (const trNode of transformerNodes) {
           const testResult = await executeTransformerTests({
             targetNode: {
@@ -333,6 +334,11 @@ export function createVerifyNode(llm: SupportedChatModel) {
             await convexPatchNodeData(convex, state.projectId, trNode.nodeId, {
               testCases: testResult.updatedTestCases,
             });
+            for (const r of testResult.results) {
+              transformerRunSummaries.push(
+                `- Transformer \`${testResult.functionName}\` (${trNode.nodeId}) test "${r.label}" inputs=${JSON.stringify(r.inputs)} -> ${r.passed ? `PASSED output=${JSON.stringify(r.output)}` : `FAILED error=${r.error}`}`,
+              );
+            }
           }
           if (!testResult.allPassed) {
             for (const f of testResult.results.filter((r) => !r.passed)) {
@@ -341,6 +347,9 @@ export function createVerifyNode(llm: SupportedChatModel) {
               );
             }
           }
+        }
+        if (transformerRunSummaries.length > 0) {
+          currentCanvasState = `${currentCanvasState}\n\n### TRANSFORMER TEST EXECUTION RESULTS\n${transformerRunSummaries.join("\n")}`;
         }
       }
 

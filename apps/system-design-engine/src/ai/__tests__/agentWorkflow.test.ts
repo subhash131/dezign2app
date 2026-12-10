@@ -4991,4 +4991,42 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       expect(fullySpecified.kind).toBe("transformer");
     }
   });
+
+  it("routes directCanvasEdit transformer turns to verifyAgent on first completion", () => {
+    expect(
+      shouldContinue(
+        makeTestState({
+          planMode: false,
+          directCanvasEdit: true,
+          messages: [
+            new HumanMessage("add a transformer to generate a uuid"),
+            new ToolMessage({
+              content: JSON.stringify({ ok: true, nodeId: "tr_1" }),
+              tool_call_id: "tc_tr_1",
+              name: "upsert_transformer",
+            }),
+            new AIMessage("Created transformer."),
+          ],
+        }),
+      ),
+    ).toBe("verifyAgent");
+
+    expect(
+      shouldContinue(
+        makeTestState({
+          planMode: false,
+          directCanvasEdit: true,
+          messages: [
+            new HumanMessage("add a service"),
+            new ToolMessage({
+              content: JSON.stringify({ ok: true, nodeId: "svc_1" }),
+              tool_call_id: "tc_svc_1",
+              name: "upsert_service",
+            }),
+            new AIMessage("Created service."),
+          ],
+        }),
+      ),
+    ).toBe("__end__");
+  });
 });
