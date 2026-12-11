@@ -352,7 +352,7 @@ export function countServerActive(cfg: SocketIoStepConfig): number {
 
 export function countClientActive(cfg: SocketIoStepConfig): number {
   const c = cfg.client;
-  if (!c) return 0;
+  if (!c || c.enabled === false) return 0;
   let count = 0;
   if (c.urlOverride) count++;
   if (c.autoConnect === false) count++;

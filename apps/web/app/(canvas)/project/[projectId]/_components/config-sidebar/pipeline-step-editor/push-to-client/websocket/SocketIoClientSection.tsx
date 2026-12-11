@@ -47,25 +47,47 @@ export const SocketIoClientSection: React.FC<SocketIoClientSectionProps> = ({
     useState<(typeof CLIENT_LISTENER_MODES)[number]>("on");
   const [listenerEvent, setListenerEvent] = useState("");
 
+  const [open, setOpen] = useState(false);
   const client = config.client || {};
-  const activeCount = countClientActive(config);
+
+  const hasClientFields = (c: NonNullable<SocketIoStepConfig["client"]>) =>
+    Boolean(
+      c.urlOverride ||
+        c.autoConnect === false ||
+        (c.lifecycleAction && c.lifecycleAction !== "auto") ||
+        (c.authBindings && Object.keys(c.authBindings).length > 0) ||
+        (c.queryBindings && Object.keys(c.queryBindings).length > 0) ||
+        (c.listeners && c.listeners.length > 0) ||
+        (c.events && c.events.length > 0) ||
+        (c.managerEvents && c.managerEvents.length > 0) ||
+        (c.exposedProps && c.exposedProps.length > 0) ||
+        c.flags?.volatile ||
+        c.flags?.compress === false ||
+        c.flags?.timeoutMs !== undefined,
+    );
+
+  const isEnabled = client.enabled !== undefined ? client.enabled : hasClientFields(client);
+  const activeCount = isEnabled ? countClientActive(config) : 0;
+
+  const handleToggleEnabled = (checked: boolean) => {
+    if (checked) {
+      onUpdateConfig({ client: { ...client, enabled: true } });
+      setOpen(true);
+    } else {
+      onUpdateConfig({
+        client: hasClientFields(client) ? { ...client, enabled: false } : undefined,
+      });
+      setOpen(false);
+    }
+  };
 
   const patchClient = (patch: Partial<NonNullable<SocketIoStepConfig["client"]>>) => {
     const next = { ...client, ...patch };
-    const hasAny =
-      next.urlOverride ||
-      next.autoConnect === false ||
-      (next.lifecycleAction && next.lifecycleAction !== "auto") ||
-      (next.authBindings && Object.keys(next.authBindings).length > 0) ||
-      (next.queryBindings && Object.keys(next.queryBindings).length > 0) ||
-      (next.listeners && next.listeners.length > 0) ||
-      (next.events && next.events.length > 0) ||
-      (next.managerEvents && next.managerEvents.length > 0) ||
-      (next.exposedProps && next.exposedProps.length > 0) ||
-      next.flags?.volatile ||
-      next.flags?.compress === false ||
-      next.flags?.timeoutMs !== undefined;
-    onUpdateConfig({ client: hasAny ? next : undefined });
+    if (!hasClientFields(next) && next.enabled === undefined) {
+      onUpdateConfig({ client: undefined });
+      return;
+    }
+    onUpdateConfig({ client: next });
   };
 
   const toggleChip = <T extends string>(list: T[] | undefined, item: T): T[] | undefined => {
@@ -117,6 +139,30 @@ export const SocketIoClientSection: React.FC<SocketIoClientSectionProps> = ({
       subtitle="io(url, { auth, query, autoConnect }), connect/disconnect, Manager events"
       icon={<Globe className="w-3.5 h-3.5 text-sky-400" />}
       activeCount={activeCount}
+      open={open}
+      onOpenChange={setOpen}
+      disabled={!isEnabled}
+      infoTitle="When to use Client (socket & socket.io Manager)"
+      infoContent={
+        <>
+          <div>
+            <strong>Optional for normal pushes:</strong> Leave this off when the backend pushes events to the target page using default connection settings.
+          </div>
+          <div>
+            <strong>Handshake &amp; connection options:</strong> Enable to override the client URL, pass <code>auth</code> / <code>query</code> options in <code>io(url, options)</code>, disable <code>autoConnect</code>, or control connect/disconnect lifecycle.
+          </div>
+          <div>
+            <strong>Client listeners &amp; reconnect hooks:</strong> Enable to register client <code>socket.on</code> listeners, Manager reconnect events (<code>socket.io.on</code>), or expose client properties like <code>socket.id</code> / <code>socket.connected</code>.
+          </div>
+        </>
+      }
+      headerRight={
+        <Switch
+          checked={isEnabled}
+          onCheckedChange={handleToggleEnabled}
+          aria-label="Enable Client (socket & socket.io Manager)"
+        />
+      }
     >
       {/* Connection options: io(url, options) */}
       <div className="flex flex-col gap-2">

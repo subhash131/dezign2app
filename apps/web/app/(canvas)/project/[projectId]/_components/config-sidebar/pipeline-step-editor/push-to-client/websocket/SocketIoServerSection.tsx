@@ -1,15 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
-import { Info, Plus, Server, Trash2 } from "lucide-react";
+import { Plus, Server, Trash2 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@workspace/ui/components/popover";
 import {
   Select,
   SelectContent,
@@ -138,33 +133,19 @@ export const SocketIoServerSection: React.FC<SocketIoServerSectionProps> = ({
       open={open}
       onOpenChange={setOpen}
       disabled={!isEnabled}
-      titleAccessory={
-        <Popover>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              aria-label="Explain Server (io) & Socket Hooks"
-              title="When to use Server (io) & Socket Hooks"
-              className="inline-flex items-center justify-center rounded-full text-muted-foreground/70 hover:text-foreground transition-colors cursor-pointer nodrag"
-            >
-              <Info className="w-3 h-3" />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent side="right" align="start" className="w-72 p-3 gap-2 text-xs">
-            <div className="font-semibold text-foreground text-[11px]">
-              When to use Server (io) &amp; Socket Hooks
-            </div>
-            <div>
-              <strong>Optional for normal emits:</strong> Leave this off when you only need to push events (<code>emit</code>, <code>to(room)</code>, <code>emitWithAck</code>) — default server settings work automatically.
-            </div>
-            <div>
-              <strong>Server setup &amp; scaling:</strong> Enable to configure a <strong>Redis/custom adapter</strong> for multi-instance broadcasts, custom mount <code>path</code>, <code>CORS</code>, ping intervals, or <strong>Connection State Recovery</strong>.
-            </div>
-            <div>
-              <strong>Middleware &amp; socket hooks:</strong> Enable to attach <code>io.use</code> / <code>socket.use</code> middleware, listen for inbound/built-in socket events (<code>connection</code>, <code>disconnect</code>), or expose <code>socket.*</code> properties.
-            </div>
-          </PopoverContent>
-        </Popover>
+      infoTitle="When to use Server (io) & Socket Hooks"
+      infoContent={
+        <>
+          <div>
+            <strong>Optional for normal emits:</strong> Leave this off when you only need to push events (<code>emit</code>, <code>to(room)</code>, <code>emitWithAck</code>) — default server settings work automatically.
+          </div>
+          <div>
+            <strong>Server setup &amp; scaling:</strong> Enable to configure a <strong>Redis/custom adapter</strong> for multi-instance broadcasts, custom mount <code>path</code>, <code>CORS</code>, ping intervals, or <strong>Connection State Recovery</strong>.
+          </div>
+          <div>
+            <strong>Middleware &amp; socket hooks:</strong> Enable to attach <code>io.use</code> / <code>socket.use</code> middleware, listen for inbound/built-in socket events (<code>connection</code>, <code>disconnect</code>), or expose <code>socket.*</code> properties.
+          </div>
+        </>
       }
       headerRight={
         <Switch

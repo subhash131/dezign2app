@@ -1,7 +1,12 @@
 "use client";
 
 import React, { useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Info } from "lucide-react";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@workspace/ui/components/popover";
 import { cn } from "@workspace/ui/lib/utils";
 
 export interface SocketIoCollapsibleGroupProps {
@@ -13,6 +18,8 @@ export interface SocketIoCollapsibleGroupProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
+  infoTitle?: string;
+  infoContent?: React.ReactNode;
   titleAccessory?: React.ReactNode;
   headerRight?: React.ReactNode;
   children: React.ReactNode;
@@ -27,6 +34,8 @@ export const SocketIoCollapsibleGroup: React.FC<SocketIoCollapsibleGroupProps> =
   open: controlledOpen,
   onOpenChange,
   disabled = false,
+  infoTitle,
+  infoContent,
   titleAccessory,
   headerRight,
   children,
@@ -84,6 +93,26 @@ export const SocketIoCollapsibleGroup: React.FC<SocketIoCollapsibleGroupProps> =
             </span>
           )}
         </button>
+        {infoContent && (
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                aria-label={`Explain ${title}`}
+                title={infoTitle || `When to use ${title}`}
+                className="inline-flex items-center justify-center rounded-full text-muted-foreground/70 hover:text-foreground transition-colors cursor-pointer nodrag shrink-0"
+              >
+                <Info className="w-3 h-3" />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent side="right" align="start" className="w-72 p-3 gap-2 text-xs">
+              {infoTitle && (
+                <div className="font-semibold text-foreground text-[11px]">{infoTitle}</div>
+              )}
+              {infoContent}
+            </PopoverContent>
+          </Popover>
+        )}
         {titleAccessory && <span className="shrink-0 flex items-center">{titleAccessory}</span>}
         {headerRight && <div className="flex items-center gap-1.5 shrink-0">{headerRight}</div>}
       </div>

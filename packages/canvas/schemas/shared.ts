@@ -782,6 +782,7 @@ export const socketIoStepConfigSchema = z.object({
   /** Client (`socket` & `socket.io` Manager) options for the target WebPage */
   client: z
     .object({
+      enabled: z.boolean().optional(),
       urlOverride: z.string().optional(),
       autoConnect: z.boolean().optional(),
       lifecycleAction: z
