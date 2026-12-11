@@ -75,12 +75,6 @@ interface SectionDescriptor {
   emptyText: string;
   addTitle: string;
   rowKindLabel: "emitter" | "consumer";
-  headerBgClass: string;
-  headerTextClass: string;
-  countBadgeClass: string;
-  pillClass: string;
-  inHandleClass: string;
-  outHandleClass: string;
   inHandleTitle: (name: string) => string;
   outHandleTitle: (name: string) => string;
 }
@@ -145,12 +139,6 @@ export const WebSocketNode = React.memo(
           "No server emitters. Click + to define outbound server events.",
         addTitle: "Add Server Emitter Event",
         rowKindLabel: "emitter",
-        headerBgClass: "bg-secondary/40",
-        headerTextClass: "text-muted-foreground",
-        countBadgeClass: "bg-cyan-500/15 text-cyan-500",
-        pillClass: "bg-cyan-500/15 text-cyan-500 border-cyan-500/30",
-        inHandleClass: "!bg-cyan-500",
-        outHandleClass: "!bg-emerald-500",
         inHandleTitle: (name) =>
           `Connect endpoint/event to emit "${name || "event"}" from server`,
         outHandleTitle: (name) =>
@@ -168,12 +156,6 @@ export const WebSocketNode = React.memo(
           "No server consumers. Click + to define inbound server listeners.",
         addTitle: "Add Server Consumer (Listener)",
         rowKindLabel: "consumer",
-        headerBgClass: "bg-secondary/40",
-        headerTextClass: "text-muted-foreground",
-        countBadgeClass: "bg-violet-500/15 text-violet-400",
-        pillClass: "bg-violet-500/15 text-violet-400 border-violet-500/30",
-        inHandleClass: "!bg-violet-500",
-        outHandleClass: "!bg-violet-500",
         inHandleTitle: (name) =>
           `Map client emitter to server listener "${name || "event"}"`,
         outHandleTitle: (name) =>
@@ -194,12 +176,6 @@ export const WebSocketNode = React.memo(
           "No client emitters. Click + to define client-to-server emits.",
         addTitle: "Add Client Emitter Event",
         rowKindLabel: "emitter",
-        headerBgClass: "bg-sky-500/5",
-        headerTextClass: "text-sky-600 dark:text-sky-400",
-        countBadgeClass: "bg-sky-500/20 text-sky-400",
-        pillClass: "bg-sky-500/15 text-sky-400 border-sky-500/30",
-        inHandleClass: "!bg-sky-500",
-        outHandleClass: "!bg-sky-500",
         inHandleTitle: (name) =>
           `Connect WebPage action or Service to client emit "${name || "event"}"`,
         outHandleTitle: (name) =>
@@ -217,12 +193,6 @@ export const WebSocketNode = React.memo(
           "No client consumers. Click + to define client-side listeners.",
         addTitle: "Add Client Consumer (Listener)",
         rowKindLabel: "consumer",
-        headerBgClass: "bg-teal-500/5",
-        headerTextClass: "text-teal-600 dark:text-teal-400",
-        countBadgeClass: "bg-teal-500/20 text-teal-400",
-        pillClass: "bg-teal-500/15 text-teal-400 border-teal-500/30",
-        inHandleClass: "!bg-teal-500",
-        outHandleClass: "!bg-teal-500",
         inHandleTitle: (name) =>
           `Map server emitter to client consumer "${name || "event"}"`,
         outHandleTitle: (name) =>
@@ -340,21 +310,12 @@ export const WebSocketNode = React.memo(
       return (
         <div key={desc.sectionId} className="flex flex-col">
           <div
-            className={cn(
-              "px-3 py-1 border-b text-[10px] font-bold uppercase tracking-wider flex justify-between items-center group/ws-hdr",
-              desc.headerBgClass,
-              desc.headerTextClass,
-            )}
+            className="px-3 py-1 border-b text-[10px] font-bold uppercase tracking-wider flex justify-between items-center group/ws-hdr bg-secondary/40 text-muted-foreground"
           >
             <div className="flex items-center gap-1.5">
               <span>{desc.title}</span>
               {items.length > 0 && (
-                <span
-                  className={cn(
-                    "text-[9px] px-1 rounded-full font-mono",
-                    desc.countBadgeClass,
-                  )}
-                >
+                <span className="text-[9px] px-1 rounded-full font-mono bg-secondary text-muted-foreground">
                   {items.length}
                 </span>
               )}
@@ -395,7 +356,6 @@ export const WebSocketNode = React.memo(
                         CANVAS_ROW_HANDLE_CLASS,
                         CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
                         "!border-2 !border-background",
-                        desc.inHandleClass,
                       )}
                       style={{ top: "50%" }}
                       title={desc.inHandleTitle(item.name || "")}
@@ -470,19 +430,14 @@ export const WebSocketNode = React.memo(
                             })
                           }
                         >
-                          <span
-                            className={cn(
-                              "text-[8px] font-bold px-1 py-0.2 rounded border font-mono uppercase shrink-0",
-                              desc.pillClass,
-                            )}
-                          >
+                          <span className="text-[8px] font-bold px-1 py-0.2 rounded border font-mono uppercase shrink-0 bg-secondary/60 text-muted-foreground border-border">
                             {badgeText}
                           </span>
                           <span className="font-mono text-xs truncate font-medium">
                             {item.name || "message"}
                           </span>
                           {item.rooms && item.rooms.length > 0 && (
-                            <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-sky-500/15 text-sky-400 truncate max-w-[72px]">
+                            <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-secondary text-muted-foreground truncate max-w-[72px]">
                               @{item.rooms[0]}
                             </span>
                           )}
@@ -527,7 +482,6 @@ export const WebSocketNode = React.memo(
                         CANVAS_ROW_HANDLE_CLASS,
                         CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
                         "!border-2 !border-background",
-                        desc.outHandleClass,
                       )}
                       style={{ top: "50%" }}
                       title={desc.outHandleTitle(item.name || "")}
@@ -556,7 +510,7 @@ export const WebSocketNode = React.memo(
           className={cn(
             CANVAS_HANDLE_CLASS,
             CANVAS_HANDLE_LEFT_OFFSET_CLASS,
-            "!bg-cyan-500 rounded-full border-2 border-background",
+            "rounded-full border-2 border-background",
           )}
           style={{ top: "20px" }}
           title="Connect endpoint for node-level WebSocket operations (socketsJoin, fetchSockets, disconnectSockets)"
@@ -603,13 +557,13 @@ export const WebSocketNode = React.memo(
 
         {/* Host / Mount Strip */}
         <div
-          className="px-3 py-1.5 bg-cyan-500/5 border-b border-border/50 flex items-center justify-between gap-2 text-[10px] cursor-pointer hover:bg-cyan-500/10 transition-colors"
+          className="px-3 py-1.5 bg-secondary/20 border-b border-border/50 flex items-center justify-between gap-2 text-[10px] cursor-pointer hover:bg-secondary/40 transition-colors"
           onClick={() =>
             setActiveConfigItem({ type: "websocket", id, nodeId: id })
           }
         >
           <span className="flex items-center gap-1 text-muted-foreground truncate">
-            <Server size={10} className="text-cyan-500 shrink-0" />
+            <Server size={10} className="text-muted-foreground shrink-0" />
             {attachMode === "standalone" ? (
               <span>
                 Standalone{" "}
@@ -630,7 +584,7 @@ export const WebSocketNode = React.memo(
               </span>
             )}
           </span>
-          <span className="font-mono text-[9.5px] text-cyan-600 dark:text-cyan-400 shrink-0">
+          <span className="font-mono text-[9.5px] text-muted-foreground shrink-0">
             {mountPath}
           </span>
         </div>
@@ -646,24 +600,24 @@ export const WebSocketNode = React.memo(
         </div>
 
         {/* Group 1: socket.io (Server Emitters + Server Consumers) */}
-        <div className="px-3 py-1 bg-cyan-500/10 border-b border-cyan-500/20 flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
-            <Server size={10} className="shrink-0" />
+        <div className="px-3 py-1 bg-secondary/60 border-b flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-foreground">
+            <Server size={10} className="shrink-0 text-muted-foreground" />
             {engine === "socket.io" ? "socket.io (Server)" : "WS Server"}
           </span>
-          <span className="text-[9px] font-mono text-cyan-600/80 dark:text-cyan-400/80">
+          <span className="text-[9px] font-mono text-muted-foreground">
             {emitters.length}E · {listeners.length}C
           </span>
         </div>
         {serverSections.map(renderSection)}
 
         {/* Group 2: socket.io-client (Client Emitters + Client Consumers) */}
-        <div className="px-3 py-1 bg-sky-500/10 border-b border-sky-500/20 flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
-            <Globe size={10} className="shrink-0" />
+        <div className="px-3 py-1 bg-secondary/60 border-b flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-foreground">
+            <Globe size={10} className="shrink-0 text-muted-foreground" />
             {engine === "socket.io" ? "socket.io-client" : "WS Client"}
           </span>
-          <span className="text-[9px] font-mono text-sky-600/80 dark:text-sky-400/80">
+          <span className="text-[9px] font-mono text-muted-foreground">
             {clientEmitters.length}E · {clientListeners.length}C
           </span>
         </div>
@@ -672,7 +626,7 @@ export const WebSocketNode = React.memo(
         {/* Collapsible Quick Client Config */}
         <div className="flex flex-col nodrag border-b">
           <div
-            className="px-3 py-1.5 flex items-center justify-between text-[10px] font-bold text-sky-600 dark:text-sky-400 uppercase tracking-wider cursor-pointer hover:bg-secondary/40 transition-colors"
+            className="px-3 py-1.5 flex items-center justify-between text-[10px] font-bold text-muted-foreground uppercase tracking-wider cursor-pointer hover:bg-secondary/40 transition-colors"
             onClick={() => setShowClientConfig(!showClientConfig)}
           >
             <span>
@@ -687,7 +641,7 @@ export const WebSocketNode = React.memo(
             )}
           </div>
           {showClientConfig && (
-            <div className="px-3 py-2 flex flex-col gap-1.5 border-t bg-sky-500/5 text-[10.5px]">
+            <div className="px-3 py-2 flex flex-col gap-1.5 border-t bg-secondary/5 text-[10.5px]">
               <div className="flex items-center justify-between text-muted-foreground">
                 <span>autoConnect</span>
                 <span className="font-mono text-foreground">
@@ -712,7 +666,7 @@ export const WebSocketNode = React.memo(
                     sectionId: "client",
                   })
                 }
-                className="mt-0.5 text-left text-[10px] font-medium text-sky-500 hover:underline cursor-pointer"
+                className="mt-0.5 text-left text-[10px] font-medium text-muted-foreground hover:text-foreground hover:underline cursor-pointer"
               >
                 Open {engine === "socket.io" ? "Socket.IO" : "WS"} Client Settings →
               </button>
@@ -752,11 +706,11 @@ export const WebSocketNode = React.memo(
                         ? {}
                         : serverConfig.path
                           ? {
-                              serverConfig: {
-                                ...serverConfig,
-                                path: undefined,
-                              },
-                            }
+                            serverConfig: {
+                              ...serverConfig,
+                              path: undefined,
+                            },
+                          }
                           : {}),
                     });
                   }}
