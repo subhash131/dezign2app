@@ -2,6 +2,7 @@ import {
   Endpoint,
   BackendNode,
   AnyMessagingResource,
+  ServiceWebSocketListener,
 } from "@workspace/canvas/types";
 import { parseSchemaJson } from "@/lib/compiler/utils";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -221,8 +222,64 @@ export function getEndpointSources(
   endpoint?: Endpoint,
   consumedEvent?: AnyMessagingResource,
   allNodes: BackendNode[] = [],
+  webSocketListener?: ServiceWebSocketListener,
 ): AvailableSource[] {
   const sources: AvailableSource[] = [];
+
+  if (webSocketListener) {
+    const wsPayloadPaths: AvailablePath[] = [];
+    if (webSocketListener.payloadSchema) {
+      if (
+        Array.isArray(webSocketListener.payloadSchema.fields) &&
+        webSocketListener.payloadSchema.fields.length > 0
+      ) {
+        webSocketListener.payloadSchema.fields.forEach((f) => {
+          if (f.name) {
+            wsPayloadPaths.push({
+              path: f.name,
+              type: f.type,
+              description: f.description,
+            });
+          }
+        });
+      }
+      if (webSocketListener.payloadSchema.rawJson) {
+        const parsed = parseSchemaJson(webSocketListener.payloadSchema.rawJson);
+        if (parsed && typeof parsed === "object") {
+          const jsonPaths = extractPathsFromObject(parsed);
+          jsonPaths.forEach((jp) => {
+            if (!wsPayloadPaths.some((bp) => bp.path === jp.path)) {
+              wsPayloadPaths.push(jp);
+            }
+          });
+        }
+      }
+    }
+    sources.push({
+      id: "ws_payload",
+      label: "Received Event Payload (payload)",
+      kind: "req_body",
+      rootVariableName: "payload",
+      paths: wsPayloadPaths,
+    });
+
+    sources.push({
+      id: "ws_socket",
+      label: "WebSocket Event Context (eventMeta)",
+      kind: "event_headers",
+      rootVariableName: "eventMeta",
+      paths: [
+        { path: "eventName", type: "string", description: "Received WebSocket event name" },
+        { path: "room", type: "string", description: "Room / channel where the event arrived" },
+        { path: "namespace", type: "string", description: "Socket.IO namespace (e.g. /)" },
+        { path: "socketId", type: "string", description: "Connected WebSocket client socket ID" },
+        { path: "timestamp", type: "string", description: "ISO timestamp from emitted frame" },
+        { path: "sourceUrl", type: "string", description: "Upstream WebSocket server URL" },
+      ],
+    });
+
+    return sources;
+  }
 
   if (consumedEvent) {
     // 1. Event Payload

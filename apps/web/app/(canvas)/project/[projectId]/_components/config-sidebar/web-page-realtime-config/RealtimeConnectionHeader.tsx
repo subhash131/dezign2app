@@ -114,7 +114,7 @@ export const RealtimeConnectionHeader: React.FC<RealtimeConnectionHeaderProps> =
             <span>Unlinked / Misconfigured Stream</span>
           </div>
           <p className="text-[11px] text-destructive/90 leading-relaxed">
-            No backend service endpoint or event listener is currently pushing to this stream. To deliver real-time data to this page, add a <strong className="text-foreground font-semibold">Push to Client</strong> step inside a Service pipeline targeting this WebPage.
+            No backend service endpoint or event listener is currently pushing to this stream. To deliver real-time data to this WebPage, add a <strong className="text-foreground font-semibold">Push to Client</strong> step inside a Service pipeline targeting this WebPage.
           </p>
         </div>
       )}

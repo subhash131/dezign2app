@@ -21,6 +21,15 @@ export interface SmartPathInputProps {
   rootVariableName?: string;
 }
 
+function getPathMatchRank(path: AvailablePath, query: string): number {
+  const pathLower = path.path.toLowerCase();
+  if (pathLower === query) return 0;
+  if (pathLower.startsWith(query)) return 1;
+  if (pathLower.includes(query)) return 2;
+  if (path.type && path.type.toLowerCase().includes(query)) return 3;
+  return 4;
+}
+
 export const SmartPathInput: React.FC<SmartPathInputProps> = ({
   value,
   onChange,
@@ -41,47 +50,76 @@ export const SmartPathInput: React.FC<SmartPathInputProps> = ({
     placeholder ||
     (rootVariableName ? `(whole ${rootVariableName})` : "path.to.field");
 
-  const items = useMemo(() => {
-    const set = new Set<string>();
-    suggestedPaths.forEach((p) => {
-      if (p.path) set.add(p.path);
-    });
-    if (rootVariableName) {
-      set.add(`(whole ${rootVariableName})`);
-    }
-    if (value && value.trim()) {
-      set.add(value.trim());
-    }
-    if (inputValue && inputValue.trim()) {
-      set.add(inputValue.trim());
-    }
-    return Array.from(set);
-  }, [suggestedPaths, rootVariableName, value, inputValue]);
+  const wholeItemValue = `(whole ${rootVariableName || "object"})`;
 
-  const filteredPaths = useMemo(() => {
-    if (!inputValue.trim()) return suggestedPaths;
-    const q = inputValue.toLowerCase().trim();
-    return suggestedPaths.filter(
-      (p) =>
-        p.path.toLowerCase().includes(q) ||
-        (p.type && p.type.toLowerCase().includes(q))
-    );
+  const { matchedPaths, remainingPaths, orderedPaths } = useMemo(() => {
+    const q = inputValue.trim().toLowerCase();
+    if (!q) {
+      return {
+        matchedPaths: [] as AvailablePath[],
+        remainingPaths: suggestedPaths,
+        orderedPaths: suggestedPaths,
+      };
+    }
+
+    const buckets: AvailablePath[][] = [[], [], [], []];
+    const remaining: AvailablePath[] = [];
+
+    for (const p of suggestedPaths) {
+      const rank = getPathMatchRank(p, q);
+      if (rank < 4) {
+        buckets[rank]!.push(p);
+      } else {
+        remaining.push(p);
+      }
+    }
+
+    const matched = buckets.flat();
+    return {
+      matchedPaths: matched,
+      remainingPaths: remaining,
+      orderedPaths: [...matched, ...remaining],
+    };
   }, [suggestedPaths, inputValue]);
 
+  const hasOptions = orderedPaths.length > 0 || Boolean(rootVariableName);
+
+  const items = useMemo(() => {
+    if (!hasOptions) return [];
+    const set = new Set<string>();
+    orderedPaths.forEach((p) => {
+      if (p.path) set.add(p.path);
+    });
+    set.add(wholeItemValue);
+    return Array.from(set);
+  }, [hasOptions, orderedPaths, wholeItemValue]);
+
   const handleCommit = (raw: string) => {
-    if (rootVariableName && raw === `(whole ${rootVariableName})`) {
-      if (value !== "") onChange("");
-      setInputValue("");
-      return;
-    }
-    if (value !== raw) onChange(raw);
-    setInputValue(raw);
+    const normalized = raw === wholeItemValue ? "" : raw;
+    if (value !== normalized) onChange(normalized);
+    setInputValue(normalized);
   };
+
+  const renderPathItem = (p: AvailablePath) => (
+    <ComboboxItem
+      key={p.path}
+      value={p.path}
+      className="py-1 pl-2 pr-6 text-xs font-mono cursor-pointer rounded-md hover:bg-accent flex items-center justify-between transition-colors"
+    >
+      <span className="truncate">{p.path}</span>
+      {p.type && (
+        <span className="text-[9px] text-muted-foreground/60 px-1 py-0.2 rounded bg-muted/40 font-sans shrink-0 ml-1">
+          {p.type}
+        </span>
+      )}
+    </ComboboxItem>
+  );
 
   return (
     <div className="relative flex-1 min-w-0 nodrag" onClick={(e) => e.stopPropagation()}>
       <Combobox
         items={items}
+        filter={null}
         value={value || null}
         onValueChange={(selected) => {
           if (typeof selected === "string" && selected !== value) {
@@ -90,9 +128,10 @@ export const SmartPathInput: React.FC<SmartPathInputProps> = ({
         }}
         inputValue={inputValue}
         onInputValueChange={(text) => {
-          setInputValue(text);
-          if (text !== value) {
-            onChange(text);
+          const normalized = text === wholeItemValue ? "" : text;
+          setInputValue(normalized);
+          if (normalized !== value) {
+            onChange(normalized);
           }
         }}
       >
@@ -117,37 +156,30 @@ export const SmartPathInput: React.FC<SmartPathInputProps> = ({
             <span>{sourceKindLabel ? `Fields in ${sourceKindLabel}` : "Suggested Fields"}</span>
           </div>
 
-          {filteredPaths.length === 0 && !rootVariableName ? (
+          {!hasOptions ? (
             <ComboboxEmpty className="py-2.5 px-3 text-xs text-muted-foreground text-center">
               No matching fields
             </ComboboxEmpty>
           ) : (
             <ComboboxList className="p-1 max-h-48 overflow-y-auto">
-              {filteredPaths.map((p) => (
-                <ComboboxItem
-                  key={p.path}
-                  value={p.path}
-                  className="py-1 px-2 text-xs font-mono cursor-pointer rounded-md hover:bg-accent flex items-center justify-between transition-colors"
-                >
-                  <span className="truncate">{p.path}</span>
-                  {p.type && (
-                    <span className="text-[9px] text-muted-foreground/60 px-1 py-0.2 rounded bg-muted/40 font-sans shrink-0 ml-1">
-                      {p.type}
-                    </span>
-                  )}
-                </ComboboxItem>
-              ))}
+              {matchedPaths.map(renderPathItem)}
 
-              {filteredPaths.length > 0 && (
+              {matchedPaths.length > 0 && remainingPaths.length > 0 && (
+                <div className="border-t border-border/40 my-1" />
+              )}
+
+              {remainingPaths.map(renderPathItem)}
+
+              {orderedPaths.length > 0 && (
                 <div className="border-t border-border/40 my-1" />
               )}
 
               <ComboboxItem
-                value={`(whole ${rootVariableName || "object"})`}
-                className="py-1 px-2 text-xs font-mono cursor-pointer rounded-md hover:bg-accent flex items-center justify-between transition-colors"
+                value={wholeItemValue}
+                className="py-1 pl-2 pr-6 text-xs font-mono cursor-pointer rounded-md hover:bg-accent flex items-center justify-between transition-colors"
               >
                 <span className="italic text-[11px] text-foreground/80">
-                  (whole {rootVariableName || "object"})
+                  {wholeItemValue}
                 </span>
                 <span className="text-[9px] text-muted-foreground/60 px-1 py-0.2 rounded bg-muted/40 font-sans shrink-0 ml-1">
                   object

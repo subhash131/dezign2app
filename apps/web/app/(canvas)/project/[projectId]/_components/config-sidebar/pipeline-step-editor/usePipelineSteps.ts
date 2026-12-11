@@ -5,6 +5,7 @@ import {
   BackendNode,
   BackendEdge,
   AnyMessagingResource,
+  ServiceWebSocketListener,
 } from "@workspace/canvas/types";
 import { StepType, PipelineStepDraft } from "./types";
 import { isStepInputUnconfigured } from "@/lib/utils/pipelineValidation";
@@ -27,6 +28,7 @@ export interface UsePipelineStepsProps {
   endpoint?: Endpoint;
   onEndpointChange?: (changes: Partial<Endpoint>) => void;
   consumedEvent?: AnyMessagingResource;
+  webSocketListener?: ServiceWebSocketListener;
   allNodes?: BackendNode[];
   allEdges?: BackendEdge[];
   serviceNodeId?: string;
@@ -39,13 +41,14 @@ export function usePipelineSteps({
   endpoint,
   onEndpointChange,
   consumedEvent,
+  webSocketListener,
   allNodes = [],
   allEdges = [],
   serviceNodeId,
   isNested = false,
 }: UsePipelineStepsProps) {
-  const isConsumer = Boolean(consumedEvent);
-  const targetId = endpoint?.id || consumedEvent?.id;
+  const isConsumer = Boolean(consumedEvent || webSocketListener);
+  const targetId = endpoint?.id || consumedEvent?.id || webSocketListener?.id;
 
   // Separate draggable executable steps from the mandatory pinned return step
   const executableSteps = useMemo(

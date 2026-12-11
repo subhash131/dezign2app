@@ -169,6 +169,7 @@ export type ConfigItemType =
   | "redis_cache"
   | "vector_db_ref"
   | "realtimeConnection"
+  | "serviceWebSocket"
   | "state_store"
   | "browser_storage"
   | "storage"

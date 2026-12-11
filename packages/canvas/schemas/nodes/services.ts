@@ -6,6 +6,9 @@ import {
   parameterInputSchema,
   transformerHelperSchema,
   transformerHelperInputSchema,
+  socketIoStepConfigSchema,
+  pipelineStepSchema,
+  pipelineStepInputSchema,
 } from "../shared";
 import { endpointSchema, endpointInputSchema } from "../endpoints";
 import {
@@ -521,6 +524,7 @@ export const realtimeConnectionSchema = z.object({
   langGraphStreamingFields: z.array(z.string()).optional().describe("Streamed state channels"),
   langGraphStreamIncludeReasoning: z.boolean().optional().describe("Whether reasoning tokens are included in the stream"),
   langGraphTargetNodeId: z.string().optional().describe("Linked LangGraph agent node ID"),
+  socketIo: socketIoStepConfigSchema.optional().describe("Socket.IO v4 configuration derived from WEBSOCKET push_to_client"),
 });
 
 export const pageUnmountCleanupSchema = z.object({
@@ -804,6 +808,47 @@ export const webAppDataSchema = baseNodeDataSchema
   .passthrough();
 export type WebAppNodeData = z.infer<typeof webAppDataSchema>;
 
+export const serviceWebSocketListenerSchema = z.object({
+  id: z.string(),
+  name: z.string().default(""),
+  description: z.string().optional(),
+  engine: z.enum(["ws", "socket.io"]).optional(),
+  listenerMode: z
+    .enum(["on", "once", "onAny", "prependAny", "connect", "disconnect", "connect_error", "reconnect"])
+    .optional(),
+  sourceServiceNodeId: z.string().optional(),
+  sourceUrl: z.string().optional(),
+  path: z.string().optional(),
+  namespace: z.string().optional(),
+  rooms: z.array(z.string()).optional(),
+  authBindings: z.record(z.string()).optional(),
+  queryBindings: z.record(z.string()).optional(),
+  autoConnect: z.boolean().optional(),
+  reconnect: z.boolean().optional(),
+  reconnectIntervalMs: z.number().optional(),
+  ackEnabled: z.boolean().optional(),
+  payloadSchema: schemaModelSchema.optional(),
+  ackSchema: schemaModelSchema.optional(),
+  pipelineSteps: z.array(pipelineStepSchema).optional(),
+  /** Metadata cached for derived upstream push_to_client connections */
+  sourceStepId: z.string().optional(),
+  sourceItemId: z.string().optional(),
+  sourceItemName: z.string().optional(),
+  sourceItemType: z.enum(["endpoint", "event"]).optional(),
+  sourceServiceLabel: z.string().optional(),
+});
+
+export const serviceWebSocketListenerInputSchema = serviceWebSocketListenerSchema
+  .omit({ pipelineSteps: true, payloadSchema: true, ackSchema: true })
+  .extend({
+    id: z.string().optional(),
+    name: z.string().optional(),
+    payloadSchema: schemaModelInputSchema.optional(),
+    ackSchema: schemaModelInputSchema.optional(),
+    pipelineSteps: z.array(pipelineStepInputSchema).optional(),
+  })
+  .passthrough();
+
 export const serviceDataSchema = baseNodeDataSchema
   .extend({
     serviceFolder: z.string().optional(),
@@ -818,6 +863,8 @@ export const serviceDataSchema = baseNodeDataSchema
     enableWebSocket: z.boolean().optional(),
     enableSse: z.boolean().optional(),
     enableRealtime: z.boolean().optional(),
+    webSocketListeners: z.array(serviceWebSocketListenerSchema).optional(),
+    realtimeConnections: z.array(realtimeConnectionSchema).optional(),
 
     corsOrigins: z.string().optional(),
     rateLimit: z.string().optional(),
@@ -868,6 +915,8 @@ export const serviceDataInputSchema = baseNodeDataSchema
     enableWebSocket: z.boolean().optional(),
     enableSse: z.boolean().optional(),
     enableRealtime: z.boolean().optional(),
+    webSocketListeners: z.array(serviceWebSocketListenerInputSchema).optional(),
+    realtimeConnections: z.array(realtimeConnectionSchema).optional(),
 
 
     corsOrigins: z.string().optional(),

@@ -51,6 +51,7 @@ import {
   identityProviderSchema,
   publishedEventSchema,
   consumedEventSchema,
+  serviceWebSocketListenerSchema,
   pipelineStepTypeEnum,
   paymentsActionEnum,
   pipelineStepInputSourceSchema,
@@ -59,6 +60,8 @@ import {
   conditionClauseSchema,
   pipelineStepOutputSchemaFieldSchema,
   stepSchemaFieldSchema,
+  socketIoStepConfigSchema,
+  clientDeliveryTargetMappingSchema,
 } from "@workspace/canvas/schemas";
 import { z } from "zod";
 
@@ -214,9 +217,12 @@ export const safePipelineStepSchema = z.object({
   clientDeliveryProtocol: z
     .enum(["SSE", "WEBSOCKET", "WEBRTC", "API_PUSH"])
     .optional(),
+  clientDeliveryTargetType: z.enum(["web_app", "server"]).optional(),
   clientDeliveryTargetWebAppId: z.string().optional(),
   clientDeliveryTargetPageId: z.string().optional(),
   clientDeliveryPageRefNodeId: z.string().optional(),
+  clientDeliveryTargetServerId: z.string().optional(),
+  clientDeliveryTargetEndpointId: z.string().optional(),
   clientDeliveryEventName: z.string().optional(),
   clientDeliveryRoom: z.string().optional(),
   clientDeliveryMediaMode: z
@@ -237,6 +243,8 @@ export const safePipelineStepSchema = z.object({
   clientDeliveryPayloadMapping: z.string().optional(),
   clientDeliveryPathParamBindings: z.record(z.string()).optional(),
   clientDeliveryQueryParamBindings: z.record(z.string()).optional(),
+  clientDeliverySocketIo: socketIoStepConfigSchema.optional(),
+  clientDeliveryTargetMappings: z.array(clientDeliveryTargetMappingSchema).optional(),
 
   // langgraph_invoke fields
   langGraphTargetNodeId: z.string().optional(),
@@ -379,18 +387,28 @@ const safeRouteGroupSchema = z.object({
   endpoints: z.array(safeEndpointSchema),
 });
 
+const safeServiceWebSocketListenerSchema = serviceWebSocketListenerSchema
+  .omit({
+    pipelineSteps: true,
+  })
+  .extend({
+    pipelineSteps: z.array(safePipelineStepSchema).optional(),
+  });
+
 const safeServiceDataSchema = serviceDataSchema
   .omit({
     endpoints: true,
     consumedEvents: true,
     publishedEvents: true,
     routeGroups: true,
+    webSocketListeners: true,
   })
   .extend({
     endpoints: z.array(safeEndpointSchema).optional(),
     consumedEvents: z.array(safeConsumedEventSchema).optional(),
     publishedEvents: z.array(safePublishedEventSchema).optional(),
     routeGroups: z.array(safeRouteGroupSchema).optional(),
+    webSocketListeners: z.array(safeServiceWebSocketListenerSchema).optional(),
   });
 
 const safeServerlessDataSchema = serverlessDataSchema
@@ -988,6 +1006,7 @@ export const realtimeConnectionConvexValidator = v.object({
   langGraphStreamingFields: v.optional(v.array(v.string())),
   langGraphStreamIncludeReasoning: v.optional(v.boolean()),
   langGraphTargetNodeId: v.optional(v.string()),
+  socketIo: v.optional(v.any()),
   targetNodeId: v.optional(v.string()),
   targetEndpointId: v.optional(v.string()),
   targetServiceId: v.optional(v.string()),

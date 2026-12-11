@@ -44,6 +44,7 @@ import { RedisCacheRefConfig } from "./config-sidebar/RedisCacheRefConfig";
 import { HookConfig } from "./config-sidebar/HookConfig";
 import { TypesConfig } from "./config-sidebar/TypesConfig";
 import { WebPageRealtimeConnectionConfig } from "./config-sidebar/WebPageRealtimeConnectionConfig";
+import { ServiceWebSocketConfig } from "./config-sidebar/ServiceWebSocketConfig";
 import { WebPageStateConfig } from "./config-sidebar/WebPageStateConfig";
 import { WebPageComponentConfig } from "./config-sidebar/WebPageComponentConfig";
 import { StateStoreConfig } from "./config-sidebar/StateStoreConfig";
@@ -234,9 +235,11 @@ export const ConfigSidebar = () => {
                           ? "Configure database connection properties."
                           : type === "webPageUnmountCleanup"
                             ? "Configure state variables to reset when leaving this page."
-                            : type === "storage"
-                              ? "Configure storage provider connection and buckets."
-                              : "Configure event and messaging properties."}
+                            : type === "serviceWebSocket"
+                              ? "Configure server WebSocket event listener and pipeline."
+                              : type === "storage"
+                                ? "Configure storage provider connection and buckets."
+                                : "Configure event and messaging properties."}
             </SheetDescription>
           </SheetHeader>
 
@@ -358,6 +361,8 @@ export const ConfigSidebar = () => {
             />
           ) : type === "realtimeConnection" ? (
             <WebPageRealtimeConnectionConfig id={id} nodeId={nodeId} />
+          ) : type === "serviceWebSocket" ? (
+            <ServiceWebSocketConfig id={id} nodeId={nodeId} />
           ) : type === "storage" ? (
             <StorageNodeConfig id={id} nodeId={nodeId} />
           ) : type === "storage_ref" ||

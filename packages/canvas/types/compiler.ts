@@ -1,6 +1,6 @@
 import type { ReusableFunction, BackendNode } from "./nodes";
 import type { BackendEdge } from "./edges";
-import type { Endpoint } from "../schemas";
+import type { Endpoint, SocketIoStepConfig } from "../schemas";
 import type { RealtimeProtocol } from "./realtime";
 import type { StoreActionType, StoreActionBinding } from "./web-app";
 import type { FrontendActionStepDraft } from "./simulation";
@@ -202,6 +202,7 @@ export interface LinkedRealtimeConnectionInfo {
   langGraphTargetNodeId?: string;
   pathParamBindings?: Record<string, string>;
   queryParamBindings?: Record<string, string>;
+  socketIo?: SocketIoStepConfig;
 }
 
 export interface PageInfo {

@@ -210,4 +210,530 @@ describe("compilePushToClientStep", () => {
     expect(indexFile).toBeDefined();
     expect(indexFile?.content).toContain('export * from "./realtime";');
   });
+
+  it("renders WebSocket delivery with dynamic eventName and room accessors or templates", () => {
+    const step: PipelineStep = {
+      id: "step-push-ws-dynamic",
+      name: "wsBroadcastDynamic",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliveryEventName: "body.eventType",
+      clientDeliveryRoom: "room:${params.roomId}",
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain("wsBroadcast(payload.eventType, payload, `room:${req.params.roomId}`);");
+    expect(code).toContain("const deliveryResult = { delivered: true, event: payload.eventType };");
+  });
+
+  it("renders WebSocket delivery with Socket.IO v4 options (namespace, rooms, except, flags, ack)", () => {
+    const step: PipelineStep = {
+      id: "step-push-socketio",
+      name: "wsSocketIo",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emitWithAck",
+        eventName: "order.updated",
+        namespace: "/orders",
+        roomMethod: "in",
+        rooms: ["room:${params.roomId}", "admins"],
+        exceptRooms: ["muted"],
+        localOnly: true,
+        volatile: true,
+        compress: false,
+        timeoutMs: 5000,
+        ack: {
+          enabled: true,
+          mode: "emitWithAck",
+          resultVariable: "ackRes",
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain('wsBroadcast("order.updated", payload, `room:${req.params.roomId}`');
+    expect(code).toContain('action: "emitWithAck"');
+    expect(code).toContain('namespace: "/orders"');
+    expect(code).toContain('exceptRooms: ["muted"]');
+    expect(code).toContain("volatile: true");
+    expect(code).toContain("compress: false");
+    expect(code).toContain("timeoutMs: 5000");
+  });
+
+  it("renders WebSocket delivery with multiple events and 0 rooms", () => {
+    const step: PipelineStep = {
+      id: "step-push-multi-events",
+      name: "wsMultiEvents",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.created", "audit.logged"],
+        rooms: [],
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain('wsBroadcast("order.created", payload, undefined');
+    expect(code).toContain('wsBroadcast("audit.logged", payload, undefined');
+  });
+
+  it("renders per-event payloads when clientDeliverySocketIo.eventPayloads is configured", () => {
+    const step: PipelineStep = {
+      id: "step-push-per-event-payload",
+      name: "wsPerEventPayloads",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.created", "audit.logged", "fallback.event"],
+        eventPayloads: {
+          "order.created": [
+            {
+              argName: "payload",
+              source: { kind: "step_output", stepId: "step-order", field: "order" },
+            },
+          ],
+          "audit.logged": [
+            {
+              argName: "actorId",
+              source: { kind: "auth", field: "userId" },
+            },
+            {
+              argName: "action",
+              source: { kind: "inline", value: "created" },
+            },
+          ],
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map([["step-order", "orderResult"]]),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain('wsBroadcast("order.created", orderResult.order, undefined');
+    expect(code).toContain('wsBroadcast("audit.logged", {\n    actorId: auth?.userId,\n    action: "created",\n  }, undefined');
+    expect(code).toContain('wsBroadcast("fallback.event", payload, undefined');
+  });
+
+  it("renders per-room payloads when clientDeliverySocketIo.roomPayloads is configured", () => {
+    const step: PipelineStep = {
+      id: "step-push-per-room-payload",
+      name: "wsPerRoomPayloads",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.updated"],
+        rooms: ["room:admins", "room:customers"],
+        roomPayloads: {
+          "room:admins": [
+            { argName: "adminNote", source: { kind: "inline", value: "internal" } },
+            { argName: "total", source: { kind: "req_body", field: "total" } },
+          ],
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain(
+      'wsBroadcast("order.updated", {\n    adminNote: "internal",\n    total: payload.total,\n  }, "room:admins", { scope: "io", action: "emit", rooms: ["room:admins"] });',
+    );
+    expect(code).toContain(
+      'wsBroadcast("order.updated", payload, "room:customers", { scope: "io", action: "emit", rooms: ["room:customers"] });',
+    );
+  });
+
+  it("renders WebSocket delivery with bulk array mapping for events and rooms", () => {
+    const step: PipelineStep = {
+      id: "step-push-bulk-sio",
+      name: "wsBulk",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNamesSource: "body.events",
+        roomsSource: "body.roomIds",
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain("const _wsEvents = payload.events;");
+    expect(code).toContain("for (const _wsEv of (Array.isArray(_wsEvents) ? _wsEvents : []))");
+    expect(code).toContain("rooms: Array.isArray(payload.roomIds) ? payload.roomIds : []");
+  });
+
+  it("renders WebSocket delivery when eventNames, rooms, and exceptRooms contain string[] accessors", () => {
+    const step: PipelineStep = {
+      id: "step-push-mixed-arrays",
+      name: "wsMixedArrays",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.created", "body.events"],
+        rooms: ["global", "body.roomIds"],
+        exceptRooms: ["body.mutedRooms"],
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain('wsBroadcast("order.created", payload, "global"');
+    expect(code).toContain("const _wsEvents_1 = payload.events;");
+    expect(code).toContain("rooms: [\"global\", ...(Array.isArray(payload.roomIds) ? payload.roomIds : payload.roomIds != null ? [String(payload.roomIds)] : [])]");
+    expect(code).toContain("exceptRooms: [...(Array.isArray(payload.mutedRooms) ? payload.mutedRooms : payload.mutedRooms != null ? [String(payload.mutedRooms)] : [])]");
+  });
+
+  it("renders per-event delivery flags and acknowledgements when eventDeliveryOptions is configured", () => {
+    const step: PipelineStep = {
+      id: "step-push-per-event-flags",
+      name: "wsPerEventFlags",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["cursor.move", "order.created"],
+        eventDeliveryOptions: {
+          "cursor.move": {
+            volatile: true,
+            compress: false,
+          },
+          "order.created": {
+            localOnly: true,
+            timeoutMs: 5000,
+            ack: {
+              enabled: true,
+              mode: "emitWithAck",
+              resultVariable: "orderAck",
+            },
+          },
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain(
+      'wsBroadcast("cursor.move", payload, undefined, { scope: "io", action: "emit", volatile: true, compress: false });',
+    );
+    expect(code).toContain(
+      'wsBroadcast("order.created", payload, undefined, { scope: "io", action: "emitWithAck", localOnly: true, timeoutMs: 5000, ack: {"enabled":true,"mode":"emitWithAck","resultVariable":"orderAck"} });',
+    );
+  });
+
+  it("renders per-room delivery flags and acknowledgements overriding event/step defaults", () => {
+    const step: PipelineStep = {
+      id: "step-push-per-room-flags",
+      name: "wsPerRoomFlags",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.updated"],
+        eventDeliveryOptions: {
+          "order.updated": {
+            volatile: true,
+          },
+        },
+        rooms: ["room:admins", "room:viewers"],
+        roomDeliveryOptions: {
+          "room:admins": {
+            volatile: false,
+            timeoutMs: 5000,
+            ack: {
+              enabled: true,
+              mode: "emitWithAck",
+              resultVariable: "adminAck",
+            },
+          },
+          "room:viewers": {
+            compress: false,
+          },
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain(
+      'wsBroadcast("order.updated", payload, "room:admins", { scope: "io", action: "emitWithAck", rooms: ["room:admins"], timeoutMs: 5000, ack: {"enabled":true,"mode":"emitWithAck","resultVariable":"adminAck"} });',
+    );
+    expect(code).toContain(
+      'wsBroadcast("order.updated", payload, "room:viewers", { scope: "io", action: "emit", rooms: ["room:viewers"], volatile: true, compress: false });',
+    );
+  });
+
+  it("renders API_PUSH webhook delivery targeting a canvas server node and endpoint", () => {
+    const step: PipelineStep = {
+      id: "step-push-server-webhook",
+      name: "pushToBillingServer",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "API_PUSH",
+      clientDeliveryTargetType: "server",
+      clientDeliveryTargetServerId: "svc-billing",
+      clientDeliveryTargetEndpointId: "ep-webhook",
+      clientDeliveryWebhookMethod: "POST",
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+      allNodes: [
+        {
+          id: "svc-billing",
+          type: "service",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Billing Service",
+            port: "4002",
+            endpoints: [
+              {
+                id: "ep-webhook",
+                name: "Order Webhook",
+                type: "POST",
+                path: "/webhooks/orders",
+              },
+            ],
+          },
+        } as any,
+      ],
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain("// --- Push to Client via Outbound Webhook (Target Server: Billing Service) ---");
+    expect(code).toContain('await fetch("http://localhost:4002/webhooks/orders", {');
+    expect(code).toContain('method: "POST",');
+  });
+
+  it("renders SSE delivery with server target comment when targeting a worker server", () => {
+    const step: PipelineStep = {
+      id: "step-push-worker-sse",
+      name: "pushToWorker",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "SSE",
+      clientDeliveryTargetType: "server",
+      clientDeliveryTargetServerId: "worker-indexer",
+      clientDeliveryEventName: "index.requested",
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+      allNodes: [
+        {
+          id: "worker-indexer",
+          type: "worker",
+          position: { x: 0, y: 0 },
+          data: { label: "Search Indexer Worker" },
+        } as any,
+      ],
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain("// --- Push to Client via Server-Sent Events (SSE) (Target Server: Search Indexer Worker) ---");
+    expect(code).toContain('sseBroadcast("index.requested", payload);');
+  });
+
+  it("renders per-event exceptRooms when configured in eventDeliveryOptions", () => {
+    const step: PipelineStep = {
+      id: "step-ws-per-event-except",
+      name: "pushWsPerEventExcept",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.created", "audit.logged"],
+        eventDeliveryOptions: {
+          "order.created": { exceptRooms: ["muted"] },
+          "audit.logged": { exceptRooms: ["guests", "bots"] },
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+    const code = lines.join("\n");
+    expect(code).toContain(
+      'wsBroadcast("order.created", payload, undefined, { scope: "io", action: "emit", exceptRooms: ["muted"] });',
+    );
+    expect(code).toContain(
+      'wsBroadcast("audit.logged", payload, undefined, { scope: "io", action: "emit", exceptRooms: ["guests", "bots"] });',
+    );
+  });
+
+  it("renders per-room exceptRooms with room -> event -> step override precedence", () => {
+    const step: PipelineStep = {
+      id: "step-ws-per-room-except",
+      name: "pushWsPerRoomExcept",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.updated"],
+        rooms: ["room:admins", "room:viewers"],
+        exceptRooms: ["muted"],
+        roomDeliveryOptions: {
+          "room:admins": { exceptRooms: ["suspended"] },
+          "room:viewers": { exceptRooms: [] },
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+    const code = lines.join("\n");
+    expect(code).toContain(
+      'wsBroadcast("order.updated", payload, "room:admins", { scope: "io", action: "emit", rooms: ["room:admins"], exceptRooms: ["suspended"] });',
+    );
+    expect(code).toContain(
+      'wsBroadcast("order.updated", payload, "room:viewers", { scope: "io", action: "emit", rooms: ["room:viewers"] });',
+    );
+  });
 });

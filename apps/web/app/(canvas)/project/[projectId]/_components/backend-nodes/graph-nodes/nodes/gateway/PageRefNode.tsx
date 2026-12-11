@@ -101,12 +101,15 @@ export const PageRefNode = ({
     const incomingEdges = edges.filter((e) => e.target === id);
 
     endpoints.forEach((ep) => {
+      const epStepIds = new Set((ep.pipelineSteps || []).map((s) => s.id));
       const incomingEdgesFromThisEp = incomingEdges.filter(
         (e) =>
           e.source === ep.nodeId &&
           (!e.sourceHandle ||
             e.sourceHandle === `endpoint-out-${ep.id}` ||
-            e.sourceHandle.includes(ep.id)),
+            e.sourceHandle.includes(ep.id) ||
+            (e.sourceHandle.startsWith("ws-out-") &&
+              epStepIds.has(e.sourceHandle.replace(/^ws-out-/, "")))),
       );
       const hasEdge = incomingEdgesFromThisEp.length > 0;
       if (!hasEdge && !ep.pipelineSteps?.some((s) => s.clientDeliveryPageRefNodeId === id)) {
@@ -166,12 +169,15 @@ export const PageRefNode = ({
     });
 
     events.forEach((ev) => {
+      const evStepIds = new Set((ev.pipelineSteps || []).map((s) => s.id));
       const incomingEdgesFromThisEv = incomingEdges.filter(
         (e) =>
           e.source === ev.nodeId &&
           (!e.sourceHandle ||
             e.sourceHandle === `consumedEvents-out-${ev.id}` ||
-            e.sourceHandle.includes(ev.id)),
+            e.sourceHandle.includes(ev.id) ||
+            (e.sourceHandle.startsWith("ws-out-") &&
+              evStepIds.has(e.sourceHandle.replace(/^ws-out-/, "")))),
       );
       const hasEdge = incomingEdgesFromThisEv.length > 0;
       if (!hasEdge && !ev.pipelineSteps?.some((s) => s.clientDeliveryPageRefNodeId === id)) {

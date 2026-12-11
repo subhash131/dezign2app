@@ -42,6 +42,7 @@ import {
 } from "@workspace/canvas";
 import { generateId } from "./utils";
 import { LocalInput } from "./LocalInput";
+import { WebSocketSubHandles } from "./WebSocketSubHandles";
 
 export interface EndpointRowProps {
   nodeId: string;
@@ -398,6 +399,13 @@ export const EndpointRow = ({
                 ))}
               </div>
             )}
+
+            <WebSocketSubHandles
+              pipelineSteps={item.pipelineSteps}
+              nodeId={nodeId}
+              itemType="endpoint"
+              itemId={item.id}
+            />
           </div>
         )}
       </div>

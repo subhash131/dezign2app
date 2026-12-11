@@ -23,6 +23,7 @@ import {
   ensureRedisCacheConnection,
   ensureDatabaseRefConnection,
   ensurePageRefConnection,
+  ensureServerPushConnection,
   ensureLangGraphConnection,
   ensureTransformerConnection,
   ensureStorageOperationRefConnection,
@@ -898,7 +899,10 @@ export function useCanvasStepSync({
                 s.langGraphStreamingProtocol === "websocket" ||
                 !s.langGraphStreamingProtocol)),
         )
-        .map((s) => `${s.id}:${s.clientDeliveryTargetPageId}:${s.clientDeliveryPageRefNodeId}`)
+        .map(
+          (s) =>
+            `${s.id}:${s.clientDeliveryProtocol}:${s.clientDeliveryTargetPageId}:${s.clientDeliveryPageRefNodeId}:${s.clientDeliveryTargetServerId}:${s.clientDeliveryTargetEndpointId}`,
+        )
         .join("|"),
     [allFlatSteps],
   );
@@ -982,7 +986,7 @@ export function useCanvasStepSync({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dbStepsKey, serviceNodeId, endpoint?.id, consumedEvent?.id, isNested]);
 
-  // Auto-synchronize connected PageRef nodes and edges for configured push_to_client steps
+  // Auto-synchronize connected PageRef / Server Push edges for configured push_to_client steps
   useEffect(() => {
     if (isNested || !serviceNodeId) return;
     const pushSteps = allFlatSteps.filter(
@@ -997,6 +1001,24 @@ export function useCanvasStepSync({
     if (pushSteps.length === 0) return;
 
     pushSteps.forEach((s) => {
+      if (s.type === "push_to_client" && s.clientDeliveryTargetServerId) {
+        ensureServerPushConnection({
+          targetServerId: s.clientDeliveryTargetServerId,
+          targetEndpointId: s.clientDeliveryTargetEndpointId,
+          serviceNodeId,
+          endpointId: endpoint?.id,
+          consumedEventId: consumedEvent?.id,
+          stepId: s.id,
+        });
+        return;
+      }
+      if (
+        s.type === "push_to_client" &&
+        (s.clientDeliveryProtocol === "API_PUSH" ||
+          (!s.clientDeliveryTargetPageId && !s.clientDeliveryPageRefNodeId))
+      ) {
+        return;
+      }
       ensurePageRefConnection({
         targetPageId: s.clientDeliveryTargetPageId,
         pageRefNodeId: s.clientDeliveryPageRefNodeId,
