@@ -1573,51 +1573,79 @@ export function resolveInputTransition(
   return "direct";
 }
 
+function mergeAckLayer(
+  base: SocketIoEventDeliveryOptions["ack"],
+  layer: SocketIoEventDeliveryOptions["ack"] | undefined,
+  defaultMode: "emitWithAck" | "callback",
+): SocketIoEventDeliveryOptions["ack"] {
+  if (layer === undefined) return base;
+  if (layer.enabled === false) {
+    return { ...layer, enabled: false };
+  }
+  return {
+    ...layer,
+    enabled: layer.enabled ?? true,
+    mode: layer.mode || defaultMode,
+  };
+}
+
 /**
- * Resolves effective Socket.IO delivery flags and acknowledgement options for an event,
- * falling back to step-level defaults when the event has no per-event override.
+ * Resolves effective Socket.IO delivery flags and acknowledgement options for an event/room,
+ * applying precedence: roomDeliveryOptions[room] -> eventDeliveryOptions[event] -> step defaults.
  */
 export function resolveSocketIoEventDeliveryOptions(
   cfg: SocketIoStepConfig | undefined,
   eventKey?: string,
+  roomKey?: string,
 ): SocketIoEventDeliveryOptions {
   const evOpts = eventKey ? cfg?.eventDeliveryOptions?.[eventKey] : undefined;
+  const rmOpts = roomKey ? cfg?.roomDeliveryOptions?.[roomKey] : undefined;
+  const defaultAckMode: "emitWithAck" | "callback" =
+    cfg?.action === "emitWithAck" ? "emitWithAck" : "callback";
   const stepAckEnabled = Boolean(cfg?.ack?.enabled || cfg?.action === "emitWithAck");
 
-  let ack: SocketIoEventDeliveryOptions["ack"];
-  if (evOpts?.ack !== undefined) {
-    ack =
-      evOpts.ack.enabled === false
-        ? { ...evOpts.ack, enabled: false }
-        : {
-            ...evOpts.ack,
-            enabled: evOpts.ack.enabled ?? true,
-            mode:
-              evOpts.ack.mode ||
-              (cfg?.action === "emitWithAck" ? "emitWithAck" : "callback"),
-          };
-  } else if (stepAckEnabled) {
-    ack = {
-      enabled: true,
-      mode:
-        cfg?.ack?.mode ||
-        (cfg?.action === "emitWithAck" ? "emitWithAck" : "callback"),
-      resultVariable: cfg?.ack?.resultVariable || "ackResponse",
-      receiverCallbackExpr: cfg?.ack?.receiverCallbackExpr,
-    };
-  }
+  let ack: SocketIoEventDeliveryOptions["ack"] = stepAckEnabled
+    ? {
+        enabled: true,
+        mode: cfg?.ack?.mode || defaultAckMode,
+        resultVariable: cfg?.ack?.resultVariable || "ackResponse",
+        receiverCallbackExpr: cfg?.ack?.receiverCallbackExpr,
+      }
+    : undefined;
+  ack = mergeAckLayer(ack, evOpts?.ack, defaultAckMode);
+  ack = mergeAckLayer(ack, rmOpts?.ack, defaultAckMode);
 
   return {
-    localOnly: evOpts?.localOnly !== undefined ? evOpts.localOnly : cfg?.localOnly,
-    volatile: evOpts?.volatile !== undefined ? evOpts.volatile : cfg?.volatile,
-    compress: evOpts?.compress !== undefined ? evOpts.compress : cfg?.compress,
-    timeoutMs: evOpts?.timeoutMs !== undefined ? evOpts.timeoutMs : cfg?.timeoutMs,
+    localOnly:
+      rmOpts?.localOnly !== undefined
+        ? rmOpts.localOnly
+        : evOpts?.localOnly !== undefined
+          ? evOpts.localOnly
+          : cfg?.localOnly,
+    volatile:
+      rmOpts?.volatile !== undefined
+        ? rmOpts.volatile
+        : evOpts?.volatile !== undefined
+          ? evOpts.volatile
+          : cfg?.volatile,
+    compress:
+      rmOpts?.compress !== undefined
+        ? rmOpts.compress
+        : evOpts?.compress !== undefined
+          ? evOpts.compress
+          : cfg?.compress,
+    timeoutMs:
+      rmOpts?.timeoutMs !== undefined
+        ? rmOpts.timeoutMs
+        : evOpts?.timeoutMs !== undefined
+          ? evOpts.timeoutMs
+          : cfg?.timeoutMs,
     ack,
   };
 }
 
 /**
- * Resolves the effective Socket.IO action for an event given its resolved delivery options.
+ * Resolves the effective Socket.IO action for an event/room given its resolved delivery options.
  */
 export function resolveSocketIoEventAction(
   cfg: SocketIoStepConfig | undefined,
@@ -1634,21 +1662,33 @@ export function resolveSocketIoEventAction(
 }
 
 /**
- * Returns true if any per-event delivery flags or acknowledgement overrides are configured.
+ * Returns true if a single delivery options object has any configured field.
+ */
+export function isSocketIoDeliveryOptionConfigured(
+  opts: SocketIoEventDeliveryOptions | undefined,
+): boolean {
+  return Boolean(
+    opts &&
+      (opts.localOnly !== undefined ||
+        opts.volatile !== undefined ||
+        opts.compress !== undefined ||
+        (opts.timeoutMs !== undefined && opts.timeoutMs !== "") ||
+        opts.ack !== undefined),
+  );
+}
+
+/**
+ * Returns true if any per-event or per-room delivery flags or acknowledgement overrides are configured.
  */
 export function hasAnySocketIoEventDeliveryFlags(
   cfg: SocketIoStepConfig | undefined,
 ): boolean {
-  if (!cfg?.eventDeliveryOptions) return false;
-  return Object.values(cfg.eventDeliveryOptions).some((opts) =>
-    Boolean(
-      opts &&
-        (opts.localOnly !== undefined ||
-          opts.volatile !== undefined ||
-          opts.compress !== undefined ||
-          (opts.timeoutMs !== undefined && opts.timeoutMs !== "") ||
-          opts.ack !== undefined),
-    ),
+  const hasEventFlags = Object.values(cfg?.eventDeliveryOptions || {}).some(
+    isSocketIoDeliveryOptionConfigured,
   );
+  const hasRoomFlags = Object.values(cfg?.roomDeliveryOptions || {}).some(
+    isSocketIoDeliveryOptionConfigured,
+  );
+  return hasEventFlags || hasRoomFlags;
 }
 

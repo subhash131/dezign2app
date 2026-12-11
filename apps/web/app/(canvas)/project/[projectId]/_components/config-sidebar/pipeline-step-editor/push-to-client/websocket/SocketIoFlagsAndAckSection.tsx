@@ -18,8 +18,10 @@ import { countFlagsAndAckActive, getActionMeta } from "./socketIoPresets";
 
 export interface SocketIoFlagsAndAckSectionProps {
   config: SocketIoStepConfig;
-  /** Resolved per-event delivery options when rendered inside an event card */
+  /** Resolved per-event or per-room delivery options when rendered inside a row card */
   eventOptions?: SocketIoEventDeliveryOptions;
+  /** Inherited options from outer scopes (used to emit explicit false/disabled overrides) */
+  fallbackOptions?: SocketIoEventDeliveryOptions;
   onUpdateConfig?: (patch: Partial<SocketIoStepConfig>) => void;
   onUpdateEventOptions?: (patch: Partial<SocketIoEventDeliveryOptions>) => void;
 }
@@ -27,12 +29,14 @@ export interface SocketIoFlagsAndAckSectionProps {
 export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProps> = ({
   config,
   eventOptions,
+  fallbackOptions,
   onUpdateConfig,
   onUpdateEventOptions,
 }) => {
   const meta = getActionMeta(config.action);
-  const isPerEvent = Boolean(onUpdateEventOptions);
-  const effective: SocketIoEventDeliveryOptions = isPerEvent ? eventOptions || {} : config;
+  const isPerRow = Boolean(onUpdateEventOptions);
+  const fallback: SocketIoEventDeliveryOptions = fallbackOptions ?? config;
+  const effective: SocketIoEventDeliveryOptions = isPerRow ? eventOptions || {} : config;
   const activeCount = countFlagsAndAckActive({ ...effective, action: config.action });
   const ackEnabled = Boolean(
     effective.ack?.enabled === true ||
@@ -69,7 +73,7 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
                 checked={Boolean(effective.volatile)}
                 onCheckedChange={(checked) =>
                   updateOptions({
-                    volatile: checked ? true : isPerEvent && config.volatile ? false : undefined,
+                    volatile: checked ? true : isPerRow && fallback.volatile ? false : undefined,
                   })
                 }
               />
@@ -88,7 +92,7 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
                   updateOptions({
                     compress: checked
                       ? false
-                      : isPerEvent && config.compress === false
+                      : isPerRow && fallback.compress === false
                         ? true
                         : undefined,
                   })
@@ -110,7 +114,7 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
               checked={Boolean(effective.localOnly)}
               onCheckedChange={(checked) =>
                 updateOptions({
-                  localOnly: checked ? true : isPerEvent && config.localOnly ? false : undefined,
+                  localOnly: checked ? true : isPerRow && fallback.localOnly ? false : undefined,
                 })
               }
             />
@@ -129,7 +133,7 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
                 if (!raw) {
                   updateOptions({
                     timeoutMs:
-                      isPerEvent && config.timeoutMs !== undefined && config.timeoutMs !== ""
+                      isPerRow && fallback.timeoutMs !== undefined && fallback.timeoutMs !== ""
                         ? ""
                         : undefined,
                   });
@@ -161,11 +165,12 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
               checked={ackEnabled}
               onCheckedChange={(checked) => {
                 if (!checked) {
-                  if (isPerEvent) {
-                    const hasStepFallbackAck = Boolean(
-                      config.ack?.enabled || config.action === "emitWithAck",
+                  if (isPerRow) {
+                    const hasFallbackAck = Boolean(
+                      fallback.ack?.enabled === true ||
+                        (fallback.ack?.enabled !== false && config.action === "emitWithAck"),
                     );
-                    updateOptions({ ack: hasStepFallbackAck ? { enabled: false } : undefined });
+                    updateOptions({ ack: hasFallbackAck ? { enabled: false } : undefined });
                   } else {
                     onUpdateConfig?.({
                       ack: undefined,
@@ -198,7 +203,7 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
                     (config.action === "emitWithAck" ? "emitWithAck" : "callback")
                   }
                   onValueChange={(val: "emitWithAck" | "callback") => {
-                    if (isPerEvent) {
+                    if (isPerRow) {
                       updateOptions({
                         ack: {
                           ...effective.ack,

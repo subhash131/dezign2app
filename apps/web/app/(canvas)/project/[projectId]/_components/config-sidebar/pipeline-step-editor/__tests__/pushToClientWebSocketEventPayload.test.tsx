@@ -457,4 +457,112 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
       'const orderAck = await io.local.timeout(5000).emitWithAck("order.created", payload)',
     );
   });
+
+  it("renders Delivery Flags & Acknowledgements per room and migrates roomDeliveryOptions on rename", () => {
+    const onUpdate = vi.fn();
+    const step: PipelineStepDraft = {
+      id: "step-ws-per-room-flags",
+      name: "pushWsRoomFlags",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.updated"],
+        rooms: ["room:admins", "room:viewers"],
+        roomDeliveryOptions: {
+          "room:admins": {
+            timeoutMs: 5000,
+          },
+        },
+      },
+      inputBindings: [],
+    };
+
+    render(
+      <PushToClientWebSocketSection
+        step={step}
+        nodes={targetNodes}
+        edges={[]}
+        availableSources={availableSources}
+        onUpdate={onUpdate}
+      />,
+    );
+
+    // 1 event flags button + 2 room flags buttons
+    const flagsButtons = screen.getAllByRole("button", {
+      name: /Delivery Flags & Acknowledgements/i,
+    });
+    expect(flagsButtons).toHaveLength(3);
+    expect(within(flagsButtons[1]!).getByText("1 active")).toBeInTheDocument();
+    expect(within(flagsButtons[2]!).queryByText(/active/i)).toBeNull();
+
+    // Open room #2's Delivery Flags & Acknowledgements and toggle Volatile packet
+    fireEvent.click(flagsButtons[2]!);
+    const switches = screen.getAllByRole("switch");
+    fireEvent.click(switches[0]!);
+
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        clientDeliverySocketIo: expect.objectContaining({
+          roomDeliveryOptions: {
+            "room:admins": { timeoutMs: 5000 },
+            "room:viewers": { volatile: true },
+          },
+        }),
+      }),
+    );
+
+    // Renaming room #1 migrates its roomDeliveryOptions key
+    fireEvent.click(screen.getByTestId("rename-inline-room_0"));
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        clientDeliverySocketIo: expect.objectContaining({
+          rooms: ["order.updated", "room:viewers"],
+          roomDeliveryOptions: {
+            "order.updated": { timeoutMs: 5000 },
+          },
+        }),
+      }),
+    );
+  });
+
+  it("formats per-room delivery flags and acknowledgements in Socket.IO call preview", () => {
+    const preview = formatSocketIoPreview(
+      {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.updated"],
+        eventDeliveryOptions: {
+          "order.updated": {
+            volatile: true,
+          },
+        },
+        rooms: ["room:admins", "room:viewers"],
+        roomDeliveryOptions: {
+          "room:admins": {
+            volatile: false,
+            timeoutMs: 5000,
+            ack: {
+              enabled: true,
+              mode: "emitWithAck",
+              resultVariable: "adminAck",
+            },
+          },
+          "room:viewers": {
+            compress: false,
+          },
+        },
+      },
+      "payload",
+    );
+
+    expect(preview).toContain(
+      'const adminAck = await io.to("room:admins").timeout(5000).emitWithAck("order.updated", payload)',
+    );
+    expect(preview).toContain(
+      'io.to("room:viewers").volatile.compress(false).emit("order.updated", payload)',
+    );
+  });
 });

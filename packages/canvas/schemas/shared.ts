@@ -739,6 +739,8 @@ export const socketIoStepConfigSchema = z.object({
   roomsSource: z.string().optional(),
   /** Per-room payload bindings keyed by room name (falls back to event/step payload when unset) */
   roomPayloads: z.record(z.array(pipelineStepInputBindingSchema)).optional(),
+  /** Per-room delivery flags and acknowledgement options keyed by room name (overrides event/step options) */
+  roomDeliveryOptions: z.record(socketIoEventDeliveryOptionsSchema).optional(),
   /** Excluded rooms via `.except(room)` */
   exceptRooms: z.array(z.string()).optional(),
   /** Bulk array source for excluded rooms (e.g. `body.excludedRooms` or `step1.exceptRooms`) */

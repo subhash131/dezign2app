@@ -10,6 +10,7 @@ import {
   SocketIoStepConfig,
 } from "@workspace/canvas/types";
 import {
+  isSocketIoDeliveryOptionConfigured,
   resolveSocketIoEventAction,
   resolveSocketIoEventDeliveryOptions,
 } from "@workspace/canvas/utils";
@@ -228,6 +229,10 @@ export const SOCKET_IO_PRESETS: SocketIoPreset[] = [
         current.eventDeliveryOptions,
         (opts) => ({ ...opts, volatile: undefined, ack: undefined }),
       ),
+      roomDeliveryOptions: cleanEventDeliveryOptionsMap(
+        current.roomDeliveryOptions,
+        (opts) => ({ ...opts, volatile: undefined, ack: undefined }),
+      ),
     }),
   },
   {
@@ -275,6 +280,14 @@ export const SOCKET_IO_PRESETS: SocketIoPreset[] = [
           ack: opts.ack?.enabled === false ? undefined : opts.ack,
         }),
       ),
+      roomDeliveryOptions: cleanEventDeliveryOptionsMap(
+        current.roomDeliveryOptions,
+        (opts) => ({
+          ...opts,
+          timeoutMs: opts.timeoutMs === "" ? undefined : opts.timeoutMs,
+          ack: opts.ack?.enabled === false ? undefined : opts.ack,
+        }),
+      ),
     }),
   },
   {
@@ -289,6 +302,14 @@ export const SOCKET_IO_PRESETS: SocketIoPreset[] = [
       compress: false,
       eventDeliveryOptions: cleanEventDeliveryOptionsMap(
         current.eventDeliveryOptions,
+        (opts) => ({
+          ...opts,
+          volatile: opts.volatile === false ? undefined : opts.volatile,
+          compress: opts.compress === true ? undefined : opts.compress,
+        }),
+      ),
+      roomDeliveryOptions: cleanEventDeliveryOptionsMap(
+        current.roomDeliveryOptions,
         (opts) => ({
           ...opts,
           volatile: opts.volatile === false ? undefined : opts.volatile,
@@ -489,6 +510,11 @@ export function formatSocketIoPreview(
     !bulkRoomsSource &&
     meta.supportsRooms &&
     rooms.some((r) => (cfg.roomPayloads?.[r]?.length ?? 0) > 0);
+  const hasPerRoomDeliveryOptions =
+    !bulkRoomsSource &&
+    meta.supportsRooms &&
+    (meta.supportsFlags || meta.supportsAck) &&
+    rooms.some((r) => isSocketIoDeliveryOptionConfigured(cfg.roomDeliveryOptions?.[r]));
 
   const formatSingleCall = (
     callTarget: string,
@@ -533,41 +559,33 @@ export function formatSocketIoPreview(
   const expandRooms = (
     evExpr: string,
     basePayload: string,
-    evOpts: SocketIoEventDeliveryOptions,
+    evKey?: string,
   ): string[] => {
-    if (!hasPerRoomPayloads) {
+    if (!hasPerRoomPayloads && !hasPerRoomDeliveryOptions) {
+      const evOpts = resolveSocketIoEventDeliveryOptions(cfg, evKey);
       return [formatSingleCall(buildTarget(rooms, evOpts), evExpr, basePayload, evOpts)];
     }
     return rooms.map((r) => {
       const rmPayload = formatPayloadBindingsPreview(cfg.roomPayloads?.[r], basePayload);
-      return formatSingleCall(buildTarget([r], evOpts), evExpr, rmPayload, evOpts);
+      const rmOpts = resolveSocketIoEventDeliveryOptions(cfg, evKey, r);
+      return formatSingleCall(buildTarget([r], rmOpts), evExpr, rmPayload, rmOpts);
     });
   };
 
   if (action === "send") {
-    return expandRooms('"message"', payloadLabel, stepLevelOpts).join(";\n");
+    return expandRooms('"message"', payloadLabel).join(";\n");
   }
   if (bulkEventsSource) {
-    const bulkOpts = resolveSocketIoEventDeliveryOptions(cfg, bulkEventsSource);
-    const bodyCalls = expandRooms("ev", payloadLabel, bulkOpts)
+    const bodyCalls = expandRooms("ev", payloadLabel, bulkEventsSource)
       .map((line) => `  ${line};`)
       .join("\n");
     return `for (const ev of ${bulkEventsSource}) {\n${bodyCalls}\n}`;
   }
   if (nonEmptyEvents.length > 1) {
     return nonEmptyEvents
-      .flatMap((ev) =>
-        expandRooms(
-          JSON.stringify(ev),
-          payloadForEvent(ev),
-          resolveSocketIoEventDeliveryOptions(cfg, ev),
-        ),
-      )
+      .flatMap((ev) => expandRooms(JSON.stringify(ev), payloadForEvent(ev), ev))
       .join(";\n");
   }
   const singleEv = nonEmptyEvents[0] || "message";
-  const singleEvOpts = nonEmptyEvents[0]
-    ? resolveSocketIoEventDeliveryOptions(cfg, nonEmptyEvents[0])
-    : stepLevelOpts;
-  return expandRooms(JSON.stringify(singleEv), payloadForEvent(singleEv), singleEvOpts).join(";\n");
+  return expandRooms(JSON.stringify(singleEv), payloadForEvent(singleEv), nonEmptyEvents[0]).join(";\n");
 }

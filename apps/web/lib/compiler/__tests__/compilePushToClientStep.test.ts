@@ -522,6 +522,60 @@ describe("compilePushToClientStep", () => {
     );
   });
 
+  it("renders per-room delivery flags and acknowledgements overriding event/step defaults", () => {
+    const step: PipelineStep = {
+      id: "step-push-per-room-flags",
+      name: "wsPerRoomFlags",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.updated"],
+        eventDeliveryOptions: {
+          "order.updated": {
+            volatile: true,
+          },
+        },
+        rooms: ["room:admins", "room:viewers"],
+        roomDeliveryOptions: {
+          "room:admins": {
+            volatile: false,
+            timeoutMs: 5000,
+            ack: {
+              enabled: true,
+              mode: "emitWithAck",
+              resultVariable: "adminAck",
+            },
+          },
+          "room:viewers": {
+            compress: false,
+          },
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain(
+      'wsBroadcast("order.updated", payload, "room:admins", { scope: "io", action: "emitWithAck", rooms: ["room:admins"], timeoutMs: 5000, ack: {"enabled":true,"mode":"emitWithAck","resultVariable":"adminAck"} });',
+    );
+    expect(code).toContain(
+      'wsBroadcast("order.updated", payload, "room:viewers", { scope: "io", action: "emit", rooms: ["room:viewers"], volatile: true, compress: false });',
+    );
+  });
+
   it("renders API_PUSH webhook delivery targeting a canvas server node and endpoint", () => {
     const step: PipelineStep = {
       id: "step-push-server-webhook",

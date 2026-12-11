@@ -281,16 +281,48 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     });
   };
 
+  type DeliveryOptionsMapKey = "eventDeliveryOptions" | "roomDeliveryOptions";
+
   const getEventDeliveryOptions = (value: string, idx: number): SocketIoEventDeliveryOptions =>
     resolveSocketIoEventDeliveryOptions(config, getRowPayloadKey(value, idx));
 
-  const handleUpdateEventDeliveryOptionsAt = (
+  const singleEventKey =
+    eventsList.length === 1 ? getRowPayloadKey(eventsList[0]!, 0) : undefined;
+
+  const roomFallbackOptions: SocketIoEventDeliveryOptions = useMemo(() => {
+    if (singleEventKey) {
+      return resolveSocketIoEventDeliveryOptions(config, singleEventKey);
+    }
+    const base = resolveSocketIoEventDeliveryOptions(config);
+    if (eventsList.length === 0) return base;
+    const eventResolved = eventsList.map((ev, i) =>
+      resolveSocketIoEventDeliveryOptions(config, getRowPayloadKey(ev, i)),
+    );
+    return {
+      localOnly: base.localOnly || eventResolved.some((o) => Boolean(o.localOnly)),
+      volatile: base.volatile || eventResolved.some((o) => Boolean(o.volatile)),
+      compress:
+        base.compress === false || eventResolved.some((o) => o.compress === false)
+          ? false
+          : undefined,
+      timeoutMs:
+        base.timeoutMs ??
+        eventResolved.find((o) => o.timeoutMs !== undefined && o.timeoutMs !== "")?.timeoutMs,
+      ack: base.ack?.enabled ? base.ack : eventResolved.find((o) => o.ack?.enabled)?.ack,
+    };
+  }, [config, eventsList, singleEventKey]);
+
+  const getRoomDeliveryOptions = (value: string, idx: number): SocketIoEventDeliveryOptions =>
+    resolveSocketIoEventDeliveryOptions(config, singleEventKey, getRowPayloadKey(value, idx));
+
+  const handleUpdateRowDeliveryOptionsAt = (
+    mapKey: DeliveryOptionsMapKey,
     value: string,
     idx: number,
     patch: Partial<SocketIoEventDeliveryOptions>,
   ) => {
     const key = getRowPayloadKey(value, idx);
-    const current = { ...(config.eventDeliveryOptions || {}) };
+    const current = { ...(config[mapKey] || {}) };
     const merged: SocketIoEventDeliveryOptions = { ...(current[key] || {}), ...patch };
     const cleaned: SocketIoEventDeliveryOptions = {};
     if (merged.localOnly !== undefined) cleaned.localOnly = merged.localOnly;
@@ -305,7 +337,7 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
       current[key] = cleaned;
     }
     updateSocketIo({
-      eventDeliveryOptions: Object.keys(current).length > 0 ? current : undefined,
+      [mapKey]: Object.keys(current).length > 0 ? current : undefined,
     });
   };
 
@@ -445,11 +477,21 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
       idx,
       nextRooms,
     );
+    const nextRoomDeliveryOptions = renameRowMapEntry(
+      config.roomDeliveryOptions,
+      prevVal,
+      nextVal,
+      idx,
+      nextRooms,
+    );
     updateSocketIo(
       {
         roomsSource: undefined,
         rooms: nextRooms,
         ...(config.roomPayloads !== undefined ? { roomPayloads: nextRoomPayloads } : {}),
+        ...(config.roomDeliveryOptions !== undefined
+          ? { roomDeliveryOptions: nextRoomDeliveryOptions }
+          : {}),
       },
       nextMappings,
     );
@@ -465,11 +507,20 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
       idx,
       nextRooms,
     );
+    const nextRoomDeliveryOptions = removeRowMapEntryAt(
+      config.roomDeliveryOptions,
+      removedVal,
+      idx,
+      nextRooms,
+    );
     updateSocketIo(
       {
         roomsSource: undefined,
         rooms: nextRooms,
         ...(config.roomPayloads !== undefined ? { roomPayloads: nextRoomPayloads } : {}),
+        ...(config.roomDeliveryOptions !== undefined
+          ? { roomDeliveryOptions: nextRoomDeliveryOptions }
+          : {}),
       },
       nextMappings,
     );
@@ -730,7 +781,7 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                       config={config}
                       eventOptions={getEventDeliveryOptions(ev, idx)}
                       onUpdateEventOptions={(patch) =>
-                        handleUpdateEventDeliveryOptionsAt(ev, idx, patch)
+                        handleUpdateRowDeliveryOptionsAt("eventDeliveryOptions", ev, idx, patch)
                       }
                     />
                   )}
@@ -854,6 +905,16 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                         />
                       )}
                       {renderRowTargetSelect("room", rm, true)}
+                      {(actionMeta.supportsFlags || actionMeta.supportsAck) && (
+                        <SocketIoFlagsAndAckSection
+                          config={config}
+                          eventOptions={getRoomDeliveryOptions(rm, idx)}
+                          fallbackOptions={roomFallbackOptions}
+                          onUpdateEventOptions={(patch) =>
+                            handleUpdateRowDeliveryOptionsAt("roomDeliveryOptions", rm, idx, patch)
+                          }
+                        />
+                      )}
                     </div>
                   ))}
                 </div>
