@@ -15,3 +15,4 @@ export * from "./handlers/redisCacheConnect";
 export * from "./handlers/storageConnect";
 export * from "./handlers/webPageActionConnect";
 export * from "./handlers/healOrphanedWebPageEdges";
+export * from "./handlers/wsSubHandleConnect";

@@ -51,7 +51,7 @@ export function getAvailableSources(
   // 8. Inline Value (Literal or Template ${...})
   sources.push({
     id: "inline",
-    label: "Inline Value (${...})",
+    label: "Inline (${...})",
     kind: "inline",
     rootVariableName: "inline",
     paths: [],

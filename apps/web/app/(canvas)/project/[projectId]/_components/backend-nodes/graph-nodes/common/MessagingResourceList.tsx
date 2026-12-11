@@ -14,6 +14,7 @@ import {
 } from "@workspace/canvas/constants";
 import { generateId } from "./utils";
 import { LocalInput } from "./LocalInput";
+import { WebSocketSubHandles } from "./WebSocketSubHandles";
 
 import {
   Select,
@@ -440,6 +441,15 @@ export const MessagingResourceRow = ({
                 </div>
               </div>
             </div>
+            {isConsumed && variant !== "definition" && (
+              <WebSocketSubHandles
+                pipelineSteps={item.pipelineSteps}
+                nodeId={nodeId}
+                itemType="event"
+                itemId={item.id}
+                indentClass="pl-4"
+              />
+            )}
           </div>
         )}
       </div>

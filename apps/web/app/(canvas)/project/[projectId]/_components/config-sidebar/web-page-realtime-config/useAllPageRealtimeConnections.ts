@@ -68,8 +68,12 @@ export function derivePageRealtimeConnections({
         !e.sourceHandle ||
         e.sourceHandle.includes(sourceItemId) ||
         e.sourceHandle === `endpoint-out-${sourceItemId}` ||
-        e.sourceHandle === `consumedEvents-out-${sourceItemId}`;
+        e.sourceHandle === `consumedEvents-out-${sourceItemId}` ||
+        e.sourceHandle === `ws-out-${step.id}`;
       if (!matchesHandle) return false;
+      if (e.target === nodeId && e.sourceHandle === `ws-out-${step.id}`) {
+        return true;
+      }
       const targetNode = nodeById.get(e.target);
       return Boolean(
         targetNode &&
