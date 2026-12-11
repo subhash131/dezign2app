@@ -258,6 +258,11 @@ describe("Convex canvasValidators exact schema", () => {
             { argName: "text", source: { kind: "req_body" as const, field: "message" } },
           ],
         },
+        roomPayloads: {
+          "room:1": [
+            { argName: "summary", source: { kind: "req_body" as const, field: "summary" } },
+          ],
+        },
         namespace: "/chat",
         roomMethod: "to" as const,
         rooms: ["room:1", "room:2"],

@@ -252,60 +252,69 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     return filtered.length !== mappings.length ? filtered : undefined;
   };
 
-  const getEventPayloadKey = (ev: string, idx: number): string => ev.trim() || `__idx_${idx}`;
+  type PayloadMapKey = "eventPayloads" | "roomPayloads";
 
-  const getEventPayloadBindings = (ev: string, idx: number): StepBinding[] => {
-    const key = getEventPayloadKey(ev, idx);
-    return config.eventPayloads?.[key] ?? [];
+  const getRowPayloadKey = (value: string, idx: number): string => value.trim() || `__idx_${idx}`;
+
+  const getRowPayloadBindings = (mapKey: PayloadMapKey, value: string, idx: number): StepBinding[] => {
+    const key = getRowPayloadKey(value, idx);
+    return config[mapKey]?.[key] ?? [];
   };
 
-  const handleUpdateEventPayloadAt = (ev: string, idx: number, nextBindings: StepBinding[]) => {
-    const key = getEventPayloadKey(ev, idx);
-    const current = { ...(config.eventPayloads || {}) };
+  const handleUpdateRowPayloadAt = (
+    mapKey: PayloadMapKey,
+    value: string,
+    idx: number,
+    nextBindings: StepBinding[],
+  ) => {
+    const key = getRowPayloadKey(value, idx);
+    const current = { ...(config[mapKey] || {}) };
     if (nextBindings.length === 0) {
       delete current[key];
     } else {
       current[key] = nextBindings;
     }
     updateSocketIo({
-      eventPayloads: Object.keys(current).length > 0 ? current : undefined,
+      [mapKey]: Object.keys(current).length > 0 ? current : undefined,
     });
   };
 
-  const renameEventPayload = (
+  const renameRowPayload = (
+    mapKey: PayloadMapKey,
     prevVal: string,
     nextVal: string,
     idx: number,
-    nextEvents: string[],
-  ): SocketIoStepConfig["eventPayloads"] | undefined => {
-    const current = config.eventPayloads;
+    nextItems: string[],
+  ): Record<string, StepBinding[]> | undefined => {
+    const current = config[mapKey];
     if (!current) return undefined;
-    const prevKey = getEventPayloadKey(prevVal, idx);
-    const nextKey = getEventPayloadKey(nextVal, idx);
+    const prevKey = getRowPayloadKey(prevVal, idx);
+    const nextKey = getRowPayloadKey(nextVal, idx);
     if (prevKey === nextKey || !current[prevKey]) return current;
     const updated = { ...current, [nextKey]: current[prevKey] };
     const stillUsedByAnother =
       prevVal.trim().length > 0 &&
-      nextEvents.some((e, i) => i !== idx && e.trim() === prevVal.trim());
+      nextItems.some((item, i) => i !== idx && item.trim() === prevVal.trim());
     if (!stillUsedByAnother) {
       delete updated[prevKey];
     }
     return Object.keys(updated).length > 0 ? updated : undefined;
   };
 
-  const removeEventPayloadAt = (
+  const removeRowPayloadAt = (
+    mapKey: PayloadMapKey,
     removedVal: string,
     idx: number,
-    nextEvents: string[],
-  ): SocketIoStepConfig["eventPayloads"] | undefined => {
-    const current = config.eventPayloads;
+    nextItems: string[],
+  ): Record<string, StepBinding[]> | undefined => {
+    const current = config[mapKey];
     if (!current) return undefined;
-    const removedKey = getEventPayloadKey(removedVal, idx);
+    const removedKey = getRowPayloadKey(removedVal, idx);
     const updated: Record<string, StepBinding[]> = {};
     for (const [k, v] of Object.entries(current)) {
       if (k === removedKey) {
         const stillUsed =
-          removedVal.trim().length > 0 && nextEvents.some((e) => e.trim() === removedVal.trim());
+          removedVal.trim().length > 0 && nextItems.some((item) => item.trim() === removedVal.trim());
         if (stillUsed) updated[k] = v;
         continue;
       }
@@ -333,7 +342,7 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     const nextVal = bindingToValue(updated);
     const nextEvents = eventsList.map((ev, i) => (i === idx ? nextVal : ev));
     const nextMappings = renameRowMapping("event", prevVal, nextVal);
-    const nextEventPayloads = renameEventPayload(prevVal, nextVal, idx, nextEvents);
+    const nextEventPayloads = renameRowPayload("eventPayloads", prevVal, nextVal, idx, nextEvents);
     updateSocketIo(
       {
         eventNamesSource: undefined,
@@ -348,7 +357,7 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     const removedVal = eventsList[idx] ?? "";
     const nextEvents = eventsList.filter((_, i) => i !== idx);
     const nextMappings = removeRowMapping("event", removedVal);
-    const nextEventPayloads = removeEventPayloadAt(removedVal, idx, nextEvents);
+    const nextEventPayloads = removeRowPayloadAt("eventPayloads", removedVal, idx, nextEvents);
     updateSocketIo(
       {
         eventNamesSource: undefined,
@@ -371,14 +380,30 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     const nextVal = bindingToValue(updated);
     const nextRooms = roomsList.map((rm, i) => (i === idx ? nextVal : rm));
     const nextMappings = renameRowMapping("room", prevVal, nextVal);
-    updateSocketIo({ roomsSource: undefined, rooms: nextRooms }, nextMappings);
+    const nextRoomPayloads = renameRowPayload("roomPayloads", prevVal, nextVal, idx, nextRooms);
+    updateSocketIo(
+      {
+        roomsSource: undefined,
+        rooms: nextRooms,
+        ...(config.roomPayloads !== undefined ? { roomPayloads: nextRoomPayloads } : {}),
+      },
+      nextMappings,
+    );
   };
 
   const handleRemoveRoomAt = (idx: number) => {
     const removedVal = roomsList[idx] ?? "";
     const nextRooms = roomsList.filter((_, i) => i !== idx);
     const nextMappings = removeRowMapping("room", removedVal);
-    updateSocketIo({ roomsSource: undefined, rooms: nextRooms }, nextMappings);
+    const nextRoomPayloads = removeRowPayloadAt("roomPayloads", removedVal, idx, nextRooms);
+    updateSocketIo(
+      {
+        roomsSource: undefined,
+        rooms: nextRooms,
+        ...(config.roomPayloads !== undefined ? { roomPayloads: nextRoomPayloads } : {}),
+      },
+      nextMappings,
+    );
   };
 
   const handleAddExceptRoom = () => {
@@ -405,10 +430,10 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
   const renderRowTargetSelect = (
     kind: "event" | "room",
     value: string,
-    alwaysShowForEvent = false,
+    alwaysShow = false,
   ) => {
     const trimmed = value.trim();
-    if (!hasTargetOptions || (!trimmed && !alwaysShowForEvent)) return null;
+    if (!hasTargetOptions || (!trimmed && !alwaysShow)) return null;
     const selectedTargetId = trimmed ? findRowTargetValue(kind, value) : undefined;
     return (
       <div className="flex items-center justify-between gap-2 pl-2 border-l-2 border-sky-500/25">
@@ -419,7 +444,13 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
           value={selectedTargetId || "__default__"}
           options={rowTargetOptions}
           disabled={!trimmed}
-          placeholder={trimmed ? "Search target client…" : "Enter event name first…"}
+          placeholder={
+            trimmed
+              ? "Search target client…"
+              : kind === "event"
+                ? "Enter event name first…"
+                : "Enter room name first…"
+          }
           emptyText="No matching targets"
           wrapperClassName="w-full max-w-[220px] min-w-0"
           className="h-6 text-[10.5px] font-sans bg-background"
@@ -617,10 +648,12 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                     onReset={() => handleRemoveEventAt(idx)}
                   />
                   <SocketIoEventPayloadEditor
-                    bindings={getEventPayloadBindings(ev, idx)}
+                    bindings={getRowPayloadBindings("eventPayloads", ev, idx)}
                     availableSources={availableSources}
                     serviceNodeId={serviceNodeId}
-                    onChange={(nextBindings) => handleUpdateEventPayloadAt(ev, idx, nextBindings)}
+                    onChange={(nextBindings) =>
+                      handleUpdateRowPayloadAt("eventPayloads", ev, idx, nextBindings)
+                    }
                   />
                   {renderRowTargetSelect("event", ev, true)}
                 </div>
@@ -710,9 +743,12 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
               ) : (
                 <div className="flex flex-col gap-2">
                   {roomsList.map((rm, idx) => (
-                    <div key={`room-row-${idx}`} className="flex flex-col gap-1">
+                    <div
+                      key={`room-row-${idx}`}
+                      className="flex flex-col gap-2 rounded-lg border border-border/50 bg-background/70 p-2"
+                    >
                       <ProtocolBindingRow
-                        tag={roomsList.length > 1 ? `rooms #${idx + 1}` : "rooms"}
+                        tag={roomsList.length > 1 ? `room #${idx + 1}` : "room"}
                         valueTypeLabel="string[]"
                         binding={{
                           argName: `room_${idx}`,
@@ -727,7 +763,19 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                         onChange={(updated) => handleUpdateRoomAt(idx, updated)}
                         onReset={() => handleRemoveRoomAt(idx)}
                       />
-                      {renderRowTargetSelect("room", rm)}
+                      {(actionMeta.needsEventName || actionMeta.value === "send") && (
+                        <SocketIoEventPayloadEditor
+                          bindings={getRowPayloadBindings("roomPayloads", rm, idx)}
+                          availableSources={availableSources}
+                          serviceNodeId={serviceNodeId}
+                          variant="sky"
+                          placeholder="Step/event default payload (or pick source / JSON)"
+                          onChange={(nextBindings) =>
+                            handleUpdateRowPayloadAt("roomPayloads", rm, idx, nextBindings)
+                          }
+                        />
+                      )}
+                      {renderRowTargetSelect("room", rm, true)}
                     </div>
                   ))}
                 </div>

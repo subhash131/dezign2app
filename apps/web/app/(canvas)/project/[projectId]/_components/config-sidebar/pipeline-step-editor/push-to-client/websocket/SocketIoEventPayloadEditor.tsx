@@ -2,6 +2,7 @@
 
 import React from "react";
 import { Plus, Trash2 } from "lucide-react";
+import { cn } from "@workspace/ui/lib/utils";
 import { Button } from "@workspace/ui/components/button";
 import { BufferedInput } from "../../BufferedInput";
 import { BindingSourceEditor } from "../../BindingSourceEditor";
@@ -12,17 +13,21 @@ export interface SocketIoEventPayloadEditorProps {
   bindings: StepBinding[];
   availableSources: AvailableSource[];
   serviceNodeId?: string;
+  variant?: "primary" | "sky";
+  placeholder?: string;
   onChange: (nextBindings: StepBinding[]) => void;
 }
 
 /**
- * Per-event payload mapper supporting either a single whole-payload source
+ * Per-event / per-room payload mapper supporting either a single whole-payload source
  * (`payload` / `_spread`) or multi-field object construction (`{ key: source }`).
  */
 export const SocketIoEventPayloadEditor: React.FC<SocketIoEventPayloadEditorProps> = ({
   bindings,
   availableSources,
   serviceNodeId,
+  variant = "primary",
+  placeholder = "Step default payload (or pick source / JSON)",
   onChange,
 }) => {
   const isSingleWholeMode =
@@ -39,7 +44,12 @@ export const SocketIoEventPayloadEditor: React.FC<SocketIoEventPayloadEditorProp
   };
 
   return (
-    <div className="flex flex-col gap-1.5 pl-2 border-l-2 border-primary/25">
+    <div
+      className={cn(
+        "flex flex-col gap-1.5 pl-2 border-l-2",
+        variant === "sky" ? "border-sky-500/25" : "border-primary/25",
+      )}
+    >
       <div className="flex items-center justify-between gap-2">
         <span className="text-[9.5px] font-semibold text-muted-foreground uppercase tracking-wider">
           Payload
@@ -50,8 +60,13 @@ export const SocketIoEventPayloadEditor: React.FC<SocketIoEventPayloadEditorProp
           variant="ghost"
           size="sm"
           onClick={handleAddField}
-          className="h-5 px-1.5 text-[9.5px] gap-0.5 text-primary/80 hover:text-primary"
-          title="Map an individual field into this event's payload object"
+          className={cn(
+            "h-5 px-1.5 text-[9.5px] gap-0.5",
+            variant === "sky"
+              ? "text-sky-400/80 hover:text-sky-400"
+              : "text-primary/80 hover:text-primary",
+          )}
+          title="Map an individual field into this payload object"
         >
           <Plus className="w-2.5 h-2.5" />
           Field
@@ -70,10 +85,10 @@ export const SocketIoEventPayloadEditor: React.FC<SocketIoEventPayloadEditorProp
           }
           availableSources={availableSources}
           serviceNodeId={serviceNodeId}
-          placeholder="Step default payload (or pick source / JSON)"
+          placeholder={placeholder}
           hasValue={bindings.length > 0}
-          resetTitle="Reset to step default payload"
-          variant="primary"
+          resetTitle="Reset to default payload"
+          variant={variant}
           onChange={(updated) => onChange([{ argName: "payload", source: updated.source }])}
           onReset={() => onChange([])}
         />

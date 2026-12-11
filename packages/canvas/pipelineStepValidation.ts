@@ -687,15 +687,18 @@ function isPushToClientStepUnconfigured(
       return true;
     }
   }
-  const eventPayloadBindings =
-    step.clientDeliveryProtocol === "WEBSOCKET" && step.clientDeliverySocketIo?.eventPayloads
-      ? Object.values(step.clientDeliverySocketIo.eventPayloads).flat()
+  const socketPayloadBindings =
+    step.clientDeliveryProtocol === "WEBSOCKET" && step.clientDeliverySocketIo
+      ? [
+          ...Object.values(step.clientDeliverySocketIo.eventPayloads || {}).flat(),
+          ...Object.values(step.clientDeliverySocketIo.roomPayloads || {}).flat(),
+        ]
       : [];
-  const hasConfiguredEventPayloads =
-    eventPayloadBindings.length > 0 &&
-    eventPayloadBindings.every((b) => isBindingSourceConfigured(b));
+  const hasConfiguredSocketPayloads =
+    socketPayloadBindings.length > 0 &&
+    socketPayloadBindings.every((b) => isBindingSourceConfigured(b));
 
-  if (!step.clientDeliveryPayloadMapping?.trim() && !hasConfiguredEventPayloads) {
+  if (!step.clientDeliveryPayloadMapping?.trim() && !hasConfiguredSocketPayloads) {
     const payloadBinding = bindings.find(
       (b) =>
         (b.argName || "").trim().toLowerCase() === "payload" ||
@@ -714,7 +717,7 @@ function isPushToClientStepUnconfigured(
   }
   if (
     bindings.some((b) => !isBindingSourceConfigured(b)) ||
-    eventPayloadBindings.some((b) => !isBindingSourceConfigured(b))
+    socketPayloadBindings.some((b) => !isBindingSourceConfigured(b))
   ) {
     return true;
   }

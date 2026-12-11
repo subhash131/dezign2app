@@ -280,4 +280,74 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
     expect(preview).toContain('io.emit("order.created", step-1.order)');
     expect(preview).toContain('io.emit("audit.logged", { id: body.id, kind: "audit" })');
   });
+
+  it("renders room name, payload editor, and target selector for each room and updates roomPayloads", () => {
+    const onUpdate = vi.fn();
+    const step: PipelineStepDraft = {
+      id: "step-ws-rooms",
+      name: "pushWsRooms",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.updated"],
+        rooms: ["room:admins", "room:public"],
+      },
+      inputBindings: [],
+    };
+
+    render(
+      <PushToClientWebSocketSection
+        step={step}
+        nodes={targetNodes}
+        edges={[]}
+        availableSources={availableSources}
+        onUpdate={onUpdate}
+      />,
+    );
+
+    expect(screen.getByTestId("binding-editor-room_0")).toBeInTheDocument();
+    expect(screen.getByTestId("binding-editor-room_1")).toBeInTheDocument();
+    // 1 payload editor for event + 2 payload editors for rooms
+    const payloadButtons = screen.getAllByTestId("set-step-payload");
+    expect(payloadButtons).toHaveLength(3);
+
+    fireEvent.click(payloadButtons[1]!);
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        clientDeliverySocketIo: expect.objectContaining({
+          roomPayloads: {
+            "room:admins": [
+              {
+                argName: "payload",
+                source: { kind: "step_output", stepId: "step-1", field: "order" },
+              },
+            ],
+          },
+        }),
+      }),
+    );
+  });
+
+  it("formats per-room payloads in Socket.IO call preview", () => {
+    const preview = formatSocketIoPreview(
+      {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.updated"],
+        rooms: ["room:admins", "room:public"],
+        roomPayloads: {
+          "room:admins": [
+            { argName: "admin", source: { kind: "inline", value: "true" } },
+          ],
+        },
+      },
+      "payload",
+    );
+
+    expect(preview).toContain('io.to("room:admins").emit("order.updated", { admin: true })');
+    expect(preview).toContain('io.to("room:public").emit("order.updated", payload)');
+  });
 });

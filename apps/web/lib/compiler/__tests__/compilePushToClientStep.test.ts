@@ -366,6 +366,47 @@ describe("compilePushToClientStep", () => {
     expect(code).toContain('wsBroadcast("fallback.event", payload, undefined');
   });
 
+  it("renders per-room payloads when clientDeliverySocketIo.roomPayloads is configured", () => {
+    const step: PipelineStep = {
+      id: "step-push-per-room-payload",
+      name: "wsPerRoomPayloads",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.updated"],
+        rooms: ["room:admins", "room:customers"],
+        roomPayloads: {
+          "room:admins": [
+            { argName: "adminNote", source: { kind: "inline", value: "internal" } },
+            { argName: "total", source: { kind: "req_body", field: "total" } },
+          ],
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain(
+      'wsBroadcast("order.updated", {\n    adminNote: "internal",\n    total: payload.total,\n  }, "room:admins", { scope: "io", action: "emit", rooms: ["room:admins"] });',
+    );
+    expect(code).toContain(
+      'wsBroadcast("order.updated", payload, "room:customers", { scope: "io", action: "emit", rooms: ["room:customers"] });',
+    );
+  });
+
   it("renders WebSocket delivery with bulk array mapping for events and rooms", () => {
     const step: PipelineStep = {
       id: "step-push-bulk-sio",

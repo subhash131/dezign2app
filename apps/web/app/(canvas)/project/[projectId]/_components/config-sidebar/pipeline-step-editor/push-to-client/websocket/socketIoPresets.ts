@@ -372,53 +372,55 @@ export function formatSocketIoPreview(
   const exceptRooms = (cfg.exceptRooms || []).map((r) => r.trim()).filter((r) => r.length > 0);
   const bulkExceptRoomsSource = cfg.exceptRoomsSource?.trim();
 
-  let target = scope === "client" ? "socket" : scope;
+  let baseTarget = scope === "client" ? "socket" : scope;
   if (scope === "io" && cfg.namespace && cfg.namespace.trim() && cfg.namespace.trim() !== "/") {
     const ns = cfg.namespace.trim().startsWith("/")
       ? cfg.namespace.trim()
       : `/${cfg.namespace.trim()}`;
-    target += `.of(${JSON.stringify(ns)})`;
+    baseTarget += `.of(${JSON.stringify(ns)})`;
   }
 
   if (scope === "io" && cfg.localOnly) {
-    target += ".local";
+    baseTarget += ".local";
   }
 
   if (action === "broadcast") {
-    target += ".broadcast";
+    baseTarget += ".broadcast";
   }
 
   const meta = getActionMeta(action);
-  if (meta.supportsRooms && action !== "join" && action !== "leave") {
-    if (bulkRoomsSource) {
-      target += `.${roomMethod}(...${bulkRoomsSource})`;
-    } else {
-      for (const r of rooms) {
-        target += `.${roomMethod}(${JSON.stringify(r)})`;
+  const buildTarget = (selectedRooms: string[]): string => {
+    let t = baseTarget;
+    if (meta.supportsRooms && action !== "join" && action !== "leave") {
+      if (bulkRoomsSource) {
+        t += `.${roomMethod}(...${bulkRoomsSource})`;
+      } else {
+        for (const r of selectedRooms) {
+          t += `.${roomMethod}(${JSON.stringify(r)})`;
+        }
       }
     }
-  }
-  if (meta.supportsExcept) {
-    if (bulkExceptRoomsSource) {
-      target += `.except(...${bulkExceptRoomsSource})`;
-    } else {
-      for (const ex of exceptRooms) {
-        target += `.except(${JSON.stringify(ex)})`;
+    if (meta.supportsExcept) {
+      if (bulkExceptRoomsSource) {
+        t += `.except(...${bulkExceptRoomsSource})`;
+      } else {
+        for (const ex of exceptRooms) {
+          t += `.except(${JSON.stringify(ex)})`;
+        }
       }
     }
-  }
-
-  if (meta.supportsFlags) {
-    if (cfg.volatile) target += ".volatile";
-    if (cfg.compress === false) target += ".compress(false)";
-    if (cfg.timeoutMs !== undefined && cfg.timeoutMs !== "") {
-      target += `.timeout(${cfg.timeoutMs})`;
+    if (meta.supportsFlags) {
+      if (cfg.volatile) t += ".volatile";
+      if (cfg.compress === false) t += ".compress(false)";
+      if (cfg.timeoutMs !== undefined && cfg.timeoutMs !== "") {
+        t += `.timeout(${cfg.timeoutMs})`;
+      }
     }
-  }
+    return t;
+  };
 
-  if (action === "send") {
-    return `${target}.send(${payloadLabel})`;
-  }
+  const target = buildTarget(rooms);
+
   if (action === "join" || action === "leave" || action === "socketsJoin" || action === "socketsLeave") {
     const arg = bulkRoomsSource
       ? `...${bulkRoomsSource}`
@@ -434,31 +436,53 @@ export function formatSocketIoPreview(
     return `${target}.${action}(${cfg.closeConnection ? "true" : ""})`;
   }
 
-  const formatSingleEventCall = (evExpr: string, evPayloadExpr: string): string => {
+  const hasPerRoomPayloads =
+    !bulkRoomsSource &&
+    meta.supportsRooms &&
+    rooms.some((r) => (cfg.roomPayloads?.[r]?.length ?? 0) > 0);
+
+  const formatSingleCall = (callTarget: string, evExpr: string, evPayloadExpr: string): string => {
+    if (action === "send") {
+      return `${callTarget}.send(${evPayloadExpr})`;
+    }
     if (action === "emitWithAck") {
       const varName = cfg.ack?.resultVariable?.trim() || "ackResponse";
-      return `const ${varName} = await ${target}.emitWithAck(${evExpr}, ${evPayloadExpr})`;
+      return `const ${varName} = await ${callTarget}.emitWithAck(${evExpr}, ${evPayloadExpr})`;
     }
     if (cfg.ack?.enabled && cfg.ack.mode === "callback") {
-      return `${target}.${action}(${evExpr}, ${evPayloadExpr}, (res) => { /* ack */ })`;
+      return `${callTarget}.${action}(${evExpr}, ${evPayloadExpr}, (res) => { /* ack */ })`;
     }
     if (action === "serverSideEmit") {
-      return `${target}.serverSideEmit(${evExpr}, ${evPayloadExpr})`;
+      return `${callTarget}.serverSideEmit(${evExpr}, ${evPayloadExpr})`;
     }
-    return `${target}.emit(${evExpr}, ${evPayloadExpr})`;
+    return `${callTarget}.emit(${evExpr}, ${evPayloadExpr})`;
   };
 
   const payloadForEvent = (evKey: string): string =>
     formatPayloadBindingsPreview(cfg.eventPayloads?.[evKey], payloadLabel);
 
+  const expandRooms = (evExpr: string, basePayload: string): string[] => {
+    if (!hasPerRoomPayloads) {
+      return [formatSingleCall(target, evExpr, basePayload)];
+    }
+    return rooms.map((r) => {
+      const rmPayload = formatPayloadBindingsPreview(cfg.roomPayloads?.[r], basePayload);
+      return formatSingleCall(buildTarget([r]), evExpr, rmPayload);
+    });
+  };
+
+  if (action === "send") {
+    return expandRooms('"message"', payloadLabel).join(";\n");
+  }
   if (bulkEventsSource) {
-    return `for (const ev of ${bulkEventsSource}) {\n  ${formatSingleEventCall("ev", payloadLabel)};\n}`;
+    const bodyCalls = expandRooms("ev", payloadLabel).map((line) => `  ${line};`).join("\n");
+    return `for (const ev of ${bulkEventsSource}) {\n${bodyCalls}\n}`;
   }
   if (nonEmptyEvents.length > 1) {
     return nonEmptyEvents
-      .map((ev) => formatSingleEventCall(JSON.stringify(ev), payloadForEvent(ev)))
+      .flatMap((ev) => expandRooms(JSON.stringify(ev), payloadForEvent(ev)))
       .join(";\n");
   }
   const singleEv = nonEmptyEvents[0] || "message";
-  return formatSingleEventCall(JSON.stringify(singleEv), payloadForEvent(singleEv));
+  return expandRooms(JSON.stringify(singleEv), payloadForEvent(singleEv)).join(";\n");
 }
