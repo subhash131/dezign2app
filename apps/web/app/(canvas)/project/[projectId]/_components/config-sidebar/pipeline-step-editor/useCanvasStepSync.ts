@@ -38,6 +38,7 @@ import {
   getConnectedRedisForEndpoint,
   getConnectedDbRefsForEndpoint,
   getConnectedServiceCallsForEndpoint,
+  getConnectedWebSocketsForEndpoint,
 } from "@/lib/utils/pipelineValidation";
 import {
   getEntityDbOperations,
@@ -381,6 +382,98 @@ export function useCanvasStepSync({
     isConsumer,
     onChange,
     serviceNodeId,
+    endpoint?.type,
+    steps,
+  ]);
+
+  const connectedWebSockets = useMemo(() => {
+    if (!targetId || !serviceNodeId) return [];
+    return getConnectedWebSocketsForEndpoint(
+      targetId,
+      serviceNodeId,
+      allNodes,
+      allEdges,
+    );
+  }, [targetId, serviceNodeId, allNodes, allEdges]);
+
+  // Auto-synchronize connected WebSocketNode emitters into dedicated "websocket" pipeline steps
+  useEffect(() => {
+    if (isNested || connectedWebSockets.length === 0) return;
+
+    const missingWs = connectedWebSockets.filter(
+      (cws) =>
+        !allFlatSteps.some(
+          (s) =>
+            s.type === "websocket" &&
+            s.websocketNodeId === cws.wsNodeId &&
+            (!cws.emitterId || s.websocketResourceId === cws.emitterId),
+        ),
+    );
+
+    if (missingWs.length > 0) {
+      const newWsSteps: PipelineStepDraft[] = missingWs.map((cws, idx) => {
+        const stepNum = executableSteps.length + idx + 1;
+        const em = cws.emitter;
+        const evName = em?.name?.trim() || undefined;
+        const rooms = em?.rooms?.filter((r) => r.trim().length > 0);
+        const exceptRooms = em?.exceptRooms?.filter((r) => r.trim().length > 0);
+        const fields = em?.payloadSchema?.fields || [];
+
+        return {
+          id: generateId(),
+          name: evName ? `Emit ${evName}` : `WebSocket (${cws.wsNode.data?.label || "Socket"})`,
+          type: "websocket",
+          enabled: true,
+          outputVariable: `wsResult${stepNum > 1 ? stepNum : ""}`,
+          websocketNodeId: cws.wsNodeId,
+          websocketResourceId: em?.id,
+          clientDeliveryProtocol: "WEBSOCKET",
+          clientDeliveryEventName: evName,
+          clientDeliveryRoom: rooms?.[0],
+          clientDeliverySocketIo: {
+            scope: "io",
+            action: em?.action || "emit",
+            ...(evName ? { eventName: evName, eventNames: [evName] } : {}),
+            ...(em?.namespace ? { namespace: em.namespace } : {}),
+            ...(rooms && rooms.length > 0 ? { rooms } : {}),
+            ...(exceptRooms && exceptRooms.length > 0 ? { exceptRooms } : {}),
+            ...(em?.deliveryOptions || {}),
+          },
+          inputBindings: fields
+            .filter((f) => Boolean(f.name?.trim()))
+            .map((f) => ({
+              argName: f.name.trim(),
+              source: { kind: "req_body", field: f.name.trim() },
+            })),
+        };
+      });
+
+      if (isConsumer) {
+        onChange([...executableSteps, ...newWsSteps]);
+      } else {
+        const foundReturn = steps.find((s) => s.type === "return_response");
+        onChange([
+          ...executableSteps,
+          ...newWsSteps,
+          foundReturn || {
+            id: "return-response-step",
+            name: "Return Response",
+            type: "return_response",
+            enabled: true,
+            statusCode: endpoint?.type === "POST" ? 201 : 200,
+            inputBindings: [],
+            outputVariable: "",
+          },
+        ]);
+      }
+    }
+  }, [
+    isNested,
+    connectedWebSockets,
+    allFlatSteps,
+    executableSteps,
+    isConsumer,
+    onChange,
     endpoint?.type,
     steps,
   ]);

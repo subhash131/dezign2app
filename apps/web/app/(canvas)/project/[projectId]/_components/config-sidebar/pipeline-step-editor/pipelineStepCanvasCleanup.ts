@@ -133,7 +133,11 @@ export function handleStepUpdateCanvasEffects({
     }
   }
 
-  if (prevStep.type === "push_to_client" && updatedStep.type !== "push_to_client") {
+  if (
+    (prevStep.type === "push_to_client" || prevStep.type === "websocket") &&
+    updatedStep.type !== "push_to_client" &&
+    updatedStep.type !== "websocket"
+  ) {
     if (!isNested) {
       cleanupPageRefConnection({
         pageRefNodeId: prevStep.clientDeliveryPageRefNodeId,
@@ -516,7 +520,7 @@ export function handleStepDeleteCanvasEffects({
     }
   }
 
-  if (stepToDelete.type === "push_to_client") {
+  if (stepToDelete.type === "push_to_client" || stepToDelete.type === "websocket") {
     cleanupPageRefConnection({
       pageRefNodeId: stepToDelete.clientDeliveryPageRefNodeId,
       serviceNodeId,

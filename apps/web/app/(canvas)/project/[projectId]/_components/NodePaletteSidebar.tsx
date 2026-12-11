@@ -24,6 +24,7 @@ import {
   Braces,
   CreditCard,
   Mail,
+  Radio,
 } from "lucide-react";
 
 import {
@@ -323,6 +324,15 @@ export function NodePaletteSidebar({
             >
               <Waves className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
               Kafka
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+              onClick={() => handleAddGraphNode("websocket", "")}
+            >
+              <Radio className="w-3.5 h-3.5 mr-2 text-cyan-500 shrink-0" />
+              WebSocket
             </Button>
             {/* Temporarily hidden: Redis Streams
               <Button

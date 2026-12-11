@@ -669,6 +669,16 @@ export function compileNextjsV16WebClient(
     ) ||
     deduplicatedCustomDeps.some((d) => d.name === "@workspace/transformers");
 
+  const hasSocketIoClient =
+    pagesInfo.some((p) =>
+      (p.realtimeConnections || []).some(
+        (c) => c.protocol === "WEBSOCKET" && c.wsEngine === "socket.io",
+      ),
+    ) ||
+    allNodes.some(
+      (n) => n.type === "websocket" && n.data?.engine === "socket.io",
+    );
+
   files.push(
     ...generateProjectConfigFiles(
       effectiveAppSlug,
@@ -677,6 +687,7 @@ export function compileNextjsV16WebClient(
       dbPackageName,
       dbNodes[0],
       hasTransformers,
+      hasSocketIoClient,
     ),
   );
 

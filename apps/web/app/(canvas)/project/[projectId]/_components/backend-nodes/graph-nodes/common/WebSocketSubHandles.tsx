@@ -23,6 +23,7 @@ export function getWebSocketEmittingSteps(
   if (!pipelineSteps || pipelineSteps.length === 0) return [];
   return pipelineSteps.filter(
     (s) =>
+      s.type === "websocket" ||
       (s.type === "push_to_client" && s.clientDeliveryProtocol === "WEBSOCKET") ||
       (s.type === "langgraph_invoke" &&
         Boolean(s.langGraphStreamingEnabled) &&
@@ -47,9 +48,12 @@ export const WebSocketSubHandles: React.FC<WebSocketSubHandlesProps> = ({
     <div className={cn("flex flex-col gap-1 w-full mt-0.5", indentClass)}>
       {wsSteps.map((step) => {
         const eventName =
+          step.clientDeliverySocketIo?.eventName ||
+          step.clientDeliverySocketIo?.eventNames?.find((e) => e.trim().length > 0) ||
           step.clientDeliveryEventName ||
           (step.type === "langgraph_invoke" ? "agent_stream" : "message");
         const roomName =
+          step.clientDeliverySocketIo?.rooms?.[0] ||
           step.clientDeliveryRoom ||
           (step.type === "langgraph_invoke"
             ? step.langGraphStreamingRoom

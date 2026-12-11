@@ -51,7 +51,8 @@ function buildDerivedConnection(
     : undefined;
 
   const isLangGraph = step.type === "langgraph_invoke";
-  const isRtc = !isLangGraph && step.clientDeliveryProtocol === "WEBRTC";
+  const isWsStep = step.type === "websocket";
+  const isRtc = !isLangGraph && !isWsStep && step.clientDeliveryProtocol === "WEBRTC";
   const caps = isRtc ? resolveWebRtcCapabilitiesFromStep(step) : undefined;
   const derivedMediaMode = isRtc
     ? caps
@@ -59,7 +60,9 @@ function buildDerivedConnection(
       : step.clientDeliveryMediaMode || "data"
     : undefined;
 
-  const protocol: ClientDeliveryProtocol = isLangGraph
+  const protocol: ClientDeliveryProtocol = isWsStep
+    ? "WEBSOCKET"
+    : isLangGraph
     ? step.langGraphStreamingProtocol
       ? step.langGraphStreamingProtocol === "websocket"
         ? "WEBSOCKET"
@@ -128,6 +131,8 @@ function buildDerivedConnection(
     pathParamBindings: step.clientDeliveryPathParamBindings,
     queryParamBindings: step.clientDeliveryQueryParamBindings,
     socketIo: wsCfg,
+    websocketNodeId: step.websocketNodeId,
+    websocketEmitterId: step.websocketResourceId,
   };
 }
 

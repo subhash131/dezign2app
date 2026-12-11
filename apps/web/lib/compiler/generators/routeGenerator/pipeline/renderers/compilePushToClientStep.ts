@@ -354,3 +354,90 @@ export function renderPushToClientStep(
 
   return rawLines;
 }
+
+/**
+ * Renders a dedicated `websocket` pipeline step linked to a reusable `WebSocketNode` emitter.
+ * Reuses `renderPushToClientStep` while resolving emitter defaults from `ctx.allNodes` and
+ * supporting async `wsEmitWithAck` / `wsFetchSockets` assignment to `outputVariable`.
+ */
+export function renderWebSocketStep(
+  step: PipelineStep,
+  ctx: PipelineRenderContext,
+): string[] {
+  const wsNode = step.websocketNodeId
+    ? ctx.allNodes?.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
+    : undefined;
+  const emitter =
+    step.websocketResourceId && wsNode?.data?.emitters
+      ? wsNode.data.emitters.find((e) => e.id === step.websocketResourceId)
+      : undefined;
+
+  const mergedSio = {
+    scope: step.clientDeliverySocketIo?.scope || ("io" as const),
+    action: step.clientDeliverySocketIo?.action || emitter?.action || "emit",
+    namespace:
+      step.clientDeliverySocketIo?.namespace ||
+      emitter?.namespace ||
+      wsNode?.data?.serverConfig?.namespaces?.[0],
+    eventName:
+      step.clientDeliverySocketIo?.eventName ||
+      emitter?.name ||
+      step.clientDeliveryEventName,
+    rooms:
+      step.clientDeliverySocketIo?.rooms && step.clientDeliverySocketIo.rooms.length > 0
+        ? step.clientDeliverySocketIo.rooms
+        : emitter?.rooms || [],
+    ...step.clientDeliverySocketIo,
+  };
+
+  const normalizedStep: PipelineStep = {
+    ...step,
+    type: "push_to_client",
+    clientDeliveryProtocol: "WEBSOCKET",
+    clientDeliveryEventName:
+      step.clientDeliveryEventName || mergedSio.eventName || "message",
+    clientDeliverySocketIo: mergedSio,
+  };
+
+  const effectiveAction = mergedSio.action || "emit";
+  const isEmitWithAck =
+    effectiveAction === "emitWithAck" ||
+    Boolean(mergedSio.ack?.enabled && mergedSio.ack?.mode === "emitWithAck");
+  const isFetchSockets = effectiveAction === "fetchSockets";
+
+  if (isEmitWithAck || isFetchSockets) {
+    const outputVar = step.outputVariable || "wsResult";
+    const eventName = normalizedStep.clientDeliveryEventName || "message";
+    const eventExpr = resolveDeliveryStringExpr(eventName, ctx);
+    const payloadExpr = compilePayloadBindingsExpr(
+      step.inputBindings || [],
+      ctx,
+      ctx.bodyVar || "{}",
+    );
+    const room = mergedSio.rooms?.[0] || step.clientDeliveryRoom;
+    const roomExpr = room ? resolveDeliveryStringExpr(room, ctx) : "undefined";
+    const optsParts: string[] = [];
+    if (mergedSio.namespace) optsParts.push(`namespace: ${JSON.stringify(mergedSio.namespace)}`);
+    if (mergedSio.rooms && mergedSio.rooms.length > 0) {
+      optsParts.push(`rooms: [${mergedSio.rooms.map((r) => resolveDeliveryStringExpr(r, ctx)).join(", ")}]`);
+    }
+    if (mergedSio.timeoutMs !== undefined && mergedSio.timeoutMs !== "") {
+      optsParts.push(
+        `timeoutMs: ${typeof mergedSio.timeoutMs === "number" ? mergedSio.timeoutMs : resolveDeliveryStringExpr(String(mergedSio.timeoutMs), ctx)}`,
+      );
+    }
+    const optsArg = `{ ${optsParts.join(", ")} }`;
+    if (isFetchSockets) {
+      return [
+        `// --- WebSocket Fetch Connected Sockets ---`,
+        `const ${outputVar} = await wsFetchSockets(${roomExpr}, ${optsArg});`,
+      ];
+    }
+    return [
+      `// --- WebSocket Emit With Acknowledgement ---`,
+      `const ${outputVar} = await wsEmitWithAck(${eventExpr}, ${payloadExpr}, ${roomExpr}, ${optsArg});`,
+    ];
+  }
+
+  return renderPushToClientStep(normalizedStep, ctx);
+}

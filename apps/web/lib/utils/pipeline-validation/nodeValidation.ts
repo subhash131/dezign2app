@@ -228,14 +228,14 @@ export function isNodePipelineUnconfigured(
     }
   }
 
-  // E) Page Ref Node (for push_to_client steps)
+  // E) Page Ref Node (for push_to_client and websocket steps)
   if (targetNode.type === "page_ref") {
     const targetPageId = targetNode.data?.targetPageId;
 
     const relevantPushSteps = allSteps.filter(
       (s) =>
         s.enabled !== false &&
-        s.type === "push_to_client" &&
+        (s.type === "push_to_client" || s.type === "websocket") &&
         (s.clientDeliveryPageRefNodeId === nodeId ||
           s.clientDeliveryTargetPageId === nodeId ||
           (targetPageId && s.clientDeliveryTargetPageId === targetPageId)),
@@ -243,6 +243,22 @@ export function isNodePipelineUnconfigured(
 
     if (
       relevantPushSteps.some((step) => isStepInputUnconfigured(step, allNodes))
+    ) {
+      return true;
+    }
+  }
+
+  // H) WebSocket Node (for websocket steps referencing this WebSocket node)
+  if (targetNode.type === "websocket") {
+    const relevantWsSteps = allSteps.filter(
+      (s) =>
+        s.enabled !== false &&
+        s.type === "websocket" &&
+        s.websocketNodeId === nodeId,
+    );
+
+    if (
+      relevantWsSteps.some((step) => isStepInputUnconfigured(step, allNodes))
     ) {
       return true;
     }

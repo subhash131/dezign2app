@@ -8,7 +8,9 @@ import {
   generateServerFile,
   generateConfigFiles,
   resolveServiceRealtimeCapabilities,
+  resolveHostedWebSocketNode,
 } from "../../../generators/configGenerator";
+import { generateWsListenersFile } from "../../../generators/wsListenerGenerator";
 import { generateServiceUnitTests } from "../../../generators/testGenerator";
 import { generateVerifyTokenHelper } from "../../../generators/auth-providers/better-auth/v1.6/generateRequireAuthMiddleware";
 import { resolveServiceAuthContext } from "../../../generators/routeGenerator/handlers/authResolver";
@@ -169,7 +171,14 @@ export function compileExpressV4Service(
       allNodes,
       allEdges,
     ),
-    ...generateLibFiles(hasDb, { sse: hasSse, ws: hasWs }),
+    ...generateLibFiles(
+      hasDb,
+      { sse: hasSse, ws: hasWs },
+      {
+        wsNode: resolveHostedWebSocketNode(node, nodeEndpoints, nodeConsumedEvents, allNodes),
+        wsListenersFile: generateWsListenersFile(node, allNodes, allEdges),
+      },
+    ),
     generateServerFile(
       serviceName,
       port,

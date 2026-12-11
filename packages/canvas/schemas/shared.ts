@@ -205,7 +205,8 @@ export const pipelineStepTypeEnum = z.enum([
   "parallel",         // concurrent fan-out (Promise.all / allSettled)
   "loop",             // collection iteration (forEach / map)
   "early_return",     // mid-pipeline short circuit response
-  "push_to_client",   // deliver processed result to a web-page client via SSE / WS / WebRTC / Webhook
+  "push_to_client",   // deliver processed result to a web-page client via SSE / WebRTC / Webhook
+  "websocket",        // dedicated WebSocket / Socket.IO step targeting a WebSocketNode
   "langgraph_invoke", // invoke a LangGraph agent (streaming or sync)
   "auth_verify",      // verify an incoming Bearer/JWT/session token in HTTP endpoints or Kafka consumers
 ]);
@@ -517,6 +518,12 @@ export interface PipelineStep {
   clientDeliverySocketIo?: SocketIoStepConfig;
   /** Optional per-event / per-room target page & transformer mappings */
   clientDeliveryTargetMappings?: ClientDeliveryTargetMapping[];
+
+  // ─── websocket step (dedicated WebSocketNode operations) ───
+  /** ID of the target WebSocketNode on the canvas */
+  websocketNodeId?: string;
+  /** ID of the defined emitter or listener resource on the target WebSocketNode */
+  websocketResourceId?: string;
 
   // ─── langgraph_invoke step ───
   /** ID of the LangGraph canvas node to invoke */
@@ -936,6 +943,10 @@ export const pipelineStepSchema: z.ZodType<PipelineStep> = z.lazy(() =>
     clientDeliveryQueryParamBindings: z.record(z.string()).optional(),
     clientDeliverySocketIo: socketIoStepConfigSchema.optional(),
     clientDeliveryTargetMappings: z.array(clientDeliveryTargetMappingSchema).optional(),
+
+    // websocket fields
+    websocketNodeId: z.string().optional(),
+    websocketResourceId: z.string().optional(),
 
     // langgraph_invoke fields
     langGraphTargetNodeId: z.string().optional(),

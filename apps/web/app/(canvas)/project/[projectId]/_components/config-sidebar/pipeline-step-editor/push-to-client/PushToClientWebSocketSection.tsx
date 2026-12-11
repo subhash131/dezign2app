@@ -41,7 +41,6 @@ import {
   SOCKET_IO_ACTION_OPTIONS,
   SOCKET_IO_PRESETS,
   SocketIoFlagsAndAckSection,
-  SocketIoServerSection,
   SocketIoEventPayloadEditor,
   SocketIoExceptRoomsEditor,
   formatSocketIoPreview,
@@ -958,7 +957,6 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
       {(!actionMeta.needsEventName || eventsList.length === 0) && (
         <SocketIoFlagsAndAckSection config={config} onUpdateConfig={updateSocketIo} />
       )}
-      <SocketIoServerSection config={config} onUpdateConfig={updateSocketIo} />
 
       {/* Live Socket.IO v4 Call Preview */}
       <div className="flex flex-col gap-1 p-2 rounded-lg bg-muted/30 border border-border/60 nodrag">

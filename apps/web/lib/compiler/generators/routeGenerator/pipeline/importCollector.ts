@@ -250,6 +250,18 @@ export function collectPipelineImports(
           }
         }
       }
+    } else if (s.type === "websocket" && s.enabled !== false) {
+      const sio = s.clientDeliverySocketIo;
+      const isEmitWithAck =
+        sio?.action === "emitWithAck" ||
+        (sio?.ack?.enabled && sio?.ack?.mode === "emitWithAck");
+      const fnName =
+        sio?.action === "fetchSockets"
+          ? "wsFetchSockets"
+          : isEmitWithAck
+            ? "wsEmitWithAck"
+            : "wsBroadcast";
+      addImport("../lib", fnName);
     } else if (s.type === "push_to_client" && s.enabled !== false) {
       const protocol = s.clientDeliveryProtocol || "SSE";
       let fnName: string | null = null;

@@ -311,6 +311,9 @@ export function generatePageCode(
   if (hasAuth && (pageLoadNeedsAuth || hasWs || hasWebRtc)) {
     uiImports.push(`import { getAuthBearerToken } from "@/lib/auth-token";`);
   }
+  if (hasWs && wsConnections.some((c) => c.wsEngine === "socket.io")) {
+    uiImports.push(`import { io as ioClient, type Socket } from "socket.io-client";`);
+  }
 
   if (pageMeta.slug === "not-found") {
     const notFoundUiImports = uiImports.length > 0 ? `${uiImports.join("\n")}\n` : "";

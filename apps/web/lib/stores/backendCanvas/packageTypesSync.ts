@@ -186,16 +186,18 @@ export interface EnsureWsPackageInServiceParams {
   serviceNodeId: string;
   projectId?: string;
   outputDir?: string;
+  engine?: "socket.io" | "ws";
 }
 
 /**
- * Ensures 'ws' and '@types/ws' are registered on the service node and synced to package.json.
- * Triggered whenever WebSocket protocol is selected on canvas (pipeline steps, page ref, or realtime connection).
+ * Ensures WebSocket dependencies ('socket.io' or 'ws' + '@types/ws') are registered on the service node and synced to package.json.
+ * Triggered whenever WebSocket protocol or a WebSocketNode is connected on canvas.
  */
 export function ensureWsPackageInService({
   serviceNodeId,
   projectId,
   outputDir,
+  engine = "ws",
 }: EnsureWsPackageInServiceParams): boolean {
   if (!serviceNodeId) return false;
   const store = useBackendCanvasStore.getState();
@@ -206,14 +208,16 @@ export function ensureWsPackageInService({
     ? [...service.data.customDependencies]
     : [];
 
-  const hasWs = currentDeps.some((d) => d && d.name === "ws");
-  const hasWsTypes = currentDeps.some((d) => d && d.name === "@types/ws");
+  const targetPkg = engine === "socket.io" ? "socket.io" : "ws";
+  const targetVer = engine === "socket.io" ? "^4.7.5" : "^8.18.0";
+  const hasPkg = currentDeps.some((d) => d && d.name === targetPkg);
+  const hasWsTypes = engine === "ws" ? currentDeps.some((d) => d && d.name === "@types/ws") : true;
 
   let changed = false;
-  if (!hasWs) {
+  if (!hasPkg) {
     currentDeps.push({
-      name: "ws",
-      version: "^8.18.0",
+      name: targetPkg,
+      version: targetVer,
       isDev: false,
     });
     changed = true;
@@ -242,11 +246,11 @@ export function ensureWsPackageInService({
   const serviceName = service.data?.label || service.id;
 
   // Sync to disk package.json if outputDir / active project exists
-  if (!hasWs) {
+  if (!hasPkg) {
     syncPackageToDiskPackageJson({
       action: "add",
-      name: "ws",
-      version: "^8.18.0",
+      name: targetPkg,
+      version: targetVer,
       isDev: false,
       nodeType: "service",
       serviceName,

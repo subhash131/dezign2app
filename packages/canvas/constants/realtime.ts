@@ -84,6 +84,12 @@ export const WEBRTC_MEDIA_CAPABILITIES = [
   { id: "enableRemoteVideo", label: "Remote Video (Receive Video)", desc: "Display inbound peer video stream", default: false },
 ] as const;
 
+export const PUSH_TO_CLIENT_PROTOCOL_OPTIONS = [
+  { value: "SSE", label: "Server-Sent Events (SSE)" },
+  { value: "WEBRTC", label: "WebRTC Data Channel" },
+  { value: "API_PUSH", label: "Outbound Webhook" },
+] as const satisfies readonly { value: import("../types/messaging").ClientDeliveryProtocol; label: string }[];
+
 export const CLIENT_DELIVERY_PROTOCOL_OPTIONS = [
   { value: "SSE", label: "Server-Sent Events (SSE)" },
   { value: "WEBSOCKET", label: "WebSocket" },

@@ -1,0 +1,257 @@
+import { BackendEdge, BackendNode, CompiledFile, ServiceWebSocketListener } from "@workspace/canvas/types";
+
+function toCamel(str: string): string {
+  return str
+    .replace(/[^a-zA-Z0-9]+(.)/g, (_, chr: string) => chr.toUpperCase())
+    .replace(/^[^a-zA-Z_]+/, "")
+    .replace(/^([A-Z])/, (m) => m.toLowerCase()) || "listener";
+}
+
+function sanitizeIdentifier(str: string, fallback = "wsSource"): string {
+  const clean = str.replace(/[^a-zA-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+  return clean || fallback;
+}
+
+/**
+ * Resolves the base WebSocket URL / env var expression and engine for an incoming ServiceWebSocketListener.
+ */
+function resolveListenerSourceInfo(
+  listener: ServiceWebSocketListener,
+  allNodes: BackendNode[],
+): {
+  groupKey: string;
+  envVarName: string;
+  defaultUrl: string;
+  engine: "socket.io" | "ws";
+  path: string;
+  namespace: string;
+} {
+  const wsNode = listener.websocketNodeId
+    ? allNodes.find((n) => n.id === listener.websocketNodeId && n.type === "websocket")
+    : undefined;
+  const hostServiceId =
+    wsNode?.data?.attachMode !== "standalone"
+      ? wsNode?.data?.hostServiceNodeId || listener.sourceServiceNodeId
+      : listener.sourceServiceNodeId;
+  const sourceService = hostServiceId
+    ? allNodes.find((n) => n.id === hostServiceId && n.type === "service")
+    : undefined;
+
+  const engine: "socket.io" | "ws" =
+    wsNode?.data?.engine === "socket.io" ? "socket.io" : "ws";
+  const path =
+    wsNode?.data?.serverConfig?.path ||
+    (engine === "socket.io" ? "/socket.io" : "/ws");
+  const namespace =
+    listener.namespace?.trim() ||
+    wsNode?.data?.serverConfig?.namespaces?.[0]?.trim() ||
+    "/";
+
+  const rawLabel =
+    sourceService?.data?.label ||
+    wsNode?.data?.label ||
+    listener.sourceServiceLabel ||
+    listener.sourceServiceNodeId ||
+    listener.websocketNodeId ||
+    "UPSTREAM_WS";
+  const envPrefix = sanitizeIdentifier(rawLabel, "UPSTREAM_WS").toUpperCase();
+  const envVarName = `${envPrefix}_WS_URL`;
+  const port =
+    sourceService?.data?.port ||
+    (wsNode?.data?.attachMode === "standalone" ? wsNode.data?.port : undefined) ||
+    "3001";
+  const scheme = engine === "socket.io" ? "http" : "ws";
+  const defaultUrl =
+    listener.sourceUrl?.trim() ||
+    `${scheme}://localhost:${port}${engine === "ws" ? path : ""}`;
+
+  const groupKey = `${listener.websocketNodeId || listener.sourceServiceNodeId || defaultUrl}::${namespace}`;
+
+  return {
+    groupKey,
+    envVarName,
+    defaultUrl,
+    engine,
+    path,
+    namespace,
+  };
+}
+
+/**
+ * Generates `src/lib/wsListeners.ts` when a ServiceNode declares incoming `webSocketListeners`.
+ * Groups listeners per upstream server + namespace so only ONE outbound WebSocket / Socket.IO
+ * client connection is opened per upstream WebSocket server.
+ */
+export function generateWsListenersFile(
+  node: BackendNode | undefined,
+  allNodes: BackendNode[] = [],
+  _allEdges: BackendEdge[] = [],
+): CompiledFile | null {
+  const listeners: ServiceWebSocketListener[] = Array.isArray(node?.data?.webSocketListeners)
+    ? node.data.webSocketListeners
+    : [];
+  if (listeners.length === 0) return null;
+
+  type Group = {
+    meta: ReturnType<typeof resolveListenerSourceInfo>;
+    items: ServiceWebSocketListener[];
+  };
+  const groups = new Map<string, Group>();
+  for (const l of listeners) {
+    const meta = resolveListenerSourceInfo(l, allNodes);
+    const existing = groups.get(meta.groupKey);
+    if (existing) {
+      existing.items.push(l);
+    } else {
+      groups.set(meta.groupKey, { meta, items: [l] });
+    }
+  }
+
+  const usesSocketIo = Array.from(groups.values()).some((g) => g.meta.engine === "socket.io");
+  const usesRawWs = Array.from(groups.values()).some((g) => g.meta.engine === "ws");
+
+  const imports: string[] = [`import { createLogger } from "@workspace/logger";`];
+  if (usesSocketIo) {
+    imports.push(`import { io as ioClient, Socket } from "socket.io-client";`);
+  }
+  if (usesRawWs) {
+    imports.push(`import WebSocket from "ws";`);
+  }
+
+  const handlerBlocks: string[] = [];
+  const connectBlocks: string[] = [];
+  const cleanupLines: string[] = [];
+
+  let idx = 0;
+  for (const [, group] of groups.entries()) {
+    idx += 1;
+    const { meta, items } = group;
+    const clientVar = `wsClient${idx}`;
+
+    for (const item of items) {
+      const handlerName = toCamel(`on_${item.name || "event"}_${item.id.slice(-4)}`);
+      handlerBlocks.push(`async function ${handlerName}(payload: unknown): Promise<void> {
+  logger.info(${JSON.stringify(`Received WebSocket event "${item.name}"`)}, payload);
+  ${item.description ? `// ${item.description.replace(/\r?\n/g, " ")}` : "// Handle incoming event payload"}
+}`);
+    }
+
+    if (meta.engine === "socket.io") {
+      const nsSuffix = meta.namespace && meta.namespace !== "/" ? meta.namespace : "";
+      connectBlocks.push(`  // Upstream Socket.IO client (${meta.envVarName})
+  const url${idx} = (process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)}) + ${JSON.stringify(nsSuffix)};
+  const ${clientVar}: Socket = ioClient(url${idx}, {
+    path: ${JSON.stringify(meta.path)},
+    reconnection: true,
+    transports: ["websocket", "polling"],
+  });
+  activeSocketIoClients.push(${clientVar});
+  ${clientVar}.on("connect", () => {
+    logger.info(\`Connected outbound Socket.IO listener to \${url${idx}}\`);
+  });
+${items
+  .map((item) => {
+    const ev = item.name;
+    const handlerName = toCamel(`on_${ev || "event"}_${item.id.slice(-4)}`);
+    return `  ${clientVar}.on(${JSON.stringify(ev)}, (payload: unknown) => {
+    ${handlerName}(payload).catch((err) => logger.error(${JSON.stringify(`Error handling "${ev}":`)}, err));
+  });`;
+  })
+  .join("\n")}`);
+    } else {
+      const switchCases = items
+        .map((item) => {
+          const ev = item.name;
+          const handlerName = toCamel(`on_${ev || "event"}_${item.id.slice(-4)}`);
+          return `        case ${JSON.stringify(ev)}:
+          ${handlerName}(msg.data ?? msg).catch((err) => logger.error(${JSON.stringify(`Error handling "${ev}":`)}, err));
+          break;`;
+        })
+        .join("\n");
+
+      connectBlocks.push(`  // Upstream WebSocket client (${meta.envVarName})
+  const url${idx} = process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)};
+  const ${clientVar} = new WebSocket(url${idx});
+  activeRawWsClients.push(${clientVar});
+  ${clientVar}.on("open", () => {
+    logger.info(\`Connected outbound WebSocket listener to \${url${idx}}\`);
+  });
+  ${clientVar}.on("message", (raw: WebSocket.RawData) => {
+    try {
+      const msg = JSON.parse(raw.toString()) as { event?: string; type?: string; data?: unknown };
+      const eventName = msg.event || msg.type;
+      switch (eventName) {
+${switchCases}
+        default:
+          break;
+      }
+    } catch (err) {
+      logger.warn("Failed to parse inbound WebSocket message:", err);
+    }
+  });
+  ${clientVar}.on("error", (err: Error) => {
+    logger.error(\`Outbound WebSocket error (\${url${idx}}):\`, err);
+  });`);
+    }
+  }
+
+  if (usesSocketIo) {
+    cleanupLines.push(`  for (const s of activeSocketIoClients) s.disconnect();
+  activeSocketIoClients.length = 0;`);
+  }
+  if (usesRawWs) {
+    cleanupLines.push(`  for (const w of activeRawWsClients) w.close();
+  activeRawWsClients.length = 0;`);
+  }
+
+  const content = `${imports.join("\n")}
+
+const logger = createLogger("WebSocketListeners");
+${usesSocketIo ? "const activeSocketIoClients: Socket[] = [];\n" : ""}${usesRawWs ? "const activeRawWsClients: WebSocket[] = [];\n" : ""}
+${handlerBlocks.join("\n\n")}
+
+/**
+ * Initializes persistent outbound WebSocket listener connections for this service.
+ */
+export function initWebSocketListeners(): void {
+${connectBlocks.join("\n\n")}
+}
+
+/**
+ * Closes all active outbound WebSocket listener connections cleanly.
+ */
+export function closeWebSocketListeners(): void {
+${cleanupLines.join("\n")}
+}
+`;
+
+  return {
+    filename: "src/lib/wsListeners.ts",
+    language: "typescript",
+    content,
+  };
+}
+
+export function usesSocketIoClientForListeners(
+  node: BackendNode | undefined,
+  allNodes: BackendNode[] = [],
+): boolean {
+  const listeners: ServiceWebSocketListener[] = Array.isArray(node?.data?.webSocketListeners)
+    ? node.data.webSocketListeners
+    : [];
+  return listeners.some(
+    (l) => resolveListenerSourceInfo(l, allNodes).engine === "socket.io",
+  );
+}
+
+export function usesRawWsClientForListeners(
+  node: BackendNode | undefined,
+  allNodes: BackendNode[] = [],
+): boolean {
+  const listeners: ServiceWebSocketListener[] = Array.isArray(node?.data?.webSocketListeners)
+    ? node.data.webSocketListeners
+    : [];
+  return listeners.some(
+    (l) => resolveListenerSourceInfo(l, allNodes).engine === "ws",
+  );
+}

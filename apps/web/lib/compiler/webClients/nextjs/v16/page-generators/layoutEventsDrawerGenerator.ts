@@ -66,6 +66,10 @@ export function generateLayoutEventsDrawer(
     : "";
 
   const authImport = hasAuth && hasWs ? `import { getAuthBearerToken } from "@/lib/auth-token";\n` : "";
+  const socketIoImport =
+    hasWs && wsConns.some((c) => c.wsEngine === "socket.io")
+      ? `import { io as ioClient, type Socket } from "socket.io-client";\n`
+      : "";
 
   const sseEffectsJsx = generateSseEffects(sseConns);
   const wsEffectsJsx = generateWebSocketEffects(wsConns, hasAuth);
@@ -163,7 +167,7 @@ ${onMountInvocations}
   return `"use client";
 
 import React, { useState, useEffect } from "react";
-${navigationImports}${authImport}${storeImports}${onMountImports}import { Button } from "@workspace/ui/components/button";
+${navigationImports}${authImport}${socketIoImport}${storeImports}${onMountImports}import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
 import { Activity, ChevronDown, ChevronUp, Trash2 } from "lucide-react";
 

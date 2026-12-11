@@ -8,6 +8,7 @@ export function generateProjectConfigFiles(
   dbPackageName: string = "@workspace/db",
   dbNode?: BackendNode,
   hasTransformers: boolean = false,
+  hasSocketIoClient: boolean = false,
 ): CompiledFile[] {
   const hasTrans =
     hasTransformers ||
@@ -31,6 +32,7 @@ export function generateProjectConfigFiles(
     "react-dom": "^19.0.0",
     sonner: "^2.0.7",
     zod: "^3.24.2",
+    ...(hasSocketIoClient ? { "socket.io-client": "^4.8.1" } : {}),
   };
 
   const devDependencies: Record<string, string> = {

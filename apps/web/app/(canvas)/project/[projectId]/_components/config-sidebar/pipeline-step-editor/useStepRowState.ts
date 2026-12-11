@@ -498,6 +498,49 @@ export function useStepRowState({
         ];
       }
 
+      if (step.type === "websocket") {
+        const wsNode = step.websocketNodeId
+          ? allNodes.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
+          : allNodes.find((n) => n.type === "websocket");
+        const emitter = step.websocketResourceId
+          ? wsNode?.data?.emitters?.find((e) => e.id === step.websocketResourceId)
+          : undefined;
+
+        const args: ExpectedArg[] = [];
+        if (emitter?.payloadSchema) {
+          if (
+            Array.isArray(emitter.payloadSchema.fields) &&
+            emitter.payloadSchema.fields.length > 0
+          ) {
+            emitter.payloadSchema.fields.forEach((f) => {
+              if (f.name && f.name.trim()) {
+                args.push({
+                  name: f.name.trim(),
+                  type: f.type || "string",
+                  required: f.required !== false,
+                });
+              }
+            });
+          } else if (emitter.payloadSchema.rawJson) {
+            const parsed = parseSchemaJson(emitter.payloadSchema.rawJson);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              Object.entries(parsed).forEach(([k, v]) => {
+                const valType = typeof v === "object" && v !== null ? "object" : typeof v;
+                args.push({
+                  name: k,
+                  type: valType === "undefined" ? "string" : valType,
+                  required: true,
+                });
+              });
+            }
+          }
+        }
+        if (args.length === 0) {
+          args.push({ name: "payload", type: "any", required: false });
+        }
+        return args;
+      }
+
       if (step.type === "push_to_client") {
         const args: ExpectedArg[] = [
           {

@@ -45,6 +45,8 @@ import { HookConfig } from "./config-sidebar/HookConfig";
 import { TypesConfig } from "./config-sidebar/TypesConfig";
 import { WebPageRealtimeConnectionConfig } from "./config-sidebar/WebPageRealtimeConnectionConfig";
 import { ServiceWebSocketConfig } from "./config-sidebar/ServiceWebSocketConfig";
+import { WebSocketNodeConfig } from "./config-sidebar/WebSocketNodeConfig";
+import { WebSocketEventConfig } from "./config-sidebar/WebSocketEventConfig";
 import { WebPageStateConfig } from "./config-sidebar/WebPageStateConfig";
 import { WebPageComponentConfig } from "./config-sidebar/WebPageComponentConfig";
 import { StateStoreConfig } from "./config-sidebar/StateStoreConfig";
@@ -237,7 +239,11 @@ export const ConfigSidebar = () => {
                             ? "Configure state variables to reset when leaving this page."
                             : type === "serviceWebSocket"
                               ? "Configure server WebSocket event listener and pipeline."
-                              : type === "storage"
+                              : type === "websocket"
+                                ? "Configure WebSocket server instance, emitters, and listeners."
+                                : type === "webSocketEvent"
+                                  ? "Configure reusable WebSocket event contract and schema."
+                                  : type === "storage"
                                 ? "Configure storage provider connection and buckets."
                                 : "Configure event and messaging properties."}
             </SheetDescription>
@@ -363,6 +369,14 @@ export const ConfigSidebar = () => {
             <WebPageRealtimeConnectionConfig id={id} nodeId={nodeId} />
           ) : type === "serviceWebSocket" ? (
             <ServiceWebSocketConfig id={id} nodeId={nodeId} />
+          ) : type === "websocket" ? (
+            <WebSocketNodeConfig id={id} nodeId={nodeId} />
+          ) : type === "webSocketEvent" ? (
+            <WebSocketEventConfig
+              id={id}
+              nodeId={nodeId}
+              sectionId={activeConfigItem.sectionId}
+            />
           ) : type === "storage" ? (
             <StorageNodeConfig id={id} nodeId={nodeId} />
           ) : type === "storage_ref" ||

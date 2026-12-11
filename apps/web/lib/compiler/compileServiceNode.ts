@@ -25,6 +25,9 @@ function hasWebSocketStep(steps: PipelineStep[] | undefined): boolean {
   if (!steps || !Array.isArray(steps)) return false;
   for (const step of steps) {
     if (step.enabled === false) continue;
+    if (step.type === "websocket") {
+      return true;
+    }
     if (step.type === "push_to_client") {
       const proto = String(step.clientDeliveryProtocol || "SSE").toUpperCase();
       if (proto === "WEBSOCKET" || proto === "WS" || proto === "WEBRTC") {
@@ -172,6 +175,13 @@ export function buildServiceCompilerSharedContext(
     const sid = nodeById.has(ev.nodeId) ? ev.nodeId : serviceByLabel.get(ev.nodeId);
     if (sid) wsConnectedServiceIds.add(sid);
   }
+  for (const n of allNodes) {
+    if (n.type !== "websocket") continue;
+    const hostId = n.data?.attachMode !== "standalone" ? n.data?.hostServiceNodeId : undefined;
+    if (hostId && nodeById.has(hostId)) {
+      wsConnectedServiceIds.add(hostId);
+    }
+  }
 
   // 2. WebPage realtime connections (O(N + E) via adjacency index)
   const pageConnectedServices = new Map<string, Set<string>>();
@@ -314,6 +324,18 @@ export function isServiceConnectedToWebSocket(
 
   for (const ev of serviceEvents) {
     if (hasWebSocketStep(ev.pipelineSteps)) return true;
+  }
+
+  // 3b. Check dedicated WebSocket nodes attached to this host service
+  if (
+    allNodes.some(
+      (n) =>
+        n.type === "websocket" &&
+        n.data?.attachMode !== "standalone" &&
+        n.data?.hostServiceNodeId === serviceNode.id,
+    )
+  ) {
+    return true;
   }
 
   // 4. Check connected WebPage nodes and page_ref nodes on canvas (O(N + E) via Map)

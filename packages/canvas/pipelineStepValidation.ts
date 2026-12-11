@@ -666,6 +666,96 @@ function isLangGraphStepUnconfigured(
   return getLangGraphStepValidationIssues(step, allNodes, endpoint).length > 0;
 }
 
+const PAYLOAD_OPTIONAL_WS_ACTIONS = new Set([
+  "join",
+  "leave",
+  "socketsJoin",
+  "socketsLeave",
+  "fetchSockets",
+  "disconnect",
+  "disconnectSockets",
+]);
+
+function isWebSocketStepUnconfigured(
+  step: PipelineStepDraft,
+  allNodes: ValidationNodeLike[],
+  bindings: StepBinding[],
+): boolean {
+  const sio = step.clientDeliverySocketIo;
+  const action = sio?.action || "emit";
+
+  const hasWsNodesOnCanvas = allNodes.some((n) => n.type === "websocket");
+  if (hasWsNodesOnCanvas && !step.websocketNodeId) {
+    // Allow steps that explicitly target a page/server directly for backward compatibility
+    const hasLegacyTarget = Boolean(
+      step.clientDeliveryTargetPageId ||
+        step.clientDeliveryPageRefNodeId ||
+        step.clientDeliveryTargetServerId ||
+        (step.clientDeliveryTargetMappings || []).some((m) =>
+          Boolean(m.targetPageId || m.pageRefNodeId || m.targetServerId),
+        ),
+    );
+    if (!hasLegacyTarget) {
+      return true;
+    }
+  }
+
+  if (PAYLOAD_OPTIONAL_WS_ACTIONS.has(action)) {
+    return false;
+  }
+
+  const socketPayloadBindings = sio
+    ? [
+        ...Object.values(sio.eventPayloads || {}).flat(),
+        ...Object.values(sio.roomPayloads || {}).flat(),
+      ]
+    : [];
+  const hasConfiguredSocketPayloads =
+    socketPayloadBindings.length > 0 &&
+    socketPayloadBindings.every((b) => isBindingSourceConfigured(b));
+
+  if (!step.clientDeliveryPayloadMapping?.trim() && !hasConfiguredSocketPayloads) {
+    const payloadBinding = bindings.find(
+      (b) =>
+        (b.argName || "").trim().toLowerCase() === "payload" ||
+        (b.argName || "").trim().toLowerCase() === "message" ||
+        (b.argName || "").trim().toLowerCase() === "data",
+    );
+    if (payloadBinding) {
+      if (!isBindingSourceConfigured(payloadBinding)) {
+        return true;
+      }
+    } else if (bindings.length === 0) {
+      return true;
+    }
+  }
+
+  if (
+    bindings.some((b) => !isBindingSourceConfigured(b)) ||
+    socketPayloadBindings.some((b) => !isBindingSourceConfigured(b))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function getWebSocketStepValidationIssues(
+  step: PipelineStepDraft,
+  allNodes: ValidationNodeLike[],
+  endpoint?: ValidationEndpointLike,
+): string[] {
+  const issues = [...getStepEndpointSourceIssues(step, endpoint)];
+  const hasWsNodesOnCanvas = allNodes.some((n) => n.type === "websocket");
+  if (
+    hasWsNodesOnCanvas &&
+    step.websocketNodeId &&
+    !allNodes.some((n) => n.id === step.websocketNodeId && n.type === "websocket")
+  ) {
+    issues.push("Referenced WebSocket node no longer exists on canvas.");
+  }
+  return issues;
+}
+
 function isPushToClientStepUnconfigured(
   step: PipelineStepDraft,
   bindings: StepBinding[],
@@ -1837,6 +1927,10 @@ export function isStepInputUnconfigured(
     return isPushToClientStepUnconfigured(s, bindings);
   }
 
+  if (s.type === "websocket") {
+    return isWebSocketStepUnconfigured(s, allNodes, bindings);
+  }
+
   if (s.type === "payments_operation") {
     return isPaymentsOperationStepUnconfigured(s, allNodes);
   }
@@ -1867,6 +1961,9 @@ export function getStepValidationIssues(
   }
   if (s.type === "langgraph_invoke") {
     return getLangGraphStepValidationIssues(s, allNodes, endpoint);
+  }
+  if (s.type === "websocket") {
+    return getWebSocketStepValidationIssues(s, allNodes, endpoint);
   }
 
   return getStepEndpointSourceIssues(s, endpoint);

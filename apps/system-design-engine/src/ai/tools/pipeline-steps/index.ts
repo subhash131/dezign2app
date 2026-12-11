@@ -35,6 +35,7 @@ import {
   configureEarlyReturnStep,
   configurePushToClientStep,
   configureReturnResponseStep,
+  configureWebSocketStep,
 } from "./handlers/responses";
 
 export { resolvePriorStepId } from "./bindings";
@@ -74,6 +75,8 @@ const STEP_CONFIGURATORS: Record<string, StepConfigurator> = {
   try_catch: (step) => configureTryCatchStep(step),
   push_to_client: (step, ctx) =>
     configurePushToClientStep(step, ctx.priorSteps, ctx.serviceNode),
+  websocket: (step, ctx) =>
+    configureWebSocketStep(step, ctx.priorSteps, ctx.nodes, ctx.serviceNode),
   return_response: (step, ctx) =>
     configureReturnResponseStep(step, ctx.priorSteps, ctx.endpointData, ctx.nodes),
   early_return: (step, ctx) =>

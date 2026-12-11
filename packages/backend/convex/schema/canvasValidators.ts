@@ -38,6 +38,7 @@ import {
   authDataSchema,
   paymentsDataSchema,
   emailDataSchema,
+  webSocketNodeDataSchema,
   webAppDataSchema,
   langgraphDataSchema,
   langgraphStepDataSchema,
@@ -245,6 +246,10 @@ export const safePipelineStepSchema = z.object({
   clientDeliveryQueryParamBindings: z.record(z.string()).optional(),
   clientDeliverySocketIo: socketIoStepConfigSchema.optional(),
   clientDeliveryTargetMappings: z.array(clientDeliveryTargetMappingSchema).optional(),
+
+  // websocket fields
+  websocketNodeId: z.string().optional(),
+  websocketResourceId: z.string().optional(),
 
   // langgraph_invoke fields
   langGraphTargetNodeId: z.string().optional(),
@@ -1398,6 +1403,7 @@ export const backendNodeDataValidator = v.union(
   zodToConvex(authDataSchema),
   zodToConvex(paymentsDataSchema),
   zodToConvex(emailDataSchema),
+  zodToConvex(webSocketNodeDataSchema),
   langgraphConvexDataValidator,
   zodToConvex(langgraphStepDataSchema),
   zodToConvex(transformerNodeDataSchema),

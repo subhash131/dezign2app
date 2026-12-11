@@ -45,6 +45,7 @@ const ALL_BACKEND_NODE_TYPES = [
   "api_gateway",
   "load_balancer",
   "webhook",
+  "websocket",
   "llm",
   "mcp_server",
   "vector_db_ref",
@@ -134,6 +135,15 @@ export function classifyHandle(
   handleDirection: "source" | "target",
 ): HandleKind {
   const id = handleId ?? "";
+
+  if (nodeType === "websocket") {
+    if (id === "ws-node-in" || id.startsWith("ws-node-in")) return "ws-node-in";
+    if (id.startsWith("ws-emit-in-")) return "ws-emit-in";
+    if (id.startsWith("ws-emit-out-")) return "ws-emit-out";
+    if (id.startsWith("ws-listen-in-")) return "ws-listen-in";
+    if (id.startsWith("ws-listen-out-")) return "ws-listen-out";
+    return handleDirection === "target" ? "ws-node-in" : "ws-emit-out";
+  }
 
   if (id === "llm_out" || id.startsWith("llm_out")) return "llm-out";
   if (id === "llm_in" || id.startsWith("llm_in")) return "llm-in";
@@ -1704,5 +1714,21 @@ export function hasAnySocketIoEventDeliveryFlags(
     isSocketIoDeliveryOptionConfigured,
   );
   return hasEventFlags || hasRoomFlags;
+}
+
+/**
+ * Returns true if a pipeline step is a WebSocket step (either dedicated `type: "websocket"`
+ * or legacy `type: "push_to_client"` with `clientDeliveryProtocol === "WEBSOCKET"`).
+ */
+export function isWebSocketPipelineStep(step: {
+  type?: string;
+  clientDeliveryProtocol?: string;
+}): boolean {
+  if (step.type === "websocket") return true;
+  if (step.type === "push_to_client") {
+    const proto = String(step.clientDeliveryProtocol || "").toUpperCase();
+    return proto === "WEBSOCKET" || proto === "WS";
+  }
+  return false;
 }
 
