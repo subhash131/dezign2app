@@ -6,6 +6,7 @@ import {
   BackendNode,
   BackendEdge,
   AnyMessagingResource,
+  ServiceWebSocketListener,
 } from "@workspace/canvas/types";
 import {
   PipelineStepDraft,
@@ -23,6 +24,7 @@ export interface PipelineStepEditorProps {
   endpoint?: Endpoint;
   onEndpointChange?: (changes: Partial<Endpoint>) => void;
   consumedEvent?: AnyMessagingResource;
+  webSocketListener?: ServiceWebSocketListener;
   allNodes?: BackendNode[];
   allEdges?: BackendEdge[];
   serviceNodeId?: string;
@@ -40,6 +42,7 @@ export const PipelineStepEditor: React.FC<PipelineStepEditorProps> = ({
   endpoint,
   onEndpointChange,
   consumedEvent,
+  webSocketListener,
   allNodes = [],
   allEdges = [],
   serviceNodeId,
@@ -67,6 +70,7 @@ export const PipelineStepEditor: React.FC<PipelineStepEditorProps> = ({
     endpoint,
     onEndpointChange,
     consumedEvent,
+    webSocketListener,
     allNodes,
     allEdges,
     serviceNodeId,
@@ -128,7 +132,9 @@ export const PipelineStepEditor: React.FC<PipelineStepEditorProps> = ({
             No pipeline steps configured yet.
           </p>
           <p className="text-[10px] text-muted-foreground/40 mt-0.5">
-            {isConsumer
+            {webSocketListener
+              ? "Add transforms, DB/Redis operations, Kafka publishes, or service calls to process received WebSocket events."
+              : isConsumer
               ? "Add transform, DB operations, or downstream event publish steps to process incoming events."
               : isNested
               ? "Add steps to execute inside this branch."
@@ -156,6 +162,7 @@ export const PipelineStepEditor: React.FC<PipelineStepEditorProps> = ({
                     endpoint={endpoint}
                     onEndpointChange={onEndpointChange}
                     consumedEvent={consumedEvent}
+                    webSocketListener={webSocketListener}
                     allNodes={allNodes}
                     allEdges={allEdges}
                     serviceNodeId={serviceNodeId}

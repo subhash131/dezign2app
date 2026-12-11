@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useCallback, useEffect } from "react";
-import { Endpoint, BackendNode, BackendEdge, AnyMessagingResource, AvailableSource } from "@workspace/canvas/types";
+import { Endpoint, BackendNode, BackendEdge, AnyMessagingResource, AvailableSource, ServiceWebSocketListener } from "@workspace/canvas/types";
 import {
   extractEmailTemplateVariables,
   getPaymentsActionDefinition,
@@ -139,6 +139,7 @@ export interface UseStepRowStateProps {
   priorSteps: PipelineStepDraft[];
   endpoint?: Endpoint;
   consumedEvent?: AnyMessagingResource;
+  webSocketListener?: ServiceWebSocketListener;
   allNodes: BackendNode[];
   allEdges: BackendEdge[];
   serviceNodeId?: string;
@@ -152,6 +153,7 @@ export function useStepRowState({
   priorSteps,
   endpoint,
   consumedEvent,
+  webSocketListener,
   allNodes,
   allEdges,
   serviceNodeId,
@@ -160,10 +162,10 @@ export function useStepRowState({
 }: UseStepRowStateProps) {
   const meta = STEP_TYPE_META[step.type] || STEP_TYPE_META.transform;
 
-  // Available sources (request body, params, query, headers, env, prior steps, or event payload/metadata)
+  // Available sources (request body, params, query, headers, env, prior steps, or event/WS payload)
   const availableSources = useMemo(
-    () => getAvailableSources(endpoint, priorSteps, allNodes, consumedEvent, extraSources, serviceNodeId),
-    [endpoint, priorSteps, allNodes, consumedEvent, extraSources, serviceNodeId],
+    () => getAvailableSources(endpoint, priorSteps, allNodes, consumedEvent, extraSources, serviceNodeId, webSocketListener),
+    [endpoint, priorSteps, allNodes, consumedEvent, extraSources, serviceNodeId, webSocketListener],
   );
 
   // Available transformers

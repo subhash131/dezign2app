@@ -302,7 +302,7 @@ export const ServiceConfig: React.FC<ServiceConfigProps> = ({ id, nodeId }) => {
             </Select>
           </div>
 
-          {/* CORS Configuration */}
+          {/* CORS & WebSocket Configuration */}
           <div className="space-y-3 p-3.5 rounded-xl border border-border/60 bg-muted/20">
             <div className="flex items-center justify-between">
               <div className="space-y-0.5">
@@ -326,6 +326,21 @@ export const ServiceConfig: React.FC<ServiceConfigProps> = ({ id, nodeId }) => {
                 />
               </div>
             )}
+
+            <div className="flex items-center justify-between pt-2 border-t border-border/40">
+              <div className="space-y-0.5">
+                <Label className="text-xs font-medium cursor-pointer">Enable WebSocket Server</Label>
+                <p className="text-[11px] text-muted-foreground">
+                  {hasWs
+                    ? "Active via pipeline / connection config (ws://.../ws)"
+                    : "Expose WebSocket server endpoint (/ws) on this service"}
+                </p>
+              </div>
+              <Switch
+                checked={Boolean(data.enableWebSocket || hasWs)}
+                onCheckedChange={(checked) => updateData({ enableWebSocket: checked })}
+              />
+            </div>
           </div>
 
           {/* Description */}

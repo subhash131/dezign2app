@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { Endpoint, BackendNode, BackendEdge, AnyMessagingResource } from "@workspace/canvas/types";
+import { Endpoint, BackendNode, BackendEdge, AnyMessagingResource, ServiceWebSocketListener } from "@workspace/canvas/types";
 import { BufferedInput } from "./BufferedInput";
 import { Label } from "@workspace/ui/components/label";
 import { StepCombobox, StepComboboxOption } from "./StepCombobox";
@@ -64,6 +64,7 @@ export interface StepRowProps {
   priorSteps: PipelineStepDraft[];
   endpoint?: Endpoint;
   consumedEvent?: AnyMessagingResource;
+  webSocketListener?: ServiceWebSocketListener;
   allNodes: BackendNode[];
   allEdges: BackendEdge[];
   serviceNodeId?: string;
@@ -85,6 +86,7 @@ const StepRowComponent = ({
   priorSteps,
   endpoint,
   consumedEvent,
+  webSocketListener,
   allNodes,
   allEdges,
   serviceNodeId,
@@ -123,6 +125,7 @@ const StepRowComponent = ({
     priorSteps,
     endpoint,
     consumedEvent,
+    webSocketListener,
     allNodes,
     allEdges,
     serviceNodeId,

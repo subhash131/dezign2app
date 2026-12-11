@@ -31,6 +31,7 @@ import {
 } from "@workspace/canvas";
 import { NodeEnvVarsSection } from "../ai-security/ExternalEnvVarsDrawer";
 import { createDefaultHealthEndpoint } from "@/lib/utils/healthCheckEndpoint";
+import { ServiceWebSocketList } from "./ServiceWebSocketList";
 
 
 
@@ -334,6 +335,14 @@ export const ServiceNode = React.memo(({ id, data, selected }: NodeProps<Backend
         onUpdate={(eventId, name) => updateEvent(eventId, { name })}
         onDelete={(eventId) => deleteEvent(eventId)}
         onUpdateItem={(eventId, changes) => updateEvent(eventId, changes)}
+      />
+
+      {/* WebSocket Listeners Section */}
+      <ServiceWebSocketList
+        nodeId={id}
+        listeners={data.webSocketListeners}
+        data={data}
+        updateNode={updateNode}
       />
 
       {/* Environment Variables (.env) Section */}

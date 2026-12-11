@@ -19,7 +19,8 @@ export function generateWebSocketEffects(
     const rooms = Array.from(
       new Set(
         conns
-          .map((c) => c.room?.trim())
+          .flatMap((c) => [c.room, ...(c.socketIo?.rooms || [])])
+          .map((r) => r?.trim())
           .filter((r): r is string => Boolean(r)),
       ),
     );

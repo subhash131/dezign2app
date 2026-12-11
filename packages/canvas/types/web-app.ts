@@ -20,6 +20,7 @@ import type { RealtimeProtocol, JsonValue } from "./realtime";
 import type { NodeDependencyItem } from "./services";
 import type { CustomTypeItem } from "./custom-types";
 import type { PipelineStep } from "./pipeline";
+import type { SocketIoStepConfig } from "../schemas";
 
 export type { StoreActionType, StoreActionBinding, SectionComponentBinding, ComponentElementBinding, ComponentBindingType };
 
@@ -122,6 +123,8 @@ export interface RealtimeConnection {
   queryParamBindings?: Record<string, string>;
   /** Action flow steps to execute when realtime message arrives */
   actionSteps?: FrontendActionStepDraft[];
+  /** Optional linked transformer ID for handling incoming realtime events */
+  transformerId?: string;
   /** Whether this connection is pushed by a LangGraph agent */
   isLangGraph?: boolean;
   /** Active stream modes configured in LangGraph invoke step (messages, updates, values, custom) */
@@ -132,6 +135,8 @@ export interface RealtimeConnection {
   langGraphStreamIncludeReasoning?: boolean;
   /** Linked LangGraph agent node ID */
   langGraphTargetNodeId?: string;
+  /** Socket.IO v4 configuration derived from a WEBSOCKET push_to_client step */
+  socketIo?: SocketIoStepConfig;
 }
 
 export interface GlobalStoreField {

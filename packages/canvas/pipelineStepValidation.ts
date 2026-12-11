@@ -670,16 +670,35 @@ function isPushToClientStepUnconfigured(
   step: PipelineStepDraft,
   bindings: StepBinding[],
 ): boolean {
-  if (!step.clientDeliveryTargetPageId && !step.clientDeliveryPageRefNodeId) {
-    return true;
+  if (step.clientDeliveryProtocol === "API_PUSH") {
+    if (!step.clientDeliveryWebhookUrl?.trim() && !step.clientDeliveryTargetServerId) {
+      return true;
+    }
+  } else {
+    const hasMappingTarget = (step.clientDeliveryTargetMappings || []).some(
+      (m) => Boolean(m.targetPageId || m.pageRefNodeId || m.targetServerId),
+    );
+    if (
+      !step.clientDeliveryTargetPageId &&
+      !step.clientDeliveryPageRefNodeId &&
+      !step.clientDeliveryTargetServerId &&
+      !hasMappingTarget
+    ) {
+      return true;
+    }
   }
-  if (
-    step.clientDeliveryProtocol === "API_PUSH" &&
-    !step.clientDeliveryWebhookUrl?.trim()
-  ) {
-    return true;
-  }
-  if (!step.clientDeliveryPayloadMapping?.trim()) {
+  const socketPayloadBindings =
+    step.clientDeliveryProtocol === "WEBSOCKET" && step.clientDeliverySocketIo
+      ? [
+          ...Object.values(step.clientDeliverySocketIo.eventPayloads || {}).flat(),
+          ...Object.values(step.clientDeliverySocketIo.roomPayloads || {}).flat(),
+        ]
+      : [];
+  const hasConfiguredSocketPayloads =
+    socketPayloadBindings.length > 0 &&
+    socketPayloadBindings.every((b) => isBindingSourceConfigured(b));
+
+  if (!step.clientDeliveryPayloadMapping?.trim() && !hasConfiguredSocketPayloads) {
     const payloadBinding = bindings.find(
       (b) =>
         (b.argName || "").trim().toLowerCase() === "payload" ||
@@ -696,7 +715,10 @@ function isPushToClientStepUnconfigured(
       }
     }
   }
-  if (bindings.some((b) => !isBindingSourceConfigured(b))) {
+  if (
+    bindings.some((b) => !isBindingSourceConfigured(b)) ||
+    socketPayloadBindings.some((b) => !isBindingSourceConfigured(b))
+  ) {
     return true;
   }
   return false;

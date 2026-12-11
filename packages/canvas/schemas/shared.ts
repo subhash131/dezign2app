@@ -158,6 +158,30 @@ export const conditionExprSchema: z.ZodType<ConditionExpr> = z.lazy(() =>
   ])
 );
 
+export interface ClientDeliveryTargetMapping {
+  id: string;
+  eventName?: string;
+  room?: string;
+  targetWebAppId?: string;
+  targetPageId?: string;
+  pageRefNodeId?: string;
+  targetServerId?: string;
+  targetEndpointId?: string;
+  transformerId?: string;
+}
+
+export const clientDeliveryTargetMappingSchema = z.object({
+  id: z.string(),
+  eventName: z.string().optional(),
+  room: z.string().optional(),
+  targetWebAppId: z.string().optional(),
+  targetPageId: z.string().optional(),
+  pageRefNodeId: z.string().optional(),
+  targetServerId: z.string().optional(),
+  targetEndpointId: z.string().optional(),
+  transformerId: z.string().optional(),
+});
+
 // ---------------------------------------------------------------------------
 // Pipeline Step
 // One ordered step in an endpoint or event handler
@@ -447,14 +471,20 @@ export interface PipelineStep {
   loopBody?: PipelineStep[];
 
   // ─── push_to_client step ───
-  /** Delivery protocol used to push data to the connected web-page client */
+  /** Delivery protocol used to push data to the connected client (web app or server) */
   clientDeliveryProtocol?: "SSE" | "WEBSOCKET" | "WEBRTC" | "API_PUSH";
+  /** Target kind: frontend web application or backend/external server */
+  clientDeliveryTargetType?: "web_app" | "server";
   /** Optional ID of the WebAppNode containing the target page */
   clientDeliveryTargetWebAppId?: string;
   /** ID of the WebPageNode this step targets (stored as a reference, no graph edge drawn) */
   clientDeliveryTargetPageId?: string;
   /** Optional ID of the PageRefNode connected to this step on the canvas */
   clientDeliveryPageRefNodeId?: string;
+  /** Optional ID of the target Server node (service, serverless, worker, external, webhook) */
+  clientDeliveryTargetServerId?: string;
+  /** Optional ID of the target endpoint / task / event on the target Server node */
+  clientDeliveryTargetEndpointId?: string;
   /** SSE event name or WebSocket message type (e.g. "order.updated") */
   clientDeliveryEventName?: string;
   /** WebSocket / WebRTC broadcast room / channel key */
@@ -483,6 +513,10 @@ export interface PipelineStep {
   clientDeliveryPathParamBindings?: Record<string, string>;
   /** Query parameter mappings for target page routes (e.g. { tab: "query.tab" }) */
   clientDeliveryQueryParamBindings?: Record<string, string>;
+  /** Full Socket.IO v4 delivery, room, server, client, and acknowledgement configuration */
+  clientDeliverySocketIo?: SocketIoStepConfig;
+  /** Optional per-event / per-room target page & transformer mappings */
+  clientDeliveryTargetMappings?: ClientDeliveryTargetMapping[];
 
   // ─── langgraph_invoke step ───
   /** ID of the LangGraph canvas node to invoke */
@@ -608,6 +642,185 @@ export const langGraphMessagesConfigSchema = z.object({
   operation: z.enum(["append", "overwrite"]).optional(),
 });
 
+// ---------------------------------------------------------------------------
+// Socket.IO v4 Step Configuration (for push_to_client WEBSOCKET protocol)
+// ---------------------------------------------------------------------------
+export const socketIoScopeEnum = z.enum(["io", "socket", "client"]);
+export type SocketIoScope = z.infer<typeof socketIoScopeEnum>;
+
+export const socketIoActionEnum = z.enum([
+  "emit",
+  "emitWithAck",
+  "send",
+  "broadcast",
+  "serverSideEmit",
+  "join",
+  "leave",
+  "socketsJoin",
+  "socketsLeave",
+  "disconnect",
+  "disconnectSockets",
+  "fetchSockets",
+]);
+export type SocketIoAction = z.infer<typeof socketIoActionEnum>;
+
+export const socketIoMiddlewareSchema = z.object({
+  scope: z.enum(["io", "socket"]),
+  name: z.string(),
+});
+
+export const socketIoServerListenerSchema = z.object({
+  event: z.string(),
+  mode: z.enum([
+    "on",
+    "once",
+    "off",
+    "listeners",
+    "onAny",
+    "prependAny",
+    "offAny",
+    "onAnyOutgoing",
+  ]),
+  handlerName: z.string().optional(),
+});
+
+export const socketIoClientListenerSchema = z.object({
+  event: z.string(),
+  mode: z.enum(["on", "once", "off", "onAny", "prependAny", "offAny"]),
+  handlerName: z.string().optional(),
+});
+
+export const socketIoAckConfigSchema = z.object({
+  enabled: z.boolean().optional(),
+  mode: z.enum(["emitWithAck", "callback"]).optional(),
+  resultVariable: z.string().optional(),
+  receiverCallbackExpr: z.string().optional(),
+});
+export type SocketIoAckConfig = z.infer<typeof socketIoAckConfigSchema>;
+
+export const socketIoEventDeliveryOptionsSchema = z.object({
+  /** Excluded rooms via `.except(room)` for this event or room */
+  exceptRooms: z.array(z.string()).optional(),
+  /** Bulk array source for excluded rooms (e.g. `body.excludedRooms`) for this event or room */
+  exceptRoomsSource: z.string().optional(),
+  /** Multi-server: restrict to current node via `io.local.emit()` */
+  localOnly: z.boolean().optional(),
+  /** Delivery flag: `.volatile` (may drop if client isn't ready) */
+  volatile: z.boolean().optional(),
+  /** Delivery flag: `.compress(boolean)` (set false to disable per-packet compression) */
+  compress: z.boolean().optional(),
+  /** Delivery flag: `.timeout(ms)` (number or binding string) */
+  timeoutMs: z.union([z.number(), z.string()]).optional(),
+  /** Acknowledgement configuration for `emit` callbacks & `emitWithAck` */
+  ack: socketIoAckConfigSchema.optional(),
+});
+export type SocketIoEventDeliveryOptions = z.infer<
+  typeof socketIoEventDeliveryOptionsSchema
+>;
+
+export const socketIoStepConfigSchema = z.object({
+  /** Execution target: Server (`io`), Server-side `socket`, or Client `socket` */
+  scope: socketIoScopeEnum.optional(),
+  /** Socket.IO v4 operation to perform */
+  action: socketIoActionEnum.optional(),
+  /** Event name (used by emit, emitWithAck, broadcast, serverSideEmit) */
+  eventName: z.string().optional(),
+  /** Multiple event names (0 or more events to emit) */
+  eventNames: z.array(z.string()).optional(),
+  /** Bulk array source for event names (e.g. `body.events` or `step1.eventNames`) */
+  eventNamesSource: z.string().optional(),
+  /** Per-event payload bindings keyed by event name (falls back to step inputBindings when unset) */
+  eventPayloads: z.record(z.array(pipelineStepInputBindingSchema)).optional(),
+  /** Per-event delivery flags and acknowledgement options keyed by event name */
+  eventDeliveryOptions: z.record(socketIoEventDeliveryOptionsSchema).optional(),
+  /** Target namespace via `io.of("/ns")` (defaults to "/") */
+  namespace: z.string().optional(),
+  /** Room selector method: `.to(room)` vs `.in(room)` */
+  roomMethod: z.enum(["to", "in"]).optional(),
+  /** Target rooms / channels (supports inline strings or bindings like `room:${auth.userId}`) */
+  rooms: z.array(z.string()).optional(),
+  /** Bulk array source for target rooms (e.g. `body.roomIds` or `step1.rooms`) */
+  roomsSource: z.string().optional(),
+  /** Per-room payload bindings keyed by room name (falls back to event/step payload when unset) */
+  roomPayloads: z.record(z.array(pipelineStepInputBindingSchema)).optional(),
+  /** Per-room delivery flags and acknowledgement options keyed by room name (overrides event/step options) */
+  roomDeliveryOptions: z.record(socketIoEventDeliveryOptionsSchema).optional(),
+  /** Excluded rooms via `.except(room)` */
+  exceptRooms: z.array(z.string()).optional(),
+  /** Bulk array source for excluded rooms (e.g. `body.excludedRooms` or `step1.exceptRooms`) */
+  exceptRoomsSource: z.string().optional(),
+  /** Multi-server: restrict to current node via `io.local.emit()` */
+  localOnly: z.boolean().optional(),
+  /** Delivery flag: `.volatile` (may drop if client isn't ready) */
+  volatile: z.boolean().optional(),
+  /** Delivery flag: `.compress(boolean)` (set false to disable per-packet compression) */
+  compress: z.boolean().optional(),
+  /** Delivery flag: `.timeout(ms)` (number or binding string) */
+  timeoutMs: z.union([z.number(), z.string()]).optional(),
+  /** For `socket.disconnect(close?)` or `io.disconnectSockets(close?)` */
+  closeConnection: z.boolean().optional(),
+  /** Acknowledgement configuration for `emit` callbacks & `emitWithAck` */
+  ack: socketIoAckConfigSchema.optional(),
+  /** Server (`io`) and server-side `socket` options */
+  server: z
+    .object({
+      enabled: z.boolean().optional(),
+      adapter: z.enum(["memory", "redis", "custom"]).optional(),
+      adapterConfig: z.string().optional(),
+      attachMode: z.enum(["attach", "standalone", "closeOnShutdown"]).optional(),
+      corsOrigin: z.string().optional(),
+      path: z.string().optional(),
+      pingIntervalMs: z.number().optional(),
+      pingTimeoutMs: z.number().optional(),
+      connectionStateRecovery: z.boolean().optional(),
+      middlewares: z.array(socketIoMiddlewareSchema).optional(),
+      listeners: z.array(socketIoServerListenerSchema).optional(),
+      builtInEvents: z
+        .array(z.enum(["connection", "disconnect", "disconnecting", "error"]))
+        .optional(),
+      exposedProps: z
+        .array(z.enum(["id", "rooms", "handshake", "data", "connected", "recovered"]))
+        .optional(),
+    })
+    .optional(),
+  /** Client (`socket` & `socket.io` Manager) options for the target WebPage */
+  client: z
+    .object({
+      enabled: z.boolean().optional(),
+      urlOverride: z.string().optional(),
+      autoConnect: z.boolean().optional(),
+      lifecycleAction: z
+        .enum(["auto", "connect", "open", "disconnect", "close"])
+        .optional(),
+      authBindings: z.record(z.string()).optional(),
+      queryBindings: z.record(z.string()).optional(),
+      listeners: z.array(socketIoClientListenerSchema).optional(),
+      events: z.array(z.enum(["connect", "disconnect", "connect_error"])).optional(),
+      managerEvents: z
+        .array(
+          z.enum([
+            "reconnect",
+            "reconnect_attempt",
+            "reconnect_error",
+            "reconnect_failed",
+            "ping",
+            "error",
+          ]),
+        )
+        .optional(),
+      exposedProps: z.array(z.enum(["id", "connected", "active", "io"])).optional(),
+      flags: z
+        .object({
+          volatile: z.boolean().optional(),
+          compress: z.boolean().optional(),
+          timeoutMs: z.union([z.number(), z.string()]).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+});
+export type SocketIoStepConfig = z.infer<typeof socketIoStepConfigSchema>;
+
 
 export const pipelineStepSchema: z.ZodType<PipelineStep> = z.lazy(() =>
   z.object({
@@ -697,9 +910,12 @@ export const pipelineStepSchema: z.ZodType<PipelineStep> = z.lazy(() =>
 
     // push_to_client fields
     clientDeliveryProtocol: z.enum(["SSE", "WEBSOCKET", "WEBRTC", "API_PUSH"]).optional(),
+    clientDeliveryTargetType: z.enum(["web_app", "server"]).optional(),
     clientDeliveryTargetWebAppId: z.string().optional(),
     clientDeliveryTargetPageId: z.string().optional(),
     clientDeliveryPageRefNodeId: z.string().optional(),
+    clientDeliveryTargetServerId: z.string().optional(),
+    clientDeliveryTargetEndpointId: z.string().optional(),
     clientDeliveryEventName: z.string().optional(),
     clientDeliveryRoom: z.string().optional(),
     clientDeliveryMediaMode: z.enum(["data", "audio", "video", "audio-video"]).optional(),
@@ -718,6 +934,8 @@ export const pipelineStepSchema: z.ZodType<PipelineStep> = z.lazy(() =>
     clientDeliveryPayloadMapping: z.string().optional(),
     clientDeliveryPathParamBindings: z.record(z.string()).optional(),
     clientDeliveryQueryParamBindings: z.record(z.string()).optional(),
+    clientDeliverySocketIo: socketIoStepConfigSchema.optional(),
+    clientDeliveryTargetMappings: z.array(clientDeliveryTargetMappingSchema).optional(),
 
     // langgraph_invoke fields
     langGraphTargetNodeId: z.string().optional(),

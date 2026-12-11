@@ -49,6 +49,7 @@ export const edgeDataSchema = z.object({
   refNodeId: z.string().optional(),
   // --- Service Call Connection Fields ---
   isServiceCall: z.boolean().optional(),
+  isPushToClient: z.boolean().optional(),
   targetServiceId: z.string().optional(),
   targetEndpointId: z.string().optional(),
   sourceEndpointId: z.string().optional(),

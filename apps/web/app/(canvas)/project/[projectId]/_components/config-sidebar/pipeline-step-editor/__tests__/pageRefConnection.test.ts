@@ -1,6 +1,11 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { ensurePageRefConnection, cleanupPageRefConnection } from "../utils";
+import {
+  ensurePageRefConnection,
+  cleanupPageRefConnection,
+  ensureServerPushConnection,
+  cleanupServerPushConnection,
+} from "../utils";
 import { PipelineStepDraft } from "../types";
 
 describe("pipeline-step-editor: PageRefNode and Edge Synchronization", () => {
@@ -306,5 +311,43 @@ describe("pipeline-step-editor: PageRefNode and Edge Synchronization", () => {
     });
 
     expect(step1Result?.pageRefNodeId).toBe(step2Result?.pageRefNodeId);
+  });
+
+  it("creates and cleans up push_to_client server edges without creating page_ref nodes", () => {
+    const targetServerId = "service-downstream-1";
+    const targetEndpointId = "ep-ingest";
+    useBackendCanvasStore.getState().addNode({
+      id: targetServerId,
+      type: "service",
+      position: { x: 700, y: 150 },
+      data: { label: "Analytics Service" },
+    });
+
+    const edgeId = ensureServerPushConnection({
+      targetServerId,
+      targetEndpointId,
+      serviceNodeId,
+      endpointId,
+    });
+    expect(edgeId).toBeDefined();
+
+    let state = useBackendCanvasStore.getState();
+    const edge = state.edges.find((e) => e.id === edgeId);
+    expect(edge).toBeDefined();
+    expect(edge?.source).toBe(serviceNodeId);
+    expect(edge?.target).toBe(targetServerId);
+    expect(edge?.targetHandle).toBe(`endpoint-in-${targetEndpointId}`);
+    expect(edge?.data?.isPushToClient).toBe(true);
+    expect(state.nodes.some((n) => n.type === "page_ref")).toBe(false);
+
+    cleanupServerPushConnection({
+      targetServerId,
+      serviceNodeId,
+      endpointId,
+      remainingSteps: [],
+    });
+
+    state = useBackendCanvasStore.getState();
+    expect(state.edges.find((e) => e.id === edgeId)).toBeUndefined();
   });
 });

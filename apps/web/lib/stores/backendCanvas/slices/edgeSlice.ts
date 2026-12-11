@@ -27,6 +27,7 @@ import {
   handleRedisCacheConnect,
   handleStorageConnect,
   handleWebPageActionConnect,
+  handleWsSubHandleConnect,
   syncServiceBaseUrlToWebApp,
 } from "../edge";
 
@@ -296,6 +297,11 @@ export const createEdgeSlice = (
 
     // 3.5. Handle WebPage Action -> Endpoint / Storage request step auto-configuration
     handleWebPageActionConnect(context);
+
+    // 3.75. Handle WebSocket sub-handle (ws-out-<stepId>) -> WebPage / PageRef connections
+    if (handleWsSubHandleConnect(context)) {
+      return;
+    }
 
     // 4. Handle Frontend Hook & Component connections (returns true if intercepted & direct edge removed)
     if (handleFrontendConnect(context)) {
