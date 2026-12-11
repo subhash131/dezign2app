@@ -4,7 +4,7 @@
 // EMITS:  Real-time client delivery (SSE, WebSocket, WebRTC, API_PUSH webhook)
 // ═══════════════════════════════════════════════════════════════
 
-import { PipelineStep } from "@workspace/canvas/types";
+import { PipelineStep, PipelineStepInputBinding } from "@workspace/canvas/types";
 import { resolveServerWebhookUrl } from "@workspace/canvas";
 import { PipelineRenderContext } from "../types";
 import { resolveBinding } from "../sourceResolver";
@@ -48,6 +48,64 @@ function resolveDeliveryStringExpr(raw: string, ctx: PipelineRenderContext): str
   return compileTemplateString(trimmed, ctx);
 }
 
+function compilePayloadBindingsExpr(
+  bindings: PipelineStepInputBinding[],
+  ctx: PipelineRenderContext,
+  fallbackExpr: string,
+  allowFieldOnSinglePayload = false,
+): string {
+  const spreadBinding = bindings.find(
+    (b) =>
+      b.argName === "_spread" ||
+      b.argName === "..." ||
+      ((b.argName === "payload" || b.argName === "data") &&
+        (!b.source || !("field" in b.source) || !b.source.field || b.source.field.trim() === "") &&
+        bindings.some(
+          (other) =>
+            other !== b &&
+            other.argName !== "_spread" &&
+            other.argName !== "...",
+        )),
+  );
+
+  const fieldBindings = bindings.filter((b) => b !== spreadBinding);
+  const firstClientField = fieldBindings[0];
+  const firstClientFieldSourceField =
+    firstClientField?.source && "field" in firstClientField.source
+      ? firstClientField.source.field
+      : undefined;
+
+  if (
+    fieldBindings.length === 1 &&
+    firstClientField &&
+    !spreadBinding &&
+    (allowFieldOnSinglePayload ||
+      !firstClientFieldSourceField ||
+      firstClientFieldSourceField.trim() === "") &&
+    (firstClientField.argName === "payload" ||
+      firstClientField.argName === "data" ||
+      firstClientField.argName === "message")
+  ) {
+    return resolveBinding(firstClientField, ctx);
+  }
+  if (fieldBindings.length > 0 || spreadBinding) {
+    const fieldsStr = fieldBindings
+      .filter((b) => b.argName.trim().length > 0)
+      .map((b) => `    ${b.argName.trim()}: ${resolveBinding(b, ctx)},`)
+      .join("\n");
+    if (spreadBinding) {
+      const baseExpr = resolveBinding(spreadBinding, ctx);
+      return fieldsStr
+        ? `{\n    ...${baseExpr},\n${fieldsStr}\n  }`
+        : `{\n    ...${baseExpr}\n  }`;
+    }
+    if (fieldsStr) {
+      return `{\n${fieldsStr}\n  }`;
+    }
+  }
+  return fallbackExpr;
+}
+
 /**
  * Renders a push_to_client pipeline step (delivering real-time events via SSE, WebSocket, WebRTC, or Webhook).
  */
@@ -68,53 +126,7 @@ export function renderPushToClientStep(
     "message";
   const eventNameExpr = resolveDeliveryStringExpr(effectiveEventName, ctx);
 
-  const spreadBinding = inputBindings.find(
-    (b) =>
-      b.argName === "_spread" ||
-      b.argName === "..." ||
-      ((b.argName === "payload" || b.argName === "data") &&
-        (!b.source || !("field" in b.source) || !b.source.field || b.source.field.trim() === "") &&
-        inputBindings.some(
-          (other) =>
-            other !== b &&
-            other.argName !== "_spread" &&
-            other.argName !== "...",
-        )),
-  );
-
-  const fieldBindings = inputBindings.filter((b) => b !== spreadBinding);
-
-  let payloadExpr: string;
-  const firstClientField = fieldBindings[0];
-  const firstClientFieldSourceField =
-    firstClientField?.source && "field" in firstClientField.source
-      ? firstClientField.source.field
-      : undefined;
-  if (
-    fieldBindings.length === 1 &&
-    firstClientField &&
-    !spreadBinding &&
-    (!firstClientFieldSourceField || firstClientFieldSourceField.trim() === "") &&
-    (firstClientField.argName === "payload" ||
-      firstClientField.argName === "data" ||
-      firstClientField.argName === "message")
-  ) {
-    payloadExpr = resolveBinding(firstClientField, ctx);
-  } else if (fieldBindings.length > 0 || spreadBinding) {
-    const fieldsStr = fieldBindings
-      .map((b) => `    ${b.argName}: ${resolveBinding(b, ctx)},`)
-      .join("\n");
-    if (spreadBinding) {
-      const baseExpr = resolveBinding(spreadBinding, ctx);
-      payloadExpr = fieldsStr
-        ? `{\n    ...${baseExpr},\n${fieldsStr}\n  }`
-        : `{\n    ...${baseExpr}\n  }`;
-    } else {
-      payloadExpr = `{\n${fieldsStr}\n  }`;
-    }
-  } else {
-    payloadExpr = ctx.bodyVar || "{}";
-  }
+  const payloadExpr = compilePayloadBindingsExpr(inputBindings, ctx, ctx.bodyVar || "{}");
 
   const targetServerNode = step.clientDeliveryTargetServerId
     ? ctx.allNodes?.find((n) => n.id === step.clientDeliveryTargetServerId)
@@ -168,7 +180,12 @@ export function renderPushToClientStep(
     const roomExpr = primaryRoom ? resolveDeliveryStringExpr(primaryRoom, ctx) : undefined;
     rawLines.push(`// --- Push to Client via WebSocket (Socket.IO v4)${targetServerComment} ---`);
 
-    const emitForEvent = (evExpr: string): string => {
+    const emitForEvent = (evExpr: string, evKey?: string): string => {
+      const evBindings = evKey ? sio?.eventPayloads?.[evKey] : undefined;
+      const evPayloadExpr =
+        evBindings && evBindings.length > 0
+          ? compilePayloadBindingsExpr(evBindings, ctx, payloadExpr, true)
+          : payloadExpr;
       if (hasAdvancedSio && sio) {
         const formatRoomItem = (r: string) => {
           const expr = resolveDeliveryStringExpr(r, ctx);
@@ -209,10 +226,10 @@ export function renderPushToClientStep(
         }
         if (sio.closeConnection) optsEntries.push(`closeConnection: true`);
         if (sio.ack?.enabled) optsEntries.push(`ack: ${JSON.stringify(sio.ack)}`);
-        return `wsBroadcast(${evExpr}, ${payloadExpr}, ${roomExpr ?? "undefined"}, { ${optsEntries.join(", ")} });`;
+        return `wsBroadcast(${evExpr}, ${evPayloadExpr}, ${roomExpr ?? "undefined"}, { ${optsEntries.join(", ")} });`;
       }
       const roomParam = roomExpr ? `, ${roomExpr}` : "";
-      return `wsBroadcast(${evExpr}, ${payloadExpr}${roomParam});`;
+      return `wsBroadcast(${evExpr}, ${evPayloadExpr}${roomParam});`;
     };
 
     const hasAccessorEvent = nonEmptyEvents.some((ev) => isKnownAccessor(ev, ctx));
@@ -220,7 +237,7 @@ export function renderPushToClientStep(
       const eventsArrExpr = resolveDeliveryStringExpr(sio.eventNamesSource, ctx);
       rawLines.push(`const _wsEvents = ${eventsArrExpr};`);
       rawLines.push(`for (const _wsEv of (Array.isArray(_wsEvents) ? _wsEvents : [])) {`);
-      rawLines.push(`  ${emitForEvent("String(_wsEv)")}`);
+      rawLines.push(`  ${emitForEvent("String(_wsEv)", sio.eventNamesSource.trim())}`);
       rawLines.push(`}`);
     } else if (hasAccessorEvent) {
       nonEmptyEvents.forEach((ev, idx) => {
@@ -229,18 +246,18 @@ export function renderPushToClientStep(
           const varName = nonEmptyEvents.length > 1 ? `_wsEvents_${idx}` : "_wsEvents";
           rawLines.push(`const ${varName} = ${expr};`);
           rawLines.push(`for (const _wsEv of (Array.isArray(${varName}) ? ${varName} : ${varName} != null ? [String(${varName})] : [])) {`);
-          rawLines.push(`  ${emitForEvent("String(_wsEv)")}`);
+          rawLines.push(`  ${emitForEvent("String(_wsEv)", ev)}`);
           rawLines.push(`}`);
         } else {
-          rawLines.push(emitForEvent(expr));
+          rawLines.push(emitForEvent(expr, ev));
         }
       });
     } else if (nonEmptyEvents.length > 1) {
       for (const ev of nonEmptyEvents) {
-        rawLines.push(emitForEvent(resolveDeliveryStringExpr(ev, ctx)));
+        rawLines.push(emitForEvent(resolveDeliveryStringExpr(ev, ctx), ev));
       }
     } else {
-      rawLines.push(emitForEvent(eventNameExpr));
+      rawLines.push(emitForEvent(eventNameExpr, nonEmptyEvents[0] || effectiveEventName));
     }
   } else if (clientDeliveryProtocol === "API_PUSH") {
     const resolvedServerUrl = targetServerNode

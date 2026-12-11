@@ -1,0 +1,283 @@
+import React from "react";
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent, within } from "@testing-library/react";
+import { BackendNode } from "@workspace/canvas/types";
+import { AvailableSource, PipelineStepDraft } from "../types";
+
+vi.mock("@workspace/ui/components/combobox", () => {
+  const Ctx = React.createContext<any>(null);
+  return {
+    Combobox: ({ items = [], value, onValueChange, children }: any) => (
+      <Ctx.Provider value={{ items, value, onValueChange }}>
+        <div>{children}</div>
+      </Ctx.Provider>
+    ),
+    ComboboxInput: ({ placeholder, disabled }: any) => {
+      const ctx = React.useContext(Ctx);
+      return (
+        <input
+          disabled={disabled}
+          placeholder={placeholder}
+          value={ctx.value?.label || ""}
+          readOnly
+        />
+      );
+    },
+    ComboboxContent: ({ children }: any) => <div>{children}</div>,
+    ComboboxEmpty: () => null,
+    ComboboxList: ({ children }: any) => {
+      const ctx = React.useContext(Ctx);
+      const items = ctx.items || [];
+      if (typeof children !== "function") return <div>{children}</div>;
+      if (items.length > 0 && Array.isArray(items[0]?.items)) {
+        return <div>{items.map((g: any) => <React.Fragment key={g.value || "u"}>{children(g)}</React.Fragment>)}</div>;
+      }
+      return <div>{items.map((it: any) => children(it))}</div>;
+    },
+    ComboboxGroup: ({ items = [], children }: any) => (
+      <div>
+        {React.Children.map(children, (child: any) =>
+          child?.type?.name === "ComboboxCollection" ? React.cloneElement(child, { items }) : child,
+        )}
+      </div>
+    ),
+    ComboboxLabel: ({ children }: any) => <div>{children}</div>,
+    ComboboxCollection: function ComboboxCollection({ items = [], children }: any) {
+      return <>{items.map((it: any) => children(it))}</>;
+    },
+    ComboboxItem: ({ value, children }: any) => {
+      const ctx = React.useContext(Ctx);
+      return (
+        <button type="button" onClick={() => ctx.onValueChange?.(value)}>
+          {children}
+        </button>
+      );
+    },
+  };
+});
+
+vi.mock("../BindingSourceEditor", () => ({
+  BindingSourceEditor: ({
+    binding,
+    placeholder,
+    onChange,
+  }: {
+    binding: { argName: string; source: { kind: string; field?: string; value?: unknown } };
+    placeholder?: string;
+    onChange: (updated: {
+      argName: string;
+      source: { kind: string; field?: string; value?: unknown; stepId?: string };
+    }) => void;
+  }) => (
+    <div
+      data-testid={`binding-editor-${binding.argName}`}
+      data-source-kind={binding.source.kind}
+      data-source-field={binding.source.field ?? ""}
+      data-source-value={String(binding.source.value ?? "")}
+      data-placeholder={placeholder}
+    >
+      <button
+        type="button"
+        data-testid={`set-step-${binding.argName}`}
+        onClick={() =>
+          onChange({
+            argName: binding.argName,
+            source: { kind: "step_output", stepId: "step-1", field: "order" },
+          })
+        }
+      >
+        Set Step
+      </button>
+      <button
+        type="button"
+        data-testid={`rename-inline-${binding.argName}`}
+        onClick={() =>
+          onChange({
+            argName: binding.argName,
+            source: { kind: "inline", value: "order.updated" },
+          })
+        }
+      >
+        Rename Inline
+      </button>
+    </div>
+  ),
+}));
+
+import { PushToClientWebSocketSection } from "../push-to-client/PushToClientWebSocketSection";
+import { formatSocketIoPreview } from "../push-to-client/websocket/socketIoPresets";
+
+const availableSources: AvailableSource[] = [
+  { id: "inline", kind: "inline", label: "Inline Value", paths: [] },
+  {
+    id: "req_body",
+    kind: "req_body",
+    label: "Request Body",
+    rootVariableName: "body",
+    paths: [{ path: "id", type: "string" }],
+  },
+  {
+    id: "step:step-1",
+    kind: "step_output",
+    stepId: "step-1",
+    variableName: "orderResult",
+    label: "Step 1 (orderResult)",
+    paths: [{ path: "order", type: "object" }],
+  },
+];
+
+const targetNodes: BackendNode[] = [
+  {
+    id: "page-orders",
+    type: "webPage",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
+    data: { label: "/orders" },
+  },
+];
+
+describe("PushToClientWebSocketSection per-event payload & target", () => {
+  it("renders event name, payload editor, and target selector for each event and updates eventPayloads", () => {
+    const onUpdate = vi.fn();
+    const step: PipelineStepDraft = {
+      id: "step-ws-1",
+      name: "pushWs",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.created", "audit.logged"],
+      },
+      inputBindings: [],
+    };
+
+    render(
+      <PushToClientWebSocketSection
+        step={step}
+        nodes={targetNodes}
+        edges={[]}
+        availableSources={availableSources}
+        onUpdate={onUpdate}
+      />,
+    );
+
+    expect(screen.getByTestId("binding-editor-event_0")).toBeInTheDocument();
+    expect(screen.getByTestId("binding-editor-event_1")).toBeInTheDocument();
+    const payloadButtons = screen.getAllByTestId("set-step-payload");
+    expect(payloadButtons).toHaveLength(2);
+    expect(screen.getAllByText("Target")).toHaveLength(3); // top-level Target + 2 event row Target labels
+
+    fireEvent.click(payloadButtons[0]!);
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        clientDeliverySocketIo: expect.objectContaining({
+          eventPayloads: {
+            "order.created": [
+              {
+                argName: "payload",
+                source: { kind: "step_output", stepId: "step-1", field: "order" },
+              },
+            ],
+          },
+        }),
+      }),
+    );
+  });
+
+  it("supports adding individual payload fields per event and migrating eventPayloads on event rename", () => {
+    const onUpdate = vi.fn();
+    const step: PipelineStepDraft = {
+      id: "step-ws-2",
+      name: "pushWs",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.created"],
+        eventPayloads: {
+          "order.created": [
+            {
+              argName: "payload",
+              source: { kind: "step_output", stepId: "step-1", field: "order" },
+            },
+          ],
+        },
+      },
+      inputBindings: [],
+    };
+
+    render(
+      <PushToClientWebSocketSection
+        step={step}
+        nodes={targetNodes}
+        edges={[]}
+        availableSources={availableSources}
+        onUpdate={onUpdate}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /field/i }));
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        clientDeliverySocketIo: expect.objectContaining({
+          eventPayloads: {
+            "order.created": [
+              {
+                argName: "payload",
+                source: { kind: "step_output", stepId: "step-1", field: "order" },
+              },
+              {
+                argName: "",
+                source: { kind: "req_body", field: "" },
+              },
+            ],
+          },
+        }),
+      }),
+    );
+
+    fireEvent.click(screen.getByTestId("rename-inline-event_0"));
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        clientDeliverySocketIo: expect.objectContaining({
+          eventNames: ["order.updated"],
+          eventPayloads: {
+            "order.updated": [
+              {
+                argName: "payload",
+                source: { kind: "step_output", stepId: "step-1", field: "order" },
+              },
+            ],
+          },
+        }),
+      }),
+    );
+  });
+
+  it("formats per-event payloads in Socket.IO call preview", () => {
+    const preview = formatSocketIoPreview(
+      {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.created", "audit.logged"],
+        eventPayloads: {
+          "order.created": [
+            { argName: "payload", source: { kind: "step_output", stepId: "step-1", field: "order" } },
+          ],
+          "audit.logged": [
+            { argName: "id", source: { kind: "req_body", field: "id" } },
+            { argName: "kind", source: { kind: "inline", value: '"audit"' } },
+          ],
+        },
+      },
+      "payload",
+    );
+
+    expect(preview).toContain('io.emit("order.created", step-1.order)');
+    expect(preview).toContain('io.emit("audit.logged", { id: body.id, kind: "audit" })');
+  });
+});

@@ -687,7 +687,15 @@ function isPushToClientStepUnconfigured(
       return true;
     }
   }
-  if (!step.clientDeliveryPayloadMapping?.trim()) {
+  const eventPayloadBindings =
+    step.clientDeliveryProtocol === "WEBSOCKET" && step.clientDeliverySocketIo?.eventPayloads
+      ? Object.values(step.clientDeliverySocketIo.eventPayloads).flat()
+      : [];
+  const hasConfiguredEventPayloads =
+    eventPayloadBindings.length > 0 &&
+    eventPayloadBindings.every((b) => isBindingSourceConfigured(b));
+
+  if (!step.clientDeliveryPayloadMapping?.trim() && !hasConfiguredEventPayloads) {
     const payloadBinding = bindings.find(
       (b) =>
         (b.argName || "").trim().toLowerCase() === "payload" ||
@@ -704,7 +712,10 @@ function isPushToClientStepUnconfigured(
       }
     }
   }
-  if (bindings.some((b) => !isBindingSourceConfigured(b))) {
+  if (
+    bindings.some((b) => !isBindingSourceConfigured(b)) ||
+    eventPayloadBindings.some((b) => !isBindingSourceConfigured(b))
+  ) {
     return true;
   }
   return false;

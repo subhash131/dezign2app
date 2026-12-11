@@ -317,6 +317,55 @@ describe("compilePushToClientStep", () => {
     expect(code).toContain('wsBroadcast("audit.logged", payload, undefined');
   });
 
+  it("renders per-event payloads when clientDeliverySocketIo.eventPayloads is configured", () => {
+    const step: PipelineStep = {
+      id: "step-push-per-event-payload",
+      name: "wsPerEventPayloads",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.created", "audit.logged", "fallback.event"],
+        eventPayloads: {
+          "order.created": [
+            {
+              argName: "payload",
+              source: { kind: "step_output", stepId: "step-order", field: "order" },
+            },
+          ],
+          "audit.logged": [
+            {
+              argName: "actorId",
+              source: { kind: "auth", field: "userId" },
+            },
+            {
+              argName: "action",
+              source: { kind: "inline", value: "created" },
+            },
+          ],
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map([["step-order", "orderResult"]]),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain('wsBroadcast("order.created", orderResult.order, undefined');
+    expect(code).toContain('wsBroadcast("audit.logged", {\n    actorId: auth?.userId,\n    action: "created",\n  }, undefined');
+    expect(code).toContain('wsBroadcast("fallback.event", payload, undefined');
+  });
+
   it("renders WebSocket delivery with bulk array mapping for events and rooms", () => {
     const step: PipelineStep = {
       id: "step-push-bulk-sio",

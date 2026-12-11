@@ -252,6 +252,12 @@ describe("Convex canvasValidators exact schema", () => {
         scope: "io" as const,
         action: "emitWithAck" as const,
         eventName: "chat.message",
+        eventNames: ["chat.message"],
+        eventPayloads: {
+          "chat.message": [
+            { argName: "text", source: { kind: "req_body" as const, field: "message" } },
+          ],
+        },
         namespace: "/chat",
         roomMethod: "to" as const,
         rooms: ["room:1", "room:2"],

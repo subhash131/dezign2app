@@ -701,6 +701,8 @@ export const socketIoStepConfigSchema = z.object({
   eventNames: z.array(z.string()).optional(),
   /** Bulk array source for event names (e.g. `body.events` or `step1.eventNames`) */
   eventNamesSource: z.string().optional(),
+  /** Per-event payload bindings keyed by event name (falls back to step inputBindings when unset) */
+  eventPayloads: z.record(z.array(pipelineStepInputBindingSchema)).optional(),
   /** Target namespace via `io.of("/ns")` (defaults to "/") */
   namespace: z.string().optional(),
   /** Room selector method: `.to(room)` vs `.in(room)` */

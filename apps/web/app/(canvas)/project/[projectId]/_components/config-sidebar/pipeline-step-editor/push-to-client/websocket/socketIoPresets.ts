@@ -1,7 +1,13 @@
 "use client";
 
 import React from "react";
-import { SocketIoAction, SocketIoScope, SocketIoStepConfig } from "@workspace/canvas/types";
+import {
+  PipelineStepInputBinding,
+  PipelineStepInputSource,
+  SocketIoAction,
+  SocketIoScope,
+  SocketIoStepConfig,
+} from "@workspace/canvas/types";
 
 export const DEFAULT_SOCKET_IO_CONFIG: SocketIoStepConfig = {
   scope: "io",
@@ -290,6 +296,62 @@ export function countClientActive(cfg: SocketIoStepConfig): number {
   return count;
 }
 
+function formatSourcePreview(source: PipelineStepInputSource, fallbackLabel: string): string {
+  switch (source.kind) {
+    case "req_body":
+      return source.field?.trim() ? `body.${source.field.trim()}` : "body";
+    case "req_params":
+      return source.field?.trim() ? `params.${source.field.trim()}` : "params";
+    case "req_query":
+      return source.field?.trim() ? `query.${source.field.trim()}` : "query";
+    case "req_headers":
+    case "event_headers":
+      return source.field?.trim() ? `headers.${source.field.trim()}` : "headers";
+    case "auth":
+      return source.field?.trim() ? `auth.${source.field.trim()}` : "auth";
+    case "env":
+      return source.field?.trim() ? `process.env.${source.field.trim()}` : "process.env";
+    case "state":
+      return source.field?.trim() ? `state.${source.field.trim()}` : "state";
+    case "step_output":
+      return source.field?.trim()
+        ? `${source.stepId}.${source.field.trim()}`
+        : source.stepId || fallbackLabel;
+    case "inline": {
+      const raw = String(source.value ?? "").trim();
+      return raw || fallbackLabel;
+    }
+    default:
+      return fallbackLabel;
+  }
+}
+
+export function formatPayloadBindingsPreview(
+  bindings: PipelineStepInputBinding[] | undefined,
+  fallbackLabel = "payload",
+): string {
+  if (!bindings || bindings.length === 0) return fallbackLabel;
+  const first = bindings[0];
+  if (
+    bindings.length === 1 &&
+    first &&
+    (first.argName === "payload" ||
+      first.argName === "data" ||
+      first.argName === "message" ||
+      first.argName === "_spread")
+  ) {
+    return formatSourcePreview(first.source, fallbackLabel);
+  }
+  const parts = bindings
+    .filter((b) => b.argName.trim().length > 0)
+    .map((b) =>
+      b.argName === "_spread" || b.argName === "..."
+        ? `...${formatSourcePreview(b.source, fallbackLabel)}`
+        : `${b.argName.trim()}: ${formatSourcePreview(b.source, "undefined")}`,
+    );
+  return parts.length > 0 ? `{ ${parts.join(", ")} }` : fallbackLabel;
+}
+
 export function formatSocketIoPreview(
   cfg: SocketIoStepConfig,
   payloadLabel = "payload",
@@ -372,25 +434,31 @@ export function formatSocketIoPreview(
     return `${target}.${action}(${cfg.closeConnection ? "true" : ""})`;
   }
 
-  const formatSingleEventCall = (evExpr: string): string => {
+  const formatSingleEventCall = (evExpr: string, evPayloadExpr: string): string => {
     if (action === "emitWithAck") {
       const varName = cfg.ack?.resultVariable?.trim() || "ackResponse";
-      return `const ${varName} = await ${target}.emitWithAck(${evExpr}, ${payloadLabel})`;
+      return `const ${varName} = await ${target}.emitWithAck(${evExpr}, ${evPayloadExpr})`;
     }
     if (cfg.ack?.enabled && cfg.ack.mode === "callback") {
-      return `${target}.${action}(${evExpr}, ${payloadLabel}, (res) => { /* ack */ })`;
+      return `${target}.${action}(${evExpr}, ${evPayloadExpr}, (res) => { /* ack */ })`;
     }
     if (action === "serverSideEmit") {
-      return `${target}.serverSideEmit(${evExpr}, ${payloadLabel})`;
+      return `${target}.serverSideEmit(${evExpr}, ${evPayloadExpr})`;
     }
-    return `${target}.emit(${evExpr}, ${payloadLabel})`;
+    return `${target}.emit(${evExpr}, ${evPayloadExpr})`;
   };
 
+  const payloadForEvent = (evKey: string): string =>
+    formatPayloadBindingsPreview(cfg.eventPayloads?.[evKey], payloadLabel);
+
   if (bulkEventsSource) {
-    return `for (const ev of ${bulkEventsSource}) {\n  ${formatSingleEventCall("ev")};\n}`;
+    return `for (const ev of ${bulkEventsSource}) {\n  ${formatSingleEventCall("ev", payloadLabel)};\n}`;
   }
   if (nonEmptyEvents.length > 1) {
-    return nonEmptyEvents.map((ev) => formatSingleEventCall(JSON.stringify(ev))).join(";\n");
+    return nonEmptyEvents
+      .map((ev) => formatSingleEventCall(JSON.stringify(ev), payloadForEvent(ev)))
+      .join(";\n");
   }
-  return formatSingleEventCall(JSON.stringify(nonEmptyEvents[0] || "message"));
+  const singleEv = nonEmptyEvents[0] || "message";
+  return formatSingleEventCall(JSON.stringify(singleEv), payloadForEvent(singleEv));
 }

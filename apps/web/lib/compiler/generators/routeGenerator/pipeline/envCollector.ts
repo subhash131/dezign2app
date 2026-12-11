@@ -61,6 +61,14 @@ export function collectReferencedEnvVars(steps: PipelineStep[]): string[] {
       }
     }
 
+    if (step.clientDeliverySocketIo?.eventPayloads) {
+      for (const evBindings of Object.values(step.clientDeliverySocketIo.eventPayloads)) {
+        for (const b of evBindings) {
+          checkSource(b.source);
+        }
+      }
+    }
+
     if (step.switchSource) {
       checkSource(step.switchSource);
     }

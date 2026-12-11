@@ -48,6 +48,14 @@ export function collectReferencedRequestHeaders(steps: PipelineStep[]): string[]
       }
     }
 
+    if (step.clientDeliverySocketIo?.eventPayloads) {
+      for (const evBindings of Object.values(step.clientDeliverySocketIo.eventPayloads)) {
+        for (const b of evBindings) {
+          checkSource(b.source);
+        }
+      }
+    }
+
     if (step.variableSource) {
       checkSource(step.variableSource);
     }
