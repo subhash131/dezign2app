@@ -42,7 +42,6 @@ import {
   SOCKET_IO_PRESETS,
   SocketIoFlagsAndAckSection,
   SocketIoServerSection,
-  SocketIoClientSection,
   SocketIoEventPayloadEditor,
   formatSocketIoPreview,
   getActionMeta,
@@ -186,10 +185,10 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
       const existing = mappings[idx];
       const next = existing?.transformerId
         ? mappings.map((m, i) =>
-            i === idx
-              ? { ...m, targetPageId: undefined, targetServerId: undefined, targetEndpointId: undefined }
-              : m,
-          )
+          i === idx
+            ? { ...m, targetPageId: undefined, targetServerId: undefined, targetEndpointId: undefined }
+            : m,
+        )
         : mappings.filter((_, i) => i !== idx);
       onUpdate({ clientDeliveryTargetMappings: next.length > 0 ? next : undefined });
       return;
@@ -202,11 +201,11 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
       const next = mappings.map((m, i) =>
         i === idx
           ? {
-              ...m,
-              targetPageId: resolvedPageId,
-              targetServerId: resolvedServerId,
-              ...(isServer ? { pageRefNodeId: undefined } : { targetEndpointId: undefined }),
-            }
+            ...m,
+            targetPageId: resolvedPageId,
+            targetServerId: resolvedServerId,
+            ...(isServer ? { pageRefNodeId: undefined } : { targetEndpointId: undefined }),
+          }
           : m,
       );
       onUpdate({ clientDeliveryTargetMappings: next });
@@ -644,22 +643,18 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                   When to use each Socket.IO target
                 </div>
                 <div>
-                  <span className="font-mono font-semibold text-foreground">io (server instance)</span>
+                  <span className="font-mono font-semibold text-foreground">io</span>
                   {" — "}Use outside connection handlers (HTTP endpoints, Kafka/event consumers, background jobs) to push to <strong>all clients</strong>, specific <strong>rooms</strong> (<code>io.to()</code>), or namespaces, and to manage sockets globally (<code>socketsJoin</code>, <code>fetchSockets</code>).
                 </div>
                 <div>
-                  <span className="font-mono font-semibold text-foreground">socket (server)</span>
+                  <span className="font-mono font-semibold text-foreground">socket</span>
                   {" — "}Use inside a connection handler to act on <strong>one connected client</strong>: reply to just that client, broadcast to everyone <em>except</em> it (<code>socket.broadcast</code>), or call <code>join()</code> / <code>leave()</code> / <code>disconnect()</code>.
-                </div>
-                <div>
-                  <span className="font-mono font-semibold text-foreground">socket (client)</span>
-                  {" — "}Use in the client app (browser or Node) to <strong>send events to the server and listen for its events</strong> (<code>emit</code>, <code>on</code>/<code>once</code>). Handshake options like <code>auth</code>/<code>query</code> are set in <code>io(url, options)</code>, and reconnect events come from <code>socket.io.on(...)</code>.
                 </div>
               </PopoverContent>
             </Popover>
           </div>
           <Select
-            value={config.scope || "io"}
+            value={config.scope === "client" ? "socket" : config.scope || "io"}
             onValueChange={(val: SocketIoScope) => updateSocketIo({ scope: val })}
           >
             <SelectTrigger className="h-7 text-xs font-mono bg-background nodrag">
@@ -667,13 +662,10 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="io" className="text-xs font-mono">
-                io (Server)
+                io
               </SelectItem>
               <SelectItem value="socket" className="text-xs font-mono">
-                socket (Server)
-              </SelectItem>
-              <SelectItem value="client" className="text-xs font-mono">
-                socket (Client)
+                socket
               </SelectItem>
             </SelectContent>
           </Select>
@@ -776,7 +768,7 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                     }
                   />
                   {renderRowTargetSelect("event", ev, true)}
-                  {(actionMeta.supportsFlags || actionMeta.supportsAck || config.scope !== "client") && (
+                  {(actionMeta.supportsFlags || actionMeta.supportsAck || (config.scope || "io") === "io") && (
                     <SocketIoFlagsAndAckSection
                       config={config}
                       eventOptions={getEventDeliveryOptions(ev, idx)}
@@ -997,7 +989,6 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
         <SocketIoFlagsAndAckSection config={config} onUpdateConfig={updateSocketIo} />
       )}
       <SocketIoServerSection config={config} onUpdateConfig={updateSocketIo} />
-      <SocketIoClientSection config={config} onUpdateConfig={updateSocketIo} />
 
       {/* Live Socket.IO v4 Call Preview */}
       <div className="flex flex-col gap-1 p-2 rounded-lg bg-muted/30 border border-border/60 nodrag">

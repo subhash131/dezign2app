@@ -672,11 +672,10 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
     );
   });
 
-  it("supports enabling/disabling Client (socket & socket.io Manager) and showing its info popover", () => {
-    const onUpdate = vi.fn();
+  it("does not expose consumer socket (Client) scope or Client Manager config in the emitter section", () => {
     const step: PipelineStepDraft = {
-      id: "step-ws-client-toggle",
-      name: "pushWsClientToggle",
+      id: "step-ws-emitter-only",
+      name: "pushWsEmitterOnly",
       type: "push_to_client",
       enabled: true,
       clientDeliveryProtocol: "WEBSOCKET",
@@ -687,74 +686,22 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
       inputBindings: [],
     };
 
-    const { rerender } = render(
+    render(
       <PushToClientWebSocketSection
         step={step}
         nodes={targetNodes}
         edges={[]}
         availableSources={availableSources}
-        onUpdate={onUpdate}
+        onUpdate={vi.fn()}
       />,
     );
 
-    // Info button opens explanation popover
-    fireEvent.click(
-      screen.getByRole("button", { name: /Explain Client \(socket & socket\.io Manager\)/i }),
-    );
+    expect(screen.queryByText("socket (Client)")).not.toBeInTheDocument();
     expect(
-      screen.getByText(/When to use Client \(socket & socket\.io Manager\)/i),
+      screen.queryByRole("switch", { name: /Enable Client \(socket & socket\.io Manager\)/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("switch", { name: /Enable Server \(io\) & Socket Hooks/i }),
     ).toBeInTheDocument();
-
-    // Switch starts disabled and body is hidden
-    const clientSwitch = screen.getByRole("switch", {
-      name: /Enable Client \(socket & socket\.io Manager\)/i,
-    });
-    expect(clientSwitch).toHaveAttribute("aria-checked", "false");
-    expect(
-      screen.queryByPlaceholderText("Auto-resolved from service + namespace (optional)"),
-    ).toBeNull();
-
-    // Enabling turns on client.enabled and opens section
-    fireEvent.click(clientSwitch);
-    expect(onUpdate).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        clientDeliverySocketIo: expect.objectContaining({
-          client: { enabled: true },
-        }),
-      }),
-    );
-
-    rerender(
-      <PushToClientWebSocketSection
-        step={{
-          ...step,
-          clientDeliverySocketIo: {
-            scope: "io",
-            action: "emit",
-            client: { enabled: true, urlOverride: "https://ws.example.com" },
-          },
-        }}
-        nodes={targetNodes}
-        edges={[]}
-        availableSources={availableSources}
-        onUpdate={onUpdate}
-      />,
-    );
-
-    expect(
-      screen.getByPlaceholderText("Auto-resolved from service + namespace (optional)"),
-    ).toBeInTheDocument();
-
-    // Disabling preserves configured client fields with enabled: false
-    fireEvent.click(
-      screen.getByRole("switch", { name: /Enable Client \(socket & socket\.io Manager\)/i }),
-    );
-    expect(onUpdate).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        clientDeliverySocketIo: expect.objectContaining({
-          client: { enabled: false, urlOverride: "https://ws.example.com" },
-        }),
-      }),
-    );
   });
 });

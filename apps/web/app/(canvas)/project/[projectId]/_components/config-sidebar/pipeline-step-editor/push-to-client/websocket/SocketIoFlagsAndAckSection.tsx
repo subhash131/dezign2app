@@ -102,7 +102,7 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
           </>
         )}
 
-        {config.scope !== "client" && (
+        {(config.scope || "io") === "io" && (
           <div className="flex items-center justify-between gap-2">
             <div className="flex flex-col">
               <Label className="text-[11px] font-medium">Local node only</Label>
