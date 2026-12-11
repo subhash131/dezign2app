@@ -760,6 +760,7 @@ export const socketIoStepConfigSchema = z.object({
   /** Server (`io`) and server-side `socket` options */
   server: z
     .object({
+      enabled: z.boolean().optional(),
       adapter: z.enum(["memory", "redis", "custom"]).optional(),
       adapterConfig: z.string().optional(),
       attachMode: z.enum(["attach", "standalone", "closeOnShutdown"]).optional(),

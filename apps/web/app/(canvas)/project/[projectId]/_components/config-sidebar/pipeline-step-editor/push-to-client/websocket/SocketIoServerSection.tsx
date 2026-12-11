@@ -1,10 +1,15 @@
 "use client";
 
 import React, { useState } from "react";
-import { Plus, Server, Trash2 } from "lucide-react";
+import { Info, Plus, Server, Trash2 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@workspace/ui/components/popover";
 import {
   Select,
   SelectContent,
@@ -46,25 +51,47 @@ export const SocketIoServerSection: React.FC<SocketIoServerSectionProps> = ({
   const [newListenerMode, setNewListenerMode] =
     useState<(typeof SERVER_LISTENER_MODES)[number]>("on");
 
+  const [open, setOpen] = useState(false);
   const server = config.server || {};
-  const activeCount = countServerActive(config);
+
+  const hasServerFields = (s: NonNullable<SocketIoStepConfig["server"]>) =>
+    Boolean(
+      (s.adapter && s.adapter !== "memory") ||
+        s.adapterConfig ||
+        (s.attachMode && s.attachMode !== "attach") ||
+        s.corsOrigin ||
+        s.path ||
+        s.pingIntervalMs !== undefined ||
+        s.pingTimeoutMs !== undefined ||
+        s.connectionStateRecovery ||
+        (s.middlewares && s.middlewares.length > 0) ||
+        (s.listeners && s.listeners.length > 0) ||
+        (s.builtInEvents && s.builtInEvents.length > 0) ||
+        (s.exposedProps && s.exposedProps.length > 0),
+    );
+
+  const isEnabled = server.enabled !== undefined ? server.enabled : hasServerFields(server);
+  const activeCount = isEnabled ? countServerActive(config) : 0;
+
+  const handleToggleEnabled = (checked: boolean) => {
+    if (checked) {
+      onUpdateConfig({ server: { ...server, enabled: true } });
+      setOpen(true);
+    } else {
+      onUpdateConfig({
+        server: hasServerFields(server) ? { ...server, enabled: false } : undefined,
+      });
+      setOpen(false);
+    }
+  };
 
   const patchServer = (patch: Partial<NonNullable<SocketIoStepConfig["server"]>>) => {
     const next = { ...server, ...patch };
-    const hasAny =
-      (next.adapter && next.adapter !== "memory") ||
-      next.adapterConfig ||
-      (next.attachMode && next.attachMode !== "attach") ||
-      next.corsOrigin ||
-      next.path ||
-      next.pingIntervalMs !== undefined ||
-      next.pingTimeoutMs !== undefined ||
-      next.connectionStateRecovery ||
-      (next.middlewares && next.middlewares.length > 0) ||
-      (next.listeners && next.listeners.length > 0) ||
-      (next.builtInEvents && next.builtInEvents.length > 0) ||
-      (next.exposedProps && next.exposedProps.length > 0);
-    onUpdateConfig({ server: hasAny ? next : undefined });
+    if (!hasServerFields(next) && next.enabled === undefined) {
+      onUpdateConfig({ server: undefined });
+      return;
+    }
+    onUpdateConfig({ server: next });
   };
 
   const toggleChip = <T extends string>(list: T[] | undefined, item: T): T[] | undefined => {
@@ -108,6 +135,44 @@ export const SocketIoServerSection: React.FC<SocketIoServerSectionProps> = ({
       subtitle="new Server(), adapter, attach/close, io.use, listeners, socket.* props"
       icon={<Server className="w-3.5 h-3.5 text-emerald-400" />}
       activeCount={activeCount}
+      open={open}
+      onOpenChange={setOpen}
+      disabled={!isEnabled}
+      titleAccessory={
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              aria-label="Explain Server (io) & Socket Hooks"
+              title="When to use Server (io) & Socket Hooks"
+              className="inline-flex items-center justify-center rounded-full text-muted-foreground/70 hover:text-foreground transition-colors cursor-pointer nodrag"
+            >
+              <Info className="w-3 h-3" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent side="right" align="start" className="w-72 p-3 gap-2 text-xs">
+            <div className="font-semibold text-foreground text-[11px]">
+              When to use Server (io) &amp; Socket Hooks
+            </div>
+            <div>
+              <strong>Optional for normal emits:</strong> Leave this off when you only need to push events (<code>emit</code>, <code>to(room)</code>, <code>emitWithAck</code>) — default server settings work automatically.
+            </div>
+            <div>
+              <strong>Server setup &amp; scaling:</strong> Enable to configure a <strong>Redis/custom adapter</strong> for multi-instance broadcasts, custom mount <code>path</code>, <code>CORS</code>, ping intervals, or <strong>Connection State Recovery</strong>.
+            </div>
+            <div>
+              <strong>Middleware &amp; socket hooks:</strong> Enable to attach <code>io.use</code> / <code>socket.use</code> middleware, listen for inbound/built-in socket events (<code>connection</code>, <code>disconnect</code>), or expose <code>socket.*</code> properties.
+            </div>
+          </PopoverContent>
+        </Popover>
+      }
+      headerRight={
+        <Switch
+          checked={isEnabled}
+          onCheckedChange={handleToggleEnabled}
+          aria-label="Enable Server (io) & Socket Hooks"
+        />
+      }
     >
       {/* Adapter & Attach Mode */}
       <div className="grid grid-cols-2 gap-2">

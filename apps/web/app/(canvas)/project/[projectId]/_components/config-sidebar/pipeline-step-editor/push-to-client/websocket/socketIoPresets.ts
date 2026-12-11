@@ -336,7 +336,7 @@ export function countFlagsAndAckActive(
 
 export function countServerActive(cfg: SocketIoStepConfig): number {
   const s = cfg.server;
-  if (!s) return 0;
+  if (!s || s.enabled === false) return 0;
   let count = 0;
   if (s.adapter && s.adapter !== "memory") count++;
   if (s.attachMode && s.attachMode !== "attach") count++;

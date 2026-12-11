@@ -4,6 +4,32 @@ import { render, screen, fireEvent, within } from "@testing-library/react";
 import { BackendNode } from "@workspace/canvas/types";
 import { AvailableSource, PipelineStepDraft } from "../types";
 
+vi.mock("@workspace/ui/components/popover", () => {
+  const Ctx = React.createContext<{ open: boolean; setOpen: (v: boolean) => void }>({
+    open: false,
+    setOpen: () => {},
+  });
+  return {
+    Popover: ({ children }: { children?: React.ReactNode }) => {
+      const [open, setOpen] = React.useState(false);
+      return <Ctx.Provider value={{ open, setOpen }}>{children}</Ctx.Provider>;
+    },
+    PopoverTrigger: ({ children }: { children?: React.ReactNode }) => {
+      const { open, setOpen } = React.useContext(Ctx);
+      if (React.isValidElement(children)) {
+        return React.cloneElement(children as React.ReactElement<any>, {
+          onClick: () => setOpen(!open),
+        });
+      }
+      return <>{children}</>;
+    },
+    PopoverContent: ({ children }: { children?: React.ReactNode }) => {
+      const { open } = React.useContext(Ctx);
+      return open ? <div>{children}</div> : null;
+    },
+  };
+});
+
 vi.mock("@workspace/ui/components/combobox", () => {
   const Ctx = React.createContext<any>(null);
   return {
@@ -391,9 +417,11 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
 
     // Open second event's Delivery Flags & Acknowledgements and enable Expect Acknowledgement
     fireEvent.click(flagsButtons[1]!);
-    const ackSwitches = screen.getAllByRole("switch");
+    const eventFlagSwitches = screen
+      .getAllByRole("switch")
+      .filter((el) => el.getAttribute("aria-label") !== "Enable Server (io) & Socket Hooks");
     // Switches inside event #2's opened panel: Volatile, Disable compression, Local node only, Expect Acknowledgement
-    fireEvent.click(ackSwitches[ackSwitches.length - 1]!);
+    fireEvent.click(eventFlagSwitches[eventFlagSwitches.length - 1]!);
 
     expect(onUpdate).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -563,6 +591,84 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
     );
     expect(preview).toContain(
       'io.to("room:viewers").volatile.compress(false).emit("order.updated", payload)',
+    );
+  });
+
+  it("supports enabling/disabling Server (io) & Socket Hooks and showing its info popover", () => {
+    const onUpdate = vi.fn();
+    const step: PipelineStepDraft = {
+      id: "step-ws-server-toggle",
+      name: "pushWsServerToggle",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+      },
+      inputBindings: [],
+    };
+
+    const { rerender } = render(
+      <PushToClientWebSocketSection
+        step={step}
+        nodes={targetNodes}
+        edges={[]}
+        availableSources={availableSources}
+        onUpdate={onUpdate}
+      />,
+    );
+
+    // Info button opens explanation popover
+    fireEvent.click(screen.getByRole("button", { name: /Explain Server \(io\) & Socket Hooks/i }));
+    expect(screen.getByText(/When to use Server \(io\) & Socket Hooks/i)).toBeInTheDocument();
+
+    // Switch starts disabled and body is hidden
+    const serverSwitch = screen.getByRole("switch", {
+      name: /Enable Server \(io\) & Socket Hooks/i,
+    });
+    expect(serverSwitch).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByPlaceholderText("/socket.io")).toBeNull();
+
+    // Enabling turns on server.enabled and opens section
+    fireEvent.click(serverSwitch);
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        clientDeliverySocketIo: expect.objectContaining({
+          server: { enabled: true },
+        }),
+      }),
+    );
+
+    rerender(
+      <PushToClientWebSocketSection
+        step={{
+          ...step,
+          clientDeliverySocketIo: {
+            scope: "io",
+            action: "emit",
+            server: { enabled: true, adapter: "redis" },
+          },
+        }}
+        nodes={targetNodes}
+        edges={[]}
+        availableSources={availableSources}
+        onUpdate={onUpdate}
+      />,
+    );
+
+    expect(screen.getByPlaceholderText("/socket.io")).toBeInTheDocument();
+
+    // Disabling preserves configured server fields with enabled: false
+    fireEvent.click(
+      screen.getByRole("switch", { name: /Enable Server \(io\) & Socket Hooks/i }),
+    );
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        clientDeliverySocketIo: expect.objectContaining({
+          server: { enabled: false, adapter: "redis" },
+        }),
+      }),
     );
   });
 });
