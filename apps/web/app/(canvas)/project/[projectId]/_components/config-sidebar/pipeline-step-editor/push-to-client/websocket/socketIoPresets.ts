@@ -200,6 +200,7 @@ function cleanEventDeliveryOptionsMap(
   for (const [k, v] of Object.entries(map)) {
     const updated = transform(v);
     const hasFields =
+      (updated.namespace !== undefined && updated.namespace !== "") ||
       updated.exceptRooms !== undefined ||
       (updated.exceptRoomsSource !== undefined && updated.exceptRoomsSource !== "") ||
       updated.localOnly !== undefined ||
@@ -445,17 +446,17 @@ export function formatSocketIoPreview(
   const exceptRooms = (cfg.exceptRooms || []).map((r) => r.trim()).filter((r) => r.length > 0);
   const bulkExceptRoomsSource = cfg.exceptRoomsSource?.trim();
 
-  let baseTarget = scope === "client" ? "socket" : scope;
-  if (scope === "io" && cfg.namespace && cfg.namespace.trim() && cfg.namespace.trim() !== "/") {
-    const ns = cfg.namespace.trim().startsWith("/")
-      ? cfg.namespace.trim()
-      : `/${cfg.namespace.trim()}`;
-    baseTarget += `.of(${JSON.stringify(ns)})`;
-  }
+  const baseTarget = scope === "client" ? "socket" : scope;
 
   const meta = getActionMeta(action);
   const buildTarget = (selectedRooms: string[], evOpts?: SocketIoEventDeliveryOptions): string => {
     let t = baseTarget;
+    const rawNs =
+      evOpts?.namespace !== undefined ? evOpts.namespace.trim() : cfg.namespace?.trim();
+    if (scope === "io" && rawNs && rawNs !== "/") {
+      const ns = rawNs.startsWith("/") ? rawNs : `/${rawNs}`;
+      t += `.of(${JSON.stringify(ns)})`;
+    }
     if (scope === "io" && evOpts?.localOnly) {
       t += ".local";
     }

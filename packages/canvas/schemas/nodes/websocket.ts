@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  clientDeliveryTargetMappingSchema,
   schemaModelSchema,
   schemaModelInputSchema,
   socketIoActionEnum,
@@ -7,6 +8,7 @@ import {
   socketIoMiddlewareSchema,
   socketIoServerListenerSchema,
   socketIoClientListenerSchema,
+  socketIoStepConfigSchema,
 } from "../shared";
 import { baseNodeDataSchema } from "./base";
 
@@ -75,12 +77,15 @@ export type WebSocketNodeClientConfig = z.infer<typeof webSocketClientConfigSche
 export const webSocketEmitterItemSchema = z.object({
   id: z.string(),
   name: z.string(),
+  eventNames: z.array(z.string()).optional(),
   description: z.string().optional(),
   namespace: z.string().optional(),
   rooms: z.array(z.string()).optional(),
   exceptRooms: z.array(z.string()).optional(),
   action: socketIoActionEnum.optional(),
   deliveryOptions: socketIoEventDeliveryOptionsSchema.optional(),
+  socketIo: socketIoStepConfigSchema.optional(),
+  targetMappings: z.array(clientDeliveryTargetMappingSchema).optional(),
   payloadSchema: schemaModelSchema.optional(),
   ackSchema: schemaModelSchema.optional(),
 });

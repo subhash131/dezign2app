@@ -241,19 +241,18 @@ export const WebSocketStepSection: React.FC<WebSocketStepSectionProps> = ({
       position: { x: basePos.x + 380, y: basePos.y },
       data: {
         label: "WebSocket",
-        engine: "socket.io",
+        engine: "ws",
         attachMode: serviceNodeId ? "attach" : "standalone",
         hostServiceNodeId: serviceNodeId,
         serverConfig: {
-          enabled: true,
-          path: "/socket.io",
+          enabled: false,
         },
         emitters: [],
         listeners: [],
       },
     });
     if (serviceNodeId) {
-      ensureWsPackageInService({ serviceNodeId, engine: "socket.io" });
+      ensureWsPackageInService({ serviceNodeId, engine: "ws" });
     }
     update({ websocketNodeId: newId, websocketResourceId: undefined });
   };
@@ -265,7 +264,14 @@ export const WebSocketStepSection: React.FC<WebSocketStepSectionProps> = ({
     }
     const em = emitters.find((e) => e.id === emitterId);
     if (!em) return;
-    const evName = em.name?.trim() || undefined;
+    const emitterEvents =
+      em.eventNames && em.eventNames.length > 0
+        ? em.eventNames
+        : em.name?.trim()
+          ? [em.name.trim()]
+          : [];
+    const evName =
+      emitterEvents.find((e) => e.trim().length > 0)?.trim() || undefined;
     const rooms = em.rooms?.filter((r) => r.trim().length > 0);
     const exceptRooms = em.exceptRooms?.filter((r) => r.trim().length > 0);
     const fields = em.payloadSchema?.fields || [];
@@ -284,11 +290,25 @@ export const WebSocketStepSection: React.FC<WebSocketStepSectionProps> = ({
       clientDeliveryEventName: evName,
       clientDeliveryRoom: rooms?.[0],
       inputBindings: nextBindings,
+      ...(em.targetMappings &&
+      em.targetMappings.length > 0 &&
+      (!step.clientDeliveryTargetMappings ||
+        step.clientDeliveryTargetMappings.length === 0)
+        ? { clientDeliveryTargetMappings: em.targetMappings }
+        : {}),
       clientDeliverySocketIo: {
         ...(step.clientDeliverySocketIo || {}),
-        scope: step.clientDeliverySocketIo?.scope || "io",
-        action: em.action || step.clientDeliverySocketIo?.action || "emit",
-        ...(evName ? { eventName: evName, eventNames: [evName] } : {}),
+        ...(em.socketIo || {}),
+        scope:
+          em.socketIo?.scope || step.clientDeliverySocketIo?.scope || "io",
+        action:
+          em.action ||
+          em.socketIo?.action ||
+          step.clientDeliverySocketIo?.action ||
+          "emit",
+        ...(emitterEvents.length > 0
+          ? { eventName: evName, eventNames: emitterEvents }
+          : {}),
         ...(em.namespace ? { namespace: em.namespace } : {}),
         ...(rooms && rooms.length > 0 ? { rooms } : {}),
         ...(exceptRooms && exceptRooms.length > 0 ? { exceptRooms } : {}),
@@ -297,7 +317,7 @@ export const WebSocketStepSection: React.FC<WebSocketStepSectionProps> = ({
     });
   };
 
-  const wsEngine = selectedWsNode?.data?.engine === "ws" ? "ws" : "socket.io";
+  const wsEngine = selectedWsNode?.data?.engine === "socket.io" ? "socket.io" : "ws";
   const wsPath =
     selectedWsNode?.data?.serverConfig?.path ||
     (wsEngine === "ws" ? "/ws" : "/socket.io");
@@ -365,7 +385,7 @@ export const WebSocketStepSection: React.FC<WebSocketStepSectionProps> = ({
                   if (serviceNodeId && chosen) {
                     ensureWsPackageInService({
                       serviceNodeId,
-                      engine: chosen.data?.engine === "ws" ? "ws" : "socket.io",
+                      engine: chosen.data?.engine === "socket.io" ? "socket.io" : "ws",
                     });
                   }
                   update({
@@ -385,7 +405,7 @@ export const WebSocketStepSection: React.FC<WebSocketStepSectionProps> = ({
                     <SelectItem key={ws.id} value={ws.id} className="text-xs">
                       {ws.data?.label || "WebSocket"} (
                       {ws.data?.serverConfig?.path ||
-                        (ws.data?.engine === "ws" ? "/ws" : "/socket.io")}
+                        (ws.data?.engine === "socket.io" ? "/socket.io" : "/ws")}
                       )
                     </SelectItem>
                   ))}

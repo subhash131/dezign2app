@@ -35,7 +35,14 @@ function buildStepFromWebSocketEmitter(params: {
   const { wsNodeId, wsNodeLabel, emitter, existingSteps } = params;
   const stepId = `step-ws-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const outputVariable = nextUniqueOutputVariable("wsResult", existingSteps);
-  const eventName = emitter?.name?.trim() || undefined;
+  const emitterEvents =
+    emitter?.eventNames && emitter.eventNames.length > 0
+      ? emitter.eventNames
+      : emitter?.name?.trim()
+        ? [emitter.name.trim()]
+        : [];
+  const eventName =
+    emitterEvents.find((e) => e.trim().length > 0)?.trim() || undefined;
   const rooms = emitter?.rooms?.filter((r) => r.trim().length > 0);
   const exceptRooms = emitter?.exceptRooms?.filter((r) => r.trim().length > 0);
   const fields = emitter?.payloadSchema?.fields || [];
@@ -51,10 +58,16 @@ function buildStepFromWebSocketEmitter(params: {
     clientDeliveryProtocol: "WEBSOCKET",
     clientDeliveryEventName: eventName,
     clientDeliveryRoom: rooms?.[0],
+    ...(emitter?.targetMappings && emitter.targetMappings.length > 0
+      ? { clientDeliveryTargetMappings: emitter.targetMappings }
+      : {}),
     clientDeliverySocketIo: {
-      scope: "io",
-      action: emitter?.action || "emit",
-      ...(eventName ? { eventName, eventNames: [eventName] } : {}),
+      ...(emitter?.socketIo || {}),
+      scope: emitter?.socketIo?.scope || "io",
+      action: emitter?.action || emitter?.socketIo?.action || "emit",
+      ...(emitterEvents.length > 0
+        ? { eventName, eventNames: emitterEvents }
+        : {}),
       ...(emitter?.namespace ? { namespace: emitter.namespace } : {}),
       ...(rooms && rooms.length > 0 ? { rooms } : {}),
       ...(exceptRooms && exceptRooms.length > 0 ? { exceptRooms } : {}),
@@ -157,10 +170,16 @@ export function handleWebSocketNodeConnect({
         websocketEmitterId: matchedEmitter?.id,
         socketIo: matchedEmitter
           ? {
-              scope: "io",
-              action: matchedEmitter.action || "emit",
+              ...(matchedEmitter.socketIo || {}),
+              scope: matchedEmitter.socketIo?.scope || "io",
+              action: matchedEmitter.action || matchedEmitter.socketIo?.action || "emit",
               eventName: matchedEmitter.name,
-              eventNames: matchedEmitter.name ? [matchedEmitter.name] : undefined,
+              eventNames:
+                matchedEmitter.eventNames && matchedEmitter.eventNames.length > 0
+                  ? matchedEmitter.eventNames
+                  : matchedEmitter.name
+                    ? [matchedEmitter.name]
+                    : undefined,
               namespace: matchedEmitter.namespace,
               rooms: matchedEmitter.rooms,
               exceptRooms: matchedEmitter.exceptRooms,
@@ -218,7 +237,7 @@ export function handleWebSocketNodeConnect({
         id: entryId,
         name: listenerItem.name || "message",
         description: listenerItem.description,
-        engine: wsNode.data?.engine === "ws" ? "ws" : "socket.io",
+        engine: wsNode.data?.engine === "socket.io" ? "socket.io" : "ws",
         listenerMode: listenerItem.listenerMode || "on",
         namespace: listenerItem.namespace,
         rooms: listenerItem.rooms,
@@ -274,7 +293,10 @@ export function handleWebSocketNodeConnect({
   }
 
   if (otherNode.type === "service") {
-    ensureWsPackageInService({ serviceNodeId: otherNode.id });
+    ensureWsPackageInService({
+      serviceNodeId: otherNode.id,
+      engine: wsNode.data?.engine === "socket.io" ? "socket.io" : "ws",
+    });
   }
 
   const { endpointId, consumedEventId } = resolveServiceInvokerTarget(

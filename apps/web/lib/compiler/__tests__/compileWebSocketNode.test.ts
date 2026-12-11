@@ -5,6 +5,7 @@ import { generateWsListenersFile } from "../generators/wsListenerGenerator";
 import { generateConfigFiles, resolveServiceRealtimeCapabilities } from "../generators/configGenerator";
 import { BackendEdge, BackendNode } from "@/types/canvas";
 import { Endpoint } from "@workspace/canvas/types";
+import { createGraphNodeData } from "@/app/(canvas)/project/[projectId]/_components/GraphView/utils";
 
 describe("Dedicated WebSocketNode + websocket pipeline step compilation", () => {
   const wsNode: BackendNode = {
@@ -256,5 +257,202 @@ describe("Dedicated WebSocketNode + websocket pipeline step compilation", () => 
     expect(pageFile).toContain('socket.on("chat:message"');
     expect(pageFile).toContain('socket.on("chat:typing"');
     expect(pkgJson.dependencies["socket.io-client"]).toBeTruthy();
+  });
+
+  it("defaults new WebSocket nodes from createGraphNodeData to ws engine with Server (io) disabled", () => {
+    const data = createGraphNodeData("websocket", "", []);
+    expect(data.label).toBe("WebSocket");
+    expect(data.engine).toBe("ws");
+    expect(data.attachMode).toBe("attach");
+    expect(data.serverConfig).toEqual({ enabled: false });
+  });
+
+  it("resolves emitter ${inputField} tokens in rooms/eventName from websocket step inputBindings", () => {
+    const dynamicWsNode: BackendNode = {
+      ...wsNode,
+      id: "ws-hub-dyn",
+      data: {
+        ...wsNode.data,
+        emitters: [
+          {
+            id: "em-dyn",
+            name: "${eventName}",
+            action: "emit",
+            rooms: ["${roomId}"],
+            payloadSchema: {
+              id: "s-dyn",
+              fields: [
+                { id: "f1", name: "eventName", type: "string", required: true },
+                { id: "f2", name: "roomId", type: "string", required: true },
+                { id: "f3", name: "text", type: "string", required: true },
+              ],
+            },
+          },
+        ],
+      },
+    };
+
+    const epDynamic: Endpoint & { nodeId: string } = {
+      id: "ep-dyn",
+      nodeId: "svc-chat",
+      name: "/dynamic-emit",
+      type: "POST",
+      pipelineSteps: [
+        {
+          id: "step-ws-dyn",
+          name: "Emit Dynamic",
+          type: "websocket",
+          enabled: true,
+          outputVariable: "emitDynRes",
+          websocketNodeId: "ws-hub-dyn",
+          websocketResourceId: "em-dyn",
+          clientDeliveryTargetPageId: "page-chat",
+          inputBindings: [
+            { argName: "eventName", source: { kind: "req_body", field: "ev" } },
+            { argName: "roomId", source: { kind: "req_body", field: "chatRoomId" } },
+            { argName: "text", source: { kind: "req_body", field: "text" } },
+          ],
+        },
+      ],
+    };
+
+    const result = compileServiceNode(
+      serviceNode,
+      [epDynamic],
+      [],
+      [serviceNode, dynamicWsNode],
+      [],
+    );
+    const combinedRoutes = result.files
+      .filter((f) => f.filename.startsWith("src/routes/"))
+      .map((f) => f.content)
+      .join("\n");
+
+    expect(combinedRoutes).toContain("body.ev");
+    expect(combinedRoutes).toContain("body.chatRoomId");
+    expect(combinedRoutes).not.toContain("${roomId}");
+    expect(combinedRoutes).not.toContain("${eventName}");
+  });
+
+  it("emits all configured eventNames from a multi-event WebSocket emitter", () => {
+    const multiWsNode: BackendNode = {
+      ...wsNode,
+      id: "ws-hub-multi",
+      data: {
+        ...wsNode.data,
+        emitters: [
+          {
+            id: "em-multi",
+            name: "chat:message",
+            eventNames: ["chat:message", "chat:audit"],
+            action: "emit",
+            rooms: ["room-1"],
+          },
+        ],
+      },
+    };
+
+    const epMulti: Endpoint & { nodeId: string } = {
+      id: "ep-multi",
+      nodeId: "svc-chat",
+      name: "/multi-emit",
+      type: "POST",
+      pipelineSteps: [
+        {
+          id: "step-ws-multi",
+          name: "Emit Multi",
+          type: "websocket",
+          enabled: true,
+          outputVariable: "emitMultiRes",
+          websocketNodeId: "ws-hub-multi",
+          websocketResourceId: "em-multi",
+          inputBindings: [{ argName: "text", source: { kind: "req_body", field: "text" } }],
+        },
+      ],
+    };
+
+    const result = compileServiceNode(
+      serviceNode,
+      [epMulti],
+      [],
+      [serviceNode, multiWsNode],
+      [],
+    );
+    const combinedRoutes = result.files
+      .filter((f) => f.filename.startsWith("src/routes/"))
+      .map((f) => f.content)
+      .join("\n");
+
+    expect(combinedRoutes).toContain('"chat:message"');
+    expect(combinedRoutes).toContain('"chat:audit"');
+  });
+
+  it("resolves emitter `input.<field>` references from step inputBindings", () => {
+    const inputRefWsNode: BackendNode = {
+      ...wsNode,
+      id: "ws-hub-inputref",
+      data: {
+        ...wsNode.data,
+        emitters: [
+          {
+            id: "em-inputref",
+            name: "chat:message",
+            action: "emit",
+            rooms: ["input.roomId"],
+            socketIo: {
+              scope: "io",
+              action: "emit",
+              eventNames: ["chat:message"],
+              rooms: ["input.roomId"],
+              eventPayloads: {
+                "chat:message": [
+                  {
+                    argName: "text",
+                    source: { kind: "step_output", stepId: "input", field: "text" },
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const epInputRef: Endpoint & { nodeId: string } = {
+      id: "ep-inputref",
+      nodeId: "svc-chat",
+      name: "/input-ref",
+      type: "POST",
+      pipelineSteps: [
+        {
+          id: "step-ws-inputref",
+          name: "Emit InputRef",
+          type: "websocket",
+          enabled: true,
+          outputVariable: "emitInputRefRes",
+          websocketNodeId: "ws-hub-inputref",
+          websocketResourceId: "em-inputref",
+          inputBindings: [
+            { argName: "roomId", source: { kind: "req_body", field: "chatRoomId" } },
+            { argName: "text", source: { kind: "req_body", field: "bodyText" } },
+          ],
+        },
+      ],
+    };
+
+    const result = compileServiceNode(
+      serviceNode,
+      [epInputRef],
+      [],
+      [serviceNode, inputRefWsNode],
+      [],
+    );
+    const combinedRoutes = result.files
+      .filter((f) => f.filename.startsWith("src/routes/"))
+      .map((f) => f.content)
+      .join("\n");
+
+    expect(combinedRoutes).toContain("body.chatRoomId");
+    expect(combinedRoutes).toContain("body.bodyText");
   });
 });

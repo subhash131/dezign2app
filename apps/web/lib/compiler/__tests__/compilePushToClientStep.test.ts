@@ -736,4 +736,51 @@ describe("compilePushToClientStep", () => {
       'wsBroadcast("order.updated", payload, "room:viewers", { scope: "io", action: "emit", rooms: ["room:viewers"] });',
     );
   });
+
+  it("renders per-event and per-room namespace overrides with room -> event -> step precedence", () => {
+    const step: PipelineStep = {
+      id: "step-ws-per-ns",
+      name: "pushWsPerNamespace",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        namespace: "/default",
+        eventNames: ["order.created", "audit.logged"],
+        rooms: ["room:public", "room:ops"],
+        eventDeliveryOptions: {
+          "audit.logged": { namespace: "/audit" },
+        },
+        roomDeliveryOptions: {
+          "room:ops": { namespace: "/admin" },
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+    const code = lines.join("\n");
+    expect(code).toContain(
+      'wsBroadcast("order.created", payload, "room:public", { scope: "io", action: "emit", namespace: "/default", rooms: ["room:public"] });',
+    );
+    expect(code).toContain(
+      'wsBroadcast("order.created", payload, "room:ops", { scope: "io", action: "emit", namespace: "/admin", rooms: ["room:ops"] });',
+    );
+    expect(code).toContain(
+      'wsBroadcast("audit.logged", payload, "room:public", { scope: "io", action: "emit", namespace: "/audit", rooms: ["room:public"] });',
+    );
+    expect(code).toContain(
+      'wsBroadcast("audit.logged", payload, "room:ops", { scope: "io", action: "emit", namespace: "/admin", rooms: ["room:ops"] });',
+    );
+  });
 });

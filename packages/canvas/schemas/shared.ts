@@ -706,6 +706,8 @@ export const socketIoAckConfigSchema = z.object({
 export type SocketIoAckConfig = z.infer<typeof socketIoAckConfigSchema>;
 
 export const socketIoEventDeliveryOptionsSchema = z.object({
+  /** Target namespace override via `io.of("/ns")` for this event or room */
+  namespace: z.string().optional(),
   /** Excluded rooms via `.except(room)` for this event or room */
   exceptRooms: z.array(z.string()).optional(),
   /** Bulk array source for excluded rooms (e.g. `body.excludedRooms`) for this event or room */

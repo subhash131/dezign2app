@@ -66,7 +66,7 @@ export const WebSocketNode = React.memo(
     );
     const [editingListenerName, setEditingListenerName] = useState("");
 
-    const engine = data.engine === "ws" ? "ws" : "socket.io";
+    const engine = data.engine === "socket.io" ? "socket.io" : "ws";
     const attachMode =
       data.attachMode === "standalone" ? "standalone" : "attach";
     const emitters: WebSocketEmitterItem[] = data.emitters || [];
@@ -646,17 +646,25 @@ export const WebSocketNode = React.memo(
                 </span>
                 <Select
                   value={engine}
-                  onValueChange={(val: "socket.io" | "ws") =>
+                  onValueChange={(val: "socket.io" | "ws") => {
+                    const hasCustomPath =
+                      serverConfig.path &&
+                      serverConfig.path !== "/ws" &&
+                      serverConfig.path !== "/socket.io";
                     updateData({
                       engine: val,
-                      serverConfig: {
-                        ...serverConfig,
-                        path:
-                          serverConfig.path ||
-                          (val === "ws" ? "/ws" : "/socket.io"),
-                      },
-                    })
-                  }
+                      ...(hasCustomPath
+                        ? {}
+                        : serverConfig.path
+                          ? {
+                              serverConfig: {
+                                ...serverConfig,
+                                path: undefined,
+                              },
+                            }
+                          : {}),
+                    });
+                  }}
                 >
                   <SelectTrigger className="h-6 w-32 text-[11px] bg-background">
                     <SelectValue />

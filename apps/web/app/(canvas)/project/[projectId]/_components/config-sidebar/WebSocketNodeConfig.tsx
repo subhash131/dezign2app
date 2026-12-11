@@ -76,7 +76,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
     );
   }
 
-  const engine = data.engine === "ws" ? "ws" : "socket.io";
+  const engine = data.engine === "socket.io" ? "socket.io" : "ws";
   const attachMode = data.attachMode === "standalone" ? "standalone" : "attach";
   const serverConfig = data.serverConfig || {};
   const clientConfig = data.clientConfig || {};
@@ -96,7 +96,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
   const serverSectionBridge: SocketIoStepConfig = {
     server: {
       ...serverConfig,
-      enabled: serverConfig.enabled ?? true,
+      enabled: serverConfig.enabled ?? false,
     },
   };
 
@@ -105,9 +105,9 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
       updateData({
         serverConfig: patch.server
           ? {
-              ...serverConfig,
-              ...patch.server,
-            }
+            ...serverConfig,
+            ...patch.server,
+          }
           : undefined,
       });
     }
@@ -232,17 +232,25 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
               <Label className="text-xs">Engine</Label>
               <Select
                 value={engine}
-                onValueChange={(val: "socket.io" | "ws") =>
+                onValueChange={(val: "socket.io" | "ws") => {
+                  const hasCustomPath =
+                    serverConfig.path &&
+                    serverConfig.path !== "/ws" &&
+                    serverConfig.path !== "/socket.io";
                   updateData({
                     engine: val,
-                    serverConfig: {
-                      ...serverConfig,
-                      path:
-                        serverConfig.path ||
-                        (val === "ws" ? "/ws" : "/socket.io"),
-                    },
-                  })
-                }
+                    ...(hasCustomPath
+                      ? {}
+                      : serverConfig.path
+                        ? {
+                            serverConfig: {
+                              ...serverConfig,
+                              path: undefined,
+                            },
+                          }
+                        : {}),
+                  });
+                }}
               >
                 <SelectTrigger className="text-xs">
                   <SelectValue />
@@ -290,7 +298,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
                   const hostId = val === "__none__" ? undefined : val;
                   updateData({ hostServiceNodeId: hostId });
                   if (hostId) {
-                    ensureWsPackageInService({ serviceNodeId: hostId });
+                    ensureWsPackageInService({ serviceNodeId: hostId, engine });
                   }
                 }}
               >

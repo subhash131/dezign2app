@@ -298,6 +298,9 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
       resolveSocketIoEventDeliveryOptions(config, getRowPayloadKey(ev, i)),
     );
     return {
+      namespace:
+        base.namespace ??
+        eventResolved.find((o) => o.namespace !== undefined && o.namespace !== "")?.namespace,
       exceptRooms:
         base.exceptRooms ??
         eventResolved.find((o) => o.exceptRooms !== undefined)?.exceptRooms,
@@ -337,6 +340,9 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     const current = { ...(config[mapKey] || {}) };
     const merged: SocketIoEventDeliveryOptions = { ...(current[key] || {}), ...patch };
     const cleaned: SocketIoEventDeliveryOptions = {};
+    if (merged.namespace !== undefined && merged.namespace !== "") {
+      cleaned.namespace = merged.namespace;
+    }
     if (merged.exceptRooms !== undefined) cleaned.exceptRooms = merged.exceptRooms;
     if (merged.exceptRoomsSource !== undefined && merged.exceptRoomsSource !== "") {
       cleaned.exceptRoomsSource = merged.exceptRoomsSource;
@@ -539,6 +545,34 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
           : {}),
       },
       nextMappings,
+    );
+  };
+
+  const renderRowNamespaceInput = (
+    mapKey: DeliveryOptionsMapKey,
+    value: string,
+    idx: number,
+    inheritedNamespace?: string,
+  ) => {
+    if ((config.scope || "io") !== "io") return null;
+    const rawNs = getRawRowDeliveryOptions(mapKey, value, idx)?.namespace ?? "";
+    const effectiveDefault = inheritedNamespace?.trim() || "/";
+    return (
+      <div className="flex items-center justify-between gap-2 pl-2 border-l-2 border-primary/25">
+        <span className="text-[9.5px] font-semibold text-muted-foreground uppercase tracking-wider shrink-0">
+          Namespace
+        </span>
+        <LocalInput
+          value={rawNs}
+          onChange={(e) =>
+            handleUpdateRowDeliveryOptionsAt(mapKey, value, idx, {
+              namespace: e.target.value || undefined,
+            })
+          }
+          placeholder={`Inherited (${effectiveDefault})`}
+          className="h-6 w-full max-w-[220px] min-w-0 text-[10.5px] font-mono bg-background"
+        />
+      </div>
     );
   };
 
@@ -763,6 +797,7 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                       handleUpdateRowPayloadAt("eventPayloads", ev, idx, nextBindings)
                     }
                   />
+                  {renderRowNamespaceInput("eventDeliveryOptions", ev, idx, config.namespace)}
                   {renderRowTargetSelect("event", ev, true)}
                   {actionMeta.supportsExcept && (
                     <SocketIoExceptRoomsEditor
@@ -902,6 +937,12 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                             handleUpdateRowPayloadAt("roomPayloads", rm, idx, nextBindings)
                           }
                         />
+                      )}
+                      {renderRowNamespaceInput(
+                        "roomDeliveryOptions",
+                        rm,
+                        idx,
+                        roomFallbackOptions.namespace ?? config.namespace,
                       )}
                       {renderRowTargetSelect("room", rm, true)}
                       {actionMeta.supportsExcept && (

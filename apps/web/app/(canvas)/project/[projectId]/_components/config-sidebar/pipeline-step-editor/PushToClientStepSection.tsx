@@ -303,10 +303,10 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
         position: { x: basePos.x + 380, y: basePos.y },
         data: {
           label: "WebSocket",
-          engine: "socket.io",
+          engine: step.clientDeliverySocketIo ? "socket.io" : "ws",
           attachMode: serviceNodeId ? "attach" : "standalone",
           hostServiceNodeId: serviceNodeId,
-          serverConfig: legacyServer || { enabled: true, path: "/socket.io" },
+          serverConfig: legacyServer || { enabled: false },
           emitters: [],
           listeners: [],
         },

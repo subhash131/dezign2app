@@ -240,11 +240,10 @@ function getRawGraphNodeData(
     return {
       ...baseData,
       label: label || "WebSocket",
-      engine: "socket.io",
+      engine: "ws",
       attachMode: "attach",
       serverConfig: {
-        enabled: true,
-        path: "/socket.io",
+        enabled: false,
       },
       emitters: [],
       listeners: [],

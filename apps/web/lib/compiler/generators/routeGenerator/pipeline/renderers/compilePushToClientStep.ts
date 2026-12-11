@@ -46,10 +46,70 @@ function isKnownAccessor(raw: string, ctx: PipelineRenderContext): boolean {
   return false;
 }
 
-function resolveDeliveryStringExpr(raw: string, ctx: PipelineRenderContext): string {
+function resolveInputBindingToken(
+  token: string,
+  ctx: PipelineRenderContext,
+  inputBindings?: PipelineStepInputBinding[],
+): string | null {
+  if (!inputBindings || inputBindings.length === 0) return null;
+  const trimmed = token.trim();
+  const fieldKey = trimmed.startsWith("input.")
+    ? trimmed.slice("input.".length)
+    : trimmed === "input"
+      ? "payload"
+      : trimmed;
+  const bound = inputBindings.find((b) => b.argName.trim() === fieldKey);
+  return bound ? resolveBinding(bound, ctx) : null;
+}
+
+function resolveDeliveryStringExpr(
+  raw: string,
+  ctx: PipelineRenderContext,
+  inputBindings?: PipelineStepInputBinding[],
+): string {
   const trimmed = raw.trim();
   if (isKnownAccessor(trimmed, ctx)) {
     return resolveTemplateToken(trimmed, ctx);
+  }
+  if (inputBindings && inputBindings.length > 0) {
+    if (trimmed === "input" || /^input\.[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(trimmed)) {
+      const resolved = resolveInputBindingToken(trimmed, ctx, inputBindings);
+      if (resolved) return resolved;
+    }
+    const standaloneMatch = /^\$\{([a-zA-Z_$][a-zA-Z0-9_$.]*)\}$/.exec(trimmed);
+    if (standaloneMatch?.[1]) {
+      const resolved = resolveInputBindingToken(
+        standaloneMatch[1],
+        ctx,
+        inputBindings,
+      );
+      if (resolved) return resolved;
+    }
+    if (/\$\{([a-zA-Z_$][a-zA-Z0-9_$.]*)\}/.test(trimmed)) {
+      const tokenRegex = /\$\{([^}]+)\}/g;
+      let lastIndex = 0;
+      let result = "";
+      let match: RegExpExecArray | null;
+      let replacedAny = false;
+      while ((match = tokenRegex.exec(trimmed)) !== null) {
+        const staticPart = trimmed.substring(lastIndex, match.index);
+        result += staticPart.replace(/\\/g, "\\\\").replace(/`/g, "\\`");
+        const rawToken = (match[1] ?? "").trim();
+        const resolved = resolveInputBindingToken(rawToken, ctx, inputBindings);
+        if (resolved) {
+          replacedAny = true;
+          result += `\${${resolved}}`;
+        } else {
+          result += `\${${resolveTemplateToken(rawToken, ctx)}}`;
+        }
+        lastIndex = match.index + match[0].length;
+      }
+      if (replacedAny) {
+        const trailingPart = trimmed.substring(lastIndex);
+        result += trailingPart.replace(/\\/g, "\\\\").replace(/`/g, "\\`");
+        return `\`${result}\``;
+      }
+    }
   }
   return compileTemplateString(trimmed, ctx);
 }
@@ -59,7 +119,23 @@ function compilePayloadBindingsExpr(
   ctx: PipelineRenderContext,
   fallbackExpr: string,
   allowFieldOnSinglePayload = false,
+  stepInputBindings?: PipelineStepInputBinding[],
 ): string {
+  const resolveEntry = (b: PipelineStepInputBinding): string => {
+    if (
+      b.source.kind === "step_output" &&
+      b.source.stepId === "input" &&
+      stepInputBindings &&
+      stepInputBindings.length > 0
+    ) {
+      const fieldKey = (b.source.field || "").trim() || "payload";
+      const matched = stepInputBindings.find(
+        (sb) => sb.argName.trim() === fieldKey,
+      );
+      if (matched) return resolveBinding(matched, ctx);
+    }
+    return resolveBinding(b, ctx);
+  };
   const spreadBinding = bindings.find(
     (b) =>
       b.argName === "_spread" ||
@@ -92,15 +168,15 @@ function compilePayloadBindingsExpr(
       firstClientField.argName === "data" ||
       firstClientField.argName === "message")
   ) {
-    return resolveBinding(firstClientField, ctx);
+    return resolveEntry(firstClientField);
   }
   if (fieldBindings.length > 0 || spreadBinding) {
     const fieldsStr = fieldBindings
       .filter((b) => b.argName.trim().length > 0)
-      .map((b) => `    ${b.argName.trim()}: ${resolveBinding(b, ctx)},`)
+      .map((b) => `    ${b.argName.trim()}: ${resolveEntry(b)},`)
       .join("\n");
     if (spreadBinding) {
-      const baseExpr = resolveBinding(spreadBinding, ctx);
+      const baseExpr = resolveEntry(spreadBinding);
       return fieldsStr
         ? `{\n    ...${baseExpr},\n${fieldsStr}\n  }`
         : `{\n    ...${baseExpr}\n  }`;
@@ -133,7 +209,9 @@ export function renderPushToClientStep(
       : undefined) ||
     clientDeliveryEventName ||
     "message";
-  const eventNameExpr = resolveDeliveryStringExpr(effectiveEventName, ctx);
+  const resolveStr = (raw: string) =>
+    resolveDeliveryStringExpr(raw, ctx, inputBindings);
+  const eventNameExpr = resolveStr(effectiveEventName);
 
   const payloadExpr = compilePayloadBindingsExpr(inputBindings, ctx, ctx.bodyVar || "{}");
 
@@ -200,18 +278,18 @@ export function renderPushToClientStep(
       sio?.roomDeliveryOptions &&
       nonEmptyRooms.some((r) => isSocketIoDeliveryOptionConfigured(sio.roomDeliveryOptions?.[r])),
     );
-    const roomExpr = primaryRoom ? resolveDeliveryStringExpr(primaryRoom, ctx) : undefined;
+    const roomExpr = primaryRoom ? resolveStr(primaryRoom) : undefined;
     rawLines.push(`// --- Push to Client via WebSocket (Socket.IO v4)${targetServerComment} ---`);
 
     const emitForEvent = (evExpr: string, evKey?: string): string[] => {
       const evBindings = evKey ? sio?.eventPayloads?.[evKey] : undefined;
       const evPayloadExpr =
         evBindings && evBindings.length > 0
-          ? compilePayloadBindingsExpr(evBindings, ctx, payloadExpr, true)
+          ? compilePayloadBindingsExpr(evBindings, ctx, payloadExpr, true, inputBindings)
           : payloadExpr;
 
       const formatRoomItem = (r: string) => {
-        const expr = resolveDeliveryStringExpr(r, ctx);
+        const expr = resolveStr(r);
         return isKnownAccessor(r, ctx)
           ? `...(Array.isArray(${expr}) ? ${expr} : ${expr} != null ? [String(${expr})] : [])`
           : expr;
@@ -221,7 +299,7 @@ export function renderPushToClientStep(
         const callRoomExpr = roomOverride
           ? isKnownAccessor(roomOverride, ctx)
             ? undefined
-            : resolveDeliveryStringExpr(roomOverride, ctx)
+            : resolveStr(roomOverride)
           : roomExpr;
         const callDeliveryOpts = resolveSocketIoEventDeliveryOptions(sio, evKey, roomOverride);
         const effectiveAction = resolveSocketIoEventAction(sio, callDeliveryOpts);
@@ -246,16 +324,20 @@ export function renderPushToClientStep(
           if (sio.action || effectiveAction !== "emit") {
             optsEntries.push(`action: ${JSON.stringify(effectiveAction)}`);
           }
-          if (sio.namespace) optsEntries.push(`namespace: ${JSON.stringify(sio.namespace)}`);
+          const effectiveNs =
+            callDeliveryOpts.namespace !== undefined
+              ? callDeliveryOpts.namespace
+              : sio.namespace;
+          if (effectiveNs) optsEntries.push(`namespace: ${JSON.stringify(effectiveNs)}`);
           if (sio.roomMethod) optsEntries.push(`roomMethod: ${JSON.stringify(sio.roomMethod)}`);
           if (hasBulkRooms && sio.roomsSource) {
-            const roomsArrExpr = resolveDeliveryStringExpr(sio.roomsSource, ctx);
+            const roomsArrExpr = resolveStr(sio.roomsSource);
             optsEntries.push(`rooms: Array.isArray(${roomsArrExpr}) ? ${roomsArrExpr} : []`);
           } else if (resolvedRooms.length > 0) {
             optsEntries.push(`rooms: [${resolvedRooms.join(", ")}]`);
           }
           if (hasEffectiveBulkExcept && effectiveExceptSource) {
-            const exceptArrExpr = resolveDeliveryStringExpr(effectiveExceptSource, ctx);
+            const exceptArrExpr = resolveStr(effectiveExceptSource);
             optsEntries.push(`exceptRooms: Array.isArray(${exceptArrExpr}) ? ${exceptArrExpr} : []`);
           } else if (resolvedExceptRooms.length > 0) {
             optsEntries.push(`exceptRooms: [${resolvedExceptRooms.join(", ")}]`);
@@ -265,7 +347,7 @@ export function renderPushToClientStep(
           if (callDeliveryOpts.compress === false) optsEntries.push(`compress: false`);
           if (callDeliveryOpts.timeoutMs !== undefined && callDeliveryOpts.timeoutMs !== "") {
             optsEntries.push(
-              `timeoutMs: ${typeof callDeliveryOpts.timeoutMs === "number" ? callDeliveryOpts.timeoutMs : resolveDeliveryStringExpr(String(callDeliveryOpts.timeoutMs), ctx)}`,
+              `timeoutMs: ${typeof callDeliveryOpts.timeoutMs === "number" ? callDeliveryOpts.timeoutMs : resolveStr(String(callDeliveryOpts.timeoutMs))}`,
             );
           }
           if (sio.closeConnection) optsEntries.push(`closeConnection: true`);
@@ -283,7 +365,7 @@ export function renderPushToClientStep(
           const rmBindings = sio?.roomPayloads?.[rm];
           const rmPayloadExpr =
             rmBindings && rmBindings.length > 0
-              ? compilePayloadBindingsExpr(rmBindings, ctx, evPayloadExpr, true)
+              ? compilePayloadBindingsExpr(rmBindings, ctx, evPayloadExpr, true, inputBindings)
               : evPayloadExpr;
           return emitCall(rmPayloadExpr, rm);
         });
@@ -293,7 +375,7 @@ export function renderPushToClientStep(
 
     const hasAccessorEvent = nonEmptyEvents.some((ev) => isKnownAccessor(ev, ctx));
     if (hasBulkEvents && sio?.eventNamesSource) {
-      const eventsArrExpr = resolveDeliveryStringExpr(sio.eventNamesSource, ctx);
+      const eventsArrExpr = resolveStr(sio.eventNamesSource);
       rawLines.push(`const _wsEvents = ${eventsArrExpr};`);
       rawLines.push(`for (const _wsEv of (Array.isArray(_wsEvents) ? _wsEvents : [])) {`);
       for (const line of emitForEvent("String(_wsEv)", sio.eventNamesSource.trim())) {
@@ -302,7 +384,7 @@ export function renderPushToClientStep(
       rawLines.push(`}`);
     } else if (hasAccessorEvent) {
       nonEmptyEvents.forEach((ev, idx) => {
-        const expr = resolveDeliveryStringExpr(ev, ctx);
+        const expr = resolveStr(ev);
         if (isKnownAccessor(ev, ctx)) {
           const varName = nonEmptyEvents.length > 1 ? `_wsEvents_${idx}` : "_wsEvents";
           rawLines.push(`const ${varName} = ${expr};`);
@@ -317,7 +399,7 @@ export function renderPushToClientStep(
       });
     } else if (nonEmptyEvents.length > 1) {
       for (const ev of nonEmptyEvents) {
-        rawLines.push(...emitForEvent(resolveDeliveryStringExpr(ev, ctx), ev));
+        rawLines.push(...emitForEvent(resolveStr(ev), ev));
       }
     } else {
       rawLines.push(...emitForEvent(eventNameExpr, nonEmptyEvents[0] || effectiveEventName));
@@ -340,7 +422,7 @@ export function renderPushToClientStep(
     rawLines.push(`});`);
   } else {
     const roomParam = step.clientDeliveryRoom
-      ? `, ${resolveDeliveryStringExpr(step.clientDeliveryRoom, ctx)}`
+      ? `, ${resolveStr(step.clientDeliveryRoom)}`
       : "";
     rawLines.push(`// --- Push to Client via WebRTC Data Channel${targetServerComment} ---`);
     rawLines.push(`webrtcBroadcast(${eventNameExpr}, ${payloadExpr}${roomParam});`);
@@ -373,8 +455,17 @@ export function renderWebSocketStep(
       : undefined;
 
   const mergedSio = {
-    scope: step.clientDeliverySocketIo?.scope || ("io" as const),
-    action: step.clientDeliverySocketIo?.action || emitter?.action || "emit",
+    ...(emitter?.socketIo || {}),
+    ...(emitter?.deliveryOptions || {}),
+    scope:
+      step.clientDeliverySocketIo?.scope ||
+      emitter?.socketIo?.scope ||
+      ("io" as const),
+    action:
+      step.clientDeliverySocketIo?.action ||
+      emitter?.action ||
+      emitter?.socketIo?.action ||
+      "emit",
     namespace:
       step.clientDeliverySocketIo?.namespace ||
       emitter?.namespace ||
@@ -383,10 +474,20 @@ export function renderWebSocketStep(
       step.clientDeliverySocketIo?.eventName ||
       emitter?.name ||
       step.clientDeliveryEventName,
+    eventNames:
+      step.clientDeliverySocketIo?.eventNames &&
+      step.clientDeliverySocketIo.eventNames.length > 0
+        ? step.clientDeliverySocketIo.eventNames
+        : emitter?.eventNames,
     rooms:
       step.clientDeliverySocketIo?.rooms && step.clientDeliverySocketIo.rooms.length > 0
         ? step.clientDeliverySocketIo.rooms
         : emitter?.rooms || [],
+    exceptRooms:
+      step.clientDeliverySocketIo?.exceptRooms &&
+      step.clientDeliverySocketIo.exceptRooms.length > 0
+        ? step.clientDeliverySocketIo.exceptRooms
+        : emitter?.exceptRooms,
     ...step.clientDeliverySocketIo,
   };
 
@@ -406,24 +507,35 @@ export function renderWebSocketStep(
   const isFetchSockets = effectiveAction === "fetchSockets";
 
   if (isEmitWithAck || isFetchSockets) {
+    const resolveStr = (raw: string) =>
+      resolveDeliveryStringExpr(raw, ctx, step.inputBindings);
     const outputVar = step.outputVariable || "wsResult";
     const eventName = normalizedStep.clientDeliveryEventName || "message";
-    const eventExpr = resolveDeliveryStringExpr(eventName, ctx);
+    const eventExpr = resolveStr(eventName);
     const payloadExpr = compilePayloadBindingsExpr(
       step.inputBindings || [],
       ctx,
       ctx.bodyVar || "{}",
     );
     const room = mergedSio.rooms?.[0] || step.clientDeliveryRoom;
-    const roomExpr = room ? resolveDeliveryStringExpr(room, ctx) : "undefined";
+    const roomExpr = room ? resolveStr(room) : "undefined";
+    const callDeliveryOpts = resolveSocketIoEventDeliveryOptions(
+      mergedSio,
+      eventName,
+      room,
+    );
+    const effectiveNs =
+      callDeliveryOpts.namespace !== undefined
+        ? callDeliveryOpts.namespace
+        : mergedSio.namespace;
     const optsParts: string[] = [];
-    if (mergedSio.namespace) optsParts.push(`namespace: ${JSON.stringify(mergedSio.namespace)}`);
+    if (effectiveNs) optsParts.push(`namespace: ${JSON.stringify(effectiveNs)}`);
     if (mergedSio.rooms && mergedSio.rooms.length > 0) {
-      optsParts.push(`rooms: [${mergedSio.rooms.map((r) => resolveDeliveryStringExpr(r, ctx)).join(", ")}]`);
+      optsParts.push(`rooms: [${mergedSio.rooms.map((r) => resolveStr(r)).join(", ")}]`);
     }
     if (mergedSio.timeoutMs !== undefined && mergedSio.timeoutMs !== "") {
       optsParts.push(
-        `timeoutMs: ${typeof mergedSio.timeoutMs === "number" ? mergedSio.timeoutMs : resolveDeliveryStringExpr(String(mergedSio.timeoutMs), ctx)}`,
+        `timeoutMs: ${typeof mergedSio.timeoutMs === "number" ? mergedSio.timeoutMs : resolveStr(String(mergedSio.timeoutMs))}`,
       );
     }
     const optsArg = `{ ${optsParts.join(", ")} }`;
