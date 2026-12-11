@@ -2,6 +2,7 @@ import {
   Endpoint,
   BackendNode,
   AnyMessagingResource,
+  ServiceWebSocketListener,
 } from "@workspace/canvas/types";
 import {
   PipelineStepDraft,
@@ -21,11 +22,12 @@ export function getAvailableSources(
   consumedEvent?: AnyMessagingResource,
   extraSources: readonly AvailableSource[] = [],
   serviceNodeId?: string,
+  webSocketListener?: ServiceWebSocketListener,
 ): AvailableSource[] {
   const sources: AvailableSource[] = [];
 
-  // 1-4. Inbound Endpoint / Event sources (body, params, query, headers, event payload)
-  sources.push(...getEndpointSources(endpoint, consumedEvent, allNodes));
+  // 1-4. Inbound Endpoint / Event / WebSocket listener sources
+  sources.push(...getEndpointSources(endpoint, consumedEvent, allNodes, webSocketListener));
 
   // 5. Environment Variables (.env)
   const hasEnvInExtra = extraSources.some(

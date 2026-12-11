@@ -51,6 +51,7 @@ import {
   identityProviderSchema,
   publishedEventSchema,
   consumedEventSchema,
+  serviceWebSocketListenerSchema,
   pipelineStepTypeEnum,
   paymentsActionEnum,
   pipelineStepInputSourceSchema,
@@ -386,18 +387,28 @@ const safeRouteGroupSchema = z.object({
   endpoints: z.array(safeEndpointSchema),
 });
 
+const safeServiceWebSocketListenerSchema = serviceWebSocketListenerSchema
+  .omit({
+    pipelineSteps: true,
+  })
+  .extend({
+    pipelineSteps: z.array(safePipelineStepSchema).optional(),
+  });
+
 const safeServiceDataSchema = serviceDataSchema
   .omit({
     endpoints: true,
     consumedEvents: true,
     publishedEvents: true,
     routeGroups: true,
+    webSocketListeners: true,
   })
   .extend({
     endpoints: z.array(safeEndpointSchema).optional(),
     consumedEvents: z.array(safeConsumedEventSchema).optional(),
     publishedEvents: z.array(safePublishedEventSchema).optional(),
     routeGroups: z.array(safeRouteGroupSchema).optional(),
+    webSocketListeners: z.array(safeServiceWebSocketListenerSchema).optional(),
   });
 
 const safeServerlessDataSchema = serverlessDataSchema

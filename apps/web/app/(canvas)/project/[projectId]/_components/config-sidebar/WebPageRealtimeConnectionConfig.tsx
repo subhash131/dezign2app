@@ -223,7 +223,7 @@ export const WebPageRealtimeConnectionConfig: React.FC<WebPageRealtimeConnection
       });
     } else {
       setActiveConfigItem({
-        type: pageNode?.type === "service" ? "service" : "webPage",
+        type: "webPage",
         id: nodeId,
         nodeId,
       });
@@ -565,8 +565,7 @@ export const WebPageRealtimeConnectionConfig: React.FC<WebPageRealtimeConnection
     <div className="flex flex-col gap-5">
       <RealtimeConnectionHeader
         conn={conn}
-        pageLabel={pageNode?.data?.label || (pageNode?.type === "service" ? "Service" : "Page")}
-        targetType={pageNode?.type === "service" ? "service" : "webPage"}
+        pageLabel={pageNode?.data?.label || "Page"}
         isConnected={isConnected}
         isDerived={isDerived}
         derivedInfo={derivedInfo}

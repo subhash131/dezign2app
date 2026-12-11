@@ -116,6 +116,41 @@ export interface CanvasServiceServerConfig {
   interServiceProtocol?: InterServiceProtocol | string;
 }
 
+export interface ServiceWebSocketListener {
+  id: string;
+  name: string;
+  description?: string;
+  engine?: "ws" | "socket.io";
+  listenerMode?:
+    | "on"
+    | "once"
+    | "onAny"
+    | "prependAny"
+    | "connect"
+    | "disconnect"
+    | "connect_error"
+    | "reconnect";
+  sourceServiceNodeId?: string;
+  sourceUrl?: string;
+  path?: string;
+  namespace?: string;
+  rooms?: string[];
+  authBindings?: Record<string, string>;
+  queryBindings?: Record<string, string>;
+  autoConnect?: boolean;
+  reconnect?: boolean;
+  reconnectIntervalMs?: number;
+  ackEnabled?: boolean;
+  payloadSchema?: Schema;
+  ackSchema?: Schema;
+  pipelineSteps?: PipelineStepDraft[];
+  sourceStepId?: string;
+  sourceItemId?: string;
+  sourceItemName?: string;
+  sourceItemType?: "endpoint" | "event";
+  sourceServiceLabel?: string;
+}
+
 export interface CanvasServiceNodeData {
   serviceFolder?: string;
   baseUrl?: string;
@@ -132,6 +167,7 @@ export interface CanvasServiceNodeData {
   enableWebSocket?: boolean;
   enableSse?: boolean;
   enableRealtime?: boolean;
+  webSocketListeners?: ServiceWebSocketListener[];
   realtimeConnections?: RealtimeConnection[];
 
   isRoot?: boolean;
