@@ -6,6 +6,9 @@ import type {
   WebRtcMediaMode,
   Parameter,
   LangGraphInputTransition,
+  SocketIoAction,
+  SocketIoEventDeliveryOptions,
+  SocketIoStepConfig,
 } from "./types";
 import { isLangGraphInputTransition } from "./types";
 import { CONNECTION_RULES, EDGE_TYPE_MAP } from "./graph-rules";
@@ -1568,5 +1571,84 @@ export function resolveInputTransition(
     return "parse_json";
   }
   return "direct";
+}
+
+/**
+ * Resolves effective Socket.IO delivery flags and acknowledgement options for an event,
+ * falling back to step-level defaults when the event has no per-event override.
+ */
+export function resolveSocketIoEventDeliveryOptions(
+  cfg: SocketIoStepConfig | undefined,
+  eventKey?: string,
+): SocketIoEventDeliveryOptions {
+  const evOpts = eventKey ? cfg?.eventDeliveryOptions?.[eventKey] : undefined;
+  const stepAckEnabled = Boolean(cfg?.ack?.enabled || cfg?.action === "emitWithAck");
+
+  let ack: SocketIoEventDeliveryOptions["ack"];
+  if (evOpts?.ack !== undefined) {
+    ack =
+      evOpts.ack.enabled === false
+        ? { ...evOpts.ack, enabled: false }
+        : {
+            ...evOpts.ack,
+            enabled: evOpts.ack.enabled ?? true,
+            mode:
+              evOpts.ack.mode ||
+              (cfg?.action === "emitWithAck" ? "emitWithAck" : "callback"),
+          };
+  } else if (stepAckEnabled) {
+    ack = {
+      enabled: true,
+      mode:
+        cfg?.ack?.mode ||
+        (cfg?.action === "emitWithAck" ? "emitWithAck" : "callback"),
+      resultVariable: cfg?.ack?.resultVariable || "ackResponse",
+      receiverCallbackExpr: cfg?.ack?.receiverCallbackExpr,
+    };
+  }
+
+  return {
+    localOnly: evOpts?.localOnly !== undefined ? evOpts.localOnly : cfg?.localOnly,
+    volatile: evOpts?.volatile !== undefined ? evOpts.volatile : cfg?.volatile,
+    compress: evOpts?.compress !== undefined ? evOpts.compress : cfg?.compress,
+    timeoutMs: evOpts?.timeoutMs !== undefined ? evOpts.timeoutMs : cfg?.timeoutMs,
+    ack,
+  };
+}
+
+/**
+ * Resolves the effective Socket.IO action for an event given its resolved delivery options.
+ */
+export function resolveSocketIoEventAction(
+  cfg: SocketIoStepConfig | undefined,
+  evOpts: SocketIoEventDeliveryOptions,
+): SocketIoAction {
+  const baseAction = cfg?.action || "emit";
+  if (baseAction === "emit" && evOpts.ack?.enabled && evOpts.ack.mode === "emitWithAck") {
+    return "emitWithAck";
+  }
+  if (baseAction === "emitWithAck" && evOpts.ack?.enabled === false) {
+    return "emit";
+  }
+  return baseAction;
+}
+
+/**
+ * Returns true if any per-event delivery flags or acknowledgement overrides are configured.
+ */
+export function hasAnySocketIoEventDeliveryFlags(
+  cfg: SocketIoStepConfig | undefined,
+): boolean {
+  if (!cfg?.eventDeliveryOptions) return false;
+  return Object.values(cfg.eventDeliveryOptions).some((opts) =>
+    Boolean(
+      opts &&
+        (opts.localOnly !== undefined ||
+          opts.volatile !== undefined ||
+          opts.compress !== undefined ||
+          (opts.timeoutMs !== undefined && opts.timeoutMs !== "") ||
+          opts.ack !== undefined),
+    ),
+  );
 }
 

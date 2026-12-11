@@ -24,9 +24,11 @@ import {
   BackendNode,
   ClientDeliveryTargetMapping,
   SocketIoAction,
+  SocketIoEventDeliveryOptions,
   SocketIoScope,
   SocketIoStepConfig,
 } from "@workspace/canvas/types";
+import { resolveSocketIoEventDeliveryOptions } from "@workspace/canvas/utils";
 import { AvailableSource, PipelineStepDraft, StepBinding } from "../types";
 import { LocalInput } from "../../../backend-nodes/graph-nodes/common/LocalInput";
 import { stepSourceToAccessor } from "../langgraph-invoke/utils";
@@ -279,18 +281,45 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     });
   };
 
-  const renameRowPayload = (
-    mapKey: PayloadMapKey,
+  const getEventDeliveryOptions = (value: string, idx: number): SocketIoEventDeliveryOptions =>
+    resolveSocketIoEventDeliveryOptions(config, getRowPayloadKey(value, idx));
+
+  const handleUpdateEventDeliveryOptionsAt = (
+    value: string,
+    idx: number,
+    patch: Partial<SocketIoEventDeliveryOptions>,
+  ) => {
+    const key = getRowPayloadKey(value, idx);
+    const current = { ...(config.eventDeliveryOptions || {}) };
+    const merged: SocketIoEventDeliveryOptions = { ...(current[key] || {}), ...patch };
+    const cleaned: SocketIoEventDeliveryOptions = {};
+    if (merged.localOnly !== undefined) cleaned.localOnly = merged.localOnly;
+    if (merged.volatile !== undefined) cleaned.volatile = merged.volatile;
+    if (merged.compress !== undefined) cleaned.compress = merged.compress;
+    if (merged.timeoutMs !== undefined) cleaned.timeoutMs = merged.timeoutMs;
+    if (merged.ack !== undefined) cleaned.ack = merged.ack;
+
+    if (Object.keys(cleaned).length === 0) {
+      delete current[key];
+    } else {
+      current[key] = cleaned;
+    }
+    updateSocketIo({
+      eventDeliveryOptions: Object.keys(current).length > 0 ? current : undefined,
+    });
+  };
+
+  const renameRowMapEntry = <T,>(
+    current: Record<string, T> | undefined,
     prevVal: string,
     nextVal: string,
     idx: number,
     nextItems: string[],
-  ): Record<string, StepBinding[]> | undefined => {
-    const current = config[mapKey];
+  ): Record<string, T> | undefined => {
     if (!current) return undefined;
     const prevKey = getRowPayloadKey(prevVal, idx);
     const nextKey = getRowPayloadKey(nextVal, idx);
-    if (prevKey === nextKey || !current[prevKey]) return current;
+    if (prevKey === nextKey || current[prevKey] === undefined) return current;
     const updated = { ...current, [nextKey]: current[prevKey] };
     const stillUsedByAnother =
       prevVal.trim().length > 0 &&
@@ -301,16 +330,15 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     return Object.keys(updated).length > 0 ? updated : undefined;
   };
 
-  const removeRowPayloadAt = (
-    mapKey: PayloadMapKey,
+  const removeRowMapEntryAt = <T,>(
+    current: Record<string, T> | undefined,
     removedVal: string,
     idx: number,
     nextItems: string[],
-  ): Record<string, StepBinding[]> | undefined => {
-    const current = config[mapKey];
+  ): Record<string, T> | undefined => {
     if (!current) return undefined;
     const removedKey = getRowPayloadKey(removedVal, idx);
-    const updated: Record<string, StepBinding[]> = {};
+    const updated: Record<string, T> = {};
     for (const [k, v] of Object.entries(current)) {
       if (k === removedKey) {
         const stillUsed =
@@ -342,12 +370,28 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     const nextVal = bindingToValue(updated);
     const nextEvents = eventsList.map((ev, i) => (i === idx ? nextVal : ev));
     const nextMappings = renameRowMapping("event", prevVal, nextVal);
-    const nextEventPayloads = renameRowPayload("eventPayloads", prevVal, nextVal, idx, nextEvents);
+    const nextEventPayloads = renameRowMapEntry(
+      config.eventPayloads,
+      prevVal,
+      nextVal,
+      idx,
+      nextEvents,
+    );
+    const nextEventDeliveryOptions = renameRowMapEntry(
+      config.eventDeliveryOptions,
+      prevVal,
+      nextVal,
+      idx,
+      nextEvents,
+    );
     updateSocketIo(
       {
         eventNamesSource: undefined,
         eventNames: nextEvents,
         ...(config.eventPayloads !== undefined ? { eventPayloads: nextEventPayloads } : {}),
+        ...(config.eventDeliveryOptions !== undefined
+          ? { eventDeliveryOptions: nextEventDeliveryOptions }
+          : {}),
       },
       nextMappings,
     );
@@ -357,12 +401,26 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     const removedVal = eventsList[idx] ?? "";
     const nextEvents = eventsList.filter((_, i) => i !== idx);
     const nextMappings = removeRowMapping("event", removedVal);
-    const nextEventPayloads = removeRowPayloadAt("eventPayloads", removedVal, idx, nextEvents);
+    const nextEventPayloads = removeRowMapEntryAt(
+      config.eventPayloads,
+      removedVal,
+      idx,
+      nextEvents,
+    );
+    const nextEventDeliveryOptions = removeRowMapEntryAt(
+      config.eventDeliveryOptions,
+      removedVal,
+      idx,
+      nextEvents,
+    );
     updateSocketIo(
       {
         eventNamesSource: undefined,
         eventNames: nextEvents,
         ...(config.eventPayloads !== undefined ? { eventPayloads: nextEventPayloads } : {}),
+        ...(config.eventDeliveryOptions !== undefined
+          ? { eventDeliveryOptions: nextEventDeliveryOptions }
+          : {}),
       },
       nextMappings,
     );
@@ -380,7 +438,13 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     const nextVal = bindingToValue(updated);
     const nextRooms = roomsList.map((rm, i) => (i === idx ? nextVal : rm));
     const nextMappings = renameRowMapping("room", prevVal, nextVal);
-    const nextRoomPayloads = renameRowPayload("roomPayloads", prevVal, nextVal, idx, nextRooms);
+    const nextRoomPayloads = renameRowMapEntry(
+      config.roomPayloads,
+      prevVal,
+      nextVal,
+      idx,
+      nextRooms,
+    );
     updateSocketIo(
       {
         roomsSource: undefined,
@@ -395,7 +459,12 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     const removedVal = roomsList[idx] ?? "";
     const nextRooms = roomsList.filter((_, i) => i !== idx);
     const nextMappings = removeRowMapping("room", removedVal);
-    const nextRoomPayloads = removeRowPayloadAt("roomPayloads", removedVal, idx, nextRooms);
+    const nextRoomPayloads = removeRowMapEntryAt(
+      config.roomPayloads,
+      removedVal,
+      idx,
+      nextRooms,
+    );
     updateSocketIo(
       {
         roomsSource: undefined,
@@ -656,12 +725,21 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                     }
                   />
                   {renderRowTargetSelect("event", ev, true)}
+                  {(actionMeta.supportsFlags || actionMeta.supportsAck || config.scope !== "client") && (
+                    <SocketIoFlagsAndAckSection
+                      config={config}
+                      eventOptions={getEventDeliveryOptions(ev, idx)}
+                      onUpdateEventOptions={(patch) =>
+                        handleUpdateEventDeliveryOptionsAt(ev, idx, patch)
+                      }
+                    />
+                  )}
                 </div>
               ))}
             </div>
           )}
           <span className="text-[9px] text-muted-foreground/70">
-            Add 0, 1, or multiple Socket.IO events — each configures an event name (or <code>string[]</code> source), payload mapping, and optional target client.
+            Add 0, 1, or multiple Socket.IO events — each configures an event name (or <code>string[]</code> source), payload mapping, delivery flags &amp; ack, and optional target client.
           </span>
         </div>
       )}
@@ -854,7 +932,9 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
       )}
 
       {/* Progressive Disclosure Accordions */}
-      <SocketIoFlagsAndAckSection config={config} onUpdateConfig={updateSocketIo} />
+      {(!actionMeta.needsEventName || eventsList.length === 0) && (
+        <SocketIoFlagsAndAckSection config={config} onUpdateConfig={updateSocketIo} />
+      )}
       <SocketIoServerSection config={config} onUpdateConfig={updateSocketIo} />
       <SocketIoClientSection config={config} onUpdateConfig={updateSocketIo} />
 

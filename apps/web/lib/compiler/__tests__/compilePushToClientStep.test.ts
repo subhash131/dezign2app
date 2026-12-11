@@ -473,6 +473,55 @@ describe("compilePushToClientStep", () => {
     expect(code).toContain("exceptRooms: [...(Array.isArray(payload.mutedRooms) ? payload.mutedRooms : payload.mutedRooms != null ? [String(payload.mutedRooms)] : [])]");
   });
 
+  it("renders per-event delivery flags and acknowledgements when eventDeliveryOptions is configured", () => {
+    const step: PipelineStep = {
+      id: "step-push-per-event-flags",
+      name: "wsPerEventFlags",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["cursor.move", "order.created"],
+        eventDeliveryOptions: {
+          "cursor.move": {
+            volatile: true,
+            compress: false,
+          },
+          "order.created": {
+            localOnly: true,
+            timeoutMs: 5000,
+            ack: {
+              enabled: true,
+              mode: "emitWithAck",
+              resultVariable: "orderAck",
+            },
+          },
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain(
+      'wsBroadcast("cursor.move", payload, undefined, { scope: "io", action: "emit", volatile: true, compress: false });',
+    );
+    expect(code).toContain(
+      'wsBroadcast("order.created", payload, undefined, { scope: "io", action: "emitWithAck", localOnly: true, timeoutMs: 5000, ack: {"enabled":true,"mode":"emitWithAck","resultVariable":"orderAck"} });',
+    );
+  });
+
   it("renders API_PUSH webhook delivery targeting a canvas server node and endpoint", () => {
     const step: PipelineStep = {
       id: "step-push-server-webhook",

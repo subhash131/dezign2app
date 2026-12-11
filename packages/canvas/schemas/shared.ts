@@ -690,6 +690,30 @@ export const socketIoClientListenerSchema = z.object({
   handlerName: z.string().optional(),
 });
 
+export const socketIoAckConfigSchema = z.object({
+  enabled: z.boolean().optional(),
+  mode: z.enum(["emitWithAck", "callback"]).optional(),
+  resultVariable: z.string().optional(),
+  receiverCallbackExpr: z.string().optional(),
+});
+export type SocketIoAckConfig = z.infer<typeof socketIoAckConfigSchema>;
+
+export const socketIoEventDeliveryOptionsSchema = z.object({
+  /** Multi-server: restrict to current node via `io.local.emit()` */
+  localOnly: z.boolean().optional(),
+  /** Delivery flag: `.volatile` (may drop if client isn't ready) */
+  volatile: z.boolean().optional(),
+  /** Delivery flag: `.compress(boolean)` (set false to disable per-packet compression) */
+  compress: z.boolean().optional(),
+  /** Delivery flag: `.timeout(ms)` (number or binding string) */
+  timeoutMs: z.union([z.number(), z.string()]).optional(),
+  /** Acknowledgement configuration for `emit` callbacks & `emitWithAck` */
+  ack: socketIoAckConfigSchema.optional(),
+});
+export type SocketIoEventDeliveryOptions = z.infer<
+  typeof socketIoEventDeliveryOptionsSchema
+>;
+
 export const socketIoStepConfigSchema = z.object({
   /** Execution target: Server (`io`), Server-side `socket`, or Client `socket` */
   scope: socketIoScopeEnum.optional(),
@@ -703,6 +727,8 @@ export const socketIoStepConfigSchema = z.object({
   eventNamesSource: z.string().optional(),
   /** Per-event payload bindings keyed by event name (falls back to step inputBindings when unset) */
   eventPayloads: z.record(z.array(pipelineStepInputBindingSchema)).optional(),
+  /** Per-event delivery flags and acknowledgement options keyed by event name */
+  eventDeliveryOptions: z.record(socketIoEventDeliveryOptionsSchema).optional(),
   /** Target namespace via `io.of("/ns")` (defaults to "/") */
   namespace: z.string().optional(),
   /** Room selector method: `.to(room)` vs `.in(room)` */
@@ -728,14 +754,7 @@ export const socketIoStepConfigSchema = z.object({
   /** For `socket.disconnect(close?)` or `io.disconnectSockets(close?)` */
   closeConnection: z.boolean().optional(),
   /** Acknowledgement configuration for `emit` callbacks & `emitWithAck` */
-  ack: z
-    .object({
-      enabled: z.boolean().optional(),
-      mode: z.enum(["emitWithAck", "callback"]).optional(),
-      resultVariable: z.string().optional(),
-      receiverCallbackExpr: z.string().optional(),
-    })
-    .optional(),
+  ack: socketIoAckConfigSchema.optional(),
   /** Server (`io`) and server-side `socket` options */
   server: z
     .object({

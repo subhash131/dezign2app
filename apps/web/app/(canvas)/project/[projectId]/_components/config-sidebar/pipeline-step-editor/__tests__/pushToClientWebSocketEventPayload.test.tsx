@@ -350,4 +350,111 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
     expect(preview).toContain('io.to("room:admins").emit("order.updated", { admin: true })');
     expect(preview).toContain('io.to("room:public").emit("order.updated", payload)');
   });
+
+  it("renders Delivery Flags & Acknowledgements per event and migrates eventDeliveryOptions on rename", () => {
+    const onUpdate = vi.fn();
+    const step: PipelineStepDraft = {
+      id: "step-ws-per-event-flags",
+      name: "pushWsFlags",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.created", "audit.logged"],
+        eventDeliveryOptions: {
+          "order.created": {
+            volatile: true,
+          },
+        },
+      },
+      inputBindings: [],
+    };
+
+    render(
+      <PushToClientWebSocketSection
+        step={step}
+        nodes={targetNodes}
+        edges={[]}
+        availableSources={availableSources}
+        onUpdate={onUpdate}
+      />,
+    );
+
+    const flagsButtons = screen.getAllByRole("button", {
+      name: /Delivery Flags & Acknowledgements/i,
+    });
+    expect(flagsButtons).toHaveLength(2);
+    expect(within(flagsButtons[0]!).getByText("1 active")).toBeInTheDocument();
+    expect(within(flagsButtons[1]!).queryByText(/active/i)).toBeNull();
+
+    // Open second event's Delivery Flags & Acknowledgements and enable Expect Acknowledgement
+    fireEvent.click(flagsButtons[1]!);
+    const ackSwitches = screen.getAllByRole("switch");
+    // Switches inside event #2's opened panel: Volatile, Disable compression, Local node only, Expect Acknowledgement
+    fireEvent.click(ackSwitches[ackSwitches.length - 1]!);
+
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        clientDeliverySocketIo: expect.objectContaining({
+          eventDeliveryOptions: {
+            "order.created": { volatile: true },
+            "audit.logged": {
+              ack: {
+                enabled: true,
+                mode: "emitWithAck",
+                resultVariable: "ackResponse",
+                receiverCallbackExpr: undefined,
+              },
+            },
+          },
+        }),
+      }),
+    );
+
+    // Renaming event #1 migrates its eventDeliveryOptions key
+    fireEvent.click(screen.getByTestId("rename-inline-event_0"));
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        clientDeliverySocketIo: expect.objectContaining({
+          eventNames: ["order.updated", "audit.logged"],
+          eventDeliveryOptions: {
+            "order.updated": { volatile: true },
+          },
+        }),
+      }),
+    );
+  });
+
+  it("formats per-event delivery flags and acknowledgements in Socket.IO call preview", () => {
+    const preview = formatSocketIoPreview(
+      {
+        scope: "io",
+        action: "emit",
+        eventNames: ["cursor.move", "order.created"],
+        eventDeliveryOptions: {
+          "cursor.move": {
+            volatile: true,
+            compress: false,
+          },
+          "order.created": {
+            localOnly: true,
+            timeoutMs: 5000,
+            ack: {
+              enabled: true,
+              mode: "emitWithAck",
+              resultVariable: "orderAck",
+            },
+          },
+        },
+      },
+      "payload",
+    );
+
+    expect(preview).toContain('io.volatile.compress(false).emit("cursor.move", payload)');
+    expect(preview).toContain(
+      'const orderAck = await io.local.timeout(5000).emitWithAck("order.created", payload)',
+    );
+  });
 });

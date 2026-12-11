@@ -258,6 +258,18 @@ describe("Convex canvasValidators exact schema", () => {
             { argName: "text", source: { kind: "req_body" as const, field: "message" } },
           ],
         },
+        eventDeliveryOptions: {
+          "chat.message": {
+            volatile: true,
+            compress: false,
+            timeoutMs: 3000,
+            ack: {
+              enabled: true,
+              mode: "emitWithAck" as const,
+              resultVariable: "ackRes",
+            },
+          },
+        },
         roomPayloads: {
           "room:1": [
             { argName: "summary", source: { kind: "req_body" as const, field: "summary" } },

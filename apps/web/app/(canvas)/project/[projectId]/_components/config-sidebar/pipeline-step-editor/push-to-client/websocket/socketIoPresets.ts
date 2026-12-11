@@ -5,9 +5,14 @@ import {
   PipelineStepInputBinding,
   PipelineStepInputSource,
   SocketIoAction,
+  SocketIoEventDeliveryOptions,
   SocketIoScope,
   SocketIoStepConfig,
 } from "@workspace/canvas/types";
+import {
+  resolveSocketIoEventAction,
+  resolveSocketIoEventDeliveryOptions,
+} from "@workspace/canvas/utils";
 
 export const DEFAULT_SOCKET_IO_CONFIG: SocketIoStepConfig = {
   scope: "io",
@@ -185,6 +190,27 @@ export interface SocketIoPreset {
   apply: (current: SocketIoStepConfig) => SocketIoStepConfig;
 }
 
+function cleanEventDeliveryOptionsMap(
+  map: Record<string, SocketIoEventDeliveryOptions> | undefined,
+  transform: (opts: SocketIoEventDeliveryOptions) => SocketIoEventDeliveryOptions,
+): Record<string, SocketIoEventDeliveryOptions> | undefined {
+  if (!map) return undefined;
+  const next: Record<string, SocketIoEventDeliveryOptions> = {};
+  for (const [k, v] of Object.entries(map)) {
+    const updated = transform(v);
+    const hasFields =
+      updated.localOnly !== undefined ||
+      updated.volatile !== undefined ||
+      updated.compress !== undefined ||
+      (updated.timeoutMs !== undefined && updated.timeoutMs !== "") ||
+      updated.ack !== undefined;
+    if (hasFields) {
+      next[k] = updated;
+    }
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
 export const SOCKET_IO_PRESETS: SocketIoPreset[] = [
   {
     id: "broadcast_all",
@@ -198,6 +224,10 @@ export const SOCKET_IO_PRESETS: SocketIoPreset[] = [
       exceptRooms: undefined,
       volatile: undefined,
       ack: undefined,
+      eventDeliveryOptions: cleanEventDeliveryOptionsMap(
+        current.eventDeliveryOptions,
+        (opts) => ({ ...opts, volatile: undefined, ack: undefined }),
+      ),
     }),
   },
   {
@@ -237,6 +267,14 @@ export const SOCKET_IO_PRESETS: SocketIoPreset[] = [
         resultVariable: current.ack?.resultVariable || "ackResponse",
         receiverCallbackExpr: current.ack?.receiverCallbackExpr,
       },
+      eventDeliveryOptions: cleanEventDeliveryOptionsMap(
+        current.eventDeliveryOptions,
+        (opts) => ({
+          ...opts,
+          timeoutMs: opts.timeoutMs === "" ? undefined : opts.timeoutMs,
+          ack: opts.ack?.enabled === false ? undefined : opts.ack,
+        }),
+      ),
     }),
   },
   {
@@ -249,17 +287,29 @@ export const SOCKET_IO_PRESETS: SocketIoPreset[] = [
       action: "emit",
       volatile: true,
       compress: false,
+      eventDeliveryOptions: cleanEventDeliveryOptionsMap(
+        current.eventDeliveryOptions,
+        (opts) => ({
+          ...opts,
+          volatile: opts.volatile === false ? undefined : opts.volatile,
+          compress: opts.compress === true ? undefined : opts.compress,
+        }),
+      ),
     }),
   },
 ];
 
-export function countFlagsAndAckActive(cfg: SocketIoStepConfig): number {
+export function countFlagsAndAckActive(
+  cfg: SocketIoEventDeliveryOptions & { action?: SocketIoAction },
+): number {
   let count = 0;
   if (cfg.volatile) count++;
   if (cfg.compress === false) count++;
   if (cfg.localOnly) count++;
   if (cfg.timeoutMs !== undefined && cfg.timeoutMs !== "") count++;
-  if (cfg.ack?.enabled || cfg.action === "emitWithAck") count++;
+  if (cfg.ack?.enabled === true || (cfg.ack?.enabled !== false && cfg.action === "emitWithAck")) {
+    count++;
+  }
   return count;
 }
 
@@ -380,17 +430,15 @@ export function formatSocketIoPreview(
     baseTarget += `.of(${JSON.stringify(ns)})`;
   }
 
-  if (scope === "io" && cfg.localOnly) {
-    baseTarget += ".local";
-  }
-
-  if (action === "broadcast") {
-    baseTarget += ".broadcast";
-  }
-
   const meta = getActionMeta(action);
-  const buildTarget = (selectedRooms: string[]): string => {
+  const buildTarget = (selectedRooms: string[], evOpts?: SocketIoEventDeliveryOptions): string => {
     let t = baseTarget;
+    if (scope === "io" && evOpts?.localOnly) {
+      t += ".local";
+    }
+    if (action === "broadcast") {
+      t += ".broadcast";
+    }
     if (meta.supportsRooms && action !== "join" && action !== "leave") {
       if (bulkRoomsSource) {
         t += `.${roomMethod}(...${bulkRoomsSource})`;
@@ -409,17 +457,18 @@ export function formatSocketIoPreview(
         }
       }
     }
-    if (meta.supportsFlags) {
-      if (cfg.volatile) t += ".volatile";
-      if (cfg.compress === false) t += ".compress(false)";
-      if (cfg.timeoutMs !== undefined && cfg.timeoutMs !== "") {
-        t += `.timeout(${cfg.timeoutMs})`;
+    if (meta.supportsFlags && evOpts) {
+      if (evOpts.volatile) t += ".volatile";
+      if (evOpts.compress === false) t += ".compress(false)";
+      if (evOpts.timeoutMs !== undefined && evOpts.timeoutMs !== "") {
+        t += `.timeout(${evOpts.timeoutMs})`;
       }
     }
     return t;
   };
 
-  const target = buildTarget(rooms);
+  const stepLevelOpts = resolveSocketIoEventDeliveryOptions(cfg);
+  const target = buildTarget(rooms, stepLevelOpts);
 
   if (action === "join" || action === "leave" || action === "socketsJoin" || action === "socketsLeave") {
     const arg = bulkRoomsSource
@@ -441,16 +490,36 @@ export function formatSocketIoPreview(
     meta.supportsRooms &&
     rooms.some((r) => (cfg.roomPayloads?.[r]?.length ?? 0) > 0);
 
-  const formatSingleCall = (callTarget: string, evExpr: string, evPayloadExpr: string): string => {
+  const formatSingleCall = (
+    callTarget: string,
+    evExpr: string,
+    evPayloadExpr: string,
+    evOpts: SocketIoEventDeliveryOptions,
+  ): string => {
+    const effectiveAction = resolveSocketIoEventAction(cfg, evOpts);
+    const ackEnabled = Boolean(
+      evOpts.ack?.enabled === true ||
+        (evOpts.ack?.enabled !== false && effectiveAction === "emitWithAck"),
+    );
+    const isEmitWithAck =
+      ackEnabled &&
+      (evOpts.ack?.mode === "emitWithAck" ||
+        (!evOpts.ack?.mode && effectiveAction === "emitWithAck"));
+
     if (action === "send") {
+      if (ackEnabled && evOpts.ack?.mode === "callback") {
+        return `${callTarget}.send(${evPayloadExpr}, (res) => { /* ack */ })`;
+      }
       return `${callTarget}.send(${evPayloadExpr})`;
     }
-    if (action === "emitWithAck") {
-      const varName = cfg.ack?.resultVariable?.trim() || "ackResponse";
-      return `const ${varName} = await ${callTarget}.emitWithAck(${evExpr}, ${evPayloadExpr})`;
+    if (isEmitWithAck) {
+      const varName = evOpts.ack?.resultVariable?.trim() || "ackResponse";
+      const methodName = action === "serverSideEmit" ? "serverSideEmitWithAck" : "emitWithAck";
+      return `const ${varName} = await ${callTarget}.${methodName}(${evExpr}, ${evPayloadExpr})`;
     }
-    if (cfg.ack?.enabled && cfg.ack.mode === "callback") {
-      return `${callTarget}.${action}(${evExpr}, ${evPayloadExpr}, (res) => { /* ack */ })`;
+    if (ackEnabled) {
+      const methodName = action === "serverSideEmit" ? "serverSideEmit" : "emit";
+      return `${callTarget}.${methodName}(${evExpr}, ${evPayloadExpr}, (res) => { /* ack */ })`;
     }
     if (action === "serverSideEmit") {
       return `${callTarget}.serverSideEmit(${evExpr}, ${evPayloadExpr})`;
@@ -461,28 +530,44 @@ export function formatSocketIoPreview(
   const payloadForEvent = (evKey: string): string =>
     formatPayloadBindingsPreview(cfg.eventPayloads?.[evKey], payloadLabel);
 
-  const expandRooms = (evExpr: string, basePayload: string): string[] => {
+  const expandRooms = (
+    evExpr: string,
+    basePayload: string,
+    evOpts: SocketIoEventDeliveryOptions,
+  ): string[] => {
     if (!hasPerRoomPayloads) {
-      return [formatSingleCall(target, evExpr, basePayload)];
+      return [formatSingleCall(buildTarget(rooms, evOpts), evExpr, basePayload, evOpts)];
     }
     return rooms.map((r) => {
       const rmPayload = formatPayloadBindingsPreview(cfg.roomPayloads?.[r], basePayload);
-      return formatSingleCall(buildTarget([r]), evExpr, rmPayload);
+      return formatSingleCall(buildTarget([r], evOpts), evExpr, rmPayload, evOpts);
     });
   };
 
   if (action === "send") {
-    return expandRooms('"message"', payloadLabel).join(";\n");
+    return expandRooms('"message"', payloadLabel, stepLevelOpts).join(";\n");
   }
   if (bulkEventsSource) {
-    const bodyCalls = expandRooms("ev", payloadLabel).map((line) => `  ${line};`).join("\n");
+    const bulkOpts = resolveSocketIoEventDeliveryOptions(cfg, bulkEventsSource);
+    const bodyCalls = expandRooms("ev", payloadLabel, bulkOpts)
+      .map((line) => `  ${line};`)
+      .join("\n");
     return `for (const ev of ${bulkEventsSource}) {\n${bodyCalls}\n}`;
   }
   if (nonEmptyEvents.length > 1) {
     return nonEmptyEvents
-      .flatMap((ev) => expandRooms(JSON.stringify(ev), payloadForEvent(ev)))
+      .flatMap((ev) =>
+        expandRooms(
+          JSON.stringify(ev),
+          payloadForEvent(ev),
+          resolveSocketIoEventDeliveryOptions(cfg, ev),
+        ),
+      )
       .join(";\n");
   }
   const singleEv = nonEmptyEvents[0] || "message";
-  return expandRooms(JSON.stringify(singleEv), payloadForEvent(singleEv)).join(";\n");
+  const singleEvOpts = nonEmptyEvents[0]
+    ? resolveSocketIoEventDeliveryOptions(cfg, nonEmptyEvents[0])
+    : stepLevelOpts;
+  return expandRooms(JSON.stringify(singleEv), payloadForEvent(singleEv), singleEvOpts).join(";\n");
 }

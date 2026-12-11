@@ -11,23 +11,41 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { SocketIoStepConfig } from "@workspace/canvas/types";
+import { SocketIoEventDeliveryOptions, SocketIoStepConfig } from "@workspace/canvas/types";
 import { LocalInput } from "../../../../backend-nodes/graph-nodes/common/LocalInput";
 import { SocketIoCollapsibleGroup } from "./SocketIoCollapsibleGroup";
 import { countFlagsAndAckActive, getActionMeta } from "./socketIoPresets";
 
 export interface SocketIoFlagsAndAckSectionProps {
   config: SocketIoStepConfig;
-  onUpdateConfig: (patch: Partial<SocketIoStepConfig>) => void;
+  /** Resolved per-event delivery options when rendered inside an event card */
+  eventOptions?: SocketIoEventDeliveryOptions;
+  onUpdateConfig?: (patch: Partial<SocketIoStepConfig>) => void;
+  onUpdateEventOptions?: (patch: Partial<SocketIoEventDeliveryOptions>) => void;
 }
 
 export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProps> = ({
   config,
+  eventOptions,
   onUpdateConfig,
+  onUpdateEventOptions,
 }) => {
   const meta = getActionMeta(config.action);
-  const activeCount = countFlagsAndAckActive(config);
-  const ackEnabled = Boolean(config.ack?.enabled || config.action === "emitWithAck");
+  const isPerEvent = Boolean(onUpdateEventOptions);
+  const effective: SocketIoEventDeliveryOptions = isPerEvent ? eventOptions || {} : config;
+  const activeCount = countFlagsAndAckActive({ ...effective, action: config.action });
+  const ackEnabled = Boolean(
+    effective.ack?.enabled === true ||
+      (effective.ack?.enabled !== false && config.action === "emitWithAck"),
+  );
+
+  const updateOptions = (patch: Partial<SocketIoEventDeliveryOptions>) => {
+    if (onUpdateEventOptions) {
+      onUpdateEventOptions(patch);
+    } else {
+      onUpdateConfig?.(patch);
+    }
+  };
 
   return (
     <SocketIoCollapsibleGroup
@@ -48,9 +66,11 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
                 </span>
               </div>
               <Switch
-                checked={Boolean(config.volatile)}
+                checked={Boolean(effective.volatile)}
                 onCheckedChange={(checked) =>
-                  onUpdateConfig({ volatile: checked ? true : undefined })
+                  updateOptions({
+                    volatile: checked ? true : isPerEvent && config.volatile ? false : undefined,
+                  })
                 }
               />
             </div>
@@ -63,9 +83,15 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
                 </span>
               </div>
               <Switch
-                checked={config.compress === false}
+                checked={effective.compress === false}
                 onCheckedChange={(checked) =>
-                  onUpdateConfig({ compress: checked ? false : undefined })
+                  updateOptions({
+                    compress: checked
+                      ? false
+                      : isPerEvent && config.compress === false
+                        ? true
+                        : undefined,
+                  })
                 }
               />
             </div>
@@ -81,9 +107,11 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
               </span>
             </div>
             <Switch
-              checked={Boolean(config.localOnly)}
+              checked={Boolean(effective.localOnly)}
               onCheckedChange={(checked) =>
-                onUpdateConfig({ localOnly: checked ? true : undefined })
+                updateOptions({
+                  localOnly: checked ? true : isPerEvent && config.localOnly ? false : undefined,
+                })
               }
             />
           </div>
@@ -95,15 +123,22 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
               Timeout (ms) — <code>.timeout(ms)</code>
             </Label>
             <LocalInput
-              value={config.timeoutMs !== undefined ? String(config.timeoutMs) : ""}
+              value={effective.timeoutMs !== undefined ? String(effective.timeoutMs) : ""}
               onChange={(e) => {
                 const raw = e.target.value.trim();
                 if (!raw) {
-                  onUpdateConfig({ timeoutMs: undefined });
+                  updateOptions({
+                    timeoutMs:
+                      isPerEvent && config.timeoutMs !== undefined && config.timeoutMs !== ""
+                        ? ""
+                        : undefined,
+                  });
                   return;
                 }
                 const num = Number(raw);
-                onUpdateConfig({ timeoutMs: Number.isFinite(num) && /^\d+$/.test(raw) ? num : raw });
+                updateOptions({
+                  timeoutMs: Number.isFinite(num) && /^\d+$/.test(raw) ? num : raw,
+                });
               }}
               placeholder="e.g. 5000 or env.WS_TIMEOUT_MS"
               className="h-7 text-xs font-mono bg-background/60"
@@ -126,17 +161,26 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
               checked={ackEnabled}
               onCheckedChange={(checked) => {
                 if (!checked) {
-                  onUpdateConfig({
-                    ack: undefined,
-                    ...(config.action === "emitWithAck" ? { action: "emit" } : {}),
-                  });
+                  if (isPerEvent) {
+                    const hasStepFallbackAck = Boolean(
+                      config.ack?.enabled || config.action === "emitWithAck",
+                    );
+                    updateOptions({ ack: hasStepFallbackAck ? { enabled: false } : undefined });
+                  } else {
+                    onUpdateConfig?.({
+                      ack: undefined,
+                      ...(config.action === "emitWithAck" ? { action: "emit" } : {}),
+                    });
+                  }
                 } else {
-                  onUpdateConfig({
+                  updateOptions({
                     ack: {
                       enabled: true,
-                      mode: config.action === "emitWithAck" ? "emitWithAck" : (config.ack?.mode || "emitWithAck"),
-                      resultVariable: config.ack?.resultVariable || "ackResponse",
-                      receiverCallbackExpr: config.ack?.receiverCallbackExpr,
+                      mode:
+                        effective.ack?.mode ||
+                        (config.action === "emitWithAck" ? "emitWithAck" : "emitWithAck"),
+                      resultVariable: effective.ack?.resultVariable || "ackResponse",
+                      receiverCallbackExpr: effective.ack?.receiverCallbackExpr,
                     },
                   });
                 }
@@ -149,17 +193,35 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
               <div className="flex flex-col gap-1">
                 <span className="text-[10px] text-muted-foreground">Ack Mode</span>
                 <Select
-                  value={config.ack?.mode || (config.action === "emitWithAck" ? "emitWithAck" : "callback")}
-                  onValueChange={(val: "emitWithAck" | "callback") =>
-                    onUpdateConfig({
-                      action: val === "emitWithAck" ? "emitWithAck" : (config.action === "emitWithAck" ? "emit" : config.action),
-                      ack: {
-                        ...config.ack,
-                        enabled: true,
-                        mode: val,
-                      },
-                    })
+                  value={
+                    effective.ack?.mode ||
+                    (config.action === "emitWithAck" ? "emitWithAck" : "callback")
                   }
+                  onValueChange={(val: "emitWithAck" | "callback") => {
+                    if (isPerEvent) {
+                      updateOptions({
+                        ack: {
+                          ...effective.ack,
+                          enabled: true,
+                          mode: val,
+                        },
+                      });
+                    } else {
+                      onUpdateConfig?.({
+                        action:
+                          val === "emitWithAck"
+                            ? "emitWithAck"
+                            : config.action === "emitWithAck"
+                              ? "emit"
+                              : config.action,
+                        ack: {
+                          ...config.ack,
+                          enabled: true,
+                          mode: val,
+                        },
+                      });
+                    }
+                  }}
                 >
                   <SelectTrigger className="h-7 text-xs bg-background nodrag">
                     <SelectValue />
@@ -180,12 +242,15 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
                   Response Variable Name
                 </span>
                 <LocalInput
-                  value={config.ack?.resultVariable || ""}
+                  value={effective.ack?.resultVariable || ""}
                   onChange={(e) =>
-                    onUpdateConfig({
+                    updateOptions({
                       ack: {
-                        ...config.ack,
+                        ...effective.ack,
                         enabled: true,
+                        mode:
+                          effective.ack?.mode ||
+                          (config.action === "emitWithAck" ? "emitWithAck" : "callback"),
                         resultVariable: e.target.value || undefined,
                       },
                     })
@@ -200,12 +265,15 @@ export const SocketIoFlagsAndAckSection: React.FC<SocketIoFlagsAndAckSectionProp
                   Receiver Reply Example / Expression
                 </span>
                 <LocalInput
-                  value={config.ack?.receiverCallbackExpr || ""}
+                  value={effective.ack?.receiverCallbackExpr || ""}
                   onChange={(e) =>
-                    onUpdateConfig({
+                    updateOptions({
                       ack: {
-                        ...config.ack,
+                        ...effective.ack,
                         enabled: true,
+                        mode:
+                          effective.ack?.mode ||
+                          (config.action === "emitWithAck" ? "emitWithAck" : "callback"),
                         receiverCallbackExpr: e.target.value || undefined,
                       },
                     })

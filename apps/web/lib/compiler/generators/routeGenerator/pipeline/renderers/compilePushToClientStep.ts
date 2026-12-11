@@ -5,7 +5,12 @@
 // ═══════════════════════════════════════════════════════════════
 
 import { PipelineStep, PipelineStepInputBinding } from "@workspace/canvas/types";
-import { resolveServerWebhookUrl } from "@workspace/canvas";
+import {
+  hasAnySocketIoEventDeliveryFlags,
+  resolveServerWebhookUrl,
+  resolveSocketIoEventAction,
+  resolveSocketIoEventDeliveryOptions,
+} from "@workspace/canvas";
 import { PipelineRenderContext } from "../types";
 import { resolveBinding } from "../sourceResolver";
 import { compileTemplateString, resolveTemplateToken } from "../../jsonInterpolation";
@@ -178,7 +183,8 @@ export function renderPushToClientStep(
         sio.compress === false ||
         sio.timeoutMs !== undefined ||
         sio.closeConnection ||
-        sio.ack?.enabled),
+        sio.ack?.enabled ||
+        hasAnySocketIoEventDeliveryFlags(sio)),
     );
     const nonEmptyRooms = (sio?.rooms || [])
       .map((r) => r.trim())
@@ -197,6 +203,8 @@ export function renderPushToClientStep(
         evBindings && evBindings.length > 0
           ? compilePayloadBindingsExpr(evBindings, ctx, payloadExpr, true)
           : payloadExpr;
+      const evDeliveryOpts = resolveSocketIoEventDeliveryOptions(sio, evKey);
+      const effectiveAction = resolveSocketIoEventAction(sio, evDeliveryOpts);
 
       const formatRoomItem = (r: string) => {
         const expr = resolveDeliveryStringExpr(r, ctx);
@@ -220,7 +228,9 @@ export function renderPushToClientStep(
             .map(formatRoomItem);
           const optsEntries: string[] = [];
           if (sio.scope) optsEntries.push(`scope: ${JSON.stringify(sio.scope)}`);
-          if (sio.action) optsEntries.push(`action: ${JSON.stringify(sio.action)}`);
+          if (sio.action || effectiveAction !== "emit") {
+            optsEntries.push(`action: ${JSON.stringify(effectiveAction)}`);
+          }
           if (sio.namespace) optsEntries.push(`namespace: ${JSON.stringify(sio.namespace)}`);
           if (sio.roomMethod) optsEntries.push(`roomMethod: ${JSON.stringify(sio.roomMethod)}`);
           if (hasBulkRooms && sio.roomsSource) {
@@ -235,16 +245,16 @@ export function renderPushToClientStep(
           } else if (resolvedExceptRooms.length > 0) {
             optsEntries.push(`exceptRooms: [${resolvedExceptRooms.join(", ")}]`);
           }
-          if (sio.localOnly) optsEntries.push(`localOnly: true`);
-          if (sio.volatile) optsEntries.push(`volatile: true`);
-          if (sio.compress === false) optsEntries.push(`compress: false`);
-          if (sio.timeoutMs !== undefined && sio.timeoutMs !== "") {
+          if (evDeliveryOpts.localOnly) optsEntries.push(`localOnly: true`);
+          if (evDeliveryOpts.volatile) optsEntries.push(`volatile: true`);
+          if (evDeliveryOpts.compress === false) optsEntries.push(`compress: false`);
+          if (evDeliveryOpts.timeoutMs !== undefined && evDeliveryOpts.timeoutMs !== "") {
             optsEntries.push(
-              `timeoutMs: ${typeof sio.timeoutMs === "number" ? sio.timeoutMs : resolveDeliveryStringExpr(String(sio.timeoutMs), ctx)}`,
+              `timeoutMs: ${typeof evDeliveryOpts.timeoutMs === "number" ? evDeliveryOpts.timeoutMs : resolveDeliveryStringExpr(String(evDeliveryOpts.timeoutMs), ctx)}`,
             );
           }
           if (sio.closeConnection) optsEntries.push(`closeConnection: true`);
-          if (sio.ack?.enabled) optsEntries.push(`ack: ${JSON.stringify(sio.ack)}`);
+          if (evDeliveryOpts.ack?.enabled) optsEntries.push(`ack: ${JSON.stringify(evDeliveryOpts.ack)}`);
           return `wsBroadcast(${evExpr}, ${callPayloadExpr}, ${callRoomExpr ?? "undefined"}, { ${optsEntries.join(", ")} });`;
         }
         const roomParam = callRoomExpr ? `, ${callRoomExpr}` : "";
