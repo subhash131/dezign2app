@@ -10,6 +10,7 @@ import {
   resolveServiceRealtimeCapabilities,
   resolveHostedWebSocketNode,
 } from "../../../generators/configGenerator";
+import { generateWsEmittersFile } from "../../../generators/wsEmittersGenerator";
 import { generateWsListenersFile } from "../../../generators/wsListenerGenerator";
 import { generateServiceUnitTests } from "../../../generators/testGenerator";
 import { generateVerifyTokenHelper } from "../../../generators/auth-providers/better-auth/v1.6/generateRequireAuthMiddleware";
@@ -177,6 +178,7 @@ export function compileExpressV4Service(
       {
         wsNode: resolveHostedWebSocketNode(node, nodeEndpoints, nodeConsumedEvents, allNodes),
         wsListenersFile: generateWsListenersFile(node, allNodes, allEdges),
+        wsEmittersFile: generateWsEmittersFile(node, nodeEndpoints, nodeConsumedEvents, allNodes),
       },
     ),
     generateServerFile(

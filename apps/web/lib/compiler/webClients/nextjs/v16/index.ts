@@ -25,6 +25,7 @@ import {
 } from "./types";
 import { getServicePort, resolveLinkedEndpoint, resolvePageRefLink } from "./endpointResolver";
 import { generateProjectConfigFiles } from "./configTemplates";
+import { generateWebAppWsEmittersFile } from "./wsEmittersGenerator";
 import { generateEnvFilesForNode } from "@/lib/compiler/generators/generateEnvFile";
 import { generateRootLayout, generateRouteGroupLayouts } from "./layoutGenerators";
 import { generateLayoutEventsDrawer } from "./page-generators";
@@ -866,6 +867,11 @@ export function compileNextjsV16WebClient(
     files,
   });
   files.push(...pageFiles);
+
+  const wsEmittersFile = generateWebAppWsEmittersFile(enrichedAllNodes);
+  if (wsEmittersFile) {
+    files.push(wsEmittersFile);
+  }
 
   if (
     hasTransformers ||

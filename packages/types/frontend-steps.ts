@@ -12,7 +12,8 @@ export type FrontendActionStepType =
   | "update_query_params"
   | "transform"
   | "browser_storage"
-  | "auth";
+  | "auth"
+  | "websocket_emit";
 
 export type QueryParamUpdateItem = {
   key: string;
@@ -199,6 +200,12 @@ export type FrontendActionStepDraft = {
   onSuccessSteps?: FrontendActionStepDraft[];
   enableOnError?: boolean;
   onErrorSteps?: FrontendActionStepDraft[];
+
+  // --- For type === "websocket_emit" ---
+  websocketNodeId?: string;
+  websocketEmitterId?: string;
+  websocketEmitterName?: string;
+  websocketBindings?: FrontendTransformBinding[];
 };
 
 export type EndpointRecordLike = EndpointLikeRecord;

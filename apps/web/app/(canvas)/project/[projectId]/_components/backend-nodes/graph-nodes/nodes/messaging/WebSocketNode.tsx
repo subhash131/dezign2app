@@ -57,10 +57,16 @@ export const WebSocketNode = React.memo(
     );
 
     const [showServerConfig, setShowServerConfig] = useState(false);
+    const [showClientConfig, setShowClientConfig] = useState(false);
     const [editingEmitterId, setEditingEmitterId] = useState<string | null>(
       null,
     );
     const [editingEmitterName, setEditingEmitterName] = useState("");
+    const [editingClientEmitterId, setEditingClientEmitterId] = useState<
+      string | null
+    >(null);
+    const [editingClientEmitterName, setEditingClientEmitterName] =
+      useState("");
     const [editingListenerId, setEditingListenerId] = useState<string | null>(
       null,
     );
@@ -70,8 +76,10 @@ export const WebSocketNode = React.memo(
     const attachMode =
       data.attachMode === "standalone" ? "standalone" : "attach";
     const emitters: WebSocketEmitterItem[] = data.emitters || [];
+    const clientEmitters: WebSocketEmitterItem[] = data.clientEmitters || [];
     const listeners: WebSocketListenerItem[] = data.listeners || [];
     const serverConfig = data.serverConfig || {};
+    const clientConfig = data.clientConfig || {};
     const defaultPath = engine === "ws" ? "/ws" : "/socket.io";
     const mountPath = serverConfig.path || defaultPath;
 
@@ -142,6 +150,71 @@ export const WebSocketNode = React.memo(
           (e) =>
             (e.target === id && e.targetHandle === `ws-emit-in-${emitterId}`) ||
             (e.source === id && e.sourceHandle === `ws-emit-out-${emitterId}`),
+        )
+        .forEach((e) => store.deleteEdge(e.id));
+    };
+
+    const handleAddClientEmitter = () => {
+      const newId = `wsce-${generateId()}`;
+      const created: WebSocketEmitterItem = {
+        id: newId,
+        name: "",
+        action: "emit",
+        socketIo: { scope: "client", action: "emit" },
+      };
+      updateData({ clientEmitters: [...clientEmitters, created] });
+      setEditingClientEmitterId(newId);
+      setEditingClientEmitterName("");
+    };
+
+    const handleSaveClientEmitterName = (
+      emitterId: string,
+      rawName: string,
+    ) => {
+      const trimmed = rawName.trim();
+      const target = clientEmitters.find((e) => e.id === emitterId);
+      if (!target) {
+        setEditingClientEmitterId(null);
+        return;
+      }
+      if (!trimmed) {
+        if (!target.name) {
+          updateData({
+            clientEmitters: clientEmitters.filter((e) => e.id !== emitterId),
+          });
+        }
+        setEditingClientEmitterId(null);
+        return;
+      }
+      const wasEmpty = !target.name;
+      updateData({
+        clientEmitters: clientEmitters.map((e) =>
+          e.id === emitterId ? { ...e, name: trimmed } : e,
+        ),
+      });
+      setEditingClientEmitterId(null);
+      if (wasEmpty) {
+        setActiveConfigItem({
+          type: "webSocketEvent",
+          id: emitterId,
+          nodeId: id,
+          sectionId: "clientEmitter",
+        });
+      }
+    };
+
+    const handleDeleteClientEmitter = (emitterId: string) => {
+      const store = useBackendCanvasStore.getState();
+      updateData({
+        clientEmitters: clientEmitters.filter((e) => e.id !== emitterId),
+      });
+      store.edges
+        .filter(
+          (e) =>
+            (e.target === id &&
+              e.targetHandle === `ws-client-emit-in-${emitterId}`) ||
+            (e.source === id &&
+              e.sourceHandle === `ws-client-emit-out-${emitterId}`),
         )
         .forEach((e) => store.deleteEdge(e.id));
     };
@@ -309,10 +382,10 @@ export const WebSocketNode = React.memo(
           />
         </div>
 
-        {/* Emitters Section */}
+        {/* Server Emitters Section */}
         <div className="px-3 py-1 bg-secondary/40 border-b text-[10px] font-bold text-muted-foreground uppercase tracking-wider flex justify-between items-center group/emit-hdr">
           <div className="flex items-center gap-1.5">
-            <span>Emitters (Outbound)</span>
+            <span>Server Emitters (Outbound)</span>
             {emitters.length > 0 && (
               <span className="text-[9px] bg-cyan-500/15 text-cyan-500 px-1 rounded-full font-mono">
                 {emitters.length}
@@ -323,7 +396,7 @@ export const WebSocketNode = React.memo(
             type="button"
             onClick={handleAddEmitter}
             className="opacity-0 group-hover/emit-hdr:opacity-100 cursor-pointer text-muted-foreground hover:text-foreground transition-all p-0.5 rounded hover:bg-secondary"
-            title="Add WebSocket Emitter Event"
+            title="Add Server WebSocket Emitter Event"
           >
             <Plus size={12} />
           </button>
@@ -622,6 +695,229 @@ export const WebSocketNode = React.memo(
                 </div>
               );
             })
+          )}
+        </div>
+
+        {/* Socket.IO / WebSocket Client Section */}
+        <div className="px-3 py-1 bg-sky-500/10 border-b text-[10px] font-bold text-sky-600 dark:text-sky-400 uppercase tracking-wider flex justify-between items-center group/cemit-hdr">
+          <div className="flex items-center gap-1.5">
+            <span>
+              {engine === "socket.io" ? "Socket.IO Client" : "WS Client"} Emitters
+            </span>
+            {clientEmitters.length > 0 && (
+              <span className="text-[9px] bg-sky-500/20 text-sky-400 px-1 rounded-full font-mono">
+                {clientEmitters.length}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleAddClientEmitter}
+            className="opacity-0 group-hover/cemit-hdr:opacity-100 cursor-pointer text-sky-500 hover:text-foreground transition-all p-0.5 rounded hover:bg-secondary"
+            title="Add Client WebSocket Emitter Event (invoked by WebPage)"
+          >
+            <Plus size={12} />
+          </button>
+        </div>
+        <div className="flex flex-col">
+          {clientEmitters.length === 0 ? (
+            <div className="px-3 py-2 text-[10px] text-muted-foreground/60 italic border-b">
+              No client emitters defined. Click + to define WebPage-to-server
+              emits (e.g. join, chat.send).
+            </div>
+          ) : (
+            clientEmitters.map((em) => {
+              const isEditing = editingClientEmitterId === em.id;
+              return (
+                <div
+                  key={em.id}
+                  className="flex items-center justify-between px-3 py-1.5 border-b text-xs relative group/row hover:bg-secondary/20 transition-colors nodrag"
+                >
+                  <Handle
+                    type="target"
+                    position={Position.Left}
+                    id={`ws-client-emit-in-${em.id}`}
+                    className={cn(
+                      CANVAS_ROW_HANDLE_CLASS,
+                      CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+                      "!bg-sky-500 !border-2 !border-background",
+                    )}
+                    style={{ top: "50%" }}
+                    title={`Connect WebPage action to emit "${em.name || "event"}"`}
+                  />
+
+                  {isEditing ? (
+                    <div
+                      className="flex items-center gap-1 w-full"
+                      onBlur={(e) => {
+                        const related = e.relatedTarget as HTMLElement | null;
+                        if (!e.currentTarget.contains(related)) {
+                          handleSaveClientEmitterName(
+                            em.id,
+                            editingClientEmitterName,
+                          );
+                        }
+                      }}
+                    >
+                      <LocalInput
+                        value={editingClientEmitterName}
+                        debounceMs={0}
+                        onChange={(e) =>
+                          setEditingClientEmitterName(e.target.value)
+                        }
+                        className="h-6 text-xs font-mono flex-1"
+                        placeholder="e.g. room.join"
+                        autoFocus
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            handleSaveClientEmitterName(
+                              em.id,
+                              e.currentTarget.value,
+                            );
+                          } else if (e.key === "Escape") {
+                            if (!em.name) handleDeleteClientEmitter(em.id);
+                            setEditingClientEmitterId(null);
+                          }
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-6 w-6 shrink-0"
+                        onClick={() =>
+                          handleSaveClientEmitterName(
+                            em.id,
+                            editingClientEmitterName,
+                          )
+                        }
+                      >
+                        <Check size={12} />
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <div
+                        className="flex items-center gap-1.5 overflow-hidden flex-1 cursor-pointer"
+                        onClick={() =>
+                          setActiveConfigItem({
+                            type: "webSocketEvent",
+                            id: em.id,
+                            nodeId: id,
+                            sectionId: "clientEmitter",
+                          })
+                        }
+                      >
+                        <span className="text-[8px] font-bold px-1 py-0.2 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 font-mono uppercase shrink-0">
+                          {em.action || "emit"}
+                        </span>
+                        <span className="font-mono text-xs truncate font-medium">
+                          {em.name || "message"}
+                        </span>
+                        {em.rooms && em.rooms.length > 0 && (
+                          <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-sky-500/15 text-sky-400 truncate max-w-[72px]">
+                            @{em.rooms[0]}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-all shrink-0 mr-1">
+                        <button
+                          type="button"
+                          className="p-1 rounded hover:bg-secondary text-muted-foreground hover:text-foreground cursor-pointer"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveConfigItem({
+                              type: "webSocketEvent",
+                              id: em.id,
+                              nodeId: id,
+                              sectionId: "clientEmitter",
+                            });
+                          }}
+                          title="Configure client emitter event & schema"
+                        >
+                          <Settings size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteClientEmitter(em.id);
+                          }}
+                          title="Delete client emitter"
+                        >
+                          <Trash size={11} />
+                        </button>
+                      </div>
+                    </>
+                  )}
+
+                  <Handle
+                    type="source"
+                    position={Position.Right}
+                    id={`ws-client-emit-out-${em.id}`}
+                    className={cn(
+                      CANVAS_ROW_HANDLE_CLASS,
+                      CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
+                      "!bg-sky-500 !border-2 !border-background",
+                    )}
+                    style={{ top: "50%" }}
+                    title={`Route client emit "${em.name || "event"}" to listener or endpoint`}
+                  />
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Collapsible Quick Client Config */}
+        <div className="flex flex-col nodrag border-b">
+          <div
+            className="px-3 py-1.5 flex items-center justify-between text-[10px] font-bold text-sky-600 dark:text-sky-400 uppercase tracking-wider cursor-pointer hover:bg-secondary/40 transition-colors"
+            onClick={() => setShowClientConfig(!showClientConfig)}
+          >
+            <span>
+              {engine === "socket.io"
+                ? "Socket.IO Client Config"
+                : "WS Client Config"}
+            </span>
+            {showClientConfig ? (
+              <ChevronUp size={12} />
+            ) : (
+              <ChevronDown size={12} />
+            )}
+          </div>
+          {showClientConfig && (
+            <div className="px-3 py-2 flex flex-col gap-1.5 border-t bg-sky-500/5 text-[10.5px]">
+              <div className="flex items-center justify-between text-muted-foreground">
+                <span>autoConnect</span>
+                <span className="font-mono text-foreground">
+                  {clientConfig.autoConnect === false ? "false" : "true"}
+                </span>
+              </div>
+              {clientConfig.urlOverride && (
+                <div className="flex items-center justify-between gap-2 text-muted-foreground">
+                  <span>URL</span>
+                  <span className="font-mono text-foreground truncate max-w-[160px]">
+                    {clientConfig.urlOverride}
+                  </span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveConfigItem({
+                    type: "websocket",
+                    id,
+                    nodeId: id,
+                    sectionId: "client",
+                  })
+                }
+                className="mt-0.5 text-left text-[10px] font-medium text-sky-500 hover:underline cursor-pointer"
+              >
+                Open {engine === "socket.io" ? "Socket.IO" : "WS"} Client Settings →
+              </button>
+            </div>
           )}
         </div>
 

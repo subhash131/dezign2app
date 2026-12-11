@@ -81,3 +81,22 @@ export function toFolderName(label: string): string {
       .replace(/^-+|-+$/g, "") || "item"
   );
 }
+
+/**
+ * Generates a deterministic TypeScript helper function name for a WebSocketNode emitter.
+ * E.g. "chat.message" -> "emitChatMessage", "room.join" -> "emitRoomJoin".
+ */
+export function getWebSocketEmitterFunctionName(
+  emitterName?: string,
+  kind: "server" | "client" = "server",
+): string {
+  const clean = (emitterName || "").trim();
+  if (!clean) {
+    return kind === "client" ? "emitClientMessage" : "emitMessage";
+  }
+  const pascal = toPascalCase(clean);
+  if (pascal.toLowerCase().startsWith("emit")) {
+    return pascal.charAt(0).toLowerCase() + pascal.slice(1);
+  }
+  return `emit${pascal}`;
+}

@@ -609,6 +609,7 @@ export function generatePageAndComponentFiles({
       "storage_put",
       "state_mutation",
       "browser_storage",
+      "websocket_emit",
       "custom_code",
       "notification",
       "navigation",

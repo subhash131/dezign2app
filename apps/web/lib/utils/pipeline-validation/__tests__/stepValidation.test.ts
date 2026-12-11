@@ -4,6 +4,7 @@ import {
   getEmailSendStepValidationIssues,
   getLangGraphStepValidationIssues,
   getPaymentsOperationStepValidationIssues,
+  getWebSocketEmitStepValidationIssues,
   getMissingEndpointHeaderFields,
   getStepEndpointSourceIssues,
   isBindingSourceConfigured,
@@ -1341,6 +1342,91 @@ describe("pipeline-validation: isStepInputUnconfigured for websocket", () => {
     };
 
     expect(isStepInputUnconfigured(step, [wsNode])).toBe(false);
+  });
+});
+
+describe("pipeline-validation: websocket_emit step", () => {
+  const wsNode = {
+    id: "ws-emit-node",
+    type: "websocket",
+    data: {
+      label: "ChatWS",
+      engine: "socket.io",
+      emitters: [
+        {
+          id: "em-msg",
+          name: "chat:message",
+          eventNames: ["chat:message"],
+          action: "emit",
+          payloadSchema: {
+            fields: [
+              { id: "f-text", name: "text", type: "string", required: true },
+              { id: "f-room", name: "room", type: "string", required: false },
+            ],
+          },
+        },
+      ],
+    },
+  };
+
+  it("reports issues when websocketNodeId or websocketResourceId is missing", () => {
+    const missingNodeStep: PipelineStepDraft = {
+      id: "step-wse-1",
+      name: "Emit",
+      type: "websocket_emit",
+      enabled: true,
+      inputBindings: [],
+    };
+    expect(getWebSocketEmitStepValidationIssues(missingNodeStep, [wsNode])).toContain(
+      "Target WebSocket node is required.",
+    );
+
+    const missingEmitterStep: PipelineStepDraft = {
+      id: "step-wse-2",
+      name: "Emit",
+      type: "websocket_emit",
+      enabled: true,
+      websocketNodeId: "ws-emit-node",
+      inputBindings: [],
+    };
+    expect(getWebSocketEmitStepValidationIssues(missingEmitterStep, [wsNode])).toContain(
+      "Target WebSocket emitter is required.",
+    );
+  });
+
+  it("reports issue when required payload field binding is missing", () => {
+    const stepMissingRequired: PipelineStepDraft = {
+      id: "step-wse-3",
+      name: "Emit chat:message",
+      type: "websocket_emit",
+      enabled: true,
+      websocketNodeId: "ws-emit-node",
+      websocketResourceId: "em-msg",
+      inputBindings: [
+        { argName: "room", source: { kind: "req_body", field: "room" } },
+      ],
+    };
+    expect(getWebSocketEmitStepValidationIssues(stepMissingRequired, [wsNode])).toContain(
+      'Required emitter field "text" is not configured.',
+    );
+    expect(isStepInputUnconfigured(stepMissingRequired, [wsNode])).toBe(true);
+  });
+
+  it("passes validation when emitter and required payload bindings are configured", () => {
+    const validStep: PipelineStepDraft = {
+      id: "step-wse-4",
+      name: "Emit chat:message",
+      type: "websocket_emit",
+      enabled: true,
+      websocketNodeId: "ws-emit-node",
+      websocketResourceId: "em-msg",
+      outputVariable: "wsEmitResult",
+      inputBindings: [
+        { argName: "text", source: { kind: "req_body", field: "text" } },
+      ],
+    };
+    expect(getWebSocketEmitStepValidationIssues(validStep, [wsNode])).toEqual([]);
+    expect(isStepInputUnconfigured(validStep, [wsNode])).toBe(false);
   });
 });
 

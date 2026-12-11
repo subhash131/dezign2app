@@ -34,4 +34,5 @@ export * from "./useStepRowState";
 export * from "./StepRow";
 export * from "./PushToClientStepSection";
 export * from "./WebSocketStepSection";
+export * from "./WebSocketEmitStepSection";
 export * from "./VariableStepSection";

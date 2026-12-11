@@ -37,6 +37,7 @@ import { ConditionStep } from "./ConditionStep";
 import { NotificationStep } from "./NotificationStep";
 import { ResetFormStep } from "./ResetFormStep";
 import { BrowserStorageStep } from "./BrowserStorageStep";
+import { WebSocketEmitStep } from "./WebSocketEmitStep";
 
 export interface SubActionStepListProps {
   steps: FrontendActionStepDraft[];
@@ -336,6 +337,25 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
 
                     {childStep.type === "browser_storage" && (
                       <BrowserStorageStep
+                        draft={childStep}
+                        allSteps={steps}
+                        stepIndex={i}
+                        allNodes={allNodes}
+                        endpoints={endpoints}
+                        webPageNodeId={webPageNodeId}
+                        actionId={actionId}
+                        actionItem={actionItem}
+                        incomingPaths={incomingPaths}
+                        isItemScoped={isItemScoped}
+                        itemKeyField={itemKeyField}
+                        itemSourceStateName={itemSourceStateName}
+                        itemPropSuggestions={itemPropSuggestions}
+                        onChange={(updated) => handleUpdateStep(i, updated)}
+                      />
+                    )}
+
+                    {childStep.type === "websocket_emit" && (
+                      <WebSocketEmitStep
                         draft={childStep}
                         allSteps={steps}
                         stepIndex={i}

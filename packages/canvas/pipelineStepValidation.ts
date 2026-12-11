@@ -756,6 +756,96 @@ function getWebSocketStepValidationIssues(
   return issues;
 }
 
+/**
+ * Returns human-readable validation errors for a `websocket_emit` pipeline step
+ * (missing WebSocket node/emitter, missing required payload fields, empty/duplicate
+ * bindings, or references to undeclared endpoint fields).
+ */
+export function getWebSocketEmitStepValidationIssues(
+  step: ValidationStepLike,
+  allNodes: ValidationNodeLike[] = [],
+  endpoint?: ValidationEndpointLike,
+): string[] {
+  const s = step as PipelineStepDraft;
+  if (s.enabled === false) return [];
+  const issues: string[] = [];
+  const bindings = s.inputBindings || [];
+
+  const targetWsId = s.websocketNodeId || s.databaseId;
+  if (!targetWsId) {
+    issues.push("Target WebSocket node is required.");
+    return [...issues, ...getStepEndpointSourceIssues(s, endpoint)];
+  }
+
+  const wsNode =
+    allNodes.length > 0
+      ? allNodes.find((n) => n.id === targetWsId && n.type === "websocket")
+      : undefined;
+
+  if (allNodes.length > 0 && !wsNode) {
+    issues.push("Referenced WebSocket node no longer exists on canvas.");
+    return [...issues, ...getStepEndpointSourceIssues(s, endpoint)];
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const emitters: any[] = wsNode?.data?.emitters || wsNode?.data?.clientEmitters || [];
+  const matchedEmitter = s.websocketResourceId
+    ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      emitters.find((e: any) => e.id === s.websocketResourceId)
+    : undefined;
+
+  if (!s.websocketResourceId) {
+    issues.push("Target WebSocket emitter is required.");
+  } else if (wsNode && !matchedEmitter) {
+    issues.push("Selected WebSocket emitter no longer exists on the WebSocket node.");
+  }
+
+  const argCounts = new Map<string, number>();
+  for (const b of bindings) {
+    const norm = (b.argName || "").trim().toLowerCase();
+    if (!norm) continue;
+    argCounts.set(norm, (argCounts.get(norm) || 0) + 1);
+  }
+  for (const [normArg, count] of argCounts.entries()) {
+    if (count > 1) {
+      issues.push(`Duplicate payload field binding for "${normArg}".`);
+    }
+  }
+
+  for (const b of bindings) {
+    if (!b.argName?.trim()) continue;
+    if (!isBindingSourceConfigured(b)) {
+      issues.push(`Missing source mapping for "${b.argName}".`);
+    }
+  }
+
+  if (matchedEmitter) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const requiredFields = (matchedEmitter.payloadSchema?.fields || []).filter(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (f: any) => Boolean(f?.name?.trim()) && f.required !== false,
+    );
+    for (const field of requiredFields) {
+      const bound = bindings.find(
+        (b) => b.argName?.trim().toLowerCase() === field.name.trim().toLowerCase(),
+      );
+      if (!bound || !isBindingSourceConfigured(bound)) {
+        issues.push(`Required emitter field "${field.name.trim()}" is not configured.`);
+      }
+    }
+  }
+
+  return [...issues, ...getStepEndpointSourceIssues(s, endpoint)];
+}
+
+function isWebSocketEmitStepUnconfigured(
+  step: PipelineStepDraft,
+  allNodes: ValidationNodeLike[],
+  endpoint?: ValidationEndpointLike,
+): boolean {
+  return getWebSocketEmitStepValidationIssues(step, allNodes, endpoint).length > 0;
+}
+
 function isPushToClientStepUnconfigured(
   step: PipelineStepDraft,
   bindings: StepBinding[],
@@ -1931,6 +2021,10 @@ export function isStepInputUnconfigured(
     return isWebSocketStepUnconfigured(s, allNodes, bindings);
   }
 
+  if (s.type === "websocket_emit") {
+    return isWebSocketEmitStepUnconfigured(s, allNodes, endpoint);
+  }
+
   if (s.type === "payments_operation") {
     return isPaymentsOperationStepUnconfigured(s, allNodes);
   }
@@ -1964,6 +2058,9 @@ export function getStepValidationIssues(
   }
   if (s.type === "websocket") {
     return getWebSocketStepValidationIssues(s, allNodes, endpoint);
+  }
+  if (s.type === "websocket_emit") {
+    return getWebSocketEmitStepValidationIssues(s, allNodes, endpoint);
   }
 
   return getStepEndpointSourceIssues(s, endpoint);

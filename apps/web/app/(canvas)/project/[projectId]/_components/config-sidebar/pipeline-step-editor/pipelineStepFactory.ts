@@ -6,6 +6,7 @@ import {
 import {
   buildEmailTemplateSendStep,
   getPaymentsActionDefinition,
+  getWebSocketEmitterFunctionName,
   resolveServerTargets,
 } from "@workspace/canvas";
 import {
@@ -24,6 +25,7 @@ import {
   ensureLangGraphConnection,
   ensureTransformerConnection,
   ensureServiceCallConnection,
+  ensureWebSocketEmitConnection,
 } from "./utils";
 import { upsertDerivedConnection } from "./PushToClientStepSection";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -90,6 +92,8 @@ export function getDefaultVariableName(type: StepType, stepNumber: number): stri
       return `pushToClient${stepNumber}`;
     case "websocket":
       return `wsResult${stepNumber}`;
+    case "websocket_emit":
+      return `wsEmitResult${stepNumber}`;
     case "auth_verify":
       return `verifiedAuth${stepNumber}`;
     default:
@@ -762,6 +766,63 @@ export function createDefaultStepDraft({
         ...(exceptRooms && exceptRooms.length > 0 ? { exceptRooms } : {}),
         ...(firstEmitter?.deliveryOptions || {}),
       },
+      inputBindings: fields
+        .filter((f) => Boolean(f.name?.trim()))
+        .map((f) => ({
+          argName: f.name.trim(),
+          source: { kind: "req_body" as const, field: f.name.trim() },
+        })),
+    };
+  } else if (type === "websocket_emit") {
+    const wsNodes = allNodes.filter((n) => n.type === "websocket");
+    const targetWsNode =
+      wsNodes.find(
+        (n) => serviceNodeId && n.data?.hostServiceNodeId === serviceNodeId,
+      ) || wsNodes[0];
+    const firstEmitter = targetWsNode?.data?.emitters?.[0];
+    const evName = firstEmitter?.name?.trim() || undefined;
+    const fnName = firstEmitter
+      ? getWebSocketEmitterFunctionName(firstEmitter.name, "server")
+      : undefined;
+    const fields = firstEmitter?.payloadSchema?.fields || [];
+
+    if (serviceNodeId && targetWsNode) {
+      ensureWsPackageInService({
+        serviceNodeId,
+        engine: targetWsNode.data?.engine === "ws" ? "ws" : "socket.io",
+      });
+      ensureWebSocketEmitConnection({
+        websocketNodeId: targetWsNode.id,
+        emitterId: firstEmitter?.id,
+        serviceNodeId,
+        endpointId: endpoint?.id,
+        consumedEventId: consumedEvent?.id,
+      });
+    }
+
+    initialFields = {
+      name: evName ? `Emit ${evName}` : `WebSocket Emit ${stepNumber}`,
+      outputVariable: defaultVar,
+      websocketNodeId: targetWsNode?.id,
+      websocketResourceId: firstEmitter?.id,
+      functionRef: fnName
+        ? {
+            name: fnName,
+            importPath: "../lib/wsEmitters",
+            inputSchema: fields
+              .filter((f) => Boolean(f.name?.trim()))
+              .map((f) => ({
+                name: f.name.trim(),
+                type: f.type || "string",
+                required: f.required !== false,
+              })),
+            returnSchema: firstEmitter?.ackSchema?.fields?.map((f) => ({
+              name: f.name,
+              type: f.type || "string",
+              required: f.required !== false,
+            })),
+          }
+        : undefined,
       inputBindings: fields
         .filter((f) => Boolean(f.name?.trim()))
         .map((f) => ({

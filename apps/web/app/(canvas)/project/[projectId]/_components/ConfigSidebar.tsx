@@ -370,7 +370,11 @@ export const ConfigSidebar = () => {
           ) : type === "serviceWebSocket" ? (
             <ServiceWebSocketConfig id={id} nodeId={nodeId} />
           ) : type === "websocket" ? (
-            <WebSocketNodeConfig id={id} nodeId={nodeId} />
+            <WebSocketNodeConfig
+              id={id}
+              nodeId={nodeId}
+              initialTab={activeConfigItem.sectionId}
+            />
           ) : type === "webSocketEvent" ? (
             <WebSocketEventConfig
               id={id}

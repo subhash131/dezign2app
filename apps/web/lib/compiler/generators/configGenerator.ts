@@ -20,6 +20,7 @@ import { generateEnvFilesForNode, collectEnvSections } from "./generateEnvFile";
 import { resolveServiceAuthContext } from "./routeGenerator/handlers/authResolver";
 import type { ServiceCompilerPrecompiledInfra } from "../compileServiceNode";
 import { generateWsListenersFile, usesRawWsClientForListeners, usesSocketIoClientForListeners } from "./wsListenerGenerator";
+import { generateWsEmittersFile, usesRawWsClientForWsEmitters, usesSocketIoClientForWsEmitters } from "./wsEmittersGenerator";
 import {
   INTER_SERVICE_PROTOCOL_GRPC,
   GRPC_DEFAULT_PORT,
@@ -53,6 +54,9 @@ export function resolveHostedWebSocketNode(
       if (s.type === "websocket" && s.websocketNodeId) {
         referencedIds.add(s.websocketNodeId);
       }
+      if (s.type === "websocket_emit" && s.websocketNodeId) {
+        referencedIds.add(s.websocketNodeId);
+      }
       if (s.thenSteps) collectStepRefs(s.thenSteps);
       if (s.elseSteps) collectStepRefs(s.elseSteps);
       if (s.trySteps) collectStepRefs(s.trySteps);
@@ -82,6 +86,7 @@ export function resolveHostedWebSocketNode(
 export interface GenerateLibFilesOptions {
   wsNode?: BackendNode;
   wsListenersFile?: CompiledFile | null;
+  wsEmittersFile?: CompiledFile | null;
 }
 
 function generateSocketIoWebsocketCode(wsNode: BackendNode): string {
@@ -300,7 +305,8 @@ export function generateLibFiles(
   }
 
   const wsListenersFile = options?.wsListenersFile ?? null;
-  const hasRealtime = hasSse || hasWs || Boolean(wsListenersFile);
+  const wsEmittersFile = options?.wsEmittersFile ?? null;
+  const hasRealtime = hasSse || hasWs || Boolean(wsListenersFile) || Boolean(wsEmittersFile);
   const dbExport = hasDb ? `export * from "@workspace/db/helpers";\n\n` : "";
   const realtimeExport = hasRealtime ? `export * from "./realtime";\n\n` : "";
   const libIndexCode = `/**
@@ -686,6 +692,11 @@ export function webrtcBroadcast(eventName: string, data: Record<string, JsonValu
     files.push(wsListenersFile);
   }
 
+  if (wsEmittersFile) {
+    realtimeReExports.push('export * from "./wsEmitters";');
+    files.push(wsEmittersFile);
+  }
+
   const realtimeBarrelCode = `/**
  * Realtime communication exports.
  */
@@ -744,7 +755,7 @@ export function resolveServiceRealtimeCapabilities(
     if (!steps || !Array.isArray(steps)) return;
     for (const s of steps) {
       if (s.enabled === false) continue;
-      if (s.type === "websocket") {
+      if (s.type === "websocket" || s.type === "websocket_emit") {
         protocols.add("WEBSOCKET");
       } else if (s.type === "push_to_client") {
         const proto = String(s.clientDeliveryProtocol || "SSE").toUpperCase();
@@ -1129,9 +1140,13 @@ export function generateConfigFiles(
   const usesSocketIoServer = hasWs && hostedWsNode?.data?.engine === "socket.io";
   const usesSocketIoRedisAdapter =
     usesSocketIoServer && hostedWsNode?.data?.serverConfig?.adapter === "redis";
-  const usesSocketIoClient = usesSocketIoClientForListeners(node, allNodes);
+  const usesSocketIoClient =
+    usesSocketIoClientForListeners(node, allNodes) ||
+    usesSocketIoClientForWsEmitters(node, endpoints, events, allNodes);
   const usesRawWs =
-    (requiresWs && !usesSocketIoServer) || usesRawWsClientForListeners(node, allNodes);
+    (requiresWs && !usesSocketIoServer) ||
+    usesRawWsClientForListeners(node, allNodes) ||
+    usesRawWsClientForWsEmitters(node, endpoints, events, allNodes);
 
   const dbDeps: Record<string, string> = {};
   if (hasDb) {

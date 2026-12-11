@@ -31,6 +31,7 @@ import { useStepRowState } from "./useStepRowState";
 import { StepType, PipelineStepDraft, AvailableSource } from "./types";
 import { PushToClientStepSection } from "./PushToClientStepSection";
 import { WebSocketStepSection } from "./WebSocketStepSection";
+import { WebSocketEmitStepSection } from "./WebSocketEmitStepSection";
 import { StepOnErrorSection } from "./StepOnErrorSection";
 import { LangGraphInvokeStepSection } from "./LangGraphInvokeStepSection";
 import { TargetVariableCombobox } from "./TargetVariableCombobox";
@@ -52,6 +53,7 @@ const HAS_OUTPUT_VAR_TYPES = new Set<StepType>([
   "payments_operation",
   "custom_code",
   "websocket",
+  "websocket_emit",
   "langgraph_invoke",
 ]);
 
@@ -248,6 +250,8 @@ const StepRowComponent = ({
                           ? `agentResult${index + 1}`
                           : v === "websocket"
                           ? `wsResult${index + 1}`
+                          : v === "websocket_emit"
+                          ? `wsEmitResult${index + 1}`
                           : `step${index + 1}Result`;
                       onChange({
                         ...step,
@@ -685,6 +689,22 @@ const StepRowComponent = ({
                     >
                       {argumentBindingsSection}
                     </WebSocketStepSection>
+                  );
+                }
+
+                if (step.type === "websocket_emit") {
+                  return (
+                    <WebSocketEmitStepSection
+                      step={step}
+                      allNodes={allNodes}
+                      allSteps={allSteps || endpoint?.pipelineSteps}
+                      serviceNodeId={serviceNodeId}
+                      endpoint={endpoint}
+                      consumedEvent={consumedEvent}
+                      onChange={onChange}
+                    >
+                      {argumentBindingsSection}
+                    </WebSocketEmitStepSection>
                   );
                 }
 

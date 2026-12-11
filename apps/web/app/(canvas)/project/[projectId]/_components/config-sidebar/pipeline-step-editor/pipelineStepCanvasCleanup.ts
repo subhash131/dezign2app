@@ -27,6 +27,8 @@ import {
   cleanupPaymentsConnection,
   ensurePaymentsConnection,
   resolvePaymentsStepSourceHandle,
+  cleanupWebSocketEmitConnection,
+  ensureWebSocketEmitConnection,
 } from "./utils";
 import { removeDerivedConnection } from "./PushToClientStepSection";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -472,6 +474,47 @@ export function handleStepUpdateCanvasEffects({
       });
     }
   }
+
+  if (prevStep.type === "websocket_emit" && updatedStep.type !== "websocket_emit") {
+    if (!isNested) {
+      cleanupWebSocketEmitConnection({
+        websocketNodeId: prevStep.websocketNodeId,
+        emitterId: prevStep.websocketResourceId,
+        serviceNodeId,
+        endpointId,
+        consumedEventId,
+        remainingSteps,
+      });
+    }
+  } else if (
+    (prevStep.type === "websocket_emit" && updatedStep.type === "websocket_emit") ||
+    (prevStep.type !== "websocket_emit" && updatedStep.type === "websocket_emit")
+  ) {
+    if (
+      !isNested &&
+      prevStep.type === "websocket_emit" &&
+      (prevStep.websocketNodeId !== updatedStep.websocketNodeId ||
+        prevStep.websocketResourceId !== updatedStep.websocketResourceId)
+    ) {
+      cleanupWebSocketEmitConnection({
+        websocketNodeId: prevStep.websocketNodeId,
+        emitterId: prevStep.websocketResourceId,
+        serviceNodeId,
+        endpointId,
+        consumedEventId,
+        remainingSteps,
+      });
+    }
+    if (updatedStep.type === "websocket_emit" && updatedStep.websocketNodeId && !isNested) {
+      ensureWebSocketEmitConnection({
+        websocketNodeId: updatedStep.websocketNodeId,
+        emitterId: updatedStep.websocketResourceId,
+        serviceNodeId,
+        endpointId,
+        consumedEventId,
+      });
+    }
+  }
 }
 
 export interface HandleStepDeleteCanvasEffectsParams {
@@ -672,6 +715,17 @@ export function handleStepDeleteCanvasEffects({
       paymentsNodeId: stepToDelete.paymentsNodeId || stepToDelete.databaseId,
       paymentsProductId: stepToDelete.paymentsProductId,
       paymentsDiscountId: stepToDelete.paymentsDiscountId,
+      serviceNodeId,
+      endpointId: endpoint?.id,
+      consumedEventId,
+      remainingSteps,
+    });
+  }
+
+  if (stepToDelete.type === "websocket_emit") {
+    cleanupWebSocketEmitConnection({
+      websocketNodeId: stepToDelete.websocketNodeId,
+      emitterId: stepToDelete.websocketResourceId,
       serviceNodeId,
       endpointId: endpoint?.id,
       consumedEventId,

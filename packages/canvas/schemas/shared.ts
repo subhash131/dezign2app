@@ -207,6 +207,7 @@ export const pipelineStepTypeEnum = z.enum([
   "early_return",     // mid-pipeline short circuit response
   "push_to_client",   // deliver processed result to a web-page client via SSE / WebRTC / Webhook
   "websocket",        // dedicated WebSocket / Socket.IO step targeting a WebSocketNode
+  "websocket_emit",   // invoke a configured emitter function on a WebSocketNode
   "langgraph_invoke", // invoke a LangGraph agent (streaming or sync)
   "auth_verify",      // verify an incoming Bearer/JWT/session token in HTTP endpoints or Kafka consumers
 ]);

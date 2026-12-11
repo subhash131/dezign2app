@@ -14,6 +14,8 @@ export const CONNECTION_RULES: Record<HandleKind, HandleKind[]> = {
     "resource-def-in",
     "transformer-in",
     "email-in",
+    "ws-client-emit-in",
+    "ws-emit-in",
   ],
   "endpoint-in": [],
   "pageload-in": [],
@@ -36,6 +38,8 @@ export const CONNECTION_RULES: Record<HandleKind, HandleKind[]> = {
     "transformer-in",
     "action-target",
     "endpoint-in",
+    "ws-client-emit-in",
+    "ws-emit-in",
   ],
   "endpoint-out": [
     "database-target",
@@ -241,6 +245,14 @@ export const CONNECTION_RULES: Record<HandleKind, HandleKind[]> = {
     "endpoint-in",
     "consumed-event-in",
   ],
+  "ws-client-emit-in": [],
+  "ws-client-emit-out": [
+    "ws-listen-in",
+    "endpoint-in",
+    "consumed-event-in",
+    "task-in",
+    "langgraph-in",
+  ],
   "ws-listen-in": [],
   "ws-listen-out": [
     "rtc-in",
@@ -327,6 +339,10 @@ export const EDGE_TYPE_MAP: Record<string, string> = {
   "rtc-out→store-in": "connection",
   "rtc-out→transformer-in": "connection",
   "rtc-out→action-target": "connection",
+  "rtc-out→ws-client-emit-in": "connection",
+  "rtc-out→ws-emit-in": "connection",
+  "event-source→ws-client-emit-in": "connection",
+  "event-source→ws-emit-in": "connection",
   // Transformer edges
   "transformer-out→endpoint-in": "connection",
   "transformer-out→consumed-event-in": "connection",
@@ -405,6 +421,11 @@ export const EDGE_TYPE_MAP: Record<string, string> = {
   "ws-listen-out→consumed-event-in": "message",
   "ws-listen-out→task-in": "connection",
   "ws-listen-out→langgraph-in": "connection",
+  "ws-client-emit-out→ws-listen-in": "connection",
+  "ws-client-emit-out→endpoint-in": "connection",
+  "ws-client-emit-out→consumed-event-in": "message",
+  "ws-client-emit-out→task-in": "connection",
+  "ws-client-emit-out→langgraph-in": "connection",
 };
 
 // NOTE: "sse", "websocket", "webrtc", "polling" have been moved to the

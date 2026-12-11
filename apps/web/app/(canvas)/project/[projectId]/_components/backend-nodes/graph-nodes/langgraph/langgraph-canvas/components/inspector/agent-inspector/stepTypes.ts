@@ -309,6 +309,15 @@ export const LANGGRAPH_STEP_META: Record<LangGraphNodeStepType, LangGraphStepMet
     badgeBg: "bg-indigo-500/10 text-indigo-300 border-indigo-500/25",
     description: "Verify Bearer/JWT token via JWKS or Better Auth session",
   },
+  websocket_emit: {
+    type: "websocket_emit",
+    label: "WebSocket Emit",
+    icon: Radio,
+    color: "text-teal-400",
+    borderColor: "border-teal-500/40",
+    badgeBg: "bg-teal-500/10 text-teal-300 border-teal-500/25",
+    description: "Invoke a typed WebSocket emitter configured on a WebSocket node",
+  },
 };
 
 /**

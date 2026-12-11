@@ -248,12 +248,12 @@ export function isNodePipelineUnconfigured(
     }
   }
 
-  // H) WebSocket Node (for websocket steps referencing this WebSocket node)
+  // H) WebSocket Node (for websocket and websocket_emit steps referencing this WebSocket node)
   if (targetNode.type === "websocket") {
     const relevantWsSteps = allSteps.filter(
       (s) =>
         s.enabled !== false &&
-        s.type === "websocket" &&
+        (s.type === "websocket" || s.type === "websocket_emit") &&
         s.websocketNodeId === nodeId,
     );
 

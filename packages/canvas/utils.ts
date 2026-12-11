@@ -138,6 +138,8 @@ export function classifyHandle(
 
   if (nodeType === "websocket") {
     if (id === "ws-node-in" || id.startsWith("ws-node-in")) return "ws-node-in";
+    if (id.startsWith("ws-client-emit-in-")) return "ws-client-emit-in";
+    if (id.startsWith("ws-client-emit-out-")) return "ws-client-emit-out";
     if (id.startsWith("ws-emit-in-")) return "ws-emit-in";
     if (id.startsWith("ws-emit-out-")) return "ws-emit-out";
     if (id.startsWith("ws-listen-in-")) return "ws-listen-in";

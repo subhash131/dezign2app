@@ -139,6 +139,11 @@ export const STEP_TYPE_META: Record<StepType, StepTypeMeta> = {
     icon: React.createElement(Radio, { size: 13 }),
     color: "text-cyan-500 bg-cyan-500/10 border-cyan-500/30",
   },
+  websocket_emit: {
+    label: "WebSocket Emit",
+    icon: React.createElement(Radio, { size: 13 }),
+    color: "text-cyan-500 bg-cyan-500/10 border-cyan-500/30",
+  },
   langgraph_invoke: {
     label: "LangGraph Agent",
     icon: React.createElement(Network, { size: 13 }),
@@ -171,6 +176,7 @@ export const ADDABLE_STEP_TYPES: readonly StepType[] = [
   "early_return",
   "push_to_client",
   "websocket",
+  "websocket_emit",
   "langgraph_invoke",
 ];
 

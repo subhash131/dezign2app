@@ -498,7 +498,7 @@ export function useStepRowState({
         ];
       }
 
-      if (step.type === "websocket") {
+      if (step.type === "websocket" || step.type === "websocket_emit") {
         const wsNode = step.websocketNodeId
           ? allNodes.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
           : allNodes.find((n) => n.type === "websocket");
@@ -535,7 +535,7 @@ export function useStepRowState({
             }
           }
         }
-        if (args.length === 0) {
+        if (args.length === 0 && step.type === "websocket") {
           args.push({ name: "payload", type: "any", required: false });
         }
         return args;
@@ -669,6 +669,8 @@ export function useStepRowState({
   }, [
     step.type,
     step.langGraphTargetNodeId,
+    step.websocketNodeId,
+    step.websocketResourceId,
     selectedTransformer,
     step.functionRef?.inputSchema,
     selectedTableNode,

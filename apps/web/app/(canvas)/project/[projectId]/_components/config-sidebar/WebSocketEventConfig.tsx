@@ -113,9 +113,14 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
   const wsNode = nodes.find((n) => n.id === nodeId);
   const data = wsNode?.data;
   const emitters: WebSocketEmitterItem[] = data?.emitters || [];
+  const clientEmitters: WebSocketEmitterItem[] = data?.clientEmitters || [];
   const listeners: WebSocketListenerItem[] = data?.listeners || [];
 
-  const emitter = emitters.find((e) => e.id === id);
+  const serverEmitter = emitters.find((e) => e.id === id);
+  const clientEmitter = clientEmitters.find((e) => e.id === id);
+  const isClientEmitter =
+    sectionId === "clientEmitter" || (!serverEmitter && Boolean(clientEmitter));
+  const emitter = isClientEmitter ? clientEmitter : serverEmitter;
   const listener = listeners.find((l) => l.id === id);
   const isListener = sectionId === "listener" || (!emitter && Boolean(listener));
 
@@ -159,7 +164,7 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
   const bridgedStep = useMemo<PipelineStepDraft | null>(() => {
     if (!emitter) return null;
     const bridgedSocketIo: SocketIoStepConfig = {
-      scope: "io",
+      scope: isClientEmitter ? "client" : "io",
       action: emitter.action || "emit",
       ...(emitter.name ? { eventName: emitter.name } : {}),
       ...(emitter.eventNames !== undefined
@@ -407,13 +412,27 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
           : [];
 
   const patchEmitter = (patch: Partial<WebSocketEmitterItem>) => {
+    if (isClientEmitter) {
+      updateData({
+        clientEmitters: clientEmitters.map((e) =>
+          e.id === em.id ? { ...e, ...patch } : e,
+        ),
+      });
+      return;
+    }
     updateData({
       emitters: emitters.map((e) => (e.id === em.id ? { ...e, ...patch } : e)),
     });
   };
 
   const handleDeleteEmitter = () => {
-    updateData({ emitters: emitters.filter((e) => e.id !== em.id) });
+    if (isClientEmitter) {
+      updateData({
+        clientEmitters: clientEmitters.filter((e) => e.id !== em.id),
+      });
+    } else {
+      updateData({ emitters: emitters.filter((e) => e.id !== em.id) });
+    }
     setActiveConfigItem({ type: "websocket", id: nodeId, nodeId });
   };
 
@@ -502,12 +521,21 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
             <div className="min-w-0">
               <h2 className="text-base font-semibold flex items-center gap-2">
                 <span className="font-mono truncate">{primaryEventName}</span>
-                <Badge variant="outline" className="text-[10px] font-mono">
-                  EMITTER
+                <Badge
+                  variant="outline"
+                  className={
+                    isClientEmitter
+                      ? "text-[10px] font-mono border-sky-500/40 text-sky-400"
+                      : "text-[10px] font-mono"
+                  }
+                >
+                  {isClientEmitter ? "CLIENT EMITTER" : "SERVER EMITTER"}
                 </Badge>
               </h2>
               <p className="text-xs text-muted-foreground">
-                Reusable outbound event contract on{" "}
+                {isClientEmitter
+                  ? "Reusable client-to-server emitter contract on "
+                  : "Reusable outbound event contract on "}
                 <strong className="text-foreground">
                   {data.label || "WebSocket"}
                 </strong>
@@ -559,7 +587,7 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
       />
 
       {/* Per-Event & Room Client Mappings */}
-      {getActionMeta(currentAction).needsEventName && (
+      {!isClientEmitter && getActionMeta(currentAction).needsEventName && (
         <PushToClientEventRoomMappings
           step={stepDraft}
           nodes={nodes}
