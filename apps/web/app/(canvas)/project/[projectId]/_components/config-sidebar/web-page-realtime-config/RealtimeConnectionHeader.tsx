@@ -10,6 +10,7 @@ import { cn } from "@workspace/ui/lib/utils";
 export interface RealtimeConnectionHeaderProps {
   conn: RealtimeConnection;
   pageLabel: string;
+  targetType?: "webPage" | "service";
   isConnected: boolean;
   isDerived: boolean;
   derivedInfo: DerivedRealtimeInfo | null;
@@ -20,12 +21,14 @@ export interface RealtimeConnectionHeaderProps {
 export const RealtimeConnectionHeader: React.FC<RealtimeConnectionHeaderProps> = ({
   conn,
   pageLabel,
+  targetType = "webPage",
   isConnected,
   isDerived,
   derivedInfo,
   onEditInPipeline,
   onDelete,
 }) => {
+  const targetKindLabel = targetType === "service" ? "Service" : "WebPage";
   return (
     <div className="flex flex-col gap-4">
       {/* Header Info */}
@@ -84,7 +87,7 @@ export const RealtimeConnectionHeader: React.FC<RealtimeConnectionHeaderProps> =
               )}
             </h3>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Listening on WebPage:{" "}
+              Listening on {targetKindLabel}:{" "}
               <span className="font-mono text-foreground font-medium">
                 {pageLabel}
               </span>
@@ -114,7 +117,7 @@ export const RealtimeConnectionHeader: React.FC<RealtimeConnectionHeaderProps> =
             <span>Unlinked / Misconfigured Stream</span>
           </div>
           <p className="text-[11px] text-destructive/90 leading-relaxed">
-            No backend service endpoint or event listener is currently pushing to this stream. To deliver real-time data to this page, add a <strong className="text-foreground font-semibold">Push to Client</strong> step inside a Service pipeline targeting this WebPage.
+            No backend service endpoint or event listener is currently pushing to this stream. To deliver real-time data to this {targetKindLabel}, add a <strong className="text-foreground font-semibold">Push to Client</strong> step inside a Service pipeline targeting this {targetKindLabel}.
           </p>
         </div>
       )}

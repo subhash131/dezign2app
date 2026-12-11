@@ -1,6 +1,7 @@
 import type { Endpoint, NodeDependencyItem } from "../schemas";
 import type { InterServiceProtocol } from "../constants";
 import type { UIEventItem, Schema, Parameter } from "./simulation";
+import type { RealtimeConnection } from "./web-app";
 import type { PipelineStepDraft } from "./pipeline";
 
 export type { NodeDependencyItem };
@@ -131,6 +132,7 @@ export interface CanvasServiceNodeData {
   enableWebSocket?: boolean;
   enableSse?: boolean;
   enableRealtime?: boolean;
+  realtimeConnections?: RealtimeConnection[];
 
   isRoot?: boolean;
   isLayout?: boolean;

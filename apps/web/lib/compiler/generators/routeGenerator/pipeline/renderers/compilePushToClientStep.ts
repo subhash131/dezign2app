@@ -5,6 +5,7 @@
 // ═══════════════════════════════════════════════════════════════
 
 import { PipelineStep } from "@workspace/canvas/types";
+import { resolveServerWebhookUrl } from "@workspace/canvas";
 import { PipelineRenderContext } from "../types";
 import { resolveBinding } from "../sourceResolver";
 import { compileTemplateString, resolveTemplateToken } from "../../jsonInterpolation";
@@ -115,9 +116,16 @@ export function renderPushToClientStep(
     payloadExpr = ctx.bodyVar || "{}";
   }
 
+  const targetServerNode = step.clientDeliveryTargetServerId
+    ? ctx.allNodes?.find((n) => n.id === step.clientDeliveryTargetServerId)
+    : undefined;
+  const targetServerComment = targetServerNode
+    ? ` (Target Server: ${targetServerNode.data?.label || targetServerNode.type})`
+    : "";
+
   const rawLines: string[] = [];
   if (clientDeliveryProtocol === "SSE") {
-    rawLines.push(`// --- Push to Client via Server-Sent Events (SSE) ---`);
+    rawLines.push(`// --- Push to Client via Server-Sent Events (SSE)${targetServerComment} ---`);
     rawLines.push(`sseBroadcast(${eventNameExpr}, ${payloadExpr});`);
   } else if (clientDeliveryProtocol === "WEBSOCKET") {
     const sio = clientDeliverySocketIo;
@@ -133,6 +141,11 @@ export function renderPushToClientStep(
       .filter((e) => e.length > 0);
     const hasBulkEvents = Boolean(sio?.eventNamesSource?.trim());
     const hasBulkRooms = Boolean(sio?.roomsSource?.trim());
+    const hasBulkExceptRooms = Boolean(sio?.exceptRoomsSource?.trim());
+    const hasAccessorRoom = Boolean(
+      sio?.rooms?.some((r) => r.trim().length > 0 && isKnownAccessor(r, ctx)) ||
+        sio?.exceptRooms?.some((r) => r.trim().length > 0 && isKnownAccessor(r, ctx)),
+    );
     const hasAdvancedSio = Boolean(
       sio &&
         (sio.action !== "emit" ||
@@ -140,6 +153,8 @@ export function renderPushToClientStep(
           sio.namespace ||
           hasBulkRooms ||
           hasBulkEvents ||
+          hasBulkExceptRooms ||
+          hasAccessorRoom ||
           nonEmptyEvents.length > 1 ||
           (sio.rooms && sio.rooms.length > 1) ||
           (sio.exceptRooms && sio.exceptRooms.length > 0) ||
@@ -151,16 +166,22 @@ export function renderPushToClientStep(
           sio.ack?.enabled),
     );
     const roomExpr = primaryRoom ? resolveDeliveryStringExpr(primaryRoom, ctx) : undefined;
-    rawLines.push(`// --- Push to Client via WebSocket (Socket.IO v4) ---`);
+    rawLines.push(`// --- Push to Client via WebSocket (Socket.IO v4)${targetServerComment} ---`);
 
     const emitForEvent = (evExpr: string): string => {
       if (hasAdvancedSio && sio) {
+        const formatRoomItem = (r: string) => {
+          const expr = resolveDeliveryStringExpr(r, ctx);
+          return isKnownAccessor(r, ctx)
+            ? `...(Array.isArray(${expr}) ? ${expr} : ${expr} != null ? [String(${expr})] : [])`
+            : expr;
+        };
         const resolvedRooms = (sio.rooms || [])
           .filter((r) => r.trim().length > 0)
-          .map((r) => resolveDeliveryStringExpr(r, ctx));
+          .map(formatRoomItem);
         const resolvedExceptRooms = (sio.exceptRooms || [])
           .filter((r) => r.trim().length > 0)
-          .map((r) => resolveDeliveryStringExpr(r, ctx));
+          .map(formatRoomItem);
         const optsEntries: string[] = [];
         if (sio.scope) optsEntries.push(`scope: ${JSON.stringify(sio.scope)}`);
         if (sio.action) optsEntries.push(`action: ${JSON.stringify(sio.action)}`);
@@ -172,7 +193,10 @@ export function renderPushToClientStep(
         } else if (resolvedRooms.length > 0) {
           optsEntries.push(`rooms: [${resolvedRooms.join(", ")}]`);
         }
-        if (resolvedExceptRooms.length > 0) {
+        if (hasBulkExceptRooms && sio.exceptRoomsSource) {
+          const exceptArrExpr = resolveDeliveryStringExpr(sio.exceptRoomsSource, ctx);
+          optsEntries.push(`exceptRooms: Array.isArray(${exceptArrExpr}) ? ${exceptArrExpr} : []`);
+        } else if (resolvedExceptRooms.length > 0) {
           optsEntries.push(`exceptRooms: [${resolvedExceptRooms.join(", ")}]`);
         }
         if (sio.localOnly) optsEntries.push(`localOnly: true`);
@@ -191,12 +215,26 @@ export function renderPushToClientStep(
       return `wsBroadcast(${evExpr}, ${payloadExpr}${roomParam});`;
     };
 
+    const hasAccessorEvent = nonEmptyEvents.some((ev) => isKnownAccessor(ev, ctx));
     if (hasBulkEvents && sio?.eventNamesSource) {
       const eventsArrExpr = resolveDeliveryStringExpr(sio.eventNamesSource, ctx);
       rawLines.push(`const _wsEvents = ${eventsArrExpr};`);
       rawLines.push(`for (const _wsEv of (Array.isArray(_wsEvents) ? _wsEvents : [])) {`);
       rawLines.push(`  ${emitForEvent("String(_wsEv)")}`);
       rawLines.push(`}`);
+    } else if (hasAccessorEvent) {
+      nonEmptyEvents.forEach((ev, idx) => {
+        const expr = resolveDeliveryStringExpr(ev, ctx);
+        if (isKnownAccessor(ev, ctx)) {
+          const varName = nonEmptyEvents.length > 1 ? `_wsEvents_${idx}` : "_wsEvents";
+          rawLines.push(`const ${varName} = ${expr};`);
+          rawLines.push(`for (const _wsEv of (Array.isArray(${varName}) ? ${varName} : ${varName} != null ? [String(${varName})] : [])) {`);
+          rawLines.push(`  ${emitForEvent("String(_wsEv)")}`);
+          rawLines.push(`}`);
+        } else {
+          rawLines.push(emitForEvent(expr));
+        }
+      });
     } else if (nonEmptyEvents.length > 1) {
       for (const ev of nonEmptyEvents) {
         rawLines.push(emitForEvent(resolveDeliveryStringExpr(ev, ctx)));
@@ -205,9 +243,16 @@ export function renderPushToClientStep(
       rawLines.push(emitForEvent(eventNameExpr));
     }
   } else if (clientDeliveryProtocol === "API_PUSH") {
-    const url = JSON.stringify(step.clientDeliveryWebhookUrl || "https://example.com/webhook");
+    const resolvedServerUrl = targetServerNode
+      ? resolveServerWebhookUrl(targetServerNode, step.clientDeliveryTargetEndpointId)
+      : undefined;
+    const url = JSON.stringify(
+      step.clientDeliveryWebhookUrl?.trim() ||
+        resolvedServerUrl ||
+        "https://example.com/webhook",
+    );
     const method = JSON.stringify(step.clientDeliveryWebhookMethod || "POST");
-    rawLines.push(`// --- Push to Client via Outbound Webhook ---`);
+    rawLines.push(`// --- Push to Client via Outbound Webhook${targetServerComment} ---`);
     rawLines.push(`await fetch(${url}, {`);
     rawLines.push(`  method: ${method},`);
     rawLines.push(`  headers: { "Content-Type": "application/json" },`);
@@ -217,7 +262,7 @@ export function renderPushToClientStep(
     const roomParam = step.clientDeliveryRoom
       ? `, ${resolveDeliveryStringExpr(step.clientDeliveryRoom, ctx)}`
       : "";
-    rawLines.push(`// --- Push to Client via WebRTC Data Channel ---`);
+    rawLines.push(`// --- Push to Client via WebRTC Data Channel${targetServerComment} ---`);
     rawLines.push(`webrtcBroadcast(${eventNameExpr}, ${payloadExpr}${roomParam});`);
   }
 

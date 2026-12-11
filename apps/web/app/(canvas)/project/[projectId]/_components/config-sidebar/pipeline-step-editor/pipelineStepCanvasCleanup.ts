@@ -12,6 +12,8 @@ import {
   updateDatabaseRefConnection,
   cleanupPageRefConnection,
   ensurePageRefConnection,
+  cleanupServerPushConnection,
+  ensureServerPushConnection,
   cleanupStorageOperationRefConnection,
   ensureStorageOperationRefConnection,
   cleanupLangGraphConnection,
@@ -144,21 +146,41 @@ export function handleStepUpdateCanvasEffects({
         const store = useBackendCanvasStore.getState();
         removeDerivedConnection(store, prevStep.clientDeliveryTargetPageId, prevStep.id);
       }
+      if (prevStep.clientDeliveryTargetServerId) {
+        cleanupServerPushConnection({
+          targetServerId: prevStep.clientDeliveryTargetServerId,
+          serviceNodeId,
+          endpointId,
+          consumedEventId,
+          remainingSteps,
+        });
+      }
     }
   } else if (prevStep.type !== "push_to_client" && updatedStep.type === "push_to_client") {
     const allWebPageNodes = allNodes.filter((n) => n.type === "webPage");
     const targetPageId = updatedStep.clientDeliveryTargetPageId || allWebPageNodes[0]?.id;
-    const connectionResult = ensurePageRefConnection({
-      targetPageId,
-      serviceNodeId,
-      endpointId,
-      consumedEventId,
-      stepId: updatedStep.id,
-    });
-    if (connectionResult) {
-      updatedStep.clientDeliveryPageRefNodeId = connectionResult.pageRefNodeId;
-      if (!updatedStep.clientDeliveryTargetPageId && connectionResult.targetPageId) {
-        updatedStep.clientDeliveryTargetPageId = connectionResult.targetPageId;
+    if (updatedStep.clientDeliveryTargetServerId) {
+      ensureServerPushConnection({
+        targetServerId: updatedStep.clientDeliveryTargetServerId,
+        targetEndpointId: updatedStep.clientDeliveryTargetEndpointId,
+        serviceNodeId,
+        endpointId,
+        consumedEventId,
+        stepId: updatedStep.id,
+      });
+    } else if (targetPageId && updatedStep.clientDeliveryProtocol !== "API_PUSH") {
+      const connectionResult = ensurePageRefConnection({
+        targetPageId,
+        serviceNodeId,
+        endpointId,
+        consumedEventId,
+        stepId: updatedStep.id,
+      });
+      if (connectionResult) {
+        updatedStep.clientDeliveryPageRefNodeId = connectionResult.pageRefNodeId;
+        if (!updatedStep.clientDeliveryTargetPageId && connectionResult.targetPageId) {
+          updatedStep.clientDeliveryTargetPageId = connectionResult.targetPageId;
+        }
       }
     }
   }
@@ -505,6 +527,15 @@ export function handleStepDeleteCanvasEffects({
     if (stepToDelete.clientDeliveryTargetPageId) {
       const store = useBackendCanvasStore.getState();
       removeDerivedConnection(store, stepToDelete.clientDeliveryTargetPageId, stepToDelete.id);
+    }
+    if (stepToDelete.clientDeliveryTargetServerId) {
+      cleanupServerPushConnection({
+        targetServerId: stepToDelete.clientDeliveryTargetServerId,
+        serviceNodeId,
+        endpointId: endpoint?.id,
+        consumedEventId,
+        remainingSteps,
+      });
     }
   }
 

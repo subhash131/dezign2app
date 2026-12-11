@@ -60,6 +60,7 @@ import {
   pipelineStepOutputSchemaFieldSchema,
   stepSchemaFieldSchema,
   socketIoStepConfigSchema,
+  clientDeliveryTargetMappingSchema,
 } from "@workspace/canvas/schemas";
 import { z } from "zod";
 
@@ -215,9 +216,12 @@ export const safePipelineStepSchema = z.object({
   clientDeliveryProtocol: z
     .enum(["SSE", "WEBSOCKET", "WEBRTC", "API_PUSH"])
     .optional(),
+  clientDeliveryTargetType: z.enum(["web_app", "server"]).optional(),
   clientDeliveryTargetWebAppId: z.string().optional(),
   clientDeliveryTargetPageId: z.string().optional(),
   clientDeliveryPageRefNodeId: z.string().optional(),
+  clientDeliveryTargetServerId: z.string().optional(),
+  clientDeliveryTargetEndpointId: z.string().optional(),
   clientDeliveryEventName: z.string().optional(),
   clientDeliveryRoom: z.string().optional(),
   clientDeliveryMediaMode: z
@@ -239,6 +243,7 @@ export const safePipelineStepSchema = z.object({
   clientDeliveryPathParamBindings: z.record(z.string()).optional(),
   clientDeliveryQueryParamBindings: z.record(z.string()).optional(),
   clientDeliverySocketIo: socketIoStepConfigSchema.optional(),
+  clientDeliveryTargetMappings: z.array(clientDeliveryTargetMappingSchema).optional(),
 
   // langgraph_invoke fields
   langGraphTargetNodeId: z.string().optional(),

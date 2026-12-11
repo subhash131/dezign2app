@@ -671,14 +671,19 @@ function isPushToClientStepUnconfigured(
   bindings: StepBinding[],
 ): boolean {
   if (step.clientDeliveryProtocol === "API_PUSH") {
-    if (!step.clientDeliveryWebhookUrl?.trim()) {
+    if (!step.clientDeliveryWebhookUrl?.trim() && !step.clientDeliveryTargetServerId) {
       return true;
     }
   } else {
     const hasMappingTarget = (step.clientDeliveryTargetMappings || []).some(
-      (m) => Boolean(m.targetPageId || m.pageRefNodeId),
+      (m) => Boolean(m.targetPageId || m.pageRefNodeId || m.targetServerId),
     );
-    if (!step.clientDeliveryTargetPageId && !step.clientDeliveryPageRefNodeId && !hasMappingTarget) {
+    if (
+      !step.clientDeliveryTargetPageId &&
+      !step.clientDeliveryPageRefNodeId &&
+      !step.clientDeliveryTargetServerId &&
+      !hasMappingTarget
+    ) {
       return true;
     }
   }

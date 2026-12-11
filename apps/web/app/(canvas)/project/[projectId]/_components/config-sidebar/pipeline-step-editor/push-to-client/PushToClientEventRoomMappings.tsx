@@ -1,39 +1,34 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { Globe, LayoutTemplate, Plus, Sparkles, Trash2, Workflow } from "lucide-react";
+import { Plus, Sparkles, Trash2, Workflow } from "lucide-react";
+import { resolveServerTargets } from "@workspace/canvas";
 import { BackendEdge, BackendNode, ClientDeliveryTargetMapping } from "@workspace/canvas/types";
 import { Button } from "@workspace/ui/components/button";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from "@workspace/ui/components/select";
 import { LocalInput } from "../../../backend-nodes/graph-nodes/common/LocalInput";
 import { PipelineStepDraft } from "../types";
+import { StepCombobox, StepComboboxOption } from "../StepCombobox";
+import { buildTargetClientComboboxOptions } from "./targetComboboxOptions";
 import { ensureLayoutNodeForTarget, resolvePageRefTargets } from "../reference-connections/pageRefLayoutUtils";
 
 export interface PushToClientEventRoomMappingsProps {
   step: PipelineStepDraft;
   nodes: BackendNode[];
   edges: BackendEdge[];
+  serviceNodeId?: string;
   onUpdate: (patch: Partial<PipelineStepDraft>) => void;
 }
 
 /**
- * Per-event and per-room target WebPage/Layout & transformer mapping editor.
- * Allows each (event, room) pair to route to its own client page/layout and
+ * Per-event and per-room target WebPage/Layout/Server & transformer mapping editor.
+ * Allows each (event, room) pair to route to its own client page/layout or server and
  * sync as a dedicated RealtimeConnection (onEvent handler) on the target WebPageNode.
  */
 export const PushToClientEventRoomMappings: React.FC<PushToClientEventRoomMappingsProps> = ({
   step,
   nodes,
   edges,
+  serviceNodeId,
   onUpdate,
 }) => {
   const mappings = step.clientDeliveryTargetMappings ?? [];
@@ -43,15 +38,43 @@ export const PushToClientEventRoomMappings: React.FC<PushToClientEventRoomMappin
     [nodes, edges],
   );
 
+  const serverTargets = useMemo(
+    () => resolveServerTargets(nodes, serviceNodeId),
+    [nodes, serviceNodeId],
+  );
+
+  const targetClientOptions = useMemo<StepComboboxOption[]>(
+    () =>
+      buildTargetClientComboboxOptions({
+        pages: targetPages,
+        layouts: targetLayouts,
+        servers: serverTargets,
+        includeDefaultOption: true,
+      }),
+    [targetPages, targetLayouts, serverTargets],
+  );
+
   const transformerNodes = useMemo(
     () => nodes.filter((n) => n.type === "transformer" && Boolean(n.id)),
     [nodes],
   );
 
+  const transformerOptions = useMemo<StepComboboxOption[]>(
+    () => [
+      { value: "__none__", label: "No transformer", keywords: "none clear" },
+      ...transformerNodes.map((t) => ({
+        value: t.id,
+        label: t.data?.label || t.id,
+        icon: <Workflow className="w-3 h-3 text-amber-400" />,
+      })),
+    ],
+    [transformerNodes],
+  );
+
   const definedEvents = useMemo(() => {
     const wsEvents = step.clientDeliverySocketIo?.eventNames;
     if (wsEvents && wsEvents.length > 0) {
-      return wsEvents.filter((e) => e.trim().length > 0);
+      return wsEvents.map((e) => e.trim()).filter((e) => e.length > 0);
     }
     const single = step.clientDeliverySocketIo?.eventName || step.clientDeliveryEventName;
     return single && single.trim().length > 0 ? [single.trim()] : [];
@@ -60,7 +83,7 @@ export const PushToClientEventRoomMappings: React.FC<PushToClientEventRoomMappin
   const definedRooms = useMemo(() => {
     const wsRooms = step.clientDeliverySocketIo?.rooms;
     if (wsRooms && wsRooms.length > 0) {
-      return wsRooms.filter((r) => r.trim().length > 0);
+      return wsRooms.map((r) => r.trim()).filter((r) => r.length > 0);
     }
     const single = step.clientDeliveryRoom;
     return single && single.trim().length > 0 ? [single.trim()] : [];
@@ -158,7 +181,7 @@ export const PushToClientEventRoomMappings: React.FC<PushToClientEventRoomMappin
 
       {mappings.length === 0 ? (
         <div className="text-[10px] text-muted-foreground/80 italic px-1 py-0.5">
-          Using step default target page for all events and rooms.
+          Using step default target (page, layout, or server) for all events and rooms.
         </div>
       ) : (
         <div className="flex flex-col gap-1.5">
@@ -197,82 +220,56 @@ export const PushToClientEventRoomMappings: React.FC<PushToClientEventRoomMappin
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                <Select
-                  value={m.targetPageId || "__default__"}
+                <StepCombobox
+                  value={
+                    m.targetServerId
+                      ? `server:${m.targetServerId}`
+                      : m.targetPageId || "__default__"
+                  }
+                  options={targetClientOptions}
+                  placeholder="Search target page, layout, or server…"
+                  emptyText="No matching targets"
+                  className="h-6 text-[11px] font-sans bg-background"
                   onValueChange={(val) => {
                     if (val === "__default__") {
-                      handleUpdateRow(m.id, { targetPageId: undefined });
+                      handleUpdateRow(m.id, {
+                        targetPageId: undefined,
+                        targetServerId: undefined,
+                        targetEndpointId: undefined,
+                      });
+                      return;
+                    }
+                    if (val.startsWith("server:")) {
+                      const serverId = val.slice("server:".length);
+                      handleUpdateRow(m.id, {
+                        targetServerId: serverId,
+                        targetPageId: undefined,
+                        pageRefNodeId: undefined,
+                      });
                       return;
                     }
                     const resolvedId = ensureLayoutNodeForTarget(val, nodes, edges);
-                    handleUpdateRow(m.id, { targetPageId: resolvedId });
+                    handleUpdateRow(m.id, {
+                      targetPageId: resolvedId,
+                      targetServerId: undefined,
+                      targetEndpointId: undefined,
+                    });
                   }}
-                >
-                  <SelectTrigger className="h-6 text-[11px] bg-background nodrag">
-                    <SelectValue placeholder="Step Default Target" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__default__" className="text-xs">
-                      Step Default Target
-                    </SelectItem>
-                    {targetPages.length > 0 && (
-                      <SelectGroup>
-                        <SelectLabel className="text-[9px] uppercase tracking-wider font-bold text-muted-foreground flex items-center gap-1 px-2 py-1">
-                          <Globe size={10} className="text-indigo-400" />
-                          <span>Pages</span>
-                        </SelectLabel>
-                        {targetPages.map((p) => (
-                          <SelectItem key={p.id} value={p.id} className="text-xs">
-                            {p.label}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    )}
-                    {targetLayouts.length > 0 && (
-                      <>
-                        {targetPages.length > 0 && <SelectSeparator className="my-1" />}
-                        <SelectGroup>
-                          <SelectLabel className="text-[9px] uppercase tracking-wider font-bold text-purple-400 flex items-center gap-1 px-2 py-1">
-                            <LayoutTemplate size={10} />
-                            <span>Layouts</span>
-                          </SelectLabel>
-                          {targetLayouts.map((l) => (
-                            <SelectItem key={l.id} value={l.id} className="text-xs">
-                              {l.label}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </>
-                    )}
-                  </SelectContent>
-                </Select>
+                />
 
                 {transformerNodes.length > 0 && (
-                  <Select
+                  <StepCombobox
                     value={m.transformerId || "__none__"}
+                    options={transformerOptions}
+                    placeholder="Search transformers…"
+                    emptyText="No matching transformers"
+                    className="h-6 text-[11px] font-sans bg-background"
                     onValueChange={(val) =>
                       handleUpdateRow(m.id, {
                         transformerId: val === "__none__" ? undefined : val,
                       })
                     }
-                  >
-                    <SelectTrigger className="h-6 text-[11px] bg-background nodrag">
-                      <div className="flex items-center gap-1 truncate">
-                        <Workflow className="w-3 h-3 text-amber-400 shrink-0" />
-                        <SelectValue placeholder="No transformer" />
-                      </div>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__none__" className="text-xs">
-                        No transformer
-                      </SelectItem>
-                      {transformerNodes.map((t) => (
-                        <SelectItem key={t.id} value={t.id} className="text-xs">
-                          {t.data?.label || t.id}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  />
                 )}
               </div>
             </div>

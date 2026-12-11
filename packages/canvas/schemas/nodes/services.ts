@@ -820,6 +820,7 @@ export const serviceDataSchema = baseNodeDataSchema
     enableWebSocket: z.boolean().optional(),
     enableSse: z.boolean().optional(),
     enableRealtime: z.boolean().optional(),
+    realtimeConnections: z.array(realtimeConnectionSchema).optional(),
 
     corsOrigins: z.string().optional(),
     rateLimit: z.string().optional(),
@@ -870,6 +871,7 @@ export const serviceDataInputSchema = baseNodeDataSchema
     enableWebSocket: z.boolean().optional(),
     enableSse: z.boolean().optional(),
     enableRealtime: z.boolean().optional(),
+    realtimeConnections: z.array(realtimeConnectionSchema).optional(),
 
 
     corsOrigins: z.string().optional(),

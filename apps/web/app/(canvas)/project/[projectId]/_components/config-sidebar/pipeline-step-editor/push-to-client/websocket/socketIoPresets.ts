@@ -308,6 +308,7 @@ export function formatSocketIoPreview(
   const rooms = (cfg.rooms || []).map((r) => r.trim()).filter((r) => r.length > 0);
   const bulkRoomsSource = cfg.roomsSource?.trim();
   const exceptRooms = (cfg.exceptRooms || []).map((r) => r.trim()).filter((r) => r.length > 0);
+  const bulkExceptRoomsSource = cfg.exceptRoomsSource?.trim();
 
   let target = scope === "client" ? "socket" : scope;
   if (scope === "io" && cfg.namespace && cfg.namespace.trim() && cfg.namespace.trim() !== "/") {
@@ -336,8 +337,12 @@ export function formatSocketIoPreview(
     }
   }
   if (meta.supportsExcept) {
-    for (const ex of exceptRooms) {
-      target += `.except(${JSON.stringify(ex)})`;
+    if (bulkExceptRoomsSource) {
+      target += `.except(...${bulkExceptRoomsSource})`;
+    } else {
+      for (const ex of exceptRooms) {
+        target += `.except(${JSON.stringify(ex)})`;
+      }
     }
   }
 

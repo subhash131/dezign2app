@@ -69,6 +69,7 @@ export type BackendEdge = {
     endpointId?: string;
     // --- Service Call Connection Fields ---
     isServiceCall?: boolean;
+    isPushToClient?: boolean;
     targetServiceId?: string;
     targetEndpointId?: string;
     sourceEndpointId?: string;

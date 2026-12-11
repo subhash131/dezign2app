@@ -348,4 +348,123 @@ describe("compilePushToClientStep", () => {
     expect(code).toContain("for (const _wsEv of (Array.isArray(_wsEvents) ? _wsEvents : []))");
     expect(code).toContain("rooms: Array.isArray(payload.roomIds) ? payload.roomIds : []");
   });
+
+  it("renders WebSocket delivery when eventNames, rooms, and exceptRooms contain string[] accessors", () => {
+    const step: PipelineStep = {
+      id: "step-push-mixed-arrays",
+      name: "wsMixedArrays",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.created", "body.events"],
+        rooms: ["global", "body.roomIds"],
+        exceptRooms: ["body.mutedRooms"],
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain('wsBroadcast("order.created", payload, "global"');
+    expect(code).toContain("const _wsEvents_1 = payload.events;");
+    expect(code).toContain("rooms: [\"global\", ...(Array.isArray(payload.roomIds) ? payload.roomIds : payload.roomIds != null ? [String(payload.roomIds)] : [])]");
+    expect(code).toContain("exceptRooms: [...(Array.isArray(payload.mutedRooms) ? payload.mutedRooms : payload.mutedRooms != null ? [String(payload.mutedRooms)] : [])]");
+  });
+
+  it("renders API_PUSH webhook delivery targeting a canvas server node and endpoint", () => {
+    const step: PipelineStep = {
+      id: "step-push-server-webhook",
+      name: "pushToBillingServer",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "API_PUSH",
+      clientDeliveryTargetType: "server",
+      clientDeliveryTargetServerId: "svc-billing",
+      clientDeliveryTargetEndpointId: "ep-webhook",
+      clientDeliveryWebhookMethod: "POST",
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+      allNodes: [
+        {
+          id: "svc-billing",
+          type: "service",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Billing Service",
+            port: "4002",
+            endpoints: [
+              {
+                id: "ep-webhook",
+                name: "Order Webhook",
+                type: "POST",
+                path: "/webhooks/orders",
+              },
+            ],
+          },
+        } as any,
+      ],
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain("// --- Push to Client via Outbound Webhook (Target Server: Billing Service) ---");
+    expect(code).toContain('await fetch("http://localhost:4002/webhooks/orders", {');
+    expect(code).toContain('method: "POST",');
+  });
+
+  it("renders SSE delivery with server target comment when targeting a worker server", () => {
+    const step: PipelineStep = {
+      id: "step-push-worker-sse",
+      name: "pushToWorker",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "SSE",
+      clientDeliveryTargetType: "server",
+      clientDeliveryTargetServerId: "worker-indexer",
+      clientDeliveryEventName: "index.requested",
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+      allNodes: [
+        {
+          id: "worker-indexer",
+          type: "worker",
+          position: { x: 0, y: 0 },
+          data: { label: "Search Indexer Worker" },
+        } as any,
+      ],
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain("// --- Push to Client via Server-Sent Events (SSE) (Target Server: Search Indexer Worker) ---");
+    expect(code).toContain('sseBroadcast("index.requested", payload);');
+  });
 });

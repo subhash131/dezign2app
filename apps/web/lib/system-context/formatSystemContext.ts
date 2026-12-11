@@ -613,15 +613,30 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
                   ? `, streaming: ${step.langGraphStreamingProtocol || "sse"} (modes: ${step.langGraphStreamModes?.join(", ") || "messages"}, subgraphs: ${step.langGraphStreamSubgraphs !== false ? "on" : "off"}, output: ${step.langGraphOutputMode || "full_state"})`
                   : "";
                 lines.push(`      ${stepIdx}. \`langgraph_invoke\`: Invokes "${targetName}"${targetIdStr} (${threadSrc}, stateMapping: ${mapping}${streamInfo})`);
-              } else if (step.type === "push_to_client" || (step as any).pageRefNodeId || (step as any).targetPageId) {
-                const targetPage = (step as any).pageRefNodeId
+              } else if (
+                step.type === "push_to_client" ||
+                (step as any).pageRefNodeId ||
+                (step as any).targetPageId
+              ) {
+                const targetClient = step.clientDeliveryTargetServerId
+                  ? lookup.getLabel(step.clientDeliveryTargetServerId)
+                  : step.clientDeliveryTargetPageId
+                  ? lookup.getLabel(step.clientDeliveryTargetPageId)
+                  : step.clientDeliveryPageRefNodeId
+                  ? lookup.getLabel(step.clientDeliveryPageRefNodeId)
+                  : (step as any).pageRefNodeId
                   ? lookup.getLabel((step as any).pageRefNodeId)
                   : (step as any).targetPageId
                   ? lookup.getLabel((step as any).targetPageId)
-                  : "Client Page";
-                const proto = ((step as any).pushProtocol || "SSE").toUpperCase();
-                const evt = (step as any).eventName || "message";
-                lines.push(`      ${stepIdx}. \`push_to_client\`: Delivers to "${targetPage}" (Protocol: \`${proto}\`, Event: \`${evt}\`)`);
+                  : step.clientDeliveryWebhookUrl || "Client Target";
+                const proto = String(
+                  step.clientDeliveryProtocol || (step as any).pushProtocol || "SSE",
+                ).toUpperCase();
+                const evt =
+                  step.clientDeliveryEventName || (step as any).eventName || "message";
+                lines.push(
+                  `      ${stepIdx}. \`push_to_client\`: Delivers to "${targetClient}" (Protocol: \`${proto}\`, Event: \`${evt}\`)`,
+                );
               } else if (step.type === "db_operation") {
                 const tblName = step.tableNodeId ? lookup.getLabel(step.tableNodeId) : "Database Table";
                 const opName = step.functionRef?.name || step.operationId || step.name;

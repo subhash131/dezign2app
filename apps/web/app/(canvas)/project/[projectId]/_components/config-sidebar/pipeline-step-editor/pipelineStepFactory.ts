@@ -3,7 +3,11 @@ import {
   BackendNode,
   AnyMessagingResource,
 } from "@workspace/canvas/types";
-import { buildEmailTemplateSendStep, getPaymentsActionDefinition } from "@workspace/canvas";
+import {
+  buildEmailTemplateSendStep,
+  getPaymentsActionDefinition,
+  resolveServerTargets,
+} from "@workspace/canvas";
 import {
   StepType,
   PipelineStepDraft,
@@ -15,6 +19,7 @@ import {
   ensureEmailTemplateConnection,
   ensurePaymentsConnection,
   ensurePageRefConnection,
+  ensureServerPushConnection,
   ensureStorageOperationRefConnection,
   ensureLangGraphConnection,
   ensureTransformerConnection,
@@ -643,26 +648,30 @@ export function createDefaultStepDraft({
   } else if (type === "push_to_client") {
     const allWebPageNodes = allNodes.filter((n) => n.type === "webPage");
     const firstPage = allWebPageNodes[0];
-    const connectionResult = ensurePageRefConnection({
-      targetPageId: firstPage?.id,
-      serviceNodeId,
-      endpointId: endpoint?.id,
-      consumedEventId: consumedEvent?.id,
-      stepId: id,
-    });
+    const serverTargets = resolveServerTargets(allNodes, serviceNodeId);
+    const firstServer = serverTargets[0];
 
     const varName = `pushToClient${stepNumber}`;
-    initialFields = {
-      name: varName,
-      outputVariable: varName,
-      clientDeliveryProtocol: "SSE",
-      clientDeliveryTargetPageId: connectionResult?.targetPageId || firstPage?.id,
-      clientDeliveryPageRefNodeId: connectionResult?.pageRefNodeId,
-      clientDeliveryTargetWebAppId: firstPage?.data?.appSlug || undefined,
-      inputBindings: [],
-    };
-
     if (firstPage) {
+      const connectionResult = ensurePageRefConnection({
+        targetPageId: firstPage.id,
+        serviceNodeId,
+        endpointId: endpoint?.id,
+        consumedEventId: consumedEvent?.id,
+        stepId: id,
+      });
+
+      initialFields = {
+        name: varName,
+        outputVariable: varName,
+        clientDeliveryProtocol: "SSE",
+        clientDeliveryTargetType: "web_app",
+        clientDeliveryTargetPageId: connectionResult?.targetPageId || firstPage.id,
+        clientDeliveryPageRefNodeId: connectionResult?.pageRefNodeId,
+        clientDeliveryTargetWebAppId: firstPage.data?.appSlug || undefined,
+        inputBindings: [],
+      };
+
       const store = useBackendCanvasStore.getState();
       const sourceItemName = endpoint
         ? endpoint.name || "Endpoint"
@@ -689,6 +698,30 @@ export function createDefaultStepDraft({
         sourceItemId,
         sourceItemType,
       );
+    } else if (firstServer) {
+      ensureServerPushConnection({
+        targetServerId: firstServer.id,
+        serviceNodeId,
+        endpointId: endpoint?.id,
+        consumedEventId: consumedEvent?.id,
+        stepId: id,
+      });
+
+      initialFields = {
+        name: varName,
+        outputVariable: varName,
+        clientDeliveryProtocol: "SSE",
+        clientDeliveryTargetType: "server",
+        clientDeliveryTargetServerId: firstServer.id,
+        inputBindings: [],
+      };
+    } else {
+      initialFields = {
+        name: varName,
+        outputVariable: varName,
+        clientDeliveryProtocol: "SSE",
+        inputBindings: [],
+      };
     }
   }
 

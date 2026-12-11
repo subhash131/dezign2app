@@ -9,6 +9,7 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 function cleanPipelineSteps<T extends PipelineStep>(
   steps: T[],
   connId: string,
+  nodeId: string,
   onClean?: () => void,
 ): { cleaned: T[]; changed: boolean } {
   let changed = false;
@@ -20,10 +21,26 @@ function cleanPipelineSteps<T extends PipelineStep>(
         onClean?.();
         updatedStep = {
           ...updatedStep,
+          clientDeliveryTargetType: undefined,
           clientDeliveryTargetPageId: undefined,
           clientDeliveryPageRefNodeId: undefined,
           clientDeliveryTargetWebAppId: undefined,
+          clientDeliveryTargetServerId: undefined,
+          clientDeliveryTargetEndpointId: undefined,
         };
+      } else if (connId.startsWith(`${s.id}::`) && Array.isArray(s.clientDeliveryTargetMappings)) {
+        const mappingId = connId.slice(`${s.id}::`.length);
+        const filteredMappings = s.clientDeliveryTargetMappings.filter(
+          (m) => m.id !== mappingId || (m.targetPageId !== nodeId && m.targetServerId !== nodeId),
+        );
+        if (filteredMappings.length !== s.clientDeliveryTargetMappings.length) {
+          changed = true;
+          onClean?.();
+          updatedStep = {
+            ...updatedStep,
+            clientDeliveryTargetMappings: filteredMappings.length > 0 ? filteredMappings : undefined,
+          };
+        }
       }
       if (updatedStep.thenSteps) updatedStep.thenSteps = traverse(updatedStep.thenSteps as T[]);
       if (updatedStep.elseSteps) updatedStep.elseSteps = traverse(updatedStep.elseSteps as T[]);
@@ -64,7 +81,7 @@ export function deleteRealtimeConnection({
   // 2. If it's a derived connection from an event's push_to_client or langgraph_invoke step
   events.forEach((ev) => {
     if (ev.pipelineSteps) {
-      const { cleaned, changed } = cleanPipelineSteps(ev.pipelineSteps, connId);
+      const { cleaned, changed } = cleanPipelineSteps(ev.pipelineSteps, connId, nodeId);
       if (changed) {
         updateEvent(ev.id, { pipelineSteps: cleaned });
       }
@@ -74,7 +91,7 @@ export function deleteRealtimeConnection({
   // 3. If it's a derived connection from an endpoint's push_to_client or langgraph_invoke step
   endpoints.forEach((ep) => {
     if (ep.pipelineSteps) {
-      const { cleaned, changed } = cleanPipelineSteps(ep.pipelineSteps, connId);
+      const { cleaned, changed } = cleanPipelineSteps(ep.pipelineSteps, connId, nodeId);
       if (changed) {
         updateEndpoint(ep.id, { pipelineSteps: cleaned });
       }
@@ -91,7 +108,7 @@ export function deleteRealtimeConnection({
       if (Array.isArray(nextEndpoints)) {
         nextEndpoints = nextEndpoints.map((ep: Endpoint): Endpoint => {
           if (!ep.pipelineSteps) return ep;
-          const { cleaned, changed: epChanged } = cleanPipelineSteps(ep.pipelineSteps, connId, () => {
+          const { cleaned, changed: epChanged } = cleanPipelineSteps(ep.pipelineSteps, connId, nodeId, () => {
             serviceChanged = true;
           });
           return epChanged ? { ...ep, pipelineSteps: cleaned } : ep;
@@ -101,7 +118,7 @@ export function deleteRealtimeConnection({
       if (Array.isArray(nextEvents)) {
         nextEvents = nextEvents.map((ev: ConsumedEventItem): ConsumedEventItem => {
           if (!ev.pipelineSteps) return ev;
-          const { cleaned, changed: evChanged } = cleanPipelineSteps(ev.pipelineSteps, connId, () => {
+          const { cleaned, changed: evChanged } = cleanPipelineSteps(ev.pipelineSteps, connId, nodeId, () => {
             serviceChanged = true;
           });
           return evChanged ? { ...ev, pipelineSteps: cleaned } : ev;
@@ -134,7 +151,8 @@ export function deleteRealtimeConnection({
           e.targetHandle === `rtc-out-${connId}` ||
           e.targetHandle === `rtc-right-in-${connId}` ||
           e.targetHandle === `event-in-${connId}` ||
-          e.targetHandle?.endsWith(`-${connId}`))),
+          e.targetHandle?.endsWith(`-${connId}`) ||
+          e.data?.isPushToClient === true)),
   );
   rtcEdges.forEach((e) => deleteEdge(e.id));
 }

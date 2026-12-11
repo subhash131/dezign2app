@@ -31,6 +31,7 @@ import {
 } from "@workspace/canvas";
 import { NodeEnvVarsSection } from "../ai-security/ExternalEnvVarsDrawer";
 import { createDefaultHealthEndpoint } from "@/lib/utils/healthCheckEndpoint";
+import { RealtimeConnectionList } from "../gateway/web-page/RealtimeConnectionList";
 
 
 
@@ -334,6 +335,15 @@ export const ServiceNode = React.memo(({ id, data, selected }: NodeProps<Backend
         onUpdate={(eventId, name) => updateEvent(eventId, { name })}
         onDelete={(eventId) => deleteEvent(eventId)}
         onUpdateItem={(eventId, changes) => updateEvent(eventId, changes)}
+      />
+
+      {/* WebSocket & Real-Time Connections Section */}
+      <RealtimeConnectionList
+        nodeId={id}
+        nodeType="service"
+        connections={data.realtimeConnections}
+        updateNode={updateNode}
+        data={data}
       />
 
       {/* Environment Variables (.env) Section */}

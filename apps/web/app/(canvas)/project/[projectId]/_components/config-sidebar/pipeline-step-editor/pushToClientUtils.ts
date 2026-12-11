@@ -132,7 +132,7 @@ function buildDerivedConnection(
 }
 
 /**
- * Syncs all derived RealtimeConnections for a `push_to_client` step across target WebPage nodes.
+ * Syncs all derived RealtimeConnections for a `push_to_client` step across target WebPage and Service nodes.
  * Supports both single-target steps and per-event/per-room `clientDeliveryTargetMappings`.
  */
 export function syncDerivedConnectionsForStep(
@@ -145,35 +145,40 @@ export function syncDerivedConnectionsForStep(
 ) {
   const isApiPush = step.clientDeliveryProtocol === "API_PUSH";
   const mappings = step.clientDeliveryTargetMappings ?? [];
-  const desiredByPageId = new Map<
+  const desiredByTargetId = new Map<
     string,
     Array<{ connId: string; eventName?: string; room?: string; transformerId?: string }>
   >();
 
-  if (!isApiPush) {
-    if (mappings.length > 0) {
-      for (const m of mappings) {
-        const pageId = m.targetPageId || step.clientDeliveryTargetPageId;
-        if (!pageId) continue;
-        const list = desiredByPageId.get(pageId) ?? [];
-        list.push({
-          connId: `${step.id}::${m.id}`,
-          eventName: m.eventName,
-          room: m.room,
-          transformerId: m.transformerId,
-        });
-        desiredByPageId.set(pageId, list);
-      }
-    } else if (step.clientDeliveryTargetPageId) {
-      desiredByPageId.set(step.clientDeliveryTargetPageId, [{ connId: step.id }]);
+  if (mappings.length > 0) {
+    for (const m of mappings) {
+      const targetId =
+        m.targetServerId ||
+        m.targetPageId ||
+        step.clientDeliveryTargetServerId ||
+        step.clientDeliveryTargetPageId;
+      if (!targetId) continue;
+      const list = desiredByTargetId.get(targetId) ?? [];
+      list.push({
+        connId: `${step.id}::${m.id}`,
+        eventName: m.eventName,
+        room: m.room,
+        transformerId: m.transformerId,
+      });
+      desiredByTargetId.set(targetId, list);
+    }
+  } else {
+    const singleTargetId = step.clientDeliveryTargetServerId || (!isApiPush ? step.clientDeliveryTargetPageId : undefined);
+    if (singleTargetId) {
+      desiredByTargetId.set(singleTargetId, [{ connId: step.id }]);
     }
   }
 
   for (const node of store.nodes) {
-    if (node.type !== "webPage") continue;
+    if (node.type !== "webPage" && node.type !== "service") continue;
     const existing = node.data?.realtimeConnections ?? [];
     const hasExistingDerived = existing.some((c) => isDerivedStepConnection(c.id, step.id));
-    const desiredSpecs = desiredByPageId.get(node.id) ?? [];
+    const desiredSpecs = desiredByTargetId.get(node.id) ?? [];
 
     if (!hasExistingDerived && desiredSpecs.length === 0) continue;
 

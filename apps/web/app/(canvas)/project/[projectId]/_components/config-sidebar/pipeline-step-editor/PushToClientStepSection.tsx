@@ -23,7 +23,12 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { ensureWsPackageInService } from "@/lib/stores/backendCanvas/packageTypesSync";
 import { parseSchemaJson } from "@/lib/compiler/utils";
 import { PipelineStepDraft, AvailableSource, ExpectedArg } from "./types";
-import { ensurePageRefConnection } from "./utils";
+import {
+  ensurePageRefConnection,
+  cleanupPageRefConnection,
+  ensureServerPushConnection,
+  cleanupServerPushConnection,
+} from "./utils";
 import { syncDerivedConnectionsForStep } from "./pushToClientUtils";
 import { PushToClientPayloadMapping } from "./PushToClientPayloadMapping";
 import {
@@ -118,6 +123,11 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
     const targetPageChanged =
       patch.clientDeliveryTargetPageId !== undefined &&
       patch.clientDeliveryTargetPageId !== step.clientDeliveryTargetPageId;
+    const targetServerChanged =
+      (patch.clientDeliveryTargetServerId !== undefined &&
+        patch.clientDeliveryTargetServerId !== step.clientDeliveryTargetServerId) ||
+      (patch.clientDeliveryTargetEndpointId !== undefined &&
+        patch.clientDeliveryTargetEndpointId !== step.clientDeliveryTargetEndpointId);
     const protocolChanged =
       patch.clientDeliveryProtocol !== undefined &&
       patch.clientDeliveryProtocol !== step.clientDeliveryProtocol;
@@ -138,18 +148,58 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
       patch.clientDeliveryTargetMappings !== undefined;
 
     const effectiveProtocol = updated.clientDeliveryProtocol || "SSE";
-    const tgtId = patch.clientDeliveryTargetPageId ?? step.clientDeliveryTargetPageId;
+    const tgtId = updated.clientDeliveryTargetPageId;
+    const tgtServerId = updated.clientDeliveryTargetServerId;
     const hasMappings =
       (updated.clientDeliveryTargetMappings?.length ?? 0) > 0 ||
       (step.clientDeliveryTargetMappings?.length ?? 0) > 0;
 
-    if (effectiveProtocol === "API_PUSH" && protocolChanged) {
+    if (
+      step.clientDeliveryPageRefNodeId &&
+      !updated.clientDeliveryPageRefNodeId &&
+      serviceNodeId
+    ) {
+      cleanupPageRefConnection({
+        pageRefNodeId: step.clientDeliveryPageRefNodeId,
+        serviceNodeId,
+        endpointId: endpoint?.id,
+        consumedEventId: consumedEvent?.id,
+        remainingSteps: [],
+      });
+    }
+
+    if (
+      step.clientDeliveryTargetServerId &&
+      step.clientDeliveryTargetServerId !== tgtServerId &&
+      serviceNodeId
+    ) {
+      cleanupServerPushConnection({
+        targetServerId: step.clientDeliveryTargetServerId,
+        serviceNodeId,
+        endpointId: endpoint?.id,
+        consumedEventId: consumedEvent?.id,
+        remainingSteps: [],
+      });
+    }
+
+    if (tgtServerId && serviceNodeId && (targetServerChanged || protocolChanged)) {
+      ensureServerPushConnection({
+        targetServerId: tgtServerId,
+        targetEndpointId: updated.clientDeliveryTargetEndpointId,
+        serviceNodeId,
+        endpointId: endpoint?.id,
+        consumedEventId: consumedEvent?.id,
+        stepId: updated.id,
+      });
+    }
+
+    if (effectiveProtocol === "API_PUSH" && (protocolChanged || targetServerChanged)) {
       const store = useBackendCanvasStore.getState();
       syncDerivedConnectionsForStep(store, updated, serviceNodeId);
     } else if (
       effectiveProtocol !== "API_PUSH" &&
-      (tgtId || hasMappings) &&
-      (targetPageChanged || protocolChanged || capabilitiesChanged)
+      (tgtId || tgtServerId || step.clientDeliveryTargetPageId || hasMappings) &&
+      (targetPageChanged || targetServerChanged || protocolChanged || capabilitiesChanged)
     ) {
       const store = useBackendCanvasStore.getState();
       const sourceItemName = endpoint
@@ -169,7 +219,7 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
         sourceItemType,
       );
 
-      if (tgtId && serviceNodeId && (targetPageChanged || protocolChanged)) {
+      if (tgtId && !tgtServerId && serviceNodeId && (targetPageChanged || protocolChanged)) {
         const conn = ensurePageRefConnection({
           targetPageId: tgtId,
           pageRefNodeId: updated.clientDeliveryPageRefNodeId || step.clientDeliveryPageRefNodeId,
@@ -304,6 +354,8 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
       {protocol === "WEBSOCKET" && (
         <PushToClientWebSocketSection
           step={step}
+          nodes={nodes}
+          edges={edges}
           availableSources={availableSources}
           serviceNodeId={serviceNodeId}
           onUpdate={update}
@@ -320,7 +372,12 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
       )}
 
       {protocol === "API_PUSH" && (
-        <PushToClientApiPushSection step={step} onUpdate={update} />
+        <PushToClientApiPushSection
+          step={step}
+          nodes={nodes}
+          serviceNodeId={serviceNodeId}
+          onUpdate={update}
+        />
       )}
 
       {/* Per-Event & Room Client Mappings */}
@@ -329,6 +386,7 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
           step={step}
           nodes={nodes}
           edges={edges}
+          serviceNodeId={serviceNodeId}
           onUpdate={update}
         />
       )}

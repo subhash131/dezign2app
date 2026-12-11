@@ -165,6 +165,8 @@ export interface ClientDeliveryTargetMapping {
   targetWebAppId?: string;
   targetPageId?: string;
   pageRefNodeId?: string;
+  targetServerId?: string;
+  targetEndpointId?: string;
   transformerId?: string;
 }
 
@@ -175,6 +177,8 @@ export const clientDeliveryTargetMappingSchema = z.object({
   targetWebAppId: z.string().optional(),
   targetPageId: z.string().optional(),
   pageRefNodeId: z.string().optional(),
+  targetServerId: z.string().optional(),
+  targetEndpointId: z.string().optional(),
   transformerId: z.string().optional(),
 });
 
@@ -467,14 +471,20 @@ export interface PipelineStep {
   loopBody?: PipelineStep[];
 
   // ─── push_to_client step ───
-  /** Delivery protocol used to push data to the connected web-page client */
+  /** Delivery protocol used to push data to the connected client (web app or server) */
   clientDeliveryProtocol?: "SSE" | "WEBSOCKET" | "WEBRTC" | "API_PUSH";
+  /** Target kind: frontend web application or backend/external server */
+  clientDeliveryTargetType?: "web_app" | "server";
   /** Optional ID of the WebAppNode containing the target page */
   clientDeliveryTargetWebAppId?: string;
   /** ID of the WebPageNode this step targets (stored as a reference, no graph edge drawn) */
   clientDeliveryTargetPageId?: string;
   /** Optional ID of the PageRefNode connected to this step on the canvas */
   clientDeliveryPageRefNodeId?: string;
+  /** Optional ID of the target Server node (service, serverless, worker, external, webhook) */
+  clientDeliveryTargetServerId?: string;
+  /** Optional ID of the target endpoint / task / event on the target Server node */
+  clientDeliveryTargetEndpointId?: string;
   /** SSE event name or WebSocket message type (e.g. "order.updated") */
   clientDeliveryEventName?: string;
   /** WebSocket / WebRTC broadcast room / channel key */
@@ -701,6 +711,8 @@ export const socketIoStepConfigSchema = z.object({
   roomsSource: z.string().optional(),
   /** Excluded rooms via `.except(room)` */
   exceptRooms: z.array(z.string()).optional(),
+  /** Bulk array source for excluded rooms (e.g. `body.excludedRooms` or `step1.exceptRooms`) */
+  exceptRoomsSource: z.string().optional(),
   /** Multi-server: restrict to current node via `io.local.emit()` */
   localOnly: z.boolean().optional(),
   /** Delivery flag: `.volatile` (may drop if client isn't ready) */
@@ -867,9 +879,12 @@ export const pipelineStepSchema: z.ZodType<PipelineStep> = z.lazy(() =>
 
     // push_to_client fields
     clientDeliveryProtocol: z.enum(["SSE", "WEBSOCKET", "WEBRTC", "API_PUSH"]).optional(),
+    clientDeliveryTargetType: z.enum(["web_app", "server"]).optional(),
     clientDeliveryTargetWebAppId: z.string().optional(),
     clientDeliveryTargetPageId: z.string().optional(),
     clientDeliveryPageRefNodeId: z.string().optional(),
+    clientDeliveryTargetServerId: z.string().optional(),
+    clientDeliveryTargetEndpointId: z.string().optional(),
     clientDeliveryEventName: z.string().optional(),
     clientDeliveryRoom: z.string().optional(),
     clientDeliveryMediaMode: z.enum(["data", "audio", "video", "audio-video"]).optional(),

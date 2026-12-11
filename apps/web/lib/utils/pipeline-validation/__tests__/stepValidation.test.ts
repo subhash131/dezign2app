@@ -153,6 +153,43 @@ describe("pipeline-validation: isStepInputUnconfigured for push_to_client", () =
 
     expect(isStepInputUnconfigured(step, [])).toBe(true);
   });
+
+  it("returns false (configured) when targeting a server node via SSE or API_PUSH", () => {
+    const sseToServer: PipelineStepDraft = {
+      id: "step-push-srv-1",
+      name: "pushToWorker",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "SSE",
+      clientDeliveryTargetType: "server",
+      clientDeliveryTargetServerId: "worker-1",
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const webhookToServer: PipelineStepDraft = {
+      id: "step-push-srv-2",
+      name: "pushWebhookToService",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "API_PUSH",
+      clientDeliveryTargetType: "server",
+      clientDeliveryTargetServerId: "service-2",
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    expect(isStepInputUnconfigured(sseToServer, [])).toBe(false);
+    expect(isStepInputUnconfigured(webhookToServer, [])).toBe(false);
+  });
 });
 
 describe("pipeline-validation: isStepInputUnconfigured for db_operation", () => {

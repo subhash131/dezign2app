@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Check, Code2, Copy, Info, Plus, Radio, ShieldBan, Trash2 } from "lucide-react";
+import { Check, Code2, Copy, Info, Plus, Radio, ShieldBan } from "lucide-react";
+import { resolveServerTargets } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import { Button } from "@workspace/ui/components/button";
 import { Label } from "@workspace/ui/components/label";
@@ -19,6 +20,9 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import {
+  BackendEdge,
+  BackendNode,
+  ClientDeliveryTargetMapping,
   SocketIoAction,
   SocketIoScope,
   SocketIoStepConfig,
@@ -26,7 +30,9 @@ import {
 import { AvailableSource, PipelineStepDraft, StepBinding } from "../types";
 import { LocalInput } from "../../../backend-nodes/graph-nodes/common/LocalInput";
 import { stepSourceToAccessor } from "../langgraph-invoke/utils";
-import { sanitizeEventName } from "../pushToClientUtils";
+import { ensureLayoutNodeForTarget, resolvePageRefTargets } from "../reference-connections/pageRefLayoutUtils";
+import { StepCombobox } from "../StepCombobox";
+import { buildTargetClientComboboxOptions } from "./targetComboboxOptions";
 import { ProtocolBindingRow, accessorOrInlineToStepSource } from "./ProtocolBindingField";
 import {
   DEFAULT_SOCKET_IO_CONFIG,
@@ -41,6 +47,8 @@ import {
 
 export interface PushToClientWebSocketSectionProps {
   step: PipelineStepDraft;
+  nodes?: BackendNode[];
+  edges?: BackendEdge[];
   availableSources: AvailableSource[];
   serviceNodeId?: string;
   onUpdate: (patch: Partial<PipelineStepDraft>) => void;
@@ -51,11 +59,12 @@ export interface PushToClientWebSocketSectionProps {
  */
 export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSectionProps> = ({
   step,
+  nodes = [],
+  edges = [],
   availableSources,
   serviceNodeId,
   onUpdate,
 }) => {
-  const [exceptRoomInput, setExceptRoomInput] = useState("");
   const [copiedPreview, setCopiedPreview] = useState(false);
 
   const config: SocketIoStepConfig = useMemo(
@@ -66,28 +75,53 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     [step.clientDeliverySocketIo],
   );
 
-  const [eventsMode, setEventsMode] = useState<"list" | "bulk">(() =>
-    config.eventNamesSource !== undefined ? "bulk" : "list",
-  );
-  const [roomsMode, setRoomsMode] = useState<"list" | "bulk">(() =>
-    config.roomsSource !== undefined ? "bulk" : "list",
-  );
-
-  const effectiveEventsMode = config.eventNamesSource !== undefined ? "bulk" : eventsMode;
-  const effectiveRoomsMode = config.roomsSource !== undefined ? "bulk" : roomsMode;
-
   const actionMeta = useMemo(() => getActionMeta(config.action), [config.action]);
+
+  const { pages: targetPages, layouts: targetLayouts } = useMemo(
+    () => resolvePageRefTargets(nodes, edges),
+    [nodes, edges],
+  );
+  const serverTargets = useMemo(
+    () => resolveServerTargets(nodes, serviceNodeId),
+    [nodes, serviceNodeId],
+  );
+  const rowTargetOptions = useMemo(
+    () =>
+      buildTargetClientComboboxOptions({
+        pages: targetPages,
+        layouts: targetLayouts,
+        servers: serverTargets,
+        includeDefaultOption: true,
+      }),
+    [targetPages, targetLayouts, serverTargets],
+  );
+  const hasTargetOptions =
+    targetPages.length > 0 || targetLayouts.length > 0 || serverTargets.length > 0;
+  const mappings = step.clientDeliveryTargetMappings ?? [];
 
   const eventsList: string[] = useMemo(() => {
     if (config.eventNames !== undefined) return config.eventNames;
+    if (config.eventNamesSource?.trim()) return [config.eventNamesSource.trim()];
     if (config.eventName) return [config.eventName];
     return [];
-  }, [config.eventNames, config.eventName]);
+  }, [config.eventNames, config.eventNamesSource, config.eventName]);
 
-  const roomsList: string[] = useMemo(() => config.rooms ?? [], [config.rooms]);
-  const exceptRooms = config.exceptRooms || [];
+  const roomsList: string[] = useMemo(() => {
+    if (config.rooms !== undefined) return config.rooms;
+    if (config.roomsSource?.trim()) return [config.roomsSource.trim()];
+    return [];
+  }, [config.rooms, config.roomsSource]);
 
-  const updateSocketIo = (patch: Partial<SocketIoStepConfig>) => {
+  const exceptRooms: string[] = useMemo(() => {
+    if (config.exceptRooms !== undefined) return config.exceptRooms;
+    if (config.exceptRoomsSource?.trim()) return [config.exceptRoomsSource.trim()];
+    return [];
+  }, [config.exceptRooms, config.exceptRoomsSource]);
+
+  const updateSocketIo = (
+    patch: Partial<SocketIoStepConfig>,
+    nextMappings?: ClientDeliveryTargetMapping[],
+  ) => {
     const next: SocketIoStepConfig = { ...config, ...patch };
     const nonEmptyEvents = (
       next.eventNames !== undefined
@@ -109,20 +143,115 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
       clientDeliverySocketIo: cleaned,
       clientDeliveryEventName: nonEmptyEvents[0],
       clientDeliveryRoom: nonEmptyRooms[0],
+      ...(nextMappings !== undefined
+        ? { clientDeliveryTargetMappings: nextMappings.length > 0 ? nextMappings : undefined }
+        : {}),
     });
   };
 
-  const bindingToValue = (updated: StepBinding, sanitizeInlineEvent: boolean): string => {
+  const bindingToValue = (updated: StepBinding): string => {
     if (updated.source.kind === "inline") {
-      const raw = String(updated.source.value ?? "");
-      if (!sanitizeInlineEvent) return raw;
-      return !raw ? "" : raw.includes("${") ? raw : sanitizeEventName(raw);
+      return String(updated.source.value ?? "");
     }
     return stepSourceToAccessor(updated.source, availableSources) || "";
   };
 
+  const findRowTargetValue = (kind: "event" | "room", value: string): string | undefined => {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    const match = mappings.find((m) =>
+      kind === "event"
+        ? (m.eventName || "").trim() === trimmed && !(m.room || "").trim()
+        : (m.room || "").trim() === trimmed && !(m.eventName || "").trim(),
+    );
+    if (!match) return undefined;
+    if (match.targetServerId) return `server:${match.targetServerId}`;
+    return match.targetPageId;
+  };
+
+  const updateRowTargetPageId = (kind: "event" | "room", value: string, nextVal: string) => {
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    const idx = mappings.findIndex((m) =>
+      kind === "event"
+        ? (m.eventName || "").trim() === trimmed && !(m.room || "").trim()
+        : (m.room || "").trim() === trimmed && !(m.eventName || "").trim(),
+    );
+
+    if (nextVal === "__default__") {
+      if (idx === -1) return;
+      const existing = mappings[idx];
+      const next = existing?.transformerId
+        ? mappings.map((m, i) =>
+            i === idx
+              ? { ...m, targetPageId: undefined, targetServerId: undefined, targetEndpointId: undefined }
+              : m,
+          )
+        : mappings.filter((_, i) => i !== idx);
+      onUpdate({ clientDeliveryTargetMappings: next.length > 0 ? next : undefined });
+      return;
+    }
+
+    const isServer = nextVal.startsWith("server:");
+    const resolvedServerId = isServer ? nextVal.slice("server:".length) : undefined;
+    const resolvedPageId = isServer ? undefined : ensureLayoutNodeForTarget(nextVal, nodes, edges);
+    if (idx >= 0) {
+      const next = mappings.map((m, i) =>
+        i === idx
+          ? {
+              ...m,
+              targetPageId: resolvedPageId,
+              targetServerId: resolvedServerId,
+              ...(isServer ? { pageRefNodeId: undefined } : { targetEndpointId: undefined }),
+            }
+          : m,
+      );
+      onUpdate({ clientDeliveryTargetMappings: next });
+    } else {
+      const created: ClientDeliveryTargetMapping = {
+        id: `map-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        ...(kind === "event" ? { eventName: trimmed } : { room: trimmed }),
+        ...(isServer ? { targetServerId: resolvedServerId } : { targetPageId: resolvedPageId }),
+      };
+      onUpdate({ clientDeliveryTargetMappings: [...mappings, created] });
+    }
+  };
+
+  const renameRowMapping = (
+    kind: "event" | "room",
+    prevVal: string,
+    nextVal: string,
+  ): ClientDeliveryTargetMapping[] | undefined => {
+    const prevTrim = prevVal.trim();
+    const nextTrim = nextVal.trim();
+    if (!prevTrim || prevTrim === nextTrim) return undefined;
+    let changed = false;
+    const updated = mappings.map((m) => {
+      if (kind === "event" && (m.eventName || "").trim() === prevTrim && !(m.room || "").trim()) {
+        changed = true;
+        return { ...m, eventName: nextTrim || undefined };
+      }
+      if (kind === "room" && (m.room || "").trim() === prevTrim && !(m.eventName || "").trim()) {
+        changed = true;
+        return { ...m, room: nextTrim || undefined };
+      }
+      return m;
+    });
+    return changed ? updated : undefined;
+  };
+
+  const removeRowMapping = (kind: "event" | "room", val: string): ClientDeliveryTargetMapping[] | undefined => {
+    const trimmed = val.trim();
+    if (!trimmed) return undefined;
+    const filtered = mappings.filter((m) =>
+      kind === "event"
+        ? !((m.eventName || "").trim() === trimmed && !(m.room || "").trim())
+        : !((m.room || "").trim() === trimmed && !(m.eventName || "").trim()),
+    );
+    return filtered.length !== mappings.length ? filtered : undefined;
+  };
+
   const handleAddEvent = () => {
-    setEventsMode("list");
     updateSocketIo({
       eventNamesSource: undefined,
       eventNames: [...eventsList, ""],
@@ -130,32 +259,21 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
   };
 
   const handleUpdateEventAt = (idx: number, updated: StepBinding) => {
-    const nextVal = bindingToValue(updated, true);
+    const prevVal = eventsList[idx] ?? "";
+    const nextVal = bindingToValue(updated);
     const nextEvents = eventsList.map((ev, i) => (i === idx ? nextVal : ev));
-    updateSocketIo({ eventNames: nextEvents });
+    const nextMappings = renameRowMapping("event", prevVal, nextVal);
+    updateSocketIo({ eventNamesSource: undefined, eventNames: nextEvents }, nextMappings);
   };
 
   const handleRemoveEventAt = (idx: number) => {
+    const removedVal = eventsList[idx] ?? "";
     const nextEvents = eventsList.filter((_, i) => i !== idx);
-    updateSocketIo({ eventNames: nextEvents });
-  };
-
-  const handleEventsModeChange = (mode: "list" | "bulk") => {
-    setEventsMode(mode);
-    if (mode === "list") {
-      updateSocketIo({ eventNamesSource: undefined });
-    } else {
-      updateSocketIo({ eventNamesSource: config.eventNamesSource ?? "" });
-    }
-  };
-
-  const handleBulkEventsChange = (updated: StepBinding) => {
-    const nextVal = bindingToValue(updated, false);
-    updateSocketIo({ eventNamesSource: nextVal });
+    const nextMappings = removeRowMapping("event", removedVal);
+    updateSocketIo({ eventNamesSource: undefined, eventNames: nextEvents }, nextMappings);
   };
 
   const handleAddRoom = () => {
-    setRoomsMode("list");
     updateSocketIo({
       roomsSource: undefined,
       rooms: [...roomsList, ""],
@@ -163,42 +281,58 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
   };
 
   const handleUpdateRoomAt = (idx: number, updated: StepBinding) => {
-    const nextVal = bindingToValue(updated, false);
+    const prevVal = roomsList[idx] ?? "";
+    const nextVal = bindingToValue(updated);
     const nextRooms = roomsList.map((rm, i) => (i === idx ? nextVal : rm));
-    updateSocketIo({ rooms: nextRooms });
+    const nextMappings = renameRowMapping("room", prevVal, nextVal);
+    updateSocketIo({ roomsSource: undefined, rooms: nextRooms }, nextMappings);
   };
 
   const handleRemoveRoomAt = (idx: number) => {
+    const removedVal = roomsList[idx] ?? "";
     const nextRooms = roomsList.filter((_, i) => i !== idx);
-    updateSocketIo({ rooms: nextRooms });
-  };
-
-  const handleRoomsModeChange = (mode: "list" | "bulk") => {
-    setRoomsMode(mode);
-    if (mode === "list") {
-      updateSocketIo({ roomsSource: undefined });
-    } else {
-      updateSocketIo({ roomsSource: config.roomsSource ?? "" });
-    }
-  };
-
-  const handleBulkRoomsChange = (updated: StepBinding) => {
-    const nextVal = bindingToValue(updated, false);
-    updateSocketIo({ roomsSource: nextVal });
+    const nextMappings = removeRowMapping("room", removedVal);
+    updateSocketIo({ roomsSource: undefined, rooms: nextRooms }, nextMappings);
   };
 
   const handleAddExceptRoom = () => {
-    const trimmed = exceptRoomInput.trim();
-    if (!trimmed) return;
-    if (!exceptRooms.includes(trimmed)) {
-      updateSocketIo({ exceptRooms: [...exceptRooms, trimmed] });
-    }
-    setExceptRoomInput("");
+    updateSocketIo({
+      exceptRoomsSource: undefined,
+      exceptRooms: [...exceptRooms, ""],
+    });
   };
 
-  const handleRemoveExceptRoom = (idx: number) => {
+  const handleUpdateExceptRoomAt = (idx: number, updated: StepBinding) => {
+    const nextVal = bindingToValue(updated);
+    const nextExcept = exceptRooms.map((ex, i) => (i === idx ? nextVal : ex));
+    updateSocketIo({ exceptRoomsSource: undefined, exceptRooms: nextExcept });
+  };
+
+  const handleRemoveExceptRoomAt = (idx: number) => {
     const next = exceptRooms.filter((_, i) => i !== idx);
-    updateSocketIo({ exceptRooms: next.length > 0 ? next : undefined });
+    updateSocketIo({
+      exceptRoomsSource: undefined,
+      exceptRooms: next.length > 0 ? next : undefined,
+    });
+  };
+
+  const renderRowTargetSelect = (kind: "event" | "room", value: string) => {
+    if (!hasTargetOptions || !value.trim()) return null;
+    const selectedTargetId = findRowTargetValue(kind, value);
+    return (
+      <div className="flex items-center justify-between gap-2 pl-2">
+        <span className="text-[9.5px] text-muted-foreground shrink-0">Target Client</span>
+        <StepCombobox
+          value={selectedTargetId || "__default__"}
+          options={rowTargetOptions}
+          placeholder="Search target client…"
+          emptyText="No matching targets"
+          wrapperClassName="w-full max-w-[220px] min-w-0"
+          className="h-6 text-[10.5px] font-sans bg-background"
+          onValueChange={(val) => updateRowTargetPageId(kind, value, val)}
+        />
+      </div>
+    );
   };
 
   const previewCode = useMemo(
@@ -243,7 +377,7 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
       </div>
 
       {/* Execution Scope & Socket.IO Action */}
-      <div className="grid grid-cols-[125px_1fr] gap-4">
+      <div className="grid grid-cols-[125px_1fr] gap-10">
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-1">
             <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
@@ -341,102 +475,58 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
         {actionMeta.description}
       </span>
 
-      {/* Event Names (0 or multiple, or bulk array) */}
+      {/* Event Names (0, 1, or multiple string[] bindings) */}
       {actionMeta.needsEventName && (
         <div className="flex flex-col gap-2 p-2.5 rounded-lg bg-background/50 border border-border/40 nodrag">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-              Events ({effectiveEventsMode === "bulk" ? "Array" : eventsList.length})
+              Events ({eventsList.length})
             </span>
-            <div className="flex items-center gap-1.5">
-              <div className="flex items-center bg-background/80 rounded-md p-0.5 border border-border/50 text-[9.5px]">
-                {(["list", "bulk"] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => handleEventsModeChange(m)}
-                    className={cn(
-                      "px-1.5 py-0.5 rounded font-medium cursor-pointer transition-colors",
-                      effectiveEventsMode === m
-                        ? "bg-primary/20 text-primary font-semibold"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {m === "list" ? "List" : "Bulk Array"}
-                  </button>
-                ))}
-              </div>
-              {effectiveEventsMode === "list" && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleAddEvent}
-                  className="h-6 px-2 text-[10px] gap-1 shrink-0"
-                  title="Add event"
-                >
-                  <Plus className="w-3 h-3" />
-                  Event
-                </Button>
-              )}
-            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleAddEvent}
+              className="h-6 px-2 text-[10px] gap-1 shrink-0"
+              title="Add event"
+            >
+              <Plus className="w-3 h-3" />
+              Event
+            </Button>
           </div>
 
-          {effectiveEventsMode === "bulk" ? (
-            <>
-              <ProtocolBindingRow
-                tag="events[]"
-                valueTypeLabel="string[]"
-                binding={{
-                  argName: "events",
-                  source: accessorOrInlineToStepSource(config.eventNamesSource, availableSources),
-                }}
-                availableSources={availableSources}
-                serviceNodeId={serviceNodeId}
-                placeholder="e.g. body.events or step1.eventNames"
-                hasValue={Boolean(config.eventNamesSource)}
-                resetTitle="Clear bulk events array"
-                variant="primary"
-                onChange={handleBulkEventsChange}
-                onReset={() => updateSocketIo({ eventNamesSource: "" })}
-              />
-              <span className="text-[9px] text-muted-foreground/70">
-                Directly map an array of event names (<code>string[]</code>) to emit to all matched clients.
-              </span>
-            </>
+          {eventsList.length === 0 ? (
+            <span className="text-[9.5px] text-muted-foreground/70 italic">
+              0 events configured (defaults to &quot;message&quot;). Click <strong>+ Event</strong> to add one or more events.
+            </span>
           ) : (
-            <>
-              {eventsList.length === 0 ? (
-                <span className="text-[9.5px] text-muted-foreground/70 italic">
-                  0 events configured (defaults to &quot;message&quot;). Click <strong>+ Event</strong> to add one or more events.
-                </span>
-              ) : (
-                <div className="flex flex-col gap-1.5">
-                  {eventsList.map((ev, idx) => (
-                    <ProtocolBindingRow
-                      key={`event-row-${idx}`}
-                      tag={eventsList.length > 1 ? `event #${idx + 1}` : "event"}
-                      binding={{
-                        argName: `event_${idx}`,
-                        source: accessorOrInlineToStepSource(ev, availableSources),
-                      }}
-                      availableSources={availableSources}
-                      serviceNodeId={serviceNodeId}
-                      placeholder="e.g. chat.message or body.eventType"
-                      hasValue={true}
-                      resetTitle="Remove event"
-                      variant="primary"
-                      onChange={(updated) => handleUpdateEventAt(idx, updated)}
-                      onReset={() => handleRemoveEventAt(idx)}
-                    />
-                  ))}
+            <div className="flex flex-col gap-2">
+              {eventsList.map((ev, idx) => (
+                <div key={`event-row-${idx}`} className="flex flex-col gap-1">
+                  <ProtocolBindingRow
+                    tag={eventsList.length > 1 ? `events #${idx + 1}` : "events"}
+                    valueTypeLabel="string[]"
+                    binding={{
+                      argName: `event_${idx}`,
+                      source: accessorOrInlineToStepSource(ev, availableSources),
+                    }}
+                    availableSources={availableSources}
+                    serviceNodeId={serviceNodeId}
+                    placeholder="e.g. chat.message or body.events"
+                    hasValue={true}
+                    resetTitle="Remove event"
+                    variant="primary"
+                    onChange={(updated) => handleUpdateEventAt(idx, updated)}
+                    onReset={() => handleRemoveEventAt(idx)}
+                  />
+                  {renderRowTargetSelect("event", ev)}
                 </div>
-              )}
-              <span className="text-[9px] text-muted-foreground/70">
-                Emit 0, 1, or multiple Socket.IO events with the same payload.
-              </span>
-            </>
+              ))}
+            </div>
           )}
+          <span className="text-[9px] text-muted-foreground/70">
+            Add 0, 1, or multiple Socket.IO events (each can map a <code>string[]</code> source or event name and an optional target client).
+          </span>
         </div>
       )}
 
@@ -466,43 +556,22 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
                   {actionMeta.value === "join" || actionMeta.value === "socketsJoin"
-                    ? `Rooms to Join (${effectiveRoomsMode === "bulk" ? "Array" : roomsList.length})`
+                    ? `Rooms to Join (${roomsList.length})`
                     : actionMeta.value === "leave" || actionMeta.value === "socketsLeave"
-                      ? `Rooms to Leave (${effectiveRoomsMode === "bulk" ? "Array" : roomsList.length})`
-                      : `Target Rooms (${effectiveRoomsMode === "bulk" ? "Array" : roomsList.length})`}
+                      ? `Rooms to Leave (${roomsList.length})`
+                      : `Target Rooms (${roomsList.length})`}
                 </span>
-                <div className="flex items-center gap-1.5">
-                  <div className="flex items-center bg-background/80 rounded-md p-0.5 border border-border/50 text-[9.5px]">
-                    {(["list", "bulk"] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => handleRoomsModeChange(m)}
-                        className={cn(
-                          "px-1.5 py-0.5 rounded font-medium cursor-pointer transition-colors",
-                          effectiveRoomsMode === m
-                            ? "bg-sky-500/20 text-sky-400 font-semibold"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {m === "list" ? "List" : "Bulk Array"}
-                      </button>
-                    ))}
-                  </div>
-                  {effectiveRoomsMode === "list" && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={handleAddRoom}
-                      className="h-6 px-2 text-[10px] gap-1 shrink-0"
-                      title="Add room"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Room
-                    </Button>
-                  )}
-                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleAddRoom}
+                  className="h-6 px-2 text-[10px] gap-1 shrink-0"
+                  title="Add room"
+                >
+                  <Plus className="w-3 h-3" />
+                  Room
+                </Button>
               </div>
 
               {actionMeta.value !== "join" &&
@@ -531,107 +600,83 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                   </div>
                 )}
 
-              {effectiveRoomsMode === "bulk" ? (
-                <>
-                  <ProtocolBindingRow
-                    tag="rooms[]"
-                    valueTypeLabel="string[]"
-                    binding={{
-                      argName: "rooms",
-                      source: accessorOrInlineToStepSource(config.roomsSource, availableSources),
-                    }}
-                    availableSources={availableSources}
-                    serviceNodeId={serviceNodeId}
-                    placeholder="e.g. body.rooms or step1.roomIds"
-                    hasValue={Boolean(config.roomsSource)}
-                    resetTitle="Clear bulk rooms array"
-                    variant="sky"
-                    onChange={handleBulkRoomsChange}
-                    onReset={() => updateSocketIo({ roomsSource: "" })}
-                  />
-                  <span className="text-[9px] text-muted-foreground/70">
-                    Directly map an array of room names (<code>string[]</code>) from a request or step output.
-                  </span>
-                </>
+              {roomsList.length === 0 ? (
+                <span className="text-[9.5px] text-muted-foreground/70 italic">
+                  0 rooms configured (broadcasts to all clients). Click <strong>+ Room</strong> to target specific rooms.
+                </span>
               ) : (
-                <>
-                  {roomsList.length === 0 ? (
-                    <span className="text-[9.5px] text-muted-foreground/70 italic">
-                      0 rooms configured (broadcasts to all clients). Click <strong>+ Room</strong> to target specific rooms.
-                    </span>
-                  ) : (
-                    <div className="flex flex-col gap-1.5">
-                      {roomsList.map((rm, idx) => (
-                        <ProtocolBindingRow
-                          key={`room-row-${idx}`}
-                          tag={roomsList.length > 1 ? `room #${idx + 1}` : "room"}
-                          binding={{
-                            argName: `room_${idx}`,
-                            source: accessorOrInlineToStepSource(rm, availableSources),
-                          }}
-                          availableSources={availableSources}
-                          serviceNodeId={serviceNodeId}
-                          placeholder="e.g. global or room:${params.id}"
-                          hasValue={true}
-                          resetTitle="Remove room"
-                          variant="sky"
-                          onChange={(updated) => handleUpdateRoomAt(idx, updated)}
-                          onReset={() => handleRemoveRoomAt(idx)}
-                        />
-                      ))}
+                <div className="flex flex-col gap-2">
+                  {roomsList.map((rm, idx) => (
+                    <div key={`room-row-${idx}`} className="flex flex-col gap-1">
+                      <ProtocolBindingRow
+                        tag={roomsList.length > 1 ? `rooms #${idx + 1}` : "rooms"}
+                        valueTypeLabel="string[]"
+                        binding={{
+                          argName: `room_${idx}`,
+                          source: accessorOrInlineToStepSource(rm, availableSources),
+                        }}
+                        availableSources={availableSources}
+                        serviceNodeId={serviceNodeId}
+                        placeholder="e.g. body.rooms, global, or room:${params.id}"
+                        hasValue={true}
+                        resetTitle="Remove room"
+                        variant="sky"
+                        onChange={(updated) => handleUpdateRoomAt(idx, updated)}
+                        onReset={() => handleRemoveRoomAt(idx)}
+                      />
+                      {renderRowTargetSelect("room", rm)}
                     </div>
-                  )}
-                </>
+                  ))}
+                </div>
               )}
 
               {/* Excluded Rooms (.except) */}
               {actionMeta.supportsExcept && (
-                <div className="flex flex-col gap-1.5 pt-1.5 border-t border-border/40">
-                  <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
-                    <ShieldBan className="w-3 h-3 text-rose-400" />
-                    Exclude Rooms — <code>.except(room)</code>
-                  </span>
-                  {exceptRooms.map((ex, idx) => (
-                    <div
-                      key={`except-room-${ex}-${idx}`}
-                      className="flex items-center justify-between gap-2 text-xs bg-background/60 px-2 py-1 rounded border border-rose-500/20 font-mono text-[10.5px]"
-                    >
-                      <span className="truncate text-rose-400">
-                        .except({JSON.stringify(ex)})
-                      </span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-5 w-5 text-muted-foreground hover:text-destructive"
-                        onClick={() => handleRemoveExceptRoom(idx)}
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </Button>
-                    </div>
-                  ))}
-                  <div className="flex items-center gap-1.5">
-                    <LocalInput
-                      value={exceptRoomInput}
-                      onChange={(e) => setExceptRoomInput(e.target.value)}
-                      placeholder="e.g. muted or user:${auth.userId}"
-                      className="h-6 text-[10px] font-mono bg-background/60"
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") handleAddExceptRoom();
-                      }}
-                    />
+                <div className="flex flex-col gap-2 pt-2 border-t border-border/40">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+                      <ShieldBan className="w-3 h-3 text-rose-400" />
+                      Exclude Rooms ({exceptRooms.length})
+                    </span>
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={!exceptRoomInput.trim()}
                       onClick={handleAddExceptRoom}
                       className="h-6 px-2 text-[10px] gap-1 shrink-0"
+                      title="Add excluded room"
                     >
                       <Plus className="w-3 h-3" />
                       Except
                     </Button>
                   </div>
+                  {exceptRooms.length === 0 ? (
+                    <span className="text-[9.5px] text-muted-foreground/70 italic">
+                      0 excluded rooms. Click <strong>+ Except</strong> to exclude specific rooms.
+                    </span>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {exceptRooms.map((ex, idx) => (
+                        <ProtocolBindingRow
+                          key={`except-room-row-${idx}`}
+                          tag={exceptRooms.length > 1 ? `except #${idx + 1}` : "except"}
+                          valueTypeLabel="string[]"
+                          binding={{
+                            argName: `except_${idx}`,
+                            source: accessorOrInlineToStepSource(ex, availableSources),
+                          }}
+                          availableSources={availableSources}
+                          serviceNodeId={serviceNodeId}
+                          placeholder="e.g. body.excludedRooms or muted"
+                          hasValue={true}
+                          resetTitle="Remove excluded room"
+                          variant="sky"
+                          onChange={(updated) => handleUpdateExceptRoomAt(idx, updated)}
+                          onReset={() => handleRemoveExceptRoomAt(idx)}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

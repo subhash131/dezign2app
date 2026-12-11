@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState, useCallback } from "react";
-import { Compass, Plus, SlidersHorizontal, Trash2, Globe, LayoutTemplate } from "lucide-react";
+import { Compass, Plus, SlidersHorizontal, Trash2, Globe, LayoutTemplate, Server } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   BackendNode,
@@ -10,22 +10,18 @@ import {
   Endpoint,
   StepBinding,
 } from "@workspace/canvas/types";
-import { parseRouteWithQueryParams } from "@workspace/canvas";
 import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from "@workspace/ui/components/select";
+  parseRouteWithQueryParams,
+  resolveServerTargets,
+  resolveServerProtocolUrl,
+} from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
 import { Label } from "@workspace/ui/components/label";
 import { PipelineStepDraft, AvailableSource } from "../types";
 import { ensurePageRefConnection } from "../utils";
 import { BindingSourceEditor } from "../BindingSourceEditor";
+import { StepCombobox, StepComboboxOption } from "../StepCombobox";
+import { buildTargetClientComboboxOptions } from "./targetComboboxOptions";
 import {
   stepSourceToAccessor,
   accessorToStepSource,
@@ -66,27 +62,55 @@ export const PushToClientTargetSelector: React.FC<PushToClientTargetSelectorProp
 
   const webAppNodes = useMemo(() => nodes.filter((n) => n.type === "webApp"), [nodes]);
   const allWebPageNodes = useMemo(() => nodes.filter((n) => n.type === "webPage"), [nodes]);
+  const serverTargets = useMemo(
+    () => resolveServerTargets(nodes, serviceNodeId),
+    [nodes, serviceNodeId],
+  );
 
   const selectedWebAppId = step.clientDeliveryTargetWebAppId || "";
   const targetPageId = step.clientDeliveryTargetPageId || "";
+  const selectedServerId = step.clientDeliveryTargetServerId || "";
+  const selectedServerEndpointId = step.clientDeliveryTargetEndpointId || "";
+
+  const matchedWebApp = useMemo(() => {
+    if (!selectedWebAppId || selectedWebAppId === "__all__") return undefined;
+    return webAppNodes.find(
+      (w) => w.id === selectedWebAppId || (w.data?.appSlug && w.data.appSlug === selectedWebAppId),
+    );
+  }, [webAppNodes, selectedWebAppId]);
+
+  const selectedServer = useMemo(
+    () => (selectedServerId ? serverTargets.find((s) => s.id === selectedServerId) : undefined),
+    [serverTargets, selectedServerId],
+  );
+  const selectedServerNode = useMemo(
+    () => (selectedServerId ? nodes.find((n) => n.id === selectedServerId) : undefined),
+    [nodes, selectedServerId],
+  );
+  const selectedServerEndpoint = useMemo(
+    () =>
+      selectedServer && selectedServerEndpointId
+        ? selectedServer.endpoints.find((ep) => ep.id === selectedServerEndpointId)
+        : undefined,
+    [selectedServer, selectedServerEndpointId],
+  );
 
   const filteredWebPageNodes = useMemo(() => {
-    if (!selectedWebAppId || selectedWebAppId === "__all__") {
+    if (!matchedWebApp) {
       return allWebPageNodes;
     }
-    const webApp = webAppNodes.find((w) => w.id === selectedWebAppId);
     return allWebPageNodes.filter((page) => {
       const isConnected = edges.some(
         (e) =>
-          (e.source === selectedWebAppId && e.target === page.id) ||
-          (e.target === selectedWebAppId && e.source === page.id),
+          (e.source === matchedWebApp.id && e.target === page.id) ||
+          (e.target === matchedWebApp.id && e.source === page.id),
       );
       if (isConnected) return true;
-      if (webApp?.data?.appSlug && page.data?.appSlug === webApp.data.appSlug) return true;
-      if (webApp?.data?.label && page.data?.appName === webApp.data.label) return true;
+      if (matchedWebApp.data?.appSlug && page.data?.appSlug === matchedWebApp.data.appSlug) return true;
+      if (matchedWebApp.data?.label && page.data?.appName === matchedWebApp.data.label) return true;
       return false;
     });
-  }, [allWebPageNodes, selectedWebAppId, webAppNodes, edges]);
+  }, [allWebPageNodes, matchedWebApp, edges]);
 
   const sourceHandle = endpoint?.id
     ? `endpoint-out-${endpoint.id}`
@@ -143,18 +167,39 @@ export const PushToClientTargetSelector: React.FC<PushToClientTargetSelectorProp
     [nodes, edges],
   );
 
+  const visibleTargetPages = useMemo(() => {
+    if (!matchedWebApp) return targetPages;
+    const allowedIds = new Set(filteredWebPageNodes.map((p) => p.id));
+    return targetPages.filter((p) => allowedIds.has(p.nodeId));
+  }, [targetPages, matchedWebApp, filteredWebPageNodes]);
+
+  const visibleTargetLayouts = useMemo(() => {
+    if (!matchedWebApp) return targetLayouts;
+    return targetLayouts.filter((l) => !l.webAppId || l.webAppId === matchedWebApp.id);
+  }, [targetLayouts, matchedWebApp]);
+
+  const visibleServers = useMemo(
+    () => (matchedWebApp ? [] : serverTargets),
+    [matchedWebApp, serverTargets],
+  );
+
   const isTargetLayout = useMemo(() => isLayoutNode(selectedTargetPage), [selectedTargetPage]);
 
   const targetRouteInfo = useMemo(() => {
-    if (!selectedTargetPage) return null;
+    if (!selectedTargetPage && !selectedServerEndpoint) return null;
 
-    const rawRoute = selectedTargetPage.data?.label || selectedTargetPage.data?.path || "/";
+    const rawRoute = selectedServerEndpoint
+      ? selectedServerEndpoint.path || selectedServerEndpoint.label || "/"
+      : selectedTargetPage?.data?.label || selectedTargetPage?.data?.path || "/";
     const parsed = parseRouteWithQueryParams(rawRoute);
     const seenPath = new Set<string>();
     const pathParams: Array<{ name: string; type?: string }> = [];
 
-    if (Array.isArray(selectedTargetPage.data?.pathParams)) {
-      selectedTargetPage.data.pathParams.forEach((p: { name?: string; type?: string }) => {
+    const sourcePathParams = selectedServerEndpoint
+      ? selectedServerEndpoint.pathParams
+      : selectedTargetPage?.data?.pathParams;
+    if (Array.isArray(sourcePathParams)) {
+      sourcePathParams.forEach((p: { name?: string; type?: string }) => {
         if (p.name && !seenPath.has(p.name)) {
           seenPath.add(p.name);
           pathParams.push({ name: p.name, type: p.type || "string" });
@@ -172,8 +217,11 @@ export const PushToClientTargetSelector: React.FC<PushToClientTargetSelectorProp
     const seenQuery = new Set<string>();
     const queryParams: Array<{ name: string; type?: string; defaultValue?: string }> = [];
 
-    if (Array.isArray(selectedTargetPage.data?.queryParams)) {
-      selectedTargetPage.data.queryParams.forEach((q: { name?: string; type?: string; defaultValue?: string }) => {
+    const sourceQueryParams = selectedServerEndpoint
+      ? selectedServerEndpoint.queryParams
+      : selectedTargetPage?.data?.queryParams;
+    if (Array.isArray(sourceQueryParams)) {
+      sourceQueryParams.forEach((q: { name?: string; type?: string; defaultValue?: string }) => {
         if (q.name && !seenQuery.has(q.name)) {
           seenQuery.add(q.name);
           queryParams.push({ name: q.name, type: q.type || "string", defaultValue: q.defaultValue });
@@ -203,7 +251,7 @@ export const PushToClientTargetSelector: React.FC<PushToClientTargetSelectorProp
       queryParams,
       displayRoute: parsed.route || rawRoute,
     };
-  }, [selectedTargetPage, step.clientDeliveryQueryParamBindings]);
+  }, [selectedTargetPage, selectedServerEndpoint, step.clientDeliveryQueryParamBindings]);
 
   const getFallbackPathParamAccessor = useCallback(
     (paramName: string): string => {
@@ -302,59 +350,172 @@ export const PushToClientTargetSelector: React.FC<PushToClientTargetSelectorProp
     [step, availableSources, getFallbackQueryParamAccessor, onUpdate],
   );
 
+  const primaryTargetSelectorValue = selectedServer
+    ? `server:${selectedServer.id}`
+    : matchedWebApp
+      ? `webapp:${matchedWebApp.id}`
+      : "__all__";
+
+  const resolvedServerUrlPreview = useMemo(
+    () =>
+      selectedServerNode
+        ? resolveServerProtocolUrl(
+            selectedServerNode,
+            step.clientDeliveryProtocol || "SSE",
+            {
+              endpointId: selectedServerEndpointId || undefined,
+              namespace: step.clientDeliverySocketIo?.namespace,
+            },
+          )
+        : undefined,
+    [
+      selectedServerNode,
+      step.clientDeliveryProtocol,
+      selectedServerEndpointId,
+      step.clientDeliverySocketIo?.namespace,
+    ],
+  );
+
+  const primaryTargetOptions = useMemo<StepComboboxOption[]>(() => {
+    const opts: StepComboboxOption[] = [
+      {
+        value: "__all__",
+        label: `All Clients (${allWebPageNodes.length} pages, ${serverTargets.length} servers)`,
+        keywords: "all clients web apps servers reset clear",
+      },
+    ];
+    webAppNodes
+      .filter((w) => Boolean(w && w.id && w.id.trim()))
+      .forEach((w) => {
+        const label = w.data?.label || w.data?.appSlug || "WebApp";
+        opts.push({
+          value: `webapp:${w.id}`,
+          label,
+          group: "Web Applications",
+          icon: <Globe size={11} className="text-indigo-400" />,
+          description: w.data?.appSlug && w.data.appSlug !== label ? w.data.appSlug : undefined,
+          keywords: `webapp web application ${w.data?.appSlug || ""}`,
+        });
+      });
+    serverTargets.forEach((s) => {
+      opts.push({
+        value: `server:${s.id}`,
+        label: s.label,
+        group: "Servers",
+        icon: <Server size={11} className="text-emerald-400" />,
+        badge: (
+          <span className="text-[9px] px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-mono shrink-0">
+            {s.typeLabel}
+          </span>
+        ),
+        keywords: `server ${s.typeLabel} ${s.nodeType} ${s.baseUrl || ""} ${s.port || ""}`,
+      });
+    });
+    return opts;
+  }, [allWebPageNodes.length, serverTargets, webAppNodes]);
+
+  const secondaryTargetOptions = useMemo<StepComboboxOption[]>(
+    () =>
+      buildTargetClientComboboxOptions({
+        pages: visibleTargetPages,
+        layouts: visibleTargetLayouts,
+        servers: visibleServers,
+      }),
+    [visibleTargetPages, visibleTargetLayouts, visibleServers],
+  );
+
   return (
     <>
-      {/* Target WebApp Selector (Optional filter) */}
-      {webAppNodes.length > 0 && (
+      {/* Target Application or Server Selector */}
+      {(webAppNodes.length > 0 || serverTargets.length > 0) && (
         <div className="flex flex-col gap-1">
           <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-            Target Web Application
+            Target Application / Server
           </span>
-          <Select
-            value={selectedWebAppId || "__all__"}
+          <StepCombobox
+            value={primaryTargetSelectorValue}
+            options={primaryTargetOptions}
+            placeholder="Search Web Apps or Servers…"
+            emptyText="No matching web applications or servers"
+            className="font-sans bg-background"
             onValueChange={(val) => {
-              const newWebAppId = val === "__all__" ? undefined : val;
-              onUpdate({
-                clientDeliveryTargetWebAppId: newWebAppId,
-                ...(newWebAppId &&
+              if (val === "__all__") {
+                onUpdate({
+                  clientDeliveryTargetType: undefined,
+                  clientDeliveryTargetWebAppId: undefined,
+                  clientDeliveryTargetServerId: undefined,
+                  clientDeliveryTargetEndpointId: undefined,
+                });
+                return;
+              }
+              if (val.startsWith("server:")) {
+                const serverId = val.slice("server:".length);
+                onUpdate({
+                  clientDeliveryTargetType: "server",
+                  clientDeliveryTargetServerId: serverId,
+                  clientDeliveryTargetEndpointId: undefined,
+                  clientDeliveryTargetWebAppId: undefined,
+                  clientDeliveryTargetPageId: undefined,
+                  clientDeliveryPageRefNodeId: undefined,
+                });
+                return;
+              }
+              const newWebAppId = val.startsWith("webapp:") ? val.slice("webapp:".length) : val;
+              const nextWebApp = webAppNodes.find((w) => w.id === newWebAppId);
+              const pageStillBelongs =
                 targetPageId &&
-                !filteredWebPageNodes.some((p) => p.id === targetPageId)
-                  ? { clientDeliveryTargetPageId: undefined }
+                allWebPageNodes.some((page) => {
+                  if (page.id !== targetPageId) return false;
+                  const isConnected = edges.some(
+                    (e) =>
+                      (e.source === newWebAppId && e.target === page.id) ||
+                      (e.target === newWebAppId && e.source === page.id),
+                  );
+                  if (isConnected) return true;
+                  if (nextWebApp?.data?.appSlug && page.data?.appSlug === nextWebApp.data.appSlug) return true;
+                  if (nextWebApp?.data?.label && page.data?.appName === nextWebApp.data.label) return true;
+                  return false;
+                });
+              onUpdate({
+                clientDeliveryTargetType: "web_app",
+                clientDeliveryTargetWebAppId: newWebAppId,
+                clientDeliveryTargetServerId: undefined,
+                clientDeliveryTargetEndpointId: undefined,
+                ...(targetPageId && !pageStillBelongs
+                  ? { clientDeliveryTargetPageId: undefined, clientDeliveryPageRefNodeId: undefined }
                   : {}),
               });
             }}
-          >
-            <SelectTrigger className="h-7 text-xs bg-background nodrag">
-              <SelectValue placeholder="All Web Applications" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all__" className="text-xs">
-                All Web Applications ({allWebPageNodes.length} pages)
-              </SelectItem>
-              {webAppNodes
-                .filter((w) => Boolean(w && w.id && w.id.trim()))
-                .map((w) => (
-                  <SelectItem key={w.id} value={w.id} className="text-xs">
-                    {w.data?.label || w.data?.appSlug || "WebApp"}
-                  </SelectItem>
-                ))}
-            </SelectContent>
-          </Select>
+          />
         </div>
       )}
 
-      {/* Target Page or Layout */}
+      {/* Target Server Endpoint / Page / Layout */}
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between">
           <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
-            {isTargetLayout ? (
+            {selectedServer ? (
+              <Server size={11} className="text-emerald-400" />
+            ) : isTargetLayout ? (
               <LayoutTemplate size={11} className="text-purple-400" />
             ) : (
               <Globe size={11} />
             )}
-            Target {isTargetLayout ? "Layout" : "Web Page"}
+            Target{" "}
+            {selectedServer
+              ? "Server Client"
+              : isTargetLayout
+                ? "Layout"
+                : visibleServers.length > 0
+                  ? "Page, Layout, or Server"
+                  : "Web Page"}
           </span>
-          {connectedPageRefNode ? (
+          {selectedServer ? (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono border bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-400">
+              <Server size={10} />
+              {selectedServer.typeLabel}
+            </span>
+          ) : connectedPageRefNode ? (
             <span
               className={cn(
                 "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono border",
@@ -377,68 +538,50 @@ export const PushToClientTargetSelector: React.FC<PushToClientTargetSelectorProp
             </button>
           )}
         </div>
-        <Select
-          value={targetPageId || "__none__"}
-          onValueChange={(val) => {
-            if (val === "__none__") return;
-            const resolvedId = ensureLayoutNodeForTarget(val, nodes, edges);
-            onUpdate({ clientDeliveryTargetPageId: resolvedId });
-          }}
-        >
-          <SelectTrigger className="h-7 text-xs bg-background nodrag">
-            <SelectValue placeholder="Select target web page or layout…" />
-          </SelectTrigger>
-          <SelectContent>
-            {targetPages.length === 0 && targetLayouts.length === 0 ? (
-              <SelectItem value="__none__" disabled className="text-xs">
-                No pages or layouts on canvas
-              </SelectItem>
-            ) : (
-              <>
-                {targetPages.length > 0 && (
-                  <SelectGroup>
-                    <SelectLabel className="text-[9px] uppercase tracking-wider font-bold text-muted-foreground flex items-center gap-1 px-2 py-1">
-                      <Globe size={10} className="text-indigo-400" />
-                      <span>Pages</span>
-                    </SelectLabel>
-                    {targetPages.map((p) => (
-                      <SelectItem key={p.id} value={p.id} className="text-xs">
-                        <div className="flex items-center justify-between w-full gap-2">
-                          <span className="font-medium truncate">{p.label}</span>
-                          {p.isRoot && (
-                            <span className="text-[9px] px-1 py-0.2 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 font-mono">
-                              / (Root)
-                            </span>
-                          )}
-                        </div>
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                )}
 
-                {targetLayouts.length > 0 && (
-                  <>
-                    {targetPages.length > 0 && <SelectSeparator className="my-1" />}
-                    <SelectGroup>
-                      <SelectLabel className="text-[9px] uppercase tracking-wider font-bold text-purple-400 flex items-center gap-1 px-2 py-1">
-                        <LayoutTemplate size={10} />
-                        <span>Layouts (Persistent Stream)</span>
-                      </SelectLabel>
-                      {targetLayouts.map((l) => (
-                        <SelectItem key={l.id} value={l.id} className="text-xs">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <LayoutTemplate size={11} className="text-purple-400 shrink-0" />
-                            <span className="font-medium truncate">{l.label}</span>
-                          </div>
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </>
-                )}
-              </>
+        {selectedServer ? (
+          <div className="flex items-center justify-between px-2.5 py-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/5 text-xs">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Server size={12} className="text-emerald-400 shrink-0" />
+              <span className="font-medium truncate">{selectedServer.label}</span>
+            </div>
+            {resolvedServerUrlPreview && (
+              <span className="text-[10px] font-mono text-muted-foreground truncate ml-2">
+                {resolvedServerUrlPreview}
+              </span>
             )}
-          </SelectContent>
-        </Select>
+          </div>
+        ) : (
+          <StepCombobox
+            value={targetPageId || ""}
+            options={secondaryTargetOptions}
+            placeholder="Search target page, layout, or server…"
+            emptyText="No pages, layouts, or servers on canvas"
+            className="font-sans bg-background"
+            onValueChange={(val) => {
+              if (!val || val === "__none__") return;
+              if (val.startsWith("server:")) {
+                const serverId = val.slice("server:".length);
+                onUpdate({
+                  clientDeliveryTargetType: "server",
+                  clientDeliveryTargetServerId: serverId,
+                  clientDeliveryTargetEndpointId: undefined,
+                  clientDeliveryTargetWebAppId: undefined,
+                  clientDeliveryTargetPageId: undefined,
+                  clientDeliveryPageRefNodeId: undefined,
+                });
+                return;
+              }
+              const resolvedId = ensureLayoutNodeForTarget(val, nodes, edges);
+              onUpdate({
+                clientDeliveryTargetType: "web_app",
+                clientDeliveryTargetPageId: resolvedId,
+                clientDeliveryTargetServerId: undefined,
+                clientDeliveryTargetEndpointId: undefined,
+              });
+            }}
+          />
+        )}
 
         {/* Dynamic Route & Query Parameter Mapping */}
         {Boolean(

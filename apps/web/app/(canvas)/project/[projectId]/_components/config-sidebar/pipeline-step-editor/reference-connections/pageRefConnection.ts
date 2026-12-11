@@ -1,4 +1,5 @@
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { isServerTargetNode } from "@workspace/canvas";
 import { PipelineStepDraft } from "../types";
 import { flattenAllPipelineSteps } from "../stepConstants";
 import { isLayoutNode, getLayoutNodeDetails } from "./pageRefLayoutUtils";
@@ -291,4 +292,148 @@ export function cleanupPageRefConnection({
       }
     }
   });
+}
+
+// ---------------------------------------------------------------------------
+// Server Target Push Connection & Cleanup Helpers
+// ---------------------------------------------------------------------------
+
+export interface EnsureServerPushConnectionParams {
+  targetServerId?: string;
+  targetEndpointId?: string;
+  serviceNodeId?: string;
+  endpointId?: string;
+  consumedEventId?: string;
+  stepId?: string;
+}
+
+export interface CleanupServerPushConnectionParams {
+  targetServerId?: string;
+  serviceNodeId?: string;
+  endpointId?: string;
+  consumedEventId?: string;
+  remainingSteps: PipelineStepDraft[];
+}
+
+/**
+ * Ensures an edge exists on canvas from the pushing service endpoint/event to a target Server node.
+ */
+export function ensureServerPushConnection({
+  targetServerId,
+  targetEndpointId,
+  serviceNodeId,
+  endpointId,
+  consumedEventId,
+  stepId,
+}: EnsureServerPushConnectionParams): string | undefined {
+  if (!serviceNodeId || !targetServerId || serviceNodeId === targetServerId) {
+    return undefined;
+  }
+
+  const store = useBackendCanvasStore.getState();
+  const targetNode = store.nodes.find((n) => n.id === targetServerId);
+  if (!targetNode || !isServerTargetNode(targetNode)) return undefined;
+
+  const sourceHandle = endpointId
+    ? `endpoint-out-${endpointId}`
+    : consumedEventId
+    ? `consumedEvents-out-${consumedEventId}`
+    : `endpoint-out-${serviceNodeId}`;
+
+  const usesEndpointHandle = targetNode.type === "service" || targetNode.type === "serverless";
+  const targetHandle = targetEndpointId
+    ? usesEndpointHandle
+      ? `endpoint-in-${targetEndpointId}`
+      : undefined
+    : targetNode.type === "service" && stepId
+      ? `rtc-in-${stepId}`
+      : usesEndpointHandle
+        ? `endpoint-in-${targetServerId}`
+        : undefined;
+
+  const existingEdge = store.edges.find(
+    (e) =>
+      e &&
+      e.source === serviceNodeId &&
+      e.target === targetServerId &&
+      e.data?.isPushToClient === true &&
+      (e.sourceHandle === sourceHandle || (!endpointId && !consumedEventId)),
+  );
+
+  if (existingEdge) {
+    if (
+      existingEdge.targetHandle !== targetHandle ||
+      existingEdge.data?.targetEndpointId !== targetEndpointId
+    ) {
+      store.updateEdge(existingEdge.id, {
+        targetHandle,
+        data: {
+          ...existingEdge.data,
+          isPushToClient: true,
+          targetServiceId: targetServerId,
+          targetEndpointId,
+          sourceEndpointId: endpointId,
+        },
+      });
+    }
+    return existingEdge.id;
+  }
+
+  const edgeId = `edge-pushserver-${serviceNodeId}-${endpointId || consumedEventId || "ep"}-${targetServerId}-${Date.now()}`;
+  store.addEdge({
+    id: edgeId,
+    source: serviceNodeId,
+    target: targetServerId,
+    sourceHandle,
+    ...(targetHandle ? { targetHandle } : {}),
+    type: "connection",
+    data: {
+      isPushToClient: true,
+      targetServiceId: targetServerId,
+      targetEndpointId,
+      sourceEndpointId: endpointId,
+    },
+  });
+
+  return edgeId;
+}
+
+/**
+ * Cleans up push_to_client server edges when no remaining push_to_client steps target that server.
+ */
+export function cleanupServerPushConnection({
+  targetServerId,
+  serviceNodeId,
+  endpointId,
+  consumedEventId,
+  remainingSteps,
+}: CleanupServerPushConnectionParams): void {
+  if (!serviceNodeId || !targetServerId) return;
+
+  const allRemainingSteps = flattenAllPipelineSteps(remainingSteps);
+  const isStillUsed = allRemainingSteps.some(
+    (s) =>
+      s.type === "push_to_client" &&
+      (s.clientDeliveryTargetServerId === targetServerId ||
+        s.clientDeliveryTargetMappings?.some((m) => m.targetServerId === targetServerId)),
+  );
+  if (isStillUsed) return;
+
+  const store = useBackendCanvasStore.getState();
+  const sourceHandle = endpointId
+    ? `endpoint-out-${endpointId}`
+    : consumedEventId
+    ? `consumedEvents-out-${consumedEventId}`
+    : undefined;
+
+  const edgesToDelete = store.edges.filter(
+    (e) =>
+      e &&
+      e.source === serviceNodeId &&
+      e.target === targetServerId &&
+      e.data?.isPushToClient === true &&
+      (!sourceHandle || !e.sourceHandle || e.sourceHandle === sourceHandle),
+  );
+
+  edgesToDelete.forEach((e) => store.deleteEdge(e.id));
 }

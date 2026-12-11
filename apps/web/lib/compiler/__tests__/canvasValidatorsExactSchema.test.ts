@@ -212,6 +212,34 @@ describe("Convex canvasValidators exact schema", () => {
     }
   });
 
+  it("successfully parses push_to_client step targeting a server node and endpoint", async () => {
+    const { pipelineStepSchema } = await import("@workspace/canvas/schemas");
+
+    const pushToServerStep = {
+      id: "push-server-1",
+      name: "pushToServer",
+      type: "push_to_client",
+      clientDeliveryProtocol: "WEBSOCKET" as const,
+      clientDeliveryTargetType: "server" as const,
+      clientDeliveryTargetServerId: "svc-worker-1",
+      clientDeliveryTargetEndpointId: "ep-hook-1",
+      clientDeliveryTargetMappings: [
+        {
+          id: "map-1",
+          eventName: "job.done",
+          targetServerId: "svc-worker-1",
+          targetEndpointId: "ep-hook-1",
+        },
+      ],
+    };
+
+    const parsedSafe = safePipelineStepSchema.safeParse(pushToServerStep);
+    expect(parsedSafe.success).toBe(true);
+
+    const parsedCanvas = pipelineStepSchema.safeParse(pushToServerStep);
+    expect(parsedCanvas.success).toBe(true);
+  });
+
   it("successfully parses push_to_client step with full clientDeliverySocketIo config", async () => {
     const { pipelineStepSchema } = await import("@workspace/canvas/schemas");
 

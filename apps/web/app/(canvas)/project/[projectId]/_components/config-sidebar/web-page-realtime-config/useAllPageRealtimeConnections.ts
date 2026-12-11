@@ -45,13 +45,26 @@ export function derivePageRealtimeConnections({
   const endpointIdSet = dedupeEmbeddedServiceItems ? new Set(endpoints.map((e) => e.id)) : null;
   const eventIdSet = dedupeEmbeddedServiceItems ? new Set(events.map((e) => e.id)) : null;
 
-  const isStepTargetingThisPage = (
+  const isStepTargetingNode = (
     step: PipelineStep | PipelineStepDraft,
     sourceItemId: string,
     sourceNodeId: string,
   ): boolean => {
+    if (step.clientDeliveryTargetServerId) {
+      if (step.clientDeliveryTargetServerId === nodeId) return true;
+    }
+
     if (step.clientDeliveryTargetPageId) {
-      return step.clientDeliveryTargetPageId === nodeId;
+      if (step.clientDeliveryTargetPageId === nodeId) return true;
+    }
+
+    if (
+      Array.isArray(step.clientDeliveryTargetMappings) &&
+      step.clientDeliveryTargetMappings.some(
+        (m) => m.targetPageId === nodeId || m.targetServerId === nodeId,
+      )
+    ) {
+      return true;
     }
 
     if (step.clientDeliveryPageRefNodeId) {
@@ -71,7 +84,7 @@ export function derivePageRealtimeConnections({
         e.sourceHandle === `consumedEvents-out-${sourceItemId}` ||
         e.sourceHandle === `ws-out-${step.id}`;
       if (!matchesHandle) return false;
-      if (e.target === nodeId && e.sourceHandle === `ws-out-${step.id}`) {
+      if (e.target === nodeId && (e.sourceHandle === `ws-out-${step.id}` || e.data?.isPushToClient)) {
         return true;
       }
       const targetNode = nodeById.get(e.target);
@@ -94,7 +107,7 @@ export function derivePageRealtimeConnections({
     steps.forEach((step, idx) => {
       const isPushToClient =
         step.type === "push_to_client" &&
-        isStepTargetingThisPage(step, sourceItemId, sourceNodeId);
+        isStepTargetingNode(step, sourceItemId, sourceNodeId);
 
       const isLangGraphStreaming =
         step.type === "langgraph_invoke" &&
@@ -102,7 +115,7 @@ export function derivePageRealtimeConnections({
         (step.langGraphStreamingProtocol === "sse" ||
           step.langGraphStreamingProtocol === "websocket" ||
           !step.langGraphStreamingProtocol) &&
-        isStepTargetingThisPage(step, sourceItemId, sourceNodeId);
+        isStepTargetingNode(step, sourceItemId, sourceNodeId);
 
       if (isPushToClient || isLangGraphStreaming) {
         const sourceNode = nodeById.get(sourceNodeId);
@@ -110,13 +123,16 @@ export function derivePageRealtimeConnections({
           ? (step.langGraphStreamingProtocol === "websocket" ? "WEBSOCKET" : "SSE")
           : (step.clientDeliveryProtocol ?? "SSE");
 
+        const wsCfg = proto === "WEBSOCKET" ? step.clientDeliverySocketIo : undefined;
         const eventName =
+          wsCfg?.eventName ||
           step.clientDeliveryEventName ||
           (isLangGraphStreaming
             ? (proto === "WEBSOCKET" ? "agent_stream" : (sourceItemName || step.name || "message"))
             : (sourceItemName || "message"));
 
         const room =
+          wsCfg?.rooms?.[0] ||
           step.clientDeliveryRoom ||
           (isLangGraphStreaming ? step.langGraphStreamingRoom : undefined);
 

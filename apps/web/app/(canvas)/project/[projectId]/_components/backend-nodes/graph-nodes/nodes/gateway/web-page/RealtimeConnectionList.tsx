@@ -17,6 +17,7 @@ import {
 
 export interface RealtimeConnectionListProps {
   nodeId: string;
+  nodeType?: "webPage" | "service";
   connections?: RealtimeConnection[];
   updateNode: (id: string, changes: Partial<BackendNode>) => void;
   data: BackendNode["data"];
@@ -28,10 +29,12 @@ interface MergedConnection extends RealtimeConnection {
 
 export const RealtimeConnectionList: React.FC<RealtimeConnectionListProps> = ({
   nodeId,
+  nodeType = "webPage",
   connections = [],
   updateNode,
   data,
 }) => {
+  const isService = nodeType === "service";
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
   const nodes = useBackendCanvasStore((s) => s.nodes);
   const edges = useBackendCanvasStore((s) => s.edges);
@@ -100,9 +103,9 @@ export const RealtimeConnectionList: React.FC<RealtimeConnectionListProps> = ({
     const newId = `rtc-${generateId()}`;
     const newConn: RealtimeConnection = {
       id: newId,
-      protocol: "SSE",
+      protocol: isService ? "WEBSOCKET" : "SSE",
       eventName: "message",
-      description: "Real-time stream listener",
+      description: isService ? "WebSocket client connection" : "Real-time stream listener",
     };
     const nextList = [...connections, newConn];
     updateNode(nodeId, {
@@ -183,7 +186,7 @@ export const RealtimeConnectionList: React.FC<RealtimeConnectionListProps> = ({
       <div className="px-3 py-1 bg-secondary/40 border-t border-b text-[10px] font-bold text-muted-foreground uppercase tracking-wider flex justify-between items-center group">
         <div className="flex items-center gap-1.5">
           <Radio size={11} className="text-primary/70" />
-          <span>Real-Time Connections</span>
+          <span>{isService ? "WebSocket & Real-Time" : "Real-Time Connections"}</span>
           {allConnections.length > 0 && (
             <span className="text-[9px] bg-primary/10 text-primary px-1 rounded-full font-mono">
               {allConnections.length}
@@ -193,7 +196,7 @@ export const RealtimeConnectionList: React.FC<RealtimeConnectionListProps> = ({
         <div
           className="opacity-0 group-hover:opacity-100 cursor-pointer text-muted-foreground hover:text-foreground transition-all"
           onClick={handleAdd}
-          title="Add Real-Time Connection"
+          title={isService ? "Add WebSocket / Real-Time Connection" : "Add Real-Time Connection"}
         >
           <Plus size={12} />
         </div>
@@ -202,7 +205,9 @@ export const RealtimeConnectionList: React.FC<RealtimeConnectionListProps> = ({
       <div className="flex flex-col">
         {allConnections.length === 0 ? (
           <div className="px-3 py-2 text-[10px] text-muted-foreground/60 italic">
-            No real-time connections. Add listener or target from service pipeline.
+            {isService
+              ? "No WebSocket / real-time connections. Add connection or push from another service."
+              : "No real-time connections. Add listener or target from service pipeline."}
           </div>
         ) : (
           allConnections.map((item) => {
@@ -351,33 +356,37 @@ export const RealtimeConnectionList: React.FC<RealtimeConnectionListProps> = ({
                   )}
                 </div>
 
-                {/* Target handle on the right for PageRef/LayoutRef incoming reference connections */}
-                <Handle
-                  type="target"
-                  position={Position.Right}
-                  id={`rtc-right-in-${item.id}`}
-                  className={cn(
-                    CANVAS_ROW_HANDLE_CLASS,
-                    CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
-                    "!border-2 !border-background !bg-violet-500",
-                  )}
-                  style={{ top: "50%" }}
-                  title="Incoming from Page/Layout Reference"
-                />
+                {!isService && (
+                  <>
+                    {/* Target handle on the right for PageRef/LayoutRef incoming reference connections */}
+                    <Handle
+                      type="target"
+                      position={Position.Right}
+                      id={`rtc-right-in-${item.id}`}
+                      className={cn(
+                        CANVAS_ROW_HANDLE_CLASS,
+                        CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
+                        "!border-2 !border-background !bg-violet-500",
+                      )}
+                      style={{ top: "50%" }}
+                      title="Incoming from Page/Layout Reference"
+                    />
 
-                {/* Source handle for wiring realtime messages to downstream State Store */}
-                <Handle
-                  type="source"
-                  position={Position.Right}
-                  id={`rtc-out-${item.id}`}
-                  className={cn(
-                    CANVAS_ROW_HANDLE_CLASS,
-                    CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
-                    "!border-2 !border-background !bg-violet-500",
-                  )}
-                  style={{ top: "50%" }}
-                  title="Wire to State Store manipulator"
-                />
+                    {/* Source handle for wiring realtime messages to downstream State Store */}
+                    <Handle
+                      type="source"
+                      position={Position.Right}
+                      id={`rtc-out-${item.id}`}
+                      className={cn(
+                        CANVAS_ROW_HANDLE_CLASS,
+                        CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
+                        "!border-2 !border-background !bg-violet-500",
+                      )}
+                      style={{ top: "50%" }}
+                      title="Wire to State Store manipulator"
+                    />
+                  </>
+                )}
 
               <div className="flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-all shrink-0">
                 {Boolean(item.actionSteps?.length) && (
