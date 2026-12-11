@@ -74,8 +74,9 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
     }
   }, [initialTab]);
   const [newEmitterName, setNewEmitterName] = useState("");
-  const [newClientEmitterName, setNewClientEmitterName] = useState("");
   const [newListenerName, setNewListenerName] = useState("");
+  const [newClientEmitterName, setNewClientEmitterName] = useState("");
+  const [newClientListenerName, setNewClientListenerName] = useState("");
   const [authKey, setAuthKey] = useState("");
   const [authVal, setAuthVal] = useState("");
   const [queryKey, setQueryKey] = useState("");
@@ -94,8 +95,9 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
   const serverConfig = data.serverConfig || {};
   const clientConfig = data.clientConfig || {};
   const emitters: WebSocketEmitterItem[] = data.emitters || [];
-  const clientEmitters: WebSocketEmitterItem[] = data.clientEmitters || [];
   const listeners: WebSocketListenerItem[] = data.listeners || [];
+  const clientEmitters: WebSocketEmitterItem[] = data.clientEmitters || [];
+  const clientListeners: WebSocketListenerItem[] = data.clientListeners || [];
 
   const updateData = (patch: Partial<typeof data>) => {
     updateNode(nodeId, {
@@ -183,6 +185,133 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
     setNewListenerName("");
   };
 
+  const handleAddClientListener = () => {
+    const trimmed = newClientListenerName.trim();
+    if (!trimmed) return;
+    const item: WebSocketListenerItem = {
+      id: `wscl-${generateId()}`,
+      name: trimmed,
+      listenerMode: "on",
+    };
+    updateData({ clientListeners: [...clientListeners, item] });
+    setNewClientListenerName("");
+  };
+
+  const renderContractCard = (opts: {
+    title: string;
+    subtitle?: string;
+    placeholder: string;
+    inputValue: string;
+    onInputChange: (val: string) => void;
+    onAdd: () => void;
+    items: Array<{ id: string; name?: string; action?: string; listenerMode?: string }>;
+    kind: "emitter" | "consumer";
+    sectionId: "emitter" | "listener" | "clientEmitter" | "clientListener";
+    onDelete: (id: string) => void;
+    containerClass?: string;
+    titleClass?: string;
+    badgeClass?: string;
+  }) => (
+    <div className={opts.containerClass || "space-y-2 p-3 rounded-xl border border-border/60 bg-card/50"}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <Label className={`text-xs font-semibold ${opts.titleClass || ""}`}>
+            {opts.title}
+          </Label>
+          {opts.subtitle && (
+            <p className="text-[10px] text-muted-foreground">{opts.subtitle}</p>
+          )}
+        </div>
+        <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+          {opts.items.length} defined
+        </span>
+      </div>
+      <div className="flex items-center gap-1.5">
+        <LocalInput
+          value={opts.inputValue}
+          onChange={(e) => opts.onInputChange(e.target.value)}
+          placeholder={opts.placeholder}
+          className="h-7 text-xs font-mono"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") opts.onAdd();
+          }}
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={!opts.inputValue.trim()}
+          onClick={opts.onAdd}
+          className="h-7 px-2.5 text-xs shrink-0 gap-1"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          Add
+        </Button>
+      </div>
+      {opts.items.length > 0 && (
+        <div className="flex flex-col gap-1.5 pt-1">
+          {opts.items.map((item) => (
+            <div
+              key={`${opts.sectionId}-${item.id}`}
+              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-border/50 bg-background/70 text-xs"
+            >
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveConfigItem({
+                    type: "webSocketEvent",
+                    id: item.id,
+                    nodeId,
+                    sectionId: opts.sectionId,
+                  })
+                }
+                className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer hover:text-primary"
+              >
+                <span
+                  className={`text-[9px] font-mono px-1.5 py-0.5 rounded uppercase shrink-0 ${opts.badgeClass || "bg-cyan-500/15 text-cyan-500"}`}
+                >
+                  {opts.kind === "emitter"
+                    ? item.action || "emit"
+                    : item.listenerMode || "on"}
+                </span>
+                <span className="font-mono truncate font-medium">
+                  {item.name || "message"}
+                </span>
+              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-6 w-6"
+                  onClick={() =>
+                    setActiveConfigItem({
+                      type: "webSocketEvent",
+                      id: item.id,
+                      nodeId,
+                      sectionId: opts.sectionId,
+                    })
+                  }
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                  onClick={() => opts.onDelete(item.id)}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
   const addClientRecord = (
     field: "authBindings" | "queryBindings",
     k: string,
@@ -250,7 +379,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
             className="text-xs flex items-center gap-1.5 data-[state=active]:bg-background"
           >
             <Radio className="w-3.5 h-3.5 text-emerald-500" />
-            Events ({emitters.length + clientEmitters.length + listeners.length})
+            Events ({emitters.length + listeners.length + clientEmitters.length + clientListeners.length})
           </TabsTrigger>
           <TabsTrigger
             value="client"
@@ -396,287 +525,90 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
           />
         </TabsContent>
 
-        {/* Tab 2: Emitters & Listeners */}
+        {/* Tab 2: socket.io (Server) & socket.io-client (Client) Emitters & Consumers */}
         <TabsContent value="contracts" className="space-y-5 pt-3">
-          {/* Server Emitters */}
-          <div className="space-y-2 p-3 rounded-xl border border-border/60 bg-card/50">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs font-semibold">
-                Server Emitters (Service → Client)
-              </Label>
-              <span className="text-[10px] font-mono text-muted-foreground">
-                {emitters.length} defined
+          {/* Group 1: socket.io (Server) */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 px-1">
+              <Server className="w-3.5 h-3.5 text-cyan-500" />
+              <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
+                {engine === "socket.io" ? "socket.io (Server)" : "WS Server"}
               </span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <LocalInput
-                value={newEmitterName}
-                onChange={(e) => setNewEmitterName(e.target.value)}
-                placeholder="e.g. chat.message or order.updated"
-                className="h-7 text-xs font-mono"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleAddEmitter();
-                }}
-              />
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={!newEmitterName.trim()}
-                onClick={handleAddEmitter}
-                className="h-7 px-2.5 text-xs shrink-0 gap-1"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add
-              </Button>
-            </div>
-            <div className="flex flex-col gap-1.5 pt-1">
-              {emitters.map((em) => (
-                <div
-                  key={em.id}
-                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-border/50 bg-background/70 text-xs"
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setActiveConfigItem({
-                        type: "webSocketEvent",
-                        id: em.id,
-                        nodeId,
-                        sectionId: "emitter",
-                      })
-                    }
-                    className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer hover:text-primary"
-                  >
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-500 uppercase shrink-0">
-                      {em.action || "emit"}
-                    </span>
-                    <span className="font-mono truncate font-medium">
-                      {em.name || "message"}
-                    </span>
-                  </button>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      className="h-6 w-6"
-                      onClick={() =>
-                        setActiveConfigItem({
-                          type: "webSocketEvent",
-                          id: em.id,
-                          nodeId,
-                          sectionId: "emitter",
-                        })
-                      }
-                    >
-                      <Settings className="w-3.5 h-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                      onClick={() =>
-                        updateData({
-                          emitters: emitters.filter((x) => x.id !== em.id),
-                        })
-                      }
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
+            {renderContractCard({
+              title: "Server Emitters (Outbound)",
+              subtitle: "Service → Client broadcasts (io.emit / toRoom)",
+              placeholder: "e.g. chat.message or order.updated",
+              inputValue: newEmitterName,
+              onInputChange: setNewEmitterName,
+              onAdd: handleAddEmitter,
+              items: emitters,
+              kind: "emitter",
+              sectionId: "emitter",
+              onDelete: (id) =>
+                updateData({ emitters: emitters.filter((x) => x.id !== id) }),
+              badgeClass: "bg-cyan-500/15 text-cyan-500",
+            })}
+            {renderContractCard({
+              title: "Server Consumers / Listeners (Inbound)",
+              subtitle: "Server socket.on(...) handlers wired to Service endpoints",
+              placeholder: "e.g. typing.start or room.subscribe",
+              inputValue: newListenerName,
+              onInputChange: setNewListenerName,
+              onAdd: handleAddListener,
+              items: listeners,
+              kind: "consumer",
+              sectionId: "listener",
+              onDelete: (id) =>
+                updateData({ listeners: listeners.filter((x) => x.id !== id) }),
+              badgeClass: "bg-violet-500/15 text-violet-400",
+            })}
           </div>
 
-          {/* Client Emitters */}
-          <div className="space-y-2 p-3 rounded-xl border border-sky-500/30 bg-sky-500/5">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs font-semibold text-sky-600 dark:text-sky-400">
-                Client Emitters (WebPage → Server)
-              </Label>
-              <span className="text-[10px] font-mono text-muted-foreground">
-                {clientEmitters.length} defined
+          {/* Group 2: socket.io-client (Client) */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 px-1">
+              <Globe className="w-3.5 h-3.5 text-sky-400" />
+              <span className="text-[11px] font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
+                {engine === "socket.io" ? "socket.io-client" : "WS Client"}
               </span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <LocalInput
-                value={newClientEmitterName}
-                onChange={(e) => setNewClientEmitterName(e.target.value)}
-                placeholder="e.g. room.join or chat.send"
-                className="h-7 text-xs font-mono"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleAddClientEmitter();
-                }}
-              />
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={!newClientEmitterName.trim()}
-                onClick={handleAddClientEmitter}
-                className="h-7 px-2.5 text-xs shrink-0 gap-1"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add
-              </Button>
-            </div>
-            <div className="flex flex-col gap-1.5 pt-1">
-              {clientEmitters.map((em) => (
-                <div
-                  key={em.id}
-                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-border/50 bg-background/70 text-xs"
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setActiveConfigItem({
-                        type: "webSocketEvent",
-                        id: em.id,
-                        nodeId,
-                        sectionId: "clientEmitter",
-                      })
-                    }
-                    className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer hover:text-primary"
-                  >
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 uppercase shrink-0">
-                      {em.action || "emit"}
-                    </span>
-                    <span className="font-mono truncate font-medium">
-                      {em.name || "message"}
-                    </span>
-                  </button>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      className="h-6 w-6"
-                      onClick={() =>
-                        setActiveConfigItem({
-                          type: "webSocketEvent",
-                          id: em.id,
-                          nodeId,
-                          sectionId: "clientEmitter",
-                        })
-                      }
-                    >
-                      <Settings className="w-3.5 h-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                      onClick={() =>
-                        updateData({
-                          clientEmitters: clientEmitters.filter(
-                            (x) => x.id !== em.id,
-                          ),
-                        })
-                      }
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Listeners */}
-          <div className="space-y-2 p-3 rounded-xl border border-border/60 bg-card/50">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs font-semibold">
-                Listeners (Inbound Events)
-              </Label>
-              <span className="text-[10px] font-mono text-muted-foreground">
-                {listeners.length} defined
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <LocalInput
-                value={newListenerName}
-                onChange={(e) => setNewListenerName(e.target.value)}
-                placeholder="e.g. typing.start or room.subscribe"
-                className="h-7 text-xs font-mono"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleAddListener();
-                }}
-              />
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={!newListenerName.trim()}
-                onClick={handleAddListener}
-                className="h-7 px-2.5 text-xs shrink-0 gap-1"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add
-              </Button>
-            </div>
-            <div className="flex flex-col gap-1.5 pt-1">
-              {listeners.map((ls) => (
-                <div
-                  key={ls.id}
-                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-border/50 bg-background/70 text-xs"
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setActiveConfigItem({
-                        type: "webSocketEvent",
-                        id: ls.id,
-                        nodeId,
-                        sectionId: "listener",
-                      })
-                    }
-                    className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer hover:text-primary"
-                  >
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-400 uppercase shrink-0">
-                      {ls.listenerMode || "on"}
-                    </span>
-                    <span className="font-mono truncate font-medium">
-                      {ls.name || "message"}
-                    </span>
-                  </button>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      className="h-6 w-6"
-                      onClick={() =>
-                        setActiveConfigItem({
-                          type: "webSocketEvent",
-                          id: ls.id,
-                          nodeId,
-                          sectionId: "listener",
-                        })
-                      }
-                    >
-                      <Settings className="w-3.5 h-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                      onClick={() =>
-                        updateData({
-                          listeners: listeners.filter((x) => x.id !== ls.id),
-                        })
-                      }
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
+            {renderContractCard({
+              title: "Client Emitters (Outbound)",
+              subtitle: "WebPage / remote Service → Server emits",
+              placeholder: "e.g. room.join or chat.send",
+              inputValue: newClientEmitterName,
+              onInputChange: setNewClientEmitterName,
+              onAdd: handleAddClientEmitter,
+              items: clientEmitters,
+              kind: "emitter",
+              sectionId: "clientEmitter",
+              onDelete: (id) =>
+                updateData({
+                  clientEmitters: clientEmitters.filter((x) => x.id !== id),
+                }),
+              containerClass: "space-y-2 p-3 rounded-xl border border-sky-500/30 bg-sky-500/5",
+              titleClass: "text-sky-600 dark:text-sky-400",
+              badgeClass: "bg-sky-500/15 text-sky-400",
+            })}
+            {renderContractCard({
+              title: "Client Consumers / Listeners (Inbound)",
+              subtitle: "Client socket.on(...) subscriptions mapped to WebPage / Store / Service",
+              placeholder: "e.g. notification.new or chat.message",
+              inputValue: newClientListenerName,
+              onInputChange: setNewClientListenerName,
+              onAdd: handleAddClientListener,
+              items: clientListeners,
+              kind: "consumer",
+              sectionId: "clientListener",
+              onDelete: (id) =>
+                updateData({
+                  clientListeners: clientListeners.filter((x) => x.id !== id),
+                }),
+              containerClass: "space-y-2 p-3 rounded-xl border border-teal-500/30 bg-teal-500/5",
+              titleClass: "text-teal-600 dark:text-teal-400",
+              badgeClass: "bg-teal-500/15 text-teal-400",
+            })}
           </div>
         </TabsContent>
 
@@ -840,102 +772,43 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
             </>
           )}
 
-          {/* Client Emitters quick management inside Client tab */}
-          <div className="space-y-2 p-3 rounded-xl border border-sky-500/30 bg-sky-500/5">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs font-semibold text-sky-600 dark:text-sky-400">
-                Client Emitters ({clientEmitters.length})
-              </Label>
-              <span className="text-[10px] text-muted-foreground">
-                Invoked by WebPage actions
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <LocalInput
-                value={newClientEmitterName}
-                onChange={(e) => setNewClientEmitterName(e.target.value)}
-                placeholder="e.g. room.join or chat.send"
-                className="h-7 text-xs font-mono"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleAddClientEmitter();
-                }}
-              />
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={!newClientEmitterName.trim()}
-                onClick={handleAddClientEmitter}
-                className="h-7 px-2.5 text-xs shrink-0 gap-1"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add
-              </Button>
-            </div>
-            {clientEmitters.length > 0 && (
-              <div className="flex flex-col gap-1.5 pt-1">
-                {clientEmitters.map((em) => (
-                  <div
-                    key={`tab-ce-${em.id}`}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-border/50 bg-background/70 text-xs"
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setActiveConfigItem({
-                          type: "webSocketEvent",
-                          id: em.id,
-                          nodeId,
-                          sectionId: "clientEmitter",
-                        })
-                      }
-                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer hover:text-primary"
-                    >
-                      <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 uppercase shrink-0">
-                        {em.action || "emit"}
-                      </span>
-                      <span className="font-mono truncate font-medium">
-                        {em.name || "message"}
-                      </span>
-                    </button>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-6 w-6"
-                        onClick={() =>
-                          setActiveConfigItem({
-                            type: "webSocketEvent",
-                            id: em.id,
-                            nodeId,
-                            sectionId: "clientEmitter",
-                          })
-                        }
-                      >
-                        <Settings className="w-3.5 h-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                        onClick={() =>
-                          updateData({
-                            clientEmitters: clientEmitters.filter(
-                              (x) => x.id !== em.id,
-                            ),
-                          })
-                        }
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          {/* Client Emitters & Consumers quick management inside Client tab */}
+          {renderContractCard({
+            title: "Client Emitters (Outbound)",
+            subtitle: "Invoked by WebPage actions or remote Services",
+            placeholder: "e.g. room.join or chat.send",
+            inputValue: newClientEmitterName,
+            onInputChange: setNewClientEmitterName,
+            onAdd: handleAddClientEmitter,
+            items: clientEmitters,
+            kind: "emitter",
+            sectionId: "clientEmitter",
+            onDelete: (id) =>
+              updateData({
+                clientEmitters: clientEmitters.filter((x) => x.id !== id),
+              }),
+            containerClass: "space-y-2 p-3 rounded-xl border border-sky-500/30 bg-sky-500/5",
+            titleClass: "text-sky-600 dark:text-sky-400",
+            badgeClass: "bg-sky-500/15 text-sky-400",
+          })}
+          {renderContractCard({
+            title: "Client Consumers / Listeners (Inbound)",
+            subtitle: "Mapped to WebPage Realtime Connections or Service listeners",
+            placeholder: "e.g. notification.new or chat.message",
+            inputValue: newClientListenerName,
+            onInputChange: setNewClientListenerName,
+            onAdd: handleAddClientListener,
+            items: clientListeners,
+            kind: "consumer",
+            sectionId: "clientListener",
+            onDelete: (id) =>
+              updateData({
+                clientListeners: clientListeners.filter((x) => x.id !== id),
+              }),
+            containerClass: "space-y-2 p-3 rounded-xl border border-teal-500/30 bg-teal-500/5",
+            titleClass: "text-teal-600 dark:text-teal-400",
+            badgeClass: "bg-teal-500/15 text-teal-400",
+          })}
         </TabsContent>
       </Tabs>
     </div>

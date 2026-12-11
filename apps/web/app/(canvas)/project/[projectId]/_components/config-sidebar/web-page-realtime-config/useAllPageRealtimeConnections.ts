@@ -244,10 +244,21 @@ export function useAllPageRealtimeConnections({
 
     const manualOnly: MergedPageRealtimeConnection[] = manualConnections
       .filter((c) => !derivedIds.has(c.id))
-      .map((c) => ({
-        ...c,
-        isDerived: false,
-      }));
+      .map((c) => {
+        const linkedWsNode = c.websocketNodeId
+          ? nodes.find((n) => n.id === c.websocketNodeId && n.type === "websocket")
+          : undefined;
+        return {
+          ...c,
+          isDerived: Boolean(linkedWsNode),
+          ...(linkedWsNode
+            ? {
+                sourceServiceLabel:
+                  c.sourceServiceLabel || linkedWsNode.data?.label || "WebSocket",
+              }
+            : {}),
+        };
+      });
 
     return [...derivedWithBindings, ...manualOnly];
   }, [nodeId, pageNode, nodes, edges, events, endpoints]);

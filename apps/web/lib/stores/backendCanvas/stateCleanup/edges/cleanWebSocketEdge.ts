@@ -45,8 +45,15 @@ export function cleanWebSocketEdge(
   const wsHandle = isSourceWs ? edge.sourceHandle : edge.targetHandle;
   const invokerHandle = isSourceWs ? edge.targetHandle : edge.sourceHandle;
 
-  // Listener outputs wire incoming client messages to service endpoints/events, not emit steps.
-  if (wsHandle?.startsWith("ws-listen-")) return;
+  // Listener and outbound handles wire incoming messages or subscriptions, not emit steps.
+  if (
+    wsHandle?.startsWith("ws-listen-") ||
+    wsHandle?.startsWith("ws-client-listen-") ||
+    wsHandle?.startsWith("ws-emit-out-") ||
+    wsHandle?.startsWith("ws-client-emit-out-")
+  ) {
+    return;
+  }
 
   const emitterId =
     parseWsTargetEmitterId(wsHandle) ||
@@ -66,7 +73,14 @@ export function cleanWebSocketEdge(
     if (!otherIsSrcWs && !otherIsTgtWs) return false;
 
     const otherWsHandle = otherIsSrcWs ? e.sourceHandle : e.targetHandle;
-    if (otherWsHandle?.startsWith("ws-listen-")) return false;
+    if (
+      otherWsHandle?.startsWith("ws-listen-") ||
+      otherWsHandle?.startsWith("ws-client-listen-") ||
+      otherWsHandle?.startsWith("ws-emit-out-") ||
+      otherWsHandle?.startsWith("ws-client-emit-out-")
+    ) {
+      return false;
+    }
 
     const otherEmitterId =
       parseWsTargetEmitterId(otherWsHandle) ||

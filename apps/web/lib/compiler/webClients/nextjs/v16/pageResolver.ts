@@ -538,6 +538,19 @@ export function resolvePagesInfo(
         );
       }
 
+      const linkedWsListener =
+        conn.websocketEmitterId && linkedWsNode?.data?.clientListeners
+          ? linkedWsNode.data.clientListeners.find(
+              (l) => l.id === conn.websocketEmitterId,
+            )
+          : undefined;
+      const linkedWsEmitter =
+        conn.websocketEmitterId && linkedWsNode?.data?.emitters
+          ? linkedWsNode.data.emitters.find(
+              (e) => e.id === conn.websocketEmitterId,
+            )
+          : undefined;
+
       const rawProtocol = String(conn.protocol || "SSE").toUpperCase();
       const protocol: RealtimeProtocol =
         rawProtocol === "WS" || rawProtocol === "WEBSOCKET"
@@ -560,6 +573,8 @@ export function resolvePagesInfo(
         linkedWsNode?.data?.serverConfig?.path ||
         (wsEngine === "socket.io" ? "/socket.io" : "/ws");
       const wsNamespace =
+        linkedWsListener?.namespace ||
+        linkedWsEmitter?.namespace ||
         conn.socketIo?.namespace ||
         linkedWsNode?.data?.serverConfig?.namespaces?.[0] ||
         "/";
@@ -631,8 +646,8 @@ export function resolvePagesInfo(
         id: conn.id,
         connectionId: conn.id,
         protocol,
-        eventName: conn.eventName,
-        room: conn.room,
+        eventName: linkedWsListener?.name || linkedWsEmitter?.name || conn.eventName,
+        room: linkedWsListener?.rooms?.[0] || linkedWsEmitter?.rooms?.[0] || conn.room,
         mediaMode: computedMediaMode,
         enableDataChannel,
         enableMic,

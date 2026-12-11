@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Globe,
   Plus,
   Radio,
   Server,
@@ -43,6 +44,47 @@ import {
 } from "../../common";
 import { LocalInput } from "../../common/LocalInput";
 
+type WebSocketSectionId =
+  | "emitter"
+  | "listener"
+  | "clientEmitter"
+  | "clientListener";
+
+type WebSocketSectionDataKey =
+  | "emitters"
+  | "listeners"
+  | "clientEmitters"
+  | "clientListeners";
+
+interface SectionItemLike {
+  id: string;
+  name?: string;
+  action?: string;
+  listenerMode?: string;
+  rooms?: string[];
+}
+
+interface SectionDescriptor {
+  sectionId: WebSocketSectionId;
+  dataKey: WebSocketSectionDataKey;
+  title: string;
+  idPrefix: string;
+  inHandlePrefix: string;
+  outHandlePrefix: string;
+  placeholder: string;
+  emptyText: string;
+  addTitle: string;
+  rowKindLabel: "emitter" | "consumer";
+  headerBgClass: string;
+  headerTextClass: string;
+  countBadgeClass: string;
+  pillClass: string;
+  inHandleClass: string;
+  outHandleClass: string;
+  inHandleTitle: (name: string) => string;
+  outHandleTitle: (name: string) => string;
+}
+
 export const WebSocketNode = React.memo(
   ({ id, data, selected }: NodeProps<BackendNode>) => {
     const updateNode = useBackendCanvasStore((s) => s.updateNode);
@@ -58,26 +100,19 @@ export const WebSocketNode = React.memo(
 
     const [showServerConfig, setShowServerConfig] = useState(false);
     const [showClientConfig, setShowClientConfig] = useState(false);
-    const [editingEmitterId, setEditingEmitterId] = useState<string | null>(
-      null,
-    );
-    const [editingEmitterName, setEditingEmitterName] = useState("");
-    const [editingClientEmitterId, setEditingClientEmitterId] = useState<
-      string | null
-    >(null);
-    const [editingClientEmitterName, setEditingClientEmitterName] =
-      useState("");
-    const [editingListenerId, setEditingListenerId] = useState<string | null>(
-      null,
-    );
-    const [editingListenerName, setEditingListenerName] = useState("");
+    const [editingItem, setEditingItem] = useState<{
+      sectionId: WebSocketSectionId;
+      id: string;
+      name: string;
+    } | null>(null);
 
     const engine = data.engine === "socket.io" ? "socket.io" : "ws";
     const attachMode =
       data.attachMode === "standalone" ? "standalone" : "attach";
     const emitters: WebSocketEmitterItem[] = data.emitters || [];
-    const clientEmitters: WebSocketEmitterItem[] = data.clientEmitters || [];
     const listeners: WebSocketListenerItem[] = data.listeners || [];
+    const clientEmitters: WebSocketEmitterItem[] = data.clientEmitters || [];
+    const clientListeners: WebSocketListenerItem[] = data.clientListeners || [];
     const serverConfig = data.serverConfig || {};
     const clientConfig = data.clientConfig || {};
     const defaultPath = engine === "ws" ? "/ws" : "/socket.io";
@@ -97,185 +132,413 @@ export const WebSocketNode = React.memo(
       });
     };
 
-    const handleAddEmitter = () => {
-      const newId = `wse-${generateId()}`;
-      const created: WebSocketEmitterItem = {
-        id: newId,
-        name: "",
-        action: "emit",
-      };
-      updateData({ emitters: [...emitters, created] });
-      setEditingEmitterId(newId);
-      setEditingEmitterName("");
-    };
+    const serverSections: SectionDescriptor[] = [
+      {
+        sectionId: "emitter",
+        dataKey: "emitters",
+        title: "Emitters (Outbound)",
+        idPrefix: "wse-",
+        inHandlePrefix: "ws-emit-in-",
+        outHandlePrefix: "ws-emit-out-",
+        placeholder: "e.g. chat.message",
+        emptyText:
+          "No server emitters. Click + to define outbound server events.",
+        addTitle: "Add Server Emitter Event",
+        rowKindLabel: "emitter",
+        headerBgClass: "bg-secondary/40",
+        headerTextClass: "text-muted-foreground",
+        countBadgeClass: "bg-cyan-500/15 text-cyan-500",
+        pillClass: "bg-cyan-500/15 text-cyan-500 border-cyan-500/30",
+        inHandleClass: "!bg-cyan-500",
+        outHandleClass: "!bg-emerald-500",
+        inHandleTitle: (name) =>
+          `Connect endpoint/event to emit "${name || "event"}" from server`,
+        outHandleTitle: (name) =>
+          `Map server emit "${name || "event"}" to client consumer or WebPage`,
+      },
+      {
+        sectionId: "listener",
+        dataKey: "listeners",
+        title: "Consumers (Inbound)",
+        idPrefix: "wsl-",
+        inHandlePrefix: "ws-listen-in-",
+        outHandlePrefix: "ws-listen-out-",
+        placeholder: "e.g. typing.start",
+        emptyText:
+          "No server consumers. Click + to define inbound server listeners.",
+        addTitle: "Add Server Consumer (Listener)",
+        rowKindLabel: "consumer",
+        headerBgClass: "bg-secondary/40",
+        headerTextClass: "text-muted-foreground",
+        countBadgeClass: "bg-violet-500/15 text-violet-400",
+        pillClass: "bg-violet-500/15 text-violet-400 border-violet-500/30",
+        inHandleClass: "!bg-violet-500",
+        outHandleClass: "!bg-violet-500",
+        inHandleTitle: (name) =>
+          `Map client emitter to server listener "${name || "event"}"`,
+        outHandleTitle: (name) =>
+          `Connect server listener "${name || "event"}" to handler endpoint/service`,
+      },
+    ];
 
-    const handleSaveEmitterName = (emitterId: string, rawName: string) => {
-      const trimmed = rawName.trim();
-      const target = emitters.find((e) => e.id === emitterId);
-      if (!target) {
-        setEditingEmitterId(null);
-        return;
+    const clientSections: SectionDescriptor[] = [
+      {
+        sectionId: "clientEmitter",
+        dataKey: "clientEmitters",
+        title: "Emitters (Outbound)",
+        idPrefix: "wsce-",
+        inHandlePrefix: "ws-client-emit-in-",
+        outHandlePrefix: "ws-client-emit-out-",
+        placeholder: "e.g. room.join",
+        emptyText:
+          "No client emitters. Click + to define client-to-server emits.",
+        addTitle: "Add Client Emitter Event",
+        rowKindLabel: "emitter",
+        headerBgClass: "bg-sky-500/5",
+        headerTextClass: "text-sky-600 dark:text-sky-400",
+        countBadgeClass: "bg-sky-500/20 text-sky-400",
+        pillClass: "bg-sky-500/15 text-sky-400 border-sky-500/30",
+        inHandleClass: "!bg-sky-500",
+        outHandleClass: "!bg-sky-500",
+        inHandleTitle: (name) =>
+          `Connect WebPage action or Service to client emit "${name || "event"}"`,
+        outHandleTitle: (name) =>
+          `Map client emit "${name || "event"}" to server consumer or endpoint`,
+      },
+      {
+        sectionId: "clientListener",
+        dataKey: "clientListeners",
+        title: "Consumers (Inbound)",
+        idPrefix: "wscl-",
+        inHandlePrefix: "ws-client-listen-in-",
+        outHandlePrefix: "ws-client-listen-out-",
+        placeholder: "e.g. notification.new",
+        emptyText:
+          "No client consumers. Click + to define client-side listeners.",
+        addTitle: "Add Client Consumer (Listener)",
+        rowKindLabel: "consumer",
+        headerBgClass: "bg-teal-500/5",
+        headerTextClass: "text-teal-600 dark:text-teal-400",
+        countBadgeClass: "bg-teal-500/20 text-teal-400",
+        pillClass: "bg-teal-500/15 text-teal-400 border-teal-500/30",
+        inHandleClass: "!bg-teal-500",
+        outHandleClass: "!bg-teal-500",
+        inHandleTitle: (name) =>
+          `Map server emitter to client consumer "${name || "event"}"`,
+        outHandleTitle: (name) =>
+          `Connect client consumer "${name || "event"}" to WebPage, Store, or Service`,
+      },
+    ];
+
+    const getItemsForKey = (
+      dataKey: WebSocketSectionDataKey,
+    ): SectionItemLike[] => {
+      switch (dataKey) {
+        case "emitters":
+          return emitters;
+        case "listeners":
+          return listeners;
+        case "clientEmitters":
+          return clientEmitters;
+        case "clientListeners":
+          return clientListeners;
       }
-      if (!trimmed) {
-        if (!target.name) {
-          updateData({
-            emitters: emitters.filter((e) => e.id !== emitterId),
-          });
-        }
-        setEditingEmitterId(null);
-        return;
+    };
+
+    const handleAddItem = (desc: SectionDescriptor) => {
+      const newId = `${desc.idPrefix}${generateId()}`;
+      if (desc.dataKey === "emitters") {
+        const created: WebSocketEmitterItem = {
+          id: newId,
+          name: "",
+          action: "emit",
+        };
+        updateData({ emitters: [...emitters, created] });
+      } else if (desc.dataKey === "clientEmitters") {
+        const created: WebSocketEmitterItem = {
+          id: newId,
+          name: "",
+          action: "emit",
+          socketIo: { scope: "client", action: "emit" },
+        };
+        updateData({ clientEmitters: [...clientEmitters, created] });
+      } else if (desc.dataKey === "listeners") {
+        const created: WebSocketListenerItem = {
+          id: newId,
+          name: "",
+          listenerMode: "on",
+        };
+        updateData({ listeners: [...listeners, created] });
+      } else {
+        const created: WebSocketListenerItem = {
+          id: newId,
+          name: "",
+          listenerMode: "on",
+        };
+        updateData({ clientListeners: [...clientListeners, created] });
       }
-      const wasEmpty = !target.name;
-      updateData({
-        emitters: emitters.map((e) =>
-          e.id === emitterId ? { ...e, name: trimmed } : e,
-        ),
-      });
-      setEditingEmitterId(null);
-      if (wasEmpty) {
-        setActiveConfigItem({
-          type: "webSocketEvent",
-          id: emitterId,
-          nodeId: id,
-          sectionId: "emitter",
-        });
-      }
+      setEditingItem({ sectionId: desc.sectionId, id: newId, name: "" });
     };
 
-    const handleDeleteEmitter = (emitterId: string) => {
-      const store = useBackendCanvasStore.getState();
-      updateData({ emitters: emitters.filter((e) => e.id !== emitterId) });
-      store.edges
-        .filter(
-          (e) =>
-            (e.target === id && e.targetHandle === `ws-emit-in-${emitterId}`) ||
-            (e.source === id && e.sourceHandle === `ws-emit-out-${emitterId}`),
-        )
-        .forEach((e) => store.deleteEdge(e.id));
-    };
-
-    const handleAddClientEmitter = () => {
-      const newId = `wsce-${generateId()}`;
-      const created: WebSocketEmitterItem = {
-        id: newId,
-        name: "",
-        action: "emit",
-        socketIo: { scope: "client", action: "emit" },
-      };
-      updateData({ clientEmitters: [...clientEmitters, created] });
-      setEditingClientEmitterId(newId);
-      setEditingClientEmitterName("");
-    };
-
-    const handleSaveClientEmitterName = (
-      emitterId: string,
+    const handleSaveItemName = (
+      desc: SectionDescriptor,
+      itemId: string,
       rawName: string,
     ) => {
       const trimmed = rawName.trim();
-      const target = clientEmitters.find((e) => e.id === emitterId);
+      const list = getItemsForKey(desc.dataKey);
+      const target = list.find((item) => item.id === itemId);
       if (!target) {
-        setEditingClientEmitterId(null);
+        setEditingItem(null);
         return;
       }
       if (!trimmed) {
         if (!target.name) {
           updateData({
-            clientEmitters: clientEmitters.filter((e) => e.id !== emitterId),
+            [desc.dataKey]: list.filter((item) => item.id !== itemId),
           });
         }
-        setEditingClientEmitterId(null);
+        setEditingItem(null);
         return;
       }
       const wasEmpty = !target.name;
       updateData({
-        clientEmitters: clientEmitters.map((e) =>
-          e.id === emitterId ? { ...e, name: trimmed } : e,
+        [desc.dataKey]: list.map((item) =>
+          item.id === itemId ? { ...item, name: trimmed } : item,
         ),
       });
-      setEditingClientEmitterId(null);
+      setEditingItem(null);
       if (wasEmpty) {
         setActiveConfigItem({
           type: "webSocketEvent",
-          id: emitterId,
+          id: itemId,
           nodeId: id,
-          sectionId: "clientEmitter",
+          sectionId: desc.sectionId,
         });
       }
     };
 
-    const handleDeleteClientEmitter = (emitterId: string) => {
+    const handleDeleteItem = (desc: SectionDescriptor, itemId: string) => {
       const store = useBackendCanvasStore.getState();
+      const list = getItemsForKey(desc.dataKey);
       updateData({
-        clientEmitters: clientEmitters.filter((e) => e.id !== emitterId),
+        [desc.dataKey]: list.filter((item) => item.id !== itemId),
       });
       store.edges
         .filter(
           (e) =>
             (e.target === id &&
-              e.targetHandle === `ws-client-emit-in-${emitterId}`) ||
+              e.targetHandle === `${desc.inHandlePrefix}${itemId}`) ||
             (e.source === id &&
-              e.sourceHandle === `ws-client-emit-out-${emitterId}`),
+              e.sourceHandle === `${desc.outHandlePrefix}${itemId}`),
         )
         .forEach((e) => store.deleteEdge(e.id));
     };
 
-    const handleAddListener = () => {
-      const newId = `wsl-${generateId()}`;
-      const created: WebSocketListenerItem = {
-        id: newId,
-        name: "",
-        listenerMode: "on",
-      };
-      updateData({ listeners: [...listeners, created] });
-      setEditingListenerId(newId);
-      setEditingListenerName("");
-    };
+    const renderSection = (desc: SectionDescriptor) => {
+      const items = getItemsForKey(desc.dataKey);
+      return (
+        <div key={desc.sectionId} className="flex flex-col">
+          <div
+            className={cn(
+              "px-3 py-1 border-b text-[10px] font-bold uppercase tracking-wider flex justify-between items-center group/ws-hdr",
+              desc.headerBgClass,
+              desc.headerTextClass,
+            )}
+          >
+            <div className="flex items-center gap-1.5">
+              <span>{desc.title}</span>
+              {items.length > 0 && (
+                <span
+                  className={cn(
+                    "text-[9px] px-1 rounded-full font-mono",
+                    desc.countBadgeClass,
+                  )}
+                >
+                  {items.length}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => handleAddItem(desc)}
+              className="opacity-0 group-hover/ws-hdr:opacity-100 cursor-pointer text-muted-foreground hover:text-foreground transition-all p-0.5 rounded hover:bg-secondary"
+              title={desc.addTitle}
+            >
+              <Plus size={12} />
+            </button>
+          </div>
+          <div className="flex flex-col">
+            {items.length === 0 ? (
+              <div className="px-3 py-2 text-[10px] text-muted-foreground/60 italic border-b">
+                {desc.emptyText}
+              </div>
+            ) : (
+              items.map((item) => {
+                const isEditing =
+                  editingItem?.sectionId === desc.sectionId &&
+                  editingItem.id === item.id;
+                const badgeText =
+                  desc.rowKindLabel === "emitter"
+                    ? item.action || "emit"
+                    : item.listenerMode || "on";
+                return (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between px-3 py-1.5 border-b text-xs relative group/row hover:bg-secondary/20 transition-colors nodrag"
+                  >
+                    <Handle
+                      type="target"
+                      position={Position.Left}
+                      id={`${desc.inHandlePrefix}${item.id}`}
+                      className={cn(
+                        CANVAS_ROW_HANDLE_CLASS,
+                        CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+                        "!border-2 !border-background",
+                        desc.inHandleClass,
+                      )}
+                      style={{ top: "50%" }}
+                      title={desc.inHandleTitle(item.name || "")}
+                    />
 
-    const handleSaveListenerName = (listenerId: string, rawName: string) => {
-      const trimmed = rawName.trim();
-      const target = listeners.find((l) => l.id === listenerId);
-      if (!target) {
-        setEditingListenerId(null);
-        return;
-      }
-      if (!trimmed) {
-        if (!target.name) {
-          updateData({
-            listeners: listeners.filter((l) => l.id !== listenerId),
-          });
-        }
-        setEditingListenerId(null);
-        return;
-      }
-      const wasEmpty = !target.name;
-      updateData({
-        listeners: listeners.map((l) =>
-          l.id === listenerId ? { ...l, name: trimmed } : l,
-        ),
-      });
-      setEditingListenerId(null);
-      if (wasEmpty) {
-        setActiveConfigItem({
-          type: "webSocketEvent",
-          id: listenerId,
-          nodeId: id,
-          sectionId: "listener",
-        });
-      }
-    };
+                    {isEditing ? (
+                      <div
+                        className="flex items-center gap-1 w-full"
+                        onBlur={(e) => {
+                          const related = e.relatedTarget as HTMLElement | null;
+                          if (!e.currentTarget.contains(related)) {
+                            handleSaveItemName(
+                              desc,
+                              item.id,
+                              editingItem?.name || "",
+                            );
+                          }
+                        }}
+                      >
+                        <LocalInput
+                          value={editingItem?.name || ""}
+                          debounceMs={0}
+                          onChange={(e) =>
+                            setEditingItem({
+                              sectionId: desc.sectionId,
+                              id: item.id,
+                              name: e.target.value,
+                            })
+                          }
+                          className="h-6 text-xs font-mono flex-1"
+                          placeholder={desc.placeholder}
+                          autoFocus
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              handleSaveItemName(
+                                desc,
+                                item.id,
+                                e.currentTarget.value,
+                              );
+                            } else if (e.key === "Escape") {
+                              if (!item.name) handleDeleteItem(desc, item.id);
+                              setEditingItem(null);
+                            }
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          className="h-6 w-6 shrink-0"
+                          onClick={() =>
+                            handleSaveItemName(
+                              desc,
+                              item.id,
+                              editingItem?.name || "",
+                            )
+                          }
+                        >
+                          <Check size={12} />
+                        </Button>
+                      </div>
+                    ) : (
+                      <>
+                        <div
+                          className="flex items-center gap-1.5 overflow-hidden flex-1 cursor-pointer"
+                          onClick={() =>
+                            setActiveConfigItem({
+                              type: "webSocketEvent",
+                              id: item.id,
+                              nodeId: id,
+                              sectionId: desc.sectionId,
+                            })
+                          }
+                        >
+                          <span
+                            className={cn(
+                              "text-[8px] font-bold px-1 py-0.2 rounded border font-mono uppercase shrink-0",
+                              desc.pillClass,
+                            )}
+                          >
+                            {badgeText}
+                          </span>
+                          <span className="font-mono text-xs truncate font-medium">
+                            {item.name || "message"}
+                          </span>
+                          {item.rooms && item.rooms.length > 0 && (
+                            <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-sky-500/15 text-sky-400 truncate max-w-[72px]">
+                              @{item.rooms[0]}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-all shrink-0 mr-1">
+                          <button
+                            type="button"
+                            className="p-1 rounded hover:bg-secondary text-muted-foreground hover:text-foreground cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveConfigItem({
+                                type: "webSocketEvent",
+                                id: item.id,
+                                nodeId: id,
+                                sectionId: desc.sectionId,
+                              });
+                            }}
+                            title={`Configure ${desc.rowKindLabel} event & schema`}
+                          >
+                            <Settings size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteItem(desc, item.id);
+                            }}
+                            title={`Delete ${desc.rowKindLabel}`}
+                          >
+                            <Trash size={11} />
+                          </button>
+                        </div>
+                      </>
+                    )}
 
-    const handleDeleteListener = (listenerId: string) => {
-      const store = useBackendCanvasStore.getState();
-      updateData({ listeners: listeners.filter((l) => l.id !== listenerId) });
-      store.edges
-        .filter(
-          (e) =>
-            (e.target === id &&
-              e.targetHandle === `ws-listen-in-${listenerId}`) ||
-            (e.source === id &&
-              e.sourceHandle === `ws-listen-out-${listenerId}`),
-        )
-        .forEach((e) => store.deleteEdge(e.id));
+                    <Handle
+                      type="source"
+                      position={Position.Right}
+                      id={`${desc.outHandlePrefix}${item.id}`}
+                      className={cn(
+                        CANVAS_ROW_HANDLE_CLASS,
+                        CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
+                        "!border-2 !border-background",
+                        desc.outHandleClass,
+                      )}
+                      style={{ top: "50%" }}
+                      title={desc.outHandleTitle(item.name || "")}
+                    />
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      );
     };
 
     return (
@@ -382,493 +645,29 @@ export const WebSocketNode = React.memo(
           />
         </div>
 
-        {/* Server Emitters Section */}
-        <div className="px-3 py-1 bg-secondary/40 border-b text-[10px] font-bold text-muted-foreground uppercase tracking-wider flex justify-between items-center group/emit-hdr">
-          <div className="flex items-center gap-1.5">
-            <span>Server Emitters (Outbound)</span>
-            {emitters.length > 0 && (
-              <span className="text-[9px] bg-cyan-500/15 text-cyan-500 px-1 rounded-full font-mono">
-                {emitters.length}
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={handleAddEmitter}
-            className="opacity-0 group-hover/emit-hdr:opacity-100 cursor-pointer text-muted-foreground hover:text-foreground transition-all p-0.5 rounded hover:bg-secondary"
-            title="Add Server WebSocket Emitter Event"
-          >
-            <Plus size={12} />
-          </button>
+        {/* Group 1: socket.io (Server Emitters + Server Consumers) */}
+        <div className="px-3 py-1 bg-cyan-500/10 border-b border-cyan-500/20 flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
+            <Server size={10} className="shrink-0" />
+            {engine === "socket.io" ? "socket.io (Server)" : "WS Server"}
+          </span>
+          <span className="text-[9px] font-mono text-cyan-600/80 dark:text-cyan-400/80">
+            {emitters.length}E · {listeners.length}C
+          </span>
         </div>
-        <div className="flex flex-col">
-          {emitters.length === 0 ? (
-            <div className="px-3 py-2 text-[10px] text-muted-foreground/60 italic border-b">
-              No emitter events defined. Click + to define reusable outbound
-              events.
-            </div>
-          ) : (
-            emitters.map((em) => {
-              const isEditing = editingEmitterId === em.id;
-              return (
-                <div
-                  key={em.id}
-                  className="flex items-center justify-between px-3 py-1.5 border-b text-xs relative group/row hover:bg-secondary/20 transition-colors nodrag"
-                >
-                  <Handle
-                    type="target"
-                    position={Position.Left}
-                    id={`ws-emit-in-${em.id}`}
-                    className={cn(
-                      CANVAS_ROW_HANDLE_CLASS,
-                      CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
-                      "!bg-cyan-500 !border-2 !border-background",
-                    )}
-                    style={{ top: "50%" }}
-                    title={`Connect endpoint/event to emit "${em.name || "event"}"`}
-                  />
+        {serverSections.map(renderSection)}
 
-                  {isEditing ? (
-                    <div
-                      className="flex items-center gap-1 w-full"
-                      onBlur={(e) => {
-                        const related = e.relatedTarget as HTMLElement | null;
-                        if (!e.currentTarget.contains(related)) {
-                          handleSaveEmitterName(em.id, editingEmitterName);
-                        }
-                      }}
-                    >
-                      <LocalInput
-                        value={editingEmitterName}
-                        debounceMs={0}
-                        onChange={(e) => setEditingEmitterName(e.target.value)}
-                        className="h-6 text-xs font-mono flex-1"
-                        placeholder="e.g. chat.message"
-                        autoFocus
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            handleSaveEmitterName(em.id, e.currentTarget.value);
-                          } else if (e.key === "Escape") {
-                            if (!em.name) handleDeleteEmitter(em.id);
-                            setEditingEmitterId(null);
-                          }
-                        }}
-                      />
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-6 w-6 shrink-0"
-                        onClick={() =>
-                          handleSaveEmitterName(em.id, editingEmitterName)
-                        }
-                      >
-                        <Check size={12} />
-                      </Button>
-                    </div>
-                  ) : (
-                    <>
-                      <div
-                        className="flex items-center gap-1.5 overflow-hidden flex-1 cursor-pointer"
-                        onClick={() =>
-                          setActiveConfigItem({
-                            type: "webSocketEvent",
-                            id: em.id,
-                            nodeId: id,
-                            sectionId: "emitter",
-                          })
-                        }
-                      >
-                        <span className="text-[8px] font-bold px-1 py-0.2 rounded bg-cyan-500/15 text-cyan-500 border border-cyan-500/30 font-mono uppercase shrink-0">
-                          {em.action || "emit"}
-                        </span>
-                        <span className="font-mono text-xs truncate font-medium">
-                          {em.name || "message"}
-                        </span>
-                        {em.rooms && em.rooms.length > 0 && (
-                          <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-sky-500/15 text-sky-400 truncate max-w-[72px]">
-                            @{em.rooms[0]}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-all shrink-0 mr-1">
-                        <button
-                          type="button"
-                          className="p-1 rounded hover:bg-secondary text-muted-foreground hover:text-foreground cursor-pointer"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveConfigItem({
-                              type: "webSocketEvent",
-                              id: em.id,
-                              nodeId: id,
-                              sectionId: "emitter",
-                            });
-                          }}
-                          title="Configure emitter event & schema"
-                        >
-                          <Settings size={11} />
-                        </button>
-                        <button
-                          type="button"
-                          className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteEmitter(em.id);
-                          }}
-                          title="Delete emitter"
-                        >
-                          <Trash size={11} />
-                        </button>
-                      </div>
-                    </>
-                  )}
-
-                  <Handle
-                    type="source"
-                    position={Position.Right}
-                    id={`ws-emit-out-${em.id}`}
-                    className={cn(
-                      CANVAS_ROW_HANDLE_CLASS,
-                      CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
-                      "!bg-emerald-500 !border-2 !border-background",
-                    )}
-                    style={{ top: "50%" }}
-                    title={`Subscribe WebPage or Service to "${em.name || "event"}"`}
-                  />
-                </div>
-              );
-            })
-          )}
+        {/* Group 2: socket.io-client (Client Emitters + Client Consumers) */}
+        <div className="px-3 py-1 bg-sky-500/10 border-b border-sky-500/20 flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
+            <Globe size={10} className="shrink-0" />
+            {engine === "socket.io" ? "socket.io-client" : "WS Client"}
+          </span>
+          <span className="text-[9px] font-mono text-sky-600/80 dark:text-sky-400/80">
+            {clientEmitters.length}E · {clientListeners.length}C
+          </span>
         </div>
-
-        {/* Listeners Section */}
-        <div className="px-3 py-1 bg-secondary/40 border-b text-[10px] font-bold text-muted-foreground uppercase tracking-wider flex justify-between items-center group/listen-hdr">
-          <div className="flex items-center gap-1.5">
-            <span>Listeners (Inbound)</span>
-            {listeners.length > 0 && (
-              <span className="text-[9px] bg-violet-500/15 text-violet-400 px-1 rounded-full font-mono">
-                {listeners.length}
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={handleAddListener}
-            className="opacity-0 group-hover/listen-hdr:opacity-100 cursor-pointer text-muted-foreground hover:text-foreground transition-all p-0.5 rounded hover:bg-secondary"
-            title="Add WebSocket Listener Event"
-          >
-            <Plus size={12} />
-          </button>
-        </div>
-        <div className="flex flex-col">
-          {listeners.length === 0 ? (
-            <div className="px-3 py-2 text-[10px] text-muted-foreground/60 italic border-b">
-              No inbound listeners defined. Click + to define client-to-server
-              events.
-            </div>
-          ) : (
-            listeners.map((ls) => {
-              const isEditing = editingListenerId === ls.id;
-              return (
-                <div
-                  key={ls.id}
-                  className="flex items-center justify-between px-3 py-1.5 border-b text-xs relative group/row hover:bg-secondary/20 transition-colors nodrag"
-                >
-                  <Handle
-                    type="target"
-                    position={Position.Left}
-                    id={`ws-listen-in-${ls.id}`}
-                    className={cn(
-                      CANVAS_ROW_HANDLE_CLASS,
-                      CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
-                      "!bg-violet-500 !border-2 !border-background",
-                    )}
-                    style={{ top: "50%" }}
-                    title={`Inbound WebSocket event "${ls.name || "event"}"`}
-                  />
-
-                  {isEditing ? (
-                    <div
-                      className="flex items-center gap-1 w-full"
-                      onBlur={(e) => {
-                        const related = e.relatedTarget as HTMLElement | null;
-                        if (!e.currentTarget.contains(related)) {
-                          handleSaveListenerName(ls.id, editingListenerName);
-                        }
-                      }}
-                    >
-                      <LocalInput
-                        value={editingListenerName}
-                        debounceMs={0}
-                        onChange={(e) => setEditingListenerName(e.target.value)}
-                        className="h-6 text-xs font-mono flex-1"
-                        placeholder="e.g. typing.start"
-                        autoFocus
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            handleSaveListenerName(
-                              ls.id,
-                              e.currentTarget.value,
-                            );
-                          } else if (e.key === "Escape") {
-                            if (!ls.name) handleDeleteListener(ls.id);
-                            setEditingListenerId(null);
-                          }
-                        }}
-                      />
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-6 w-6 shrink-0"
-                        onClick={() =>
-                          handleSaveListenerName(ls.id, editingListenerName)
-                        }
-                      >
-                        <Check size={12} />
-                      </Button>
-                    </div>
-                  ) : (
-                    <>
-                      <div
-                        className="flex items-center gap-1.5 overflow-hidden flex-1 cursor-pointer"
-                        onClick={() =>
-                          setActiveConfigItem({
-                            type: "webSocketEvent",
-                            id: ls.id,
-                            nodeId: id,
-                            sectionId: "listener",
-                          })
-                        }
-                      >
-                        <span className="text-[8px] font-bold px-1 py-0.2 rounded bg-violet-500/15 text-violet-400 border border-violet-500/30 font-mono uppercase shrink-0">
-                          {ls.listenerMode || "on"}
-                        </span>
-                        <span className="font-mono text-xs truncate font-medium">
-                          {ls.name || "message"}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-all shrink-0 mr-1">
-                        <button
-                          type="button"
-                          className="p-1 rounded hover:bg-secondary text-muted-foreground hover:text-foreground cursor-pointer"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveConfigItem({
-                              type: "webSocketEvent",
-                              id: ls.id,
-                              nodeId: id,
-                              sectionId: "listener",
-                            });
-                          }}
-                          title="Configure listener event & schema"
-                        >
-                          <Settings size={11} />
-                        </button>
-                        <button
-                          type="button"
-                          className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteListener(ls.id);
-                          }}
-                          title="Delete listener"
-                        >
-                          <Trash size={11} />
-                        </button>
-                      </div>
-                    </>
-                  )}
-
-                  <Handle
-                    type="source"
-                    position={Position.Right}
-                    id={`ws-listen-out-${ls.id}`}
-                    className={cn(
-                      CANVAS_ROW_HANDLE_CLASS,
-                      CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
-                      "!bg-violet-500 !border-2 !border-background",
-                    )}
-                    style={{ top: "50%" }}
-                    title={`Connect to ServiceNode WebSocket Listeners to handle "${ls.name || "event"}"`}
-                  />
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {/* Socket.IO / WebSocket Client Section */}
-        <div className="px-3 py-1 bg-sky-500/10 border-b text-[10px] font-bold text-sky-600 dark:text-sky-400 uppercase tracking-wider flex justify-between items-center group/cemit-hdr">
-          <div className="flex items-center gap-1.5">
-            <span>
-              {engine === "socket.io" ? "Socket.IO Client" : "WS Client"} Emitters
-            </span>
-            {clientEmitters.length > 0 && (
-              <span className="text-[9px] bg-sky-500/20 text-sky-400 px-1 rounded-full font-mono">
-                {clientEmitters.length}
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={handleAddClientEmitter}
-            className="opacity-0 group-hover/cemit-hdr:opacity-100 cursor-pointer text-sky-500 hover:text-foreground transition-all p-0.5 rounded hover:bg-secondary"
-            title="Add Client WebSocket Emitter Event (invoked by WebPage)"
-          >
-            <Plus size={12} />
-          </button>
-        </div>
-        <div className="flex flex-col">
-          {clientEmitters.length === 0 ? (
-            <div className="px-3 py-2 text-[10px] text-muted-foreground/60 italic border-b">
-              No client emitters defined. Click + to define WebPage-to-server
-              emits (e.g. join, chat.send).
-            </div>
-          ) : (
-            clientEmitters.map((em) => {
-              const isEditing = editingClientEmitterId === em.id;
-              return (
-                <div
-                  key={em.id}
-                  className="flex items-center justify-between px-3 py-1.5 border-b text-xs relative group/row hover:bg-secondary/20 transition-colors nodrag"
-                >
-                  <Handle
-                    type="target"
-                    position={Position.Left}
-                    id={`ws-client-emit-in-${em.id}`}
-                    className={cn(
-                      CANVAS_ROW_HANDLE_CLASS,
-                      CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
-                      "!bg-sky-500 !border-2 !border-background",
-                    )}
-                    style={{ top: "50%" }}
-                    title={`Connect WebPage action to emit "${em.name || "event"}"`}
-                  />
-
-                  {isEditing ? (
-                    <div
-                      className="flex items-center gap-1 w-full"
-                      onBlur={(e) => {
-                        const related = e.relatedTarget as HTMLElement | null;
-                        if (!e.currentTarget.contains(related)) {
-                          handleSaveClientEmitterName(
-                            em.id,
-                            editingClientEmitterName,
-                          );
-                        }
-                      }}
-                    >
-                      <LocalInput
-                        value={editingClientEmitterName}
-                        debounceMs={0}
-                        onChange={(e) =>
-                          setEditingClientEmitterName(e.target.value)
-                        }
-                        className="h-6 text-xs font-mono flex-1"
-                        placeholder="e.g. room.join"
-                        autoFocus
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            handleSaveClientEmitterName(
-                              em.id,
-                              e.currentTarget.value,
-                            );
-                          } else if (e.key === "Escape") {
-                            if (!em.name) handleDeleteClientEmitter(em.id);
-                            setEditingClientEmitterId(null);
-                          }
-                        }}
-                      />
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-6 w-6 shrink-0"
-                        onClick={() =>
-                          handleSaveClientEmitterName(
-                            em.id,
-                            editingClientEmitterName,
-                          )
-                        }
-                      >
-                        <Check size={12} />
-                      </Button>
-                    </div>
-                  ) : (
-                    <>
-                      <div
-                        className="flex items-center gap-1.5 overflow-hidden flex-1 cursor-pointer"
-                        onClick={() =>
-                          setActiveConfigItem({
-                            type: "webSocketEvent",
-                            id: em.id,
-                            nodeId: id,
-                            sectionId: "clientEmitter",
-                          })
-                        }
-                      >
-                        <span className="text-[8px] font-bold px-1 py-0.2 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 font-mono uppercase shrink-0">
-                          {em.action || "emit"}
-                        </span>
-                        <span className="font-mono text-xs truncate font-medium">
-                          {em.name || "message"}
-                        </span>
-                        {em.rooms && em.rooms.length > 0 && (
-                          <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-sky-500/15 text-sky-400 truncate max-w-[72px]">
-                            @{em.rooms[0]}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-all shrink-0 mr-1">
-                        <button
-                          type="button"
-                          className="p-1 rounded hover:bg-secondary text-muted-foreground hover:text-foreground cursor-pointer"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveConfigItem({
-                              type: "webSocketEvent",
-                              id: em.id,
-                              nodeId: id,
-                              sectionId: "clientEmitter",
-                            });
-                          }}
-                          title="Configure client emitter event & schema"
-                        >
-                          <Settings size={11} />
-                        </button>
-                        <button
-                          type="button"
-                          className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteClientEmitter(em.id);
-                          }}
-                          title="Delete client emitter"
-                        >
-                          <Trash size={11} />
-                        </button>
-                      </div>
-                    </>
-                  )}
-
-                  <Handle
-                    type="source"
-                    position={Position.Right}
-                    id={`ws-client-emit-out-${em.id}`}
-                    className={cn(
-                      CANVAS_ROW_HANDLE_CLASS,
-                      CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
-                      "!bg-sky-500 !border-2 !border-background",
-                    )}
-                    style={{ top: "50%" }}
-                    title={`Route client emit "${em.name || "event"}" to listener or endpoint`}
-                  />
-                </div>
-              );
-            })
-          )}
-        </div>
+        {clientSections.map(renderSection)}
 
         {/* Collapsible Quick Client Config */}
         <div className="flex flex-col nodrag border-b">

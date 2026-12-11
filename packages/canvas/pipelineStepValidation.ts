@@ -788,7 +788,10 @@ export function getWebSocketEmitStepValidationIssues(
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const emitters: any[] = wsNode?.data?.emitters || wsNode?.data?.clientEmitters || [];
+  const emitters: any[] = [
+    ...(wsNode?.data?.emitters || []),
+    ...(wsNode?.data?.clientEmitters || []),
+  ];
   const matchedEmitter = s.websocketResourceId
     ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
       emitters.find((e: any) => e.id === s.websocketResourceId)

@@ -295,3 +295,11 @@ export function getWsListenInHandle(listenerId: string): string {
 export function getWsListenOutHandle(listenerId: string): string {
   return `ws-listen-out-${listenerId}`;
 }
+
+export function getWsClientListenInHandle(listenerId: string): string {
+  return `ws-client-listen-in-${listenerId}`;
+}
+
+export function getWsClientListenOutHandle(listenerId: string): string {
+  return `ws-client-listen-out-${listenerId}`;
+}

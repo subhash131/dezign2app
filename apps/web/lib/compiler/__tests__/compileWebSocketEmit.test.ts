@@ -33,6 +33,7 @@ describe("websocket_emit step compilation & canvas sync", () => {
           namespace: "/chat",
           rooms: ["lobby"],
           payloadSchema: {
+            id: "ps-srv-1",
             fields: [
               { id: "f1", name: "text", type: "string", required: true },
               { id: "f2", name: "room", type: "string", required: false },
@@ -48,11 +49,13 @@ describe("websocket_emit step compilation & canvas sync", () => {
           action: "emitWithAck",
           namespace: "/chat",
           payloadSchema: {
+            id: "ps-cli-1",
             fields: [
               { id: "cf1", name: "message", type: "string", required: true },
             ],
           },
           ackSchema: {
+            id: "ack-cli-1",
             fields: [
               { id: "af1", name: "delivered", type: "boolean", required: true },
             ],
@@ -89,7 +92,6 @@ describe("websocket_emit step compilation & canvas sync", () => {
           outputVariable: "emitRes",
           websocketNodeId: "ws-hub-1",
           websocketResourceId: "em-server-msg",
-          websocketResourceName: "chat:broadcast",
           functionRef: {
             name: "emitChatBroadcast",
             importPath: "../lib",
@@ -139,24 +141,14 @@ describe("websocket_emit step compilation & canvas sync", () => {
           {
             id: "sec-1",
             name: "ChatBox",
-            stateVars: [
+            states: [
               { id: "sv-1", name: "draftMsg", type: "string", defaultValue: "" },
-            ],
-            items: [
-              {
-                id: "btn-send",
-                name: "SendButton",
-                type: "button",
-                label: "Send",
-                actionId: "act-send",
-                actionName: "SendMessage",
-              },
             ],
             actions: [
               {
                 id: "act-send",
                 name: "SendMessage",
-                event: "onClick",
+                event: "click",
                 actionSteps: [
                   {
                     id: "wse-fe-1",
@@ -252,6 +244,8 @@ describe("websocket_emit step compilation & canvas sync", () => {
     };
     const edge: BackendEdge = {
       id: "edge-wp-ws",
+      type: "connection",
+      fractionalIndex: "a0",
       source: "page-1",
       target: "ws-hub-1",
       sourceHandle: "events-act-1",
@@ -324,6 +318,8 @@ describe("websocket_emit step compilation & canvas sync", () => {
     };
     const svcEdge: BackendEdge = {
       id: "edge-svc-ws",
+      type: "connection",
+      fractionalIndex: "a1",
       source: "svc-chat",
       target: "ws-hub-1",
       sourceHandle: "endpoint-out-ep-1",

@@ -38,7 +38,7 @@ export interface WebSocketEventConfigProps {
   sectionId?: string;
 }
 
-const LISTENER_MODES: Array<{
+const SERVER_LISTENER_MODES: Array<{
   value: NonNullable<WebSocketListenerItem["listenerMode"]>;
   label: string;
 }> = [
@@ -46,6 +46,17 @@ const LISTENER_MODES: Array<{
   { value: "once", label: "socket.once(event)" },
   { value: "onAny", label: "socket.onAny(*)" },
   { value: "prependAny", label: "socket.prependAny(*)" },
+];
+
+const CLIENT_LISTENER_MODES: Array<{
+  value: NonNullable<WebSocketListenerItem["listenerMode"]>;
+  label: string;
+}> = [
+  ...SERVER_LISTENER_MODES,
+  { value: "connect", label: "connect" },
+  { value: "disconnect", label: "disconnect" },
+  { value: "connect_error", label: "connect_error" },
+  { value: "reconnect", label: "reconnect" },
 ];
 
 interface ConfiguredInputField {
@@ -115,14 +126,23 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
   const emitters: WebSocketEmitterItem[] = data?.emitters || [];
   const clientEmitters: WebSocketEmitterItem[] = data?.clientEmitters || [];
   const listeners: WebSocketListenerItem[] = data?.listeners || [];
+  const clientListeners: WebSocketListenerItem[] = data?.clientListeners || [];
 
   const serverEmitter = emitters.find((e) => e.id === id);
   const clientEmitter = clientEmitters.find((e) => e.id === id);
   const isClientEmitter =
     sectionId === "clientEmitter" || (!serverEmitter && Boolean(clientEmitter));
   const emitter = isClientEmitter ? clientEmitter : serverEmitter;
-  const listener = listeners.find((l) => l.id === id);
-  const isListener = sectionId === "listener" || (!emitter && Boolean(listener));
+
+  const serverListener = listeners.find((l) => l.id === id);
+  const clientListener = clientListeners.find((l) => l.id === id);
+  const isClientListener =
+    sectionId === "clientListener" || (!serverListener && Boolean(clientListener));
+  const listener = isClientListener ? clientListener : serverListener;
+  const isListener =
+    sectionId === "listener" ||
+    sectionId === "clientListener" ||
+    (!emitter && Boolean(listener));
 
   const configuredInputFields = useMemo(
     () => getConfiguredInputFields(emitter?.payloadSchema),
@@ -212,7 +232,18 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
 
   if (isListener && listener) {
     const rooms = listener.rooms || [];
+    const listenerModes = isClientListener
+      ? CLIENT_LISTENER_MODES
+      : SERVER_LISTENER_MODES;
     const patchListener = (patch: Partial<WebSocketListenerItem>) => {
+      if (isClientListener) {
+        updateData({
+          clientListeners: clientListeners.map((l) =>
+            l.id === listener.id ? { ...l, ...patch } : l,
+          ),
+        });
+        return;
+      }
       updateData({
         listeners: listeners.map((l) =>
           l.id === listener.id ? { ...l, ...patch } : l,
@@ -221,7 +252,13 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
     };
 
     const handleDelete = () => {
-      updateData({ listeners: listeners.filter((l) => l.id !== listener.id) });
+      if (isClientListener) {
+        updateData({
+          clientListeners: clientListeners.filter((l) => l.id !== listener.id),
+        });
+      } else {
+        updateData({ listeners: listeners.filter((l) => l.id !== listener.id) });
+      }
       setActiveConfigItem({ type: "websocket", id: nodeId, nodeId });
     };
 
@@ -229,7 +266,13 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
       <div className="space-y-5 pb-10">
         <div className="flex items-start justify-between gap-3 pb-4 border-b border-border/50">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="p-2.5 rounded-xl bg-violet-500/10 border border-violet-500/20 text-violet-400">
+            <div
+              className={
+                isClientListener
+                  ? "p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/20 text-teal-400"
+                  : "p-2.5 rounded-xl bg-violet-500/10 border border-violet-500/20 text-violet-400"
+              }
+            >
               <Radio className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -237,12 +280,21 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
                 <span className="font-mono truncate">
                   {listener.name || "message"}
                 </span>
-                <Badge variant="outline" className="text-[10px] font-mono">
-                  LISTENER
+                <Badge
+                  variant="outline"
+                  className={
+                    isClientListener
+                      ? "text-[10px] font-mono border-teal-500/40 text-teal-400"
+                      : "text-[10px] font-mono border-violet-500/40 text-violet-400"
+                  }
+                >
+                  {isClientListener ? "CLIENT CONSUMER" : "SERVER CONSUMER"}
                 </Badge>
               </h2>
               <p className="text-xs text-muted-foreground">
-                Reusable inbound event on{" "}
+                {isClientListener
+                  ? "Reusable socket.io-client consumer contract on "
+                  : "Reusable server-side socket.on consumer contract on "}
                 <strong className="text-foreground">
                   {data.label || "WebSocket"}
                 </strong>
@@ -283,7 +335,7 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {LISTENER_MODES.map((m) => (
+                {listenerModes.map((m) => (
                   <SelectItem
                     key={m.value}
                     value={m.value}

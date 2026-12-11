@@ -134,8 +134,9 @@ export const webSocketNodeDataSchema = baseNodeDataSchema
     serverConfig: webSocketServerConfigSchema.optional(),
     clientConfig: webSocketClientConfigSchema.optional(),
     emitters: z.array(webSocketEmitterItemSchema).optional(),
-    clientEmitters: z.array(webSocketEmitterItemSchema).optional(),
     listeners: z.array(webSocketListenerItemSchema).optional(),
+    clientEmitters: z.array(webSocketEmitterItemSchema).optional(),
+    clientListeners: z.array(webSocketListenerItemSchema).optional(),
   })
   .strict();
 export type WebSocketNodeData = z.infer<typeof webSocketNodeDataSchema>;
@@ -150,7 +151,8 @@ export const webSocketNodeDataInputSchema = baseNodeDataSchema
     serverConfig: webSocketServerConfigSchema.optional(),
     clientConfig: webSocketClientConfigSchema.optional(),
     emitters: z.array(webSocketEmitterItemInputSchema).optional(),
-    clientEmitters: z.array(webSocketEmitterItemInputSchema).optional(),
     listeners: z.array(webSocketListenerItemInputSchema).optional(),
+    clientEmitters: z.array(webSocketEmitterItemInputSchema).optional(),
+    clientListeners: z.array(webSocketListenerItemInputSchema).optional(),
   })
   .passthrough();

@@ -90,10 +90,12 @@ export type HandleKind =
   | "ws-node-in"
   | "ws-emit-in"
   | "ws-emit-out"
-  | "ws-client-emit-in"
-  | "ws-client-emit-out"
   | "ws-listen-in"
   | "ws-listen-out"
+  | "ws-client-emit-in"
+  | "ws-client-emit-out"
+  | "ws-client-listen-in"
+  | "ws-client-listen-out"
 
   // --- Fallback ---
   | "unknown";

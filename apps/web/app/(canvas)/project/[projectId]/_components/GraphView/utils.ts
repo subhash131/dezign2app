@@ -247,6 +247,8 @@ function getRawGraphNodeData(
       },
       emitters: [],
       listeners: [],
+      clientEmitters: [],
+      clientListeners: [],
     };
   }
 
