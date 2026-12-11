@@ -200,6 +200,8 @@ function cleanEventDeliveryOptionsMap(
   for (const [k, v] of Object.entries(map)) {
     const updated = transform(v);
     const hasFields =
+      updated.exceptRooms !== undefined ||
+      (updated.exceptRoomsSource !== undefined && updated.exceptRoomsSource !== "") ||
       updated.localOnly !== undefined ||
       updated.volatile !== undefined ||
       updated.compress !== undefined ||
@@ -470,10 +472,18 @@ export function formatSocketIoPreview(
       }
     }
     if (meta.supportsExcept) {
-      if (bulkExceptRoomsSource) {
-        t += `.except(...${bulkExceptRoomsSource})`;
+      const effectiveExceptSource =
+        evOpts?.exceptRoomsSource !== undefined
+          ? evOpts.exceptRoomsSource.trim()
+          : bulkExceptRoomsSource;
+      const effectiveExceptRooms =
+        evOpts?.exceptRooms !== undefined
+          ? evOpts.exceptRooms.map((r) => r.trim()).filter((r) => r.length > 0)
+          : exceptRooms;
+      if (effectiveExceptSource) {
+        t += `.except(...${effectiveExceptSource})`;
       } else {
-        for (const ex of exceptRooms) {
+        for (const ex of effectiveExceptRooms) {
           t += `.except(${JSON.stringify(ex)})`;
         }
       }

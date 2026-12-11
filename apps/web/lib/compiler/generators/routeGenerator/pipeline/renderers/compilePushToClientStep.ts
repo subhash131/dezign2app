@@ -229,7 +229,16 @@ export function renderPushToClientStep(
           const resolvedRooms = roomOverride
             ? [formatRoomItem(roomOverride)]
             : nonEmptyRooms.map(formatRoomItem);
-          const resolvedExceptRooms = (sio.exceptRooms || [])
+          const effectiveExceptSource =
+            callDeliveryOpts.exceptRoomsSource !== undefined
+              ? callDeliveryOpts.exceptRoomsSource
+              : sio.exceptRoomsSource;
+          const hasEffectiveBulkExcept = Boolean(effectiveExceptSource?.trim());
+          const effectiveExceptList =
+            callDeliveryOpts.exceptRooms !== undefined
+              ? callDeliveryOpts.exceptRooms
+              : sio.exceptRooms;
+          const resolvedExceptRooms = (effectiveExceptList || [])
             .filter((r) => r.trim().length > 0)
             .map(formatRoomItem);
           const optsEntries: string[] = [];
@@ -245,8 +254,8 @@ export function renderPushToClientStep(
           } else if (resolvedRooms.length > 0) {
             optsEntries.push(`rooms: [${resolvedRooms.join(", ")}]`);
           }
-          if (hasBulkExceptRooms && sio.exceptRoomsSource) {
-            const exceptArrExpr = resolveDeliveryStringExpr(sio.exceptRoomsSource, ctx);
+          if (hasEffectiveBulkExcept && effectiveExceptSource) {
+            const exceptArrExpr = resolveDeliveryStringExpr(effectiveExceptSource, ctx);
             optsEntries.push(`exceptRooms: Array.isArray(${exceptArrExpr}) ? ${exceptArrExpr} : []`);
           } else if (resolvedExceptRooms.length > 0) {
             optsEntries.push(`exceptRooms: [${resolvedExceptRooms.join(", ")}]`);

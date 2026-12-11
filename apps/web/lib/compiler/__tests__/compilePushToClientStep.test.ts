@@ -660,4 +660,80 @@ describe("compilePushToClientStep", () => {
     expect(code).toContain("// --- Push to Client via Server-Sent Events (SSE) (Target Server: Search Indexer Worker) ---");
     expect(code).toContain('sseBroadcast("index.requested", payload);');
   });
+
+  it("renders per-event exceptRooms when configured in eventDeliveryOptions", () => {
+    const step: PipelineStep = {
+      id: "step-ws-per-event-except",
+      name: "pushWsPerEventExcept",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.created", "audit.logged"],
+        eventDeliveryOptions: {
+          "order.created": { exceptRooms: ["muted"] },
+          "audit.logged": { exceptRooms: ["guests", "bots"] },
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+    const code = lines.join("\n");
+    expect(code).toContain(
+      'wsBroadcast("order.created", payload, undefined, { scope: "io", action: "emit", exceptRooms: ["muted"] });',
+    );
+    expect(code).toContain(
+      'wsBroadcast("audit.logged", payload, undefined, { scope: "io", action: "emit", exceptRooms: ["guests", "bots"] });',
+    );
+  });
+
+  it("renders per-room exceptRooms with room -> event -> step override precedence", () => {
+    const step: PipelineStep = {
+      id: "step-ws-per-room-except",
+      name: "pushWsPerRoomExcept",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.updated"],
+        rooms: ["room:admins", "room:viewers"],
+        exceptRooms: ["muted"],
+        roomDeliveryOptions: {
+          "room:admins": { exceptRooms: ["suspended"] },
+          "room:viewers": { exceptRooms: [] },
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+    const code = lines.join("\n");
+    expect(code).toContain(
+      'wsBroadcast("order.updated", payload, "room:admins", { scope: "io", action: "emit", rooms: ["room:admins"], exceptRooms: ["suspended"] });',
+    );
+    expect(code).toContain(
+      'wsBroadcast("order.updated", payload, "room:viewers", { scope: "io", action: "emit", rooms: ["room:viewers"] });',
+    );
+  });
 });

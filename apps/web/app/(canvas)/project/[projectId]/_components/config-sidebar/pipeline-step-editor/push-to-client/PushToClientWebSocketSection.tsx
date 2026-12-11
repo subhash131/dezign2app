@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Check, Code2, Copy, Info, Plus, Radio, ShieldBan } from "lucide-react";
+import { Check, Code2, Copy, Info, Plus, Radio } from "lucide-react";
 import { resolveServerTargets } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import { Button } from "@workspace/ui/components/button";
@@ -43,6 +43,7 @@ import {
   SocketIoFlagsAndAckSection,
   SocketIoServerSection,
   SocketIoEventPayloadEditor,
+  SocketIoExceptRoomsEditor,
   formatSocketIoPreview,
   getActionMeta,
 } from "./websocket";
@@ -298,6 +299,13 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
       resolveSocketIoEventDeliveryOptions(config, getRowPayloadKey(ev, i)),
     );
     return {
+      exceptRooms:
+        base.exceptRooms ??
+        eventResolved.find((o) => o.exceptRooms !== undefined)?.exceptRooms,
+      exceptRoomsSource:
+        base.exceptRoomsSource ??
+        eventResolved.find((o) => o.exceptRoomsSource !== undefined && o.exceptRoomsSource !== "")
+          ?.exceptRoomsSource,
       localOnly: base.localOnly || eventResolved.some((o) => Boolean(o.localOnly)),
       volatile: base.volatile || eventResolved.some((o) => Boolean(o.volatile)),
       compress:
@@ -314,6 +322,12 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
   const getRoomDeliveryOptions = (value: string, idx: number): SocketIoEventDeliveryOptions =>
     resolveSocketIoEventDeliveryOptions(config, singleEventKey, getRowPayloadKey(value, idx));
 
+  const getRawRowDeliveryOptions = (
+    mapKey: DeliveryOptionsMapKey,
+    value: string,
+    idx: number,
+  ): SocketIoEventDeliveryOptions | undefined => config[mapKey]?.[getRowPayloadKey(value, idx)];
+
   const handleUpdateRowDeliveryOptionsAt = (
     mapKey: DeliveryOptionsMapKey,
     value: string,
@@ -324,6 +338,10 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     const current = { ...(config[mapKey] || {}) };
     const merged: SocketIoEventDeliveryOptions = { ...(current[key] || {}), ...patch };
     const cleaned: SocketIoEventDeliveryOptions = {};
+    if (merged.exceptRooms !== undefined) cleaned.exceptRooms = merged.exceptRooms;
+    if (merged.exceptRoomsSource !== undefined && merged.exceptRoomsSource !== "") {
+      cleaned.exceptRoomsSource = merged.exceptRoomsSource;
+    }
     if (merged.localOnly !== undefined) cleaned.localOnly = merged.localOnly;
     if (merged.volatile !== undefined) cleaned.volatile = merged.volatile;
     if (merged.compress !== undefined) cleaned.compress = merged.compress;
@@ -523,27 +541,6 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
       },
       nextMappings,
     );
-  };
-
-  const handleAddExceptRoom = () => {
-    updateSocketIo({
-      exceptRoomsSource: undefined,
-      exceptRooms: [...exceptRooms, ""],
-    });
-  };
-
-  const handleUpdateExceptRoomAt = (idx: number, updated: StepBinding) => {
-    const nextVal = bindingToValue(updated);
-    const nextExcept = exceptRooms.map((ex, i) => (i === idx ? nextVal : ex));
-    updateSocketIo({ exceptRoomsSource: undefined, exceptRooms: nextExcept });
-  };
-
-  const handleRemoveExceptRoomAt = (idx: number) => {
-    const next = exceptRooms.filter((_, i) => i !== idx);
-    updateSocketIo({
-      exceptRoomsSource: undefined,
-      exceptRooms: next.length > 0 ? next : undefined,
-    });
   };
 
   const renderRowTargetSelect = (
@@ -768,6 +765,18 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                     }
                   />
                   {renderRowTargetSelect("event", ev, true)}
+                  {actionMeta.supportsExcept && (
+                    <SocketIoExceptRoomsEditor
+                      exceptRooms={getRawRowDeliveryOptions("eventDeliveryOptions", ev, idx)?.exceptRooms}
+                      exceptRoomsSource={getRawRowDeliveryOptions("eventDeliveryOptions", ev, idx)?.exceptRoomsSource}
+                      inheritedExceptRooms={exceptRooms}
+                      availableSources={availableSources}
+                      serviceNodeId={serviceNodeId}
+                      onChange={(patch) =>
+                        handleUpdateRowDeliveryOptionsAt("eventDeliveryOptions", ev, idx, patch)
+                      }
+                    />
+                  )}
                   {(actionMeta.supportsFlags || actionMeta.supportsAck || (config.scope || "io") === "io") && (
                     <SocketIoFlagsAndAckSection
                       config={config}
@@ -805,11 +814,10 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
         </div>
       )}
 
-      {/* Rooms (.to / .in) & Exclusions (.except) */}
-      {(actionMeta.supportsRooms || actionMeta.supportsExcept) && (
+      {/* Target Rooms (.to / .in) */}
+      {actionMeta.supportsRooms && (
         <div className="flex flex-col gap-2">
-          {actionMeta.supportsRooms && (
-            <div className="flex flex-col gap-2 p-2.5 rounded-lg bg-background/50 border border-border/40 nodrag">
+          <div className="flex flex-col gap-2 p-2.5 rounded-lg bg-background/50 border border-border/40 nodrag">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
                   {actionMeta.value === "join" || actionMeta.value === "socketsJoin"
@@ -897,6 +905,18 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                         />
                       )}
                       {renderRowTargetSelect("room", rm, true)}
+                      {actionMeta.supportsExcept && (
+                        <SocketIoExceptRoomsEditor
+                          exceptRooms={getRawRowDeliveryOptions("roomDeliveryOptions", rm, idx)?.exceptRooms}
+                          exceptRoomsSource={getRawRowDeliveryOptions("roomDeliveryOptions", rm, idx)?.exceptRoomsSource}
+                          inheritedExceptRooms={roomFallbackOptions.exceptRooms ?? exceptRooms}
+                          availableSources={availableSources}
+                          serviceNodeId={serviceNodeId}
+                          onChange={(patch) =>
+                            handleUpdateRowDeliveryOptionsAt("roomDeliveryOptions", rm, idx, patch)
+                          }
+                        />
+                      )}
                       {(actionMeta.supportsFlags || actionMeta.supportsAck) && (
                         <SocketIoFlagsAndAckSection
                           config={config}
@@ -912,57 +932,7 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                 </div>
               )}
 
-              {/* Excluded Rooms (.except) */}
-              {actionMeta.supportsExcept && (
-                <div className="flex flex-col gap-2 pt-2 border-t border-border/40">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
-                      <ShieldBan className="w-3 h-3 text-rose-400" />
-                      Exclude Rooms ({exceptRooms.length})
-                    </span>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={handleAddExceptRoom}
-                      className="h-6 px-2 text-[10px] gap-1 shrink-0"
-                      title="Add excluded room"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Except
-                    </Button>
-                  </div>
-                  {exceptRooms.length === 0 ? (
-                    <span className="text-[9.5px] text-muted-foreground/70 italic">
-                      0 excluded rooms. Click <strong>+ Except</strong> to exclude specific rooms.
-                    </span>
-                  ) : (
-                    <div className="flex flex-col gap-1.5">
-                      {exceptRooms.map((ex, idx) => (
-                        <ProtocolBindingRow
-                          key={`except-room-row-${idx}`}
-                          tag={exceptRooms.length > 1 ? `except #${idx + 1}` : "except"}
-                          valueTypeLabel="string[]"
-                          binding={{
-                            argName: `except_${idx}`,
-                            source: accessorOrInlineToStepSource(ex, availableSources),
-                          }}
-                          availableSources={availableSources}
-                          serviceNodeId={serviceNodeId}
-                          placeholder="e.g. body.excludedRooms or muted"
-                          hasValue={true}
-                          resetTitle="Remove excluded room"
-                          variant="sky"
-                          onChange={(updated) => handleUpdateExceptRoomAt(idx, updated)}
-                          onReset={() => handleRemoveExceptRoomAt(idx)}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+          </div>
         </div>
       )}
 

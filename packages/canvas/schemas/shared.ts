@@ -699,6 +699,10 @@ export const socketIoAckConfigSchema = z.object({
 export type SocketIoAckConfig = z.infer<typeof socketIoAckConfigSchema>;
 
 export const socketIoEventDeliveryOptionsSchema = z.object({
+  /** Excluded rooms via `.except(room)` for this event or room */
+  exceptRooms: z.array(z.string()).optional(),
+  /** Bulk array source for excluded rooms (e.g. `body.excludedRooms`) for this event or room */
+  exceptRoomsSource: z.string().optional(),
   /** Multi-server: restrict to current node via `io.local.emit()` */
   localOnly: z.boolean().optional(),
   /** Delivery flag: `.volatile` (may drop if client isn't ready) */

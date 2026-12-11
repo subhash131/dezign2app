@@ -704,4 +704,93 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
       screen.getByRole("switch", { name: /Enable Server \(io\) & Socket Hooks/i }),
     ).toBeInTheDocument();
   });
+
+  it("supports per-event and per-room exceptRooms in UI and Socket.IO preview", () => {
+    const onUpdate = vi.fn();
+    const step: PipelineStepDraft = {
+      id: "step-ws-per-row-except",
+      name: "pushWsPerRowExcept",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.created", "audit.logged"],
+        rooms: ["admins", "viewers"],
+        exceptRooms: ["muted"],
+        eventDeliveryOptions: {
+          "order.created": { exceptRooms: ["suspended"] },
+        },
+        roomDeliveryOptions: {
+          viewers: { exceptRooms: [] },
+        },
+      },
+      inputBindings: [],
+    };
+
+    render(
+      <PushToClientWebSocketSection
+        step={step}
+        nodes={targetNodes}
+        edges={[]}
+        availableSources={availableSources}
+        onUpdate={onUpdate}
+      />,
+    );
+
+    const exceptButtons = screen.getAllByTitle("Add except entry for this row");
+    // 2 event rows + 2 room rows = 4 per-row "+ Except" buttons
+    expect(exceptButtons).toHaveLength(4);
+
+    // Click "+ Except" on event #2 (audit.logged, which inherits ["muted"])
+    fireEvent.click(exceptButtons[1]!);
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        clientDeliverySocketIo: expect.objectContaining({
+          eventDeliveryOptions: expect.objectContaining({
+            "audit.logged": expect.objectContaining({
+              exceptRooms: ["muted", ""],
+            }),
+          }),
+        }),
+      }),
+    );
+
+    // Click "+ Except" on room #1 (admins)
+    fireEvent.click(exceptButtons[2]!);
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        clientDeliverySocketIo: expect.objectContaining({
+          roomDeliveryOptions: expect.objectContaining({
+            admins: expect.objectContaining({
+              exceptRooms: ["muted", ""],
+            }),
+          }),
+        }),
+      }),
+    );
+
+    // Live preview reflects per-event & per-room exceptRooms precedence
+    const preview = formatSocketIoPreview(
+      {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.created", "audit.logged"],
+        rooms: ["admins", "viewers"],
+        exceptRooms: ["muted"],
+        eventDeliveryOptions: {
+          "order.created": { exceptRooms: ["suspended"] },
+        },
+        roomDeliveryOptions: {
+          viewers: { exceptRooms: [] },
+        },
+      },
+      "payload",
+    );
+    expect(preview).toContain('io.to("admins").except("suspended").emit("order.created", payload)');
+    expect(preview).toContain('io.to("viewers").emit("order.created", payload)');
+    expect(preview).toContain('io.to("admins").except("muted").emit("audit.logged", payload)');
+    expect(preview).toContain('io.to("viewers").emit("audit.logged", payload)');
+  });
 });

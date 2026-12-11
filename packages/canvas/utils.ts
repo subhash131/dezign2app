@@ -1616,6 +1616,18 @@ export function resolveSocketIoEventDeliveryOptions(
   ack = mergeAckLayer(ack, rmOpts?.ack, defaultAckMode);
 
   return {
+    exceptRooms:
+      rmOpts?.exceptRooms !== undefined
+        ? rmOpts.exceptRooms
+        : evOpts?.exceptRooms !== undefined
+          ? evOpts.exceptRooms
+          : cfg?.exceptRooms,
+    exceptRoomsSource:
+      rmOpts?.exceptRoomsSource !== undefined
+        ? rmOpts.exceptRoomsSource
+        : evOpts?.exceptRoomsSource !== undefined
+          ? evOpts.exceptRoomsSource
+          : cfg?.exceptRoomsSource,
     localOnly:
       rmOpts?.localOnly !== undefined
         ? rmOpts.localOnly
@@ -1669,7 +1681,9 @@ export function isSocketIoDeliveryOptionConfigured(
 ): boolean {
   return Boolean(
     opts &&
-      (opts.localOnly !== undefined ||
+      (opts.exceptRooms !== undefined ||
+        (opts.exceptRoomsSource !== undefined && opts.exceptRoomsSource !== "") ||
+        opts.localOnly !== undefined ||
         opts.volatile !== undefined ||
         opts.compress !== undefined ||
         (opts.timeoutMs !== undefined && opts.timeoutMs !== "") ||
