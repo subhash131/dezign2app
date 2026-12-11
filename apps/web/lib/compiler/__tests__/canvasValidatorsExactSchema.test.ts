@@ -212,6 +212,55 @@ describe("Convex canvasValidators exact schema", () => {
     }
   });
 
+  it("successfully parses push_to_client step with full clientDeliverySocketIo config", async () => {
+    const { pipelineStepSchema } = await import("@workspace/canvas/schemas");
+
+    const wsStep = {
+      id: "push-ws-sio-1",
+      name: "pushSocketIo",
+      type: "push_to_client",
+      clientDeliveryProtocol: "WEBSOCKET" as const,
+      clientDeliverySocketIo: {
+        scope: "io" as const,
+        action: "emitWithAck" as const,
+        eventName: "chat.message",
+        namespace: "/chat",
+        roomMethod: "to" as const,
+        rooms: ["room:1", "room:2"],
+        exceptRooms: ["muted"],
+        localOnly: true,
+        volatile: true,
+        compress: false,
+        timeoutMs: 3000,
+        ack: {
+          enabled: true,
+          mode: "emitWithAck" as const,
+          resultVariable: "ackRes",
+        },
+        server: {
+          adapter: "redis" as const,
+          middlewares: [{ scope: "io" as const, name: "authMw" }],
+          listeners: [{ event: "save", mode: "on" as const }],
+          builtInEvents: ["connection" as const, "disconnect" as const],
+          exposedProps: ["id" as const, "rooms" as const],
+        },
+        client: {
+          autoConnect: false,
+          lifecycleAction: "connect" as const,
+          authBindings: { token: "auth.token" },
+          queryBindings: { room: "params.room" },
+          listeners: [{ event: "chat.message", mode: "on" as const }],
+          events: ["connect" as const, "connect_error" as const],
+          managerEvents: ["reconnect" as const, "ping" as const],
+          exposedProps: ["id" as const, "connected" as const],
+        },
+      },
+    };
+
+    expect(safePipelineStepSchema.safeParse(wsStep).success).toBe(true);
+    expect(pipelineStepSchema.safeParse(wsStep).success).toBe(true);
+  });
+
   it("backendEndpointDataValidator, backendEventDataValidator, backendNodeDataValidator are valid Convex validators", () => {
     expect(backendEndpointDataValidator).toBeDefined();
     expect(backendEventDataValidator).toBeDefined();

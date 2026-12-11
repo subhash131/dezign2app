@@ -307,17 +307,20 @@ export function resolvePagesInfo(
             ? resolveWebRtcCapabilitiesFromStep(step)
             : undefined;
 
+          const wsSio = deliveryProto === "WEBSOCKET" ? step.clientDeliverySocketIo : undefined;
+
           derivedConnections.push({
             id: step.id,
             protocol: deliveryProto,
             eventName:
+              wsSio?.eventName ||
               step.clientDeliveryEventName ||
               (isLangGraphStreaming
                 ? deliveryProto === "WEBSOCKET"
                   ? "agent_stream"
                   : (sourceItemName || "message")
                 : sourceItemName || "message"),
-            room: step.clientDeliveryRoom || step.langGraphStreamingRoom,
+            room: wsSio?.rooms?.[0] || step.clientDeliveryRoom || step.langGraphStreamingRoom,
             mediaMode: isStepRtc
               ? (stepCaps ? computeMediaMode(stepCaps) : (step.clientDeliveryMediaMode || "data"))
               : undefined,
@@ -341,6 +344,7 @@ export function resolvePagesInfo(
             langGraphTargetNodeId: isLangGraphStreaming ? step.langGraphTargetNodeId : undefined,
             pathParamBindings: step.clientDeliveryPathParamBindings,
             queryParamBindings: step.clientDeliveryQueryParamBindings,
+            socketIo: wsSio,
           });
         }
         if (step.thenSteps) checkPipelineSteps(step.thenSteps, srcNodeId, sourceItemName, sourceItemId, sourceItemType);
@@ -587,6 +591,7 @@ export function resolvePagesInfo(
         langGraphTargetNodeId: conn.langGraphTargetNodeId,
         pathParamBindings: conn.pathParamBindings,
         queryParamBindings: conn.queryParamBindings,
+        socketIo: conn.socketIo,
       };
     });
 

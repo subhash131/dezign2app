@@ -59,6 +59,7 @@ import {
   conditionClauseSchema,
   pipelineStepOutputSchemaFieldSchema,
   stepSchemaFieldSchema,
+  socketIoStepConfigSchema,
 } from "@workspace/canvas/schemas";
 import { z } from "zod";
 
@@ -237,6 +238,7 @@ export const safePipelineStepSchema = z.object({
   clientDeliveryPayloadMapping: z.string().optional(),
   clientDeliveryPathParamBindings: z.record(z.string()).optional(),
   clientDeliveryQueryParamBindings: z.record(z.string()).optional(),
+  clientDeliverySocketIo: socketIoStepConfigSchema.optional(),
 
   // langgraph_invoke fields
   langGraphTargetNodeId: z.string().optional(),
@@ -988,6 +990,7 @@ export const realtimeConnectionConvexValidator = v.object({
   langGraphStreamingFields: v.optional(v.array(v.string())),
   langGraphStreamIncludeReasoning: v.optional(v.boolean()),
   langGraphTargetNodeId: v.optional(v.string()),
+  socketIo: v.optional(v.any()),
   targetNodeId: v.optional(v.string()),
   targetEndpointId: v.optional(v.string()),
   targetServiceId: v.optional(v.string()),

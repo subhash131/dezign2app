@@ -58,10 +58,14 @@ export function renderPushToClientStep(
     inputBindings = [],
     clientDeliveryProtocol = "SSE",
     clientDeliveryEventName,
+    clientDeliverySocketIo,
     outputVariable = "deliveryResult",
   } = step;
-  const eventName = clientDeliveryEventName || "message";
-  const eventNameExpr = resolveDeliveryStringExpr(eventName, ctx);
+  const effectiveEventName =
+    (clientDeliveryProtocol === "WEBSOCKET" ? clientDeliverySocketIo?.eventName : undefined) ||
+    clientDeliveryEventName ||
+    "message";
+  const eventNameExpr = resolveDeliveryStringExpr(effectiveEventName, ctx);
 
   const spreadBinding = inputBindings.find(
     (b) =>
@@ -116,11 +120,90 @@ export function renderPushToClientStep(
     rawLines.push(`// --- Push to Client via Server-Sent Events (SSE) ---`);
     rawLines.push(`sseBroadcast(${eventNameExpr}, ${payloadExpr});`);
   } else if (clientDeliveryProtocol === "WEBSOCKET") {
-    const roomParam = step.clientDeliveryRoom
-      ? `, ${resolveDeliveryStringExpr(step.clientDeliveryRoom, ctx)}`
-      : "";
-    rawLines.push(`// --- Push to Client via WebSocket ---`);
-    rawLines.push(`wsBroadcast(${eventNameExpr}, ${payloadExpr}${roomParam});`);
+    const sio = clientDeliverySocketIo;
+    const primaryRoom = sio?.rooms?.[0] || step.clientDeliveryRoom;
+    const nonEmptyEvents = (
+      sio?.eventNames !== undefined
+        ? sio.eventNames
+        : sio?.eventName
+          ? [sio.eventName]
+          : []
+    )
+      .map((e) => e.trim())
+      .filter((e) => e.length > 0);
+    const hasBulkEvents = Boolean(sio?.eventNamesSource?.trim());
+    const hasBulkRooms = Boolean(sio?.roomsSource?.trim());
+    const hasAdvancedSio = Boolean(
+      sio &&
+        (sio.action !== "emit" ||
+          (sio.scope && sio.scope !== "io") ||
+          sio.namespace ||
+          hasBulkRooms ||
+          hasBulkEvents ||
+          nonEmptyEvents.length > 1 ||
+          (sio.rooms && sio.rooms.length > 1) ||
+          (sio.exceptRooms && sio.exceptRooms.length > 0) ||
+          sio.localOnly ||
+          sio.volatile ||
+          sio.compress === false ||
+          sio.timeoutMs !== undefined ||
+          sio.closeConnection ||
+          sio.ack?.enabled),
+    );
+    const roomExpr = primaryRoom ? resolveDeliveryStringExpr(primaryRoom, ctx) : undefined;
+    rawLines.push(`// --- Push to Client via WebSocket (Socket.IO v4) ---`);
+
+    const emitForEvent = (evExpr: string): string => {
+      if (hasAdvancedSio && sio) {
+        const resolvedRooms = (sio.rooms || [])
+          .filter((r) => r.trim().length > 0)
+          .map((r) => resolveDeliveryStringExpr(r, ctx));
+        const resolvedExceptRooms = (sio.exceptRooms || [])
+          .filter((r) => r.trim().length > 0)
+          .map((r) => resolveDeliveryStringExpr(r, ctx));
+        const optsEntries: string[] = [];
+        if (sio.scope) optsEntries.push(`scope: ${JSON.stringify(sio.scope)}`);
+        if (sio.action) optsEntries.push(`action: ${JSON.stringify(sio.action)}`);
+        if (sio.namespace) optsEntries.push(`namespace: ${JSON.stringify(sio.namespace)}`);
+        if (sio.roomMethod) optsEntries.push(`roomMethod: ${JSON.stringify(sio.roomMethod)}`);
+        if (hasBulkRooms && sio.roomsSource) {
+          const roomsArrExpr = resolveDeliveryStringExpr(sio.roomsSource, ctx);
+          optsEntries.push(`rooms: Array.isArray(${roomsArrExpr}) ? ${roomsArrExpr} : []`);
+        } else if (resolvedRooms.length > 0) {
+          optsEntries.push(`rooms: [${resolvedRooms.join(", ")}]`);
+        }
+        if (resolvedExceptRooms.length > 0) {
+          optsEntries.push(`exceptRooms: [${resolvedExceptRooms.join(", ")}]`);
+        }
+        if (sio.localOnly) optsEntries.push(`localOnly: true`);
+        if (sio.volatile) optsEntries.push(`volatile: true`);
+        if (sio.compress === false) optsEntries.push(`compress: false`);
+        if (sio.timeoutMs !== undefined && sio.timeoutMs !== "") {
+          optsEntries.push(
+            `timeoutMs: ${typeof sio.timeoutMs === "number" ? sio.timeoutMs : resolveDeliveryStringExpr(String(sio.timeoutMs), ctx)}`,
+          );
+        }
+        if (sio.closeConnection) optsEntries.push(`closeConnection: true`);
+        if (sio.ack?.enabled) optsEntries.push(`ack: ${JSON.stringify(sio.ack)}`);
+        return `wsBroadcast(${evExpr}, ${payloadExpr}, ${roomExpr ?? "undefined"}, { ${optsEntries.join(", ")} });`;
+      }
+      const roomParam = roomExpr ? `, ${roomExpr}` : "";
+      return `wsBroadcast(${evExpr}, ${payloadExpr}${roomParam});`;
+    };
+
+    if (hasBulkEvents && sio?.eventNamesSource) {
+      const eventsArrExpr = resolveDeliveryStringExpr(sio.eventNamesSource, ctx);
+      rawLines.push(`const _wsEvents = ${eventsArrExpr};`);
+      rawLines.push(`for (const _wsEv of (Array.isArray(_wsEvents) ? _wsEvents : [])) {`);
+      rawLines.push(`  ${emitForEvent("String(_wsEv)")}`);
+      rawLines.push(`}`);
+    } else if (nonEmptyEvents.length > 1) {
+      for (const ev of nonEmptyEvents) {
+        rawLines.push(emitForEvent(resolveDeliveryStringExpr(ev, ctx)));
+      }
+    } else {
+      rawLines.push(emitForEvent(eventNameExpr));
+    }
   } else if (clientDeliveryProtocol === "API_PUSH") {
     const url = JSON.stringify(step.clientDeliveryWebhookUrl || "https://example.com/webhook");
     const method = JSON.stringify(step.clientDeliveryWebhookMethod || "POST");

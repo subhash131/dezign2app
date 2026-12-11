@@ -6,6 +6,7 @@ import {
   parameterInputSchema,
   transformerHelperSchema,
   transformerHelperInputSchema,
+  socketIoStepConfigSchema,
 } from "../shared";
 import { endpointSchema, endpointInputSchema } from "../endpoints";
 import {
@@ -521,6 +522,7 @@ export const realtimeConnectionSchema = z.object({
   langGraphStreamingFields: z.array(z.string()).optional().describe("Streamed state channels"),
   langGraphStreamIncludeReasoning: z.boolean().optional().describe("Whether reasoning tokens are included in the stream"),
   langGraphTargetNodeId: z.string().optional().describe("Linked LangGraph agent node ID"),
+  socketIo: socketIoStepConfigSchema.optional().describe("Socket.IO v4 configuration derived from WEBSOCKET push_to_client"),
 });
 
 export const pageUnmountCleanupSchema = z.object({

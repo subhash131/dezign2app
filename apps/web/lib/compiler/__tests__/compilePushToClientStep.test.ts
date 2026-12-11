@@ -237,4 +237,115 @@ describe("compilePushToClientStep", () => {
     expect(code).toContain("wsBroadcast(payload.eventType, payload, `room:${req.params.roomId}`);");
     expect(code).toContain("const deliveryResult = { delivered: true, event: payload.eventType };");
   });
+
+  it("renders WebSocket delivery with Socket.IO v4 options (namespace, rooms, except, flags, ack)", () => {
+    const step: PipelineStep = {
+      id: "step-push-socketio",
+      name: "wsSocketIo",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emitWithAck",
+        eventName: "order.updated",
+        namespace: "/orders",
+        roomMethod: "in",
+        rooms: ["room:${params.roomId}", "admins"],
+        exceptRooms: ["muted"],
+        localOnly: true,
+        volatile: true,
+        compress: false,
+        timeoutMs: 5000,
+        ack: {
+          enabled: true,
+          mode: "emitWithAck",
+          resultVariable: "ackRes",
+        },
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain('wsBroadcast("order.updated", payload, `room:${req.params.roomId}`');
+    expect(code).toContain('action: "emitWithAck"');
+    expect(code).toContain('namespace: "/orders"');
+    expect(code).toContain('exceptRooms: ["muted"]');
+    expect(code).toContain("volatile: true");
+    expect(code).toContain("compress: false");
+    expect(code).toContain("timeoutMs: 5000");
+  });
+
+  it("renders WebSocket delivery with multiple events and 0 rooms", () => {
+    const step: PipelineStep = {
+      id: "step-push-multi-events",
+      name: "wsMultiEvents",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNames: ["order.created", "audit.logged"],
+        rooms: [],
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain('wsBroadcast("order.created", payload, undefined');
+    expect(code).toContain('wsBroadcast("audit.logged", payload, undefined');
+  });
+
+  it("renders WebSocket delivery with bulk array mapping for events and rooms", () => {
+    const step: PipelineStep = {
+      id: "step-push-bulk-sio",
+      name: "wsBulk",
+      type: "push_to_client",
+      enabled: true,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventNamesSource: "body.events",
+        roomsSource: "body.roomIds",
+      },
+      inputBindings: [
+        {
+          argName: "payload",
+          source: { kind: "req_body", field: "" },
+        },
+      ],
+    };
+
+    const lines = renderPipelineStep(step, {
+      bodyVar: "payload",
+      priorOutputs: new Map(),
+    });
+
+    const code = lines.join("\n");
+    expect(code).toContain("const _wsEvents = payload.events;");
+    expect(code).toContain("for (const _wsEv of (Array.isArray(_wsEvents) ? _wsEvents : []))");
+    expect(code).toContain("rooms: Array.isArray(payload.roomIds) ? payload.roomIds : []");
+  });
 });

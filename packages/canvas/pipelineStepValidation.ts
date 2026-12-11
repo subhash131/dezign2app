@@ -670,14 +670,17 @@ function isPushToClientStepUnconfigured(
   step: PipelineStepDraft,
   bindings: StepBinding[],
 ): boolean {
-  if (!step.clientDeliveryTargetPageId && !step.clientDeliveryPageRefNodeId) {
-    return true;
-  }
-  if (
-    step.clientDeliveryProtocol === "API_PUSH" &&
-    !step.clientDeliveryWebhookUrl?.trim()
-  ) {
-    return true;
+  if (step.clientDeliveryProtocol === "API_PUSH") {
+    if (!step.clientDeliveryWebhookUrl?.trim()) {
+      return true;
+    }
+  } else {
+    const hasMappingTarget = (step.clientDeliveryTargetMappings || []).some(
+      (m) => Boolean(m.targetPageId || m.pageRefNodeId),
+    );
+    if (!step.clientDeliveryTargetPageId && !step.clientDeliveryPageRefNodeId && !hasMappingTarget) {
+      return true;
+    }
   }
   if (!step.clientDeliveryPayloadMapping?.trim()) {
     const payloadBinding = bindings.find(

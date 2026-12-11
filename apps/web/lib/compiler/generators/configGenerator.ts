@@ -311,21 +311,74 @@ export function getWebSocketServer(): WebSocketServer | null {
   return wssInstance;
 }
 
+export interface SocketIoDispatchOptions {
+  scope?: "io" | "socket" | "client";
+  action?: string;
+  namespace?: string;
+  roomMethod?: "to" | "in";
+  rooms?: string[];
+  exceptRooms?: string[];
+  localOnly?: boolean;
+  volatile?: boolean;
+  compress?: boolean;
+  timeoutMs?: number | string;
+  closeConnection?: boolean;
+  ack?: {
+    enabled?: boolean;
+    mode?: "emitWithAck" | "callback";
+    resultVariable?: string;
+    receiverCallbackExpr?: string;
+  };
+}
+
 /**
- * Broadcasts an event to WebSocket clients. If room is provided, only broadcasts to clients in that room.
+ * Broadcasts an event to WebSocket clients. If room or Socket.IO targeting options are provided,
+ * routes to matching rooms and excludes any rooms listed in options.exceptRooms.
  */
-export function wsBroadcast(eventName: string, data: Record<string, JsonValue | undefined>, room?: string): void {
-  logger.info(\`Broadcasting WebSocket event: "\${eventName}"\${room ? \` to room "\${room}"\` : ""}\`, data);
+export function wsBroadcast(
+  eventName: string,
+  data: Record<string, JsonValue | undefined>,
+  room?: string,
+  options?: SocketIoDispatchOptions,
+): void {
+  const effectiveEvent = options?.action === "send" ? "message" : eventName;
+  const targetRooms = options?.rooms && options.rooms.length > 0 ? options.rooms : (room ? [room] : []);
+  const exceptRooms = options?.exceptRooms || [];
+
+  logger.info(\`Broadcasting WebSocket event: "\${effectiveEvent}"\${targetRooms.length ? \` to rooms [\${targetRooms.join(", ")}]\` : ""}\`, data);
+
+  if (options?.action === "socketsJoin" || options?.action === "socketsLeave") {
+    for (const [, client] of wsClients.entries()) {
+      if (exceptRooms.some((ex) => client.rooms.has(ex))) continue;
+      for (const r of targetRooms) {
+        if (options.action === "socketsJoin") client.rooms.add(r);
+        else client.rooms.delete(r);
+      }
+    }
+    return;
+  }
+
+  if (options?.action === "disconnectSockets") {
+    for (const [ws, client] of wsClients.entries()) {
+      if (targetRooms.length > 0 && !targetRooms.some((r) => client.rooms.has(r))) continue;
+      if (exceptRooms.some((ex) => client.rooms.has(ex))) continue;
+      ws.close();
+    }
+    return;
+  }
+
   const payloadStr = JSON.stringify({
-    event: eventName,
+    event: effectiveEvent,
     data,
-    room,
+    room: targetRooms[0],
+    namespace: options?.namespace,
     timestamp: new Date().toISOString(),
   });
 
   for (const [ws, client] of wsClients.entries()) {
     if (ws.readyState !== WebSocket.OPEN) continue;
-    if (room && !client.rooms.has(room)) continue;
+    if (targetRooms.length > 0 && !targetRooms.some((r) => client.rooms.has(r))) continue;
+    if (exceptRooms.some((ex) => client.rooms.has(ex))) continue;
 
     try {
       ws.send(payloadStr);
