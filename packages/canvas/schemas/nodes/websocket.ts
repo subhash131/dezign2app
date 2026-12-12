@@ -105,6 +105,7 @@ export const webSocketEmitterItemInputSchema = webSocketEmitterItemSchema
 export const webSocketListenerItemSchema = z.object({
   id: z.string(),
   name: z.string(),
+  eventName: z.string().optional(),
   description: z.string().optional(),
   sourceEmitterId: z.string().optional(),
   listenerMode: z

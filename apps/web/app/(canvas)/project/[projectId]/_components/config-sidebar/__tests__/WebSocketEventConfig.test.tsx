@@ -125,6 +125,7 @@ vi.mock("@workspace/ui/components/select", () => ({
         <option value="join">join</option>
         <option value="__custom__">__custom__</option>
         <option value="client-em-join">client-em-join</option>
+        <option value="srv-em-chat">srv-em-chat</option>
       </select>
       {children}
     </div>
@@ -749,5 +750,95 @@ describe("Dedicated WebSocketServerEventConfig & WebSocketClientEventConfig", ()
       ?.data?.emitters?.[0]?.payloadSchema?.fields?.[0];
     expect(updatedField?.type).toBe("number");
     expect(updatedField?.isArray).toBe(false);
+  });
+
+  it("decouples consumer title and eventName without replacing spaces with dots", () => {
+    const decoupledNode: BackendNode = {
+      id: "ws-node-decoupled",
+      type: "websocket",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "DecoupledHub",
+        engine: "socket.io",
+        emitters: [
+          {
+            id: "srv-em-chat",
+            name: "Broadcast Chat",
+            eventNames: ["chat.message"],
+            action: "emit",
+          },
+        ],
+        listeners: [
+          {
+            id: "srv-ls-chat",
+            name: "Handle Typing",
+            eventName: "typing.start",
+            listenerMode: "on",
+          },
+        ],
+        clientListeners: [
+          {
+            id: "cli-ls-chat",
+            name: "Receive Chat",
+            listenerMode: "on",
+          },
+        ],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [structuredClone(decoupledNode)],
+      edges: [],
+    });
+
+    const { rerender } = render(
+      <WebSocketServerEventConfig
+        id="srv-ls-chat"
+        nodeId="ws-node-decoupled"
+        sectionId="listener"
+      />,
+    );
+
+    // Edit title with spaces -> preserved without dot formatting, eventName unchanged
+    fireEvent.click(screen.getByText("Handle Typing"));
+    const titleInput = screen.getByDisplayValue("Handle Typing");
+    fireEvent.change(titleInput, { target: { value: "Handle User Typing" } });
+    fireEvent.blur(titleInput);
+
+    let srvListener = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-decoupled")?.data?.listeners?.[0];
+    expect(srvListener?.name).toBe("Handle User Typing");
+    expect(srvListener?.eventName).toBe("typing.start");
+
+    // Edit eventName with spaces -> preserved without dot formatting, title unchanged
+    const eventInput = screen.getByPlaceholderText("e.g. typing.start");
+    fireEvent.change(eventInput, { target: { value: "typing event" } });
+    fireEvent.blur(eventInput);
+
+    srvListener = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-decoupled")?.data?.listeners?.[0];
+    expect(srvListener?.name).toBe("Handle User Typing");
+    expect(srvListener?.eventName).toBe("typing event");
+
+    // Client consumer: selecting source emitter updates eventName without overwriting custom title
+    rerender(
+      <WebSocketClientEventConfig
+        id="cli-ls-chat"
+        nodeId="ws-node-decoupled"
+        sectionId="clientListener"
+      />,
+    );
+
+    const selects = screen.getAllByLabelText("mock-select");
+    fireEvent.change(selects[0]!, { target: { value: "srv-em-chat" } });
+
+    const cliListener = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-decoupled")
+      ?.data?.clientListeners?.[0];
+    expect(cliListener?.name).toBe("Receive Chat");
+    expect(cliListener?.eventName).toBe("chat.message");
   });
 });

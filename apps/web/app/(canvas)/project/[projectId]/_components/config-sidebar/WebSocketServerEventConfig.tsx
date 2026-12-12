@@ -6,7 +6,6 @@ import {
   WebSocketEmitterItem,
   WebSocketListenerItem,
 } from "@workspace/canvas/types";
-import { formatWebSocketEventName } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
@@ -139,7 +138,9 @@ export const WebSocketServerEventConfig: React.FC<
       }
       const em = clientEmitters.find((e) => e.id === val);
       if (!em) return;
-      patchListener(buildSourceEmitterListenerPatch(em, listener.name));
+      patchListener(
+        buildSourceEmitterListenerPatch(em, listener.eventName, listener.name),
+      );
     };
 
     const handleDelete = () => {
@@ -157,8 +158,9 @@ export const WebSocketServerEventConfig: React.FC<
             <div className="min-w-0">
               <h2 className="text-base font-semibold flex items-center gap-2">
                 <EditableEventTitle
-                  displayName={listener.name || "message"}
+                  displayName={listener.name || "Untitled Consumer"}
                   initialValue={listener.name || ""}
+                  formatAsEventName={false}
                   onCommit={(trimmed) => {
                     if (trimmed !== listener.name) {
                       patchListener({ name: trimmed });
@@ -248,12 +250,12 @@ export const WebSocketServerEventConfig: React.FC<
           <div className="space-y-1.5">
             <Label className="text-xs">Event Name</Label>
             <LocalInput
-              value={listener.name || ""}
-              onChange={(e) => patchListener({ name: e.target.value })}
+              value={listener.eventName ?? ""}
+              onChange={(e) => patchListener({ eventName: e.target.value })}
               onBlur={(e) => {
-                const formatted = formatWebSocketEventName(e.target.value);
-                if (formatted !== (listener.name || "")) {
-                  patchListener({ name: formatted });
+                const trimmed = e.target.value.trim();
+                if (trimmed !== (listener.eventName || "")) {
+                  patchListener({ eventName: trimmed });
                 }
               }}
               placeholder="e.g. typing.start"

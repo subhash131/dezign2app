@@ -185,7 +185,7 @@ export function buildBridgedWebSocketListener(
 ): ServiceWebSocketListener {
   return {
     id: listener.id,
-    name: listener.name || "",
+    name: listener.eventName?.trim() || listener.name || "",
     description: listener.description,
     engine: engine === "ws" ? "ws" : "socket.io",
     listenerMode: listener.listenerMode as ServiceWebSocketListener["listenerMode"],
@@ -201,20 +201,24 @@ export function buildBridgedWebSocketListener(
 
 export function buildSourceEmitterListenerPatch(
   em: WebSocketEmitterItem,
-  currentName?: string,
+  currentEventName?: string,
+  currentTitle?: string,
 ): Partial<WebSocketListenerItem> {
-  const resolvedName =
-    em.name?.trim() ||
+  const resolvedEventName =
     em.eventNames?.[0]?.trim() ||
+    em.name?.trim() ||
     (em.action === "join" || em.action === "socketsJoin"
       ? "room.join"
       : em.action === "leave" || em.action === "socketsLeave"
         ? "room.leave"
-        : currentName);
+        : currentEventName);
 
   return {
     sourceEmitterId: em.id,
-    name: resolvedName,
+    ...(resolvedEventName !== undefined ? { eventName: resolvedEventName } : {}),
+    ...(!currentTitle?.trim() && resolvedEventName
+      ? { name: resolvedEventName }
+      : {}),
     ...(em.namespace ? { namespace: em.namespace } : {}),
     ...(em.rooms && em.rooms.length > 0
       ? { defaultRoomsEnabled: true, rooms: [...em.rooms] }

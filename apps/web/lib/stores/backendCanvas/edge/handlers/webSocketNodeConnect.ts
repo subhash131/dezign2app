@@ -142,9 +142,12 @@ export function handleWebSocketNodeConnect({
         (l) => l.id === tgtClientListenerId,
       );
       if (srcEmitter && tgtListener) {
+        const syncedEventName =
+          srcEmitter.eventNames?.[0]?.trim() || srcEmitter.name?.trim();
         const shouldSyncName =
           !tgtListener.name || tgtListener.name === "message";
-        if (shouldSyncName && srcEmitter.name) {
+        const shouldSyncEventName = !tgtListener.eventName?.trim();
+        if ((shouldSyncName || shouldSyncEventName) && syncedEventName) {
           get().updateNode(targetNode.id, {
             data: {
               ...targetNode.data,
@@ -152,7 +155,10 @@ export function handleWebSocketNodeConnect({
                 l.id === tgtListener.id
                   ? {
                       ...l,
-                      name: srcEmitter.name,
+                      ...(shouldSyncName ? { name: syncedEventName } : {}),
+                      ...(shouldSyncEventName
+                        ? { eventName: syncedEventName }
+                        : {}),
                       ...(srcEmitter.namespace && !l.namespace
                         ? { namespace: srcEmitter.namespace }
                         : {}),
@@ -273,11 +279,15 @@ export function handleWebSocketNodeConnect({
         ? get().nodes.find((n) => n.id === wsNode.data?.hostServiceNodeId)
         : undefined;
 
+      const clientListenerEventName =
+        matchedClientListener?.eventName?.trim() ||
+        matchedClientListener?.name ||
+        "message";
       const derivedConn: RealtimeConnection = matchedClientListener
         ? {
             id: connId,
             protocol: "WEBSOCKET",
-            eventName: matchedClientListener.name || "message",
+            eventName: clientListenerEventName,
             room: matchedClientListener.rooms?.[0],
             description:
               matchedClientListener.description ||
@@ -290,9 +300,9 @@ export function handleWebSocketNodeConnect({
             socketIo: {
               scope: "client",
               action: "emit",
-              eventName: matchedClientListener.name,
-              ...(matchedClientListener.name
-                ? { eventNames: [matchedClientListener.name] }
+              eventName: clientListenerEventName,
+              ...(clientListenerEventName
+                ? { eventNames: [clientListenerEventName] }
                 : {}),
               namespace: matchedClientListener.namespace,
               rooms: matchedClientListener.rooms,
@@ -395,7 +405,7 @@ export function handleWebSocketNodeConnect({
       const nextEntry: ServiceWebSocketListener = {
         ...existingEntry,
         id: entryId,
-        name: listenerItem.name || "message",
+        name: listenerItem.eventName?.trim() || listenerItem.name || "message",
         description: listenerItem.description,
         engine: wsNode.data?.engine === "socket.io" ? "socket.io" : "ws",
         listenerMode: listenerItem.listenerMode || "on",

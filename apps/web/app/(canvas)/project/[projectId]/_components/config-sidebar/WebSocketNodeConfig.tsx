@@ -15,7 +15,6 @@ import {
   WebSocketEmitterItem,
   WebSocketListenerItem,
 } from "@workspace/canvas/types";
-import { formatWebSocketEventName } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { ensureWsPackageInService } from "@/lib/stores/backendCanvas/packageTypesSync";
 import { Badge } from "@workspace/ui/components/badge";
@@ -177,7 +176,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
   };
 
   const handleAddEmitter = () => {
-    const trimmed = formatWebSocketEventName(newEmitterName);
+    const trimmed = newEmitterName.trim();
     if (!trimmed) return;
     const item: WebSocketEmitterItem = {
       id: `wse-${generateId()}`,
@@ -189,7 +188,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
   };
 
   const handleAddClientEmitter = () => {
-    const trimmed = formatWebSocketEventName(newClientEmitterName);
+    const trimmed = newClientEmitterName.trim();
     if (!trimmed) return;
     const item: WebSocketEmitterItem = {
       id: `wsce-${generateId()}`,
@@ -202,7 +201,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
   };
 
   const handleAddListener = () => {
-    const trimmed = formatWebSocketEventName(newListenerName);
+    const trimmed = newListenerName.trim();
     if (!trimmed) return;
     const item: WebSocketListenerItem = {
       id: `wsl-${generateId()}`,
@@ -214,7 +213,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
   };
 
   const handleAddClientListener = () => {
-    const trimmed = formatWebSocketEventName(newClientListenerName);
+    const trimmed = newClientListenerName.trim();
     if (!trimmed) return;
     const item: WebSocketListenerItem = {
       id: `wscl-${generateId()}`,
@@ -230,7 +229,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
     itemId: string,
     rawName: string,
   ) => {
-    const trimmed = formatWebSocketEventName(rawName);
+    const trimmed = rawName.trim();
     if (!trimmed) {
       setEditingContract(null);
       return;

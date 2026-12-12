@@ -16,7 +16,6 @@ import {
   WebSocketEmitterItem,
   WebSocketListenerItem,
 } from "@workspace/canvas/types";
-import { formatWebSocketEventName } from "@workspace/canvas";
 import {
   CANVAS_HANDLE_CLASS,
   CANVAS_HANDLE_LEFT_OFFSET_CLASS,
@@ -256,11 +255,7 @@ export const WebSocketNode = React.memo(
       itemId: string,
       rawName: string,
     ) => {
-      const isEmitterSection =
-        desc.sectionId === "emitter" || desc.sectionId === "clientEmitter";
-      const trimmed = isEmitterSection
-        ? rawName.trim()
-        : formatWebSocketEventName(rawName);
+      const trimmed = rawName.trim();
       const list = getItemsForKey(desc.dataKey);
       const target = list.find((item) => item.id === itemId);
       if (!target) {

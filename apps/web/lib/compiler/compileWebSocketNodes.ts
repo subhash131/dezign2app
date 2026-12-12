@@ -428,7 +428,7 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
   }
 
   for (const ls of [...clientListeners, ...serverListeners]) {
-    const eventName = (ls.name || "message").trim();
+    const eventName = (ls.eventName || ls.name || "message").trim();
     const payloadType = `${toPascal(eventName)}EventPayload`;
     registerType(payloadType, ls.payloadSchema?.fields);
   }
