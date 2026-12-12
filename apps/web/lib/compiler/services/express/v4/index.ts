@@ -143,6 +143,11 @@ export function compileExpressV4Service(
   );
   const hasRealtime = hasSse || hasWs;
 
+  const hostedWsNode = resolveHostedWebSocketNode(node, nodeEndpoints, nodeConsumedEvents, allNodes);
+  const hostedWsPkg = hostedWsNode
+    ? precompiledInfra?.webSocketPackages?.find((p) => p.nodeId === hostedWsNode.id)
+    : undefined;
+
   const files: CompiledFile[] = [
     ...generateRoutes(
       serviceName,
@@ -176,9 +181,21 @@ export function compileExpressV4Service(
       hasDb,
       { sse: hasSse, ws: hasWs },
       {
-        wsNode: resolveHostedWebSocketNode(node, nodeEndpoints, nodeConsumedEvents, allNodes),
-        wsListenersFile: generateWsListenersFile(node, allNodes, allEdges),
-        wsEmittersFile: generateWsEmittersFile(node, nodeEndpoints, nodeConsumedEvents, allNodes),
+        wsNode: hostedWsNode,
+        wsServerPackageName: hostedWsPkg?.serverPackageName,
+        wsListenersFile: generateWsListenersFile(
+          node,
+          allNodes,
+          allEdges,
+          precompiledInfra?.webSocketPackages,
+        ),
+        wsEmittersFile: generateWsEmittersFile(
+          node,
+          nodeEndpoints,
+          nodeConsumedEvents,
+          allNodes,
+          precompiledInfra?.webSocketPackages,
+        ),
       },
     ),
     generateServerFile(
@@ -191,6 +208,7 @@ export function compileExpressV4Service(
       allEdges,
       nodeEndpoints,
       nodeConsumedEvents,
+      hostedWsPkg?.serverPackageName,
     ),
 
     ...generateConfigFiles(

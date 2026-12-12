@@ -44,6 +44,10 @@ import { toCamelCase } from "../langgraph/typescript/v1/utils";
 import { SimulationTestCase } from "@/types/canvas";
 import { compileFrontendNodes } from "../compileFrontendHelpers";
 import { compileExternalNodes } from "../compileExternalNodes";
+import {
+  compileWebSocketNodes,
+  WebSocketPackageMeta,
+} from "../compileWebSocketNodes";
 
 export interface LangGraphPackageMeta {
   nodeId: string;
@@ -88,6 +92,10 @@ export interface SharedPackagesResult {
   langGraphPackages: LangGraphPackageMeta[];
   /** Transformer package folder path if global helpers were compiled, e.g. "packages/transformers". */
   transformerPackageFolder?: string;
+  /** Metadata for all compiled WebSocket server/client packages. */
+  webSocketPackages: WebSocketPackageMeta[];
+  /** WebSocket package folder paths for tsconfig references. */
+  webSocketPackageFolders: string[];
 }
 
 /**
@@ -391,6 +399,10 @@ export function compileSharedPackages(
   const transformerPackageFolder: string | undefined =
     compiledTransformers.globalPackageName ? "packages/transformers" : undefined;
 
+  // ── step 4.14 | websocket server & client packages ───────────────────────
+  const compiledWebSockets = compileWebSocketNodes(nodes);
+  files.push(...compiledWebSockets.files);
+
   return {
     files,
     dbFunctions,
@@ -408,5 +420,7 @@ export function compileSharedPackages(
     langGraphPackageFolders,
     langGraphPackages,
     transformerPackageFolder,
+    webSocketPackages: compiledWebSockets.packages,
+    webSocketPackageFolders: compiledWebSockets.packageFolders,
   };
 }

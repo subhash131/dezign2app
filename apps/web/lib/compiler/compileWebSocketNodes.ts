@@ -1,0 +1,628 @@
+import { getWebSocketEmitterFunctionName } from "@workspace/canvas";
+import {
+  BackendNode,
+  CompiledFile,
+  WebSocketEmitterItem,
+  WebSocketListenerItem,
+} from "@workspace/canvas/types";
+import { generateLibFiles } from "./generators/configGenerator";
+import { toFolderName } from "./utils";
+
+export interface WebSocketPackageMeta {
+  nodeId: string;
+  label: string;
+  slug: string;
+  serverPackageName: string;
+  clientPackageName: string;
+  serverFolder: string;
+  clientFolder: string;
+  hostServiceNodeId?: string;
+  attachMode: "attach" | "standalone";
+  engine: "socket.io" | "ws";
+  mountPath: string;
+  defaultUrl: string;
+  envVarName: string;
+  publicEnvVarName: string;
+}
+
+export interface CompiledWebSocketResult {
+  files: CompiledFile[];
+  packages: WebSocketPackageMeta[];
+  packageFolders: string[];
+}
+
+function mapFieldTypeToTs(fieldType?: string): string {
+  switch ((fieldType || "string").toLowerCase()) {
+    case "number":
+    case "int":
+    case "float":
+    case "integer":
+      return "number";
+    case "boolean":
+    case "bool":
+      return "boolean";
+    case "object":
+    case "json":
+      return "Record<string, unknown>";
+    case "array":
+      return "unknown[]";
+    default:
+      return "string";
+  }
+}
+
+function toPascal(str: string): string {
+  const cleaned = str
+    .replace(/[^a-zA-Z0-9]+(.)/g, (_, chr: string) => chr.toUpperCase())
+    .replace(/[^a-zA-Z0-9]/g, "");
+  return cleaned
+    ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
+    : "WsPayload";
+}
+
+function sanitizeEnvPrefix(raw: string, fallback = "WS_SERVER"): string {
+  const clean = raw
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .toUpperCase();
+  return clean || fallback;
+}
+
+function resolveDefaultWsUrl(wsNode: BackendNode, allNodes: BackendNode[]): string {
+  const override = wsNode.data?.clientConfig?.urlOverride?.trim();
+  if (override) return override;
+  const hostService = wsNode.data?.hostServiceNodeId
+    ? allNodes.find(
+        (n) => n.id === wsNode.data?.hostServiceNodeId && n.type === "service",
+      )
+    : undefined;
+  const port =
+    hostService?.data?.port ||
+    (wsNode.data?.attachMode === "standalone" ? wsNode.data?.port : undefined) ||
+    "3001";
+  const engine = wsNode.data?.engine === "socket.io" ? "socket.io" : "ws";
+  const wsPath =
+    wsNode.data?.serverConfig?.path ||
+    (engine === "socket.io" ? "/socket.io" : "/ws");
+  return engine === "socket.io"
+    ? `http://localhost:${port}`
+    : `ws://localhost:${port}${wsPath}`;
+}
+
+function generatePayloadInterface(
+  name: string,
+  fields: Array<{ name: string; type?: string; required?: boolean }> = [],
+): string {
+  if (fields.length === 0) {
+    return `export type ${name} = Record<string, unknown>;`;
+  }
+  const lines = fields.map((f) => {
+    const opt = f.required === false ? "?" : "";
+    return `  ${f.name}${opt}: ${mapFieldTypeToTs(f.type)};`;
+  });
+  return `export interface ${name} {\n${lines.join("\n")}\n}`;
+}
+
+function generateServerPackageFiles(
+  wsNode: BackendNode,
+  meta: WebSocketPackageMeta,
+): CompiledFile[] {
+  const files: CompiledFile[] = [];
+  const label = meta.label;
+  const isSocketIo = meta.engine === "socket.io";
+  const useRedisAdapter =
+    isSocketIo && wsNode.data?.serverConfig?.adapter === "redis";
+
+  const deps: Record<string, string> = {
+    "@workspace/logger": "workspace:*",
+  };
+  if (isSocketIo) {
+    deps["socket.io"] = "^4.8.1";
+    if (useRedisAdapter) {
+      deps["@socket.io/redis-adapter"] = "^8.3.0";
+    }
+  } else {
+    deps["ws"] = "^8.18.0";
+  }
+
+  const devDeps: Record<string, string> = {
+    "@workspace/typescript-config": "workspace:*",
+    "@types/node": "^20.11.0",
+    typescript: "^5.3.3",
+  };
+  if (!isSocketIo) {
+    devDeps["@types/ws"] = "^8.5.14";
+  }
+
+  files.push({
+    filename: `${meta.serverFolder}/package.json`,
+    language: "json",
+    content: JSON.stringify(
+      {
+        name: meta.serverPackageName,
+        version: "0.0.0",
+        private: true,
+        description: `WebSocket server for ${label} (${meta.engine})`,
+        main: "src/index.ts",
+        types: "src/index.ts",
+        exports: {
+          ".": "./src/index.ts",
+        },
+        scripts: {
+          build: "tsc",
+          "check-types": "tsc --noEmit",
+        },
+        dependencies: deps,
+        devDependencies: devDeps,
+      },
+      null,
+      2,
+    ),
+  });
+
+  files.push({
+    filename: `${meta.serverFolder}/tsconfig.json`,
+    language: "json",
+    content: JSON.stringify(
+      {
+        extends: "@workspace/typescript-config/base.json",
+        compilerOptions: {
+          outDir: "./dist",
+          rootDir: "./src",
+          types: ["node"],
+        },
+        include: ["src/**/*"],
+      },
+      null,
+      2,
+    ),
+  });
+
+  const libFiles = generateLibFiles(
+    false,
+    { sse: false, ws: true },
+    { wsNode },
+  );
+  const realtimeTypesFile = libFiles.find(
+    (f) => f.filename === "src/lib/realtimeTypes.ts",
+  );
+  const websocketFile = libFiles.find(
+    (f) => f.filename === "src/lib/websocket.ts",
+  );
+
+  files.push({
+    filename: `${meta.serverFolder}/src/realtimeTypes.ts`,
+    language: "typescript",
+    content:
+      realtimeTypesFile?.content ||
+      `export type JsonPrimitive = string | number | boolean | null;\nexport type JsonObject = { [key: string]: JsonValue };\nexport type JsonArray = JsonValue[];\nexport type JsonValue = JsonPrimitive | JsonObject | JsonArray;\n`,
+  });
+
+  files.push({
+    filename: `${meta.serverFolder}/src/websocket.ts`,
+    language: "typescript",
+    content: websocketFile?.content || "",
+  });
+
+  // Typed server emitters for wsNode.data.emitters
+  const serverEmitters: WebSocketEmitterItem[] = wsNode.data?.emitters || [];
+  const emitterBlocks: string[] = [];
+  const usedFnNames = new Set<string>();
+
+  for (const em of serverEmitters) {
+    const eventName = (em.name || "message").trim();
+    const baseFn = getWebSocketEmitterFunctionName(eventName, "server");
+    let fnName = baseFn;
+    let idx = 2;
+    while (usedFnNames.has(fnName)) {
+      fnName = `${baseFn}${idx++}`;
+    }
+    usedFnNames.add(fnName);
+
+    const payloadTypeName = `${toPascal(fnName)}Payload`;
+    const fields = em.payloadSchema?.fields || [];
+    const iface = generatePayloadInterface(payloadTypeName, fields);
+    const defaultRoom = em.rooms?.[0];
+    const ns =
+      em.namespace || wsNode.data?.serverConfig?.namespaces?.[0] || "/";
+
+    const broadcastCall = isSocketIo
+      ? `wsBroadcast(${JSON.stringify(eventName)}, payload as Record<string, JsonValue | undefined>, options?.room ?? ${defaultRoom ? JSON.stringify(defaultRoom) : "undefined"}, { namespace: options?.namespace ?? ${JSON.stringify(ns)}, rooms: options?.room ? [options.room] : undefined });`
+      : `wsBroadcast(${JSON.stringify(eventName)}, payload as Record<string, JsonValue | undefined>, options?.room ?? ${defaultRoom ? JSON.stringify(defaultRoom) : "undefined"});`;
+
+    emitterBlocks.push(`${iface}
+
+export async function ${fnName}(
+  payload: ${payloadTypeName} = {} as ${payloadTypeName},
+  options?: { room?: string; namespace?: string },
+): Promise<{ emitted: true; event: string }> {
+  ${broadcastCall}
+  return { emitted: true, event: ${JSON.stringify(eventName)} };
+}`);
+  }
+
+  files.push({
+    filename: `${meta.serverFolder}/src/emitters.ts`,
+    language: "typescript",
+    content: `import { wsBroadcast } from "./websocket";
+import type { JsonValue } from "./realtimeTypes";
+
+${emitterBlocks.join("\n\n")}
+`,
+  });
+
+  files.push({
+    filename: `${meta.serverFolder}/src/index.ts`,
+    language: "typescript",
+    content: `export * from "./realtimeTypes";
+export * from "./websocket";
+${serverEmitters.length > 0 ? 'export * from "./emitters";\n' : ""}`,
+  });
+
+  return files;
+}
+
+function generateClientPackageFiles(
+  wsNode: BackendNode,
+  meta: WebSocketPackageMeta,
+): CompiledFile[] {
+  const files: CompiledFile[] = [];
+  const label = meta.label;
+  const isSocketIo = meta.engine === "socket.io";
+  const autoConnect = wsNode.data?.clientConfig?.autoConnect !== false;
+  const authPairs = Object.entries(
+    wsNode.data?.clientConfig?.authBindings || {},
+  ).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`);
+  const queryPairs = Object.entries(
+    wsNode.data?.clientConfig?.queryBindings || {},
+  ).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`);
+
+  const pkgJson: Record<string, unknown> = {
+    name: meta.clientPackageName,
+    version: "0.0.0",
+    private: true,
+    description: `WebSocket client for ${label} (${meta.engine})`,
+    main: isSocketIo ? "src/index.ts" : "src/node.ts",
+    types: "src/index.ts",
+    exports: isSocketIo
+      ? { ".": "./src/index.ts" }
+      : {
+          ".": {
+            browser: "./src/browser.ts",
+            default: "./src/node.ts",
+          },
+        },
+    scripts: {
+      build: "tsc",
+      "check-types": "tsc --noEmit",
+    },
+    dependencies: isSocketIo
+      ? { "socket.io-client": "^4.8.1" }
+      : { ws: "^8.18.0" },
+    devDependencies: {
+      "@workspace/typescript-config": "workspace:*",
+      "@types/node": "^20.11.0",
+      ...(isSocketIo ? {} : { "@types/ws": "^8.5.14" }),
+      typescript: "^5.3.3",
+    },
+  };
+
+  files.push({
+    filename: `${meta.clientFolder}/package.json`,
+    language: "json",
+    content: JSON.stringify(pkgJson, null, 2),
+  });
+
+  files.push({
+    filename: `${meta.clientFolder}/tsconfig.json`,
+    language: "json",
+    content: JSON.stringify(
+      {
+        extends: "@workspace/typescript-config/base.json",
+        compilerOptions: {
+          outDir: "./dist",
+          rootDir: "./src",
+          lib: ["ES2022", "DOM"],
+        },
+        include: ["src/**/*"],
+      },
+      null,
+      2,
+    ),
+  });
+
+  // Collect all clientEmitters (for frontend/client) and emitters (for remote services)
+  const clientEmitters: WebSocketEmitterItem[] =
+    wsNode.data?.clientEmitters || [];
+  const serverEmitters: WebSocketEmitterItem[] = wsNode.data?.emitters || [];
+  const clientListeners: WebSocketListenerItem[] =
+    wsNode.data?.clientListeners || [];
+  const serverListeners: WebSocketListenerItem[] =
+    wsNode.data?.listeners || [];
+
+  const typeDecls: string[] = [
+    `export type JsonPrimitive = string | number | boolean | null;
+export type JsonObject = { [key: string]: JsonValue };
+export type JsonArray = JsonValue[];
+export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
+  ];
+
+  const seenTypeNames = new Set<string>();
+  const registerType = (name: string, fields?: Array<{ name: string; type?: string; required?: boolean }>) => {
+    if (seenTypeNames.has(name)) return;
+    seenTypeNames.add(name);
+    typeDecls.push(generatePayloadInterface(name, fields));
+  };
+
+  const emitterFns: Array<{
+    fnName: string;
+    eventName: string;
+    payloadType: string;
+    namespace?: string;
+    defaultRoom?: string;
+  }> = [];
+  const seenFnNames = new Set<string>();
+
+  for (const em of clientEmitters) {
+    const eventName = (em.name || "message").trim();
+    let fnName = getWebSocketEmitterFunctionName(eventName, "client");
+    let idx = 2;
+    while (seenFnNames.has(fnName)) fnName = `${fnName}${idx++}`;
+    seenFnNames.add(fnName);
+    const payloadType = `${toPascal(fnName)}Payload`;
+    registerType(payloadType, em.payloadSchema?.fields);
+    emitterFns.push({
+      fnName,
+      eventName,
+      payloadType,
+      namespace: em.namespace,
+      defaultRoom: em.rooms?.[0],
+    });
+  }
+
+  for (const em of serverEmitters) {
+    const eventName = (em.name || "message").trim();
+    let fnName = getWebSocketEmitterFunctionName(eventName, "server");
+    let idx = 2;
+    while (seenFnNames.has(fnName)) fnName = `${fnName}${idx++}`;
+    seenFnNames.add(fnName);
+    const payloadType = `${toPascal(fnName)}Payload`;
+    registerType(payloadType, em.payloadSchema?.fields);
+    emitterFns.push({
+      fnName,
+      eventName,
+      payloadType,
+      namespace: em.namespace,
+      defaultRoom: em.rooms?.[0],
+    });
+  }
+
+  for (const ls of [...clientListeners, ...serverListeners]) {
+    const eventName = (ls.name || "message").trim();
+    const payloadType = `${toPascal(eventName)}EventPayload`;
+    registerType(payloadType, ls.payloadSchema?.fields);
+  }
+
+  files.push({
+    filename: `${meta.clientFolder}/src/types.ts`,
+    language: "typescript",
+    content: typeDecls.join("\n\n") + "\n",
+  });
+
+  const urlResolverExpr = `process.env.${meta.publicEnvVarName} || process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)}`;
+
+  if (isSocketIo) {
+    const emitterBlocks = emitterFns
+      .map(
+        (ef) => `export async function ${ef.fnName}(
+  payload: ${ef.payloadType} = {} as ${ef.payloadType},
+  options?: { room?: string; namespace?: string; url?: string },
+): Promise<{ emitted: true; event: string }> {
+  const client = getClient(options?.namespace ?? ${ef.namespace ? JSON.stringify(ef.namespace) : "undefined"}, options?.url);
+  if (!client.connected) client.connect();
+  const room = options?.room ?? ${ef.defaultRoom ? JSON.stringify(ef.defaultRoom) : "undefined"};
+  if (room) client.emit("join", room);
+  client.emit(${JSON.stringify(ef.eventName)}, payload);
+  return { emitted: true, event: ${JSON.stringify(ef.eventName)} };
+}`,
+      )
+      .join("\n\n");
+
+    files.push({
+      filename: `${meta.clientFolder}/src/index.ts`,
+      language: "typescript",
+      content: `import { io, Socket } from "socket.io-client";
+export * from "./types";
+import type { ${emitterFns.map((e) => e.payloadType).join(", ") || "JsonValue"} } from "./types";
+
+const DEFAULT_URL = ${urlResolverExpr};
+const clients = new Map<string, Socket>();
+
+export function getClient(namespace = "/", urlOverride?: string): Socket {
+  const baseUrl = (urlOverride || DEFAULT_URL).replace(/\\/+$/, "");
+  const ns = namespace && namespace !== "/" ? (namespace.startsWith("/") ? namespace : \`/\${namespace}\`) : "";
+  const fullUrl = \`\${baseUrl}\${ns}\`;
+  const existing = clients.get(fullUrl);
+  if (existing) return existing;
+
+  const socket = io(fullUrl, {
+    path: ${JSON.stringify(meta.mountPath)},
+    autoConnect: ${autoConnect},
+    transports: ["websocket", "polling"],${authPairs.length > 0 ? `\n    auth: { ${authPairs.join(", ")} },` : ""}${queryPairs.length > 0 ? `\n    query: { ${queryPairs.join(", ")} },` : ""}
+  });
+  clients.set(fullUrl, socket);
+  return socket;
+}
+
+export function disconnectAllClients(): void {
+  for (const socket of clients.values()) {
+    socket.disconnect();
+  }
+  clients.clear();
+}
+
+export function subscribeEvent<T = unknown>(
+  eventName: string,
+  handler: (payload: T) => void,
+  options?: { namespace?: string; room?: string; url?: string },
+): () => void {
+  const socket = getClient(options?.namespace, options?.url);
+  if (!socket.connected) socket.connect();
+  if (options?.room) socket.emit("join", options.room);
+  socket.on(eventName, handler);
+  return () => {
+    socket.off(eventName, handler);
+  };
+}
+
+${emitterBlocks}
+`,
+    });
+  } else {
+    const buildRawWsClient = (isNode: boolean) => {
+      const importLine = isNode
+        ? `import WebSocket from "ws";`
+        : ``;
+      const emitterBlocks = emitterFns
+        .map(
+          (ef) => `export async function ${ef.fnName}(
+  payload: ${ef.payloadType} = {} as ${ef.payloadType},
+  options?: { room?: string; url?: string },
+): Promise<{ emitted: true; event: string }> {
+  const ws = await ensureConnected(options?.url);
+  const room = options?.room ?? ${ef.defaultRoom ? JSON.stringify(ef.defaultRoom) : "undefined"};
+  ws.send(JSON.stringify({ event: ${JSON.stringify(ef.eventName)}, room, data: payload }));
+  return { emitted: true, event: ${JSON.stringify(ef.eventName)} };
+}`,
+        )
+        .join("\n\n");
+
+      return `${importLine ? importLine + "\n" : ""}export * from "./types";
+import type { ${emitterFns.map((e) => e.payloadType).join(", ") || "JsonValue"} } from "./types";
+
+const DEFAULT_URL = ${urlResolverExpr};
+let socketInstance: WebSocket | null = null;
+
+export function getClient(urlOverride?: string): WebSocket {
+  if (socketInstance && socketInstance.readyState !== WebSocket.CLOSED) {
+    return socketInstance;
+  }
+  socketInstance = new WebSocket(urlOverride || DEFAULT_URL);
+  return socketInstance;
+}
+
+function ensureConnected(urlOverride?: string): Promise<WebSocket> {
+  const ws = getClient(urlOverride);
+  if (ws.readyState === WebSocket.OPEN) return Promise.resolve(ws);
+  return new Promise((resolve, reject) => {
+    const onOpen = () => {
+      ws.removeEventListener?.("open", onOpen);
+      resolve(ws);
+    };
+    const onErr = (err: unknown) => {
+      ws.removeEventListener?.("error", onErr);
+      reject(err);
+    };
+    if (typeof ws.addEventListener === "function") {
+      ws.addEventListener("open", onOpen, { once: true });
+      ws.addEventListener("error", onErr, { once: true });
+    } else {
+      ws.once("open", onOpen);
+      ws.once("error", onErr);
+    }
+  });
+}
+
+export function disconnectAllClients(): void {
+  if (socketInstance) {
+    socketInstance.close();
+    socketInstance = null;
+  }
+}
+
+${emitterBlocks}
+`;
+    };
+
+    files.push({
+      filename: `${meta.clientFolder}/src/browser.ts`,
+      language: "typescript",
+      content: buildRawWsClient(false),
+    });
+    files.push({
+      filename: `${meta.clientFolder}/src/node.ts`,
+      language: "typescript",
+      content: buildRawWsClient(true),
+    });
+    files.push({
+      filename: `${meta.clientFolder}/src/index.ts`,
+      language: "typescript",
+      content: `export * from "./browser";\n`,
+    });
+  }
+
+  return files;
+}
+
+/**
+ * Compiles all `websocket` canvas nodes into separate workspace packages:
+ * - `packages/<ws-slug>-server` (`@workspace/<ws-slug>-server`)
+ * - `packages/<ws-slug>-client` (`@workspace/<ws-slug>-client`)
+ */
+export function compileWebSocketNodes(
+  allNodes: BackendNode[],
+): CompiledWebSocketResult {
+  const wsNodes = allNodes.filter((n) => n.type === "websocket");
+  if (wsNodes.length === 0) {
+    return { files: [], packages: [], packageFolders: [] };
+  }
+
+  const usedSlugs = new Set<string>();
+  const files: CompiledFile[] = [];
+  const packages: WebSocketPackageMeta[] = [];
+  const packageFolders: string[] = [];
+
+  for (const wsNode of wsNodes) {
+    const label = wsNode.data?.label || wsNode.id || "WebSocket";
+    const baseSlug = toFolderName(label) || "websocket";
+    let slug = baseSlug;
+    let counter = 2;
+    while (usedSlugs.has(slug)) {
+      slug = `${baseSlug}-${counter++}`;
+    }
+    usedSlugs.add(slug);
+
+    const engine: "socket.io" | "ws" =
+      wsNode.data?.engine === "socket.io" ? "socket.io" : "ws";
+    const attachMode: "attach" | "standalone" =
+      wsNode.data?.attachMode === "standalone" ? "standalone" : "attach";
+    const mountPath =
+      wsNode.data?.serverConfig?.path ||
+      (engine === "socket.io" ? "/socket.io" : "/ws");
+    const envPrefix = sanitizeEnvPrefix(label, "WS_SERVER");
+
+    const meta: WebSocketPackageMeta = {
+      nodeId: wsNode.id,
+      label,
+      slug,
+      serverPackageName: `@workspace/${slug}-server`,
+      clientPackageName: `@workspace/${slug}-client`,
+      serverFolder: `packages/${slug}-server`,
+      clientFolder: `packages/${slug}-client`,
+      hostServiceNodeId: wsNode.data?.hostServiceNodeId,
+      attachMode,
+      engine,
+      mountPath,
+      defaultUrl: resolveDefaultWsUrl(wsNode, allNodes),
+      envVarName: `${envPrefix}_URL`,
+      publicEnvVarName: `NEXT_PUBLIC_${envPrefix}_URL`,
+    };
+
+    packages.push(meta);
+    packageFolders.push(meta.serverFolder, meta.clientFolder);
+    files.push(...generateServerPackageFiles(wsNode, meta));
+    files.push(...generateClientPackageFiles(wsNode, meta));
+  }
+
+  return { files, packages, packageFolders };
+}

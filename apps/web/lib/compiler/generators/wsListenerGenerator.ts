@@ -1,4 +1,5 @@
 import { BackendEdge, BackendNode, CompiledFile, ServiceWebSocketListener } from "@workspace/canvas/types";
+import type { WebSocketPackageMeta } from "../compileWebSocketNodes";
 
 function toCamel(str: string): string {
   return str
@@ -86,6 +87,7 @@ export function generateWsListenersFile(
   node: BackendNode | undefined,
   allNodes: BackendNode[] = [],
   _allEdges: BackendEdge[] = [],
+  webSocketPackages: WebSocketPackageMeta[] = [],
 ): CompiledFile | null {
   const listeners: ServiceWebSocketListener[] = Array.isArray(node?.data?.webSocketListeners)
     ? node.data.webSocketListeners
@@ -107,8 +109,18 @@ export function generateWsListenersFile(
     }
   }
 
-  const usesSocketIo = Array.from(groups.values()).some((g) => g.meta.engine === "socket.io");
-  const usesRawWs = Array.from(groups.values()).some((g) => g.meta.engine === "ws");
+  const pkgByNodeId = new Map(webSocketPackages.map((p) => [p.nodeId, p]));
+  const groupPkg = (g: Group) => {
+    const wsId = g.items.find((i) => i.websocketNodeId)?.websocketNodeId;
+    return wsId ? pkgByNodeId.get(wsId) : undefined;
+  };
+
+  const usesSocketIo = Array.from(groups.values()).some(
+    (g) => !groupPkg(g) && g.meta.engine === "socket.io",
+  );
+  const usesRawWs = Array.from(groups.values()).some(
+    (g) => !groupPkg(g) && g.meta.engine === "ws",
+  );
 
   const imports: string[] = [`import { createLogger } from "@workspace/logger";`];
   if (usesSocketIo) {
@@ -116,6 +128,21 @@ export function generateWsListenersFile(
   }
   if (usesRawWs) {
     imports.push(`import WebSocket from "ws";`);
+  }
+  const importedPkgs = new Set<string>();
+  let pkgIdx = 0;
+  const pkgImportAlias = new Map<string, string>();
+  for (const g of groups.values()) {
+    const pkg = groupPkg(g);
+    if (pkg && !importedPkgs.has(pkg.clientPackageName)) {
+      importedPkgs.add(pkg.clientPackageName);
+      pkgIdx += 1;
+      const alias = `PkgWs${pkgIdx}`;
+      pkgImportAlias.set(pkg.clientPackageName, alias);
+      imports.push(
+        `import { getClient as get${alias}Client, disconnectAllClients as disconnect${alias}Clients } from ${JSON.stringify(pkg.clientPackageName)};`,
+      );
+    }
   }
 
   const handlerBlocks: string[] = [];
@@ -126,6 +153,8 @@ export function generateWsListenersFile(
   for (const [, group] of groups.entries()) {
     idx += 1;
     const { meta, items } = group;
+    const pkg = groupPkg(group);
+    const pkgAlias = pkg ? pkgImportAlias.get(pkg.clientPackageName) : undefined;
     const clientVar = `wsClient${idx}`;
 
     for (const item of items) {
@@ -138,14 +167,19 @@ export function generateWsListenersFile(
 
     if (meta.engine === "socket.io") {
       const nsSuffix = meta.namespace && meta.namespace !== "/" ? meta.namespace : "";
-      connectBlocks.push(`  // Upstream Socket.IO client (${meta.envVarName})
-  const url${idx} = (process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)}) + ${JSON.stringify(nsSuffix)};
+      const clientInitLine = pkgAlias
+        ? `  const url${idx} = process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)};
+  const ${clientVar} = get${pkgAlias}Client(${JSON.stringify(meta.namespace || "/")}, url${idx});
+  if (!${clientVar}.connected) ${clientVar}.connect();`
+        : `  const url${idx} = (process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)}) + ${JSON.stringify(nsSuffix)};
   const ${clientVar}: Socket = ioClient(url${idx}, {
     path: ${JSON.stringify(meta.path)},
     reconnection: true,
     transports: ["websocket", "polling"],
   });
-  activeSocketIoClients.push(${clientVar});
+  activeSocketIoClients.push(${clientVar});`;
+      connectBlocks.push(`  // Upstream Socket.IO client (${meta.envVarName})
+${clientInitLine}
   ${clientVar}.on("connect", () => {
     logger.info(\`Connected outbound Socket.IO listener to \${url${idx}}\`);
   });
@@ -202,6 +236,9 @@ ${switchCases}
   if (usesRawWs) {
     cleanupLines.push(`  for (const w of activeRawWsClients) w.close();
   activeRawWsClients.length = 0;`);
+  }
+  for (const alias of pkgImportAlias.values()) {
+    cleanupLines.push(`  disconnect${alias}Clients();`);
   }
 
   const content = `${imports.join("\n")}

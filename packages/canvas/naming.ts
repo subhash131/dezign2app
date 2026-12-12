@@ -100,3 +100,15 @@ export function getWebSocketEmitterFunctionName(
   }
   return `emit${pascal}`;
 }
+
+/**
+ * Normalizes a WebSocket event name to dot notation (e.g. "room join" -> "room.join").
+ * Collapses whitespace into dots, deduplicates consecutive dots, and trims leading/trailing dots.
+ */
+export function formatWebSocketEventName(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\s+/g, ".")
+    .replace(/\.{2,}/g, ".")
+    .replace(/^\.+|\.+$/g, "");
+}

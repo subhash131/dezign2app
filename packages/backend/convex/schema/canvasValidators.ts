@@ -39,6 +39,7 @@ import {
   paymentsDataSchema,
   emailDataSchema,
   webSocketNodeDataSchema,
+  webSocketListenerItemSchema,
   webAppDataSchema,
   langgraphDataSchema,
   langgraphStepDataSchema,
@@ -398,6 +399,24 @@ const safeServiceWebSocketListenerSchema = serviceWebSocketListenerSchema
   })
   .extend({
     pipelineSteps: z.array(safePipelineStepSchema).optional(),
+  });
+
+const safeWebSocketListenerItemSchema = webSocketListenerItemSchema
+  .omit({
+    pipelineSteps: true,
+  })
+  .extend({
+    pipelineSteps: z.array(safePipelineStepSchema).optional(),
+  });
+
+const safeWebSocketNodeDataSchema = webSocketNodeDataSchema
+  .omit({
+    listeners: true,
+    clientListeners: true,
+  })
+  .extend({
+    listeners: z.array(safeWebSocketListenerItemSchema).optional(),
+    clientListeners: z.array(safeWebSocketListenerItemSchema).optional(),
   });
 
 const safeServiceDataSchema = serviceDataSchema
@@ -1403,7 +1422,7 @@ export const backendNodeDataValidator = v.union(
   zodToConvex(authDataSchema),
   zodToConvex(paymentsDataSchema),
   zodToConvex(emailDataSchema),
-  zodToConvex(webSocketNodeDataSchema),
+  zodToConvex(safeWebSocketNodeDataSchema),
   langgraphConvexDataValidator,
   zodToConvex(langgraphStepDataSchema),
   zodToConvex(transformerNodeDataSchema),

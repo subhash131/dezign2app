@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   clientDeliveryTargetMappingSchema,
+  pipelineStepSchema,
+  pipelineStepInputSchema,
   schemaModelSchema,
   schemaModelInputSchema,
   socketIoActionEnum,
@@ -104,6 +106,7 @@ export const webSocketListenerItemSchema = z.object({
   id: z.string(),
   name: z.string(),
   description: z.string().optional(),
+  sourceEmitterId: z.string().optional(),
   listenerMode: z
     .enum(["on", "once", "onAny", "prependAny", "connect", "disconnect", "connect_error", "reconnect"])
     .optional(),
@@ -112,15 +115,17 @@ export const webSocketListenerItemSchema = z.object({
   ackEnabled: z.boolean().optional(),
   payloadSchema: schemaModelSchema.optional(),
   ackSchema: schemaModelSchema.optional(),
+  pipelineSteps: z.array(pipelineStepSchema).optional(),
 });
 export type WebSocketListenerItem = z.infer<typeof webSocketListenerItemSchema>;
 
 export const webSocketListenerItemInputSchema = webSocketListenerItemSchema
-  .omit({ payloadSchema: true, ackSchema: true })
+  .omit({ pipelineSteps: true, payloadSchema: true, ackSchema: true })
   .extend({
     id: z.string().optional(),
     payloadSchema: schemaModelInputSchema.optional(),
     ackSchema: schemaModelInputSchema.optional(),
+    pipelineSteps: z.array(pipelineStepInputSchema).optional(),
   })
   .passthrough();
 

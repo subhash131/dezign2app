@@ -14,6 +14,7 @@ import { compileNextjsV16Service } from "./services/nextjs/v16";
 import { compileDatabaseNodes } from "./compileDatabaseNodes";
 import { compileKafkaNodes, isServiceConnectedToKafka } from "./compileKafkaNodes";
 import { compileRedisNodes, isServiceConnectedToRedis } from "./compileRedisNodes";
+import type { WebSocketPackageMeta } from "./compileWebSocketNodes";
 import { cleanUnusedImports, toTableName, toSingular, toPlural, normalizeEndpointRequestBody, resolveMasterEntityNode } from "./utils";
 import { resolvePipelineDbSteps } from "./resolveDbStepRefs";
 
@@ -103,6 +104,7 @@ export interface ServiceCompilerPrecompiledInfra {
   compiledDb?: { packages?: Array<{ packageName?: string }> };
   compiledRedis?: { packages?: Array<{ packageName: string; packageFolder: string; redisNodeId?: string }>; packageName?: string };
   compiledStorage?: { packages?: Array<{ packageName: string }>; packageName?: string };
+  webSocketPackages?: WebSocketPackageMeta[];
 }
 
 export interface ServiceCompilerSharedContext extends ServiceCompilerPrecompiledInfra {
@@ -277,6 +279,7 @@ export function buildServiceCompilerSharedContext(
     compiledDb: infra.compiledDb,
     compiledRedis: infra.compiledRedis,
     compiledStorage: infra.compiledStorage,
+    webSocketPackages: infra.webSocketPackages,
   };
 }
 

@@ -92,6 +92,8 @@ vi.mock("@workspace/ui/components/select", () => ({
         <option value="emit">emit</option>
         <option value="emitWithAck">emitWithAck</option>
         <option value="broadcast">broadcast</option>
+        <option value="__custom__">__custom__</option>
+        <option value="client-em-join">client-em-join</option>
       </select>
       {children}
     </div>
@@ -235,5 +237,75 @@ describe("WebSocketEventConfig (Emitter)", () => {
       .nodes.find((n) => n.id === "ws-node-1")?.data?.emitters?.[0];
     expect(updatedEmitter?.targetMappings).toHaveLength(1);
     expect(updatedEmitter?.targetMappings?.[0]?.eventName).toBe("chat.message");
+  });
+});
+
+describe("WebSocketEventConfig (Consumer)", () => {
+  const wsNode: BackendNode = {
+    id: "ws-node-2",
+    type: "websocket",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
+    data: {
+      label: "RoomHub",
+      engine: "socket.io",
+      emitters: [],
+      clientEmitters: [
+        {
+          id: "client-em-join",
+          name: "room.join",
+          action: "join",
+          rooms: ["room_id"],
+          payloadSchema: {
+            id: "schema-join",
+            fields: [
+              { id: "f-room", name: "room_id", type: "string", required: true },
+            ],
+          },
+        },
+      ],
+      listeners: [
+        {
+          id: "wsl-1",
+          name: "",
+          listenerMode: "on",
+        },
+      ],
+      clientListeners: [],
+    },
+  };
+
+  beforeEach(() => {
+    useBackendCanvasStore.setState({
+      nodes: [structuredClone(wsNode)],
+      edges: [],
+    });
+  });
+
+  it("lists client emitters in Server Consumer dropdown, keeps pipeline steps blank, and renders PipelineStepEditor", () => {
+    render(
+      <WebSocketEventConfig
+        id="wsl-1"
+        nodeId="ws-node-2"
+        sectionId="listener"
+      />,
+    );
+
+    expect(screen.getByText("Source Client Emitter (optional)")).toBeDefined();
+    expect(screen.getByText(/room\.join \(join\) @room_id/)).toBeDefined();
+    expect(screen.getByText("On Event Handling (Pipeline Steps)")).toBeDefined();
+
+    const selects = screen.getAllByLabelText("mock-select");
+    fireEvent.change(selects[0]!, { target: { value: "client-em-join" } });
+
+    const updatedListener = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-2")?.data?.listeners?.[0];
+
+    expect(updatedListener?.sourceEmitterId).toBe("client-em-join");
+    expect(updatedListener?.name).toBe("room.join");
+    expect(updatedListener?.rooms).toEqual(["room_id"]);
+    expect(updatedListener?.payloadSchema?.fields?.[0]?.name).toBe("room_id");
+    expect(updatedListener?.pipelineSteps).toBeUndefined();
   });
 });

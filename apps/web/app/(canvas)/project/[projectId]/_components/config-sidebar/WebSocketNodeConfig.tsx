@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  Check,
   Globe,
   Plus,
   Radio,
@@ -14,6 +15,7 @@ import {
   WebSocketEmitterItem,
   WebSocketListenerItem,
 } from "@workspace/canvas/types";
+import { formatWebSocketEventName } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { ensureWsPackageInService } from "@/lib/stores/backendCanvas/packageTypesSync";
 import { Badge } from "@workspace/ui/components/badge";
@@ -77,6 +79,11 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
   const [newListenerName, setNewListenerName] = useState("");
   const [newClientEmitterName, setNewClientEmitterName] = useState("");
   const [newClientListenerName, setNewClientListenerName] = useState("");
+  const [editingContract, setEditingContract] = useState<{
+    sectionId: "emitter" | "listener" | "clientEmitter" | "clientListener";
+    id: string;
+    name: string;
+  } | null>(null);
   const [authKey, setAuthKey] = useState("");
   const [authVal, setAuthVal] = useState("");
   const [queryKey, setQueryKey] = useState("");
@@ -149,7 +156,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
   };
 
   const handleAddEmitter = () => {
-    const trimmed = newEmitterName.trim();
+    const trimmed = formatWebSocketEventName(newEmitterName);
     if (!trimmed) return;
     const item: WebSocketEmitterItem = {
       id: `wse-${generateId()}`,
@@ -161,7 +168,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
   };
 
   const handleAddClientEmitter = () => {
-    const trimmed = newClientEmitterName.trim();
+    const trimmed = formatWebSocketEventName(newClientEmitterName);
     if (!trimmed) return;
     const item: WebSocketEmitterItem = {
       id: `wsce-${generateId()}`,
@@ -174,7 +181,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
   };
 
   const handleAddListener = () => {
-    const trimmed = newListenerName.trim();
+    const trimmed = formatWebSocketEventName(newListenerName);
     if (!trimmed) return;
     const item: WebSocketListenerItem = {
       id: `wsl-${generateId()}`,
@@ -186,7 +193,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
   };
 
   const handleAddClientListener = () => {
-    const trimmed = newClientListenerName.trim();
+    const trimmed = formatWebSocketEventName(newClientListenerName);
     if (!trimmed) return;
     const item: WebSocketListenerItem = {
       id: `wscl-${generateId()}`,
@@ -195,6 +202,44 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
     };
     updateData({ clientListeners: [...clientListeners, item] });
     setNewClientListenerName("");
+  };
+
+  const handleRenameContract = (
+    sectionId: "emitter" | "listener" | "clientEmitter" | "clientListener",
+    itemId: string,
+    rawName: string,
+  ) => {
+    const trimmed = formatWebSocketEventName(rawName);
+    if (!trimmed) {
+      setEditingContract(null);
+      return;
+    }
+    if (sectionId === "emitter") {
+      updateData({
+        emitters: emitters.map((x) =>
+          x.id === itemId ? { ...x, name: trimmed } : x,
+        ),
+      });
+    } else if (sectionId === "clientEmitter") {
+      updateData({
+        clientEmitters: clientEmitters.map((x) =>
+          x.id === itemId ? { ...x, name: trimmed } : x,
+        ),
+      });
+    } else if (sectionId === "listener") {
+      updateData({
+        listeners: listeners.map((x) =>
+          x.id === itemId ? { ...x, name: trimmed } : x,
+        ),
+      });
+    } else {
+      updateData({
+        clientListeners: clientListeners.map((x) =>
+          x.id === itemId ? { ...x, name: trimmed } : x,
+        ),
+      });
+    }
+    setEditingContract(null);
   };
 
   const renderContractCard = (opts: {
@@ -250,63 +295,137 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
       </div>
       {opts.items.length > 0 && (
         <div className="flex flex-col gap-1.5 pt-1">
-          {opts.items.map((item) => (
-            <div
-              key={`${opts.sectionId}-${item.id}`}
-              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-border/50 bg-background/70 text-xs"
-            >
-              <button
-                type="button"
-                onClick={() =>
-                  setActiveConfigItem({
-                    type: "webSocketEvent",
-                    id: item.id,
-                    nodeId,
-                    sectionId: opts.sectionId,
-                  })
-                }
-                className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer hover:text-primary"
+          {opts.items.map((item) => {
+            const isEditing =
+              editingContract?.sectionId === opts.sectionId &&
+              editingContract.id === item.id;
+            return (
+              <div
+                key={`${opts.sectionId}-${item.id}`}
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-border/50 bg-background/70 text-xs"
               >
-                <span
-                  className={`text-[9px] font-mono px-1.5 py-0.5 rounded uppercase shrink-0 ${opts.badgeClass || "bg-cyan-500/15 text-cyan-500"}`}
-                >
-                  {opts.kind === "emitter"
-                    ? item.action || "emit"
-                    : item.listenerMode || "on"}
-                </span>
-                <span className="font-mono truncate font-medium">
-                  {item.name || "message"}
-                </span>
-              </button>
-              <div className="flex items-center gap-1 shrink-0">
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  className="h-6 w-6"
-                  onClick={() =>
-                    setActiveConfigItem({
-                      type: "webSocketEvent",
-                      id: item.id,
-                      nodeId,
-                      sectionId: opts.sectionId,
-                    })
-                  }
-                >
-                  <Settings className="w-3.5 h-3.5" />
-                </Button>
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                  onClick={() => opts.onDelete(item.id)}
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </Button>
+                {isEditing ? (
+                  <div
+                    className="flex items-center gap-1.5 flex-1"
+                    onBlur={(e) => {
+                      const related = e.relatedTarget as HTMLElement | null;
+                      if (!e.currentTarget.contains(related)) {
+                        handleRenameContract(
+                          opts.sectionId,
+                          item.id,
+                          editingContract.name,
+                        );
+                      }
+                    }}
+                  >
+                    <LocalInput
+                      value={editingContract.name}
+                      debounceMs={0}
+                      onChange={(e) =>
+                        setEditingContract({
+                          sectionId: opts.sectionId,
+                          id: item.id,
+                          name: e.target.value,
+                        })
+                      }
+                      className="h-6 text-xs font-mono flex-1"
+                      autoFocus
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          handleRenameContract(
+                            opts.sectionId,
+                            item.id,
+                            e.currentTarget.value,
+                          );
+                        } else if (e.key === "Escape") {
+                          setEditingContract(null);
+                        }
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      className="h-6 w-6 shrink-0"
+                      onClick={() =>
+                        handleRenameContract(
+                          opts.sectionId,
+                          item.id,
+                          editingContract.name,
+                        )
+                      }
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveConfigItem({
+                          type: "webSocketEvent",
+                          id: item.id,
+                          nodeId,
+                          sectionId: opts.sectionId,
+                        })
+                      }
+                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer hover:text-primary"
+                    >
+                      <span
+                        className={`text-[9px] font-mono px-1.5 py-0.5 rounded uppercase shrink-0 ${opts.badgeClass || "bg-cyan-500/15 text-cyan-500"}`}
+                      >
+                        {opts.kind === "emitter"
+                          ? item.action || "emit"
+                          : item.listenerMode || "on"}
+                      </span>
+                      <span
+                        className="font-mono truncate font-medium cursor-text hover:underline"
+                        title="Click to rename"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingContract({
+                            sectionId: opts.sectionId,
+                            id: item.id,
+                            name: item.name || "",
+                          });
+                        }}
+                      >
+                        {item.name || "message"}
+                      </span>
+                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-6 w-6"
+                        onClick={() =>
+                          setActiveConfigItem({
+                            type: "webSocketEvent",
+                            id: item.id,
+                            nodeId,
+                            sectionId: opts.sectionId,
+                          })
+                        }
+                      >
+                        <Settings className="w-3.5 h-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                        onClick={() => opts.onDelete(item.id)}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  </>
+                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

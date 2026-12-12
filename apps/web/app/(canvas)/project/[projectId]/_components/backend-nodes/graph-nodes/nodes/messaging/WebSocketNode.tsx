@@ -16,6 +16,7 @@ import {
   WebSocketEmitterItem,
   WebSocketListenerItem,
 } from "@workspace/canvas/types";
+import { formatWebSocketEventName } from "@workspace/canvas";
 import {
   CANVAS_HANDLE_CLASS,
   CANVAS_HANDLE_LEFT_OFFSET_CLASS,
@@ -255,7 +256,7 @@ export const WebSocketNode = React.memo(
       itemId: string,
       rawName: string,
     ) => {
-      const trimmed = rawName.trim();
+      const trimmed = formatWebSocketEventName(rawName);
       const list = getItemsForKey(desc.dataKey);
       const target = list.find((item) => item.id === itemId);
       if (!target) {
@@ -433,7 +434,18 @@ export const WebSocketNode = React.memo(
                           <span className="text-[8px] font-bold px-1 py-0.2 rounded border font-mono uppercase shrink-0 bg-secondary/60 text-muted-foreground border-border">
                             {badgeText}
                           </span>
-                          <span className="font-mono text-xs truncate font-medium">
+                          <span
+                            className="font-mono text-xs truncate font-medium cursor-text hover:underline"
+                            title="Click to rename"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingItem({
+                                sectionId: desc.sectionId,
+                                id: item.id,
+                                name: item.name || "",
+                              });
+                            }}
+                          >
                             {item.name || "message"}
                           </span>
                           {item.rooms && item.rooms.length > 0 && (
@@ -599,19 +611,7 @@ export const WebSocketNode = React.memo(
           />
         </div>
 
-        {/* Group 1: socket.io (Server Emitters + Server Consumers) */}
-        <div className="px-3 py-1 bg-secondary/60 border-b flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-foreground">
-            <Server size={10} className="shrink-0 text-muted-foreground" />
-            {engine === "socket.io" ? "socket.io (Server)" : "WS Server"}
-          </span>
-          <span className="text-[9px] font-mono text-muted-foreground">
-            {emitters.length}E · {listeners.length}C
-          </span>
-        </div>
-        {serverSections.map(renderSection)}
-
-        {/* Group 2: socket.io-client (Client Emitters + Client Consumers) */}
+        {/* Group 1: socket.io-client (Client Emitters + Client Consumers) */}
         <div className="px-3 py-1 bg-secondary/60 border-b flex items-center justify-between">
           <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-foreground">
             <Globe size={10} className="shrink-0 text-muted-foreground" />
@@ -622,6 +622,18 @@ export const WebSocketNode = React.memo(
           </span>
         </div>
         {clientSections.map(renderSection)}
+
+        {/* Group 2: socket.io (Server Emitters + Server Consumers) */}
+        <div className="px-3 py-1 bg-secondary/60 border-b flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-foreground">
+            <Server size={10} className="shrink-0 text-muted-foreground" />
+            {engine === "socket.io" ? "socket.io (Server)" : "WS Server"}
+          </span>
+          <span className="text-[9px] font-mono text-muted-foreground">
+            {emitters.length}E · {listeners.length}C
+          </span>
+        </div>
+        {serverSections.map(renderSection)}
 
         {/* Collapsible Quick Client Config */}
         <div className="flex flex-col nodrag border-b">

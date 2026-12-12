@@ -9,6 +9,7 @@ export function generateProjectConfigFiles(
   dbNode?: BackendNode,
   hasTransformers: boolean = false,
   hasSocketIoClient: boolean = false,
+  wsClientPackageNames: string[] = [],
 ): CompiledFile[] {
   const hasTrans =
     hasTransformers ||
@@ -33,6 +34,7 @@ export function generateProjectConfigFiles(
     sonner: "^2.0.7",
     zod: "^3.24.2",
     ...(hasSocketIoClient ? { "socket.io-client": "^4.8.1" } : {}),
+    ...Object.fromEntries(wsClientPackageNames.map((pkg) => [pkg, "workspace:*"])),
   };
 
   const devDependencies: Record<string, string> = {

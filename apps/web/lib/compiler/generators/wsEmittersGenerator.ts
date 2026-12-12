@@ -7,6 +7,7 @@ import {
   PipelineStep,
   WebSocketEmitterItem,
 } from "@workspace/canvas/types";
+import type { WebSocketPackageMeta } from "../../compileWebSocketNodes";
 
 function mapFieldTypeToTs(fieldType?: string): string {
   switch ((fieldType || "string").toLowerCase()) {
@@ -199,6 +200,7 @@ export function generateWsEmittersFile(
   endpoints: (Endpoint & { nodeId?: string })[] = [],
   events: (AnyMessagingResource & { nodeId?: string })[] = [],
   allNodes: BackendNode[] = [],
+  webSocketPackages: WebSocketPackageMeta[] = [],
 ): CompiledFile | null {
   const emitSteps = getServiceWsEmitSteps(serviceNode, endpoints, events);
   if (emitSteps.length === 0) return null;
@@ -210,6 +212,39 @@ export function generateWsEmittersFile(
     endpoints,
     events,
   );
+
+  if (webSocketPackages.length > 0) {
+    const pkgByNodeId = new Map(webSocketPackages.map((p) => [p.nodeId, p]));
+    const reExportsByPkg = new Map<string, Set<string>>();
+    let allMapped = true;
+    for (const step of emitSteps) {
+      const { wsNode, emitter } = resolveEmitterTarget(step, wsNodes);
+      const pkg = wsNode ? pkgByNodeId.get(wsNode.id) : webSocketPackages[0];
+      if (!pkg) {
+        allMapped = false;
+        break;
+      }
+      const isHosted = wsNode?.id === hostedWsId;
+      const pkgName = isHosted ? pkg.serverPackageName : pkg.clientPackageName;
+      const rawName = emitter?.name || step.name || "message";
+      const fnName =
+        step.functionRef?.name ||
+        getWebSocketEmitterFunctionName(rawName, "server");
+      if (!reExportsByPkg.has(pkgName)) reExportsByPkg.set(pkgName, new Set());
+      reExportsByPkg.get(pkgName)!.add(fnName);
+    }
+    if (allMapped && reExportsByPkg.size > 0) {
+      const lines = Array.from(reExportsByPkg.entries()).map(
+        ([pkgName, fns]) =>
+          `export { ${Array.from(fns).join(", ")} } from ${JSON.stringify(pkgName)};`,
+      );
+      return {
+        filename: "src/lib/wsEmitters.ts",
+        language: "typescript",
+        content: `// Re-exported from workspace WebSocket packages\n${lines.join("\n")}\n`,
+      };
+    }
+  }
 
   interface CollectedEmitter {
     fnName: string;

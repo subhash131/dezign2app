@@ -85,6 +85,7 @@ export function resolveHostedWebSocketNode(
 
 export interface GenerateLibFilesOptions {
   wsNode?: BackendNode;
+  wsServerPackageName?: string;
   wsListenersFile?: CompiledFile | null;
   wsEmittersFile?: CompiledFile | null;
 }
@@ -441,12 +442,17 @@ export function sseBroadcast(eventName: string, data: unknown, channel?: string)
   }
 
   if (hasWs) {
-    const wsEngine = options?.wsNode?.data?.engine;
-    const wsPath = options?.wsNode?.data?.serverConfig?.path || "/ws";
-    const websocketCode =
-      wsEngine === "socket.io" && options?.wsNode
-        ? generateSocketIoWebsocketCode(options.wsNode)
-        : `import { Server as HttpServer, IncomingMessage } from "http";
+    if (options?.wsServerPackageName) {
+      realtimeReExports.push(
+        `export * from ${JSON.stringify(options.wsServerPackageName)};`,
+      );
+    } else {
+      const wsEngine = options?.wsNode?.data?.engine;
+      const wsPath = options?.wsNode?.data?.serverConfig?.path || "/ws";
+      const websocketCode =
+        wsEngine === "socket.io" && options?.wsNode
+          ? generateSocketIoWebsocketCode(options.wsNode)
+          : `import { Server as HttpServer, IncomingMessage } from "http";
 import { WebSocketServer, WebSocket, RawData } from "ws";
 import { createLogger } from "@workspace/logger";
 import type { JsonValue } from "./realtimeTypes";
@@ -680,11 +686,12 @@ export function webrtcBroadcast(eventName: string, data: Record<string, JsonValu
 }
 `;
     realtimeReExports.push('export * from "./websocket";');
-    files.push({
-      filename: "src/lib/websocket.ts",
-      language: "typescript",
-      content: websocketCode,
-    });
+      files.push({
+        filename: "src/lib/websocket.ts",
+        language: "typescript",
+        content: websocketCode,
+      });
+    }
   }
 
   if (wsListenersFile) {
@@ -930,6 +937,7 @@ export function generateServerFile(
     nodeId: string;
     variant?: "publish" | "consume";
   })[] = [],
+  wsServerPackageName?: string,
 ): CompiledFile {
   const grpcEnabled = node ? isGrpcEnabledForService(node, allNodes, allEdges) : false;
   const grpcPort = String(node?.data?.grpcPort || node?.data?.server?.grpcPort || "50051");
@@ -953,9 +961,13 @@ export function generateServerFile(
 
   const libImports: string[] = [];
   if (hasSse) libImports.push("handleSseConnection");
-  if (hasWs) libImports.push("initWebSocketServer");
+  if (hasWs && !wsServerPackageName) libImports.push("initWebSocketServer");
   if (hasWsListeners) libImports.push("initWebSocketListeners");
   const libImportLine = libImports.length > 0 ? `import { ${libImports.join(", ")} } from "./lib";\n` : "";
+  const wsServerImportLine =
+    hasWs && wsServerPackageName
+      ? `import { initWebSocketServer } from ${JSON.stringify(wsServerPackageName)};\n`
+      : "";
   const httpImportLine = hasWs ? `import http from "http";\n` : "";
 
   let serverCode = `import "dotenv/config";
@@ -963,7 +975,7 @@ ${httpImportLine}import express, { Request, Response, NextFunction } from "expre
 ${corsImportLine}${rateLimitImportLine}import { createLogger } from "@workspace/logger";
 import { router as apiRouter } from "./routes";
 import { initConsumers } from "./consumer";
-${libImportLine}
+${wsServerImportLine}${libImportLine}
 const logger = createLogger("${serviceName}");
 const app = express();
 const PORT = process.env.PORT || ${port};
@@ -1137,16 +1149,51 @@ export function generateConfigFiles(
   const { hasSse, hasWs } = resolveServiceRealtimeCapabilities(node, endpoints, events, allNodes, allEdges);
   const requiresWs = hasWs;
   const hostedWsNode = resolveHostedWebSocketNode(node, endpoints, events, allNodes);
-  const usesSocketIoServer = hasWs && hostedWsNode?.data?.engine === "socket.io";
+  const wsPackages = precompiledInfra?.webSocketPackages || [];
+  const hostedWsPkg = hostedWsNode
+    ? wsPackages.find((p) => p.nodeId === hostedWsNode.id)
+    : undefined;
+
+  const clientWsPkgs = wsPackages.filter((p) => {
+    if (hostedWsPkg && p.nodeId === hostedWsPkg.nodeId) return false;
+    const hasListenerRef =
+      Array.isArray(node.data?.webSocketListeners) &&
+      node.data.webSocketListeners.some((l) => l.websocketNodeId === p.nodeId);
+    const allServiceSteps = [
+      ...(endpoints || []).flatMap((e) => e.pipelineSteps || []),
+      ...(node.data?.endpoints || []).flatMap((e) => e.pipelineSteps || []),
+      ...(events || []).flatMap((e) => e.pipelineSteps || []),
+      ...(node.data?.consumedEvents || []).flatMap((e) => e.pipelineSteps || []),
+    ];
+    const hasEmitRef = allServiceSteps.some(
+      (s) =>
+        (s.type === "websocket" || s.type === "websocket_emit") &&
+        (s.websocketNodeId === p.nodeId || (!s.websocketNodeId && wsPackages[0]?.nodeId === p.nodeId)),
+    );
+    return hasListenerRef || hasEmitRef;
+  });
+
+  const wsPackageDeps: Record<string, string> = {};
+  if (hostedWsPkg) {
+    wsPackageDeps[hostedWsPkg.serverPackageName] = "workspace:*";
+  }
+  for (const cp of clientWsPkgs) {
+    wsPackageDeps[cp.clientPackageName] = "workspace:*";
+  }
+
+  const usesSocketIoServer =
+    !hostedWsPkg && hasWs && hostedWsNode?.data?.engine === "socket.io";
   const usesSocketIoRedisAdapter =
     usesSocketIoServer && hostedWsNode?.data?.serverConfig?.adapter === "redis";
   const usesSocketIoClient =
-    usesSocketIoClientForListeners(node, allNodes) ||
-    usesSocketIoClientForWsEmitters(node, endpoints, events, allNodes);
+    clientWsPkgs.length === 0 &&
+    (usesSocketIoClientForListeners(node, allNodes) ||
+      usesSocketIoClientForWsEmitters(node, endpoints, events, allNodes));
   const usesRawWs =
-    (requiresWs && !usesSocketIoServer) ||
-    usesRawWsClientForListeners(node, allNodes) ||
-    usesRawWsClientForWsEmitters(node, endpoints, events, allNodes);
+    (!hostedWsPkg && requiresWs && hostedWsNode?.data?.engine !== "socket.io") ||
+    (clientWsPkgs.length === 0 &&
+      (usesRawWsClientForListeners(node, allNodes) ||
+        usesRawWsClientForWsEmitters(node, endpoints, events, allNodes)));
 
   const dbDeps: Record<string, string> = {};
   if (hasDb) {
@@ -1266,6 +1313,7 @@ export function generateConfigFiles(
     ...redisDeps,
     ...storageDeps,
     ...langGraphDeps,
+    ...wsPackageDeps,
     ...(hasGlobalTransformers ? { "@workspace/transformers": "workspace:*" } : {}),
     "@workspace/logger": "workspace:*",
     "@workspace/types": "workspace:*",

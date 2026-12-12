@@ -3,11 +3,13 @@
 import React, { useMemo, useState } from "react";
 import { Braces, Plus, Radio, Trash2 } from "lucide-react";
 import {
+  ServiceWebSocketListener,
   SocketIoEventDeliveryOptions,
   SocketIoStepConfig,
   WebSocketEmitterItem,
   WebSocketListenerItem,
 } from "@workspace/canvas/types";
+import { formatWebSocketEventName } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { parseSchemaJson } from "@/lib/compiler/utils";
 import { Badge } from "@workspace/ui/components/badge";
@@ -25,6 +27,7 @@ import {
 } from "@workspace/ui/components/select";
 import { SchemaEditor } from "../backend-nodes/graph-nodes/Editors";
 import { LocalInput } from "../backend-nodes/graph-nodes/common/LocalInput";
+import { PipelineStepEditor } from "./PipelineStepEditor";
 import { AvailableSource, PipelineStepDraft } from "./pipeline-step-editor/types";
 import {
   PushToClientEventRoomMappings,
@@ -42,22 +45,22 @@ const SERVER_LISTENER_MODES: Array<{
   value: NonNullable<WebSocketListenerItem["listenerMode"]>;
   label: string;
 }> = [
-  { value: "on", label: "socket.on(event)" },
-  { value: "once", label: "socket.once(event)" },
-  { value: "onAny", label: "socket.onAny(*)" },
-  { value: "prependAny", label: "socket.prependAny(*)" },
-];
+    { value: "on", label: "socket.on(event)" },
+    { value: "once", label: "socket.once(event)" },
+    { value: "onAny", label: "socket.onAny(*)" },
+    { value: "prependAny", label: "socket.prependAny(*)" },
+  ];
 
 const CLIENT_LISTENER_MODES: Array<{
   value: NonNullable<WebSocketListenerItem["listenerMode"]>;
   label: string;
 }> = [
-  ...SERVER_LISTENER_MODES,
-  { value: "connect", label: "connect" },
-  { value: "disconnect", label: "disconnect" },
-  { value: "connect_error", label: "connect_error" },
-  { value: "reconnect", label: "reconnect" },
-];
+    ...SERVER_LISTENER_MODES,
+    { value: "connect", label: "connect" },
+    { value: "disconnect", label: "disconnect" },
+    { value: "connect_error", label: "connect_error" },
+    { value: "reconnect", label: "reconnect" },
+  ];
 
 interface ConfiguredInputField {
   name: string;
@@ -120,6 +123,7 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
   );
 
   const [newRoom, setNewRoom] = useState("");
+  const [editingTitleName, setEditingTitleName] = useState<string | null>(null);
 
   const wsNode = nodes.find((n) => n.id === nodeId);
   const data = wsNode?.data;
@@ -157,7 +161,7 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
         stepId: "input",
         variableName: "input",
         rootVariableName: "input",
-        label: "Configured Input Fields",
+        label: "Input Fields",
         paths: configuredInputFields.map((f) => ({
           path: f.name,
           type: f.type,
@@ -174,7 +178,7 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
       {
         id: "inline",
         kind: "inline",
-        label: "Inline Value / JSON",
+        label: "Inline Value",
         paths: [],
       },
     ],
@@ -218,6 +222,26 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
     };
   }, [emitter, nodeId]);
 
+  const bridgedWebSocketListener = useMemo<
+    ServiceWebSocketListener | undefined
+  >(() => {
+    if (!listener) return undefined;
+    return {
+      id: listener.id,
+      name: listener.name || "",
+      description: listener.description,
+      engine: data?.engine === "ws" ? "ws" : "socket.io",
+      listenerMode: listener.listenerMode,
+      namespace: listener.namespace,
+      rooms: listener.rooms,
+      ackEnabled: listener.ackEnabled,
+      payloadSchema: listener.payloadSchema,
+      ackSchema: listener.ackSchema,
+      websocketNodeId: nodeId,
+      websocketListenerId: listener.id,
+    };
+  }, [listener, data?.engine, nodeId]);
+
   if (!wsNode || !data || (!emitter && !listener)) {
     return (
       <div className="p-4 text-xs text-muted-foreground">
@@ -235,6 +259,11 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
     const listenerModes = isClientListener
       ? CLIENT_LISTENER_MODES
       : SERVER_LISTENER_MODES;
+    const availableEmitters = isClientListener ? emitters : clientEmitters;
+    const selectedSourceEmitter = listener.sourceEmitterId
+      ? availableEmitters.find((e) => e.id === listener.sourceEmitterId)
+      : undefined;
+
     const patchListener = (patch: Partial<WebSocketListenerItem>) => {
       if (isClientListener) {
         updateData({
@@ -249,6 +278,44 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
           l.id === listener.id ? { ...l, ...patch } : l,
         ),
       });
+    };
+
+    const handleSelectSourceEmitter = (val: string) => {
+      if (val === "__custom__") {
+        patchListener({ sourceEmitterId: undefined });
+        return;
+      }
+      const em = availableEmitters.find((e) => e.id === val);
+      if (!em) return;
+
+      const resolvedName =
+        em.name?.trim() ||
+        em.eventNames?.[0]?.trim() ||
+        (em.action === "join" || em.action === "socketsJoin"
+          ? "room.join"
+          : em.action === "leave" || em.action === "socketsLeave"
+            ? "room.leave"
+            : listener.name);
+
+      const nextPatch: Partial<WebSocketListenerItem> = {
+        sourceEmitterId: em.id,
+        name: resolvedName,
+        ...(em.namespace ? { namespace: em.namespace } : {}),
+        ...(em.rooms && em.rooms.length > 0 ? { rooms: [...em.rooms] } : {}),
+        ...(em.payloadSchema
+          ? { payloadSchema: structuredClone(em.payloadSchema) }
+          : {}),
+        ...(em.action === "emitWithAck" || em.deliveryOptions?.ack?.enabled
+          ? {
+              ackEnabled: true,
+              ...(em.ackSchema
+                ? { ackSchema: structuredClone(em.ackSchema) }
+                : {}),
+            }
+          : {}),
+      };
+
+      patchListener(nextPatch);
     };
 
     const handleDelete = () => {
@@ -277,9 +344,43 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-semibold flex items-center gap-2">
-                <span className="font-mono truncate">
-                  {listener.name || "message"}
-                </span>
+                {editingTitleName !== null ? (
+                  <LocalInput
+                    value={editingTitleName}
+                    debounceMs={0}
+                    autoFocus
+                    className="h-7 text-sm font-mono w-48"
+                    onChange={(e) => setEditingTitleName(e.target.value)}
+                    onBlur={() => {
+                      const trimmed = formatWebSocketEventName(editingTitleName);
+                      if (trimmed && trimmed !== listener.name) {
+                        patchListener({ name: trimmed });
+                      }
+                      setEditingTitleName(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        const trimmed = formatWebSocketEventName(
+                          e.currentTarget.value,
+                        );
+                        if (trimmed && trimmed !== listener.name) {
+                          patchListener({ name: trimmed });
+                        }
+                        setEditingTitleName(null);
+                      } else if (e.key === "Escape") {
+                        setEditingTitleName(null);
+                      }
+                    }}
+                  />
+                ) : (
+                  <span
+                    className="font-mono truncate cursor-text hover:underline"
+                    title="Click to rename"
+                    onClick={() => setEditingTitleName(listener.name || "")}
+                  >
+                    {listener.name || "message"}
+                  </span>
+                )}
                 <Badge
                   variant="outline"
                   className={
@@ -313,12 +414,66 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
           </Button>
         </div>
 
+        <div className="space-y-1.5">
+          <Label className="text-xs">
+            {isClientListener
+              ? "Source Server Emitter (optional)"
+              : "Source Client Emitter (optional)"}
+          </Label>
+          <Select
+            value={selectedSourceEmitter?.id || "__custom__"}
+            onValueChange={handleSelectSourceEmitter}
+          >
+            <SelectTrigger className="h-8 text-xs font-mono">
+              <SelectValue placeholder="Select an emitter or enter custom event..." />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__custom__" className="text-xs">
+                Custom / Manual Event
+              </SelectItem>
+              {availableEmitters.map((em) => {
+                const displayName =
+                  em.name?.trim() ||
+                  em.eventNames?.[0]?.trim() ||
+                  em.action ||
+                  "message";
+                const roomsHint =
+                  em.rooms && em.rooms.length > 0
+                    ? ` @${em.rooms.join(", ")}`
+                    : "";
+                return (
+                  <SelectItem
+                    key={em.id}
+                    value={em.id}
+                    className="text-xs font-mono"
+                  >
+                    {displayName} ({em.action || "emit"}){roomsHint}
+                  </SelectItem>
+                );
+              })}
+            </SelectContent>
+          </Select>
+          <p className="text-[11px] text-muted-foreground">
+            {availableEmitters.length === 0
+              ? isClientListener
+                ? "No Server Emitters configured on this node yet."
+                : "No Client Emitters configured on this node yet."
+              : "Selecting an emitter syncs its event name, rooms, and payload schema."}
+          </p>
+        </div>
+
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
             <Label className="text-xs">Event Name</Label>
             <LocalInput
               value={listener.name || ""}
               onChange={(e) => patchListener({ name: e.target.value })}
+              onBlur={(e) => {
+                const formatted = formatWebSocketEventName(e.target.value);
+                if (formatted !== (listener.name || "")) {
+                  patchListener({ name: formatted });
+                }
+              }}
               placeholder="e.g. typing.start"
               className="h-8 text-xs font-mono"
             />
@@ -445,6 +600,34 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
             onChange={(ackSchema) => patchListener({ ackSchema })}
           />
         )}
+
+        <div className="space-y-2 pt-2 border-t border-border/50">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <Label className="text-xs font-semibold">
+                On Event Handling (Pipeline Steps)
+              </Label>
+              <p className="text-[11px] text-muted-foreground">
+                Handle incoming payload: transform data, join/leave rooms, call DB/services, or emit events.
+              </p>
+            </div>
+            {(listener.pipelineSteps?.length ?? 0) > 0 && (
+              <Badge variant="outline" className="text-[10px] font-mono shrink-0">
+                {listener.pipelineSteps!.length} step
+                {listener.pipelineSteps!.length === 1 ? "" : "s"}
+              </Badge>
+            )}
+          </div>
+          <PipelineStepEditor
+            steps={(listener.pipelineSteps || []) as PipelineStepDraft[]}
+            onChange={(pipelineSteps) => patchListener({ pipelineSteps })}
+            webSocketListener={bridgedWebSocketListener}
+            allNodes={nodes}
+            allEdges={edges}
+            serviceNodeId={data.hostServiceNodeId}
+            droppableId={`ws-listener-steps-${listener.id}`}
+          />
+        </div>
       </div>
     );
   }
@@ -544,13 +727,12 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
     nonEmptyEventNames.length > 1
       ? JSON.stringify(nonEmptyEventNames)
       : JSON.stringify(primaryEventName);
-  const emitterSignature = `${currentAction}(${emitterEventExpr}${
-    configuredInputFields.length > 0
-      ? `, { ${configuredInputFields
-          .map((f) => `${f.name}${f.required ? "" : "?"}: ${f.type}`)
-          .join(", ")} }`
-      : ""
-  })`;
+  const emitterSignature = `${currentAction}(${emitterEventExpr}${configuredInputFields.length > 0
+    ? `, { ${configuredInputFields
+      .map((f) => `${f.name}${f.required ? "" : "?"}: ${f.type}`)
+      .join(", ")} }`
+    : ""
+    })`;
 
   const showAckSchema =
     currentAction === "emitWithAck" ||
@@ -572,7 +754,69 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-semibold flex items-center gap-2">
-                <span className="font-mono truncate">{primaryEventName}</span>
+                {editingTitleName !== null ? (
+                  <LocalInput
+                    value={editingTitleName}
+                    debounceMs={0}
+                    autoFocus
+                    className="h-7 text-sm font-mono w-48"
+                    onChange={(e) => setEditingTitleName(e.target.value)}
+                    onBlur={() => {
+                      const trimmed = formatWebSocketEventName(editingTitleName);
+                      if (trimmed) {
+                        const nextEvents = [trimmed, ...nonEmptyEventNames.slice(1)];
+                        patchEmitter({
+                          name: trimmed,
+                          eventNames: nextEvents,
+                          ...(em.socketIo
+                            ? {
+                                socketIo: {
+                                  ...em.socketIo,
+                                  eventName: trimmed,
+                                  eventNames: nextEvents,
+                                },
+                              }
+                            : {}),
+                        });
+                      }
+                      setEditingTitleName(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        const trimmed = formatWebSocketEventName(
+                          e.currentTarget.value,
+                        );
+                        if (trimmed) {
+                          const nextEvents = [trimmed, ...nonEmptyEventNames.slice(1)];
+                          patchEmitter({
+                            name: trimmed,
+                            eventNames: nextEvents,
+                            ...(em.socketIo
+                              ? {
+                                  socketIo: {
+                                    ...em.socketIo,
+                                    eventName: trimmed,
+                                    eventNames: nextEvents,
+                                  },
+                                }
+                              : {}),
+                          });
+                        }
+                        setEditingTitleName(null);
+                      } else if (e.key === "Escape") {
+                        setEditingTitleName(null);
+                      }
+                    }}
+                  />
+                ) : (
+                  <span
+                    className="font-mono truncate cursor-text hover:underline"
+                    title="Click to rename"
+                    onClick={() => setEditingTitleName(em.name || primaryEventName || "")}
+                  >
+                    {primaryEventName}
+                  </span>
+                )}
                 <Badge
                   variant="outline"
                   className={

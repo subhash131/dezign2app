@@ -26,6 +26,7 @@ import {
 import { getServicePort, resolveLinkedEndpoint, resolvePageRefLink } from "./endpointResolver";
 import { generateProjectConfigFiles } from "./configTemplates";
 import { generateWebAppWsEmittersFile } from "./wsEmittersGenerator";
+import type { WebSocketPackageMeta } from "../../../compileWebSocketNodes";
 import { generateEnvFilesForNode } from "@/lib/compiler/generators/generateEnvFile";
 import { generateRootLayout, generateRouteGroupLayouts } from "./layoutGenerators";
 import { generateLayoutEventsDrawer } from "./page-generators";
@@ -90,6 +91,7 @@ export function compileNextjsV16WebClient(
   testCases: SimulationTestCase[] = [],
   appSlug?: string,
   webAppNode?: BackendNode,
+  webSocketPackages: WebSocketPackageMeta[] = [],
 ): CompiledWebPageResult {
   const files: CompiledFile[] = [];
 
@@ -680,6 +682,23 @@ export function compileNextjsV16WebClient(
       (n) => n.type === "websocket" && n.data?.engine === "socket.io",
     );
 
+  const wsClientPackageNames = Array.from(
+    new Set(
+      webSocketPackages
+        .filter((p) =>
+          pagesInfo.some((page) =>
+            (page.realtimeConnections || []).some(
+              (c) => c.protocol === "WEBSOCKET" && (c.websocketNodeId === p.nodeId || !c.websocketNodeId),
+            ),
+          ) ||
+          enrichedAllNodes.some(
+            (n) => n.type === "websocket" && n.id === p.nodeId && Array.isArray(n.data?.clientEmitters) && n.data.clientEmitters.length > 0,
+          ),
+        )
+        .map((p) => p.clientPackageName),
+    ),
+  );
+
   files.push(
     ...generateProjectConfigFiles(
       effectiveAppSlug,
@@ -689,6 +708,7 @@ export function compileNextjsV16WebClient(
       dbNodes[0],
       hasTransformers,
       hasSocketIoClient,
+      wsClientPackageNames,
     ),
   );
 
@@ -868,7 +888,7 @@ export function compileNextjsV16WebClient(
   });
   files.push(...pageFiles);
 
-  const wsEmittersFile = generateWebAppWsEmittersFile(enrichedAllNodes);
+  const wsEmittersFile = generateWebAppWsEmittersFile(enrichedAllNodes, webSocketPackages);
   if (wsEmittersFile) {
     files.push(wsEmittersFile);
   }

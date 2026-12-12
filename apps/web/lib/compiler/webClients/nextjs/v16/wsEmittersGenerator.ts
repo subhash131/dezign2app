@@ -8,6 +8,7 @@ import {
   UIEventItem,
   WebSocketEmitterItem,
 } from "@workspace/canvas/types";
+import type { WebSocketPackageMeta } from "../../../compileWebSocketNodes";
 
 function mapFieldTypeToTs(fieldType?: string): string {
   switch ((fieldType || "string").toLowerCase()) {
@@ -127,11 +128,48 @@ export function hasWebPageWsEmitterUsage(allNodes: BackendNode[]): boolean {
  */
 export function generateWebAppWsEmittersFile(
   allNodes: BackendNode[],
+  webSocketPackages: WebSocketPackageMeta[] = [],
 ): CompiledFile | null {
   if (!hasWebPageWsEmitterUsage(allNodes)) return null;
 
   const wsNodes = allNodes.filter((n) => n.type === "websocket");
   if (wsNodes.length === 0) return null;
+
+  if (webSocketPackages.length > 0) {
+    const pkgByNodeId = new Map(webSocketPackages.map((p) => [p.nodeId, p]));
+    const reExportsByPkg = new Map<string, Set<string>>();
+    let allMapped = true;
+
+    for (const wsNode of wsNodes) {
+      const pkg = pkgByNodeId.get(wsNode.id);
+      if (!pkg) {
+        allMapped = false;
+        break;
+      }
+      const emitters = wsNode.data?.clientEmitters || [];
+      if (emitters.length > 0) {
+        if (!reExportsByPkg.has(pkg.clientPackageName)) {
+          reExportsByPkg.set(pkg.clientPackageName, new Set());
+        }
+        const fnSet = reExportsByPkg.get(pkg.clientPackageName)!;
+        for (const em of emitters) {
+          fnSet.add(getWebSocketEmitterFunctionName(em.name || "message", "client"));
+        }
+      }
+    }
+
+    if (allMapped && reExportsByPkg.size > 0) {
+      const lines = Array.from(reExportsByPkg.entries()).map(
+        ([pkgName, fns]) =>
+          `export { ${Array.from(fns).join(", ")} } from ${JSON.stringify(pkgName)};`,
+      );
+      return {
+        filename: "lib/ws-emitters.ts",
+        language: "typescript",
+        content: `// Re-exported from workspace WebSocket client packages\n${lines.join("\n")}\n`,
+      };
+    }
+  }
 
   const collectedSteps: FrontendActionStepDraft[] = [];
   for (const n of allNodes) {
