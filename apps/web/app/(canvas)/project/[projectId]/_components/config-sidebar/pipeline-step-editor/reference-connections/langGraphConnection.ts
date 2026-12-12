@@ -16,6 +16,7 @@ export interface EnsureLangGraphConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
 }
 
 export interface CleanupLangGraphConnectionParams {
@@ -23,6 +24,7 @@ export interface CleanupLangGraphConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
   remainingSteps: PipelineStepDraft[];
 }
 
@@ -35,6 +37,7 @@ export function ensureLangGraphConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle,
 }: EnsureLangGraphConnectionParams): LangGraphConnectionResult | undefined {
   if (!serviceNodeId) return undefined;
 
@@ -96,11 +99,13 @@ export function ensureLangGraphConnection({
   }
 
   // 3. Connect outbound handle from LangGraph node to inbound handle of ServiceNode
-  const serviceTargetHandle = endpointId
-    ? `endpoint-in-${endpointId}`
-    : consumedEventId
-    ? `consumedEvents-in-${consumedEventId}`
-    : `endpoint-in-${serviceNodeId}`;
+  const serviceTargetHandle =
+    targetHandle ||
+    (endpointId
+      ? `endpoint-in-${endpointId}`
+      : consumedEventId
+      ? `consumedEvents-in-${consumedEventId}`
+      : `endpoint-in-${serviceNodeId}`);
 
   // 4. Ingress edge: lgNode (langgraph-out) -> serviceNode (endpoint-in)
   const currentEdges = useBackendCanvasStore.getState().edges;
@@ -108,7 +113,7 @@ export function ensureLangGraphConnection({
     const ingressMatch =
       e.source === lgNode!.id &&
       e.target === serviceNodeId &&
-      (e.targetHandle === serviceTargetHandle || !endpointId);
+      (e.targetHandle === serviceTargetHandle || (!endpointId && !targetHandle));
     const reverseMatch =
       e.target === lgNode!.id &&
       e.source === serviceNodeId &&
@@ -142,6 +147,7 @@ export function cleanupLangGraphConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle,
   remainingSteps,
 }: CleanupLangGraphConnectionParams) {
   if (!serviceNodeId) return;
@@ -160,6 +166,7 @@ export function cleanupLangGraphConnection({
       const isTgt = e.target === serviceNodeId && (!langGraphNodeId || e.source === langGraphNodeId);
       if (!isSrc && !isTgt) return false;
       const sHandle = isSrc ? e.sourceHandle : e.targetHandle;
+      if (targetHandle && sHandle && sHandle !== targetHandle) return false;
       if (endpointId && sHandle && !sHandle.includes(endpointId)) return false;
       if (consumedEventId && sHandle && !sHandle.includes(consumedEventId)) return false;
       return true;

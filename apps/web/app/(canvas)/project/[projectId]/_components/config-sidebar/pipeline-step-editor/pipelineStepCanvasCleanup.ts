@@ -38,6 +38,9 @@ export interface HandleStepUpdateCanvasEffectsParams {
   updatedStep: PipelineStepDraft;
   remainingSteps: PipelineStepDraft[];
   serviceNodeId?: string;
+  canvasTargetNodeId?: string;
+  canvasTargetHandle?: string;
+  canvasSourceHandle?: string;
   endpointId?: string;
   consumedEventId?: string;
   allNodes: BackendNode[];
@@ -49,19 +52,24 @@ export function handleStepUpdateCanvasEffects({
   updatedStep,
   remainingSteps,
   serviceNodeId,
+  canvasTargetNodeId,
+  canvasTargetHandle,
+  canvasSourceHandle,
   endpointId,
   consumedEventId,
   allNodes,
   isNested,
 }: HandleStepUpdateCanvasEffectsParams): void {
+  const attachNodeId = canvasTargetNodeId || serviceNodeId;
   if (prevStep.type === "redis_operation" && updatedStep.type !== "redis_operation") {
     if (!isNested) {
       cleanupRedisCacheConnection({
         tableNodeId: prevStep.tableNodeId,
         databaseId: prevStep.databaseId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         remainingSteps,
       });
     }
@@ -75,9 +83,10 @@ export function handleStepUpdateCanvasEffects({
       cleanupRedisCacheConnection({
         tableNodeId: prevStep.tableNodeId,
         databaseId: prevStep.databaseId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         remainingSteps,
       });
     }
@@ -85,9 +94,10 @@ export function handleStepUpdateCanvasEffects({
       ensureRedisCacheConnection({
         schemaId: updatedStep.tableNodeId,
         instanceId: updatedStep.databaseId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
       });
     }
   }
@@ -99,9 +109,10 @@ export function handleStepUpdateCanvasEffects({
         dbRefNodeId: prevStep.dbRefNodeId,
         tableNodeId: prevStep.tableNodeId,
         databaseId: prevStep.databaseId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         functionName: prevStep.functionRef?.name || prevStep.operationId,
         remainingSteps,
       });
@@ -124,9 +135,10 @@ export function handleStepUpdateCanvasEffects({
         newTableNodeId: updatedStep.tableNodeId,
         newDatabaseId: updatedStep.databaseId,
         newFunctionName: updatedStep.functionRef?.name || updatedStep.operationId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         remainingSteps,
       });
       if (res?.dbRefNodeId) {
@@ -143,9 +155,10 @@ export function handleStepUpdateCanvasEffects({
     if (!isNested) {
       cleanupPageRefConnection({
         pageRefNodeId: prevStep.clientDeliveryPageRefNodeId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        sourceHandle: canvasSourceHandle,
         remainingSteps,
       });
       if (prevStep.clientDeliveryTargetPageId) {
@@ -155,9 +168,10 @@ export function handleStepUpdateCanvasEffects({
       if (prevStep.clientDeliveryTargetServerId) {
         cleanupServerPushConnection({
           targetServerId: prevStep.clientDeliveryTargetServerId,
-          serviceNodeId,
+          serviceNodeId: attachNodeId,
           endpointId,
           consumedEventId,
+          sourceHandle: canvasSourceHandle,
           remainingSteps,
         });
       }
@@ -169,17 +183,19 @@ export function handleStepUpdateCanvasEffects({
       ensureServerPushConnection({
         targetServerId: updatedStep.clientDeliveryTargetServerId,
         targetEndpointId: updatedStep.clientDeliveryTargetEndpointId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        sourceHandle: canvasSourceHandle,
         stepId: updatedStep.id,
       });
     } else if (targetPageId && updatedStep.clientDeliveryProtocol !== "API_PUSH") {
       const connectionResult = ensurePageRefConnection({
         targetPageId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        sourceHandle: canvasSourceHandle,
         stepId: updatedStep.id,
       });
       if (connectionResult) {
@@ -196,9 +212,10 @@ export function handleStepUpdateCanvasEffects({
       cleanupStorageOperationRefConnection({
         storageNodeId: prevStep.storageNodeId || prevStep.brokerNodeId,
         bucketId: prevStep.bucketId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         functionName: prevStep.functionRef?.name || prevStep.operationId,
         remainingSteps,
       });
@@ -218,9 +235,10 @@ export function handleStepUpdateCanvasEffects({
       cleanupStorageOperationRefConnection({
         storageNodeId: prevStep.storageNodeId || prevStep.brokerNodeId,
         bucketId: prevStep.bucketId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         functionName: prevStep.functionRef?.name || prevStep.operationId,
         remainingSteps,
       });
@@ -230,9 +248,10 @@ export function handleStepUpdateCanvasEffects({
       ensureStorageOperationRefConnection({
         storageNodeId: updatedStep.storageNodeId || updatedStep.brokerNodeId,
         bucketId: updatedStep.bucketId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         functionName: updatedStep.functionRef?.name || updatedStep.operationId,
       });
     }
@@ -243,9 +262,10 @@ export function handleStepUpdateCanvasEffects({
       cleanupTransformerConnection({
         transformerNodeId: prevStep.transformerNodeId,
         functionName: prevStep.functionRef?.name,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         remainingSteps,
       });
     }
@@ -262,9 +282,10 @@ export function handleStepUpdateCanvasEffects({
       cleanupTransformerConnection({
         transformerNodeId: prevStep.transformerNodeId,
         functionName: prevStep.functionRef?.name,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         remainingSteps,
       });
     }
@@ -273,9 +294,10 @@ export function handleStepUpdateCanvasEffects({
       ensureTransformerConnection({
         transformerNodeId: updatedStep.transformerNodeId,
         functionName: updatedStep.functionRef?.name,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         allNodes,
       });
     }
@@ -285,17 +307,19 @@ export function handleStepUpdateCanvasEffects({
     if (!isNested) {
       cleanupLangGraphConnection({
         langGraphNodeId: prevStep.langGraphTargetNodeId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         remainingSteps,
       });
       if (prevStep.clientDeliveryPageRefNodeId || prevStep.clientDeliveryTargetPageId) {
         cleanupPageRefConnection({
           pageRefNodeId: prevStep.clientDeliveryPageRefNodeId,
-          serviceNodeId,
+          serviceNodeId: attachNodeId,
           endpointId,
           consumedEventId,
+          sourceHandle: canvasSourceHandle,
           remainingSteps,
         });
         if (prevStep.clientDeliveryTargetPageId) {
@@ -315,9 +339,10 @@ export function handleStepUpdateCanvasEffects({
     ) {
       cleanupLangGraphConnection({
         langGraphNodeId: prevStep.langGraphTargetNodeId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         remainingSteps,
       });
     }
@@ -325,9 +350,10 @@ export function handleStepUpdateCanvasEffects({
     if (updatedStep.type === "langgraph_invoke") {
       ensureLangGraphConnection({
         langGraphNodeId: updatedStep.langGraphTargetNodeId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
       });
     }
   }
@@ -335,8 +361,9 @@ export function handleStepUpdateCanvasEffects({
   if (prevStep.type === "service_call" && updatedStep.type !== "service_call") {
     if (!isNested) {
       cleanupServiceCallConnection({
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
+        sourceHandle: canvasSourceHandle,
         targetServiceId: prevStep.databaseId || prevStep.externalNodeId,
         targetEndpointId: prevStep.tableNodeId || prevStep.externalEndpointId,
         remainingSteps,
@@ -353,8 +380,9 @@ export function handleStepUpdateCanvasEffects({
         prevStep.tableNodeId !== updatedStep.tableNodeId)
     ) {
       cleanupServiceCallConnection({
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
+        sourceHandle: canvasSourceHandle,
         targetServiceId: prevStep.databaseId || prevStep.externalNodeId,
         targetEndpointId: prevStep.tableNodeId || prevStep.externalEndpointId,
         remainingSteps,
@@ -367,8 +395,9 @@ export function handleStepUpdateCanvasEffects({
       (updatedStep.tableNodeId || updatedStep.externalEndpointId)
     ) {
       ensureServiceCallConnection({
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
+        sourceHandle: canvasSourceHandle,
         targetServiceId: updatedStep.databaseId || updatedStep.externalNodeId,
         targetEndpointId: updatedStep.tableNodeId || updatedStep.externalEndpointId,
       });
@@ -380,9 +409,10 @@ export function handleStepUpdateCanvasEffects({
       cleanupEmailTemplateConnection({
         emailNodeId: prevStep.emailNodeId || prevStep.databaseId,
         emailTemplateId: prevStep.emailTemplateId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         remainingSteps,
       });
     }
@@ -401,9 +431,10 @@ export function handleStepUpdateCanvasEffects({
       cleanupEmailTemplateConnection({
         emailNodeId: prevEmailId,
         emailTemplateId: prevStep.emailTemplateId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         remainingSteps,
       });
     }
@@ -411,9 +442,10 @@ export function handleStepUpdateCanvasEffects({
       ensureEmailTemplateConnection({
         emailNodeId: nextEmailId,
         emailTemplateId: updatedStep.emailTemplateId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
       });
     }
   }
@@ -424,9 +456,10 @@ export function handleStepUpdateCanvasEffects({
         paymentsNodeId: prevStep.paymentsNodeId || prevStep.databaseId,
         paymentsProductId: prevStep.paymentsProductId,
         paymentsDiscountId: prevStep.paymentsDiscountId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         remainingSteps,
       });
     }
@@ -457,9 +490,10 @@ export function handleStepUpdateCanvasEffects({
         paymentsNodeId: prevPaymentsId,
         paymentsProductId: prevStep.paymentsProductId,
         paymentsDiscountId: prevStep.paymentsDiscountId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
         remainingSteps,
       });
     }
@@ -468,9 +502,10 @@ export function handleStepUpdateCanvasEffects({
         paymentsNodeId: nextPaymentsId,
         paymentsProductId: updatedStep.paymentsProductId,
         paymentsDiscountId: updatedStep.paymentsDiscountId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
       });
     }
   }
@@ -480,9 +515,10 @@ export function handleStepUpdateCanvasEffects({
       cleanupWebSocketEmitConnection({
         websocketNodeId: prevStep.websocketNodeId,
         emitterId: prevStep.websocketResourceId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        sourceHandle: canvasSourceHandle,
         remainingSteps,
       });
     }
@@ -499,9 +535,10 @@ export function handleStepUpdateCanvasEffects({
       cleanupWebSocketEmitConnection({
         websocketNodeId: prevStep.websocketNodeId,
         emitterId: prevStep.websocketResourceId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        sourceHandle: canvasSourceHandle,
         remainingSteps,
       });
     }
@@ -509,9 +546,10 @@ export function handleStepUpdateCanvasEffects({
       ensureWebSocketEmitConnection({
         websocketNodeId: updatedStep.websocketNodeId,
         emitterId: updatedStep.websocketResourceId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        sourceHandle: canvasSourceHandle,
       });
     }
   }
@@ -521,6 +559,9 @@ export interface HandleStepDeleteCanvasEffectsParams {
   stepToDelete: PipelineStepDraft;
   remainingSteps: PipelineStepDraft[];
   serviceNodeId?: string;
+  canvasTargetNodeId?: string;
+  canvasTargetHandle?: string;
+  canvasSourceHandle?: string;
   targetId?: string;
   endpoint?: Endpoint;
   consumedEventId?: string;
@@ -532,6 +573,9 @@ export function handleStepDeleteCanvasEffects({
   stepToDelete,
   remainingSteps,
   serviceNodeId,
+  canvasTargetNodeId,
+  canvasTargetHandle,
+  canvasSourceHandle,
   targetId,
   endpoint,
   consumedEventId,
@@ -539,21 +583,24 @@ export function handleStepDeleteCanvasEffects({
   isNested,
 }: HandleStepDeleteCanvasEffectsParams): void {
   if (isNested) return;
+  const attachNodeId = canvasTargetNodeId || serviceNodeId;
 
   if (stepToDelete.type === "langgraph_invoke") {
     cleanupLangGraphConnection({
       langGraphNodeId: stepToDelete.langGraphTargetNodeId,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId,
+      targetHandle: canvasTargetHandle,
       remainingSteps,
     });
     if (stepToDelete.clientDeliveryPageRefNodeId || stepToDelete.clientDeliveryTargetPageId) {
       cleanupPageRefConnection({
         pageRefNodeId: stepToDelete.clientDeliveryPageRefNodeId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId,
+        sourceHandle: canvasSourceHandle,
         remainingSteps,
       });
       if (stepToDelete.clientDeliveryTargetPageId) {
@@ -566,9 +613,10 @@ export function handleStepDeleteCanvasEffects({
   if (stepToDelete.type === "push_to_client" || stepToDelete.type === "websocket") {
     cleanupPageRefConnection({
       pageRefNodeId: stepToDelete.clientDeliveryPageRefNodeId,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId,
+      sourceHandle: canvasSourceHandle,
       remainingSteps,
     });
     if (stepToDelete.clientDeliveryTargetPageId) {
@@ -578,9 +626,10 @@ export function handleStepDeleteCanvasEffects({
     if (stepToDelete.clientDeliveryTargetServerId) {
       cleanupServerPushConnection({
         targetServerId: stepToDelete.clientDeliveryTargetServerId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId,
+        sourceHandle: canvasSourceHandle,
         remainingSteps,
       });
     }
@@ -590,9 +639,10 @@ export function handleStepDeleteCanvasEffects({
     cleanupRedisCacheConnection({
       tableNodeId: stepToDelete.tableNodeId,
       databaseId: stepToDelete.databaseId,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId,
+      targetHandle: canvasTargetHandle,
       remainingSteps,
     });
   }
@@ -603,9 +653,10 @@ export function handleStepDeleteCanvasEffects({
       dbRefNodeId: stepToDelete.dbRefNodeId,
       tableNodeId: stepToDelete.tableNodeId,
       databaseId: stepToDelete.databaseId,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId,
+      targetHandle: canvasTargetHandle,
       functionName: stepToDelete.functionRef?.name || stepToDelete.operationId,
       remainingSteps,
     });
@@ -615,9 +666,10 @@ export function handleStepDeleteCanvasEffects({
     cleanupStorageOperationRefConnection({
       storageNodeId: stepToDelete.storageNodeId || stepToDelete.brokerNodeId,
       bucketId: stepToDelete.bucketId,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId,
+      targetHandle: canvasTargetHandle,
       functionName: stepToDelete.functionRef?.name || stepToDelete.operationId,
       remainingSteps,
     });
@@ -627,9 +679,10 @@ export function handleStepDeleteCanvasEffects({
     cleanupTransformerConnection({
       transformerNodeId: stepToDelete.transformerNodeId,
       functionName: stepToDelete.functionRef?.name,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId,
+      targetHandle: canvasTargetHandle,
       remainingSteps,
     });
   }
@@ -665,22 +718,26 @@ export function handleStepDeleteCanvasEffects({
           e.source === targetAgentId || e.target === targetAgentId;
         if (!isWithAgent) return false;
         const isWithService =
-          Boolean(serviceNodeId) &&
-          (e.source === serviceNodeId || e.target === serviceNodeId);
+          Boolean(attachNodeId) &&
+          (e.source === attachNodeId || e.target === attachNodeId);
         if (!isWithService) return false;
 
         const isToThisTargetHandle =
-          Boolean(targetId) &&
-          (e.targetHandle === `endpoint-in-${targetId}` ||
-            e.targetHandle === `endpoint-out-${targetId}` ||
-            e.targetHandle === `consumedEvents-in-${targetId}` ||
-            e.targetHandle === `consumedEvents-out-${targetId}` ||
-            e.targetHandle === targetId ||
-            e.sourceHandle === `endpoint-out-${targetId}` ||
-            e.sourceHandle === `endpoint-in-${targetId}` ||
-            e.sourceHandle === `consumedEvents-out-${targetId}` ||
-            e.sourceHandle === `consumedEvents-in-${targetId}` ||
-            e.sourceHandle === targetId);
+          (Boolean(canvasTargetHandle) &&
+            (e.targetHandle === canvasTargetHandle || e.sourceHandle === canvasTargetHandle)) ||
+          (Boolean(canvasSourceHandle) &&
+            (e.targetHandle === canvasSourceHandle || e.sourceHandle === canvasSourceHandle)) ||
+          (Boolean(targetId) &&
+            (e.targetHandle === `endpoint-in-${targetId}` ||
+              e.targetHandle === `endpoint-out-${targetId}` ||
+              e.targetHandle === `consumedEvents-in-${targetId}` ||
+              e.targetHandle === `consumedEvents-out-${targetId}` ||
+              e.targetHandle === targetId ||
+              e.sourceHandle === `endpoint-out-${targetId}` ||
+              e.sourceHandle === `endpoint-in-${targetId}` ||
+              e.sourceHandle === `consumedEvents-out-${targetId}` ||
+              e.sourceHandle === `consumedEvents-in-${targetId}` ||
+              e.sourceHandle === targetId));
 
         return isToThisTargetHandle;
       });
@@ -691,8 +748,9 @@ export function handleStepDeleteCanvasEffects({
 
   if (stepToDelete.type === "service_call") {
     cleanupServiceCallConnection({
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
+      sourceHandle: canvasSourceHandle,
       targetServiceId: stepToDelete.databaseId || stepToDelete.externalNodeId,
       targetEndpointId: stepToDelete.tableNodeId || stepToDelete.externalEndpointId,
       remainingSteps,
@@ -703,9 +761,10 @@ export function handleStepDeleteCanvasEffects({
     cleanupEmailTemplateConnection({
       emailNodeId: stepToDelete.emailNodeId || stepToDelete.databaseId,
       emailTemplateId: stepToDelete.emailTemplateId,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId,
+      targetHandle: canvasTargetHandle,
       remainingSteps,
     });
   }
@@ -715,9 +774,10 @@ export function handleStepDeleteCanvasEffects({
       paymentsNodeId: stepToDelete.paymentsNodeId || stepToDelete.databaseId,
       paymentsProductId: stepToDelete.paymentsProductId,
       paymentsDiscountId: stepToDelete.paymentsDiscountId,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId,
+      targetHandle: canvasTargetHandle,
       remainingSteps,
     });
   }
@@ -726,9 +786,10 @@ export function handleStepDeleteCanvasEffects({
     cleanupWebSocketEmitConnection({
       websocketNodeId: stepToDelete.websocketNodeId,
       emitterId: stepToDelete.websocketResourceId,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId,
+      sourceHandle: canvasSourceHandle,
       remainingSteps,
     });
   }

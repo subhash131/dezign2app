@@ -128,7 +128,7 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
     const chosen = wsNodes.find((n) => n.id === nextNodeId);
     const firstEmitter = chosen?.data?.emitters?.[0];
 
-    if (step.websocketNodeId && serviceNodeId) {
+    if (step.websocketNodeId && serviceNodeId && step.websocketNodeId !== webSocketListener?.websocketNodeId) {
       cleanupWebSocketEmitConnection({
         websocketNodeId: step.websocketNodeId,
         emitterId: step.websocketResourceId,
@@ -146,7 +146,7 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
       });
     }
 
-    if (nextNodeId) {
+    if (nextNodeId && nextNodeId !== webSocketListener?.websocketNodeId) {
       ensureWebSocketEmitConnection({
         websocketNodeId: nextNodeId,
         emitterId: firstEmitter?.id,
@@ -185,8 +185,9 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
     });
 
     if (
-      (step.websocketNodeId && step.websocketNodeId !== wsNodeId) ||
-      (step.websocketResourceId && step.websocketResourceId !== em.id)
+      step.websocketNodeId !== webSocketListener?.websocketNodeId &&
+      ((step.websocketNodeId && step.websocketNodeId !== wsNodeId) ||
+        (step.websocketResourceId && step.websocketResourceId !== em.id))
     ) {
       cleanupWebSocketEmitConnection({
         websocketNodeId: step.websocketNodeId,
@@ -198,13 +199,15 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
       });
     }
 
-    ensureWebSocketEmitConnection({
-      websocketNodeId: wsNodeId,
-      emitterId: em.id,
-      serviceNodeId,
-      endpointId: endpoint?.id,
-      consumedEventId: consumedEvent?.id,
-    });
+    if (wsNodeId !== webSocketListener?.websocketNodeId) {
+      ensureWebSocketEmitConnection({
+        websocketNodeId: wsNodeId,
+        emitterId: em.id,
+        serviceNodeId,
+        endpointId: endpoint?.id,
+        consumedEventId: consumedEvent?.id,
+      });
+    }
 
     onChange({
       ...step,

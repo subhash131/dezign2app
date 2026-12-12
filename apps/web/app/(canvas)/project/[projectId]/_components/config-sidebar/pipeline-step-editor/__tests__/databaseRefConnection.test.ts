@@ -979,4 +979,127 @@ describe("pipeline-step-editor: Database Ref Node and Function Edge Synchronizat
       expect(edgeUser2).toBeDefined();
     });
   });
+
+  describe("WebSocketNode listener hanging db_ref attachment", () => {
+    it("attaches db_ref node directly to WebSocketNode listener handle and preserves shared db_ref across listeners", () => {
+      const wsNodeId = "ws-node-1";
+      const listener1Id = "wsl-1";
+      const listener2Id = "wsl-2";
+
+      useBackendCanvasStore.setState((s) => ({
+        nodes: [
+          ...s.nodes,
+          {
+            id: wsNodeId,
+            fractionalIndex: "a5",
+            type: "websocket",
+            position: { x: 600, y: 200 },
+            data: {
+              label: "Realtime Socket",
+              listeners: [
+                {
+                  id: listener1Id,
+                  name: "message.send",
+                  pipelineSteps: [
+                    {
+                      id: "ws-step-1",
+                      name: "createUser",
+                      type: "db_operation",
+                      tableNodeId: entityId,
+                      databaseId,
+                      functionRef: { name: "createUser", importPath: "@workspace/db" },
+                    },
+                  ],
+                },
+                {
+                  id: listener2Id,
+                  name: "message.list",
+                  pipelineSteps: [
+                    {
+                      id: "ws-step-2",
+                      name: "findAllUsers",
+                      type: "db_operation",
+                      tableNodeId: entityId,
+                      databaseId,
+                      functionRef: { name: "findAllUsers", importPath: "@workspace/db" },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      }));
+
+      const res1 = ensureDatabaseRefConnection({
+        stepId: "ws-step-1",
+        tableNodeId: entityId,
+        databaseId,
+        serviceNodeId: wsNodeId,
+        consumedEventId: listener1Id,
+        targetHandle: `ws-listen-in-${listener1Id}`,
+        functionName: "createUser",
+      });
+
+      const res2 = ensureDatabaseRefConnection({
+        stepId: "ws-step-2",
+        tableNodeId: entityId,
+        databaseId,
+        serviceNodeId: wsNodeId,
+        consumedEventId: listener2Id,
+        targetHandle: `ws-listen-in-${listener2Id}`,
+        functionName: "findAllUsers",
+      });
+
+      expect(res1?.dbRefNodeId).toBeDefined();
+      expect(res1?.dbRefNodeId).toBe(res2?.dbRefNodeId);
+
+      let state = useBackendCanvasStore.getState();
+      const wsDbRef = state.nodes.find((n) => n.id === res1?.dbRefNodeId);
+      expect(wsDbRef?.type).toBe("db_ref");
+      expect(wsDbRef?.data?.targetServiceId).toBe(wsNodeId);
+
+      expect(
+        state.edges.some(
+          (e) =>
+            e.source === res1?.dbRefNodeId &&
+            e.target === wsNodeId &&
+            e.sourceHandle === "func-out-createUser" &&
+            e.targetHandle === `ws-listen-in-${listener1Id}`,
+        ),
+      ).toBe(true);
+
+      // Cleaning up listener 1 should remove only listener 1's edge and keep the db_ref node for listener 2
+      cleanupDatabaseRefConnection({
+        stepId: "ws-step-1",
+        dbRefNodeId: res1?.dbRefNodeId,
+        tableNodeId: entityId,
+        databaseId,
+        serviceNodeId: wsNodeId,
+        consumedEventId: listener1Id,
+        targetHandle: `ws-listen-in-${listener1Id}`,
+        functionName: "createUser",
+        remainingSteps: [],
+      });
+
+      state = useBackendCanvasStore.getState();
+      expect(state.nodes.find((n) => n.id === res1?.dbRefNodeId)).toBeDefined();
+      expect(
+        state.edges.some(
+          (e) =>
+            e.source === res1?.dbRefNodeId &&
+            e.target === wsNodeId &&
+            e.targetHandle === `ws-listen-in-${listener1Id}`,
+        ),
+      ).toBe(false);
+      expect(
+        state.edges.some(
+          (e) =>
+            e.source === res2?.dbRefNodeId &&
+            e.target === wsNodeId &&
+            e.targetHandle === `ws-listen-in-${listener2Id}`,
+        ),
+      ).toBe(true);
+    });
+  });
 });

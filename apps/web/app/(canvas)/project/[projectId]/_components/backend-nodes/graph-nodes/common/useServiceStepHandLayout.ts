@@ -37,10 +37,13 @@ export interface ServiceStepHandLayoutInfo {
   bringCardToFront: () => void;
 }
 
+const STEP_HANDLE_PREFIX_RE =
+  /^(endpoint-in-|endpoint-out-|consumedEvents-in-|consumedEvents-out-|events-|event-in-|pageload-in-|action-in-|rtc-out-|rtc-in-|ws-listen-in-|ws-listen-out-|ws-client-listen-in-|ws-client-listen-out-|ws-emit-in-|ws-emit-out-|ws-client-emit-in-|ws-client-emit-out-)/;
+
 /**
  * Sorts service step reference nodes in a stable, logical order:
  * 1. Custom stackOrder if present
- * 2. Execution order in endpoint.pipelineSteps if matched
+ * 2. Execution order in endpoint.pipelineSteps (or listener.pipelineSteps) if matched
  * 3. Stable alphabetical by label
  */
 export function sortServiceStepNodes(
@@ -56,7 +59,18 @@ export function sortServiceStepNodes(
             Boolean(e && typeof e === "object" && "id" in e && e.id === endpointId),
         )
       : undefined;
-  const pipelineSteps = endpoint?.pipelineSteps || [];
+  const rawListeners = [
+    ...(Array.isArray(serviceNode?.data?.listeners) ? serviceNode.data.listeners : []),
+    ...(Array.isArray(serviceNode?.data?.clientListeners) ? serviceNode.data.clientListeners : []),
+    ...(Array.isArray(serviceNode?.data?.webSocketListeners) ? serviceNode.data.webSocketListeners : []),
+  ];
+  const matchedListener =
+    !endpoint && endpointId
+      ? rawListeners.find(
+          (l) => Boolean(l && typeof l === "object" && "id" in l && l.id === endpointId),
+        )
+      : undefined;
+  const pipelineSteps = endpoint?.pipelineSteps || matchedListener?.pipelineSteps || [];
 
   return [...steps].sort((a, b) => {
     const orderA = typeof a.data?.stackOrder === "number" ? a.data.stackOrder : undefined;
@@ -72,6 +86,8 @@ export function sortServiceStepNodes(
     if (pipelineSteps.length > 0) {
       const idxA = pipelineSteps.findIndex(
         (ps) =>
+          ps.dbRefNodeId === a.id ||
+          ps.storageNodeId === a.id ||
           ps.transformerNodeId === a.id ||
           ps.tableNodeId === a.id ||
           ps.langGraphTargetNodeId === a.id ||
@@ -80,6 +96,8 @@ export function sortServiceStepNodes(
       );
       const idxB = pipelineSteps.findIndex(
         (ps) =>
+          ps.dbRefNodeId === b.id ||
+          ps.storageNodeId === b.id ||
           ps.transformerNodeId === b.id ||
           ps.tableNodeId === b.id ||
           ps.langGraphTargetNodeId === b.id ||
@@ -112,7 +130,7 @@ export function buildServiceStepHandMap(
   const serviceNodes: BackendNode[] = [];
   for (const n of nodes) {
     nodeById.set(n.id, n);
-    if (n.type === "service" || n.type === "webPage") {
+    if (n.type === "service" || n.type === "webPage" || n.type === "websocket") {
       serviceNodes.push(n);
     }
   }
@@ -145,10 +163,7 @@ export function buildServiceStepHandMap(
 
       const handle = isSrc ? e.sourceHandle : e.targetHandle;
       const targetEndpointId = handle
-        ? handle.replace(
-            /^(endpoint-in-|endpoint-out-|consumedEvents-in-|consumedEvents-out-|events-|event-in-|pageload-in-|action-in-|rtc-out-|rtc-in-)/,
-            "",
-          )
+        ? handle.replace(STEP_HANDLE_PREFIX_RE, "")
         : null;
       const stackKey = targetEndpointId || serviceNode.id || "default";
 
@@ -198,16 +213,16 @@ export function useServiceStepHandLayout(
   edges: BackendEdge[],
   updateNode: (id: string, changes: Partial<BackendNode>) => void,
 ): ServiceStepHandLayoutInfo {
-  // Find edge connecting this node to a service or webPage node
+  // Find edge connecting this node to a service, webPage, or websocket node
   const serviceEdge = useMemo(() => {
     return edges.find((e) => {
       if (e.source === nodeId) {
         const target = nodes.find((n) => n.id === e.target);
-        return target?.type === "service" || target?.type === "webPage";
+        return target?.type === "service" || target?.type === "webPage" || target?.type === "websocket";
       }
       if (e.target === nodeId) {
         const source = nodes.find((n) => n.id === e.source);
-        return source?.type === "service" || source?.type === "webPage";
+        return source?.type === "service" || source?.type === "webPage" || source?.type === "websocket";
       }
       return false;
     });
@@ -216,7 +231,7 @@ export function useServiceStepHandLayout(
   const connectedServiceNode = useMemo(() => {
     if (!serviceEdge) return null;
     const sId = serviceEdge.source === nodeId ? serviceEdge.target : serviceEdge.source;
-    return nodes.find((n) => n.id === sId && (n.type === "service" || n.type === "webPage")) || null;
+    return nodes.find((n) => n.id === sId && (n.type === "service" || n.type === "webPage" || n.type === "websocket")) || null;
   }, [serviceEdge, nodes, nodeId]);
 
   const targetEndpointId = useMemo(() => {
@@ -226,10 +241,7 @@ export function useServiceStepHandLayout(
         ? serviceEdge.sourceHandle
         : serviceEdge.targetHandle;
     if (!serviceHandle) return null;
-    return serviceHandle.replace(
-      /^(endpoint-in-|endpoint-out-|consumedEvents-in-|consumedEvents-out-|events-|event-in-|pageload-in-|action-in-|rtc-out-|rtc-in-)/,
-      "",
-    );
+    return serviceHandle.replace(STEP_HANDLE_PREFIX_RE, "");
   }, [serviceEdge, connectedServiceNode]);
 
   // Find all sibling step nodes connected to the same service node & endpoint

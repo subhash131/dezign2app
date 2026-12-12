@@ -27,12 +27,18 @@ export function getConnectedTransformersForEndpoint(
 ): ConnectedTransformer[] {
   const epHandle = `endpoint-in-${endpointOrConsumerId}`;
   const evHandle = `consumedEvents-in-${endpointOrConsumerId}`;
+  const wsListenHandle = `ws-listen-in-${endpointOrConsumerId}`;
+  const wsClientListenHandle = `ws-client-listen-in-${endpointOrConsumerId}`;
+  const rtcHandle = `rtc-in-${endpointOrConsumerId}`;
 
   const connectedEdges = allEdges.filter(
     (e) =>
       e.target === serviceNodeId &&
       (e.targetHandle === epHandle ||
         e.targetHandle === evHandle ||
+        e.targetHandle === wsListenHandle ||
+        e.targetHandle === wsClientListenHandle ||
+        e.targetHandle === rtcHandle ||
         e.targetHandle === endpointOrConsumerId),
   );
 

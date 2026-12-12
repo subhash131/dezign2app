@@ -72,6 +72,8 @@ export interface StepRowProps {
   allNodes: BackendNode[];
   allEdges: BackendEdge[];
   serviceNodeId?: string;
+  canvasTargetNodeId?: string;
+  canvasTargetHandle?: string;
   depth?: number;
   extraSources?: AvailableSource[];
   onChange: (updated: PipelineStepDraft) => void;
@@ -94,6 +96,8 @@ const StepRowComponent = ({
   allNodes,
   allEdges,
   serviceNodeId,
+  canvasTargetNodeId,
+  canvasTargetHandle,
   depth = 0,
   extraSources = [],
   onChange,
@@ -494,7 +498,9 @@ const StepRowComponent = ({
                       step={step}
                       availableTransformers={availableTransformers}
                       serviceNodeId={serviceNodeId}
-                      endpointId={endpoint?.id || consumedEvent?.id}
+                      canvasTargetNodeId={canvasTargetNodeId}
+                      canvasTargetHandle={canvasTargetHandle}
+                      endpointId={endpoint?.id || consumedEvent?.id || webSocketListener?.id}
                       expectedArgs={expectedArgs}
                       onChange={onChange}
                       onAutoMapArguments={handleAutoMapArguments}
@@ -536,10 +542,12 @@ const StepRowComponent = ({
                       availableSources={availableSources}
                       selectedDbId={selectedDbId}
                       serviceNodeId={serviceNodeId}
+                      canvasTargetNodeId={canvasTargetNodeId}
+                      canvasTargetHandle={canvasTargetHandle}
                       endpoint={endpoint}
                       consumedEvent={consumedEvent}
                       endpointId={endpoint?.id}
-                      consumedEventId={consumedEvent?.id}
+                      consumedEventId={consumedEvent?.id || webSocketListener?.id}
                       depth={depth}
                       showAdvancedSettings={showAdvancedSettings}
                       onToggleAdvancedSettings={() => setShowAdvancedSettings((v) => !v)}

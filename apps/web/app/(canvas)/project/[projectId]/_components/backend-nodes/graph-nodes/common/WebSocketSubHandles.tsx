@@ -12,8 +12,9 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 export interface WebSocketSubHandlesProps {
   pipelineSteps?: PipelineStep[];
   nodeId: string;
-  itemType: "endpoint" | "event";
+  itemType: "endpoint" | "event" | "webSocketEvent";
   itemId: string;
+  sectionId?: string;
   indentClass?: string;
 }
 
@@ -24,6 +25,7 @@ export function getWebSocketEmittingSteps(
   return pipelineSteps.filter(
     (s) =>
       s.type === "websocket" ||
+      s.type === "websocket_emit" ||
       (s.type === "push_to_client" && s.clientDeliveryProtocol === "WEBSOCKET") ||
       (s.type === "langgraph_invoke" &&
         Boolean(s.langGraphStreamingEnabled) &&
@@ -36,25 +38,41 @@ export const WebSocketSubHandles: React.FC<WebSocketSubHandlesProps> = ({
   nodeId,
   itemType,
   itemId,
+  sectionId,
   indentClass = "pl-6",
 }) => {
   const setActiveConfigItem = useBackendCanvasStore(
     (s) => s.setActiveConfigItem,
   );
+  const nodes = useBackendCanvasStore((s) => s.nodes);
   const wsSteps = getWebSocketEmittingSteps(pipelineSteps);
   if (wsSteps.length === 0) return null;
 
   return (
     <div className={cn("flex flex-col gap-1 w-full mt-0.5", indentClass)}>
       {wsSteps.map((step) => {
+        const targetWsNode = step.websocketNodeId
+          ? nodes.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
+          : undefined;
+        const matchedEmitter = step.websocketResourceId
+          ? (targetWsNode?.data?.emitters || []).find(
+              (em) => em.id === step.websocketResourceId,
+            )
+          : undefined;
         const eventName =
           step.clientDeliverySocketIo?.eventName ||
           step.clientDeliverySocketIo?.eventNames?.find((e) => e.trim().length > 0) ||
           step.clientDeliveryEventName ||
+          matchedEmitter?.eventNames?.find((e) => e.trim().length > 0) ||
+          matchedEmitter?.name ||
+          (step.type === "websocket_emit" && step.name
+            ? step.name.replace(/^Emit\s+/i, "")
+            : undefined) ||
           (step.type === "langgraph_invoke" ? "agent_stream" : "message");
         const roomName =
           step.clientDeliverySocketIo?.rooms?.[0] ||
           step.clientDeliveryRoom ||
+          matchedEmitter?.rooms?.[0] ||
           (step.type === "langgraph_invoke"
             ? step.langGraphStreamingRoom
             : undefined);
@@ -68,7 +86,7 @@ export const WebSocketSubHandles: React.FC<WebSocketSubHandlesProps> = ({
             <span className="text-[9px] font-medium text-muted-foreground truncate opacity-80 group-hover/ws:opacity-100 transition-opacity flex items-center gap-1 min-w-0 pr-2">
               <span className="text-[8px] opacity-50">↳</span>
               <span className="px-1 py-0.5 bg-cyan-500/15 text-cyan-500 rounded-sm font-mono shrink-0">
-                ws
+                emit ws
               </span>
               <span
                 className="truncate font-mono"
@@ -95,6 +113,7 @@ export const WebSocketSubHandles: React.FC<WebSocketSubHandlesProps> = ({
                     type: itemType,
                     id: itemId,
                     nodeId,
+                    ...(sectionId ? { sectionId } : {}),
                   });
                 }}
                 title="Configure WebSocket event & room"

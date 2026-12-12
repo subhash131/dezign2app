@@ -47,6 +47,9 @@ export interface CreateDefaultStepDraftParams {
   endpoint?: Endpoint;
   consumedEvent?: AnyMessagingResource;
   serviceNodeId?: string;
+  canvasTargetNodeId?: string;
+  canvasTargetHandle?: string;
+  canvasSourceHandle?: string;
   existingSteps?: PipelineStepDraft[];
 }
 
@@ -108,11 +111,15 @@ export function createDefaultStepDraft({
   endpoint,
   consumedEvent,
   serviceNodeId,
+  canvasTargetNodeId,
+  canvasTargetHandle,
+  canvasSourceHandle,
   existingSteps,
 }: CreateDefaultStepDraftParams): PipelineStepDraft {
   const id = generateId();
   const defaultVar = getDefaultVariableName(type, stepNumber);
   const isConsumer = Boolean(consumedEvent);
+  const attachNodeId = canvasTargetNodeId || serviceNodeId;
 
   let initialFields: Partial<PipelineStepDraft> = {};
 
@@ -165,13 +172,14 @@ export function createDefaultStepDraft({
     const varName = `${fnName}Result`;
 
     let connectionResult;
-    if (firstTransformer && serviceNodeId && (endpoint?.id || consumedEvent?.id)) {
+    if (firstTransformer && attachNodeId && (endpoint?.id || consumedEvent?.id || canvasTargetHandle)) {
       connectionResult = ensureTransformerConnection({
         transformerNodeId: firstTransformer.id,
         functionName: rawFnName,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId: consumedEvent?.id,
+        targetHandle: canvasTargetHandle,
         allNodes,
       });
     }
@@ -244,9 +252,10 @@ export function createDefaultStepDraft({
       stepId: id,
       tableNodeId: firstEntity?.id,
       databaseId: targetDbId,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId: consumedEvent?.id,
+      targetHandle: canvasTargetHandle,
       functionName: defaultOp?.name,
     });
 
@@ -337,9 +346,10 @@ export function createDefaultStepDraft({
     const connectionResult = ensureStorageOperationRefConnection({
       storageNodeId: targetStorageId,
       bucketId: firstBucket,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId: consumedEvent?.id,
+      targetHandle: canvasTargetHandle,
       functionName: defaultOp?.name || "getUploadPresignedUrl",
     });
 
@@ -386,8 +396,9 @@ export function createDefaultStepDraft({
 
     if (firstService && firstEp) {
       ensureServiceCallConnection({
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
+        sourceHandle: canvasSourceHandle,
         targetServiceId: firstService.id,
         targetEndpointId: firstEp.id,
       });
@@ -452,13 +463,14 @@ export function createDefaultStepDraft({
       initialFields = {
         ...built,
       };
-      if (serviceNodeId) {
+      if (attachNodeId) {
         ensureEmailTemplateConnection({
           emailNodeId: firstEmail.id,
           emailTemplateId: firstTemplate?.id,
-          serviceNodeId,
+          serviceNodeId: attachNodeId,
           endpointId: endpoint?.id,
           consumedEventId: consumedEvent?.id,
+          targetHandle: canvasTargetHandle,
         });
       }
     } else {
@@ -509,13 +521,14 @@ export function createDefaultStepDraft({
       },
       inputBindings: initialBindings,
     };
-    if (firstPayments && serviceNodeId) {
+    if (firstPayments && attachNodeId) {
       ensurePaymentsConnection({
         paymentsNodeId: firstPayments.id,
         paymentsProductId: firstPlan?.id,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId: consumedEvent?.id,
+        targetHandle: canvasTargetHandle,
       });
     }
   } else if (type === "condition") {
@@ -577,9 +590,10 @@ export function createDefaultStepDraft({
       allLangGraphNodes[0];
     const connectionResult = ensureLangGraphConnection({
       langGraphNodeId: chosenAgent?.id,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId: consumedEvent?.id,
+      targetHandle: canvasTargetHandle,
     });
     const effectiveLgId = connectionResult?.langGraphNodeId || chosenAgent?.id;
     const effectiveLgNode =
@@ -662,9 +676,10 @@ export function createDefaultStepDraft({
     if (firstPage) {
       const connectionResult = ensurePageRefConnection({
         targetPageId: firstPage.id,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId: consumedEvent?.id,
+        sourceHandle: canvasSourceHandle,
         stepId: id,
       });
 
@@ -708,9 +723,10 @@ export function createDefaultStepDraft({
     } else if (firstServer) {
       ensureServerPushConnection({
         targetServerId: firstServer.id,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId: consumedEvent?.id,
+        sourceHandle: canvasSourceHandle,
         stepId: id,
       });
 
@@ -786,18 +802,23 @@ export function createDefaultStepDraft({
       : undefined;
     const fields = firstEmitter?.payloadSchema?.fields || [];
 
-    if (serviceNodeId && targetWsNode) {
-      ensureWsPackageInService({
-        serviceNodeId,
-        engine: targetWsNode.data?.engine === "ws" ? "ws" : "socket.io",
-      });
-      ensureWebSocketEmitConnection({
-        websocketNodeId: targetWsNode.id,
-        emitterId: firstEmitter?.id,
-        serviceNodeId,
-        endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
-      });
+    if (targetWsNode) {
+      if (serviceNodeId) {
+        ensureWsPackageInService({
+          serviceNodeId,
+          engine: targetWsNode.data?.engine === "ws" ? "ws" : "socket.io",
+        });
+      }
+      if (attachNodeId) {
+        ensureWebSocketEmitConnection({
+          websocketNodeId: targetWsNode.id,
+          emitterId: firstEmitter?.id,
+          serviceNodeId: attachNodeId,
+          endpointId: endpoint?.id,
+          consumedEventId: consumedEvent?.id,
+          sourceHandle: canvasSourceHandle,
+        });
+      }
     }
 
     initialFields = {

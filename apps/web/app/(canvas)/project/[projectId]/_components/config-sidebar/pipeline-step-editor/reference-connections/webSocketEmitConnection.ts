@@ -10,6 +10,7 @@ export interface EnsureWebSocketEmitConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  sourceHandle?: string;
 }
 
 export interface CleanupWebSocketEmitConnectionParams {
@@ -18,6 +19,7 @@ export interface CleanupWebSocketEmitConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  sourceHandle?: string;
   remainingSteps: PipelineStepDraft[];
 }
 
@@ -40,9 +42,10 @@ export function ensureWebSocketEmitConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  sourceHandle: explicitSourceHandle,
 }: EnsureWebSocketEmitConnectionParams): void {
-  if (!websocketNodeId || !serviceNodeId) return;
-  const sourceHandle = getServiceSourceHandle(endpointId, consumedEventId);
+  if (!websocketNodeId || !serviceNodeId || websocketNodeId === serviceNodeId) return;
+  const sourceHandle = explicitSourceHandle || getServiceSourceHandle(endpointId, consumedEventId);
   if (!sourceHandle) return;
 
   const store = useBackendCanvasStore.getState();
@@ -103,10 +106,11 @@ export function cleanupWebSocketEmitConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  sourceHandle: explicitSourceHandle,
   remainingSteps,
 }: CleanupWebSocketEmitConnectionParams): void {
-  if (!websocketNodeId || !serviceNodeId) return;
-  const sourceHandle = getServiceSourceHandle(endpointId, consumedEventId);
+  if (!websocketNodeId || !serviceNodeId || websocketNodeId === serviceNodeId) return;
+  const sourceHandle = explicitSourceHandle || getServiceSourceHandle(endpointId, consumedEventId);
   if (!sourceHandle) return;
 
   const flatRemaining = flattenAllPipelineSteps(remainingSteps);

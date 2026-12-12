@@ -28,6 +28,9 @@ export interface PipelineStepEditorProps {
   allNodes?: BackendNode[];
   allEdges?: BackendEdge[];
   serviceNodeId?: string;
+  canvasTargetNodeId?: string;
+  canvasTargetHandle?: string;
+  canvasSourceHandle?: string;
   depth?: number;
   isNested?: boolean;
   extraSources?: AvailableSource[];
@@ -46,6 +49,9 @@ export const PipelineStepEditor: React.FC<PipelineStepEditorProps> = ({
   allNodes = [],
   allEdges = [],
   serviceNodeId,
+  canvasTargetNodeId,
+  canvasTargetHandle,
+  canvasSourceHandle,
   depth = 0,
   isNested = false,
   extraSources = [],
@@ -74,6 +80,9 @@ export const PipelineStepEditor: React.FC<PipelineStepEditorProps> = ({
     allNodes,
     allEdges,
     serviceNodeId,
+    canvasTargetNodeId,
+    canvasTargetHandle,
+    canvasSourceHandle,
     isNested,
   });
 
@@ -166,6 +175,8 @@ export const PipelineStepEditor: React.FC<PipelineStepEditorProps> = ({
                     allNodes={allNodes}
                     allEdges={allEdges}
                     serviceNodeId={serviceNodeId}
+                    canvasTargetNodeId={canvasTargetNodeId}
+                    canvasTargetHandle={canvasTargetHandle}
                     depth={depth}
                     extraSources={[...extraSources, ...(presignSourcesMap.get(i) || []), envSource]}
                     onChange={(updated) => updateStep(i, updated)}

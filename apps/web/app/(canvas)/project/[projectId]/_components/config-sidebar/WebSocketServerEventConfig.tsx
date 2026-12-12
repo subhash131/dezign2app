@@ -370,6 +370,9 @@ export const WebSocketServerEventConfig: React.FC<
             allNodes={nodes}
             allEdges={edges}
             serviceNodeId={data.hostServiceNodeId}
+            canvasTargetNodeId={nodeId}
+            canvasTargetHandle={`ws-listen-in-${listener.id}`}
+            canvasSourceHandle={`ws-listen-out-${listener.id}`}
             droppableId={`ws-listener-steps-${listener.id}`}
           />
         </div>

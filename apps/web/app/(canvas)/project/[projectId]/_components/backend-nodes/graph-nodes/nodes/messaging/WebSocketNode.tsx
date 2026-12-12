@@ -38,6 +38,7 @@ import {
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
   NodeHeader,
+  WebSocketSubHandles,
   generateId,
   getSimulationNodeBorderClass,
   useSimulationNodeState,
@@ -62,6 +63,7 @@ interface SectionItemLike {
   action?: string;
   listenerMode?: string;
   rooms?: string[];
+  pipelineSteps?: WebSocketListenerItem["pipelineSteps"];
 }
 
 interface SectionDescriptor {
@@ -346,157 +348,171 @@ export const WebSocketNode = React.memo(
                 return (
                   <div
                     key={item.id}
-                    className="flex items-center justify-between px-3 py-1.5 border-b text-xs relative group/row hover:bg-secondary/20 transition-colors nodrag"
+                    className="flex flex-col border-b text-xs relative group/row hover:bg-secondary/20 transition-colors nodrag"
                   >
-                    <Handle
-                      type="target"
-                      position={Position.Left}
-                      id={`${desc.inHandlePrefix}${item.id}`}
-                      className={cn(
-                        CANVAS_ROW_HANDLE_CLASS,
-                        CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
-                        "!border-2 !border-background",
-                      )}
-                      style={{ top: "50%" }}
-                      title={desc.inHandleTitle(item.name || "")}
-                    />
+                    <div className="flex items-center justify-between px-3 py-1.5 relative">
+                      <Handle
+                        type="target"
+                        position={Position.Left}
+                        id={`${desc.inHandlePrefix}${item.id}`}
+                        className={cn(
+                          CANVAS_ROW_HANDLE_CLASS,
+                          CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+                          "!border-2 !border-background",
+                        )}
+                        style={{ top: "50%" }}
+                        title={desc.inHandleTitle(item.name || "")}
+                      />
 
-                    {isEditing ? (
-                      <div
-                        className="flex items-center gap-1 w-full"
-                        onBlur={(e) => {
-                          const related = e.relatedTarget as HTMLElement | null;
-                          if (!e.currentTarget.contains(related)) {
-                            handleSaveItemName(
-                              desc,
-                              item.id,
-                              editingItem?.name || "",
-                            );
-                          }
-                        }}
-                      >
-                        <LocalInput
-                          value={editingItem?.name || ""}
-                          debounceMs={0}
-                          onChange={(e) =>
-                            setEditingItem({
-                              sectionId: desc.sectionId,
-                              id: item.id,
-                              name: e.target.value,
-                            })
-                          }
-                          className="h-6 text-xs font-mono flex-1"
-                          placeholder={desc.placeholder}
-                          autoFocus
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
+                      {isEditing ? (
+                        <div
+                          className="flex items-center gap-1 w-full"
+                          onBlur={(e) => {
+                            const related = e.relatedTarget as HTMLElement | null;
+                            if (!e.currentTarget.contains(related)) {
                               handleSaveItemName(
                                 desc,
                                 item.id,
-                                e.currentTarget.value,
+                                editingItem?.name || "",
                               );
-                            } else if (e.key === "Escape") {
-                              if (!item.name) handleDeleteItem(desc, item.id);
-                              setEditingItem(null);
                             }
                           }}
-                        />
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          className="h-6 w-6 shrink-0"
-                          onClick={() =>
-                            handleSaveItemName(
-                              desc,
-                              item.id,
-                              editingItem?.name || "",
-                            )
-                          }
                         >
-                          <Check size={12} />
-                        </Button>
-                      </div>
-                    ) : (
-                      <>
-                        <div
-                          className="flex items-center gap-1.5 overflow-hidden flex-1 cursor-pointer"
-                          onClick={() =>
-                            setActiveConfigItem({
-                              type: "webSocketEvent",
-                              id: item.id,
-                              nodeId: id,
-                              sectionId: desc.sectionId,
-                            })
-                          }
-                        >
-                          <span className="text-[8px] font-bold px-1 py-0.2 rounded border font-mono uppercase shrink-0 bg-secondary/60 text-muted-foreground border-border">
-                            {badgeText}
-                          </span>
-                          <span
-                            className="font-mono text-xs truncate font-medium cursor-text hover:underline"
-                            title="Click to rename"
-                            onClick={(e) => {
-                              e.stopPropagation();
+                          <LocalInput
+                            value={editingItem?.name || ""}
+                            debounceMs={0}
+                            onChange={(e) =>
                               setEditingItem({
                                 sectionId: desc.sectionId,
                                 id: item.id,
-                                name: item.name || "",
-                              });
+                                name: e.target.value,
+                              })
+                            }
+                            className="h-6 text-xs font-mono flex-1"
+                            placeholder={desc.placeholder}
+                            autoFocus
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                handleSaveItemName(
+                                  desc,
+                                  item.id,
+                                  e.currentTarget.value,
+                                );
+                              } else if (e.key === "Escape") {
+                                if (!item.name) handleDeleteItem(desc, item.id);
+                                setEditingItem(null);
+                              }
                             }}
-                          >
-                            {item.name || "message"}
-                          </span>
-                          {item.rooms && item.rooms.length > 0 && (
-                            <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-secondary text-muted-foreground truncate max-w-[72px]">
-                              @{item.rooms[0]}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-all shrink-0 mr-1">
-                          <button
+                          />
+                          <Button
                             type="button"
-                            className="p-1 rounded hover:bg-secondary text-muted-foreground hover:text-foreground cursor-pointer"
-                            onClick={(e) => {
-                              e.stopPropagation();
+                            size="icon"
+                            variant="ghost"
+                            className="h-6 w-6 shrink-0"
+                            onClick={() =>
+                              handleSaveItemName(
+                                desc,
+                                item.id,
+                                editingItem?.name || "",
+                              )
+                            }
+                          >
+                            <Check size={12} />
+                          </Button>
+                        </div>
+                      ) : (
+                        <>
+                          <div
+                            className="flex items-center gap-1.5 overflow-hidden flex-1 cursor-pointer"
+                            onClick={() =>
                               setActiveConfigItem({
                                 type: "webSocketEvent",
                                 id: item.id,
                                 nodeId: id,
                                 sectionId: desc.sectionId,
-                              });
-                            }}
-                            title={`Configure ${desc.rowKindLabel} event & schema`}
+                              })
+                            }
                           >
-                            <Settings size={11} />
-                          </button>
-                          <button
-                            type="button"
-                            className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteItem(desc, item.id);
-                            }}
-                            title={`Delete ${desc.rowKindLabel}`}
-                          >
-                            <Trash size={11} />
-                          </button>
-                        </div>
-                      </>
-                    )}
-
-                    <Handle
-                      type="source"
-                      position={Position.Right}
-                      id={`${desc.outHandlePrefix}${item.id}`}
-                      className={cn(
-                        CANVAS_ROW_HANDLE_CLASS,
-                        CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
-                        "!border-2 !border-background",
+                            <span className="text-[8px] font-bold px-1 py-0.2 rounded border font-mono uppercase shrink-0 bg-secondary/60 text-muted-foreground border-border">
+                              {badgeText}
+                            </span>
+                            <span
+                              className="font-mono text-xs truncate font-medium cursor-text hover:underline"
+                              title="Click to rename"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingItem({
+                                  sectionId: desc.sectionId,
+                                  id: item.id,
+                                  name: item.name || "",
+                                });
+                              }}
+                            >
+                              {item.name || "message"}
+                            </span>
+                            {item.rooms && item.rooms.length > 0 && (
+                              <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-secondary text-muted-foreground truncate max-w-[72px]">
+                                @{item.rooms[0]}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-all shrink-0 mr-1">
+                            <button
+                              type="button"
+                              className="p-1 rounded hover:bg-secondary text-muted-foreground hover:text-foreground cursor-pointer"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveConfigItem({
+                                  type: "webSocketEvent",
+                                  id: item.id,
+                                  nodeId: id,
+                                  sectionId: desc.sectionId,
+                                });
+                              }}
+                              title={`Configure ${desc.rowKindLabel} event & schema`}
+                            >
+                              <Settings size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteItem(desc, item.id);
+                              }}
+                              title={`Delete ${desc.rowKindLabel}`}
+                            >
+                              <Trash size={11} />
+                            </button>
+                          </div>
+                        </>
                       )}
-                      style={{ top: "50%" }}
-                      title={desc.outHandleTitle(item.name || "")}
-                    />
+
+                      <Handle
+                        type="source"
+                        position={Position.Right}
+                        id={`${desc.outHandlePrefix}${item.id}`}
+                        className={cn(
+                          CANVAS_ROW_HANDLE_CLASS,
+                          CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
+                          "!border-2 !border-background",
+                        )}
+                        style={{ top: "50%" }}
+                        title={desc.outHandleTitle(item.name || "")}
+                      />
+                    </div>
+
+                    {desc.rowKindLabel === "consumer" && item.pipelineSteps && item.pipelineSteps.length > 0 && (
+                      <div className="pb-1.5 pr-3">
+                        <WebSocketSubHandles
+                          pipelineSteps={item.pipelineSteps}
+                          nodeId={id}
+                          itemType="webSocketEvent"
+                          itemId={item.id}
+                          sectionId={desc.sectionId}
+                        />
+                      </div>
+                    )}
                   </div>
                 );
               })

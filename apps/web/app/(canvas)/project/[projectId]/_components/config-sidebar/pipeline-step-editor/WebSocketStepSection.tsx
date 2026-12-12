@@ -118,8 +118,8 @@ export const WebSocketStepSection: React.FC<WebSocketStepSectionProps> = ({
     !TARGET_OPTIONAL_ACTIONS.has(currentAction) ||
     Boolean(
       step.clientDeliveryTargetPageId ||
-        step.clientDeliveryTargetServerId ||
-        step.clientDeliveryPageRefNodeId,
+      step.clientDeliveryTargetServerId ||
+      step.clientDeliveryPageRefNodeId,
     );
 
   const update = (patch: Partial<PipelineStepDraft>) => {
@@ -337,11 +337,11 @@ export const WebSocketStepSection: React.FC<WebSocketStepSectionProps> = ({
       step.inputBindings && step.inputBindings.length > 0
         ? step.inputBindings
         : fields
-            .filter((f) => Boolean(f.name?.trim()))
-            .map((f) => ({
-              argName: f.name.trim(),
-              source: { kind: "req_body" as const, field: f.name.trim() },
-            }));
+          .filter((f) => Boolean(f.name?.trim()))
+          .map((f) => ({
+            argName: f.name.trim(),
+            source: { kind: "req_body" as const, field: f.name.trim() },
+          }));
 
     update({
       websocketResourceId: em.id,
@@ -349,9 +349,9 @@ export const WebSocketStepSection: React.FC<WebSocketStepSectionProps> = ({
       clientDeliveryRoom: rooms?.[0],
       inputBindings: nextBindings,
       ...(em.targetMappings &&
-      em.targetMappings.length > 0 &&
-      (!step.clientDeliveryTargetMappings ||
-        step.clientDeliveryTargetMappings.length === 0)
+        em.targetMappings.length > 0 &&
+        (!step.clientDeliveryTargetMappings ||
+          step.clientDeliveryTargetMappings.length === 0)
         ? { clientDeliveryTargetMappings: em.targetMappings }
         : {}),
       clientDeliverySocketIo: {
