@@ -351,11 +351,10 @@ describe("WebSocketEventConfig (Emitter)", () => {
       .nodes.find((n) => n.id === "ws-node-1")?.data?.emitters?.[0];
     expect(updatedEmitter?.eventNames).toEqual(["event.name"]);
 
-    const formattedInput = screen.getByDisplayValue("event.name");
-    fireEvent.change(formattedInput, {
+    fireEvent.change(eventInput, {
       target: { value: '["event name1", "event name2"]' },
     });
-    fireEvent.blur(formattedInput);
+    fireEvent.blur(eventInput);
 
     updatedEmitter = useBackendCanvasStore
       .getState()
