@@ -24,7 +24,6 @@ export function getWebSocketEmittingSteps(
   if (!pipelineSteps || pipelineSteps.length === 0) return [];
   return pipelineSteps.filter(
     (s) =>
-      s.type === "websocket" ||
       s.type === "websocket_emit" ||
       (s.type === "push_to_client" && s.clientDeliveryProtocol === "WEBSOCKET") ||
       (s.type === "langgraph_invoke" &&

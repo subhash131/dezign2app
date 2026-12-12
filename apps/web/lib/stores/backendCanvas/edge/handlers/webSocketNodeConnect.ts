@@ -5,6 +5,7 @@ import {
   WebSocketEmitterItem,
   WebSocketListenerItem,
 } from "@workspace/canvas/types";
+import { getWebSocketEmitterFunctionName } from "@workspace/canvas";
 import { toast } from "sonner";
 import { ConnectionContext } from "../types";
 import { ensureWsPackageInService } from "../../packageTypesSync";
@@ -46,7 +47,7 @@ function buildStepFromWebSocketEmitter(params: {
 }): PipelineStep {
   const { wsNodeId, wsNodeLabel, emitter, existingSteps } = params;
   const stepId = `step-ws-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const outputVariable = nextUniqueOutputVariable("wsResult", existingSteps);
+  const outputVariable = nextUniqueOutputVariable("wsEmitResult", existingSteps);
   const emitterEvents =
     emitter?.eventNames && emitter.eventNames.length > 0
       ? emitter.eventNames
@@ -55,44 +56,37 @@ function buildStepFromWebSocketEmitter(params: {
         : [];
   const eventName =
     emitterEvents.find((e) => e.trim().length > 0)?.trim() || undefined;
-  const rooms = emitter?.rooms?.filter((r) => r.trim().length > 0);
-  const exceptRooms = emitter?.exceptRooms?.filter((r) => r.trim().length > 0);
+  const fnName = emitter
+    ? getWebSocketEmitterFunctionName(emitter.name, "server")
+    : undefined;
   const fields = emitter?.payloadSchema?.fields || [];
 
   return {
     id: stepId,
-    name: eventName ? `Emit ${eventName}` : `WebSocket (${wsNodeLabel})`,
-    type: "websocket",
+    name: eventName ? `Emit ${eventName}` : `WebSocket Emit (${wsNodeLabel})`,
+    type: "websocket_emit",
     enabled: true,
     outputVariable,
     websocketNodeId: wsNodeId,
     websocketResourceId: emitter?.id,
-    clientDeliveryProtocol: "WEBSOCKET",
-    clientDeliveryEventName: eventName,
-    clientDeliveryRoom: rooms?.[0],
-    ...(emitter?.targetMappings && emitter.targetMappings.length > 0
-      ? { clientDeliveryTargetMappings: emitter.targetMappings }
-      : {}),
-    clientDeliverySocketIo: {
-      ...(emitter?.socketIo || {}),
-      scope: emitter?.socketIo?.scope || "io",
-      action: emitter?.action || emitter?.socketIo?.action || "emit",
-      ...(emitterEvents.length > 0
-        ? { eventName, eventNames: emitterEvents }
-        : {}),
-      ...(emitter?.namespace ? { namespace: emitter.namespace } : {}),
-      ...(rooms && rooms.length > 0 ? { rooms } : {}),
-      ...(exceptRooms && exceptRooms.length > 0 ? { exceptRooms } : {}),
-      ...(emitter?.deliveryOptions?.volatile ? { volatile: true } : {}),
-      ...(emitter?.deliveryOptions?.compress === false ? { compress: false } : {}),
-      ...(emitter?.deliveryOptions?.localOnly ? { localOnly: true } : {}),
-      ...(emitter?.deliveryOptions?.timeoutMs !== undefined
-        ? { timeoutMs: emitter.deliveryOptions.timeoutMs }
-        : {}),
-      ...(emitter?.deliveryOptions?.ack
-        ? { ack: emitter.deliveryOptions.ack }
-        : {}),
-    },
+    functionRef: fnName
+      ? {
+          name: fnName,
+          importPath: "../lib/wsEmitters",
+          inputSchema: fields
+            .filter((f) => Boolean(f.name?.trim()))
+            .map((f) => ({
+              name: f.name.trim(),
+              type: f.type || "string",
+              required: f.required !== false,
+            })),
+          returnSchema: emitter?.ackSchema?.fields?.map((f) => ({
+            name: f.name,
+            type: f.type || "string",
+            required: f.required !== false,
+          })),
+        }
+      : undefined,
     inputBindings: fields
       .filter((f) => Boolean(f.name?.trim()))
       .map((f) => ({
@@ -495,7 +489,7 @@ export function handleWebSocketNodeConnect({
   const buildNextSteps = (existingSteps: PipelineStep[]): PipelineStep[] | null => {
     const alreadyExists = existingSteps.some(
       (s) =>
-        s.type === "websocket" &&
+        s.type === "websocket_emit" &&
         s.websocketNodeId === wsNode.id &&
         (!matchedEmitter || s.websocketResourceId === matchedEmitter.id),
     );

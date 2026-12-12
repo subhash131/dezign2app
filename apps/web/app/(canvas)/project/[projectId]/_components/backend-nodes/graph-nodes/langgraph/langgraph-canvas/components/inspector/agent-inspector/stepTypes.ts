@@ -264,15 +264,6 @@ export const LANGGRAPH_STEP_META: Record<LangGraphNodeStepType, LangGraphStepMet
     badgeBg: "bg-cyan-500/10 text-cyan-300 border-cyan-500/25",
     description: "Deliver processed result to connected client",
   },
-  websocket: {
-    type: "websocket",
-    label: "WebSocket Emit",
-    icon: Radio,
-    color: "text-cyan-400",
-    borderColor: "border-cyan-500/40",
-    badgeBg: "bg-cyan-500/10 text-cyan-300 border-cyan-500/25",
-    description: "Emit realtime event via linked WebSocket node",
-  },
   return_response: {
     type: "return_response",
     label: "Return Response",

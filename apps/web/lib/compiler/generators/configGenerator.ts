@@ -51,9 +51,6 @@ export function resolveHostedWebSocketNode(
     if (!Array.isArray(steps)) return;
     for (const s of steps) {
       if (s.enabled === false) continue;
-      if (s.type === "websocket" && s.websocketNodeId) {
-        referencedIds.add(s.websocketNodeId);
-      }
       if (s.type === "websocket_emit" && s.websocketNodeId) {
         referencedIds.add(s.websocketNodeId);
       }
@@ -762,7 +759,7 @@ export function resolveServiceRealtimeCapabilities(
     if (!steps || !Array.isArray(steps)) return;
     for (const s of steps) {
       if (s.enabled === false) continue;
-      if (s.type === "websocket" || s.type === "websocket_emit") {
+      if (s.type === "websocket_emit") {
         protocols.add("WEBSOCKET");
       } else if (s.type === "push_to_client") {
         const proto = String(s.clientDeliveryProtocol || "SSE").toUpperCase();
@@ -1167,7 +1164,7 @@ export function generateConfigFiles(
     ];
     const hasEmitRef = allServiceSteps.some(
       (s) =>
-        (s.type === "websocket" || s.type === "websocket_emit") &&
+        s.type === "websocket_emit" &&
         (s.websocketNodeId === p.nodeId || (!s.websocketNodeId && wsPackages[0]?.nodeId === p.nodeId)),
     );
     return hasListenerRef || hasEmitRef;

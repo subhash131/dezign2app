@@ -112,8 +112,7 @@ function buildDerivedConnection(
     : undefined;
 
   const isLangGraph = step.type === "langgraph_invoke";
-  const isWsStep = step.type === "websocket";
-  const isRtc = !isLangGraph && !isWsStep && step.clientDeliveryProtocol === "WEBRTC";
+  const isRtc = !isLangGraph && step.clientDeliveryProtocol === "WEBRTC";
   const caps = isRtc ? resolveWebRtcCapabilitiesFromStep(step) : undefined;
   const derivedMediaMode = isRtc
     ? caps
@@ -121,9 +120,7 @@ function buildDerivedConnection(
       : step.clientDeliveryMediaMode || "data"
     : undefined;
 
-  const protocol: ClientDeliveryProtocol = isWsStep
-    ? "WEBSOCKET"
-    : isLangGraph
+  const protocol: ClientDeliveryProtocol = isLangGraph
     ? step.langGraphStreamingProtocol
       ? step.langGraphStreamingProtocol === "websocket"
         ? "WEBSOCKET"

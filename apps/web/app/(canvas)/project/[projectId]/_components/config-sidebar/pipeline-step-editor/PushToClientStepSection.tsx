@@ -12,8 +12,6 @@ import {
   PUSH_TO_CLIENT_PROTOCOL_OPTIONS,
   isClientDeliveryProtocol,
 } from "@workspace/canvas/constants";
-import { ArrowRightLeft } from "lucide-react";
-import { Button } from "@workspace/ui/components/button";
 import {
   Select,
   SelectContent,
@@ -272,91 +270,10 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
     update({ inputBindings: bindings });
   };
 
-  const protocolOptions =
-    protocol === "WEBSOCKET"
-      ? [
-          ...PUSH_TO_CLIENT_PROTOCOL_OPTIONS,
-          { value: "WEBSOCKET" as const, label: "WebSocket (Legacy)" },
-        ]
-      : PUSH_TO_CLIENT_PROTOCOL_OPTIONS;
-
-  const handleConvertLegacyWebSocket = () => {
-    const store = useBackendCanvasStore.getState();
-    const existingWsNode =
-      nodes.find(
-        (n) =>
-          n.type === "websocket" &&
-          (!serviceNodeId || n.data?.hostServiceNodeId === serviceNodeId),
-      ) || nodes.find((n) => n.type === "websocket");
-
-    let targetWsNodeId = step.websocketNodeId || existingWsNode?.id;
-    const legacyServer = step.clientDeliverySocketIo?.server;
-    if (!targetWsNodeId) {
-      targetWsNodeId = `ws-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const serviceNode = serviceNodeId
-        ? nodes.find((n) => n.id === serviceNodeId)
-        : undefined;
-      const basePos = serviceNode?.position || { x: 250, y: 200 };
-      store.addNode({
-        id: targetWsNodeId,
-        type: "websocket",
-        position: { x: basePos.x + 380, y: basePos.y },
-        data: {
-          label: "WebSocket",
-          engine: step.clientDeliverySocketIo ? "socket.io" : "ws",
-          attachMode: serviceNodeId ? "attach" : "standalone",
-          hostServiceNodeId: serviceNodeId,
-          serverConfig: legacyServer || { enabled: false },
-          emitters: [],
-          listeners: [],
-        },
-      });
-    } else if (legacyServer && existingWsNode && !existingWsNode.data?.serverConfig) {
-      store.updateNode(existingWsNode.id, {
-        data: {
-          ...existingWsNode.data,
-          serverConfig: legacyServer,
-        },
-      });
-    }
-
-    const cleanedSio = step.clientDeliverySocketIo
-      ? {
-          ...step.clientDeliverySocketIo,
-          server: undefined,
-          client: undefined,
-        }
-      : { scope: "io" as const, action: "emit" as const };
-
-    onChange({
-      ...step,
-      type: "websocket",
-      websocketNodeId: targetWsNodeId,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: cleanedSio,
-    });
-  };
+  const protocolOptions = PUSH_TO_CLIENT_PROTOCOL_OPTIONS;
 
   return (
     <div className="flex flex-col gap-3 pt-1">
-      {protocol === "WEBSOCKET" && (
-        <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 text-xs">
-          <span className="text-[11px] text-cyan-700 dark:text-cyan-300">
-            WebSocket now has a dedicated <strong>WebSocket</strong> step
-            linked to a shared <code className="font-mono">WebSocketNode</code>.
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={handleConvertLegacyWebSocket}
-            className="h-6 px-2 text-[10px] gap-1 shrink-0 border-cyan-500/40"
-          >
-            <ArrowRightLeft className="w-3 h-3" />
-            Convert Step
-          </Button>
-        </div>
-      )}
       {/* Protocol */}
       <div className="flex flex-col gap-1">
         <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">

@@ -358,7 +358,7 @@ export const WebSocketNode = React.memo(
                         className={cn(
                           CANVAS_ROW_HANDLE_CLASS,
                           CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
-                          "!border-2 !border-background",
+                          "!bg-cyan-500 !border-2 !border-background",
                         )}
                         style={{ top: "50%" }}
                         title={desc.inHandleTitle(item.name || "")}
@@ -495,7 +495,7 @@ export const WebSocketNode = React.memo(
                         className={cn(
                           CANVAS_ROW_HANDLE_CLASS,
                           CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
-                          "!border-2 !border-background",
+                          "!bg-cyan-500 !border-2 !border-background",
                         )}
                         style={{ top: "50%" }}
                         title={desc.outHandleTitle(item.name || "")}
@@ -537,7 +537,7 @@ export const WebSocketNode = React.memo(
           className={cn(
             CANVAS_HANDLE_CLASS,
             CANVAS_HANDLE_LEFT_OFFSET_CLASS,
-            "rounded-full border-2 border-background",
+            "!bg-cyan-500 rounded-full !border-2 !border-background",
           )}
           style={{ top: "20px" }}
           title="Connect endpoint for node-level WebSocket operations (socketsJoin, fetchSockets, disconnectSockets)"
