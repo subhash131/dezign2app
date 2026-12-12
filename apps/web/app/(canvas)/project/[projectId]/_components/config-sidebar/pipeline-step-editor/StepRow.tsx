@@ -684,6 +684,7 @@ const StepRowComponent = ({
                       serviceNodeId={serviceNodeId}
                       endpoint={endpoint}
                       consumedEvent={consumedEvent}
+                      webSocketListener={webSocketListener}
                       availableSources={availableSources}
                       onChange={onChange}
                     >
@@ -701,6 +702,7 @@ const StepRowComponent = ({
                       serviceNodeId={serviceNodeId}
                       endpoint={endpoint}
                       consumedEvent={consumedEvent}
+                      webSocketListener={webSocketListener}
                       onChange={onChange}
                     >
                       {argumentBindingsSection}

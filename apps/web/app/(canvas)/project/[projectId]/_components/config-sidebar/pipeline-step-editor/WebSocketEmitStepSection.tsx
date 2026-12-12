@@ -1,16 +1,18 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
   AnyMessagingResource,
   BackendNode,
   Endpoint,
+  ServiceWebSocketListener,
   WebSocketEmitterItem,
 } from "@workspace/canvas/types";
 import { getWebSocketEmitterFunctionName } from "@workspace/canvas";
 import { Braces, ExternalLink, Plus, Radio, Server } from "lucide-react";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
+import { Input } from "@workspace/ui/components/input";
 import {
   Select,
   SelectContent,
@@ -34,6 +36,7 @@ export interface WebSocketEmitStepSectionProps {
   serviceNodeId?: string;
   endpoint?: Endpoint;
   consumedEvent?: AnyMessagingResource;
+  webSocketListener?: ServiceWebSocketListener;
   onChange: (updated: PipelineStepDraft) => void;
   children?: React.ReactNode;
 }
@@ -69,12 +72,17 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
   serviceNodeId,
   endpoint,
   consumedEvent,
+  webSocketListener,
   onChange,
   children,
 }) => {
   const storeNodes = useBackendCanvasStore((s) => (allNodes.length ? null : s.nodes));
   const addNode = useBackendCanvasStore((s) => s.addNode);
+  const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
+
+  const [showNewEmitterForm, setShowNewEmitterForm] = useState(false);
+  const [newEmitterName, setNewEmitterName] = useState("");
 
   const nodes = allNodes.length ? allNodes : storeNodes || [];
 
@@ -83,12 +91,16 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
     [nodes],
   );
 
+  const preferredWsNodeId = step.websocketNodeId || webSocketListener?.websocketNodeId;
   const selectedWsNode = useMemo(
     () =>
-      step.websocketNodeId
-        ? wsNodes.find((n) => n.id === step.websocketNodeId)
+      preferredWsNodeId
+        ? wsNodes.find((n) => n.id === preferredWsNodeId)
         : wsNodes[0],
-    [wsNodes, step.websocketNodeId],
+    [wsNodes, preferredWsNodeId],
+  );
+  const isWebSocketEventHandler = Boolean(
+    webSocketListener?.websocketNodeId && selectedWsNode,
   );
 
   const emitters: WebSocketEmitterItem[] = selectedWsNode?.data?.emitters || [];
@@ -219,6 +231,10 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
 
   const handleSelectEmitter = (emitterId: string) => {
     if (!selectedWsNode) return;
+    if (emitterId === "__create_emitter__") {
+      setShowNewEmitterForm(true);
+      return;
+    }
     if (emitterId === "__none__") {
       if (step.websocketNodeId && step.websocketResourceId && serviceNodeId) {
         cleanupWebSocketEmitConnection({
@@ -279,6 +295,38 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
       functionRef: undefined,
     });
     setActiveConfigItem({ type: "websocket", id: newId, nodeId: newId, sectionId: "contracts" });
+  };
+
+  const handleCreateServerEmitter = () => {
+    const trimmed = newEmitterName.trim();
+    if (!trimmed || !selectedWsNode) return;
+    const newEmitter: WebSocketEmitterItem = {
+      id: `wse-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmed,
+      action: "emit",
+      eventNames: [trimmed],
+      socketIo: {
+        scope: "io",
+        action: "emit",
+        eventName: trimmed,
+        eventNames: [trimmed],
+      },
+    };
+    updateNode(selectedWsNode.id, {
+      data: {
+        ...selectedWsNode.data,
+        emitters: [...emitters, newEmitter],
+      },
+    });
+    if (serviceNodeId) {
+      ensureWsPackageInService({
+        serviceNodeId,
+        engine: selectedWsNode.data?.engine === "socket.io" ? "socket.io" : "ws",
+      });
+    }
+    applyEmitterSelection(selectedWsNode.id, newEmitter);
+    setNewEmitterName("");
+    setShowNewEmitterForm(false);
   };
 
   const wsEngine = selectedWsNode?.data?.engine === "socket.io" ? "socket.io" : "ws";
@@ -344,17 +392,19 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
                 Open Node
               </Button>
             )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleCreateWebSocketNode}
-              className="h-5 px-1.5 text-[10px] gap-1"
-              title="Create a new shared WebSocket node on canvas"
-            >
-              <Plus className="w-2.5 h-2.5" />
-              New Node
-            </Button>
+            {!isWebSocketEventHandler && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleCreateWebSocketNode}
+                className="h-5 px-1.5 text-[10px] gap-1"
+                title="Create a new shared WebSocket node on canvas"
+              >
+                <Plus className="w-2.5 h-2.5" />
+                New Node
+              </Button>
+            )}
           </div>
         </div>
 
@@ -417,9 +467,73 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
                       {em.name || "message"} ({em.action || "emit"})
                     </SelectItem>
                   ))}
+                  {selectedWsNode && (
+                    <SelectItem
+                      value="__create_emitter__"
+                      className="text-xs font-medium text-cyan-600 dark:text-cyan-400"
+                    >
+                      + Create new emitter...
+                    </SelectItem>
+                  )}
                 </SelectContent>
               </Select>
+              {selectedWsNode && !showNewEmitterForm && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowNewEmitterForm(true)}
+                  className="h-5 px-1.5 text-[10px] text-cyan-600 dark:text-cyan-400 hover:bg-cyan-500/10 gap-1 self-start"
+                  title="Create a new Socket.IO server emitter"
+                >
+                  <Plus className="w-2.5 h-2.5" />
+                  Create New Emitter
+                </Button>
+              )}
             </div>
+          </div>
+        )}
+
+        {selectedWsNode && showNewEmitterForm && (
+          <div className="flex items-center gap-1.5 p-2 rounded-md border border-cyan-500/30 bg-background/80">
+            <Input
+              value={newEmitterName}
+              onChange={(e) => setNewEmitterName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleCreateServerEmitter();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setShowNewEmitterForm(false);
+                  setNewEmitterName("");
+                }
+              }}
+              placeholder="New Socket.IO server emitter name (e.g. message.sent)"
+              className="h-7 text-xs flex-1 nodrag"
+              autoFocus
+            />
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleCreateServerEmitter}
+              disabled={!newEmitterName.trim()}
+              className="h-7 px-2 text-[10px]"
+            >
+              Create
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setShowNewEmitterForm(false);
+                setNewEmitterName("");
+              }}
+              className="h-7 px-2 text-[10px]"
+            >
+              Cancel
+            </Button>
           </div>
         )}
 
