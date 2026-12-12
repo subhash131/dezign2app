@@ -100,7 +100,7 @@ export function cleanWebSocketEdge(
   if (hasOtherEdge) return;
 
   const shouldRemoveStep = (step: PipelineStep) =>
-    (step.type === "websocket_emit" || step.type === "websocket") &&
+    step.type === "websocket_emit" &&
     (step.websocketNodeId === wsNode.id || step.databaseId === wsNode.id) &&
     (!emitterId || step.websocketResourceId === emitterId);
 

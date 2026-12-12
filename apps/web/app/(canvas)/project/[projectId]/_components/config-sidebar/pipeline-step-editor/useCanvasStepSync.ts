@@ -1,4 +1,5 @@
 import { useMemo, useEffect } from "react";
+import { getWebSocketEmitterFunctionName } from "@workspace/canvas";
 import {
   Endpoint,
   BackendNode,
@@ -403,7 +404,7 @@ export function useCanvasStepSync({
     );
   }, [targetId, serviceNodeId, allNodes, allEdges]);
 
-  // Auto-synchronize connected WebSocketNode emitters into dedicated "websocket" pipeline steps
+  // Auto-synchronize connected WebSocketNode emitters into dedicated "websocket_emit" pipeline steps
   useEffect(() => {
     if (isNested || connectedWebSockets.length === 0) return;
 
@@ -411,7 +412,7 @@ export function useCanvasStepSync({
       (cws) =>
         !allFlatSteps.some(
           (s) =>
-            s.type === "websocket" &&
+            s.type === "websocket_emit" &&
             s.websocketNodeId === cws.wsNodeId &&
             (!cws.emitterId || s.websocketResourceId === cws.emitterId),
         ),
@@ -422,30 +423,37 @@ export function useCanvasStepSync({
         const stepNum = executableSteps.length + idx + 1;
         const em = cws.emitter;
         const evName = em?.name?.trim() || undefined;
-        const rooms = em?.rooms?.filter((r) => r.trim().length > 0);
-        const exceptRooms = em?.exceptRooms?.filter((r) => r.trim().length > 0);
+        const fnName = em
+          ? getWebSocketEmitterFunctionName(em.name, "server")
+          : undefined;
         const fields = em?.payloadSchema?.fields || [];
 
         return {
           id: generateId(),
-          name: evName ? `Emit ${evName}` : `WebSocket (${cws.wsNode.data?.label || "Socket"})`,
-          type: "websocket",
+          name: evName ? `Emit ${evName}` : `WebSocket Emit (${cws.wsNode.data?.label || "Socket"})`,
+          type: "websocket_emit",
           enabled: true,
-          outputVariable: `wsResult${stepNum > 1 ? stepNum : ""}`,
+          outputVariable: `wsEmitResult${stepNum > 1 ? stepNum : ""}`,
           websocketNodeId: cws.wsNodeId,
           websocketResourceId: em?.id,
-          clientDeliveryProtocol: "WEBSOCKET",
-          clientDeliveryEventName: evName,
-          clientDeliveryRoom: rooms?.[0],
-          clientDeliverySocketIo: {
-            scope: "io",
-            action: em?.action || "emit",
-            ...(evName ? { eventName: evName, eventNames: [evName] } : {}),
-            ...(em?.namespace ? { namespace: em.namespace } : {}),
-            ...(rooms && rooms.length > 0 ? { rooms } : {}),
-            ...(exceptRooms && exceptRooms.length > 0 ? { exceptRooms } : {}),
-            ...(em?.deliveryOptions || {}),
-          },
+          functionRef: fnName
+            ? {
+                name: fnName,
+                importPath: "../lib/wsEmitters",
+                inputSchema: fields
+                  .filter((f) => Boolean(f.name?.trim()))
+                  .map((f) => ({
+                    name: f.name.trim(),
+                    type: f.type || "string",
+                    required: f.required !== false,
+                  })),
+                returnSchema: em?.ackSchema?.fields?.map((f) => ({
+                  name: f.name,
+                  type: f.type || "string",
+                  required: f.required !== false,
+                })),
+              }
+            : undefined,
           inputBindings: fields
             .filter((f) => Boolean(f.name?.trim()))
             .map((f) => ({

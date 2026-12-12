@@ -250,18 +250,6 @@ export function collectPipelineImports(
           }
         }
       }
-    } else if (s.type === "websocket" && s.enabled !== false) {
-      const sio = s.clientDeliverySocketIo;
-      const isEmitWithAck =
-        sio?.action === "emitWithAck" ||
-        (sio?.ack?.enabled && sio?.ack?.mode === "emitWithAck");
-      const fnName =
-        sio?.action === "fetchSockets"
-          ? "wsFetchSockets"
-          : isEmitWithAck
-            ? "wsEmitWithAck"
-            : "wsBroadcast";
-      addImport("../lib", fnName);
     } else if (s.type === "websocket_emit" && s.enabled !== false) {
       const fnName =
         s.functionRef?.name ||

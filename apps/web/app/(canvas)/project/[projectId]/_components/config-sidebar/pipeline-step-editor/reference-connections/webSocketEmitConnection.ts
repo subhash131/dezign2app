@@ -116,7 +116,7 @@ export function cleanupWebSocketEmitConnection({
   const flatRemaining = flattenAllPipelineSteps(remainingSteps);
   const stillReferenced = flatRemaining.some(
     (s) =>
-      (s.type === "websocket_emit" || s.type === "websocket") &&
+      s.type === "websocket_emit" &&
       s.websocketNodeId === websocketNodeId &&
       (emitterId ? s.websocketResourceId === emitterId : !s.websocketResourceId),
   );

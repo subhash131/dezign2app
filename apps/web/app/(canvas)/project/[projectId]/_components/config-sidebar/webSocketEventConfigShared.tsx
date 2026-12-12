@@ -165,7 +165,7 @@ export function buildBridgedEmitterStep(
     id: emitter.id,
     name: emitter.name || "Untitled Emitter",
     description: emitter.description,
-    type: "websocket",
+    type: "websocket_emit",
     enabled: true,
     inputBindings: [],
     outputVariable: "payload",

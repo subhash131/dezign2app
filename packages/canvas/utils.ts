@@ -1728,14 +1728,14 @@ export function hasAnySocketIoEventDeliveryFlags(
 }
 
 /**
- * Returns true if a pipeline step is a WebSocket step (either dedicated `type: "websocket"`
- * or legacy `type: "push_to_client"` with `clientDeliveryProtocol === "WEBSOCKET"`).
+ * Returns true if a pipeline step is a WebSocket step (`type: "websocket_emit"`
+ * or `type: "push_to_client"` with `clientDeliveryProtocol === "WEBSOCKET"`).
  */
 export function isWebSocketPipelineStep(step: {
   type?: string;
   clientDeliveryProtocol?: string;
 }): boolean {
-  if (step.type === "websocket") return true;
+  if (step.type === "websocket_emit") return true;
   if (step.type === "push_to_client") {
     const proto = String(step.clientDeliveryProtocol || "").toUpperCase();
     return proto === "WEBSOCKET" || proto === "WS";

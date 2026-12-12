@@ -93,8 +93,6 @@ export function getDefaultVariableName(type: StepType, stepNumber: number): stri
       return "";
     case "push_to_client":
       return `pushToClient${stepNumber}`;
-    case "websocket":
-      return `wsResult${stepNumber}`;
     case "websocket_emit":
       return `wsEmitResult${stepNumber}`;
     case "auth_verify":
@@ -746,49 +744,6 @@ export function createDefaultStepDraft({
         inputBindings: [],
       };
     }
-  } else if (type === "websocket") {
-    const wsNodes = allNodes.filter((n) => n.type === "websocket");
-    const targetWsNode =
-      wsNodes.find(
-        (n) => serviceNodeId && n.data?.hostServiceNodeId === serviceNodeId,
-      ) || wsNodes[0];
-    const firstEmitter = targetWsNode?.data?.emitters?.[0];
-    const evName = firstEmitter?.name?.trim() || undefined;
-    const rooms = firstEmitter?.rooms?.filter((r) => r.trim().length > 0);
-    const exceptRooms = firstEmitter?.exceptRooms?.filter((r) => r.trim().length > 0);
-    const fields = firstEmitter?.payloadSchema?.fields || [];
-
-    if (serviceNodeId && targetWsNode) {
-      ensureWsPackageInService({
-        serviceNodeId,
-        engine: targetWsNode.data?.engine === "ws" ? "ws" : "socket.io",
-      });
-    }
-
-    initialFields = {
-      name: evName ? `Emit ${evName}` : `WebSocket ${stepNumber}`,
-      outputVariable: defaultVar,
-      websocketNodeId: targetWsNode?.id,
-      websocketResourceId: firstEmitter?.id,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliveryEventName: evName,
-      clientDeliveryRoom: rooms?.[0],
-      clientDeliverySocketIo: {
-        scope: "io",
-        action: firstEmitter?.action || "emit",
-        ...(evName ? { eventName: evName, eventNames: [evName] } : {}),
-        ...(firstEmitter?.namespace ? { namespace: firstEmitter.namespace } : {}),
-        ...(rooms && rooms.length > 0 ? { rooms } : {}),
-        ...(exceptRooms && exceptRooms.length > 0 ? { exceptRooms } : {}),
-        ...(firstEmitter?.deliveryOptions || {}),
-      },
-      inputBindings: fields
-        .filter((f) => Boolean(f.name?.trim()))
-        .map((f) => ({
-          argName: f.name.trim(),
-          source: { kind: "req_body" as const, field: f.name.trim() },
-        })),
-    };
   } else if (type === "websocket_emit") {
     const wsNodes = allNodes.filter((n) => n.type === "websocket");
     const targetWsNode =

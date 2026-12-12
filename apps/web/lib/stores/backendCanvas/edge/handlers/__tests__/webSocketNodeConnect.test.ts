@@ -92,10 +92,10 @@ describe("handleWebSocketNodeConnect", () => {
     // Returns false so edgeSlice still persists the visual edge onto the canvas
     expect(intercepted).toBe(false);
     const updatedSteps = state.endpoints[0]?.pipelineSteps || [];
-    expect(updatedSteps.map((s) => s.type)).toEqual(["websocket", "return_response"]);
+    expect(updatedSteps.map((s) => s.type)).toEqual(["websocket_emit", "return_response"]);
     expect(updatedSteps[0]?.websocketNodeId).toBe("ws-1");
     expect(updatedSteps[0]?.websocketResourceId).toBe("em-order");
-    expect(updatedSteps[0]?.clientDeliveryEventName).toBe("order:updated");
+    expect(updatedSteps[0]?.functionRef?.name).toBeTruthy();
     expect(state.nodes.find((n) => n.id === "ws-1")?.data?.hostServiceNodeId).toBe("svc-1");
   });
 
