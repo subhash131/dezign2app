@@ -185,6 +185,7 @@ describe("WebSocketEventConfig (Emitter)", () => {
         {
           id: "em-1",
           name: "chat.message",
+          eventNames: ["chat.message"],
           action: "emit",
           rooms: ["input.roomId"],
           payloadSchema: {
@@ -232,6 +233,19 @@ describe("WebSocketEventConfig (Emitter)", () => {
     expect(mappingsHeader).toBeDefined();
     expect(previewHeader).toBeDefined();
     expect(screen.getAllByText(/Configured Input Fields/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("string | string[]").length).toBe(2);
+
+    const eventInfoBtn = screen.getByRole("button", {
+      name: "Explain event mapping types",
+    });
+    fireEvent.click(eventInfoBtn);
+    expect(screen.getByText("Event Mapping (string or string[])")).toBeDefined();
+
+    const roomInfoBtn = screen.getByRole("button", {
+      name: "Explain room mapping types",
+    });
+    fireEvent.click(roomInfoBtn);
+    expect(screen.getByText("Room Mapping (string or string[])")).toBeDefined();
   });
 
   it("supports adding Events, Rooms, applying Presets, and syncing emitter.socketIo", () => {
@@ -259,6 +273,64 @@ describe("WebSocketEventConfig (Emitter)", () => {
     expect(updatedEmitter?.deliveryOptions?.volatile).toBe(true);
     expect(updatedEmitter?.socketIo?.volatile).toBe(true);
     expect(updatedEmitter?.socketIo?.compress).toBe(false);
+  });
+
+  it("treats emitter title as heading without overwriting eventNames", () => {
+    render(
+      <WebSocketEventConfig
+        id="em-1"
+        nodeId="ws-node-1"
+        sectionId="emitter"
+      />,
+    );
+
+    const titleBtn = screen.getByTitle("Click to rename");
+    fireEvent.click(titleBtn);
+    const input = screen.getAllByDisplayValue("chat.message")[0]!;
+    fireEvent.change(input, { target: { value: "Notify Chat Room" } });
+    fireEvent.blur(input);
+
+    const updatedEmitter = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-1")?.data?.emitters?.[0];
+
+    expect(updatedEmitter?.name).toBe("Notify Chat Room");
+    expect(updatedEmitter?.eventNames).toEqual(["chat.message"]);
+  });
+
+  it("does not map emitter title to eventNames and shows an error when event name is blank", () => {
+    useBackendCanvasStore.setState({
+      nodes: [
+        {
+          ...structuredClone(wsNode),
+          data: {
+            ...structuredClone(wsNode.data),
+            emitters: [
+              {
+                id: "em-blank",
+                name: "Notify Room",
+                action: "emit",
+              },
+            ],
+          },
+        },
+      ],
+      edges: [],
+    });
+
+    render(
+      <WebSocketEventConfig
+        id="em-blank"
+        nodeId="ws-node-1"
+        sectionId="emitter"
+      />,
+    );
+
+    expect(screen.getByText("Events (0)")).toBeDefined();
+    expect(screen.getByRole("alert").textContent).toContain("Event name is required.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Event" }));
+    expect(screen.getByText("Event name cannot be blank.")).toBeDefined();
   });
 
   it("supports adding per-event client target mappings", () => {

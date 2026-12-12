@@ -144,12 +144,14 @@ export function buildBridgedEmitterStep(
   const bridgedSocketIo: SocketIoStepConfig = {
     scope,
     action: emitter.action || "emit",
-    ...(emitter.name ? { eventName: emitter.name } : {}),
     ...(emitter.eventNames !== undefined
-      ? { eventNames: emitter.eventNames }
-      : emitter.name
-        ? { eventNames: [emitter.name] }
-        : {}),
+      ? {
+          eventNames: emitter.eventNames,
+          ...(emitter.eventNames[0]?.trim()
+            ? { eventName: emitter.eventNames[0].trim() }
+            : {}),
+        }
+      : {}),
     ...(emitter.namespace ? { namespace: emitter.namespace } : {}),
     ...(emitter.rooms !== undefined ? { rooms: emitter.rooms } : {}),
     ...(emitter.exceptRooms !== undefined
@@ -161,7 +163,7 @@ export function buildBridgedEmitterStep(
 
   return {
     id: emitter.id,
-    name: emitter.name || "message",
+    name: emitter.name || "Untitled Emitter",
     description: emitter.description,
     type: "websocket",
     enabled: true,
@@ -170,7 +172,6 @@ export function buildBridgedEmitterStep(
     websocketNodeId: nodeId,
     websocketResourceId: emitter.id,
     clientDeliveryProtocol: "WEBSOCKET",
-    clientDeliveryEventName: emitter.name || undefined,
     clientDeliveryRoom: emitter.rooms?.[0],
     clientDeliverySocketIo: bridgedSocketIo,
     clientDeliveryTargetMappings: emitter.targetMappings,
@@ -241,17 +242,6 @@ export function buildEmitterPatchFromStepUpdate(
 
   if ("clientDeliverySocketIo" in patch && patch.clientDeliverySocketIo) {
     const sio = patch.clientDeliverySocketIo;
-    const nonEmptyEvents = (
-      sio.eventNames !== undefined
-        ? sio.eventNames
-        : sio.eventName
-          ? [sio.eventName]
-          : []
-    )
-      .map((e) => e.trim())
-      .filter((e) => e.length > 0);
-    const primaryName =
-      nonEmptyEvents[0] || patch.clientDeliveryEventName?.trim() || "";
 
     const deliveryOptions: SocketIoEventDeliveryOptions = {};
     if (sio.exceptRooms !== undefined) {
@@ -267,7 +257,6 @@ export function buildEmitterPatchFromStepUpdate(
     if (sio.ack !== undefined) deliveryOptions.ack = sio.ack;
 
     nextPatch.socketIo = sio;
-    nextPatch.name = primaryName;
     nextPatch.eventNames = sio.eventNames;
     nextPatch.action = sio.action;
     nextPatch.namespace = sio.namespace;
@@ -283,17 +272,18 @@ export function buildEmitterPatchFromStepUpdate(
 export function formatEmitterSignature(
   action: string,
   eventNames: string[],
-  fallbackName: string | undefined,
+  _fallbackName: string | undefined,
   fields: ConfiguredInputField[],
 ): string {
   const nonEmptyEventNames = eventNames
     .map((ev) => ev.trim())
     .filter((ev) => ev.length > 0);
-  const primaryEventName = nonEmptyEventNames[0] || fallbackName || "message";
   const emitterEventExpr =
     nonEmptyEventNames.length > 1
       ? JSON.stringify(nonEmptyEventNames)
-      : JSON.stringify(primaryEventName);
+      : nonEmptyEventNames.length === 1
+        ? JSON.stringify(nonEmptyEventNames[0])
+        : '""';
   const argsPart =
     fields.length > 0
       ? `, { ${fields
@@ -319,15 +309,19 @@ export function hasAckEnabled(sio: SocketIoStepConfig, action: string): boolean 
 interface EditableEventTitleProps {
   displayName: string;
   initialValue: string;
+  formatAsEventName?: boolean;
   onCommit: (formattedName: string) => void;
 }
 
 export const EditableEventTitle: React.FC<EditableEventTitleProps> = ({
   displayName,
   initialValue,
+  formatAsEventName = true,
   onCommit,
 }) => {
   const [editingValue, setEditingValue] = useState<string | null>(null);
+  const normalizeTitle = (val: string) =>
+    formatAsEventName ? formatWebSocketEventName(val) : val.trim();
 
   if (editingValue !== null) {
     return (
@@ -338,7 +332,7 @@ export const EditableEventTitle: React.FC<EditableEventTitleProps> = ({
         className="h-7 text-sm font-mono w-48"
         onChange={(e) => setEditingValue(e.target.value)}
         onBlur={() => {
-          const trimmed = formatWebSocketEventName(editingValue);
+          const trimmed = normalizeTitle(editingValue);
           if (trimmed) {
             onCommit(trimmed);
           }
@@ -346,7 +340,7 @@ export const EditableEventTitle: React.FC<EditableEventTitleProps> = ({
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
-            const trimmed = formatWebSocketEventName(e.currentTarget.value);
+            const trimmed = normalizeTitle(e.currentTarget.value);
             if (trimmed) {
               onCommit(trimmed);
             }

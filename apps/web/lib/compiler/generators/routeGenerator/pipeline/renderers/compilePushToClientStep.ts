@@ -16,7 +16,11 @@ import { PipelineRenderContext } from "../types";
 import { resolveBinding } from "../sourceResolver";
 import { compileTemplateString, resolveTemplateToken } from "../../jsonInterpolation";
 
-function isKnownAccessor(raw: string, ctx: PipelineRenderContext): boolean {
+function isKnownAccessor(
+  raw: string,
+  ctx: PipelineRenderContext,
+  inputBindings?: PipelineStepInputBinding[],
+): boolean {
   const trimmed = raw.trim();
   if (
     trimmed === "body" ||
@@ -33,6 +37,14 @@ function isKnownAccessor(raw: string, ctx: PipelineRenderContext): boolean {
     trimmed === "process.env" ||
     trimmed.startsWith("env.") ||
     trimmed.startsWith("process.env.")
+  ) {
+    return true;
+  }
+  if (
+    inputBindings &&
+    inputBindings.length > 0 &&
+    (trimmed === "input" || /^input\.[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(trimmed)) &&
+    resolveInputBindingToken(trimmed, ctx, inputBindings) !== null
   ) {
     return true;
   }
@@ -242,8 +254,8 @@ export function renderPushToClientStep(
     const hasBulkRooms = Boolean(sio?.roomsSource?.trim());
     const hasBulkExceptRooms = Boolean(sio?.exceptRoomsSource?.trim());
     const hasAccessorRoom = Boolean(
-      sio?.rooms?.some((r) => r.trim().length > 0 && isKnownAccessor(r, ctx)) ||
-      sio?.exceptRooms?.some((r) => r.trim().length > 0 && isKnownAccessor(r, ctx)),
+      sio?.rooms?.some((r) => r.trim().length > 0 && isKnownAccessor(r, ctx, inputBindings)) ||
+      sio?.exceptRooms?.some((r) => r.trim().length > 0 && isKnownAccessor(r, ctx, inputBindings)),
     );
     const hasAdvancedSio = Boolean(
       sio &&
@@ -290,17 +302,19 @@ export function renderPushToClientStep(
 
       const formatRoomItem = (r: string) => {
         const expr = resolveStr(r);
-        return isKnownAccessor(r, ctx)
+        return isKnownAccessor(r, ctx, inputBindings)
           ? `...(Array.isArray(${expr}) ? ${expr} : ${expr} != null ? [String(${expr})] : [])`
           : expr;
       };
 
       const emitCall = (callPayloadExpr: string, roomOverride?: string): string => {
         const callRoomExpr = roomOverride
-          ? isKnownAccessor(roomOverride, ctx)
+          ? isKnownAccessor(roomOverride, ctx, inputBindings)
             ? undefined
             : resolveStr(roomOverride)
-          : roomExpr;
+          : primaryRoom && isKnownAccessor(primaryRoom, ctx, inputBindings)
+            ? undefined
+            : roomExpr;
         const callDeliveryOpts = resolveSocketIoEventDeliveryOptions(sio, evKey, roomOverride);
         const effectiveAction = resolveSocketIoEventAction(sio, callDeliveryOpts);
         if (hasAdvancedSio && sio) {
@@ -332,13 +346,17 @@ export function renderPushToClientStep(
           if (sio.roomMethod) optsEntries.push(`roomMethod: ${JSON.stringify(sio.roomMethod)}`);
           if (hasBulkRooms && sio.roomsSource) {
             const roomsArrExpr = resolveStr(sio.roomsSource);
-            optsEntries.push(`rooms: Array.isArray(${roomsArrExpr}) ? ${roomsArrExpr} : []`);
+            optsEntries.push(
+              `rooms: Array.isArray(${roomsArrExpr}) ? ${roomsArrExpr} : ${roomsArrExpr} != null ? [String(${roomsArrExpr})] : []`,
+            );
           } else if (resolvedRooms.length > 0) {
             optsEntries.push(`rooms: [${resolvedRooms.join(", ")}]`);
           }
           if (hasEffectiveBulkExcept && effectiveExceptSource) {
             const exceptArrExpr = resolveStr(effectiveExceptSource);
-            optsEntries.push(`exceptRooms: Array.isArray(${exceptArrExpr}) ? ${exceptArrExpr} : []`);
+            optsEntries.push(
+              `exceptRooms: Array.isArray(${exceptArrExpr}) ? ${exceptArrExpr} : ${exceptArrExpr} != null ? [String(${exceptArrExpr})] : []`,
+            );
           } else if (resolvedExceptRooms.length > 0) {
             optsEntries.push(`exceptRooms: [${resolvedExceptRooms.join(", ")}]`);
           }
@@ -373,11 +391,11 @@ export function renderPushToClientStep(
       return [emitCall(evPayloadExpr)];
     };
 
-    const hasAccessorEvent = nonEmptyEvents.some((ev) => isKnownAccessor(ev, ctx));
+    const hasAccessorEvent = nonEmptyEvents.some((ev) => isKnownAccessor(ev, ctx, inputBindings));
     if (hasBulkEvents && sio?.eventNamesSource) {
       const eventsArrExpr = resolveStr(sio.eventNamesSource);
       rawLines.push(`const _wsEvents = ${eventsArrExpr};`);
-      rawLines.push(`for (const _wsEv of (Array.isArray(_wsEvents) ? _wsEvents : [])) {`);
+      rawLines.push(`for (const _wsEv of (Array.isArray(_wsEvents) ? _wsEvents : _wsEvents != null ? [String(_wsEvents)] : [])) {`);
       for (const line of emitForEvent("String(_wsEv)", sio.eventNamesSource.trim())) {
         rawLines.push(`  ${line}`);
       }
@@ -385,7 +403,7 @@ export function renderPushToClientStep(
     } else if (hasAccessorEvent) {
       nonEmptyEvents.forEach((ev, idx) => {
         const expr = resolveStr(ev);
-        if (isKnownAccessor(ev, ctx)) {
+        if (isKnownAccessor(ev, ctx, inputBindings)) {
           const varName = nonEmptyEvents.length > 1 ? `_wsEvents_${idx}` : "_wsEvents";
           rawLines.push(`const ${varName} = ${expr};`);
           rawLines.push(`for (const _wsEv of (Array.isArray(${varName}) ? ${varName} : ${varName} != null ? [String(${varName})] : [])) {`);

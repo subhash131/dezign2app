@@ -36,6 +36,7 @@ import { LocalInput } from "../../../backend-nodes/graph-nodes/common/LocalInput
 import { stepSourceToAccessor } from "../langgraph-invoke/utils";
 import { ensureLayoutNodeForTarget, resolvePageRefTargets } from "../reference-connections/pageRefLayoutUtils";
 import { StepCombobox } from "../StepCombobox";
+import { parseInlineEventInput } from "../pushToClientUtils";
 import { buildTargetClientComboboxOptions } from "./targetComboboxOptions";
 import { ProtocolBindingRow, accessorOrInlineToStepSource } from "./ProtocolBindingField";
 import {
@@ -452,6 +453,51 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
 
   const handleUpdateEventAt = (idx: number, updated: StepBinding) => {
     const prevVal = eventsList[idx] ?? "";
+    if (updated.source.kind === "inline") {
+      const parsed = parseInlineEventInput(String(updated.source.value ?? ""));
+      if (parsed.values.length > 1) {
+        const nextEvents = [
+          ...eventsList.slice(0, idx),
+          ...parsed.values,
+          ...eventsList.slice(idx + 1),
+        ];
+        updateSocketIo({
+          eventNamesSource: undefined,
+          eventNames: nextEvents,
+        });
+        return;
+      }
+      const nextVal = parsed.values[0] ?? "";
+      const nextEvents = eventsList.map((ev, i) => (i === idx ? nextVal : ev));
+      const nextMappings = renameRowMapping("event", prevVal, nextVal);
+      const nextEventPayloads = renameRowMapEntry(
+        config.eventPayloads,
+        prevVal,
+        nextVal,
+        idx,
+        nextEvents,
+      );
+      const nextEventDeliveryOptions = renameRowMapEntry(
+        config.eventDeliveryOptions,
+        prevVal,
+        nextVal,
+        idx,
+        nextEvents,
+      );
+      updateSocketIo(
+        {
+          eventNamesSource: undefined,
+          eventNames: nextEvents,
+          ...(config.eventPayloads !== undefined ? { eventPayloads: nextEventPayloads } : {}),
+          ...(config.eventDeliveryOptions !== undefined
+            ? { eventDeliveryOptions: nextEventDeliveryOptions }
+            : {}),
+        },
+        nextMappings,
+      );
+      return;
+    }
+
     const nextVal = bindingToValue(updated);
     const nextEvents = eventsList.map((ev, i) => (i === idx ? nextVal : ev));
     const nextMappings = renameRowMapping("event", prevVal, nextVal);
@@ -810,9 +856,43 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
       {actionMeta.needsEventName && (
         <div className="flex flex-col gap-2 p-2.5 rounded-lg bg-background/50 border border-border/40 nodrag">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-              Events ({eventsList.length})
-            </span>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+                Events ({eventsList.length})
+              </span>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Explain event mapping types"
+                    title="Supports both string and string[]"
+                    className="inline-flex items-center justify-center rounded-full text-muted-foreground/70 hover:text-foreground transition-colors cursor-pointer nodrag"
+                  >
+                    <Info className="w-3 h-3" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent side="right" align="start" className="w-72 p-3 gap-2 text-xs">
+                  <div className="font-semibold text-foreground text-[11px]">
+                    Event Mapping (string or string[])
+                  </div>
+                  <p className="text-muted-foreground leading-relaxed">
+                    You can bind either a single{" "}
+                    <code className="font-mono text-foreground">string</code>{" "}
+                    (e.g. <code className="font-mono text-foreground">input.event_name</code>{" "}
+                    or <code className="font-mono text-foreground">&quot;chat.message&quot;</code>)
+                    or an array{" "}
+                    <code className="font-mono text-foreground">string[]</code>{" "}
+                    (e.g. <code className="font-mono text-foreground">input.events</code>{" "}
+                    or <code className="font-mono text-foreground">body.events</code>).
+                  </p>
+                  <p className="text-muted-foreground leading-relaxed">
+                    Both are normalized automatically at runtime, and template strings like{" "}
+                    <code className="font-mono text-foreground">{"order.${input.status}"}</code>{" "}
+                    are also supported.
+                  </p>
+                </PopoverContent>
+              </Popover>
+            </div>
             <Button
               type="button"
               variant="outline"
@@ -827,19 +907,31 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
           </div>
 
           {eventsList.length === 0 ? (
-            <span className="text-[9.5px] text-muted-foreground/70 italic">
-              0 events configured (defaults to &quot;message&quot;). Click <strong>+ Event</strong> to add one or more events.
-            </span>
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[10px] text-destructive"
+            >
+              Event name is required. Click <strong>+ Event</strong> to add one or more events.
+            </div>
           ) : (
             <div className="flex flex-col gap-2">
-              {eventsList.map((ev, idx) => (
+              {eventsList.map((ev, idx) => {
+                const isBlankEvent = ev.trim().length === 0;
+                const arrayValidationError = ev.trim().startsWith("[")
+                  ? parseInlineEventInput(ev).error
+                  : undefined;
+                const hasEventError = isBlankEvent || Boolean(arrayValidationError);
+                return (
                 <div
                   key={`event-row-${idx}`}
-                  className="flex flex-col gap-2 rounded-lg border border-border/50 bg-background/70 p-2"
+                  className={cn(
+                    "flex flex-col gap-2 rounded-lg border bg-background/70 p-2",
+                    hasEventError ? "border-destructive/60" : "border-border/50",
+                  )}
                 >
                   <ProtocolBindingRow
                     tag={eventsList.length > 1 ? `event #${idx + 1}` : "event"}
-                    valueTypeLabel="string[]"
+                    valueTypeLabel="string | string[]"
                     binding={{
                       argName: `event_${idx}`,
                       source: accessorOrInlineToStepSource(ev, availableSources),
@@ -853,6 +945,16 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                     onChange={(updated) => handleUpdateEventAt(idx, updated)}
                     onReset={() => handleRemoveEventAt(idx)}
                   />
+                  {isBlankEvent && (
+                    <span role="alert" className="text-[10px] text-destructive font-medium px-1">
+                      Event name cannot be blank.
+                    </span>
+                  )}
+                  {arrayValidationError && (
+                    <span role="alert" className="text-[10px] text-destructive font-medium px-1">
+                      {arrayValidationError}
+                    </span>
+                  )}
                   <SocketIoEventPayloadEditor
                     bindings={getRowPayloadBindings("eventPayloads", ev, idx)}
                     availableSources={availableSources}
@@ -885,7 +987,8 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                     />
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
           <span className="text-[9px] text-muted-foreground/70">
@@ -932,13 +1035,47 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
         <div className="flex flex-col gap-2">
           <div className="flex flex-col gap-2 p-2.5 rounded-lg bg-background/50 border border-border/40 nodrag">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-                  {actionMeta.value === "join" || actionMeta.value === "socketsJoin"
-                    ? `Rooms to Join (${roomsList.length})`
-                    : actionMeta.value === "leave" || actionMeta.value === "socketsLeave"
-                      ? `Rooms to Leave (${roomsList.length})`
-                      : `Target Rooms (${roomsList.length})`}
-                </span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+                    {actionMeta.value === "join" || actionMeta.value === "socketsJoin"
+                      ? `Rooms to Join (${roomsList.length})`
+                      : actionMeta.value === "leave" || actionMeta.value === "socketsLeave"
+                        ? `Rooms to Leave (${roomsList.length})`
+                        : `Target Rooms (${roomsList.length})`}
+                  </span>
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label="Explain room mapping types"
+                        title="Supports both string and string[]"
+                        className="inline-flex items-center justify-center rounded-full text-muted-foreground/70 hover:text-foreground transition-colors cursor-pointer nodrag"
+                      >
+                        <Info className="w-3 h-3" />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent side="right" align="start" className="w-72 p-3 gap-2 text-xs">
+                      <div className="font-semibold text-foreground text-[11px]">
+                        Room Mapping (string or string[])
+                      </div>
+                      <p className="text-muted-foreground leading-relaxed">
+                        You can bind either a single{" "}
+                        <code className="font-mono text-foreground">string</code>{" "}
+                        (e.g. <code className="font-mono text-foreground">input.room_id</code>{" "}
+                        or <code className="font-mono text-foreground">&quot;lobby&quot;</code>)
+                        or an array{" "}
+                        <code className="font-mono text-foreground">string[]</code>{" "}
+                        (e.g. <code className="font-mono text-foreground">input.roomIds</code>{" "}
+                        or <code className="font-mono text-foreground">body.rooms</code>).
+                      </p>
+                      <p className="text-muted-foreground leading-relaxed">
+                        Both are normalized automatically at runtime, and template strings like{" "}
+                        <code className="font-mono text-foreground">{"room:${input.room_id}"}</code>{" "}
+                        are also supported.
+                      </p>
+                    </PopoverContent>
+                  </Popover>
+                </div>
                 <Button
                   type="button"
                   variant="outline"
@@ -991,7 +1128,7 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                     >
                       <ProtocolBindingRow
                         tag={roomsList.length > 1 ? `room #${idx + 1}` : "room"}
-                        valueTypeLabel="string[]"
+                        valueTypeLabel="string | string[]"
                         binding={{
                           argName: `room_${idx}`,
                           source: accessorOrInlineToStepSource(rm, availableSources),

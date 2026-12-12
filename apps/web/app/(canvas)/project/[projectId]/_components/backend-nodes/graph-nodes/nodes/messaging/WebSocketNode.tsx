@@ -256,7 +256,11 @@ export const WebSocketNode = React.memo(
       itemId: string,
       rawName: string,
     ) => {
-      const trimmed = formatWebSocketEventName(rawName);
+      const isEmitterSection =
+        desc.sectionId === "emitter" || desc.sectionId === "clientEmitter";
+      const trimmed = isEmitterSection
+        ? rawName.trim()
+        : formatWebSocketEventName(rawName);
       const list = getItemsForKey(desc.dataKey);
       const target = list.find((item) => item.id === itemId);
       if (!target) {

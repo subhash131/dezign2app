@@ -385,9 +385,7 @@ export const WebSocketServerEventConfig: React.FC<
       ? currentSio.eventNames
       : currentSio.eventName
         ? [currentSio.eventName]
-        : em.name
-          ? [em.name]
-          : [];
+        : [];
 
   const patchEmitter = (patch: Partial<WebSocketEmitterItem>) => {
     updateData({
@@ -427,23 +425,13 @@ export const WebSocketServerEventConfig: React.FC<
             <div className="min-w-0">
               <h2 className="text-base font-semibold flex items-center gap-2">
                 <EditableEventTitle
-                  displayName={primaryEventName}
-                  initialValue={em.name || primaryEventName || ""}
+                  displayName={em.name || "Untitled Emitter"}
+                  initialValue={em.name || ""}
+                  formatAsEventName={false}
                   onCommit={(trimmed) => {
-                    const nextEvents = [trimmed, ...nonEmptyEventNames.slice(1)];
-                    patchEmitter({
-                      name: trimmed,
-                      eventNames: nextEvents,
-                      ...(em.socketIo
-                        ? {
-                            socketIo: {
-                              ...em.socketIo,
-                              eventName: trimmed,
-                              eventNames: nextEvents,
-                            },
-                          }
-                        : {}),
-                    });
+                    if (trimmed !== em.name) {
+                      patchEmitter({ name: trimmed });
+                    }
                   }}
                 />
                 <Badge variant="outline" className="text-[10px] font-mono">

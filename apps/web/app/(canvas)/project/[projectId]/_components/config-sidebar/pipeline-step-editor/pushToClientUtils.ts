@@ -4,6 +4,7 @@ import {
   WebRtcCapabilities,
   WebRtcMediaMode,
   computeMediaMode,
+  formatWebSocketEventName,
   resolveWebRtcCapabilitiesFromStep,
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -23,6 +24,66 @@ export function sanitizeEventName(raw: string): string {
     .replace(/[^a-z0-9.-]/g, "")
     .replace(/\.+/g, ".")
     .replace(/^\.|\.$/g, "");
+}
+
+/**
+ * Formats a single inline WebSocket event name token into dot-notation
+ * while preserving `${...}` template interpolations.
+ */
+export function formatInlineEventToken(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.includes("${")) {
+    return trimmed
+      .replace(/\$\{[^}]+\}|(\s+)/g, (m, ws) => (ws ? "." : m))
+      .replace(/\.{2,}/g, ".")
+      .replace(/^\.+|\.+$/g, "");
+  }
+  return formatWebSocketEventName(trimmed);
+}
+
+/**
+ * Parses and normalizes an inline event input (either a single event name
+ * or a JSON string array like `["event.name1", "event.name2"]`).
+ */
+export function parseInlineEventInput(raw: string): {
+  values: string[];
+  error?: string;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) return { values: [""] };
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (
+        !Array.isArray(parsed) ||
+        parsed.some((item) => typeof item !== "string")
+      ) {
+        return {
+          values: [trimmed],
+          error:
+            'Invalid event array. Use a valid JSON string array like ["event.name1", "event.name2"].',
+        };
+      }
+      const formatted = parsed
+        .map((item) => formatInlineEventToken(item))
+        .filter((item) => item.length > 0);
+      if (formatted.length === 0) {
+        return {
+          values: [""],
+          error: "Event array cannot be empty.",
+        };
+      }
+      return { values: formatted };
+    } catch {
+      return {
+        values: [trimmed],
+        error:
+          'Invalid event array. Use a valid JSON string array like ["event.name1", "event.name2"].',
+      };
+    }
+  }
+  return { values: [formatInlineEventToken(trimmed)] };
 }
 
 /**

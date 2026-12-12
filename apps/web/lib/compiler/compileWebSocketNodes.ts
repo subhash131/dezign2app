@@ -222,21 +222,51 @@ function generateServerPackageFiles(
     const payloadTypeName = `${toPascal(fnName)}Payload`;
     const fields = em.payloadSchema?.fields || [];
     const iface = generatePayloadInterface(payloadTypeName, fields);
-    const defaultRoom = em.rooms?.[0];
+    const configuredRoomsRaw = (
+      em.rooms && em.rooms.length > 0 ? em.rooms : em.socketIo?.rooms || []
+    )
+      .map((r) => r.trim())
+      .filter((r) => r.length > 0);
     const ns =
       em.namespace || wsNode.data?.serverConfig?.namespaces?.[0] || "/";
 
+    const roomItemExprs = configuredRoomsRaw.map((r) => {
+      if (r === "input") {
+        return `...(Array.isArray(payload) ? payload.map(String) : payload != null ? [String(payload)] : [])`;
+      }
+      const inputMatch = /^input\.([a-zA-Z_$][a-zA-Z0-9_$]*)$/.exec(r);
+      if (inputMatch?.[1]) {
+        const key = JSON.stringify(inputMatch[1]);
+        return `...((v => Array.isArray(v) ? v.map(String) : v != null && String(v) !== "" ? [String(v)] : [])((payload as Record<string, unknown>)[${key}]))`;
+      }
+      if (/\$\{input\.([a-zA-Z_$][a-zA-Z0-9_$]*)\}/.test(r)) {
+        const tpl = r
+          .replace(/\\/g, "\\\\")
+          .replace(/`/g, "\\`")
+          .replace(/\$\{input\.([a-zA-Z_$][a-zA-Z0-9_$]*)\}/g, (_m, f) => `\${(payload as Record<string, unknown>)[${JSON.stringify(f)}] ?? ""}`);
+        return `\`${tpl}\``;
+      }
+      return JSON.stringify(r);
+    });
+
+    const configuredRoomsLine =
+      roomItemExprs.length > 0
+        ? `  const configuredRooms: string[] = [${roomItemExprs.join(", ")}].filter((r) => r.length > 0);`
+        : `  const configuredRooms: string[] = [];`;
+    const optionRoomsLine = `  const optionRooms: string[] = Array.isArray(options?.room) ? options.room.map(String).filter((r) => r.length > 0) : options?.room ? [String(options.room)] : [];`;
+    const targetRoomsLine = `  const targetRooms = optionRooms.length > 0 ? optionRooms : configuredRooms;`;
+
     const broadcastCall = isSocketIo
-      ? `wsBroadcast(${JSON.stringify(eventName)}, payload as Record<string, JsonValue | undefined>, options?.room ?? ${defaultRoom ? JSON.stringify(defaultRoom) : "undefined"}, { namespace: options?.namespace ?? ${JSON.stringify(ns)}, rooms: options?.room ? [options.room] : undefined });`
-      : `wsBroadcast(${JSON.stringify(eventName)}, payload as Record<string, JsonValue | undefined>, options?.room ?? ${defaultRoom ? JSON.stringify(defaultRoom) : "undefined"});`;
+      ? `${configuredRoomsLine}\n${optionRoomsLine}\n${targetRoomsLine}\n  wsBroadcast(${JSON.stringify(eventName)}, payload as Record<string, JsonValue | undefined>, targetRooms[0], { namespace: options?.namespace ?? ${JSON.stringify(ns)}, ...(targetRooms.length > 0 ? { rooms: targetRooms } : {}) });`
+      : `${configuredRoomsLine}\n${optionRoomsLine}\n${targetRoomsLine}\n  wsBroadcast(${JSON.stringify(eventName)}, payload as Record<string, JsonValue | undefined>, targetRooms[0]);`;
 
     emitterBlocks.push(`${iface}
 
 export async function ${fnName}(
   payload: ${payloadTypeName} = {} as ${payloadTypeName},
-  options?: { room?: string; namespace?: string },
+  options?: { room?: string | string[]; namespace?: string },
 ): Promise<{ emitted: true; event: string }> {
-  ${broadcastCall}
+${broadcastCall}
   return { emitted: true, event: ${JSON.stringify(eventName)} };
 }`);
   }
