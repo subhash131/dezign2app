@@ -1,7 +1,11 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { WebSocketEventConfig } from "../WebSocketEventConfig";
+import {
+  WebSocketClientEventConfig,
+  WebSocketEventConfig,
+  WebSocketServerEventConfig,
+} from "../WebSocketEventConfig";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { BackendNode } from "@/types/canvas";
 
@@ -21,27 +25,50 @@ vi.mock("@workspace/ui/components/combobox", () => ({
   Combobox: ({
     children,
     value,
+    items,
     onValueChange,
   }: {
     children?: React.ReactNode;
-    value?: string;
-    onValueChange?: (val: string | null) => void;
-  }) => (
-    <div data-testid="combobox" data-value={value}>
-      <input
-        aria-label="mock-combobox-input"
-        value={value || ""}
-        onChange={(e) => onValueChange?.(e.target.value)}
-      />
-      {children}
-    </div>
-  ),
+    value?: string | { value: string; label: string } | null;
+    items?: Array<{ value: string; label: string }>;
+    onValueChange?: (val: unknown) => void;
+  }) => {
+    const strVal =
+      value && typeof value === "object" && "value" in value
+        ? value.value
+        : (value ?? "");
+    return (
+      <div data-testid="combobox" data-value={strVal}>
+        <input
+          aria-label="mock-combobox-input"
+          value={strVal}
+          onChange={(e) => {
+            const next = e.target.value;
+            if (Array.isArray(items)) {
+              const found = items.find((it) => it.value === next);
+              onValueChange?.(found || { value: next, label: next });
+            } else {
+              onValueChange?.(next);
+            }
+          }}
+        />
+        {Array.isArray(items) && (
+          <div data-testid="mock-combobox-items">
+            {items.map((it) => (
+              <span key={it.value}>{it.label}</span>
+            ))}
+          </div>
+        )}
+        {children}
+      </div>
+    );
+  },
   ComboboxInput: () => null,
   ComboboxContent: ({ children }: { children?: React.ReactNode }) => (
     <div>{children}</div>
   ),
-  ComboboxList: ({ children }: { children?: React.ReactNode }) => (
-    <div>{children}</div>
+  ComboboxList: ({ children }: { children?: React.ReactNode | ((item: unknown) => React.ReactNode) }) => (
+    <div>{typeof children === "function" ? null : children}</div>
   ),
   ComboboxItem: ({
     children,
@@ -49,7 +76,7 @@ vi.mock("@workspace/ui/components/combobox", () => ({
   }: {
     children?: React.ReactNode;
     value?: string;
-  }) => <div data-value={value}>{children}</div>,
+  }) => <div data-value={String(value)}>{children}</div>,
   ComboboxEmpty: ({ children }: { children?: React.ReactNode }) => (
     <div>{children}</div>
   ),
@@ -89,9 +116,13 @@ vi.mock("@workspace/ui/components/select", () => ({
       >
         <option value="io">io</option>
         <option value="socket">socket</option>
+        <option value="client">client</option>
+        <option value="connect">connect</option>
+        <option value="close">close</option>
         <option value="emit">emit</option>
         <option value="emitWithAck">emitWithAck</option>
         <option value="broadcast">broadcast</option>
+        <option value="join">join</option>
         <option value="__custom__">__custom__</option>
         <option value="client-em-join">client-em-join</option>
       </select>
@@ -107,6 +138,12 @@ vi.mock("@workspace/ui/components/select", () => ({
   SelectContent: ({ children }: { children?: React.ReactNode }) => (
     <div>{children}</div>
   ),
+  SelectGroup: ({ children }: { children?: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
+  SelectLabel: ({ children }: { children?: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
   SelectItem: ({
     children,
     value,
@@ -120,12 +157,15 @@ vi.mock("@workspace/ui/components/switch", () => ({
   Switch: ({
     checked,
     onCheckedChange,
+    "aria-label": ariaLabel,
   }: {
     checked?: boolean;
     onCheckedChange?: (c: boolean) => void;
+    "aria-label"?: string;
   }) => (
     <input
       type="checkbox"
+      aria-label={ariaLabel}
       checked={Boolean(checked)}
       onChange={(e) => onCheckedChange?.(e.target.checked)}
     />
@@ -238,6 +278,24 @@ describe("WebSocketEventConfig (Emitter)", () => {
     expect(updatedEmitter?.targetMappings).toHaveLength(1);
     expect(updatedEmitter?.targetMappings?.[0]?.eventName).toBe("chat.message");
   });
+
+  it("exposes Server Function Registry grouped by purpose for server emitter", () => {
+    render(
+      <WebSocketEventConfig
+        id="em-1"
+        nodeId="ws-node-1"
+        sectionId="emitter"
+      />,
+    );
+
+    expect(screen.getByText("Server Function")).toBeDefined();
+    expect(screen.getByText("Connection Management")).toBeDefined();
+    expect(screen.getByText("Event Communication")).toBeDefined();
+    expect(screen.getByText("Room Management")).toBeDefined();
+    expect(screen.getByText("Broadcasting")).toBeDefined();
+    expect(screen.getByText("socket.join(room)")).toBeDefined();
+    expect(screen.getByText("socket.broadcast.emit()")).toBeDefined();
+  });
 });
 
 describe("WebSocketEventConfig (Consumer)", () => {
@@ -249,6 +307,9 @@ describe("WebSocketEventConfig (Consumer)", () => {
     data: {
       label: "RoomHub",
       engine: "socket.io",
+      serverConfig: {
+        namespaces: ["/chat", "/admin"],
+      },
       emitters: [],
       clientEmitters: [
         {
@@ -304,8 +365,199 @@ describe("WebSocketEventConfig (Consumer)", () => {
 
     expect(updatedListener?.sourceEmitterId).toBe("client-em-join");
     expect(updatedListener?.name).toBe("room.join");
+    expect(updatedListener?.defaultRoomsEnabled).toBe(true);
     expect(updatedListener?.rooms).toEqual(["room_id"]);
     expect(updatedListener?.payloadSchema?.fields?.[0]?.name).toBe("room_id");
     expect(updatedListener?.pipelineSteps).toBeUndefined();
+  });
+
+  it("toggles Default Rooms on/off and supports adding dynamic room mappings", () => {
+    render(
+      <WebSocketEventConfig
+        id="wsl-1"
+        nodeId="ws-node-2"
+        sectionId="listener"
+      />,
+    );
+
+    const payloadHeader = screen.getByText("Expected Payload Schema (0)");
+    const roomsLabel = screen.getByText("Default Rooms", { selector: "label" });
+    expect(
+      payloadHeader.compareDocumentPosition(roomsLabel) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const toggle = screen.getByLabelText("Enable Default Rooms") as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(screen.queryByRole("button", { name: "Room" })).toBeNull();
+
+    // Enable Default Rooms
+    fireEvent.click(toggle);
+    expect(
+      useBackendCanvasStore
+        .getState()
+        .nodes.find((n) => n.id === "ws-node-2")?.data?.listeners?.[0]
+        ?.defaultRoomsEnabled,
+    ).toBe(true);
+
+    // Add a room mapping row
+    fireEvent.click(screen.getByRole("button", { name: "Room" }));
+    expect(
+      useBackendCanvasStore
+        .getState()
+        .nodes.find((n) => n.id === "ws-node-2")?.data?.listeners?.[0]?.rooms,
+    ).toEqual([""]);
+
+    // Disable Default Rooms clears rooms
+    fireEvent.click(screen.getByLabelText("Enable Default Rooms"));
+    const afterDisable = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-2")?.data?.listeners?.[0];
+    expect(afterDisable?.defaultRoomsEnabled).toBe(false);
+    expect(afterDisable?.rooms).toBeUndefined();
+  });
+
+  it("populates Namespace combobox from serverConfig.namespaces and updates listener.namespace", () => {
+    render(
+      <WebSocketEventConfig
+        id="wsl-1"
+        nodeId="ws-node-2"
+        sectionId="listener"
+      />,
+    );
+
+    expect(screen.getByText("/chat")).toBeDefined();
+    expect(screen.getByText("/admin")).toBeDefined();
+
+    const comboboxInputs = screen.getAllByLabelText("mock-combobox-input");
+    fireEvent.change(comboboxInputs[0]!, { target: { value: "/chat" } });
+
+    const updatedListener = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-2")?.data?.listeners?.[0];
+    expect(updatedListener?.namespace).toBe("/chat");
+
+    fireEvent.change(comboboxInputs[0]!, { target: { value: "/" } });
+    const resetListener = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-2")?.data?.listeners?.[0];
+    expect(resetListener?.namespace).toBeUndefined();
+  });
+
+  it("exposes only Client Function Registry options for clientEmitter and hides server-only room functions", () => {
+    render(
+      <WebSocketEventConfig
+        id="client-em-join"
+        nodeId="ws-node-2"
+        sectionId="clientEmitter"
+      />,
+    );
+
+    expect(screen.getByText("Client Function")).toBeDefined();
+    expect(screen.getByText("Connection Management")).toBeDefined();
+    expect(screen.getByText("Event Communication")).toBeDefined();
+    expect(screen.getByText("socket.connect()")).toBeDefined();
+    expect(screen.getByText("socket.close()")).toBeDefined();
+    expect(screen.getByText("socket.emit(event, data)")).toBeDefined();
+
+    // Server-only categories & functions must not appear on clientEmitter
+    expect(screen.queryByText("Room Management")).toBeNull();
+    expect(screen.queryByText("Broadcasting")).toBeNull();
+    expect(screen.queryByText("socket.join(room)")).toBeNull();
+    expect(screen.queryByText("socket.broadcast.emit()")).toBeNull();
+    expect(screen.queryByText("io.fetchSockets()")).toBeNull();
+  });
+});
+
+describe("Dedicated WebSocketServerEventConfig & WebSocketClientEventConfig", () => {
+  const wsNode: BackendNode = {
+    id: "ws-node-dedicated",
+    type: "websocket",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
+    data: {
+      label: "SplitHub",
+      engine: "socket.io",
+      emitters: [
+        {
+          id: "srv-em-1",
+          name: "server.notify",
+          action: "emit",
+        },
+      ],
+      listeners: [
+        {
+          id: "srv-ls-1",
+          name: "client.ping",
+          listenerMode: "on",
+        },
+      ],
+      clientEmitters: [
+        {
+          id: "cli-em-1",
+          name: "client.ping",
+          action: "emit",
+        },
+      ],
+      clientListeners: [
+        {
+          id: "cli-ls-1",
+          name: "server.notify",
+          listenerMode: "on",
+        },
+      ],
+    },
+  };
+
+  beforeEach(() => {
+    useBackendCanvasStore.setState({
+      nodes: [structuredClone(wsNode)],
+      edges: [],
+    });
+  });
+
+  it("renders WebSocketServerEventConfig directly for server emitter and server consumer", () => {
+    const { rerender } = render(
+      <WebSocketServerEventConfig
+        id="srv-em-1"
+        nodeId="ws-node-dedicated"
+        sectionId="emitter"
+      />,
+    );
+    expect(screen.getByText("SERVER EMITTER")).toBeDefined();
+    expect(screen.getByText("Server Function")).toBeDefined();
+
+    rerender(
+      <WebSocketServerEventConfig
+        id="srv-ls-1"
+        nodeId="ws-node-dedicated"
+        sectionId="listener"
+      />,
+    );
+    expect(screen.getByText("SERVER CONSUMER")).toBeDefined();
+    expect(screen.getByText("Source Client Emitter (optional)")).toBeDefined();
+  });
+
+  it("renders WebSocketClientEventConfig directly for client emitter and client consumer", () => {
+    const { rerender } = render(
+      <WebSocketClientEventConfig
+        id="cli-em-1"
+        nodeId="ws-node-dedicated"
+        sectionId="clientEmitter"
+      />,
+    );
+    expect(screen.getByText("CLIENT EMITTER")).toBeDefined();
+    expect(screen.getByText("Client Function")).toBeDefined();
+    expect(screen.queryByText("Event & Room Client Mappings")).toBeNull();
+
+    rerender(
+      <WebSocketClientEventConfig
+        id="cli-ls-1"
+        nodeId="ws-node-dedicated"
+        sectionId="clientListener"
+      />,
+    );
+    expect(screen.getByText("CLIENT CONSUMER")).toBeDefined();
+    expect(screen.getByText("Source Server Emitter (optional)")).toBeDefined();
   });
 });

@@ -15,7 +15,9 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
@@ -38,13 +40,15 @@ import { buildTargetClientComboboxOptions } from "./targetComboboxOptions";
 import { ProtocolBindingRow, accessorOrInlineToStepSource } from "./ProtocolBindingField";
 import {
   DEFAULT_SOCKET_IO_CONFIG,
-  SOCKET_IO_ACTION_OPTIONS,
   SOCKET_IO_PRESETS,
+  SocketIoContext,
   SocketIoFlagsAndAckSection,
   SocketIoEventPayloadEditor,
   SocketIoExceptRoomsEditor,
+  buildNamespaceComboboxOptions,
   formatSocketIoPreview,
   getActionMeta,
+  getGroupedSocketIoFunctions,
 } from "./websocket";
 
 export interface PushToClientWebSocketSectionProps {
@@ -77,7 +81,34 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
     [step.clientDeliverySocketIo],
   );
 
-  const actionMeta = useMemo(() => getActionMeta(config.action), [config.action]);
+  const wsNode = useMemo(
+    () =>
+      step.websocketNodeId
+        ? nodes.find((n) => n.id === step.websocketNodeId)
+        : undefined,
+    [nodes, step.websocketNodeId],
+  );
+  const namespaceOptions = useMemo(
+    () =>
+      buildNamespaceComboboxOptions(
+        wsNode?.data?.serverConfig?.namespaces,
+        config.namespace,
+      ),
+    [wsNode?.data?.serverConfig?.namespaces, config.namespace],
+  );
+
+  const socketIoContext: SocketIoContext =
+    config.scope === "client" ? "client" : "server";
+
+  const actionMeta = useMemo(
+    () => getActionMeta(config.action, socketIoContext),
+    [config.action, socketIoContext],
+  );
+
+  const groupedFunctions = useMemo(
+    () => getGroupedSocketIoFunctions(socketIoContext),
+    [socketIoContext],
+  );
 
   const { pages: targetPages, layouts: targetLayouts } = useMemo(
     () => resolvePageRefTargets(nodes, edges),
@@ -624,31 +655,33 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
 
   return (
     <div className="flex flex-col gap-2.5">
-      {/* Quick Presets Bar */}
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center justify-between">
-          <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
-            <Radio className="w-3 h-3 text-emerald-400" />
-            Socket.IO v4 Presets
-          </span>
+      {/* Quick Presets Bar (Server only) */}
+      {socketIoContext === "server" && (
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+              <Radio className="w-3 h-3 text-emerald-400" />
+              Socket.IO v4 Presets
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1 nodrag">
+            {SOCKET_IO_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                title={preset.description}
+                onClick={() => {
+                  const applied = preset.apply(config);
+                  updateSocketIo(applied);
+                }}
+                className="px-2 py-0.5 rounded-md text-[10px] font-medium border border-border/60 bg-background/60 text-muted-foreground hover:text-foreground hover:border-primary/40 hover:bg-primary/5 transition-colors cursor-pointer"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="flex flex-wrap gap-1 nodrag">
-          {SOCKET_IO_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              title={preset.description}
-              onClick={() => {
-                const applied = preset.apply(config);
-                updateSocketIo(applied);
-              }}
-              className="px-2 py-0.5 rounded-md text-[10px] font-medium border border-border/60 bg-background/60 text-muted-foreground hover:text-foreground hover:border-primary/40 hover:bg-primary/5 transition-colors cursor-pointer"
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      )}
 
       {/* Execution Scope & Socket.IO Action */}
       <div className="grid grid-cols-[125px_1fr] gap-10">
@@ -672,46 +705,70 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
                 <div className="font-semibold text-foreground text-[11px]">
                   When to use each Socket.IO target
                 </div>
-                <div>
-                  <span className="font-mono font-semibold text-foreground">io</span>
-                  {" — "}Use outside connection handlers (HTTP endpoints, Kafka/event consumers, background jobs) to push to <strong>all clients</strong>, specific <strong>rooms</strong> (<code>io.to()</code>), or namespaces, and to manage sockets globally (<code>socketsJoin</code>, <code>fetchSockets</code>).
-                </div>
-                <div>
-                  <span className="font-mono font-semibold text-foreground">socket</span>
-                  {" — "}Use inside a connection handler to act on <strong>one connected client</strong>: reply to just that client, broadcast to everyone <em>except</em> it (<code>socket.broadcast</code>), or call <code>join()</code> / <code>leave()</code> / <code>disconnect()</code>.
-                </div>
+                {socketIoContext === "client" ? (
+                  <div>
+                    <span className="font-mono font-semibold text-foreground">client</span>
+                    {" — "}Client-side <code>socket.io-client</code> instance running in the browser or remote service. Supports connection management (<code>connect</code>, <code>disconnect</code>, <code>close</code>) and client-to-server events (<code>emit</code>, <code>emitWithAck</code>, <code>send</code>).
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <span className="font-mono font-semibold text-foreground">io</span>
+                      {" — "}Use outside connection handlers (HTTP endpoints, Kafka/event consumers, background jobs) to push to <strong>all clients</strong>, specific <strong>rooms</strong> (<code>io.to()</code>), or namespaces, and to manage sockets globally (<code>socketsJoin</code>, <code>fetchSockets</code>).
+                    </div>
+                    <div>
+                      <span className="font-mono font-semibold text-foreground">socket</span>
+                      {" — "}Use inside a connection handler to act on <strong>one connected client</strong>: reply to just that client, broadcast to everyone <em>except</em> it (<code>socket.broadcast</code>), or call <code>join()</code> / <code>leave()</code> / <code>disconnect()</code>.
+                    </div>
+                  </>
+                )}
               </PopoverContent>
             </Popover>
           </div>
-          <Select
-            value={config.scope === "client" ? "socket" : config.scope || "io"}
-            onValueChange={(val: SocketIoScope) => updateSocketIo({ scope: val })}
-          >
-            <SelectTrigger className="h-7 text-xs font-mono bg-background nodrag">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="io" className="text-xs font-mono">
-                io
-              </SelectItem>
-              <SelectItem value="socket" className="text-xs font-mono">
-                socket
-              </SelectItem>
-            </SelectContent>
-          </Select>
+          {socketIoContext === "client" ? (
+            <Select value="client" disabled>
+              <SelectTrigger className="h-7 text-xs font-mono bg-background nodrag">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="client" className="text-xs font-mono">
+                  client
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          ) : (
+            <Select
+              value={config.scope || "io"}
+              onValueChange={(val: SocketIoScope) => updateSocketIo({ scope: val })}
+            >
+              <SelectTrigger className="h-7 text-xs font-mono bg-background nodrag">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="io" className="text-xs font-mono">
+                  io
+                </SelectItem>
+                <SelectItem value="socket" className="text-xs font-mono">
+                  socket
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          )}
         </div>
 
         <div className="flex flex-col gap-1">
           <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-            Socket.IO Operation
+            {socketIoContext === "client" ? "Client Function" : "Server Function"}
           </span>
           <Select
             value={config.action || "emit"}
             onValueChange={(val: SocketIoAction) => {
-              const nextMeta = getActionMeta(val);
+              const nextMeta = getActionMeta(val, socketIoContext);
               updateSocketIo({
                 action: val,
-                ...(nextMeta.defaultScope ? { scope: nextMeta.defaultScope } : {}),
+                ...(socketIoContext === "server" && nextMeta.defaultScope
+                  ? { scope: nextMeta.defaultScope }
+                  : {}),
                 ...(val === "emitWithAck"
                   ? {
                     ack: {
@@ -729,10 +786,17 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {SOCKET_IO_ACTION_OPTIONS.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value} className="text-xs font-mono">
-                  {opt.label}
-                </SelectItem>
+              {groupedFunctions.map((group) => (
+                <SelectGroup key={group.category}>
+                  <SelectLabel className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground px-2 py-1">
+                    {group.label}
+                  </SelectLabel>
+                  {group.items.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value} className="text-xs font-mono">
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
               ))}
             </SelectContent>
           </Select>
@@ -839,12 +903,27 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
             </span>
             <span className="text-[9px] text-muted-foreground/60">Optional (defaults to &quot;/&quot;)</span>
           </div>
-          <LocalInput
-            value={config.namespace || ""}
-            onChange={(e) => updateSocketIo({ namespace: e.target.value || undefined })}
-            placeholder="/ (default root namespace) or /chat"
-            className="h-7 text-xs font-mono bg-background/60"
-          />
+          {wsNode ? (
+            <StepCombobox
+              value={config.namespace || "/"}
+              onValueChange={(val) =>
+                updateSocketIo({
+                  namespace: !val || val === "/" ? undefined : val,
+                })
+              }
+              options={namespaceOptions}
+              placeholder="/ (root)"
+              showClear={Boolean(config.namespace && config.namespace !== "/")}
+              emptyText="No namespaces configured on this WebSocket node"
+            />
+          ) : (
+            <LocalInput
+              value={config.namespace || ""}
+              onChange={(e) => updateSocketIo({ namespace: e.target.value || undefined })}
+              placeholder="/ (default root namespace) or /chat"
+              className="h-7 text-xs font-mono bg-background/60"
+            />
+          )}
         </div>
       )}
 

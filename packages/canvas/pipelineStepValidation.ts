@@ -667,6 +667,8 @@ function isLangGraphStepUnconfigured(
 }
 
 const PAYLOAD_OPTIONAL_WS_ACTIONS = new Set([
+  "connect",
+  "close",
   "join",
   "leave",
   "socketsJoin",

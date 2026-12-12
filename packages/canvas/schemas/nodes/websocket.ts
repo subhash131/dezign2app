@@ -108,10 +108,22 @@ export const webSocketListenerItemSchema = z.object({
   description: z.string().optional(),
   sourceEmitterId: z.string().optional(),
   listenerMode: z
-    .enum(["on", "once", "onAny", "prependAny", "connect", "disconnect", "connect_error", "reconnect"])
+    .enum([
+      "on",
+      "once",
+      "off",
+      "removeAllListeners",
+      "onAny",
+      "prependAny",
+      "connect",
+      "disconnect",
+      "connect_error",
+      "reconnect",
+    ])
     .optional(),
   namespace: z.string().optional(),
   rooms: z.array(z.string()).optional(),
+  defaultRoomsEnabled: z.boolean().optional(),
   ackEnabled: z.boolean().optional(),
   payloadSchema: schemaModelSchema.optional(),
   ackSchema: schemaModelSchema.optional(),

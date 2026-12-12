@@ -869,4 +869,59 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
     expect(preview).toContain('io.of("/audit").to("room:public").emit("audit.logged", payload)');
     expect(preview).toContain('io.of("/admin").to("room:ops").emit("audit.logged", payload)');
   });
+
+  it("formats dynamic room expressions and template strings as code instead of quoted strings", () => {
+    expect(
+      formatSocketIoPreview({
+        scope: "socket",
+        action: "join",
+        rooms: ["input.room_id"],
+      }),
+    ).toBe("socket.join(input.room_id)");
+
+    expect(
+      formatSocketIoPreview({
+        scope: "socket",
+        action: "join",
+        rooms: ["room:${input.room_id}"],
+      }),
+    ).toBe("socket.join(`room:${input.room_id}`)");
+
+    expect(
+      formatSocketIoPreview({
+        scope: "socket",
+        action: "join",
+        rooms: ["admins", "input.room_id"],
+      }),
+    ).toBe('socket.join(["admins", input.room_id])');
+
+    expect(
+      formatSocketIoPreview({
+        scope: "socket",
+        action: "join",
+        rooms: ["global"],
+      }),
+    ).toBe('socket.join("global")');
+
+    expect(
+      formatSocketIoPreview({
+        scope: "socket",
+        action: "join",
+        rooms: ["inline:input.room_id"],
+      }),
+    ).toBe('socket.join("input.room_id")');
+
+    expect(
+      formatSocketIoPreview(
+        {
+          scope: "io",
+          action: "emit",
+          eventNames: ["chat.message"],
+          rooms: ["body.room_id"],
+          exceptRooms: ["auth.userId"],
+        },
+        "payload",
+      ),
+    ).toBe('io.to(body.room_id).except(auth.userId).emit("chat.message", payload)');
+  });
 });

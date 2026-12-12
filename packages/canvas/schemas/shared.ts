@@ -657,6 +657,8 @@ export const socketIoScopeEnum = z.enum(["io", "socket", "client"]);
 export type SocketIoScope = z.infer<typeof socketIoScopeEnum>;
 
 export const socketIoActionEnum = z.enum([
+  "connect",
+  "close",
   "emit",
   "emitWithAck",
   "send",

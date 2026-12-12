@@ -88,6 +88,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
   const [authVal, setAuthVal] = useState("");
   const [queryKey, setQueryKey] = useState("");
   const [queryVal, setQueryVal] = useState("");
+  const [newNamespace, setNewNamespace] = useState("");
 
   if (!wsNode || !data) {
     return (
@@ -141,6 +142,26 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
           : undefined,
       });
     }
+  };
+
+  const handleAddNamespace = () => {
+    const trimmed = newNamespace.trim();
+    if (!trimmed) return;
+    const normalized = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+    if (normalized === "/") {
+      setNewNamespace("");
+      return;
+    }
+    const current = serverConfig.namespaces || [];
+    if (!current.includes(normalized)) {
+      updateData({
+        serverConfig: {
+          ...serverConfig,
+          namespaces: [...current, normalized],
+        },
+      });
+    }
+    setNewNamespace("");
   };
 
   const handleClientSectionUpdate = (patch: Partial<SocketIoStepConfig>) => {
@@ -636,6 +657,73 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
               rows={2}
               className="text-xs"
             />
+          </div>
+
+          <div className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-3">
+            <div>
+              <Label className="text-xs font-medium">Namespaces</Label>
+              <p className="text-[11px] text-muted-foreground">
+                Define Socket.IO namespaces (<code className="font-mono">/chat</code>,{" "}
+                <code className="font-mono">/admin</code>) to select from in event
+                emitters and listeners without typos.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <span className="inline-flex items-center px-2 py-0.5 rounded bg-muted text-muted-foreground border border-border/50 text-[11px] font-mono">
+                / (root)
+              </span>
+              {(serverConfig.namespaces || []).map((ns) => (
+                <span
+                  key={ns}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-500 border border-cyan-500/30 text-[11px] font-mono"
+                >
+                  {ns}
+                  <button
+                    type="button"
+                    aria-label={`Remove namespace ${ns}`}
+                    onClick={() => {
+                      const next = (serverConfig.namespaces || []).filter(
+                        (item) => item !== ns,
+                      );
+                      updateData({
+                        serverConfig: {
+                          ...serverConfig,
+                          namespaces: next.length > 0 ? next : undefined,
+                        },
+                      });
+                    }}
+                    className="hover:text-destructive cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Input
+                value={newNamespace}
+                onChange={(e) => setNewNamespace(e.target.value)}
+                placeholder="/chat or /notifications"
+                className="h-7 text-xs font-mono"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddNamespace();
+                  }
+                }}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!newNamespace.trim()}
+                onClick={handleAddNamespace}
+                className="h-7 px-2.5 text-xs shrink-0 gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add
+              </Button>
+            </div>
           </div>
 
           <SocketIoServerSection
