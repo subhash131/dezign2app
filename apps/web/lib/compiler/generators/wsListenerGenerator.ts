@@ -203,14 +203,19 @@ ${items
         })
         .join("\n");
 
-      connectBlocks.push(`  // Upstream WebSocket client (${meta.envVarName})
-  const url${idx} = process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)};
+      const clientInitLine = pkgAlias
+        ? `  const url${idx} = process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)};
+  const ${clientVar} = get${pkgAlias}Client(url${idx});`
+        : `  const url${idx} = process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)};
   const ${clientVar} = new WebSocket(url${idx});
-  activeRawWsClients.push(${clientVar});
+  activeRawWsClients.push(${clientVar});`;
+
+      connectBlocks.push(`  // Upstream WebSocket client (${meta.envVarName})
+${clientInitLine}
   ${clientVar}.on("open", () => {
     logger.info(\`Connected outbound WebSocket listener to \${url${idx}}\`);
   });
-  ${clientVar}.on("message", (raw: WebSocket.RawData) => {
+  ${clientVar}.on("message", (${pkgAlias ? "raw" : "raw: WebSocket.RawData"}) => {
     try {
       const msg = JSON.parse(raw.toString()) as { event?: string; type?: string; data?: unknown };
       const eventName = msg.event || msg.type;

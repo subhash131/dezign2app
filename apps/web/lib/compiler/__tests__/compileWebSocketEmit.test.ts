@@ -367,4 +367,42 @@ describe("websocket_emit step compilation & canvas sync", () => {
     const remainingSteps = cleanedSvc.endpoints?.[0]?.pipelineSteps || [];
     expect(remainingSteps.map((s) => s.type)).toEqual(["return_response"]);
   });
+
+  it("compiles io(url, options) connect and connect_error handlers into standalone lib/ws-emitters.ts", async () => {
+    const { generateWebAppWsEmittersFile } = await import(
+      "../webClients/nextjs/v16/wsEmittersGenerator"
+    );
+    const sioNode: BackendNode = {
+      id: "ws-init-standalone",
+      type: "websocket",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "InitRealtime",
+        engine: "socket.io",
+        clientEmitters: [
+          {
+            id: "cem-init",
+            name: "init connection",
+            action: "io",
+            socketIo: {
+              scope: "client",
+              action: "io",
+              client: {
+                urlOverride: "https://api.example.com",
+                autoConnect: false,
+                events: ["connect", "connect_error"],
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const file = generateWebAppWsEmittersFile([sioNode], []);
+    expect(file?.content).toContain("autoConnect: false");
+    expect(file?.content).toContain('socket.on("connect", () => {');
+    expect(file?.content).toContain('socket.on("connect_error", (error) => {');
+    expect(file?.content).not.toContain("if (!socket.connected) socket.connect();");
+  });
 });

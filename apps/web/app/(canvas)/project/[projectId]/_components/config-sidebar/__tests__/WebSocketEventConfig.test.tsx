@@ -649,6 +649,7 @@ describe("WebSocketEventConfig (Consumer)", () => {
     ).toBeDefined();
     expect(screen.getByText(/autoConnect: false/)).toBeDefined();
     expect(screen.getByText(/path: "\/ws"/)).toBeDefined();
+    expect(screen.queryByText(/Connection & Error Handling/i)).toBeNull();
   });
 });
 

@@ -68,9 +68,181 @@ function sanitizeEnvPrefix(raw: string, fallback = "WS_SERVER"): string {
   return clean || fallback;
 }
 
+export interface ResolvedSocketIoClientInitConfig {
+  urlOverride?: string;
+  path: string;
+  autoConnect: boolean;
+  authBindings: Record<string, string>;
+  queryBindings: Record<string, string>;
+  events: Array<"connect" | "disconnect" | "connect_error">;
+  managerEvents: Array<
+    "reconnect" | "reconnect_attempt" | "reconnect_error" | "reconnect_failed" | "ping" | "error"
+  >;
+  listeners: Array<{
+    event: string;
+    mode: "on" | "once" | "off" | "onAny" | "prependAny" | "offAny";
+    handlerName?: string;
+  }>;
+}
+
+/**
+ * Merges node-level `clientConfig` and `io` / `manager` / `managerSocket`
+ * emitter `socketIo.client` settings for client Socket.IO initialization.
+ */
+export function resolveSocketIoClientInitConfig(
+  wsNode: BackendNode,
+): ResolvedSocketIoClientInitConfig {
+  const clientConfig = wsNode.data?.clientConfig;
+  const allEmitters: WebSocketEmitterItem[] = [
+    ...(wsNode.data?.clientEmitters || []),
+    ...(wsNode.data?.emitters || []),
+  ];
+  const initEmitters = allEmitters.filter((em) => {
+    const action = em.action || em.socketIo?.action;
+    return action === "io" || action === "manager" || action === "managerSocket";
+  });
+  const primaryInitClient = initEmitters.find((em) => em.socketIo?.client)?.socketIo?.client;
+
+  const authBindings: Record<string, string> = {};
+  const queryBindings: Record<string, string> = {};
+  const eventsSet = new Set<"connect" | "disconnect" | "connect_error">();
+  const managerEventsSet = new Set<
+    "reconnect" | "reconnect_attempt" | "reconnect_error" | "reconnect_failed" | "ping" | "error"
+  >();
+  const listeners: ResolvedSocketIoClientInitConfig["listeners"] = [];
+  const listenerKeys = new Set<string>();
+
+  const collectClient = (
+    c?: {
+      authBindings?: Record<string, string>;
+      queryBindings?: Record<string, string>;
+      events?: Array<"connect" | "disconnect" | "connect_error">;
+      managerEvents?: Array<
+        "reconnect" | "reconnect_attempt" | "reconnect_error" | "reconnect_failed" | "ping" | "error"
+      >;
+      listeners?: Array<{
+        event: string;
+        mode: "on" | "once" | "off" | "onAny" | "prependAny" | "offAny";
+        handlerName?: string;
+      }>;
+    },
+  ) => {
+    if (!c) return;
+    Object.assign(authBindings, c.authBindings || {});
+    Object.assign(queryBindings, c.queryBindings || {});
+    for (const ev of c.events || []) eventsSet.add(ev);
+    for (const mev of c.managerEvents || []) managerEventsSet.add(mev);
+    for (const l of c.listeners || []) {
+      const key = `${l.mode}:${l.event}:${l.handlerName || ""}`;
+      if (!listenerKeys.has(key)) {
+        listenerKeys.add(key);
+        listeners.push(l);
+      }
+    }
+  };
+
+  for (const em of allEmitters) {
+    collectClient(em.socketIo?.client);
+  }
+  collectClient(clientConfig);
+
+  const autoConnect =
+    clientConfig?.autoConnect === false || primaryInitClient?.autoConnect === false
+      ? false
+      : true;
+
+  return {
+    urlOverride: clientConfig?.urlOverride?.trim() || primaryInitClient?.urlOverride?.trim() || undefined,
+    path: primaryInitClient?.path?.trim() || wsNode.data?.serverConfig?.path || "/socket.io",
+    autoConnect,
+    authBindings,
+    queryBindings,
+    events: Array.from(eventsSet),
+    managerEvents: Array.from(managerEventsSet),
+    listeners,
+  };
+}
+
+/**
+ * Emits `socket.on(...)` lifecycle, error handling, custom listener, and
+ * `socket.io.on(...)` Manager event statements for a Socket.IO client instance.
+ */
+export function renderSocketIoClientEventHandlers(
+  socketVar: string,
+  initConfig: ResolvedSocketIoClientInitConfig,
+  indent = "  ",
+): string {
+  const blocks: string[] = [];
+
+  if (initConfig.events.includes("connect")) {
+    blocks.push(
+      `${indent}${socketVar}.on("connect", () => {\n${indent}  console.log("[Socket.IO] Connected:", ${socketVar}.id);\n${indent}});`,
+    );
+  }
+  if (initConfig.events.includes("connect_error")) {
+    blocks.push(
+      `${indent}${socketVar}.on("connect_error", (error) => {\n${indent}  console.error("[Socket.IO] Connection failed:", error.message);\n${indent}});`,
+    );
+  }
+  if (initConfig.events.includes("disconnect")) {
+    blocks.push(
+      `${indent}${socketVar}.on("disconnect", (reason) => {\n${indent}  console.warn("[Socket.IO] Disconnected:", reason);\n${indent}});`,
+    );
+  }
+
+  for (const l of initConfig.listeners) {
+    const isBuiltInCovered =
+      l.mode === "on" &&
+      !l.handlerName &&
+      (l.event === "connect" || l.event === "connect_error" || l.event === "disconnect") &&
+      initConfig.events.includes(l.event);
+    if (isBuiltInCovered) continue;
+
+    if (l.mode === "onAny" || l.mode === "prependAny") {
+      blocks.push(
+        `${indent}${socketVar}.${l.mode}((event: string, ...args: unknown[]) => {\n${indent}  console.debug(\`[Socket.IO] \${event}\`, ...args);\n${indent}});`,
+      );
+    } else if (l.mode === "offAny") {
+      blocks.push(`${indent}${socketVar}.offAny();`);
+    } else if (l.mode === "off") {
+      blocks.push(`${indent}${socketVar}.off(${JSON.stringify(l.event)});`);
+    } else if (l.event === "connect_error") {
+      blocks.push(
+        `${indent}${socketVar}.${l.mode}("connect_error", (error) => {\n${indent}  console.error("[Socket.IO] Connection failed:", error.message);\n${indent}});`,
+      );
+    } else if (l.event === "connect") {
+      blocks.push(
+        `${indent}${socketVar}.${l.mode}("connect", () => {\n${indent}  console.log("[Socket.IO] Connected:", ${socketVar}.id);\n${indent}});`,
+      );
+    } else {
+      blocks.push(
+        `${indent}${socketVar}.${l.mode}(${JSON.stringify(l.event)}, (payload: unknown) => {\n${indent}  ${l.handlerName ? `// Handler: ${l.handlerName}\n${indent}  ` : ""}console.debug(${JSON.stringify(`[Socket.IO] Event "${l.event}":`)}, payload);\n${indent}});`,
+      );
+    }
+  }
+
+  for (const mev of initConfig.managerEvents) {
+    if (mev === "error" || mev === "reconnect_error") {
+      blocks.push(
+        `${indent}${socketVar}.io.on(${JSON.stringify(mev)}, (error) => {\n${indent}  console.error(${JSON.stringify(`[Socket.IO Manager] ${mev}:`)}, error.message);\n${indent}});`,
+      );
+    } else if (mev === "reconnect" || mev === "reconnect_attempt") {
+      blocks.push(
+        `${indent}${socketVar}.io.on(${JSON.stringify(mev)}, (attempt) => {\n${indent}  console.info(${JSON.stringify(`[Socket.IO Manager] ${mev}:`)}, attempt);\n${indent}});`,
+      );
+    } else {
+      blocks.push(
+        `${indent}${socketVar}.io.on(${JSON.stringify(mev)}, () => {\n${indent}  console.info(${JSON.stringify(`[Socket.IO Manager] ${mev}`)});\n${indent}});`,
+      );
+    }
+  }
+
+  return blocks.join("\n");
+}
+
 function resolveDefaultWsUrl(wsNode: BackendNode, allNodes: BackendNode[]): string {
-  const override = wsNode.data?.clientConfig?.urlOverride?.trim();
-  if (override) return override;
+  const initCfg = resolveSocketIoClientInitConfig(wsNode);
+  if (initCfg.urlOverride) return initCfg.urlOverride;
   const hostService = wsNode.data?.hostServiceNodeId
     ? allNodes.find(
         (n) => n.id === wsNode.data?.hostServiceNodeId && n.type === "service",
@@ -299,13 +471,19 @@ function generateClientPackageFiles(
   const files: CompiledFile[] = [];
   const label = meta.label;
   const isSocketIo = meta.engine === "socket.io";
-  const autoConnect = wsNode.data?.clientConfig?.autoConnect !== false;
-  const authPairs = Object.entries(
-    wsNode.data?.clientConfig?.authBindings || {},
-  ).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`);
-  const queryPairs = Object.entries(
-    wsNode.data?.clientConfig?.queryBindings || {},
-  ).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`);
+  const clientInitCfg = resolveSocketIoClientInitConfig(wsNode);
+  const autoConnect = clientInitCfg.autoConnect;
+  const authPairs = Object.entries(clientInitCfg.authBindings).map(
+    ([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`,
+  );
+  const queryPairs = Object.entries(clientInitCfg.queryBindings).map(
+    ([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`,
+  );
+  const clientLifecycleHandlers = renderSocketIoClientEventHandlers(
+    "socket",
+    clientInitCfg,
+    "  ",
+  );
 
   const pkgJson: Record<string, unknown> = {
     name: meta.clientPackageName,
@@ -452,12 +630,25 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
       .map((ef) =>
         ef.action === "io" || ef.action === "manager" || ef.action === "managerSocket"
           ? `export async function ${ef.fnName}(
-  options?: { namespace?: string; url?: string },
+  options?: {
+    namespace?: string;
+    url?: string;
+    onConnect?: (socket: Socket) => void;
+    onError?: (error: Error) => void;
+  },
 ): Promise<Socket> {
-  return getClient(
+  const client = getClient(
     options?.namespace ?? ${ef.namespace ? JSON.stringify(ef.namespace) : "undefined"},
     options?.url ?? ${ef.clientUrlOverride ? JSON.stringify(ef.clientUrlOverride) : "undefined"},
   );
+  if (options?.onConnect) {
+    if (client.connected) options.onConnect(client);
+    else client.once("connect", () => options.onConnect!(client));
+  }
+  if (options?.onError) {
+    client.on("connect_error", options.onError);
+  }
+  return client;
 }`
           : ef.action === "connect" || ef.action === "open" || ef.action === "managerOpen"
             ? `export async function ${ef.fnName}(
@@ -502,10 +693,10 @@ export function getClient(namespace = "/", urlOverride?: string): Socket {
   if (existing) return existing;
 
   const socket = io(fullUrl, {
-    path: ${JSON.stringify(meta.mountPath)},
+    path: ${JSON.stringify(clientInitCfg.path || meta.mountPath)},
     autoConnect: ${autoConnect},
     transports: ["websocket", "polling"],${authPairs.length > 0 ? `\n    auth: { ${authPairs.join(", ")} },` : ""}${queryPairs.length > 0 ? `\n    query: { ${queryPairs.join(", ")} },` : ""}
-  });
+  });${clientLifecycleHandlers ? `\n${clientLifecycleHandlers}` : ""}
   clients.set(fullUrl, socket);
   return socket;
 }
@@ -553,6 +744,28 @@ ${emitterBlocks}
         )
         .join("\n\n");
 
+      const ensureConnectedListenerBody = isNode
+        ? `    const onOpen = () => {
+      ws.off("error", onErr);
+      resolve(ws);
+    };
+    const onErr = (err: unknown) => {
+      ws.off("open", onOpen);
+      reject(err);
+    };
+    ws.once("open", onOpen);
+    ws.once("error", onErr);`
+        : `    const onOpen = () => {
+      ws.removeEventListener("error", onErr);
+      resolve(ws);
+    };
+    const onErr = (err: Event) => {
+      ws.removeEventListener("open", onOpen);
+      reject(err);
+    };
+    ws.addEventListener("open", onOpen, { once: true });
+    ws.addEventListener("error", onErr, { once: true });`;
+
       return `${importLine ? importLine + "\n" : ""}export * from "./types";
 import type { ${emitterFns.map((e) => e.payloadType).join(", ") || "JsonValue"} } from "./types";
 
@@ -571,21 +784,7 @@ function ensureConnected(urlOverride?: string): Promise<WebSocket> {
   const ws = getClient(urlOverride);
   if (ws.readyState === WebSocket.OPEN) return Promise.resolve(ws);
   return new Promise((resolve, reject) => {
-    const onOpen = () => {
-      ws.removeEventListener?.("open", onOpen);
-      resolve(ws);
-    };
-    const onErr = (err: unknown) => {
-      ws.removeEventListener?.("error", onErr);
-      reject(err);
-    };
-    if (typeof ws.addEventListener === "function") {
-      ws.addEventListener("open", onOpen, { once: true });
-      ws.addEventListener("error", onErr, { once: true });
-    } else {
-      ws.once("open", onOpen);
-      ws.once("error", onErr);
-    }
+${ensureConnectedListenerBody}
   });
 }
 

@@ -8,7 +8,11 @@ import {
   UIEventItem,
   WebSocketEmitterItem,
 } from "@workspace/canvas/types";
-import type { WebSocketPackageMeta } from "../../../compileWebSocketNodes";
+import {
+  renderSocketIoClientEventHandlers,
+  resolveSocketIoClientInitConfig,
+  type WebSocketPackageMeta,
+} from "../../../compileWebSocketNodes";
 
 function mapFieldTypeToTs(fieldType?: string): string {
   switch ((fieldType || "string").toLowerCase()) {
@@ -69,8 +73,8 @@ function resolveDefaultWsUrl(
   wsNode: BackendNode,
   allNodes: BackendNode[],
 ): string {
-  const override = wsNode.data?.clientConfig?.urlOverride?.trim();
-  if (override) return override;
+  const clientInit = resolveSocketIoClientInitConfig(wsNode);
+  if (clientInit.urlOverride) return clientInit.urlOverride;
   const hostService = wsNode.data?.hostServiceNodeId
     ? allNodes.find(
         (n) => n.id === wsNode.data?.hostServiceNodeId && n.type === "service",
@@ -323,15 +327,21 @@ export function generateWebAppWsEmittersFile(
       const cacheName = `socketIoClients_${varSuffix}`;
       const getterName = `getSocketIoClient_${varSuffix}`;
       getterMap.set(nodeId, getterName);
-      const wsPath = wsNode.data?.serverConfig?.path || "/socket.io";
-      const autoConnect = wsNode.data?.clientConfig?.autoConnect !== false;
+      const clientInit = resolveSocketIoClientInitConfig(wsNode);
+      const wsPath = clientInit.path;
+      const autoConnect = clientInit.autoConnect;
 
-      const authPairs = Object.entries(wsNode.data?.clientConfig?.authBindings || {})
+      const authPairs = Object.entries(clientInit.authBindings)
         .filter(([k]) => Boolean(k.trim()))
         .map(([k, v]) => `    ${JSON.stringify(k.trim())}: ${JSON.stringify(v || "")},`);
-      const queryPairs = Object.entries(wsNode.data?.clientConfig?.queryBindings || {})
+      const queryPairs = Object.entries(clientInit.queryBindings)
         .filter(([k]) => Boolean(k.trim()))
         .map(([k, v]) => `    ${JSON.stringify(k.trim())}: ${JSON.stringify(v || "")},`);
+      const clientLifecycleHandlers = renderSocketIoClientEventHandlers(
+        "socket",
+        clientInit,
+        "  ",
+      );
 
       clientHelpers.push(`const ${cacheName} = new Map<string, Socket>();
 function ${getterName}(namespace = "/"): Socket {
@@ -351,7 +361,7 @@ function ${getterName}(namespace = "/"): Socket {
           ? `\n    query: {\n${queryPairs.join("\n")}\n    },`
           : ""
       }
-  });
+  });${clientLifecycleHandlers ? `\n${clientLifecycleHandlers}` : ""}
   ${cacheName}.set(normalizedNs, socket);
   return socket;
 }`);
@@ -419,10 +429,18 @@ async function ${getterName}(): Promise<WebSocket> {
             ? "socket.compress(false)"
             : "socket";
 
+      const clientInit = resolveSocketIoClientInitConfig(entry.wsNode);
       if (
         entry.mode === "io" ||
         entry.mode === "manager" ||
-        entry.mode === "managerSocket" ||
+        entry.mode === "managerSocket"
+      ) {
+        bodyLines = [
+          `  const socket = ${getterName}(${nsArg});`,
+          ...(clientInit.autoConnect ? [`  if (!socket.connected) socket.connect();`] : []),
+          `  return { emitted: true, event: ${JSON.stringify(entry.mode)} };`,
+        ];
+      } else if (
         entry.mode === "managerOpen" ||
         entry.mode === "open" ||
         entry.mode === "connect"
