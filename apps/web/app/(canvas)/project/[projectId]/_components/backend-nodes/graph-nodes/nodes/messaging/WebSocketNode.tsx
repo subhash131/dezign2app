@@ -44,6 +44,7 @@ import {
   useSimulationNodeState,
 } from "../../common";
 import { LocalInput } from "../../common/LocalInput";
+import { syncServiceWsListenerEdge } from "../compute/serviceWebSocketUtils";
 
 type WebSocketSectionId =
   | "emitter"
@@ -280,6 +281,20 @@ export const WebSocketNode = React.memo(
         ),
       });
       setEditingItem(null);
+      if (
+        wasEmpty &&
+        desc.dataKey === "listeners" &&
+        attachMode !== "standalone" &&
+        data.hostServiceNodeId
+      ) {
+        syncServiceWsListenerEdge({
+          serviceNodeId: data.hostServiceNodeId,
+          serviceListenerId: `wsl-${id}-${itemId}`,
+          websocketNodeId: id,
+          websocketListenerId: itemId,
+          isClientListener: false,
+        });
+      }
       if (wasEmpty) {
         setActiveConfigItem({
           type: "webSocketEvent",

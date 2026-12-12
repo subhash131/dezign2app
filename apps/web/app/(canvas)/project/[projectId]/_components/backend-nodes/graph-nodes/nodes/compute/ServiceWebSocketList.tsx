@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { Handle, Position } from "@xyflow/react";
 import {
   AlertCircle,
@@ -23,6 +23,7 @@ import {
   deleteServiceWebSocketListener,
   MergedServerWsListener,
   resolveServiceWebSocketListeners,
+  syncServiceWsListenerEdge,
 } from "./serviceWebSocketUtils";
 import { generateId } from "../../common";
 
@@ -58,6 +59,24 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
       }),
     [nodeId, listeners, nodes, edges, events, endpoints],
   );
+
+  const reconciledEdgeKeysRef = useRef<Set<string>>(new Set());
+
+  // Ensure a visual canvas edge connects mapped WebSocketNode listeners to this ServiceNode row
+  useEffect(() => {
+    for (const item of allListeners) {
+      if (!item.websocketNodeId || !item.websocketListenerId) continue;
+      const key = `${item.websocketNodeId}::${item.websocketListenerId}::${nodeId}::${item.id}`;
+      if (reconciledEdgeKeysRef.current.has(key)) continue;
+      reconciledEdgeKeysRef.current.add(key);
+      syncServiceWsListenerEdge({
+        serviceNodeId: nodeId,
+        serviceListenerId: item.id,
+        websocketNodeId: item.websocketNodeId,
+        websocketListenerId: item.websocketListenerId,
+      });
+    }
+  }, [allListeners, nodeId]);
 
   const handleAdd = () => {
     const newId = `wsl-${generateId()}`;

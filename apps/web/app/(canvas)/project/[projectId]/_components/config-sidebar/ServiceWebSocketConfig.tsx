@@ -26,6 +26,7 @@ import {
   deleteServiceWebSocketListener,
   MergedServerWsListener,
   resolveServiceWebSocketListeners,
+  syncServiceWsListenerEdge,
 } from "../backend-nodes/graph-nodes/nodes/compute/serviceWebSocketUtils";
 
 export interface ServiceWebSocketConfigProps {
@@ -169,6 +170,10 @@ export const ServiceWebSocketConfig: React.FC<ServiceWebSocketConfigProps> = ({
         websocketNodeId: undefined,
         websocketListenerId: undefined,
       });
+      syncServiceWsListenerEdge({
+        serviceNodeId: nodeId,
+        serviceListenerId: listener.id,
+      });
       return;
     }
     const targetWs = wsNodes.find((n) => n.id === val);
@@ -181,12 +186,24 @@ export const ServiceWebSocketConfig: React.FC<ServiceWebSocketConfigProps> = ({
       sourceServiceLabel: targetWs.data?.label || "WebSocket",
       engine: targetWs.data?.engine === "ws" ? "ws" : "socket.io",
     });
+    syncServiceWsListenerEdge({
+      serviceNodeId: nodeId,
+      serviceListenerId: listener.id,
+    });
   };
 
   const handleSelectPredefinedListener = (wsListenerId: string) => {
     if (!selectedWsNode) return;
     const wsListener = selectableListeners.find((l) => l.id === wsListenerId);
     if (!wsListener) return;
+
+    const isClient =
+      !selectedWsNode.data?.listeners?.some((l) => l.id === wsListener.id) &&
+      Boolean(
+        selectedWsNode.data?.clientListeners?.some(
+          (l) => l.id === wsListener.id,
+        ),
+      );
 
     upsertListener({
       websocketNodeId: selectedWsNode.id,
@@ -205,6 +222,13 @@ export const ServiceWebSocketConfig: React.FC<ServiceWebSocketConfigProps> = ({
       payloadSchema: wsListener.payloadSchema,
       ackSchema: wsListener.ackSchema,
       pipelineSteps: wsListener.pipelineSteps,
+    });
+    syncServiceWsListenerEdge({
+      serviceNodeId: nodeId,
+      serviceListenerId: listener.id,
+      websocketNodeId: selectedWsNode.id,
+      websocketListenerId: wsListener.id,
+      isClientListener: isClient,
     });
   };
 

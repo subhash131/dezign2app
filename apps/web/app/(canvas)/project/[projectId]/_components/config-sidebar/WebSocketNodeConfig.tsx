@@ -38,6 +38,10 @@ import {
 } from "@workspace/ui/components/select";
 import { generateId } from "../backend-nodes/graph-nodes/common";
 import { LocalInput } from "../backend-nodes/graph-nodes/common/LocalInput";
+import {
+  syncHostServiceWsEdges,
+  syncServiceWsListenerEdge,
+} from "../backend-nodes/graph-nodes/nodes/compute/serviceWebSocketUtils";
 import { SocketIoServerSection } from "./pipeline-step-editor/push-to-client/websocket/SocketIoServerSection";
 import { SocketIoClientSection } from "./pipeline-step-editor/push-to-client/websocket/SocketIoClientSection";
 
@@ -210,6 +214,15 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
     };
     updateData({ listeners: [...listeners, item] });
     setNewListenerName("");
+    if (attachMode !== "standalone" && data.hostServiceNodeId) {
+      syncServiceWsListenerEdge({
+        serviceNodeId: data.hostServiceNodeId,
+        serviceListenerId: `wsl-${nodeId}-${item.id}`,
+        websocketNodeId: nodeId,
+        websocketListenerId: item.id,
+        isClientListener: false,
+      });
+    }
   };
 
   const handleAddClientListener = () => {
@@ -584,9 +597,16 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
               <Label className="text-xs">Deployment Mode</Label>
               <Select
                 value={attachMode}
-                onValueChange={(val: "attach" | "standalone") =>
-                  updateData({ attachMode: val })
-                }
+                onValueChange={(val: "attach" | "standalone") => {
+                  updateData({ attachMode: val });
+                  syncHostServiceWsEdges({
+                    websocketNodeId: nodeId,
+                    previousHostServiceNodeId: data.hostServiceNodeId,
+                    nextHostServiceNodeId: data.hostServiceNodeId,
+                    attachMode: val,
+                    listeners,
+                  });
+                }}
               >
                 <SelectTrigger className="text-xs">
                   <SelectValue />
@@ -609,11 +629,19 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
               <Select
                 value={data.hostServiceNodeId || "__none__"}
                 onValueChange={(val) => {
+                  const prevHostId = data.hostServiceNodeId;
                   const hostId = val === "__none__" ? undefined : val;
                   updateData({ hostServiceNodeId: hostId });
                   if (hostId) {
                     ensureWsPackageInService({ serviceNodeId: hostId, engine });
                   }
+                  syncHostServiceWsEdges({
+                    websocketNodeId: nodeId,
+                    previousHostServiceNodeId: prevHostId,
+                    nextHostServiceNodeId: hostId,
+                    attachMode,
+                    listeners,
+                  });
                 }}
               >
                 <SelectTrigger className="text-xs">
@@ -765,8 +793,21 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
               items: listeners,
               kind: "consumer",
               sectionId: "listener",
-              onDelete: (id) =>
-                updateData({ listeners: listeners.filter((x) => x.id !== id) }),
+              onDelete: (listenerId) => {
+                updateData({
+                  listeners: listeners.filter((x) => x.id !== listenerId),
+                });
+                const store = useBackendCanvasStore.getState();
+                store.edges
+                  .filter(
+                    (e) =>
+                      (e.target === nodeId &&
+                        e.targetHandle === `ws-listen-in-${listenerId}`) ||
+                      (e.source === nodeId &&
+                        e.sourceHandle === `ws-listen-out-${listenerId}`),
+                  )
+                  .forEach((e) => store.deleteEdge(e.id));
+              },
               badgeClass: "bg-violet-500/15 text-violet-400",
             })}
           </div>

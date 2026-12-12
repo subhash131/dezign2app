@@ -20,6 +20,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import type { BackendNode } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { ServiceWebSocketList } from "../ServiceWebSocketList";
+import { syncServiceWsListenerEdge } from "../serviceWebSocketUtils";
 import { ServiceWebSocketConfig } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/ServiceWebSocketConfig";
 import { RealtimeConnectionList } from "../../gateway/web-page/RealtimeConnectionList";
 
@@ -301,6 +302,78 @@ describe("ServiceNode dedicated WebSocket Listeners section and config", () => {
     expect(screen.getByText("@chat-room")).toBeInTheDocument();
     expect(screen.getByText("← RealtimeHub")).toBeInTheDocument();
     expect(screen.queryByText("ignored.event")).not.toBeInTheDocument();
+
+    const edges = useBackendCanvasStore.getState().edges;
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatchObject({
+      source: "ws-hub-1",
+      target: "svc-billing",
+      sourceHandle: "ws-listen-out-ws-srv-1",
+      targetHandle: "rtc-in-wsl-ws-hub-1-ws-srv-1",
+      type: "connection",
+    });
+  });
+
+  it("syncs and replaces canvas edges when importing or clearing a WebSocketNode listener", () => {
+    const wsNode: BackendNode = {
+      id: "ws-hub-1",
+      type: "websocket",
+      fractionalIndex: "a2",
+      position: { x: 200, y: 200 },
+      data: {
+        label: "RealtimeHub",
+        engine: "socket.io",
+        listeners: [
+          { id: "ws-srv-1", name: "typing.start", listenerMode: "on" },
+          { id: "ws-srv-2", name: "typing.stop", listenerMode: "on" },
+        ],
+      },
+    };
+
+    useBackendCanvasStore.setState({
+      nodes: [orderService, billingService, wsNode],
+      edges: [],
+    });
+
+    syncServiceWsListenerEdge({
+      serviceNodeId: "svc-billing",
+      serviceListenerId: "wsl-manual-1",
+      websocketNodeId: "ws-hub-1",
+      websocketListenerId: "ws-srv-1",
+    });
+
+    expect(useBackendCanvasStore.getState().edges).toHaveLength(1);
+    expect(useBackendCanvasStore.getState().edges[0]).toMatchObject({
+      source: "ws-hub-1",
+      target: "svc-billing",
+      sourceHandle: "ws-listen-out-ws-srv-1",
+      targetHandle: "rtc-in-wsl-manual-1",
+      type: "connection",
+    });
+
+    // Switching to ws-srv-2 replaces the stale edge
+    syncServiceWsListenerEdge({
+      serviceNodeId: "svc-billing",
+      serviceListenerId: "wsl-manual-1",
+      websocketNodeId: "ws-hub-1",
+      websocketListenerId: "ws-srv-2",
+    });
+
+    expect(useBackendCanvasStore.getState().edges).toHaveLength(1);
+    expect(useBackendCanvasStore.getState().edges[0]).toMatchObject({
+      source: "ws-hub-1",
+      target: "svc-billing",
+      sourceHandle: "ws-listen-out-ws-srv-2",
+      targetHandle: "rtc-in-wsl-manual-1",
+    });
+
+    // Clearing the link removes the edge
+    syncServiceWsListenerEdge({
+      serviceNodeId: "svc-billing",
+      serviceListenerId: "wsl-manual-1",
+    });
+
+    expect(useBackendCanvasStore.getState().edges).toHaveLength(0);
   });
 
   it("renders mapped WebSocketNode server listener summary in ServiceWebSocketConfig with Edit on WebSocket Node link", () => {

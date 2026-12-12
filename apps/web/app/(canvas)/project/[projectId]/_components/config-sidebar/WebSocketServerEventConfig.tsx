@@ -145,6 +145,16 @@ export const WebSocketServerEventConfig: React.FC<
 
     const handleDelete = () => {
       updateData({ listeners: listeners.filter((l) => l.id !== listener.id) });
+      const store = useBackendCanvasStore.getState();
+      store.edges
+        .filter(
+          (e) =>
+            (e.target === nodeId &&
+              e.targetHandle === `ws-listen-in-${listener.id}`) ||
+            (e.source === nodeId &&
+              e.sourceHandle === `ws-listen-out-${listener.id}`),
+        )
+        .forEach((e) => store.deleteEdge(e.id));
       setActiveConfigItem({ type: "websocket", id: nodeId, nodeId });
     };
 

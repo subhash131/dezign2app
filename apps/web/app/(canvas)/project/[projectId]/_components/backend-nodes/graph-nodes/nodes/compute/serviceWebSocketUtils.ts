@@ -274,3 +274,142 @@ export function deleteServiceWebSocketListener({
     store.setActiveConfigItem(null);
   }
 }
+
+/**
+ * Ensures a canvas edge connects a WebSocketNode listener handle (`ws-listen-out-*` or
+ * `ws-client-listen-out-*`) to a ServiceNode WebSocket listener handle (`rtc-in-*`),
+ * removing any stale WebSocket->Service edge for that service listener handle.
+ */
+export function syncServiceWsListenerEdge({
+  serviceNodeId,
+  serviceListenerId,
+  websocketNodeId,
+  websocketListenerId,
+  isClientListener,
+}: {
+  serviceNodeId: string;
+  serviceListenerId: string;
+  websocketNodeId?: string;
+  websocketListenerId?: string;
+  isClientListener?: boolean;
+}): void {
+  const store = useBackendCanvasStore.getState();
+  const targetHandle = `rtc-in-${serviceListenerId}`;
+  const wsNodeIds = new Set(
+    store.nodes.filter((n) => n.type === "websocket").map((n) => n.id),
+  );
+
+  const wsNode = websocketNodeId
+    ? store.nodes.find((n) => n.id === websocketNodeId && n.type === "websocket")
+    : undefined;
+  const serviceNode = store.nodes.find((n) => n.id === serviceNodeId);
+
+  const resolvedIsClient =
+    isClientListener !== undefined
+      ? isClientListener
+      : Boolean(
+          wsNode &&
+            websocketListenerId &&
+            !wsNode.data?.listeners?.some((l) => l.id === websocketListenerId) &&
+            wsNode.data?.clientListeners?.some((l) => l.id === websocketListenerId),
+        );
+
+  const expectedSourceHandle =
+    websocketNodeId && websocketListenerId
+      ? `${resolvedIsClient ? "ws-client-listen-out-" : "ws-listen-out-"}${websocketListenerId}`
+      : undefined;
+
+  for (const edge of store.edges) {
+    if (
+      edge.target === serviceNodeId &&
+      edge.targetHandle === targetHandle &&
+      wsNodeIds.has(edge.source)
+    ) {
+      const matchesTarget =
+        Boolean(expectedSourceHandle) &&
+        edge.source === websocketNodeId &&
+        edge.sourceHandle === expectedSourceHandle;
+      if (!matchesTarget) {
+        store.deleteEdge(edge.id);
+      }
+    }
+  }
+
+  if (!wsNode || !serviceNode || !expectedSourceHandle) {
+    return;
+  }
+
+  const alreadyExists = useBackendCanvasStore.getState().edges.some(
+    (e) =>
+      e.source === wsNode.id &&
+      e.target === serviceNode.id &&
+      e.sourceHandle === expectedSourceHandle &&
+      e.targetHandle === targetHandle,
+  );
+  if (alreadyExists) return;
+
+  store.addEdge({
+    id: `edge-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    source: wsNode.id,
+    target: serviceNode.id,
+    sourceHandle: expectedSourceHandle,
+    targetHandle,
+    type: "connection",
+  });
+}
+
+/**
+ * Syncs edges for all server listeners of a WebSocketNode when its host service or attach mode changes.
+ */
+export function syncHostServiceWsEdges({
+  websocketNodeId,
+  previousHostServiceNodeId,
+  nextHostServiceNodeId,
+  attachMode,
+  listeners = [],
+}: {
+  websocketNodeId: string;
+  previousHostServiceNodeId?: string;
+  nextHostServiceNodeId?: string;
+  attachMode?: string;
+  listeners?: WebSocketListenerItem[];
+}): void {
+  const store = useBackendCanvasStore.getState();
+
+  if (
+    previousHostServiceNodeId &&
+    (attachMode === "standalone" || previousHostServiceNodeId !== nextHostServiceNodeId)
+  ) {
+    const oldService = store.nodes.find((n) => n.id === previousHostServiceNodeId);
+    const oldStoredIds = new Set(
+      (oldService?.data?.webSocketListeners || []).map((l) => l.id),
+    );
+    for (const edge of store.edges) {
+      if (
+        edge.source === websocketNodeId &&
+        edge.target === previousHostServiceNodeId &&
+        edge.sourceHandle?.startsWith("ws-listen-out-") &&
+        edge.targetHandle?.startsWith(`rtc-in-wsl-${websocketNodeId}-`)
+      ) {
+        const listenerId = edge.targetHandle.slice("rtc-in-".length);
+        if (!oldStoredIds.has(listenerId)) {
+          store.deleteEdge(edge.id);
+        }
+      }
+    }
+  }
+
+  if (attachMode === "standalone" || !nextHostServiceNodeId) {
+    return;
+  }
+
+  for (const l of listeners) {
+    syncServiceWsListenerEdge({
+      serviceNodeId: nextHostServiceNodeId,
+      serviceListenerId: `wsl-${websocketNodeId}-${l.id}`,
+      websocketNodeId,
+      websocketListenerId: l.id,
+      isClientListener: false,
+    });
+  }
+}
