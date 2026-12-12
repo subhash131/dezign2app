@@ -668,4 +668,86 @@ describe("Dedicated WebSocketServerEventConfig & WebSocketClientEventConfig", ()
     expect(screen.getByText("CLIENT CONSUMER")).toBeDefined();
     expect(screen.getByText("Source Server Emitter (optional)")).toBeDefined();
   });
+
+  it("toggles array [] on input field types in WebSocketEventConfig", () => {
+    const emitterNode: BackendNode = {
+      id: "ws-node-array",
+      type: "websocket",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "ArrayHub",
+        engine: "socket.io",
+        emitters: [
+          {
+            id: "em-arr-1",
+            name: "tags.update",
+            eventNames: ["tags.update"],
+            action: "emit",
+            payloadSchema: {
+              id: "schema-arr-1",
+              fields: [
+                { id: "f-arr-1", name: "tags", type: "string", required: true },
+              ],
+            },
+          },
+        ],
+        listeners: [],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [structuredClone(emitterNode)],
+      edges: [],
+    });
+
+    render(
+      <WebSocketEventConfig
+        id="em-arr-1"
+        nodeId="ws-node-array"
+        sectionId="emitter"
+      />,
+    );
+
+    const arrayBtn = screen.getByRole("button", {
+      name: /single type \(click to make array \[\]\)/i,
+    });
+    expect(arrayBtn.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(arrayBtn);
+
+    let updatedField = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-array")
+      ?.data?.emitters?.[0]?.payloadSchema?.fields?.[0];
+    expect(updatedField?.type).toBe("string[]");
+    expect(updatedField?.isArray).toBe(true);
+
+    const activeArrayBtn = screen.getByRole("button", {
+      name: /array active \(click to make single\)/i,
+    });
+    expect(activeArrayBtn.getAttribute("aria-pressed")).toBe("true");
+
+    const typeInput = screen.getByLabelText("mock-type-combobox");
+    expect((typeInput as HTMLInputElement).value).toBe("string");
+
+    fireEvent.change(typeInput, { target: { value: "number" } });
+    updatedField = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-array")
+      ?.data?.emitters?.[0]?.payloadSchema?.fields?.[0];
+    expect(updatedField?.type).toBe("number[]");
+    expect(updatedField?.isArray).toBe(true);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /array active \(click to make single\)/i,
+      }),
+    );
+    updatedField = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-array")
+      ?.data?.emitters?.[0]?.payloadSchema?.fields?.[0];
+    expect(updatedField?.type).toBe("number");
+    expect(updatedField?.isArray).toBe(false);
+  });
 });
