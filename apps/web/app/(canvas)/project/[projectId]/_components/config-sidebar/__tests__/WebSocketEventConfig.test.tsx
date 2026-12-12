@@ -333,6 +333,43 @@ describe("WebSocketEventConfig (Emitter)", () => {
     expect(screen.getByText("Event name cannot be blank.")).toBeDefined();
   });
 
+  it("formats inline event names and validates inline event arrays", () => {
+    render(
+      <WebSocketEventConfig
+        id="em-1"
+        nodeId="ws-node-1"
+        sectionId="emitter"
+      />,
+    );
+
+    const eventInput = screen.getByDisplayValue("chat.message");
+    fireEvent.change(eventInput, { target: { value: "event name" } });
+    fireEvent.blur(eventInput);
+
+    let updatedEmitter = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-1")?.data?.emitters?.[0];
+    expect(updatedEmitter?.eventNames).toEqual(["event.name"]);
+
+    const formattedInput = screen.getByDisplayValue("event.name");
+    fireEvent.change(formattedInput, {
+      target: { value: '["event name1", "event name2"]' },
+    });
+    fireEvent.blur(formattedInput);
+
+    updatedEmitter = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-1")?.data?.emitters?.[0];
+    expect(updatedEmitter?.eventNames).toEqual(["event.name1", "event.name2"]);
+
+    const firstArrayInput = screen.getByDisplayValue("event.name1");
+    fireEvent.change(firstArrayInput, { target: { value: '["bad", 123]' } });
+    fireEvent.blur(firstArrayInput);
+    expect(
+      screen.getByText(/Invalid event array/i),
+    ).toBeDefined();
+  });
+
   it("supports adding per-event client target mappings", () => {
     render(
       <WebSocketEventConfig
