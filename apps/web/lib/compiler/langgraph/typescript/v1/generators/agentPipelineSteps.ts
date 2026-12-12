@@ -471,7 +471,7 @@ function renderSinglePipelineStep(
       break;
     }
 
-    case "websocket":
+    case "websocket_emit":
     case "push_to_client": {
       const payloadBinding = step.inputBindings?.[0];
       const payloadExpr = payloadBinding

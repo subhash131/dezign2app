@@ -287,7 +287,7 @@ export function resolvePagesInfo(
           isTargetPage;
 
         if (
-          ((step.type === "push_to_client" || step.type === "websocket") && isTargetPage) ||
+          (step.type === "push_to_client" && isTargetPage) ||
           isLangGraphStreaming
         ) {
           const srcNode = allNodes.find((n) => n.id === srcNodeId);
@@ -300,9 +300,7 @@ export function resolvePagesInfo(
               : undefined;
           const stepProtocol = isLangGraphStreaming
             ? (step.langGraphStreamingProtocol === "websocket" ? "WEBSOCKET" : "SSE")
-            : step.type === "websocket"
-              ? "WEBSOCKET"
-              : step.clientDeliveryProtocol;
+            : step.clientDeliveryProtocol;
           const deliveryProto: RealtimeProtocol =
             stepProtocol === "WEBSOCKET"
               ? "WEBSOCKET"

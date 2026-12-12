@@ -106,7 +106,7 @@ export function derivePageRealtimeConnections({
     if (!steps) return;
     steps.forEach((step, idx) => {
       const isPushToClient =
-        (step.type === "push_to_client" || step.type === "websocket") &&
+        step.type === "push_to_client" &&
         isStepTargetingNode(step, sourceItemId, sourceNodeId);
 
       const isLangGraphStreaming =
@@ -121,9 +121,7 @@ export function derivePageRealtimeConnections({
         const sourceNode = nodeById.get(sourceNodeId);
         const proto: ClientDeliveryProtocol = isLangGraphStreaming
           ? (step.langGraphStreamingProtocol === "websocket" ? "WEBSOCKET" : "SSE")
-          : step.type === "websocket"
-            ? "WEBSOCKET"
-            : (step.clientDeliveryProtocol ?? "SSE");
+          : (step.clientDeliveryProtocol ?? "SSE");
 
         const wsCfg = proto === "WEBSOCKET" ? step.clientDeliverySocketIo : undefined;
         const eventName =
