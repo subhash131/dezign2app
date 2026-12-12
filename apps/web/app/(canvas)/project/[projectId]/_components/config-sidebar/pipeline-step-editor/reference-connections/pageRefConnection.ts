@@ -14,6 +14,7 @@ export interface EnsurePageRefConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  sourceHandle?: string;
   stepId?: string;
 }
 
@@ -27,6 +28,7 @@ export interface CleanupPageRefConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  sourceHandle?: string;
   remainingSteps: PipelineStepDraft[];
 }
 
@@ -40,6 +42,7 @@ export function ensurePageRefConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  sourceHandle: explicitSourceHandle,
   stepId,
 }: EnsurePageRefConnectionParams): PageRefConnectionResult | undefined {
   if (!serviceNodeId) return undefined;
@@ -47,11 +50,13 @@ export function ensurePageRefConnection({
   const allNodes = store.nodes;
   const edges = store.edges;
 
-  const sourceHandle = endpointId
-    ? `endpoint-out-${endpointId}`
-    : consumedEventId
-    ? `consumedEvents-out-${consumedEventId}`
-    : `endpoint-out-${serviceNodeId}`;
+  const sourceHandle =
+    explicitSourceHandle ||
+    (endpointId
+      ? `endpoint-out-${endpointId}`
+      : consumedEventId
+      ? `consumedEvents-out-${consumedEventId}`
+      : `endpoint-out-${serviceNodeId}`);
 
   // 1. Locate target webPage if specified, or pick first webPage on canvas
   const allWebPages = allNodes.filter((n) => n.type === "webPage");
@@ -249,6 +254,7 @@ export function cleanupPageRefConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  sourceHandle: explicitSourceHandle,
   remainingSteps,
 }: CleanupPageRefConnectionParams) {
   if (!serviceNodeId) return;
@@ -264,11 +270,13 @@ export function cleanupPageRefConnection({
   );
   if (isStillUsed) return;
 
-  const sourceHandle = endpointId
-    ? `endpoint-out-${endpointId}`
-    : consumedEventId
-    ? `consumedEvents-out-${consumedEventId}`
-    : undefined;
+  const sourceHandle =
+    explicitSourceHandle ||
+    (endpointId
+      ? `endpoint-out-${endpointId}`
+      : consumedEventId
+      ? `consumedEvents-out-${consumedEventId}`
+      : undefined);
 
   // Find edges connecting this service/handle to page_ref node(s)
   const edgesToDelete = store.edges.filter((e) => {
@@ -304,6 +312,7 @@ export interface EnsureServerPushConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  sourceHandle?: string;
   stepId?: string;
 }
 
@@ -312,6 +321,7 @@ export interface CleanupServerPushConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  sourceHandle?: string;
   remainingSteps: PipelineStepDraft[];
 }
 
@@ -324,6 +334,7 @@ export function ensureServerPushConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  sourceHandle: explicitSourceHandle,
   stepId,
 }: EnsureServerPushConnectionParams): string | undefined {
   if (!serviceNodeId || !targetServerId || serviceNodeId === targetServerId) {
@@ -334,11 +345,13 @@ export function ensureServerPushConnection({
   const targetNode = store.nodes.find((n) => n.id === targetServerId);
   if (!targetNode || !isServerTargetNode(targetNode)) return undefined;
 
-  const sourceHandle = endpointId
-    ? `endpoint-out-${endpointId}`
-    : consumedEventId
-    ? `consumedEvents-out-${consumedEventId}`
-    : `endpoint-out-${serviceNodeId}`;
+  const sourceHandle =
+    explicitSourceHandle ||
+    (endpointId
+      ? `endpoint-out-${endpointId}`
+      : consumedEventId
+      ? `consumedEvents-out-${consumedEventId}`
+      : `endpoint-out-${serviceNodeId}`);
 
   const usesEndpointHandle = targetNode.type === "service" || targetNode.type === "serverless";
   const targetHandle = targetEndpointId
@@ -406,6 +419,7 @@ export function cleanupServerPushConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  sourceHandle: explicitSourceHandle,
   remainingSteps,
 }: CleanupServerPushConnectionParams): void {
   if (!serviceNodeId || !targetServerId) return;
@@ -420,11 +434,13 @@ export function cleanupServerPushConnection({
   if (isStillUsed) return;
 
   const store = useBackendCanvasStore.getState();
-  const sourceHandle = endpointId
-    ? `endpoint-out-${endpointId}`
-    : consumedEventId
-    ? `consumedEvents-out-${consumedEventId}`
-    : undefined;
+  const sourceHandle =
+    explicitSourceHandle ||
+    (endpointId
+      ? `endpoint-out-${endpointId}`
+      : consumedEventId
+      ? `consumedEvents-out-${consumedEventId}`
+      : undefined);
 
   const edgesToDelete = store.edges.filter(
     (e) =>

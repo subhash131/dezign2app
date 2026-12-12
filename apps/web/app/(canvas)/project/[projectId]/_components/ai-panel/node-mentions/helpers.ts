@@ -45,6 +45,7 @@ const NODE_TYPE_LABELS: Record<string, string> = {
   serverless: "Serverless",
   search_index: "Search Index",
   webhook: "Webhook",
+  websocket: "WebSocket",
   llm: "LLM",
   mcp_server: "MCP Server",
   identity_provider: "Identity Provider",

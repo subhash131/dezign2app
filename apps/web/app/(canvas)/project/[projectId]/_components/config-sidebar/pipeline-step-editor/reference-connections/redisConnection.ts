@@ -12,6 +12,7 @@ export interface EnsureRedisCacheConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
 }
 
 /**
@@ -24,6 +25,7 @@ export function ensureRedisCacheConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle,
 }: EnsureRedisCacheConnectionParams): string | undefined {
   if (!serviceNodeId) return undefined;
   const store = useBackendCanvasStore.getState();
@@ -91,11 +93,13 @@ export function ensureRedisCacheConnection({
   if (!cacheNode) return undefined;
 
   // 3. Draw edge from RedisCacheNode database-source handle to ServiceNode endpoint-in handle (or consumedEvents-in)
-  const serviceTargetHandle = endpointId
-    ? `endpoint-in-${endpointId}`
-    : consumedEventId
-    ? `consumedEvents-in-${consumedEventId}`
-    : `endpoint-in-${serviceNodeId}`;
+  const serviceTargetHandle =
+    targetHandle ||
+    (endpointId
+      ? `endpoint-in-${endpointId}`
+      : consumedEventId
+      ? `consumedEvents-in-${consumedEventId}`
+      : `endpoint-in-${serviceNodeId}`);
 
   const currentEdges = useBackendCanvasStore.getState().edges;
   const existingEdge = currentEdges.find((e) => {
@@ -156,6 +160,7 @@ export interface CleanupRedisCacheConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
   remainingSteps: PipelineStepDraft[];
 }
 
@@ -169,6 +174,7 @@ export function cleanupRedisCacheConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle,
   remainingSteps,
 }: CleanupRedisCacheConnectionParams) {
   if (!serviceNodeId) return;
@@ -199,14 +205,10 @@ export function cleanupRedisCacheConnection({
     const isServiceSource = e.source === serviceNodeId && matchingCacheNodeIds.has(e.target);
     const isCacheSource = e.target === serviceNodeId && matchingCacheNodeIds.has(e.source);
     if (!isServiceSource && !isCacheSource) return false;
-    if (endpointId) {
-      const handle = isServiceSource ? e.sourceHandle : e.targetHandle;
-      if (handle && !handle.includes(endpointId)) return false;
-    }
-    if (consumedEventId) {
-      const handle = isServiceSource ? e.sourceHandle : e.targetHandle;
-      if (handle && !handle.includes(consumedEventId)) return false;
-    }
+    const handle = isServiceSource ? e.sourceHandle : e.targetHandle;
+    if (targetHandle && handle && handle !== targetHandle) return false;
+    if (endpointId && handle && !handle.includes(endpointId)) return false;
+    if (consumedEventId && handle && !handle.includes(consumedEventId)) return false;
     return true;
   });
 

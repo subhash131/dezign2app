@@ -8,7 +8,10 @@ import {
   generateServerFile,
   generateConfigFiles,
   resolveServiceRealtimeCapabilities,
+  resolveHostedWebSocketNode,
 } from "../../../generators/configGenerator";
+import { generateWsEmittersFile } from "../../../generators/wsEmittersGenerator";
+import { generateWsListenersFile } from "../../../generators/wsListenerGenerator";
 import { generateServiceUnitTests } from "../../../generators/testGenerator";
 import { generateVerifyTokenHelper } from "../../../generators/auth-providers/better-auth/v1.6/generateRequireAuthMiddleware";
 import { resolveServiceAuthContext } from "../../../generators/routeGenerator/handlers/authResolver";
@@ -140,6 +143,11 @@ export function compileExpressV4Service(
   );
   const hasRealtime = hasSse || hasWs;
 
+  const hostedWsNode = resolveHostedWebSocketNode(node, nodeEndpoints, nodeConsumedEvents, allNodes);
+  const hostedWsPkg = hostedWsNode
+    ? precompiledInfra?.webSocketPackages?.find((p) => p.nodeId === hostedWsNode.id)
+    : undefined;
+
   const files: CompiledFile[] = [
     ...generateRoutes(
       serviceName,
@@ -169,7 +177,27 @@ export function compileExpressV4Service(
       allNodes,
       allEdges,
     ),
-    ...generateLibFiles(hasDb, { sse: hasSse, ws: hasWs }),
+    ...generateLibFiles(
+      hasDb,
+      { sse: hasSse, ws: hasWs },
+      {
+        wsNode: hostedWsNode,
+        wsServerPackageName: hostedWsPkg?.serverPackageName,
+        wsListenersFile: generateWsListenersFile(
+          node,
+          allNodes,
+          allEdges,
+          precompiledInfra?.webSocketPackages,
+        ),
+        wsEmittersFile: generateWsEmittersFile(
+          node,
+          nodeEndpoints,
+          nodeConsumedEvents,
+          allNodes,
+          precompiledInfra?.webSocketPackages,
+        ),
+      },
+    ),
     generateServerFile(
       serviceName,
       port,
@@ -180,6 +208,7 @@ export function compileExpressV4Service(
       allEdges,
       nodeEndpoints,
       nodeConsumedEvents,
+      hostedWsPkg?.serverPackageName,
     ),
 
     ...generateConfigFiles(

@@ -69,6 +69,28 @@ export function resolveStepOutputPaths(
     );
   }
 
+  // 6.5 WebSocket Emit Step (ackSchema fields + emitted status)
+  if (step.type === "websocket_emit") {
+    const wsNode = step.websocketNodeId
+      ? allNodes.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
+      : undefined;
+    const emitter = step.websocketResourceId
+      ? wsNode?.data?.emitters?.find((e) => e.id === step.websocketResourceId)
+      : undefined;
+    if (Array.isArray(emitter?.ackSchema?.fields) && emitter.ackSchema.fields.length > 0) {
+      emitter.ackSchema.fields.forEach((f) => {
+        if (f?.name?.trim() && !stepPaths.some((p) => p.path === f.name.trim())) {
+          stepPaths.push({ path: f.name.trim(), type: f.type || "string" });
+        }
+      });
+    } else if (stepPaths.length === 0) {
+      stepPaths.push(
+        { path: "emitted", type: "boolean", description: "Whether event was emitted" },
+        { path: "event", type: "string", description: "Emitted event name" },
+      );
+    }
+  }
+
   // 7. Variable Step
   if (step.type === "variable") {
     if (step.variableOperation !== "assign") {

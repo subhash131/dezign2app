@@ -265,13 +265,14 @@ export function resolvePagesInfo(
         } else {
           const edgeToPageRef = allEdges.find(
             (e) =>
-              e.source === srcNodeId &&
-              (!sourceItemId || !e.sourceHandle || e.sourceHandle.includes(sourceItemId)) &&
+              (e.source === srcNodeId || (step.websocketNodeId && e.source === step.websocketNodeId)) &&
+              (!sourceItemId || !e.sourceHandle || e.sourceHandle.includes(sourceItemId) || (step.websocketResourceId && e.sourceHandle.includes(step.websocketResourceId))) &&
               allNodes.some(
                 (n) =>
                   n.id === e.target &&
-                  n.type === "page_ref" &&
-                  (n.data?.targetPageId === node.id || n.data?.pageRefId === node.id),
+                  (n.id === node.id ||
+                    (n.type === "page_ref" &&
+                      (n.data?.targetPageId === node.id || n.data?.pageRefId === node.id))),
               ),
           );
           if (edgeToPageRef) isTargetPage = true;
@@ -286,13 +287,22 @@ export function resolvePagesInfo(
           isTargetPage;
 
         if (
-          (step.type === "push_to_client" && isTargetPage) ||
+          ((step.type === "push_to_client" || step.type === "websocket") && isTargetPage) ||
           isLangGraphStreaming
         ) {
           const srcNode = allNodes.find((n) => n.id === srcNodeId);
+          const wsNode = step.websocketNodeId
+            ? allNodes.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
+            : undefined;
+          const wsEmitter =
+            step.websocketResourceId && wsNode?.data?.emitters
+              ? wsNode.data.emitters.find((em) => em.id === step.websocketResourceId)
+              : undefined;
           const stepProtocol = isLangGraphStreaming
             ? (step.langGraphStreamingProtocol === "websocket" ? "WEBSOCKET" : "SSE")
-            : step.clientDeliveryProtocol;
+            : step.type === "websocket"
+              ? "WEBSOCKET"
+              : step.clientDeliveryProtocol;
           const deliveryProto: RealtimeProtocol =
             stepProtocol === "WEBSOCKET"
               ? "WEBSOCKET"
@@ -307,7 +317,19 @@ export function resolvePagesInfo(
             ? resolveWebRtcCapabilitiesFromStep(step)
             : undefined;
 
-          const wsSio = deliveryProto === "WEBSOCKET" ? step.clientDeliverySocketIo : undefined;
+          const wsSio =
+            deliveryProto === "WEBSOCKET"
+              ? (step.clientDeliverySocketIo ||
+                (wsEmitter
+                  ? {
+                      scope: "io" as const,
+                      action: wsEmitter.action || "emit",
+                      eventName: wsEmitter.name,
+                      namespace: wsEmitter.namespace || wsNode?.data?.serverConfig?.namespaces?.[0],
+                      rooms: wsEmitter.rooms,
+                    }
+                  : undefined))
+              : undefined;
 
           derivedConnections.push({
             id: step.id,
@@ -315,12 +337,17 @@ export function resolvePagesInfo(
             eventName:
               wsSio?.eventName ||
               step.clientDeliveryEventName ||
+              wsEmitter?.name ||
               (isLangGraphStreaming
                 ? deliveryProto === "WEBSOCKET"
                   ? "agent_stream"
                   : (sourceItemName || "message")
                 : sourceItemName || "message"),
-            room: wsSio?.rooms?.[0] || step.clientDeliveryRoom || step.langGraphStreamingRoom,
+            room:
+              wsSio?.rooms?.[0] ||
+              wsEmitter?.rooms?.[0] ||
+              step.clientDeliveryRoom ||
+              step.langGraphStreamingRoom,
             mediaMode: isStepRtc
               ? (stepCaps ? computeMediaMode(stepCaps) : (step.clientDeliveryMediaMode || "data"))
               : undefined,
@@ -337,6 +364,8 @@ export function resolvePagesInfo(
             sourceEventId: sourceItemId,
             sourceItemName,
             sourceItemType,
+            websocketNodeId: step.websocketNodeId,
+            websocketEmitterId: step.websocketResourceId,
             isLangGraph: isLangGraphStreaming,
             langGraphStreamModes: isLangGraphStreaming ? step.langGraphStreamModes : undefined,
             langGraphStreamingFields: isLangGraphStreaming ? step.langGraphStreamingFields : undefined,
@@ -492,6 +521,36 @@ export function resolvePagesInfo(
         }
       }
 
+      const currentServiceId = serviceNode?.id;
+      const linkedWsNode = conn.websocketNodeId
+        ? allNodes.find((n) => n.id === conn.websocketNodeId && n.type === "websocket")
+        : currentServiceId
+          ? allNodes.find(
+              (n) =>
+                n.type === "websocket" &&
+                n.data?.attachMode !== "standalone" &&
+                n.data?.hostServiceNodeId === currentServiceId,
+            )
+          : undefined;
+      if (!serviceNode && linkedWsNode?.data?.attachMode !== "standalone" && linkedWsNode?.data?.hostServiceNodeId) {
+        serviceNode = allNodes.find(
+          (n) => n.id === linkedWsNode.data?.hostServiceNodeId && n.type === "service",
+        );
+      }
+
+      const linkedWsListener =
+        conn.websocketEmitterId && linkedWsNode?.data?.clientListeners
+          ? linkedWsNode.data.clientListeners.find(
+              (l) => l.id === conn.websocketEmitterId,
+            )
+          : undefined;
+      const linkedWsEmitter =
+        conn.websocketEmitterId && linkedWsNode?.data?.emitters
+          ? linkedWsNode.data.emitters.find(
+              (e) => e.id === conn.websocketEmitterId,
+            )
+          : undefined;
+
       const rawProtocol = String(conn.protocol || "SSE").toUpperCase();
       const protocol: RealtimeProtocol =
         rawProtocol === "WS" || rawProtocol === "WEBSOCKET"
@@ -504,11 +563,34 @@ export function resolvePagesInfo(
           ? "API_PUSH"
           : "SSE";
 
-      const port = serviceNode ? getServicePort(serviceNode) : undefined;
+      const wsEngine: "socket.io" | "ws" | undefined =
+        protocol === "WEBSOCKET"
+          ? linkedWsNode?.data?.engine === "socket.io"
+            ? "socket.io"
+            : "ws"
+          : undefined;
+      const wsPath =
+        linkedWsNode?.data?.serverConfig?.path ||
+        (wsEngine === "socket.io" ? "/socket.io" : "/ws");
+      const wsNamespace =
+        linkedWsListener?.namespace ||
+        linkedWsEmitter?.namespace ||
+        conn.socketIo?.namespace ||
+        linkedWsNode?.data?.serverConfig?.namespaces?.[0] ||
+        "/";
+
+      const standalonePort =
+        linkedWsNode?.data?.attachMode === "standalone" && linkedWsNode.data?.port
+          ? String(linkedWsNode.data.port)
+          : undefined;
+      const port = serviceNode ? getServicePort(serviceNode) : standalonePort;
       let streamUrl: string | undefined = conn.streamUrl;
       if (port && !streamUrl) {
         if (protocol === "WEBSOCKET" || protocol === "WEBRTC") {
-          streamUrl = `ws://localhost:${port}/ws`;
+          streamUrl =
+            wsEngine === "socket.io"
+              ? `http://localhost:${port}`
+              : `ws://localhost:${port}${wsPath}`;
         } else {
           streamUrl = `http://localhost:${port}/events`;
         }
@@ -564,8 +646,8 @@ export function resolvePagesInfo(
         id: conn.id,
         connectionId: conn.id,
         protocol,
-        eventName: conn.eventName,
-        room: conn.room,
+        eventName: linkedWsListener?.name || linkedWsEmitter?.name || conn.eventName,
+        room: linkedWsListener?.rooms?.[0] || linkedWsEmitter?.rooms?.[0] || conn.room,
         mediaMode: computedMediaMode,
         enableDataChannel,
         enableMic,
@@ -592,6 +674,10 @@ export function resolvePagesInfo(
         pathParamBindings: conn.pathParamBindings,
         queryParamBindings: conn.queryParamBindings,
         socketIo: conn.socketIo,
+        websocketNodeId: linkedWsNode?.id || conn.websocketNodeId,
+        wsEngine,
+        wsPath: protocol === "WEBSOCKET" ? wsPath : undefined,
+        wsNamespace: protocol === "WEBSOCKET" ? wsNamespace : undefined,
       };
     });
 

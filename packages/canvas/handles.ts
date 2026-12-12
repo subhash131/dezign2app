@@ -269,3 +269,37 @@ export const LANGGRAPH_OUT_HANDLE = "langgraph-out" as const;
 export function getLangGraphChannelOutHandle(channelId: string): string {
   return `channel-out-${channelId}`;
 }
+
+export const WS_NODE_IN_HANDLE = "ws-node-in" as const;
+
+export function getWsEmitInHandle(emitterId: string): string {
+  return `ws-emit-in-${emitterId}`;
+}
+
+export function getWsEmitOutHandle(emitterId: string): string {
+  return `ws-emit-out-${emitterId}`;
+}
+
+export function getWsClientEmitInHandle(emitterId: string): string {
+  return `ws-client-emit-in-${emitterId}`;
+}
+
+export function getWsClientEmitOutHandle(emitterId: string): string {
+  return `ws-client-emit-out-${emitterId}`;
+}
+
+export function getWsListenInHandle(listenerId: string): string {
+  return `ws-listen-in-${listenerId}`;
+}
+
+export function getWsListenOutHandle(listenerId: string): string {
+  return `ws-listen-out-${listenerId}`;
+}
+
+export function getWsClientListenInHandle(listenerId: string): string {
+  return `ws-client-listen-in-${listenerId}`;
+}
+
+export function getWsClientListenOutHandle(listenerId: string): string {
+  return `ws-client-listen-out-${listenerId}`;
+}

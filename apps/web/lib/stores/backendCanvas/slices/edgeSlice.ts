@@ -28,6 +28,7 @@ import {
   handleStorageConnect,
   handleWebPageActionConnect,
   handleWsSubHandleConnect,
+  handleWebSocketNodeConnect,
   syncServiceBaseUrlToWebApp,
 } from "../edge";
 
@@ -300,6 +301,11 @@ export const createEdgeSlice = (
 
     // 3.75. Handle WebSocket sub-handle (ws-out-<stepId>) -> WebPage / PageRef connections
     if (handleWsSubHandleConnect(context)) {
+      return;
+    }
+
+    // 3.8. Handle dedicated WebSocketNode connections (auto-adds websocket step / listener / subscription)
+    if (handleWebSocketNodeConnect(context)) {
       return;
     }
 

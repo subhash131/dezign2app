@@ -1084,6 +1084,7 @@ export default ${sectionCompName};
           s.type === "api_call" ||
           s.type === "state_mutation" ||
           s.type === "browser_storage" ||
+          s.type === "websocket_emit" ||
           s.type === "update_query_params",
       )
         ? `, payload: { ${Array.from(declaredLocalStateVars).join(", ")} }`

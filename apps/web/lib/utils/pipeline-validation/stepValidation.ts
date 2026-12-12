@@ -9,6 +9,7 @@ export {
   getPaymentsOperationStepValidationIssues,
   getStepEndpointSourceIssues,
   getStepValidationIssues,
+  getWebSocketEmitStepValidationIssues,
   hasDeclaredEndpointHeader,
   hasEnabledAuthVerifyStep,
   hasHttpEndpointContract,

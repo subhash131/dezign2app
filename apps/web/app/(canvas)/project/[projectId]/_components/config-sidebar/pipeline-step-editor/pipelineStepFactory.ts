@@ -6,6 +6,7 @@ import {
 import {
   buildEmailTemplateSendStep,
   getPaymentsActionDefinition,
+  getWebSocketEmitterFunctionName,
   resolveServerTargets,
 } from "@workspace/canvas";
 import {
@@ -24,9 +25,11 @@ import {
   ensureLangGraphConnection,
   ensureTransformerConnection,
   ensureServiceCallConnection,
+  ensureWebSocketEmitConnection,
 } from "./utils";
 import { upsertDerivedConnection } from "./PushToClientStepSection";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { ensureWsPackageInService } from "@/lib/stores/backendCanvas/packageTypesSync";
 import {
   getEntityDbOperations,
   getDbOperationExpectedArgs,
@@ -44,6 +47,9 @@ export interface CreateDefaultStepDraftParams {
   endpoint?: Endpoint;
   consumedEvent?: AnyMessagingResource;
   serviceNodeId?: string;
+  canvasTargetNodeId?: string;
+  canvasTargetHandle?: string;
+  canvasSourceHandle?: string;
   existingSteps?: PipelineStepDraft[];
 }
 
@@ -87,6 +93,10 @@ export function getDefaultVariableName(type: StepType, stepNumber: number): stri
       return "";
     case "push_to_client":
       return `pushToClient${stepNumber}`;
+    case "websocket":
+      return `wsResult${stepNumber}`;
+    case "websocket_emit":
+      return `wsEmitResult${stepNumber}`;
     case "auth_verify":
       return `verifiedAuth${stepNumber}`;
     default:
@@ -101,11 +111,15 @@ export function createDefaultStepDraft({
   endpoint,
   consumedEvent,
   serviceNodeId,
+  canvasTargetNodeId,
+  canvasTargetHandle,
+  canvasSourceHandle,
   existingSteps,
 }: CreateDefaultStepDraftParams): PipelineStepDraft {
   const id = generateId();
   const defaultVar = getDefaultVariableName(type, stepNumber);
   const isConsumer = Boolean(consumedEvent);
+  const attachNodeId = canvasTargetNodeId || serviceNodeId;
 
   let initialFields: Partial<PipelineStepDraft> = {};
 
@@ -158,13 +172,14 @@ export function createDefaultStepDraft({
     const varName = `${fnName}Result`;
 
     let connectionResult;
-    if (firstTransformer && serviceNodeId && (endpoint?.id || consumedEvent?.id)) {
+    if (firstTransformer && attachNodeId && (endpoint?.id || consumedEvent?.id || canvasTargetHandle)) {
       connectionResult = ensureTransformerConnection({
         transformerNodeId: firstTransformer.id,
         functionName: rawFnName,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId: consumedEvent?.id,
+        targetHandle: canvasTargetHandle,
         allNodes,
       });
     }
@@ -237,9 +252,10 @@ export function createDefaultStepDraft({
       stepId: id,
       tableNodeId: firstEntity?.id,
       databaseId: targetDbId,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId: consumedEvent?.id,
+      targetHandle: canvasTargetHandle,
       functionName: defaultOp?.name,
     });
 
@@ -330,9 +346,10 @@ export function createDefaultStepDraft({
     const connectionResult = ensureStorageOperationRefConnection({
       storageNodeId: targetStorageId,
       bucketId: firstBucket,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId: consumedEvent?.id,
+      targetHandle: canvasTargetHandle,
       functionName: defaultOp?.name || "getUploadPresignedUrl",
     });
 
@@ -379,8 +396,9 @@ export function createDefaultStepDraft({
 
     if (firstService && firstEp) {
       ensureServiceCallConnection({
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
+        sourceHandle: canvasSourceHandle,
         targetServiceId: firstService.id,
         targetEndpointId: firstEp.id,
       });
@@ -445,13 +463,14 @@ export function createDefaultStepDraft({
       initialFields = {
         ...built,
       };
-      if (serviceNodeId) {
+      if (attachNodeId) {
         ensureEmailTemplateConnection({
           emailNodeId: firstEmail.id,
           emailTemplateId: firstTemplate?.id,
-          serviceNodeId,
+          serviceNodeId: attachNodeId,
           endpointId: endpoint?.id,
           consumedEventId: consumedEvent?.id,
+          targetHandle: canvasTargetHandle,
         });
       }
     } else {
@@ -502,13 +521,14 @@ export function createDefaultStepDraft({
       },
       inputBindings: initialBindings,
     };
-    if (firstPayments && serviceNodeId) {
+    if (firstPayments && attachNodeId) {
       ensurePaymentsConnection({
         paymentsNodeId: firstPayments.id,
         paymentsProductId: firstPlan?.id,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId: consumedEvent?.id,
+        targetHandle: canvasTargetHandle,
       });
     }
   } else if (type === "condition") {
@@ -570,9 +590,10 @@ export function createDefaultStepDraft({
       allLangGraphNodes[0];
     const connectionResult = ensureLangGraphConnection({
       langGraphNodeId: chosenAgent?.id,
-      serviceNodeId,
+      serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId: consumedEvent?.id,
+      targetHandle: canvasTargetHandle,
     });
     const effectiveLgId = connectionResult?.langGraphNodeId || chosenAgent?.id;
     const effectiveLgNode =
@@ -655,9 +676,10 @@ export function createDefaultStepDraft({
     if (firstPage) {
       const connectionResult = ensurePageRefConnection({
         targetPageId: firstPage.id,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId: consumedEvent?.id,
+        sourceHandle: canvasSourceHandle,
         stepId: id,
       });
 
@@ -701,9 +723,10 @@ export function createDefaultStepDraft({
     } else if (firstServer) {
       ensureServerPushConnection({
         targetServerId: firstServer.id,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId: consumedEvent?.id,
+        sourceHandle: canvasSourceHandle,
         stepId: id,
       });
 
@@ -723,6 +746,111 @@ export function createDefaultStepDraft({
         inputBindings: [],
       };
     }
+  } else if (type === "websocket") {
+    const wsNodes = allNodes.filter((n) => n.type === "websocket");
+    const targetWsNode =
+      wsNodes.find(
+        (n) => serviceNodeId && n.data?.hostServiceNodeId === serviceNodeId,
+      ) || wsNodes[0];
+    const firstEmitter = targetWsNode?.data?.emitters?.[0];
+    const evName = firstEmitter?.name?.trim() || undefined;
+    const rooms = firstEmitter?.rooms?.filter((r) => r.trim().length > 0);
+    const exceptRooms = firstEmitter?.exceptRooms?.filter((r) => r.trim().length > 0);
+    const fields = firstEmitter?.payloadSchema?.fields || [];
+
+    if (serviceNodeId && targetWsNode) {
+      ensureWsPackageInService({
+        serviceNodeId,
+        engine: targetWsNode.data?.engine === "ws" ? "ws" : "socket.io",
+      });
+    }
+
+    initialFields = {
+      name: evName ? `Emit ${evName}` : `WebSocket ${stepNumber}`,
+      outputVariable: defaultVar,
+      websocketNodeId: targetWsNode?.id,
+      websocketResourceId: firstEmitter?.id,
+      clientDeliveryProtocol: "WEBSOCKET",
+      clientDeliveryEventName: evName,
+      clientDeliveryRoom: rooms?.[0],
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: firstEmitter?.action || "emit",
+        ...(evName ? { eventName: evName, eventNames: [evName] } : {}),
+        ...(firstEmitter?.namespace ? { namespace: firstEmitter.namespace } : {}),
+        ...(rooms && rooms.length > 0 ? { rooms } : {}),
+        ...(exceptRooms && exceptRooms.length > 0 ? { exceptRooms } : {}),
+        ...(firstEmitter?.deliveryOptions || {}),
+      },
+      inputBindings: fields
+        .filter((f) => Boolean(f.name?.trim()))
+        .map((f) => ({
+          argName: f.name.trim(),
+          source: { kind: "req_body" as const, field: f.name.trim() },
+        })),
+    };
+  } else if (type === "websocket_emit") {
+    const wsNodes = allNodes.filter((n) => n.type === "websocket");
+    const targetWsNode =
+      wsNodes.find(
+        (n) => serviceNodeId && n.data?.hostServiceNodeId === serviceNodeId,
+      ) || wsNodes[0];
+    const firstEmitter = targetWsNode?.data?.emitters?.[0];
+    const evName = firstEmitter?.name?.trim() || undefined;
+    const fnName = firstEmitter
+      ? getWebSocketEmitterFunctionName(firstEmitter.name, "server")
+      : undefined;
+    const fields = firstEmitter?.payloadSchema?.fields || [];
+
+    if (targetWsNode) {
+      if (serviceNodeId) {
+        ensureWsPackageInService({
+          serviceNodeId,
+          engine: targetWsNode.data?.engine === "ws" ? "ws" : "socket.io",
+        });
+      }
+      if (attachNodeId) {
+        ensureWebSocketEmitConnection({
+          websocketNodeId: targetWsNode.id,
+          emitterId: firstEmitter?.id,
+          serviceNodeId: attachNodeId,
+          endpointId: endpoint?.id,
+          consumedEventId: consumedEvent?.id,
+          sourceHandle: canvasSourceHandle,
+        });
+      }
+    }
+
+    initialFields = {
+      name: evName ? `Emit ${evName}` : `WebSocket Emit ${stepNumber}`,
+      outputVariable: defaultVar,
+      websocketNodeId: targetWsNode?.id,
+      websocketResourceId: firstEmitter?.id,
+      functionRef: fnName
+        ? {
+            name: fnName,
+            importPath: "../lib/wsEmitters",
+            inputSchema: fields
+              .filter((f) => Boolean(f.name?.trim()))
+              .map((f) => ({
+                name: f.name.trim(),
+                type: f.type || "string",
+                required: f.required !== false,
+              })),
+            returnSchema: firstEmitter?.ackSchema?.fields?.map((f) => ({
+              name: f.name,
+              type: f.type || "string",
+              required: f.required !== false,
+            })),
+          }
+        : undefined,
+      inputBindings: fields
+        .filter((f) => Boolean(f.name?.trim()))
+        .map((f) => ({
+          argName: f.name.trim(),
+          source: { kind: "req_body" as const, field: f.name.trim() },
+        })),
+    };
   }
 
   const draft: PipelineStepDraft = {

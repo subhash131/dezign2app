@@ -17,6 +17,7 @@ export interface EnsureStorageOperationRefConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
   functionName?: string;
 }
 
@@ -32,6 +33,7 @@ export interface CleanupStorageOperationRefConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
   functionName?: string;
   remainingSteps: PipelineStepDraft[];
 }
@@ -46,6 +48,7 @@ export function ensureStorageOperationRefConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle,
   functionName,
 }: EnsureStorageOperationRefConnectionParams): StorageOperationRefConnectionResult | undefined {
   if (!serviceNodeId) return undefined;
@@ -226,11 +229,13 @@ export function ensureStorageOperationRefConnection({
   }
 
   // 6. Target handle on service node (endpoint-in)
-  const serviceTargetHandle = endpointId
-    ? `endpoint-in-${endpointId}`
-    : consumedEventId
-    ? `consumedEvents-in-${consumedEventId}`
-    : `endpoint-in-${serviceNodeId}`;
+  const serviceTargetHandle =
+    targetHandle ||
+    (endpointId
+      ? `endpoint-in-${endpointId}`
+      : consumedEventId
+      ? `consumedEvents-in-${consumedEventId}`
+      : `endpoint-in-${serviceNodeId}`);
 
   const currentEdges = useBackendCanvasStore.getState().edges;
   const existingEdge = currentEdges.find((e) => {
@@ -283,6 +288,7 @@ export function cleanupStorageOperationRefConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle,
   functionName,
   remainingSteps,
 }: CleanupStorageOperationRefConnectionParams) {
@@ -330,6 +336,7 @@ export function cleanupStorageOperationRefConnection({
       const isRefSource = e.target === serviceNodeId && matchingNodeIds.has(e.source);
       if (!isServiceSource && !isRefSource) return false;
       const serviceH = isServiceSource ? e.sourceHandle : e.targetHandle;
+      if (targetHandle && serviceH && serviceH !== targetHandle) return false;
       if (endpointId && serviceH && !serviceH.includes(endpointId)) return false;
       if (consumedEventId && serviceH && !serviceH.includes(consumedEventId)) return false;
       if (functionName) {

@@ -1,4 +1,5 @@
 import type { BackendNode, Endpoint, UIEventItem } from "@workspace/canvas";
+import { getWebSocketEmitterFunctionName } from "@workspace/canvas";
 import type {
   TransformerHelperNodeData,
   CustomTypeItem,
@@ -433,7 +434,34 @@ export function extractStepFieldOptions(
       }
     }
 
+    // 6.5 WebSocket Emit Step
+  if (step.type === "websocket_emit") {
+    const nodesPool: BackendNode[] =
+      options?.allNodes && options.allNodes.length > 0
+        ? options.allNodes
+        : useBackendCanvasStore.getState().nodes || [];
+    const wsNode = step.websocketNodeId
+      ? nodesPool.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
+      : undefined;
+    const emitter = step.websocketEmitterId
+      ? wsNode?.data?.clientEmitters?.find((e) => e.id === step.websocketEmitterId)
+      : undefined;
+    if (Array.isArray(emitter?.ackSchema?.fields) && emitter.ackSchema.fields.length > 0) {
+      emitter.ackSchema.fields.forEach((f) => {
+        if (f?.name?.trim()) addOption(f.name.trim(), f.type || "string");
+      });
+    } else if (Array.isArray(step.functionRef?.returnSchema) && step.functionRef.returnSchema.length > 0) {
+      step.functionRef.returnSchema.forEach((f) => {
+        if (f?.name?.trim()) addOption(f.name.trim(), f.type || "string");
+      });
+    } else {
+      addOption("emitted", "boolean");
+      addOption("event", "string");
+    }
     return results;
+  }
+
+  return results;
   }
 
   // 2. Api Call Step
@@ -467,7 +495,34 @@ export function extractStepFieldOptions(
         }
       }
     }
+    // 6.5 WebSocket Emit Step
+  if (step.type === "websocket_emit") {
+    const nodesPool: BackendNode[] =
+      options?.allNodes && options.allNodes.length > 0
+        ? options.allNodes
+        : useBackendCanvasStore.getState().nodes || [];
+    const wsNode = step.websocketNodeId
+      ? nodesPool.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
+      : undefined;
+    const emitter = step.websocketEmitterId
+      ? wsNode?.data?.clientEmitters?.find((e) => e.id === step.websocketEmitterId)
+      : undefined;
+    if (Array.isArray(emitter?.ackSchema?.fields) && emitter.ackSchema.fields.length > 0) {
+      emitter.ackSchema.fields.forEach((f) => {
+        if (f?.name?.trim()) addOption(f.name.trim(), f.type || "string");
+      });
+    } else if (Array.isArray(step.functionRef?.returnSchema) && step.functionRef.returnSchema.length > 0) {
+      step.functionRef.returnSchema.forEach((f) => {
+        if (f?.name?.trim()) addOption(f.name.trim(), f.type || "string");
+      });
+    } else {
+      addOption("emitted", "boolean");
+      addOption("event", "string");
+    }
     return results;
+  }
+
+  return results;
   }
 
   // 3. Storage Put Step
@@ -508,6 +563,33 @@ export function extractStepFieldOptions(
     addOption("error", "object");
     addOption("error.message", "string");
     addOption("error.code", "string");
+    return results;
+  }
+
+  // 6.5 WebSocket Emit Step
+  if (step.type === "websocket_emit") {
+    const nodesPool: BackendNode[] =
+      options?.allNodes && options.allNodes.length > 0
+        ? options.allNodes
+        : useBackendCanvasStore.getState().nodes || [];
+    const wsNode = step.websocketNodeId
+      ? nodesPool.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
+      : undefined;
+    const emitter = step.websocketEmitterId
+      ? wsNode?.data?.clientEmitters?.find((e) => e.id === step.websocketEmitterId)
+      : undefined;
+    if (Array.isArray(emitter?.ackSchema?.fields) && emitter.ackSchema.fields.length > 0) {
+      emitter.ackSchema.fields.forEach((f) => {
+        if (f?.name?.trim()) addOption(f.name.trim(), f.type || "string");
+      });
+    } else if (Array.isArray(step.functionRef?.returnSchema) && step.functionRef.returnSchema.length > 0) {
+      step.functionRef.returnSchema.forEach((f) => {
+        if (f?.name?.trim()) addOption(f.name.trim(), f.type || "string");
+      });
+    } else {
+      addOption("emitted", "boolean");
+      addOption("event", "string");
+    }
     return results;
   }
 
@@ -798,6 +880,61 @@ export function deriveStepsFromEdges(
       return draft;
     }
 
+    const isWebSocket =
+      cStep.targetNode?.type === "websocket" ||
+      existingDraft?.type === "websocket_emit";
+
+    if (isWebSocket) {
+      const wsNode = cStep.targetNode;
+      const targetHandle = cStep.edge?.targetHandle || "";
+      const emMatch = targetHandle.match(/^ws-(?:client-)?emit-in-(.+)$/);
+      const emitterId = existingDraft?.websocketEmitterId || emMatch?.[1];
+      const emitter = emitterId
+        ? wsNode?.data?.clientEmitters?.find((e) => e.id === emitterId) ||
+          wsNode?.data?.emitters?.find((e) => e.id === emitterId)
+        : undefined;
+      const fnName =
+        existingDraft?.functionRef?.name ||
+        (emitter
+          ? getWebSocketEmitterFunctionName(emitter.name || "message", "client")
+          : "emitMessage");
+
+      const draft: FrontendActionStepDraft = {
+        id: existingDraft?.id || cStep.edgeId,
+        order: existingDraft?.order ?? (cStep.step ?? idx + 1),
+        type: "websocket_emit",
+        name:
+          existingDraft?.name ||
+          (emitter?.name ? `Emit ${emitter.name}` : "WebSocket Emit"),
+        outputVariable: existingDraft?.outputVariable || `${fnName}Result`,
+        edgeId: cStep.edgeId,
+        websocketNodeId: existingDraft?.websocketNodeId || wsNode?.id,
+        websocketEmitterId: emitterId,
+        websocketEmitterName: existingDraft?.websocketEmitterName || emitter?.name,
+        functionRef: existingDraft?.functionRef || (emitter
+          ? {
+              name: fnName,
+              importPath: "@/lib/ws-emitters",
+              isGlobal: false,
+              inputSchema: (emitter.payloadSchema?.fields || [])
+                .filter((f) => Boolean(f?.name?.trim()))
+                .map((f) => ({
+                  name: f.name.trim(),
+                  type: f.type || "string",
+                  required: f.required !== false,
+                })),
+              returnSchema: emitter.ackSchema?.fields?.map((f) => ({
+                name: f.name,
+                type: f.type || "string",
+                required: f.required !== false,
+              })),
+            }
+          : undefined),
+        websocketBindings: existingDraft?.websocketBindings || [],
+      };
+      return draft;
+    }
+
     const stepType: FrontendActionStepType = cStep.isStorageRef
       ? "storage_put"
       : "api_call";
@@ -1030,6 +1167,12 @@ function formatDraftStep(
       );
       break;
     }
+    case "websocket_emit": {
+      const varName = draft.outputVariable || "wsEmitResult";
+      const fnName = draft.functionRef?.name || "emitMessage";
+      lines.push(`// Step ${stepNum}: [WEBSOCKET EMIT] const ${varName} = await ${fnName}(...)`);
+      break;
+    }
   }
 }
 
@@ -1055,7 +1198,10 @@ export function getActionFlowRuntime(
       const draft = drafts.find((d) => d.id === cStep.edgeId) || drafts[idx];
       const stepNum = idx + 1;
 
-      if (cStep.isStorageRef) {
+      if (cStep.targetNode?.type === "websocket") {
+        const emName = draft?.websocketEmitterName || draft?.functionRef?.name || "emitMessage";
+        lines.push(`// Step ${stepNum}: [WEBSOCKET EMIT] await ${emName}(...)`);
+      } else if (cStep.isStorageRef) {
         const bucket = cStep.bucketName || "bucket";
         const op = cStep.operationName || "uploadObject";
         const sourceStepId = draft?.presignedUrlSource?.stepId;

@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   Shuffle,
   ShieldCheck,
+  Radio,
 } from "lucide-react";
 import type { FrontendActionStepType } from "./types";
 
@@ -97,11 +98,18 @@ export const FRONTEND_STEP_TYPE_META: Record<
     color: "text-emerald-500 bg-emerald-500/10 border-emerald-500/30",
     description: "Get, set, or remove keys in localStorage or sessionStorage",
   },
+  websocket_emit: {
+    label: "WebSocket Emit",
+    icon: React.createElement(Radio, { size: 12 }),
+    color: "text-sky-500 bg-sky-500/10 border-sky-500/30",
+    description: "Invoke a predefined client emitter configured on a WebSocketNode",
+  },
 };
 
 export const FRONTEND_ADDABLE_STEP_TYPES: readonly FrontendActionStepType[] = [
   "api_call",
   "auth",
+  "websocket_emit",
   "storage_put",
   "state_mutation",
   "browser_storage",

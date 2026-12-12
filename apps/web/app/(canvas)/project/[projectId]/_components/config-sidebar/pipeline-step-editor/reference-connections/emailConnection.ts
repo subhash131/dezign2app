@@ -12,6 +12,7 @@ export interface EnsureEmailTemplateConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
 }
 
 export interface CleanupEmailTemplateConnectionParams {
@@ -20,6 +21,7 @@ export interface CleanupEmailTemplateConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
   remainingSteps: PipelineStepDraft[];
 }
 
@@ -43,9 +45,10 @@ export function ensureEmailTemplateConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle: explicitTargetHandle,
 }: EnsureEmailTemplateConnectionParams): void {
   if (!emailNodeId || !serviceNodeId) return;
-  const targetHandle = getServiceTargetHandle(endpointId, consumedEventId);
+  const targetHandle = explicitTargetHandle || getServiceTargetHandle(endpointId, consumedEventId);
   if (!targetHandle) return;
 
   const store = useBackendCanvasStore.getState();
@@ -98,10 +101,11 @@ export function cleanupEmailTemplateConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle: explicitTargetHandle,
   remainingSteps,
 }: CleanupEmailTemplateConnectionParams): void {
   if (!emailNodeId || !serviceNodeId) return;
-  const targetHandle = getServiceTargetHandle(endpointId, consumedEventId);
+  const targetHandle = explicitTargetHandle || getServiceTargetHandle(endpointId, consumedEventId);
   if (!targetHandle) return;
 
   const flatRemaining = flattenAllPipelineSteps(remainingSteps);

@@ -15,6 +15,7 @@ export { ConditionStep } from "./ConditionStep";
 export { NotificationStep } from "./NotificationStep";
 export { ResetFormStep } from "./ResetFormStep";
 export { AuthStep } from "./AuthStep";
+export { WebSocketEmitStep } from "./WebSocketEmitStep";
 export { SubActionStepList } from "./SubActionStepList";
 export { ResponseFieldPicker } from "./ResponseFieldPicker";
 export { ActionFlowCombobox } from "./ActionFlowCombobox";

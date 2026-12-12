@@ -156,13 +156,35 @@ export const ServiceConfig: React.FC<ServiceConfigProps> = ({ id, nodeId }) => {
     hasWs ||
     thisServiceNode?.data?.enableWebSocket,
   );
+  const attachedWsNode = allNodes.find(
+    (n) =>
+      n.type === "websocket" &&
+      n.data?.attachMode !== "standalone" &&
+      n.data?.hostServiceNodeId === nodeId,
+  );
+  const wsEngine = attachedWsNode?.data?.engine;
 
   if (!isNextjs && requiresWs) {
-    inferredDeps.push({
-      name: "ws",
-      version: "^8.18.0",
-      reason: "WebSocket realtime delivery enabled",
-    });
+    if (wsEngine === "socket.io") {
+      inferredDeps.push({
+        name: "socket.io",
+        version: "^4.8.1",
+        reason: "Socket.IO WebSocket server enabled",
+      });
+      if (attachedWsNode?.data?.serverConfig?.adapter === "redis") {
+        inferredDeps.push({
+          name: "@socket.io/redis-adapter",
+          version: "^8.3.0",
+          reason: "Redis adapter for Socket.IO scaling",
+        });
+      }
+    } else {
+      inferredDeps.push({
+        name: "ws",
+        version: "^8.18.0",
+        reason: "WebSocket realtime delivery enabled",
+      });
+    }
   }
 
   const inferredDevDeps: { name: string; version: string; reason: string }[] = isNextjs

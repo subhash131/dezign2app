@@ -25,6 +25,8 @@ export interface TransformerStepSectionProps {
   step: PipelineStepDraft;
   availableTransformers: AvailableTransformer[];
   serviceNodeId?: string;
+  canvasTargetNodeId?: string;
+  canvasTargetHandle?: string;
   endpointId?: string;
   expectedArgs?: ExpectedArg[];
   onChange: (updated: PipelineStepDraft) => void;
@@ -36,6 +38,8 @@ export const TransformerStepSection = ({
   step,
   availableTransformers,
   serviceNodeId,
+  canvasTargetNodeId,
+  canvasTargetHandle,
   endpointId,
   expectedArgs,
   onChange,
@@ -82,12 +86,14 @@ export const TransformerStepSection = ({
 
     let effectiveTransformerNodeId = t.nodeId || t.id;
 
-    if (serviceNodeId && endpointId) {
+    const attachNodeId = canvasTargetNodeId || serviceNodeId;
+    if (attachNodeId && (endpointId || canvasTargetHandle)) {
       const conn = ensureTransformerConnection({
         transformerNodeId: t.nodeId || t.id,
         functionName: t.name,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
+        targetHandle: canvasTargetHandle,
       });
       if (conn?.transformerNodeId) {
         effectiveTransformerNodeId = conn.transformerNodeId;

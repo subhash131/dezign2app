@@ -828,3 +828,108 @@ export function reorderActionStepEdges(
     }
   });
 }
+
+export interface EnsureActionWebSocketConnectionParams {
+  webPageNodeId: string;
+  actionId: string;
+  websocketNodeId: string;
+  emitterId?: string;
+  stepOrder: number;
+  previousEdgeId?: string;
+}
+
+export function ensureActionWebSocketConnection({
+  webPageNodeId,
+  actionId,
+  websocketNodeId,
+  emitterId,
+  stepOrder,
+  previousEdgeId,
+}: EnsureActionWebSocketConnectionParams): string | undefined {
+  if (!webPageNodeId || !actionId || !websocketNodeId) return undefined;
+
+  const store = useBackendCanvasStore.getState();
+  const sourceHandle = getWebPageSourceHandle(webPageNodeId, actionId);
+  const targetHandle = emitterId
+    ? `ws-client-emit-in-${emitterId}`
+    : "ws-node-in";
+
+  const prevEdge =
+    (previousEdgeId ? store.edges.find((e) => e.id === previousEdgeId) : undefined) ||
+    store.edges.find(
+      (e) =>
+        e.source === webPageNodeId &&
+        e.sourceHandle === sourceHandle &&
+        (e.data?.sequenceOrder === stepOrder || e.data?.label === String(stepOrder)),
+    );
+
+  const existingTargetEdge = store.edges.find(
+    (e) =>
+      e.source === webPageNodeId &&
+      e.target === websocketNodeId &&
+      e.sourceHandle === sourceHandle &&
+      e.targetHandle === targetHandle,
+  );
+
+  if (prevEdge) {
+    if (existingTargetEdge && existingTargetEdge.id !== prevEdge.id) {
+      store.deleteEdge(prevEdge.id);
+      if (
+        existingTargetEdge.data?.sequenceOrder !== stepOrder ||
+        existingTargetEdge.data?.label !== String(stepOrder)
+      ) {
+        store.updateEdge(existingTargetEdge.id, {
+          data: {
+            ...existingTargetEdge.data,
+            sequenceOrder: stepOrder,
+            label: String(stepOrder),
+          },
+        });
+      }
+      return existingTargetEdge.id;
+    }
+
+    store.updateEdge(prevEdge.id, {
+      target: websocketNodeId,
+      targetHandle,
+      data: {
+        ...prevEdge.data,
+        sequenceOrder: stepOrder,
+        label: String(stepOrder),
+      },
+    });
+    return prevEdge.id;
+  }
+
+  if (existingTargetEdge) {
+    if (
+      existingTargetEdge.data?.sequenceOrder !== stepOrder ||
+      existingTargetEdge.data?.label !== String(stepOrder)
+    ) {
+      store.updateEdge(existingTargetEdge.id, {
+        data: {
+          ...existingTargetEdge.data,
+          sequenceOrder: stepOrder,
+          label: String(stepOrder),
+        },
+      });
+    }
+    return existingTargetEdge.id;
+  }
+
+  const newEdgeId = `edge-action-${actionId}-${websocketNodeId}-${emitterId || "node"}-${Date.now()}`;
+  store.addEdge({
+    id: newEdgeId,
+    source: webPageNodeId,
+    target: websocketNodeId,
+    sourceHandle,
+    targetHandle,
+    type: "connection",
+    data: {
+      sequenceOrder: stepOrder,
+      label: String(stepOrder),
+    },
+  });
+
+  return newEdgeId;
+}

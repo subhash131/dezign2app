@@ -27,12 +27,18 @@ export function getConnectedTransformersForEndpoint(
 ): ConnectedTransformer[] {
   const epHandle = `endpoint-in-${endpointOrConsumerId}`;
   const evHandle = `consumedEvents-in-${endpointOrConsumerId}`;
+  const wsListenHandle = `ws-listen-in-${endpointOrConsumerId}`;
+  const wsClientListenHandle = `ws-client-listen-in-${endpointOrConsumerId}`;
+  const rtcHandle = `rtc-in-${endpointOrConsumerId}`;
 
   const connectedEdges = allEdges.filter(
     (e) =>
       e.target === serviceNodeId &&
       (e.targetHandle === epHandle ||
         e.targetHandle === evHandle ||
+        e.targetHandle === wsListenHandle ||
+        e.targetHandle === wsClientListenHandle ||
+        e.targetHandle === rtcHandle ||
         e.targetHandle === endpointOrConsumerId),
   );
 
@@ -577,6 +583,89 @@ export function getConnectedDbRefsForEndpoint(
       databaseNode,
       label,
       operationName: info.operationName,
+    });
+  }
+
+  return results;
+}
+
+export interface ConnectedWebSocketTarget {
+  id: string;
+  wsNodeId: string;
+  wsNode: BackendNode;
+  emitterId?: string;
+  emitter?: NonNullable<BackendNode["data"]["emitters"]>[number];
+}
+
+/**
+ * Returns all dedicated WebSocketNode instances/emitters connected to an endpoint or consumer.
+ */
+export function getConnectedWebSocketsForEndpoint(
+  endpointOrConsumerId: string,
+  serviceNodeId: string,
+  allNodes: BackendNode[] = [],
+  allEdges: BackendEdge[] = [],
+): ConnectedWebSocketTarget[] {
+  const wsNodes = allNodes.filter((n) => n.type === "websocket");
+  if (wsNodes.length === 0) return [];
+  const wsNodeById = new Map(wsNodes.map((n) => [n.id, n]));
+
+  const epOutHandle = `endpoint-out-${endpointOrConsumerId}`;
+  const epInHandle = `endpoint-in-${endpointOrConsumerId}`;
+  const evOutHandle = `consumedEvents-out-${endpointOrConsumerId}`;
+  const evInHandle = `consumedEvents-in-${endpointOrConsumerId}`;
+
+  const results: ConnectedWebSocketTarget[] = [];
+  const seen = new Set<string>();
+
+  for (const edge of allEdges) {
+    if (!edge) continue;
+
+    let wsNode: BackendNode | undefined;
+    let wsHandle = "";
+    if (
+      edge.source === serviceNodeId &&
+      wsNodeById.has(edge.target) &&
+      (edge.sourceHandle === epOutHandle ||
+        edge.sourceHandle === epInHandle ||
+        edge.sourceHandle === evOutHandle ||
+        edge.sourceHandle === evInHandle ||
+        edge.sourceHandle === endpointOrConsumerId)
+    ) {
+      wsNode = wsNodeById.get(edge.target);
+      wsHandle = edge.targetHandle || "";
+    } else if (
+      edge.target === serviceNodeId &&
+      wsNodeById.has(edge.source) &&
+      (edge.targetHandle === epInHandle ||
+        edge.targetHandle === epOutHandle ||
+        edge.targetHandle === evInHandle ||
+        edge.targetHandle === evOutHandle ||
+        edge.targetHandle === endpointOrConsumerId)
+    ) {
+      wsNode = wsNodeById.get(edge.source);
+      wsHandle = edge.sourceHandle || "";
+    }
+
+    if (!wsNode) continue;
+
+    const emitterMatch = wsHandle.match(/^ws-emit-(?:in|out)-(.+)$/);
+    const emitterId = emitterMatch?.[1];
+    const emitters = wsNode.data?.emitters || [];
+    const emitter = emitterId
+      ? emitters.find((e) => e.id === emitterId)
+      : undefined;
+
+    const key = `${wsNode.id}:${emitter?.id || "node"}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    results.push({
+      id: key,
+      wsNodeId: wsNode.id,
+      wsNode,
+      emitterId: emitter?.id,
+      emitter,
     });
   }
 

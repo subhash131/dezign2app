@@ -518,6 +518,17 @@ export const WebPageRealtimeConnectionConfig: React.FC<WebPageRealtimeConnection
         };
       }
 
+      if (targetNode?.type === "websocket") {
+        return {
+          step: stepNumber,
+          label: stepLabel,
+          edgeId: e.id,
+          targetNodeId,
+          targetNode,
+          edge: e,
+        };
+      }
+
       let endpointId: string | undefined;
       if (handle) {
         const parts = handle.split("-in-");

@@ -16,6 +16,33 @@ import {
 } from "../utils";
 import { toast } from "sonner";
 import { toVarName } from "@/lib/compiler/utils";
+import { getWebSocketEmitterFunctionName } from "@workspace/canvas";
+
+function findMatchingActionStepIndex(
+  existingSteps: FrontendActionStepDraft[],
+  stepTemplate: FrontendActionStepDraft,
+  edgeId: string,
+): number {
+  return existingSteps.findIndex(
+    (s) =>
+      s.edgeId === edgeId ||
+      (stepTemplate.type === "api_call" &&
+        s.serviceNodeId === stepTemplate.serviceNodeId &&
+        s.endpointId === stepTemplate.endpointId) ||
+      (stepTemplate.type === "storage_put" &&
+        s.storageRefNodeId === stepTemplate.storageRefNodeId &&
+        s.bucketId === stepTemplate.bucketId) ||
+      (stepTemplate.type === "transform" &&
+        (s.transformerRefNodeId === stepTemplate.transformerRefNodeId ||
+          s.transformerNodeId === stepTemplate.transformerNodeId)) ||
+      (stepTemplate.type === "browser_storage" &&
+        s.browserStorageNodeId === stepTemplate.browserStorageNodeId) ||
+      (stepTemplate.type === "websocket_emit" &&
+        s.websocketNodeId === stepTemplate.websocketNodeId &&
+        (!stepTemplate.websocketEmitterId ||
+          s.websocketEmitterId === stepTemplate.websocketEmitterId)),
+  );
+}
 
 /**
  * Handles WebPage action/event connections:
@@ -84,7 +111,9 @@ export function handleWebPageActionConnect({
 
   const isBrowserStorageTarget = otherNode.type === "browser_storage";
 
-  if (!isServiceTarget && !isStorageTarget && !isTransformerTarget && !isBrowserStorageTarget) return false;
+  const isWebSocketTarget = otherNode.type === "websocket";
+
+  if (!isServiceTarget && !isStorageTarget && !isTransformerTarget && !isBrowserStorageTarget && !isWebSocketTarget) return false;
 
   // 1. Determine if this WebPage is on a protected route
   const currentNodes = get().nodes;
@@ -287,6 +316,60 @@ export function handleWebPageActionConnect({
       storageKey: firstKey,
       storageValueSource: { kind: "literal", value: "" },
     };
+  } else if (isWebSocketTarget) {
+    const otherHandle = isSourceWebPage
+      ? (connection.targetHandle ?? "")
+      : (connection.sourceHandle ?? "");
+    const emMatch = otherHandle.match(/^ws-(?:client-)?emit-(?:in|out)-(.+)$/);
+    const clientEmitters = otherNode.data?.clientEmitters || [];
+    const serverEmitters = otherNode.data?.emitters || [];
+    const matchedEmitter = emMatch?.[1]
+      ? clientEmitters.find((em) => em.id === emMatch[1]) ||
+        serverEmitters.find((em) => em.id === emMatch[1])
+      : clientEmitters[0];
+    const fnName = getWebSocketEmitterFunctionName(
+      matchedEmitter?.name || "message",
+      "client",
+    );
+    const inputFields = (matchedEmitter?.payloadSchema?.fields || [])
+      .filter((f) => Boolean(f?.name?.trim()))
+      .map((f) => ({
+        name: f.name.trim(),
+        type: f.type || "string",
+        required: f.required !== false,
+      }));
+    const returnFields = matchedEmitter?.ackSchema?.fields?.map((f) => ({
+      name: f.name,
+      type: f.type || "string",
+      required: f.required !== false,
+    }));
+
+    targetDesc = matchedEmitter
+      ? `WebSocket client emitter "${matchedEmitter.name}"`
+      : `WebSocket ${otherNode.data?.label || "server"}`;
+
+    configuredStep = {
+      id: `step-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      order: 1,
+      type: "websocket_emit",
+      name: matchedEmitter?.name ? `Emit ${matchedEmitter.name}` : "WebSocket Emit",
+      outputVariable: `${fnName}Result`,
+      edgeId: newEdge.id,
+      websocketNodeId: otherNode.id,
+      websocketEmitterId: matchedEmitter?.id,
+      websocketEmitterName: matchedEmitter?.name,
+      functionRef: {
+        name: fnName,
+        importPath: "@/lib/ws-emitters",
+        isGlobal: false,
+        inputSchema: inputFields,
+        returnSchema: returnFields,
+      },
+      websocketBindings: inputFields.map((field) => ({
+        argName: field.name,
+        source: { kind: "literal", value: "" },
+      })),
+    };
   }
 
   if (!configuredStep) return false;
@@ -306,18 +389,10 @@ export function handleWebPageActionConnect({
         foundAction = true;
         actionName = act.name || "Action";
         const existingSteps: FrontendActionStepDraft[] = act.actionSteps || [];
-        const existingIdx = existingSteps.findIndex(
-          (s) =>
-            s.edgeId === newEdge.id ||
-            (stepTemplate.type === "api_call" &&
-              s.serviceNodeId === stepTemplate.serviceNodeId &&
-              s.endpointId === stepTemplate.endpointId) ||
-            (stepTemplate.type === "storage_put" &&
-              s.storageRefNodeId === stepTemplate.storageRefNodeId &&
-              s.bucketId === stepTemplate.bucketId) ||
-            (stepTemplate.type === "transform" &&
-              (s.transformerRefNodeId === stepTemplate.transformerRefNodeId ||
-                s.transformerNodeId === stepTemplate.transformerNodeId)),
+        const existingIdx = findMatchingActionStepIndex(
+          existingSteps,
+          stepTemplate,
+          newEdge.id,
         );
 
         calculatedStepNumber =
@@ -364,18 +439,10 @@ export function handleWebPageActionConnect({
       foundAction = true;
       actionName = evt.name || "Event";
       const existingSteps: FrontendActionStepDraft[] = evt.actionSteps || [];
-      const existingIdx = existingSteps.findIndex(
-        (s) =>
-          s.edgeId === newEdge.id ||
-          (stepTemplate.type === "api_call" &&
-            s.serviceNodeId === stepTemplate.serviceNodeId &&
-            s.endpointId === stepTemplate.endpointId) ||
-          (stepTemplate.type === "storage_put" &&
-            s.storageRefNodeId === stepTemplate.storageRefNodeId &&
-            s.bucketId === stepTemplate.bucketId) ||
-          (stepTemplate.type === "transform" &&
-            (s.transformerRefNodeId === stepTemplate.transformerRefNodeId ||
-              s.transformerNodeId === stepTemplate.transformerNodeId)),
+      const existingIdx = findMatchingActionStepIndex(
+        existingSteps,
+        stepTemplate,
+        newEdge.id,
       );
 
       calculatedStepNumber =
@@ -412,20 +479,10 @@ export function handleWebPageActionConnect({
         foundAction = true;
         actionName = c.eventName || c.description || "Realtime connection";
         const existingSteps: FrontendActionStepDraft[] = c.actionSteps || [];
-        const existingIdx = existingSteps.findIndex(
-          (s) =>
-            s.edgeId === newEdge.id ||
-            (stepTemplate.type === "api_call" &&
-              s.serviceNodeId === stepTemplate.serviceNodeId &&
-              s.endpointId === stepTemplate.endpointId) ||
-            (stepTemplate.type === "storage_put" &&
-              s.storageRefNodeId === stepTemplate.storageRefNodeId &&
-              s.bucketId === stepTemplate.bucketId) ||
-            (stepTemplate.type === "transform" &&
-              (s.transformerRefNodeId === stepTemplate.transformerRefNodeId ||
-                s.transformerNodeId === stepTemplate.transformerNodeId)) ||
-            (stepTemplate.type === "browser_storage" &&
-              s.browserStorageNodeId === stepTemplate.browserStorageNodeId),
+        const existingIdx = findMatchingActionStepIndex(
+          existingSteps,
+          stepTemplate,
+          newEdge.id,
         );
 
         calculatedStepNumber =

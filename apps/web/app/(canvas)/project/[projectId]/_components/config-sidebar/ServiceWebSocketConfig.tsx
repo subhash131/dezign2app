@@ -162,7 +162,15 @@ export const ServiceWebSocketConfig: React.FC<ServiceWebSocketConfigProps> = ({
   }
 
   const isDerived = Boolean(derivedConn);
-  const hasSource = Boolean(isDerived || listener.sourceServiceNodeId || listener.sourceUrl?.trim());
+  const linkedWsNode = listener.websocketNodeId
+    ? nodes.find((n) => n.id === listener.websocketNodeId && n.type === "websocket")
+    : undefined;
+  const hasSource = Boolean(
+    isDerived ||
+      listener.websocketNodeId ||
+      listener.sourceServiceNodeId ||
+      listener.sourceUrl?.trim(),
+  );
   const isPipelineRed = isEndpointPipelineUnconfigured(
     listener as unknown as Parameters<typeof isEndpointPipelineUnconfigured>[0],
     nodeId,
@@ -345,6 +353,37 @@ export const ServiceWebSocketConfig: React.FC<ServiceWebSocketConfigProps> = ({
               {resolvedWsUrl}
             </div>
           )}
+        </div>
+      ) : listener.websocketNodeId ? (
+        <div className="p-3 rounded-xl bg-cyan-500/5 border border-cyan-500/20 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-cyan-600 dark:text-cyan-400">
+              <Radio size={13} /> Linked to WebSocket Node
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 text-[11px] px-2 text-cyan-600 dark:text-cyan-400 hover:bg-cyan-500/10 gap-1 font-semibold"
+              onClick={() =>
+                setActiveConfigItem({
+                  type: "websocket",
+                  id: listener.websocketNodeId!,
+                  nodeId: listener.websocketNodeId!,
+                })
+              }
+            >
+              <ExternalLink size={11} /> Open WebSocket Node
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Listening for{" "}
+            <code className="font-mono text-foreground">{listener.name}</code> via{" "}
+            <strong className="text-foreground">
+              {linkedWsNode?.data?.label || listener.sourceServiceLabel || "WebSocket Node"}
+            </strong>
+            .
+          </p>
         </div>
       ) : !hasSource ? (
         <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col gap-1 text-amber-600 dark:text-amber-400">

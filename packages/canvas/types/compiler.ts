@@ -203,6 +203,10 @@ export interface LinkedRealtimeConnectionInfo {
   pathParamBindings?: Record<string, string>;
   queryParamBindings?: Record<string, string>;
   socketIo?: SocketIoStepConfig;
+  websocketNodeId?: string;
+  wsEngine?: "socket.io" | "ws";
+  wsPath?: string;
+  wsNamespace?: string;
 }
 
 export interface PageInfo {

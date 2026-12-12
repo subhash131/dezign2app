@@ -13,6 +13,7 @@ export interface EnsureTransformerConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
   allNodes?: BackendNode[];
 }
 
@@ -27,6 +28,7 @@ export interface CleanupTransformerConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
   remainingSteps: PipelineStepDraft[];
 }
 
@@ -36,18 +38,21 @@ export function ensureTransformerConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle: explicitTargetHandle,
   allNodes: passedNodes,
 }: EnsureTransformerConnectionParams): TransformerConnectionResult | undefined {
   if (!serviceNodeId) return undefined;
   const targetId = endpointId || consumedEventId;
-  if (!targetId) return undefined;
+  if (!targetId && !explicitTargetHandle) return undefined;
 
   const store = useBackendCanvasStore.getState();
   const allNodes = passedNodes && passedNodes.length > 0 ? passedNodes : store.nodes;
 
-  const targetHandle = endpointId
-    ? (endpointId.startsWith("endpoint-in-") ? endpointId : `endpoint-in-${endpointId}`)
-    : (consumedEventId!.startsWith("consumedEvents-in-") ? consumedEventId! : `consumedEvents-in-${consumedEventId}`);
+  const targetHandle =
+    explicitTargetHandle ||
+    (endpointId
+      ? (endpointId.startsWith("endpoint-in-") ? endpointId : `endpoint-in-${endpointId}`)
+      : (consumedEventId!.startsWith("consumedEvents-in-") ? consumedEventId! : `consumedEvents-in-${consumedEventId}`));
 
   // Find the transformer node
   const masterTransformerNode = allNodes.find(
@@ -253,11 +258,12 @@ export function cleanupTransformerConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle: explicitTargetHandle,
   remainingSteps,
 }: CleanupTransformerConnectionParams) {
   if (!serviceNodeId) return;
   const targetId = endpointId || consumedEventId;
-  if (!targetId) return;
+  if (!targetId && !explicitTargetHandle) return;
 
   const allRemaining = flattenAllPipelineSteps(remainingSteps);
   const isStillUsed = allRemaining.some(
@@ -296,11 +302,14 @@ export function cleanupTransformerConnection({
     if (!isToThisService) return false;
 
     const isToThisTargetHandle =
-      e.targetHandle === `endpoint-in-${targetId}` ||
-      e.targetHandle === `consumedEvents-in-${targetId}` ||
-      e.targetHandle === targetId ||
-      e.sourceHandle === `endpoint-in-${targetId}` ||
-      e.sourceHandle === `consumedEvents-in-${targetId}`;
+      (explicitTargetHandle &&
+        (e.targetHandle === explicitTargetHandle || e.sourceHandle === explicitTargetHandle)) ||
+      (targetId &&
+        (e.targetHandle === `endpoint-in-${targetId}` ||
+          e.targetHandle === `consumedEvents-in-${targetId}` ||
+          e.targetHandle === targetId ||
+          e.sourceHandle === `endpoint-in-${targetId}` ||
+          e.sourceHandle === `consumedEvents-in-${targetId}`));
 
     return isToThisTargetHandle;
   });

@@ -15,6 +15,59 @@ import {
   isWholeObjectArgName,
 } from "../bindings";
 
+export function configureWebSocketStep(
+  step: PipelineStepLike,
+  priorSteps: readonly PipelineStepLike[],
+  nodes: readonly NodeLike[],
+  serviceNode?: NodeLike,
+): PipelineStepLike {
+  const wsNodes = nodes.filter((n) => n.type === "websocket");
+  const wsNode =
+    (step.websocketNodeId
+      ? wsNodes.find((n) => n.id === step.websocketNodeId)
+      : undefined) ||
+    (serviceNode
+      ? wsNodes.find((n) => n.data?.hostServiceNodeId === serviceNode.id)
+      : undefined) ||
+    wsNodes[0];
+
+  const emitters = (wsNode?.data?.emitters as Array<Record<string, unknown>> | undefined) || [];
+  const requestedEvent =
+    (step.clientDeliveryEventName as string | undefined) ||
+    ((step.clientDeliverySocketIo as Record<string, unknown> | undefined)?.eventName as string | undefined);
+  const emitter =
+    (step.websocketResourceId
+      ? emitters.find((em) => em.id === step.websocketResourceId)
+      : undefined) ||
+    (requestedEvent
+      ? emitters.find((em) => em.eventName === requestedEvent || em.name === requestedEvent)
+      : undefined) ||
+    emitters[0];
+
+  const bindings = [...(step.inputBindings || [])];
+  if (!bindings.some((b) => isBindingConfigured(b))) {
+    const lastData = findLastDataStep(priorSteps);
+    if (lastData?.id) {
+      bindings.push({
+        argName: "payload",
+        source: { kind: "step_output", stepId: lastData.id },
+      });
+    }
+  }
+
+  return {
+    ...step,
+    websocketNodeId: (step.websocketNodeId as string | undefined) || wsNode?.id,
+    websocketResourceId:
+      (step.websocketResourceId as string | undefined) ||
+      (emitter?.id as string | undefined),
+    clientDeliveryProtocol: "WEBSOCKET",
+    clientDeliveryEventName:
+      requestedEvent || (emitter?.eventName as string | undefined) || "message",
+    inputBindings: bindings,
+  };
+}
+
 export function configurePushToClientStep(
   step: PipelineStepLike,
   priorSteps: readonly PipelineStepLike[],

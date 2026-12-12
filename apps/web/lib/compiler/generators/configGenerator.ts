@@ -19,10 +19,268 @@ import { compileStorageNodes, isServiceConnectedToStorage } from "../compileStor
 import { generateEnvFilesForNode, collectEnvSections } from "./generateEnvFile";
 import { resolveServiceAuthContext } from "./routeGenerator/handlers/authResolver";
 import type { ServiceCompilerPrecompiledInfra } from "../compileServiceNode";
+import { generateWsListenersFile, usesRawWsClientForListeners, usesSocketIoClientForListeners } from "./wsListenerGenerator";
+import { generateWsEmittersFile, usesRawWsClientForWsEmitters, usesSocketIoClientForWsEmitters } from "./wsEmittersGenerator";
 import {
   INTER_SERVICE_PROTOCOL_GRPC,
   GRPC_DEFAULT_PORT,
 } from "@workspace/canvas";
+
+/**
+ * Resolves the single attached WebSocketNode hosted by `serviceNode` (if any).
+ * Standalone WebSocketNodes run on their own server/gateway and are excluded unless hostServiceNodeId matches.
+ */
+export function resolveHostedWebSocketNode(
+  node?: BackendNode,
+  endpoints: (Endpoint & { nodeId?: string })[] = [],
+  events: (AnyMessagingResource & { nodeId?: string; variant?: "publish" | "consume" })[] = [],
+  allNodes: BackendNode[] = [],
+): BackendNode | undefined {
+  if (!node || !Array.isArray(allNodes) || allNodes.length === 0) return undefined;
+  const explicitlyHosted = allNodes.find(
+    (n) =>
+      n.type === "websocket" &&
+      n.data?.attachMode !== "standalone" &&
+      n.data?.hostServiceNodeId === node.id,
+  );
+  if (explicitlyHosted) return explicitlyHosted;
+
+  // Fallback: check if any endpoint/event websocket step on this service targets an attached WebSocketNode
+  const referencedIds = new Set<string>();
+  const collectStepRefs = (steps: PipelineStep[] | undefined) => {
+    if (!Array.isArray(steps)) return;
+    for (const s of steps) {
+      if (s.enabled === false) continue;
+      if (s.type === "websocket" && s.websocketNodeId) {
+        referencedIds.add(s.websocketNodeId);
+      }
+      if (s.type === "websocket_emit" && s.websocketNodeId) {
+        referencedIds.add(s.websocketNodeId);
+      }
+      if (s.thenSteps) collectStepRefs(s.thenSteps);
+      if (s.elseSteps) collectStepRefs(s.elseSteps);
+      if (s.trySteps) collectStepRefs(s.trySteps);
+      if (s.catchSteps) collectStepRefs(s.catchSteps);
+      if (s.loopBody) collectStepRefs(s.loopBody);
+    }
+  };
+  for (const ep of [...(node.data?.endpoints || []), ...endpoints.filter((e) => e.nodeId === node.id)]) {
+    collectStepRefs(ep.pipelineSteps);
+  }
+  for (const ev of [...(node.data?.consumedEvents || []), ...(node.data?.publishedEvents || []), ...events.filter((e) => e.nodeId === node.id)]) {
+    collectStepRefs(ev.pipelineSteps);
+  }
+  for (const wsId of referencedIds) {
+    const candidate = allNodes.find(
+      (n) =>
+        n.id === wsId &&
+        n.type === "websocket" &&
+        n.data?.attachMode !== "standalone" &&
+        (!n.data?.hostServiceNodeId || n.data.hostServiceNodeId === node.id),
+    );
+    if (candidate) return candidate;
+  }
+  return undefined;
+}
+
+export interface GenerateLibFilesOptions {
+  wsNode?: BackendNode;
+  wsServerPackageName?: string;
+  wsListenersFile?: CompiledFile | null;
+  wsEmittersFile?: CompiledFile | null;
+}
+
+function generateSocketIoWebsocketCode(wsNode: BackendNode): string {
+  const serverCfg = wsNode.data?.serverConfig || {};
+  const wsPath = serverCfg.path || "/socket.io";
+  const corsOrigin = serverCfg.corsOrigin || "*";
+  const pingInterval = Number(serverCfg.pingIntervalMs) || 25000;
+  const pingTimeout = Number(serverCfg.pingTimeoutMs) || 20000;
+  const enableRecovery = Boolean(serverCfg.connectionStateRecovery);
+  const useRedisAdapter = serverCfg.adapter === "redis";
+  const listeners = Array.isArray(wsNode.data?.listeners) ? wsNode.data.listeners : [];
+
+  const listenerRegistrations = listeners
+    .map((l) => {
+      const eventName = l.name;
+      return `    socket.on(${JSON.stringify(eventName)}, (payload: unknown, ack?: (res: unknown) => void) => {
+      logger.info(${JSON.stringify(`Inbound event "${eventName}" from `)} + socket.id, payload);
+      if (typeof ack === "function") ack({ ok: true });
+    });`;
+    })
+    .join("\n");
+
+  return [
+    `import { Server as HttpServer } from "http";`,
+    `import { Server as SocketIOServer, Socket } from "socket.io";`,
+    useRedisAdapter ? `import { createAdapter } from "@socket.io/redis-adapter";` : null,
+    `import { createLogger } from "@workspace/logger";`,
+  ]
+    .filter(Boolean)
+    .join("\n") + `\nimport type { JsonValue } from "./realtimeTypes";
+
+const logger = createLogger("Realtime:SocketIO");
+
+let ioInstance: SocketIOServer | null = null;
+
+/**
+ * Initializes the single shared Socket.IO server instance attached to the service HTTP server.
+ */
+export function initWebSocketServer(server: HttpServer): SocketIOServer {
+  if (ioInstance) {
+    return ioInstance;
+  }
+
+  ioInstance = new SocketIOServer(server, {
+    path: ${JSON.stringify(wsPath)},
+    cors: {
+      origin: ${JSON.stringify(corsOrigin)},
+      credentials: true,
+    },
+    pingInterval: ${pingInterval},
+    pingTimeout: ${pingTimeout},${enableRecovery ? `\n    connectionStateRecovery: {},` : ""}
+  });
+
+  ioInstance.on("connection", (socket: Socket) => {
+    logger.info(\`Client connected via Socket.IO: \${socket.id}\`);
+
+    socket.on("join", (room: string) => {
+      if (room && typeof room === "string") {
+        void socket.join(room);
+      }
+    });
+
+    socket.on("leave", (room: string) => {
+      if (room && typeof room === "string") {
+        void socket.leave(room);
+      }
+    });
+${listenerRegistrations ? `\n${listenerRegistrations}\n` : ""}
+    socket.on("disconnect", (reason: string) => {
+      logger.info(\`Client disconnected from Socket.IO: \${socket.id} (\${reason})\`);
+    });
+  });
+
+  return ioInstance;
+}
+${useRedisAdapter ? `
+/**
+ * Attaches the Redis adapter to the shared Socket.IO server instance.
+ */
+export function attachSocketIoRedisAdapter(pubClient: unknown, subClient: unknown): void {
+  if (!ioInstance) return;
+  ioInstance.adapter(createAdapter(pubClient, subClient));
+}
+` : ""}
+/**
+ * Returns the active Socket.IO server instance if initialized.
+ */
+export function getWebSocketServer(): SocketIOServer | null {
+  return ioInstance;
+}
+
+export interface SocketIoDispatchOptions {
+  scope?: "io" | "socket" | "client";
+  action?: string;
+  namespace?: string;
+  roomMethod?: "to" | "in";
+  rooms?: string[];
+  exceptRooms?: string[];
+  localOnly?: boolean;
+  volatile?: boolean;
+  compress?: boolean;
+  timeoutMs?: number | string;
+  closeConnection?: boolean;
+  ack?: {
+    enabled?: boolean;
+    mode?: "emitWithAck" | "callback";
+    resultVariable?: string;
+    receiverCallbackExpr?: string;
+  };
+}
+
+function buildTargetOperator(options?: SocketIoDispatchOptions, fallbackRoom?: string) {
+  if (!ioInstance) return null;
+  const ns = options?.namespace?.trim() || "/";
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let target: any = ns && ns !== "/" ? ioInstance.of(ns) : ioInstance;
+  const rooms = options?.rooms && options.rooms.length > 0 ? options.rooms : (fallbackRoom ? [fallbackRoom] : []);
+  if (rooms.length > 0) {
+    target = options?.roomMethod === "in" ? target.in(rooms) : target.to(rooms);
+  }
+  if (options?.exceptRooms && options.exceptRooms.length > 0) {
+    target = target.except(options.exceptRooms);
+  }
+  if (options?.localOnly) target = target.local;
+  if (options?.volatile) target = target.volatile;
+  if (typeof options?.compress === "boolean") target = target.compress(options.compress);
+  if (options?.timeoutMs) target = target.timeout(Number(options.timeoutMs));
+  return target;
+}
+
+/**
+ * Broadcasts an event through the shared Socket.IO server instance.
+ */
+export function wsBroadcast(
+  eventName: string,
+  data: Record<string, JsonValue | undefined>,
+  room?: string,
+  options?: SocketIoDispatchOptions,
+): void {
+  const target = buildTargetOperator(options, room);
+  if (!target) {
+    logger.warn(\`Socket.IO server not initialized; skipped event "\${eventName}"\`);
+    return;
+  }
+
+  if (options?.action === "socketsJoin" && options.rooms?.length) {
+    target.socketsJoin(options.rooms);
+    return;
+  }
+  if (options?.action === "socketsLeave" && options.rooms?.length) {
+    target.socketsLeave(options.rooms);
+    return;
+  }
+  if (options?.action === "disconnectSockets") {
+    target.disconnectSockets(Boolean(options.closeConnection));
+    return;
+  }
+
+  const effectiveEvent = options?.action === "send" ? "message" : eventName;
+  target.emit(effectiveEvent, data);
+}
+
+/**
+ * Emits an event and awaits acknowledgements from connected Socket.IO client(s).
+ */
+export async function wsEmitWithAck(
+  eventName: string,
+  data: Record<string, JsonValue | undefined>,
+  room?: string,
+  options?: SocketIoDispatchOptions,
+): Promise<unknown> {
+  const target = buildTargetOperator(options, room);
+  if (!target) return [];
+  return target.emitWithAck(eventName, data);
+}
+
+/**
+ * Fetches matching connected Socket.IO sockets in the given namespace/rooms.
+ */
+export async function wsFetchSockets(
+  room?: string,
+  options?: SocketIoDispatchOptions,
+): Promise<unknown[]> {
+  const target = buildTargetOperator(options, room);
+  if (!target) return [];
+  return target.fetchSockets();
+}
+
+export function webrtcBroadcast(eventName: string, data: Record<string, JsonValue | undefined>, room?: string): void {
+  wsBroadcast(eventName, data, room);
+}
+`;
+}
 
 export type RealtimeCapabilitiesParam =
   | boolean
@@ -34,6 +292,7 @@ export type RealtimeCapabilitiesParam =
 export function generateLibFiles(
   hasDb: boolean = true,
   realtime: RealtimeCapabilitiesParam = true,
+  options?: GenerateLibFilesOptions,
 ): CompiledFile[] {
   let hasSse = false;
   let hasWs = false;
@@ -46,7 +305,9 @@ export function generateLibFiles(
     hasWs = Boolean(realtime.ws);
   }
 
-  const hasRealtime = hasSse || hasWs;
+  const wsListenersFile = options?.wsListenersFile ?? null;
+  const wsEmittersFile = options?.wsEmittersFile ?? null;
+  const hasRealtime = hasSse || hasWs || Boolean(wsListenersFile) || Boolean(wsEmittersFile);
   const dbExport = hasDb ? `export * from "@workspace/db/helpers";\n\n` : "";
   const realtimeExport = hasRealtime ? `export * from "./realtime";\n\n` : "";
   const libIndexCode = `/**
@@ -181,7 +442,17 @@ export function sseBroadcast(eventName: string, data: unknown, channel?: string)
   }
 
   if (hasWs) {
-    const websocketCode = `import { Server as HttpServer, IncomingMessage } from "http";
+    if (options?.wsServerPackageName) {
+      realtimeReExports.push(
+        `export * from ${JSON.stringify(options.wsServerPackageName)};`,
+      );
+    } else {
+      const wsEngine = options?.wsNode?.data?.engine;
+      const wsPath = options?.wsNode?.data?.serverConfig?.path || "/ws";
+      const websocketCode =
+        wsEngine === "socket.io" && options?.wsNode
+          ? generateSocketIoWebsocketCode(options.wsNode)
+          : `import { Server as HttpServer, IncomingMessage } from "http";
 import { WebSocketServer, WebSocket, RawData } from "ws";
 import { createLogger } from "@workspace/logger";
 import type { JsonValue } from "./realtimeTypes";
@@ -217,7 +488,7 @@ export function initWebSocketServer(server: HttpServer): WebSocketServer {
     return wssInstance;
   }
 
-  wssInstance = new WebSocketServer({ server, path: "/ws" });
+  wssInstance = new WebSocketServer({ server, path: ${JSON.stringify(wsPath)} });
 
   wssInstance.on("connection", (ws: WebSocket, req: IncomingMessage) => {
     const clientId = \`\${Date.now()}-\${Math.random().toString(36).substring(2, 9)}\`;
@@ -415,11 +686,22 @@ export function webrtcBroadcast(eventName: string, data: Record<string, JsonValu
 }
 `;
     realtimeReExports.push('export * from "./websocket";');
-    files.push({
-      filename: "src/lib/websocket.ts",
-      language: "typescript",
-      content: websocketCode,
-    });
+      files.push({
+        filename: "src/lib/websocket.ts",
+        language: "typescript",
+        content: websocketCode,
+      });
+    }
+  }
+
+  if (wsListenersFile) {
+    realtimeReExports.push('export * from "./wsListeners";');
+    files.push(wsListenersFile);
+  }
+
+  if (wsEmittersFile) {
+    realtimeReExports.push('export * from "./wsEmitters";');
+    files.push(wsEmittersFile);
   }
 
   const realtimeBarrelCode = `/**
@@ -479,12 +761,15 @@ export function resolveServiceRealtimeCapabilities(
   const checkSteps = (steps: PipelineStep[] | undefined) => {
     if (!steps || !Array.isArray(steps)) return;
     for (const s of steps) {
-      if (s.enabled !== false && s.type === "push_to_client") {
+      if (s.enabled === false) continue;
+      if (s.type === "websocket" || s.type === "websocket_emit") {
+        protocols.add("WEBSOCKET");
+      } else if (s.type === "push_to_client") {
         const proto = String(s.clientDeliveryProtocol || "SSE").toUpperCase();
         protocols.add(proto);
       }
       // langgraph_invoke streaming requires SSE / WS infrastructure
-      if (s.enabled !== false && s.type === "langgraph_invoke") {
+      if (s.type === "langgraph_invoke") {
         const streamProto = String(s.langGraphStreamingProtocol || "").toLowerCase();
         if (streamProto === "websocket" || streamProto === "ws") {
           protocols.add("WEBSOCKET");
@@ -587,6 +872,18 @@ export function resolveServiceRealtimeCapabilities(
 
   if (explicitSse === false) hasSse = false;
   if (explicitWs === false) hasWs = false;
+  if (
+    explicitWs !== false &&
+    node &&
+    allNodes.some(
+      (n) =>
+        n.type === "websocket" &&
+        n.data?.attachMode !== "standalone" &&
+        n.data?.hostServiceNodeId === node.id,
+    )
+  ) {
+    hasWs = true;
+  }
 
   return { hasSse, hasWs };
 }
@@ -640,10 +937,19 @@ export function generateServerFile(
     nodeId: string;
     variant?: "publish" | "consume";
   })[] = [],
+  wsServerPackageName?: string,
 ): CompiledFile {
   const grpcEnabled = node ? isGrpcEnabledForService(node, allNodes, allEdges) : false;
   const grpcPort = String(node?.data?.grpcPort || node?.data?.server?.grpcPort || "50051");
   const { hasSse, hasWs } = resolveServiceRealtimeCapabilities(node, endpoints, events, allNodes, allEdges);
+  const hostedWsNode = resolveHostedWebSocketNode(node, endpoints, events, allNodes);
+  const hasWsListeners = Boolean(
+    Array.isArray(node?.data?.webSocketListeners) &&
+      node.data.webSocketListeners.length > 0,
+  );
+  const wsServerPath =
+    hostedWsNode?.data?.serverConfig?.path ||
+    (hostedWsNode?.data?.engine === "socket.io" ? "/socket.io" : "/ws");
 
   const parsedRateLimit = parseRateLimit(
     node?.data?.rateLimit ||
@@ -655,8 +961,13 @@ export function generateServerFile(
 
   const libImports: string[] = [];
   if (hasSse) libImports.push("handleSseConnection");
-  if (hasWs) libImports.push("initWebSocketServer");
+  if (hasWs && !wsServerPackageName) libImports.push("initWebSocketServer");
+  if (hasWsListeners) libImports.push("initWebSocketListeners");
   const libImportLine = libImports.length > 0 ? `import { ${libImports.join(", ")} } from "./lib";\n` : "";
+  const wsServerImportLine =
+    hasWs && wsServerPackageName
+      ? `import { initWebSocketServer } from ${JSON.stringify(wsServerPackageName)};\n`
+      : "";
   const httpImportLine = hasWs ? `import http from "http";\n` : "";
 
   let serverCode = `import "dotenv/config";
@@ -664,7 +975,7 @@ ${httpImportLine}import express, { Request, Response, NextFunction } from "expre
 ${corsImportLine}${rateLimitImportLine}import { createLogger } from "@workspace/logger";
 import { router as apiRouter } from "./routes";
 import { initConsumers } from "./consumer";
-${libImportLine}
+${wsServerImportLine}${libImportLine}
 const logger = createLogger("${serviceName}");
 const app = express();
 const PORT = process.env.PORT || ${port};
@@ -716,7 +1027,10 @@ app.get("/sse", handleSseConnection);
 // --- Initialize Event Consumers ---
 initConsumers().catch((err: Error) => {
   logger.error("Failed to initialize event consumers:", err);
-});
+});${hasWsListeners ? `
+
+// --- Initialize Outbound WebSocket Listeners ---
+initWebSocketListeners();` : ""}
 `;
 
   if (hasWs) {
@@ -728,7 +1042,7 @@ initWebSocketServer(server);
 server.listen(PORT, () => {
   logger.info(\`🚀 Service "${serviceName}" operational at http://localhost:\${PORT}\`);
   logger.info(\`📋 Health check available at http://localhost:\${PORT}/health\`);
-${hasSse ? `  logger.info(\`📡 SSE realtime stream at http://localhost:\${PORT}/events\`);\n` : ""}  logger.info(\`🔌 WebSocket realtime server at ws://localhost:\${PORT}/ws\`);
+${hasSse ? `  logger.info(\`📡 SSE realtime stream at http://localhost:\${PORT}/events\`);\n` : ""}  logger.info(\`🔌 WebSocket realtime server at ws://localhost:\${PORT}${wsServerPath}\`);
 });
 `;
   } else {
@@ -834,6 +1148,52 @@ export function generateConfigFiles(
 
   const { hasSse, hasWs } = resolveServiceRealtimeCapabilities(node, endpoints, events, allNodes, allEdges);
   const requiresWs = hasWs;
+  const hostedWsNode = resolveHostedWebSocketNode(node, endpoints, events, allNodes);
+  const wsPackages = precompiledInfra?.webSocketPackages || [];
+  const hostedWsPkg = hostedWsNode
+    ? wsPackages.find((p) => p.nodeId === hostedWsNode.id)
+    : undefined;
+
+  const clientWsPkgs = wsPackages.filter((p) => {
+    if (hostedWsPkg && p.nodeId === hostedWsPkg.nodeId) return false;
+    const hasListenerRef =
+      Array.isArray(node.data?.webSocketListeners) &&
+      node.data.webSocketListeners.some((l) => l.websocketNodeId === p.nodeId);
+    const allServiceSteps = [
+      ...(endpoints || []).flatMap((e) => e.pipelineSteps || []),
+      ...(node.data?.endpoints || []).flatMap((e) => e.pipelineSteps || []),
+      ...(events || []).flatMap((e) => e.pipelineSteps || []),
+      ...(node.data?.consumedEvents || []).flatMap((e) => e.pipelineSteps || []),
+    ];
+    const hasEmitRef = allServiceSteps.some(
+      (s) =>
+        (s.type === "websocket" || s.type === "websocket_emit") &&
+        (s.websocketNodeId === p.nodeId || (!s.websocketNodeId && wsPackages[0]?.nodeId === p.nodeId)),
+    );
+    return hasListenerRef || hasEmitRef;
+  });
+
+  const wsPackageDeps: Record<string, string> = {};
+  if (hostedWsPkg) {
+    wsPackageDeps[hostedWsPkg.serverPackageName] = "workspace:*";
+  }
+  for (const cp of clientWsPkgs) {
+    wsPackageDeps[cp.clientPackageName] = "workspace:*";
+  }
+
+  const usesSocketIoServer =
+    !hostedWsPkg && hasWs && hostedWsNode?.data?.engine === "socket.io";
+  const usesSocketIoRedisAdapter =
+    usesSocketIoServer && hostedWsNode?.data?.serverConfig?.adapter === "redis";
+  const usesSocketIoClient =
+    clientWsPkgs.length === 0 &&
+    (usesSocketIoClientForListeners(node, allNodes) ||
+      usesSocketIoClientForWsEmitters(node, endpoints, events, allNodes));
+  const usesRawWs =
+    (!hostedWsPkg && requiresWs && hostedWsNode?.data?.engine !== "socket.io") ||
+    (clientWsPkgs.length === 0 &&
+      (usesRawWsClientForListeners(node, allNodes) ||
+        usesRawWsClientForWsEmitters(node, endpoints, events, allNodes)));
 
   const dbDeps: Record<string, string> = {};
   if (hasDb) {
@@ -953,6 +1313,7 @@ export function generateConfigFiles(
     ...redisDeps,
     ...storageDeps,
     ...langGraphDeps,
+    ...wsPackageDeps,
     ...(hasGlobalTransformers ? { "@workspace/transformers": "workspace:*" } : {}),
     "@workspace/logger": "workspace:*",
     "@workspace/types": "workspace:*",
@@ -961,7 +1322,10 @@ export function generateConfigFiles(
     dotenv: "^16.4.5",
     zod: "^3.24.2",
     jose: "^5.9.6",
-    ...(requiresWs ? { ws: "^8.18.0" } : {}),
+    ...(usesRawWs ? { ws: "^8.18.0" } : {}),
+    ...(usesSocketIoServer ? { "socket.io": "^4.8.1" } : {}),
+    ...(usesSocketIoRedisAdapter ? { "@socket.io/redis-adapter": "^8.3.0" } : {}),
+    ...(usesSocketIoClient ? { "socket.io-client": "^4.8.1" } : {}),
   };
 
   const parsedRateLimit = parseRateLimit(
@@ -983,7 +1347,7 @@ export function generateConfigFiles(
     "@types/express": "^4.17.21",
     "@types/cors": "^2.8.17",
     "@types/node": "^20.11.0",
-    ...(requiresWs ? { "@types/ws": "^8.5.12" } : {}),
+    ...(usesRawWs ? { "@types/ws": "^8.5.12" } : {}),
     "ts-node-dev": "^2.0.0",
     typescript: "^5.3.3",
     vitest: "^1.6.0",

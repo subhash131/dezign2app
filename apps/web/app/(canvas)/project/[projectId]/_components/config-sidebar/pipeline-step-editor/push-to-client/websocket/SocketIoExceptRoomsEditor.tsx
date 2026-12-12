@@ -140,7 +140,7 @@ export const SocketIoExceptRoomsEditor: React.FC<SocketIoExceptRoomsEditorProps>
               <ProtocolBindingRow
                 key={`row-except-${idx}`}
                 tag={rawList.length > 1 ? `except #${idx + 1}` : "except"}
-                valueTypeLabel="string[]"
+                valueTypeLabel="string | string[]"
                 binding={{
                   argName: `row_except_${idx}`,
                   source: accessorOrInlineToStepSource(ex, availableSources),

@@ -149,6 +149,8 @@ export interface ServiceWebSocketListener {
   sourceItemName?: string;
   sourceItemType?: "endpoint" | "event";
   sourceServiceLabel?: string;
+  websocketNodeId?: string;
+  websocketListenerId?: string;
 }
 
 export interface CanvasServiceNodeData {

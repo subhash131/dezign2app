@@ -8,6 +8,7 @@ export * from "./templates/interactiveFormEventTemplate";
 export * from "./templates/storageUploadEventTemplate";
 export * from "./templates/lifecycleHandlerTemplate";
 export * from "./transformerStepResolver";
+export * from "./webSocketEmitStepResolver";
 export * from "./authStepResolver";
 export * from "./storeBindingHelpers";
 

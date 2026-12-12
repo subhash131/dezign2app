@@ -24,11 +24,13 @@ export function accessorOrInlineToStepSource(
   if (trimmed.startsWith("inline:")) {
     return { kind: "inline", value: trimmed.slice(7).trim() };
   }
+  const hasEventSource = availableSources.some(
+    (s) => s.rootVariableName === "event" || s.id === "event",
+  );
   if (
     trimmed === "body" ||
     trimmed.startsWith("body.") ||
-    trimmed === "event" ||
-    trimmed.startsWith("event.") ||
+    (hasEventSource && (trimmed === "event" || trimmed.startsWith("event."))) ||
     trimmed === "params" ||
     trimmed.startsWith("params.") ||
     trimmed === "query" ||

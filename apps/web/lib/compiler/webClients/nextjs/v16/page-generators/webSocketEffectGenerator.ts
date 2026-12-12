@@ -7,15 +7,27 @@ export function generateWebSocketEffects(
 ): string {
   if (wsConnections.length === 0) return "";
 
-  const wsByUrl = new Map<string, LinkedRealtimeConnectionInfo[]>();
+  // Group by (streamUrl, wsEngine, wsPath, wsNamespace) so a page opens ONE shared socket
+  // connection per upstream WebSocket server + namespace.
+  const wsByGroup = new Map<string, LinkedRealtimeConnectionInfo[]>();
   wsConnections.forEach((conn) => {
     const url = conn.streamUrl!;
-    if (!wsByUrl.has(url)) wsByUrl.set(url, []);
-    wsByUrl.get(url)!.push(conn);
+    const engine = conn.wsEngine || "ws";
+    const wsPath = conn.wsPath || (engine === "socket.io" ? "/socket.io" : "/ws");
+    const ns = conn.wsNamespace || conn.socketIo?.namespace || "/";
+    const groupKey = `${url}::${engine}::${wsPath}::${ns}`;
+    if (!wsByGroup.has(groupKey)) wsByGroup.set(groupKey, []);
+    wsByGroup.get(groupKey)!.push(conn);
   });
 
   const effectBlocks: string[] = [];
-  wsByUrl.forEach((conns, streamUrl) => {
+  wsByGroup.forEach((conns) => {
+    const firstConn = conns[0];
+    if (!firstConn?.streamUrl) return;
+    const streamUrl = firstConn.streamUrl;
+    const wsEngine = firstConn.wsEngine || "ws";
+    const wsPath = firstConn.wsPath || (wsEngine === "socket.io" ? "/socket.io" : "/ws");
+    const wsNamespace = firstConn.wsNamespace || firstConn.socketIo?.namespace || "/";
     const rooms = Array.from(
       new Set(
         conns
@@ -119,6 +131,90 @@ export function generateWebSocketEffects(
     const depsLine = isDynamic
       ? `  }, [routeParams, routeSearchParams]);`
       : `  }, []);`;
+
+    if (wsEngine === "socket.io") {
+      const nsSuffix = wsNamespace && wsNamespace !== "/" ? wsNamespace : "";
+      const sioJoinStatements = rooms
+        .map((r) => {
+          if (/\$\{/.test(r)) {
+            const interpolated = r.replace(
+              /\$\{params\.([a-zA-Z0-9_-]+)\}|\$\{([a-zA-Z0-9_-]+)\}/g,
+              (_, p1, p2) => `\${routeParams?.["${p1 || p2}"] ?? ""}`,
+            );
+            return `          socket?.emit("join", \`${interpolated}\`);`;
+          }
+          return `          socket?.emit("join", ${JSON.stringify(r)});`;
+        })
+        .join("\n");
+
+      const eventNames = Array.from(
+        new Set(conns.map((c) => c.eventName || "message").filter(Boolean)),
+      );
+      const eventHandlers = eventNames
+        .map((evtName) => {
+          const matchingStoreSnippets = conns
+            .filter((c) => (c.eventName || "message") === evtName)
+            .flatMap((c) => c.storeActionBindings || (c.storeActionBinding ? [c.storeActionBinding] : []))
+            .filter((b) => Boolean(b.storeName))
+            .map((binding) => generateRealtimeStoreSnippet(binding, "evtData").trim())
+            .join("\n");
+
+          return `        socket.on(${JSON.stringify(evtName)}, (evtData: unknown) => {
+          if (!isMounted) return;
+${matchingStoreSnippets ? `${matchingStoreSnippets}\n` : ""}          setTriggerLogs((prev) => [
+            {
+              id: Math.random().toString(36).substring(2, 9),
+              eventName: ${JSON.stringify(evtName)},
+              eventType: "Socket.IO",
+              timestamp: new Date().toLocaleTimeString(),
+              url: "${streamUrl}${nsSuffix}",
+              method: "WS",
+              data: evtData,
+            },
+            ...prev,
+          ]);
+        });`;
+        })
+        .join("\n");
+
+      effectBlocks.push(`  // Shared Socket.IO client for ${conns[0]?.sourceServiceName || "Service"} (${wsNamespace})
+  useEffect(() => {
+    let socket: Socket | null = null;
+    let isMounted = true;
+
+    async function initSocketIo() {
+      if (!isMounted) return;
+      try {
+        ${hasAuth ? `const rawToken = await getAuthBearerToken();
+        const token = rawToken ? rawToken.replace(/^Bearer\\s+/i, "") : undefined;` : ""}
+        let targetUrl = ${JSON.stringify(`${streamUrl}${nsSuffix}`)};
+${dynamicWsUrlBuilder}        socket = ioClient(targetUrl, {
+          path: ${JSON.stringify(wsPath)},${hasAuth ? `\n          auth: token ? { token } : undefined,` : ""}
+          transports: ["websocket", "polling"],
+        });
+
+        socket.on("connect", () => {
+          if (!isMounted) return;
+          console.log("[Socket.IO] Connected to " + targetUrl);
+${sioJoinStatements ? `${sioJoinStatements}\n` : ""}        });
+
+${eventHandlers}
+      } catch (err) {
+        console.error("[Socket.IO] Failed to initialize client:", err);
+      }
+    }
+
+    initSocketIo();
+
+    return () => {
+      isMounted = false;
+      if (socket) {
+        socket.disconnect();
+      }
+    };
+${depsLine}`);
+      return;
+    }
 
     effectBlocks.push(`  // Real-time WebSocket listener for ${conns[0]?.sourceServiceName || "Service"}
   useEffect(() => {
