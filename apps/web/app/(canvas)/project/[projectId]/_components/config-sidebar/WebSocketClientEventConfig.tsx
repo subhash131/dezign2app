@@ -23,6 +23,7 @@ import { SchemaEditor } from "../backend-nodes/graph-nodes/Editors";
 import { LocalInput } from "../backend-nodes/graph-nodes/common/LocalInput";
 import { PipelineStepEditor } from "./PipelineStepEditor";
 import { PipelineStepDraft } from "./pipeline-step-editor/types";
+import { cleanupWebSocketListenerCanvasEffects } from "./pipeline-step-editor/pipelineStepCanvasCleanup";
 import { PushToClientWebSocketSection } from "./pipeline-step-editor/push-to-client";
 import { StepCombobox } from "./pipeline-step-editor/StepCombobox";
 import { buildNamespaceComboboxOptions } from "./pipeline-step-editor/push-to-client/websocket";
@@ -140,6 +141,12 @@ export const WebSocketClientEventConfig: React.FC<
     const handleDelete = () => {
       updateData({
         clientListeners: clientListeners.filter((l) => l.id !== listener.id),
+      });
+      cleanupWebSocketListenerCanvasEffects({
+        wsNodeId: nodeId,
+        listener,
+        isClientListener: true,
+        hostServiceNodeId: data.hostServiceNodeId,
       });
       setActiveConfigItem({ type: "websocket", id: nodeId, nodeId });
     };

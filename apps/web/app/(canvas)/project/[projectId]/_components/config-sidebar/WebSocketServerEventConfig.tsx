@@ -23,6 +23,7 @@ import { SchemaEditor } from "../backend-nodes/graph-nodes/Editors";
 import { LocalInput } from "../backend-nodes/graph-nodes/common/LocalInput";
 import { PipelineStepEditor } from "./PipelineStepEditor";
 import { PipelineStepDraft } from "./pipeline-step-editor/types";
+import { cleanupWebSocketListenerCanvasEffects } from "./pipeline-step-editor/pipelineStepCanvasCleanup";
 import {
   PushToClientEventRoomMappings,
   PushToClientWebSocketSection,
@@ -145,16 +146,12 @@ export const WebSocketServerEventConfig: React.FC<
 
     const handleDelete = () => {
       updateData({ listeners: listeners.filter((l) => l.id !== listener.id) });
-      const store = useBackendCanvasStore.getState();
-      store.edges
-        .filter(
-          (e) =>
-            (e.target === nodeId &&
-              e.targetHandle === `ws-listen-in-${listener.id}`) ||
-            (e.source === nodeId &&
-              e.sourceHandle === `ws-listen-out-${listener.id}`),
-        )
-        .forEach((e) => store.deleteEdge(e.id));
+      cleanupWebSocketListenerCanvasEffects({
+        wsNodeId: nodeId,
+        listener,
+        isClientListener: false,
+        hostServiceNodeId: data.hostServiceNodeId,
+      });
       setActiveConfigItem({ type: "websocket", id: nodeId, nodeId });
     };
 

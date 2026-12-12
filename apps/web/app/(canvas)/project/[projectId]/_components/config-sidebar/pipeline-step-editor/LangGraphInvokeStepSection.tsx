@@ -3,7 +3,13 @@
 import React from "react";
 import { useParams } from "next/navigation";
 import { AlertCircle, Zap, History } from "lucide-react";
-import { BackendNode, BackendEdge, Endpoint } from "@workspace/canvas/types";
+import {
+  AnyMessagingResource,
+  BackendNode,
+  BackendEdge,
+  Endpoint,
+  ServiceWebSocketListener,
+} from "@workspace/canvas/types";
 import { PipelineStepDraft, AvailableSource } from "./types";
 import {
   stepSourceToAccessor,
@@ -30,8 +36,12 @@ export interface LangGraphInvokeStepSectionProps {
   allEdges?: BackendEdge[];
   availableSources?: AvailableSource[];
   serviceNodeId?: string;
+  canvasTargetNodeId?: string;
+  canvasSourceHandle?: string;
   onChange: (updated: PipelineStepDraft) => void;
   endpoint?: Endpoint;
+  consumedEvent?: AnyMessagingResource;
+  webSocketListener?: ServiceWebSocketListener;
   onEndpointChange?: (changes: Partial<Endpoint>) => void;
   children?: React.ReactNode;
 }
@@ -44,8 +54,12 @@ export const LangGraphInvokeStepSection: React.FC<
   allEdges = [],
   availableSources = [],
   serviceNodeId,
+  canvasTargetNodeId,
+  canvasSourceHandle,
   onChange,
   endpoint,
+  consumedEvent,
+  webSocketListener,
   onEndpointChange,
   children,
 }) => {
@@ -140,7 +154,11 @@ export const LangGraphInvokeStepSection: React.FC<
     allEdges,
     availableSources,
     serviceNodeId,
+    canvasTargetNodeId,
+    canvasSourceHandle,
     endpoint,
+    consumedEvent,
+    webSocketListener,
     onChange,
     syncAgentInputChannels,
     mapping,

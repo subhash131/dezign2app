@@ -24,7 +24,13 @@ export function handleTransformerConnect({
     sourceNode.type === "transformer" || sourceNode.type === "transformer_ref";
   const isTransformerTarget =
     targetNode.type === "transformer" || targetNode.type === "transformer_ref";
-  const isTargetService = targetNode.type === "service";
+  const isTargetService =
+    targetNode.type === "service" ||
+    (targetNode.type === "websocket" &&
+      Boolean(
+        connection.targetHandle?.startsWith("ws-listen-in-") ||
+          connection.targetHandle?.startsWith("ws-client-listen-in-"),
+      ));
   const isTargetWebPage = targetNode.type === "webPage";
   const isSourceWebPage = sourceNode.type === "webPage";
 
@@ -39,11 +45,18 @@ export function handleTransformerConnect({
     const serviceId = targetNode.id;
     const targetHandle = connection.targetHandle ?? "";
     const isEndpoint = targetHandle.startsWith("endpoint-in-");
-    const isConsumer = targetHandle.startsWith("consumedEvents-in-");
+    const isConsumer =
+      targetHandle.startsWith("consumedEvents-in-") ||
+      targetHandle.startsWith("ws-listen-in-") ||
+      targetHandle.startsWith("ws-client-listen-in-");
     const targetId = isEndpoint
       ? targetHandle.replace("endpoint-in-", "")
-      : isConsumer
+      : targetHandle.startsWith("consumedEvents-in-")
       ? targetHandle.replace("consumedEvents-in-", "")
+      : targetHandle.startsWith("ws-listen-in-")
+      ? targetHandle.replace("ws-listen-in-", "")
+      : targetHandle.startsWith("ws-client-listen-in-")
+      ? targetHandle.replace("ws-client-listen-in-", "")
       : targetHandle;
 
     const currentNodes = get().nodes;

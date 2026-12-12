@@ -45,6 +45,7 @@ import {
 } from "../../common";
 import { LocalInput } from "../../common/LocalInput";
 import { syncServiceWsListenerEdge } from "../compute/serviceWebSocketUtils";
+import { cleanupWebSocketListenerCanvasEffects } from "../../../../config-sidebar/pipeline-step-editor/pipelineStepCanvasCleanup";
 
 type WebSocketSectionId =
   | "emitter"
@@ -308,9 +309,21 @@ export const WebSocketNode = React.memo(
     const handleDeleteItem = (desc: SectionDescriptor, itemId: string) => {
       const store = useBackendCanvasStore.getState();
       const list = getItemsForKey(desc.dataKey);
+      const targetItem = list.find((item) => item.id === itemId);
       updateData({
         [desc.dataKey]: list.filter((item) => item.id !== itemId),
       });
+      if (desc.sectionId === "listener" || desc.sectionId === "clientListener") {
+        if (targetItem) {
+          cleanupWebSocketListenerCanvasEffects({
+            wsNodeId: id,
+            listener: targetItem as WebSocketListenerItem,
+            isClientListener: desc.sectionId === "clientListener",
+            hostServiceNodeId: data.hostServiceNodeId,
+          });
+        }
+        return;
+      }
       store.edges
         .filter(
           (e) =>

@@ -177,6 +177,7 @@ export const PipelineStepEditor: React.FC<PipelineStepEditorProps> = ({
                     serviceNodeId={serviceNodeId}
                     canvasTargetNodeId={canvasTargetNodeId}
                     canvasTargetHandle={canvasTargetHandle}
+                    canvasSourceHandle={canvasSourceHandle}
                     depth={depth}
                     extraSources={[...extraSources, ...(presignSourcesMap.get(i) || []), envSource]}
                     onChange={(updated) => updateStep(i, updated)}

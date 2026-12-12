@@ -12,9 +12,11 @@ import { PipelineStep } from "@workspace/canvas/types";
 import { toast } from "sonner";
 import { ConnectionContext } from "../types";
 import {
+  appendStepToWebSocketListener,
   insertStepBeforeReturnResponse,
   nextUniqueOutputVariable,
   resolveServiceInvokerTarget,
+  resolveWebSocketListenerTarget,
 } from "./invokerTargetUtils";
 
 /**
@@ -107,18 +109,27 @@ export function handlePaymentsConnect({
   const isServiceInvoker =
     invokerNode.type === "service" ||
     invokerNode.type === "serverless" ||
-    invokerNode.type === "worker";
+    invokerNode.type === "worker" ||
+    invokerNode.type === "websocket";
 
   if (!isServiceInvoker) {
     return false;
   }
 
-  const { endpointId, consumedEventId } = resolveServiceInvokerTarget(
-    invokerNode.id,
-    invokerHandle,
-    get(),
-  );
-  if (!endpointId && !consumedEventId) {
+  const wsTarget =
+    invokerNode.type === "websocket"
+      ? resolveWebSocketListenerTarget(invokerNode, invokerHandle)
+      : null;
+
+  if (invokerNode.type === "websocket" && !wsTarget) {
+    return false;
+  }
+
+  const { endpointId, consumedEventId } =
+    invokerNode.type === "websocket"
+      ? { endpointId: null, consumedEventId: null }
+      : resolveServiceInvokerTarget(invokerNode.id, invokerHandle, get());
+  if (!endpointId && !consumedEventId && !wsTarget) {
     return false;
   }
 
@@ -193,7 +204,25 @@ export function handlePaymentsConnect({
     return insertStepBeforeReturnResponse(existingSteps, newStep);
   };
 
-  if (endpointId) {
+  if (wsTarget) {
+    const existingSteps = wsTarget.listener.pipelineSteps ?? [];
+    const nextSteps = buildNextPipelineSteps(existingSteps);
+    if (nextSteps) {
+      const addedStep = nextSteps[nextSteps.length - 1];
+      if (addedStep) {
+        appendStepToWebSocketListener(
+          invokerNode,
+          wsTarget.listenerId,
+          wsTarget.isClient,
+          addedStep,
+          get().updateNode,
+        );
+        toast.success(
+          `Added "${matchedDiscount ? `Get Discount (${matchedDiscount.code})` : matchedPlan ? `Create Checkout (${matchedPlan.name})` : "Create Checkout"}" step to WebSocket listener "${wsTarget.listener.name || "listener"}"`,
+        );
+      }
+    }
+  } else if (endpointId) {
     const endpoint = get().endpoints.find((e) => e.id === endpointId);
     if (!endpoint) return false;
     const nextSteps = buildNextPipelineSteps(endpoint.pipelineSteps ?? []);

@@ -1,5 +1,65 @@
-import { PipelineStep } from "@workspace/canvas/types";
+import {
+  BackendNode,
+  PipelineStep,
+  WebSocketListenerItem,
+} from "@workspace/canvas/types";
 import type { BackendCanvasState } from "../../types";
+
+export interface ResolvedWebSocketListenerTarget {
+  listenerId: string;
+  isClient: boolean;
+  listener: WebSocketListenerItem;
+}
+
+export function resolveWebSocketListenerTarget(
+  wsNode: BackendNode | undefined,
+  wsHandle: string | null | undefined,
+): ResolvedWebSocketListenerTarget | null {
+  if (!wsNode || wsNode.type !== "websocket" || !wsHandle) return null;
+  const serverMatch = wsHandle.match(/^ws-listen-(?:in|out)-(.+)$/);
+  if (serverMatch?.[1]) {
+    const listener = (wsNode.data?.listeners || []).find(
+      (l) => l.id === serverMatch[1],
+    );
+    if (listener) {
+      return { listenerId: listener.id, isClient: false, listener };
+    }
+  }
+  const clientMatch = wsHandle.match(/^ws-client-listen-(?:in|out)-(.+)$/);
+  if (clientMatch?.[1]) {
+    const listener = (wsNode.data?.clientListeners || []).find(
+      (l) => l.id === clientMatch[1],
+    );
+    if (listener) {
+      return { listenerId: listener.id, isClient: true, listener };
+    }
+  }
+  return null;
+}
+
+export function appendStepToWebSocketListener(
+  wsNode: BackendNode,
+  listenerId: string,
+  isClient: boolean,
+  newStep: PipelineStep,
+  updateNode: BackendCanvasState["updateNode"],
+): void {
+  const listKey = isClient ? "clientListeners" : "listeners";
+  const currentList: WebSocketListenerItem[] = Array.isArray(wsNode.data?.[listKey])
+    ? wsNode.data[listKey]
+    : [];
+  const nextList = currentList.map((l) =>
+    l.id === listenerId
+      ? { ...l, pipelineSteps: [...(l.pipelineSteps || []), newStep] }
+      : l,
+  );
+  updateNode(wsNode.id, {
+    data: {
+      ...wsNode.data,
+      [listKey]: nextList,
+    },
+  });
+}
 
 export function resolveServiceInvokerTarget(
   invokerNodeId: string,

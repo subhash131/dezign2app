@@ -6,6 +6,10 @@ import {
   MESSAGING_TYPES,
 } from "@workspace/canvas/types";
 import { EdgeCleanupContext } from "../types";
+import {
+  extractWebSocketListenerTarget,
+  pruneWebSocketListenerPipelineSteps,
+} from "./invokerStepCleanup";
 
 /**
  * Handles edge cleanup between endpoints/services and databases or db_refs,
@@ -335,6 +339,63 @@ export function cleanDatabaseEdge(
           }
           return ev;
         });
+      }
+
+      // Clean up WebSocketNode listener pipelineSteps if connected to ws-listen-in-* or ws-client-listen-in-*
+      const wsTargetNode =
+        edgeTgtNode?.type === "websocket"
+          ? edgeTgtNode
+          : edgeSrcNode?.type === "websocket"
+            ? edgeSrcNode
+            : null;
+      if (wsTargetNode) {
+        const wsHandle =
+          edgeTgtNode?.type === "websocket" ? edge.targetHandle : edge.sourceHandle;
+        const { listenerId, isClient } = extractWebSocketListenerTarget(wsHandle);
+        if (listenerId) {
+          const fnHandle =
+            edgeTgtNode?.type === "websocket" ? edge.sourceHandle : edge.targetHandle;
+          const fnName = fnHandle
+            ?.replace(/^func-out-/, "")
+            ?.replace(/^func-(?:in-)?/, "");
+          const hasOtherWsDbEdge = ctx.nextEdges.some((e) => {
+            if (!e) return false;
+            const connects =
+              (e.source === targetDbId && e.target === wsTargetNode.id) ||
+              (e.target === targetDbId && e.source === wsTargetNode.id);
+            if (!connects) return false;
+            const h = e.target === wsTargetNode.id ? e.targetHandle : e.sourceHandle;
+            if (h !== wsHandle) return false;
+            if (!fnName) return true;
+            const otherFnH = e.source === targetDbId ? e.sourceHandle : e.targetHandle;
+            return otherFnH === fnHandle || otherFnH?.includes(fnName);
+          });
+          if (!hasOtherWsDbEdge) {
+            pruneWebSocketListenerPipelineSteps(
+              wsTargetNode.id,
+              listenerId,
+              isClient,
+              ctx,
+              (step) => {
+                if (step.type !== "db_operation") return false;
+                const matchesRef =
+                  (dbRefIdToClean && step.dbRefNodeId === dbRefIdToClean) ||
+                  (targetDbId &&
+                    (step.dbRefNodeId === targetDbId ||
+                      step.tableNodeId === targetDbId ||
+                      step.databaseId === targetDbId)) ||
+                  (dbRefNode?.data?.tableRef &&
+                    step.tableNodeId === dbRefNode.data.tableRef);
+                if (!matchesRef) return false;
+                if (!fnName) return true;
+                return (
+                  step.functionRef?.name === fnName ||
+                  step.operationId === fnName
+                );
+              },
+            );
+          }
+        }
       }
 
       // Clean up db_ref node data if no other edge remains

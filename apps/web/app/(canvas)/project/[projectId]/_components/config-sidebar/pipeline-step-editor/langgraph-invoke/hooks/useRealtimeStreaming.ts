@@ -2,7 +2,15 @@
 
 import { useMemo, useEffect, useRef, useCallback } from "react";
 import { parseRouteWithQueryParams } from "@workspace/canvas";
-import { BackendNode, BackendEdge, Endpoint, KafkaTopic, RedisStream } from "@workspace/canvas/types";
+import {
+  AnyMessagingResource,
+  BackendNode,
+  BackendEdge,
+  Endpoint,
+  KafkaTopic,
+  RedisStream,
+  ServiceWebSocketListener,
+} from "@workspace/canvas/types";
 import { PipelineStepDraft, StepBinding, AvailableSource, LangGraphStreamMode } from "../../types";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { ensurePageRefConnection } from "../../utils";
@@ -30,7 +38,11 @@ export interface UseRealtimeStreamingParams {
   allEdges?: BackendEdge[];
   availableSources: AvailableSource[];
   serviceNodeId?: string;
+  canvasTargetNodeId?: string;
+  canvasSourceHandle?: string;
   endpoint?: Endpoint;
+  consumedEvent?: AnyMessagingResource;
+  webSocketListener?: ServiceWebSocketListener;
   onChange: (updated: PipelineStepDraft) => void;
   syncAgentInputChannels: (
     bindings: StepBinding[],
@@ -46,7 +58,11 @@ export function useRealtimeStreaming({
   allEdges = [],
   availableSources,
   serviceNodeId,
+  canvasTargetNodeId,
+  canvasSourceHandle,
   endpoint,
+  consumedEvent,
+  webSocketListener,
   onChange,
   syncAgentInputChannels,
   mapping,
@@ -56,6 +72,8 @@ export function useRealtimeStreaming({
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const lastStreamingSyncKeyRef = useRef<string>("");
+  const attachNodeId = canvasTargetNodeId || serviceNodeId;
+  const effectiveConsumedEventId = consumedEvent?.id || webSocketListener?.id;
 
   // 1. Kafka Broker Nodes & Selected Broker
   const kafkaBrokerNodes = useMemo(() => {
@@ -195,7 +213,7 @@ export function useRealtimeStreaming({
 
   const handleConnectPushToClientNode = useCallback(
     (targetPageIdToConnect?: string) => {
-      if (!serviceNodeId) return;
+      if (!attachNodeId) return;
       let targetPageId =
         targetPageIdToConnect || selectedTargetPageId || defaultTargetPage?.id;
       if (!targetPageId) return;
@@ -212,8 +230,10 @@ export function useRealtimeStreaming({
       const conn = ensurePageRefConnection({
         targetPageId,
         pageRefNodeId: step.clientDeliveryPageRefNodeId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
+        consumedEventId: effectiveConsumedEventId,
+        sourceHandle: canvasSourceHandle,
         stepId: step.id,
       });
 
@@ -232,22 +252,31 @@ export function useRealtimeStreaming({
       if (step.langGraphStreamingEnabled) {
         const proto = step.langGraphStreamingProtocol || "sse";
         if (proto === "sse" || proto === "websocket") {
-          const sourceItemName = endpoint ? endpoint.name || "Endpoint" : undefined;
-          const sourceItemId = endpoint ? endpoint.id : undefined;
+          const sourceItemName = endpoint
+            ? endpoint.name || "Endpoint"
+            : consumedEvent?.name || webSocketListener?.name;
+          const sourceItemId = endpoint
+            ? endpoint.id
+            : effectiveConsumedEventId;
           upsertDerivedConnection(
             store,
             nextTargetPageId,
             nextStep,
-            serviceNodeId,
+            serviceNodeId || attachNodeId,
             sourceItemName,
             sourceItemId,
-            "endpoint",
+            endpoint ? "endpoint" : "event",
           );
         }
       }
     },
     [
+      attachNodeId,
       serviceNodeId,
+      canvasSourceHandle,
+      effectiveConsumedEventId,
+      consumedEvent?.name,
+      webSocketListener?.name,
       selectedTargetPageId,
       defaultTargetPage,
       step,
@@ -258,12 +287,12 @@ export function useRealtimeStreaming({
 
   // Auto-connect push to client (page_ref) node and sync derived realtime connection when streaming is enabled
   useEffect(() => {
-    if (!step.langGraphStreamingEnabled || !serviceNodeId) return;
+    if (!step.langGraphStreamingEnabled || !attachNodeId) return;
     const proto = step.langGraphStreamingProtocol || "sse";
     if (proto === "sse" || proto === "websocket") {
       const targetPageId = step.clientDeliveryTargetPageId || defaultTargetPage?.id;
       if (targetPageId) {
-        const syncKey = `${step.id}:${step.langGraphStreamingEnabled}:${proto}:${targetPageId}:${step.clientDeliveryPageRefNodeId || ""}:${endpoint?.id || ""}`;
+        const syncKey = `${step.id}:${step.langGraphStreamingEnabled}:${proto}:${targetPageId}:${step.clientDeliveryPageRefNodeId || ""}:${endpoint?.id || effectiveConsumedEventId || ""}`;
         if (lastStreamingSyncKeyRef.current === syncKey) {
           return;
         }
@@ -273,8 +302,10 @@ export function useRealtimeStreaming({
         const conn = ensurePageRefConnection({
           targetPageId,
           pageRefNodeId: step.clientDeliveryPageRefNodeId,
-          serviceNodeId,
+          serviceNodeId: attachNodeId,
           endpointId: endpoint?.id,
+          consumedEventId: effectiveConsumedEventId,
+          sourceHandle: canvasSourceHandle,
           stepId: step.id,
         });
         const resolvedTargetPageId = conn?.targetPageId || targetPageId;
@@ -292,8 +323,12 @@ export function useRealtimeStreaming({
           });
         }
 
-        const sourceItemName = endpoint ? endpoint.name || "Endpoint" : undefined;
-        const sourceItemId = endpoint ? endpoint.id : undefined;
+        const sourceItemName = endpoint
+          ? endpoint.name || "Endpoint"
+          : consumedEvent?.name || webSocketListener?.name;
+        const sourceItemId = endpoint
+          ? endpoint.id
+          : effectiveConsumedEventId;
         upsertDerivedConnection(
           store,
           resolvedTargetPageId,
@@ -302,10 +337,10 @@ export function useRealtimeStreaming({
             clientDeliveryTargetPageId: resolvedTargetPageId,
             clientDeliveryPageRefNodeId: resolvedPageRefNodeId,
           },
-          serviceNodeId,
+          serviceNodeId || attachNodeId,
           sourceItemName,
           sourceItemId,
-          "endpoint",
+          endpoint ? "endpoint" : "event",
         );
       }
     }
@@ -316,7 +351,12 @@ export function useRealtimeStreaming({
     step.clientDeliveryTargetPageId,
     step.clientDeliveryPageRefNodeId,
     defaultTargetPage?.id,
+    attachNodeId,
     serviceNodeId,
+    canvasSourceHandle,
+    effectiveConsumedEventId,
+    consumedEvent?.name,
+    webSocketListener?.name,
     endpoint?.id,
     endpoint?.name,
   ]);

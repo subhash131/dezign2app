@@ -101,8 +101,14 @@ export const createEdgeSlice = (
       Boolean(node?.type === "transformer" && node.data?.scope !== "local");
 
     const isDirectTransConnect =
-      (isGlobalTrans(sourceNode) && (targetNode.type === "webPage" || targetNode.type === "service")) ||
-      (isGlobalTrans(targetNode) && (sourceNode.type === "webPage" || sourceNode.type === "service")) ||
+      (isGlobalTrans(sourceNode) &&
+        (targetNode.type === "webPage" ||
+          targetNode.type === "service" ||
+          targetNode.type === "websocket")) ||
+      (isGlobalTrans(targetNode) &&
+        (sourceNode.type === "webPage" ||
+          sourceNode.type === "service" ||
+          sourceNode.type === "websocket")) ||
       (sourceNode.type === "webPage" && targetNode.type === "transformer_ref") ||
       (sourceNode.type === "transformer_ref" && targetNode.type === "webPage");
 

@@ -1,5 +1,9 @@
 import { BackendEdge } from "@/types/canvas";
 import { EdgeCleanupContext } from "../types";
+import {
+  extractWebSocketListenerTarget,
+  pruneWebSocketListenerPipelineSteps,
+} from "./invokerStepCleanup";
 
 /**
  * Handles edge cleanup between Service nodes and Redis Cache nodes,
@@ -12,9 +16,11 @@ export function cleanRedisEdge(
   const rcSrcNode = ctx.currentState.nodes.find((n) => n.id === edge.source);
   const rcTgtNode = ctx.currentState.nodes.find((n) => n.id === edge.target);
   const isServiceToRedis =
-    rcSrcNode?.type === "service" && rcTgtNode?.type === "redis-cache";
+    (rcSrcNode?.type === "service" || rcSrcNode?.type === "websocket") &&
+    rcTgtNode?.type === "redis-cache";
   const isRedisToService =
-    rcSrcNode?.type === "redis-cache" && rcTgtNode?.type === "service";
+    rcSrcNode?.type === "redis-cache" &&
+    (rcTgtNode?.type === "service" || rcTgtNode?.type === "websocket");
 
   if (isServiceToRedis || isRedisToService) {
     const redisNode = isServiceToRedis ? rcTgtNode! : rcSrcNode!;
@@ -35,6 +41,11 @@ export function cleanRedisEdge(
         ? handle.replace("consumedEvents-in-", "")
         : null;
 
+    const { listenerId: wsListenerId, isClient: wsIsClient } =
+      svcNode.type === "websocket"
+        ? extractWebSocketListenerTarget(handle)
+        : { listenerId: null, isClient: false };
+
     const schemaRef = redisNode.data?.schemaRef;
     const targetTableNodeId = schemaRef || redisNode.id;
 
@@ -45,6 +56,10 @@ export function cleanRedisEdge(
         (e.source === svcNode.id && e.target === redisNode.id) ||
         (e.source === redisNode.id && e.target === svcNode.id);
       if (!connectsBoth) return false;
+      if (wsListenerId) {
+        const otherH = e.source === svcNode.id ? e.sourceHandle : e.targetHandle;
+        return otherH === handle;
+      }
       if (epId) {
         return (
           e.sourceHandle === `endpoint-out-${epId}` ||
@@ -154,6 +169,20 @@ export function cleanRedisEdge(
           }
           return ev;
         });
+      }
+      if (wsListenerId && svcNode.type === "websocket") {
+        pruneWebSocketListenerPipelineSteps(
+          svcNode.id,
+          wsListenerId,
+          wsIsClient,
+          ctx,
+          (step) =>
+            step.type === "redis_operation" &&
+            (step.tableNodeId === targetTableNodeId ||
+              step.tableNodeId === redisNode.id ||
+              (Boolean(redisNode.data?.databaseId) &&
+                step.databaseId === redisNode.data?.databaseId)),
+        );
       }
     }
   }

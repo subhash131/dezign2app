@@ -43,6 +43,7 @@ import {
   syncServiceWsListenerEdge,
 } from "../backend-nodes/graph-nodes/nodes/compute/serviceWebSocketUtils";
 import { SocketIoServerSection } from "./pipeline-step-editor/push-to-client/websocket/SocketIoServerSection";
+import { cleanupWebSocketListenerCanvasEffects } from "./pipeline-step-editor/pipelineStepCanvasCleanup";
 import { SocketIoClientSection } from "./pipeline-step-editor/push-to-client/websocket/SocketIoClientSection";
 
 export interface WebSocketNodeConfigProps {
@@ -794,19 +795,18 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
               kind: "consumer",
               sectionId: "listener",
               onDelete: (listenerId) => {
+                const targetListener = listeners.find((x) => x.id === listenerId);
                 updateData({
                   listeners: listeners.filter((x) => x.id !== listenerId),
                 });
-                const store = useBackendCanvasStore.getState();
-                store.edges
-                  .filter(
-                    (e) =>
-                      (e.target === nodeId &&
-                        e.targetHandle === `ws-listen-in-${listenerId}`) ||
-                      (e.source === nodeId &&
-                        e.sourceHandle === `ws-listen-out-${listenerId}`),
-                  )
-                  .forEach((e) => store.deleteEdge(e.id));
+                if (targetListener) {
+                  cleanupWebSocketListenerCanvasEffects({
+                    wsNodeId: nodeId,
+                    listener: targetListener,
+                    isClientListener: false,
+                    hostServiceNodeId: data.hostServiceNodeId,
+                  });
+                }
               },
               badgeClass: "bg-violet-500/15 text-violet-400",
             })}
@@ -848,10 +848,20 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
               items: clientListeners,
               kind: "consumer",
               sectionId: "clientListener",
-              onDelete: (id) =>
+              onDelete: (id) => {
+                const targetListener = clientListeners.find((x) => x.id === id);
                 updateData({
                   clientListeners: clientListeners.filter((x) => x.id !== id),
-                }),
+                });
+                if (targetListener) {
+                  cleanupWebSocketListenerCanvasEffects({
+                    wsNodeId: nodeId,
+                    listener: targetListener,
+                    isClientListener: true,
+                    hostServiceNodeId: data.hostServiceNodeId,
+                  });
+                }
+              },
               containerClass: "space-y-2 p-3 rounded-xl border border-teal-500/30 bg-teal-500/5",
               titleClass: "text-teal-600 dark:text-teal-400",
               badgeClass: "bg-teal-500/15 text-teal-400",
@@ -1048,10 +1058,20 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
             items: clientListeners,
             kind: "consumer",
             sectionId: "clientListener",
-            onDelete: (id) =>
+            onDelete: (id) => {
+              const targetListener = clientListeners.find((x) => x.id === id);
               updateData({
                 clientListeners: clientListeners.filter((x) => x.id !== id),
-              }),
+              });
+              if (targetListener) {
+                cleanupWebSocketListenerCanvasEffects({
+                  wsNodeId: nodeId,
+                  listener: targetListener,
+                  isClientListener: true,
+                  hostServiceNodeId: data.hostServiceNodeId,
+                });
+              }
+            },
             containerClass: "space-y-2 p-3 rounded-xl border border-teal-500/30 bg-teal-500/5",
             titleClass: "text-teal-600 dark:text-teal-400",
             badgeClass: "bg-teal-500/15 text-teal-400",
