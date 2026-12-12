@@ -419,7 +419,20 @@ async function ${getterName}(): Promise<WebSocket> {
             ? "socket.compress(false)"
             : "socket";
 
-      if (entry.mode === "emitWithAck") {
+      if (
+        entry.mode === "io" ||
+        entry.mode === "manager" ||
+        entry.mode === "managerSocket" ||
+        entry.mode === "managerOpen" ||
+        entry.mode === "open" ||
+        entry.mode === "connect"
+      ) {
+        bodyLines = [
+          `  const socket = ${getterName}(${nsArg});`,
+          `  if (!socket.connected) socket.connect();`,
+          `  return { emitted: true, event: ${JSON.stringify(entry.mode)} };`,
+        ];
+      } else if (entry.mode === "emitWithAck") {
         bodyLines = [
           `  const socket = ${getterName}(${nsArg});`,
           `  return await ${chainPrefix}.emitWithAck(${JSON.stringify(entry.eventName)}, input);`,

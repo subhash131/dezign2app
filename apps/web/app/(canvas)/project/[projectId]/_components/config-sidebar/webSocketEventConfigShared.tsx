@@ -294,6 +294,15 @@ export function formatEmitterSignature(
           .map((f) => `${f.name}${f.required ? "" : "?"}: ${f.type}`)
           .join(", ")} }`
       : "";
+  if (action === "io" || action === "manager" || action === "managerSocket") {
+    const ioArgs =
+      fields.length > 0
+        ? `{ ${fields
+            .map((f) => `${f.name}${f.required ? "" : "?"}: ${f.type}`)
+            .join(", ")} }`
+        : "";
+    return `${action}(${ioArgs})`;
+  }
   return `${action}(${emitterEventExpr}${argsPart})`;
 }
 

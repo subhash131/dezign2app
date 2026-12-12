@@ -388,6 +388,8 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
     fnName: string;
     eventName: string;
     payloadType: string;
+    action?: string;
+    clientUrlOverride?: string;
     namespace?: string;
     defaultRoom?: string;
   }> = [];
@@ -405,6 +407,8 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
       fnName,
       eventName,
       payloadType,
+      action: em.action || em.socketIo?.action,
+      clientUrlOverride: em.socketIo?.client?.urlOverride?.trim() || undefined,
       namespace: em.namespace,
       defaultRoom: em.rooms?.[0],
     });
@@ -422,6 +426,8 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
       fnName,
       eventName,
       payloadType,
+      action: em.action || em.socketIo?.action,
+      clientUrlOverride: em.socketIo?.client?.urlOverride?.trim() || undefined,
       namespace: em.namespace,
       defaultRoom: em.rooms?.[0],
     });
@@ -443,8 +449,28 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
 
   if (isSocketIo) {
     const emitterBlocks = emitterFns
-      .map(
-        (ef) => `export async function ${ef.fnName}(
+      .map((ef) =>
+        ef.action === "io" || ef.action === "manager" || ef.action === "managerSocket"
+          ? `export async function ${ef.fnName}(
+  options?: { namespace?: string; url?: string },
+): Promise<Socket> {
+  return getClient(
+    options?.namespace ?? ${ef.namespace ? JSON.stringify(ef.namespace) : "undefined"},
+    options?.url ?? ${ef.clientUrlOverride ? JSON.stringify(ef.clientUrlOverride) : "undefined"},
+  );
+}`
+          : ef.action === "connect" || ef.action === "open" || ef.action === "managerOpen"
+            ? `export async function ${ef.fnName}(
+  options?: { namespace?: string; url?: string },
+): Promise<Socket> {
+  const client = getClient(
+    options?.namespace ?? ${ef.namespace ? JSON.stringify(ef.namespace) : "undefined"},
+    options?.url ?? ${ef.clientUrlOverride ? JSON.stringify(ef.clientUrlOverride) : "undefined"},
+  );
+  if (!client.connected) client.connect();
+  return client;
+}`
+          : `export async function ${ef.fnName}(
   payload: ${ef.payloadType} = {} as ${ef.payloadType},
   options?: { room?: string; namespace?: string; url?: string },
 ): Promise<{ emitted: true; event: string }> {

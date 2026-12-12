@@ -575,6 +575,80 @@ describe("WebSocketEventConfig (Consumer)", () => {
     expect(screen.queryByText("socket.join(room)")).toBeNull();
     expect(screen.queryByText("socket.broadcast.emit()")).toBeNull();
     expect(screen.queryByText("io.fetchSockets()")).toBeNull();
+    expect(screen.getByText("io(url, options)")).toBeDefined();
+    expect(screen.getByText("new Manager(url, options)")).toBeDefined();
+    expect(screen.getByText("manager.socket(nsp, options)")).toBeDefined();
+    expect(screen.getByText("socket.io.open()")).toBeDefined();
+    expect(screen.getByText("socket.open()")).toBeDefined();
+  });
+
+  it("renders explicit io(url, options) connection configuration and updates call preview", () => {
+    useBackendCanvasStore.setState({
+      nodes: [
+        {
+          id: "svc-ws-1",
+          type: "service",
+          position: { x: 0, y: 0 },
+          fractionalIndex: "a0",
+          data: {
+            label: "Realtime API",
+            port: "4000",
+          },
+        } as BackendNode,
+        {
+          id: "ws-node-io",
+          type: "websocket",
+          position: { x: 0, y: 0 },
+          fractionalIndex: "a1",
+          data: {
+            label: "InitHub",
+            engine: "socket.io",
+            hostServiceNodeId: "svc-ws-1",
+            serverConfig: {
+              namespaces: ["/", "/chat"],
+            },
+            clientEmitters: [
+              {
+                id: "client-em-io",
+                name: "init connection",
+                action: "io",
+                namespace: "/chat",
+                socketIo: {
+                  scope: "client",
+                  action: "io",
+                  namespace: "/chat",
+                  client: {
+                    urlOverride: "http://localhost:3001",
+                    path: "/ws",
+                    autoConnect: false,
+                    authBindings: { token: "input.token" },
+                  },
+                },
+              },
+            ],
+          },
+        } as BackendNode,
+      ],
+      edges: [],
+    });
+
+    render(
+      <WebSocketEventConfig
+        id="client-em-io"
+        nodeId="ws-node-io"
+        sectionId="clientEmitter"
+      />,
+    );
+
+    expect(screen.getByText(/Connection Configuration/i)).toBeDefined();
+    expect(screen.getByText(/Realtime API \(http:\/\/localhost:4000\)/)).toBeDefined();
+    expect(screen.getByDisplayValue("http://localhost:3001")).toBeDefined();
+    expect(screen.getByDisplayValue("/ws")).toBeDefined();
+    expect(
+      screen.getByText(/const socket = io\("http:\/\/localhost:3001\/chat"/),
+    ).toBeDefined();
+    expect(screen.getByText(/autoConnect: false/)).toBeDefined();
+    expect(screen.getByText(/path: "\/ws"/)).toBeDefined();
   });
 });
 

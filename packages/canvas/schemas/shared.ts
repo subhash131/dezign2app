@@ -656,6 +656,11 @@ export const socketIoScopeEnum = z.enum(["io", "socket", "client"]);
 export type SocketIoScope = z.infer<typeof socketIoScopeEnum>;
 
 export const socketIoActionEnum = z.enum([
+  "io",
+  "open",
+  "manager",
+  "managerSocket",
+  "managerOpen",
   "connect",
   "close",
   "emit",
@@ -799,6 +804,7 @@ export const socketIoStepConfigSchema = z.object({
     .object({
       enabled: z.boolean().optional(),
       urlOverride: z.string().optional(),
+      path: z.string().optional(),
       autoConnect: z.boolean().optional(),
       lifecycleAction: z
         .enum(["auto", "connect", "open", "disconnect", "close"])
