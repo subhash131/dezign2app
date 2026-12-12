@@ -15,6 +15,7 @@ export interface EnsurePaymentsConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
 }
 
 export interface CleanupPaymentsConnectionParams {
@@ -24,6 +25,7 @@ export interface CleanupPaymentsConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
   remainingSteps: PipelineStepDraft[];
 }
 
@@ -69,9 +71,10 @@ export function ensurePaymentsConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle: explicitTargetHandle,
 }: EnsurePaymentsConnectionParams): void {
   if (!paymentsNodeId || !serviceNodeId) return;
-  const targetHandle = getServiceTargetHandle(endpointId, consumedEventId);
+  const targetHandle = explicitTargetHandle || getServiceTargetHandle(endpointId, consumedEventId);
   if (!targetHandle) return;
 
   const store = useBackendCanvasStore.getState();
@@ -136,10 +139,11 @@ export function cleanupPaymentsConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle: explicitTargetHandle,
   remainingSteps,
 }: CleanupPaymentsConnectionParams): void {
   if (!paymentsNodeId || !serviceNodeId) return;
-  const targetHandle = getServiceTargetHandle(endpointId, consumedEventId);
+  const targetHandle = explicitTargetHandle || getServiceTargetHandle(endpointId, consumedEventId);
   if (!targetHandle) return;
 
   const store = useBackendCanvasStore.getState();

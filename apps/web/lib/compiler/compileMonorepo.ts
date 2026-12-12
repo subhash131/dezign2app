@@ -112,6 +112,7 @@ export function compileMonorepo(
     compiledRedis: sharedResult.compiledRedis,
     compiledStorage: sharedResult.compiledStorage,
     compiledFrontend: sharedResult.compiledFrontend,
+    webSocketPackages: sharedResult.webSocketPackages,
     projectName,
     getUniqueWebAppFolder,
   });
@@ -155,6 +156,7 @@ export function compileMonorepo(
     ...sharedResult.grpcPackageFolders,
     ...sharedResult.storagePackageFolders,
     ...sharedResult.langGraphPackageFolders,
+    ...sharedResult.webSocketPackageFolders,
     ...(sharedResult.transformerPackageFolder ? [sharedResult.transformerPackageFolder] : []),
     ...servicesInfo.map((s) => `apps/${s.folderName}`),
     ...webClientsInfo.map((w) => `apps/${w.folderName}`),

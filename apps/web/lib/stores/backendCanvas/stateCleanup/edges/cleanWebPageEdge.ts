@@ -138,6 +138,19 @@ export function cleanWebPageEdge(
             return false;
           }
 
+          // 6. WebSocket emit match
+          if (
+            s.type === "websocket_emit" &&
+            s.websocketNodeId === otherNodeId
+          ) {
+            const wsHandle = edge.targetHandle || edge.sourceHandle || "";
+            const emMatch = wsHandle.match(/^ws-(?:client-)?emit-(?:in|out)-(.+)$/);
+            const targetEmitterId = emMatch?.[1];
+            if (!targetEmitterId || !s.websocketEmitterId || s.websocketEmitterId === targetEmitterId) {
+              return false;
+            }
+          }
+
           return true;
         });
 

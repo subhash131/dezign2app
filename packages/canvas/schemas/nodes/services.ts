@@ -524,7 +524,9 @@ export const realtimeConnectionSchema = z.object({
   langGraphStreamingFields: z.array(z.string()).optional().describe("Streamed state channels"),
   langGraphStreamIncludeReasoning: z.boolean().optional().describe("Whether reasoning tokens are included in the stream"),
   langGraphTargetNodeId: z.string().optional().describe("Linked LangGraph agent node ID"),
-  socketIo: socketIoStepConfigSchema.optional().describe("Socket.IO v4 configuration derived from WEBSOCKET push_to_client"),
+  socketIo: socketIoStepConfigSchema.optional().describe("Socket.IO v4 configuration derived from WEBSOCKET push_to_client or websocket step"),
+  websocketNodeId: z.string().optional().describe("Linked WebSocketNode ID"),
+  websocketEmitterId: z.string().optional().describe("Linked emitter ID on the WebSocketNode"),
 });
 
 export const pageUnmountCleanupSchema = z.object({
@@ -836,6 +838,8 @@ export const serviceWebSocketListenerSchema = z.object({
   sourceItemName: z.string().optional(),
   sourceItemType: z.enum(["endpoint", "event"]).optional(),
   sourceServiceLabel: z.string().optional(),
+  websocketNodeId: z.string().optional(),
+  websocketListenerId: z.string().optional(),
 });
 
 export const serviceWebSocketListenerInputSchema = serviceWebSocketListenerSchema

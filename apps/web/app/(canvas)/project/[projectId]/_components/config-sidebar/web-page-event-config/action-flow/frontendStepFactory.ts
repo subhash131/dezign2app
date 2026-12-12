@@ -168,5 +168,16 @@ export function createDefaultFrontendStep(
         },
         ...defaults,
       };
+
+    case "websocket_emit":
+      return {
+        id,
+        order,
+        type: "websocket_emit",
+        name: "WebSocket Emit",
+        outputVariable: "wsEmitResult",
+        websocketBindings: [],
+        ...defaults,
+      };
   }
 }

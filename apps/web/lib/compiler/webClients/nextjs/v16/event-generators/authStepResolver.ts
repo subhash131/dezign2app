@@ -4,6 +4,7 @@ import {
   resolveFieldSourceExpression,
   SourceResolutionContext,
 } from "./transformerStepResolver";
+import { renderWebSocketEmitInvocation } from "./webSocketEmitStepResolver";
 
 export interface PartitionedAuthSteps {
   preAuthSteps: FrontendActionStepDraft[];
@@ -255,6 +256,10 @@ export function renderChildActionStep(
       const code = child.code?.trim() || "";
       if (!code) return "";
       return code.split("\n").map((line) => `${indent}${line}`).join("\n") + "\n";
+    }
+
+    case "websocket_emit": {
+      return renderWebSocketEmitInvocation(child, stepOutputMap, ctx, indent);
     }
 
     default:

@@ -84,15 +84,22 @@ export const RealtimeConnectionList: React.FC<RealtimeConnectionListProps> = ({
 
     const manualOnly = connections
       .filter((c) => !derivedIds.has(c.id))
-      .map((c) => ({
-        ...c,
-        actionSteps: filterValidActionSteps(c.actionSteps),
-        isDerived: false,
-        sourceServiceNodeId: undefined,
-        sourceServiceLabel: undefined,
-        sourceItemName: undefined,
-        sourceItemType: undefined,
-      }));
+      .map((c) => {
+        const linkedWsNode = c.websocketNodeId
+          ? nodes.find((n) => n.id === c.websocketNodeId && n.type === "websocket")
+          : undefined;
+        return {
+          ...c,
+          actionSteps: filterValidActionSteps(c.actionSteps),
+          isDerived: Boolean(linkedWsNode),
+          sourceServiceNodeId: linkedWsNode ? c.sourceServiceNodeId : undefined,
+          sourceServiceLabel: linkedWsNode
+            ? c.sourceServiceLabel || linkedWsNode.data?.label || "WebSocket"
+            : undefined,
+          sourceItemName: linkedWsNode ? c.eventName || c.sourceItemName : undefined,
+          sourceItemType: undefined,
+        };
+      });
     return [...derivedWithBindings, ...manualOnly];
   }, [derivedConnections, connections, nodes, edges]);
 

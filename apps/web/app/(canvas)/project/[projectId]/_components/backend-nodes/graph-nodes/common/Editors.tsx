@@ -471,6 +471,25 @@ export const SchemaEditor = ({
     });
   };
 
+  const toggleArray = (field: Parameter) => {
+    const isArr = Boolean(field.isArray || field.type?.endsWith("[]"));
+    const base =
+      (field.type || "string").replace(/\[\]$/, "").trim() || "string";
+    if (isArr) {
+      updateField(field.id, { type: base, isArray: false });
+    } else {
+      updateField(field.id, { type: `${base}[]`, isArray: true });
+    }
+  };
+
+  const handleTypeChange = (field: Parameter, selectedBase: string) => {
+    const isArr = Boolean(field.isArray || field.type?.endsWith("[]"));
+    const cleanBase =
+      selectedBase.replace(/\[\]$/, "").trim() || "string";
+    const newType = isArr ? `${cleanBase}[]` : cleanBase;
+    updateField(field.id, { type: newType, isArray: isArr });
+  };
+
   const removeField = (id: string) => {
     if (readOnly || !onChange) return;
     onChange({
@@ -513,7 +532,12 @@ export const SchemaEditor = ({
     if (fields.length > 0) {
       const mockObj: Record<string, string> = {};
       fields.forEach((f) => {
-        if (f.name) mockObj[f.name] = f.type || "string";
+        if (f.name) {
+          mockObj[f.name] =
+            f.isArray && !f.type?.endsWith("[]")
+              ? `${f.type || "string"}[]`
+              : f.type || "string";
+        }
       });
       return JSON.stringify(mockObj, null, 2);
     }
@@ -598,7 +622,9 @@ export const SchemaEditor = ({
                     </span>
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] font-mono font-semibold bg-secondary/80 text-muted-foreground px-2 py-0.5 rounded border border-border/40">
-                        {f.type || "string"}
+                        {f.isArray && !f.type?.endsWith("[]")
+                          ? `${f.type || "string"}[]`
+                          : f.type || "string"}
                       </span>
                       <span
                         className={`text-[9px] px-2 py-0.5 rounded-full font-bold ${
@@ -622,7 +648,14 @@ export const SchemaEditor = ({
           ) : (
             // Editable field list
             <>
-              {fields.map((f) => (
+              {fields.map((f) => {
+                const isFieldArray = Boolean(
+                  f.isArray || f.type?.endsWith("[]"),
+                );
+                const baseType =
+                  (f.type || "string").replace(/\[\]$/, "").trim() || "string";
+
+                return (
                 <div
                   key={f.id}
                   className="flex flex-col gap-1.5 rounded-lg border bg-background/50 p-2.5 group/f transition-all hover:border-primary/30 hover:shadow-sm"
@@ -661,10 +694,35 @@ export const SchemaEditor = ({
                       />
                     )}
                     <TypeCombobox
-                      value={f.type || "string"}
-                      onValueChange={(v) => updateField(f.id, { type: v })}
+                      value={baseType}
+                      onValueChange={(v) => handleTypeChange(f, v)}
                       className="w-[110px]"
                     />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={
+                        isFieldArray
+                          ? "Array active (click to make single)"
+                          : "Single type (click to make array [])"
+                      }
+                      aria-pressed={isFieldArray}
+                      title={
+                        isFieldArray
+                          ? "Array active (click to make single)"
+                          : "Single type (click to make array [])"
+                      }
+                      className={cn(
+                        "h-7 px-2.5 font-mono text-xs font-bold nodrag rounded-full transition-all cursor-pointer",
+                        isFieldArray
+                          ? "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90 ring-1 ring-primary/30"
+                          : "bg-secondary/60 text-muted-foreground/80 hover:bg-secondary hover:text-foreground border border-border/40",
+                      )}
+                      onClick={() => toggleArray(f)}
+                    >
+                      []
+                    </Button>
                     <Button
                       type="button"
                       variant="ghost"
@@ -721,7 +779,8 @@ export const SchemaEditor = ({
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
 
               <Button
                 type="button"

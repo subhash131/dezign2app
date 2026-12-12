@@ -161,6 +161,8 @@ export interface RedisOperationStepSectionProps {
   availableSources?: AvailableSource[];
   selectedDbId?: string;
   serviceNodeId?: string;
+  canvasTargetNodeId?: string;
+  canvasTargetHandle?: string;
   endpoint?: Endpoint;
   consumedEvent?: AnyMessagingResource;
   endpointId?: string;
@@ -181,6 +183,8 @@ export const RedisOperationStepSection = ({
   availableSources,
   selectedDbId = "all",
   serviceNodeId,
+  canvasTargetNodeId,
+  canvasTargetHandle,
   endpoint,
   consumedEvent,
   endpointId,
@@ -303,13 +307,15 @@ export const RedisOperationStepSection = ({
       ...step,
       databaseId: cleanInstanceId,
     });
-    if (isDirectMode && serviceNodeId) {
+    const attachNodeId = canvasTargetNodeId || serviceNodeId;
+    if (isDirectMode && attachNodeId) {
       ensureRedisCacheConnection({
         schemaId: "__direct__",
         instanceId: cleanInstanceId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
       });
     }
   };
@@ -336,13 +342,15 @@ export const RedisOperationStepSection = ({
         outputVariable: varName,
       });
 
-      if (serviceNodeId) {
+      const attachNodeId = canvasTargetNodeId || serviceNodeId;
+      if (attachNodeId) {
         ensureRedisCacheConnection({
           schemaId: "__direct__",
           instanceId: step.databaseId,
-          serviceNodeId,
+          serviceNodeId: attachNodeId,
           endpointId,
           consumedEventId,
+          targetHandle: canvasTargetHandle,
         });
       }
       return;
@@ -387,13 +395,15 @@ export const RedisOperationStepSection = ({
       outputVariable: varName,
     });
 
-    if (serviceNodeId) {
+    const attachNodeId = canvasTargetNodeId || serviceNodeId;
+    if (attachNodeId) {
       ensureRedisCacheConnection({
         schemaId,
         instanceId: step.databaseId || targetNode.data?.databaseId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
       });
     }
   };
@@ -424,13 +434,15 @@ export const RedisOperationStepSection = ({
         inputBindings: nextBindings,
       });
 
-      if (serviceNodeId) {
+      const attachNodeId = canvasTargetNodeId || serviceNodeId;
+      if (attachNodeId) {
         ensureRedisCacheConnection({
           schemaId: "__direct__",
           instanceId: step.databaseId,
-          serviceNodeId,
+          serviceNodeId: attachNodeId,
           endpointId,
           consumedEventId,
+          targetHandle: canvasTargetHandle,
         });
       }
       return;
@@ -460,13 +472,15 @@ export const RedisOperationStepSection = ({
       inputBindings: nextBindings,
     });
 
-    if (serviceNodeId) {
+    const attachNodeId = canvasTargetNodeId || serviceNodeId;
+    if (attachNodeId) {
       ensureRedisCacheConnection({
         schemaId: selectedSchemaNode.id,
         instanceId: step.databaseId || selectedSchemaNode.data?.databaseId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        targetHandle: canvasTargetHandle,
       });
     }
   };

@@ -9,6 +9,7 @@ import { flattenAllPipelineSteps } from "../stepConstants";
 export interface EnsureServiceCallConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
+  sourceHandle?: string;
   targetServiceId?: string;
   targetEndpointId?: string;
 }
@@ -16,6 +17,7 @@ export interface EnsureServiceCallConnectionParams {
 export interface CleanupServiceCallConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
+  sourceHandle?: string;
   targetServiceId?: string;
   targetEndpointId?: string;
   remainingSteps: PipelineStepDraft[];
@@ -27,6 +29,7 @@ export interface CleanupServiceCallConnectionParams {
 export function ensureServiceCallConnection({
   serviceNodeId,
   endpointId,
+  sourceHandle: explicitSourceHandle,
   targetServiceId,
   targetEndpointId,
 }: EnsureServiceCallConnectionParams): string | undefined {
@@ -41,9 +44,11 @@ export function ensureServiceCallConnection({
 
   if (!sourceNode || !targetNode) return undefined;
 
-  const sourceHandle = endpointId
-    ? `endpoint-out-${endpointId}`
-    : `endpoint-out-${serviceNodeId}`;
+  const sourceHandle =
+    explicitSourceHandle ||
+    (endpointId
+      ? `endpoint-out-${endpointId}`
+      : `endpoint-out-${serviceNodeId}`);
 
   const targetHandle = targetEndpointId
     ? `endpoint-in-${targetEndpointId}`
@@ -87,6 +92,7 @@ export function ensureServiceCallConnection({
 export function cleanupServiceCallConnection({
   serviceNodeId,
   endpointId,
+  sourceHandle: explicitSourceHandle,
   targetServiceId,
   targetEndpointId,
   remainingSteps,
@@ -110,9 +116,11 @@ export function cleanupServiceCallConnection({
   if (isStillNeeded) return;
 
   const store = useBackendCanvasStore.getState();
-  const sourceHandle = endpointId
-    ? `endpoint-out-${endpointId}`
-    : `endpoint-out-${serviceNodeId}`;
+  const sourceHandle =
+    explicitSourceHandle ||
+    (endpointId
+      ? `endpoint-out-${endpointId}`
+      : `endpoint-out-${serviceNodeId}`);
   const targetHandle = targetEndpointId
     ? `endpoint-in-${targetEndpointId}`
     : `endpoint-in-${targetServiceId}`;
@@ -122,7 +130,7 @@ export function cleanupServiceCallConnection({
       e &&
       e.source === serviceNodeId &&
       e.target === targetServiceId &&
-      (e.sourceHandle === sourceHandle || !endpointId) &&
+      (e.sourceHandle === sourceHandle || (!endpointId && !explicitSourceHandle)) &&
       (e.targetHandle === targetHandle || !targetEndpointId),
   );
 

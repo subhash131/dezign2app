@@ -135,8 +135,12 @@ export interface RealtimeConnection {
   langGraphStreamIncludeReasoning?: boolean;
   /** Linked LangGraph agent node ID */
   langGraphTargetNodeId?: string;
-  /** Socket.IO v4 configuration derived from a WEBSOCKET push_to_client step */
+  /** Socket.IO v4 configuration derived from a WEBSOCKET push_to_client or websocket step */
   socketIo?: SocketIoStepConfig;
+  /** Linked WebSocketNode ID */
+  websocketNodeId?: string;
+  /** Linked emitter ID on the WebSocketNode */
+  websocketEmitterId?: string;
 }
 
 export interface GlobalStoreField {

@@ -107,8 +107,14 @@ const PIPELINE_STEP_TYPE_ALIASES: Record<string, string> = {
   ai_agent: "langgraph_invoke",
   push: "push_to_client",
   sse_push: "push_to_client",
-  ws_push: "push_to_client",
-  websocket_push: "push_to_client",
+  ws: "websocket",
+  ws_emit: "websocket",
+  websocket_emit: "websocket",
+  socket_emit: "websocket",
+  socketio: "websocket",
+  socket_io: "websocket",
+  ws_push: "websocket",
+  websocket_push: "websocket",
   response: "return_response",
   return: "return_response",
   reply: "return_response",
@@ -237,6 +243,9 @@ function inferPipelineStepType(rawStep: Record<string, unknown>): string | undef
   ) {
     return "transform";
   }
+  if (hasAnyNonEmptyStr(rawStep.websocketNodeId, rawStep.websocketResourceId)) {
+    return "websocket";
+  }
   if (
     hasAnyNonEmptyStr(
       rawStep.clientDeliveryProtocol,
@@ -244,7 +253,9 @@ function inferPipelineStepType(rawStep: Record<string, unknown>): string | undef
       rawStep.clientDeliveryTargetPageId,
     )
   ) {
-    return "push_to_client";
+    return String(rawStep.clientDeliveryProtocol || "").toUpperCase() === "WEBSOCKET"
+      ? "websocket"
+      : "push_to_client";
   }
   if (hasNonEmptyObj(rawStep.cacheMiss) || hasNonEmptyArray(rawStep.cacheMissSteps)) {
     return "redis_operation";

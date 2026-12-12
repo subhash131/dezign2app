@@ -14,6 +14,7 @@ import { compileNextjsV16Service } from "./services/nextjs/v16";
 import { compileDatabaseNodes } from "./compileDatabaseNodes";
 import { compileKafkaNodes, isServiceConnectedToKafka } from "./compileKafkaNodes";
 import { compileRedisNodes, isServiceConnectedToRedis } from "./compileRedisNodes";
+import type { WebSocketPackageMeta } from "./compileWebSocketNodes";
 import { cleanUnusedImports, toTableName, toSingular, toPlural, normalizeEndpointRequestBody, resolveMasterEntityNode } from "./utils";
 import { resolvePipelineDbSteps } from "./resolveDbStepRefs";
 
@@ -25,6 +26,9 @@ function hasWebSocketStep(steps: PipelineStep[] | undefined): boolean {
   if (!steps || !Array.isArray(steps)) return false;
   for (const step of steps) {
     if (step.enabled === false) continue;
+    if (step.type === "websocket" || step.type === "websocket_emit") {
+      return true;
+    }
     if (step.type === "push_to_client") {
       const proto = String(step.clientDeliveryProtocol || "SSE").toUpperCase();
       if (proto === "WEBSOCKET" || proto === "WS" || proto === "WEBRTC") {
@@ -100,6 +104,7 @@ export interface ServiceCompilerPrecompiledInfra {
   compiledDb?: { packages?: Array<{ packageName?: string }> };
   compiledRedis?: { packages?: Array<{ packageName: string; packageFolder: string; redisNodeId?: string }>; packageName?: string };
   compiledStorage?: { packages?: Array<{ packageName: string }>; packageName?: string };
+  webSocketPackages?: WebSocketPackageMeta[];
 }
 
 export interface ServiceCompilerSharedContext extends ServiceCompilerPrecompiledInfra {
@@ -171,6 +176,13 @@ export function buildServiceCompilerSharedContext(
     if (!ev.nodeId || !hasWebSocketStep(ev.pipelineSteps)) continue;
     const sid = nodeById.has(ev.nodeId) ? ev.nodeId : serviceByLabel.get(ev.nodeId);
     if (sid) wsConnectedServiceIds.add(sid);
+  }
+  for (const n of allNodes) {
+    if (n.type !== "websocket") continue;
+    const hostId = n.data?.attachMode !== "standalone" ? n.data?.hostServiceNodeId : undefined;
+    if (hostId && nodeById.has(hostId)) {
+      wsConnectedServiceIds.add(hostId);
+    }
   }
 
   // 2. WebPage realtime connections (O(N + E) via adjacency index)
@@ -267,6 +279,7 @@ export function buildServiceCompilerSharedContext(
     compiledDb: infra.compiledDb,
     compiledRedis: infra.compiledRedis,
     compiledStorage: infra.compiledStorage,
+    webSocketPackages: infra.webSocketPackages,
   };
 }
 
@@ -314,6 +327,18 @@ export function isServiceConnectedToWebSocket(
 
   for (const ev of serviceEvents) {
     if (hasWebSocketStep(ev.pipelineSteps)) return true;
+  }
+
+  // 3b. Check dedicated WebSocket nodes attached to this host service
+  if (
+    allNodes.some(
+      (n) =>
+        n.type === "websocket" &&
+        n.data?.attachMode !== "standalone" &&
+        n.data?.hostServiceNodeId === serviceNode.id,
+    )
+  ) {
+    return true;
   }
 
   // 4. Check connected WebPage nodes and page_ref nodes on canvas (O(N + E) via Map)

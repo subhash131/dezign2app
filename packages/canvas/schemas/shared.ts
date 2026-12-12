@@ -205,7 +205,9 @@ export const pipelineStepTypeEnum = z.enum([
   "parallel",         // concurrent fan-out (Promise.all / allSettled)
   "loop",             // collection iteration (forEach / map)
   "early_return",     // mid-pipeline short circuit response
-  "push_to_client",   // deliver processed result to a web-page client via SSE / WS / WebRTC / Webhook
+  "push_to_client",   // deliver processed result to a web-page client via SSE / WebRTC / Webhook
+  "websocket",        // dedicated WebSocket / Socket.IO step targeting a WebSocketNode
+  "websocket_emit",   // invoke a configured emitter function on a WebSocketNode
   "langgraph_invoke", // invoke a LangGraph agent (streaming or sync)
   "auth_verify",      // verify an incoming Bearer/JWT/session token in HTTP endpoints or Kafka consumers
 ]);
@@ -518,6 +520,12 @@ export interface PipelineStep {
   /** Optional per-event / per-room target page & transformer mappings */
   clientDeliveryTargetMappings?: ClientDeliveryTargetMapping[];
 
+  // ─── websocket step (dedicated WebSocketNode operations) ───
+  /** ID of the target WebSocketNode on the canvas */
+  websocketNodeId?: string;
+  /** ID of the defined emitter or listener resource on the target WebSocketNode */
+  websocketResourceId?: string;
+
   // ─── langgraph_invoke step ───
   /** ID of the LangGraph canvas node to invoke */
   langGraphTargetNodeId?: string;
@@ -649,6 +657,8 @@ export const socketIoScopeEnum = z.enum(["io", "socket", "client"]);
 export type SocketIoScope = z.infer<typeof socketIoScopeEnum>;
 
 export const socketIoActionEnum = z.enum([
+  "connect",
+  "close",
   "emit",
   "emitWithAck",
   "send",
@@ -699,6 +709,8 @@ export const socketIoAckConfigSchema = z.object({
 export type SocketIoAckConfig = z.infer<typeof socketIoAckConfigSchema>;
 
 export const socketIoEventDeliveryOptionsSchema = z.object({
+  /** Target namespace override via `io.of("/ns")` for this event or room */
+  namespace: z.string().optional(),
   /** Excluded rooms via `.except(room)` for this event or room */
   exceptRooms: z.array(z.string()).optional(),
   /** Bulk array source for excluded rooms (e.g. `body.excludedRooms`) for this event or room */
@@ -936,6 +948,10 @@ export const pipelineStepSchema: z.ZodType<PipelineStep> = z.lazy(() =>
     clientDeliveryQueryParamBindings: z.record(z.string()).optional(),
     clientDeliverySocketIo: socketIoStepConfigSchema.optional(),
     clientDeliveryTargetMappings: z.array(clientDeliveryTargetMappingSchema).optional(),
+
+    // websocket fields
+    websocketNodeId: z.string().optional(),
+    websocketResourceId: z.string().optional(),
 
     // langgraph_invoke fields
     langGraphTargetNodeId: z.string().optional(),

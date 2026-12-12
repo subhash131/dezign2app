@@ -34,6 +34,7 @@ const TIER_X: Record<string, number> = {
   storage_operation_ref: 2380,
   storage: 2740,
   kafka: 2420,
+  websocket: 2420,
   external: 2420,
   langgraph: 1520,
   langgraph_step: 1520,

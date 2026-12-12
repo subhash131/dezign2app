@@ -32,6 +32,9 @@ export interface UsePipelineStepsProps {
   allNodes?: BackendNode[];
   allEdges?: BackendEdge[];
   serviceNodeId?: string;
+  canvasTargetNodeId?: string;
+  canvasTargetHandle?: string;
+  canvasSourceHandle?: string;
   isNested?: boolean;
 }
 
@@ -45,10 +48,23 @@ export function usePipelineSteps({
   allNodes = [],
   allEdges = [],
   serviceNodeId,
+  canvasTargetNodeId,
+  canvasTargetHandle,
+  canvasSourceHandle,
   isNested = false,
 }: UsePipelineStepsProps) {
   const isConsumer = Boolean(consumedEvent || webSocketListener);
   const targetId = endpoint?.id || consumedEvent?.id || webSocketListener?.id;
+  const effectiveTargetHandle =
+    canvasTargetHandle ||
+    (!endpoint && !consumedEvent && webSocketListener?.id
+      ? `rtc-in-${webSocketListener.id}`
+      : undefined);
+  const effectiveSourceHandle =
+    canvasSourceHandle ||
+    (!endpoint && !consumedEvent && webSocketListener?.id
+      ? `rtc-out-${webSocketListener.id}`
+      : undefined);
 
   // Separate draggable executable steps from the mandatory pinned return step
   const executableSteps = useMemo(
@@ -62,6 +78,9 @@ export function usePipelineSteps({
     onChange,
     targetId,
     serviceNodeId,
+    canvasTargetNodeId,
+    canvasTargetHandle: effectiveTargetHandle,
+    canvasSourceHandle: effectiveSourceHandle,
     endpoint,
     consumedEvent,
     allNodes,
@@ -134,6 +153,9 @@ export function usePipelineSteps({
       endpoint,
       consumedEvent,
       serviceNodeId,
+      canvasTargetNodeId,
+      canvasTargetHandle: effectiveTargetHandle,
+      canvasSourceHandle: effectiveSourceHandle,
       existingSteps: executableSteps,
     });
 
@@ -164,8 +186,11 @@ export function usePipelineSteps({
         updatedStep: finalUpdated,
         remainingSteps,
         serviceNodeId,
+        canvasTargetNodeId,
+        canvasTargetHandle: effectiveTargetHandle,
+        canvasSourceHandle: effectiveSourceHandle,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: consumedEvent?.id || webSocketListener?.id,
         allNodes,
         isNested,
       });
@@ -189,9 +214,12 @@ export function usePipelineSteps({
       stepToDelete,
       remainingSteps,
       serviceNodeId,
+      canvasTargetNodeId,
+      canvasTargetHandle: effectiveTargetHandle,
+      canvasSourceHandle: effectiveSourceHandle,
       targetId,
       endpoint,
-      consumedEventId: consumedEvent?.id,
+      consumedEventId: consumedEvent?.id || webSocketListener?.id,
       connectedTransformers,
       isNested,
     });

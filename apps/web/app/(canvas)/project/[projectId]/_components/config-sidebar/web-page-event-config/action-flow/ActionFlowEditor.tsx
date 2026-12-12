@@ -23,9 +23,11 @@ import {
   ensureActionStorageConnection,
   ensureActionTransformerConnection,
   ensureActionStateStoreConnection,
+  ensureActionWebSocketConnection,
   cleanupActionStepEdge,
   reorderActionStepEdges,
 } from "./actionStepCanvasSync";
+import { getWebSocketEmitterFunctionName } from "@workspace/canvas";
 import { toVarName } from "@/lib/compiler/utils";
 
 export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
@@ -254,6 +256,59 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
           stateUpdateType: "set",
           stateReducerName: firstField?.reducer || "replace",
           edgeId,
+        };
+      }
+    }
+
+    if (type === "websocket_emit") {
+      const wsNodes = allNodes.filter((n) => n.type === "websocket");
+      const firstWs = wsNodes[0];
+      if (firstWs) {
+        const firstEmitter = firstWs.data?.clientEmitters?.[0];
+        let edgeId: string | undefined;
+        if (webPageNodeId && actionId) {
+          edgeId = ensureActionWebSocketConnection({
+            webPageNodeId,
+            actionId,
+            websocketNodeId: firstWs.id,
+            emitterId: firstEmitter?.id,
+            stepOrder: newOrder,
+          });
+        }
+        const fnName = firstEmitter
+          ? getWebSocketEmitterFunctionName(firstEmitter.name, "client")
+          : "emitMessage";
+        const fields = (firstEmitter?.payloadSchema?.fields || []).filter((f) =>
+          Boolean(f?.name?.trim()),
+        );
+        initialDefaults = {
+          name: firstEmitter?.name ? `Emit ${firstEmitter.name}` : "WebSocket Emit",
+          outputVariable: `${fnName}Result`,
+          websocketNodeId: firstWs.id,
+          websocketEmitterId: firstEmitter?.id,
+          websocketEmitterName: firstEmitter?.name,
+          edgeId,
+          functionRef: firstEmitter
+            ? {
+                name: fnName,
+                importPath: "@/lib/ws-emitters",
+                isGlobal: false,
+                inputSchema: fields.map((f) => ({
+                  name: f.name.trim(),
+                  type: f.type || "string",
+                  required: f.required !== false,
+                })),
+                returnSchema: firstEmitter.ackSchema?.fields?.map((f) => ({
+                  name: f.name,
+                  type: f.type || "string",
+                  required: f.required !== false,
+                })),
+              }
+            : undefined,
+          websocketBindings: fields.map((f) => ({
+            argName: f.name.trim(),
+            source: { kind: "literal", value: "" },
+          })),
         };
       }
     }

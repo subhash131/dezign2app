@@ -220,6 +220,12 @@ export function formatStepCodePreview(
       if (op === "getSession") return "await authClient.getSession()";
       return `await authClient.${op}()`;
     }
+
+    case "websocket_emit": {
+      const varName = step.outputVariable || "wsEmitResult";
+      const fnName = step.functionRef?.name || "emitMessage";
+      return `const ${varName} = await ${fnName}(...)`;
+    }
   }
 }
 

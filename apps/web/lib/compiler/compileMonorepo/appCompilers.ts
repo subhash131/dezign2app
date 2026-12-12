@@ -18,6 +18,7 @@ import {
 } from "@workspace/canvas/types";
 import { FolderEntry } from "./folderNameResolver";
 import { WebAppEntry } from "./webAppMapper";
+import type { WebSocketPackageMeta } from "../compileWebSocketNodes";
 import {
   compileServiceNode,
   buildServiceCompilerSharedContext,
@@ -63,6 +64,7 @@ export function compileAllApps(params: {
   compiledRedis?: { packages?: Array<{ packageName: string; packageFolder: string; redisNodeId?: string }>; packageName?: string };
   compiledStorage?: { packages?: Array<{ packageName: string }>; packageName?: string };
   compiledFrontend: ReturnType<typeof compileFrontendNodes>;
+  webSocketPackages?: WebSocketPackageMeta[];
   projectName: string;
   getUniqueLangGraphFolder?: (label: string, defaultName: string) => string;
   getUniqueWebAppFolder: (slug: string, defaultName: string) => string;
@@ -88,6 +90,7 @@ export function compileAllApps(params: {
     compiledRedis,
     compiledStorage,
     compiledFrontend,
+    webSocketPackages = [],
     projectName,
     getUniqueWebAppFolder,
   } = params;
@@ -101,6 +104,7 @@ export function compileAllApps(params: {
           compiledDb,
           compiledRedis,
           compiledStorage,
+          webSocketPackages,
         })
       : undefined;
   const serviceInfoById = new Map(servicesInfo.map((s) => [s.id, s]));
@@ -157,6 +161,7 @@ export function compileAllApps(params: {
       testCases,
       folderName,
       webAppNode,
+      webSocketPackages,
     );
 
     webClientResult.files.forEach((f) => {

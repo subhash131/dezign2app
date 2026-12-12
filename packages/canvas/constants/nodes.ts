@@ -27,6 +27,7 @@ export const BACKEND_NODE_SEARCH_INDEX = "search_index" as const;
 export const BACKEND_NODE_API_GATEWAY = "api_gateway" as const;
 export const BACKEND_NODE_LOAD_BALANCER = "load_balancer" as const;
 export const BACKEND_NODE_WEBHOOK = "webhook" as const;
+export const BACKEND_NODE_WEBSOCKET = "websocket" as const;
 export const BACKEND_NODE_LLM = "llm" as const;
 export const BACKEND_NODE_MCP_SERVER = "mcp_server" as const;
 export const BACKEND_NODE_VECTOR_DB_REF = "vector_db_ref" as const;
@@ -66,6 +67,7 @@ export const NODE_TYPE_TO_RESOURCE_KIND: Record<string, string | undefined> = {
   api_gateway: "api_gateway",
   load_balancer: "load_balancer",
   webhook: "webhook",
+  websocket: "websocket",
   llm: "llm",
   mcp_server: "mcp_server",
   langgraph: "langgraph",
@@ -105,6 +107,7 @@ export const BACKEND_NODE_TYPES = {
   API_GATEWAY: BACKEND_NODE_API_GATEWAY,
   LOAD_BALANCER: BACKEND_NODE_LOAD_BALANCER,
   WEBHOOK: BACKEND_NODE_WEBHOOK,
+  WEBSOCKET: BACKEND_NODE_WEBSOCKET,
   LLM: BACKEND_NODE_LLM,
   MCP_SERVER: BACKEND_NODE_MCP_SERVER,
   VECTOR_DB_REF: BACKEND_NODE_VECTOR_DB_REF,

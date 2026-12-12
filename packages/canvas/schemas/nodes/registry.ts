@@ -17,6 +17,7 @@ import {
   workerDataSchema,
   serverlessDataSchema,
 } from "./services";
+import { webSocketNodeDataSchema } from "./websocket";
 import {
   identityProviderDataSchema,
   apiGatewayDataSchema,
@@ -78,6 +79,7 @@ export const nodeDataSchemas: Record<string, z.ZodSchema> = {
   api_gateway: apiGatewayDataSchema,
   load_balancer: loadBalancerDataSchema,
   webhook: webhookDataSchema,
+  websocket: webSocketNodeDataSchema,
   llm: llmDataSchema,
   mcp_server: mcpServerDataSchema,
   vector_db_ref: vectorDbRefDataSchema,

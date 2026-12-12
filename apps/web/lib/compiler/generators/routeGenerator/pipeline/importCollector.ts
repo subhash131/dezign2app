@@ -1,6 +1,6 @@
 import { PipelineStep, BackendNode } from "@workspace/canvas/types";
 import { toVarName } from "../../../utils";
-import { getPaymentsActionDefinition } from "@workspace/canvas";
+import { getPaymentsActionDefinition, getWebSocketEmitterFunctionName } from "@workspace/canvas";
 import { toCamelCase } from "../../../langgraph/typescript/v1/utils";
 
 /**
@@ -250,6 +250,23 @@ export function collectPipelineImports(
           }
         }
       }
+    } else if (s.type === "websocket" && s.enabled !== false) {
+      const sio = s.clientDeliverySocketIo;
+      const isEmitWithAck =
+        sio?.action === "emitWithAck" ||
+        (sio?.ack?.enabled && sio?.ack?.mode === "emitWithAck");
+      const fnName =
+        sio?.action === "fetchSockets"
+          ? "wsFetchSockets"
+          : isEmitWithAck
+            ? "wsEmitWithAck"
+            : "wsBroadcast";
+      addImport("../lib", fnName);
+    } else if (s.type === "websocket_emit" && s.enabled !== false) {
+      const fnName =
+        s.functionRef?.name ||
+        getWebSocketEmitterFunctionName(s.name || "message", "server");
+      addImport("../lib", fnName);
     } else if (s.type === "push_to_client" && s.enabled !== false) {
       const protocol = s.clientDeliveryProtocol || "SSE";
       let fnName: string | null = null;

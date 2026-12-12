@@ -236,6 +236,22 @@ function getRawGraphNodeData(
     };
   }
 
+  if (type === "websocket") {
+    return {
+      ...baseData,
+      label: label || "WebSocket",
+      engine: "ws",
+      attachMode: "attach",
+      serverConfig: {
+        enabled: false,
+      },
+      emitters: [],
+      listeners: [],
+      clientEmitters: [],
+      clientListeners: [],
+    };
+  }
+
   if (type === "storage") {
     return {
       ...baseData,

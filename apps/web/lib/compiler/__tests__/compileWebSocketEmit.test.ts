@@ -1,0 +1,370 @@
+import { describe, expect, it, vi } from "vitest";
+import { compileServiceNode } from "../compileServiceNode";
+import { compileWebPageNodes } from "../compileWebPageNode";
+import { generateEventComponent } from "../webClients/nextjs/v16/eventGenerators";
+import { handleWebPageActionConnect } from "@/lib/stores/backendCanvas/edge/handlers/webPageActionConnect";
+import { cleanupDeletedEdgesState } from "@/lib/stores/backendCanvas/stateCleanup/edges/cleanupDeletedEdges";
+import { BackendEdge, BackendNode } from "@/types/canvas";
+import { Endpoint } from "@workspace/canvas/types";
+import { BackendCanvasState } from "@/lib/stores/backendCanvas/types";
+
+describe("websocket_emit step compilation & canvas sync", () => {
+  const wsNode: BackendNode = {
+    id: "ws-hub-1",
+    type: "websocket",
+    position: { x: 400, y: 100 },
+    fractionalIndex: "a1",
+    data: {
+      label: "ChatHub",
+      engine: "socket.io",
+      attachMode: "attach",
+      hostServiceNodeId: "svc-chat",
+      serverConfig: {
+        enabled: true,
+        path: "/realtime",
+        namespaces: ["/chat"],
+      },
+      emitters: [
+        {
+          id: "em-server-msg",
+          name: "chat:broadcast",
+          eventNames: ["chat:broadcast"],
+          action: "emit",
+          namespace: "/chat",
+          rooms: ["lobby"],
+          payloadSchema: {
+            id: "ps-srv-1",
+            fields: [
+              { id: "f1", name: "text", type: "string", required: true },
+              { id: "f2", name: "room", type: "string", required: false },
+            ],
+          },
+        },
+      ],
+      clientEmitters: [
+        {
+          id: "cem-send",
+          name: "client:sendMessage",
+          eventNames: ["client:sendMessage"],
+          action: "emitWithAck",
+          namespace: "/chat",
+          payloadSchema: {
+            id: "ps-cli-1",
+            fields: [
+              { id: "cf1", name: "message", type: "string", required: true },
+            ],
+          },
+          ackSchema: {
+            id: "ack-cli-1",
+            fields: [
+              { id: "af1", name: "delivered", type: "boolean", required: true },
+            ],
+          },
+        },
+      ],
+      clientConfig: {
+        urlOverride: "http://localhost:4010",
+        autoConnect: true,
+      },
+    },
+  };
+
+  it("compiles Service websocket_emit step with wsEmitters helper & route import", () => {
+    const serviceNode: BackendNode = {
+      id: "svc-chat",
+      type: "service",
+      position: { x: 100, y: 100 },
+      fractionalIndex: "a0",
+      data: { label: "ChatService", port: "4010", techStack: "express" },
+    };
+
+    const ep: Endpoint & { nodeId: string } = {
+      id: "ep-broadcast",
+      nodeId: "svc-chat",
+      name: "/messages",
+      type: "POST",
+      pipelineSteps: [
+        {
+          id: "step-wse-svc",
+          name: "Broadcast Message",
+          type: "websocket_emit",
+          enabled: true,
+          outputVariable: "emitRes",
+          websocketNodeId: "ws-hub-1",
+          websocketResourceId: "em-server-msg",
+          functionRef: {
+            name: "emitChatBroadcast",
+            importPath: "../lib",
+            isGlobal: false,
+          },
+          inputBindings: [
+            { argName: "text", source: { kind: "req_body", field: "text" } },
+          ],
+        },
+        {
+          id: "step-ret",
+          name: "Return",
+          type: "return_response",
+          enabled: true,
+          statusCode: 201,
+          inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "step-wse-svc" } }],
+        },
+      ],
+    };
+
+    const compiled = compileServiceNode(serviceNode, [ep], [], [serviceNode, wsNode], []);
+    const wsEmittersFile = compiled.files.find((f) => f.filename === "src/lib/wsEmitters.ts");
+    const realtimeBarrel = compiled.files.find((f) => f.filename === "src/lib/realtime.ts");
+    const routeContent = compiled.files
+      .filter((f) => f.filename.startsWith("src/routes/"))
+      .map((f) => f.content)
+      .join("\n");
+
+    expect(wsEmittersFile).toBeDefined();
+    expect(wsEmittersFile?.content).toContain("export async function emitChatBroadcast");
+    expect(wsEmittersFile?.content).toContain('wsBroadcast("chat:broadcast"');
+    expect(realtimeBarrel?.content).toContain('export * from "./wsEmitters";');
+    expect(routeContent).toContain("emitChatBroadcast");
+    expect(routeContent).toContain("await emitChatBroadcast(");
+  });
+
+  it("compiles WebPage websocket_emit step into lib/ws-emitters.ts and action handler", () => {
+    const webPageNode: BackendNode = {
+      id: "page-chat",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/chat",
+        appSlug: "chat-app",
+        sections: [
+          {
+            id: "sec-1",
+            name: "ChatBox",
+            states: [
+              { id: "sv-1", name: "draftMsg", type: "string", defaultValue: "" },
+            ],
+            actions: [
+              {
+                id: "act-send",
+                name: "SendMessage",
+                event: "click",
+                actionSteps: [
+                  {
+                    id: "wse-fe-1",
+                    order: 1,
+                    type: "websocket_emit",
+                    name: "Emit Send",
+                    outputVariable: "sendAck",
+                    websocketNodeId: "ws-hub-1",
+                    websocketEmitterId: "cem-send",
+                    websocketEmitterName: "client:sendMessage",
+                    functionRef: {
+                      name: "emitClientSendMessage",
+                      importPath: "@/lib/ws-emitters",
+                      isGlobal: false,
+                    },
+                    websocketBindings: [
+                      {
+                        argName: "message",
+                        source: { kind: "state_var", sourceType: "local", stateKey: "draftMsg" },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileWebPageNodes(
+      [webPageNode],
+      [],
+      [],
+      [webPageNode, wsNode],
+      [],
+      "Chat App",
+    );
+
+    const emittersFile = result.files.find((f) => f.filename === "lib/ws-emitters.ts");
+    const pkgFile = result.files.find((f) => f.filename === "package.json");
+    const uiFilesContent = result.files
+      .filter(
+        (f) =>
+          f.filename !== "lib/ws-emitters.ts" &&
+          (f.filename.endsWith(".ts") || f.filename.endsWith(".tsx")),
+      )
+      .map((f) => f.content)
+      .join("\n");
+
+    expect(emittersFile).toBeDefined();
+    expect(emittersFile?.content).toContain("socket.io-client");
+    expect(emittersFile?.content).toContain("export async function emitClientSendMessage");
+    expect(emittersFile?.content).toContain('emitWithAck("client:sendMessage"');
+    expect(pkgFile?.content).toContain('"socket.io-client"');
+    expect(uiFilesContent).toContain('import { emitClientSendMessage } from "@/lib/ws-emitters"');
+    expect(uiFilesContent).toContain("await emitClientSendMessage(");
+
+    const directActionCode = generateEventComponent(
+      "SendMessage",
+      "click",
+      "#",
+      "POST",
+      "SendMessageAction",
+      undefined,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      webPageNode.data!.sections![0]!.actions![0],
+    );
+    expect(directActionCode).toContain('import { emitClientSendMessage } from "@/lib/ws-emitters"');
+    expect(directActionCode).toContain("const sendAck = await emitClientSendMessage(");
+  });
+
+  it("handles WebPage -> WebSocket connect and edge deletion cleanup on both WebPage and Service", () => {
+    const webPageNode: BackendNode = {
+      id: "page-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/home",
+        sections: [
+          {
+            id: "sec-1",
+            name: "Main",
+            actions: [{ id: "act-1", name: "Send", event: "onClick", actionSteps: [] }],
+          },
+        ],
+      },
+    };
+    const edge: BackendEdge = {
+      id: "edge-wp-ws",
+      type: "connection",
+      fractionalIndex: "a0",
+      source: "page-1",
+      target: "ws-hub-1",
+      sourceHandle: "events-act-1",
+      targetHandle: "ws-client-emit-in-cem-send",
+    };
+
+    const wpState = {
+      nodes: [webPageNode, wsNode],
+      edges: [edge],
+      endpoints: [],
+      events: [],
+      pendingEdgeUpserts: [edge],
+      updateNode: (nodeId: string, patch: Partial<BackendNode>) => {
+        wpState.nodes = wpState.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n));
+      },
+    };
+    const set = vi.fn((updater: unknown) => {
+      const next = typeof updater === "function" ? updater(wpState) : updater;
+      Object.assign(wpState, next);
+    });
+    const get = vi.fn(() => wpState as never);
+
+    const handled = handleWebPageActionConnect({
+      set: set as never,
+      get,
+      connection: {
+        source: "page-1",
+        target: "ws-hub-1",
+        sourceHandle: "events-act-1",
+        targetHandle: "ws-client-emit-in-cem-send",
+      },
+      sourceNode: webPageNode,
+      targetNode: wsNode,
+      newEdge: edge,
+    });
+
+    expect(handled).toBe(true);
+    const updatedPage = wpState.nodes.find((n) => n.id === "page-1");
+    const actionSteps = updatedPage?.data?.sections?.[0]?.actions?.[0]?.actionSteps || [];
+    expect(actionSteps).toHaveLength(1);
+    expect(actionSteps[0]?.type).toBe("websocket_emit");
+    expect(actionSteps[0]?.websocketEmitterId).toBe("cem-send");
+
+    // Delete WebPage -> WebSocket edge cleanly removes websocket_emit step
+    const cleanedWp = cleanupDeletedEdgesState(
+      {
+        nodes: wpState.nodes,
+        edges: [edge],
+        endpoints: [],
+        events: [],
+        pendingNodeUpserts: [],
+        pendingEndpointUpserts: [],
+        pendingEventUpserts: [],
+        pendingEdgeUpserts: [],
+        pendingEdgeRemovals: [],
+        pendingEventRemovals: [],
+      } as unknown as BackendCanvasState,
+      ["edge-wp-ws"],
+    );
+    const afterDeletePage = cleanedWp.nodes?.find((n) => n.id === "page-1");
+    expect(afterDeletePage?.data?.sections?.[0]?.actions?.[0]?.actionSteps).toHaveLength(0);
+
+    // Delete Service -> WebSocket ws-emit-in edge removes Service websocket_emit step
+    const serviceNode: BackendNode = {
+      id: "svc-chat",
+      type: "service",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a2",
+      data: { label: "ChatService" },
+    };
+    const svcEdge: BackendEdge = {
+      id: "edge-svc-ws",
+      type: "connection",
+      fractionalIndex: "a1",
+      source: "svc-chat",
+      target: "ws-hub-1",
+      sourceHandle: "endpoint-out-ep-1",
+      targetHandle: "ws-emit-in-em-server-msg",
+    };
+    const svcEp: Endpoint & { nodeId: string } = {
+      id: "ep-1",
+      nodeId: "svc-chat",
+      name: "/emit",
+      type: "POST",
+      pipelineSteps: [
+        {
+          id: "step-wse-1",
+          name: "Emit",
+          type: "websocket_emit",
+          enabled: true,
+          websocketNodeId: "ws-hub-1",
+          websocketResourceId: "em-server-msg",
+          inputBindings: [],
+        },
+        {
+          id: "step-ret-1",
+          name: "Return",
+          type: "return_response",
+          enabled: true,
+          statusCode: 200,
+        },
+      ],
+    };
+    const cleanedSvc = cleanupDeletedEdgesState(
+      {
+        nodes: [serviceNode, wsNode],
+        edges: [svcEdge],
+        endpoints: [svcEp],
+        events: [],
+        pendingNodeUpserts: [],
+        pendingEndpointUpserts: [],
+        pendingEventUpserts: [],
+        pendingEdgeUpserts: [],
+        pendingEdgeRemovals: [],
+        pendingEventRemovals: [],
+      } as unknown as BackendCanvasState,
+      ["edge-svc-ws"],
+    );
+    const remainingSteps = cleanedSvc.endpoints?.[0]?.pipelineSteps || [];
+    expect(remainingSteps.map((s) => s.type)).toEqual(["return_response"]);
+  });
+});

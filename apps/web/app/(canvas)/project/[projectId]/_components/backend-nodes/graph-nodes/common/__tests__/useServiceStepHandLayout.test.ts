@@ -141,4 +141,72 @@ describe("buildServiceStepHandMap", () => {
     expect(handMap.get("lg-1")?.isStacked).toBe(false);
     expect(handMap.get("lg-2")?.isStacked).toBe(false);
   });
+
+  it("groups and stacks step nodes connected to the same WebSocketNode listener handle", () => {
+    const wsNode: BackendNode = {
+      id: "ws-1",
+      type: "websocket",
+      position: { x: 400, y: 100 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Chat Socket",
+        listeners: [
+          {
+            id: "wsl-1",
+            name: "chat.send",
+            pipelineSteps: [
+              { id: "s1", name: "db", type: "db_operation", dbRefNodeId: "dbref-1" },
+              { id: "s2", name: "lg", type: "langgraph_invoke", langGraphTargetNodeId: "lg-1" },
+            ],
+          },
+        ],
+      },
+    };
+    const dbRefNode: BackendNode = {
+      id: "dbref-1",
+      type: "db_ref",
+      position: { x: 100, y: 100 },
+      fractionalIndex: "a1",
+      data: { label: "Messages" },
+    };
+    const lgNode: BackendNode = {
+      id: "lg-1",
+      type: "langgraph",
+      position: { x: 100, y: 200 },
+      fractionalIndex: "a2",
+      data: { label: "Chat Agent" },
+    };
+    const edges: BackendEdge[] = [
+      {
+        id: "edge-1",
+        source: dbRefNode.id,
+        target: wsNode.id,
+        sourceHandle: "func-out-createMessage",
+        targetHandle: "ws-listen-in-wsl-1",
+        type: "connection",
+        fractionalIndex: "a0",
+      },
+      {
+        id: "edge-2",
+        source: lgNode.id,
+        target: wsNode.id,
+        sourceHandle: "langgraph-out",
+        targetHandle: "ws-listen-in-wsl-1",
+        type: "connection",
+        fractionalIndex: "a1",
+      },
+    ];
+
+    const handMap = buildServiceStepHandMap([wsNode, dbRefNode, lgNode], edges);
+    expect(handMap.get("dbref-1")).toEqual({
+      cardIndex: 0,
+      totalCards: 2,
+      isStacked: true,
+    });
+    expect(handMap.get("lg-1")).toEqual({
+      cardIndex: 1,
+      totalCards: 2,
+      isStacked: true,
+    });
+  });
 });

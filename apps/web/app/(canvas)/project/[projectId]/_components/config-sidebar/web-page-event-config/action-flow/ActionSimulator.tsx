@@ -69,6 +69,14 @@ interface SimulatedStepLog {
       output: Record<string, JSONValue>;
       outputVariable: string;
     };
+    websocketEmit?: {
+      emitterName: string;
+      eventName?: string;
+      mode?: string;
+      inputs: Record<string, JSONValue>;
+      output: Record<string, JSONValue>;
+      outputVariable: string;
+    };
     mutation?: {
       targetStore?: string;
       field: string;
@@ -658,6 +666,53 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
               inputs: resolvedInputs,
               output: mockOutput,
               outputVariable: step.outputVariable || `${step.transformerName || "transform"}Result`,
+            },
+          },
+        });
+      } else if (step.type === "websocket_emit") {
+        const wsNode = allNodes.find((n) => n.id === step.websocketNodeId);
+        const emitter =
+          wsNode?.data?.clientEmitters?.find((em) => em.id === step.websocketEmitterId) ||
+          wsNode?.data?.emitters?.find((em) => em.id === step.websocketEmitterId);
+        const resolvedInputs: Record<string, JSONValue> = {};
+        (step.websocketBindings || []).forEach((b) => {
+          resolvedInputs[b.argName] = resolveSourceValue(b.source) ?? "";
+        });
+
+        const resolvedEventName =
+          emitter?.eventNames?.[0] ||
+          emitter?.name ||
+          step.websocketEmitterName ||
+          step.name ||
+          "message";
+        const mockOutput: Record<string, JSONValue> = {
+          emitted: true,
+          event: resolvedEventName,
+        };
+        const ackFields =
+          emitter?.ackSchema?.fields || step.functionRef?.returnSchema || [];
+        ackFields.forEach((ret: { name?: string }) => {
+          if (ret.name) {
+            mockOutput[ret.name] = `mock_${ret.name}_val`;
+          }
+        });
+
+        stepResponses[step.id] = mockOutput;
+
+        logs.push({
+          stepIndex: idx + 1,
+          stepId: step.id,
+          type: "websocket_emit",
+          name: stepName || emitter?.name || step.websocketEmitterName || "WebSocket Emit",
+          status: "success",
+          details: {
+            websocketEmit: {
+              emitterName: emitter?.name || step.websocketEmitterName || "emitter",
+              eventName: resolvedEventName,
+              mode: emitter?.action || "emit",
+              inputs: resolvedInputs,
+              output: mockOutput,
+              outputVariable: step.outputVariable || "wsEmitResult",
             },
           },
         });
@@ -1300,6 +1355,28 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
                             <div className="text-purple-400">
                               <span className="text-muted-foreground">Result ({log.details.transformer.outputVariable}): </span>
                               {JSON.stringify(log.details.transformer.output, null, 2)}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {log.details.websocketEmit && (
+                        <div className="flex flex-col gap-1">
+                          <span className="text-[10px] font-bold text-muted-foreground uppercase flex items-center gap-1">
+                            <Radio size={11} className="text-teal-500" />
+                            <span>
+                              WebSocket Emit ({log.details.websocketEmit.mode || "emit"} ·{" "}
+                              {log.details.websocketEmit.eventName || log.details.websocketEmit.emitterName}):
+                            </span>
+                          </span>
+                          <div className="p-2 rounded bg-background border text-[10px] whitespace-pre-wrap flex flex-col gap-1">
+                            <div>
+                              <span className="text-muted-foreground">Payload: </span>
+                              {JSON.stringify(log.details.websocketEmit.inputs, null, 2)}
+                            </div>
+                            <div className="text-teal-400">
+                              <span className="text-muted-foreground">Ack / Result ({log.details.websocketEmit.outputVariable}): </span>
+                              {JSON.stringify(log.details.websocketEmit.output, null, 2)}
                             </div>
                           </div>
                         </div>

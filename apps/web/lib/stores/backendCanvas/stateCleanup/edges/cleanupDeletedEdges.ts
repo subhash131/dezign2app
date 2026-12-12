@@ -14,6 +14,7 @@ import { cleanAuthEdge } from "./cleanAuthEdge";
 import { cleanStateStoreEdge } from "./cleanStateStoreEdge";
 import { cleanEmailEdge } from "./cleanEmailEdge";
 import { cleanPaymentsEdge } from "./cleanPaymentsEdge";
+import { cleanWebSocketEdge } from "./cleanWebSocketEdge";
 
 /**
  * Cleans up canvas state when edges are removed, resetting references,
@@ -81,6 +82,7 @@ export function cleanupDeletedEdgesState(
     cleanStateStoreEdge(edge, ctx);
     cleanEmailEdge(edge, ctx);
     cleanPaymentsEdge(edge, ctx);
+    cleanWebSocketEdge(edge, ctx);
   });
 
   const updates: Partial<BackendCanvasState> = {

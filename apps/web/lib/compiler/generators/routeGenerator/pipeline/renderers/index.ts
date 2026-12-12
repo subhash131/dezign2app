@@ -16,5 +16,6 @@ export * from "./compileControlFlowStep";
 export * from "./compileResponseStep";
 export * from "./compileLangGraphStep";
 export * from "./compilePushToClientStep";
+export * from "./compileWebSocketEmitStep";
 export * from "./compileVariableStep";
 export * from "./compileAuthVerifyStep";

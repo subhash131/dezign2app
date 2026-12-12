@@ -233,7 +233,10 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
           allListeners.map((item) => {
             const isEditing = !item.isDerived && editingId === item.id;
             const hasSource = Boolean(
-              item.isDerived || item.sourceServiceNodeId || item.sourceUrl?.trim(),
+              item.isDerived ||
+                item.websocketNodeId ||
+                item.sourceServiceNodeId ||
+                item.sourceUrl?.trim(),
             );
             const isUnconfigured = isEndpointPipelineUnconfigured(
               item as unknown as Parameters<typeof isEndpointPipelineUnconfigured>[0],

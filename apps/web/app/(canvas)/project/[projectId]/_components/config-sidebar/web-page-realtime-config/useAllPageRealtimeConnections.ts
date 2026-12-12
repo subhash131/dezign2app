@@ -106,7 +106,7 @@ export function derivePageRealtimeConnections({
     if (!steps) return;
     steps.forEach((step, idx) => {
       const isPushToClient =
-        step.type === "push_to_client" &&
+        (step.type === "push_to_client" || step.type === "websocket") &&
         isStepTargetingNode(step, sourceItemId, sourceNodeId);
 
       const isLangGraphStreaming =
@@ -121,7 +121,9 @@ export function derivePageRealtimeConnections({
         const sourceNode = nodeById.get(sourceNodeId);
         const proto: ClientDeliveryProtocol = isLangGraphStreaming
           ? (step.langGraphStreamingProtocol === "websocket" ? "WEBSOCKET" : "SSE")
-          : (step.clientDeliveryProtocol ?? "SSE");
+          : step.type === "websocket"
+            ? "WEBSOCKET"
+            : (step.clientDeliveryProtocol ?? "SSE");
 
         const wsCfg = proto === "WEBSOCKET" ? step.clientDeliverySocketIo : undefined;
         const eventName =
@@ -242,10 +244,21 @@ export function useAllPageRealtimeConnections({
 
     const manualOnly: MergedPageRealtimeConnection[] = manualConnections
       .filter((c) => !derivedIds.has(c.id))
-      .map((c) => ({
-        ...c,
-        isDerived: false,
-      }));
+      .map((c) => {
+        const linkedWsNode = c.websocketNodeId
+          ? nodes.find((n) => n.id === c.websocketNodeId && n.type === "websocket")
+          : undefined;
+        return {
+          ...c,
+          isDerived: Boolean(linkedWsNode),
+          ...(linkedWsNode
+            ? {
+                sourceServiceLabel:
+                  c.sourceServiceLabel || linkedWsNode.data?.label || "WebSocket",
+              }
+            : {}),
+        };
+      });
 
     return [...derivedWithBindings, ...manualOnly];
   }, [nodeId, pageNode, nodes, edges, events, endpoints]);

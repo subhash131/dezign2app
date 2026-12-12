@@ -22,6 +22,7 @@ export interface EnsureDatabaseRefConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
   functionName?: string;
 }
 
@@ -33,6 +34,7 @@ export interface CleanupDatabaseRefConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
   functionName?: string;
   remainingSteps: PipelineStepDraft[];
 }
@@ -49,6 +51,7 @@ export interface UpdateDatabaseRefConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  targetHandle?: string;
   remainingSteps: PipelineStepDraft[];
 }
 
@@ -64,6 +67,7 @@ export function ensureDatabaseRefConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle,
   functionName,
 }: EnsureDatabaseRefConnectionParams): DatabaseRefConnectionResult | undefined {
   if (!serviceNodeId) return undefined;
@@ -218,11 +222,13 @@ export function ensureDatabaseRefConnection({
   }
 
   const dbSourceHandle = resolvedFnName ? `func-out-${resolvedFnName}` : "database-source";
-  const serviceTargetHandle = endpointId
-    ? `endpoint-in-${endpointId}`
-    : consumedEventId
-    ? `consumedEvents-in-${consumedEventId}`
-    : `endpoint-in-${serviceNodeId}`;
+  const serviceTargetHandle =
+    targetHandle ||
+    (endpointId
+      ? `endpoint-in-${endpointId}`
+      : consumedEventId
+      ? `consumedEvents-in-${consumedEventId}`
+      : `endpoint-in-${serviceNodeId}`);
 
   const refreshedEdges = useBackendCanvasStore.getState().edges;
   const existingEdge = refreshedEdges.find((e) => {
@@ -296,6 +302,7 @@ export function cleanupDatabaseRefConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle,
   functionName,
   remainingSteps,
 }: CleanupDatabaseRefConnectionParams) {
@@ -361,8 +368,21 @@ export function cleanupDatabaseRefConnection({
     flattenAllPipelineSteps(ev.pipelineSteps || []).some(stepMatchesTable),
   );
 
+  const hostNode = allNodes.find((n) => n.id === serviceNodeId);
+  const otherWsListeners = [
+    ...(Array.isArray(hostNode?.data?.listeners) ? hostNode.data.listeners : []),
+    ...(Array.isArray(hostNode?.data?.clientListeners) ? hostNode.data.clientListeners : []),
+    ...(Array.isArray(hostNode?.data?.webSocketListeners) ? hostNode.data.webSocketListeners : []),
+  ].filter((l) => !consumedEventId || l.id !== consumedEventId);
+  const isTableUsedInOtherWsListeners = otherWsListeners.some((l) =>
+    flattenAllPipelineSteps((l.pipelineSteps || []) as PipelineStepDraft[]).some(stepMatchesTable),
+  );
+
   const isTableStillUsedOnService =
-    isTableUsedInRemaining || isTableUsedInOtherEndpoints || isTableUsedInOtherEvents;
+    isTableUsedInRemaining ||
+    isTableUsedInOtherEndpoints ||
+    isTableUsedInOtherEvents ||
+    isTableUsedInOtherWsListeners;
 
   if (!isTableStillUsedOnService) {
     // If the table is no longer used by any step on this service, delete connected edges and the node
@@ -399,6 +419,7 @@ export function cleanupDatabaseRefConnection({
         const isEgress = e.target === targetRefNode!.id && e.source === serviceNodeId;
         if (!isIngress && !isEgress) return false;
         const serviceH = isIngress ? e.targetHandle : e.sourceHandle;
+        if (targetHandle && serviceH && serviceH !== targetHandle) return false;
         if (endpointId && serviceH && !serviceH.includes(endpointId)) return false;
         if (consumedEventId && serviceH && !serviceH.includes(consumedEventId)) return false;
         const dbH = isIngress ? e.sourceHandle : e.targetHandle;
@@ -429,6 +450,7 @@ export function updateDatabaseRefConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  targetHandle,
   remainingSteps,
 }: UpdateDatabaseRefConnectionParams): DatabaseRefConnectionResult | undefined {
   if (!serviceNodeId) return undefined;
@@ -464,6 +486,7 @@ export function updateDatabaseRefConnection({
         serviceNodeId,
         endpointId,
         consumedEventId,
+        targetHandle,
         functionName: prevFunctionName,
         remainingSteps,
       });
@@ -477,6 +500,7 @@ export function updateDatabaseRefConnection({
       serviceNodeId,
       endpointId,
       consumedEventId,
+      targetHandle,
       functionName: newFunctionName,
     });
   }
@@ -518,6 +542,7 @@ export function updateDatabaseRefConnection({
       const isEgress = e.target === prevRefNode!.id && e.source === serviceNodeId;
       if (!isIngress && !isEgress) return false;
       const serviceH = isIngress ? e.targetHandle : e.sourceHandle;
+      if (targetHandle && serviceH && serviceH !== targetHandle) return false;
       if (endpointId && serviceH && !serviceH.includes(endpointId)) return false;
       if (consumedEventId && serviceH && !serviceH.includes(consumedEventId)) return false;
       if (prevFunctionName) {
@@ -563,6 +588,7 @@ export function updateDatabaseRefConnection({
     serviceNodeId,
     endpointId,
     consumedEventId,
+    targetHandle,
     functionName: newFunctionName,
   });
 }

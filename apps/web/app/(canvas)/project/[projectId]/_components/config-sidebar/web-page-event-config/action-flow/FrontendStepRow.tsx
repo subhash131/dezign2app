@@ -17,6 +17,7 @@ import { NotificationStep } from "./NotificationStep";
 import { ResetFormStep } from "./ResetFormStep";
 import { BrowserStorageStep } from "./BrowserStorageStep";
 import { AuthStep } from "./AuthStep";
+import { WebSocketEmitStep } from "./WebSocketEmitStep";
 
 export interface FrontendStepRowProps {
   step: FrontendActionStepDraft;
@@ -261,6 +262,25 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
               {step.type === "reset_form" && (
                 <ResetFormStep
                   draft={step}
+                  onChange={onChange}
+                />
+              )}
+
+              {step.type === "websocket_emit" && (
+                <WebSocketEmitStep
+                  draft={step}
+                  allSteps={allSteps}
+                  stepIndex={index}
+                  allNodes={allNodes}
+                  endpoints={endpoints}
+                  webPageNodeId={webPageNodeId}
+                  actionId={actionId}
+                  actionItem={actionItem}
+                  incomingPaths={incomingPaths}
+                  isItemScoped={isItemScoped}
+                  itemKeyField={itemKeyField}
+                  itemSourceStateName={itemSourceStateName}
+                  itemPropSuggestions={itemPropSuggestions}
                   onChange={onChange}
                 />
               )}

@@ -86,6 +86,17 @@ export type HandleKind =
   | "store-out"
   | "store-in"
 
+  // --- WebSocket Node handles ---
+  | "ws-node-in"
+  | "ws-emit-in"
+  | "ws-emit-out"
+  | "ws-listen-in"
+  | "ws-listen-out"
+  | "ws-client-emit-in"
+  | "ws-client-emit-out"
+  | "ws-client-listen-in"
+  | "ws-client-listen-out"
+
   // --- Fallback ---
   | "unknown";
 
@@ -170,6 +181,8 @@ export type ConfigItemType =
   | "vector_db_ref"
   | "realtimeConnection"
   | "serviceWebSocket"
+  | "websocket"
+  | "webSocketEvent"
   | "state_store"
   | "browser_storage"
   | "storage"

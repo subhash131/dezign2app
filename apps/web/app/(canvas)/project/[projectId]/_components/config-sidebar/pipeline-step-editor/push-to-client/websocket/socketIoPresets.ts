@@ -20,8 +20,27 @@ export const DEFAULT_SOCKET_IO_CONFIG: SocketIoStepConfig = {
   action: "emit",
 };
 
+export type SocketIoContext = "client" | "server";
+
+export type SocketIoFunctionCategory =
+  | "connection"
+  | "events"
+  | "rooms"
+  | "broadcast";
+
+export const SOCKET_IO_FUNCTION_CATEGORY_LABELS: Record<
+  SocketIoFunctionCategory,
+  string
+> = {
+  connection: "Connection Management",
+  events: "Event Communication",
+  rooms: "Room Management",
+  broadcast: "Broadcasting",
+};
+
 export interface SocketIoActionMeta {
   value: SocketIoAction;
+  category: SocketIoFunctionCategory;
   label: string;
   description: string;
   needsEventName: boolean;
@@ -31,56 +50,182 @@ export interface SocketIoActionMeta {
   supportsAck: boolean;
   supportsCloseFlag: boolean;
   defaultScope?: SocketIoScope;
+  shared?: boolean;
 }
 
-export const SOCKET_IO_ACTION_OPTIONS: SocketIoActionMeta[] = [
-  {
+/**
+ * Common definitions for functions shared between Socket.IO Client and Server.
+ * Each registry references these and overrides context-specific capabilities.
+ */
+const SHARED_SOCKET_IO_ACTION_DEFS = {
+  emit: {
     value: "emit",
+    category: "events",
     label: "emit(event, data)",
-    description: "Emit an event to all matched clients",
+    description: "Emit an event with payload",
     needsEventName: true,
-    supportsRooms: true,
-    supportsExcept: true,
     supportsFlags: true,
     supportsAck: true,
     supportsCloseFlag: false,
+    shared: true,
   },
-  {
+  emitWithAck: {
     value: "emitWithAck",
+    category: "events",
     label: "emitWithAck(event, data)",
-    description: "Emit and await acknowledgement promise",
+    description: "Emit an event and await acknowledgement promise",
     needsEventName: true,
-    supportsRooms: true,
-    supportsExcept: true,
     supportsFlags: true,
     supportsAck: true,
     supportsCloseFlag: false,
+    shared: true,
   },
-  {
-    value: "broadcast",
-    label: "socket.broadcast.emit()",
-    description: "Send to everyone except the sender socket",
-    needsEventName: true,
-    supportsRooms: true,
-    supportsExcept: true,
-    supportsFlags: true,
-    supportsAck: true,
-    supportsCloseFlag: false,
-    defaultScope: "socket",
-  },
-  {
+  send: {
     value: "send",
+    category: "events",
     label: 'send(data) ["message"]',
     description: 'Shorthand to emit the built-in "message" event',
     needsEventName: false,
-    supportsRooms: true,
-    supportsExcept: true,
     supportsFlags: true,
     supportsAck: true,
     supportsCloseFlag: false,
+    shared: true,
+  },
+  disconnect: {
+    value: "disconnect",
+    category: "connection",
+    label: "socket.disconnect()",
+    description: "Disconnect the socket",
+    needsEventName: false,
+    supportsRooms: false,
+    supportsExcept: false,
+    supportsFlags: false,
+    supportsAck: false,
+    shared: true,
+  },
+} as const;
+
+/**
+ * Socket.IO Client function registry (browser / client-side socket).
+ * Excludes server-only operations (join, leave, to/in, broadcast, fetchSockets, etc.).
+ */
+export const SOCKET_IO_CLIENT_FUNCTIONS: SocketIoActionMeta[] = [
+  {
+    value: "connect",
+    category: "connection",
+    label: "socket.connect()",
+    description: "Connect or manually reconnect the client socket to the server",
+    needsEventName: false,
+    supportsRooms: false,
+    supportsExcept: false,
+    supportsFlags: false,
+    supportsAck: false,
+    supportsCloseFlag: false,
+    defaultScope: "client",
+  },
+  {
+    ...SHARED_SOCKET_IO_ACTION_DEFS.disconnect,
+    description: "Disconnect the client socket from the server",
+    supportsCloseFlag: false,
+    defaultScope: "client",
+  },
+  {
+    value: "close",
+    category: "connection",
+    label: "socket.close()",
+    description: "Close the client socket connection (alias for disconnect)",
+    needsEventName: false,
+    supportsRooms: false,
+    supportsExcept: false,
+    supportsFlags: false,
+    supportsAck: false,
+    supportsCloseFlag: false,
+    defaultScope: "client",
+  },
+  {
+    ...SHARED_SOCKET_IO_ACTION_DEFS.emit,
+    label: "socket.emit(event, data)",
+    description: "Send an event from the client to the server",
+    supportsRooms: false,
+    supportsExcept: false,
+    defaultScope: "client",
+  },
+  {
+    ...SHARED_SOCKET_IO_ACTION_DEFS.emitWithAck,
+    label: "socket.emitWithAck(event, data)",
+    description: "Send an event to the server and await acknowledgement",
+    supportsRooms: false,
+    supportsExcept: false,
+    defaultScope: "client",
+  },
+  {
+    ...SHARED_SOCKET_IO_ACTION_DEFS.send,
+    label: 'socket.send(data) ["message"]',
+    description: 'Shorthand to send a "message" event to the server',
+    supportsRooms: false,
+    supportsExcept: false,
+    defaultScope: "client",
+  },
+];
+
+/**
+ * Socket.IO Server function registry (io / server-side socket).
+ * Includes room management, broadcasting, and server-wide socket operations.
+ */
+export const SOCKET_IO_SERVER_FUNCTIONS: SocketIoActionMeta[] = [
+  {
+    ...SHARED_SOCKET_IO_ACTION_DEFS.disconnect,
+    label: "socket.disconnect(close?)",
+    description: "Disconnect the current client socket",
+    supportsCloseFlag: true,
+    defaultScope: "socket",
+  },
+  {
+    value: "disconnectSockets",
+    category: "connection",
+    label: "io.disconnectSockets(close?)",
+    description: "Disconnect all matching sockets",
+    needsEventName: false,
+    supportsRooms: true,
+    supportsExcept: true,
+    supportsFlags: false,
+    supportsAck: false,
+    supportsCloseFlag: true,
+    defaultScope: "io",
+  },
+  {
+    value: "fetchSockets",
+    category: "connection",
+    label: "io.fetchSockets()",
+    description: "List matching Socket instances into step output",
+    needsEventName: false,
+    supportsRooms: true,
+    supportsExcept: true,
+    supportsFlags: false,
+    supportsAck: false,
+    supportsCloseFlag: false,
+    defaultScope: "io",
+  },
+  {
+    ...SHARED_SOCKET_IO_ACTION_DEFS.emit,
+    description: "Emit an event to all matched clients or rooms",
+    supportsRooms: true,
+    supportsExcept: true,
+  },
+  {
+    ...SHARED_SOCKET_IO_ACTION_DEFS.emitWithAck,
+    description: "Emit and await acknowledgement promise",
+    supportsRooms: true,
+    supportsExcept: true,
+  },
+  {
+    ...SHARED_SOCKET_IO_ACTION_DEFS.send,
+    supportsRooms: true,
+    supportsExcept: true,
   },
   {
     value: "serverSideEmit",
+    category: "events",
     label: "io.serverSideEmit()",
     description: "Emit between Socket.IO server nodes (adapter)",
     needsEventName: true,
@@ -93,6 +238,7 @@ export const SOCKET_IO_ACTION_OPTIONS: SocketIoActionMeta[] = [
   },
   {
     value: "join",
+    category: "rooms",
     label: "socket.join(room)",
     description: "Subscribe the current socket to room(s)",
     needsEventName: false,
@@ -105,6 +251,7 @@ export const SOCKET_IO_ACTION_OPTIONS: SocketIoActionMeta[] = [
   },
   {
     value: "leave",
+    category: "rooms",
     label: "socket.leave(room)",
     description: "Unsubscribe the current socket from room(s)",
     needsEventName: false,
@@ -117,6 +264,7 @@ export const SOCKET_IO_ACTION_OPTIONS: SocketIoActionMeta[] = [
   },
   {
     value: "socketsJoin",
+    category: "rooms",
     label: "io.socketsJoin(room)",
     description: "Make matching sockets join target room(s)",
     needsEventName: false,
@@ -129,6 +277,7 @@ export const SOCKET_IO_ACTION_OPTIONS: SocketIoActionMeta[] = [
   },
   {
     value: "socketsLeave",
+    category: "rooms",
     label: "io.socketsLeave(room)",
     description: "Make matching sockets leave target room(s)",
     needsEventName: false,
@@ -140,47 +289,63 @@ export const SOCKET_IO_ACTION_OPTIONS: SocketIoActionMeta[] = [
     defaultScope: "io",
   },
   {
-    value: "fetchSockets",
-    label: "io.fetchSockets()",
-    description: "List matching Socket instances into step output",
-    needsEventName: false,
+    value: "broadcast",
+    category: "broadcast",
+    label: "socket.broadcast.emit()",
+    description: "Send to everyone except the sender socket",
+    needsEventName: true,
     supportsRooms: true,
     supportsExcept: true,
-    supportsFlags: false,
-    supportsAck: false,
+    supportsFlags: true,
+    supportsAck: true,
     supportsCloseFlag: false,
-    defaultScope: "io",
-  },
-  {
-    value: "disconnect",
-    label: "socket.disconnect(close?)",
-    description: "Disconnect the current socket",
-    needsEventName: false,
-    supportsRooms: false,
-    supportsExcept: false,
-    supportsFlags: false,
-    supportsAck: false,
-    supportsCloseFlag: true,
     defaultScope: "socket",
-  },
-  {
-    value: "disconnectSockets",
-    label: "io.disconnectSockets(close?)",
-    description: "Disconnect all matching sockets",
-    needsEventName: false,
-    supportsRooms: true,
-    supportsExcept: true,
-    supportsFlags: false,
-    supportsAck: false,
-    supportsCloseFlag: true,
-    defaultScope: "io",
   },
 ];
 
-export function getActionMeta(action?: SocketIoAction): SocketIoActionMeta {
+export const SOCKET_IO_ACTION_OPTIONS: SocketIoActionMeta[] =
+  SOCKET_IO_SERVER_FUNCTIONS;
+
+export function getSocketIoFunctions(
+  context: SocketIoContext = "server",
+): SocketIoActionMeta[] {
+  return context === "client"
+    ? SOCKET_IO_CLIENT_FUNCTIONS
+    : SOCKET_IO_SERVER_FUNCTIONS;
+}
+
+const CATEGORY_ORDER: SocketIoFunctionCategory[] = [
+  "connection",
+  "events",
+  "rooms",
+  "broadcast",
+];
+
+export function getGroupedSocketIoFunctions(
+  context: SocketIoContext = "server",
+): Array<{
+  category: SocketIoFunctionCategory;
+  label: string;
+  items: SocketIoActionMeta[];
+}> {
+  const fns = getSocketIoFunctions(context);
+  return CATEGORY_ORDER.map((category) => ({
+    category,
+    label: SOCKET_IO_FUNCTION_CATEGORY_LABELS[category],
+    items: fns.filter((fn) => fn.category === category),
+  })).filter((group) => group.items.length > 0);
+}
+
+export function getActionMeta(
+  action?: SocketIoAction,
+  context: SocketIoContext = "server",
+): SocketIoActionMeta {
+  const registry = getSocketIoFunctions(context);
   return (
-    SOCKET_IO_ACTION_OPTIONS.find((opt) => opt.value === action) ||
-    SOCKET_IO_ACTION_OPTIONS[0]!
+    registry.find((opt) => opt.value === action) ||
+    SOCKET_IO_SERVER_FUNCTIONS.find((opt) => opt.value === action) ||
+    SOCKET_IO_CLIENT_FUNCTIONS.find((opt) => opt.value === action) ||
+    registry[0]!
   );
 }
 
@@ -200,6 +365,7 @@ function cleanEventDeliveryOptionsMap(
   for (const [k, v] of Object.entries(map)) {
     const updated = transform(v);
     const hasFields =
+      (updated.namespace !== undefined && updated.namespace !== "") ||
       updated.exceptRooms !== undefined ||
       (updated.exceptRoomsSource !== undefined && updated.exceptRoomsSource !== "") ||
       updated.localOnly !== undefined ||
@@ -425,6 +591,64 @@ export function formatPayloadBindingsPreview(
   return parts.length > 0 ? `{ ${parts.join(", ")} }` : fallbackLabel;
 }
 
+const KNOWN_ROOM_ACCESSOR_ROOTS = new Set([
+  "input",
+  "body",
+  "event",
+  "params",
+  "query",
+  "headers",
+  "auth",
+  "state",
+  "env",
+  "process.env",
+]);
+
+const DOTTED_IDENTIFIER_PATH_RE =
+  /^[a-zA-Z_$][a-zA-Z0-9_$]*(\??\.[a-zA-Z_$][a-zA-Z0-9_$]*)+$/;
+
+/**
+ * Formats a room or exceptRoom value as either a dynamic code expression /
+ * template literal or a quoted static string literal for the Socket.IO preview.
+ */
+function formatRoomArgPreview(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return JSON.stringify(raw);
+
+  if (trimmed.startsWith("inline:")) {
+    return JSON.stringify(trimmed.slice("inline:".length).trim());
+  }
+
+  const standaloneTemplateMatch = /^\$\{([^}]+)\}$/.exec(trimmed);
+  if (standaloneTemplateMatch?.[1]) {
+    return standaloneTemplateMatch[1].trim();
+  }
+
+  if (/\$\{[^}]+\}/.test(trimmed)) {
+    const escaped = trimmed.replace(/\\/g, "\\\\").replace(/`/g, "\\`");
+    return `\`${escaped}\``;
+  }
+
+  if (KNOWN_ROOM_ACCESSOR_ROOTS.has(trimmed)) {
+    return trimmed;
+  }
+  for (const root of KNOWN_ROOM_ACCESSOR_ROOTS) {
+    if (
+      trimmed.startsWith(`${root}.`) ||
+      trimmed.startsWith(`${root}?.`) ||
+      trimmed.startsWith(`${root}[`)
+    ) {
+      return trimmed;
+    }
+  }
+
+  if (DOTTED_IDENTIFIER_PATH_RE.test(trimmed)) {
+    return trimmed;
+  }
+
+  return JSON.stringify(trimmed);
+}
+
 export function formatSocketIoPreview(
   cfg: SocketIoStepConfig,
   payloadLabel = "payload",
@@ -445,17 +669,17 @@ export function formatSocketIoPreview(
   const exceptRooms = (cfg.exceptRooms || []).map((r) => r.trim()).filter((r) => r.length > 0);
   const bulkExceptRoomsSource = cfg.exceptRoomsSource?.trim();
 
-  let baseTarget = scope === "client" ? "socket" : scope;
-  if (scope === "io" && cfg.namespace && cfg.namespace.trim() && cfg.namespace.trim() !== "/") {
-    const ns = cfg.namespace.trim().startsWith("/")
-      ? cfg.namespace.trim()
-      : `/${cfg.namespace.trim()}`;
-    baseTarget += `.of(${JSON.stringify(ns)})`;
-  }
+  const baseTarget = scope === "client" ? "socket" : scope;
 
-  const meta = getActionMeta(action);
+  const meta = getActionMeta(action, scope === "client" ? "client" : "server");
   const buildTarget = (selectedRooms: string[], evOpts?: SocketIoEventDeliveryOptions): string => {
     let t = baseTarget;
+    const rawNs =
+      evOpts?.namespace !== undefined ? evOpts.namespace.trim() : cfg.namespace?.trim();
+    if (scope === "io" && rawNs && rawNs !== "/") {
+      const ns = rawNs.startsWith("/") ? rawNs : `/${rawNs}`;
+      t += `.of(${JSON.stringify(ns)})`;
+    }
     if (scope === "io" && evOpts?.localOnly) {
       t += ".local";
     }
@@ -467,7 +691,7 @@ export function formatSocketIoPreview(
         t += `.${roomMethod}(...${bulkRoomsSource})`;
       } else {
         for (const r of selectedRooms) {
-          t += `.${roomMethod}(${JSON.stringify(r)})`;
+          t += `.${roomMethod}(${formatRoomArgPreview(r)})`;
         }
       }
     }
@@ -484,7 +708,7 @@ export function formatSocketIoPreview(
         t += `.except(...${effectiveExceptSource})`;
       } else {
         for (const ex of effectiveExceptRooms) {
-          t += `.except(${JSON.stringify(ex)})`;
+          t += `.except(${formatRoomArgPreview(ex)})`;
         }
       }
     }
@@ -505,12 +729,17 @@ export function formatSocketIoPreview(
     const arg = bulkRoomsSource
       ? `...${bulkRoomsSource}`
       : rooms.length > 1
-        ? JSON.stringify(rooms)
-        : JSON.stringify(rooms[0] || "room");
+        ? `[${rooms.map(formatRoomArgPreview).join(", ")}]`
+        : rooms.length === 1
+          ? formatRoomArgPreview(rooms[0]!)
+          : JSON.stringify("room");
     return `${target}.${action}(${arg})`;
   }
   if (action === "fetchSockets") {
     return `const sockets = await ${target}.fetchSockets()`;
+  }
+  if (action === "connect" || action === "close") {
+    return `${target}.${action}()`;
   }
   if (action === "disconnect" || action === "disconnectSockets") {
     return `${target}.${action}(${cfg.closeConnection ? "true" : ""})`;
@@ -598,4 +827,40 @@ export function formatSocketIoPreview(
   }
   const singleEv = nonEmptyEvents[0] || "message";
   return expandRooms(JSON.stringify(singleEv), payloadForEvent(singleEv), nonEmptyEvents[0]).join(";\n");
+}
+
+export interface NamespaceComboboxOption {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+/**
+ * Builds deduplicated namespace options for a combobox from a WebSocket node's
+ * configured server namespaces, always including root ("/").
+ */
+export function buildNamespaceComboboxOptions(
+  configuredNamespaces?: readonly string[],
+  currentValue?: string,
+): NamespaceComboboxOption[] {
+  const seen = new Set<string>(["/"]);
+  const options: NamespaceComboboxOption[] = [
+    { value: "/", label: "/ (root)", description: "Default root namespace" },
+  ];
+
+  for (const raw of configuredNamespaces || []) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const normalized = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    options.push({ value: normalized, label: normalized });
+  }
+
+  const cur = currentValue?.trim();
+  if (cur && !seen.has(cur)) {
+    options.push({ value: cur, label: cur, description: "Custom" });
+  }
+
+  return options;
 }
