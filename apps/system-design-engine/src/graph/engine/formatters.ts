@@ -84,7 +84,7 @@ export function resolveHandleLabel(
     return handleId;
   }
 
-  // WebPage realtime handles
+  // WebPage realtime & WebSocket listener handles
   if (
     handleId.startsWith("rtc-in-") ||
     handleId.startsWith("rtc-right-in-") ||
@@ -93,7 +93,45 @@ export function resolveHandleLabel(
     const rtcId = handleId.replace(/^(rtc-right-in-|rtc-in-|rtc-out-)/, "");
     const rtcs = (data?.realtimeConnections as RealtimeConnLike[] | undefined) || [];
     const rtc = rtcs.find((r) => r.id === rtcId);
-    return rtc ? `rtc(${rtc.protocol || "SSE"}): ${rtc.eventName || rtc.id}` : handleId;
+    if (rtc) {
+      return `rtc(${rtc.protocol || "SSE"}): ${rtc.eventName || rtc.id}`;
+    }
+    const wsListeners =
+      (data?.websocketListeners as Array<{ id: string; eventName?: string }> | undefined) || [];
+    const wsl = wsListeners.find((w) => w.id === rtcId);
+    return wsl ? `ws: ${wsl.eventName || wsl.id}` : handleId;
+  }
+
+  // WebSocketNode & ServiceNode WebSocket handles
+  if (handleId === "ws-node-in" || handleId === "service-out") {
+    return handleId;
+  }
+  const wsHandleMatch = handleId.match(
+    /^(ws-emit|ws-listen|ws-client-emit|ws-client-listen)-(in|out)-(.+)$/,
+  );
+  if (wsHandleMatch) {
+    const [, prefix, , itemId] = wsHandleMatch;
+    if (prefix === "ws-emit") {
+      const list = (data?.emitters as Array<{ id: string; name?: string; eventName?: string }> | undefined) || [];
+      const item = list.find((i) => i.id === itemId);
+      return `ws-emit: ${item?.name || item?.eventName || itemId}`;
+    }
+    if (prefix === "ws-listen") {
+      const wsList = (data?.listeners as Array<{ id: string; name?: string; eventName?: string }> | undefined) || [];
+      const svcList = (data?.webSocketListeners as Array<{ id: string; name?: string }> | undefined) || [];
+      const item = wsList.find((i) => i.id === itemId) || svcList.find((i) => i.id === itemId);
+      return `ws-listen: ${item?.name || (item as { eventName?: string } | undefined)?.eventName || itemId}`;
+    }
+    if (prefix === "ws-client-emit") {
+      const list = (data?.clientEmitters as Array<{ id: string; name?: string; eventName?: string }> | undefined) || [];
+      const item = list.find((i) => i.id === itemId);
+      return `ws-client-emit: ${item?.name || item?.eventName || itemId}`;
+    }
+    if (prefix === "ws-client-listen") {
+      const list = (data?.clientListeners as Array<{ id: string; name?: string; eventName?: string }> | undefined) || [];
+      const item = list.find((i) => i.id === itemId);
+      return `ws-client-listen: ${item?.name || item?.eventName || itemId}`;
+    }
   }
 
   // WebPage section action inbound/outbound handles

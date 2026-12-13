@@ -396,7 +396,52 @@ export const upsertWebPageTool = tool(
       sections: existingSections.length > 0 ? existingSections : undefined,
     });
 
-    const mergedData = existing ? { ...existing.data, ...built } : built;
+    const existingWsListeners = readPlainObjectArray(existing?.data?.websocketListeners);
+    const resolvedWsListeners =
+      input.websocketListeners !== undefined
+        ? input.websocketListeners.map((wl) => {
+            const wsNode = wl.websocketNodeId
+              ? nodes.find((n) => n.id === wl.websocketNodeId && n.type === "websocket")
+              : nodes.find((n) => n.type === "websocket");
+            const clientListeners = readPlainObjectArray(wsNode?.data?.clientListeners);
+            const matchedCl =
+              (wl.websocketListenerId
+                ? clientListeners.find((c) => readOptionalString(c, "id") === wl.websocketListenerId)
+                : undefined) ||
+              (wl.eventName
+                ? clientListeners.find(
+                    (c) =>
+                      String(readOptionalString(c, "name") || "").toLowerCase() ===
+                      wl.eventName!.trim().toLowerCase(),
+                  )
+                : undefined);
+            return {
+              id: wl.id || generateCanvasId("wsl"),
+              websocketNodeId: wsNode?.id || wl.websocketNodeId,
+              websocketListenerId:
+                readOptionalString(matchedCl, "id") || wl.websocketListenerId,
+              eventName:
+                wl.eventName || readOptionalString(matchedCl, "name") || undefined,
+              ...(wl.description ? { description: wl.description } : {}),
+            };
+          })
+        : existingWsListeners;
+
+    const websocketEnabled =
+      input.websocketEnabled ??
+      (resolvedWsListeners.length > 0
+        ? true
+        : typeof existing?.data?.websocketEnabled === "boolean"
+          ? existing.data.websocketEnabled
+          : undefined);
+
+    const mergedData = {
+      ...(existing ? { ...existing.data, ...built } : built),
+      ...(websocketEnabled !== undefined ? { websocketEnabled } : {}),
+      ...(resolvedWsListeners.length > 0 || input.websocketListeners !== undefined
+        ? { websocketListeners: resolvedWsListeners }
+        : {}),
+    };
     const effectiveWebAppId = input.webAppNodeId || targetWebApp?.id;
 
     if (effectiveWebAppId) {
@@ -512,6 +557,29 @@ export const upsertWebPageTool = tool(
       }
     }
 
+    if (websocketEnabled && resolvedWsListeners.length > 0) {
+      for (const wl of resolvedWsListeners) {
+        const wlId = readOptionalString(wl, "id");
+        const wsNodeId = readOptionalString(wl, "websocketNodeId");
+        const wsListenerId = readOptionalString(wl, "websocketListenerId");
+        const evName = readOptionalString(wl, "eventName");
+        if (wlId && wsNodeId && wsListenerId) {
+          const wsWireRes = await applyConnectionWithEffects({
+            convex,
+            projectId,
+            sourceNodeId: nodeId,
+            targetNodeId: wsNodeId,
+            sourceHandle: `rtc-out-${wlId}`,
+            targetHandle: `ws-client-listen-in-${wsListenerId}`,
+            extraEdgeData: evName ? { label: evName } : undefined,
+          });
+          if (wsWireRes.ok) {
+            wiringMessage += ` Wired WebSocket listener "${evName || wsListenerId}" -> ${wsNodeId}.`;
+          }
+        }
+      }
+    }
+
     const sections = readSectionSummaries(mergedData.sections);
     return JSON.stringify({
       ok: true,
@@ -600,6 +668,27 @@ export const upsertWebPageTool = tool(
       redirectTo: z.string().optional(),
       renderMode: z.enum(["server", "client"]).optional(),
       uiPrompt: z.string().optional(),
+      websocketEnabled: z
+        .boolean()
+        .optional()
+        .describe("Enable WebSocketNode client listeners on this WebPage"),
+      websocketListeners: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            websocketNodeId: z.string().optional(),
+            websocketListenerId: z
+              .string()
+              .optional()
+              .describe("Client listener ID from WebSocketNode.data.clientListeners[]"),
+            eventName: z.string().optional(),
+            description: z.string().optional(),
+          }),
+        )
+        .optional()
+        .describe(
+          "WebSocketNode client listeners subscribed by this WebPage (auto-wires rtc-out-<id> -> ws-client-listen-in-<websocketListenerId>)",
+        ),
     }),
   },
 );

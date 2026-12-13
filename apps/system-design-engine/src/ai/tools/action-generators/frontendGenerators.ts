@@ -49,6 +49,18 @@ const pageItemSchema = z.object({
   requiredPlans: z.array(z.string()).optional(),
   renderMode: z.enum(["server", "client"]).optional(),
   uiPrompt: z.string().optional(),
+  websocketEnabled: z.boolean().optional(),
+  websocketListeners: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        websocketNodeId: z.string().optional(),
+        websocketListenerId: z.string().optional(),
+        eventName: z.string().optional(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
 });
 
 const designWebAppOutputSchema = z.object({
@@ -292,6 +304,18 @@ const upsertWebPageOutputSchema = z.object({
   redirectTo: z.string().optional(),
   renderMode: z.enum(["server", "client"]).optional(),
   uiPrompt: z.string().optional(),
+  websocketEnabled: z.boolean().optional(),
+  websocketListeners: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        websocketNodeId: z.string().optional(),
+        websocketListenerId: z.string().optional(),
+        eventName: z.string().optional(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
 });
 
 const upsertWebPageIntentSchema = z
@@ -327,7 +351,7 @@ export const upsertWebPageGenerator = defineActionGenerator({
       toolName: "upsert_web_page",
       semanticSchema: upsertWebPageOutputSchema.omit({ nodeId: true, webAppNodeId: true }),
       systemPrompt:
-        "Configure the WebPage (`label`, `route`, `zoneId`, `accessType`, `requireAuth`, `isLayout`, `layoutNavVariant`, `renderMode`, `uiPrompt`). On WebPage nodes, `label` and `route` are unified as the route itself (e.g. '/chat', '/c/[id]', or 'layout' when isLayout=true; NEVER 'Chat Page' or '/chat-page') unless the user explicitly asked for 'chat-page'.",
+        "Configure the WebPage (`label`, `route`, `zoneId`, `accessType`, `requireAuth`, `isLayout`, `layoutNavVariant`, `renderMode`, `uiPrompt`, and `websocketEnabled`/`websocketListeners[]` when subscribing to WebSocketNode clientListeners). On WebPage nodes, `label` and `route` are unified as the route itself (e.g. '/chat', '/c/[id]', or 'layout' when isLayout=true; NEVER 'Chat Page' or '/chat-page') unless the user explicitly asked for 'chat-page'.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}`,
       config,
     });

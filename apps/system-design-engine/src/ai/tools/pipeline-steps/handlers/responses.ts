@@ -31,18 +31,25 @@ export function configureWebSocketStep(
       : undefined) ||
     wsNodes[0];
 
-  const emitters = (wsNode?.data?.emitters as Array<Record<string, unknown>> | undefined) || [];
+  const serverEmitters = (wsNode?.data?.emitters as Array<Record<string, unknown>> | undefined) || [];
+  const clientEmitters = (wsNode?.data?.clientEmitters as Array<Record<string, unknown>> | undefined) || [];
+  const isClientScope =
+    (step.clientDeliverySocketIo as Record<string, unknown> | undefined)?.scope === "client";
+  const allEmitters = isClientScope
+    ? [...clientEmitters, ...serverEmitters]
+    : [...serverEmitters, ...clientEmitters];
+
   const requestedEvent =
     (step.clientDeliveryEventName as string | undefined) ||
     ((step.clientDeliverySocketIo as Record<string, unknown> | undefined)?.eventName as string | undefined);
   const emitter =
     (step.websocketResourceId
-      ? emitters.find((em) => em.id === step.websocketResourceId)
+      ? allEmitters.find((em) => em.id === step.websocketResourceId)
       : undefined) ||
     (requestedEvent
-      ? emitters.find((em) => em.eventName === requestedEvent || em.name === requestedEvent)
+      ? allEmitters.find((em) => em.eventName === requestedEvent || em.name === requestedEvent)
       : undefined) ||
-    emitters[0];
+    allEmitters[0];
 
   const bindings = [...(step.inputBindings || [])];
   if (!bindings.some((b) => isBindingConfigured(b))) {
@@ -63,7 +70,10 @@ export function configureWebSocketStep(
       (emitter?.id as string | undefined),
     clientDeliveryProtocol: "WEBSOCKET",
     clientDeliveryEventName:
-      requestedEvent || (emitter?.eventName as string | undefined) || "message",
+      requestedEvent ||
+      (emitter?.name as string | undefined) ||
+      (emitter?.eventName as string | undefined) ||
+      "message",
     inputBindings: bindings,
   };
 }

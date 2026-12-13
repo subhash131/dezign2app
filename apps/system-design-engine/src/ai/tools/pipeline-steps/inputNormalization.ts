@@ -335,6 +335,10 @@ const SOURCE_KIND_ALIASES: Record<string, string> = {
   request_headers: "req_headers",
   reqheaders: "req_headers",
   event_header: "event_headers",
+  ws_meta: "ws_event_meta",
+  websocket_meta: "ws_event_meta",
+  event_meta: "ws_event_meta",
+  ws_event_meta: "ws_event_meta",
   user: "auth",
   session: "auth",
   auth_user: "auth",
@@ -352,6 +356,7 @@ const VALID_FIELD_SOURCE_KINDS = new Set([
   "req_query",
   "req_headers",
   "event_headers",
+  "ws_event_meta",
   "auth",
   "env",
   "state",
@@ -779,7 +784,7 @@ const inputBindingSchema = z.object({
     .object({ kind: z.string() })
     .passthrough()
     .describe(
-      "Source descriptor: { kind: 'req_body'|'req_params'|'req_query'|'req_headers'|'auth'|'env'|'state', field: '<name>' }, { kind: 'step_output', stepId: '<priorStepId>', field?: '<name>' }, or { kind: 'inline', value: <literal> }",
+      "Source descriptor: { kind: 'req_body'|'req_params'|'req_query'|'req_headers'|'ws_event_meta'|'auth'|'env'|'state', field: '<name>' }, { kind: 'step_output', stepId: '<priorStepId>', field?: '<name>' }, or { kind: 'inline', value: <literal> }",
     ),
 });
 

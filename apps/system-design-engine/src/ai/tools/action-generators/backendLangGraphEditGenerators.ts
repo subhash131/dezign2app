@@ -21,6 +21,9 @@ import {
   upsertEndpointPipelineStepsBaseSchema,
   upsertServiceEndpointBaseSchema,
 } from "../pipeline-steps/inputNormalization";
+import {
+  upsertServiceWebSocketListenerSchema,
+} from "../websocket";
 import { sliceBackendContext, sliceGraphTopologyContext } from "./canvasSlice";
 import {
   extractAnchorDetails,
@@ -900,15 +903,182 @@ export const runTransformerTestsGenerator = defineActionGenerator({
   },
 });
 
+export const updateTransformerFunctionGenerator = defineActionGenerator({
+  toolName: "update_transformer_function",
+  intentSchema: z
+    .object({
+      nodeId: z.string().optional(),
+      functionName: z.string().optional(),
+      functionBody: z.string().optional(),
+      intent: z.string().optional(),
+    })
+    .passthrough(),
+  outputSchema: z.object({
+    nodeId: z.string().optional(),
+    functionName: z.string().optional(),
+    functionBody: z.string(),
+    isAsync: z.boolean().optional(),
+  }),
+  hasRequiredStructure: (raw) =>
+    (hasNonEmptyStringProp(raw, "nodeId") || hasNonEmptyStringProp(raw, "functionName")) &&
+    hasNonEmptyStringProp(raw, "functionBody"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const existing = findNodeByIdOrName(
+      nodes,
+      "transformer",
+      intentArgs.nodeId,
+      intentArgs.functionName,
+    );
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "update_transformer_function",
+      semanticSchema: z.object({
+        functionBody: z.string(),
+        isAsync: z.boolean().optional(),
+      }),
+      systemPrompt:
+        "Write ONLY the inner TypeScript function body (`functionBody`) matching the TransformerNode's existing `inputSchema` and `returnSchema` (no `import`, `export interface`, or `export function`).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints)}`,
+      config,
+    });
+    return {
+      ...(existing ? { nodeId: existing.id } : intentArgs.nodeId ? { nodeId: intentArgs.nodeId } : {}),
+      ...(intentArgs.functionName ? { functionName: intentArgs.functionName } : {}),
+      functionBody: semantic?.functionBody ?? intentArgs.functionBody ?? "return {};",
+      ...(semantic?.isAsync !== undefined ? { isAsync: semantic.isAsync } : {}),
+    };
+  },
+});
+
+const upsertWebSocketOutputSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    label: z.string(),
+    description: z.string().optional(),
+    attachMode: z.enum(["attach", "standalone"]).optional(),
+    hostServiceNodeId: z.string().optional(),
+    standalonePort: z.union([z.number(), z.string()]).optional(),
+    engine: z.enum(["socket.io", "ws"]).optional(),
+    path: z.string().optional(),
+    namespace: z.string().optional(),
+    adapter: z.enum(["memory", "redis", "custom"]).optional(),
+    corsOrigin: z.string().optional(),
+    serverConfig: z.record(z.unknown()).optional(),
+    clientConfig: z.record(z.unknown()).optional(),
+    emitters: z.array(z.record(z.unknown())).optional(),
+    listeners: z.array(z.record(z.unknown())).optional(),
+    clientEmitters: z.array(z.record(z.unknown())).optional(),
+    clientListeners: z.array(z.record(z.unknown())).optional(),
+  })
+  .passthrough();
+
+export const upsertWebSocketGenerator = defineActionGenerator({
+  toolName: "upsert_websocket",
+  intentSchema: z
+    .object({
+      nodeId: z.string().optional(),
+      label: z.string().optional(),
+      hostServiceNodeId: z.string().optional(),
+      engine: z.enum(["socket.io", "ws"]).optional(),
+      attachMode: z.enum(["attach", "standalone"]).optional(),
+      intent: z.string().optional(),
+    })
+    .passthrough(),
+  outputSchema: upsertWebSocketOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "label") &&
+    (hasNonEmptyArrayProp(raw, "emitters") ||
+      hasNonEmptyArrayProp(raw, "listeners") ||
+      hasNonEmptyArrayProp(raw, "clientEmitters") ||
+      hasNonEmptyArrayProp(raw, "clientListeners") ||
+      hasObjectProp(raw, "serverConfig") ||
+      hasObjectProp(raw, "clientConfig")),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const existing = findNodeByIdOrName(nodes, "websocket", intentArgs.nodeId, intentArgs.label);
+    const hostService =
+      findNodeByIdOrName(nodes, "service", intentArgs.hostServiceNodeId) ??
+      nodes.find((n) => n.type === "service");
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_websocket",
+      semanticSchema: upsertWebSocketOutputSchema.omit({ nodeId: true }),
+      systemPrompt:
+        "Configure a WebSocketNode (`label`, `engine`: 'socket.io'|'ws', `attachMode`: 'attach'|'standalone', `hostServiceNodeId`, `serverConfig`, `clientConfig`, plus `emitters[]`, `listeners[]` with `pipelineSteps[]`, `clientEmitters[]`, and `clientListeners[]` with `pipelineSteps[]`).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints, hostService?.id)}`,
+      config,
+    });
+
+    return {
+      ...(existing ? { nodeId: existing.id } : {}),
+      ...(hostService ? { hostServiceNodeId: hostService.id } : {}),
+      ...semantic,
+      label:
+        semantic?.label ??
+        intentArgs.label ??
+        (typeof existing?.data?.label === "string" ? existing.data.label : "Realtime WebSocket"),
+    };
+  },
+});
+
+export const upsertServiceWebSocketListenerGenerator = defineActionGenerator({
+  toolName: "upsert_service_websocket_listener",
+  intentSchema: z
+    .object({
+      serviceNodeId: z.string().optional(),
+      listenerId: z.string().optional(),
+      name: z.string().optional(),
+      websocketNodeId: z.string().optional(),
+      websocketListenerId: z.string().optional(),
+      intent: z.string().optional(),
+    })
+    .passthrough(),
+  outputSchema: upsertServiceWebSocketListenerSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "serviceNodeId") &&
+    hasNonEmptyStringProp(raw, "name"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const matchedService =
+      findNodeByIdOrName(nodes, "service", intentArgs.serviceNodeId) ??
+      nodes.find((n) => n.type === "service");
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_service_websocket_listener",
+      semanticSchema: upsertServiceWebSocketListenerSchema.omit({
+        serviceNodeId: true,
+        listenerId: true,
+      }),
+      systemPrompt:
+        "Configure a ServiceNode WebSocket listener (`name`, `engine`, `listenerMode`, `namespace`, `rooms`, `ackEnabled`, `websocketNodeId`, `websocketListenerId`, `payloadFields[]`, and ordered declarative `pipelineSteps[]` with `inputBindings[]`).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints, matchedService?.id)}`,
+      config,
+    });
+
+    return {
+      serviceNodeId: matchedService?.id ?? intentArgs.serviceNodeId ?? "",
+      ...(intentArgs.listenerId ? { listenerId: intentArgs.listenerId } : {}),
+      ...semantic,
+      name: semantic?.name ?? intentArgs.name ?? "message",
+    };
+  },
+});
+
 export const BACKEND_LANGGRAPH_EDIT_GENERATORS: ActionBodyGenerator[] = [
   upsertServiceGenerator,
   upsertServiceEndpointGenerator,
   upsertEndpointPipelineStepsGenerator,
   upsertLangGraphInvokeStepGenerator,
   upsertTransformerGenerator,
+  updateTransformerFunctionGenerator,
   configureTransformerPackagesGenerator,
   searchNpmPackagesGenerator,
   runTransformerTestsGenerator,
+  upsertWebSocketGenerator,
+  upsertServiceWebSocketListenerGenerator,
   upsertLangGraphAgentGenerator,
   upsertLangGraphStudioGraphGenerator,
   connectGraphNodesGenerator,

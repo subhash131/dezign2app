@@ -42,7 +42,7 @@ import {
   upsertVectorDbRefTool,
 } from "./databases";
 import { upsertExternalApiTool, upsertKafkaAndEventsTool } from "./brokers";
-import { upsertWebSocketTool } from "./websocket";
+import { upsertServiceWebSocketListenerTool, upsertWebSocketTool } from "./websocket";
 import { upsertLangGraphAgentTool, upsertLangGraphStudioGraphTool } from "./langgraph";
 import { upsertLangGraphInvokeStepTool } from "./langgraphInvokeStep";
 
@@ -122,6 +122,7 @@ export const BACKEND_AND_INFRA_TOOLS = [
   upsertStorageAndOpRefTool,
   upsertKafkaAndEventsTool,
   upsertWebSocketTool,
+  upsertServiceWebSocketListenerTool,
   upsertExternalApiTool,
   upsertLangGraphAgentTool,
   upsertLangGraphStudioGraphTool,
@@ -165,6 +166,7 @@ export const allTools = [
   upsertStorageAndOpRefTool,
   upsertKafkaAndEventsTool,
   upsertWebSocketTool,
+  upsertServiceWebSocketListenerTool,
   upsertExternalApiTool,
   upsertLangGraphAgentTool,
   upsertLangGraphStudioGraphTool,
@@ -222,6 +224,7 @@ export function selectToolsForPlanStatus(planStatus?: string) {
       upsertRedisCacheRefTool,
       upsertKafkaAndEventsTool,
       upsertWebSocketTool,
+      upsertServiceWebSocketListenerTool,
       upsertLangGraphAgentTool,
     ];
   }

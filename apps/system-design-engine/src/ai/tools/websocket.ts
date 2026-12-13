@@ -1,68 +1,315 @@
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
-import { generateCanvasId } from "@workspace/canvas";
+import {
+  generateCanvasId,
+  getWsClientEmitOutHandle,
+  getWsClientListenInHandle,
+  getWsClientListenOutHandle,
+  getWsEmitInHandle,
+  getWsEmitOutHandle,
+  getWsListenInHandle,
+  getWsListenOutHandle,
+  WS_NODE_IN_HANDLE,
+  type NodeLike,
+} from "@workspace/canvas";
+import type { ParamFieldLike, PipelineStepLike } from "@workspace/types";
 import { computeNextTierPosition } from "../layout/tierLayout";
-import { convexUpsertNode, fetchCanvasElements } from "../utils";
+import { convexPatchNodeData, convexUpsertNode, fetchCanvasElements } from "../utils";
+import { enrichWebSocketListenerPipelineSteps } from "./pipelineStepConfig";
+import {
+  normalizePipelineStepItem,
+  pipelineStepToolSchema,
+} from "./pipeline-steps/inputNormalization";
 import {
   applyConnectionWithEffects,
+  mergeNamedItemsByIdOrName,
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
 
-const emitterInputSchema = z.object({
+const payloadFieldSchema = z.object({
   id: z.string().optional(),
-  eventName: z.string(),
-  action: z
-    .enum([
-      "emit",
-      "send",
-      "emitWithAck",
-      "join",
-      "leave",
-      "socketsJoin",
-      "socketsLeave",
-      "fetchSockets",
-      "disconnect",
-      "disconnectSockets",
-      "serverSideEmit",
-    ])
-    .optional(),
-  scope: z.enum(["io", "socket", "client"]).optional(),
-  namespace: z.string().optional(),
-  defaultRooms: z.array(z.string()).optional(),
+  name: z.string(),
+  type: z.string().optional(),
+  required: z.boolean().optional(),
   description: z.string().optional(),
-  payloadFields: z
-    .array(
-      z.object({
-        name: z.string(),
-        type: z.string().optional(),
-        required: z.boolean().optional(),
-        description: z.string().optional(),
-      }),
-    )
-    .optional(),
 });
 
-const listenerInputSchema = z.object({
+const schemaModelInput = z.object({
   id: z.string().optional(),
-  eventName: z.string(),
-  namespace: z.string().optional(),
-  description: z.string().optional(),
-  payloadFields: z
-    .array(
-      z.object({
-        name: z.string(),
-        type: z.string().optional(),
-        required: z.boolean().optional(),
-        description: z.string().optional(),
-      }),
-    )
-    .optional(),
+  fields: z.array(payloadFieldSchema).optional(),
+  rawJson: z.string().optional(),
+  mode: z.enum(["field_builder", "raw_json"]).optional(),
 });
+
+const socketIoActionEnum = z.enum([
+  "emit",
+  "send",
+  "emitWithAck",
+  "join",
+  "leave",
+  "socketsJoin",
+  "socketsLeave",
+  "fetchSockets",
+  "disconnect",
+  "disconnectSockets",
+  "serverSideEmit",
+]);
+
+const listenerModeEnum = z.enum([
+  "on",
+  "once",
+  "off",
+  "onAny",
+  "prependAny",
+  "offAny",
+  "removeAllListeners",
+]);
+
+const emitterInputSchema = z
+  .object({
+    id: z.string().optional(),
+    name: z.string().optional(),
+    eventName: z.string().optional(),
+    eventNames: z.array(z.string()).optional(),
+    action: socketIoActionEnum.optional(),
+    scope: z.enum(["io", "socket", "client"]).optional(),
+    namespace: z.string().optional(),
+    rooms: z.array(z.string()).optional(),
+    defaultRooms: z.array(z.string()).optional(),
+    exceptRooms: z.array(z.string()).optional(),
+    description: z.string().optional(),
+    deliveryOptions: z.record(z.unknown()).optional(),
+    socketIo: z.record(z.unknown()).optional(),
+    targetMappings: z.array(z.record(z.unknown())).optional(),
+    payloadFields: z.array(payloadFieldSchema).optional(),
+    payloadSchema: schemaModelInput.optional(),
+    ackFields: z.array(payloadFieldSchema).optional(),
+    ackSchema: schemaModelInput.optional(),
+  })
+  .refine((v) => Boolean((v.name || v.eventName || "").trim()), {
+    message: "Emitter requires name or eventName",
+  });
+
+const listenerInputSchema = z
+  .object({
+    id: z.string().optional(),
+    name: z.string().optional(),
+    eventName: z.string().optional(),
+    description: z.string().optional(),
+    sourceEmitterId: z.string().optional(),
+    listenerMode: listenerModeEnum.optional(),
+    namespace: z.string().optional(),
+    rooms: z.array(z.string()).optional(),
+    defaultRoomsEnabled: z.boolean().optional(),
+    ackEnabled: z.boolean().optional(),
+    payloadFields: z.array(payloadFieldSchema).optional(),
+    payloadSchema: schemaModelInput.optional(),
+    ackFields: z.array(payloadFieldSchema).optional(),
+    ackSchema: schemaModelInput.optional(),
+    pipelineSteps: z.array(pipelineStepToolSchema).optional(),
+  })
+  .refine((v) => Boolean((v.name || v.eventName || "").trim()), {
+    message: "Listener requires name or eventName",
+  });
+
+const serverConfigInputSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    adapter: z.enum(["memory", "redis", "custom"]).optional(),
+    adapterConfig: z.string().optional(),
+    attachMode: z.enum(["attach", "standalone", "closeOnShutdown"]).optional(),
+    corsOrigin: z.string().optional(),
+    path: z.string().optional(),
+    pingIntervalMs: z.number().optional(),
+    pingTimeoutMs: z.number().optional(),
+    connectionStateRecovery: z.boolean().optional(),
+    middlewares: z.array(z.record(z.unknown())).optional(),
+    listeners: z.array(z.record(z.unknown())).optional(),
+    builtInEvents: z
+      .array(z.enum(["connection", "disconnect", "disconnecting", "error"]))
+      .optional(),
+    exposedProps: z
+      .array(z.enum(["id", "rooms", "handshake", "data", "connected", "recovered"]))
+      .optional(),
+    namespaces: z.array(z.string()).optional(),
+  })
+  .passthrough();
+
+const clientConfigInputSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    urlOverride: z.string().optional(),
+    autoConnect: z.boolean().optional(),
+    lifecycleAction: z
+      .enum(["auto", "connect", "open", "disconnect", "close"])
+      .optional(),
+    authBindings: z.record(z.string()).optional(),
+    queryBindings: z.record(z.string()).optional(),
+    listeners: z.array(z.record(z.unknown())).optional(),
+    events: z.array(z.enum(["connect", "disconnect", "connect_error"])).optional(),
+    managerEvents: z
+      .array(
+        z.enum([
+          "reconnect",
+          "reconnect_attempt",
+          "reconnect_error",
+          "reconnect_failed",
+          "ping",
+          "error",
+          "open",
+          "close",
+          "packet",
+        ]),
+      )
+      .optional(),
+    exposedProps: z.array(z.enum(["id", "connected", "active", "io"])).optional(),
+    flags: z
+      .object({
+        volatile: z.boolean().optional(),
+        compress: z.boolean().optional(),
+        timeoutMs: z.union([z.number(), z.string()]).optional(),
+      })
+      .optional(),
+  })
+  .passthrough();
+
+function buildPayloadModel(
+  fieldsInput?: Array<z.infer<typeof payloadFieldSchema>>,
+  schemaInput?: z.infer<typeof schemaModelInput>,
+  existing?: Record<string, unknown>,
+) {
+  const fields = fieldsInput ?? schemaInput?.fields;
+  if (fields && fields.length > 0) {
+    return {
+      id: schemaInput?.id || (existing?.id as string | undefined) || generateCanvasId("ps"),
+      ...(schemaInput?.mode ? { mode: schemaInput.mode } : {}),
+      fields: fields.map((f) => ({
+        id: f.id || generateCanvasId("fld"),
+        name: f.name,
+        type: f.type || "string",
+        required: f.required ?? true,
+        ...(f.description ? { description: f.description } : {}),
+      })),
+    };
+  }
+  if (schemaInput?.rawJson) {
+    return {
+      id: schemaInput.id || (existing?.id as string | undefined) || generateCanvasId("ps"),
+      mode: schemaInput.mode || "raw_json",
+      rawJson: schemaInput.rawJson,
+      fields: [],
+    };
+  }
+  return existing;
+}
+
+function normalizeAndEnrichListenerSteps(
+  rawSteps: unknown[] | undefined,
+  nodes: readonly NodeLike[],
+  payloadFields: readonly ParamFieldLike[] | undefined,
+  existingSteps: readonly PipelineStepLike[] | undefined,
+  hostService?: NodeLike,
+): PipelineStepLike[] | undefined {
+  if (!rawSteps || rawSteps.length === 0) {
+    return existingSteps ? [...existingSteps] : undefined;
+  }
+  const normalized: PipelineStepLike[] = [];
+  for (const s of rawSteps) {
+    const norm = normalizePipelineStepItem(s);
+    if (norm && typeof norm === "object" && typeof (norm as { type?: unknown }).type === "string") {
+      normalized.push(norm as PipelineStepLike);
+    }
+  }
+  if (normalized.length === 0) return existingSteps ? [...existingSteps] : undefined;
+  return enrichWebSocketListenerPipelineSteps(normalized, nodes, {
+    payloadFields,
+    existingSteps,
+    serviceNode: hostService,
+  });
+}
+
+async function wireListenerPipelineStepEdges(params: {
+  convex: Parameters<typeof applyConnectionWithEffects>[0]["convex"];
+  projectId: string;
+  sourceNodeId: string;
+  listenerInHandle: string;
+  listenerOutHandle: string;
+  steps: readonly PipelineStepLike[];
+  nodes: readonly NodeLike[];
+}) {
+  const { convex, projectId, sourceNodeId, listenerInHandle, listenerOutHandle, steps, nodes } = params;
+  for (const step of steps) {
+    if (step.type === "db_operation" || step.type === "redis_operation") {
+      const dbRefId =
+        (step.dbRefNodeId as string | undefined) ||
+        nodes.find(
+          (n) =>
+            (n.type === "db_ref" || n.type === "redis-cache") &&
+            (n.data?.tableRef === step.tableNodeId || n.data?.entityId === step.tableNodeId),
+        )?.id;
+      const opId = step.operationId as string | undefined;
+      if (dbRefId && opId) {
+        const refNode = nodes.find((n) => n.id === dbRefId);
+        const sourceHandle =
+          refNode?.type === "redis-cache" ? "database-source" : `func-out-${opId}`;
+        await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: dbRefId,
+          targetNodeId: sourceNodeId,
+          sourceHandle,
+          targetHandle: listenerInHandle,
+        });
+      }
+    } else if (step.type === "transform" && step.transformerNodeId) {
+      await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: String(step.transformerNodeId),
+        targetNodeId: sourceNodeId,
+        sourceHandle: "transformer-out",
+        targetHandle: listenerInHandle,
+      });
+    } else if (step.type === "langgraph_invoke" && step.langGraphTargetNodeId) {
+      await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: String(step.langGraphTargetNodeId),
+        targetNodeId: sourceNodeId,
+        sourceHandle: "langgraph-out",
+        targetHandle: listenerInHandle,
+      });
+    } else if (
+      (step.type === "websocket" || step.type === "websocket_emit") &&
+      step.websocketNodeId &&
+      step.websocketResourceId
+    ) {
+      await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId,
+        targetNodeId: String(step.websocketNodeId),
+        sourceHandle: listenerOutHandle,
+        targetHandle: getWsEmitInHandle(String(step.websocketResourceId)),
+      });
+    } else if (step.type === "service_call" && step.databaseId && step.tableNodeId) {
+      await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId,
+        targetNodeId: String(step.databaseId),
+        sourceHandle: listenerOutHandle,
+        targetHandle: `endpoint-in-${String(step.tableNodeId)}`,
+      });
+    }
+  }
+}
 
 /**
- * Create or update a dedicated reusable WebSocketNode (`websocket`) with a single
- * shared server initialization config, reusable `emitters[]`, and `listeners[]`.
+ * Create or update a dedicated reusable WebSocketNode (`websocket`) with full
+ * `serverConfig`, `clientConfig`, and all 4 event sections (`emitters`, `listeners`,
+ * `clientEmitters`, `clientListeners` including `PipelineStepEditor` handlers).
  */
 export const upsertWebSocketTool = tool(
   async (input, config) => {
@@ -79,89 +326,290 @@ export const upsertWebSocketTool = tool(
         );
     const wsNodeId = existing?.id || generateCanvasId("ws");
 
-    const engine = input.engine || "socket.io";
-    const attachMode = input.attachMode || "attach";
+    const engine = input.engine || (existing?.data?.engine as "socket.io" | "ws" | undefined) || "socket.io";
+    const attachMode =
+      input.attachMode ||
+      (existing?.data?.attachMode as "attach" | "standalone" | undefined) ||
+      "attach";
 
-    const emitters = (input.emitters || []).map((em) => ({
-      id: em.id || generateCanvasId("wsem"),
-      name: em.eventName,
-      action: em.action || "emit",
-      namespace: em.namespace || input.namespace || "/",
-      rooms: em.defaultRooms,
-      description: em.description,
-      payloadSchema: {
-        id: generateCanvasId("ps"),
-        fields: (em.payloadFields || []).map((f) => ({
-          id: generateCanvasId("fld"),
-          name: f.name,
-          type: f.type || "string",
-          required: f.required ?? true,
-          description: f.description,
-        })),
-      },
-    }));
+    const hostServiceNodeId =
+      attachMode === "attach"
+        ? input.hostServiceNodeId ??
+          (existing?.data?.hostServiceNodeId as string | undefined) ??
+          nodes.find((n) => n.type === "service")?.id
+        : undefined;
+    const hostService = hostServiceNodeId
+      ? nodes.find((n) => n.id === hostServiceNodeId && n.type === "service")
+      : undefined;
 
-    const listeners = (input.listeners || []).map((ls) => ({
-      id: ls.id || generateCanvasId("wsls"),
-      name: ls.eventName,
-      namespace: ls.namespace || input.namespace || "/",
-      description: ls.description,
-      payloadSchema: {
-        id: generateCanvasId("ps"),
-        fields: (ls.payloadFields || []).map((f) => ({
-          id: generateCanvasId("fld"),
-          name: f.name,
-          type: f.type || "string",
-          required: f.required ?? true,
-          description: f.description,
-        })),
-      },
-    }));
+    interface WsNamedItem {
+      id?: string;
+      name: string;
+      sourceEmitterId?: string;
+      pipelineSteps?: PipelineStepLike[];
+      [key: string]: unknown;
+    }
+
+    const toWsNamedItems = (raw: unknown): WsNamedItem[] =>
+      Array.isArray(raw)
+        ? raw
+            .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+            .map((item) => ({
+              ...item,
+              name: String(item.name || item.eventName || "message"),
+            }))
+        : [];
+
+    const existingEmitters = toWsNamedItems(existing?.data?.emitters);
+    const existingClientEmitters = toWsNamedItems(existing?.data?.clientEmitters);
+    const existingListeners = toWsNamedItems(existing?.data?.listeners);
+    const existingClientListeners = toWsNamedItems(existing?.data?.clientListeners);
+
+    const mapEmitter = (
+      em: z.infer<typeof emitterInputSchema>,
+      isClient: boolean,
+      prevList: WsNamedItem[],
+    ): WsNamedItem => {
+      const eventName = (em.name || em.eventName || "message").trim();
+      const prev = prevList.find(
+        (p) => (em.id && p.id === em.id) || String(p.name || "").toLowerCase() === eventName.toLowerCase(),
+      );
+      const id = em.id || (prev?.id as string | undefined) || generateCanvasId(isClient ? "wsce" : "wse");
+      const rooms = em.rooms ?? em.defaultRooms ?? (prev?.rooms as string[] | undefined);
+      const payloadSchema = buildPayloadModel(
+        em.payloadFields,
+        em.payloadSchema,
+        prev?.payloadSchema as Record<string, unknown> | undefined,
+      );
+      const ackSchema = buildPayloadModel(
+        em.ackFields,
+        em.ackSchema,
+        prev?.ackSchema as Record<string, unknown> | undefined,
+      );
+      return {
+        ...(prev || {}),
+        id,
+        name: eventName,
+        ...(em.eventNames ? { eventNames: em.eventNames } : {}),
+        action: em.action || (prev?.action as string | undefined) || "emit",
+        namespace: em.namespace || input.namespace || (prev?.namespace as string | undefined) || "/",
+        ...(rooms ? { rooms } : {}),
+        ...(em.exceptRooms ? { exceptRooms: em.exceptRooms } : {}),
+        ...(em.description !== undefined ? { description: em.description } : {}),
+        ...(em.deliveryOptions ? { deliveryOptions: em.deliveryOptions } : {}),
+        ...(em.targetMappings ? { targetMappings: em.targetMappings } : {}),
+        socketIo: em.socketIo || (prev?.socketIo as Record<string, unknown> | undefined) || (isClient ? { scope: "client", action: em.action || "emit" } : undefined),
+        ...(payloadSchema ? { payloadSchema } : {}),
+        ...(ackSchema ? { ackSchema } : {}),
+      };
+    };
+
+    const mapListener = (
+      ls: z.infer<typeof listenerInputSchema>,
+      isClient: boolean,
+      prevList: WsNamedItem[],
+    ): WsNamedItem => {
+      const eventName = (ls.name || ls.eventName || "message").trim();
+      const prev = prevList.find(
+        (p) => (ls.id && p.id === ls.id) || String(p.name || "").toLowerCase() === eventName.toLowerCase(),
+      );
+      const id = ls.id || (prev?.id as string | undefined) || generateCanvasId(isClient ? "wscl" : "wsl");
+      const payloadSchema = buildPayloadModel(
+        ls.payloadFields,
+        ls.payloadSchema,
+        prev?.payloadSchema as Record<string, unknown> | undefined,
+      );
+      const ackSchema = buildPayloadModel(
+        ls.ackFields,
+        ls.ackSchema,
+        prev?.ackSchema as Record<string, unknown> | undefined,
+      );
+      const payloadFields = ((payloadSchema as { fields?: ParamFieldLike[] } | undefined)?.fields) || [];
+      const enrichedSteps = normalizeAndEnrichListenerSteps(
+        ls.pipelineSteps,
+        nodes,
+        payloadFields,
+        prev?.pipelineSteps as PipelineStepLike[] | undefined,
+        isClient ? undefined : hostService,
+      );
+      return {
+        ...(prev || {}),
+        id,
+        name: eventName,
+        ...(ls.description !== undefined ? { description: ls.description } : {}),
+        ...(ls.sourceEmitterId ? { sourceEmitterId: ls.sourceEmitterId } : {}),
+        listenerMode: ls.listenerMode || (prev?.listenerMode as string | undefined) || "on",
+        namespace: ls.namespace || input.namespace || (prev?.namespace as string | undefined) || "/",
+        ...(ls.rooms ? { rooms: ls.rooms } : {}),
+        ...(ls.defaultRoomsEnabled !== undefined ? { defaultRoomsEnabled: ls.defaultRoomsEnabled } : {}),
+        ...(ls.ackEnabled !== undefined ? { ackEnabled: ls.ackEnabled } : {}),
+        ...(payloadSchema ? { payloadSchema } : {}),
+        ...(ackSchema ? { ackSchema } : {}),
+        ...(enrichedSteps ? { pipelineSteps: enrichedSteps } : {}),
+      };
+    };
+
+    const incomingEmitters = (input.emitters || []).map((em) => mapEmitter(em, false, existingEmitters));
+    const incomingClientEmitters = (input.clientEmitters || []).map((em) =>
+      mapEmitter(em, true, existingClientEmitters),
+    );
+    const incomingListeners = (input.listeners || []).map((ls) =>
+      mapListener(ls, false, existingListeners),
+    );
+    const incomingClientListeners = (input.clientListeners || []).map((ls) =>
+      mapListener(ls, true, existingClientListeners),
+    );
+
+    const emitters =
+      incomingEmitters.length > 0
+        ? mergeNamedItemsByIdOrName(existingEmitters, incomingEmitters)
+        : existingEmitters;
+    const clientEmitters =
+      incomingClientEmitters.length > 0
+        ? mergeNamedItemsByIdOrName(existingClientEmitters, incomingClientEmitters)
+        : existingClientEmitters;
+    const listeners =
+      incomingListeners.length > 0
+        ? mergeNamedItemsByIdOrName(existingListeners, incomingListeners)
+        : existingListeners;
+    const clientListeners =
+      incomingClientListeners.length > 0
+        ? mergeNamedItemsByIdOrName(existingClientListeners, incomingClientListeners)
+        : existingClientListeners;
 
     const existingServerCfg = (existing?.data?.serverConfig || {}) as Record<string, unknown>;
+    const existingClientCfg = (existing?.data?.clientConfig || {}) as Record<string, unknown>;
+
     const wsData = {
       ...(existing?.data || {}),
       label: input.label,
       description: input.description ?? existing?.data?.description,
       engine,
       attachMode,
-      hostServiceNodeId:
-        attachMode === "attach"
-          ? input.hostServiceNodeId ?? existing?.data?.hostServiceNodeId
-          : undefined,
+      hostServiceNodeId,
       port:
         attachMode === "standalone"
-          ? String(input.standalonePort ?? existing?.data?.port ?? "3050")
+          ? String(input.standalonePort ?? input.port ?? existing?.data?.port ?? "8085")
           : existing?.data?.port,
       serverConfig: {
         ...existingServerCfg,
-        enabled: true,
-        path: input.path || (engine === "socket.io" ? "/socket.io" : "/ws"),
-        adapter: input.adapter || "memory",
-        corsOrigin: input.corsOrigin || "*",
-        namespaces: input.namespace ? [input.namespace] : existingServerCfg.namespaces,
+        ...(input.serverConfig || {}),
+        enabled: input.serverConfig?.enabled ?? true,
+        path:
+          input.serverConfig?.path ||
+          input.path ||
+          (existingServerCfg.path as string | undefined) ||
+          (engine === "socket.io" ? "/socket.io" : "/ws"),
+        adapter:
+          input.serverConfig?.adapter ||
+          input.adapter ||
+          (existingServerCfg.adapter as string | undefined) ||
+          "memory",
+        corsOrigin:
+          input.serverConfig?.corsOrigin ||
+          input.corsOrigin ||
+          (existingServerCfg.corsOrigin as string | undefined) ||
+          "*",
+        namespaces:
+          input.serverConfig?.namespaces ||
+          (input.namespace ? [input.namespace] : (existingServerCfg.namespaces as string[] | undefined)),
       },
       clientConfig: {
-        ...((existing?.data?.clientConfig as Record<string, unknown>) || {}),
-        enabled: true,
-        autoConnect: true,
+        ...existingClientCfg,
+        ...(input.clientConfig || {}),
+        enabled: input.clientConfig?.enabled ?? true,
+        autoConnect: input.clientConfig?.autoConnect ?? existingClientCfg.autoConnect ?? true,
       },
-      emitters: emitters.length > 0 ? emitters : existing?.data?.emitters || [],
-      listeners: listeners.length > 0 ? listeners : existing?.data?.listeners || [],
+      emitters,
+      listeners,
+      clientEmitters,
+      clientListeners,
     };
 
     const position = existing?.position || computeNextTierPosition(nodes, "websocket");
     await convexUpsertNode(convex, projectId, wsNodeId, "websocket", position, wsData);
 
-    if (attachMode === "attach" && input.hostServiceNodeId) {
+    // 1. Wire host Service -> WebSocketNode and WebSocketNode server listeners -> host Service
+    if (attachMode === "attach" && hostServiceNodeId) {
       await applyConnectionWithEffects({
         convex,
         projectId,
-        sourceNodeId: input.hostServiceNodeId,
+        sourceNodeId: hostServiceNodeId,
         targetNodeId: wsNodeId,
         sourceHandle: "service-out",
-        targetHandle: "ws-node-in",
+        targetHandle: WS_NODE_IN_HANDLE,
       });
+      for (const ls of listeners) {
+        await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: wsNodeId,
+          targetNodeId: hostServiceNodeId,
+          sourceHandle: getWsListenOutHandle(String(ls.id)),
+          targetHandle: `ws-listen-in-wsl-${wsNodeId}-${String(ls.id)}`,
+        });
+      }
+    }
+
+    // 2. Wire server emitter -> client consumer and client emitter -> server consumer mappings
+    for (const cl of clientListeners) {
+      const matchedEmitter =
+        (cl.sourceEmitterId
+          ? emitters.find((e) => e.id === cl.sourceEmitterId)
+          : undefined) ||
+        emitters.find((e) => String(e.name || "").toLowerCase() === String(cl.name || "").toLowerCase());
+      if (matchedEmitter) {
+        await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: wsNodeId,
+          targetNodeId: wsNodeId,
+          sourceHandle: getWsEmitOutHandle(String(matchedEmitter.id)),
+          targetHandle: getWsClientListenInHandle(String(cl.id)),
+        });
+      }
+      if (Array.isArray(cl.pipelineSteps) && cl.pipelineSteps.length > 0) {
+        await wireListenerPipelineStepEdges({
+          convex,
+          projectId,
+          sourceNodeId: wsNodeId,
+          listenerInHandle: getWsClientListenInHandle(String(cl.id)),
+          listenerOutHandle: getWsClientListenOutHandle(String(cl.id)),
+          steps: cl.pipelineSteps as PipelineStepLike[],
+          nodes,
+        });
+      }
+    }
+
+    for (const ls of listeners) {
+      const matchedClientEmitter =
+        (ls.sourceEmitterId
+          ? clientEmitters.find((e) => e.id === ls.sourceEmitterId)
+          : undefined) ||
+        clientEmitters.find(
+          (e) => String(e.name || "").toLowerCase() === String(ls.name || "").toLowerCase(),
+        );
+      if (matchedClientEmitter) {
+        await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: wsNodeId,
+          targetNodeId: wsNodeId,
+          sourceHandle: getWsClientEmitOutHandle(String(matchedClientEmitter.id)),
+          targetHandle: getWsListenInHandle(String(ls.id)),
+        });
+      }
+      if (Array.isArray(ls.pipelineSteps) && ls.pipelineSteps.length > 0) {
+        await wireListenerPipelineStepEdges({
+          convex,
+          projectId,
+          sourceNodeId: wsNodeId,
+          listenerInHandle: getWsListenInHandle(String(ls.id)),
+          listenerOutHandle: getWsListenOutHandle(String(ls.id)),
+          steps: ls.pipelineSteps as PipelineStepLike[],
+          nodes,
+        });
+      }
     }
 
     return JSON.stringify({
@@ -171,20 +619,24 @@ export const upsertWebSocketTool = tool(
       engine,
       attachMode,
       hostServiceNodeId: wsData.hostServiceNodeId,
-      emitters: (wsData.emitters as Array<{ id: string; name: string }>).map((e) => ({
-        id: e.id,
-        eventName: e.name,
-      })),
-      listeners: (wsData.listeners as Array<{ id: string; name: string }>).map((l) => ({
+      emitters: emitters.map((e) => ({ id: e.id, name: e.name })),
+      listeners: listeners.map((l) => ({
         id: l.id,
-        eventName: l.name,
+        name: l.name,
+        stepCount: Array.isArray(l.pipelineSteps) ? l.pipelineSteps.length : 0,
+      })),
+      clientEmitters: clientEmitters.map((e) => ({ id: e.id, name: e.name })),
+      clientListeners: clientListeners.map((l) => ({
+        id: l.id,
+        name: l.name,
+        stepCount: Array.isArray(l.pipelineSteps) ? l.pipelineSteps.length : 0,
       })),
     });
   },
   {
     name: "upsert_websocket",
     description:
-      "Create or update a dedicated reusable WebSocketNode (`type: \"websocket\"`) owning a single Socket.IO / WS server initialization config plus reusable `emitters[]` and `listeners[]`. Wire endpoints to emitters via `websocket` pipeline steps (or `connect_graph_nodes`) without duplicating server initialization per endpoint.",
+      "Create or update a dedicated reusable WebSocketNode (`type: \"websocket\"`) owning Socket.IO / WS `serverConfig`, `clientConfig`, and all 4 event sections: server `emitters[]`, server `listeners[]` (with `pipelineSteps[]`), `clientEmitters[]`, and `clientListeners[]` (with `pipelineSteps[]`). Automatically wires host ServiceNode and emitter->consumer / pipeline edges.",
     schema: z.object({
       nodeId: z.string().optional(),
       label: z.string(),
@@ -192,13 +644,147 @@ export const upsertWebSocketTool = tool(
       attachMode: z.enum(["attach", "standalone"]).optional(),
       hostServiceNodeId: z.string().optional(),
       standalonePort: z.union([z.number(), z.string()]).optional(),
+      port: z.union([z.number(), z.string()]).optional(),
       engine: z.enum(["socket.io", "ws"]).optional(),
       path: z.string().optional(),
       namespace: z.string().optional(),
-      adapter: z.enum(["memory", "redis"]).optional(),
+      adapter: z.enum(["memory", "redis", "custom"]).optional(),
       corsOrigin: z.string().optional(),
+      serverConfig: serverConfigInputSchema.optional(),
+      clientConfig: clientConfigInputSchema.optional(),
       emitters: z.array(emitterInputSchema).optional(),
       listeners: z.array(listenerInputSchema).optional(),
+      clientEmitters: z.array(emitterInputSchema).optional(),
+      clientListeners: z.array(listenerInputSchema).optional(),
     }),
+  },
+);
+
+export const upsertServiceWebSocketListenerSchema = z.object({
+  serviceNodeId: z.string().describe("Target ServiceNode ID"),
+  listenerId: z.string().optional().describe("Existing ServiceWebSocketListener ID to update"),
+  name: z.string().describe("WebSocket event name (e.g. 'chat.send', 'typing.start')"),
+  description: z.string().optional(),
+  engine: z.enum(["socket.io", "ws"]).optional(),
+  listenerMode: listenerModeEnum.optional(),
+  namespace: z.string().optional(),
+  rooms: z.array(z.string()).optional(),
+  ackEnabled: z.boolean().optional(),
+  websocketNodeId: z.string().optional().describe("Linked WebSocketNode ID"),
+  websocketListenerId: z
+    .string()
+    .optional()
+    .describe("Linked listener ID on WebSocketNode (data.listeners[] or data.clientListeners[])"),
+  payloadFields: z.array(payloadFieldSchema).optional(),
+  pipelineSteps: z.array(pipelineStepToolSchema).optional(),
+});
+
+/**
+ * Create or update a `ServiceWebSocketListener` on `ServiceNode.data.webSocketListeners[]`
+ * with full `PipelineStepEditor` `pipelineSteps[]` enrichment and canvas edge wiring.
+ */
+export const upsertServiceWebSocketListenerTool = tool(
+  async (input, config) => {
+    const { projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes } = snapshotToCanvasRecords(snapshot);
+
+    const serviceNode = nodes.find((n) => n.id === input.serviceNodeId && n.type === "service");
+    if (!serviceNode) {
+      return JSON.stringify({
+        ok: false,
+        error: `ServiceNode "${input.serviceNodeId}" not found.`,
+      });
+    }
+
+    const existingList =
+      (serviceNode.data?.webSocketListeners as Array<Record<string, unknown>> | undefined) || [];
+    const existing = existingList.find(
+      (l) =>
+        (input.listenerId && l.id === input.listenerId) ||
+        String(l.name || "").toLowerCase() === input.name.trim().toLowerCase(),
+    );
+
+    const listenerId =
+      input.listenerId ||
+      (existing?.id as string | undefined) ||
+      (input.websocketNodeId && input.websocketListenerId
+        ? `wsl-${input.websocketNodeId}-${input.websocketListenerId}`
+        : generateCanvasId("wsl"));
+
+    const payloadSchema = buildPayloadModel(
+      input.payloadFields,
+      undefined,
+      existing?.payloadSchema as Record<string, unknown> | undefined,
+    );
+    const payloadFields = ((payloadSchema as { fields?: ParamFieldLike[] } | undefined)?.fields) || [];
+    const enrichedSteps = normalizeAndEnrichListenerSteps(
+      input.pipelineSteps,
+      nodes,
+      payloadFields,
+      existing?.pipelineSteps as PipelineStepLike[] | undefined,
+      serviceNode,
+    );
+
+    const updatedListener = {
+      ...(existing || {}),
+      id: listenerId,
+      name: input.name.trim(),
+      ...(input.description !== undefined ? { description: input.description } : {}),
+      engine: input.engine || (existing?.engine as string | undefined) || "socket.io",
+      listenerMode: input.listenerMode || (existing?.listenerMode as string | undefined) || "on",
+      ...(input.namespace ? { namespace: input.namespace } : {}),
+      ...(input.rooms ? { rooms: input.rooms } : {}),
+      ...(input.ackEnabled !== undefined ? { ackEnabled: input.ackEnabled } : {}),
+      ...(input.websocketNodeId ? { websocketNodeId: input.websocketNodeId } : {}),
+      ...(input.websocketListenerId ? { websocketListenerId: input.websocketListenerId } : {}),
+      ...(payloadSchema ? { payloadSchema } : {}),
+      ...(enrichedSteps ? { pipelineSteps: enrichedSteps } : {}),
+    };
+
+    const nextListeners = existing
+      ? existingList.map((l) => (l.id === existing.id ? updatedListener : l))
+      : [...existingList, updatedListener];
+
+    await convexPatchNodeData(convex, projectId, serviceNode.id, {
+      webSocketListeners: nextListeners,
+    });
+
+    if (input.websocketNodeId && input.websocketListenerId) {
+      await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: input.websocketNodeId,
+        targetNodeId: serviceNode.id,
+        sourceHandle: getWsListenOutHandle(input.websocketListenerId),
+        targetHandle: `ws-listen-in-${listenerId}`,
+      });
+    }
+
+    if (enrichedSteps && enrichedSteps.length > 0) {
+      await wireListenerPipelineStepEdges({
+        convex,
+        projectId,
+        sourceNodeId: serviceNode.id,
+        listenerInHandle: `ws-listen-in-${listenerId}`,
+        listenerOutHandle: `ws-listen-out-${listenerId}`,
+        steps: enrichedSteps,
+        nodes,
+      });
+    }
+
+    return JSON.stringify({
+      ok: true,
+      serviceNodeId: serviceNode.id,
+      listenerId,
+      name: updatedListener.name,
+      stepCount: enrichedSteps?.length || 0,
+    });
+  },
+  {
+    name: "upsert_service_websocket_listener",
+    description:
+      "Create or update a server-side WebSocket listener on a ServiceNode (`data.webSocketListeners[]`) with `PipelineStepEditor` `pipelineSteps[]` and optional linkage to a `WebSocketNode` listener.",
+    schema: upsertServiceWebSocketListenerSchema,
   },
 );
