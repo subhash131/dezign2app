@@ -22,6 +22,7 @@ import {
   upsertServiceEndpointBaseSchema,
 } from "../pipeline-steps/inputNormalization";
 import {
+  upsertServiceWebSocketListenerBaseSchema,
   upsertServiceWebSocketListenerSchema,
 } from "../websocket";
 import { sliceBackendContext, sliceGraphTopologyContext } from "./canvasSlice";
@@ -1048,7 +1049,7 @@ export const upsertServiceWebSocketListenerGenerator = defineActionGenerator({
     const semantic = await invokeSemanticGenerator({
       llm,
       toolName: "upsert_service_websocket_listener",
-      semanticSchema: upsertServiceWebSocketListenerSchema.omit({
+      semanticSchema: upsertServiceWebSocketListenerBaseSchema.omit({
         serviceNodeId: true,
         listenerId: true,
       }),

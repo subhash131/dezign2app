@@ -1,6 +1,7 @@
 import {
   getEndpointInHandle,
   getWebPageActionOutHandle,
+  getWsClientEmitInHandle,
   type EdgeLike,
   type EndpointLikeRecord,
   type NodeLike,
@@ -151,6 +152,82 @@ export async function wireActionApiCallEndpoints(params: {
   }
 
   return { wiredEndpoints, unmatchedApiCalls };
+}
+
+/**
+ * Auto-wires `websocket_emit` actionSteps from `webPage` (`events-<actionId>`)
+ * to `WebSocketNode` client emitters (`ws-client-emit-in-<emitterId>`).
+ */
+export async function wireActionWebSocketEmits(params: {
+  convex: Parameters<typeof applyConnectionWithEffects>[0]["convex"];
+  projectId: string;
+  pageId: string;
+  nodes: readonly NodeLike[];
+  wiredKeys: Set<string>;
+  actions: ReadonlyArray<{
+    id: string;
+    name: string;
+    actionSteps: readonly FrontendActionStepLike[];
+  }>;
+}): Promise<{
+  wiredWebSocketEmits: Array<{
+    actionId: string;
+    actionName: string;
+    websocketNodeId: string;
+    websocketEmitterId: string;
+    edgeId?: string;
+  }>;
+}> {
+  const { convex, projectId, pageId, nodes, wiredKeys, actions } = params;
+  const wiredWebSocketEmits: Array<{
+    actionId: string;
+    actionName: string;
+    websocketNodeId: string;
+    websocketEmitterId: string;
+    edgeId?: string;
+  }> = [];
+
+  for (const act of actions) {
+    for (const st of act.actionSteps) {
+      if (st.type !== "websocket_emit") continue;
+      const wsNodeId = typeof st.websocketNodeId === "string" ? st.websocketNodeId : undefined;
+      const emitterId =
+        typeof st.websocketEmitterId === "string" ? st.websocketEmitterId : undefined;
+      if (!wsNodeId || !emitterId) continue;
+      const wsNode = nodes.find((n) => n.id === wsNodeId && n.type === "websocket");
+      if (!wsNode) continue;
+
+      const sourceHandle = getWebPageActionOutHandle(act.id);
+      const targetHandle = getWsClientEmitInHandle(emitterId);
+      const key = `${pageId}::${sourceHandle}->${wsNodeId}::${targetHandle}`;
+      if (wiredKeys.has(key)) continue;
+
+      const wireRes = await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: pageId,
+        targetNodeId: wsNodeId,
+        sourceHandle,
+        targetHandle,
+        extraEdgeData:
+          typeof st.order === "number"
+            ? { sequenceOrder: st.order, label: String(st.order) }
+            : undefined,
+      });
+      if (wireRes.ok) {
+        wiredKeys.add(key);
+        wiredWebSocketEmits.push({
+          actionId: act.id,
+          actionName: act.name,
+          websocketNodeId: wsNodeId,
+          websocketEmitterId: emitterId,
+          edgeId: wireRes.edgeId,
+        });
+      }
+    }
+  }
+
+  return { wiredWebSocketEmits };
 }
 
 export function buildWiredEdgeKeySet(edges: readonly EdgeLike[]): Set<string> {

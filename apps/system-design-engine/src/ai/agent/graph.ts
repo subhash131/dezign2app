@@ -6,6 +6,7 @@ import {
 } from "./nodes";
 import {
   routeAfterIntent,
+  routeAfterMiniClarify,
   shouldContinue,
   shouldContinueClientState,
   shouldContinueFrontend,
@@ -24,6 +25,9 @@ export function createGraph(llmOverride?: LlmRuntimeOverride) {
   const workflow = new StateGraph(GraphAnnotation)
     .addNode("intentIdentifier", agentNodes.intentIdentifier)
     .addNode("chatAgent", agentNodes.chatAgent)
+    .addNode("miniClarifyAgent", reqPlanNodes.miniClarifyAgent)
+    .addNode("miniDesignAgent", reqPlanNodes.miniDesignAgent)
+    .addNode("approveMiniDesign", reqPlanNodes.approveMiniDesign)
     .addNode("requirementsAgent", reqPlanNodes.requirementsAgent)
     .addNode("syncRequirements", reqPlanNodes.syncRequirements)
     .addNode("planAgent", reqPlanNodes.planAgent)
@@ -44,6 +48,9 @@ export function createGraph(llmOverride?: LlmRuntimeOverride) {
     .addConditionalEdges("intentIdentifier", routeAfterIntent)
 
     .addEdge("chatAgent", "__end__")
+    .addConditionalEdges("miniClarifyAgent", routeAfterMiniClarify)
+    .addEdge("miniDesignAgent", "__end__")
+    .addEdge("approveMiniDesign", "canvasAgent")
     .addEdge("requirementsAgent", "__end__")
     .addEdge("syncRequirements", "planAgent")
     .addEdge("planAgent", "__end__")

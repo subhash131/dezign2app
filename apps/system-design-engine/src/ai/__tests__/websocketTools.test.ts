@@ -1,9 +1,21 @@
+import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { resolveHandleLabel } from "../../graph/engine/formatters";
+import { auditCanvasInvariants } from "../agent/nodes/audit";
+import { createVerifyNode } from "../agent/nodes/verify";
+import type { SupportedChatModel } from "../llmFactory";
+import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, type GraphAnnotation } from "../state";
 import { enrichEndpointPipelineSteps, enrichWebSocketListenerPipelineSteps } from "../tools/pipelineStepConfig";
 import { normalizePipelineStepItem } from "../tools/pipeline-steps/inputNormalization";
 import { sliceBackendContext, sliceFrontendContext } from "../tools/action-generators/canvasSlice";
-import type { GraphNode } from "@workspace/canvas";
+import { upsertWebSocketTool } from "../tools/websocket";
+import {
+  webSocketClientConfigSchema,
+  webSocketNodeDataSchema,
+  webSocketServerConfigSchema,
+  type GraphNode,
+} from "@workspace/canvas";
 import type { NodeLike } from "@workspace/types";
 
 describe("WebSocketNode system-design-engine integration", () => {
@@ -166,5 +178,173 @@ describe("WebSocketNode system-design-engine integration", () => {
       websocketResourceId: "wse-1",
       clientDeliveryEventName: "chat.message",
     });
+  });
+
+  it("preprocesses listener pipelineSteps on upsert_websocket so alias step types do not fail schema validation", () => {
+    const parsed = (upsertWebSocketTool.schema as z.ZodTypeAny).safeParse({
+      label: "Chat Socket",
+      listeners: [
+        {
+          name: "chat.send",
+          pipelineSteps: [
+            {
+              name: "Broadcast",
+              type: "websocket",
+              clientDeliveryEventName: "chat.message",
+            },
+          ],
+        },
+      ],
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.listeners[0].pipelineSteps[0].type).toBe("websocket_emit");
+    }
+
+    const sanitizedParsed = (upsertWebSocketTool.schema as z.ZodTypeAny).safeParse({
+      label: "Chat Socket",
+      clientConfig: { enabled: true, autoConnect: true, path: "/ws" },
+      clientEmitters: [{ name: "init connection", action: "io" }],
+    });
+    expect(sanitizedParsed.success).toBe(true);
+    if (sanitizedParsed.success) {
+      expect(sanitizedParsed.data.path).toBe("/ws");
+      expect(sanitizedParsed.data.clientConfig.path).toBeUndefined();
+      expect(sanitizedParsed.data.clientEmitters[0].action).toBe("emit");
+      expect(sanitizedParsed.data.clientEmitters[0].socketIo?.scope).toBe("io");
+      const cfgCheck = webSocketClientConfigSchema.strip().safeParse(sanitizedParsed.data.clientConfig);
+      expect(cfgCheck.success).toBe(true);
+      const srvCheck = webSocketServerConfigSchema.strip().safeParse({ enabled: true, path: sanitizedParsed.data.path });
+      expect(srvCheck.success).toBe(true);
+      const nodeCheck = webSocketNodeDataSchema.strip().safeParse({
+        label: sanitizedParsed.data.label,
+        serverConfig: srvCheck.success ? srvCheck.data : undefined,
+        clientConfig: cfgCheck.success ? cfgCheck.data : undefined,
+      });
+      expect(nodeCheck.success).toBe(true);
+    }
+  });
+
+  it("enforces WebSocket connection-first, client->server flow, and room ID rules in auditCanvasInvariants", () => {
+    const warnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "ws-1",
+          type: "websocket",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Chat Hub",
+            attachMode: "attach",
+            clientEmitters: [
+              { id: "wsce-1", name: "room.join", action: "join" },
+            ],
+            listeners: [],
+            emitters: [],
+            clientListeners: [],
+          },
+        },
+        {
+          nodeId: "page-1",
+          type: "webPage",
+          position: { x: 0, y: 200 },
+          data: {
+            label: "/",
+            route: "/",
+            websocketEnabled: false,
+            sections: [
+              {
+                id: "sec-1",
+                name: "Main",
+                actions: [
+                  {
+                    id: "act-1",
+                    name: "sendMessage",
+                    event: "click",
+                    actionSteps: [
+                      {
+                        id: "st-1",
+                        type: "websocket_emit",
+                        websocketNodeId: "ws-1",
+                        websocketEmitterId: "wsce-1",
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+
+    expect(warnings.some((w) => w.includes("without a valid `hostServiceNodeId`"))).toBe(true);
+    expect(warnings.some((w) => w.includes('client emitter "room.join" has no matching server listener'))).toBe(true);
+    expect(warnings.some((w) => w.includes('uses room-scoped action "join" without maintaining a room ID'))).toBe(true);
+    expect(warnings.some((w) => w.includes("without `websocketEnabled: true`"))).toBe(true);
+    expect(warnings.some((w) => w.includes("missing edge `events-act-1`"))).toBe(true);
+  });
+
+  it("rejects false-positive verify passes when a mutating tool failed schema validation before inspect_canvas_graph", async () => {
+    const fakeLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => new AIMessage(JSON.stringify({ passed: true, missingItems: [] })),
+    });
+    const { verifyAgent } = createVerifyNode(fakeLlm);
+
+    const state: typeof GraphAnnotation.State = {
+      messages: [
+        new HumanMessage("create a new action on the web page to send message"),
+        new ToolMessage({
+          name: "upsert_websocket",
+          tool_call_id: "call_1",
+          content:
+            "Received tool input did not match expected schema (✖ Invalid enum value. Expected 'websocket_emit', received 'websocket')",
+        }),
+        new ToolMessage({
+          name: "inspect_canvas_graph",
+          tool_call_id: "call_2",
+          content: "{}",
+        }),
+      ],
+      projectId: "",
+      convexUrl: "",
+      token: "",
+      viewportCenter: { x: 0, y: 0 },
+      canvasStateContext: "",
+      requirements: DEFAULT_REQUIREMENTS,
+      implementationPlan: DEFAULT_PLAN,
+      phase: 1,
+      priorPhasesContext: "",
+      intent: "EDIT_SYSTEM",
+      planDecision: "not_applicable",
+      planMode: false,
+      directCanvasEdit: true,
+      readyForRequirementsSync: false,
+      askBeforeSpecOrPlanEdit: false,
+      referencedEntities: [],
+      activeBuilder: "canvasAgent",
+      frontendToolTurns: 0,
+      backendToolTurns: 0,
+      clientStateToolTurns: 0,
+      verifyRetries: 0,
+      lastVerifyToolCallCount: 0,
+      toolCallCount: 2,
+      verificationResult: {
+        passed: false,
+        missingItems: [],
+        canRetry: false,
+        auditWarnings: [],
+        summary: "",
+      },
+    };
+
+    const res = await verifyAgent(state, {});
+    expect(res.verificationResult.passed).toBe(false);
+    expect(res.verificationResult.missingItems.some((m) => m.includes("upsert_websocket"))).toBe(true);
+    expect(res.verificationResult.missingItems.some((m) => m.includes("No canvas mutation succeeded"))).toBe(true);
   });
 });

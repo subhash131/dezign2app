@@ -24,6 +24,7 @@ import {
   isCanvasErrorFixRequest,
   isErrorFixClarificationFollowUp,
 } from "../errorFixClarification";
+import { rollCompletedRequestIntoPriorContext } from "./miniWorkflow";
 
 export { isCanvasErrorFixRequest };
 
@@ -181,15 +182,59 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     }
 
     if (state.planMode === false) {
-      const isDirectCommand =
-        isDirectCanvasComponentEditRequest(userText, !isCanvasEmpty) ||
+      const isErrorFixCmd =
         isCanvasErrorFixRequest(
           userText,
           prevAiText,
           state.canvasStateContext ?? "",
           !isCanvasEmpty,
-        ) ||
-        isErrorFixClarificationFollowUp(userText, prevAiText) ||
+        ) || isErrorFixClarificationFollowUp(userText, prevAiText);
+
+      if (isErrorFixCmd) {
+        return {
+          intent: "EDIT_SYSTEM",
+          readyForRequirementsSync: false,
+          planDecision: "not_applicable" as const,
+          directCanvasEdit: true,
+        };
+      }
+
+      const isExplicitMiniApproval =
+        /^(approve|approved|looks good|lgtm|proceed|go ahead|yes|ok|okay|start build|build it|implement(?: it)?)\b/i.test(
+          firstLine,
+        ) &&
+        !/\b(revise|change|instead|except|but|remove|delete|don't|adjust)\b/i.test(
+          firstLine,
+        );
+
+      if (plan.status === "proposed") {
+        if (isExplicitMiniApproval) {
+          return {
+            intent: "EDIT_SYSTEM",
+            readyForRequirementsSync: false,
+            planDecision: "approve" as const,
+            directCanvasEdit: false,
+          };
+        }
+        return {
+          intent: "EDIT_SYSTEM",
+          readyForRequirementsSync: false,
+          planDecision: "revise" as const,
+          directCanvasEdit: false,
+        };
+      }
+
+      if (plan.status === "approved") {
+        return {
+          intent: "EDIT_SYSTEM",
+          readyForRequirementsSync: false,
+          planDecision: "not_applicable" as const,
+          directCanvasEdit: false,
+        };
+      }
+
+      const isDirectCommand =
+        isDirectCanvasComponentEditRequest(userText, !isCanvasEmpty) ||
         isAddWebPageRequest(userText) ||
         isAddZoneLayoutRequest(userText) ||
         isWebPageClarificationFollowUp(userText, prevAiText) ||
@@ -207,7 +252,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
           )
           .join("\n\n");
         const directPrompt = new SystemMessage(
-          `Plan Mode is OFF (Direct Command Mode). Decide if the user's latest message asks to create, build, add, edit, fix, resolve, map, delete, or wire anything on the canvas ("EDIT_SYSTEM") or is purely a question/discussion ("CHAT"). Requests like "can you fix it?" or "fix the error" are "EDIT_SYSTEM".\nReturn ONLY JSON: { "intent": "EDIT_SYSTEM" | "CHAT" }\n\nConversation:\n${conversationContext}`,
+          `Decide if the user's latest message asks to create, build, add, edit, fix, resolve, map, delete, or wire anything on the canvas ("EDIT_SYSTEM") or is purely a question/discussion ("CHAT").\nReturn ONLY JSON: { "intent": "EDIT_SYSTEM" | "CHAT" }\n\nConversation:\n${conversationContext}`,
         );
         const response = await invokeTextOnlyLLM(llm, [directPrompt], config);
         try {
@@ -227,11 +272,26 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
         }
       }
 
+      if (directIntent === "CHAT") {
+        return {
+          intent: "CHAT",
+          readyForRequirementsSync: false,
+          planDecision: "not_applicable" as const,
+          directCanvasEdit: false,
+        };
+      }
+
+      const rolledUpdate =
+        plan.status === "edges_built"
+          ? rollCompletedRequestIntoPriorContext(state)
+          : {};
+
       return {
-        intent: directIntent,
+        ...rolledUpdate,
+        intent: "EDIT_SYSTEM",
         readyForRequirementsSync: false,
         planDecision: "not_applicable" as const,
-        directCanvasEdit: directIntent !== "CHAT",
+        directCanvasEdit: false,
       };
     }
 

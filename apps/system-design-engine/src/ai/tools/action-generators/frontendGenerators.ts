@@ -406,6 +406,9 @@ const addWebPageActionOutputSchema = z.object({
   method: z.string().optional(),
   route: z.string().optional(),
   notifyMessage: z.string().optional(),
+  websocketNodeId: z.string().optional(),
+  websocketEmitterId: z.string().optional(),
+  websocketEmitterName: z.string().optional(),
 });
 
 const addWebPageActionIntentSchema = z
@@ -740,7 +743,7 @@ export const upsertWebPageSectionGenerator = defineActionGenerator({
       toolName: "upsert_web_page_section",
       semanticSchema: upsertWebPageSectionBaseSchema.omit({ webPageNodeId: true, sectionId: true }),
       systemPrompt:
-        "Design this WebPage section's `stateObjects[]` (bind shared slices via `storeId`+`fieldId` and non-primitives via `customTypeId`), declarative `actions[]` (`onMount`, `submit`, `click`, `sse`, `websocket` with `actionSteps[]`: `api_call`, `state_mutation`, `navigation`, `notification`, `auth`, `browser_storage`, `storage_put`, `condition`), and `componentBindings[]`. NEVER emit `custom_code`.",
+        "Design this WebPage section's `stateObjects[]` (bind shared slices via `storeId`+`fieldId` and non-primitives via `customTypeId`), declarative `actions[]` (`onMount`, `submit`, `click`, `sse`, `websocket` with `actionSteps[]`: `api_call`, `websocket_emit`, `state_mutation`, `navigation`, `notification`, `auth`, `browser_storage`, `storage_put`, `condition`), and `componentBindings[]`. NEVER emit `custom_code`.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
       config,
     });

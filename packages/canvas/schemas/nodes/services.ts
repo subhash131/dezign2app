@@ -587,6 +587,19 @@ export const webPageDataSchema = simpleDataSchema.extend({
   sections: z.array(pageSectionSchema).optional().describe("Sections hierarchy containing actions"),
   stateObjects: z.array(pageStateObjectSchema).optional().describe("Dynamic state objects configured on this page"),
   realtimeConnections: z.array(realtimeConnectionSchema).optional().describe("Real-time push streams"),
+  websocketEnabled: z.boolean().optional().describe("Whether WebSocket client listeners/emitters are enabled on this WebPage"),
+  websocketListeners: z
+    .array(
+      z.object({
+        id: z.string(),
+        websocketNodeId: z.string().optional(),
+        websocketListenerId: z.string().optional(),
+        eventName: z.string().optional(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional()
+    .describe("Mapped WebSocketNode client listeners on this WebPage"),
   uiPrompt: z.string().optional().describe("Page-level AI prompt"),
   renderMode: z.enum(["server", "client"]).optional().describe("Page-level render mode"),
   customDependencies: z.array(nodeDependencyItemSchema).optional(),
@@ -632,6 +645,18 @@ export const webPageDataInputSchema = baseNodeDataSchema.extend({
   events: z.array(clientEventInputSchema).optional(),
   sections: z.array(pageSectionSchema).optional(),
   realtimeConnections: z.array(realtimeConnectionSchema).optional(),
+  websocketEnabled: z.boolean().optional(),
+  websocketListeners: z
+    .array(
+      z.object({
+        id: z.string(),
+        websocketNodeId: z.string().optional(),
+        websocketListenerId: z.string().optional(),
+        eventName: z.string().optional(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
   uiPrompt: z.string().optional(),
   renderMode: z.enum(["server", "client"]).optional(),
   customDependencies: z.array(nodeDependencyItemInputSchema).optional(),
@@ -868,6 +893,18 @@ export const serviceDataSchema = baseNodeDataSchema
     enableRealtime: z.boolean().optional(),
     webSocketListeners: z.array(serviceWebSocketListenerSchema).optional(),
     realtimeConnections: z.array(realtimeConnectionSchema).optional(),
+  websocketEnabled: z.boolean().optional(),
+  websocketListeners: z
+    .array(
+      z.object({
+        id: z.string(),
+        websocketNodeId: z.string().optional(),
+        websocketListenerId: z.string().optional(),
+        eventName: z.string().optional(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
 
     corsOrigins: z.string().optional(),
     rateLimit: z.string().optional(),
@@ -920,6 +957,18 @@ export const serviceDataInputSchema = baseNodeDataSchema
     enableRealtime: z.boolean().optional(),
     webSocketListeners: z.array(serviceWebSocketListenerInputSchema).optional(),
     realtimeConnections: z.array(realtimeConnectionSchema).optional(),
+  websocketEnabled: z.boolean().optional(),
+  websocketListeners: z
+    .array(
+      z.object({
+        id: z.string(),
+        websocketNodeId: z.string().optional(),
+        websocketListenerId: z.string().optional(),
+        eventName: z.string().optional(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
 
 
     corsOrigins: z.string().optional(),

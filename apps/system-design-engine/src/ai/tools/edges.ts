@@ -39,13 +39,13 @@ export const connectGraphNodesTool = tool(
         .string()
         .optional()
         .describe(
-          "Exact ReactFlow source handle ID. For WebApp -> WebPage, use the zone's `handleId` from `webApp.data.zones[].handleId` (e.g. 'protected-in', 'public-in', 'private-in'). Other examples: 'auth-out', 'events-act_1', 'rtc-out-wsl_1', 'store-field-out-f_1', 'endpoint-out-ep_1', 'publishedEvents-out-ev_1', 'topics:out:t_1', 'func-out-createOrder', 'buckets:out:b_1', 'langgraph-out', 'ref-out', 'service-out', 'ws-emit-out-wse_1', 'ws-listen-out-wsl_1', 'ws-client-emit-out-wsce_1', 'ws-client-listen-out-wscl_1'",
+          "Exact ReactFlow source handle ID. For WebApp -> WebPage, use the zone's `handleId` from `webApp.data.zones[].handleId` (e.g. 'protected-in', 'public-in', 'private-in'). Other examples: 'auth-out', 'events-act_1', 'rtc-out-wsl_1', 'store-field-out-f_1', 'endpoint-out-ep_1', 'publishedEvents-out-ev_1', 'topics:out:t_1', 'func-out-createOrder', 'buckets:out:b_1', 'langgraph-out', 'ref-out', 'ws-emit-out-wse_1', 'ws-listen-out-wsl_1', 'ws-client-emit-out-wsce_1', 'ws-client-listen-out-wscl_1' (note: ServiceNode has NO 'service-out' handle — use 'endpoint-out-<epId>' or set hostServiceNodeId on upsert_websocket)",
         ),
       targetHandle: z
         .string()
         .optional()
         .describe(
-          "Exact ReactFlow target handle ID. For WebApp zone -> WebPage, use 'page-in'. Other examples: 'auth-in', 'payments-plugin-in', 'section-state-in-sec_1-st_1', 'event-in-act_1', 'pageload-in-act_1', 'websocket-in-act_1', 'endpoint-in-ep_1', 'consumedEvents-in-ev_1', 'topics:in:t_1', 'store-field-in-f_1', 'page-ref-in', 'rtc-right-in-rtc_1', 'database-target', 'storage-ref-header', 'ws-node-in', 'ws-emit-in-wse_1', 'ws-listen-in-wsl_1', 'ws-client-emit-in-wsce_1', 'ws-client-listen-in-wscl_1'",
+          "Exact ReactFlow target handle ID. For WebApp zone -> WebPage, use 'page-in'. Other examples: 'auth-in', 'payments-plugin-in', 'section-state-in-sec_1-st_1', 'event-in-act_1', 'pageload-in-act_1', 'websocket-in-act_1', 'endpoint-in-ep_1', 'consumedEvents-in-ev_1', 'topics:in:t_1', 'store-field-in-f_1', 'page-ref-in', 'rtc-right-in-rtc_1', 'rtc-in-wsl_<wsId>_<lsId>', 'database-target', 'storage-ref-header', 'ws-node-in', 'ws-emit-in-wse_1', 'ws-listen-in-wsl_1', 'ws-client-emit-in-wsce_1', 'ws-client-listen-in-wscl_1'",
         ),
       sequenceOrder: z.number().optional().describe("Optional execution order for multi-step WebPage action wires"),
     }),

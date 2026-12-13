@@ -344,30 +344,30 @@ canvasAiRouter.post("/", async (req, res) => {
     const agent = createGraph(llmOverride);
 
     const typedProjectId = projectId as Id<"projects">;
-    const [existingRequirements, existingPlan, allPhases] = planMode
-      ? await Promise.all([
-        client.query(api.requirements.get, {
-          projectId: typedProjectId,
-          phase: activePhase,
-        }),
-        client.query(api.requirements.getPlan, {
-          projectId: typedProjectId,
-          phase: activePhase,
-        }),
-        activePhase > 1
-          ? client.query(api.requirements.listPhases, {
-              projectId: typedProjectId,
-            })
-          : Promise.resolve([]),
-      ])
-      : [null, null, []];
+    const allPhases = await client.query(api.requirements.listPhases, {
+      projectId: typedProjectId,
+    });
+    const effectivePhase =
+      !planMode && !body.phase && allPhases.length > 0
+        ? Math.max(...allPhases.map((p) => p.phase))
+        : activePhase;
+    const [existingRequirements, existingPlan] = await Promise.all([
+      client.query(api.requirements.get, {
+        projectId: typedProjectId,
+        phase: effectivePhase,
+      }),
+      client.query(api.requirements.getPlan, {
+        projectId: typedProjectId,
+        phase: effectivePhase,
+      }),
+    ]);
 
     const priorPhasesContext =
-      activePhase > 1
+      effectivePhase > 1
         ? allPhases
           .filter(
             (p) =>
-              p.phase < activePhase &&
+              p.phase < effectivePhase &&
               (p.functional.length > 0 ||
                 p.nonFunctional.length > 0 ||
                 p.planContent.trim().length > 0),
@@ -391,6 +391,7 @@ canvasAiRouter.post("/", async (req, res) => {
             return lines.join("\n");
           })
           .join("\n\n")
+          .slice(-1800)
         : "";
 
     // Fetch targeted canvas elements when user referenced specific entities, otherwise full project canvas
@@ -467,7 +468,7 @@ canvasAiRouter.post("/", async (req, res) => {
           convexUrl,
           token,
           viewportCenter,
-          phase: activePhase,
+          phase: effectivePhase,
           planMode,
           priorPhasesContext,
           canvasStateContext: passCanvasState,
@@ -797,9 +798,18 @@ canvasAiRouter.post("/", async (req, res) => {
         if (msg.content.includes("<!-- DISCOVERY_CARD -->")) {
           return null;
         }
-        if (msg.content.includes("<!-- DESIGN_SPEC_CARD -->")) {
+        if (!planMode && /Verified the live canvas/i.test(msg.content)) {
+          return null;
+        }
+        if (planMode && msg.content.includes("<!-- DESIGN_SPEC_CARD -->")) {
           const clean = msg.content
             .replace(/<!--\s*(DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC)\s*-->/g, "")
+            .trim();
+          return clean ? { content: clean, status: "proposed" } : null;
+        }
+        if (!planMode && msg.content.includes("<!-- MINI_DESIGN_CARD -->")) {
+          const clean = msg.content
+            .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
             .trim();
           return clean ? { content: clean, status: "proposed" } : null;
         }
@@ -807,12 +817,8 @@ canvasAiRouter.post("/", async (req, res) => {
       return null;
     };
 
-    const initialPlan = !planMode
-      ? {
-        content: "",
-        status: "none" as const,
-      }
-      : existingPlan ??
+    const initialPlan =
+      existingPlan ??
       inferPendingDesignFromMessages() ?? {
         content: "",
         status: "none" as const,

@@ -9,7 +9,9 @@ import {
   getWsEmitOutHandle,
   getWsListenInHandle,
   getWsListenOutHandle,
-  WS_NODE_IN_HANDLE,
+  webSocketClientConfigSchema,
+  webSocketNodeDataSchema,
+  webSocketServerConfigSchema,
   type NodeLike,
 } from "@workspace/canvas";
 import type { ParamFieldLike, PipelineStepLike } from "@workspace/types";
@@ -306,6 +308,125 @@ async function wireListenerPipelineStepEdges(params: {
   }
 }
 
+const VALID_SOCKET_IO_ACTIONS = new Set<string>(socketIoActionEnum.options);
+const SCOPE_AS_ACTION_ALIASES = new Set(["io", "socket", "client"]);
+
+function normalizeSocketIoAction(rawAction: unknown): {
+  action?: string;
+  inferredScope?: "io" | "socket" | "client";
+} {
+  if (typeof rawAction !== "string") return {};
+  const trimmed = rawAction.trim();
+  if (!trimmed) return {};
+  if (VALID_SOCKET_IO_ACTIONS.has(trimmed)) return { action: trimmed };
+  const lower = trimmed.toLowerCase();
+  if (SCOPE_AS_ACTION_ALIASES.has(lower)) {
+    return {
+      action: "emit",
+      inferredScope: lower as "io" | "socket" | "client",
+    };
+  }
+  const matched = socketIoActionEnum.options.find((a) => a.toLowerCase() === lower);
+  return { action: matched || "emit" };
+}
+
+function normalizeEmitterListInput(rawList: unknown): unknown {
+  if (!Array.isArray(rawList)) return rawList;
+  return rawList.map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    const next: Record<string, unknown> = { ...(item as Record<string, unknown>) };
+    const { action, inferredScope } = normalizeSocketIoAction(next.action);
+    if (action) next.action = action;
+    if (inferredScope) {
+      const existingSio =
+        next.socketIo && typeof next.socketIo === "object" && !Array.isArray(next.socketIo)
+          ? (next.socketIo as Record<string, unknown>)
+          : {};
+      next.socketIo = { scope: inferredScope, ...existingSio };
+    }
+    if (next.socketIo && typeof next.socketIo === "object" && !Array.isArray(next.socketIo)) {
+      const sio = { ...(next.socketIo as Record<string, unknown>) };
+      if (sio.action !== undefined) {
+        const sioAction = normalizeSocketIoAction(sio.action);
+        if (sioAction.action) sio.action = sioAction.action;
+      }
+      next.socketIo = sio;
+    }
+    return next;
+  });
+}
+
+function normalizeListenerListInput(rawList: unknown): unknown {
+  if (!Array.isArray(rawList)) return rawList;
+  return rawList.map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    const next: Record<string, unknown> = { ...(item as Record<string, unknown>) };
+    if (Array.isArray(next.pipelineSteps)) {
+      next.pipelineSteps = next.pipelineSteps.map(normalizePipelineStepItem);
+    }
+    return next;
+  });
+}
+
+function normalizeUpsertWebSocketInput(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const next: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  if (next.clientConfig && typeof next.clientConfig === "object" && !Array.isArray(next.clientConfig)) {
+    const cli = { ...(next.clientConfig as Record<string, unknown>) };
+    if (typeof cli.path === "string" && cli.path.trim() && !next.path) {
+      next.path = cli.path.trim();
+    }
+    delete cli.path;
+    next.clientConfig = cli;
+  }
+  if (Array.isArray(next.emitters)) {
+    next.emitters = normalizeEmitterListInput(next.emitters);
+  }
+  if (Array.isArray(next.clientEmitters)) {
+    next.clientEmitters = normalizeEmitterListInput(next.clientEmitters);
+  }
+  if (Array.isArray(next.listeners)) {
+    next.listeners = normalizeListenerListInput(next.listeners);
+  }
+  if (Array.isArray(next.clientListeners)) {
+    next.clientListeners = normalizeListenerListInput(next.clientListeners);
+  }
+  return next;
+}
+
+function normalizeUpsertServiceWebSocketListenerInput(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const next: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  if (Array.isArray(next.pipelineSteps)) {
+    next.pipelineSteps = next.pipelineSteps.map(normalizePipelineStepItem);
+  }
+  return next;
+}
+
+const upsertWebSocketSchema = z.preprocess(
+  normalizeUpsertWebSocketInput,
+  z.object({
+    nodeId: z.string().optional(),
+    label: z.string(),
+    description: z.string().optional(),
+    attachMode: z.enum(["attach", "standalone"]).optional(),
+    hostServiceNodeId: z.string().optional(),
+    standalonePort: z.union([z.number(), z.string()]).optional(),
+    port: z.union([z.number(), z.string()]).optional(),
+    engine: z.enum(["socket.io", "ws"]).optional(),
+    path: z.string().optional(),
+    namespace: z.string().optional(),
+    adapter: z.enum(["memory", "redis", "custom"]).optional(),
+    corsOrigin: z.string().optional(),
+    serverConfig: serverConfigInputSchema.optional(),
+    clientConfig: clientConfigInputSchema.optional(),
+    emitters: z.array(emitterInputSchema).optional(),
+    listeners: z.array(listenerInputSchema).optional(),
+    clientEmitters: z.array(emitterInputSchema).optional(),
+    clientListeners: z.array(listenerInputSchema).optional(),
+  }),
+);
+
 /**
  * Create or update a dedicated reusable WebSocketNode (`websocket`) with full
  * `serverConfig`, `clientConfig`, and all 4 event sections (`emitters`, `listeners`,
@@ -480,65 +601,80 @@ export const upsertWebSocketTool = tool(
     const existingServerCfg = (existing?.data?.serverConfig || {}) as Record<string, unknown>;
     const existingClientCfg = (existing?.data?.clientConfig || {}) as Record<string, unknown>;
 
-    const wsData = {
+    const rawServerCfg = {
+      ...existingServerCfg,
+      ...(input.serverConfig || {}),
+      enabled: input.serverConfig?.enabled ?? true,
+      path:
+        input.serverConfig?.path ||
+        input.path ||
+        (existingServerCfg.path as string | undefined) ||
+        (engine === "socket.io" ? "/socket.io" : "/ws"),
+      adapter:
+        input.serverConfig?.adapter ||
+        input.adapter ||
+        (existingServerCfg.adapter as string | undefined) ||
+        "memory",
+      corsOrigin:
+        input.serverConfig?.corsOrigin ||
+        input.corsOrigin ||
+        (existingServerCfg.corsOrigin as string | undefined) ||
+        "*",
+      namespaces:
+        input.serverConfig?.namespaces ||
+        (input.namespace ? [input.namespace] : (existingServerCfg.namespaces as string[] | undefined)),
+    };
+    const parsedServerCfg = webSocketServerConfigSchema.strip().safeParse(rawServerCfg);
+    const serverConfig = parsedServerCfg.success ? parsedServerCfg.data : { enabled: true };
+
+    const rawClientCfg = {
+      ...existingClientCfg,
+      ...(input.clientConfig || {}),
+      enabled: input.clientConfig?.enabled ?? true,
+      autoConnect: input.clientConfig?.autoConnect ?? existingClientCfg.autoConnect ?? true,
+    };
+    const parsedClientCfg = webSocketClientConfigSchema.strip().safeParse(rawClientCfg);
+    const clientConfig = parsedClientCfg.success ? parsedClientCfg.data : { enabled: true, autoConnect: true };
+
+    const rawWsData = {
       ...(existing?.data || {}),
       label: input.label,
-      description: input.description ?? existing?.data?.description,
+      ...(input.description ?? existing?.data?.description
+        ? { description: input.description ?? existing?.data?.description }
+        : {}),
       engine,
       attachMode,
-      hostServiceNodeId,
-      port:
-        attachMode === "standalone"
-          ? String(input.standalonePort ?? input.port ?? existing?.data?.port ?? "8085")
-          : existing?.data?.port,
-      serverConfig: {
-        ...existingServerCfg,
-        ...(input.serverConfig || {}),
-        enabled: input.serverConfig?.enabled ?? true,
-        path:
-          input.serverConfig?.path ||
-          input.path ||
-          (existingServerCfg.path as string | undefined) ||
-          (engine === "socket.io" ? "/socket.io" : "/ws"),
-        adapter:
-          input.serverConfig?.adapter ||
-          input.adapter ||
-          (existingServerCfg.adapter as string | undefined) ||
-          "memory",
-        corsOrigin:
-          input.serverConfig?.corsOrigin ||
-          input.corsOrigin ||
-          (existingServerCfg.corsOrigin as string | undefined) ||
-          "*",
-        namespaces:
-          input.serverConfig?.namespaces ||
-          (input.namespace ? [input.namespace] : (existingServerCfg.namespaces as string[] | undefined)),
-      },
-      clientConfig: {
-        ...existingClientCfg,
-        ...(input.clientConfig || {}),
-        enabled: input.clientConfig?.enabled ?? true,
-        autoConnect: input.clientConfig?.autoConnect ?? existingClientCfg.autoConnect ?? true,
-      },
+      ...(hostServiceNodeId ? { hostServiceNodeId } : {}),
+      ...(attachMode === "standalone"
+        ? { port: String(input.standalonePort ?? input.port ?? existing?.data?.port ?? "8085") }
+        : existing?.data?.port
+          ? { port: existing.data.port }
+          : {}),
+      serverConfig,
+      clientConfig,
       emitters,
       listeners,
       clientEmitters,
       clientListeners,
     };
 
+    const validatedWsData = webSocketNodeDataSchema.strip().safeParse(rawWsData);
+    if (!validatedWsData.success) {
+      const issueMsg = validatedWsData.error.issues
+        .map((iss) => `${iss.path.join(".") || "data"}: ${iss.message}`)
+        .join("; ");
+      return JSON.stringify({
+        ok: false,
+        error: `Invalid WebSocketNode data: ${issueMsg}`,
+      });
+    }
+    const wsData = validatedWsData.data;
+
     const position = existing?.position || computeNextTierPosition(nodes, "websocket");
     await convexUpsertNode(convex, projectId, wsNodeId, "websocket", position, wsData);
 
-    // 1. Wire host Service -> WebSocketNode and WebSocketNode server listeners -> host Service
+    // 1. Wire WebSocketNode server listeners -> host ServiceNode (matching syncServiceWsListenerEdge)
     if (attachMode === "attach" && hostServiceNodeId) {
-      await applyConnectionWithEffects({
-        convex,
-        projectId,
-        sourceNodeId: hostServiceNodeId,
-        targetNodeId: wsNodeId,
-        sourceHandle: "service-out",
-        targetHandle: WS_NODE_IN_HANDLE,
-      });
       for (const ls of listeners) {
         await applyConnectionWithEffects({
           convex,
@@ -546,7 +682,7 @@ export const upsertWebSocketTool = tool(
           sourceNodeId: wsNodeId,
           targetNodeId: hostServiceNodeId,
           sourceHandle: getWsListenOutHandle(String(ls.id)),
-          targetHandle: `ws-listen-in-wsl-${wsNodeId}-${String(ls.id)}`,
+          targetHandle: `rtc-in-wsl-${wsNodeId}-${String(ls.id)}`,
         });
       }
     }
@@ -637,30 +773,11 @@ export const upsertWebSocketTool = tool(
     name: "upsert_websocket",
     description:
       "Create or update a dedicated reusable WebSocketNode (`type: \"websocket\"`) owning Socket.IO / WS `serverConfig`, `clientConfig`, and all 4 event sections: server `emitters[]`, server `listeners[]` (with `pipelineSteps[]`), `clientEmitters[]`, and `clientListeners[]` (with `pipelineSteps[]`). Automatically wires host ServiceNode and emitter->consumer / pipeline edges.",
-    schema: z.object({
-      nodeId: z.string().optional(),
-      label: z.string(),
-      description: z.string().optional(),
-      attachMode: z.enum(["attach", "standalone"]).optional(),
-      hostServiceNodeId: z.string().optional(),
-      standalonePort: z.union([z.number(), z.string()]).optional(),
-      port: z.union([z.number(), z.string()]).optional(),
-      engine: z.enum(["socket.io", "ws"]).optional(),
-      path: z.string().optional(),
-      namespace: z.string().optional(),
-      adapter: z.enum(["memory", "redis", "custom"]).optional(),
-      corsOrigin: z.string().optional(),
-      serverConfig: serverConfigInputSchema.optional(),
-      clientConfig: clientConfigInputSchema.optional(),
-      emitters: z.array(emitterInputSchema).optional(),
-      listeners: z.array(listenerInputSchema).optional(),
-      clientEmitters: z.array(emitterInputSchema).optional(),
-      clientListeners: z.array(listenerInputSchema).optional(),
-    }),
+    schema: upsertWebSocketSchema,
   },
 );
 
-export const upsertServiceWebSocketListenerSchema = z.object({
+export const upsertServiceWebSocketListenerBaseSchema = z.object({
   serviceNodeId: z.string().describe("Target ServiceNode ID"),
   listenerId: z.string().optional().describe("Existing ServiceWebSocketListener ID to update"),
   name: z.string().describe("WebSocket event name (e.g. 'chat.send', 'typing.start')"),
@@ -678,6 +795,11 @@ export const upsertServiceWebSocketListenerSchema = z.object({
   payloadFields: z.array(payloadFieldSchema).optional(),
   pipelineSteps: z.array(pipelineStepToolSchema).optional(),
 });
+
+export const upsertServiceWebSocketListenerSchema = z.preprocess(
+  normalizeUpsertServiceWebSocketListenerInput,
+  upsertServiceWebSocketListenerBaseSchema,
+);
 
 /**
  * Create or update a `ServiceWebSocketListener` on `ServiceNode.data.webSocketListeners[]`
@@ -757,7 +879,7 @@ export const upsertServiceWebSocketListenerTool = tool(
         sourceNodeId: input.websocketNodeId,
         targetNodeId: serviceNode.id,
         sourceHandle: getWsListenOutHandle(input.websocketListenerId),
-        targetHandle: `ws-listen-in-${listenerId}`,
+        targetHandle: `rtc-in-${listenerId}`,
       });
     }
 
@@ -766,8 +888,8 @@ export const upsertServiceWebSocketListenerTool = tool(
         convex,
         projectId,
         sourceNodeId: serviceNode.id,
-        listenerInHandle: `ws-listen-in-${listenerId}`,
-        listenerOutHandle: `ws-listen-out-${listenerId}`,
+        listenerInHandle: `rtc-in-${listenerId}`,
+        listenerOutHandle: `rtc-out-${listenerId}`,
         steps: enrichedSteps,
         nodes,
       });

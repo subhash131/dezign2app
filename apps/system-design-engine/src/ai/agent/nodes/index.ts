@@ -2,6 +2,7 @@ import { SupportedChatModel, TieredChatModels } from "../../llmFactory";
 import { createCanvasBuilderNodes } from "./canvasBuilders";
 import { createChatNode } from "./chat";
 import { createIntentIdentifierNode } from "./intent";
+import { createMiniWorkflowNodes } from "./miniWorkflow";
 import { createPlanNodes } from "./plan";
 import { createReflectNode } from "./reflect";
 import { createRequirementsNodes } from "./requirements";
@@ -22,11 +23,16 @@ export {
   canonicalizeRequirementsPayload,
   createRequirementsNodes,
 } from "./requirements";
+export {
+  createMiniWorkflowNodes,
+  rollCompletedRequestIntoPriorContext,
+} from "./miniWorkflow";
 export { createToolExecutorNode } from "./tools";
 export { createVerifyNode, MAX_VERIFY_RETRIES } from "./verify";
 
 export const STREAMING_TEXT_NODES = new Set([
   "chatAgent",
+  "miniDesignAgent",
   "planAgent",
   "schemaBuilder",
   "frontendAuthBuilder",
@@ -38,6 +44,8 @@ export const STREAMING_TEXT_NODES = new Set([
 
 export const FALLBACK_TEXT_NODES = new Set([
   "chatAgent",
+  "miniClarifyAgent",
+  "miniDesignAgent",
   "requirementsAgent",
   "planAgent",
   "verifyAgent",
@@ -79,5 +87,6 @@ export function createRequirementsAndPlanNodes(
   return {
     ...createRequirementsNodes(models.planner),
     ...createPlanNodes(models.planner),
+    ...createMiniWorkflowNodes(models.router, models.planner),
   };
 }

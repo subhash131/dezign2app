@@ -30,6 +30,7 @@ export const BACKEND_PIPELINE_STEP_KNOWLEDGE = `BACKEND \`ServiceNode\` \`pipeli
 
 export const FRONTEND_ACTION_STEP_KNOWLEDGE = `FRONTEND \`WebPageNode\` \`actionSteps[]\` GUIDE (when & how to use each step — NEVER emit \`custom_code\`):
 - \`api_call\`: Call a backend \`ServiceNode\` endpoint (\`method\`, \`route\`, \`serviceNodeId\`, \`endpointId\`, \`requestBindings[]\` mapping \`header\`/\`path_param\`/\`query_param\`/\`body\` from page state, form fields, or item props).
+- \`websocket_emit\`: Emit a client-to-server WebSocket event via a \`WebSocketNode\` \`clientEmitters[]\` item (\`websocketNodeId\`, \`websocketEmitterId\`, \`websocketEmitterName\`, \`websocketBindings[]\`; requires \`websocketEnabled: true\` on the \`WebPageNode\` and follows \`client emit -> server listen -> server emit -> client listen\`, maintaining a \`roomId\`/\`rooms[]\` for room events).
 - \`auth\`: Trigger Better Auth client flows (\`authOperation\`: \`signInEmail\`, \`signUpEmail\`, \`signOut\`, \`signInSocial\`, \`setActiveOrg\`, \`leaveOrg\`, \`getSession\`). Use \`auth\` instead of raw \`api_call\` for auth UI actions.
 - \`storage_put\`: Upload a binary file directly to a \`Storage\` bucket via presigned URL (\`storageNodeId\`, \`bucketId\`).
 - \`state_mutation\`: Update local section \`stateObjects\` (\`stateTargetKind: "local"\`, \`stateKey\`, \`stateUpdateType\`) or global Zustand \`StateStoreNode\` (\`stateTargetKind: "store"\`, \`stateStoreNodeId\`, \`stateKey\`). Use after \`api_call\` on \`onMount\`/\`submit\`/\`click\`.

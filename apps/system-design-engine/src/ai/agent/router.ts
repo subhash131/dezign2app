@@ -16,9 +16,33 @@ function selectBuilderForPlanStatus(status: string): string {
   }
 }
 
+export const routeAfterMiniClarify = (state: typeof GraphAnnotation.State) => {
+  const req = state.requirements ?? DEFAULT_REQUIREMENTS;
+  return req.status === "confirmed" ? "miniDesignAgent" : "__end__";
+};
+
 export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
   if (state.planMode === false) {
-    return state.intent === "CHAT" ? "chatAgent" : "canvasAgent";
+    if (state.directCanvasEdit) {
+      return "canvasAgent";
+    }
+    if (state.intent === "CHAT" && state.planDecision === "not_applicable") {
+      return "chatAgent";
+    }
+    const req = state.requirements ?? DEFAULT_REQUIREMENTS;
+    const plan = state.implementationPlan ?? DEFAULT_PLAN;
+    if (plan.status === "proposed") {
+      return state.planDecision === "approve"
+        ? "approveMiniDesign"
+        : "miniDesignAgent";
+    }
+    if (plan.status === "approved") {
+      return "canvasAgent";
+    }
+    if (req.status !== "confirmed") {
+      return "miniClarifyAgent";
+    }
+    return "miniDesignAgent";
   }
 
   if (state.askBeforeSpecOrPlanEdit) {
@@ -131,6 +155,9 @@ export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   ) {
     return "verifyAgent";
   }
+  if (state.planMode === false && state.implementationPlan?.status === "approved") {
+    return "verifyAgent";
+  }
   if (state.directCanvasEdit || state.planMode === false) {
     if ((state.verifyRetries ?? 0) === 0 && didTurnTouchTransformerTools(state.messages)) {
       return "verifyAgent";
@@ -238,7 +265,7 @@ export const shouldContinueReflect = (
 };
 
 function selectRepairBuilderForState(state: typeof GraphAnnotation.State): string {
-  if (state.directCanvasEdit) {
+  if (state.directCanvasEdit || state.planMode === false) {
     return "canvasAgent";
   }
   const status = state.implementationPlan?.status;

@@ -88,6 +88,8 @@ const WEB_PAGE_ALLOWED_PATCH_KEYS = new Set<string>([
   "targetServiceId",
   "targetServiceName",
   "pageStores",
+  "websocketEnabled",
+  "websocketListeners",
 ]);
 
 const VALID_WEB_PAGE_ACCESS_TYPES = new Set([
