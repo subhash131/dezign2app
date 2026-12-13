@@ -25,6 +25,7 @@ import {
   INTER_SERVICE_PROTOCOL_GRPC,
   GRPC_DEFAULT_PORT,
 } from "@workspace/canvas";
+import { resolveWebSocketEngine } from "../webSocketResolution";
 
 /**
  * Resolves the single attached WebSocketNode hosted by `serviceNode` (if any).
@@ -476,7 +477,7 @@ export function sseBroadcast(eventName: string, data: unknown, channel?: string)
         `export * from ${JSON.stringify(options.wsServerPackageName)};`,
       );
     } else {
-      const wsEngine = options?.wsNode?.data?.engine;
+      const wsEngine = resolveWebSocketEngine(options?.wsNode);
       const wsPath = options?.wsNode?.data?.serverConfig?.path || "/ws";
       const websocketCode =
         wsEngine === "socket.io" && options?.wsNode
@@ -978,7 +979,7 @@ export function generateServerFile(
   );
   const wsServerPath =
     hostedWsNode?.data?.serverConfig?.path ||
-    (hostedWsNode?.data?.engine === "socket.io" ? "/socket.io" : "/ws");
+    (resolveWebSocketEngine(hostedWsNode) === "socket.io" ? "/socket.io" : "/ws");
 
   const parsedRateLimit = parseRateLimit(
     node?.data?.rateLimit ||
@@ -1211,7 +1212,7 @@ export function generateConfigFiles(
   }
 
   const usesSocketIoServer =
-    !hostedWsPkg && hasWs && hostedWsNode?.data?.engine === "socket.io";
+    !hostedWsPkg && hasWs && resolveWebSocketEngine(hostedWsNode) === "socket.io";
   const usesSocketIoRedisAdapter =
     usesSocketIoServer && hostedWsNode?.data?.serverConfig?.adapter === "redis";
   const usesSocketIoClient =
@@ -1219,7 +1220,7 @@ export function generateConfigFiles(
     (usesSocketIoClientForListeners(node, allNodes) ||
       usesSocketIoClientForWsEmitters(node, endpoints, events, allNodes));
   const usesRawWs =
-    (!hostedWsPkg && requiresWs && hostedWsNode?.data?.engine !== "socket.io") ||
+    (!hostedWsPkg && requiresWs && resolveWebSocketEngine(hostedWsNode) !== "socket.io") ||
     (clientWsPkgs.length === 0 &&
       (usesRawWsClientForListeners(node, allNodes) ||
         usesRawWsClientForWsEmitters(node, endpoints, events, allNodes)));

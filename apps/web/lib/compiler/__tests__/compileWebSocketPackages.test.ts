@@ -430,4 +430,142 @@ describe("WebSocketNode monorepo split into packages/<ws>-server and packages/<w
     expect(wsListenersTs).toContain('wsClient1.io.on("reconnect_attempt", (payload?: unknown) => {');
     expect(wsListenersTs).toContain('wsClient1.io.once("open", (payload?: unknown) => {');
   });
+
+  it("decouples emitter titles from eventNames and compiles io() init connection even when node engine defaulted to ws", () => {
+    const wsNode: BackendNode = {
+      id: "ws-decoupled",
+      type: "websocket",
+      position: { x: 400, y: 100 },
+      fractionalIndex: "a8",
+      data: {
+        label: "DecoupledRealtime",
+        engine: "ws",
+        attachMode: "standalone",
+        port: "4300",
+        emitters: [
+          {
+            id: "em-broadcast",
+            name: "Broadcast Chat Message",
+            eventNames: ["chat.message"],
+            action: "emit",
+            payloadSchema: {
+              id: "ps-bcast",
+              fields: [{ id: "f1", name: "text", type: "string", required: true }],
+            },
+          },
+          {
+            id: "em-multi",
+            name: "Notify All",
+            eventNames: ["order.created", "audit.logged"],
+            action: "emit",
+          },
+        ],
+        clientEmitters: [
+          {
+            id: "cem-init",
+            name: "init connection",
+            action: "io",
+            socketIo: {
+              scope: "client",
+              action: "io",
+              client: {
+                urlOverride: "http://localhost:4300",
+              },
+            },
+          },
+          {
+            id: "cem-send",
+            name: "Send Chat Message",
+            eventNames: ["chat.send"],
+            action: "emit",
+            payloadSchema: {
+              id: "ps-send",
+              fields: [{ id: "f2", name: "body", type: "string", required: true }],
+            },
+          },
+        ],
+      },
+    };
+
+    const result = compileMonorepo([wsNode], [], [], []);
+    const byName = new Map(result.files.map((f) => [f.filename, f.content]));
+
+    const serverEmitters =
+      byName.get("packages/decoupled-realtime-server/src/emitters.ts") || "";
+    const clientIndex =
+      byName.get("packages/decoupled-realtime-client/src/index.ts") || "";
+
+    // Server emitters: function names use title, wire events use decoupled eventNames
+    expect(serverEmitters).toContain("export async function emitBroadcastChatMessage(");
+    expect(serverEmitters).toContain('wsBroadcast("chat.message"');
+    expect(serverEmitters).toContain('return { emitted: true, event: "chat.message" };');
+    expect(serverEmitters).not.toContain('wsBroadcast("Broadcast Chat Message"');
+
+    expect(serverEmitters).toContain("export async function emitNotifyAll(");
+    expect(serverEmitters).toContain('wsBroadcast("order.created"');
+    expect(serverEmitters).toContain('wsBroadcast("audit.logged"');
+    expect(serverEmitters).not.toContain('wsBroadcast("Notify All"');
+
+    // Client package: promoted to socket.io because of action: "io", init connection uses getClient -> io(), never emits "init connection"
+    expect(clientIndex).toContain('import { io, Socket } from "socket.io-client";');
+    expect(clientIndex).toContain("export async function emitInitConnection(");
+    expect(clientIndex).toContain("): Promise<Socket> {");
+    expect(clientIndex).not.toContain('event: "init connection"');
+    expect(clientIndex).not.toContain('client.emit("init connection"');
+    expect(clientIndex).not.toContain("ws.send(");
+
+    // Client emitters use title for function name and decoupled eventNames for wire event
+    expect(clientIndex).toContain("export async function emitSendChatMessage(");
+    expect(clientIndex).toContain('client.emit("chat.send", payload);');
+    expect(clientIndex).toContain('return { emitted: true, event: "chat.send" };');
+    expect(clientIndex).not.toContain('client.emit("Send Chat Message"');
+  });
+
+  it("handles raw ws lifecycle actions and decoupled eventNames without sending title as event", () => {
+    const rawWsNode: BackendNode = {
+      id: "ws-raw-decoupled",
+      type: "websocket",
+      position: { x: 400, y: 100 },
+      fractionalIndex: "a9",
+      data: {
+        label: "RawDecoupled",
+        engine: "ws",
+        attachMode: "standalone",
+        port: "8088",
+        clientEmitters: [
+          {
+            id: "cem-open",
+            name: "init raw connection",
+            action: "connect",
+          },
+          {
+            id: "cem-close",
+            name: "close raw connection",
+            action: "disconnect",
+          },
+          {
+            id: "cem-msg",
+            name: "Send Ping",
+            eventNames: ["ping.event"],
+            action: "emit",
+          },
+        ],
+      },
+    };
+
+    const result = compileMonorepo([rawWsNode], [], [], []);
+    const byName = new Map(result.files.map((f) => [f.filename, f.content]));
+    const browserTs = byName.get("packages/raw-decoupled-client/src/browser.ts") || "";
+
+    expect(browserTs).toContain("export async function emitInitRawConnection(");
+    expect(browserTs).toContain("return await ensureConnected(options?.url ?? undefined);");
+    expect(browserTs).toContain("export async function emitCloseRawConnection()");
+    expect(browserTs).toContain("disconnectAllClients();");
+    expect(browserTs).not.toContain('"init raw connection"');
+    expect(browserTs).not.toContain('"close raw connection"');
+
+    expect(browserTs).toContain("export async function emitSendPing(");
+    expect(browserTs).toContain('ws.send(JSON.stringify({ event: "ping.event", room, data: payload }));');
+    expect(browserTs).not.toContain('"Send Ping"');
+  });
 });

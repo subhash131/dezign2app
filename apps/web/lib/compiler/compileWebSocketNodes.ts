@@ -7,6 +7,14 @@ import {
 } from "@workspace/canvas/types";
 import { generateLibFiles } from "./generators/configGenerator";
 import { toFolderName } from "./utils";
+import {
+  resolveEmitterAction,
+  resolveEmitterEventNames,
+  resolveWebSocketEngine,
+  WS_LIFECYCLE_ONLY_ACTIONS,
+} from "./webSocketResolution";
+
+export { resolveEmitterEventNames, resolveWebSocketEngine };
 
 export interface WebSocketPackageMeta {
   nodeId: string;
@@ -368,7 +376,7 @@ function resolveDefaultWsUrl(wsNode: BackendNode, allNodes: BackendNode[]): stri
     hostService?.data?.port ||
     (wsNode.data?.attachMode === "standalone" ? wsNode.data?.port : undefined) ||
     "3001";
-  const engine = wsNode.data?.engine === "socket.io" ? "socket.io" : "ws";
+  const engine = resolveWebSocketEngine(wsNode);
   const wsPath =
     wsNode.data?.serverConfig?.path ||
     (engine === "socket.io" ? "/socket.io" : "/ws");
@@ -496,10 +504,17 @@ function generateServerPackageFiles(
   const serverEmitters: WebSocketEmitterItem[] = wsNode.data?.emitters || [];
   const emitterBlocks: string[] = [];
   const usedFnNames = new Set<string>();
+  let needsWsEmitWithAck = false;
 
   for (const em of serverEmitters) {
-    const eventName = (em.name || "message").trim();
-    const baseFn = getWebSocketEmitterFunctionName(eventName, "server");
+    const action = resolveEmitterAction(em);
+    const eventNames = resolveEmitterEventNames(em);
+    const primaryEventName = eventNames[0] || "message";
+    const emitterTitle = (em.name || "").trim();
+    const baseFn = getWebSocketEmitterFunctionName(
+      emitterTitle || primaryEventName,
+      "server",
+    );
     let fnName = baseFn;
     let idx = 2;
     while (usedFnNames.has(fnName)) {
@@ -516,7 +531,10 @@ function generateServerPackageFiles(
       .map((r) => r.trim())
       .filter((r) => r.length > 0);
     const ns =
-      em.namespace || wsNode.data?.serverConfig?.namespaces?.[0] || "/";
+      em.namespace ||
+      em.socketIo?.namespace ||
+      wsNode.data?.serverConfig?.namespaces?.[0] ||
+      "/";
 
     const roomItemExprs = configuredRoomsRaw.map((r) => {
       if (r === "input") {
@@ -544,9 +562,86 @@ function generateServerPackageFiles(
     const optionRoomsLine = `  const optionRooms: string[] = Array.isArray(options?.room) ? options.room.map(String).filter((r) => r.length > 0) : options?.room ? [String(options.room)] : [];`;
     const targetRoomsLine = `  const targetRooms = optionRooms.length > 0 ? optionRooms : configuredRooms;`;
 
-    const broadcastCall = isSocketIo
-      ? `${configuredRoomsLine}\n${optionRoomsLine}\n${targetRoomsLine}\n  wsBroadcast(${JSON.stringify(eventName)}, payload as Record<string, JsonValue | undefined>, targetRooms[0], { namespace: options?.namespace ?? ${JSON.stringify(ns)}, ...(targetRooms.length > 0 ? { rooms: targetRooms } : {}) });`
-      : `${configuredRoomsLine}\n${optionRoomsLine}\n${targetRoomsLine}\n  wsBroadcast(${JSON.stringify(eventName)}, payload as Record<string, JsonValue | undefined>, targetRooms[0]);`;
+    const exceptRooms = (
+      em.exceptRooms && em.exceptRooms.length > 0
+        ? em.exceptRooms
+        : em.deliveryOptions?.exceptRooms || em.socketIo?.exceptRooms || []
+    )
+      .map((r) => r.trim())
+      .filter((r) => r.length > 0);
+    const localOnly = em.deliveryOptions?.localOnly ?? em.socketIo?.localOnly;
+    const volatile = em.deliveryOptions?.volatile ?? em.socketIo?.volatile;
+    const compress = em.deliveryOptions?.compress ?? em.socketIo?.compress;
+    const timeoutMs = em.deliveryOptions?.timeoutMs ?? em.socketIo?.timeoutMs;
+
+    const extraOptsParts: string[] = [
+      `namespace: options?.namespace ?? ${JSON.stringify(ns)}`,
+      `...(targetRooms.length > 0 ? { rooms: targetRooms } : {})`,
+    ];
+    if (action === "send" || action === "socketsJoin" || action === "socketsLeave" || action === "disconnectSockets") {
+      extraOptsParts.push(`action: ${JSON.stringify(action)}`);
+    }
+    if (exceptRooms.length > 0) {
+      extraOptsParts.push(`exceptRooms: ${JSON.stringify(exceptRooms)}`);
+    }
+    if (localOnly) extraOptsParts.push(`localOnly: true`);
+    if (volatile) extraOptsParts.push(`volatile: true`);
+    if (compress === false) extraOptsParts.push(`compress: false`);
+    if (timeoutMs !== undefined && timeoutMs !== "") {
+      extraOptsParts.push(`timeoutMs: ${JSON.stringify(timeoutMs)}`);
+    }
+    const sioOptsExpr = `{ ${extraOptsParts.join(", ")} }`;
+
+    if (isSocketIo && action === "disconnectSockets") {
+      emitterBlocks.push(`${iface}
+
+export async function ${fnName}(
+  _payload: ${payloadTypeName} = {} as ${payloadTypeName},
+  options?: { room?: string | string[]; namespace?: string },
+): Promise<{ disconnected: true }> {
+${configuredRoomsLine}
+${optionRoomsLine}
+${targetRoomsLine}
+  wsBroadcast("disconnectSockets", {}, targetRooms[0], ${sioOptsExpr});
+  return { disconnected: true };
+}`);
+      continue;
+    }
+
+    if (isSocketIo && action === "emitWithAck") {
+      needsWsEmitWithAck = true;
+      const ackCalls = eventNames
+        .map(
+          (ev) =>
+            `  await wsEmitWithAck(${JSON.stringify(ev)}, payload as Record<string, JsonValue | undefined>, targetRooms[0], ${sioOptsExpr})`,
+        );
+      const returnAckExpr =
+        eventNames.length === 1
+          ? `  return await wsEmitWithAck(${JSON.stringify(primaryEventName)}, payload as Record<string, JsonValue | undefined>, targetRooms[0], ${sioOptsExpr});`
+          : `${ackCalls.slice(0, -1).map((c) => `${c};`).join("\n")}\n  return ${ackCalls[ackCalls.length - 1]!.trim()};`;
+
+      emitterBlocks.push(`${iface}
+
+export async function ${fnName}(
+  payload: ${payloadTypeName} = {} as ${payloadTypeName},
+  options?: { room?: string | string[]; namespace?: string },
+): Promise<unknown> {
+${configuredRoomsLine}
+${optionRoomsLine}
+${targetRoomsLine}
+${returnAckExpr}
+}`);
+      continue;
+    }
+
+    const eventsToEmit = eventNames.length > 0 ? eventNames : [primaryEventName];
+    const broadcastCalls = eventsToEmit
+      .map((ev) =>
+        isSocketIo
+          ? `  wsBroadcast(${JSON.stringify(ev)}, payload as Record<string, JsonValue | undefined>, targetRooms[0], ${sioOptsExpr});`
+          : `  wsBroadcast(${JSON.stringify(ev)}, payload as Record<string, JsonValue | undefined>, targetRooms[0]);`,
+      )
+      .join("\n");
 
     emitterBlocks.push(`${iface}
 
@@ -554,15 +649,22 @@ export async function ${fnName}(
   payload: ${payloadTypeName} = {} as ${payloadTypeName},
   options?: { room?: string | string[]; namespace?: string },
 ): Promise<{ emitted: true; event: string }> {
-${broadcastCall}
-  return { emitted: true, event: ${JSON.stringify(eventName)} };
+${configuredRoomsLine}
+${optionRoomsLine}
+${targetRoomsLine}
+${broadcastCalls}
+  return { emitted: true, event: ${JSON.stringify(primaryEventName)} };
 }`);
   }
+
+  const serverWebsocketImports = needsWsEmitWithAck
+    ? "wsBroadcast, wsEmitWithAck"
+    : "wsBroadcast";
 
   files.push({
     filename: `${meta.serverFolder}/src/emitters.ts`,
     language: "typescript",
-    content: `import { wsBroadcast } from "./websocket";
+    content: `import { ${serverWebsocketImports} } from "./websocket";
 import type { JsonValue } from "./realtimeTypes";
 
 ${emitterBlocks.join("\n\n")}
@@ -680,51 +782,69 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
 
   const emitterFns: Array<{
     fnName: string;
-    eventName: string;
+    eventNames: string[];
+    primaryEventName: string;
     payloadType: string;
-    action?: string;
+    usesPayload: boolean;
+    action: string;
     clientUrlOverride?: string;
     namespace?: string;
     defaultRoom?: string;
+    volatile?: boolean;
+    compress?: boolean;
+    timeoutMs?: number;
   }> = [];
   const seenFnNames = new Set<string>();
 
-  for (const em of clientEmitters) {
-    const eventName = (em.name || "message").trim();
-    let fnName = getWebSocketEmitterFunctionName(eventName, "client");
+  const registerEmitterFn = (
+    em: WebSocketEmitterItem,
+    kind: "client" | "server",
+  ) => {
+    const action = resolveEmitterAction(em);
+    const eventNames = resolveEmitterEventNames(em);
+    const primaryEventName = eventNames[0] || "message";
+    const title = (em.name || "").trim();
+    let fnName = getWebSocketEmitterFunctionName(
+      title || (WS_LIFECYCLE_ONLY_ACTIONS.has(action) ? action : primaryEventName),
+      kind,
+    );
     let idx = 2;
     while (seenFnNames.has(fnName)) fnName = `${fnName}${idx++}`;
     seenFnNames.add(fnName);
+
     const payloadType = `${toPascal(fnName)}Payload`;
     registerType(payloadType, em.payloadSchema?.fields);
+
+    const rawTimeout = em.deliveryOptions?.timeoutMs ?? em.socketIo?.timeoutMs;
+    const timeoutMs =
+      typeof rawTimeout === "number"
+        ? rawTimeout
+        : typeof rawTimeout === "string" && Number.isFinite(Number(rawTimeout))
+          ? Number(rawTimeout)
+          : undefined;
+
     emitterFns.push({
       fnName,
-      eventName,
+      eventNames,
+      primaryEventName,
       payloadType,
-      action: em.action || em.socketIo?.action,
+      usesPayload: !WS_LIFECYCLE_ONLY_ACTIONS.has(action),
+      action,
       clientUrlOverride: em.socketIo?.client?.urlOverride?.trim() || undefined,
-      namespace: em.namespace,
-      defaultRoom: em.rooms?.[0],
+      namespace: em.namespace || em.socketIo?.namespace,
+      defaultRoom: em.rooms?.[0] || em.socketIo?.rooms?.[0],
+      volatile: em.deliveryOptions?.volatile ?? em.socketIo?.volatile,
+      compress: em.deliveryOptions?.compress ?? em.socketIo?.compress,
+      timeoutMs,
     });
+  };
+
+  for (const em of clientEmitters) {
+    registerEmitterFn(em, "client");
   }
 
   for (const em of serverEmitters) {
-    const eventName = (em.name || "message").trim();
-    let fnName = getWebSocketEmitterFunctionName(eventName, "server");
-    let idx = 2;
-    while (seenFnNames.has(fnName)) fnName = `${fnName}${idx++}`;
-    seenFnNames.add(fnName);
-    const payloadType = `${toPascal(fnName)}Payload`;
-    registerType(payloadType, em.payloadSchema?.fields);
-    emitterFns.push({
-      fnName,
-      eventName,
-      payloadType,
-      action: em.action || em.socketIo?.action,
-      clientUrlOverride: em.socketIo?.client?.urlOverride?.trim() || undefined,
-      namespace: em.namespace,
-      defaultRoom: em.rooms?.[0],
-    });
+    registerEmitterFn(em, "server");
   }
 
   for (const ls of [...clientListeners, ...serverListeners]) {
@@ -740,12 +860,15 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
   });
 
   const urlResolverExpr = `process.env.${meta.publicEnvVarName} || process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)}`;
+  const importedPayloadTypes = emitterFns
+    .filter((e) => e.usesPayload)
+    .map((e) => e.payloadType);
 
   if (isSocketIo) {
     const emitterBlocks = emitterFns
-      .map((ef) =>
-        ef.action === "io" || ef.action === "manager" || ef.action === "managerSocket"
-          ? `export async function ${ef.fnName}(
+      .map((ef) => {
+        if (ef.action === "io" || ef.action === "manager" || ef.action === "managerSocket") {
+          return `export async function ${ef.fnName}(
   options?: {
     namespace?: string;
     url?: string;
@@ -765,9 +888,10 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
     client.on("connect_error", options.onError);
   }
   return client;
-}`
-          : ef.action === "connect" || ef.action === "open" || ef.action === "managerOpen"
-            ? `export async function ${ef.fnName}(
+}`;
+        }
+        if (ef.action === "connect" || ef.action === "open" || ef.action === "managerOpen") {
+          return `export async function ${ef.fnName}(
   options?: { namespace?: string; url?: string },
 ): Promise<Socket> {
   const client = getClient(
@@ -776,8 +900,55 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
   );
   if (!client.connected) client.connect();
   return client;
-}`
-          : `export async function ${ef.fnName}(
+}`;
+        }
+        if (ef.action === "disconnect" || ef.action === "close" || ef.action === "disconnectSockets") {
+          return `export async function ${ef.fnName}(
+  options?: { namespace?: string; url?: string },
+): Promise<{ disconnected: true }> {
+  const client = getClient(
+    options?.namespace ?? ${ef.namespace ? JSON.stringify(ef.namespace) : "undefined"},
+    options?.url ?? ${ef.clientUrlOverride ? JSON.stringify(ef.clientUrlOverride) : "undefined"},
+  );
+  client.disconnect();
+  return { disconnected: true };
+}`;
+        }
+
+        const chainPrefix = ef.volatile
+          ? "client.volatile"
+          : typeof ef.timeoutMs === "number" && ef.timeoutMs > 0
+            ? `client.timeout(${ef.timeoutMs})`
+            : ef.compress === false
+              ? "client.compress(false)"
+              : "client";
+        const eventsToEmit = ef.eventNames.length > 0 ? ef.eventNames : [ef.primaryEventName];
+
+        if (ef.action === "emitWithAck") {
+          const ackCalls = eventsToEmit.map(
+            (ev) => `  await ${chainPrefix}.emitWithAck(${JSON.stringify(ev)}, payload)`,
+          );
+          const ackReturn =
+            ackCalls.length === 1
+              ? `  return ${ackCalls[0]!.trim()};`
+              : `${ackCalls.slice(0, -1).map((c) => `${c};`).join("\n")}\n  return ${ackCalls[ackCalls.length - 1]!.trim()};`;
+          return `export async function ${ef.fnName}(
+  payload: ${ef.payloadType} = {} as ${ef.payloadType},
+  options?: { room?: string; namespace?: string; url?: string },
+): Promise<unknown> {
+  const client = getClient(options?.namespace ?? ${ef.namespace ? JSON.stringify(ef.namespace) : "undefined"}, options?.url);
+  if (!client.connected) client.connect();
+  const room = options?.room ?? ${ef.defaultRoom ? JSON.stringify(ef.defaultRoom) : "undefined"};
+  if (room) client.emit("join", room);
+${ackReturn}
+}`;
+        }
+
+        const emitLines = eventsToEmit
+          .map((ev) => `  ${chainPrefix}.emit(${JSON.stringify(ev)}, payload);`)
+          .join("\n");
+
+        return `export async function ${ef.fnName}(
   payload: ${ef.payloadType} = {} as ${ef.payloadType},
   options?: { room?: string; namespace?: string; url?: string },
 ): Promise<{ emitted: true; event: string }> {
@@ -785,10 +956,10 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
   if (!client.connected) client.connect();
   const room = options?.room ?? ${ef.defaultRoom ? JSON.stringify(ef.defaultRoom) : "undefined"};
   if (room) client.emit("join", room);
-  client.emit(${JSON.stringify(ef.eventName)}, payload);
-  return { emitted: true, event: ${JSON.stringify(ef.eventName)} };
-}`,
-      )
+${emitLines}
+  return { emitted: true, event: ${JSON.stringify(ef.primaryEventName)} };
+}`;
+      })
       .join("\n\n");
 
     files.push({
@@ -796,7 +967,7 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
       language: "typescript",
       content: `import { io, Socket } from "socket.io-client";
 export * from "./types";
-import type { ${emitterFns.map((e) => e.payloadType).join(", ") || "JsonValue"} } from "./types";
+import type { ${importedPayloadTypes.join(", ") || "JsonValue"} } from "./types";
 
 const DEFAULT_URL = ${urlResolverExpr};
 const clients = new Map<string, Socket>();
@@ -863,17 +1034,48 @@ ${emitterBlocks}
         ? `import WebSocket from "ws";`
         : ``;
       const emitterBlocks = emitterFns
-        .map(
-          (ef) => `export async function ${ef.fnName}(
+        .map((ef) => {
+          if (
+            ef.action === "io" ||
+            ef.action === "manager" ||
+            ef.action === "managerSocket" ||
+            ef.action === "connect" ||
+            ef.action === "open" ||
+            ef.action === "managerOpen"
+          ) {
+            return `export async function ${ef.fnName}(
+  options?: { url?: string },
+): Promise<WebSocket> {
+  return await ensureConnected(options?.url ?? ${ef.clientUrlOverride ? JSON.stringify(ef.clientUrlOverride) : "undefined"});
+}`;
+          }
+          if (
+            ef.action === "disconnect" ||
+            ef.action === "close" ||
+            ef.action === "disconnectSockets"
+          ) {
+            return `export async function ${ef.fnName}(): Promise<{ disconnected: true }> {
+  disconnectAllClients();
+  return { disconnected: true };
+}`;
+          }
+          const eventsToEmit = ef.eventNames.length > 0 ? ef.eventNames : [ef.primaryEventName];
+          const sendLines = eventsToEmit
+            .map(
+              (ev) =>
+                `  ws.send(JSON.stringify({ event: ${JSON.stringify(ev)}, room, data: payload }));`,
+            )
+            .join("\n");
+          return `export async function ${ef.fnName}(
   payload: ${ef.payloadType} = {} as ${ef.payloadType},
   options?: { room?: string; url?: string },
 ): Promise<{ emitted: true; event: string }> {
   const ws = await ensureConnected(options?.url);
   const room = options?.room ?? ${ef.defaultRoom ? JSON.stringify(ef.defaultRoom) : "undefined"};
-  ws.send(JSON.stringify({ event: ${JSON.stringify(ef.eventName)}, room, data: payload }));
-  return { emitted: true, event: ${JSON.stringify(ef.eventName)} };
-}`,
-        )
+${sendLines}
+  return { emitted: true, event: ${JSON.stringify(ef.primaryEventName)} };
+}`;
+        })
         .join("\n\n");
 
       const ensureConnectedListenerBody = isNode
@@ -899,7 +1101,7 @@ ${emitterBlocks}
     ws.addEventListener("error", onErr, { once: true });`;
 
       return `${importLine ? importLine + "\n" : ""}export * from "./types";
-import type { ${emitterFns.map((e) => e.payloadType).join(", ") || "JsonValue"} } from "./types";
+import type { ${importedPayloadTypes.join(", ") || "JsonValue"} } from "./types";
 
 const DEFAULT_URL = ${urlResolverExpr};
 let socketInstance: WebSocket | null = null;
@@ -979,8 +1181,7 @@ export function compileWebSocketNodes(
     }
     usedSlugs.add(slug);
 
-    const engine: "socket.io" | "ws" =
-      wsNode.data?.engine === "socket.io" ? "socket.io" : "ws";
+    const engine = resolveWebSocketEngine(wsNode);
     const attachMode: "attach" | "standalone" =
       wsNode.data?.attachMode === "standalone" ? "standalone" : "attach";
     const mountPath =

@@ -13,6 +13,12 @@ import {
   resolveSocketIoClientInitConfig,
   type WebSocketPackageMeta,
 } from "../../../compileWebSocketNodes";
+import {
+  resolveEmitterAction,
+  resolveEmitterEventNames,
+  resolveWebSocketEngine,
+  WS_LIFECYCLE_ONLY_ACTIONS,
+} from "../../../webSocketResolution";
 
 function mapFieldTypeToTs(fieldType?: string): string {
   switch ((fieldType || "string").toLowerCase()) {
@@ -84,7 +90,7 @@ function resolveDefaultWsUrl(
     hostService?.data?.port ||
     (wsNode.data?.attachMode === "standalone" ? wsNode.data?.port : undefined) ||
     "3001";
-  const engine = wsNode.data?.engine === "socket.io" ? "socket.io" : "ws";
+  const engine = resolveWebSocketEngine(wsNode);
   const wsPath =
     wsNode.data?.serverConfig?.path ||
     (engine === "socket.io" ? "/socket.io" : "/ws");
@@ -174,7 +180,13 @@ export function generateWebAppWsEmittersFile(
         }
         const fnSet = reExportsByPkg.get(pkg.clientPackageName)!;
         for (const em of emitters) {
-          fnSet.add(getWebSocketEmitterFunctionName(em.name || "message", "client"));
+          const fallbackEvent = resolveEmitterEventNames(em)[0];
+          const action = resolveEmitterAction(em);
+          const fnTitle =
+            (em.name || "").trim() ||
+            (WS_LIFECYCLE_ONLY_ACTIONS.has(action) ? action : fallbackEvent) ||
+            "message";
+          fnSet.add(getWebSocketEmitterFunctionName(fnTitle, "client"));
         }
       }
     }
@@ -215,6 +227,7 @@ export function generateWebAppWsEmittersFile(
   interface CollectedClientEmitter {
     key: string;
     fnName: string;
+    eventNames: string[];
     eventName: string;
     label: string;
     mode: string;
@@ -236,8 +249,11 @@ export function generateWebAppWsEmittersFile(
     emitter: Partial<WebSocketEmitterItem> | undefined,
     stepOverride?: FrontendActionStepDraft,
   ) => {
+    const resolvedEvents = emitter ? resolveEmitterEventNames(emitter) : [];
+    const mode = emitter ? resolveEmitterAction(emitter) : "emit";
     const rawName =
-      emitter?.name ||
+      (emitter?.name || "").trim() ||
+      (WS_LIFECYCLE_ONLY_ACTIONS.has(mode) ? mode : resolvedEvents[0]) ||
       stepOverride?.websocketEmitterName ||
       stepOverride?.name ||
       "message";
@@ -290,9 +306,10 @@ export function generateWebAppWsEmittersFile(
     collected.set(key, {
       key,
       fnName,
-      eventName: emitter?.eventNames?.[0] || rawName,
+      eventNames: resolvedEvents.length > 0 ? resolvedEvents : [rawName],
+      eventName: resolvedEvents[0] || rawName,
       label: rawName,
-      mode: emitter?.action || emitter?.socketIo?.action || "emit",
+      mode,
       namespace: emitter?.namespace || emitter?.socketIo?.namespace,
       defaultRoom: emitter?.rooms?.[0] || emitter?.socketIo?.rooms?.[0],
       volatile: emitter?.deliveryOptions?.volatile,
@@ -331,7 +348,7 @@ export function generateWebAppWsEmittersFile(
   entries.forEach((e) => usedWsNodes.set(e.wsNode.id, e.wsNode));
 
   const usesSocketIo = Array.from(usedWsNodes.values()).some(
-    (n) => n.data?.engine === "socket.io",
+    (n) => resolveWebSocketEngine(n) === "socket.io",
   );
 
   const clientHelpers: string[] = [];
@@ -341,7 +358,7 @@ export function generateWebAppWsEmittersFile(
     const varSuffix = toPascal(wsNode.data?.label || nodeId.slice(-4));
     const defaultUrl = resolveDefaultWsUrl(wsNode, allNodes);
     const envVar = `${sanitizeEnvPrefix(wsNode.data?.label || "WS_SERVER")}_URL`;
-    const isSocketIo = wsNode.data?.engine === "socket.io";
+    const isSocketIo = resolveWebSocketEngine(wsNode) === "socket.io";
 
     if (isSocketIo) {
       const cacheName = `socketIoClients_${varSuffix}`;
@@ -436,7 +453,7 @@ async function ${getterName}(): Promise<WebSocket> {
         : `input: ${inputTypeName} = {}`;
 
     const getterName = getterMap.get(entry.wsNode.id) || "getClient";
-    const isSocketIo = entry.wsNode.data?.engine === "socket.io";
+    const isSocketIo = resolveWebSocketEngine(entry.wsNode) === "socket.io";
 
     let bodyLines: string[];
     if (isSocketIo) {
@@ -483,11 +500,21 @@ async function ${getterName}(): Promise<WebSocket> {
         ];
       }
     } else {
-      bodyLines = [
-        `  const ws = await ${getterName}();`,
-        `  ws.send(JSON.stringify({ event: ${JSON.stringify(entry.eventName)}, data: input }));`,
-        `  return { emitted: true, event: ${JSON.stringify(entry.eventName)} };`,
-      ];
+      if (WS_LIFECYCLE_ONLY_ACTIONS.has(entry.mode)) {
+        bodyLines = [
+          `  await ${getterName}();`,
+          `  return { emitted: true, event: ${JSON.stringify(entry.mode)} };`,
+        ];
+      } else {
+        bodyLines = [
+          `  const ws = await ${getterName}();`,
+          ...entry.eventNames.map(
+            (ev) =>
+              `  ws.send(JSON.stringify({ event: ${JSON.stringify(ev)}, data: input }));`,
+          ),
+          `  return { emitted: true, event: ${JSON.stringify(entry.eventName)} };`,
+        ];
+      }
     }
 
     return `${typeDecl}/**

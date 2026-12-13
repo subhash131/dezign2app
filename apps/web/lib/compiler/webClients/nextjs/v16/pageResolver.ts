@@ -13,6 +13,7 @@ import {
 import { PageInfo, LinkedRealtimeConnectionInfo } from "./types";
 import { labelToSlug, slugToComponentName } from "./slugUtils";
 import { getServicePort } from "./endpointResolver";
+import { resolveWebSocketEngine } from "../../../webSocketResolution";
 
 /**
  * Resolves WebClient nodes and WebApp zone configurations into PageInfo metadata
@@ -563,9 +564,7 @@ export function resolvePagesInfo(
 
       const wsEngine: "socket.io" | "ws" | undefined =
         protocol === "WEBSOCKET"
-          ? linkedWsNode?.data?.engine === "socket.io"
-            ? "socket.io"
-            : "ws"
+          ? resolveWebSocketEngine(linkedWsNode)
           : undefined;
       const wsPath =
         linkedWsNode?.data?.serverConfig?.path ||

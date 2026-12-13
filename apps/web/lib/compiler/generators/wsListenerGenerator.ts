@@ -1,5 +1,6 @@
 import { BackendEdge, BackendNode, CompiledFile, ServiceWebSocketListener } from "@workspace/canvas/types";
 import type { WebSocketPackageMeta } from "../compileWebSocketNodes";
+import { resolveWebSocketEngine } from "../webSocketResolution";
 
 function toCamel(str: string): string {
   return str
@@ -38,8 +39,7 @@ function resolveListenerSourceInfo(
     ? allNodes.find((n) => n.id === hostServiceId && n.type === "service")
     : undefined;
 
-  const engine: "socket.io" | "ws" =
-    wsNode?.data?.engine === "socket.io" ? "socket.io" : "ws";
+  const engine: "socket.io" | "ws" = resolveWebSocketEngine(wsNode);
   const path =
     wsNode?.data?.serverConfig?.path ||
     (engine === "socket.io" ? "/socket.io" : "/ws");

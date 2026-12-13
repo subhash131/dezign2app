@@ -7,7 +7,12 @@ import {
   PipelineStep,
   WebSocketEmitterItem,
 } from "@workspace/canvas/types";
-import type { WebSocketPackageMeta } from "../../compileWebSocketNodes";
+import type { WebSocketPackageMeta } from "../compileWebSocketNodes";
+import {
+  resolveEmitterAction,
+  resolveEmitterEventNames,
+  resolveWebSocketEngine,
+} from "../webSocketResolution";
 
 function mapFieldTypeToTs(fieldType?: string): string {
   switch ((fieldType || "string").toLowerCase()) {
@@ -156,7 +161,7 @@ export function usesSocketIoClientForWsEmitters(
   const hostedId = resolveHostedWsNodeId(serviceNode, allNodes);
   return getServiceWsEmitSteps(serviceNode, endpoints, events).some((step) => {
     const { wsNode } = resolveEmitterTarget(step, wsNodes);
-    return Boolean(wsNode && wsNode.id !== hostedId && wsNode.data?.engine === "socket.io");
+    return Boolean(wsNode && wsNode.id !== hostedId && resolveWebSocketEngine(wsNode) === "socket.io");
   });
 }
 
@@ -170,7 +175,7 @@ export function usesRawWsClientForWsEmitters(
   const hostedId = resolveHostedWebSocketFallbackId(serviceNode, wsNodes, endpoints, events);
   return getServiceWsEmitSteps(serviceNode, endpoints, events).some((step) => {
     const { wsNode } = resolveEmitterTarget(step, wsNodes);
-    return Boolean(wsNode && wsNode.id !== hostedId && wsNode.data?.engine !== "socket.io");
+    return Boolean(wsNode && wsNode.id !== hostedId && resolveWebSocketEngine(wsNode) !== "socket.io");
   });
 }
 
@@ -226,7 +231,8 @@ export function generateWsEmittersFile(
       }
       const isHosted = wsNode?.id === hostedWsId;
       const pkgName = isHosted ? pkg.serverPackageName : pkg.clientPackageName;
-      const rawName = emitter?.name || step.name || "message";
+      const resolvedEvents = emitter ? resolveEmitterEventNames(emitter) : [];
+      const rawName = (emitter?.name || "").trim() || resolvedEvents[0] || step.name || "message";
       const fnName =
         step.functionRef?.name ||
         getWebSocketEmitterFunctionName(rawName, "server");
@@ -266,8 +272,9 @@ export function generateWsEmittersFile(
 
   for (const step of emitSteps) {
     const { wsNode, emitter } = resolveEmitterTarget(step, wsNodes);
+    const resolvedEvents = emitter ? resolveEmitterEventNames(emitter) : [];
     const rawName =
-      emitter?.name || step.name || "message";
+      (emitter?.name || "").trim() || resolvedEvents[0] || step.name || "message";
     const baseFnName =
       step.functionRef?.name ||
       getWebSocketEmitterFunctionName(rawName, "server");
@@ -308,9 +315,9 @@ export function generateWsEmittersFile(
 
     collected.set(key, {
       fnName,
-      eventName: emitter?.eventNames?.[0] || rawName,
+      eventName: resolvedEvents[0] || rawName,
       label: rawName,
-      mode: emitter?.action || emitter?.socketIo?.action || "emit",
+      mode: emitter ? resolveEmitterAction(emitter) : "emit",
       namespace: emitter?.namespace || emitter?.socketIo?.namespace,
       defaultRoom: emitter?.rooms?.[0] || emitter?.socketIo?.rooms?.[0],
       targetType:
@@ -330,17 +337,17 @@ export function generateWsEmittersFile(
 
   const entries = Array.from(collected.values());
   const hasHostedSocketIo = entries.some(
-    (e) => e.isHosted && (!e.wsNode || e.wsNode.data?.engine === "socket.io"),
+    (e) => e.isHosted && (!e.wsNode || resolveWebSocketEngine(e.wsNode) === "socket.io"),
   );
   const hasHostedRawWs = entries.some(
-    (e) => e.isHosted && e.wsNode && e.wsNode.data?.engine !== "socket.io",
+    (e) => e.isHosted && e.wsNode && resolveWebSocketEngine(e.wsNode) !== "socket.io",
   );
   const remoteSocketIoNodes = new Map<string, BackendNode>();
   const remoteRawWsNodes = new Map<string, BackendNode>();
 
   for (const e of entries) {
     if (!e.isHosted && e.wsNode) {
-      if (e.wsNode.data?.engine === "socket.io") {
+      if (resolveWebSocketEngine(e.wsNode) === "socket.io") {
         remoteSocketIoNodes.set(e.wsNode.id, e.wsNode);
       } else {
         remoteRawWsNodes.set(e.wsNode.id, e.wsNode);
@@ -457,7 +464,7 @@ async function ${getterName}(): Promise<WebSocket> {
 
     if (entry.isHosted) {
       const isSocketIo =
-        !entry.wsNode || entry.wsNode.data?.engine === "socket.io";
+        !entry.wsNode || resolveWebSocketEngine(entry.wsNode) === "socket.io";
       if (isSocketIo && entry.mode === "emitWithAck") {
         bodyLines = [
           `  const targetRoom = ${roomLookup};`,
@@ -492,7 +499,7 @@ async function ${getterName}(): Promise<WebSocket> {
           `  return { emitted: true, event: ${JSON.stringify(entry.eventName)} };`,
         ];
       }
-    } else if (entry.wsNode?.data?.engine === "socket.io") {
+    } else if (entry.wsNode && resolveWebSocketEngine(entry.wsNode) === "socket.io") {
       const getter = remoteClientGetter.get(entry.wsNode.id) || "getClient";
       if (entry.mode === "emitWithAck") {
         bodyLines = [
