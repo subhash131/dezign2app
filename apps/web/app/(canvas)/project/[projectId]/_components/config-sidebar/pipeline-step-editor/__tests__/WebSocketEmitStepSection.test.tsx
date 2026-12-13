@@ -47,6 +47,7 @@ describe("WebSocketEmitStepSection", () => {
     id: "ws-1",
     type: "websocket",
     position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
     data: {
       label: "WebSocket",
       engine: "socket.io",

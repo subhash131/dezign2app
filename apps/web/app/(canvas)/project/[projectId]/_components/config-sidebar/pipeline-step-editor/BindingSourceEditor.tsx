@@ -114,6 +114,8 @@ export const BindingSourceEditor = ({
         onChange({ ...binding, source: { kind: "req_headers", field: "" } });
       } else if (selectedId === "event_headers") {
         onChange({ ...binding, source: { kind: "event_headers", field: "" } });
+      } else if (selectedId === "ws_event_meta") {
+        onChange({ ...binding, source: { kind: "ws_event_meta", field: "" } });
       } else if (selectedId === "auth") {
         onChange({ ...binding, source: { kind: "auth", field: "" } });
       }
@@ -140,6 +142,8 @@ export const BindingSourceEditor = ({
           ? "headers"
           : src.kind === "event_headers"
           ? "headers"
+          : src.kind === "ws_event_meta"
+          ? "eventMeta"
           : src.kind === "auth"
           ? "auth"
           : src.kind === "env"

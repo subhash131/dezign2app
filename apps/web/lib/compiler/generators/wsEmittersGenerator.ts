@@ -7,7 +7,7 @@ import {
   PipelineStep,
   WebSocketEmitterItem,
 } from "@workspace/canvas/types";
-import type { WebSocketPackageMeta } from "../../compileWebSocketNodes";
+import type { WebSocketPackageMeta } from "../compileWebSocketNodes";
 
 function mapFieldTypeToTs(fieldType?: string): string {
   switch ((fieldType || "string").toLowerCase()) {

@@ -270,6 +270,9 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
         (n.data?.events || []).forEach((act: { id?: string }) => {
           if (act?.id) keys.add(`${n.id}::${act.id}`);
         });
+        (n.data?.websocketListeners || []).forEach((wl: { id?: string }) => {
+          if (wl?.id) keys.add(`${n.id}::${wl.id}`);
+        });
       }
     });
     return keys;
@@ -282,6 +285,10 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
         const conns = Array.isArray(n.data?.realtimeConnections) ? n.data.realtimeConnections : [];
         conns.forEach((c: { id?: string }) => {
           if (c?.id) keys.add(`${n.id}::${c.id}`);
+        });
+        const wsListeners = Array.isArray(n.data?.websocketListeners) ? n.data.websocketListeners : [];
+        wsListeners.forEach((wl: { id?: string }) => {
+          if (wl?.id) keys.add(`${n.id}::${wl.id}`);
         });
       }
     });

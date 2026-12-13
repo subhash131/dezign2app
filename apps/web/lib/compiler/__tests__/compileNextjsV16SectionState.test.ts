@@ -1718,6 +1718,141 @@ describe("compileNextjsV16SectionState", () => {
     expect(secFile!.content).toContain("Log In");
     expect(secFile!.content).toContain("Join");
   });
+
+  it("generates Output Log drawer and dezign:layout-log debug dispatch for websocket_emit actions without HTTP endpoints", () => {
+    const wsNode: BackendNode = {
+      id: "node-ws-chat",
+      type: "websocket",
+      position: { x: 400, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "ChatGateway",
+        engine: "socket.io",
+        attachMode: "standalone",
+        port: "8090",
+        clientEmitters: [
+          {
+            id: "em-send",
+            name: "sendMessage",
+            action: "emit",
+            eventNames: ["chat:send"],
+            payloadSchema: {
+              fields: [{ id: "f1", name: "text", type: "string", required: true }],
+            },
+          },
+        ],
+      },
+    };
+
+    const webPageNode: BackendNode = {
+      id: "node-page-ws-emit",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/chat-ws",
+        appSlug: "ws-app",
+        sections: [
+          {
+            id: "sec-chat",
+            name: "Chat Actions",
+            actions: [
+              {
+                id: "act-ws-send",
+                name: "Send Message",
+                event: "click",
+                actionSteps: [
+                  {
+                    id: "step-ws-1",
+                    order: 0,
+                    type: "websocket_emit",
+                    name: "sendMessage",
+                    websocketNodeId: "node-ws-chat",
+                    websocketEmitterId: "em-send",
+                    websocketEmitterName: "sendMessage",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileNextjsV16WebClient(
+      [webPageNode],
+      [],
+      [],
+      [webPageNode, wsNode],
+      [],
+    );
+
+    const pageFile = result.files.find((f) => f.filename.endsWith("page.tsx"));
+    expect(pageFile).toBeDefined();
+    expect(pageFile!.content).toContain("const showDebugLogs =");
+    expect(pageFile!.content).toContain('window.addEventListener("dezign:layout-log"');
+    expect(pageFile!.content).toContain("Output Log");
+
+    const wsEmittersFile = result.files.find((f) => f.filename === "lib/ws-emitters.ts");
+    expect(wsEmittersFile).toBeDefined();
+    expect(wsEmittersFile!.content).toContain("dispatchWsDebugLog");
+    expect(wsEmittersFile!.content).toContain("NEXT_PUBLIC_ENABLE_DEBUG_LOGS");
+    expect(wsEmittersFile!.content).toContain('new CustomEvent("dezign:layout-log"');
+  });
+
+  it("logs WebSocket lifecycle and incoming messages to Output Log and dezign:layout-log", () => {
+    const sioNode: BackendNode = {
+      id: "node-ws-sio",
+      type: "websocket",
+      position: { x: 400, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "FeedGateway",
+        engine: "socket.io",
+        attachMode: "standalone",
+        port: "8090",
+      },
+    };
+
+    const webPageNode: BackendNode = {
+      id: "node-page-ws-listen",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/live-feed",
+        appSlug: "ws-listen-app",
+        realtimeConnections: [
+          {
+            id: "rt-ws-1",
+            protocol: "WEBSOCKET",
+            websocketNodeId: "node-ws-sio",
+            streamUrl: "http://localhost:8090",
+            eventName: "feed:update",
+          },
+          {
+            id: "rt-ws-2",
+            protocol: "WEBSOCKET",
+            streamUrl: "ws://localhost:8091/ws",
+            eventName: "message",
+          },
+        ],
+      },
+    };
+
+    const result = compileNextjsV16WebClient([webPageNode], [], [], [webPageNode, sioNode], []);
+    const pageFile = result.files.find((f) => f.filename.endsWith("page.tsx"));
+    expect(pageFile).toBeDefined();
+    const pageCode = pageFile!.content;
+
+    expect(pageCode).toContain('eventName: "connect"');
+    expect(pageCode).toContain('eventName: "connect_error"');
+    expect(pageCode).toContain('eventName: "disconnect"');
+    expect(pageCode).toContain("socket.onAny(");
+    expect(pageCode).toContain('eventName: "open"');
+    expect(pageCode).toContain('eventName: "close"');
+    expect(pageCode).toContain('window.dispatchEvent(new CustomEvent("dezign:layout-log"');
+  });
 });
 
 

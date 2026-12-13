@@ -311,7 +311,7 @@ export const designWebAppAndPagesTool = tool(
       zones: input.zones?.map(toBuildWebAppZoneInput),
       pages: input.pages.map((p) => {
         const sanitized = sanitizeWebPageLabelAndRoute({
-          label: p.label,
+          label: p.label ?? "",
           route: p.route,
           userText,
         });
@@ -362,7 +362,10 @@ export const designWebAppAndPagesTool = tool(
 
     const createdPages: Array<{
       nodeId: string;
+      label?: string;
       route?: string;
+      pathParams?: (typeof bundle.pages)[number]["data"]["pathParams"];
+      queryParams?: (typeof bundle.pages)[number]["data"]["queryParams"];
       isLayout: boolean;
       zoneId: string;
       accessType: string;

@@ -24,6 +24,7 @@ import {
   ensureActionTransformerConnection,
   ensureActionStateStoreConnection,
   ensureActionWebSocketConnection,
+  ensureWebPageWebSocketEnabled,
   cleanupActionStepEdge,
   reorderActionStepEdges,
 } from "./actionStepCanvasSync";
@@ -262,8 +263,20 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
 
     if (type === "websocket_emit") {
       const wsNodes = allNodes.filter((n) => n.type === "websocket");
-      const firstWs = wsNodes[0];
+      const pageNode = webPageNodeId
+        ? allNodes.find((n) => n.id === webPageNodeId)
+        : undefined;
+      const linkedWsIds = new Set(
+        (pageNode?.data?.websocketListeners || [])
+          .map((l) => l.websocketNodeId)
+          .filter(Boolean),
+      );
+      const firstWs =
+        wsNodes.find((n) => linkedWsIds.has(n.id)) || wsNodes[0];
       if (firstWs) {
+        if (webPageNodeId) {
+          ensureWebPageWebSocketEnabled(webPageNodeId);
+        }
         const firstEmitter = firstWs.data?.clientEmitters?.[0];
         let edgeId: string | undefined;
         if (webPageNodeId && actionId) {

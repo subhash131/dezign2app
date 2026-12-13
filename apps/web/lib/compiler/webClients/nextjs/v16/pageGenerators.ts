@@ -116,16 +116,47 @@ export function generatePageCode(
     .filter(Boolean)
     .join("\n\n");
 
+  const hasActionStepType = (
+    steps: unknown[] | undefined,
+    targetType: string,
+  ): boolean => {
+    if (!Array.isArray(steps)) return false;
+    return steps.some((step) => {
+      if (!step || typeof step !== "object") return false;
+      const s = step as {
+        type?: string;
+        thenSteps?: unknown[];
+        elseSteps?: unknown[];
+        onSuccessSteps?: unknown[];
+        onErrorSteps?: unknown[];
+      };
+      return (
+        s.type === targetType ||
+        hasActionStepType(s.thenSteps, targetType) ||
+        hasActionStepType(s.elseSteps, targetType) ||
+        hasActionStepType(s.onSuccessSteps, targetType) ||
+        hasActionStepType(s.onErrorSteps, targetType)
+      );
+    });
+  };
+
   const allActions = sectionsMeta.flatMap((s) => s.actions || []);
   const hasApiActions = allActions.some(
     (a) => a.eventType !== "navigateToPage" && Boolean(a.url && a.url !== "#"),
+  );
+  const hasWsEmitActions = allActions.some(
+    (a) =>
+      a.eventType === "WebSocket" ||
+      a.method === "WS" ||
+      hasActionStepType(a.eventItem?.actionSteps, "websocket_emit"),
   );
   // Only generate streaming plumbing when at least one action uses SSE / WebSocket / WebRTC.
   // Plain REST actions do not need it.
   const STREAMING_EVENT_TYPES = new Set(["SSE", "WebSocket", "WebRTC"]);
   const hasStreamingActions =
     (pageMeta.realtimeConnections || []).some((c) => Boolean(c.streamUrl)) ||
-    allActions.some((a) => STREAMING_EVENT_TYPES.has(a.eventType));
+    allActions.some((a) => STREAMING_EVENT_TYPES.has(a.eventType)) ||
+    hasWsEmitActions;
 
   const sectionsJsx = sectionsMeta
     .map((s) => `        <${s.componentName}${hasApiActions ? " onTrigger={handleTriggerAction}" : ""} />`)
@@ -190,7 +221,7 @@ export function generatePageCode(
 
   const mediaCaps = resolveWebRtcMediaCapabilities(webrtcConnections);
   const hasRealtime = hasSse || hasWs || hasWebRtc;
-  const hasLogsSection = hasApiActions || hasRealtime || hasPageLoad || hasLifecycleEffects;
+  const hasLogsSection = hasApiActions || hasRealtime || hasPageLoad || hasLifecycleEffects || hasWsEmitActions;
   const hasUnmount = Boolean(effectiveUnmountCleanups && effectiveUnmountCleanups.trim());
 
   const hooksList: string[] = [];

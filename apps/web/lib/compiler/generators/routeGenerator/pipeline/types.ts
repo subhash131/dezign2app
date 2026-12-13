@@ -34,5 +34,7 @@ export interface PipelineRenderContext {
   declaredVars?: Set<string>;
   /** Whether this is the final streaming step in the pipeline (controls closing res.end) */
   isLastStreamingStep?: boolean;
+  /** Variable name holding WebSocket event & socket connection metadata (e.g. "eventMeta") */
+  eventMetaVar?: string;
 }
 

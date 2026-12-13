@@ -9,6 +9,22 @@ import {
 import { PipelineRenderContext } from "./types";
 import { cleanEnvVarName } from "./envCollector";
 
+function formatEventMetaAccess(baseVar: string, field: string): string {
+  if (!field) return baseVar;
+  const parts = field.split(".").filter(Boolean);
+  let expr = baseVar;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    const sep = i === 0 ? "." : "?.";
+    if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(part)) {
+      expr += `${sep}${part}`;
+    } else {
+      expr += `${i === 0 ? "" : "?."}[${JSON.stringify(part)}]`;
+    }
+  }
+  return expr;
+}
+
 /**
  * Resolves a single StepSource into a TypeScript expression string.
  */
@@ -38,9 +54,18 @@ export function resolveSource(
       return field ? `req.headers?.["${field}"]` : "req.headers";
     }
     case "event_headers": {
+      if (ctx.eventMetaVar) {
+        const field = source.field ? source.field.trim() : "";
+        return formatEventMetaAccess(ctx.eventMetaVar, field);
+      }
       // Decoded UTF-8 Kafka message headers passed into handle<Event>(payload, headers)
       const field = source.field ? source.field.trim().toLowerCase() : "";
       return field ? `headers["${field}"]` : "headers";
+    }
+    case "ws_event_meta": {
+      const baseVar = ctx.eventMetaVar || "eventMeta";
+      const field = source.field ? source.field.trim() : "";
+      return formatEventMetaAccess(baseVar, field);
     }
     case "auth": {
       const field = source.field ? source.field.trim() : "";
