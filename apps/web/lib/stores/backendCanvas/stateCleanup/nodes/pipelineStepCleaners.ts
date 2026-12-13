@@ -143,6 +143,26 @@ export function filterPipelineStepsOnNodeDeletion(
       return true;
     }
 
+    if (step.type === "storage_operation" && meta.allIdsSet.size > 0) {
+      if (
+        (step.storageNodeId && meta.allIdsSet.has(step.storageNodeId)) ||
+        (step.brokerNodeId && meta.allIdsSet.has(step.brokerNodeId))
+      ) {
+        return false;
+      }
+      return true;
+    }
+
+    if (step.type === "websocket_emit" && meta.allIdsSet.size > 0) {
+      if (
+        (step.websocketNodeId && meta.allIdsSet.has(step.websocketNodeId)) ||
+        (step.databaseId && meta.allIdsSet.has(step.databaseId))
+      ) {
+        return false;
+      }
+      return true;
+    }
+
     if (step.type === "service_call" && meta.allIdsSet.size > 0) {
       const s = step as any;
       if (step.databaseId && meta.allIdsSet.has(step.databaseId)) {

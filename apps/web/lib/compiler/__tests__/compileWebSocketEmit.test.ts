@@ -367,4 +367,325 @@ describe("websocket_emit step compilation & canvas sync", () => {
     const remainingSteps = cleanedSvc.endpoints?.[0]?.pipelineSteps || [];
     expect(remainingSteps.map((s) => s.type)).toEqual(["return_response"]);
   });
+
+  it("compiles io(url, options) connect and connect_error handlers into standalone lib/ws-emitters.ts", async () => {
+    const { generateWebAppWsEmittersFile } = await import(
+      "../webClients/nextjs/v16/wsEmittersGenerator"
+    );
+    const sioNode: BackendNode = {
+      id: "ws-init-standalone",
+      type: "websocket",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "InitRealtime",
+        engine: "socket.io",
+        clientEmitters: [
+          {
+            id: "cem-init",
+            name: "init connection",
+            action: "io",
+            socketIo: {
+              scope: "client",
+              action: "io",
+              client: {
+                urlOverride: "https://api.example.com",
+                autoConnect: false,
+                events: ["connect", "connect_error"],
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const file = generateWebAppWsEmittersFile([sioNode], []);
+    expect(file?.content).toContain("autoConnect: false");
+    expect(file?.content).toContain('socket.on("connect", () => {');
+    expect(file?.content).toContain('socket.on("connect_error", (error) => {');
+    expect(file?.content).not.toContain("if (!socket.connected) socket.connect();");
+  });
+
+  it("compiles pageLoad (onMount) websocket_emit step on WebPageNode into page.tsx imports and loadPageData", () => {
+    const sioNode: BackendNode = {
+      id: "ws-sio-init",
+      type: "websocket",
+      position: { x: 400, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "WebSocket",
+        engine: "socket.io",
+        attachMode: "attach",
+        clientEmitters: [
+          {
+            id: "cem-init",
+            name: "init connection",
+            action: "io",
+            socketIo: { scope: "client", action: "io" },
+          },
+        ],
+      },
+    };
+
+    const landingPageNode: BackendNode = {
+      id: "page-landing",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/",
+        isRoot: true,
+        appSlug: "web-app",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main Section",
+            actions: [
+              {
+                id: "act-pageload",
+                name: "pageLoad",
+                event: "onMount",
+                actionSteps: [
+                  {
+                    id: "step-ws-init",
+                    order: 1,
+                    type: "websocket_emit",
+                    name: "Emit init connection",
+                    outputVariable: "emitInitConnectionResult",
+                    websocketNodeId: "ws-sio-init",
+                    websocketEmitterId: "cem-init",
+                    websocketEmitterName: "init connection",
+                    functionRef: {
+                      name: "emitInitConnection",
+                      importPath: "@/lib/ws-emitters",
+                      isGlobal: false,
+                    },
+                    websocketBindings: [],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileWebPageNodes(
+      [landingPageNode],
+      [],
+      [],
+      [landingPageNode, sioNode],
+      [],
+      "Landing App",
+    );
+
+    const pageFile = result.files.find((f) => f.filename === "app/(public)/page.tsx");
+    const emittersFile = result.files.find((f) => f.filename === "lib/ws-emitters.ts");
+
+    expect(emittersFile).toBeDefined();
+    expect(emittersFile?.content).toContain("export async function emitInitConnection");
+    expect(pageFile).toBeDefined();
+    expect(pageFile?.content).toContain('import { emitInitConnection } from "@/lib/ws-emitters";');
+    expect(pageFile?.content).toContain("await emitInitConnection({})");
+    expect(pageFile?.content).not.toContain("no target endpoint connected in canvas");
+  });
+
+  it("compiles pageLoad with both connected endpoint and pre/post websocket_emit steps", () => {
+    const serviceNode: BackendNode = {
+      id: "svc-api",
+      type: "service",
+      position: { x: 400, y: 200 },
+      fractionalIndex: "a2",
+      data: { label: "ChatService", port: "4010", techStack: "express" },
+    };
+    const ep: Endpoint & { nodeId: string } = {
+      id: "ep-history",
+      nodeId: "svc-api",
+      name: "/history",
+      type: "GET",
+    };
+    const pageNode: BackendNode = {
+      id: "page-room",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/room",
+        appSlug: "chat-app",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main",
+            actions: [
+              {
+                id: "act-load",
+                name: "pageLoad",
+                event: "pageLoad",
+                actionSteps: [
+                  {
+                    id: "step-pre-ws",
+                    order: 1,
+                    type: "websocket_emit",
+                    name: "Emit Pre",
+                    outputVariable: "preWsRes",
+                    websocketNodeId: "ws-hub-1",
+                    websocketEmitterId: "cem-send",
+                    websocketEmitterName: "client:sendMessage",
+                    websocketBindings: [
+                      { argName: "message", source: { kind: "literal", value: "hello" } },
+                    ],
+                  },
+                  {
+                    id: "step-api",
+                    order: 2,
+                    type: "api_call",
+                    name: "GET /history",
+                    serviceNodeId: "svc-api",
+                    endpointId: "ep-history",
+                  },
+                  {
+                    id: "step-post-ws",
+                    order: 3,
+                    type: "websocket_emit",
+                    name: "Emit Post",
+                    outputVariable: "postWsRes",
+                    websocketNodeId: "ws-hub-1",
+                    websocketEmitterId: "cem-send",
+                    websocketEmitterName: "client:sendMessage",
+                    websocketBindings: [
+                      { argName: "message", source: { kind: "query_param", paramName: "topic" } },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileWebPageNodes(
+      [pageNode],
+      [ep],
+      [],
+      [pageNode, wsNode, serviceNode],
+      [],
+      "Chat App",
+    );
+
+    const pageFile = result.files.find((f) => f.filename === "app/(public)/room/page.tsx");
+    expect(pageFile).toBeDefined();
+    expect(pageFile?.content).toContain('import { emitClientSendMessage } from "@/lib/ws-emitters";');
+    expect(pageFile?.content).toContain("useSearchParams");
+    expect(pageFile?.content).toContain("const preWsRes = await emitClientSendMessage(");
+    expect(pageFile?.content).toContain("const postWsRes = await emitClientSendMessage(");
+    const preIdx = pageFile!.content.indexOf("const preWsRes = await emitClientSendMessage(");
+    const fetchIdx = pageFile!.content.indexOf("await fetch(");
+    const postIdx = pageFile!.content.indexOf("const postWsRes = await emitClientSendMessage(");
+    expect(preIdx).toBeGreaterThan(-1);
+    expect(fetchIdx).toBeGreaterThan(preIdx);
+    expect(postIdx).toBeGreaterThan(fetchIdx);
+  });
+
+  it("compiles interval lifecycle action and chat onSendMessage action with websocket_emit steps", () => {
+    const pageNode: BackendNode = {
+      id: "page-live",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/live",
+        appSlug: "chat-app",
+        sections: [
+          {
+            id: "sec-live",
+            name: "Live Section",
+            actions: [
+              {
+                id: "act-heartbeat",
+                name: "Heartbeat",
+                event: "interval",
+                intervalConfig: { intervalMs: 3000, runImmediately: true },
+                actionSteps: [
+                  {
+                    id: "step-hb-ws",
+                    order: 1,
+                    type: "websocket_emit",
+                    name: "Emit Heartbeat",
+                    outputVariable: "hbRes",
+                    websocketNodeId: "ws-hub-1",
+                    websocketEmitterId: "cem-send",
+                    websocketEmitterName: "client:sendMessage",
+                    websocketBindings: [
+                      { argName: "message", source: { kind: "literal", value: "ping" } },
+                    ],
+                  },
+                ],
+              },
+              {
+                id: "act-chat-send",
+                name: "SendChat",
+                event: "submit",
+                actionSteps: [
+                  {
+                    id: "step-chat-ws",
+                    order: 1,
+                    type: "websocket_emit",
+                    name: "Emit Chat",
+                    outputVariable: "chatRes",
+                    websocketNodeId: "ws-hub-1",
+                    websocketEmitterId: "cem-send",
+                    websocketEmitterName: "client:sendMessage",
+                    websocketBindings: [
+                      { argName: "message", source: { kind: "state_var", sourceType: "local", stateKey: "message" } },
+                    ],
+                  },
+                ],
+              },
+            ],
+            componentBindings: [
+              {
+                id: "comp-chat",
+                name: "LiveChat",
+                componentType: "chat",
+                actionId: "act-chat-send",
+                actionName: "SendChat",
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileWebPageNodes(
+      [pageNode],
+      [],
+      [],
+      [pageNode, wsNode],
+      [],
+      "Chat App",
+    );
+
+    const pageFile = result.files.find((f) => f.filename === "app/(public)/live/page.tsx");
+    const heartbeatHandler = result.files.find((f) =>
+      f.filename === "app/(public)/live/_components/HeartbeatAction.ts",
+    );
+    const sectionFile = result.files.find((f) =>
+      f.filename === "app/(public)/live/_components/live-section/LiveSection.tsx",
+    );
+    const chatActionFile = result.files.find((f) =>
+      f.filename === "app/(public)/live/_components/live-section/SendchatAction.tsx",
+    );
+
+    expect(heartbeatHandler).toBeDefined();
+    expect(heartbeatHandler?.content).toContain('import { emitClientSendMessage } from "@/lib/ws-emitters";');
+    expect(heartbeatHandler?.content).toContain("await emitClientSendMessage(");
+    expect(pageFile?.content).toContain('import { handleHeartbeatAction } from "./_components/HeartbeatAction";');
+    expect(pageFile?.content).toContain("void handleHeartbeatAction();");
+
+    expect(chatActionFile).toBeDefined();
+    expect(chatActionFile?.content).toContain('import { emitClientSendMessage } from "@/lib/ws-emitters";');
+    expect(sectionFile?.content).toContain('import { handleSendchatAction } from "./SendchatAction";');
+    expect(sectionFile?.content).toContain("await handleSendchatAction({ onTrigger, payload: { message: text } });");
+  });
 });

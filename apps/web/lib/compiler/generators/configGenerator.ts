@@ -97,10 +97,42 @@ function generateSocketIoWebsocketCode(wsNode: BackendNode): string {
   const useRedisAdapter = serverCfg.adapter === "redis";
   const listeners = Array.isArray(wsNode.data?.listeners) ? wsNode.data.listeners : [];
 
+  const ioLevelRegistrations = listeners
+    .filter((l) => l.listenerMode === "new_namespace")
+    .map((l) => `  ioInstance.on("new_namespace", (namespace) => {\n    logger.info("Socket.IO namespace created:", namespace.name);\n  });`)
+    .join("\n");
+
   const listenerRegistrations = listeners
+    .filter((l) => l.listenerMode !== "new_namespace")
     .map((l) => {
-      const eventName = l.name;
-      return `    socket.on(${JSON.stringify(eventName)}, (payload: unknown, ack?: (res: unknown) => void) => {
+      const mode = l.listenerMode || "on";
+      const eventName = (l.eventName || l.name || "").trim();
+      if (mode === "connection") {
+        return `    logger.info("Socket.IO connection handler triggered for " + socket.id);`;
+      }
+      if (mode === "onAny" || mode === "prependAny") {
+        return `    socket.${mode}((event: string, ...args: unknown[]) => {
+      logger.info(\`Inbound event "\${event}" from \${socket.id}\`, args);
+    });`;
+      }
+      if (mode === "offAny") {
+        return `    socket.offAny();`;
+      }
+      if (mode === "removeAllListeners") {
+        return eventName
+          ? `    socket.removeAllListeners(${JSON.stringify(eventName)});`
+          : `    socket.removeAllListeners();`;
+      }
+      if (mode === "off") {
+        return `    socket.off(${JSON.stringify(eventName)}, () => {});`;
+      }
+      if (mode === "disconnect" || mode === "disconnecting" || mode === "error") {
+        return `    socket.on(${JSON.stringify(mode)}, (arg: unknown) => {
+      logger.info(${JSON.stringify(`Socket.IO "${mode}" on `)} + socket.id, arg);
+    });`;
+      }
+      const method = mode === "once" ? "once" : "on";
+      return `    socket.${method}(${JSON.stringify(eventName)}, (payload: unknown, ack?: (res: unknown) => void) => {
       logger.info(${JSON.stringify(`Inbound event "${eventName}" from `)} + socket.id, payload);
       if (typeof ack === "function") ack({ ok: true });
     });`;
@@ -137,7 +169,7 @@ export function initWebSocketServer(server: HttpServer): SocketIOServer {
     pingInterval: ${pingInterval},
     pingTimeout: ${pingTimeout},${enableRecovery ? `\n    connectionStateRecovery: {},` : ""}
   });
-
+${ioLevelRegistrations ? `\n${ioLevelRegistrations}\n` : ""}
   ioInstance.on("connection", (socket: Socket) => {
     logger.info(\`Client connected via Socket.IO: \${socket.id}\`);
 

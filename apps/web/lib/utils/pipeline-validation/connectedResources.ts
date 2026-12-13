@@ -16,6 +16,30 @@ import {
   ConnectedServiceCall,
 } from "@/types/canvas";
 
+function matchesConsumerOrEndpointHandle(
+  handle: string | null | undefined,
+  id: string,
+): boolean {
+  if (!handle) return false;
+  return (
+    handle === `endpoint-out-${id}` ||
+    handle === `endpoint-in-${id}` ||
+    handle === `consumedEvents-out-${id}` ||
+    handle === `consumedEvents-in-${id}` ||
+    handle === `routeEndpoints-in-${id}` ||
+    handle === `routeEndpoints-out-${id}` ||
+    handle === `endpoints-in-${id}` ||
+    handle === `endpoints-out-${id}` ||
+    handle === `ws-listen-in-${id}` ||
+    handle === `ws-listen-out-${id}` ||
+    handle === `ws-client-listen-in-${id}` ||
+    handle === `ws-client-listen-out-${id}` ||
+    handle === `rtc-in-${id}` ||
+    handle === `rtc-out-${id}` ||
+    handle === id
+  );
+}
+
 /**
  * Returns all transformers (or transformer refs) connected via canvas edges to an endpoint or consumer.
  */
@@ -116,7 +140,7 @@ export function getConnectedKafkaForEndpoint(
   const results: ConnectedKafka[] = [];
   const seen = new Set<string>();
 
-  // 1. Direct or handle-based edges between endpoint/service and Kafka
+    // 1. Direct or handle-based edges between endpoint/service and Kafka
   const epOutHandle = `endpoint-out-${endpointId}`;
   for (const edge of allEdges) {
     if (!edge) continue;
@@ -124,6 +148,7 @@ export function getConnectedKafkaForEndpoint(
     let isFromThisEndpoint = false;
     if (edge.source === serviceNodeId) {
       if (
+        matchesConsumerOrEndpointHandle(edge.sourceHandle, endpointId) ||
         edge.sourceHandle === epOutHandle ||
         edge.sourceHandle === endpointId
       ) {
@@ -139,7 +164,9 @@ export function getConnectedKafkaForEndpoint(
       }
     } else if (
       edge.target === serviceNodeId &&
-      (edge.targetHandle === epOutHandle || edge.targetHandle === endpointId)
+      (matchesConsumerOrEndpointHandle(edge.targetHandle, endpointId) ||
+        edge.targetHandle === epOutHandle ||
+        edge.targetHandle === endpointId)
     ) {
       isFromThisEndpoint = true;
     }
@@ -256,12 +283,10 @@ export function getConnectedLangGraphForEndpoint(
 
     // Service -> LangGraph
     if (edge.source === serviceNodeId && langGraphNodeIds.has(edge.target)) {
-      const isForThisHandle =
-        edge.sourceHandle === epOutHandle ||
-        edge.sourceHandle === epInHandle ||
-        edge.sourceHandle === evOutHandle ||
-        edge.sourceHandle === evInHandle ||
-        edge.sourceHandle === endpointOrConsumerId;
+      const isForThisHandle = matchesConsumerOrEndpointHandle(
+        edge.sourceHandle,
+        endpointOrConsumerId,
+      );
 
       const isGeneral = !edge.sourceHandle;
 
@@ -272,12 +297,10 @@ export function getConnectedLangGraphForEndpoint(
 
     // LangGraph -> Service
     if (edge.target === serviceNodeId && langGraphNodeIds.has(edge.source)) {
-      const isForThisHandle =
-        edge.targetHandle === epInHandle ||
-        edge.targetHandle === epOutHandle ||
-        edge.targetHandle === evInHandle ||
-        edge.targetHandle === evOutHandle ||
-        edge.targetHandle === endpointOrConsumerId;
+      const isForThisHandle = matchesConsumerOrEndpointHandle(
+        edge.targetHandle,
+        endpointOrConsumerId,
+      );
 
       const isGeneral = !edge.targetHandle;
 
@@ -331,12 +354,10 @@ export function getConnectedRedisForEndpoint(
 
     // Service -> RedisCache
     if (edge.source === serviceNodeId && redisCacheNodeIds.has(edge.target)) {
-      const isForThisHandle =
-        edge.sourceHandle === epOutHandle ||
-        edge.sourceHandle === epInHandle ||
-        edge.sourceHandle === evOutHandle ||
-        edge.sourceHandle === evInHandle ||
-        edge.sourceHandle === endpointOrConsumerId;
+      const isForThisHandle = matchesConsumerOrEndpointHandle(
+        edge.sourceHandle,
+        endpointOrConsumerId,
+      );
 
       const isGeneral = !edge.sourceHandle;
 
@@ -347,12 +368,10 @@ export function getConnectedRedisForEndpoint(
 
     // RedisCache -> Service
     if (edge.target === serviceNodeId && redisCacheNodeIds.has(edge.source)) {
-      const isForThisHandle =
-        edge.targetHandle === epInHandle ||
-        edge.targetHandle === epOutHandle ||
-        edge.targetHandle === evInHandle ||
-        edge.targetHandle === evOutHandle ||
-        edge.targetHandle === endpointOrConsumerId;
+      const isForThisHandle = matchesConsumerOrEndpointHandle(
+        edge.targetHandle,
+        endpointOrConsumerId,
+      );
 
       const isGeneral = !edge.targetHandle;
 
@@ -407,9 +426,7 @@ export function getConnectedServiceCallsForEndpoint(
     (e) =>
       e &&
       e.source === serviceNodeId &&
-      (e.sourceHandle === epOutHandle ||
-        e.sourceHandle === `endpoints-out-${endpointId}` ||
-        e.sourceHandle === `routeEndpoints-out-${endpointId}`) &&
+      matchesConsumerOrEndpointHandle(e.sourceHandle, endpointId) &&
       e.target !== serviceNodeId,
   );
 
@@ -519,16 +536,10 @@ export function getConnectedDbRefsForEndpoint(
 
     // Service -> DbRef
     if (edge.source === serviceNodeId && dbRefNodeIds.has(edge.target)) {
-      const isForThisHandle =
-        edge.sourceHandle === epOutHandle ||
-        edge.sourceHandle === epInHandle ||
-        edge.sourceHandle === evOutHandle ||
-        edge.sourceHandle === evInHandle ||
-        edge.sourceHandle === routeInHandle ||
-        edge.sourceHandle === routeOutHandle ||
-        edge.sourceHandle === epsInHandle ||
-        edge.sourceHandle === epsOutHandle ||
-        edge.sourceHandle === endpointOrConsumerId;
+      const isForThisHandle = matchesConsumerOrEndpointHandle(
+        edge.sourceHandle,
+        endpointOrConsumerId,
+      );
 
       const isGeneral = !edge.sourceHandle;
 
@@ -541,16 +552,10 @@ export function getConnectedDbRefsForEndpoint(
 
     // DbRef -> Service
     if (edge.target === serviceNodeId && dbRefNodeIds.has(edge.source)) {
-      const isForThisHandle =
-        edge.targetHandle === epInHandle ||
-        edge.targetHandle === epOutHandle ||
-        edge.targetHandle === evInHandle ||
-        edge.targetHandle === evOutHandle ||
-        edge.targetHandle === routeInHandle ||
-        edge.targetHandle === routeOutHandle ||
-        edge.targetHandle === epsInHandle ||
-        edge.targetHandle === epsOutHandle ||
-        edge.targetHandle === endpointOrConsumerId;
+      const isForThisHandle = matchesConsumerOrEndpointHandle(
+        edge.targetHandle,
+        endpointOrConsumerId,
+      );
 
       const isGeneral = !edge.targetHandle;
 
@@ -626,22 +631,14 @@ export function getConnectedWebSocketsForEndpoint(
     if (
       edge.source === serviceNodeId &&
       wsNodeById.has(edge.target) &&
-      (edge.sourceHandle === epOutHandle ||
-        edge.sourceHandle === epInHandle ||
-        edge.sourceHandle === evOutHandle ||
-        edge.sourceHandle === evInHandle ||
-        edge.sourceHandle === endpointOrConsumerId)
+      matchesConsumerOrEndpointHandle(edge.sourceHandle, endpointOrConsumerId)
     ) {
       wsNode = wsNodeById.get(edge.target);
       wsHandle = edge.targetHandle || "";
     } else if (
       edge.target === serviceNodeId &&
       wsNodeById.has(edge.source) &&
-      (edge.targetHandle === epInHandle ||
-        edge.targetHandle === epOutHandle ||
-        edge.targetHandle === evInHandle ||
-        edge.targetHandle === evOutHandle ||
-        edge.targetHandle === endpointOrConsumerId)
+      matchesConsumerOrEndpointHandle(edge.targetHandle, endpointOrConsumerId)
     ) {
       wsNode = wsNodeById.get(edge.source);
       wsHandle = edge.sourceHandle || "";

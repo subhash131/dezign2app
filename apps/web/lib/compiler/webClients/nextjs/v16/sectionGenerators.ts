@@ -858,7 +858,13 @@ export default ${sectionCompName};
             const actEvent = act?.event || "click";
             const actUrl = act?.url || "";
             const actMethod = act?.method || "POST";
-            clickAttr = ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}")}`;
+            const matchedTriggerAct = findMatchingEventComponent(cfg.targetActionId, actName);
+            if (matchedTriggerAct && (matchedTriggerAct.eventItem?.actionSteps || []).length > 0) {
+              usedHandleActionComponents.add(matchedTriggerAct.componentName);
+              clickAttr = ` onClick={async () => { await handle${matchedTriggerAct.componentName}({ onTrigger }); }}`;
+            } else {
+              clickAttr = ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}")}`;
+            }
           } else if (cfg?.clickAction === "navigate" && cfg.targetRoute) {
             clickAttr = ` onClick={() => { window.location.href = "${cfg.targetRoute}"; }}`;
           }
@@ -884,7 +890,14 @@ export default ${sectionCompName};
             const actEvent = primaryItemAct.event || "click";
             const actUrl = primaryItemAct.url || "";
             const actMethod = primaryItemAct.method || "POST";
-            const itemClickAttr = ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { ${keyField}: item?.${keyField} ?? item })}`;
+            const matchedItemAct = findMatchingEventComponent(primaryItemAct.id, actName);
+            const itemClickAttr =
+              matchedItemAct && (matchedItemAct.eventItem?.actionSteps || []).length > 0
+                ? (() => {
+                    usedHandleActionComponents.add(matchedItemAct.componentName);
+                    return ` onClick={async () => { await handle${matchedItemAct.componentName}({ onTrigger, payload: { ${keyField}: item?.${keyField} ?? item } }); }}`;
+                  })()
+                : ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { ${keyField}: item?.${keyField} ?? item })}`;
 
             if (comp === "badge") {
               neededShadcnImports.add('import { Badge } from "@workspace/ui/components/badge";');
@@ -1008,6 +1021,11 @@ export default ${sectionCompName};
               const actName = act?.name || "inputChange";
               const actUrl = act?.url || "";
               const actMethod = act?.method || "POST";
+              const matchedInputAct = findMatchingEventComponent(props.onChangeActionId, actName);
+              if (matchedInputAct && (matchedInputAct.eventItem?.actionSteps || []).length > 0) {
+                usedHandleActionComponents.add(matchedInputAct.componentName);
+                return `          <Input key="${st.id}" type="${inType}" value={${valExpr}} onChange={async (e) => { await handle${matchedInputAct.componentName}({ onTrigger, payload: { value: e.target.value } }); }}${ph}${readOnlyAttr}${dis}${uxAttrs} className="h-8 text-xs max-w-xs" />`;
+              }
               return `          <Input key="${st.id}" type="${inType}" value={${valExpr}} onChange={(e) => onTrigger?.("${actName}", "change", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { value: e.target.value })}${ph}${readOnlyAttr}${dis}${uxAttrs} className="h-8 text-xs max-w-xs" />`;
             }
 
@@ -1827,9 +1845,19 @@ ${authButtonsJsx}
       const showAvatars = item.propMappings?.chatShowAvatars !== false ? "true" : "false";
 
       const sendActionName = item.propMappings?.chatOnSendActionName || item.actionName;
-      const onSendProp = sendActionName
-        ? `\n          onSendMessage={async (text) => {\n            if (typeof onTrigger === "function") {\n              await onTrigger("${sendActionName}", "submit", "", "POST", false, {}, {}, { message: text });\n            }\n          }}`
-        : "";
+      const matchedSendAct = findMatchingEventComponent(
+        item.propMappings?.chatOnSendActionId || item.actionId,
+        sendActionName,
+      );
+      const onSendProp =
+        matchedSendAct && (matchedSendAct.eventItem?.actionSteps || []).length > 0
+          ? (() => {
+              usedHandleActionComponents.add(matchedSendAct.componentName);
+              return `\n          onSendMessage={async (text) => {\n            await handle${matchedSendAct.componentName}({ onTrigger, payload: { message: text } });\n          }}`;
+            })()
+          : sendActionName
+          ? `\n          onSendMessage={async (text) => {\n            if (typeof onTrigger === "function") {\n              await onTrigger("${sendActionName}", "submit", "", "POST", false, {}, {}, { message: text });\n            }\n          }}`
+          : "";
 
       const messagesProp = valVar ? `\n          messages={Array.isArray(${valVar}) ? ${valVar} : undefined}` : "";
 

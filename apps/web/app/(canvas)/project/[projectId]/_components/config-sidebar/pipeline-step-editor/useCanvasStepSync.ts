@@ -5,6 +5,7 @@ import {
   BackendNode,
   BackendEdge,
   AnyMessagingResource,
+  ServiceWebSocketListener,
   CanvasEntityColumn,
   StepSchemaField,
   AvailableSource,
@@ -60,6 +61,7 @@ export interface UseCanvasStepSyncProps {
   canvasSourceHandle?: string;
   endpoint?: Endpoint;
   consumedEvent?: AnyMessagingResource;
+  webSocketListener?: ServiceWebSocketListener;
   allNodes?: BackendNode[];
   allEdges?: BackendEdge[];
   isNested?: boolean;
@@ -86,12 +88,14 @@ export function useCanvasStepSync({
   canvasSourceHandle,
   endpoint,
   consumedEvent,
+  webSocketListener,
   allNodes = [],
   allEdges = [],
   isNested = false,
   isConsumer,
 }: UseCanvasStepSyncProps): UseCanvasStepSyncReturn {
   const attachNodeId = canvasTargetNodeId || serviceNodeId;
+  const effectiveConsumedEventId = consumedEvent?.id || webSocketListener?.id;
   const connectedTransformers = useMemo(() => {
     if (!targetId || !attachNodeId) return [];
     return getConnectedTransformersForEndpoint(
@@ -302,15 +306,15 @@ export function useCanvasStepSync({
   ]);
 
   const connectedKafka = useMemo(() => {
-    if (!targetId || !serviceNodeId) return [];
+    if (!targetId || !attachNodeId) return [];
     return getConnectedKafkaForEndpoint(
       targetId,
-      serviceNodeId,
+      attachNodeId,
       allNodes,
       allEdges,
       endpoint,
     );
-  }, [targetId, serviceNodeId, allNodes, allEdges, endpoint]);
+  }, [targetId, attachNodeId, allNodes, allEdges, endpoint]);
 
   // Auto-synchronize connected Kafka topics into the pipeline steps
   useEffect(() => {
@@ -395,14 +399,14 @@ export function useCanvasStepSync({
   ]);
 
   const connectedWebSockets = useMemo(() => {
-    if (!targetId || !serviceNodeId) return [];
+    if (!targetId || !attachNodeId) return [];
     return getConnectedWebSocketsForEndpoint(
       targetId,
-      serviceNodeId,
+      attachNodeId,
       allNodes,
       allEdges,
     );
-  }, [targetId, serviceNodeId, allNodes, allEdges]);
+  }, [targetId, attachNodeId, allNodes, allEdges]);
 
   // Auto-synchronize connected WebSocketNode emitters into dedicated "websocket_emit" pipeline steps
   useEffect(() => {
@@ -494,14 +498,14 @@ export function useCanvasStepSync({
   ]);
 
   const connectedLangGraph = useMemo(() => {
-    if (!targetId || !serviceNodeId) return [];
+    if (!targetId || !attachNodeId) return [];
     return getConnectedLangGraphForEndpoint(
       targetId,
-      serviceNodeId,
+      attachNodeId,
       allNodes,
       allEdges,
     );
-  }, [targetId, serviceNodeId, allNodes, allEdges]);
+  }, [targetId, attachNodeId, allNodes, allEdges]);
 
   // Auto-synchronize connected LangGraph agents into the pipeline steps
   useEffect(() => {
@@ -597,14 +601,14 @@ export function useCanvasStepSync({
   ]);
 
   const connectedRedis = useMemo(() => {
-    if (!targetId || !serviceNodeId) return [];
+    if (!targetId || !attachNodeId) return [];
     return getConnectedRedisForEndpoint(
       targetId,
-      serviceNodeId,
+      attachNodeId,
       allNodes,
       allEdges,
     );
-  }, [targetId, serviceNodeId, allNodes, allEdges]);
+  }, [targetId, attachNodeId, allNodes, allEdges]);
 
   // Auto-synchronize connected Redis cache into the pipeline steps
   useEffect(() => {
@@ -687,14 +691,14 @@ export function useCanvasStepSync({
   ]);
 
   const connectedDbRefs = useMemo(() => {
-    if (!targetId || !serviceNodeId) return [];
+    if (!targetId || !attachNodeId) return [];
     return getConnectedDbRefsForEndpoint(
       targetId,
-      serviceNodeId,
+      attachNodeId,
       allNodes,
       allEdges,
     );
-  }, [targetId, serviceNodeId, allNodes, allEdges]);
+  }, [targetId, attachNodeId, allNodes, allEdges]);
 
   // Auto-synchronize connected Database table ref into the pipeline steps
   useEffect(() => {
@@ -860,14 +864,14 @@ export function useCanvasStepSync({
   ]);
 
   const connectedServiceCalls = useMemo(() => {
-    if (!targetId || !serviceNodeId) return [];
+    if (!targetId || !attachNodeId) return [];
     return getConnectedServiceCallsForEndpoint(
       targetId,
-      serviceNodeId,
+      attachNodeId,
       allNodes,
       allEdges,
     );
-  }, [targetId, serviceNodeId, allNodes, allEdges]);
+  }, [targetId, attachNodeId, allNodes, allEdges]);
 
   // Auto-synchronize connected inter-service endpoint calls into the pipeline steps
   useEffect(() => {
@@ -1065,12 +1069,12 @@ export function useCanvasStepSync({
         instanceId: s.databaseId,
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
         targetHandle: canvasTargetHandle,
       });
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [redisStepsKey, attachNodeId, endpoint?.id, consumedEvent?.id, canvasTargetHandle, isNested]);
+  }, [redisStepsKey, attachNodeId, endpoint?.id, effectiveConsumedEventId, canvasTargetHandle, isNested]);
 
   // Auto-synchronize connected Database ref nodes and function edges for configured db_operation steps
   useEffect(() => {
@@ -1088,13 +1092,13 @@ export function useCanvasStepSync({
         databaseId: s.databaseId,
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
         targetHandle: canvasTargetHandle,
         functionName: s.functionRef?.name || s.operationId,
       });
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dbStepsKey, attachNodeId, endpoint?.id, consumedEvent?.id, canvasTargetHandle, isNested]);
+  }, [dbStepsKey, attachNodeId, endpoint?.id, effectiveConsumedEventId, canvasTargetHandle, isNested]);
 
   // Auto-synchronize connected PageRef / Server Push edges for configured push_to_client steps
   useEffect(() => {
@@ -1117,7 +1121,7 @@ export function useCanvasStepSync({
           targetEndpointId: s.clientDeliveryTargetEndpointId,
           serviceNodeId: attachNodeId,
           endpointId: endpoint?.id,
-          consumedEventId: consumedEvent?.id,
+          consumedEventId: effectiveConsumedEventId,
           sourceHandle: canvasSourceHandle,
           stepId: s.id,
         });
@@ -1135,13 +1139,13 @@ export function useCanvasStepSync({
         pageRefNodeId: s.clientDeliveryPageRefNodeId,
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
         sourceHandle: canvasSourceHandle,
         stepId: s.id,
       });
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pushStepsKey, attachNodeId, endpoint?.id, consumedEvent?.id, canvasSourceHandle, isNested]);
+  }, [pushStepsKey, attachNodeId, endpoint?.id, effectiveConsumedEventId, canvasSourceHandle, isNested]);
 
   // Auto-synchronize connected LangGraph Agent nodes and edges for configured langgraph_invoke steps
   useEffect(() => {
@@ -1154,12 +1158,12 @@ export function useCanvasStepSync({
         langGraphNodeId: s.langGraphTargetNodeId,
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
         targetHandle: canvasTargetHandle,
       });
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lgStepsKey, attachNodeId, endpoint?.id, consumedEvent?.id, canvasTargetHandle, isNested]);
+  }, [lgStepsKey, attachNodeId, endpoint?.id, effectiveConsumedEventId, canvasTargetHandle, isNested]);
 
   // Auto-synchronize connected Transformer nodes and edges for configured transform steps
   useEffect(() => {
@@ -1175,12 +1179,12 @@ export function useCanvasStepSync({
         functionName: s.functionRef?.name,
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
         targetHandle: canvasTargetHandle,
       });
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [transformStepsKey, attachNodeId, endpoint?.id, consumedEvent?.id, canvasTargetHandle, isNested]);
+  }, [transformStepsKey, attachNodeId, endpoint?.id, effectiveConsumedEventId, canvasTargetHandle, isNested]);
 
   // Auto-synchronize connected Storage Operation ref nodes and edges for configured storage_operation steps
   useEffect(() => {
@@ -1196,13 +1200,13 @@ export function useCanvasStepSync({
         bucketId: s.bucketId,
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
         targetHandle: canvasTargetHandle,
         functionName: s.functionRef?.name || s.operationId,
       });
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storageStepsKey, attachNodeId, endpoint?.id, consumedEvent?.id, canvasTargetHandle, isNested]);
+  }, [storageStepsKey, attachNodeId, endpoint?.id, effectiveConsumedEventId, canvasTargetHandle, isNested]);
 
   // Auto-synchronize connected Service Call edges for configured service_call steps
   useEffect(() => {

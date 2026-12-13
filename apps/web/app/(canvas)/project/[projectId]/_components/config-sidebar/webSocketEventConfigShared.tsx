@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Plus } from "lucide-react";
+import { Braces, Plus, Radio, Trash2 } from "lucide-react";
 import {
   ServiceWebSocketListener,
   SocketIoEventDeliveryOptions,
@@ -11,10 +11,12 @@ import {
 } from "@workspace/canvas/types";
 import { formatWebSocketEventName } from "@workspace/canvas";
 import { parseSchemaJson } from "@/lib/compiler/utils";
+import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
 import { LocalInput } from "../backend-nodes/graph-nodes/common/LocalInput";
+import { PipelineStepEditor } from "./PipelineStepEditor";
 import {
   AvailableSource,
   PipelineStepDraft,
@@ -25,35 +27,96 @@ import {
   accessorOrInlineToStepSource,
 } from "./pipeline-step-editor/push-to-client/ProtocolBindingField";
 import { stepSourceToAccessor } from "./pipeline-step-editor/langgraph-invoke/utils";
+import type { BackendEdge, BackendNode } from "@/types/canvas";
+import {
+  ClientListenerModeMeta,
+  getClientListenerModeMeta,
+  getServerListenerModeMeta,
+} from "./webSocketListenerModes";
+
+export * from "./webSocketListenerModes";
+export * from "./EmitterLinkedListenersSection";
 
 export interface DedicatedWebSocketEventConfigProps {
   id: string;
   nodeId: string;
-  sectionId?: string;
 }
 
-export const SERVER_LISTENER_MODES: Array<{
-  value: NonNullable<WebSocketListenerItem["listenerMode"]>;
-  label: string;
-}> = [
-  { value: "on", label: "socket.on(event)" },
-  { value: "once", label: "socket.once(event)" },
-  { value: "off", label: "socket.off(event)" },
-  { value: "onAny", label: "socket.onAny(*)" },
-  { value: "prependAny", label: "socket.prependAny(*)" },
-];
+function formatListenerSignatureWithMeta(
+  listener: WebSocketListenerItem,
+  fields: ConfiguredInputField[],
+  modeMeta: ClientListenerModeMeta,
+): string {
+  const evName =
+    modeMeta.builtInEvent ||
+    listener.eventName?.trim() ||
+    listener.name?.trim() ||
+    "event";
+  const payloadArgs =
+    fields.length > 0
+      ? `{ ${fields
+          .map((f) => `${f.name}${f.required ? "" : "?"}: ${f.type}`)
+          .join(", ")} }`
+      : modeMeta.builtInArgSignature !== undefined
+        ? modeMeta.builtInArgSignature
+        : "payload";
 
-export const CLIENT_LISTENER_MODES: Array<{
-  value: NonNullable<WebSocketListenerItem["listenerMode"]>;
-  label: string;
-}> = [
-  ...SERVER_LISTENER_MODES,
-  { value: "removeAllListeners", label: "socket.removeAllListeners()" },
-  { value: "connect", label: "connect" },
-  { value: "disconnect", label: "disconnect" },
-  { value: "connect_error", label: "connect_error" },
-  { value: "reconnect", label: "reconnect" },
-];
+  const receiver =
+    modeMeta.target === "io"
+      ? "socket.io"
+      : modeMeta.target === "io_server"
+        ? "io"
+        : modeMeta.target === "wss"
+          ? "wss"
+          : modeMeta.target === "ws"
+            ? "ws"
+            : "socket";
+
+  switch (modeMeta.value) {
+    case "onAny":
+    case "prependAny":
+      return `${receiver}.${modeMeta.value}((event, ...args) => { ... })`;
+    case "offAny":
+      return `${receiver}.offAny()`;
+    case "removeAllListeners":
+    case "ioRemoveAllListeners":
+      return listener.eventName?.trim()
+        ? `${receiver}.removeAllListeners(${JSON.stringify(listener.eventName.trim())})`
+        : `${receiver}.removeAllListeners()`;
+    case "off":
+    case "ioOff":
+      return `${receiver}.off(${JSON.stringify(evName)})`;
+    case "once":
+    case "ioOnce":
+      return `${receiver}.once(${JSON.stringify(evName)}, (${payloadArgs}) => { ... })`;
+    default:
+      return `${receiver}.on(${JSON.stringify(evName)}, (${payloadArgs}) => { ... })`;
+  }
+}
+
+export function formatServerListenerSignature(
+  listener: WebSocketListenerItem,
+  fields: ConfiguredInputField[] = [],
+  engine?: string,
+): string {
+  return formatListenerSignatureWithMeta(
+    listener,
+    fields,
+    getServerListenerModeMeta(listener.listenerMode, engine),
+  );
+}
+
+export function formatClientListenerSignature(
+  listener: WebSocketListenerItem,
+  fields: ConfiguredInputField[] = [],
+  engine?: string,
+): string {
+  return formatListenerSignatureWithMeta(
+    listener,
+    fields,
+    getClientListenerModeMeta(listener.listenerMode, engine),
+  );
+}
 
 export interface ConfiguredInputField {
   name: string;
@@ -182,10 +245,19 @@ export function buildBridgedWebSocketListener(
   listener: WebSocketListenerItem,
   nodeId: string,
   engine?: string,
+  role: "server" | "client" = "client",
 ): ServiceWebSocketListener {
+  const modeMeta =
+    role === "server"
+      ? getServerListenerModeMeta(listener.listenerMode, engine)
+      : getClientListenerModeMeta(listener.listenerMode, engine);
   return {
     id: listener.id,
-    name: listener.eventName?.trim() || listener.name || "",
+    name:
+      listener.eventName?.trim() ||
+      modeMeta.builtInEvent ||
+      listener.name ||
+      "",
     description: listener.description,
     engine: engine === "ws" ? "ws" : "socket.io",
     listenerMode: listener.listenerMode as ServiceWebSocketListener["listenerMode"],
@@ -196,42 +268,6 @@ export function buildBridgedWebSocketListener(
     ackSchema: listener.ackSchema,
     websocketNodeId: nodeId,
     websocketListenerId: listener.id,
-  };
-}
-
-export function buildSourceEmitterListenerPatch(
-  em: WebSocketEmitterItem,
-  currentEventName?: string,
-  currentTitle?: string,
-): Partial<WebSocketListenerItem> {
-  const resolvedEventName =
-    em.eventNames?.[0]?.trim() ||
-    em.name?.trim() ||
-    (em.action === "join" || em.action === "socketsJoin"
-      ? "room.join"
-      : em.action === "leave" || em.action === "socketsLeave"
-        ? "room.leave"
-        : currentEventName);
-
-  return {
-    sourceEmitterId: em.id,
-    ...(resolvedEventName !== undefined ? { eventName: resolvedEventName } : {}),
-    ...(!currentTitle?.trim() && resolvedEventName
-      ? { name: resolvedEventName }
-      : {}),
-    ...(em.namespace ? { namespace: em.namespace } : {}),
-    ...(em.rooms && em.rooms.length > 0
-      ? { defaultRoomsEnabled: true, rooms: [...em.rooms] }
-      : {}),
-    ...(em.payloadSchema
-      ? { payloadSchema: structuredClone(em.payloadSchema) }
-      : {}),
-    ...(em.action === "emitWithAck" || em.deliveryOptions?.ack?.enabled
-      ? {
-          ackEnabled: true,
-          ...(em.ackSchema ? { ackSchema: structuredClone(em.ackSchema) } : {}),
-        }
-      : {}),
   };
 }
 
@@ -294,6 +330,15 @@ export function formatEmitterSignature(
           .map((f) => `${f.name}${f.required ? "" : "?"}: ${f.type}`)
           .join(", ")} }`
       : "";
+  if (action === "io" || action === "manager" || action === "managerSocket") {
+    const ioArgs =
+      fields.length > 0
+        ? `{ ${fields
+            .map((f) => `${f.name}${f.required ? "" : "?"}: ${f.type}`)
+            .join(", ")} }`
+        : "";
+    return `${action}(${ioArgs})`;
+  }
   return `${action}(${emitterEventExpr}${argsPart})`;
 }
 
@@ -482,3 +527,128 @@ export const ListenerDefaultRoomsSection: React.FC<
     </div>
   );
 };
+
+interface WebSocketEventConfigHeaderProps {
+  iconClassName: string;
+  displayName: string;
+  initialName: string;
+  onRename: (trimmed: string) => void;
+  badges: React.ReactNode;
+  subtitle: React.ReactNode;
+  signature?: string;
+  signatureClassName?: string;
+  onDelete: () => void;
+}
+
+export const WebSocketEventConfigHeader: React.FC<
+  WebSocketEventConfigHeaderProps
+> = ({
+  iconClassName,
+  displayName,
+  initialName,
+  onRename,
+  badges,
+  subtitle,
+  signature,
+  signatureClassName = "text-cyan-600 dark:text-cyan-400",
+  onDelete,
+}) => (
+  <div className="flex flex-col gap-2.5 pb-4 border-b border-border/50">
+    <div className="flex items-start justify-between gap-3">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <div className={`p-2.5 rounded-xl border ${iconClassName}`}>
+          <Radio className="w-4 h-4" />
+        </div>
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold flex items-center gap-2">
+            <EditableEventTitle
+              displayName={displayName}
+              initialValue={initialName}
+              formatAsEventName={false}
+              onCommit={onRename}
+            />
+            {badges}
+          </h2>
+          <p className="text-xs text-muted-foreground">{subtitle}</p>
+        </div>
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={onDelete}
+        className="text-muted-foreground hover:text-destructive gap-1"
+      >
+        <Trash2 className="w-3.5 h-3.5" />
+        Delete
+      </Button>
+    </div>
+
+    {signature !== undefined && (
+      <div
+        className={`px-2.5 py-1.5 rounded-md bg-muted/40 border border-border/50 font-mono text-[11px] truncate flex items-center gap-1.5 ${signatureClassName}`}
+      >
+        <Braces className="w-3.5 h-3.5 shrink-0" />
+        <span className="truncate">{signature}</span>
+      </div>
+    )}
+  </div>
+);
+
+interface WebSocketListenerPipelineSectionProps {
+  listener: WebSocketListenerItem;
+  bridgedWebSocketListener?: ServiceWebSocketListener;
+  allNodes: BackendNode[];
+  allEdges: BackendEdge[];
+  serviceNodeId?: string;
+  nodeId: string;
+  canvasTargetHandle: string;
+  canvasSourceHandle: string;
+  onChange: (pipelineSteps: PipelineStepDraft[]) => void;
+}
+
+export const WebSocketListenerPipelineSection: React.FC<
+  WebSocketListenerPipelineSectionProps
+> = ({
+  listener,
+  bridgedWebSocketListener,
+  allNodes,
+  allEdges,
+  serviceNodeId,
+  nodeId,
+  canvasTargetHandle,
+  canvasSourceHandle,
+  onChange,
+}) => (
+  <div className="space-y-2 pt-2 border-t border-border/50">
+    <div className="flex items-center justify-between gap-2">
+      <div>
+        <Label className="text-xs font-semibold">
+          On Event Handling (Pipeline Steps)
+        </Label>
+        <p className="text-[11px] text-muted-foreground">
+          Handle incoming payload: transform data, join/leave rooms, call
+          DB/services, or emit events.
+        </p>
+      </div>
+      {(listener.pipelineSteps?.length ?? 0) > 0 && (
+        <Badge variant="outline" className="text-[10px] font-mono shrink-0">
+          {listener.pipelineSteps!.length} step
+          {listener.pipelineSteps!.length === 1 ? "" : "s"}
+        </Badge>
+      )}
+    </div>
+    <PipelineStepEditor
+      steps={(listener.pipelineSteps || []) as PipelineStepDraft[]}
+      onChange={onChange}
+      webSocketListener={bridgedWebSocketListener}
+      allNodes={allNodes}
+      allEdges={allEdges}
+      serviceNodeId={serviceNodeId}
+      canvasTargetNodeId={nodeId}
+      canvasTargetHandle={canvasTargetHandle}
+      canvasSourceHandle={canvasSourceHandle}
+      droppableId={`ws-listener-steps-${listener.id}`}
+    />
+  </div>
+);

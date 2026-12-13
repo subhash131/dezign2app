@@ -2,6 +2,7 @@ import {
   Endpoint,
   BackendNode,
   AnyMessagingResource,
+  ServiceWebSocketListener,
 } from "@workspace/canvas/types";
 import {
   buildEmailTemplateSendStep,
@@ -46,6 +47,7 @@ export interface CreateDefaultStepDraftParams {
   allNodes: BackendNode[];
   endpoint?: Endpoint;
   consumedEvent?: AnyMessagingResource;
+  webSocketListener?: ServiceWebSocketListener;
   serviceNodeId?: string;
   canvasTargetNodeId?: string;
   canvasTargetHandle?: string;
@@ -108,6 +110,7 @@ export function createDefaultStepDraft({
   allNodes,
   endpoint,
   consumedEvent,
+  webSocketListener,
   serviceNodeId,
   canvasTargetNodeId,
   canvasTargetHandle,
@@ -116,7 +119,8 @@ export function createDefaultStepDraft({
 }: CreateDefaultStepDraftParams): PipelineStepDraft {
   const id = generateId();
   const defaultVar = getDefaultVariableName(type, stepNumber);
-  const isConsumer = Boolean(consumedEvent);
+  const isConsumer = Boolean(consumedEvent || webSocketListener);
+  const effectiveConsumedEventId = consumedEvent?.id || webSocketListener?.id;
   const attachNodeId = canvasTargetNodeId || serviceNodeId;
 
   let initialFields: Partial<PipelineStepDraft> = {};
@@ -170,13 +174,13 @@ export function createDefaultStepDraft({
     const varName = `${fnName}Result`;
 
     let connectionResult;
-    if (firstTransformer && attachNodeId && (endpoint?.id || consumedEvent?.id || canvasTargetHandle)) {
+    if (firstTransformer && attachNodeId && (endpoint?.id || effectiveConsumedEventId || canvasTargetHandle)) {
       connectionResult = ensureTransformerConnection({
         transformerNodeId: firstTransformer.id,
         functionName: rawFnName,
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
         targetHandle: canvasTargetHandle,
         allNodes,
       });
@@ -252,7 +256,7 @@ export function createDefaultStepDraft({
       databaseId: targetDbId,
       serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
-      consumedEventId: consumedEvent?.id,
+      consumedEventId: effectiveConsumedEventId,
       targetHandle: canvasTargetHandle,
       functionName: defaultOp?.name,
     });
@@ -346,7 +350,7 @@ export function createDefaultStepDraft({
       bucketId: firstBucket,
       serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
-      consumedEventId: consumedEvent?.id,
+      consumedEventId: effectiveConsumedEventId,
       targetHandle: canvasTargetHandle,
       functionName: defaultOp?.name || "getUploadPresignedUrl",
     });
@@ -467,7 +471,7 @@ export function createDefaultStepDraft({
           emailTemplateId: firstTemplate?.id,
           serviceNodeId: attachNodeId,
           endpointId: endpoint?.id,
-          consumedEventId: consumedEvent?.id,
+          consumedEventId: effectiveConsumedEventId,
           targetHandle: canvasTargetHandle,
         });
       }
@@ -525,7 +529,7 @@ export function createDefaultStepDraft({
         paymentsProductId: firstPlan?.id,
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
         targetHandle: canvasTargetHandle,
       });
     }
@@ -590,7 +594,7 @@ export function createDefaultStepDraft({
       langGraphNodeId: chosenAgent?.id,
       serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
-      consumedEventId: consumedEvent?.id,
+      consumedEventId: effectiveConsumedEventId,
       targetHandle: canvasTargetHandle,
     });
     const effectiveLgId = connectionResult?.langGraphNodeId || chosenAgent?.id;
@@ -676,7 +680,7 @@ export function createDefaultStepDraft({
         targetPageId: firstPage.id,
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
         sourceHandle: canvasSourceHandle,
         stepId: id,
       });
@@ -697,9 +701,17 @@ export function createDefaultStepDraft({
         ? endpoint.name || "Endpoint"
         : consumedEvent
         ? consumedEvent.name
+        : webSocketListener
+        ? webSocketListener.name
         : undefined;
-      const sourceItemId = endpoint ? endpoint.id : consumedEvent ? consumedEvent.id : undefined;
-      const sourceItemType = endpoint ? "endpoint" : consumedEvent ? "event" : undefined;
+      const sourceItemId = endpoint
+        ? endpoint.id
+        : consumedEvent
+        ? consumedEvent.id
+        : webSocketListener
+        ? webSocketListener.id
+        : undefined;
+      const sourceItemType = endpoint ? "endpoint" : (consumedEvent || webSocketListener) ? "event" : undefined;
       const pushStepToRegister: PipelineStepDraft = {
         id,
         name: varName,
@@ -713,7 +725,7 @@ export function createDefaultStepDraft({
         store,
         firstPage.id,
         pushStepToRegister,
-        serviceNodeId,
+        serviceNodeId || attachNodeId,
         sourceItemName,
         sourceItemId,
         sourceItemType,
@@ -723,7 +735,7 @@ export function createDefaultStepDraft({
         targetServerId: firstServer.id,
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
         sourceHandle: canvasSourceHandle,
         stepId: id,
       });
@@ -770,7 +782,7 @@ export function createDefaultStepDraft({
           emitterId: firstEmitter?.id,
           serviceNodeId: attachNodeId,
           endpointId: endpoint?.id,
-          consumedEventId: consumedEvent?.id,
+          consumedEventId: effectiveConsumedEventId,
           sourceHandle: canvasSourceHandle,
         });
       }

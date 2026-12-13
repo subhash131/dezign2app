@@ -24,6 +24,7 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { ensureWsPackageInService } from "@/lib/stores/backendCanvas/packageTypesSync";
 import { parseSchemaJson } from "@/lib/compiler/utils";
 import { PipelineStepDraft, StepBinding } from "./types";
+import { EmitterLinkedListenersSection } from "../EmitterLinkedListenersSection";
 import {
   cleanupWebSocketEmitConnection,
   ensureWebSocketEmitConnection,
@@ -34,6 +35,8 @@ export interface WebSocketEmitStepSectionProps {
   allNodes: BackendNode[];
   allSteps?: PipelineStepDraft[];
   serviceNodeId?: string;
+  canvasTargetNodeId?: string;
+  canvasSourceHandle?: string;
   endpoint?: Endpoint;
   consumedEvent?: AnyMessagingResource;
   webSocketListener?: ServiceWebSocketListener;
@@ -70,6 +73,8 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
   allNodes,
   allSteps = [],
   serviceNodeId,
+  canvasTargetNodeId,
+  canvasSourceHandle,
   endpoint,
   consumedEvent,
   webSocketListener,
@@ -85,6 +90,8 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
   const [newEmitterName, setNewEmitterName] = useState("");
 
   const nodes = allNodes.length ? allNodes : storeNodes || [];
+  const attachNodeId = canvasTargetNodeId || serviceNodeId;
+  const effectiveConsumedEventId = consumedEvent?.id || webSocketListener?.id;
 
   const wsNodes = useMemo(
     () => nodes.filter((n) => n.type === "websocket"),
@@ -128,13 +135,14 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
     const chosen = wsNodes.find((n) => n.id === nextNodeId);
     const firstEmitter = chosen?.data?.emitters?.[0];
 
-    if (step.websocketNodeId && serviceNodeId && step.websocketNodeId !== webSocketListener?.websocketNodeId) {
+    if (step.websocketNodeId && attachNodeId && step.websocketNodeId !== webSocketListener?.websocketNodeId) {
       cleanupWebSocketEmitConnection({
         websocketNodeId: step.websocketNodeId,
         emitterId: step.websocketResourceId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
+        sourceHandle: canvasSourceHandle,
         remainingSteps: allSteps.filter((s) => s.id !== step.id),
       });
     }
@@ -146,13 +154,14 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
       });
     }
 
-    if (nextNodeId && nextNodeId !== webSocketListener?.websocketNodeId) {
+    if (nextNodeId && attachNodeId && nextNodeId !== webSocketListener?.websocketNodeId) {
       ensureWebSocketEmitConnection({
         websocketNodeId: nextNodeId,
         emitterId: firstEmitter?.id,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
+        sourceHandle: canvasSourceHandle,
       });
     }
 
@@ -185,6 +194,7 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
     });
 
     if (
+      attachNodeId &&
       step.websocketNodeId !== webSocketListener?.websocketNodeId &&
       ((step.websocketNodeId && step.websocketNodeId !== wsNodeId) ||
         (step.websocketResourceId && step.websocketResourceId !== em.id))
@@ -192,20 +202,22 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
       cleanupWebSocketEmitConnection({
         websocketNodeId: step.websocketNodeId,
         emitterId: step.websocketResourceId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
+        sourceHandle: canvasSourceHandle,
         remainingSteps: allSteps.filter((s) => s.id !== step.id),
       });
     }
 
-    if (wsNodeId !== webSocketListener?.websocketNodeId) {
+    if (attachNodeId && wsNodeId !== webSocketListener?.websocketNodeId) {
       ensureWebSocketEmitConnection({
         websocketNodeId: wsNodeId,
         emitterId: em.id,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
+        sourceHandle: canvasSourceHandle,
       });
     }
 
@@ -239,13 +251,14 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
       return;
     }
     if (emitterId === "__none__") {
-      if (step.websocketNodeId && step.websocketResourceId && serviceNodeId) {
+      if (step.websocketNodeId && step.websocketResourceId && attachNodeId) {
         cleanupWebSocketEmitConnection({
           websocketNodeId: step.websocketNodeId,
           emitterId: step.websocketResourceId,
-          serviceNodeId,
+          serviceNodeId: attachNodeId,
           endpointId: endpoint?.id,
-          consumedEventId: consumedEvent?.id,
+          consumedEventId: effectiveConsumedEventId,
+          sourceHandle: canvasSourceHandle,
           remainingSteps: allSteps.filter((s) => s.id !== step.id),
         });
       }
@@ -285,12 +298,15 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
     if (serviceNodeId) {
       ensureWsPackageInService({ serviceNodeId, engine: "socket.io" });
     }
-    ensureWebSocketEmitConnection({
-      websocketNodeId: newId,
-      serviceNodeId,
-      endpointId: endpoint?.id,
-      consumedEventId: consumedEvent?.id,
-    });
+    if (attachNodeId) {
+      ensureWebSocketEmitConnection({
+        websocketNodeId: newId,
+        serviceNodeId: attachNodeId,
+        endpointId: endpoint?.id,
+        consumedEventId: effectiveConsumedEventId,
+        sourceHandle: canvasSourceHandle,
+      });
+    }
     onChange({
       ...step,
       websocketNodeId: newId,
@@ -601,6 +617,18 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
 
       {/* Mapped Input Fields */}
       {children}
+
+      {selectedWsNode?.data && selectedEmitter && (
+        <EmitterLinkedListenersSection
+          emitter={selectedEmitter}
+          emitterRole="server"
+          action={selectedEmitter.action || selectedEmitter.socketIo?.action || "emit"}
+          nodeId={selectedWsNode.id}
+          data={selectedWsNode.data}
+          updateNode={updateNode}
+          setActiveConfigItem={setActiveConfigItem}
+        />
+      )}
     </div>
   );
 };

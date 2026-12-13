@@ -28,6 +28,7 @@ export interface TransformerStepSectionProps {
   canvasTargetNodeId?: string;
   canvasTargetHandle?: string;
   endpointId?: string;
+  consumedEventId?: string;
   expectedArgs?: ExpectedArg[];
   onChange: (updated: PipelineStepDraft) => void;
   onAutoMapArguments?: () => void;
@@ -41,6 +42,7 @@ export const TransformerStepSection = ({
   canvasTargetNodeId,
   canvasTargetHandle,
   endpointId,
+  consumedEventId,
   expectedArgs,
   onChange,
   onAutoMapArguments,
@@ -87,12 +89,13 @@ export const TransformerStepSection = ({
     let effectiveTransformerNodeId = t.nodeId || t.id;
 
     const attachNodeId = canvasTargetNodeId || serviceNodeId;
-    if (attachNodeId && (endpointId || canvasTargetHandle)) {
+    if (attachNodeId && (endpointId || consumedEventId || canvasTargetHandle)) {
       const conn = ensureTransformerConnection({
         transformerNodeId: t.nodeId || t.id,
         functionName: t.name,
         serviceNodeId: attachNodeId,
         endpointId,
+        consumedEventId,
         targetHandle: canvasTargetHandle,
       });
       if (conn?.transformerNodeId) {
@@ -149,10 +152,11 @@ export const TransformerStepSection = ({
    */
   const handleCreateTransformerNode = () => {
     const store = useBackendCanvasStore.getState();
-    const serviceNode = store.nodes.find((n) => n.id === serviceNodeId);
+    const attachNodeId = canvasTargetNodeId || serviceNodeId;
+    const attachNode = store.nodes.find((n) => n.id === attachNodeId);
 
-    const position = serviceNode?.position
-      ? { x: serviceNode.position.x + 360, y: serviceNode.position.y + 40 }
+    const position = attachNode?.position
+      ? { x: attachNode.position.x - 320, y: attachNode.position.y + 40 }
       : { x: 250, y: 250 };
 
     const id = generateId();
@@ -175,11 +179,13 @@ export const TransformerStepSection = ({
       data: {
         label: fnName,
         functionName: fnName,
-        description: `Transformer for ${serviceNode?.data?.label || "Service"}`,
+        description: `Transformer for ${attachNode?.data?.label || "Service"}`,
         scope: "local",
-        targetServiceId: serviceNodeId,
+        targetServiceId: attachNodeId,
         targetEndpointId: endpointId,
         targetEndpointIds: endpointId ? [endpointId] : [],
+        targetEventId: consumedEventId,
+        targetEventIds: consumedEventId ? [consumedEventId] : [],
         inputSchema: [{ id: "param-input", name: "input", type: "string", required: true }],
         returnSchema: [{ id: "param-result", name: "result", type: "string", required: true }],
         logicMode: "code",
@@ -188,14 +194,21 @@ export const TransformerStepSection = ({
       },
     });
 
-    // 2. Add connection edge to endpoint if service and endpoint exist
-    if (serviceNodeId && endpointId) {
+    // 2. Add connection edge to endpoint/consumer/listener if attach node and handle exist
+    const resolvedTargetHandle =
+      canvasTargetHandle ||
+      (endpointId
+        ? `endpoint-in-${endpointId}`
+        : consumedEventId
+          ? `consumedEvents-in-${consumedEventId}`
+          : undefined);
+    if (attachNodeId && resolvedTargetHandle) {
       store.addEdge({
-        id: `edge-transformer-${id}-${endpointId}-${Date.now()}`,
+        id: `edge-transformer-${id}-${endpointId || consumedEventId || "target"}-${Date.now()}`,
         source: id,
-        target: serviceNodeId,
+        target: attachNodeId,
         sourceHandle: "transformer-out",
-        targetHandle: `endpoint-in-${endpointId}`,
+        targetHandle: resolvedTargetHandle,
         type: "connection",
       });
     }

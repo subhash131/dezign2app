@@ -1,3 +1,4 @@
+import { WebSocketListenerItem } from "@workspace/canvas/types";
 import { ConnectionContext } from "../types";
 import { upsertDerivedConnection } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/pushToClientUtils";
 
@@ -44,9 +45,28 @@ export function handleWsSubHandleConnect({
       )
     : undefined;
 
+  const wsListeners: WebSocketListenerItem[] =
+    serviceNode.type === "websocket"
+      ? [
+          ...(serviceNode.data?.listeners || []),
+          ...(serviceNode.data?.clientListeners || []),
+        ]
+      : [];
+  const matchedWsListener =
+    !matchedEndpoint && !matchedEvent
+      ? wsListeners.find((l) => l.pipelineSteps?.some((s) => s.id === stepId))
+      : undefined;
+  const isMatchedClientWsListener = Boolean(
+    matchedWsListener &&
+      (serviceNode.data?.clientListeners || []).some(
+        (l) => l.id === matchedWsListener.id,
+      ),
+  );
+
   const matchedStep =
     matchedEndpoint?.pipelineSteps?.find((s) => s.id === stepId) ||
-    matchedEvent?.pipelineSteps?.find((s) => s.id === stepId);
+    matchedEvent?.pipelineSteps?.find((s) => s.id === stepId) ||
+    matchedWsListener?.pipelineSteps?.find((s) => s.id === stepId);
 
   if (!matchedStep) return false;
 
@@ -82,6 +102,29 @@ export function handleWsSubHandleConnect({
       s.id === stepId ? updatedStep : s,
     );
     state.updateEvent(matchedEvent.id, { pipelineSteps: nextSteps });
+  } else if (matchedWsListener) {
+    const listKey = isMatchedClientWsListener ? "clientListeners" : "listeners";
+    const currentList: WebSocketListenerItem[] = Array.isArray(
+      serviceNode.data?.[listKey],
+    )
+      ? serviceNode.data[listKey]
+      : [];
+    const nextList = currentList.map((l) =>
+      l.id === matchedWsListener.id
+        ? {
+            ...l,
+            pipelineSteps: (l.pipelineSteps || []).map((s) =>
+              s.id === stepId ? updatedStep : s,
+            ),
+          }
+        : l,
+    );
+    state.updateNode(serviceNode.id, {
+      data: {
+        ...serviceNode.data,
+        [listKey]: nextList,
+      },
+    });
   }
 
   if (resolvedTargetPageId) {
@@ -90,8 +133,12 @@ export function handleWsSubHandleConnect({
       resolvedTargetPageId,
       updatedStep,
       serviceNode.id,
-      matchedEndpoint ? matchedEndpoint.name || "Endpoint" : matchedEvent?.name,
-      matchedEndpoint ? matchedEndpoint.id : matchedEvent?.id,
+      matchedEndpoint
+        ? matchedEndpoint.name || "Endpoint"
+        : matchedEvent?.name || matchedWsListener?.name,
+      matchedEndpoint
+        ? matchedEndpoint.id
+        : matchedEvent?.id || matchedWsListener?.id,
       matchedEndpoint ? "endpoint" : "event",
     );
   }

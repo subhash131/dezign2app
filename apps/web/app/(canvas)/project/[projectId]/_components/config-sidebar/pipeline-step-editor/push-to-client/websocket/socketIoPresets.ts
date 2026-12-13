@@ -111,6 +111,71 @@ const SHARED_SOCKET_IO_ACTION_DEFS = {
  */
 export const SOCKET_IO_CLIENT_FUNCTIONS: SocketIoActionMeta[] = [
   {
+    value: "io",
+    category: "connection",
+    label: "io(url, options)",
+    description: "Initialize a new client socket connection to the server URL and namespace",
+    needsEventName: false,
+    supportsRooms: false,
+    supportsExcept: false,
+    supportsFlags: false,
+    supportsAck: false,
+    supportsCloseFlag: false,
+    defaultScope: "client",
+  },
+  {
+    value: "manager",
+    category: "connection",
+    label: "new Manager(url, options)",
+    description: "Create a shared Socket.IO Manager to multiplex namespaces over one connection",
+    needsEventName: false,
+    supportsRooms: false,
+    supportsExcept: false,
+    supportsFlags: false,
+    supportsAck: false,
+    supportsCloseFlag: false,
+    defaultScope: "client",
+  },
+  {
+    value: "managerSocket",
+    category: "connection",
+    label: "manager.socket(nsp, options)",
+    description: "Create a client Socket for a specific namespace from an existing Manager",
+    needsEventName: false,
+    supportsRooms: false,
+    supportsExcept: false,
+    supportsFlags: false,
+    supportsAck: false,
+    supportsCloseFlag: false,
+    defaultScope: "client",
+  },
+  {
+    value: "managerOpen",
+    category: "connection",
+    label: "socket.io.open()",
+    description: "Open or reconnect the underlying Socket.IO Manager connection",
+    needsEventName: false,
+    supportsRooms: false,
+    supportsExcept: false,
+    supportsFlags: false,
+    supportsAck: false,
+    supportsCloseFlag: false,
+    defaultScope: "client",
+  },
+  {
+    value: "open",
+    category: "connection",
+    label: "socket.open()",
+    description: "Open or manually reconnect the client socket (alias for connect)",
+    needsEventName: false,
+    supportsRooms: false,
+    supportsExcept: false,
+    supportsFlags: false,
+    supportsAck: false,
+    supportsCloseFlag: false,
+    defaultScope: "client",
+  },
+  {
     value: "connect",
     category: "connection",
     label: "socket.connect()",
@@ -738,7 +803,60 @@ export function formatSocketIoPreview(
   if (action === "fetchSockets") {
     return `const sockets = await ${target}.fetchSockets()`;
   }
-  if (action === "connect" || action === "close") {
+  if (action === "io" || action === "manager" || action === "managerSocket") {
+    const rawUrl = cfg.client?.urlOverride?.trim();
+    const rawNs = cfg.namespace?.trim();
+    const ns = rawNs && rawNs !== "/" ? (rawNs.startsWith("/") ? rawNs : `/${rawNs}`) : "/";
+    const nsSuffix = ns !== "/" ? ns : "";
+    const urlExpr = rawUrl
+      ? JSON.stringify(`${rawUrl.replace(/\/+$/, "")}${nsSuffix}`)
+      : nsSuffix
+        ? JSON.stringify(nsSuffix)
+        : "SERVER_URL";
+
+    const optionLines: string[] = [];
+    const customPath = cfg.client?.path?.trim();
+    if (customPath && action !== "managerSocket") {
+      optionLines.push(`  path: ${JSON.stringify(customPath)},`);
+    }
+    if (cfg.client?.autoConnect === false && action !== "managerSocket") {
+      optionLines.push("  autoConnect: false,");
+    }
+    const authEntries = Object.entries(cfg.client?.authBindings || {}).filter(([k]) =>
+      Boolean(k.trim()),
+    );
+    if (authEntries.length > 0) {
+      const pairs = authEntries
+        .map(([k, v]) => `${JSON.stringify(k.trim())}: ${v?.trim() ? JSON.stringify(v.trim()) : '""'}`)
+        .join(", ");
+      optionLines.push(`  auth: { ${pairs} },`);
+    }
+    const queryEntries = Object.entries(cfg.client?.queryBindings || {}).filter(([k]) =>
+      Boolean(k.trim()),
+    );
+    if (queryEntries.length > 0 && action !== "managerSocket") {
+      const pairs = queryEntries
+        .map(([k, v]) => `${JSON.stringify(k.trim())}: ${v?.trim() ? JSON.stringify(v.trim()) : '""'}`)
+        .join(", ");
+      optionLines.push(`  query: { ${pairs} },`);
+    }
+
+    const optsSuffix =
+      optionLines.length === 0 ? "" : `, {\n${optionLines.join("\n")}\n}`;
+
+    if (action === "manager") {
+      const managerUrl = rawUrl ? JSON.stringify(rawUrl.replace(/\/+$/, "")) : "SERVER_URL";
+      return `const manager = new Manager(${managerUrl}${optsSuffix})`;
+    }
+    if (action === "managerSocket") {
+      return `const socket = manager.socket(${JSON.stringify(ns)}${optsSuffix})`;
+    }
+    return `const socket = io(${urlExpr}${optsSuffix})`;
+  }
+  if (action === "managerOpen") {
+    return `${target}.io.open()`;
+  }
+  if (action === "connect" || action === "open" || action === "close") {
     return `${target}.${action}()`;
   }
   if (action === "disconnect" || action === "disconnectSockets") {

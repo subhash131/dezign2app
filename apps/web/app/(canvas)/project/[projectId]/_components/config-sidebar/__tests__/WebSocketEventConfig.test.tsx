@@ -2,9 +2,11 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import {
-  WebSocketClientEventConfig,
+  WebSocketClientEmitterConfig,
+  WebSocketClientListenerConfig,
   WebSocketEventConfig,
-  WebSocketServerEventConfig,
+  WebSocketServerEmitterConfig,
+  WebSocketServerListenerConfig,
 } from "../WebSocketEventConfig";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { BackendNode } from "@/types/canvas";
@@ -126,6 +128,29 @@ vi.mock("@workspace/ui/components/select", () => ({
         <option value="__custom__">__custom__</option>
         <option value="client-em-join">client-em-join</option>
         <option value="srv-em-chat">srv-em-chat</option>
+        <option value="on">on</option>
+        <option value="once">once</option>
+        <option value="connect_error">connect_error</option>
+        <option value="ioOn">ioOn</option>
+        <option value="ioOnce">ioOnce</option>
+        <option value="reconnect_attempt">reconnect_attempt</option>
+        <option value="reconnect_error">reconnect_error</option>
+        <option value="connection">connection</option>
+        <option value="disconnect">disconnect</option>
+        <option value="disconnecting">disconnecting</option>
+        <option value="new_namespace">new_namespace</option>
+        <option value="listening">listening</option>
+        <option value="headers">headers</option>
+        <option value="wsClientError">wsClientError</option>
+        <option value="wssClose">wssClose</option>
+        <option value="wssError">wssError</option>
+        <option value="message">message</option>
+        <option value="open">open</option>
+        <option value="error">error</option>
+        <option value="ping">ping</option>
+        <option value="pong">pong</option>
+        <option value="upgrade">upgrade</option>
+        <option value="unexpected-response">unexpected-response</option>
       </select>
       {children}
     </div>
@@ -575,10 +600,85 @@ describe("WebSocketEventConfig (Consumer)", () => {
     expect(screen.queryByText("socket.join(room)")).toBeNull();
     expect(screen.queryByText("socket.broadcast.emit()")).toBeNull();
     expect(screen.queryByText("io.fetchSockets()")).toBeNull();
+    expect(screen.getByText("io(url, options)")).toBeDefined();
+    expect(screen.getByText("new Manager(url, options)")).toBeDefined();
+    expect(screen.getByText("manager.socket(nsp, options)")).toBeDefined();
+    expect(screen.getByText("socket.io.open()")).toBeDefined();
+    expect(screen.getByText("socket.open()")).toBeDefined();
+  });
+
+  it("renders explicit io(url, options) connection configuration and updates call preview", () => {
+    useBackendCanvasStore.setState({
+      nodes: [
+        {
+          id: "svc-ws-1",
+          type: "service",
+          position: { x: 0, y: 0 },
+          fractionalIndex: "a0",
+          data: {
+            label: "Realtime API",
+            port: "4000",
+          },
+        } as BackendNode,
+        {
+          id: "ws-node-io",
+          type: "websocket",
+          position: { x: 0, y: 0 },
+          fractionalIndex: "a1",
+          data: {
+            label: "InitHub",
+            engine: "socket.io",
+            hostServiceNodeId: "svc-ws-1",
+            serverConfig: {
+              namespaces: ["/", "/chat"],
+            },
+            clientEmitters: [
+              {
+                id: "client-em-io",
+                name: "init connection",
+                action: "io",
+                namespace: "/chat",
+                socketIo: {
+                  scope: "client",
+                  action: "io",
+                  namespace: "/chat",
+                  client: {
+                    urlOverride: "http://localhost:3001",
+                    path: "/ws",
+                    autoConnect: false,
+                    authBindings: { token: "input.token" },
+                  },
+                },
+              },
+            ],
+          },
+        } as BackendNode,
+      ],
+      edges: [],
+    });
+
+    render(
+      <WebSocketEventConfig
+        id="client-em-io"
+        nodeId="ws-node-io"
+        sectionId="clientEmitter"
+      />,
+    );
+
+    expect(screen.getByText(/Connection Configuration/i)).toBeDefined();
+    expect(screen.getByText(/Realtime API \(http:\/\/localhost:4000\)/)).toBeDefined();
+    expect(screen.getByDisplayValue("http://localhost:3001")).toBeDefined();
+    expect(screen.getByDisplayValue("/ws")).toBeDefined();
+    expect(
+      screen.getByText(/const socket = io\("http:\/\/localhost:3001\/chat"/),
+    ).toBeDefined();
+    expect(screen.getByText(/autoConnect: false/)).toBeDefined();
+    expect(screen.getByText(/path: "\/ws"/)).toBeDefined();
+    expect(screen.queryByText(/Connection & Error Handling/i)).toBeNull();
   });
 });
 
-describe("Dedicated WebSocketServerEventConfig & WebSocketClientEventConfig", () => {
+describe("Dedicated Server & Client Emitter/Listener WebSocket Configs", () => {
   const wsNode: BackendNode = {
     id: "ws-node-dedicated",
     type: "websocket",
@@ -625,34 +725,31 @@ describe("Dedicated WebSocketServerEventConfig & WebSocketClientEventConfig", ()
     });
   });
 
-  it("renders WebSocketServerEventConfig directly for server emitter and server consumer", () => {
+  it("renders WebSocketServerEmitterConfig and WebSocketServerListenerConfig directly", () => {
     const { rerender } = render(
-      <WebSocketServerEventConfig
+      <WebSocketServerEmitterConfig
         id="srv-em-1"
         nodeId="ws-node-dedicated"
-        sectionId="emitter"
       />,
     );
     expect(screen.getByText("SERVER EMITTER")).toBeDefined();
     expect(screen.getByText("Server Function")).toBeDefined();
 
     rerender(
-      <WebSocketServerEventConfig
+      <WebSocketServerListenerConfig
         id="srv-ls-1"
         nodeId="ws-node-dedicated"
-        sectionId="listener"
       />,
     );
     expect(screen.getByText("SERVER CONSUMER")).toBeDefined();
     expect(screen.getByText("Source Client Emitter (optional)")).toBeDefined();
   });
 
-  it("renders WebSocketClientEventConfig directly for client emitter and client consumer", () => {
+  it("renders WebSocketClientEmitterConfig and WebSocketClientListenerConfig directly", () => {
     const { rerender } = render(
-      <WebSocketClientEventConfig
+      <WebSocketClientEmitterConfig
         id="cli-em-1"
         nodeId="ws-node-dedicated"
-        sectionId="clientEmitter"
       />,
     );
     expect(screen.getByText("CLIENT EMITTER")).toBeDefined();
@@ -660,10 +757,9 @@ describe("Dedicated WebSocketServerEventConfig & WebSocketClientEventConfig", ()
     expect(screen.queryByText("Event & Room Client Mappings")).toBeNull();
 
     rerender(
-      <WebSocketClientEventConfig
+      <WebSocketClientListenerConfig
         id="cli-ls-1"
         nodeId="ws-node-dedicated"
-        sectionId="clientListener"
       />,
     );
     expect(screen.getByText("CLIENT CONSUMER")).toBeDefined();
@@ -792,10 +888,9 @@ describe("Dedicated WebSocketServerEventConfig & WebSocketClientEventConfig", ()
     });
 
     const { rerender } = render(
-      <WebSocketServerEventConfig
+      <WebSocketServerListenerConfig
         id="srv-ls-chat"
         nodeId="ws-node-decoupled"
-        sectionId="listener"
       />,
     );
 
@@ -824,10 +919,9 @@ describe("Dedicated WebSocketServerEventConfig & WebSocketClientEventConfig", ()
 
     // Client consumer: selecting source emitter updates eventName without overwriting custom title
     rerender(
-      <WebSocketClientEventConfig
+      <WebSocketClientListenerConfig
         id="cli-ls-chat"
         nodeId="ws-node-decoupled"
-        sectionId="clientListener"
       />,
     );
 
@@ -840,5 +934,411 @@ describe("Dedicated WebSocketServerEventConfig & WebSocketClientEventConfig", ()
       ?.data?.clientListeners?.[0];
     expect(cliListener?.name).toBe("Receive Chat");
     expect(cliListener?.eventName).toBe("chat.message");
+  });
+
+  it("exposes grouped socket and socket.io (Manager) event listeners on client listeners and updates signature/eventName", () => {
+    render(
+      <WebSocketEventConfig
+        id="cli-ls-1"
+        nodeId="ws-node-dedicated"
+        sectionId="clientListener"
+      />,
+    );
+
+    // Both socket.* and socket.io.* (Manager) listener groups and modes are present
+    expect(screen.getByText("Socket Listeners (socket.*)")).toBeDefined();
+    expect(screen.getByText("Socket Events (socket.on)")).toBeDefined();
+    expect(screen.getByText("IO / Manager Listeners (socket.io.*)")).toBeDefined();
+    expect(screen.getByText("IO / Manager Events (socket.io.on)")).toBeDefined();
+    expect(screen.getByText("socket.io.on(event)")).toBeDefined();
+    expect(screen.getByText("socket.io.once(event)")).toBeDefined();
+    expect(screen.getByText("socket.io.off(event)")).toBeDefined();
+    expect(screen.getByText("socket.io.removeAllListeners()")).toBeDefined();
+    expect(screen.getByText('socket.io.on("reconnect_attempt")')).toBeDefined();
+    expect(screen.getByText('socket.io.on("reconnect_error")')).toBeDefined();
+    expect(screen.getByText('socket.io.on("reconnect_failed")')).toBeDefined();
+    expect(screen.getByText('socket.io.on("ping")')).toBeDefined();
+    expect(screen.getByText('socket.io.on("open")')).toBeDefined();
+    expect(screen.getByText('socket.io.on("close")')).toBeDefined();
+    expect(screen.getByText('socket.io.on("packet")')).toBeDefined();
+
+    // Select built-in Manager (io) event listener "reconnect_attempt"
+    const selects = screen.getAllByLabelText("mock-select");
+    // selects[0] is Source Server Emitter, selects[1] is Listener Mode
+    fireEvent.change(selects[1]!, { target: { value: "reconnect_attempt" } });
+
+    let updated = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-dedicated")
+      ?.data?.clientListeners?.[0];
+    expect(updated?.listenerMode).toBe("reconnect_attempt");
+    expect(updated?.eventName).toBe("reconnect_attempt");
+    expect(screen.getByText("socket.io")).toBeDefined();
+    expect(
+      screen.getByText('socket.io.on("reconnect_attempt", (attempt: number) => { ... })'),
+    ).toBeDefined();
+    expect(screen.queryByText("Source Server Emitter (optional)")).toBeNull();
+    expect(screen.queryByText("Acknowledgement Reply")).toBeNull();
+
+    // Switch to custom Manager listener mode "ioOn" -> clears built-in eventName and allows custom input
+    const modeSelectAfter = screen.getByLabelText("mock-select");
+    fireEvent.change(modeSelectAfter, { target: { value: "ioOn" } });
+
+    updated = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-dedicated")
+      ?.data?.clientListeners?.[0];
+    expect(updated?.listenerMode).toBe("ioOn");
+    expect(updated?.eventName).toBe("");
+
+    const eventInput = screen.getByPlaceholderText("e.g. reconnect_attempt");
+    fireEvent.change(eventInput, { target: { value: "custom_mgr_event" } });
+    fireEvent.blur(eventInput);
+
+    updated = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-dedicated")
+      ?.data?.clientListeners?.[0];
+    expect(updated?.eventName).toBe("custom_mgr_event");
+    expect(
+      screen.getByText('socket.io.on("custom_mgr_event", (payload) => { ... })'),
+    ).toBeDefined();
+  });
+
+  it("exposes Socket.IO server built-in events (connection, disconnecting, disconnect, error) on server listeners", () => {
+    render(
+      <WebSocketEventConfig
+        id="srv-ls-1"
+        nodeId="ws-node-dedicated"
+        sectionId="listener"
+      />,
+    );
+
+    expect(screen.getByText("Socket Listeners (socket.*)")).toBeDefined();
+    expect(screen.getByText("Server Events (io.on)")).toBeDefined();
+    expect(screen.getByText("Socket Events (socket.on)")).toBeDefined();
+    expect(screen.getByText('io.on("connection")')).toBeDefined();
+    expect(screen.getByText('io.on("new_namespace")')).toBeDefined();
+    expect(screen.getByText('socket.on("disconnect")')).toBeDefined();
+    expect(screen.getByText('socket.on("disconnecting")')).toBeDefined();
+    expect(screen.getByText('socket.on("error")')).toBeDefined();
+
+    const selects = screen.getAllByLabelText("mock-select");
+    // selects[0] is Source Client Emitter, selects[1] is Listener Mode
+    fireEvent.change(selects[1]!, { target: { value: "connection" } });
+
+    let updated = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-dedicated")
+      ?.data?.listeners?.[0];
+    expect(updated?.listenerMode).toBe("connection");
+    expect(updated?.eventName).toBe("connection");
+    expect(
+      screen.getByText(/Socket\.IO Server \(io\) lifecycle listener on/),
+    ).toBeDefined();
+    expect(
+      screen.getByText('io.on("connection", (socket: Socket) => { ... })'),
+    ).toBeDefined();
+    expect(screen.queryByText("Source Client Emitter (optional)")).toBeNull();
+    expect(screen.queryByText("Acknowledgement Reply")).toBeNull();
+
+    // Switch to socket built-in event "disconnecting"
+    const modeSelectAfter = screen.getByLabelText("mock-select");
+    fireEvent.change(modeSelectAfter, { target: { value: "disconnecting" } });
+
+    updated = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-dedicated")
+      ?.data?.listeners?.[0];
+    expect(updated?.listenerMode).toBe("disconnecting");
+    expect(updated?.eventName).toBe("disconnecting");
+    expect(
+      screen.getByText('socket.on("disconnecting", (reason: DisconnectReason) => { ... })'),
+    ).toBeDefined();
+
+    // Switch back to "on" -> clears built-in eventName
+    fireEvent.change(screen.getByLabelText("mock-select"), {
+      target: { value: "on" },
+    });
+    updated = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-dedicated")
+      ?.data?.listeners?.[0];
+    expect(updated?.listenerMode).toBe("on");
+    expect(updated?.eventName).toBe("");
+  });
+
+  it("exposes native ws predefined WebSocketServer & WebSocket events when engine is ws", () => {
+    const rawWsNode: BackendNode = {
+      id: "ws-node-raw",
+      type: "websocket",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "RawWsHub",
+        engine: "ws",
+        listeners: [
+          {
+            id: "raw-srv-ls-1",
+            name: "Handle Connection",
+            listenerMode: "on",
+          },
+        ],
+        clientListeners: [
+          {
+            id: "raw-cli-ls-1",
+            name: "Handle Ws Lifecycle",
+            listenerMode: "on",
+          },
+        ],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [structuredClone(rawWsNode)],
+      edges: [],
+    });
+
+    const { rerender } = render(
+      <WebSocketServerListenerConfig
+        id="raw-srv-ls-1"
+        nodeId="ws-node-raw"
+      />,
+    );
+
+    // Server shows WebSocketServer (wss) and WebSocket (ws) predefined events, not Socket.IO
+    expect(screen.getByText("WebSocket Listeners (ws.*)")).toBeDefined();
+    expect(screen.getByText("WebSocketServer Events (wss.on)")).toBeDefined();
+    expect(screen.getByText("WebSocket Events (ws.on)")).toBeDefined();
+    expect(screen.getByText('wss.on("connection")')).toBeDefined();
+    expect(screen.getByText('wss.on("listening")')).toBeDefined();
+    expect(screen.getByText('wss.on("headers")')).toBeDefined();
+    expect(screen.getByText('wss.on("wsClientError")')).toBeDefined();
+    expect(screen.getByText('ws.on("message")')).toBeDefined();
+    expect(screen.getByText('ws.on("ping")')).toBeDefined();
+    expect(screen.getByText('ws.on("pong")')).toBeDefined();
+    expect(screen.queryByText("socket.onAny(*)")).toBeNull();
+
+    // Select wssClose -> builtInEvent resolves to "close" with wss receiver
+    const srvSelects = screen.getAllByLabelText("mock-select");
+    fireEvent.change(srvSelects[1]!, { target: { value: "wssClose" } });
+
+    const updatedSrv = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-raw")
+      ?.data?.listeners?.[0];
+    expect(updatedSrv?.listenerMode).toBe("wssClose");
+    expect(updatedSrv?.eventName).toBe("close");
+    expect(screen.getByText("wss")).toBeDefined();
+    expect(screen.getByText('wss.on("close", () => { ... })')).toBeDefined();
+
+    // Client shows ws client predefined events (open, message, close, error, ping, pong, upgrade, unexpected-response)
+    rerender(
+      <WebSocketClientListenerConfig
+        id="raw-cli-ls-1"
+        nodeId="ws-node-raw"
+      />,
+    );
+
+    expect(screen.getByText('ws.on("open")')).toBeDefined();
+    expect(screen.getByText('ws.on("message")')).toBeDefined();
+    expect(screen.getByText('ws.on("upgrade")')).toBeDefined();
+    expect(screen.getByText('ws.on("unexpected-response")')).toBeDefined();
+    expect(screen.queryByText("IO / Manager Events (socket.io.on)")).toBeNull();
+
+    const cliSelects = screen.getAllByLabelText("mock-select");
+    fireEvent.change(cliSelects[1]!, {
+      target: { value: "unexpected-response" },
+    });
+
+    const updatedCli = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-raw")
+      ?.data?.clientListeners?.[0];
+    expect(updatedCli?.listenerMode).toBe("unexpected-response");
+    expect(updatedCli?.eventName).toBe("unexpected-response");
+    expect(
+      screen.getByText(
+        'ws.on("unexpected-response", (request: ClientRequest, response: IncomingMessage) => { ... })',
+      ),
+    ).toBeDefined();
+  });
+
+  it("creates and opens paired event and lifecycle listeners directly from Server and Client Emitters", () => {
+    const emitterHubNode: BackendNode = {
+      id: "ws-node-quick-create",
+      type: "websocket",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "QuickHub",
+        engine: "socket.io",
+        emitters: [
+          {
+            id: "srv-em-notify",
+            name: "Order Updated",
+            eventNames: ["order.updated"],
+            action: "emit",
+            rooms: ["orders"],
+            payloadSchema: {
+              id: "ps-order",
+              fields: [{ id: "f1", name: "orderId", type: "string", required: true }],
+            },
+          },
+        ],
+        clientEmitters: [
+          {
+            id: "cli-em-io",
+            name: "init connection",
+            action: "io",
+            namespace: "/chat",
+            socketIo: {
+              scope: "client",
+              action: "io",
+              namespace: "/chat",
+            },
+          },
+        ],
+        listeners: [],
+        clientListeners: [],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [structuredClone(emitterHubNode)],
+      edges: [],
+      activeConfigItem: null,
+    });
+
+    const { rerender } = render(
+      <WebSocketServerEmitterConfig
+        id="srv-em-notify"
+        nodeId="ws-node-quick-create"
+      />,
+    );
+
+    expect(screen.getByText("Client Event Handlers")).toBeDefined();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Create Client Listener" }),
+    );
+
+    let state = useBackendCanvasStore.getState();
+    let updatedNode = state.nodes.find((n) => n.id === "ws-node-quick-create");
+    expect(updatedNode?.data?.clientListeners).toHaveLength(1);
+    const createdClientListener = updatedNode?.data?.clientListeners?.[0];
+    expect(createdClientListener?.name).toBe("Handle Order Updated");
+    expect(createdClientListener?.eventName).toBe("order.updated");
+    expect(createdClientListener?.sourceEmitterId).toBe("srv-em-notify");
+    expect(createdClientListener?.rooms).toEqual(["orders"]);
+    expect(createdClientListener?.payloadSchema?.fields?.[0]?.name).toBe("orderId");
+    expect(state.activeConfigItem).toEqual({
+      type: "webSocketEvent",
+      id: createdClientListener?.id,
+      nodeId: "ws-node-quick-create",
+      sectionId: "clientListener",
+    });
+
+    // Client emitter with io(url, options) offers Lifecycle Event Handlers
+    rerender(
+      <WebSocketClientEmitterConfig
+        id="cli-em-io"
+        nodeId="ws-node-quick-create"
+      />,
+    );
+
+    expect(screen.getByText("Lifecycle Event Handlers")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Client: connect" }));
+
+    state = useBackendCanvasStore.getState();
+    updatedNode = state.nodes.find((n) => n.id === "ws-node-quick-create");
+    expect(updatedNode?.data?.clientListeners).toHaveLength(2);
+    const connectListener = updatedNode?.data?.clientListeners?.[1];
+    expect(connectListener?.listenerMode).toBe("connect");
+    expect(connectListener?.eventName).toBe("connect");
+    expect(connectListener?.namespace).toBe("/chat");
+    expect(state.activeConfigItem).toEqual({
+      type: "webSocketEvent",
+      id: connectListener?.id,
+      nodeId: "ws-node-quick-create",
+      sectionId: "clientListener",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Server: connection" }));
+    state = useBackendCanvasStore.getState();
+    updatedNode = state.nodes.find((n) => n.id === "ws-node-quick-create");
+    expect(updatedNode?.data?.listeners).toHaveLength(1);
+    const serverConnectionListener = updatedNode?.data?.listeners?.[0];
+    expect(serverConnectionListener?.listenerMode).toBe("connection");
+    expect(serverConnectionListener?.eventName).toBe("connection");
+    expect(serverConnectionListener?.namespace).toBe("/chat");
+    expect(state.activeConfigItem).toEqual({
+      type: "webSocketEvent",
+      id: serverConnectionListener?.id,
+      nodeId: "ws-node-quick-create",
+      sectionId: "listener",
+    });
+
+    // Expand to serverSideEmit (creates server listener) & join (creates room.join server listener)
+    const extraNode: BackendNode = {
+      id: "ws-node-extra-emitters",
+      type: "websocket",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "ExtraHub",
+        engine: "socket.io",
+        emitters: [
+          {
+            id: "srv-em-cluster",
+            name: "Cluster Sync",
+            eventNames: ["cluster.sync"],
+            action: "serverSideEmit",
+          },
+        ],
+        clientEmitters: [
+          {
+            id: "cli-em-join",
+            name: "Join Lobby",
+            action: "join",
+            rooms: ["lobby"],
+          },
+        ],
+        listeners: [],
+        clientListeners: [],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [structuredClone(extraNode)],
+      edges: [],
+      activeConfigItem: null,
+    });
+
+    rerender(
+      <WebSocketServerEmitterConfig
+        id="srv-em-cluster"
+        nodeId="ws-node-extra-emitters"
+      />,
+    );
+    expect(screen.getByText("Server Event Handlers")).toBeDefined();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Create Server Listener" }),
+    );
+    const clusterListener = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-extra-emitters")?.data?.listeners?.[0];
+    expect(clusterListener?.eventName).toBe("cluster.sync");
+
+    rerender(
+      <WebSocketClientEmitterConfig
+        id="cli-em-join"
+        nodeId="ws-node-extra-emitters"
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Create Server Listener" }),
+    );
+    const roomListener = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-extra-emitters")?.data?.listeners?.[1];
+    expect(roomListener?.eventName).toBe("room.join");
+    expect(roomListener?.rooms).toEqual(["lobby"]);
   });
 });

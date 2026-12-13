@@ -4,8 +4,10 @@ import {
   PipelineStep,
   PublishedEventItem,
   ConsumedEventItem,
+  WebSocketListenerItem,
 } from "@workspace/canvas/types";
 import { DeletedNodesMeta } from "../types";
+import { filterPipelineStepsOnNodeDeletion } from "./pipelineStepCleaners";
 
 function cleanFrontendActionSteps(
   steps: any[],
@@ -495,6 +497,52 @@ export function cleanRemainingNodes(
 
         if (srvChanged) {
           return { ...node, data: newSrvData };
+        }
+      }
+
+      // 6. WebSocket node (listeners, clientListeners pipelineSteps)
+      if (node.type === "websocket" && node.data) {
+        const deletedEpIds = new Set<string>();
+        let wsChanged = false;
+        const cleanListenerList = (list?: WebSocketListenerItem[]) => {
+          if (!Array.isArray(list) || list.length === 0) return list;
+          return list.map((listener) => {
+            if (!listener.pipelineSteps || listener.pipelineSteps.length === 0) {
+              return listener;
+            }
+            const nextSteps = filterPipelineStepsOnNodeDeletion(
+              listener.pipelineSteps,
+              meta,
+              deletedEpIds,
+            );
+            if (nextSteps.length !== listener.pipelineSteps.length) {
+              wsChanged = true;
+              return { ...listener, pipelineSteps: nextSteps };
+            }
+            return listener;
+          });
+        };
+
+        const nextListeners = cleanListenerList(node.data.listeners);
+        const nextClientListeners = cleanListenerList(node.data.clientListeners);
+        const nextHostServiceId =
+          node.data.hostServiceNodeId && allIdsSet.has(node.data.hostServiceNodeId)
+            ? undefined
+            : node.data.hostServiceNodeId;
+        if (nextHostServiceId !== node.data.hostServiceNodeId) {
+          wsChanged = true;
+        }
+
+        if (wsChanged) {
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              hostServiceNodeId: nextHostServiceId,
+              listeners: nextListeners,
+              clientListeners: nextClientListeners,
+            },
+          };
         }
       }
 
