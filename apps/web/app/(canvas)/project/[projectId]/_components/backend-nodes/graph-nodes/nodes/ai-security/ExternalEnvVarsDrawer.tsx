@@ -111,6 +111,49 @@ export function getFallbackEnvVarValue(node: BackendNode | null | undefined, var
     if (name === "PORT") return String(node.data.port || "3000");
     if (name === "NEXT_PUBLIC_APP_URL") return `http://localhost:${node.data.port || 3000}`;
     if (name === "CREEM_TEST_MODE") return "true";
+    if (name.startsWith("NEXT_PUBLIC_") && name.endsWith("_URL")) {
+      try {
+        const allNodes = useBackendCanvasStore.getState().nodes;
+        const matchedWs = allNodes.find((n) => {
+          if (n.type !== "websocket") return false;
+          const wsLabel = (n.data?.label || n.id || "WS_SERVER").trim();
+          const wsPrefix =
+            wsLabel
+              .replace(/[^a-zA-Z0-9]+/g, "_")
+              .replace(/^_+|_+$/g, "")
+              .toUpperCase() || "WS_SERVER";
+          return `NEXT_PUBLIC_${wsPrefix}_URL` === name;
+        });
+        if (matchedWs) {
+          const isStandalone = matchedWs.data?.attachMode === "standalone";
+          const hostSvc =
+            !isStandalone && matchedWs.data?.hostServiceNodeId
+              ? allNodes.find(
+                  (n) => n.id === matchedWs.data?.hostServiceNodeId && n.type === "service",
+                )
+              : !isStandalone
+                ? allNodes.filter((n) => n.type === "service").length === 1
+                  ? allNodes.find((n) => n.type === "service")
+                  : undefined
+                : undefined;
+          const wsPort = isStandalone
+            ? String(matchedWs.data?.port ?? "").trim() || "3001"
+            : String(
+                hostSvc?.data?.port ??
+                  hostSvc?.data?.server?.port ??
+                  hostSvc?.data?.serverConfig?.port ??
+                  "",
+              ).trim() || "8080";
+          const wsEngine = matchedWs.data?.engine === "socket.io" ? "socket.io" : "ws";
+          const wsPath =
+            matchedWs.data?.serverConfig?.path ||
+            (wsEngine === "socket.io" ? "/socket.io" : "/ws");
+          return wsEngine === "socket.io"
+            ? `http://localhost:${wsPort}`
+            : `ws://localhost:${wsPort}${wsPath}`;
+        }
+      } catch {}
+    }
     if (name.endsWith("_BASE_URL")) {
       const cleanPrefix = name
         .replace(/^NEXT_PUBLIC_/, "")
@@ -701,6 +744,56 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
             }
           });
         });
+
+        // Connected WebSocketNodes -> NEXT_PUBLIC_<WS>_URL
+        const wsNodes = allCanvasNodes.filter((n) => n.type === "websocket");
+        if (wsNodes.length > 0) {
+          const appAndPageIds = new Set<string>([nodeId, ...pageIds]);
+          if (pageIds.size === 0 && isSingleWebApp) {
+            allCanvasNodes.forEach((n) => {
+              if (n.type === "webPage") appAndPageIds.add(n.id);
+            });
+          }
+          const isWsConnected = (wsNode: BackendNode): boolean => {
+            if (
+              allCanvasEdges.some(
+                (e) =>
+                  (e.source === wsNode.id && appAndPageIds.has(e.target)) ||
+                  (e.target === wsNode.id && appAndPageIds.has(e.source)),
+              )
+            ) {
+              return true;
+            }
+            if (wsNode.data?.hostServiceNodeId && seenSrvIds.has(wsNode.data.hostServiceNodeId)) {
+              return true;
+            }
+            for (const pId of appAndPageIds) {
+              const pNode = allCanvasNodes.find((n) => n.id === pId && n.type === "webPage");
+              const conns = pNode?.data?.realtimeConnections || [];
+              if (conns.some((c) => c.websocketNodeId === wsNode.id)) return true;
+            }
+            return wsNodes.length === 1;
+          };
+
+          wsNodes.forEach((wsNode) => {
+            if (!isWsConnected(wsNode)) return;
+            const wsLabel = (wsNode.data?.label || wsNode.id || "WS_SERVER").trim();
+            const wsPrefix =
+              wsLabel
+                .replace(/[^a-zA-Z0-9]+/g, "_")
+                .replace(/^_+|_+$/g, "")
+                .toUpperCase() || "WS_SERVER";
+            const pubWsName = `NEXT_PUBLIC_${wsPrefix}_URL`;
+            if (!existingNames.has(pubWsName) && !dismissedAutoVarsRef.current.has(pubWsName)) {
+              serviceVarsToAdd.push({
+                id: `env-ws-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                name: pubWsName,
+                description: `Public WebSocket server URL for ${wsLabel}`,
+              });
+              existingNames.add(pubWsName);
+            }
+          });
+        }
 
         const combinedToAdd = [...missingDefaults, ...serviceVarsToAdd];
         if (combinedToAdd.length > 0 || hadRedundant) {

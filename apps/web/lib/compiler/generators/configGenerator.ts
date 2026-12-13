@@ -19,7 +19,7 @@ import { compileStorageNodes, isServiceConnectedToStorage } from "../compileStor
 import { generateEnvFilesForNode, collectEnvSections } from "./generateEnvFile";
 import { resolveServiceAuthContext } from "./routeGenerator/handlers/authResolver";
 import type { ServiceCompilerPrecompiledInfra } from "../compileServiceNode";
-import { generateWsListenersFile, usesRawWsClientForListeners, usesSocketIoClientForListeners } from "./wsListenerGenerator";
+import { generateWsListenersFile, hasOutboundWsListeners, usesRawWsClientForListeners, usesSocketIoClientForListeners } from "./wsListenerGenerator";
 import { generateWsEmittersFile, usesRawWsClientForWsEmitters, usesSocketIoClientForWsEmitters } from "./wsEmittersGenerator";
 import {
   INTER_SERVICE_PROTOCOL_GRPC,
@@ -972,10 +972,7 @@ export function generateServerFile(
   const grpcPort = String(node?.data?.grpcPort || node?.data?.server?.grpcPort || "50051");
   const { hasSse, hasWs } = resolveServiceRealtimeCapabilities(node, endpoints, events, allNodes, allEdges);
   const hostedWsNode = resolveHostedWebSocketNode(node, endpoints, events, allNodes);
-  const hasWsListeners = Boolean(
-    Array.isArray(node?.data?.webSocketListeners) &&
-      node.data.webSocketListeners.length > 0,
-  );
+  const hasWsListeners = hasOutboundWsListeners(node, allNodes);
   const wsServerPath =
     hostedWsNode?.data?.serverConfig?.path ||
     (hostedWsNode?.data?.engine === "socket.io" ? "/socket.io" : "/ws");

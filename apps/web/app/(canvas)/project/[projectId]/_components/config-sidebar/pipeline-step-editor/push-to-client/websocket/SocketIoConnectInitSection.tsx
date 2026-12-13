@@ -74,15 +74,72 @@ export const SocketIoConnectInitSection: React.FC<SocketIoConnectInitSectionProp
     [serviceNodeId, serverNodes],
   );
 
+  const wsEnvVarOptions = useMemo(() => {
+    const opts: Array<{ envName: string; label: string; defaultUrl: string }> = [];
+    const seen = new Set<string>();
+    for (const n of nodes) {
+      if (n.type === "websocket") {
+        const rawLabel = (n.data?.label || n.id || "WS_SERVER").trim();
+        const prefix =
+          rawLabel
+            .replace(/[^a-zA-Z0-9]+/g, "_")
+            .replace(/^_+|_+$/g, "")
+            .toUpperCase() || "WS_SERVER";
+        const envName = `NEXT_PUBLIC_${prefix}_URL`;
+        if (!seen.has(envName)) {
+          seen.add(envName);
+          const isStandalone = n.data?.attachMode === "standalone";
+          const hostSvc = !isStandalone
+            ? n.data?.hostServiceNodeId
+              ? nodes.find((s) => s.id === n.data?.hostServiceNodeId && s.type === "service")
+              : nodes.filter((s) => s.type === "service").length === 1
+                ? nodes.find((s) => s.type === "service")
+                : undefined
+            : undefined;
+          const port = isStandalone
+            ? String(n.data?.port ?? "").trim() || "3001"
+            : String(hostSvc?.data?.port ?? "").trim() || "8080";
+          const engine = n.data?.engine === "socket.io" ? "socket.io" : "ws";
+          const wsPath = n.data?.serverConfig?.path || (engine === "socket.io" ? "/socket.io" : "/ws");
+          const defaultUrl =
+            engine === "socket.io" ? `http://localhost:${port}` : `ws://localhost:${port}${wsPath}`;
+          opts.push({ envName, label: rawLabel, defaultUrl });
+        }
+      }
+      if (n.type === "webApp" && Array.isArray(n.data?.envVars)) {
+        for (const ev of n.data.envVars as Array<{ name?: string; exampleValue?: string }>) {
+          const envName = ev?.name?.trim();
+          if (
+            envName &&
+            (envName.endsWith("_WS_URL") || (envName.startsWith("NEXT_PUBLIC_") && envName.endsWith("_URL"))) &&
+            !seen.has(envName)
+          ) {
+            seen.add(envName);
+            opts.push({
+              envName,
+              label: n.data?.label || "WebApp",
+              defaultUrl: ev.exampleValue || "",
+            });
+          }
+        }
+      }
+    }
+    return opts;
+  }, [nodes]);
+
   const [forceCustomMode, setForceCustomMode] = React.useState(false);
 
   const selectedServiceValue = useMemo(() => {
     if (forceCustomMode) return "__custom__";
     const currentUrl = client.urlOverride?.trim();
     if (!currentUrl) return "__auto__";
+    const matchedEnv = wsEnvVarOptions.find(
+      (o) => `process.env.${o.envName}` === currentUrl || o.envName === currentUrl,
+    );
+    if (matchedEnv) return `env:${matchedEnv.envName}`;
     const matched = serverNodes.find((s) => getServerUrl(s) === currentUrl);
     return matched ? matched.id : "__custom__";
-  }, [client.urlOverride, forceCustomMode, serverNodes]);
+  }, [client.urlOverride, forceCustomMode, serverNodes, wsEnvVarOptions]);
 
   const renderBindingsEditor = (
     key: BindingRecordKey,
@@ -202,6 +259,12 @@ export const SocketIoConnectInitSection: React.FC<SocketIoConnectInitSectionProp
               setForceCustomMode(true);
               return;
             }
+            if (val.startsWith("env:")) {
+              setForceCustomMode(false);
+              const envName = val.slice(4);
+              patchClient({ urlOverride: `process.env.${envName}` });
+              return;
+            }
             setForceCustomMode(false);
             const srv = serverNodes.find((s) => s.id === val);
             if (srv) {
@@ -218,6 +281,11 @@ export const SocketIoConnectInitSection: React.FC<SocketIoConnectInitSectionProp
                 ? `Auto (${hostService.data?.label || hostService.id} :${hostService.data?.port || "8080"})`
                 : "Auto-resolved from host service / env"}
             </SelectItem>
+            {wsEnvVarOptions.map((opt) => (
+              <SelectItem key={`env:${opt.envName}`} value={`env:${opt.envName}`} className="text-xs font-mono">
+                .env: {opt.envName} {opt.defaultUrl ? `(${opt.defaultUrl})` : ""}
+              </SelectItem>
+            ))}
             {serverNodes.map((srv) => (
               <SelectItem key={srv.id} value={srv.id} className="text-xs">
                 {srv.data?.label || srv.id} ({getServerUrl(srv)})
