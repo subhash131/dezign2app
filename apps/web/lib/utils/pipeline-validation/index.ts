@@ -14,3 +14,4 @@ export * from "./connectedResources";
 export * from "./stepValidation";
 export * from "./endpointValidation";
 export * from "./nodeValidation";
+export * from "./webSocketValidation";

@@ -18,7 +18,10 @@ import {
 } from "@workspace/canvas/constants";
 import { cn } from "@workspace/ui/lib/utils";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { isEndpointPipelineUnconfigured } from "@/lib/utils/pipelineValidation";
+import {
+  getEndpointPipelineValidationIssues,
+  isEndpointPipelineUnconfigured,
+} from "@/lib/utils/pipelineValidation";
 import {
   deleteServiceWebSocketListener,
   MergedServerWsListener,
@@ -148,12 +151,28 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
                 item.sourceServiceNodeId ||
                 item.sourceUrl?.trim(),
             );
+            const consumerLike = {
+              ...item,
+              variant: "consume",
+            } as unknown as Parameters<typeof isEndpointPipelineUnconfigured>[0];
             const isUnconfigured = isEndpointPipelineUnconfigured(
-              item as unknown as Parameters<typeof isEndpointPipelineUnconfigured>[0],
+              consumerLike,
               nodeId,
               nodes,
               edges,
             );
+            const validationIssues = isUnconfigured
+              ? getEndpointPipelineValidationIssues(
+                  consumerLike,
+                  nodeId,
+                  nodes,
+                  edges,
+                )
+              : [];
+            const errorTooltip =
+              validationIssues.length > 0
+                ? validationIssues.join("\n")
+                : "Server pipeline has unconfigured input variables";
             const stepCount = item.pipelineSteps?.length || 0;
             const primaryRoom = item.rooms?.[0];
             const hasAuth = Boolean(
@@ -261,7 +280,7 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
                       {isUnconfigured && (
                         <span
                           className="w-1.5 h-1.5 rounded-full bg-destructive animate-pulse shrink-0"
-                          title="Server pipeline has unconfigured input variables"
+                          title={errorTooltip}
                         />
                       )}
                     </div>
