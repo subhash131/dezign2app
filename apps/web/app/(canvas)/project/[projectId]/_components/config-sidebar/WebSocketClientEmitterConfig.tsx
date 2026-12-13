@@ -11,6 +11,7 @@ import { PipelineStepDraft } from "./pipeline-step-editor/types";
 import { PushToClientWebSocketSection } from "./pipeline-step-editor/push-to-client";
 import {
   DedicatedWebSocketEventConfigProps,
+  EmitterLinkedListenersSection,
   WebSocketEventConfigHeader,
   buildBridgedEmitterStep,
   buildEmitterPatchFromStepUpdate,
@@ -156,6 +157,17 @@ export const WebSocketClientEmitterConfig: React.FC<
         availableSources={availableSources}
         serviceNodeId={data.hostServiceNodeId}
         onUpdate={handleWebSocketStepUpdate}
+      />
+
+      <EmitterLinkedListenersSection
+        emitter={emitter}
+        emitterRole="client"
+        action={currentAction}
+        eventsList={eventsList}
+        nodeId={nodeId}
+        data={data}
+        updateNode={updateNode}
+        setActiveConfigItem={setActiveConfigItem}
       />
 
       <div className="space-y-1.5">

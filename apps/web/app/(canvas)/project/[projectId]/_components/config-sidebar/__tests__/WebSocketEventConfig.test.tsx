@@ -1162,4 +1162,118 @@ describe("Dedicated Server & Client Emitter/Listener WebSocket Configs", () => {
       ),
     ).toBeDefined();
   });
+
+  it("creates and opens paired event and lifecycle listeners directly from Server and Client Emitters", () => {
+    const emitterHubNode: BackendNode = {
+      id: "ws-node-quick-create",
+      type: "websocket",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "QuickHub",
+        engine: "socket.io",
+        emitters: [
+          {
+            id: "srv-em-notify",
+            name: "Order Updated",
+            eventNames: ["order.updated"],
+            action: "emit",
+            rooms: ["orders"],
+            payloadSchema: {
+              id: "ps-order",
+              fields: [{ id: "f1", name: "orderId", type: "string", required: true }],
+            },
+          },
+        ],
+        clientEmitters: [
+          {
+            id: "cli-em-io",
+            name: "init connection",
+            action: "io",
+            namespace: "/chat",
+            socketIo: {
+              scope: "client",
+              action: "io",
+              namespace: "/chat",
+            },
+          },
+        ],
+        listeners: [],
+        clientListeners: [],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [structuredClone(emitterHubNode)],
+      edges: [],
+      activeConfigItem: null,
+    });
+
+    const { rerender } = render(
+      <WebSocketServerEmitterConfig
+        id="srv-em-notify"
+        nodeId="ws-node-quick-create"
+      />,
+    );
+
+    expect(screen.getByText("Client Event Handlers")).toBeDefined();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Create Client Listener" }),
+    );
+
+    let state = useBackendCanvasStore.getState();
+    let updatedNode = state.nodes.find((n) => n.id === "ws-node-quick-create");
+    expect(updatedNode?.data?.clientListeners).toHaveLength(1);
+    const createdClientListener = updatedNode?.data?.clientListeners?.[0];
+    expect(createdClientListener?.name).toBe("Handle Order Updated");
+    expect(createdClientListener?.eventName).toBe("order.updated");
+    expect(createdClientListener?.sourceEmitterId).toBe("srv-em-notify");
+    expect(createdClientListener?.rooms).toEqual(["orders"]);
+    expect(createdClientListener?.payloadSchema?.fields?.[0]?.name).toBe("orderId");
+    expect(state.activeConfigItem).toEqual({
+      type: "webSocketEvent",
+      id: createdClientListener?.id,
+      nodeId: "ws-node-quick-create",
+      sectionId: "clientListener",
+    });
+
+    // Client emitter with io(url, options) offers Lifecycle Event Handlers
+    rerender(
+      <WebSocketClientEmitterConfig
+        id="cli-em-io"
+        nodeId="ws-node-quick-create"
+      />,
+    );
+
+    expect(screen.getByText("Lifecycle Event Handlers")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Client: connect" }));
+
+    state = useBackendCanvasStore.getState();
+    updatedNode = state.nodes.find((n) => n.id === "ws-node-quick-create");
+    expect(updatedNode?.data?.clientListeners).toHaveLength(2);
+    const connectListener = updatedNode?.data?.clientListeners?.[1];
+    expect(connectListener?.listenerMode).toBe("connect");
+    expect(connectListener?.eventName).toBe("connect");
+    expect(connectListener?.namespace).toBe("/chat");
+    expect(state.activeConfigItem).toEqual({
+      type: "webSocketEvent",
+      id: connectListener?.id,
+      nodeId: "ws-node-quick-create",
+      sectionId: "clientListener",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Server: connection" }));
+    state = useBackendCanvasStore.getState();
+    updatedNode = state.nodes.find((n) => n.id === "ws-node-quick-create");
+    expect(updatedNode?.data?.listeners).toHaveLength(1);
+    const serverConnectionListener = updatedNode?.data?.listeners?.[0];
+    expect(serverConnectionListener?.listenerMode).toBe("connection");
+    expect(serverConnectionListener?.eventName).toBe("connection");
+    expect(serverConnectionListener?.namespace).toBe("/chat");
+    expect(state.activeConfigItem).toEqual({
+      type: "webSocketEvent",
+      id: serverConnectionListener?.id,
+      nodeId: "ws-node-quick-create",
+      sectionId: "listener",
+    });
+  });
 });
