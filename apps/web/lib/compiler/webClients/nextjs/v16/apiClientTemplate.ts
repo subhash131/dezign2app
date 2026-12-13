@@ -11,7 +11,29 @@ export function generateApiClientFile(hasAuth: boolean = false): CompiledFile {
  * Handles execution of API actions, query serialization, auth injection, and error handling.
  */
 
-${hasAuth ? `import { getAuthBearerToken } from "./auth-token";\n` : ""}export interface ApiActionOptions<TBody = unknown> {
+${hasAuth ? `import { getAuthBearerToken } from "./auth-token";\n` : ""}export type JsonPrimitive = string | number | boolean | null;
+export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
+export interface JsonObject {
+  [key: string]: JsonValue | undefined;
+}
+
+export interface ApiToolCallFunction {
+  name?: string;
+  arguments?: string | JsonObject;
+}
+
+export interface ApiToolCall {
+  id?: string;
+  name?: string;
+  type?: string;
+  args?: JsonObject;
+  arguments?: string | JsonObject;
+  function?: ApiToolCallFunction;
+  index?: number;
+  [key: string]: JsonValue | ApiToolCallFunction | undefined;
+}
+
+export interface ApiActionOptions<TBody = JsonValue | object> {
   eventName: string;
   eventType: string;
   url: string;
@@ -26,8 +48,20 @@ ${hasAuth ? `import { getAuthBearerToken } from "./auth-token";\n` : ""}export i
   onStream?: (streamResult: ApiStreamResult) => void;
   onStreamStart?: (info: { threadId?: string }) => void;
   onStreamEnd?: (finalResult: ApiStreamResult) => void;
-  onStreamError?: (error: unknown) => void;
-  onToolCall?: (toolCall: any) => void;
+  onStreamError?: (error: Error | JsonObject | string) => void;
+  onToolCall?: (toolCall: ApiToolCall) => void;
+}
+
+export type ApiStreamUsage = {
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  reasoning_tokens?: number;
+};
+
+export interface ApiStreamUpdate {
+  node?: string;
+  data: JsonObject | JsonValue;
 }
 
 export interface ApiStreamResult {
@@ -36,11 +70,11 @@ export interface ApiStreamResult {
   tokens: string[];
   reasoning?: string;
   reasoningTokens?: string[];
-  updates?: Array<{ node?: string; data: any }>;
-  custom?: any[];
-  values?: any;
-  toolCalls?: any[];
-  usage?: { input_tokens: number; output_tokens: number; total_tokens: number; reasoning_tokens?: number };
+  updates?: ApiStreamUpdate[];
+  custom?: JsonValue[];
+  values?: JsonObject;
+  toolCalls?: ApiToolCall[];
+  usage?: ApiStreamUsage;
   threadId?: string;
   streamed: true;
   statusText?: string;
@@ -48,7 +82,32 @@ export interface ApiStreamResult {
   done?: boolean;
 }
 
-export interface ApiActionResult<TData = unknown> {
+function isJsonObject(value: JsonValue | object | null | undefined): value is JsonObject {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function extractLastMessageContent(value: JsonValue | undefined): string {
+  if (!isJsonObject(value) || !("messages" in value)) return "";
+  const msgs = value.messages;
+  if (!Array.isArray(msgs) || msgs.length === 0) return "";
+  const lastMsg = msgs[msgs.length - 1];
+  if (typeof lastMsg === "string") return lastMsg;
+  if (isJsonObject(lastMsg) && typeof lastMsg.content === "string") {
+    return lastMsg.content;
+  }
+  return "";
+}
+
+function isApiStreamUsage(value: JsonValue | undefined): value is ApiStreamUsage {
+  if (!isJsonObject(value)) return false;
+  return (
+    typeof value.input_tokens === "number" &&
+    typeof value.output_tokens === "number" &&
+    typeof value.total_tokens === "number"
+  );
+}
+
+export interface ApiActionResult<TData = JsonValue, TBody = JsonValue | object> {
   id: string;
   eventName: string;
   eventType: string;
@@ -57,14 +116,14 @@ export interface ApiActionResult<TData = unknown> {
   targetUrl?: string;
   method: string;
   status?: number;
-  payload?: unknown;
+  payload?: TBody;
   data: TData;
   error?: string;
 }
 
-export async function executeApiAction<TData = unknown, TBody = unknown>(
+export async function executeApiAction<TData = JsonValue, TBody = JsonValue | object>(
   options: ApiActionOptions<TBody>,
-): Promise<ApiActionResult<TData>> {
+): Promise<ApiActionResult<TData, TBody>> {
   const {
     eventName,
     eventType,
@@ -89,7 +148,7 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
   const isDebugLogsEnabled =
     process.env.NEXT_PUBLIC_ENABLE_DEBUG_LOGS?.trim().toLowerCase() === "true" ||
     process.env.NEXT_PUBLIC_ENABLE_DEBUG_UI?.trim().toLowerCase() === "true";
-  const dispatchActionLog = (entry: ApiActionResult<TData>) => {
+  const dispatchActionLog = (entry: ApiActionResult<TData, TBody>) => {
     if (emitLog && isDebugLogsEnabled && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("dezign:layout-log", { detail: entry }));
     }
@@ -169,7 +228,7 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
       }
     }
 
-    let resData: any = null;
+    let resData: JsonValue | ApiStreamResult = null;
     let status: number | undefined = undefined;
 
     if (targetUrl && targetUrl !== "#") {
@@ -179,11 +238,11 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
       if (cType.includes("text/event-stream")) {
         const tokens: string[] = [];
         const reasoningTokens: string[] = [];
-        const updates: Array<{ node?: string; data: any }> = [];
-        const custom: any[] = [];
-        const toolCalls: any[] = [];
-        let latestUsage: { input_tokens: number; output_tokens: number; total_tokens: number; reasoning_tokens?: number } | undefined = undefined;
-        let latestValues: any = undefined;
+        const updates: ApiStreamUpdate[] = [];
+        const custom: JsonValue[] = [];
+        const toolCalls: ApiToolCall[] = [];
+        let latestUsage: ApiStreamUsage | undefined = undefined;
+        let latestValues: JsonObject | undefined = undefined;
         let lastSessionId: string | undefined = undefined;
         let isDone = false;
         let rawAccumulated = "";
@@ -193,34 +252,21 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
           if (!finalContent && updates.length > 0) {
             for (let i = updates.length - 1; i >= 0; i--) {
               const u = updates[i]?.data;
-              if (u && typeof u === "object") {
+              if (isJsonObject(u)) {
                 const innerValues = Object.values(u);
                 for (const iv of [u, ...innerValues]) {
-                  if (iv && typeof iv === "object" && "messages" in (iv as any)) {
-                    const msgs = (iv as any).messages;
-                    if (Array.isArray(msgs) && msgs.length > 0) {
-                      const lastMsg = msgs[msgs.length - 1];
-                      const msgContent = typeof lastMsg === "string" ? lastMsg : (lastMsg?.content ?? "");
-                      if (typeof msgContent === "string" && msgContent) {
-                        finalContent = msgContent;
-                        break;
-                      }
-                    }
+                  const extracted = extractLastMessageContent(iv);
+                  if (extracted) {
+                    finalContent = extracted;
+                    break;
                   }
                 }
               }
               if (finalContent) break;
             }
           }
-          if (!finalContent && latestValues && typeof latestValues === "object" && "messages" in latestValues) {
-            const msgs = (latestValues as any).messages;
-            if (Array.isArray(msgs) && msgs.length > 0) {
-              const lastMsg = msgs[msgs.length - 1];
-              const msgContent = typeof lastMsg === "string" ? lastMsg : (lastMsg?.content ?? "");
-              if (typeof msgContent === "string" && msgContent) {
-                finalContent = msgContent;
-              }
-            }
+          if (!finalContent) {
+            finalContent = extractLastMessageContent(latestValues);
           }
 
           return {
@@ -250,32 +296,45 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
             return;
           }
           try {
-            const parsed = JSON.parse(dataStr);
-            if (!parsed || typeof parsed !== "object") {
+            const parsed = JSON.parse(dataStr) as JsonValue;
+            if (!isJsonObject(parsed)) {
               tokens.push(String(parsed));
               return;
             }
+            const parsedThreadId =
+              typeof parsed.threadId === "string"
+                ? parsed.threadId
+                : typeof parsed.thread_id === "string"
+                  ? parsed.thread_id
+                  : undefined;
+
             if (parsed.type === "stream_start") {
-              if (parsed.threadId || parsed.thread_id) {
-                lastSessionId = parsed.threadId || parsed.thread_id;
+              if (parsedThreadId) {
+                lastSessionId = parsedThreadId;
               }
               onStreamStart?.({ threadId: lastSessionId });
             }
-            if (parsed.type === "session" && (parsed.thread_id || parsed.threadId)) {
-              lastSessionId = parsed.thread_id || parsed.threadId;
+            if (parsed.type === "session" && parsedThreadId) {
+              lastSessionId = parsedThreadId;
             }
             if (parsed.type === "reasoning" || parsed.reasoning !== undefined) {
               const rText = typeof parsed.reasoning === "string" ? parsed.reasoning : JSON.stringify(parsed.reasoning);
               if (rText) reasoningTokens.push(rText);
             }
             if (parsed.type === "update" || parsed.mode === "updates") {
-              updates.push({ node: parsed.node, data: parsed.data ?? parsed });
+              updates.push({
+                node: typeof parsed.node === "string" ? parsed.node : undefined,
+                data: parsed.data ?? parsed,
+              });
             }
             if (parsed.type === "custom" || parsed.mode === "custom") {
               custom.push(parsed.data ?? parsed);
             }
             if (parsed.type === "values" || parsed.mode === "values") {
-              latestValues = parsed.data ?? parsed;
+              const rawValues = parsed.data ?? parsed;
+              if (isJsonObject(rawValues)) {
+                latestValues = rawValues;
+              }
             }
             if (
               parsed.type === "tool_call" ||
@@ -283,28 +342,39 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
               parsed.tool_call !== undefined ||
               parsed.tool_calls !== undefined
             ) {
-              const tc = parsed.data ?? parsed.tool_call ?? parsed.tool_calls ?? parsed;
+              const rawTc = parsed.data ?? parsed.tool_call ?? parsed.tool_calls ?? parsed;
+              const tc: ApiToolCall = isJsonObject(rawTc) ? (rawTc as ApiToolCall) : { value: rawTc };
               toolCalls.push(tc);
               onToolCall?.(tc);
             }
             if (parsed.type === "usage" || parsed.usage !== undefined) {
-              latestUsage = parsed.usage ?? parsed.data ?? parsed;
+              const candidateUsage = parsed.usage ?? parsed.data ?? parsed;
+              if (isApiStreamUsage(candidateUsage)) {
+                latestUsage = candidateUsage;
+              }
             }
             if (parsed.type === "stream_end") {
               isDone = true;
-              if (parsed.threadId || parsed.thread_id) {
-                lastSessionId = parsed.threadId || parsed.thread_id;
+              if (parsedThreadId) {
+                lastSessionId = parsedThreadId;
               }
-              if (parsed.usage) {
+              if (isApiStreamUsage(parsed.usage)) {
                 latestUsage = parsed.usage;
               }
             }
             if (parsed.type === "stream_error" || parsed.type === "error") {
-              onStreamError?.(parsed.error ?? parsed.data ?? parsed);
+              const rawErr = parsed.error ?? parsed.data ?? parsed;
+              const normalizedSseError =
+                typeof rawErr === "string"
+                  ? rawErr
+                  : isJsonObject(rawErr)
+                    ? rawErr
+                    : JSON.stringify(rawErr);
+              onStreamError?.(normalizedSseError);
             }
             if (typeof parsed.token === "string") {
               tokens.push(parsed.token);
-            } else if (parsed.token && typeof parsed.token === "object" && typeof parsed.token.content === "string") {
+            } else if (isJsonObject(parsed.token) && typeof parsed.token.content === "string") {
               tokens.push(parsed.token.content);
             } else if (typeof parsed.content === "string" && parsed.type !== "reasoning" && parsed.type !== "stream_end") {
               tokens.push(parsed.content);
@@ -339,8 +409,9 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
               }
             }
             if (updated) {
-              resData = buildStreamData();
-              onStream?.(resData as ApiStreamResult);
+              const streamData = buildStreamData();
+              resData = streamData;
+              onStream?.(streamData);
             }
           }
 
@@ -348,9 +419,10 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
             processSseLine(lineBuffer.trim());
           }
           isDone = true;
-          resData = buildStreamData();
-          onStream?.(resData as ApiStreamResult);
-          onStreamEnd?.(resData as ApiStreamResult);
+          const finalStreamData = buildStreamData();
+          resData = finalStreamData;
+          onStream?.(finalStreamData);
+          onStreamEnd?.(finalStreamData);
         } else {
           const rawText = await res.text();
           rawAccumulated = rawText;
@@ -358,9 +430,10 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
             processSseLine(line.trim());
           }
           isDone = true;
-          resData = buildStreamData();
-          onStream?.(resData as ApiStreamResult);
-          onStreamEnd?.(resData as ApiStreamResult);
+          const finalStreamData = buildStreamData();
+          resData = finalStreamData;
+          onStream?.(finalStreamData);
+          onStreamEnd?.(finalStreamData);
         }
       } else if (cType.includes("text/plain")) {
         let textAccumulated = "";
@@ -376,7 +449,7 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
             const textChunk = decoder.decode(value, { stream: true });
             textAccumulated += textChunk;
             tokens.push(textChunk);
-            resData = {
+            const streamChunk: ApiStreamResult = {
               content: textAccumulated,
               response: textAccumulated,
               tokens: [...tokens],
@@ -385,7 +458,8 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
               raw: textAccumulated,
               done: false,
             };
-            onStream?.(resData as ApiStreamResult);
+            resData = streamChunk;
+            onStream?.(streamChunk);
           }
         } else {
           const text = await res.text();
@@ -393,7 +467,7 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
           tokens.push(text);
         }
 
-        resData = {
+        const finalTextStream: ApiStreamResult = {
           content: textAccumulated,
           response: textAccumulated,
           tokens,
@@ -402,8 +476,9 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
           raw: textAccumulated,
           done: true,
         };
-        onStream?.(resData as ApiStreamResult);
-        onStreamEnd?.(resData as ApiStreamResult);
+        resData = finalTextStream;
+        onStream?.(finalTextStream);
+        onStreamEnd?.(finalTextStream);
       } else {
         const text = await res.text().catch(() => "");
         if (!text) {
@@ -424,7 +499,7 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
       };
     }
 
-    const actionResult: ApiActionResult<TData> = {
+    const actionResult: ApiActionResult<TData, TBody> = {
       id: logId,
       eventName,
       eventType,
@@ -439,9 +514,17 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
     dispatchActionLog(actionResult);
     return actionResult;
   } catch (err) {
-    onStreamError?.(err);
+    const normalizedError =
+      err instanceof Error
+        ? err
+        : typeof err === "string"
+          ? err
+          : err && typeof err === "object" && !Array.isArray(err)
+            ? (err as JsonObject)
+            : String(err);
+    onStreamError?.(normalizedError);
     const errorMessage = err instanceof Error ? err.message : "Request failed";
-    const errorResult: ApiActionResult<TData> = {
+    const errorResult: ApiActionResult<TData, TBody> = {
       id: logId,
       eventName,
       eventType,
@@ -450,7 +533,7 @@ export async function executeApiAction<TData = unknown, TBody = unknown>(
       targetUrl: url || "N/A",
       method: method || "TRIGGER",
       error: errorMessage,
-      data: null as unknown as TData,
+      data: null as never,
     };
     dispatchActionLog(errorResult);
     return errorResult;
