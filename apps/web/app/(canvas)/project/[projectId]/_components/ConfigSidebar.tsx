@@ -44,6 +44,7 @@ import { RedisCacheRefConfig } from "./config-sidebar/RedisCacheRefConfig";
 import { HookConfig } from "./config-sidebar/HookConfig";
 import { TypesConfig } from "./config-sidebar/TypesConfig";
 import { WebPageRealtimeConnectionConfig } from "./config-sidebar/WebPageRealtimeConnectionConfig";
+import { WebPageWebSocketListenerConfig } from "./config-sidebar/WebPageWebSocketListenerConfig";
 import { ServiceWebSocketConfig } from "./config-sidebar/ServiceWebSocketConfig";
 import { WebSocketNodeConfig } from "./config-sidebar/WebSocketNodeConfig";
 import { WebSocketEventConfig } from "./config-sidebar/WebSocketEventConfig";
@@ -367,6 +368,8 @@ export const ConfigSidebar = () => {
             />
           ) : type === "realtimeConnection" ? (
             <WebPageRealtimeConnectionConfig id={id} nodeId={nodeId} />
+          ) : type === "webPageWebSocketListener" ? (
+            <WebPageWebSocketListenerConfig id={id} nodeId={nodeId} />
           ) : type === "serviceWebSocket" ? (
             <ServiceWebSocketConfig id={id} nodeId={nodeId} />
           ) : type === "websocket" ? (

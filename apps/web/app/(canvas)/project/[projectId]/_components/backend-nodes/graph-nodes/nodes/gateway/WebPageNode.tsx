@@ -41,7 +41,7 @@ import {
   WebAppZone,
 } from "@workspace/canvas";
 import { RealtimeConnection, ClientDeliveryProtocol, Endpoint, PageStateObject, PageSection, StoreActionBinding, SectionComponentBinding, FrontendActionStepDraft, UIEventItem } from "@workspace/canvas/types";
-import { SectionList, RealtimeConnectionList, useZoneHandLayout } from "./web-page";
+import { SectionList, RealtimeConnectionList, WebSocketSection, useZoneHandLayout } from "./web-page";
 import { bringDominantStateStoreToFrontForPage } from "../frontend/useStateStoreHandLayout";
 import { NodeDeletionDialog } from "@/app/(canvas)/project/[projectId]/_components/NodeDeletionDialog";
 
@@ -1634,6 +1634,15 @@ export const WebPageNode = React.memo(({
             initialTab: "trigger",
           })
         }
+      />
+
+      {/* WebSockets (Decoupled WebSocketNode client listeners) */}
+      <WebSocketSection
+        nodeId={id}
+        enabled={data.websocketEnabled}
+        listeners={data.websocketListeners}
+        updateNode={updateNode}
+        data={data}
       />
 
       {/* Real-Time Connections (SSE, WebSocket, WebRTC, Polling) */}

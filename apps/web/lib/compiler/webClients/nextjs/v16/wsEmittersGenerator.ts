@@ -470,6 +470,7 @@ async function ${getterName}(): Promise<WebSocket> {
         bodyLines = [
           `  const socket = ${getterName}(${nsArg});`,
           ...(clientInit.autoConnect ? [`  if (!socket.connected) socket.connect();`] : []),
+          `  dispatchWsDebugLog({ eventName: ${JSON.stringify(entry.mode)}, eventType: "Socket.IO", data: { connected: socket.connected } });`,
           `  return { emitted: true, event: ${JSON.stringify(entry.mode)} };`,
         ];
       } else if (
@@ -480,17 +481,26 @@ async function ${getterName}(): Promise<WebSocket> {
         bodyLines = [
           `  const socket = ${getterName}(${nsArg});`,
           `  if (!socket.connected) socket.connect();`,
+          `  dispatchWsDebugLog({ eventName: ${JSON.stringify(entry.mode)}, eventType: "Socket.IO", data: { connected: socket.connected } });`,
           `  return { emitted: true, event: ${JSON.stringify(entry.mode)} };`,
         ];
       } else if (entry.mode === "emitWithAck") {
         bodyLines = [
           `  const socket = ${getterName}(${nsArg});`,
-          `  return await ${chainPrefix}.emitWithAck(${JSON.stringify(entry.eventName)}, input);`,
+          `  try {`,
+          `    const ack = await ${chainPrefix}.emitWithAck(${JSON.stringify(entry.eventName)}, input);`,
+          `    dispatchWsDebugLog({ eventName: ${JSON.stringify(entry.eventName)}, eventType: "Socket.IO", payload: input, data: ack });`,
+          `    return ack;`,
+          `  } catch (err) {`,
+          `    dispatchWsDebugLog({ eventName: ${JSON.stringify(entry.eventName)}, eventType: "Socket.IO", payload: input, data: null, error: err instanceof Error ? err.message : String(err) });`,
+          `    throw err;`,
+          `  }`,
         ];
       } else {
         bodyLines = [
           `  const socket = ${getterName}(${nsArg});`,
           `  ${chainPrefix}.emit(${JSON.stringify(entry.eventName)}, input);`,
+          `  dispatchWsDebugLog({ eventName: ${JSON.stringify(entry.eventName)}, eventType: "Socket.IO", payload: input, data: input });`,
           `  return { emitted: true, event: ${JSON.stringify(entry.eventName)} };`,
         ];
       }
@@ -498,6 +508,7 @@ async function ${getterName}(): Promise<WebSocket> {
       bodyLines = [
         `  const ws = await ${getterName}();`,
         `  ws.send(JSON.stringify({ event: ${JSON.stringify(entry.eventName)}, data: input }));`,
+        `  dispatchWsDebugLog({ eventName: ${JSON.stringify(entry.eventName)}, eventType: "WebSocket", payload: input, data: input });`,
         `  return { emitted: true, event: ${JSON.stringify(entry.eventName)} };`,
       ];
     }
@@ -510,8 +521,34 @@ ${bodyLines.join("\n")}
 }`;
   });
 
+  const debugLogHelper = `const isWsDebugLogsEnabled = () =>
+  process.env.NEXT_PUBLIC_ENABLE_DEBUG_LOGS?.trim().toLowerCase() === "true" ||
+  process.env.NEXT_PUBLIC_ENABLE_DEBUG_UI?.trim().toLowerCase() === "true";
+
+function dispatchWsDebugLog(entry: {
+  eventName: string;
+  eventType: string;
+  url?: string;
+  payload?: unknown;
+  data: unknown;
+  error?: string;
+}): void {
+  if (!isWsDebugLogsEnabled() || typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent("dezign:layout-log", {
+      detail: {
+        id: Math.random().toString(36).substring(2, 9),
+        timestamp: new Date().toLocaleTimeString(),
+        method: "WS",
+        ...entry,
+      },
+    }),
+  );
+}`;
+
   const sections = [
     ...(usesSocketIo ? [`import { io, Socket } from "socket.io-client";`] : []),
+    debugLogHelper,
     ...clientHelpers,
     ...emitterFns,
   ];

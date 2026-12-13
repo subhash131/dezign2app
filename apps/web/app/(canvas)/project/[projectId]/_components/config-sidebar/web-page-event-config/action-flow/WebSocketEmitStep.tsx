@@ -28,7 +28,10 @@ import type {
   FrontendTransformBinding,
   AvailablePath,
 } from "./types";
-import { ensureActionWebSocketConnection } from "./actionStepCanvasSync";
+import {
+  ensureActionWebSocketConnection,
+  ensureWebPageWebSocketEnabled,
+} from "./actionStepCanvasSync";
 import { type ComboboxOption } from "./ActionFlowCombobox";
 import { FrontendFieldSourceInput } from "./FrontendFieldSourceInput";
 import {
@@ -145,6 +148,9 @@ export const WebSocketEmitStep: React.FC<WebSocketEmitStepProps> = ({
 
   const applySelection = (wsNodeId: string, em?: WebSocketEmitterItem) => {
     let effectiveEdgeId = draft.edgeId;
+    if (webPageNodeId) {
+      ensureWebPageWebSocketEnabled(webPageNodeId);
+    }
     if (webPageNodeId && actionId) {
       effectiveEdgeId = ensureActionWebSocketConnection({
         webPageNodeId,

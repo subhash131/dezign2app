@@ -933,3 +933,93 @@ export function ensureActionWebSocketConnection({
 
   return newEdgeId;
 }
+
+/**
+ * Ensures the WebSocket toggle (`data.websocketEnabled`) is enabled on a WebPageNode,
+ * e.g. when a `websocket_emit` action step or WebSocket listener is added.
+ */
+export function ensureWebPageWebSocketEnabled(webPageNodeId?: string): void {
+  if (!webPageNodeId) return;
+  const store = useBackendCanvasStore.getState();
+  const wpNode = store.nodes.find((n) => n.id === webPageNodeId);
+  if (!wpNode || wpNode.data?.websocketEnabled) return;
+  store.updateNode(webPageNodeId, {
+    data: {
+      ...wpNode.data,
+      websocketEnabled: true,
+    },
+  });
+}
+
+export interface SyncWebPageWebSocketListenerEdgeParams {
+  webPageNodeId: string;
+  listenerMappingId: string;
+  websocketNodeId?: string;
+  websocketListenerId?: string;
+  eventName?: string;
+}
+
+/**
+ * Syncs the canvas edge from a WebPageNode listener row's right handle
+ * (`rtc-out-<listenerMappingId>`) to a decoupled WebSocketNode client listener's
+ * left handle (`ws-client-listen-in-<listenerId>`). Passing no node/listener IDs removes existing edges.
+ */
+export function syncWebPageWebSocketListenerEdge({
+  webPageNodeId,
+  listenerMappingId,
+  websocketNodeId,
+  websocketListenerId,
+  eventName,
+}: SyncWebPageWebSocketListenerEdgeParams): void {
+  if (!webPageNodeId || !listenerMappingId) return;
+
+  const store = useBackendCanvasStore.getState();
+  const sourceHandle = `rtc-out-${listenerMappingId}`;
+  const legacyTargetHandle = `websocket-in-${listenerMappingId}`;
+  const targetHandle = websocketListenerId
+    ? `ws-client-listen-in-${websocketListenerId}`
+    : undefined;
+
+  // Remove any legacy inbound edges from earlier direction
+  store.edges
+    .filter((e) => e.target === webPageNodeId && e.targetHandle === legacyTargetHandle)
+    .forEach((e) => store.deleteEdge(e.id));
+
+  const matchingEdges = store.edges.filter(
+    (e) => e.source === webPageNodeId && e.sourceHandle === sourceHandle,
+  );
+
+  if (!websocketNodeId || !websocketListenerId || !targetHandle) {
+    matchingEdges.forEach((e) => store.deleteEdge(e.id));
+    return;
+  }
+
+  const alreadySynced = matchingEdges.find(
+    (e) => e.target === websocketNodeId && e.targetHandle === targetHandle,
+  );
+
+  matchingEdges.forEach((e) => {
+    if (e.id !== alreadySynced?.id) {
+      store.deleteEdge(e.id);
+    }
+  });
+
+  if (!alreadySynced) {
+    store.addEdge({
+      id: `edge-ws-listener-${webPageNodeId}-${listenerMappingId}-${websocketNodeId}-${websocketListenerId}`,
+      source: webPageNodeId,
+      target: websocketNodeId,
+      sourceHandle,
+      targetHandle,
+      type: "connection",
+      data: eventName ? { label: eventName } : undefined,
+    });
+  } else if (eventName && alreadySynced.data?.label !== eventName) {
+    store.updateEdge(alreadySynced.id, {
+      data: {
+        ...alreadySynced.data,
+        label: eventName,
+      },
+    });
+  }
+}

@@ -209,6 +209,7 @@ export function renderPipeline(
     reusableFunctions?: ReusableFunction[];
     allNodes?: BackendNode[];
     stepOutputMeta?: Map<string, PipelineStepOutputMeta>;
+    eventMetaVar?: string;
   },
 ): string[] {
   const declaredVars = new Set<string>();
@@ -227,6 +228,7 @@ export function renderPipeline(
     stepOutputMeta: options?.stepOutputMeta || new Map(),
     reusableFunctions: options?.reusableFunctions,
     allNodes: options?.allNodes,
+    eventMetaVar: options?.eventMetaVar,
     declaredVars,
   };
 

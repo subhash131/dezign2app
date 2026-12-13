@@ -180,6 +180,7 @@ export type ConfigItemType =
   | "redis_cache"
   | "vector_db_ref"
   | "realtimeConnection"
+  | "webPageWebSocketListener"
   | "serviceWebSocket"
   | "websocket"
   | "webSocketEvent"

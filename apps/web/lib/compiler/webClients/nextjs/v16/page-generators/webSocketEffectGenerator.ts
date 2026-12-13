@@ -161,18 +161,19 @@ export function generateWebSocketEffects(
 
           return `        socket.on(${JSON.stringify(evtName)}, (evtData: unknown) => {
           if (!isMounted) return;
-${matchingStoreSnippets ? `${matchingStoreSnippets}\n` : ""}          setTriggerLogs((prev) => [
-            {
-              id: Math.random().toString(36).substring(2, 9),
-              eventName: ${JSON.stringify(evtName)},
-              eventType: "Socket.IO",
-              timestamp: new Date().toLocaleTimeString(),
-              url: "${streamUrl}${nsSuffix}",
-              method: "WS",
-              data: evtData,
-            },
-            ...prev,
-          ]);
+${matchingStoreSnippets ? `${matchingStoreSnippets}\n` : ""}          const logEntry = {
+            id: Math.random().toString(36).substring(2, 9),
+            eventName: ${JSON.stringify(evtName)},
+            eventType: "Socket.IO",
+            timestamp: new Date().toLocaleTimeString(),
+            url: "${streamUrl}${nsSuffix}",
+            method: "WS",
+            data: evtData,
+          };
+          setTriggerLogs((prev) => [logEntry, ...prev]);
+          if (showDebugLogs && typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("dezign:layout-log", { detail: logEntry }));
+          }
         });`;
         })
         .join("\n");
@@ -196,7 +197,78 @@ ${dynamicWsUrlBuilder}        socket = ioClient(targetUrl, {
         socket.on("connect", () => {
           if (!isMounted) return;
           console.log("[Socket.IO] Connected to " + targetUrl);
+          const connectLog = {
+            id: Math.random().toString(36).substring(2, 9),
+            eventName: "connect",
+            eventType: "Socket.IO",
+            timestamp: new Date().toLocaleTimeString(),
+            url: targetUrl,
+            method: "WS",
+            data: { connected: true, id: socket?.id },
+          };
+          setTriggerLogs((prev) => [connectLog, ...prev]);
+          if (showDebugLogs && typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("dezign:layout-log", { detail: connectLog }));
+          }
 ${sioJoinStatements ? `${sioJoinStatements}\n` : ""}        });
+
+        socket.on("connect_error", (err) => {
+          if (!isMounted) return;
+          console.warn("[Socket.IO] Connection error:", err?.message || err);
+          const errLog = {
+            id: Math.random().toString(36).substring(2, 9),
+            eventName: "connect_error",
+            eventType: "Socket.IO",
+            timestamp: new Date().toLocaleTimeString(),
+            url: targetUrl,
+            method: "WS",
+            error: err?.message || "Connection failed",
+            data: null,
+          };
+          setTriggerLogs((prev) => [errLog, ...prev]);
+          if (showDebugLogs && typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("dezign:layout-log", { detail: errLog }));
+          }
+        });
+
+        socket.on("disconnect", (reason) => {
+          if (!isMounted) return;
+          console.warn("[Socket.IO] Disconnected:", reason);
+          const disconnectLog = {
+            id: Math.random().toString(36).substring(2, 9),
+            eventName: "disconnect",
+            eventType: "Socket.IO",
+            timestamp: new Date().toLocaleTimeString(),
+            url: targetUrl,
+            method: "WS",
+            data: { reason },
+          };
+          setTriggerLogs((prev) => [disconnectLog, ...prev]);
+          if (showDebugLogs && typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("dezign:layout-log", { detail: disconnectLog }));
+          }
+        });
+
+        if (showDebugLogs) {
+          const handledEvents = new Set(${JSON.stringify(eventNames)});
+          socket.onAny((anyEvt: string, ...anyArgs: unknown[]) => {
+            if (!isMounted || handledEvents.has(anyEvt)) return;
+            const anyData = anyArgs.length <= 1 ? anyArgs[0] : anyArgs;
+            const anyLog = {
+              id: Math.random().toString(36).substring(2, 9),
+              eventName: anyEvt,
+              eventType: "Socket.IO",
+              timestamp: new Date().toLocaleTimeString(),
+              url: targetUrl,
+              method: "WS",
+              data: anyData,
+            };
+            setTriggerLogs((prev) => [anyLog, ...prev]);
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(new CustomEvent("dezign:layout-log", { detail: anyLog }));
+            }
+          });
+        }
 
 ${eventHandlers}
       } catch (err) {
@@ -233,6 +305,19 @@ ${dynamicWsUrlBuilder}        ws = new WebSocket(targetUrl);
         ws.onopen = () => {
           if (!isMounted) return;
           console.log("[WebSocket] Connected to " + targetUrl);
+          const openLog = {
+            id: Math.random().toString(36).substring(2, 9),
+            eventName: "open",
+            eventType: "WebSocket",
+            timestamp: new Date().toLocaleTimeString(),
+            url: targetUrl,
+            method: "WS",
+            data: { connected: true },
+          };
+          setTriggerLogs((prev) => [openLog, ...prev]);
+          if (showDebugLogs && typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("dezign:layout-log", { detail: openLog }));
+          }
 ${joinStatements ? `${joinStatements}\n` : ""}        };
 
         ws.onmessage = (event) => {
@@ -259,28 +344,56 @@ ${joinStatements ? `${joinStatements}\n` : ""}        };
               ? parsedObj.data
               : parsed;
 
-${storeDispatchStatements ? `${storeDispatchStatements}\n` : ""}          setTriggerLogs((prev) => [
-            {
-              id: Math.random().toString(36).substring(2, 9),
-              eventName: evtName,
-              eventType: "WebSocket",
-              timestamp: new Date().toLocaleTimeString(),
-              url: "${streamUrl}",
-              method: "WS",
-              data: evtData,
-            },
-            ...prev,
-          ]);
+${storeDispatchStatements ? `${storeDispatchStatements}\n` : ""}          const logEntry = {
+            id: Math.random().toString(36).substring(2, 9),
+            eventName: evtName,
+            eventType: "WebSocket",
+            timestamp: new Date().toLocaleTimeString(),
+            url: "${streamUrl}",
+            method: "WS",
+            data: evtData,
+          };
+          setTriggerLogs((prev) => [logEntry, ...prev]);
+          if (showDebugLogs && typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("dezign:layout-log", { detail: logEntry }));
+          }
         };
 
         ws.onerror = (_event) => {
           if (!isMounted) return;
           console.warn("[WebSocket] Error on stream (${streamUrl})");
+          const errLog = {
+            id: Math.random().toString(36).substring(2, 9),
+            eventName: "error",
+            eventType: "WebSocket",
+            timestamp: new Date().toLocaleTimeString(),
+            url: "${streamUrl}",
+            method: "WS",
+            error: "WebSocket connection error",
+            data: null,
+          };
+          setTriggerLogs((prev) => [errLog, ...prev]);
+          if (showDebugLogs && typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("dezign:layout-log", { detail: errLog }));
+          }
         };
 
-        ws.onclose = (_event) => {
+        ws.onclose = (event) => {
           if (!isMounted) return;
           console.warn("[WebSocket] Connection closed (${streamUrl}). Reconnecting in 3s...");
+          const closeLog = {
+            id: Math.random().toString(36).substring(2, 9),
+            eventName: "close",
+            eventType: "WebSocket",
+            timestamp: new Date().toLocaleTimeString(),
+            url: "${streamUrl}",
+            method: "WS",
+            data: { code: event?.code, reason: event?.reason || "closed" },
+          };
+          setTriggerLogs((prev) => [closeLog, ...prev]);
+          if (showDebugLogs && typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("dezign:layout-log", { detail: closeLog }));
+          }
           reconnectTimer = setTimeout(initWs, 3000);
         };
       } catch (err) {

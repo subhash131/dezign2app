@@ -611,6 +611,8 @@ function formatSourcePreview(source: PipelineStepInputSource, fallbackLabel: str
     case "req_headers":
     case "event_headers":
       return source.field?.trim() ? `headers.${source.field.trim()}` : "headers";
+    case "ws_event_meta":
+      return source.field?.trim() ? `eventMeta.${source.field.trim()}` : "eventMeta";
     case "auth":
       return source.field?.trim() ? `auth.${source.field.trim()}` : "auth";
     case "env":

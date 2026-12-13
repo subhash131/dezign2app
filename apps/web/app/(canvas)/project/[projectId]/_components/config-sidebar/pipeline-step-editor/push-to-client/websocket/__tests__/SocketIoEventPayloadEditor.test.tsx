@@ -22,9 +22,9 @@ const sampleSources: AvailableSource[] = [
     rootVariableName: "input",
     label: "Input Fields",
     paths: [
-      { path: "userId", type: "string", label: "userId" },
-      { path: "count", type: "number", label: "count" },
-      { path: "active", type: "boolean", label: "active" },
+      { path: "userId", type: "string" },
+      { path: "count", type: "number" },
+      { path: "active", type: "boolean" },
     ],
   },
   {
