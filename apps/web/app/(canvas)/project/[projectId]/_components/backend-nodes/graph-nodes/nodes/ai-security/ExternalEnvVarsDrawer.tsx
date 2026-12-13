@@ -166,6 +166,7 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
 }) => {
   const [tempName, setTempName] = useState(name);
   const [secretVal, setSecretVal] = useState<string>(() => {
+    if (name === "PORT" && fallbackValue) return fallbackValue;
     const cached = getLocalEnvVariable(name);
     return cached || fallbackValue || "";
   });
@@ -176,16 +177,17 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
   useEffect(() => {
     setTempName(name);
     const cached = getLocalEnvVariable(name);
-    const resolved = cached || fallbackValue || "";
+    const preferFallback = name === "PORT" && Boolean(fallbackValue);
+    const resolved = preferFallback ? fallbackValue! : cached || fallbackValue || "";
     setSecretVal(resolved);
 
     // If fallback exists (e.g. from node.data.connectionString) and wasn't cached yet,
     // persist it to local .env and localStorage
-    if (fallbackValue && !cached && name) {
+    if (fallbackValue && (!cached || preferFallback) && name) {
       saveLocalEnvVariable(name, fallbackValue, projectId).catch(() => {});
     }
 
-    if (name) {
+    if (name && !preferFallback) {
       fetchLocalEnvVariable(name, projectId).then((val) => {
         if (val) {
           setSecretVal(val);
@@ -912,6 +914,12 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
                         } else if (clean === fileKey || clean === "DB_FILE_PATH") {
                           updateNode(nodeId, { data: { ...node.data, dbFilePath: val } });
                         }
+                      }
+
+                      if (node.type === "webApp" && clean === "PORT") {
+                        updateNode(nodeId, {
+                          data: { ...node.data, port: val.trim() || "3000" },
+                        });
                       }
                     }
                   }}
