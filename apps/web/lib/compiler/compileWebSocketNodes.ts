@@ -356,6 +356,205 @@ export function renderSocketIoClientEventHandlers(
   return blocks.join("\n");
 }
 
+export type RawWsBuiltInEvent =
+  | "open"
+  | "message"
+  | "close"
+  | "error"
+  | "ping"
+  | "pong"
+  | "upgrade"
+  | "unexpected-response";
+
+export interface ResolvedRawWsClientInitConfig {
+  builtInEvents: RawWsBuiltInEvent[];
+  jsonListeners: Array<{
+    event: string;
+    mode: "on" | "once";
+  }>;
+  removals: Array<{
+    event?: string;
+    mode: "off" | "removeAllListeners";
+  }>;
+}
+
+const RAW_WS_BUILT_IN_CLIENT_EVENTS = new Set<RawWsBuiltInEvent>([
+  "open",
+  "message",
+  "close",
+  "error",
+  "ping",
+  "pong",
+  "upgrade",
+  "unexpected-response",
+]);
+
+const RAW_WS_BROWSER_EVENTS = new Set<RawWsBuiltInEvent>([
+  "open",
+  "message",
+  "close",
+  "error",
+]);
+
+/**
+ * Collects `clientListeners` on a raw `ws` WebSocket node into built-in transport events,
+ * JSON message event listeners (`ws.on(event)` / `ws.once(event)`), and listener removals.
+ */
+export function resolveRawWsClientInitConfig(
+  wsNode: BackendNode,
+): ResolvedRawWsClientInitConfig {
+  const builtInSet = new Set<RawWsBuiltInEvent>();
+  const jsonListeners: ResolvedRawWsClientInitConfig["jsonListeners"] = [];
+  const jsonKeys = new Set<string>();
+  const removals: ResolvedRawWsClientInitConfig["removals"] = [];
+  const removalKeys = new Set<string>();
+
+  for (const cl of wsNode.data?.clientListeners || []) {
+    const mode = cl.listenerMode || "on";
+    const ev = (cl.eventName || cl.name || "").trim();
+
+    if (RAW_WS_BUILT_IN_CLIENT_EVENTS.has(mode as RawWsBuiltInEvent)) {
+      builtInSet.add(mode as RawWsBuiltInEvent);
+      continue;
+    }
+
+    if (mode === "off" || mode === "removeAllListeners") {
+      const key = `${mode}:${ev}`;
+      if (!removalKeys.has(key) && (ev || mode === "removeAllListeners")) {
+        removalKeys.add(key);
+        removals.push({ event: ev || undefined, mode });
+      }
+      continue;
+    }
+
+    if (mode === "on" || mode === "once") {
+      if (!ev) continue;
+      const key = `${mode}:${ev}`;
+      if (!jsonKeys.has(key)) {
+        jsonKeys.add(key);
+        jsonListeners.push({ event: ev, mode });
+      }
+    }
+  }
+
+  return {
+    builtInEvents: Array.from(builtInSet),
+    jsonListeners,
+    removals,
+  };
+}
+
+/**
+ * Emits raw `ws` lifecycle and JSON message event listener statements for a WebSocket instance.
+ * Uses Node EventEmitter `.on()` when `isNode` is true, and DOM `addEventListener()` when false.
+ */
+export function renderRawWsClientEventHandlers(
+  wsVar: string,
+  initConfig: ResolvedRawWsClientInitConfig,
+  options: {
+    isNode: boolean;
+    includeDebugLog: boolean;
+    indent?: string;
+  },
+): string {
+  const { isNode, includeDebugLog, indent = "  " } = options;
+  const blocks: string[] = [];
+
+  const debugLogLine = (eventNameExpr: string, dataExpr: string, errorExpr?: string) =>
+    includeDebugLog
+      ? `\n${indent}  dispatchWsDebugLog({ eventName: ${eventNameExpr}, eventType: "WebSocket", data: ${dataExpr}${errorExpr ? `, error: ${errorExpr}` : ""} });`
+      : "";
+
+  for (const ev of initConfig.builtInEvents) {
+    if (!isNode && !RAW_WS_BROWSER_EVENTS.has(ev)) continue;
+
+    if (isNode) {
+      if (ev === "error") {
+        blocks.push(
+          `${indent}${wsVar}.on("error", (error: Error) => {\n${indent}  console.error("[WebSocket] Error:", error.message);${debugLogLine('"error"', "null", "error.message")}\n${indent}});`,
+        );
+      } else if (ev === "close") {
+        blocks.push(
+          `${indent}${wsVar}.on("close", (code: number, reason: Buffer) => {\n${indent}  console.warn("[WebSocket] Closed:", code, reason.toString());${debugLogLine('"close"', "{ code, reason: reason.toString() }")}\n${indent}});`,
+        );
+      } else if (ev === "message") {
+        blocks.push(
+          `${indent}${wsVar}.on("message", (data: WebSocket.RawData) => {\n${indent}  const raw = data.toString();\n${indent}  console.debug("[WebSocket] Message:", raw);${debugLogLine('"message"', "raw")}\n${indent}});`,
+        );
+      } else {
+        blocks.push(
+          `${indent}${wsVar}.on(${JSON.stringify(ev)}, () => {\n${indent}  console.log(${JSON.stringify(`[WebSocket] ${ev}`)});${debugLogLine(JSON.stringify(ev), `{ event: ${JSON.stringify(ev)} }`)}\n${indent}});`,
+        );
+      }
+    } else {
+      if (ev === "error") {
+        blocks.push(
+          `${indent}${wsVar}.addEventListener("error", (event: Event) => {\n${indent}  console.error("[WebSocket] Error:", event);${debugLogLine('"error"', "null", '"WebSocket error"')}\n${indent}});`,
+        );
+      } else if (ev === "close") {
+        blocks.push(
+          `${indent}${wsVar}.addEventListener("close", (event: CloseEvent) => {\n${indent}  console.warn("[WebSocket] Closed:", event.code, event.reason);${debugLogLine('"close"', "{ code: event.code, reason: event.reason }")}\n${indent}});`,
+        );
+      } else if (ev === "message") {
+        blocks.push(
+          `${indent}${wsVar}.addEventListener("message", (event: MessageEvent) => {\n${indent}  console.debug("[WebSocket] Message:", event.data);${debugLogLine('"message"', "event.data")}\n${indent}});`,
+        );
+      } else {
+        blocks.push(
+          `${indent}${wsVar}.addEventListener("open", () => {\n${indent}  console.log("[WebSocket] Connected");${debugLogLine('"open"', "{ connected: true }")}\n${indent}});`,
+        );
+      }
+    }
+  }
+
+  if (initConfig.jsonListeners.length > 0) {
+    const hasOnce = initConfig.jsonListeners.some((l) => l.mode === "once");
+    const firedSetVar = `${wsVar}OnceFired`;
+    if (hasOnce) {
+      blocks.push(`${indent}const ${firedSetVar} = new Set<string>();`);
+    }
+
+    const cases = initConfig.jsonListeners
+      .map((l) => {
+        const onceGuard =
+          l.mode === "once"
+            ? `\n${indent}        if (${firedSetVar}.has(${JSON.stringify(l.event)})) break;\n${indent}        ${firedSetVar}.add(${JSON.stringify(l.event)});`
+            : "";
+        const debugLine = includeDebugLog
+          ? `\n${indent}        dispatchWsDebugLog({ eventName: ${JSON.stringify(l.event)}, eventType: "WebSocket", data: payload });`
+          : "";
+        return `${indent}      case ${JSON.stringify(l.event)}: {${onceGuard}\n${indent}        const payload = msg.data !== undefined ? msg.data : msg;\n${indent}        console.debug(${JSON.stringify(`[WebSocket] Event "${l.event}":`)}, payload);${debugLine}\n${indent}        break;\n${indent}      }`;
+      })
+      .join("\n");
+
+    const messageArg = isNode ? "(rawData: WebSocket.RawData)" : "(event: MessageEvent)";
+    const rawStrExpr = isNode ? "rawData.toString()" : "String(event.data)";
+    const body = `${indent}  try {\n${indent}    const msg = JSON.parse(${rawStrExpr}) as { event?: string; type?: string; data?: unknown };\n${indent}    const eventName = msg.event || msg.type;\n${indent}    switch (eventName) {\n${cases}\n${indent}      default:\n${indent}        break;\n${indent}    }\n${indent}  } catch {\n${indent}    // Ignore non-JSON frames\n${indent}  }`;
+
+    if (isNode) {
+      blocks.push(`${indent}${wsVar}.on("message", ${messageArg} => {\n${body}\n${indent}});`);
+    } else {
+      blocks.push(`${indent}${wsVar}.addEventListener("message", ${messageArg} => {\n${body}\n${indent}});`);
+    }
+  }
+
+  if (isNode) {
+    for (const r of initConfig.removals) {
+      if (r.mode === "removeAllListeners") {
+        blocks.push(
+          r.event
+            ? `${indent}${wsVar}.removeAllListeners(${JSON.stringify(r.event)});`
+            : `${indent}${wsVar}.removeAllListeners();`,
+        );
+      } else if (r.event && RAW_WS_BUILT_IN_CLIENT_EVENTS.has(r.event as RawWsBuiltInEvent)) {
+        blocks.push(`${indent}${wsVar}.removeAllListeners(${JSON.stringify(r.event)});`);
+      }
+    }
+  }
+
+  return blocks.join("\n");
+}
+
 function extractEnvVarNameFromOverride(raw?: string): string | null {
   const trimmed = raw?.trim();
   if (!trimmed) return null;
@@ -931,10 +1130,61 @@ ${emitterBlocks}
 `,
     });
   } else {
+    const rawWsInitCfg = resolveRawWsClientInitConfig(wsNode);
     const buildRawWsClient = (isNode: boolean) => {
       const importLine = isNode
         ? `import WebSocket from "ws";`
         : ``;
+      const rawWsHandlers = renderRawWsClientEventHandlers("ws", rawWsInitCfg, {
+        isNode,
+        includeDebugLog: !isNode,
+        indent: "  ",
+      });
+      const subscribeEventBlock = isNode
+        ? `export function subscribeEvent<T = unknown>(
+  eventName: string,
+  handler: (payload: T) => void,
+  options?: { url?: string },
+): () => void {
+  const ws = getClient(options?.url);
+  const onMessage = (rawData: WebSocket.RawData) => {
+    try {
+      const msg = JSON.parse(rawData.toString()) as { event?: string; type?: string; data?: unknown };
+      if ((msg.event || msg.type) === eventName) {
+        handler((msg.data !== undefined ? msg.data : msg) as T);
+      }
+    } catch {
+      // Ignore non-JSON frames
+    }
+  };
+  ws.on("message", onMessage);
+  return () => {
+    ws.off("message", onMessage);
+  };
+}`
+        : `export function subscribeEvent<T = unknown>(
+  eventName: string,
+  handler: (payload: T) => void,
+  options?: { url?: string },
+): () => void {
+  const ws = getClient(options?.url);
+  const onMessage = (event: MessageEvent) => {
+    try {
+      const msg = JSON.parse(String(event.data)) as { event?: string; type?: string; data?: unknown };
+      if ((msg.event || msg.type) === eventName) {
+        const payload = (msg.data !== undefined ? msg.data : msg) as T;
+        dispatchWsDebugLog({ eventName, eventType: "WebSocket", url: options?.url || DEFAULT_URL, data: payload });
+        handler(payload);
+      }
+    } catch {
+      // Ignore non-JSON frames
+    }
+  };
+  ws.addEventListener("message", onMessage);
+  return () => {
+    ws.removeEventListener("message", onMessage);
+  };
+}`;
       const emitterBlocks = emitterFns
         .map(
           (ef) => `export async function ${ef.fnName}(
@@ -1006,8 +1256,9 @@ export function getClient(urlOverride?: string): WebSocket {
   if (socketInstance && socketInstance.readyState !== WebSocket.CLOSED) {
     return socketInstance;
   }
-  socketInstance = new WebSocket(urlOverride || DEFAULT_URL);
-  return socketInstance;
+  const ws = new WebSocket(urlOverride || DEFAULT_URL);${rawWsHandlers ? `\n${rawWsHandlers}` : ""}
+  socketInstance = ws;
+  return ws;
 }
 
 function ensureConnected(urlOverride?: string): Promise<WebSocket> {
@@ -1024,6 +1275,8 @@ export function disconnectAllClients(): void {
     socketInstance = null;
   }
 }
+
+${subscribeEventBlock}
 
 ${emitterBlocks}
 `;

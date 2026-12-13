@@ -9,7 +9,9 @@ import {
   WebSocketEmitterItem,
 } from "@workspace/canvas/types";
 import {
+  renderRawWsClientEventHandlers,
   renderSocketIoClientEventHandlers,
+  resolveRawWsClientInitConfig,
   resolveSocketIoClientInitConfig,
   type WebSocketPackageMeta,
 } from "../../../compileWebSocketNodes";
@@ -401,13 +403,19 @@ function ${getterName}(namespace = "/"): Socket {
       const cacheName = `rawWsClient_${varSuffix}`;
       const getterName = `getRawWsClient_${varSuffix}`;
       getterMap.set(nodeId, getterName);
+      const rawWsInit = resolveRawWsClientInitConfig(wsNode);
+      const rawWsHandlers = renderRawWsClientEventHandlers("ws", rawWsInit, {
+        isNode: false,
+        includeDebugLog: true,
+        indent: "  ",
+      });
       clientHelpers.push(`let ${cacheName}: WebSocket | null = null;
 async function ${getterName}(): Promise<WebSocket> {
   if (${cacheName} && ${cacheName}.readyState === WebSocket.OPEN) {
     return ${cacheName};
   }
   const url = process.env.${envVar} || ${JSON.stringify(defaultUrl)};
-  const ws = new WebSocket(url);
+  const ws = new WebSocket(url);${rawWsHandlers ? `\n${rawWsHandlers}` : ""}
   await new Promise<void>((resolve, reject) => {
     ws.addEventListener("open", () => resolve(), { once: true });
     ws.addEventListener("error", (err) => reject(err), { once: true });

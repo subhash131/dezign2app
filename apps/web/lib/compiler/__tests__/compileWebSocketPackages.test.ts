@@ -496,4 +496,67 @@ describe("WebSocketNode monorepo split into packages/<ws>-server and packages/<w
     expect(serverWebsocketTs).toContain("eventMeta.transport");
     expect(serverWebsocketTs).toContain('eventMeta.headers?.["x-custom"]');
   });
+
+  it("compiles clientListeners for raw ws engine into browser.ts and node.ts", () => {
+    const wsNode: BackendNode = {
+      id: "ws-raw-listeners",
+      type: "websocket",
+      position: { x: 400, y: 100 },
+      fractionalIndex: "a8",
+      data: {
+        label: "RawRealtime",
+        engine: "ws",
+        attachMode: "standalone",
+        port: "4300",
+        clientListeners: [
+          {
+            id: "cl-conn",
+            name: "Handle socket connected",
+            eventName: "connected",
+            listenerMode: "on",
+          },
+          {
+            id: "cl-welcome",
+            name: "On Welcome Once",
+            eventName: "welcome",
+            listenerMode: "once",
+          },
+          {
+            id: "cl-open",
+            name: "On Open",
+            eventName: "open",
+            listenerMode: "open",
+          },
+          {
+            id: "cl-ping",
+            name: "On Ping",
+            eventName: "ping",
+            listenerMode: "ping",
+          },
+        ],
+      },
+    };
+
+    const result = compileMonorepo([wsNode], [], [], []);
+    const byName = new Map(result.files.map((f) => [f.filename, f.content]));
+    const browserTs = byName.get("packages/raw-realtime-client/src/browser.ts") || "";
+    const nodeTs = byName.get("packages/raw-realtime-client/src/node.ts") || "";
+
+    expect(browserTs).toContain("export function subscribeEvent<T = unknown>(");
+    expect(browserTs).toContain('ws.addEventListener("open", () => {');
+    expect(browserTs).toContain('ws.addEventListener("message", (event: MessageEvent) => {');
+    expect(browserTs).toContain('case "connected":');
+    expect(browserTs).toContain('case "welcome":');
+    expect(browserTs).toContain("wsOnceFired.has(");
+    expect(browserTs).not.toContain('ws.on("ping"');
+    expect(browserTs).not.toContain("ws.once(");
+
+    expect(nodeTs).toContain("export function subscribeEvent<T = unknown>(");
+    expect(nodeTs).toContain('ws.on("open", () => {');
+    expect(nodeTs).toContain('ws.on("ping", () => {');
+    expect(nodeTs).toContain('ws.on("message", (rawData: WebSocket.RawData) => {');
+    expect(nodeTs).toContain('case "connected":');
+    expect(nodeTs).toContain('case "welcome":');
+    expect(nodeTs).toContain("wsOnceFired.has(");
+  });
 });
