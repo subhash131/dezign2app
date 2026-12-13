@@ -16,6 +16,7 @@ export const CONNECTION_RULES: Record<HandleKind, HandleKind[]> = {
     "email-in",
     "ws-client-emit-in",
     "ws-emit-in",
+    "ws-client-listen-in",
   ],
   "endpoint-in": [],
   "pageload-in": [],
@@ -40,6 +41,7 @@ export const CONNECTION_RULES: Record<HandleKind, HandleKind[]> = {
     "endpoint-in",
     "ws-client-emit-in",
     "ws-emit-in",
+    "ws-client-listen-in",
   ],
   "endpoint-out": [
     "database-target",
@@ -388,6 +390,7 @@ export const EDGE_TYPE_MAP: Record<string, string> = {
   "rtc-out→action-target": "connection",
   "rtc-out→ws-client-emit-in": "connection",
   "rtc-out→ws-emit-in": "connection",
+  "rtc-out→ws-client-listen-in": "connection",
   "event-source→ws-client-emit-in": "connection",
   "event-source→ws-emit-in": "connection",
   // Transformer edges

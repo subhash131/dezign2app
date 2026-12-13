@@ -35,6 +35,38 @@ export const WebSocketSection: React.FC<WebSocketSectionProps> = ({
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
   const nodes = useBackendCanvasStore((s) => s.nodes);
 
+  // Auto-sync canvas edges for all mapped WebSocket client listeners
+  React.useEffect(() => {
+    listeners.forEach((item) => {
+      const wsNode = item.websocketNodeId
+        ? nodes.find(
+            (n) => n.id === item.websocketNodeId && n.type === "websocket",
+          )
+        : undefined;
+      const clientListener =
+        wsNode && item.websocketListenerId
+          ? (wsNode.data?.clientListeners || []).find(
+              (l: WebSocketListenerItem) => l.id === item.websocketListenerId,
+            )
+          : undefined;
+
+      if (enabled && wsNode && clientListener) {
+        syncWebPageWebSocketListenerEdge({
+          webPageNodeId: nodeId,
+          listenerMappingId: item.id,
+          websocketNodeId: wsNode.id,
+          websocketListenerId: clientListener.id,
+          eventName: clientListener.name || item.eventName,
+        });
+      } else {
+        syncWebPageWebSocketListenerEdge({
+          webPageNodeId: nodeId,
+          listenerMappingId: item.id,
+        });
+      }
+    });
+  }, [enabled, listeners, nodes, nodeId]);
+
   const handleToggle = (nextEnabled: boolean) => {
     updateNode(nodeId, {
       data: {

@@ -254,8 +254,12 @@ export const HTTPConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => 
   const isStateSubscription = Boolean(
     props.data?.isStateSubscription ||
       sourceType === "state_store" ||
+      sourceType === "websocket" ||
+      targetType === "websocket" ||
       props.sourceHandle?.startsWith("store-field-out-") ||
-      props.targetHandle?.startsWith("section-state-in-"),
+      props.sourceHandle?.startsWith("ws-") ||
+      props.targetHandle?.startsWith("section-state-in-") ||
+      props.targetHandle?.startsWith("websocket-in-"),
   );
 
   const edgeColor = isStateSubscription ? "#06b6d4" : "#0ea5e9";

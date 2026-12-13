@@ -956,38 +956,46 @@ export interface SyncWebPageWebSocketListenerEdgeParams {
   listenerMappingId: string;
   websocketNodeId?: string;
   websocketListenerId?: string;
+  eventName?: string;
 }
 
 /**
- * Syncs the canvas edge from a decoupled WebSocketNode client listener
- * (`ws-client-listen-out-<listenerId>`) to a WebPageNode listener row
- * (`websocket-in-<listenerMappingId>`). Passing no node/listener IDs removes existing edges.
+ * Syncs the canvas edge from a WebPageNode listener row's right handle
+ * (`rtc-out-<listenerMappingId>`) to a decoupled WebSocketNode client listener's
+ * left handle (`ws-client-listen-in-<listenerId>`). Passing no node/listener IDs removes existing edges.
  */
 export function syncWebPageWebSocketListenerEdge({
   webPageNodeId,
   listenerMappingId,
   websocketNodeId,
   websocketListenerId,
+  eventName,
 }: SyncWebPageWebSocketListenerEdgeParams): void {
   if (!webPageNodeId || !listenerMappingId) return;
 
   const store = useBackendCanvasStore.getState();
-  const targetHandle = `websocket-in-${listenerMappingId}`;
-  const sourceHandle = websocketListenerId
-    ? `ws-client-listen-out-${websocketListenerId}`
+  const sourceHandle = `rtc-out-${listenerMappingId}`;
+  const legacyTargetHandle = `websocket-in-${listenerMappingId}`;
+  const targetHandle = websocketListenerId
+    ? `ws-client-listen-in-${websocketListenerId}`
     : undefined;
 
+  // Remove any legacy inbound edges from earlier direction
+  store.edges
+    .filter((e) => e.target === webPageNodeId && e.targetHandle === legacyTargetHandle)
+    .forEach((e) => store.deleteEdge(e.id));
+
   const matchingEdges = store.edges.filter(
-    (e) => e.target === webPageNodeId && e.targetHandle === targetHandle,
+    (e) => e.source === webPageNodeId && e.sourceHandle === sourceHandle,
   );
 
-  if (!websocketNodeId || !websocketListenerId || !sourceHandle) {
+  if (!websocketNodeId || !websocketListenerId || !targetHandle) {
     matchingEdges.forEach((e) => store.deleteEdge(e.id));
     return;
   }
 
   const alreadySynced = matchingEdges.find(
-    (e) => e.source === websocketNodeId && e.sourceHandle === sourceHandle,
+    (e) => e.target === websocketNodeId && e.targetHandle === targetHandle,
   );
 
   matchingEdges.forEach((e) => {
@@ -998,12 +1006,20 @@ export function syncWebPageWebSocketListenerEdge({
 
   if (!alreadySynced) {
     store.addEdge({
-      id: `edge-ws-listener-${websocketNodeId}-${websocketListenerId}-${webPageNodeId}-${listenerMappingId}`,
-      source: websocketNodeId,
-      target: webPageNodeId,
+      id: `edge-ws-listener-${webPageNodeId}-${listenerMappingId}-${websocketNodeId}-${websocketListenerId}`,
+      source: webPageNodeId,
+      target: websocketNodeId,
       sourceHandle,
       targetHandle,
       type: "connection",
+      data: eventName ? { label: eventName } : undefined,
+    });
+  } else if (eventName && alreadySynced.data?.label !== eventName) {
+    store.updateEdge(alreadySynced.id, {
+      data: {
+        ...alreadySynced.data,
+        label: eventName,
+      },
     });
   }
 }

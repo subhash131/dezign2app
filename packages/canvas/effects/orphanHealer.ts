@@ -8,6 +8,7 @@ export interface OrphanHealNodeData {
   sections?: OrphanHealSectionLike[];
   events?: Array<{ id: string }>;
   realtimeConnections?: Array<{ id: string }>;
+  websocketListeners?: Array<{ id: string }>;
   fields?: Array<{ id: string }>;
   actions?: Array<{ id: string; targetFieldId?: string }>;
   types?: Array<{ id: string; name?: string }>;
@@ -171,9 +172,11 @@ export function findAndRemoveOrphanedGraphEdges<
         );
         const sections = targetNode.data?.sections || [];
         const legacyEvents = targetNode.data?.events || [];
+        const websocketListeners = targetNode.data?.websocketListeners || [];
         const actionExists =
           sections.some((sec) => (sec.actions || []).some((act) => act.id === actionId)) ||
-          legacyEvents.some((act) => act.id === actionId);
+          legacyEvents.some((act) => act.id === actionId) ||
+          websocketListeners.some((wl) => wl.id === actionId);
         if (!actionExists) {
           orphanedSet.add(edge.id);
           orphanedEdgeIds.push(edge.id);
@@ -220,7 +223,8 @@ export function findAndRemoveOrphanedGraphEdges<
     if (edge.sourceHandle?.startsWith("rtc-out-") && sourceNode.type === "webPage") {
       const rtcId = edge.sourceHandle.replace(/^rtc-out-/, "");
       const rtcs = sourceNode.data?.realtimeConnections || [];
-      if (!rtcs.some((c) => c.id === rtcId)) {
+      const wls = sourceNode.data?.websocketListeners || [];
+      if (!rtcs.some((c) => c.id === rtcId) && !wls.some((wl) => wl.id === rtcId)) {
         orphanedSet.add(edge.id);
         orphanedEdgeIds.push(edge.id);
         continue;
