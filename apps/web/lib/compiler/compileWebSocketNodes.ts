@@ -797,6 +797,7 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
   if (options?.onError) {
     client.on("connect_error", options.onError);
   }
+  dispatchWsDebugLog({ eventName: ${JSON.stringify(ef.action)}, eventType: "Socket.IO", url: options?.url || DEFAULT_URL, data: { connected: client.connected } });
   return client;
 }`
           : ef.action === "connect" || ef.action === "open" || ef.action === "managerOpen"
@@ -812,6 +813,7 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
     })()},
   );
   if (!client.connected) client.connect();
+  dispatchWsDebugLog({ eventName: ${JSON.stringify(ef.action)}, eventType: "Socket.IO", url: options?.url || DEFAULT_URL, data: { connected: client.connected } });
   return client;
 }`
           : `export async function ${ef.fnName}(
@@ -823,6 +825,7 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
   const room = options?.room ?? ${ef.defaultRoom ? JSON.stringify(ef.defaultRoom) : "undefined"};
   if (room) client.emit("join", room);
   client.emit(${JSON.stringify(ef.eventName)}, payload);
+  dispatchWsDebugLog({ eventName: ${JSON.stringify(ef.eventName)}, eventType: "Socket.IO", url: options?.url || DEFAULT_URL, payload, data: payload });
   return { emitted: true, event: ${JSON.stringify(ef.eventName)} };
 }`,
       )
@@ -837,6 +840,31 @@ import type { ${emitterFns.map((e) => e.payloadType).join(", ") || "JsonValue"} 
 
 const DEFAULT_URL = ${urlResolverExpr};
 const clients = new Map<string, Socket>();
+
+function dispatchWsDebugLog(entry: {
+  eventName: string;
+  eventType: string;
+  url?: string;
+  payload?: unknown;
+  data: unknown;
+  error?: string;
+}): void {
+  if (typeof window === "undefined") return;
+  const enabled =
+    process.env.NEXT_PUBLIC_ENABLE_DEBUG_LOGS?.trim().toLowerCase() === "true" ||
+    process.env.NEXT_PUBLIC_ENABLE_DEBUG_UI?.trim().toLowerCase() === "true";
+  if (!enabled) return;
+  window.dispatchEvent(
+    new CustomEvent("dezign:layout-log", {
+      detail: {
+        id: Math.random().toString(36).substring(2, 9),
+        timestamp: new Date().toLocaleTimeString(),
+        method: "WS",
+        ...entry,
+      },
+    }),
+  );
+}
 
 export function getClient(namespace = "/", urlOverride?: string): Socket {
   const baseUrl = (urlOverride || DEFAULT_URL).replace(/\\/+$/, "");
@@ -907,7 +935,7 @@ ${emitterBlocks}
 ): Promise<{ emitted: true; event: string }> {
   const ws = await ensureConnected(options?.url);
   const room = options?.room ?? ${ef.defaultRoom ? JSON.stringify(ef.defaultRoom) : "undefined"};
-  ws.send(JSON.stringify({ event: ${JSON.stringify(ef.eventName)}, room, data: payload }));
+  ws.send(JSON.stringify({ event: ${JSON.stringify(ef.eventName)}, room, data: payload }));${!isNode ? `\n  dispatchWsDebugLog({ eventName: ${JSON.stringify(ef.eventName)}, eventType: "WebSocket", url: options?.url || DEFAULT_URL, payload, data: payload });` : ""}
   return { emitted: true, event: ${JSON.stringify(ef.eventName)} };
 }`,
         )
@@ -939,7 +967,32 @@ ${emitterBlocks}
 import type { ${emitterFns.map((e) => e.payloadType).join(", ") || "JsonValue"} } from "./types";
 
 const DEFAULT_URL = ${urlResolverExpr};
-let socketInstance: WebSocket | null = null;
+let socketInstance: WebSocket | null = null;${!isNode ? `
+
+function dispatchWsDebugLog(entry: {
+  eventName: string;
+  eventType: string;
+  url?: string;
+  payload?: unknown;
+  data: unknown;
+  error?: string;
+}): void {
+  if (typeof window === "undefined") return;
+  const enabled =
+    process.env.NEXT_PUBLIC_ENABLE_DEBUG_LOGS?.trim().toLowerCase() === "true" ||
+    process.env.NEXT_PUBLIC_ENABLE_DEBUG_UI?.trim().toLowerCase() === "true";
+  if (!enabled) return;
+  window.dispatchEvent(
+    new CustomEvent("dezign:layout-log", {
+      detail: {
+        id: Math.random().toString(36).substring(2, 9),
+        timestamp: new Date().toLocaleTimeString(),
+        method: "WS",
+        ...entry,
+      },
+    }),
+  );
+}` : ""}
 
 export function getClient(urlOverride?: string): WebSocket {
   if (socketInstance && socketInstance.readyState !== WebSocket.CLOSED) {
