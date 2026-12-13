@@ -255,17 +255,17 @@ export function renderSocketIoClientEventHandlers(
 
   if (initConfig.events.includes("connect")) {
     blocks.push(
-      `${indent}${socketVar}.on("connect", () => {\n${indent}  console.log("[Socket.IO] Connected:", ${socketVar}.id);\n${indent}});`,
+      `${indent}${socketVar}.on("connect", () => {\n${indent}  console.log("[Socket.IO] Connected:", ${socketVar}.id);\n${indent}  dispatchWsDebugLog({ eventName: "connect", eventType: "Socket.IO", data: { connected: true, id: ${socketVar}.id } });\n${indent}});`,
     );
   }
   if (initConfig.events.includes("connect_error")) {
     blocks.push(
-      `${indent}${socketVar}.on("connect_error", (error) => {\n${indent}  console.error("[Socket.IO] Connection failed:", error.message);\n${indent}});`,
+      `${indent}${socketVar}.on("connect_error", (error) => {\n${indent}  console.error("[Socket.IO] Connection failed:", error.message);\n${indent}  dispatchWsDebugLog({ eventName: "connect_error", eventType: "Socket.IO", data: null, error: error.message });\n${indent}});`,
     );
   }
   if (initConfig.events.includes("disconnect")) {
     blocks.push(
-      `${indent}${socketVar}.on("disconnect", (reason) => {\n${indent}  console.warn("[Socket.IO] Disconnected:", reason);\n${indent}});`,
+      `${indent}${socketVar}.on("disconnect", (reason) => {\n${indent}  console.warn("[Socket.IO] Disconnected:", reason);\n${indent}  dispatchWsDebugLog({ eventName: "disconnect", eventType: "Socket.IO", data: { reason } });\n${indent}});`,
     );
   }
 
@@ -279,7 +279,7 @@ export function renderSocketIoClientEventHandlers(
 
     if (l.mode === "onAny" || l.mode === "prependAny") {
       blocks.push(
-        `${indent}${socketVar}.${l.mode}((event: string, ...args: unknown[]) => {\n${indent}  console.debug(\`[Socket.IO] \${event}\`, ...args);\n${indent}});`,
+        `${indent}${socketVar}.${l.mode}((event: string, ...args: unknown[]) => {\n${indent}  console.debug(\`[Socket.IO] \${event}\`, ...args);\n${indent}  dispatchWsDebugLog({ eventName: event, eventType: "Socket.IO", data: args.length <= 1 ? args[0] : args });\n${indent}});`,
       );
     } else if (l.mode === "offAny") {
       blocks.push(`${indent}${socketVar}.offAny();`);
@@ -293,15 +293,15 @@ export function renderSocketIoClientEventHandlers(
       blocks.push(`${indent}${socketVar}.off(${JSON.stringify(l.event)});`);
     } else if (l.event === "connect_error") {
       blocks.push(
-        `${indent}${socketVar}.${l.mode}("connect_error", (error) => {\n${indent}  console.error("[Socket.IO] Connection failed:", error.message);\n${indent}});`,
+        `${indent}${socketVar}.${l.mode}("connect_error", (error) => {\n${indent}  console.error("[Socket.IO] Connection failed:", error.message);\n${indent}  dispatchWsDebugLog({ eventName: "connect_error", eventType: "Socket.IO", data: null, error: error.message });\n${indent}});`,
       );
     } else if (l.event === "connect") {
       blocks.push(
-        `${indent}${socketVar}.${l.mode}("connect", () => {\n${indent}  console.log("[Socket.IO] Connected:", ${socketVar}.id);\n${indent}});`,
+        `${indent}${socketVar}.${l.mode}("connect", () => {\n${indent}  console.log("[Socket.IO] Connected:", ${socketVar}.id);\n${indent}  dispatchWsDebugLog({ eventName: "connect", eventType: "Socket.IO", data: { connected: true, id: ${socketVar}.id } });\n${indent}});`,
       );
     } else {
       blocks.push(
-        `${indent}${socketVar}.${l.mode}(${JSON.stringify(l.event)}, (payload: unknown) => {\n${indent}  ${l.handlerName ? `// Handler: ${l.handlerName}\n${indent}  ` : ""}console.debug(${JSON.stringify(`[Socket.IO] Event "${l.event}":`)}, payload);\n${indent}});`,
+        `${indent}${socketVar}.${l.mode}(${JSON.stringify(l.event)}, (payload: unknown) => {\n${indent}  ${l.handlerName ? `// Handler: ${l.handlerName}\n${indent}  ` : ""}console.debug(${JSON.stringify(`[Socket.IO] Event "${l.event}":`)}, payload);\n${indent}  dispatchWsDebugLog({ eventName: ${JSON.stringify(l.event)}, eventType: "Socket.IO", data: payload });\n${indent}});`,
       );
     }
   }
@@ -309,23 +309,23 @@ export function renderSocketIoClientEventHandlers(
   for (const mev of initConfig.managerEvents) {
     if (mev === "error" || mev === "reconnect_error") {
       blocks.push(
-        `${indent}${socketVar}.io.on(${JSON.stringify(mev)}, (error) => {\n${indent}  console.error(${JSON.stringify(`[Socket.IO Manager] ${mev}:`)}, error.message);\n${indent}});`,
+        `${indent}${socketVar}.io.on(${JSON.stringify(mev)}, (error) => {\n${indent}  console.error(${JSON.stringify(`[Socket.IO Manager] ${mev}:`)}, error.message);\n${indent}  dispatchWsDebugLog({ eventName: ${JSON.stringify(mev)}, eventType: "Socket.IO", data: null, error: error.message });\n${indent}});`,
       );
     } else if (mev === "reconnect" || mev === "reconnect_attempt") {
       blocks.push(
-        `${indent}${socketVar}.io.on(${JSON.stringify(mev)}, (attempt) => {\n${indent}  console.info(${JSON.stringify(`[Socket.IO Manager] ${mev}:`)}, attempt);\n${indent}});`,
+        `${indent}${socketVar}.io.on(${JSON.stringify(mev)}, (attempt) => {\n${indent}  console.info(${JSON.stringify(`[Socket.IO Manager] ${mev}:`)}, attempt);\n${indent}  dispatchWsDebugLog({ eventName: ${JSON.stringify(mev)}, eventType: "Socket.IO", data: { attempt } });\n${indent}});`,
       );
     } else if (mev === "close") {
       blocks.push(
-        `${indent}${socketVar}.io.on("close", (reason) => {\n${indent}  console.info("[Socket.IO Manager] close:", reason);\n${indent}});`,
+        `${indent}${socketVar}.io.on("close", (reason) => {\n${indent}  console.info("[Socket.IO Manager] close:", reason);\n${indent}  dispatchWsDebugLog({ eventName: "close", eventType: "Socket.IO", data: { reason } });\n${indent}});`,
       );
     } else if (mev === "packet") {
       blocks.push(
-        `${indent}${socketVar}.io.on("packet", (packet) => {\n${indent}  console.debug("[Socket.IO Manager] packet:", packet);\n${indent}});`,
+        `${indent}${socketVar}.io.on("packet", (packet) => {\n${indent}  console.debug("[Socket.IO Manager] packet:", packet);\n${indent}  dispatchWsDebugLog({ eventName: "packet", eventType: "Socket.IO", data: packet });\n${indent}});`,
       );
     } else {
       blocks.push(
-        `${indent}${socketVar}.io.on(${JSON.stringify(mev)}, () => {\n${indent}  console.info(${JSON.stringify(`[Socket.IO Manager] ${mev}`)});\n${indent}});`,
+        `${indent}${socketVar}.io.on(${JSON.stringify(mev)}, () => {\n${indent}  console.info(${JSON.stringify(`[Socket.IO Manager] ${mev}`)});\n${indent}  dispatchWsDebugLog({ eventName: ${JSON.stringify(mev)}, eventType: "Socket.IO", data: { event: ${JSON.stringify(mev)} } });\n${indent}});`,
       );
     }
   }
@@ -348,7 +348,7 @@ export function renderSocketIoClientEventHandlers(
       blocks.push(`${indent}${socketVar}.io.off(${JSON.stringify(ml.event)});`);
     } else {
       blocks.push(
-        `${indent}${socketVar}.io.${ml.mode}(${JSON.stringify(ml.event)}, (...args: unknown[]) => {\n${indent}  ${ml.handlerName ? `// Handler: ${ml.handlerName}\n${indent}  ` : ""}console.debug(${JSON.stringify(`[Socket.IO Manager] Event "${ml.event}":`)}, ...args);\n${indent}});`,
+        `${indent}${socketVar}.io.${ml.mode}(${JSON.stringify(ml.event)}, (...args: unknown[]) => {\n${indent}  ${ml.handlerName ? `// Handler: ${ml.handlerName}\n${indent}  ` : ""}console.debug(${JSON.stringify(`[Socket.IO Manager] Event "${ml.event}":`)}, ...args);\n${indent}  dispatchWsDebugLog({ eventName: ${JSON.stringify(ml.event)}, eventType: "Socket.IO", data: args.length <= 1 ? args[0] : args });\n${indent}});`,
       );
     }
   }
@@ -897,9 +897,13 @@ export function subscribeEvent<T = unknown>(
   const socket = getClient(options?.namespace, options?.url);
   if (!socket.connected) socket.connect();
   if (options?.room) socket.emit("join", options.room);
-  socket.on(eventName, handler);
+  const wrappedHandler = (payload: T) => {
+    dispatchWsDebugLog({ eventName, eventType: "Socket.IO", url: options?.url || DEFAULT_URL, data: payload });
+    handler(payload);
+  };
+  socket.on(eventName, wrappedHandler);
   return () => {
-    socket.off(eventName, handler);
+    socket.off(eventName, wrappedHandler);
   };
 }
 
@@ -913,9 +917,13 @@ export function subscribeManagerEvent(
     on: (ev: string, cb: (...args: unknown[]) => void) => void;
     off: (ev: string, cb: (...args: unknown[]) => void) => void;
   };
-  manager.on(eventName, handler);
+  const wrappedHandler = (...args: unknown[]) => {
+    dispatchWsDebugLog({ eventName, eventType: "Socket.IO", url: options?.url || DEFAULT_URL, data: args.length <= 1 ? args[0] : args });
+    handler(...args);
+  };
+  manager.on(eventName, wrappedHandler);
   return () => {
-    manager.off(eventName, handler);
+    manager.off(eventName, wrappedHandler);
   };
 }
 
