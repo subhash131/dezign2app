@@ -434,6 +434,7 @@ describe("WebSocketNode monorepo split into packages/<ws>-server and packages/<w
   it("exposes built-in socket fields on eventMeta and compiles ws_event_meta bindings in server listeners", () => {
     const wsNode: BackendNode = {
       id: "ws-meta",
+      fractionalIndex: "a1",
       type: "websocket",
       position: { x: 0, y: 0 },
       data: {
@@ -451,8 +452,8 @@ describe("WebSocketNode monorepo split into packages/<ws>-server and packages/<w
                 id: "step-var-1",
                 type: "variable",
                 name: "clientInfo",
-                variableName: "clientInfo",
-                variableAction: "set",
+                outputVariable: "clientInfo",
+                variableOperation: "declare",
                 variableSource: {
                   kind: "inline",
                   value: "${eventMeta.userAgent}|${eventMeta.address}|${eventMeta.transport}",
@@ -462,8 +463,8 @@ describe("WebSocketNode monorepo split into packages/<ws>-server and packages/<w
                 id: "step-var-2",
                 type: "variable",
                 name: "customHeader",
-                variableName: "customHeader",
-                variableAction: "set",
+                outputVariable: "customHeader",
+                variableOperation: "declare",
                 variableSource: {
                   kind: "ws_event_meta",
                   field: "headers.x-custom",
