@@ -18,7 +18,6 @@ import {
 } from "@workspace/canvas/constants";
 import { cn } from "@workspace/ui/lib/utils";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { isEndpointPipelineUnconfigured } from "@/lib/utils/pipelineValidation";
 import {
   deleteServiceWebSocketListener,
   MergedServerWsListener,
@@ -148,12 +147,6 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
                 item.sourceServiceNodeId ||
                 item.sourceUrl?.trim(),
             );
-            const isUnconfigured = isEndpointPipelineUnconfigured(
-              item as unknown as Parameters<typeof isEndpointPipelineUnconfigured>[0],
-              nodeId,
-              nodes,
-              edges,
-            );
             const stepCount = item.pipelineSteps?.length || 0;
             const primaryRoom = item.rooms?.[0];
             const hasAuth = Boolean(
@@ -205,11 +198,9 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
                       <span
                         className={cn(
                           "text-xs font-mono truncate",
-                          isUnconfigured
-                            ? "text-destructive font-semibold"
-                            : !item.name
-                              ? "text-amber-500 italic"
-                              : "font-medium text-foreground",
+                          !item.name
+                            ? "text-amber-500 italic"
+                            : "font-medium text-foreground",
                         )}
                         title={`Listen: ${item.listenerMode || "on"}("${item.name || "Select listener"}")`}
                       >
@@ -257,12 +248,6 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
                         <span className="text-[8px] font-mono px-1 py-0.2 rounded bg-primary/15 text-primary border border-primary/30 font-semibold shrink-0">
                           {stepCount} {stepCount === 1 ? "step" : "steps"}
                         </span>
-                      )}
-                      {isUnconfigured && (
-                        <span
-                          className="w-1.5 h-1.5 rounded-full bg-destructive animate-pulse shrink-0"
-                          title="Server pipeline has unconfigured input variables"
-                        />
                       )}
                     </div>
 

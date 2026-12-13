@@ -389,6 +389,7 @@ describe("compileNextjsV16WebClient with Bearer token & headers", () => {
     const authTokenFile = result.files.find((f: CompiledFile) => f.filename === "lib/auth-token.ts");
     expect(authTokenFile).toBeDefined();
     expect(authTokenFile?.content).toContain("export async function getAuthBearerToken()");
+    expect(authTokenFile?.content).not.toContain("@/lib/auth-client");
 
     // 2. Verify lib/api-client.ts has auth injection enabled
     const apiClientFile = result.files.find((f: CompiledFile) => f.filename === "lib/api-client.ts");
