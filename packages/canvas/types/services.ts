@@ -124,12 +124,27 @@ export interface ServiceWebSocketListener {
   listenerMode?:
     | "on"
     | "once"
+    | "off"
+    | "removeAllListeners"
     | "onAny"
     | "prependAny"
+    | "offAny"
     | "connect"
     | "disconnect"
     | "connect_error"
-    | "reconnect";
+    | "ioOn"
+    | "ioOnce"
+    | "ioOff"
+    | "ioRemoveAllListeners"
+    | "open"
+    | "error"
+    | "close"
+    | "ping"
+    | "packet"
+    | "reconnect"
+    | "reconnect_attempt"
+    | "reconnect_error"
+    | "reconnect_failed";
   sourceServiceNodeId?: string;
   sourceUrl?: string;
   path?: string;

@@ -126,6 +126,13 @@ vi.mock("@workspace/ui/components/select", () => ({
         <option value="__custom__">__custom__</option>
         <option value="client-em-join">client-em-join</option>
         <option value="srv-em-chat">srv-em-chat</option>
+        <option value="on">on</option>
+        <option value="once">once</option>
+        <option value="connect_error">connect_error</option>
+        <option value="ioOn">ioOn</option>
+        <option value="ioOnce">ioOnce</option>
+        <option value="reconnect_attempt">reconnect_attempt</option>
+        <option value="reconnect_error">reconnect_error</option>
       </select>
       {children}
     </div>
@@ -915,5 +922,74 @@ describe("Dedicated WebSocketServerEventConfig & WebSocketClientEventConfig", ()
       ?.data?.clientListeners?.[0];
     expect(cliListener?.name).toBe("Receive Chat");
     expect(cliListener?.eventName).toBe("chat.message");
+  });
+
+  it("exposes grouped socket and socket.io (Manager) event listeners on client listeners and updates signature/eventName", () => {
+    render(
+      <WebSocketEventConfig
+        id="cli-ls-1"
+        nodeId="ws-node-dedicated"
+        sectionId="clientListener"
+      />,
+    );
+
+    // Both socket.* and socket.io.* (Manager) listener groups and modes are present
+    expect(screen.getByText("Socket Listeners (socket.*)")).toBeDefined();
+    expect(screen.getByText("Socket Events (socket.on)")).toBeDefined();
+    expect(screen.getByText("IO / Manager Listeners (socket.io.*)")).toBeDefined();
+    expect(screen.getByText("IO / Manager Events (socket.io.on)")).toBeDefined();
+    expect(screen.getByText("socket.io.on(event)")).toBeDefined();
+    expect(screen.getByText("socket.io.once(event)")).toBeDefined();
+    expect(screen.getByText("socket.io.off(event)")).toBeDefined();
+    expect(screen.getByText("socket.io.removeAllListeners()")).toBeDefined();
+    expect(screen.getByText('socket.io.on("reconnect_attempt")')).toBeDefined();
+    expect(screen.getByText('socket.io.on("reconnect_error")')).toBeDefined();
+    expect(screen.getByText('socket.io.on("reconnect_failed")')).toBeDefined();
+    expect(screen.getByText('socket.io.on("ping")')).toBeDefined();
+    expect(screen.getByText('socket.io.on("open")')).toBeDefined();
+    expect(screen.getByText('socket.io.on("close")')).toBeDefined();
+    expect(screen.getByText('socket.io.on("packet")')).toBeDefined();
+
+    // Select built-in Manager (io) event listener "reconnect_attempt"
+    const selects = screen.getAllByLabelText("mock-select");
+    // selects[0] is Source Server Emitter, selects[1] is Listener Mode
+    fireEvent.change(selects[1]!, { target: { value: "reconnect_attempt" } });
+
+    let updated = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-dedicated")
+      ?.data?.clientListeners?.[0];
+    expect(updated?.listenerMode).toBe("reconnect_attempt");
+    expect(updated?.eventName).toBe("reconnect_attempt");
+    expect(screen.getByText("socket.io")).toBeDefined();
+    expect(
+      screen.getByText('socket.io.on("reconnect_attempt", (attempt: number) => { ... })'),
+    ).toBeDefined();
+    expect(screen.queryByText("Source Server Emitter (optional)")).toBeNull();
+    expect(screen.queryByText("Acknowledgement Reply")).toBeNull();
+
+    // Switch to custom Manager listener mode "ioOn" -> clears built-in eventName and allows custom input
+    const modeSelectAfter = screen.getByLabelText("mock-select");
+    fireEvent.change(modeSelectAfter, { target: { value: "ioOn" } });
+
+    updated = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-dedicated")
+      ?.data?.clientListeners?.[0];
+    expect(updated?.listenerMode).toBe("ioOn");
+    expect(updated?.eventName).toBe("");
+
+    const eventInput = screen.getByPlaceholderText("e.g. reconnect_attempt");
+    fireEvent.change(eventInput, { target: { value: "custom_mgr_event" } });
+    fireEvent.blur(eventInput);
+
+    updated = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-dedicated")
+      ?.data?.clientListeners?.[0];
+    expect(updated?.eventName).toBe("custom_mgr_event");
+    expect(
+      screen.getByText('socket.io.on("custom_mgr_event", (payload) => { ... })'),
+    ).toBeDefined();
   });
 });

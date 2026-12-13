@@ -139,6 +139,23 @@ export function generateWebAppWsEmittersFile(
   const wsNodes = allNodes.filter((n) => n.type === "websocket");
   if (wsNodes.length === 0) return null;
 
+  const collectedSteps: FrontendActionStepDraft[] = [];
+  for (const n of allNodes) {
+    if (n.type !== "webPage") continue;
+    collectWebPageWsEmitSteps(n.data?.unmountCleanup?.actionSteps, collectedSteps);
+    (n.data?.sections || []).forEach((sec) =>
+      (sec.actions || []).forEach((a) =>
+        collectWebPageWsEmitSteps(a.actionSteps, collectedSteps),
+      ),
+    );
+    (n.data?.events || []).forEach((ev) =>
+      collectWebPageWsEmitSteps(ev.actionSteps, collectedSteps),
+    );
+    (n.data?.realtimeConnections || []).forEach((c) =>
+      collectWebPageWsEmitSteps(c.actionSteps, collectedSteps),
+    );
+  }
+
   if (webSocketPackages.length > 0) {
     const pkgByNodeId = new Map(webSocketPackages.map((p) => [p.nodeId, p]));
     const reExportsByPkg = new Map<string, Set<string>>();
@@ -162,6 +179,26 @@ export function generateWebAppWsEmittersFile(
       }
     }
 
+    if (allMapped) {
+      for (const step of collectedSteps) {
+        const wsNode = step.websocketNodeId
+          ? wsNodes.find((n) => n.id === step.websocketNodeId)
+          : wsNodes[0];
+        const pkg = wsNode ? pkgByNodeId.get(wsNode.id) : undefined;
+        const fnName =
+          step.functionRef?.name ||
+          getWebSocketEmitterFunctionName(
+            step.websocketEmitterName || step.name || "message",
+            "client",
+          );
+        const fnSet = pkg ? reExportsByPkg.get(pkg.clientPackageName) : undefined;
+        if (!fnSet || !fnSet.has(fnName)) {
+          allMapped = false;
+          break;
+        }
+      }
+    }
+
     if (allMapped && reExportsByPkg.size > 0) {
       const lines = Array.from(reExportsByPkg.entries()).map(
         ([pkgName, fns]) =>
@@ -173,23 +210,6 @@ export function generateWebAppWsEmittersFile(
         content: `// Re-exported from workspace WebSocket client packages\n${lines.join("\n")}\n`,
       };
     }
-  }
-
-  const collectedSteps: FrontendActionStepDraft[] = [];
-  for (const n of allNodes) {
-    if (n.type !== "webPage") continue;
-    collectWebPageWsEmitSteps(n.data?.unmountCleanup?.actionSteps, collectedSteps);
-    (n.data?.sections || []).forEach((sec) =>
-      (sec.actions || []).forEach((a) =>
-        collectWebPageWsEmitSteps(a.actionSteps, collectedSteps),
-      ),
-    );
-    (n.data?.events || []).forEach((ev) =>
-      collectWebPageWsEmitSteps(ev.actionSteps, collectedSteps),
-    );
-    (n.data?.realtimeConnections || []).forEach((c) =>
-      collectWebPageWsEmitSteps(c.actionSteps, collectedSteps),
-    );
   }
 
   interface CollectedClientEmitter {

@@ -15,7 +15,9 @@ import { Textarea } from "@workspace/ui/components/textarea";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
@@ -28,7 +30,6 @@ import { PushToClientWebSocketSection } from "./pipeline-step-editor/push-to-cli
 import { StepCombobox } from "./pipeline-step-editor/StepCombobox";
 import { buildNamespaceComboboxOptions } from "./pipeline-step-editor/push-to-client/websocket";
 import {
-  CLIENT_LISTENER_MODES,
   DedicatedWebSocketEventConfigProps,
   EditableEventTitle,
   ListenerDefaultRoomsSection,
@@ -37,10 +38,15 @@ import {
   buildEmitterPatchFromStepUpdate,
   buildInputSources,
   buildSourceEmitterListenerPatch,
+  formatClientListenerSignature,
   formatEmitterSignature,
+  getClientListenerModeMeta,
   getConfiguredInputFields,
+  getGroupedClientListenerModes,
   hasAckEnabled,
 } from "./webSocketEventConfigShared";
+
+const GROUPED_CLIENT_LISTENER_MODES = getGroupedClientListenerModes();
 
 /**
  * Dedicated configuration sidebar for Client WebSocket events:
@@ -114,6 +120,31 @@ export const WebSocketClientEventConfig: React.FC<
   };
 
   if (isListener && listener) {
+    const modeMeta = getClientListenerModeMeta(listener.listenerMode);
+    const isIoTarget = modeMeta.target === "io";
+    const isCatchAllMode =
+      modeMeta.value === "onAny" ||
+      modeMeta.value === "prependAny" ||
+      modeMeta.value === "offAny";
+    const isRemoveMode =
+      modeMeta.value === "removeAllListeners" ||
+      modeMeta.value === "ioRemoveAllListeners" ||
+      modeMeta.value === "off" ||
+      modeMeta.value === "ioOff" ||
+      modeMeta.value === "offAny";
+    const canAck =
+      !isIoTarget &&
+      modeMeta.needsEventName &&
+      modeMeta.value !== "off";
+    const showSourceEmitter =
+      !isIoTarget &&
+      modeMeta.needsEventName &&
+      modeMeta.value !== "off";
+    const listenerSignature = formatClientListenerSignature(
+      listener,
+      listenerInputFields,
+    );
+
     const selectedSourceEmitter = listener.sourceEmitterId
       ? emitters.find((e) => e.id === listener.sourceEmitterId)
       : undefined;
@@ -124,6 +155,29 @@ export const WebSocketClientEventConfig: React.FC<
           l.id === listener.id ? { ...l, ...patch } : l,
         ),
       });
+    };
+
+    const handleListenerModeChange = (
+      val: NonNullable<WebSocketListenerItem["listenerMode"]>,
+    ) => {
+      const nextMeta = getClientListenerModeMeta(val);
+      const nextPatch: Partial<WebSocketListenerItem> = { listenerMode: val };
+
+      if (nextMeta.builtInEvent) {
+        nextPatch.eventName = nextMeta.builtInEvent;
+        nextPatch.sourceEmitterId = undefined;
+      } else if (
+        modeMeta.builtInEvent &&
+        listener.eventName?.trim() === modeMeta.builtInEvent
+      ) {
+        nextPatch.eventName = "";
+      }
+
+      if (nextMeta.target === "io" || !nextMeta.needsEventName || val === "off") {
+        nextPatch.ackEnabled = undefined;
+      }
+
+      patchListener(nextPatch);
     };
 
     const handleSelectSourceEmitter = (val: string) => {
@@ -153,48 +207,65 @@ export const WebSocketClientEventConfig: React.FC<
 
     return (
       <div className="space-y-5 pb-10">
-        <div className="flex items-start justify-between gap-3 pb-4 border-b border-border/50">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/20 text-teal-400">
-              <Radio className="w-4 h-4" />
+        <div className="flex flex-col gap-2.5 pb-4 border-b border-border/50">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/20 text-teal-400">
+                <Radio className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold flex items-center gap-2">
+                  <EditableEventTitle
+                    displayName={listener.name || "Untitled Consumer"}
+                    initialValue={listener.name || ""}
+                    formatAsEventName={false}
+                    onCommit={(trimmed) => {
+                      if (trimmed !== listener.name) {
+                        patchListener({ name: trimmed });
+                      }
+                    }}
+                  />
+                  <Badge
+                    variant="outline"
+                    className="text-[10px] font-mono border-teal-500/40 text-teal-400"
+                  >
+                    CLIENT CONSUMER
+                  </Badge>
+                  {isIoTarget && (
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] font-mono border-purple-500/40 text-purple-400"
+                    >
+                      socket.io
+                    </Badge>
+                  )}
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  {isIoTarget
+                    ? "Socket.IO Manager (socket.io) listener on "
+                    : "Reusable socket.io-client consumer contract on "}
+                  <strong className="text-foreground">
+                    {data.label || "WebSocket"}
+                  </strong>
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <h2 className="text-base font-semibold flex items-center gap-2">
-                <EditableEventTitle
-                  displayName={listener.name || "Untitled Consumer"}
-                  initialValue={listener.name || ""}
-                  formatAsEventName={false}
-                  onCommit={(trimmed) => {
-                    if (trimmed !== listener.name) {
-                      patchListener({ name: trimmed });
-                    }
-                  }}
-                />
-                <Badge
-                  variant="outline"
-                  className="text-[10px] font-mono border-teal-500/40 text-teal-400"
-                >
-                  CLIENT CONSUMER
-                </Badge>
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                Reusable socket.io-client consumer contract on{" "}
-                <strong className="text-foreground">
-                  {data.label || "WebSocket"}
-                </strong>
-              </p>
-            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleDelete}
+              className="text-muted-foreground hover:text-destructive gap-1"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete
+            </Button>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={handleDelete}
-            className="text-muted-foreground hover:text-destructive gap-1"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Delete
-          </Button>
+
+          <div className="px-2.5 py-1.5 rounded-md bg-muted/40 border border-border/50 font-mono text-[11px] text-teal-600 dark:text-teal-400 truncate flex items-center gap-1.5">
+            <Braces className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{listenerSignature}</span>
+          </div>
         </div>
 
         <div className="space-y-1.5">
@@ -207,115 +278,154 @@ export const WebSocketClientEventConfig: React.FC<
           />
         </div>
 
-        <div className="space-y-1.5">
-          <Label className="text-xs">Source Server Emitter (optional)</Label>
-          <Select
-            value={selectedSourceEmitter?.id || "__custom__"}
-            onValueChange={handleSelectSourceEmitter}
-          >
-            <SelectTrigger className="h-8 text-xs font-mono">
-              <SelectValue placeholder="Select an emitter or enter custom event..." />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__custom__" className="text-xs">
-                Custom / Manual Event
-              </SelectItem>
-              {emitters.map((em) => {
-                const displayName =
-                  em.name?.trim() ||
-                  em.eventNames?.[0]?.trim() ||
-                  em.action ||
-                  "message";
-                const roomsHint =
-                  em.rooms && em.rooms.length > 0
-                    ? ` @${em.rooms.join(", ")}`
-                    : "";
-                return (
-                  <SelectItem
-                    key={em.id}
-                    value={em.id}
-                    className="text-xs font-mono"
-                  >
-                    {displayName} ({em.action || "emit"}){roomsHint}
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
-          <p className="text-[11px] text-muted-foreground">
-            {emitters.length === 0
-              ? "No Server Emitters configured on this node yet."
-              : "Selecting an emitter syncs its event name, rooms, and payload schema."}
-          </p>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
+        {showSourceEmitter && (
           <div className="space-y-1.5">
-            <Label className="text-xs">Event Name</Label>
-            <LocalInput
-              value={listener.eventName ?? ""}
-              onChange={(e) => patchListener({ eventName: e.target.value })}
-              onBlur={(e) => {
-                const trimmed = e.target.value.trim();
-                if (trimmed !== (listener.eventName || "")) {
-                  patchListener({ eventName: trimmed });
-                }
-              }}
-              placeholder="e.g. typing.start"
-              className="h-8 text-xs font-mono"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label className="text-xs">Listener Mode</Label>
+            <Label className="text-xs">Source Server Emitter (optional)</Label>
             <Select
-              value={listener.listenerMode || "on"}
-              onValueChange={(
-                val: NonNullable<WebSocketListenerItem["listenerMode"]>,
-              ) => patchListener({ listenerMode: val })}
+              value={selectedSourceEmitter?.id || "__custom__"}
+              onValueChange={handleSelectSourceEmitter}
             >
               <SelectTrigger className="h-8 text-xs font-mono">
-                <SelectValue />
+                <SelectValue placeholder="Select an emitter or enter custom event..." />
               </SelectTrigger>
               <SelectContent>
-                {CLIENT_LISTENER_MODES.map((m) => (
-                  <SelectItem
-                    key={m.value}
-                    value={m.value}
-                    className="text-xs font-mono"
-                  >
-                    {m.label}
-                  </SelectItem>
-                ))}
+                <SelectItem value="__custom__" className="text-xs">
+                  Custom / Manual Event
+                </SelectItem>
+                {emitters.map((em) => {
+                  const displayName =
+                    em.name?.trim() ||
+                    em.eventNames?.[0]?.trim() ||
+                    em.action ||
+                    "message";
+                  const roomsHint =
+                    em.rooms && em.rooms.length > 0
+                      ? ` @${em.rooms.join(", ")}`
+                      : "";
+                  return (
+                    <SelectItem
+                      key={em.id}
+                      value={em.id}
+                      className="text-xs font-mono"
+                    >
+                      {displayName} ({em.action || "emit"}){roomsHint}
+                    </SelectItem>
+                  );
+                })}
               </SelectContent>
             </Select>
+            <p className="text-[11px] text-muted-foreground">
+              {emitters.length === 0
+                ? "No Server Emitters configured on this node yet."
+                : "Selecting an emitter syncs its event name, rooms, and payload schema."}
+            </p>
           </div>
-          <div className="space-y-1.5">
-            <Label className="text-xs">Namespace</Label>
-            <StepCombobox
-              value={listener.namespace || "/"}
-              onValueChange={(val) =>
-                patchListener({
-                  namespace: !val || val === "/" ? undefined : val,
-                })
-              }
-              options={buildNamespaceComboboxOptions(
-                data.serverConfig?.namespaces,
-                listener.namespace,
-              )}
-              placeholder="/ (root)"
-              showClear={Boolean(listener.namespace && listener.namespace !== "/")}
-              emptyText="No namespaces configured on this WebSocket node"
-            />
+        )}
+
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label className="text-xs">Event Name</Label>
+              <LocalInput
+                value={
+                  modeMeta.builtInEvent
+                    ? modeMeta.builtInEvent
+                    : isCatchAllMode
+                      ? "*"
+                      : (listener.eventName ?? "")
+                }
+                disabled={Boolean(modeMeta.builtInEvent) || isCatchAllMode}
+                onChange={(e) => patchListener({ eventName: e.target.value })}
+                onBlur={(e) => {
+                  if (modeMeta.builtInEvent || isCatchAllMode) return;
+                  const trimmed = e.target.value.trim();
+                  if (trimmed !== (listener.eventName || "")) {
+                    patchListener({ eventName: trimmed });
+                  }
+                }}
+                placeholder={
+                  modeMeta.value === "removeAllListeners" ||
+                  modeMeta.value === "ioRemoveAllListeners"
+                    ? "Optional event (blank = all)"
+                    : isIoTarget
+                      ? "e.g. reconnect_attempt"
+                      : "e.g. typing.start"
+                }
+                className="h-8 text-xs font-mono"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">Listener Mode</Label>
+              <Select
+                value={listener.listenerMode || "on"}
+                onValueChange={handleListenerModeChange}
+              >
+                <SelectTrigger className="h-8 text-xs font-mono">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {GROUPED_CLIENT_LISTENER_MODES.map((group) => (
+                    <SelectGroup key={group.group}>
+                      <SelectLabel className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground px-2 py-1">
+                        {group.label}
+                      </SelectLabel>
+                      {group.items.map((m) => (
+                        <SelectItem
+                          key={m.value}
+                          value={m.value}
+                          className="text-xs font-mono"
+                        >
+                          {m.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">Namespace</Label>
+              <StepCombobox
+                value={listener.namespace || "/"}
+                onValueChange={(val) =>
+                  patchListener({
+                    namespace: !val || val === "/" ? undefined : val,
+                  })
+                }
+                options={buildNamespaceComboboxOptions(
+                  data.serverConfig?.namespaces,
+                  listener.namespace,
+                )}
+                placeholder="/ (root)"
+                showClear={Boolean(listener.namespace && listener.namespace !== "/")}
+                emptyText="No namespaces configured on this WebSocket node"
+              />
+            </div>
+            {canAck ? (
+              <div className="flex items-center justify-between pt-5 px-2">
+                <Label className="text-xs">Acknowledgement Reply</Label>
+                <Switch
+                  checked={Boolean(listener.ackEnabled)}
+                  onCheckedChange={(checked) =>
+                    patchListener({ ackEnabled: checked ? true : undefined })
+                  }
+                />
+              </div>
+            ) : (
+              <div className="flex items-center pt-5 px-1 text-[11px] text-muted-foreground">
+                {isIoTarget
+                  ? "Manager event on socket.io"
+                  : modeMeta.builtInEvent
+                    ? "Built-in socket lifecycle event"
+                    : isRemoveMode
+                      ? "Removes registered listener(s)"
+                      : "Catch-all socket listener"}
+              </div>
+            )}
           </div>
-          <div className="flex items-center justify-between pt-5 px-2">
-            <Label className="text-xs">Acknowledgement Reply</Label>
-            <Switch
-              checked={Boolean(listener.ackEnabled)}
-              onCheckedChange={(checked) =>
-                patchListener({ ackEnabled: checked ? true : undefined })
-              }
-            />
-          </div>
+          <p className="text-[11px] text-muted-foreground px-0.5">
+            {modeMeta.description}
+          </p>
         </div>
 
         <div className="space-y-1.5">
@@ -340,7 +450,7 @@ export const WebSocketClientEventConfig: React.FC<
           onPatchListener={patchListener}
         />
 
-        {listener.ackEnabled && (
+        {canAck && listener.ackEnabled && (
           <SchemaEditor
             title="Acknowledgement Reply Schema"
             schema={listener.ackSchema}

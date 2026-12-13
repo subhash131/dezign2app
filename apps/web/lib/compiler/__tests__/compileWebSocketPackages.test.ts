@@ -363,4 +363,71 @@ describe("WebSocketNode monorepo split into packages/<ws>-server and packages/<w
     expect(clientIndex).toContain("onConnect?: (socket: Socket) => void;");
     expect(clientIndex).toContain("onError?: (error: Error) => void;");
   });
+
+  it("compiles clientListeners io Manager events into socket.io client package and wsListeners.ts", () => {
+    const sioNode: BackendNode = {
+      id: "ws-sio-mgr",
+      type: "websocket",
+      position: { x: 400, y: 100 },
+      fractionalIndex: "a6",
+      data: {
+        label: "MgrRealtime",
+        engine: "socket.io",
+        attachMode: "standalone",
+        port: "4200",
+        clientListeners: [
+          {
+            id: "cl-reconn",
+            name: "On Reconnect Attempt",
+            eventName: "reconnect_attempt",
+            listenerMode: "reconnect_attempt",
+          },
+          {
+            id: "cl-io-once",
+            name: "On Manager Open Once",
+            eventName: "open",
+            listenerMode: "ioOnce",
+          },
+        ],
+      },
+    };
+
+    const listenerService: BackendNode = {
+      id: "svc-mgr-listener",
+      type: "service",
+      position: { x: 100, y: 100 },
+      fractionalIndex: "a7",
+      data: {
+        label: "Worker",
+        port: "4210",
+        techStack: "express",
+        webSocketListeners: [
+          {
+            id: "wsl-reconn",
+            name: "reconnect_attempt",
+            websocketNodeId: "ws-sio-mgr",
+            listenerMode: "reconnect_attempt",
+          },
+          {
+            id: "wsl-io-once",
+            name: "open",
+            websocketNodeId: "ws-sio-mgr",
+            listenerMode: "ioOnce",
+          },
+        ],
+      },
+    };
+
+    const result = compileMonorepo([sioNode, listenerService], [], [], []);
+    const byName = new Map(result.files.map((f) => [f.filename, f.content]));
+    const clientIndex = byName.get("packages/mgr-realtime-client/src/index.ts") || "";
+    const wsListenersTs = byName.get("apps/worker/src/lib/wsListeners.ts") || "";
+
+    expect(clientIndex).toContain("export function subscribeManagerEvent(");
+    expect(clientIndex).toContain('socket.io.on("reconnect_attempt", (attempt) => {');
+    expect(clientIndex).toContain('socket.io.once("open", (...args: unknown[]) => {');
+
+    expect(wsListenersTs).toContain('wsClient1.io.on("reconnect_attempt", (payload?: unknown) => {');
+    expect(wsListenersTs).toContain('wsClient1.io.once("open", (payload?: unknown) => {');
+  });
 });

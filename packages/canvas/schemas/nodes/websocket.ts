@@ -102,26 +102,43 @@ export const webSocketEmitterItemInputSchema = webSocketEmitterItemSchema
   })
   .passthrough();
 
+export const webSocketListenerModeEnum = z.enum([
+  // Socket listener methods
+  "on",
+  "once",
+  "off",
+  "removeAllListeners",
+  "onAny",
+  "prependAny",
+  "offAny",
+  // Socket built-in lifecycle events
+  "connect",
+  "disconnect",
+  "connect_error",
+  // Socket.IO Manager (socket.io) listener methods
+  "ioOn",
+  "ioOnce",
+  "ioOff",
+  "ioRemoveAllListeners",
+  // Socket.IO Manager (socket.io) built-in events
+  "open",
+  "error",
+  "close",
+  "ping",
+  "packet",
+  "reconnect",
+  "reconnect_attempt",
+  "reconnect_error",
+  "reconnect_failed",
+]);
+
 export const webSocketListenerItemSchema = z.object({
   id: z.string(),
   name: z.string(),
   eventName: z.string().optional(),
   description: z.string().optional(),
   sourceEmitterId: z.string().optional(),
-  listenerMode: z
-    .enum([
-      "on",
-      "once",
-      "off",
-      "removeAllListeners",
-      "onAny",
-      "prependAny",
-      "connect",
-      "disconnect",
-      "connect_error",
-      "reconnect",
-    ])
-    .optional(),
+  listenerMode: webSocketListenerModeEnum.optional(),
   namespace: z.string().optional(),
   rooms: z.array(z.string()).optional(),
   defaultRoomsEnabled: z.boolean().optional(),

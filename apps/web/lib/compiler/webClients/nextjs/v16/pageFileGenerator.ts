@@ -25,6 +25,17 @@ import {
   resolveEventParameters,
   generateTypeDefinitions,
   generateLifecycleHandlerTemplate,
+  partitionWebSocketEmitSteps,
+  resolveWebSocketEmitImports,
+  renderWebSocketEmitInvocationList,
+  partitionTransformerSteps,
+  resolveTransformerImports,
+  renderTransformerInvocationList,
+  partitionAuthSteps,
+  resolveAuthImports,
+  resolveAuthStepRequirements,
+  renderAuthStepList,
+  filterAuthSteps,
   type StorageUploadConfig,
 } from "./event-generators";
 import {
@@ -300,17 +311,75 @@ export function generatePageAndComponentFiles({
 
     let pageLoadFetchStatements = "";
     let pageLoadStorePopulationLines = "";
+    const pageLoadImportStatements: string[] = [];
+    const pageLoadExtraStoreNames: string[] = [];
+    let pageLoadNeedsRouter = false;
+    let pageLoadNeedsParams = false;
+    let pageLoadNeedsSearchParams = false;
     // Derive a typed PageLoadData interface from the first pageLoad endpoint
     let pageLoadDataType = "JSONValue";
     let pageLoadDataTypeDecl = "";
     if (pageLoadEvents.length > 0) {
-      const firstPageLoadLink = resolveLinkedEndpoint(
-        node.id,
-        pageLoadEvents[0]!.id,
-        allNodes,
-        allEdges,
-        endpoints,
+      const allPageLoadSteps = pageLoadEvents.flatMap((e) => e.actionSteps || []);
+      const pageLoadWsImports = resolveWebSocketEmitImports(allPageLoadSteps);
+      const pageLoadTransSteps = allPageLoadSteps.filter((s) => s.type === "transform");
+      const pageLoadTransImports = resolveTransformerImports(pageLoadTransSteps);
+      const pageLoadAuthImports = resolveAuthImports(allPageLoadSteps);
+      const pageLoadAuthReqs = resolveAuthStepRequirements(filterAuthSteps(allPageLoadSteps));
+
+      pageLoadImportStatements.push(
+        ...pageLoadWsImports.importStatements,
+        ...pageLoadTransImports.importStatements,
       );
+      if (pageLoadAuthImports.importStatement) {
+        pageLoadAuthImports.importStatement
+          .split("\n")
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .forEach((l) => pageLoadImportStatements.push(l));
+      }
+      pageLoadExtraStoreNames.push(
+        ...pageLoadWsImports.uniqueStoreNames,
+        ...pageLoadTransImports.uniqueStoreNames,
+        ...pageLoadAuthReqs.storeNames,
+      );
+      if (
+        pageLoadWsImports.needsUseParams ||
+        pageLoadTransImports.needsUseParams ||
+        pageLoadAuthReqs.needsUseParams
+      ) {
+        pageLoadNeedsParams = true;
+      }
+      if (
+        pageLoadWsImports.needsUseSearchParams ||
+        pageLoadTransImports.needsUseSearchParams ||
+        pageLoadAuthReqs.needsUseSearchParams
+      ) {
+        pageLoadNeedsSearchParams = true;
+      }
+      if (pageLoadAuthReqs.needsUseRouter) {
+        pageLoadNeedsRouter = true;
+      }
+      if (
+        pageLoadEvents.some((e) => hasGlobalTransformerActionSteps(e)) ||
+        pageLoadTransImports.importStatements.some((imp) => imp.includes("@workspace/transformers"))
+      ) {
+        hasTransformers = true;
+      }
+
+      const firstPageLoadLink =
+        resolveLinkedEndpoint(
+          node.id,
+          pageLoadEvents[0]!.id,
+          allNodes,
+          allEdges,
+          endpoints,
+        ) ||
+        resolveActionStepEndpointLink(
+          pageLoadEvents[0]!.actionSteps,
+          allNodes,
+          endpoints,
+        );
       const effectiveServiceName =
         firstPageLoadLink?.serviceName || firstPageLoadLink?.targetNodeName;
       if (firstPageLoadLink?.endpoint && effectiveServiceName) {
@@ -378,16 +447,48 @@ export function generatePageAndComponentFiles({
       const statements: string[] = [];
       const usedSuffixes = new Set<string>();
       const evtSuffixMap = new Map<string, string>();
+      const isSingleLoadWithEndpoint = Boolean(
+        firstPageLoadLink?.endpoint && effectiveServiceName && pageLoadEvents.length === 1,
+      );
+      let declaredBodyFields = false;
 
       pageLoadEvents.forEach((evt) => {
-        const link = resolveLinkedEndpoint(
-          node.id,
-          evt.id,
-          allNodes,
-          allEdges,
-          endpoints,
-        );
+        const link =
+          resolveLinkedEndpoint(
+            node.id,
+            evt.id,
+            allNodes,
+            allEdges,
+            endpoints,
+          ) ||
+          resolveActionStepEndpointLink(evt.actionSteps, allNodes, endpoints);
         const evtKey = evt.name || "pageLoad";
+
+        const actionSteps = Array.isArray(evt.actionSteps) ? evt.actionSteps : [];
+        const hasEndpoint = Boolean(link);
+        const { preSteps, postSteps } = partitionTransformerSteps(actionSteps, hasEndpoint);
+        const { preWsSteps, postWsSteps } = partitionWebSocketEmitSteps(actionSteps, hasEndpoint);
+        const { preAuthSteps, postAuthSteps } = partitionAuthSteps(actionSteps, hasEndpoint);
+        const stepOutputMap = new Map<string, string>();
+
+        const preAuthCode = renderAuthStepList(preAuthSteps, stepOutputMap, {
+          hasTriggerResult: false,
+          indent: "        ",
+        });
+        const preStepsCode = renderTransformerInvocationList(preSteps, stepOutputMap, {
+          hasTriggerResult: false,
+          indent: "        ",
+        });
+        const preWsEmitCode = renderWebSocketEmitInvocationList(
+          preWsSteps,
+          stepOutputMap,
+          {
+            stepOutputMap,
+            hasTriggerResult: false,
+          },
+          "        ",
+        );
+        const preStepCode = `${preAuthCode}${preStepsCode}${preWsEmitCode}`.trimEnd();
 
         // Derive meaningful variable suffix from TargetServiceName + EndpointName (e.g. UserServiceGetData)
         let suffix = "";
@@ -424,6 +525,54 @@ export function generatePageAndComponentFiles({
         evtSuffixMap.set(evt.id, suffix);
 
         if (link) {
+          const responseTargetVar = isSingleLoadWithEndpoint
+            ? "data"
+            : `results[${JSON.stringify(evtKey)}]`;
+          const apiStep = actionSteps.find((s) => s.type === "api_call");
+          if (apiStep?.id) {
+            stepOutputMap.set(apiStep.id, responseTargetVar);
+            if (apiStep.name) stepOutputMap.set(apiStep.name, responseTargetVar);
+          }
+          stepOutputMap.set("api_call", responseTargetVar);
+          stepOutputMap.set("trigger", responseTargetVar);
+          stepOutputMap.set("triggerResult", responseTargetVar);
+          stepOutputMap.set("endpoint", responseTargetVar);
+          stepOutputMap.set("api", responseTargetVar);
+          stepOutputMap.set("resData", responseTargetVar);
+
+          const postAuthCode = renderAuthStepList(postAuthSteps, stepOutputMap, {
+            hasTriggerResult: true,
+            resDataVar: responseTargetVar,
+            indent: "        ",
+          });
+          const postStepsCode = renderTransformerInvocationList(postSteps, stepOutputMap, {
+            hasTriggerResult: true,
+            resDataVar: responseTargetVar,
+            indent: "        ",
+          });
+          const postWsEmitCode = renderWebSocketEmitInvocationList(
+            postWsSteps,
+            stepOutputMap,
+            {
+              stepOutputMap,
+              hasTriggerResult: true,
+              resDataVar: responseTargetVar,
+            },
+            "        ",
+          );
+          const postStepCode = `${postAuthCode}${postStepsCode}${postWsEmitCode}`.trimEnd();
+
+          if (
+            !declaredBodyFields &&
+            (preStepCode.includes("bodyFields") || postStepCode.includes("bodyFields"))
+          ) {
+            declaredBodyFields = true;
+            statements.push(`const bodyFields: Record<string, JSONValue> = {};`);
+          }
+          if (preStepCode) {
+            statements.push(preStepCode.trimStart());
+          }
+
           const requireAuth = Boolean(effectiveAuthNode) && (isPageProtected ? link.requireAuth !== false : Boolean(link.requireAuth));
           const headersEntries = Object.entries(nodeHeaders)
             .map(([k, v]) => `"${k}": "${v}",`)
@@ -447,17 +596,37 @@ export function generatePageAndComponentFiles({
         if (!res${suffix}.ok) {
           throw new Error("HTTP " + res${suffix}.status + ": " + (res${suffix}.statusText || "Failed to load page data"));
         }
-        ${firstPageLoadLink?.endpoint && effectiveServiceName && pageLoadEvents.length === 1
+        ${isSingleLoadWithEndpoint
           ? `const data: ${pageLoadDataType.replace(/\s*\|\s*null$/, "")} = await res${suffix}.json();`
           : `results["${evtKey}"] = await res${suffix}.json();`}`);
+
+          if (postStepCode) {
+            statements.push(postStepCode.trimStart());
+          }
+        } else if (preStepCode) {
+          if (!declaredBodyFields && preStepCode.includes("bodyFields")) {
+            declaredBodyFields = true;
+            statements.push(`const bodyFields: Record<string, JSONValue> = {};`);
+          }
+          statements.push(preStepCode.trimStart());
+          if (preSteps.length > 0) {
+            const lastTransVar = stepOutputMap.get(preSteps[preSteps.length - 1]!.id);
+            statements.push(
+              `results["${evtKey}"] = ${lastTransVar ? `(${lastTransVar} as JSONValue) ?? { executed: true }` : `{ executed: true }`};`,
+            );
+          } else if (preWsSteps.length > 0) {
+            statements.push(
+              `results["${evtKey}"] = { emitted: true, action: ${JSON.stringify(evtKey)} };`,
+            );
+          } else {
+            statements.push(`results["${evtKey}"] = { executed: true };`);
+          }
         } else {
           statements.push(`results["${evtKey}"] = {
           message: "pageLoad event triggered on mount (no target endpoint connected in canvas)",
         };`);
         }
       });
-
-      const isSingleLoadWithEndpoint = Boolean(firstPageLoadLink?.endpoint && effectiveServiceName && pageLoadEvents.length === 1);
 
       const storePopulationLines = pageLoadEvents
         .flatMap((e) => {
@@ -799,6 +968,7 @@ export function generatePageAndComponentFiles({
       });
     }
 
+    pageLoadExtraStoreNames.forEach((storeName) => addStoreName(storeName));
     pageLoadEvents.forEach((evt) => {
       (evt.storeActionBindings || (evt.storeActionBinding ? [evt.storeActionBinding] : [])).forEach((b) => {
         addStoreName(b?.storeName);
@@ -834,14 +1004,15 @@ export function generatePageAndComponentFiles({
     const sectionsMeta: SectionMeta[] = [];
     const pageUnmountHandlers: PageUnmountHandlerCall[] = [];
 
-    const compileUnmountActionModule = (
+    const compileLifecycleActionModule = (
       act: UIEventItem,
+      eventType: string,
       evtName: string,
       baseHandlerName: string,
       outputDir: string,
       secFolderForImport: string,
     ) => {
-      const target = resolveActionExecutionTarget(act, "unmount");
+      const target = resolveActionExecutionTarget(act, eventType);
       if (!target.hasExecutableStepsOrEndpoint) {
         return null;
       }
@@ -875,11 +1046,11 @@ export function generatePageAndComponentFiles({
       const handlerResult = generateLifecycleHandlerTemplate({
         componentName: baseHandlerName,
         eventName: evtName,
-        eventType: "unmount",
+        eventType,
         url: target.url,
         upperMethod: params.upperMethod,
         requireAuth: target.requireAuth,
-        keepalive: act.unmountConfig?.keepalive !== false,
+        keepalive: eventType === "unmount" ? act.unmountConfig?.keepalive !== false : false,
         typeDefs,
         libraries: act.libraries || [],
         storeActionBinding: act.storeActionBinding,
@@ -914,6 +1085,22 @@ export function generatePageAndComponentFiles({
         needsSearchParams: handlerResult.needsSearchParams,
       };
     };
+
+    const compileUnmountActionModule = (
+      act: UIEventItem,
+      evtName: string,
+      baseHandlerName: string,
+      outputDir: string,
+      secFolderForImport: string,
+    ) =>
+      compileLifecycleActionModule(
+        act,
+        "unmount",
+        evtName,
+        baseHandlerName,
+        outputDir,
+        secFolderForImport,
+      );
 
     // Compile page-level Unmount Functions configured directly on WebPageNode.data.unmountCleanup.actionSteps
     if (
@@ -1381,38 +1568,6 @@ export function generatePageAndComponentFiles({
       });
     }
 
-    const resolveLifecycleMeta = (act: UIEventItem): LifecycleActionMeta => {
-      const link = resolveLinkedEndpoint(
-        node.id,
-        act.id,
-        allNodes,
-        allEdges,
-        endpoints,
-      );
-      const actUrl = link?.path || link?.fullUrl || link?.endpoint?.name || act.url || "";
-      const actMethod = link?.method || link?.endpoint?.type || act.method || "GET";
-      const actName = act.name || act.event || "action";
-      return { action: act, actName, actUrl, actMethod };
-    };
-
-    const intervalActions = allActions.filter((a) => a.event === "interval");
-    const paramChangeActions = allActions.filter((a) => a.event === "paramChange");
-    const effectActions = allActions.filter((a) => a.event === "effect");
-    const visibilityActions = allActions.filter((a) => a.event === "visibilityChange");
-    const beforeUnloadActions = allActions.filter((a) => a.event === "beforeUnload");
-
-    const lifecycleEffectsJsx = [
-      generateIntervalEffects(intervalActions.map(resolveLifecycleMeta)),
-      generateParamChangeEffects(paramChangeActions.map(resolveLifecycleMeta)),
-      generateStateWatcherEffects(effectActions.map(resolveLifecycleMeta)),
-      generateVisibilityEffects(visibilityActions.map(resolveLifecycleMeta)),
-      generateBeforeUnloadEffects(beforeUnloadActions.map(resolveLifecycleMeta)),
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    const hasParamWatcher = paramChangeActions.length > 0;
-
     const ssrMountEvent = pageLoadEvents.find((e) => e.mountConfig?.strategy === "ssr");
     const isSsrMount = Boolean(ssrMountEvent);
 
@@ -1423,6 +1578,105 @@ export function generatePageAndComponentFiles({
       isBetterAuthConnected &&
       !isAuthPage(pageMeta, effectiveAuthNode?.data) &&
       Boolean(pageMeta.accessType && pageMeta.accessType !== "public");
+
+    const isNestedClientView = isSsrMount || isProtectedServerGuardedPage;
+    const usedLifecycleHandlerFiles = new Set<string>(
+      pageUnmountHandlers.map((h) => h.fileName),
+    );
+    const lifecycleHandlerImportStatements: string[] = [];
+    let lifecycleNeedsRouter = pageLoadNeedsRouter;
+    let lifecycleNeedsParams = pageLoadNeedsParams;
+    let lifecycleNeedsSearchParams = pageLoadNeedsSearchParams;
+
+    const resolveLifecycleMeta = (
+      act: UIEventItem,
+      eventType: string,
+      idx: number,
+    ): LifecycleActionMeta => {
+      const link = resolveLinkedEndpoint(
+        node.id,
+        act.id,
+        allNodes,
+        allEdges,
+        endpoints,
+      );
+      const actUrl = link?.path || link?.fullUrl || link?.endpoint?.name || act.url || "";
+      const actMethod = link?.method || link?.endpoint?.type || act.method || "GET";
+      const actName = act.name || act.event || "action";
+
+      const hasActionSteps = (act.actionSteps || []).some((s) =>
+        EXECUTABLE_ACTION_STEP_TYPES.has(s.type),
+      );
+      if (hasActionSteps) {
+        let baseHandlerName = slugToComponentName(
+          labelToSlug(actName, idx),
+        ).replace(/Page$/, "Action");
+        while (usedLifecycleHandlerFiles.has(baseHandlerName)) {
+          baseHandlerName = `${baseHandlerName}Lifecycle`;
+        }
+        usedLifecycleHandlerFiles.add(baseHandlerName);
+
+        const compiled = compileLifecycleActionModule(
+          act,
+          eventType,
+          actName,
+          baseHandlerName,
+          baseComponentsDir,
+          "",
+        );
+        if (compiled) {
+          const importPath = isNestedClientView
+            ? `./${compiled.fileName}`
+            : `./_components/${compiled.fileName}`;
+          lifecycleHandlerImportStatements.push(
+            `import { ${compiled.exportedHandlerName} } from "${importPath}";`,
+          );
+          if (compiled.needsRouter) lifecycleNeedsRouter = true;
+          if (compiled.needsParams) lifecycleNeedsParams = true;
+          if (compiled.needsSearchParams) lifecycleNeedsSearchParams = true;
+
+          const ctxArgs: string[] = [];
+          if (compiled.needsRouter) ctxArgs.push("router");
+          if (compiled.needsParams) ctxArgs.push("routeParams");
+          if (compiled.needsSearchParams) ctxArgs.push("routeSearchParams");
+          const argStr = ctxArgs.length > 0 ? `{ ${ctxArgs.join(", ")} }` : "";
+          return {
+            action: act,
+            actName,
+            actUrl,
+            actMethod,
+            handlerCall: `void ${compiled.exportedHandlerName}(${argStr});`,
+          };
+        }
+      }
+
+      return { action: act, actName, actUrl, actMethod };
+    };
+
+    const intervalActions = allActions.filter((a) => a.event === "interval");
+    const paramChangeActions = allActions.filter((a) => a.event === "paramChange");
+    const effectActions = allActions.filter((a) => a.event === "effect");
+    const visibilityActions = allActions.filter((a) => a.event === "visibilityChange");
+    const beforeUnloadActions = allActions.filter((a) => a.event === "beforeUnload");
+
+    const lifecycleEffectsJsx = [
+      generateIntervalEffects(intervalActions.map((a, i) => resolveLifecycleMeta(a, "interval", i))),
+      generateParamChangeEffects(paramChangeActions.map((a, i) => resolveLifecycleMeta(a, "paramChange", i))),
+      generateStateWatcherEffects(effectActions.map((a, i) => resolveLifecycleMeta(a, "effect", i))),
+      generateVisibilityEffects(visibilityActions.map((a, i) => resolveLifecycleMeta(a, "visibilityChange", i))),
+      generateBeforeUnloadEffects(beforeUnloadActions.map((a, i) => resolveLifecycleMeta(a, "beforeUnload", i))),
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const hasParamWatcher = paramChangeActions.length > 0;
+
+    const extraPageCodeOptions = {
+      importStatements: [...pageLoadImportStatements, ...lifecycleHandlerImportStatements],
+      needsRouter: lifecycleNeedsRouter,
+      needsParams: lifecycleNeedsParams,
+      needsSearchParams: lifecycleNeedsSearchParams,
+    };
 
     const authRedirects = effectiveAuthNode?.data?.redirects;
     const pageFailRedirect =
@@ -1465,6 +1719,7 @@ export function generatePageAndComponentFiles({
         clientComponentName,
         pageLoadStorePopulationLines,
         pageUnmountHandlers,
+        extraPageCodeOptions,
       );
 
       pageFiles.push({
@@ -1563,6 +1818,7 @@ ${pageGuardBlock ? `${pageGuardBlock}\n\n` : ""}  return (
         clientComponentName,
         "",
         pageUnmountHandlers,
+        extraPageCodeOptions,
       );
 
       pageFiles.push({
@@ -1602,6 +1858,7 @@ ${pageGuardBlock}
         undefined,
         "",
         pageUnmountHandlers,
+        extraPageCodeOptions,
       );
     }
 

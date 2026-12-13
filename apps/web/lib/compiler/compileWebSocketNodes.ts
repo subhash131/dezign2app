@@ -68,6 +68,17 @@ function sanitizeEnvPrefix(raw: string, fallback = "WS_SERVER"): string {
   return clean || fallback;
 }
 
+export type SocketIoManagerEvent =
+  | "reconnect"
+  | "reconnect_attempt"
+  | "reconnect_error"
+  | "reconnect_failed"
+  | "ping"
+  | "error"
+  | "open"
+  | "close"
+  | "packet";
+
 export interface ResolvedSocketIoClientInitConfig {
   urlOverride?: string;
   path: string;
@@ -75,19 +86,38 @@ export interface ResolvedSocketIoClientInitConfig {
   authBindings: Record<string, string>;
   queryBindings: Record<string, string>;
   events: Array<"connect" | "disconnect" | "connect_error">;
-  managerEvents: Array<
-    "reconnect" | "reconnect_attempt" | "reconnect_error" | "reconnect_failed" | "ping" | "error"
-  >;
+  managerEvents: SocketIoManagerEvent[];
   listeners: Array<{
     event: string;
-    mode: "on" | "once" | "off" | "onAny" | "prependAny" | "offAny";
+    mode: "on" | "once" | "off" | "onAny" | "prependAny" | "offAny" | "removeAllListeners";
+    handlerName?: string;
+  }>;
+  managerListeners: Array<{
+    event: string;
+    mode: "on" | "once" | "off" | "removeAllListeners";
     handlerName?: string;
   }>;
 }
 
+const SOCKET_BUILT_IN_CLIENT_EVENTS = new Set<
+  "connect" | "disconnect" | "connect_error"
+>(["connect", "disconnect", "connect_error"]);
+
+const MANAGER_BUILT_IN_CLIENT_EVENTS = new Set<SocketIoManagerEvent>([
+  "reconnect",
+  "reconnect_attempt",
+  "reconnect_error",
+  "reconnect_failed",
+  "ping",
+  "error",
+  "open",
+  "close",
+  "packet",
+]);
+
 /**
- * Merges node-level `clientConfig` and `io` / `manager` / `managerSocket`
- * emitter `socketIo.client` settings for client Socket.IO initialization.
+ * Merges node-level `clientConfig`, `io` / `manager` / `managerSocket`
+ * emitter `socketIo.client` settings, and `clientListeners` for client Socket.IO initialization.
  */
 export function resolveSocketIoClientInitConfig(
   wsNode: BackendNode,
@@ -106,23 +136,21 @@ export function resolveSocketIoClientInitConfig(
   const authBindings: Record<string, string> = {};
   const queryBindings: Record<string, string> = {};
   const eventsSet = new Set<"connect" | "disconnect" | "connect_error">();
-  const managerEventsSet = new Set<
-    "reconnect" | "reconnect_attempt" | "reconnect_error" | "reconnect_failed" | "ping" | "error"
-  >();
+  const managerEventsSet = new Set<SocketIoManagerEvent>();
   const listeners: ResolvedSocketIoClientInitConfig["listeners"] = [];
   const listenerKeys = new Set<string>();
+  const managerListeners: ResolvedSocketIoClientInitConfig["managerListeners"] = [];
+  const managerListenerKeys = new Set<string>();
 
   const collectClient = (
     c?: {
       authBindings?: Record<string, string>;
       queryBindings?: Record<string, string>;
       events?: Array<"connect" | "disconnect" | "connect_error">;
-      managerEvents?: Array<
-        "reconnect" | "reconnect_attempt" | "reconnect_error" | "reconnect_failed" | "ping" | "error"
-      >;
+      managerEvents?: Array<SocketIoManagerEvent>;
       listeners?: Array<{
         event: string;
-        mode: "on" | "once" | "off" | "onAny" | "prependAny" | "offAny";
+        mode: "on" | "once" | "off" | "onAny" | "prependAny" | "offAny" | "removeAllListeners";
         handlerName?: string;
       }>;
     },
@@ -146,6 +174,56 @@ export function resolveSocketIoClientInitConfig(
   }
   collectClient(clientConfig);
 
+  for (const cl of wsNode.data?.clientListeners || []) {
+    const mode = cl.listenerMode || "on";
+    const ev = (cl.eventName || cl.name || "").trim();
+    if (SOCKET_BUILT_IN_CLIENT_EVENTS.has(mode as "connect" | "disconnect" | "connect_error")) {
+      eventsSet.add(mode as "connect" | "disconnect" | "connect_error");
+      continue;
+    }
+    if (MANAGER_BUILT_IN_CLIENT_EVENTS.has(mode as SocketIoManagerEvent)) {
+      managerEventsSet.add(mode as SocketIoManagerEvent);
+      continue;
+    }
+    if (
+      mode === "ioOn" ||
+      mode === "ioOnce" ||
+      mode === "ioOff" ||
+      mode === "ioRemoveAllListeners"
+    ) {
+      const ioMode: "on" | "once" | "off" | "removeAllListeners" =
+        mode === "ioOnce"
+          ? "once"
+          : mode === "ioOff"
+            ? "off"
+            : mode === "ioRemoveAllListeners"
+              ? "removeAllListeners"
+              : "on";
+      const key = `io:${ioMode}:${ev}`;
+      if (!managerListenerKeys.has(key) && (ev || ioMode === "removeAllListeners")) {
+        managerListenerKeys.add(key);
+        managerListeners.push({ event: ev, mode: ioMode });
+      }
+      continue;
+    }
+    if (
+      mode === "onAny" ||
+      mode === "prependAny" ||
+      mode === "offAny" ||
+      mode === "removeAllListeners" ||
+      ev
+    ) {
+      const key = `${mode}:${ev}:`;
+      if (!listenerKeys.has(key)) {
+        listenerKeys.add(key);
+        listeners.push({
+          event: ev || "*",
+          mode: mode as ResolvedSocketIoClientInitConfig["listeners"][number]["mode"],
+        });
+      }
+    }
+  }
+
   const autoConnect =
     clientConfig?.autoConnect === false || primaryInitClient?.autoConnect === false
       ? false
@@ -160,6 +238,7 @@ export function resolveSocketIoClientInitConfig(
     events: Array.from(eventsSet),
     managerEvents: Array.from(managerEventsSet),
     listeners,
+    managerListeners,
   };
 }
 
@@ -204,6 +283,12 @@ export function renderSocketIoClientEventHandlers(
       );
     } else if (l.mode === "offAny") {
       blocks.push(`${indent}${socketVar}.offAny();`);
+    } else if (l.mode === "removeAllListeners") {
+      blocks.push(
+        l.event && l.event !== "*"
+          ? `${indent}${socketVar}.removeAllListeners(${JSON.stringify(l.event)});`
+          : `${indent}${socketVar}.removeAllListeners();`,
+      );
     } else if (l.mode === "off") {
       blocks.push(`${indent}${socketVar}.off(${JSON.stringify(l.event)});`);
     } else if (l.event === "connect_error") {
@@ -230,9 +315,40 @@ export function renderSocketIoClientEventHandlers(
       blocks.push(
         `${indent}${socketVar}.io.on(${JSON.stringify(mev)}, (attempt) => {\n${indent}  console.info(${JSON.stringify(`[Socket.IO Manager] ${mev}:`)}, attempt);\n${indent}});`,
       );
+    } else if (mev === "close") {
+      blocks.push(
+        `${indent}${socketVar}.io.on("close", (reason) => {\n${indent}  console.info("[Socket.IO Manager] close:", reason);\n${indent}});`,
+      );
+    } else if (mev === "packet") {
+      blocks.push(
+        `${indent}${socketVar}.io.on("packet", (packet) => {\n${indent}  console.debug("[Socket.IO Manager] packet:", packet);\n${indent}});`,
+      );
     } else {
       blocks.push(
         `${indent}${socketVar}.io.on(${JSON.stringify(mev)}, () => {\n${indent}  console.info(${JSON.stringify(`[Socket.IO Manager] ${mev}`)});\n${indent}});`,
+      );
+    }
+  }
+
+  for (const ml of initConfig.managerListeners) {
+    const isBuiltInCovered =
+      ml.mode === "on" &&
+      !ml.handlerName &&
+      MANAGER_BUILT_IN_CLIENT_EVENTS.has(ml.event as SocketIoManagerEvent) &&
+      initConfig.managerEvents.includes(ml.event as SocketIoManagerEvent);
+    if (isBuiltInCovered) continue;
+
+    if (ml.mode === "removeAllListeners") {
+      blocks.push(
+        ml.event
+          ? `${indent}${socketVar}.io.removeAllListeners(${JSON.stringify(ml.event)});`
+          : `${indent}${socketVar}.io.removeAllListeners();`,
+      );
+    } else if (ml.mode === "off") {
+      blocks.push(`${indent}${socketVar}.io.off(${JSON.stringify(ml.event)});`);
+    } else {
+      blocks.push(
+        `${indent}${socketVar}.io.${ml.mode}(${JSON.stringify(ml.event)}, (...args: unknown[]) => {\n${indent}  ${ml.handlerName ? `// Handler: ${ml.handlerName}\n${indent}  ` : ""}console.debug(${JSON.stringify(`[Socket.IO Manager] Event "${ml.event}":`)}, ...args);\n${indent}});`,
       );
     }
   }
@@ -719,6 +835,22 @@ export function subscribeEvent<T = unknown>(
   socket.on(eventName, handler);
   return () => {
     socket.off(eventName, handler);
+  };
+}
+
+export function subscribeManagerEvent(
+  eventName: string,
+  handler: (...args: unknown[]) => void,
+  options?: { namespace?: string; url?: string },
+): () => void {
+  const socket = getClient(options?.namespace, options?.url);
+  const manager = socket.io as unknown as {
+    on: (ev: string, cb: (...args: unknown[]) => void) => void;
+    off: (ev: string, cb: (...args: unknown[]) => void) => void;
+  };
+  manager.on(eventName, handler);
+  return () => {
+    manager.off(eventName, handler);
   };
 }
 
