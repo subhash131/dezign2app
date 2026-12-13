@@ -430,4 +430,69 @@ describe("WebSocketNode monorepo split into packages/<ws>-server and packages/<w
     expect(wsListenersTs).toContain('wsClient1.io.on("reconnect_attempt", (payload?: unknown) => {');
     expect(wsListenersTs).toContain('wsClient1.io.once("open", (payload?: unknown) => {');
   });
+
+  it("exposes built-in socket fields on eventMeta and compiles ws_event_meta bindings in server listeners", () => {
+    const wsNode: BackendNode = {
+      id: "ws-meta",
+      type: "websocket",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "MetaGateway",
+        engine: "socket.io",
+        attachMode: "standalone",
+        port: "8095",
+        listeners: [
+          {
+            id: "wsl-1",
+            name: "audit.ping",
+            listenerMode: "on",
+            pipelineSteps: [
+              {
+                id: "step-var-1",
+                type: "variable",
+                name: "clientInfo",
+                variableName: "clientInfo",
+                variableAction: "set",
+                variableSource: {
+                  kind: "inline",
+                  value: "${eventMeta.userAgent}|${eventMeta.address}|${eventMeta.transport}",
+                },
+              },
+              {
+                id: "step-var-2",
+                type: "variable",
+                name: "customHeader",
+                variableName: "customHeader",
+                variableAction: "set",
+                variableSource: {
+                  kind: "ws_event_meta",
+                  field: "headers.x-custom",
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileMonorepo([wsNode], [], [], []);
+    const byName = new Map(result.files.map((f) => [f.filename, f.content]));
+    const serverWebsocketTs =
+      result.files.find((f) => f.filename.endsWith("-server/src/websocket.ts"))?.content || "";
+
+    expect(serverWebsocketTs).toContain("const baseSocketMeta = {");
+    expect(serverWebsocketTs).toContain("address: socket.handshake.address,");
+    expect(serverWebsocketTs).toContain('userAgent: socket.handshake.headers["user-agent"] ?? "",');
+    expect(serverWebsocketTs).toContain("headers: socket.handshake.headers,");
+    expect(serverWebsocketTs).toContain("query: socket.handshake.query,");
+    expect(serverWebsocketTs).toContain("auth: socket.handshake.auth,");
+    expect(serverWebsocketTs).toContain("rooms: [...socket.rooms],");
+    expect(serverWebsocketTs).toContain("data: socket.data,");
+    expect(serverWebsocketTs).toContain("recovered: socket.recovered,");
+    expect(serverWebsocketTs).toContain("transport: socket.conn.transport.name,");
+    expect(serverWebsocketTs).toContain("eventMeta.userAgent");
+    expect(serverWebsocketTs).toContain("eventMeta.address");
+    expect(serverWebsocketTs).toContain("eventMeta.transport");
+    expect(serverWebsocketTs).toContain('eventMeta.headers?.["x-custom"]');
+  });
 });

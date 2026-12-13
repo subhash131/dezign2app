@@ -81,6 +81,8 @@ export const pipelineStepInputSourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("req_headers"), field: z.string().optional() }),
   /** A field from Kafka/event message headers (decoded UTF-8 strings) */
   z.object({ kind: z.literal("event_headers"), field: z.string().optional() }),
+  /** A field from WebSocket / Socket.IO event context & socket connection metadata (eventMeta) */
+  z.object({ kind: z.literal("ws_event_meta"), field: z.string().optional() }),
   /** A field from decrypted auth session token / user (auth) */
   z.object({ kind: z.literal("auth"), field: z.string().optional() }),
   /** An environment variable from process.env (.env) */

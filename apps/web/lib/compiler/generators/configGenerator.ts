@@ -21,6 +21,7 @@ import { resolveServiceAuthContext } from "./routeGenerator/handlers/authResolve
 import type { ServiceCompilerPrecompiledInfra } from "../compileServiceNode";
 import { generateWsListenersFile, hasOutboundWsListeners, usesRawWsClientForListeners, usesSocketIoClientForListeners } from "./wsListenerGenerator";
 import { generateWsEmittersFile, usesRawWsClientForWsEmitters, usesSocketIoClientForWsEmitters } from "./wsEmittersGenerator";
+import { renderPipeline } from "./routeGenerator/pipeline";
 import {
   INTER_SERVICE_PROTOCOL_GRPC,
   GRPC_DEFAULT_PORT,
@@ -85,9 +86,10 @@ export interface GenerateLibFilesOptions {
   wsServerPackageName?: string;
   wsListenersFile?: CompiledFile | null;
   wsEmittersFile?: CompiledFile | null;
+  allNodes?: BackendNode[];
 }
 
-function generateSocketIoWebsocketCode(wsNode: BackendNode): string {
+function generateSocketIoWebsocketCode(wsNode: BackendNode, allNodes: BackendNode[] = []): string {
   const serverCfg = wsNode.data?.serverConfig || {};
   const wsPath = serverCfg.path || "/socket.io";
   const corsOrigin = serverCfg.corsOrigin || "*";
@@ -107,13 +109,37 @@ function generateSocketIoWebsocketCode(wsNode: BackendNode): string {
     .map((l) => {
       const mode = l.listenerMode || "on";
       const eventName = (l.eventName || l.name || "").trim();
+      const steps = Array.isArray(l.pipelineSteps) ? l.pipelineSteps : [];
+      const renderListenerPipeline = (evExpr: string, payloadVar: string) => {
+        const metaLines = [
+          `      const eventMeta = {`,
+          `        ...baseSocketMeta,`,
+          `        eventName: ${evExpr},`,
+          `        room: ${l.rooms?.[0] ? JSON.stringify(l.rooms[0]) : "undefined"},`,
+          `        rooms: [...socket.rooms],`,
+          `        timestamp: new Date().toISOString(),`,
+          `      };`,
+        ];
+        if (steps.length > 0) {
+          const rendered = renderPipeline(steps, payloadVar, {
+            allNodes,
+            eventMetaVar: "eventMeta",
+          });
+          return [...metaLines, ...rendered.map((line) => `      ${line}`)].join("\n");
+        }
+        return metaLines.join("\n");
+      };
       if (mode === "connection") {
+        if (steps.length > 0) {
+          return `    void (async () => {\n      const payload: unknown = undefined;\n${renderListenerPipeline(JSON.stringify("connection"), "payload")}\n    })().catch((err) => logger.error("Socket.IO connection handler error:", err));`;
+        }
         return `    logger.info("Socket.IO connection handler triggered for " + socket.id);`;
       }
       if (mode === "onAny" || mode === "prependAny") {
-        return `    socket.${mode}((event: string, ...args: unknown[]) => {
-      logger.info(\`Inbound event "\${event}" from \${socket.id}\`, args);
-    });`;
+        if (steps.length > 0) {
+          return `    socket.${mode}(async (event: string, ...args: unknown[]) => {\n      const payload = args.length <= 1 ? args[0] : args;\n${renderListenerPipeline("event", "payload")}\n    });`;
+        }
+        return `    socket.${mode}((event: string, ...args: unknown[]) => {\n      logger.info(\`Inbound event "\${event}" from \${socket.id}\`, args);\n    });`;
       }
       if (mode === "offAny") {
         return `    socket.offAny();`;
@@ -127,11 +153,15 @@ function generateSocketIoWebsocketCode(wsNode: BackendNode): string {
         return `    socket.off(${JSON.stringify(eventName)}, () => {});`;
       }
       if (mode === "disconnect" || mode === "disconnecting" || mode === "error") {
-        return `    socket.on(${JSON.stringify(mode)}, (arg: unknown) => {
-      logger.info(${JSON.stringify(`Socket.IO "${mode}" on `)} + socket.id, arg);
-    });`;
+        if (steps.length > 0) {
+          return `    socket.on(${JSON.stringify(mode)}, async (arg: unknown) => {\n${renderListenerPipeline(JSON.stringify(mode), "arg")}\n    });`;
+        }
+        return `    socket.on(${JSON.stringify(mode)}, (arg: unknown) => {\n      logger.info(${JSON.stringify(`Socket.IO "${mode}" on `)} + socket.id, arg);\n    });`;
       }
       const method = mode === "once" ? "once" : "on";
+      if (steps.length > 0) {
+        return `    socket.${method}(${JSON.stringify(eventName)}, async (payload: unknown, ack?: (res: unknown) => void) => {\n${renderListenerPipeline(JSON.stringify(eventName), "payload")}\n      if (typeof ack === "function") ack({ ok: true });\n    });`;
+      }
       return `    socket.${method}(${JSON.stringify(eventName)}, (payload: unknown, ack?: (res: unknown) => void) => {
       logger.info(${JSON.stringify(`Inbound event "${eventName}" from `)} + socket.id, payload);
       if (typeof ack === "function") ack({ ok: true });
@@ -172,6 +202,23 @@ export function initWebSocketServer(server: HttpServer): SocketIOServer {
 ${ioLevelRegistrations ? `\n${ioLevelRegistrations}\n` : ""}
   ioInstance.on("connection", (socket: Socket) => {
     logger.info(\`Client connected via Socket.IO: \${socket.id}\`);
+
+    const baseSocketMeta = {
+      id: socket.id,
+      socketId: socket.id,
+      namespace: socket.nsp.name,
+      address: socket.handshake.address,
+      userAgent: socket.handshake.headers["user-agent"] ?? "",
+      headers: socket.handshake.headers,
+      query: socket.handshake.query,
+      auth: socket.handshake.auth,
+      handshake: socket.handshake,
+      rooms: [...socket.rooms],
+      data: socket.data,
+      recovered: socket.recovered,
+      connected: socket.connected,
+      transport: socket.conn.transport.name,
+    };
 
     socket.on("join", (room: string) => {
       if (room && typeof room === "string") {
@@ -480,7 +527,7 @@ export function sseBroadcast(eventName: string, data: unknown, channel?: string)
       const wsPath = options?.wsNode?.data?.serverConfig?.path || "/ws";
       const websocketCode =
         wsEngine === "socket.io" && options?.wsNode
-          ? generateSocketIoWebsocketCode(options.wsNode)
+          ? generateSocketIoWebsocketCode(options.wsNode, options?.allNodes || [])
           : `import { Server as HttpServer, IncomingMessage } from "http";
 import { WebSocketServer, WebSocket, RawData } from "ws";
 import { createLogger } from "@workspace/logger";

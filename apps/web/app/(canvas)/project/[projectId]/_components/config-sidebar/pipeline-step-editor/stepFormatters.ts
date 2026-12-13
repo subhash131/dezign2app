@@ -26,6 +26,8 @@ export function formatSourceShort(source?: any): string {
       ? "query"
       : source.kind === "req_headers" || source.kind === "event_headers"
       ? "headers"
+      : source.kind === "ws_event_meta"
+      ? "eventMeta"
       : source.kind === "auth"
       ? "auth"
       : source.kind === "env"

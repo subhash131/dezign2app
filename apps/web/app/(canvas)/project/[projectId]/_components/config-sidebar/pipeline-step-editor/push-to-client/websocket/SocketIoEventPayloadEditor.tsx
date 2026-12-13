@@ -85,7 +85,8 @@ export function inferBindingSourceType(
     if (
       source.kind === "req_params" ||
       source.kind === "req_headers" ||
-      source.kind === "event_headers"
+      source.kind === "event_headers" ||
+      source.kind === "ws_event_meta"
     ) {
       return "string";
     }
@@ -98,7 +99,8 @@ export function inferBindingSourceType(
   if (
     source.kind === "req_params" ||
     source.kind === "req_headers" ||
-    source.kind === "event_headers"
+    source.kind === "event_headers" ||
+    source.kind === "ws_event_meta"
   ) {
     return "object";
   }

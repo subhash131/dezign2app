@@ -137,6 +137,21 @@ export function resolveTemplateToken(
     return `(req.headers["${field}"] as string)`;
   }
 
+  // 4b. WebSocket Event Context (eventMeta)
+  if (token === "eventMeta") {
+    return "eventMeta";
+  }
+  if (token.startsWith("eventMeta.")) {
+    const rest = token.slice("eventMeta.".length).trim();
+    const parts = rest.split(".").filter(Boolean);
+    return parts.reduce((acc, part, idx) => {
+      if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(part)) {
+        return `${acc}${idx === 0 ? "." : "?."}${part}`;
+      }
+      return `${acc}${idx === 0 ? "" : "?."}[${JSON.stringify(part)}]`;
+    }, "eventMeta");
+  }
+
   // 5. Auth Session
   if (token === "auth" || token === "req.user" || token === "user") {
     return "auth";
