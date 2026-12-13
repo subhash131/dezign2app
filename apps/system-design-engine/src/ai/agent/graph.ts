@@ -5,11 +5,13 @@ import {
   createRequirementsAndPlanNodes,
 } from "./nodes";
 import {
+  routeAfterArchitect,
   routeAfterIntent,
   routeAfterMiniClarify,
   shouldContinue,
   shouldContinueClientState,
   shouldContinueFrontend,
+  shouldContinueSpecialist,
   afterTools,
   shouldContinueReflect,
   routeAfterVerify,
@@ -28,6 +30,20 @@ export function createGraph(llmOverride?: LlmRuntimeOverride) {
     .addNode("miniClarifyAgent", reqPlanNodes.miniClarifyAgent)
     .addNode("miniDesignAgent", reqPlanNodes.miniDesignAgent)
     .addNode("approveMiniDesign", reqPlanNodes.approveMiniDesign)
+    .addNode("architectOrchestrator", agentNodes.architectOrchestrator)
+    .addNode("databaseAgent", agentNodes.databaseAgent)
+    .addNode("cacheAgent", agentNodes.cacheAgent)
+    .addNode("storageAgent", agentNodes.storageAgent)
+    .addNode("messagingAgent", agentNodes.messagingAgent)
+    .addNode("websocketAgent", agentNodes.websocketAgent)
+    .addNode("transformerAgent", agentNodes.transformerAgent)
+    .addNode("langgraphAgent", agentNodes.langgraphAgent)
+    .addNode("serviceAgent", agentNodes.serviceAgent)
+    .addNode("authGatewayAgent", agentNodes.authGatewayAgent)
+    .addNode("webPageAgent", agentNodes.webPageAgent)
+    .addNode("clientStateAgent", agentNodes.clientStateAgent)
+    .addNode("edgeWiringAgent", agentNodes.edgeWiringAgent)
+    .addNode("summarizeAgent", agentNodes.summarizeAgent)
     .addNode("requirementsAgent", reqPlanNodes.requirementsAgent)
     .addNode("syncRequirements", reqPlanNodes.syncRequirements)
     .addNode("planAgent", reqPlanNodes.planAgent)
@@ -50,7 +66,21 @@ export function createGraph(llmOverride?: LlmRuntimeOverride) {
     .addEdge("chatAgent", "__end__")
     .addConditionalEdges("miniClarifyAgent", routeAfterMiniClarify)
     .addEdge("miniDesignAgent", "__end__")
-    .addEdge("approveMiniDesign", "canvasAgent")
+    .addEdge("approveMiniDesign", "architectOrchestrator")
+    .addConditionalEdges("architectOrchestrator", routeAfterArchitect)
+    .addConditionalEdges("databaseAgent", shouldContinueSpecialist)
+    .addConditionalEdges("cacheAgent", shouldContinueSpecialist)
+    .addConditionalEdges("storageAgent", shouldContinueSpecialist)
+    .addConditionalEdges("messagingAgent", shouldContinueSpecialist)
+    .addConditionalEdges("websocketAgent", shouldContinueSpecialist)
+    .addConditionalEdges("transformerAgent", shouldContinueSpecialist)
+    .addConditionalEdges("langgraphAgent", shouldContinueSpecialist)
+    .addConditionalEdges("serviceAgent", shouldContinueSpecialist)
+    .addConditionalEdges("authGatewayAgent", shouldContinueSpecialist)
+    .addConditionalEdges("webPageAgent", shouldContinueSpecialist)
+    .addConditionalEdges("clientStateAgent", shouldContinueSpecialist)
+    .addConditionalEdges("edgeWiringAgent", shouldContinueSpecialist)
+    .addEdge("summarizeAgent", "__end__")
     .addEdge("requirementsAgent", "__end__")
     .addEdge("syncRequirements", "planAgent")
     .addEdge("planAgent", "__end__")

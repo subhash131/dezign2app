@@ -23,6 +23,7 @@ import {
   formatToolErrorSummary,
 } from "../utils";
 import { applyConnectionWithEffects, resolveToolContext } from "./shared";
+import { validateNodePatchAgainstSchema } from "./nodeSchemaContext";
 
 export const inspectCanvasGraphTool = tool(
   async (input, config) => {
@@ -255,6 +256,23 @@ export const patchNodeDataTool = tool(
         });
       }
       effectivePatch = normalized.patch;
+    } else {
+      const mergedPreview = {
+        ...((targetNode.data || {}) as Record<string, unknown>),
+        ...effectivePatch,
+      };
+      const patchCheck = validateNodePatchAgainstSchema(
+        targetNode.type,
+        mergedPreview,
+        Object.keys(effectivePatch),
+      );
+      if (!patchCheck.ok) {
+        return JSON.stringify({
+          ok: false,
+          error: "invalid_node_patch_schema",
+          message: patchCheck.message,
+        });
+      }
     }
 
     try {

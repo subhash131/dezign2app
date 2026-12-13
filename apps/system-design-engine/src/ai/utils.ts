@@ -17,6 +17,8 @@ import {
   getWebPageActionOutHandle,
   toPascalCase,
   toVarName,
+  WEBSOCKET_HANDLE_PREFIXES,
+  WEBSOCKET_SECTION_METADATA,
   type CanvasElements,
   type RawEdgeRecord,
   type RawNodeRecord,
@@ -1525,6 +1527,77 @@ export function formatCanvasState(
         .join(", ");
       lines.push(
         `  checkpointer=${memCfg?.enabled === false ? "none" : memCfg?.checkpointer || "postgres"}, stateChannels=[${stateChs.map((c) => `${c.key}:${c.type}`).join(", ")}], inputChannels=[${inChs.map((c) => (c.required ? `${c.key}*` : c.key)).join(", ")}], steps=[${steps.map((s) => `${s.name}:${s.type}(${s.id})`).join(", ")}], graphEdges=[${edgeSummary}], tools=[${toolDefs.map((t) => t.name || t.id).join(", ")}], middleware=[${mwDefs.map((m) => m.name || m.type).join(", ")}], outputChannels=[${outChs.map((c) => `${c.name}(out="channel-out-${c.id}")`).join(", ")}]; source=\`langgraph-out\``,
+      );
+    } else if (type === "websocket") {
+      const serverCfg = (data.serverConfig as Record<string, unknown> | undefined) || {};
+      const clientCfg = (data.clientConfig as Record<string, unknown> | undefined) || {};
+      const formatSectionItems = (key: keyof typeof WEBSOCKET_SECTION_METADATA) => {
+        const meta = WEBSOCKET_SECTION_METADATA[key];
+        const items = (data[meta.dataKey] as Array<Record<string, unknown>> | undefined) || [];
+        return items.map((item) => {
+          const itemId = String(item.id || "");
+          const itemName = String(item.name || item.eventName || itemId);
+          const actionTag = item.action ? `, action=${String(item.action)}` : "";
+          const rooms = Array.isArray(item.rooms) && item.rooms.length > 0 ? `, rooms=[${item.rooms.join(",")}]` : "";
+          const stepsCount = Array.isArray(item.pipelineSteps) ? `, steps=${item.pipelineSteps.length}` : "";
+          return `${itemName}(id="${itemId}", in="${meta.inHandlePrefix}${itemId}", out="${meta.outHandlePrefix}${itemId}"${actionTag}${rooms}${stepsCount})`;
+        });
+      };
+      const ce = formatSectionItems("clientEmitter");
+      const sl = formatSectionItems("listener");
+      const se = formatSectionItems("emitter");
+      const cl = formatSectionItems("clientListener");
+      lines.push(
+        `  [WebSocketNode] attachMode=${String(data.attachMode || "attach")}, hostServiceNodeId=${String(data.hostServiceNodeId || "none")}, serverEnabled=${serverCfg.enabled !== false}, serverPath=${String(serverCfg.path || "/ws")}, clientEnabled=${clientCfg.enabled !== false}, handleIn=\`${WEBSOCKET_HANDLE_PREFIXES.NODE_IN}\``,
+      );
+      if (ce.length > 0) lines.push(`  clientEmitters: ${ce.join(", ")}`);
+      if (sl.length > 0) lines.push(`  serverListeners: ${sl.join(", ")}`);
+      if (se.length > 0) lines.push(`  serverEmitters: ${se.join(", ")}`);
+      if (cl.length > 0) lines.push(`  clientListeners: ${cl.join(", ")}`);
+    } else if (
+      type === "sqs" ||
+      type === "pubsub" ||
+      type === "queue" ||
+      type === "eventstream" ||
+      type === "redis-pubsub" ||
+      type === "redis-streams"
+    ) {
+      const queues = (data.queues as Array<{ id?: string; name?: string }> | undefined) || [];
+      const channels = (data.channels as Array<{ id?: string; name?: string }> | undefined) || [];
+      const streams = (data.streams as Array<{ id?: string; name?: string }> | undefined) || [];
+      const resourceItems = queues.length > 0 ? queues : channels.length > 0 ? channels : streams;
+      const itemsStr = resourceItems.map((r) => `${r.name || r.id || "item"}(id="${r.id || ""}")`).join(", ");
+      const sqsBroker = (data.sqsBroker as Record<string, unknown> | undefined) || {};
+      const brokerMeta = [
+        sqsBroker.fifo !== undefined ? `fifo=${Boolean(sqsBroker.fifo)}` : "",
+        data.delivery ? `delivery=${String(data.delivery)}` : "",
+        data.failureHandling ? `failureHandling=${String(data.failureHandling)}` : "",
+      ].filter(Boolean).join(", ");
+      lines.push(
+        `  [Messaging:${type}]${brokerMeta ? ` ${brokerMeta},` : ""} items=[${itemsStr}]`,
+      );
+    } else if (
+      type === "worker" ||
+      type === "load_balancer" ||
+      type === "webhook" ||
+      type === "search_index" ||
+      type === "identity_provider" ||
+      type === "llm" ||
+      type === "mcp_server"
+    ) {
+      const extraParts: string[] = [];
+      if (data.provider) extraParts.push(`provider=${String(data.provider)}`);
+      if (data.model) extraParts.push(`model=${String(data.model)}`);
+      if (data.algorithm) extraParts.push(`algorithm=${String(data.algorithm)}`);
+      if (data.concurrency !== undefined) extraParts.push(`concurrency=${String(data.concurrency)}`);
+      if (Array.isArray(data.webhookEvents) && data.webhookEvents.length > 0) {
+        extraParts.push(`events=[${data.webhookEvents.join(",")}]`);
+      }
+      if (Array.isArray(data.indexes) && data.indexes.length > 0) {
+        extraParts.push(`indexes=${data.indexes.length}`);
+      }
+      lines.push(
+        `  [Node:${type}]${extraParts.length > 0 ? ` ${extraParts.join(", ")}` : ""}`,
       );
     }
   }

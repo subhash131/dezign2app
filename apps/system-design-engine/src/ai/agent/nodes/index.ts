@@ -6,6 +6,7 @@ import { createMiniWorkflowNodes } from "./miniWorkflow";
 import { createPlanNodes } from "./plan";
 import { createReflectNode } from "./reflect";
 import { createRequirementsNodes } from "./requirements";
+import { createSpecialistSwarmNodes } from "./specialists";
 import { createToolExecutorNode } from "./tools";
 import { createVerifyNode } from "./verify";
 
@@ -27,12 +28,14 @@ export {
   createMiniWorkflowNodes,
   rollCompletedRequestIntoPriorContext,
 } from "./miniWorkflow";
+export { createSpecialistSwarmNodes } from "./specialists";
 export { createToolExecutorNode } from "./tools";
 export { createVerifyNode, MAX_VERIFY_RETRIES } from "./verify";
 
 export const STREAMING_TEXT_NODES = new Set([
   "chatAgent",
   "miniDesignAgent",
+  "summarizeAgent",
   "planAgent",
   "schemaBuilder",
   "frontendAuthBuilder",
@@ -46,6 +49,7 @@ export const FALLBACK_TEXT_NODES = new Set([
   "chatAgent",
   "miniClarifyAgent",
   "miniDesignAgent",
+  "summarizeAgent",
   "requirementsAgent",
   "planAgent",
   "verifyAgent",
@@ -75,6 +79,7 @@ export function createAgentNodes(
     ...createIntentIdentifierNode(models.router),
     ...createChatNode(models.chat),
     ...createCanvasBuilderNodes(models.builder, models.router),
+    ...createSpecialistSwarmNodes(models.router, models.builder),
     ...createReflectNode(models.builder),
     ...createVerifyNode(models.verifier),
   };

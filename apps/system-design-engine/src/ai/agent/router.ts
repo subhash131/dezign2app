@@ -1,4 +1,5 @@
 import { GraphAnnotation, DEFAULT_REQUIREMENTS, DEFAULT_PLAN } from "../state";
+import { SPECIALIST_CONFIGS, SPECIALIST_NODE_NAMES } from "./nodes/specialists";
 import { getMessageToolCalls } from "./utils";
 
 function selectBuilderForPlanStatus(status: string): string {
@@ -21,6 +22,19 @@ export const routeAfterMiniClarify = (state: typeof GraphAnnotation.State) => {
   return req.status === "confirmed" ? "miniDesignAgent" : "__end__";
 };
 
+export const routeAfterArchitect = (state: typeof GraphAnnotation.State) => {
+  if (state.architectAction === "verify" || !state.activeSpecialistTask) {
+    return "verifyAgent";
+  }
+  const specialistCfg = SPECIALIST_CONFIGS[state.activeSpecialistTask.specialist];
+  return specialistCfg ? specialistCfg.nodeName : "verifyAgent";
+};
+
+export const shouldContinueSpecialist = (state: typeof GraphAnnotation.State) => {
+  if (hasMessageToolCalls(state)) return "tools";
+  return "architectOrchestrator";
+};
+
 export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
   if (state.planMode === false) {
     if (state.directCanvasEdit) {
@@ -37,7 +51,7 @@ export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
         : "miniDesignAgent";
     }
     if (plan.status === "approved") {
-      return "canvasAgent";
+      return "architectOrchestrator";
     }
     if (req.status !== "confirmed") {
       return "miniClarifyAgent";
@@ -207,6 +221,10 @@ function getLatestToolBatchCallNames(
 }
 
 export const afterTools = (state: typeof GraphAnnotation.State) => {
+  if (state.activeBuilder && SPECIALIST_NODE_NAMES.has(state.activeBuilder)) {
+    return state.activeBuilder;
+  }
+
   const latestTools = getLatestToolBatchCallNames(state.messages);
 
   if (state.activeBuilder === "frontendAuthBuilder") {
@@ -265,8 +283,11 @@ export const shouldContinueReflect = (
 };
 
 function selectRepairBuilderForState(state: typeof GraphAnnotation.State): string {
-  if (state.directCanvasEdit || state.planMode === false) {
+  if (state.directCanvasEdit) {
     return "canvasAgent";
+  }
+  if (state.planMode === false) {
+    return "architectOrchestrator";
   }
   const status = state.implementationPlan?.status;
   if (status === "approved") {
@@ -284,6 +305,9 @@ export const routeAfterVerify = (
   const verification = state.verificationResult;
   if (verification && !verification.passed && verification.canRetry) {
     return selectRepairBuilderForState(state);
+  }
+  if (verification?.passed && state.planMode === false && !state.directCanvasEdit) {
+    return "summarizeAgent";
   }
   return "__end__";
 };

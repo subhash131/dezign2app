@@ -9,12 +9,24 @@ import {
   getWsEmitOutHandle,
   getWsListenInHandle,
   getWsListenOutHandle,
+  SOCKET_IO_ACTIONS,
+  SOCKET_IO_SCOPES,
+  WEBSOCKET_ATTACH_MODES,
+  WEBSOCKET_DEFAULT_PATHS,
+  WEBSOCKET_ENGINES,
+  WEBSOCKET_HANDLE_PREFIXES,
+  WEBSOCKET_LISTENER_MODES,
+  WEBSOCKET_SECTION_METADATA,
   webSocketClientConfigSchema,
   webSocketNodeDataSchema,
   webSocketServerConfigSchema,
   type NodeLike,
 } from "@workspace/canvas";
-import type { ParamFieldLike, PipelineStepLike } from "@workspace/types";
+import type {
+  ParamFieldLike,
+  PipelineStepLike,
+  WebSocketSectionItemLike,
+} from "@workspace/types";
 import { computeNextTierPosition } from "../layout/tierLayout";
 import { convexPatchNodeData, convexUpsertNode, fetchCanvasElements } from "../utils";
 import { enrichWebSocketListenerPipelineSteps } from "./pipelineStepConfig";
@@ -44,29 +56,9 @@ const schemaModelInput = z.object({
   mode: z.enum(["field_builder", "raw_json"]).optional(),
 });
 
-const socketIoActionEnum = z.enum([
-  "emit",
-  "send",
-  "emitWithAck",
-  "join",
-  "leave",
-  "socketsJoin",
-  "socketsLeave",
-  "fetchSockets",
-  "disconnect",
-  "disconnectSockets",
-  "serverSideEmit",
-]);
+const socketIoActionEnum = z.enum(SOCKET_IO_ACTIONS);
 
-const listenerModeEnum = z.enum([
-  "on",
-  "once",
-  "off",
-  "onAny",
-  "prependAny",
-  "offAny",
-  "removeAllListeners",
-]);
+const listenerModeEnum = z.enum(WEBSOCKET_LISTENER_MODES);
 
 const emitterInputSchema = z
   .object({
@@ -308,8 +300,8 @@ async function wireListenerPipelineStepEdges(params: {
   }
 }
 
-const VALID_SOCKET_IO_ACTIONS = new Set<string>(socketIoActionEnum.options);
-const SCOPE_AS_ACTION_ALIASES = new Set(["io", "socket", "client"]);
+const VALID_SOCKET_IO_ACTIONS = new Set<string>(SOCKET_IO_ACTIONS);
+const SCOPE_AS_ACTION_ALIASES = new Set<string>(SOCKET_IO_SCOPES);
 
 function normalizeSocketIoAction(rawAction: unknown): {
   action?: string;
@@ -409,11 +401,11 @@ const upsertWebSocketSchema = z.preprocess(
     nodeId: z.string().optional(),
     label: z.string(),
     description: z.string().optional(),
-    attachMode: z.enum(["attach", "standalone"]).optional(),
+    attachMode: z.enum(WEBSOCKET_ATTACH_MODES).optional(),
     hostServiceNodeId: z.string().optional(),
     standalonePort: z.union([z.number(), z.string()]).optional(),
     port: z.union([z.number(), z.string()]).optional(),
-    engine: z.enum(["socket.io", "ws"]).optional(),
+    engine: z.enum(WEBSOCKET_ENGINES).optional(),
     path: z.string().optional(),
     namespace: z.string().optional(),
     adapter: z.enum(["memory", "redis", "custom"]).optional(),
@@ -463,13 +455,12 @@ export const upsertWebSocketTool = tool(
       ? nodes.find((n) => n.id === hostServiceNodeId && n.type === "service")
       : undefined;
 
-    interface WsNamedItem {
-      id?: string;
-      name: string;
-      sourceEmitterId?: string;
-      pipelineSteps?: PipelineStepLike[];
-      [key: string]: unknown;
-    }
+    type WsNamedItem = Omit<WebSocketSectionItemLike, "id" | "name"> &
+      Record<string, unknown> & {
+        id?: string;
+        name: string;
+        sourceEmitterId?: string;
+      };
 
     const toWsNamedItems = (raw: unknown): WsNamedItem[] =>
       Array.isArray(raw)
@@ -481,10 +472,10 @@ export const upsertWebSocketTool = tool(
             }))
         : [];
 
-    const existingEmitters = toWsNamedItems(existing?.data?.emitters);
-    const existingClientEmitters = toWsNamedItems(existing?.data?.clientEmitters);
-    const existingListeners = toWsNamedItems(existing?.data?.listeners);
-    const existingClientListeners = toWsNamedItems(existing?.data?.clientListeners);
+    const existingEmitters = toWsNamedItems(existing?.data?.[WEBSOCKET_SECTION_METADATA.emitter.dataKey]);
+    const existingClientEmitters = toWsNamedItems(existing?.data?.[WEBSOCKET_SECTION_METADATA.clientEmitter.dataKey]);
+    const existingListeners = toWsNamedItems(existing?.data?.[WEBSOCKET_SECTION_METADATA.listener.dataKey]);
+    const existingClientListeners = toWsNamedItems(existing?.data?.[WEBSOCKET_SECTION_METADATA.clientListener.dataKey]);
 
     const mapEmitter = (
       em: z.infer<typeof emitterInputSchema>,
@@ -609,7 +600,7 @@ export const upsertWebSocketTool = tool(
         input.serverConfig?.path ||
         input.path ||
         (existingServerCfg.path as string | undefined) ||
-        (engine === "socket.io" ? "/socket.io" : "/ws"),
+        WEBSOCKET_DEFAULT_PATHS[engine],
       adapter:
         input.serverConfig?.adapter ||
         input.adapter ||
@@ -682,7 +673,7 @@ export const upsertWebSocketTool = tool(
           sourceNodeId: wsNodeId,
           targetNodeId: hostServiceNodeId,
           sourceHandle: getWsListenOutHandle(String(ls.id)),
-          targetHandle: `rtc-in-wsl-${wsNodeId}-${String(ls.id)}`,
+          targetHandle: `${WEBSOCKET_HANDLE_PREFIXES.SERVICE_WS_LISTENER_IN}${wsNodeId}-${String(ls.id)}`,
         });
       }
     }
@@ -879,7 +870,7 @@ export const upsertServiceWebSocketListenerTool = tool(
         sourceNodeId: input.websocketNodeId,
         targetNodeId: serviceNode.id,
         sourceHandle: getWsListenOutHandle(input.websocketListenerId),
-        targetHandle: `rtc-in-${listenerId}`,
+        targetHandle: `${WEBSOCKET_HANDLE_PREFIXES.SERVICE_LISTENER_IN}${listenerId}`,
       });
     }
 

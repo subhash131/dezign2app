@@ -1,10 +1,13 @@
-import type {
-  BackendNodeData,
-  CanvasElements,
-  CanvasGraph,
-  EngineGraphEdge,
-  GraphNode,
+import {
+  WEBSOCKET_HANDLE_PREFIXES,
+  WEBSOCKET_SECTION_METADATA,
+  type BackendNodeData,
+  type CanvasElements,
+  type CanvasGraph,
+  type EngineGraphEdge,
+  type GraphNode,
 } from "@workspace/canvas";
+import type { WebSocketSectionItemLike } from "@workspace/types";
 
 interface WebPageSectionLike {
   id: string;
@@ -103,7 +106,7 @@ export function resolveHandleLabel(
   }
 
   // WebSocketNode & ServiceNode WebSocket handles
-  if (handleId === "ws-node-in" || handleId === "service-out") {
+  if (handleId === WEBSOCKET_HANDLE_PREFIXES.NODE_IN) {
     return handleId;
   }
   const wsHandleMatch = handleId.match(
@@ -111,26 +114,18 @@ export function resolveHandleLabel(
   );
   if (wsHandleMatch) {
     const [, prefix, , itemId] = wsHandleMatch;
-    if (prefix === "ws-emit") {
-      const list = (data?.emitters as Array<{ id: string; name?: string; eventName?: string }> | undefined) || [];
-      const item = list.find((i) => i.id === itemId);
-      return `ws-emit: ${item?.name || item?.eventName || itemId}`;
-    }
-    if (prefix === "ws-listen") {
-      const wsList = (data?.listeners as Array<{ id: string; name?: string; eventName?: string }> | undefined) || [];
-      const svcList = (data?.webSocketListeners as Array<{ id: string; name?: string }> | undefined) || [];
+    const sectionMeta = Object.values(WEBSOCKET_SECTION_METADATA).find(
+      (m) => m.inHandlePrefix.startsWith(`${prefix}-`),
+    );
+    if (sectionMeta && itemId) {
+      const wsList =
+        (data?.[sectionMeta.dataKey] as Array<WebSocketSectionItemLike & { eventName?: string }> | undefined) || [];
+      const svcList =
+        sectionMeta.sectionId === "listener"
+          ? ((data?.webSocketListeners as Array<WebSocketSectionItemLike & { eventName?: string }> | undefined) || [])
+          : [];
       const item = wsList.find((i) => i.id === itemId) || svcList.find((i) => i.id === itemId);
-      return `ws-listen: ${item?.name || (item as { eventName?: string } | undefined)?.eventName || itemId}`;
-    }
-    if (prefix === "ws-client-emit") {
-      const list = (data?.clientEmitters as Array<{ id: string; name?: string; eventName?: string }> | undefined) || [];
-      const item = list.find((i) => i.id === itemId);
-      return `ws-client-emit: ${item?.name || item?.eventName || itemId}`;
-    }
-    if (prefix === "ws-client-listen") {
-      const list = (data?.clientListeners as Array<{ id: string; name?: string; eventName?: string }> | undefined) || [];
-      const item = list.find((i) => i.id === itemId);
-      return `ws-client-listen: ${item?.name || item?.eventName || itemId}`;
+      return `${prefix}: ${item?.name || item?.eventName || itemId}`;
     }
   }
 

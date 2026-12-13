@@ -48,6 +48,7 @@ import { upsertLangGraphInvokeStepTool } from "./langgraphInvokeStep";
 
 export * from "./shared";
 export * from "./nodes";
+export * from "./nodeSchemaContext";
 export * from "./edges";
 export * from "./gatewayAndAuth";
 export * from "./frontendState";

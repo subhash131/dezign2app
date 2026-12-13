@@ -93,6 +93,11 @@ export function rollCompletedRequestIntoPriorContext(state: {
       content: "",
       status: "none",
     },
+    activeSpecialistTask: null,
+    specialistQueue: [],
+    architectAction: "idle",
+    architectDispatchCount: 0,
+    completedSpecialistSteps: [],
     verifyRetries: 0,
     lastVerifyToolCallCount: 0,
     verificationResult: {
@@ -359,6 +364,11 @@ Keep it concise (under 25 lines). End with:
 
     return {
       implementationPlan: approved,
+      activeSpecialistTask: null,
+      specialistQueue: [],
+      architectAction: "idle" as const,
+      architectDispatchCount: 0,
+      completedSpecialistSteps: [],
       verifyRetries: 0,
       lastVerifyToolCallCount: state.toolCallCount ?? 0,
       verificationResult: {
