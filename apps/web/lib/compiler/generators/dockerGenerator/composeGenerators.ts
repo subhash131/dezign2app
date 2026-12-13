@@ -1,6 +1,7 @@
 import { toEnvVarName } from "../../utils";
 import { ComposeGeneratorContext, InfraComposeContext } from "@workspace/canvas/types";
 import { INTER_SERVICE_PROTOCOL_GRPC } from "@workspace/canvas";
+import { resolveWebAppPort } from "./index";
 
 /**
  * Generates the master root docker-compose.yml wiring all services, frontends, and infrastructure
@@ -154,7 +155,7 @@ export function generateRootDockerCompose(ctx: ComposeGeneratorContext): string 
 
   // 2. Web Applications
   webApps.forEach((client, idx) => {
-    const webPort = idx === 0 ? "3000" : `${3000 + idx}`;
+    const webPort = resolveWebAppPort(client, idx, nodes);
     composeLines.push(`  ${client.folderName}:`);
     composeLines.push(`    build:`);
     composeLines.push(`      context: .`);
@@ -162,9 +163,9 @@ export function generateRootDockerCompose(ctx: ComposeGeneratorContext): string 
     composeLines.push(`    container_name: ${projectSlug}-${client.folderName}`);
     composeLines.push(`    restart: unless-stopped`);
     composeLines.push(`    ports:`);
-    composeLines.push(`      - "${webPort}:3000"`);
+    composeLines.push(`      - "${webPort}:${webPort}"`);
     composeLines.push(`    environment:`);
-    composeLines.push(`      - PORT=3000`);
+    composeLines.push(`      - PORT=${webPort}`);
     composeLines.push(`      - NODE_ENV=production`);
 
     if (hasPostgres) {

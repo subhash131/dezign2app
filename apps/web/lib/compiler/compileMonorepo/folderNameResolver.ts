@@ -13,6 +13,7 @@ export interface FolderEntry {
   id: string;
   name: string;
   folderName: string;
+  port?: string;
 }
 
 /** The pair of resolver closures returned by {@link createFolderNameResolvers}. */

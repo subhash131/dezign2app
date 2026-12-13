@@ -145,10 +145,17 @@ export function compileAllApps(params: {
   // ✦ emits: apps/<appSlug>/**
   webAppMap.forEach(({ appName, appSlug, pageNodes, webAppNode }) => {
     const folderName = getUniqueWebAppFolder(appSlug, "web-app");
+    const webAppPort =
+      webAppNode?.data?.port !== undefined &&
+      webAppNode?.data?.port !== null &&
+      String(webAppNode.data.port).trim() !== ""
+        ? String(webAppNode.data.port).trim()
+        : undefined;
     webClientsInfo.push({
-      id: `web-app-${appSlug}`,
+      id: webAppNode?.id || `web-app-${appSlug}`,
       name: appName,
       folderName,
+      ...(webAppPort ? { port: webAppPort } : {}),
     });
 
     const webClientResult = compileWebPageNodes(

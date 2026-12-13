@@ -699,6 +699,27 @@ export function compileNextjsV16WebClient(
     ),
   );
 
+  const explicitPort =
+    webAppNode?.data?.port !== undefined &&
+    webAppNode?.data?.port !== null &&
+    String(webAppNode.data.port).trim() !== ""
+      ? String(webAppNode.data.port).trim()
+      : Array.isArray(webAppNode?.data?.envVars)
+        ? (
+            (
+              webAppNode.data.envVars as Array<{
+                name?: string;
+                exampleValue?: string;
+              }>
+            ).find(
+              (v) =>
+                v?.name === "PORT" &&
+                typeof v.exampleValue === "string" &&
+                v.exampleValue.trim() !== "",
+            )?.exampleValue?.trim() || "3000"
+          )
+        : "3000";
+
   files.push(
     ...generateProjectConfigFiles(
       effectiveAppSlug,
@@ -709,6 +730,7 @@ export function compileNextjsV16WebClient(
       hasTransformers,
       hasSocketIoClient,
       wsClientPackageNames,
+      explicitPort,
     ),
   );
 

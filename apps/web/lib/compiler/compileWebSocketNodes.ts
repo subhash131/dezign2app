@@ -356,18 +356,44 @@ export function renderSocketIoClientEventHandlers(
   return blocks.join("\n");
 }
 
+function extractEnvVarNameFromOverride(raw?: string): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const procMatch = trimmed.match(/^process\.env\.([A-Z][A-Z0-9_]*)$/);
+  if (procMatch?.[1]) return procMatch[1];
+  const tmplMatch = trimmed.match(/^\$\{([A-Z][A-Z0-9_]*)\}$/);
+  if (tmplMatch?.[1]) return tmplMatch[1];
+  const bareMatch = trimmed.match(/^([A-Z][A-Z0-9_]+)$/);
+  if (bareMatch?.[1]) return bareMatch[1];
+  return null;
+}
+
 function resolveDefaultWsUrl(wsNode: BackendNode, allNodes: BackendNode[]): string {
   const initCfg = resolveSocketIoClientInitConfig(wsNode);
-  if (initCfg.urlOverride) return initCfg.urlOverride;
-  const hostService = wsNode.data?.hostServiceNodeId
-    ? allNodes.find(
+  if (initCfg.urlOverride && !extractEnvVarNameFromOverride(initCfg.urlOverride)) {
+    return initCfg.urlOverride;
+  }
+  const isStandalone = wsNode.data?.attachMode === "standalone";
+  let hostService: BackendNode | undefined;
+  if (!isStandalone) {
+    if (wsNode.data?.hostServiceNodeId) {
+      hostService = allNodes.find(
         (n) => n.id === wsNode.data?.hostServiceNodeId && n.type === "service",
-      )
-    : undefined;
-  const port =
-    hostService?.data?.port ||
-    (wsNode.data?.attachMode === "standalone" ? wsNode.data?.port : undefined) ||
-    "3001";
+      );
+    } else {
+      const services = allNodes.filter((n) => n.type === "service");
+      if (services.length === 1) hostService = services[0];
+    }
+  }
+  const hostPort = String(
+    hostService?.data?.port ??
+      hostService?.data?.server?.port ??
+      hostService?.data?.serverConfig?.port ??
+      "",
+  ).trim();
+  const port = isStandalone
+    ? String(wsNode.data?.port ?? "").trim() || "3001"
+    : hostPort || "8080";
   const engine = wsNode.data?.engine === "socket.io" ? "socket.io" : "ws";
   const wsPath =
     wsNode.data?.serverConfig?.path ||
@@ -739,7 +765,10 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
     content: typeDecls.join("\n\n") + "\n",
   });
 
-  const urlResolverExpr = `process.env.${meta.publicEnvVarName} || process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)}`;
+  const overrideEnvVar = extractEnvVarNameFromOverride(clientInitCfg.urlOverride);
+  const urlResolverExpr = overrideEnvVar && overrideEnvVar !== meta.publicEnvVarName && overrideEnvVar !== meta.envVarName
+    ? `process.env.${overrideEnvVar} || process.env.${meta.publicEnvVarName} || process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)}`
+    : `process.env.${meta.publicEnvVarName} || process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)}`;
 
   if (isSocketIo) {
     const emitterBlocks = emitterFns
@@ -755,7 +784,11 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
 ): Promise<Socket> {
   const client = getClient(
     options?.namespace ?? ${ef.namespace ? JSON.stringify(ef.namespace) : "undefined"},
-    options?.url ?? ${ef.clientUrlOverride ? JSON.stringify(ef.clientUrlOverride) : "undefined"},
+    options?.url ?? ${(() => {
+      const envName = extractEnvVarNameFromOverride(ef.clientUrlOverride);
+      if (envName) return `process.env.${envName}`;
+      return ef.clientUrlOverride ? JSON.stringify(ef.clientUrlOverride) : "undefined";
+    })()},
   );
   if (options?.onConnect) {
     if (client.connected) options.onConnect(client);
@@ -772,7 +805,11 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
 ): Promise<Socket> {
   const client = getClient(
     options?.namespace ?? ${ef.namespace ? JSON.stringify(ef.namespace) : "undefined"},
-    options?.url ?? ${ef.clientUrlOverride ? JSON.stringify(ef.clientUrlOverride) : "undefined"},
+    options?.url ?? ${(() => {
+      const envName = extractEnvVarNameFromOverride(ef.clientUrlOverride);
+      if (envName) return `process.env.${envName}`;
+      return ef.clientUrlOverride ? JSON.stringify(ef.clientUrlOverride) : "undefined";
+    })()},
   );
   if (!client.connected) client.connect();
   return client;

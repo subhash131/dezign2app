@@ -75,15 +75,27 @@ function resolveDefaultWsUrl(
 ): string {
   const clientInit = resolveSocketIoClientInitConfig(wsNode);
   if (clientInit.urlOverride) return clientInit.urlOverride;
-  const hostService = wsNode.data?.hostServiceNodeId
-    ? allNodes.find(
+  const isStandalone = wsNode.data?.attachMode === "standalone";
+  let hostService: BackendNode | undefined;
+  if (!isStandalone) {
+    if (wsNode.data?.hostServiceNodeId) {
+      hostService = allNodes.find(
         (n) => n.id === wsNode.data?.hostServiceNodeId && n.type === "service",
-      )
-    : undefined;
-  const port =
-    hostService?.data?.port ||
-    (wsNode.data?.attachMode === "standalone" ? wsNode.data?.port : undefined) ||
-    "3001";
+      );
+    } else {
+      const services = allNodes.filter((n) => n.type === "service");
+      if (services.length === 1) hostService = services[0];
+    }
+  }
+  const hostPort = String(
+    hostService?.data?.port ??
+      hostService?.data?.server?.port ??
+      hostService?.data?.serverConfig?.port ??
+      "",
+  ).trim();
+  const port = isStandalone
+    ? String(wsNode.data?.port ?? "").trim() || "3001"
+    : hostPort || "8080";
   const engine = wsNode.data?.engine === "socket.io" ? "socket.io" : "ws";
   const wsPath =
     wsNode.data?.serverConfig?.path ||

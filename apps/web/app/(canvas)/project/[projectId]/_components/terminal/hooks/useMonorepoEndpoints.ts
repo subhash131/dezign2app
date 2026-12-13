@@ -5,6 +5,7 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { useTestUsersStore } from "../../test-users/useTestUsersStore";
 import { compileMonorepo, CompiledMonorepoResult } from "@/lib/compiler";
+import { resolveWebAppPort } from "@/lib/compiler/generators/dockerGenerator";
 import type { BackendNode, BackendEdge } from "@/types/canvas";
 import { ServiceEndpoint } from "../types";
 
@@ -95,7 +96,7 @@ export function useMonorepoEndpoints(projectName: string = "Dezign2App") {
 
     // Web Clients
     webClients.forEach((w, idx) => {
-      const port = idx === 0 ? "3000" : `${3000 + idx}`;
+      const port = resolveWebAppPort(w, idx, nodes);
       list.push({
         name: w.name || "Web Application",
         port,
