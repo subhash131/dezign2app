@@ -92,4 +92,57 @@ describe("WebSocketNode 4-section handle classification and connectability", () 
       ).valid,
     ).toBe(true);
   });
+
+  it("validates PipelineStepEditor hanging nodes and operations to/from server and client listeners", () => {
+    const listenerTargets = [
+      "ws-listen-in-l1",
+      "ws-client-listen-in-cl1",
+    ] as const;
+    const incomingSources: Array<[Parameters<typeof isValidConnection>[0], string]> = [
+      ["db_ref", "func-out-createUser"],
+      ["redis-cache", "database-source"],
+      ["storage_operation_ref", "func-out-uploadObject"],
+      ["transformer", "transformer-out"],
+      ["transformer_ref", "transformer-out"],
+      ["langgraph", "langgraph-out"],
+      ["email", "email-out-template-t1"],
+      ["payments", "payments-out-product-p1"],
+    ];
+
+    for (const targetHandle of listenerTargets) {
+      for (const [sourceType, sourceHandle] of incomingSources) {
+        const res = isValidConnection(
+          sourceType,
+          sourceHandle,
+          "websocket",
+          targetHandle,
+        );
+        expect(res.valid).toBe(true);
+      }
+    }
+
+    const listenerSources = [
+      "ws-listen-out-l1",
+      "ws-client-listen-out-cl1",
+    ] as const;
+    const outgoingTargets: Array<[Parameters<typeof isValidConnection>[2], string]> = [
+      ["page_ref", "page-ref-in"],
+      ["webPage", "page-in"],
+      ["service", "endpoint-in-ep1"],
+      ["websocket", "ws-emit-in-em1"],
+      ["websocket", "ws-node-in"],
+    ];
+
+    for (const sourceHandle of listenerSources) {
+      for (const [targetType, targetHandle] of outgoingTargets) {
+        const res = isValidConnection(
+          "websocket",
+          sourceHandle,
+          targetType,
+          targetHandle,
+        );
+        expect(res.valid).toBe(true);
+      }
+    }
+  });
 });

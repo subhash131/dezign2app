@@ -1,5 +1,9 @@
 import { BackendEdge, PipelineStep } from "@/types/canvas";
 import { EdgeCleanupContext } from "../types";
+import {
+  extractWebSocketListenerTarget,
+  pruneWebSocketListenerPipelineSteps,
+} from "./invokerStepCleanup";
 
 /**
  * Handles edge cleanup between transformers / transformer_refs and service endpoints or events,
@@ -76,6 +80,7 @@ export function cleanTransformerEdge(
   if (transformerNode) {
     let targetEpId: string | null = null;
     let targetEvId: string | null = null;
+    let targetWsListener: { wsNodeId: string; listenerId: string; isClient: boolean } | null = null;
 
     if (edge.targetHandle?.startsWith("endpoint-in-")) {
       targetEpId = edge.targetHandle.replace("endpoint-in-", "");
@@ -85,9 +90,28 @@ export function cleanTransformerEdge(
       targetEpId = edge.sourceHandle.replace("endpoint-in-", "");
     } else if (edge.sourceHandle?.startsWith("consumedEvents-in-")) {
       targetEvId = edge.sourceHandle.replace("consumedEvents-in-", "");
+    } else {
+      const wsNode =
+        tgtNode?.type === "websocket"
+          ? tgtNode
+          : srcNode?.type === "websocket"
+            ? srcNode
+            : null;
+      if (wsNode) {
+        const wsHandle =
+          tgtNode?.type === "websocket" ? edge.targetHandle : edge.sourceHandle;
+        const parsed = extractWebSocketListenerTarget(wsHandle);
+        if (parsed.listenerId) {
+          targetWsListener = {
+            wsNodeId: wsNode.id,
+            listenerId: parsed.listenerId,
+            isClient: parsed.isClient,
+          };
+        }
+      }
     }
 
-    if (targetEpId || targetEvId) {
+    if (targetEpId || targetEvId || targetWsListener) {
       const currentLiveTNode =
         ctx.nextNodes.find((n) => n.id === transformerNode.id) ||
         transformerNode;
@@ -217,6 +241,16 @@ export function cleanTransformerEdge(
           }
           return ev;
         });
+      }
+
+      if (targetWsListener) {
+        pruneWebSocketListenerPipelineSteps(
+          targetWsListener.wsNodeId,
+          targetWsListener.listenerId,
+          targetWsListener.isClient,
+          ctx,
+          matchesTransformer,
+        );
       }
     }
   }

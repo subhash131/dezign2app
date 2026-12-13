@@ -72,6 +72,7 @@ export interface StepRowProps {
   serviceNodeId?: string;
   canvasTargetNodeId?: string;
   canvasTargetHandle?: string;
+  canvasSourceHandle?: string;
   depth?: number;
   extraSources?: AvailableSource[];
   onChange: (updated: PipelineStepDraft) => void;
@@ -96,6 +97,7 @@ const StepRowComponent = ({
   serviceNodeId,
   canvasTargetNodeId,
   canvasTargetHandle,
+  canvasSourceHandle,
   depth = 0,
   extraSources = [],
   onChange,
@@ -496,7 +498,8 @@ const StepRowComponent = ({
                       serviceNodeId={serviceNodeId}
                       canvasTargetNodeId={canvasTargetNodeId}
                       canvasTargetHandle={canvasTargetHandle}
-                      endpointId={endpoint?.id || consumedEvent?.id || webSocketListener?.id}
+                      endpointId={endpoint?.id}
+                      consumedEventId={consumedEvent?.id || webSocketListener?.id}
                       expectedArgs={expectedArgs}
                       onChange={onChange}
                       onAutoMapArguments={handleAutoMapArguments}
@@ -667,8 +670,11 @@ const StepRowComponent = ({
                       allNodes={allNodes}
                       allEdges={allEdges}
                       serviceNodeId={serviceNodeId}
+                      canvasTargetNodeId={canvasTargetNodeId}
+                      canvasSourceHandle={canvasSourceHandle}
                       endpoint={endpoint}
                       consumedEvent={consumedEvent}
+                      webSocketListener={webSocketListener}
                       expectedArgs={expectedArgs}
                       availableSources={availableSources}
                       onChange={onChange}
@@ -686,6 +692,8 @@ const StepRowComponent = ({
                       allNodes={allNodes}
                       allSteps={allSteps || endpoint?.pipelineSteps}
                       serviceNodeId={serviceNodeId}
+                      canvasTargetNodeId={canvasTargetNodeId}
+                      canvasSourceHandle={canvasSourceHandle}
                       endpoint={endpoint}
                       consumedEvent={consumedEvent}
                       webSocketListener={webSocketListener}
@@ -704,8 +712,12 @@ const StepRowComponent = ({
                       allEdges={allEdges}
                       availableSources={availableSources}
                       serviceNodeId={serviceNodeId}
+                      canvasTargetNodeId={canvasTargetNodeId}
+                      canvasSourceHandle={canvasSourceHandle}
                       onChange={onChange}
                       endpoint={endpoint}
+                      consumedEvent={consumedEvent}
+                      webSocketListener={webSocketListener}
                       onEndpointChange={onEndpointChange}
                     />
                   );
@@ -838,8 +850,12 @@ export const StepRow = React.memo(StepRowComponent, (prev, next) => {
   if (prev.isLast !== next.isLast) return false;
   if (prev.depth !== next.depth) return false;
   if (prev.serviceNodeId !== next.serviceNodeId) return false;
+  if (prev.canvasTargetNodeId !== next.canvasTargetNodeId) return false;
+  if (prev.canvasTargetHandle !== next.canvasTargetHandle) return false;
+  if (prev.canvasSourceHandle !== next.canvasSourceHandle) return false;
   if (prev.endpoint !== next.endpoint) return false;
   if (prev.consumedEvent !== next.consumedEvent) return false;
+  if (prev.webSocketListener !== next.webSocketListener) return false;
   if (prev.allNodes !== next.allNodes) return false;
   if (prev.allEdges !== next.allEdges) return false;
   if (prev.extraSources !== next.extraSources) return false;

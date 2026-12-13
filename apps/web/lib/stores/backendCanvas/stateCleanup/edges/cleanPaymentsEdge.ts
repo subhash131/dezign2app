@@ -8,7 +8,9 @@ import { BackendEdge, PipelineStep } from "@workspace/canvas/types";
 import { EdgeCleanupContext } from "../types";
 import {
   extractInvokerTarget,
+  extractWebSocketListenerTarget,
   pruneInvokerPipelineSteps,
+  pruneWebSocketListenerPipelineSteps,
 } from "./invokerStepCleanup";
 
 function extractPaymentsHandleScope(
@@ -53,7 +55,8 @@ export function cleanPaymentsEdge(
   const isServiceInvoker =
     invokerNode.type === "service" ||
     invokerNode.type === "serverless" ||
-    invokerNode.type === "worker";
+    invokerNode.type === "worker" ||
+    invokerNode.type === "websocket";
   if (!isServiceInvoker) return;
 
   const paymentsHandle = isSourcePayments ? edge.sourceHandle : edge.targetHandle;
@@ -71,12 +74,15 @@ export function cleanPaymentsEdge(
     edge.data,
   );
 
-  const { epId, evId } = extractInvokerTarget(
-    invokerNode.id,
-    invokerHandle,
-    ctx,
-  );
-  if (!epId && !evId) return;
+  const wsTarget =
+    invokerNode.type === "websocket"
+      ? extractWebSocketListenerTarget(invokerHandle)
+      : { listenerId: null, isClient: false };
+  const { epId, evId } =
+    invokerNode.type === "websocket"
+      ? { epId: null, evId: null }
+      : extractInvokerTarget(invokerNode.id, invokerHandle, ctx);
+  if (!epId && !evId && !wsTarget.listenerId) return;
 
   const hasOtherEdge = ctx.nextEdges.some((e) => {
     if (!e) return false;
@@ -108,6 +114,9 @@ export function cleanPaymentsEdge(
     const otherInvokerHandle = otherIsSrcPayments
       ? e.targetHandle
       : e.sourceHandle;
+    if (wsTarget.listenerId) {
+      return otherInvokerHandle === invokerHandle;
+    }
     const target = extractInvokerTarget(invokerNode.id, otherInvokerHandle, ctx);
     if (epId) return target.epId === epId;
     if (evId) return target.evId === evId;
@@ -130,6 +139,17 @@ export function cleanPaymentsEdge(
     }
     return !step.paymentsProductId && !step.paymentsDiscountId;
   };
+
+  if (wsTarget.listenerId) {
+    pruneWebSocketListenerPipelineSteps(
+      invokerNode.id,
+      wsTarget.listenerId,
+      wsTarget.isClient,
+      ctx,
+      shouldRemoveStep,
+    );
+    return;
+  }
 
   pruneInvokerPipelineSteps(epId, evId, ctx, shouldRemoveStep);
 }

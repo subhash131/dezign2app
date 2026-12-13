@@ -1,4 +1,4 @@
-import { PipelineStep } from "@workspace/canvas/types";
+import { PipelineStep, WebSocketListenerItem } from "@workspace/canvas/types";
 import { EdgeCleanupContext } from "../types";
 
 export function extractInvokerTarget(
@@ -178,4 +178,74 @@ export function pruneInvokerPipelineSteps(
       return updatedEv;
     });
   }
+}
+
+export function extractWebSocketListenerTarget(
+  wsHandle: string | null | undefined,
+): { listenerId: string | null; isClient: boolean } {
+  if (!wsHandle) return { listenerId: null, isClient: false };
+  const serverMatch = wsHandle.match(/^ws-listen-(?:in|out)-(.+)$/);
+  if (serverMatch?.[1]) {
+    return { listenerId: serverMatch[1], isClient: false };
+  }
+  const clientMatch = wsHandle.match(/^ws-client-listen-(?:in|out)-(.+)$/);
+  if (clientMatch?.[1]) {
+    return { listenerId: clientMatch[1], isClient: true };
+  }
+  return { listenerId: null, isClient: false };
+}
+
+/**
+ * Recursively removes matching pipeline steps from a WebSocketNode server or client
+ * listener and queues the corresponding node upsert in `ctx`.
+ */
+export function pruneWebSocketListenerPipelineSteps(
+  wsNodeId: string,
+  listenerId: string,
+  isClient: boolean,
+  ctx: EdgeCleanupContext,
+  shouldRemoveStep: (step: PipelineStep) => boolean,
+): void {
+  const listKey = isClient ? "clientListeners" : "listeners";
+  ctx.nextNodes = ctx.nextNodes.map((n) => {
+    if (n.id !== wsNodeId || n.type !== "websocket") return n;
+    const list: WebSocketListenerItem[] = Array.isArray(n.data?.[listKey])
+      ? n.data[listKey]
+      : [];
+    let listChanged = false;
+    const nextList = list.map((listener) => {
+      if (
+        listener.id !== listenerId ||
+        !listener.pipelineSteps ||
+        listener.pipelineSteps.length === 0
+      ) {
+        return listener;
+      }
+      const { steps: updatedSteps, changed } = filterStepsRecursive(
+        listener.pipelineSteps,
+        shouldRemoveStep,
+      );
+      if (!changed) return listener;
+      listChanged = true;
+      return { ...listener, pipelineSteps: updatedSteps };
+    });
+    if (!listChanged) return n;
+    ctx.nodesChanged = true;
+    const updatedNode = {
+      ...n,
+      data: {
+        ...n.data,
+        [listKey]: nextList,
+      },
+    };
+    const existingIdx = ctx.pendingNodeUpserts.findIndex(
+      (p) => p.id === updatedNode.id,
+    );
+    if (existingIdx !== -1) {
+      ctx.pendingNodeUpserts[existingIdx] = updatedNode;
+    } else {
+      ctx.pendingNodeUpserts.push(updatedNode);
+    }
+    return updatedNode;
+  });
 }

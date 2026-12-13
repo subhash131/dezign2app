@@ -38,7 +38,12 @@ import {
 } from "@workspace/ui/components/select";
 import { generateId } from "../backend-nodes/graph-nodes/common";
 import { LocalInput } from "../backend-nodes/graph-nodes/common/LocalInput";
+import {
+  syncHostServiceWsEdges,
+  syncServiceWsListenerEdge,
+} from "../backend-nodes/graph-nodes/nodes/compute/serviceWebSocketUtils";
 import { SocketIoServerSection } from "./pipeline-step-editor/push-to-client/websocket/SocketIoServerSection";
+import { cleanupWebSocketListenerCanvasEffects } from "./pipeline-step-editor/pipelineStepCanvasCleanup";
 import { SocketIoClientSection } from "./pipeline-step-editor/push-to-client/websocket/SocketIoClientSection";
 
 export interface WebSocketNodeConfigProps {
@@ -210,6 +215,15 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
     };
     updateData({ listeners: [...listeners, item] });
     setNewListenerName("");
+    if (attachMode !== "standalone" && data.hostServiceNodeId) {
+      syncServiceWsListenerEdge({
+        serviceNodeId: data.hostServiceNodeId,
+        serviceListenerId: `wsl-${nodeId}-${item.id}`,
+        websocketNodeId: nodeId,
+        websocketListenerId: item.id,
+        isClientListener: false,
+      });
+    }
   };
 
   const handleAddClientListener = () => {
@@ -584,9 +598,16 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
               <Label className="text-xs">Deployment Mode</Label>
               <Select
                 value={attachMode}
-                onValueChange={(val: "attach" | "standalone") =>
-                  updateData({ attachMode: val })
-                }
+                onValueChange={(val: "attach" | "standalone") => {
+                  updateData({ attachMode: val });
+                  syncHostServiceWsEdges({
+                    websocketNodeId: nodeId,
+                    previousHostServiceNodeId: data.hostServiceNodeId,
+                    nextHostServiceNodeId: data.hostServiceNodeId,
+                    attachMode: val,
+                    listeners,
+                  });
+                }}
               >
                 <SelectTrigger className="text-xs">
                   <SelectValue />
@@ -609,11 +630,19 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
               <Select
                 value={data.hostServiceNodeId || "__none__"}
                 onValueChange={(val) => {
+                  const prevHostId = data.hostServiceNodeId;
                   const hostId = val === "__none__" ? undefined : val;
                   updateData({ hostServiceNodeId: hostId });
                   if (hostId) {
                     ensureWsPackageInService({ serviceNodeId: hostId, engine });
                   }
+                  syncHostServiceWsEdges({
+                    websocketNodeId: nodeId,
+                    previousHostServiceNodeId: prevHostId,
+                    nextHostServiceNodeId: hostId,
+                    attachMode,
+                    listeners,
+                  });
                 }}
               >
                 <SelectTrigger className="text-xs">
@@ -765,8 +794,20 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
               items: listeners,
               kind: "consumer",
               sectionId: "listener",
-              onDelete: (id) =>
-                updateData({ listeners: listeners.filter((x) => x.id !== id) }),
+              onDelete: (listenerId) => {
+                const targetListener = listeners.find((x) => x.id === listenerId);
+                updateData({
+                  listeners: listeners.filter((x) => x.id !== listenerId),
+                });
+                if (targetListener) {
+                  cleanupWebSocketListenerCanvasEffects({
+                    wsNodeId: nodeId,
+                    listener: targetListener,
+                    isClientListener: false,
+                    hostServiceNodeId: data.hostServiceNodeId,
+                  });
+                }
+              },
               badgeClass: "bg-violet-500/15 text-violet-400",
             })}
           </div>
@@ -807,10 +848,20 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
               items: clientListeners,
               kind: "consumer",
               sectionId: "clientListener",
-              onDelete: (id) =>
+              onDelete: (id) => {
+                const targetListener = clientListeners.find((x) => x.id === id);
                 updateData({
                   clientListeners: clientListeners.filter((x) => x.id !== id),
-                }),
+                });
+                if (targetListener) {
+                  cleanupWebSocketListenerCanvasEffects({
+                    wsNodeId: nodeId,
+                    listener: targetListener,
+                    isClientListener: true,
+                    hostServiceNodeId: data.hostServiceNodeId,
+                  });
+                }
+              },
               containerClass: "space-y-2 p-3 rounded-xl border border-teal-500/30 bg-teal-500/5",
               titleClass: "text-teal-600 dark:text-teal-400",
               badgeClass: "bg-teal-500/15 text-teal-400",
@@ -1007,10 +1058,20 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
             items: clientListeners,
             kind: "consumer",
             sectionId: "clientListener",
-            onDelete: (id) =>
+            onDelete: (id) => {
+              const targetListener = clientListeners.find((x) => x.id === id);
               updateData({
                 clientListeners: clientListeners.filter((x) => x.id !== id),
-              }),
+              });
+              if (targetListener) {
+                cleanupWebSocketListenerCanvasEffects({
+                  wsNodeId: nodeId,
+                  listener: targetListener,
+                  isClientListener: true,
+                  hostServiceNodeId: data.hostServiceNodeId,
+                });
+              }
+            },
             containerClass: "space-y-2 p-3 rounded-xl border border-teal-500/30 bg-teal-500/5",
             titleClass: "text-teal-600 dark:text-teal-400",
             badgeClass: "bg-teal-500/15 text-teal-400",

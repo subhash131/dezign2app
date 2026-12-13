@@ -2,6 +2,10 @@ import { PipelineStep, Parameter } from "@workspace/canvas/types";
 import { getDefaultNodeEnvVars } from "@workspace/canvas";
 import { toVarName } from "@/lib/compiler/utils";
 import { ConnectionContext } from "../types";
+import {
+  appendStepToWebSocketListener,
+  resolveWebSocketListenerTarget,
+} from "./invokerTargetUtils";
 
 /**
  * Handles connections between ServiceNode (endpoint or consumer event) and LangGraphNode:
@@ -17,10 +21,10 @@ export function handleLangGraphConnect({
   sourceNode,
   targetNode,
 }: ConnectionContext): boolean {
-  const isSourceService = sourceNode.type === "service";
+  const isSourceService = sourceNode.type === "service" || sourceNode.type === "websocket";
   const isTargetLangGraph = targetNode.type === "langgraph";
   const isSourceLangGraph = sourceNode.type === "langgraph";
-  const isTargetService = targetNode.type === "service";
+  const isTargetService = targetNode.type === "service" || targetNode.type === "websocket";
 
   if (
     !(
@@ -37,11 +41,17 @@ export function handleLangGraphConnect({
     ? connection.sourceHandle
     : connection.targetHandle;
 
-  // 1. Resolve endpoint or consumer event from serviceHandle
+  // 1. Resolve endpoint or consumer event from serviceHandle (or WebSocketNode listener)
   let endpointId: string | null = null;
   let consumedEventId: string | null = null;
+  const wsTarget =
+    serviceNode.type === "websocket"
+      ? resolveWebSocketListenerTarget(serviceNode, serviceHandle)
+      : null;
 
-  if (serviceHandle?.startsWith("endpoint-out-")) {
+  if (serviceNode.type === "websocket") {
+    if (!wsTarget) return false;
+  } else if (serviceHandle?.startsWith("endpoint-out-")) {
     endpointId = serviceHandle.replace("endpoint-out-", "");
   } else if (serviceHandle?.startsWith("endpoint-in-")) {
     endpointId = serviceHandle.replace("endpoint-in-", "");
@@ -67,7 +77,7 @@ export function handleLangGraphConnect({
   }
 
   // Fallback: if no specific handle was matched, target the first endpoint of the service
-  if (!endpointId && !consumedEventId) {
+  if (serviceNode.type !== "websocket" && !endpointId && !consumedEventId) {
     const firstEp = get().endpoints.find((e) => e.nodeId === serviceNode.id);
     if (firstEp) {
       endpointId = firstEp.id;
@@ -352,6 +362,65 @@ export function handleLangGraphConnect({
       get().updateEvent(consumedEventId, {
         pipelineSteps: [...existingSteps, newLangGraphStep],
       });
+    }
+  }
+
+  // 3b. Add step to WebSocketNode listener
+  if (wsTarget) {
+    const existingSteps = wsTarget.listener.pipelineSteps || [];
+    const hasMatchingStep = existingSteps.some(
+      (s) =>
+        s.type === "langgraph_invoke" &&
+        s.langGraphTargetNodeId === langGraphNode.id,
+    );
+
+    if (!hasMatchingStep) {
+      const defaultStateMapping: Record<string, string> = {};
+      if (stateChannels.length > 0) {
+        stateChannels.forEach((ch: { key: string }) => {
+          if (ch.key === "thread_id" || ch.key === "threadId") return;
+          if (ch.key === "messages") {
+            defaultStateMapping[ch.key] = "event.message";
+          } else {
+            defaultStateMapping[ch.key] = `event.${ch.key}`;
+          }
+        });
+      } else {
+        defaultStateMapping["messages"] = "event.message";
+      }
+
+      const stepNum = existingSteps.length + 1;
+      const outputVar = `${toVarName(agentLabel)}Result${stepNum > 1 ? stepNum : ""}`;
+
+      const memoryConfig = langGraphNode.data?.memoryConfig;
+      const hasMemory = Boolean(
+        memoryConfig &&
+        memoryConfig.enabled !== false &&
+        memoryConfig.checkpointer,
+      );
+
+      const newLangGraphStep: PipelineStep = {
+        id: `step-langgraph-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: agentLabel,
+        type: "langgraph_invoke",
+        enabled: true,
+        outputVariable: outputVar,
+        langGraphTargetNodeId: langGraphNode.id,
+        langGraphStreamingEnabled: false,
+        langGraphStreamingProtocol: "sse",
+        langGraphOutputMode: "full_state",
+        langGraphStateMapping: defaultStateMapping,
+        ...(hasMemory ? { langGraphThreadIdSource: "event.thread_id" } : {}),
+        inputBindings: [],
+      };
+
+      appendStepToWebSocketListener(
+        serviceNode,
+        wsTarget.listenerId,
+        wsTarget.isClient,
+        newLangGraphStep,
+        get().updateNode,
+      );
     }
   }
 

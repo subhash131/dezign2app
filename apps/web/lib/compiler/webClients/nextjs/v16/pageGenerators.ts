@@ -28,6 +28,13 @@ export interface PageUnmountHandlerCall {
   needsSearchParams?: boolean;
 }
 
+export interface ExtraPageCodeOptions {
+  importStatements?: string[];
+  needsRouter?: boolean;
+  needsParams?: boolean;
+  needsSearchParams?: boolean;
+}
+
 export function generatePageCode(
   pageMeta: PageInfo,
   pageLoadFetchStatements: string,
@@ -53,6 +60,8 @@ export function generatePageCode(
   ssrStorePopulation: string = "",
   /** Optional headless unmount handler invocations wired into page unmount cleanup */
   unmountHandlers: PageUnmountHandlerCall[] = [],
+  /** Optional extra imports & hook flags needed by pageLoad / lifecycle action steps */
+  extraOptions?: ExtraPageCodeOptions,
 ): string {
   const isAuth = isAuthPage(pageMeta, authNodeData);
   const hasCanvasMappedAuthUi = sectionsMeta.some(
@@ -261,9 +270,12 @@ export function generatePageCode(
     ),
   );
 
-  const unmountNeedsRouter = resolvedUnmountHandlers.some((h) => h.needsRouter);
-  const unmountNeedsParams = resolvedUnmountHandlers.some((h) => h.needsParams);
-  const unmountNeedsSearchParams = resolvedUnmountHandlers.some((h) => h.needsSearchParams);
+  const unmountNeedsRouter =
+    resolvedUnmountHandlers.some((h) => h.needsRouter) || Boolean(extraOptions?.needsRouter);
+  const unmountNeedsParams =
+    resolvedUnmountHandlers.some((h) => h.needsParams) || Boolean(extraOptions?.needsParams);
+  const unmountNeedsSearchParams =
+    resolvedUnmountHandlers.some((h) => h.needsSearchParams) || Boolean(extraOptions?.needsSearchParams);
   const needsRouteParamHooks =
     hasDynamicRoute || unmountNeedsParams || unmountNeedsSearchParams;
 
@@ -315,14 +327,18 @@ export function generatePageCode(
     uiImports.push(`import { io as ioClient, type Socket } from "socket.io-client";`);
   }
 
+  const extraActionImports = Array.from(
+    new Set((extraOptions?.importStatements || []).filter(Boolean)),
+  ).join("\n");
+
   if (pageMeta.slug === "not-found") {
     const notFoundUiImports = uiImports.length > 0 ? `${uiImports.join("\n")}\n` : "";
     return `"use client";
 
 ${reactImport}
 import Link from "next/link";
-${notFoundUiImports}${storeImports ? `${storeImports}\n` : ""}${allImports ? `${allImports}\n` : ""}export default function ${pageMeta.componentName}() {
-${triggerLogsStateJsx}${triggerHandlerJsx}  return (
+${dynamicNavigationImport}${notFoundUiImports}${storeImports ? `${storeImports}\n` : ""}${extraActionImports ? `${extraActionImports}\n` : ""}${allImports ? `${allImports}\n` : ""}export default function ${pageMeta.componentName}() {
+${routeParamsHookJsx}${pageLoadStateJsx}${triggerLogsStateJsx}${pageLoadEffectJsx}${lifecycleEffectsJsx ? `${lifecycleEffectsJsx}\n` : ""}${triggerHandlerJsx}  return (
     <main className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center p-6 md:p-10 font-sans text-center">
       <div className="max-w-md mx-auto space-y-6">
         <div className="space-y-2">
@@ -363,7 +379,7 @@ ${hasLogsSection ? `${triggerLogsSectionJsx}` : ""}      </div>
       return `"use client";
 
 ${reactImport}
-${dynamicNavigationImport}${uiImports.join("\n")}${uiImports.length > 0 ? "\n" : ""}${storeImports ? `${storeImports}\n` : ""}${unmountHandlerImports ? `${unmountHandlerImports}\n` : ""}${allImports ? `${allImports}\n` : ""}${jsonValueTypeDecl}${namedTypeDecl}${compPropsDecl}${compSignature} {
+${dynamicNavigationImport}${uiImports.join("\n")}${uiImports.length > 0 ? "\n" : ""}${storeImports ? `${storeImports}\n` : ""}${extraActionImports ? `${extraActionImports}\n` : ""}${unmountHandlerImports ? `${unmountHandlerImports}\n` : ""}${allImports ? `${allImports}\n` : ""}${jsonValueTypeDecl}${namedTypeDecl}${compPropsDecl}${compSignature} {
 ${routeParamsHookJsx}${pageLoadStateJsx}${mediaStateJsx}${triggerLogsStateJsx}${pageLoadEffectJsx}${lifecycleEffectsJsx ? `${lifecycleEffectsJsx}\n` : ""}${sseEffectsJsx}${wsEffectsJsx}${webrtcEffectsJsx}${triggerHandlerJsx}  return (
     <div className="h-screen w-full bg-background text-foreground flex overflow-hidden">
 ${sidebarJsx}
@@ -378,7 +394,7 @@ ${pageLoadSectionJsx}${mediaSectionJsx}${contentSectionsJsx ? `        {/* Page 
     return `"use client";
 
 ${reactImport}
-${dynamicNavigationImport}${uiImports.join("\n")}${uiImports.length > 0 ? "\n" : ""}${storeImports ? `${storeImports}\n` : ""}${unmountHandlerImports ? `${unmountHandlerImports}\n` : ""}${allImports ? `${allImports}\n` : ""}${jsonValueTypeDecl}${namedTypeDecl}${compPropsDecl}${compSignature} {
+${dynamicNavigationImport}${uiImports.join("\n")}${uiImports.length > 0 ? "\n" : ""}${storeImports ? `${storeImports}\n` : ""}${extraActionImports ? `${extraActionImports}\n` : ""}${unmountHandlerImports ? `${unmountHandlerImports}\n` : ""}${allImports ? `${allImports}\n` : ""}${jsonValueTypeDecl}${namedTypeDecl}${compPropsDecl}${compSignature} {
 ${routeParamsHookJsx}${pageLoadStateJsx}${mediaStateJsx}${triggerLogsStateJsx}${pageLoadEffectJsx}${lifecycleEffectsJsx ? `${lifecycleEffectsJsx}\n` : ""}${sseEffectsJsx}${wsEffectsJsx}${webrtcEffectsJsx}${triggerHandlerJsx}  return (
     <main className="h-screen w-full bg-background text-foreground flex flex-col overflow-hidden font-sans relative">
 ${pageLoadSectionJsx}${mediaSectionJsx}${sectionsJsx ? `      {/* Page Sections */}\n      <Suspense fallback={null}>\n${sectionsJsx}\n      </Suspense>\n` : ""}${triggerLogsSectionJsx}    </main>
@@ -397,7 +413,7 @@ ${pageLoadSectionJsx}${mediaSectionJsx}${sectionsJsx ? `      {/* Page Sections 
     return `"use client";
 
 ${reactImport}
-${dynamicNavigationImport}${uiImports.join("\n")}${uiImports.length > 0 ? "\n" : ""}${storeImports ? `${storeImports}\n` : ""}${unmountHandlerImports ? `${unmountHandlerImports}\n` : ""}${allImports ? `${allImports}\n` : ""}${jsonValueTypeDecl}${namedTypeDecl}${compPropsDecl}${compSignature} {
+${dynamicNavigationImport}${uiImports.join("\n")}${uiImports.length > 0 ? "\n" : ""}${storeImports ? `${storeImports}\n` : ""}${extraActionImports ? `${extraActionImports}\n` : ""}${unmountHandlerImports ? `${unmountHandlerImports}\n` : ""}${allImports ? `${allImports}\n` : ""}${jsonValueTypeDecl}${namedTypeDecl}${compPropsDecl}${compSignature} {
 ${routeParamsHookJsx}${pageLoadStateJsx}${mediaStateJsx}${triggerLogsStateJsx}${pageLoadEffectJsx}${lifecycleEffectsJsx ? `${lifecycleEffectsJsx}\n` : ""}${sseEffectsJsx}${wsEffectsJsx}${webrtcEffectsJsx}${triggerHandlerJsx}  return (
     <div className="min-h-screen bg-background text-foreground flex w-full">
 ${sidebarJsx}
@@ -420,7 +436,7 @@ ${pageLoadSectionJsx}${mediaSectionJsx}${contentSectionsJsx ? `          {/* Pag
   return `"use client";
 
 ${reactImport}
-${dynamicNavigationImport}${uiImports.join("\n")}${uiImports.length > 0 ? "\n" : ""}${storeImports ? `${storeImports}\n` : ""}${unmountHandlerImports ? `${unmountHandlerImports}\n` : ""}${allImports ? `${allImports}\n` : ""}${jsonValueTypeDecl}${namedTypeDecl}${compPropsDecl}${compSignature} {
+${dynamicNavigationImport}${uiImports.join("\n")}${uiImports.length > 0 ? "\n" : ""}${storeImports ? `${storeImports}\n` : ""}${extraActionImports ? `${extraActionImports}\n` : ""}${unmountHandlerImports ? `${unmountHandlerImports}\n` : ""}${allImports ? `${allImports}\n` : ""}${jsonValueTypeDecl}${namedTypeDecl}${compPropsDecl}${compSignature} {
 ${routeParamsHookJsx}${pageLoadStateJsx}${mediaStateJsx}${triggerLogsStateJsx}${pageLoadEffectJsx}${lifecycleEffectsJsx ? `${lifecycleEffectsJsx}\n` : ""}${sseEffectsJsx}${wsEffectsJsx}${webrtcEffectsJsx}${triggerHandlerJsx}  return (
     <main className="${containerClass}">
       <div className="${innerClass}">

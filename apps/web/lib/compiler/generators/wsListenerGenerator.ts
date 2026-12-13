@@ -78,6 +78,98 @@ function resolveListenerSourceInfo(
   };
 }
 
+const MANAGER_BUILT_IN_EVENTS = new Set([
+  "open",
+  "error",
+  "close",
+  "ping",
+  "packet",
+  "reconnect",
+  "reconnect_attempt",
+  "reconnect_error",
+  "reconnect_failed",
+]);
+
+const SOCKET_BUILT_IN_EVENTS = new Set([
+  "connect",
+  "disconnect",
+  "connect_error",
+]);
+
+const WS_BUILT_IN_CLIENT_EVENTS = new Set([
+  "open",
+  "close",
+  "error",
+  "ping",
+  "pong",
+  "upgrade",
+  "unexpected-response",
+]);
+
+const REMOVAL_ONLY_MODES = new Set([
+  "off",
+  "offAny",
+  "removeAllListeners",
+  "ioOff",
+  "ioRemoveAllListeners",
+]);
+
+function renderSocketIoListenerRegistration(
+  clientVar: string,
+  item: ServiceWebSocketListener,
+  handlerName: string,
+): string {
+  const mode = item.listenerMode || "on";
+  const ev = (item.name || "").trim();
+
+  if (mode === "ioOn" || mode === "ioOnce") {
+    const ioMethod = mode === "ioOnce" ? "once" : "on";
+    const targetEv = ev || "error";
+    return `  ${clientVar}.io.${ioMethod}(${JSON.stringify(targetEv)}, (payload?: unknown) => {
+    ${handlerName}(payload).catch((err) => logger.error(${JSON.stringify(`Error handling io "${targetEv}":`)}, err));
+  });`;
+  }
+  if (mode === "ioOff") {
+    return `  ${clientVar}.io.off(${JSON.stringify(ev || "error")});`;
+  }
+  if (mode === "ioRemoveAllListeners") {
+    return ev
+      ? `  ${clientVar}.io.removeAllListeners(${JSON.stringify(ev)});`
+      : `  ${clientVar}.io.removeAllListeners();`;
+  }
+  if (MANAGER_BUILT_IN_EVENTS.has(mode)) {
+    return `  ${clientVar}.io.on(${JSON.stringify(mode)}, (payload?: unknown) => {
+    ${handlerName}(payload).catch((err) => logger.error(${JSON.stringify(`Error handling io "${mode}":`)}, err));
+  });`;
+  }
+  if (mode === "onAny" || mode === "prependAny") {
+    return `  ${clientVar}.${mode}((event: string, ...args: unknown[]) => {
+    ${handlerName}({ event, args }).catch((err) => logger.error(${JSON.stringify(`Error handling "${mode}":`)}, err));
+  });`;
+  }
+  if (mode === "offAny") {
+    return `  ${clientVar}.offAny();`;
+  }
+  if (mode === "removeAllListeners") {
+    return ev
+      ? `  ${clientVar}.removeAllListeners(${JSON.stringify(ev)});`
+      : `  ${clientVar}.removeAllListeners();`;
+  }
+  if (mode === "off") {
+    return `  ${clientVar}.off(${JSON.stringify(ev || "message")});`;
+  }
+  if (SOCKET_BUILT_IN_EVENTS.has(mode)) {
+    return `  ${clientVar}.on(${JSON.stringify(mode)}, (payload?: unknown) => {
+    ${handlerName}(payload).catch((err) => logger.error(${JSON.stringify(`Error handling "${mode}":`)}, err));
+  });`;
+  }
+
+  const socketMethod = mode === "once" ? "once" : "on";
+  return `  ${clientVar}.${socketMethod}(${JSON.stringify(ev)}, (payload: unknown) => {
+    ${handlerName}(payload).catch((err) => logger.error(${JSON.stringify(`Error handling "${ev}":`)}, err));
+  });`;
+}
+
 /**
  * Generates `src/lib/wsListeners.ts` when a ServiceNode declares incoming `webSocketListeners`.
  * Groups listeners per upstream server + namespace so only ONE outbound WebSocket / Socket.IO
@@ -158,9 +250,12 @@ export function generateWsListenersFile(
     const clientVar = `wsClient${idx}`;
 
     for (const item of items) {
-      const handlerName = toCamel(`on_${item.name || "event"}_${item.id.slice(-4)}`);
+      if (item.listenerMode && REMOVAL_ONLY_MODES.has(item.listenerMode)) {
+        continue;
+      }
+      const handlerName = toCamel(`on_${item.name || item.listenerMode || "event"}_${item.id.slice(-4)}`);
       handlerBlocks.push(`async function ${handlerName}(payload: unknown): Promise<void> {
-  logger.info(${JSON.stringify(`Received WebSocket event "${item.name}"`)}, payload);
+  logger.info(${JSON.stringify(`Received WebSocket event "${item.name || item.listenerMode || "event"}"`)}, payload);
   ${item.description ? `// ${item.description.replace(/\r?\n/g, " ")}` : "// Handle incoming event payload"}
 }`);
     }
@@ -185,15 +280,31 @@ ${clientInitLine}
   });
 ${items
   .map((item) => {
-    const ev = item.name;
-    const handlerName = toCamel(`on_${ev || "event"}_${item.id.slice(-4)}`);
-    return `  ${clientVar}.on(${JSON.stringify(ev)}, (payload: unknown) => {
-    ${handlerName}(payload).catch((err) => logger.error(${JSON.stringify(`Error handling "${ev}":`)}, err));
-  });`;
+    const handlerName = toCamel(`on_${item.name || item.listenerMode || "event"}_${item.id.slice(-4)}`);
+    return renderSocketIoListenerRegistration(clientVar, item, handlerName);
   })
   .join("\n")}`);
     } else {
-      const switchCases = items
+      const wsBuiltInListeners = items.filter(
+        (item) => item.listenerMode && WS_BUILT_IN_CLIENT_EVENTS.has(item.listenerMode),
+      );
+      const wsRawMessageListeners = items.filter(
+        (item) => item.listenerMode === "message",
+      );
+      const wsRemovalListeners = items.filter(
+        (item) =>
+          item.listenerMode === "off" ||
+          item.listenerMode === "removeAllListeners",
+      );
+      const wsJsonEventListeners = items.filter(
+        (item) =>
+          !item.listenerMode ||
+          (!WS_BUILT_IN_CLIENT_EVENTS.has(item.listenerMode) &&
+            item.listenerMode !== "message" &&
+            !REMOVAL_ONLY_MODES.has(item.listenerMode)),
+      );
+
+      const switchCases = wsJsonEventListeners
         .map((item) => {
           const ev = item.name;
           const handlerName = toCamel(`on_${ev || "event"}_${item.id.slice(-4)}`);
@@ -203,15 +314,45 @@ ${items
         })
         .join("\n");
 
-      connectBlocks.push(`  // Upstream WebSocket client (${meta.envVarName})
-  const url${idx} = process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)};
+      const rawMessageCalls = wsRawMessageListeners
+        .map((item) => {
+          const handlerName = toCamel(`on_${item.name || item.listenerMode || "message"}_${item.id.slice(-4)}`);
+          return `    ${handlerName}(raw).catch((err) => logger.error('Error handling "message":', err));`;
+        })
+        .join("\n");
+
+      const builtInRegistrations = wsBuiltInListeners
+        .map((item) => {
+          const mode = item.listenerMode!;
+          const handlerName = toCamel(`on_${item.name || mode}_${item.id.slice(-4)}`);
+          return `  ${clientVar}.on(${JSON.stringify(mode)}, (...args: unknown[]) => {
+    ${handlerName}(args.length <= 1 ? args[0] : args).catch((err) => logger.error(${JSON.stringify(`Error handling "${mode}":`)}, err));
+  });`;
+        })
+        .join("\n");
+
+      const removalRegistrations = wsRemovalListeners
+        .map((item) => {
+          const ev = (item.name || "").trim();
+          if (item.listenerMode === "off") {
+            return `  ${clientVar}.off(${JSON.stringify(ev || "message")}, () => {});`;
+          }
+          return ev
+            ? `  ${clientVar}.removeAllListeners(${JSON.stringify(ev)});`
+            : `  ${clientVar}.removeAllListeners();`;
+        })
+        .join("\n");
+
+      const clientInitLine = pkgAlias
+        ? `  const url${idx} = process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)};
+  const ${clientVar} = get${pkgAlias}Client(url${idx});`
+        : `  const url${idx} = process.env.${meta.envVarName} || ${JSON.stringify(meta.defaultUrl)};
   const ${clientVar} = new WebSocket(url${idx});
-  activeRawWsClients.push(${clientVar});
-  ${clientVar}.on("open", () => {
-    logger.info(\`Connected outbound WebSocket listener to \${url${idx}}\`);
-  });
-  ${clientVar}.on("message", (raw: WebSocket.RawData) => {
-    try {
+  activeRawWsClients.push(${clientVar});`;
+
+      const jsonDispatchBlock =
+        wsJsonEventListeners.length > 0 || wsRawMessageListeners.length === 0
+          ? `    try {
       const msg = JSON.parse(raw.toString()) as { event?: string; type?: string; data?: unknown };
       const eventName = msg.event || msg.type;
       switch (eventName) {
@@ -221,11 +362,20 @@ ${switchCases}
       }
     } catch (err) {
       logger.warn("Failed to parse inbound WebSocket message:", err);
-    }
+    }`
+          : "";
+
+      connectBlocks.push(`  // Upstream WebSocket client (${meta.envVarName})
+${clientInitLine}
+  ${clientVar}.on("open", () => {
+    logger.info(\`Connected outbound WebSocket listener to \${url${idx}}\`);
+  });
+  ${clientVar}.on("message", (${pkgAlias ? "raw" : "raw: WebSocket.RawData"}) => {
+${rawMessageCalls ? `${rawMessageCalls}\n` : ""}${jsonDispatchBlock}
   });
   ${clientVar}.on("error", (err: Error) => {
     logger.error(\`Outbound WebSocket error (\${url${idx}}):\`, err);
-  });`);
+  });${builtInRegistrations ? `\n${builtInRegistrations}` : ""}${removalRegistrations ? `\n${removalRegistrations}` : ""}`);
     }
   }
 

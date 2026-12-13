@@ -390,8 +390,17 @@ export function handleWebSocketNodeConnect({
         ? clientListeners[0]
         : listeners[0]);
     if (listenerItem) {
-      const entryId = `wsl-${wsNode.id}-${listenerItem.id}`;
-      const existingEntry = existingListeners.find((l) => l.id === entryId);
+      const explicitTargetId = otherHandle?.startsWith("rtc-in-")
+        ? otherHandle.slice("rtc-in-".length)
+        : undefined;
+      const explicitTargetEntry = explicitTargetId
+        ? existingListeners.find((l) => l.id === explicitTargetId)
+        : undefined;
+      const entryId = explicitTargetEntry
+        ? explicitTargetEntry.id
+        : `wsl-${wsNode.id}-${listenerItem.id}`;
+      const existingEntry =
+        explicitTargetEntry || existingListeners.find((l) => l.id === entryId);
       const hostService = wsNode.data?.hostServiceNodeId
         ? get().nodes.find((n) => n.id === wsNode.data?.hostServiceNodeId)
         : undefined;

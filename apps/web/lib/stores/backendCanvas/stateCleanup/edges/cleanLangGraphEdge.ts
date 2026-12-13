@@ -1,5 +1,9 @@
 import { BackendEdge } from "@/types/canvas";
 import { EdgeCleanupContext } from "../types";
+import {
+  extractWebSocketListenerTarget,
+  pruneWebSocketListenerPipelineSteps,
+} from "./invokerStepCleanup";
 
 /**
  * Handles edge cleanup between Service nodes and LangGraph nodes,
@@ -12,9 +16,11 @@ export function cleanLangGraphEdge(
   const lgSrcNode = ctx.currentState.nodes.find((n) => n.id === edge.source);
   const lgTgtNode = ctx.currentState.nodes.find((n) => n.id === edge.target);
   const isServiceToLangGraph =
-    lgSrcNode?.type === "service" && lgTgtNode?.type === "langgraph";
+    (lgSrcNode?.type === "service" || lgSrcNode?.type === "websocket") &&
+    lgTgtNode?.type === "langgraph";
   const isLangGraphToService =
-    lgSrcNode?.type === "langgraph" && lgTgtNode?.type === "service";
+    lgSrcNode?.type === "langgraph" &&
+    (lgTgtNode?.type === "service" || lgTgtNode?.type === "websocket");
 
   if (isServiceToLangGraph || isLangGraphToService) {
     const lgNode = isServiceToLangGraph ? lgTgtNode! : lgSrcNode!;
@@ -35,6 +41,11 @@ export function cleanLangGraphEdge(
         ? handle.replace("consumedEvents-in-", "")
         : null;
 
+    const { listenerId: wsListenerId, isClient: wsIsClient } =
+      svcNode.type === "websocket"
+        ? extractWebSocketListenerTarget(handle)
+        : { listenerId: null, isClient: false };
+
     // Check if any other edge still connects this endpoint or event to this langgraph node
     const hasOtherEdge = ctx.nextEdges.some((e) => {
       if (!e) return false;
@@ -42,6 +53,10 @@ export function cleanLangGraphEdge(
         (e.source === svcNode.id && e.target === lgNode.id) ||
         (e.source === lgNode.id && e.target === svcNode.id);
       if (!connectsBoth) return false;
+      if (wsListenerId) {
+        const otherH = e.source === svcNode.id ? e.sourceHandle : e.targetHandle;
+        return otherH === handle;
+      }
       if (epId) {
         return (
           e.sourceHandle === `endpoint-out-${epId}` ||
@@ -109,6 +124,17 @@ export function cleanLangGraphEdge(
           }
           return ev;
         });
+      }
+      if (wsListenerId && svcNode.type === "websocket") {
+        pruneWebSocketListenerPipelineSteps(
+          svcNode.id,
+          wsListenerId,
+          wsIsClient,
+          ctx,
+          (step) =>
+            step.type === "langgraph_invoke" &&
+            step.langGraphTargetNodeId === lgNode.id,
+        );
       }
     }
   }

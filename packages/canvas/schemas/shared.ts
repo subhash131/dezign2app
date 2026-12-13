@@ -656,6 +656,11 @@ export const socketIoScopeEnum = z.enum(["io", "socket", "client"]);
 export type SocketIoScope = z.infer<typeof socketIoScopeEnum>;
 
 export const socketIoActionEnum = z.enum([
+  "io",
+  "open",
+  "manager",
+  "managerSocket",
+  "managerOpen",
   "connect",
   "close",
   "emit",
@@ -672,6 +677,51 @@ export const socketIoActionEnum = z.enum([
   "fetchSockets",
 ]);
 export type SocketIoAction = z.infer<typeof socketIoActionEnum>;
+
+export const webSocketListenerModeEnum = z.enum([
+  // Socket / WebSocket listener methods
+  "on",
+  "once",
+  "off",
+  "removeAllListeners",
+  "onAny",
+  "prependAny",
+  "offAny",
+  // Socket.IO Server (io) & Socket built-in lifecycle events
+  "connection",
+  "disconnecting",
+  "new_namespace",
+  // Socket.IO Client (socket) built-in lifecycle events
+  "connect",
+  "disconnect",
+  "connect_error",
+  // Socket.IO Manager (socket.io) listener methods
+  "ioOn",
+  "ioOnce",
+  "ioOff",
+  "ioRemoveAllListeners",
+  // Socket.IO Manager (socket.io) & ws built-in events
+  "open",
+  "error",
+  "close",
+  "ping",
+  "packet",
+  "reconnect",
+  "reconnect_attempt",
+  "reconnect_error",
+  "reconnect_failed",
+  // Native ws (WebSocketServer & WebSocket) predefined events
+  "listening",
+  "headers",
+  "wsClientError",
+  "wssClose",
+  "wssError",
+  "message",
+  "pong",
+  "upgrade",
+  "unexpected-response",
+]);
+export type WebSocketListenerMode = z.infer<typeof webSocketListenerModeEnum>;
 
 export const socketIoMiddlewareSchema = z.object({
   scope: z.enum(["io", "socket"]),
@@ -693,9 +743,37 @@ export const socketIoServerListenerSchema = z.object({
   handlerName: z.string().optional(),
 });
 
+export const socketIoClientEventEnum = z.enum([
+  "connect",
+  "disconnect",
+  "connect_error",
+]);
+export type SocketIoClientEvent = z.infer<typeof socketIoClientEventEnum>;
+
+export const socketIoManagerEventEnum = z.enum([
+  "open",
+  "close",
+  "packet",
+  "ping",
+  "error",
+  "reconnect",
+  "reconnect_attempt",
+  "reconnect_error",
+  "reconnect_failed",
+]);
+export type SocketIoManagerEventType = z.infer<typeof socketIoManagerEventEnum>;
+
 export const socketIoClientListenerSchema = z.object({
   event: z.string(),
-  mode: z.enum(["on", "once", "off", "onAny", "prependAny", "offAny"]),
+  mode: z.enum([
+    "on",
+    "once",
+    "off",
+    "onAny",
+    "prependAny",
+    "offAny",
+    "removeAllListeners",
+  ]),
   handlerName: z.string().optional(),
 });
 
@@ -799,6 +877,7 @@ export const socketIoStepConfigSchema = z.object({
     .object({
       enabled: z.boolean().optional(),
       urlOverride: z.string().optional(),
+      path: z.string().optional(),
       autoConnect: z.boolean().optional(),
       lifecycleAction: z
         .enum(["auto", "connect", "open", "disconnect", "close"])
@@ -806,19 +885,8 @@ export const socketIoStepConfigSchema = z.object({
       authBindings: z.record(z.string()).optional(),
       queryBindings: z.record(z.string()).optional(),
       listeners: z.array(socketIoClientListenerSchema).optional(),
-      events: z.array(z.enum(["connect", "disconnect", "connect_error"])).optional(),
-      managerEvents: z
-        .array(
-          z.enum([
-            "reconnect",
-            "reconnect_attempt",
-            "reconnect_error",
-            "reconnect_failed",
-            "ping",
-            "error",
-          ]),
-        )
-        .optional(),
+      events: z.array(socketIoClientEventEnum).optional(),
+      managerEvents: z.array(socketIoManagerEventEnum).optional(),
       exposedProps: z.array(z.enum(["id", "connected", "active", "io"])).optional(),
       flags: z
         .object({

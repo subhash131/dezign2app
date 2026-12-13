@@ -6,6 +6,7 @@ import {
   BackendEdge,
   AnyMessagingResource,
   Endpoint,
+  ServiceWebSocketListener,
   StepBinding,
 } from "@workspace/canvas/types";
 import {
@@ -57,8 +58,11 @@ export interface PushToClientStepSectionProps {
   allNodes: BackendNode[];
   allEdges: BackendEdge[];
   serviceNodeId?: string;
+  canvasTargetNodeId?: string;
+  canvasSourceHandle?: string;
   endpoint?: Endpoint;
   consumedEvent?: AnyMessagingResource;
+  webSocketListener?: ServiceWebSocketListener;
   expectedArgs?: ExpectedArg[];
   availableSources?: AvailableSource[];
   onChange: (updated: PipelineStepDraft) => void;
@@ -103,8 +107,11 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
   allNodes,
   allEdges,
   serviceNodeId,
+  canvasTargetNodeId,
+  canvasSourceHandle,
   endpoint,
   consumedEvent,
+  webSocketListener,
   availableSources = [],
   onChange,
   children,
@@ -113,6 +120,8 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
   const fallbackEdges = useBackendCanvasStore((s) => (allEdges.length ? null : s.edges));
   const nodes = allNodes.length ? allNodes : (fallbackNodes || []);
   const edges = allEdges.length ? allEdges : (fallbackEdges || []);
+  const attachNodeId = canvasTargetNodeId || serviceNodeId;
+  const effectiveConsumedEventId = consumedEvent?.id || webSocketListener?.id;
 
   const protocol = step.clientDeliveryProtocol || "SSE";
 
@@ -157,13 +166,14 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
     if (
       step.clientDeliveryPageRefNodeId &&
       !updated.clientDeliveryPageRefNodeId &&
-      serviceNodeId
+      attachNodeId
     ) {
       cleanupPageRefConnection({
         pageRefNodeId: step.clientDeliveryPageRefNodeId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
+        sourceHandle: canvasSourceHandle,
         remainingSteps: [],
       });
     }
@@ -171,31 +181,33 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
     if (
       step.clientDeliveryTargetServerId &&
       step.clientDeliveryTargetServerId !== tgtServerId &&
-      serviceNodeId
+      attachNodeId
     ) {
       cleanupServerPushConnection({
         targetServerId: step.clientDeliveryTargetServerId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
+        sourceHandle: canvasSourceHandle,
         remainingSteps: [],
       });
     }
 
-    if (tgtServerId && serviceNodeId && (targetServerChanged || protocolChanged)) {
+    if (tgtServerId && attachNodeId && (targetServerChanged || protocolChanged)) {
       ensureServerPushConnection({
         targetServerId: tgtServerId,
         targetEndpointId: updated.clientDeliveryTargetEndpointId,
-        serviceNodeId,
+        serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
-        consumedEventId: consumedEvent?.id,
+        consumedEventId: effectiveConsumedEventId,
+        sourceHandle: canvasSourceHandle,
         stepId: updated.id,
       });
     }
 
     if (effectiveProtocol === "API_PUSH" && (protocolChanged || targetServerChanged)) {
       const store = useBackendCanvasStore.getState();
-      syncDerivedConnectionsForStep(store, updated, serviceNodeId);
+      syncDerivedConnectionsForStep(store, updated, serviceNodeId || attachNodeId);
     } else if (
       effectiveProtocol !== "API_PUSH" &&
       (tgtId || tgtServerId || step.clientDeliveryTargetPageId || hasMappings) &&
@@ -206,26 +218,39 @@ export const PushToClientStepSection: React.FC<PushToClientStepSectionProps> = (
         ? endpoint.name || "Endpoint"
         : consumedEvent
         ? consumedEvent.name
+        : webSocketListener
+        ? webSocketListener.name
         : undefined;
-      const sourceItemId = endpoint ? endpoint.id : consumedEvent ? consumedEvent.id : undefined;
-      const sourceItemType = endpoint ? "endpoint" : consumedEvent ? "event" : undefined;
+      const sourceItemId = endpoint
+        ? endpoint.id
+        : consumedEvent
+        ? consumedEvent.id
+        : webSocketListener
+        ? webSocketListener.id
+        : undefined;
+      const sourceItemType = endpoint
+        ? "endpoint"
+        : consumedEvent || webSocketListener
+        ? "event"
+        : undefined;
 
       syncDerivedConnectionsForStep(
         store,
         updated,
-        serviceNodeId,
+        serviceNodeId || attachNodeId,
         sourceItemName,
         sourceItemId,
         sourceItemType,
       );
 
-      if (tgtId && !tgtServerId && serviceNodeId && (targetPageChanged || protocolChanged)) {
+      if (tgtId && !tgtServerId && attachNodeId && (targetPageChanged || protocolChanged)) {
         const conn = ensurePageRefConnection({
           targetPageId: tgtId,
           pageRefNodeId: updated.clientDeliveryPageRefNodeId || step.clientDeliveryPageRefNodeId,
-          serviceNodeId,
+          serviceNodeId: attachNodeId,
           endpointId: endpoint?.id,
-          consumedEventId: consumedEvent?.id,
+          consumedEventId: effectiveConsumedEventId,
+          sourceHandle: canvasSourceHandle,
           stepId: step.id,
         });
         if (conn?.pageRefNodeId && updated.clientDeliveryPageRefNodeId !== conn.pageRefNodeId) {

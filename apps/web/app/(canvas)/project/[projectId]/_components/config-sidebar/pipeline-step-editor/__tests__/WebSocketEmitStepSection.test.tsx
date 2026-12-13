@@ -131,4 +131,59 @@ describe("WebSocketEmitStepSection", () => {
       }),
     );
   });
+
+  it("renders Client Event Handlers on selected emitter and creates a paired client listener", () => {
+    const wsWithEmitter: BackendNode = {
+      ...wsNode,
+      data: {
+        ...wsNode.data,
+        emitters: [
+          {
+            id: "em-1",
+            name: "Notify Client",
+            eventNames: ["notify.client"],
+            action: "emit",
+          },
+        ],
+        clientListeners: [],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [wsWithEmitter],
+      edges: [],
+      activeConfigItem: null,
+    });
+
+    render(
+      <WebSocketEmitStepSection
+        step={{
+          ...baseStep,
+          websocketNodeId: "ws-1",
+          websocketResourceId: "em-1",
+        }}
+        allNodes={[wsWithEmitter]}
+        serviceNodeId="svc-1"
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Client Event Handlers")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Create Client Listener" }),
+    );
+
+    const state = useBackendCanvasStore.getState();
+    const updatedWsNode = state.nodes.find((n) => n.id === "ws-1");
+    expect(updatedWsNode?.data?.clientListeners).toHaveLength(1);
+    const created = updatedWsNode?.data?.clientListeners?.[0];
+    expect(created?.name).toBe("Handle Notify Client");
+    expect(created?.eventName).toBe("notify.client");
+    expect(created?.sourceEmitterId).toBe("em-1");
+    expect(state.activeConfigItem).toEqual({
+      type: "webSocketEvent",
+      id: created?.id,
+      nodeId: "ws-1",
+      sectionId: "clientListener",
+    });
+  });
 });

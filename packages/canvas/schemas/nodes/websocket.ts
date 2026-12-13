@@ -9,9 +9,14 @@ import {
   socketIoEventDeliveryOptionsSchema,
   socketIoMiddlewareSchema,
   socketIoServerListenerSchema,
+  socketIoClientEventEnum,
   socketIoClientListenerSchema,
+  socketIoManagerEventEnum,
   socketIoStepConfigSchema,
+  webSocketListenerModeEnum,
 } from "../shared";
+export { webSocketListenerModeEnum } from "../shared";
+export type { WebSocketListenerMode } from "../shared";
 import { baseNodeDataSchema } from "./base";
 
 export const webSocketEngineEnum = z.enum(["socket.io", "ws"]);
@@ -52,19 +57,8 @@ export const webSocketClientConfigSchema = z.object({
   authBindings: z.record(z.string()).optional(),
   queryBindings: z.record(z.string()).optional(),
   listeners: z.array(socketIoClientListenerSchema).optional(),
-  events: z.array(z.enum(["connect", "disconnect", "connect_error"])).optional(),
-  managerEvents: z
-    .array(
-      z.enum([
-        "reconnect",
-        "reconnect_attempt",
-        "reconnect_error",
-        "reconnect_failed",
-        "ping",
-        "error",
-      ]),
-    )
-    .optional(),
+  events: z.array(socketIoClientEventEnum).optional(),
+  managerEvents: z.array(socketIoManagerEventEnum).optional(),
   exposedProps: z.array(z.enum(["id", "connected", "active", "io"])).optional(),
   flags: z
     .object({
@@ -108,20 +102,7 @@ export const webSocketListenerItemSchema = z.object({
   eventName: z.string().optional(),
   description: z.string().optional(),
   sourceEmitterId: z.string().optional(),
-  listenerMode: z
-    .enum([
-      "on",
-      "once",
-      "off",
-      "removeAllListeners",
-      "onAny",
-      "prependAny",
-      "connect",
-      "disconnect",
-      "connect_error",
-      "reconnect",
-    ])
-    .optional(),
+  listenerMode: webSocketListenerModeEnum.optional(),
   namespace: z.string().optional(),
   rooms: z.array(z.string()).optional(),
   defaultRoomsEnabled: z.boolean().optional(),

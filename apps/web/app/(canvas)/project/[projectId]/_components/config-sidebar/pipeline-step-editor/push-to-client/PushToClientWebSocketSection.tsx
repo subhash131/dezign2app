@@ -43,6 +43,7 @@ import {
   DEFAULT_SOCKET_IO_CONFIG,
   SOCKET_IO_PRESETS,
   SocketIoContext,
+  SocketIoConnectInitSection,
   SocketIoFlagsAndAckSection,
   SocketIoEventPayloadEditor,
   SocketIoExceptRoomsEditor,
@@ -1192,6 +1193,20 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
         </div>
       )}
 
+      {/* Explicit io(url, options) / Manager configuration for client initialization */}
+      {socketIoContext === "client" &&
+        (config.action === "io" ||
+          config.action === "manager" ||
+          config.action === "managerSocket") && (
+        <SocketIoConnectInitSection
+          config={config}
+          namespaceOptions={namespaceOptions}
+          nodes={nodes}
+          serviceNodeId={serviceNodeId}
+          onUpdateConfig={updateSocketIo}
+        />
+      )}
+
       {/* Close underlying connection flag for disconnect / disconnectSockets */}
       {actionMeta.supportsCloseFlag && (
         <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-background/50 border border-border/40">
@@ -1211,7 +1226,11 @@ export const PushToClientWebSocketSection: React.FC<PushToClientWebSocketSection
       )}
 
       {/* Progressive Disclosure Accordions */}
-      {(!actionMeta.needsEventName || eventsList.length === 0) && (
+      {config.action !== "io" &&
+        config.action !== "manager" &&
+        config.action !== "managerSocket" &&
+        config.action !== "managerOpen" &&
+        (!actionMeta.needsEventName || eventsList.length === 0) && (
         <SocketIoFlagsAndAckSection config={config} onUpdateConfig={updateSocketIo} />
       )}
 

@@ -29,7 +29,8 @@ describe("WebSocketNode monorepo split into packages/<ws>-server and packages/<w
           namespace: "/chat",
           rooms: ["room-1"],
           payloadSchema: {
-            fields: [{ name: "text", type: "string", required: true }],
+            id: "payload1",
+            fields: [{ id: "12", name: "text", type: "string", required: true }],
           },
         },
       ],
@@ -48,7 +49,8 @@ describe("WebSocketNode monorepo split into packages/<ws>-server and packages/<w
           action: "emit",
           namespace: "/chat",
           payloadSchema: {
-            fields: [{ name: "text", type: "string", required: true }],
+            id: "payload",
+            fields: [{ id: "12", name: "text", type: "string", required: true }],
           },
         },
       ],
@@ -118,6 +120,7 @@ describe("WebSocketNode monorepo split into packages/<ws>-server and packages/<w
               actionSteps: [
                 {
                   id: "fstep-1",
+                  order: 0,
                   name: "Emit sendMessage",
                   type: "websocket_emit",
                   websocketNodeId: "ws-hub-1",
@@ -162,6 +165,8 @@ describe("WebSocketNode monorepo split into packages/<ws>-server and packages/<w
       target: "page-chat",
       sourceHandle: "public-out",
       targetHandle: "public-in",
+      fractionalIndex: "a0",
+      type: "connection"
     },
   ];
 
@@ -216,7 +221,7 @@ describe("WebSocketNode monorepo split into packages/<ws>-server and packages/<w
     );
 
     // 5. Frontend Next.js web app imports -client, never -server or socket.io
-    const webFolder = result.webClients[0]?.folderName || "web-app";
+    const webFolder = result.webClients?.[0]?.folderName || "web-app";
     const webPkg = JSON.parse(byName.get(`apps/${webFolder}/package.json`) || "{}");
     expect(webPkg.dependencies["@workspace/chat-realtime-client"]).toBe("workspace:*");
     expect(webPkg.dependencies["@workspace/chat-realtime-server"]).toBeUndefined();
@@ -224,5 +229,205 @@ describe("WebSocketNode monorepo split into packages/<ws>-server and packages/<w
     expect(byName.get(`apps/${webFolder}/lib/ws-emitters.ts`)).toContain(
       'from "@workspace/chat-realtime-client"',
     );
+  });
+
+  it("generates DOM-safe browser.ts (without ws.once) and Node-safe node.ts for native ws engine", () => {
+    const rawWsNode: BackendNode = {
+      id: "ws-raw-1",
+      type: "websocket",
+      position: { x: 400, y: 100 },
+      fractionalIndex: "a4",
+      data: {
+        label: "WebSocket",
+        engine: "ws",
+        attachMode: "standalone",
+        port: "8085",
+        clientEmitters: [
+          {
+            id: "cem-raw",
+            name: "ping",
+            action: "emit",
+          },
+        ],
+      },
+    };
+
+    const result = compileMonorepo([rawWsNode], [], [], []);
+    const byName = new Map(result.files.map((f) => [f.filename, f.content]));
+
+    const browserTs = byName.get("packages/web-socket-client/src/browser.ts") || "";
+    const nodeTs = byName.get("packages/web-socket-client/src/node.ts") || "";
+
+    expect(browserTs).toContain("ws.addEventListener");
+    expect(browserTs).not.toContain("ws.once(");
+
+    expect(nodeTs).toContain('import WebSocket from "ws";');
+    expect(nodeTs).toContain('ws.once("open"');
+    expect(nodeTs).toContain('ws.once("error"');
+  });
+
+  it("generates wsListeners.ts using getClient from workspace ws client package for raw ws engine", () => {
+    const rawWsNode: BackendNode = {
+      id: "ws-raw-1",
+      type: "websocket",
+      position: { x: 400, y: 100 },
+      fractionalIndex: "a4",
+      data: {
+        label: "WebSocket",
+        engine: "ws",
+        attachMode: "standalone",
+        port: "3001",
+      },
+    };
+
+    const listenerService: BackendNode = {
+      id: "svc-listener",
+      type: "service",
+      position: { x: 100, y: 100 },
+      fractionalIndex: "a1",
+      data: {
+        label: "Service",
+        port: "3000",
+        webSocketListeners: [
+          {
+            id: "wsl-demo",
+            name: "demo",
+            websocketNodeId: "ws-raw-1",
+          },
+        ],
+      },
+    };
+
+    const result = compileMonorepo([listenerService, rawWsNode], [], [], []);
+    const byName = new Map(result.files.map((f) => [f.filename, f.content]));
+    const listenersTs = byName.get("apps/service/src/lib/wsListeners.ts") || "";
+
+    expect(listenersTs).toContain(
+      'import { getClient as getPkgWs1Client, disconnectAllClients as disconnectPkgWs1Clients } from "@workspace/web-socket-client";',
+    );
+    expect(listenersTs).toContain("const wsClient1 = getPkgWs1Client(url1);");
+    expect(listenersTs).toContain('wsClient1.on("message", (raw) => {');
+    expect(listenersTs).toContain("disconnectPkgWs1Clients();");
+    expect(listenersTs).not.toContain("new WebSocket(");
+    expect(listenersTs).not.toContain("activeRawWsClients");
+    expect(listenersTs).not.toContain("WebSocket.RawData");
+  });
+
+  it("compiles io(url, options) lifecycle, connect, connect_error, and custom listeners into socket.io client package", () => {
+    const sioNode: BackendNode = {
+      id: "ws-sio-init",
+      type: "websocket",
+      position: { x: 400, y: 100 },
+      fractionalIndex: "a5",
+      data: {
+        label: "ApiRealtime",
+        engine: "socket.io",
+        attachMode: "standalone",
+        port: "4100",
+        clientEmitters: [
+          {
+            id: "cem-init",
+            name: "init connection",
+            action: "io",
+            socketIo: {
+              scope: "client",
+              action: "io",
+              client: {
+                urlOverride: "https://api.example.com",
+                path: "/realtime",
+                autoConnect: false,
+                authBindings: { token: "auth.token" },
+                events: ["connect", "connect_error"],
+                managerEvents: ["reconnect_error"],
+                listeners: [{ event: "status:update", mode: "on" }],
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const result = compileMonorepo([sioNode], [], [], []);
+    const byName = new Map(result.files.map((f) => [f.filename, f.content]));
+    const clientIndex = byName.get("packages/api-realtime-client/src/index.ts") || "";
+
+    expect(clientIndex).toContain('path: "/realtime"');
+    expect(clientIndex).toContain("autoConnect: false");
+    expect(clientIndex).toContain('auth: { "token": "auth.token" }');
+    expect(clientIndex).toContain('socket.on("connect", () => {');
+    expect(clientIndex).toContain('console.log("[Socket.IO] Connected:", socket.id);');
+    expect(clientIndex).toContain('socket.on("connect_error", (error) => {');
+    expect(clientIndex).toContain('console.error("[Socket.IO] Connection failed:", error.message);');
+    expect(clientIndex).toContain('socket.on("status:update", (payload: unknown) => {');
+    expect(clientIndex).toContain('socket.io.on("reconnect_error", (error) => {');
+    expect(clientIndex).toContain("onConnect?: (socket: Socket) => void;");
+    expect(clientIndex).toContain("onError?: (error: Error) => void;");
+  });
+
+  it("compiles clientListeners io Manager events into socket.io client package and wsListeners.ts", () => {
+    const sioNode: BackendNode = {
+      id: "ws-sio-mgr",
+      type: "websocket",
+      position: { x: 400, y: 100 },
+      fractionalIndex: "a6",
+      data: {
+        label: "MgrRealtime",
+        engine: "socket.io",
+        attachMode: "standalone",
+        port: "4200",
+        clientListeners: [
+          {
+            id: "cl-reconn",
+            name: "On Reconnect Attempt",
+            eventName: "reconnect_attempt",
+            listenerMode: "reconnect_attempt",
+          },
+          {
+            id: "cl-io-once",
+            name: "On Manager Open Once",
+            eventName: "open",
+            listenerMode: "ioOnce",
+          },
+        ],
+      },
+    };
+
+    const listenerService: BackendNode = {
+      id: "svc-mgr-listener",
+      type: "service",
+      position: { x: 100, y: 100 },
+      fractionalIndex: "a7",
+      data: {
+        label: "Worker",
+        port: "4210",
+        techStack: "express",
+        webSocketListeners: [
+          {
+            id: "wsl-reconn",
+            name: "reconnect_attempt",
+            websocketNodeId: "ws-sio-mgr",
+            listenerMode: "reconnect_attempt",
+          },
+          {
+            id: "wsl-io-once",
+            name: "open",
+            websocketNodeId: "ws-sio-mgr",
+            listenerMode: "ioOnce",
+          },
+        ],
+      },
+    };
+
+    const result = compileMonorepo([sioNode, listenerService], [], [], []);
+    const byName = new Map(result.files.map((f) => [f.filename, f.content]));
+    const clientIndex = byName.get("packages/mgr-realtime-client/src/index.ts") || "";
+    const wsListenersTs = byName.get("apps/worker/src/lib/wsListeners.ts") || "";
+
+    expect(clientIndex).toContain("export function subscribeManagerEvent(");
+    expect(clientIndex).toContain('socket.io.on("reconnect_attempt", (attempt) => {');
+    expect(clientIndex).toContain('socket.io.once("open", (...args: unknown[]) => {');
+
+    expect(wsListenersTs).toContain('wsClient1.io.on("reconnect_attempt", (payload?: unknown) => {');
+    expect(wsListenersTs).toContain('wsClient1.io.once("open", (payload?: unknown) => {');
   });
 });

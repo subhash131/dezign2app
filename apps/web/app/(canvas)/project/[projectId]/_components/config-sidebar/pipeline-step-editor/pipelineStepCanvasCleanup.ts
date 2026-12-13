@@ -1,6 +1,7 @@
 import {
   Endpoint,
   BackendNode,
+  WebSocketListenerItem,
 } from "@workspace/canvas/types";
 import { ConnectedTransformer } from "@/types/canvas";
 import { PipelineStepDraft } from "./types";
@@ -792,4 +793,58 @@ export function handleStepDeleteCanvasEffects({
       remainingSteps,
     });
   }
+}
+
+export interface CleanupWebSocketListenerCanvasEffectsParams {
+  wsNodeId: string;
+  listener: WebSocketListenerItem;
+  isClientListener: boolean;
+  hostServiceNodeId?: string;
+}
+
+/**
+ * Cleans up hanging reference nodes and canvas edges belonging to a deleted
+ * WebSocketNode server or client listener. Call after removing the listener from
+ * the WebSocketNode data so cross-listener reference checks see the updated list.
+ */
+export function cleanupWebSocketListenerCanvasEffects({
+  wsNodeId,
+  listener,
+  isClientListener,
+  hostServiceNodeId,
+}: CleanupWebSocketListenerCanvasEffectsParams): void {
+  const targetHandle = isClientListener
+    ? `ws-client-listen-in-${listener.id}`
+    : `ws-listen-in-${listener.id}`;
+  const sourceHandle = isClientListener
+    ? `ws-client-listen-out-${listener.id}`
+    : `ws-listen-out-${listener.id}`;
+
+  const steps = (listener.pipelineSteps || []) as PipelineStepDraft[];
+  steps.forEach((step, idx) => {
+    handleStepDeleteCanvasEffects({
+      stepToDelete: step,
+      remainingSteps: steps.slice(idx + 1),
+      serviceNodeId: hostServiceNodeId,
+      canvasTargetNodeId: wsNodeId,
+      canvasTargetHandle: targetHandle,
+      canvasSourceHandle: sourceHandle,
+      targetId: listener.id,
+      consumedEventId: listener.id,
+      connectedTransformers: [],
+      isNested: false,
+    });
+  });
+
+  const stepOutHandles = new Set(steps.map((s) => `ws-out-${s.id}`));
+  const store = useBackendCanvasStore.getState();
+  store.edges
+    .filter(
+      (e) =>
+        (e.target === wsNodeId && e.targetHandle === targetHandle) ||
+        (e.source === wsNodeId &&
+          (e.sourceHandle === sourceHandle ||
+            (e.sourceHandle && stepOutHandles.has(e.sourceHandle)))),
+    )
+    .forEach((e) => store.deleteEdge(e.id));
 }

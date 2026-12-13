@@ -7,8 +7,10 @@ import { PipelineStep } from "@workspace/canvas/types";
 import { toast } from "sonner";
 import { ConnectionContext } from "../types";
 import {
+  appendStepToWebSocketListener,
   insertStepBeforeReturnResponse,
   resolveServiceInvokerTarget,
+  resolveWebSocketListenerTarget,
 } from "./invokerTargetUtils";
 
 /**
@@ -71,7 +73,8 @@ export function handleEmailTemplateConnect({
   const isServiceInvoker =
     invokerNode.type === "service" ||
     invokerNode.type === "serverless" ||
-    invokerNode.type === "worker";
+    invokerNode.type === "worker" ||
+    invokerNode.type === "websocket";
 
   if (!isServiceInvoker) {
     if (template) {
@@ -82,12 +85,20 @@ export function handleEmailTemplateConnect({
     return false;
   }
 
+  const wsTarget =
+    invokerNode.type === "websocket"
+      ? resolveWebSocketListenerTarget(invokerNode, invokerHandle)
+      : null;
+
+  if (invokerNode.type === "websocket") {
+    if (!wsTarget) return false;
+  }
+
   // Resolve target endpoint or consumed event on invoker service
-  const { endpointId, consumedEventId } = resolveServiceInvokerTarget(
-    invokerNode.id,
-    invokerHandle,
-    get(),
-  );
+  const { endpointId, consumedEventId } =
+    invokerNode.type === "websocket"
+      ? { endpointId: null, consumedEventId: null }
+      : resolveServiceInvokerTarget(invokerNode.id, invokerHandle, get());
 
   const buildNextPipelineSteps = (existingSteps: PipelineStep[]): PipelineStep[] | null => {
     const alreadyExists = existingSteps.some(
@@ -110,7 +121,25 @@ export function handleEmailTemplateConnect({
     return insertStepBeforeReturnResponse(existingSteps, newStep);
   };
 
-  if (endpointId) {
+  if (wsTarget) {
+    const existingSteps = wsTarget.listener.pipelineSteps ?? [];
+    const nextSteps = buildNextPipelineSteps(existingSteps);
+    if (nextSteps) {
+      const addedStep = nextSteps[nextSteps.length - 1];
+      if (addedStep) {
+        appendStepToWebSocketListener(
+          invokerNode,
+          wsTarget.listenerId,
+          wsTarget.isClient,
+          addedStep,
+          get().updateNode,
+        );
+        toast.success(
+          `Added "Send ${template?.name || "Email"}" step to WebSocket listener "${wsTarget.listener.name || "listener"}"`,
+        );
+      }
+    }
+  } else if (endpointId) {
     const endpoint = get().endpoints.find((e) => e.id === endpointId);
     if (!endpoint) return false;
     const nextSteps = buildNextPipelineSteps(endpoint.pipelineSteps ?? []);

@@ -2,6 +2,10 @@ import { PipelineStep } from "@workspace/canvas/types";
 import { toFolderName, toVarName } from "@/lib/compiler/utils";
 import { getEntityDbOperations } from "@/lib/utils/entityOperationsHelper";
 import { ConnectionContext } from "../types";
+import {
+  appendStepToWebSocketListener,
+  resolveWebSocketListenerTarget,
+} from "./invokerTargetUtils";
 
 /**
  * Handles connections between ServiceNode (endpoint or consumer event) and RedisCacheNode:
@@ -16,10 +20,10 @@ export function handleRedisCacheConnect({
   sourceNode,
   targetNode,
 }: ConnectionContext): boolean {
-  const isSourceService = sourceNode.type === "service";
+  const isSourceService = sourceNode.type === "service" || sourceNode.type === "websocket";
   const isTargetRedisCache = targetNode.type === "redis-cache";
   const isSourceRedisCache = sourceNode.type === "redis-cache";
-  const isTargetService = targetNode.type === "service";
+  const isTargetService = targetNode.type === "service" || targetNode.type === "websocket";
 
   if (
     !(
@@ -36,11 +40,17 @@ export function handleRedisCacheConnect({
     ? connection.sourceHandle
     : connection.targetHandle;
 
-  // 1. Resolve endpoint or consumer event from serviceHandle
+  // 1. Resolve endpoint or consumer event from serviceHandle (or WebSocketNode listener)
   let endpointId: string | null = null;
   let consumedEventId: string | null = null;
+  const wsTarget =
+    serviceNode.type === "websocket"
+      ? resolveWebSocketListenerTarget(serviceNode, serviceHandle)
+      : null;
 
-  if (serviceHandle?.startsWith("endpoint-out-")) {
+  if (serviceNode.type === "websocket") {
+    if (!wsTarget) return false;
+  } else if (serviceHandle?.startsWith("endpoint-out-")) {
     endpointId = serviceHandle.replace("endpoint-out-", "");
   } else if (serviceHandle?.startsWith("endpoint-in-")) {
     endpointId = serviceHandle.replace("endpoint-in-", "");
@@ -65,7 +75,7 @@ export function handleRedisCacheConnect({
   }
 
   // Fallback: if no specific handle was matched, target the first endpoint of the service
-  if (!endpointId && !consumedEventId) {
+  if (serviceNode.type !== "websocket" && !endpointId && !consumedEventId) {
     const firstEp = get().endpoints.find((e) => e.nodeId === serviceNode.id);
     if (firstEp) {
       endpointId = firstEp.id;
@@ -182,6 +192,50 @@ export function handleRedisCacheConnect({
       get().updateEvent(consumedEventId, {
         pipelineSteps: [...existingSteps, newRedisStep],
       });
+    }
+  }
+
+  // 3b. Add step to WebSocketNode listener
+  if (wsTarget) {
+    const existingSteps = wsTarget.listener.pipelineSteps || [];
+    const hasMatchingStep = existingSteps.some(
+      (s) =>
+        s.type === "redis_operation" &&
+        (s.tableNodeId === tableNodeId || s.tableNodeId === cacheNode.id),
+    );
+
+    if (!hasMatchingStep) {
+      const stepNum = existingSteps.length + 1;
+      const varName = defaultOp
+        ? `${toVarName(defaultOp.name)}Result`
+        : `cachedResult${stepNum > 1 ? stepNum : ""}`;
+
+      const newRedisStep: PipelineStep = {
+        id: `step-redis-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: varName,
+        type: "redis_operation",
+        enabled: true,
+        outputVariable: varName,
+        tableNodeId,
+        databaseId: instanceId,
+        operationId: defaultOp?.id,
+        functionRef: defaultOp
+          ? {
+              name: defaultOp.name,
+              importPath,
+              signature: defaultOp.signature,
+            }
+          : undefined,
+        inputBindings: [],
+      };
+
+      appendStepToWebSocketListener(
+        serviceNode,
+        wsTarget.listenerId,
+        wsTarget.isClient,
+        newRedisStep,
+        get().updateNode,
+      );
     }
   }
 

@@ -6,15 +6,18 @@ export interface LifecycleActionMeta {
   actName: string;
   actUrl: string;
   actMethod: string;
+  handlerCall?: string;
 }
 
 export function generateIntervalEffects(intervalActions: LifecycleActionMeta[]): string {
   if (!intervalActions || intervalActions.length === 0) return "";
   return intervalActions
-    .map(({ action, actName, actUrl, actMethod }) => {
+    .map(({ action, actName, actUrl, actMethod, handlerCall }) => {
       const ms = action.intervalConfig?.intervalMs || 5000;
       const runImmediately = action.intervalConfig?.runImmediately !== false;
-      const triggerCall = `handleTriggerAction("${actName}", "interval", ${actUrl ? `"${actUrl}"` : '""'}, "${actMethod || "GET"}");`;
+      const triggerCall =
+        handlerCall ||
+        `handleTriggerAction("${actName}", "interval", ${actUrl ? `"${actUrl}"` : '""'}, "${actMethod || "GET"}");`;
       return `  // Periodic timer interval (${actName}, every ${ms}ms)
   useEffect(() => {
     ${runImmediately ? `${triggerCall}\n    ` : ""}const timer = setInterval(() => {
@@ -30,14 +33,16 @@ export function generateIntervalEffects(intervalActions: LifecycleActionMeta[]):
 export function generateParamChangeEffects(paramChangeActions: LifecycleActionMeta[]): string {
   if (!paramChangeActions || paramChangeActions.length === 0) return "";
   return paramChangeActions
-    .map(({ action, actName, actUrl, actMethod }) => {
+    .map(({ action, actName, actUrl, actMethod, handlerCall }) => {
       const watchPaths = action.paramChangeConfig?.watchPathParams || [];
       const watchQueries = action.paramChangeConfig?.watchQueryParams || [];
       const deps: string[] = [];
       watchPaths.forEach((p) => deps.push(`routeParams?.${p}`));
       watchQueries.forEach((q) => deps.push(`routeSearchParams?.get("${q}")`));
       const depStr = deps.length > 0 ? deps.join(", ") : "routeParams, routeSearchParams";
-      const triggerCall = `handleTriggerAction("${actName}", "paramChange", ${actUrl ? `"${actUrl}"` : '""'}, "${actMethod || "GET"}");`;
+      const triggerCall =
+        handlerCall ||
+        `handleTriggerAction("${actName}", "paramChange", ${actUrl ? `"${actUrl}"` : '""'}, "${actMethod || "GET"}");`;
       return `  // Route parameter change watcher (${actName})
   useEffect(() => {
     ${triggerCall}
@@ -50,7 +55,7 @@ export function generateParamChangeEffects(paramChangeActions: LifecycleActionMe
 export function generateStateWatcherEffects(effectActions: LifecycleActionMeta[]): string {
   if (!effectActions || effectActions.length === 0) return "";
   return effectActions
-    .map(({ action, actName, actUrl, actMethod }) => {
+    .map(({ action, actName, actUrl, actMethod, handlerCall }) => {
       const mappings = action.effectConfig?.variableMappings;
       const deps: string[] = [];
       const storeSelectors: string[] = [];
@@ -79,7 +84,9 @@ export function generateStateWatcherEffects(effectActions: LifecycleActionMeta[]
 
       const debounceMs = action.effectConfig?.debounceMs || 0;
       const depStr = deps.length > 0 ? deps.join(", ") : "";
-      const triggerCall = `handleTriggerAction("${actName}", "effect", ${actUrl ? `"${actUrl}"` : '""'}, "${actMethod || "POST"}");`;
+      const triggerCall =
+        handlerCall ||
+        `handleTriggerAction("${actName}", "effect", ${actUrl ? `"${actUrl}"` : '""'}, "${actMethod || "POST"}");`;
 
       const storePrefix = storeSelectors.length > 0 ? `${storeSelectors.join("\n")}\n\n` : "";
 
@@ -105,8 +112,10 @@ export function generateStateWatcherEffects(effectActions: LifecycleActionMeta[]
 export function generateVisibilityEffects(visibilityActions: LifecycleActionMeta[]): string {
   if (!visibilityActions || visibilityActions.length === 0) return "";
   return visibilityActions
-    .map(({ actName, actUrl, actMethod }) => {
-      const triggerCall = `handleTriggerAction("${actName}", "visibilityChange", ${actUrl ? `"${actUrl}"` : '""'}, "${actMethod || "GET"}");`;
+    .map(({ actName, actUrl, actMethod, handlerCall }) => {
+      const triggerCall =
+        handlerCall ||
+        `handleTriggerAction("${actName}", "visibilityChange", ${actUrl ? `"${actUrl}"` : '""'}, "${actMethod || "GET"}");`;
       return `  // Tab visibility change (${actName})
   useEffect(() => {
     const onVisibilityChange = () => {

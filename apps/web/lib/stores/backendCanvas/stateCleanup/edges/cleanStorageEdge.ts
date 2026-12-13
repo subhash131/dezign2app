@@ -1,5 +1,9 @@
 import { BackendEdge } from "@/types/canvas";
 import { EdgeCleanupContext } from "../types";
+import {
+  extractWebSocketListenerTarget,
+  pruneWebSocketListenerPipelineSteps,
+} from "./invokerStepCleanup";
 
 /**
  * Handles edge cleanup between storage/bucket ref nodes and endpoint in-handles,
@@ -61,6 +65,49 @@ export function cleanStorageEdge(
         }
         return ep;
       });
+    }
+  }
+
+  const wsListenerTarget = extractWebSocketListenerTarget(edge.targetHandle);
+  if (wsListenerTarget.listenerId) {
+    const srcNode = ctx.currentState.nodes.find((n) => n.id === edge.source);
+    const tgtNode = ctx.currentState.nodes.find((n) => n.id === edge.target);
+    if (
+      tgtNode?.type === "websocket" &&
+      srcNode &&
+      (srcNode.type === "storage_operation_ref" ||
+        srcNode.type === "storage_ref" ||
+        srcNode.type === "bucket_ref" ||
+        srcNode.type === "storage_bucket_ref" ||
+        srcNode.type === "StorageBucketRefNode" ||
+        srcNode.type === "StorageOperationRefNode")
+    ) {
+      const fnName =
+        edge.sourceHandle
+          ?.replace(/^func-out-/, "")
+          ?.replace(/^func-(?:in-)?/, "") || "";
+      pruneWebSocketListenerPipelineSteps(
+        tgtNode.id,
+        wsListenerTarget.listenerId,
+        wsListenerTarget.isClient,
+        ctx,
+        (step) => {
+          if (step.type !== "storage_operation") return false;
+          if (
+            fnName &&
+            (step.functionRef?.name === fnName || step.operationId === fnName)
+          ) {
+            return true;
+          }
+          if (
+            srcNode.data?.storageNodeId &&
+            step.storageNodeId === srcNode.data.storageNodeId
+          ) {
+            return true;
+          }
+          return false;
+        },
+      );
     }
   }
 }

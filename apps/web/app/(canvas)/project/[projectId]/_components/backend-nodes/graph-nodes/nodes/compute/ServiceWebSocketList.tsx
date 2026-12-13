@@ -1,8 +1,7 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { Handle, Position } from "@xyflow/react";
 import {
   AlertCircle,
-  Check,
   Lock,
   Plus,
   Radio,
@@ -18,25 +17,21 @@ import {
   CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
 } from "@workspace/canvas/constants";
 import { cn } from "@workspace/ui/lib/utils";
-import { Button } from "@workspace/ui/components/button";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { isEndpointPipelineUnconfigured } from "@/lib/utils/pipelineValidation";
 import {
-  deleteRealtimeConnection,
-  derivePageRealtimeConnections,
-} from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/web-page-realtime-config";
+  deleteServiceWebSocketListener,
+  MergedServerWsListener,
+  resolveServiceWebSocketListeners,
+  syncServiceWsListenerEdge,
+} from "./serviceWebSocketUtils";
 import { generateId } from "../../common";
-import { LocalInput } from "../../common/LocalInput";
 
 export interface ServiceWebSocketListProps {
   nodeId: string;
   listeners?: ServiceWebSocketListener[];
   data: BackendNode["data"];
   updateNode: (id: string, changes: Partial<BackendNode>) => void;
-}
-
-interface MergedServerWsListener extends ServiceWebSocketListener {
-  isDerived?: boolean;
 }
 
 export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
@@ -51,68 +46,37 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
   const endpoints = useBackendCanvasStore((s) => s.endpoints);
   const events = useBackendCanvasStore((s) => s.events);
 
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingName, setEditingName] = useState("");
-
-  // Derive incoming WebSocket streams pushed to this server via push_to_client / langgraph_invoke
-  const derivedIncoming = useMemo(
+  // Merge derived incoming streams, attached WebSocketNode server listeners, and stored listener configs
+  const allListeners = useMemo<MergedServerWsListener[]>(
     () =>
-      derivePageRealtimeConnections({
+      resolveServiceWebSocketListeners({
         nodeId,
+        storedListeners: listeners,
         nodes,
         edges,
         events,
         endpoints,
-        dedupeEmbeddedServiceItems: true,
-      }).filter((c) => {
-        const proto = String(c.protocol || "").toUpperCase();
-        return (
-          c.sourceServiceNodeId !== nodeId &&
-          (proto === "WEBSOCKET" || proto === "WS" || proto === "WEBRTC")
-        );
       }),
-    [nodeId, nodes, edges, events, endpoints],
+    [nodeId, listeners, nodes, edges, events, endpoints],
   );
 
-  // Merge derived incoming streams with stored server listener configs (preserving pipelineSteps & schemas)
-  const allListeners = useMemo<MergedServerWsListener[]>(() => {
-    const storedMap = new Map((listeners || []).map((l) => [l.id, l]));
-    const derivedIds = new Set(derivedIncoming.map((d) => d.id));
+  const reconciledEdgeKeysRef = useRef<Set<string>>(new Set());
 
-    const fromDerived: MergedServerWsListener[] = derivedIncoming.map((d) => {
-      const stored = storedMap.get(d.id);
-      return {
-        ...stored,
-        id: d.id,
-        name: stored?.name || d.eventName || d.sourceItemName || "message",
-        engine: stored?.engine || "socket.io",
-        listenerMode: stored?.listenerMode || "on",
-        sourceServiceNodeId: d.sourceServiceNodeId,
-        sourceServiceLabel: d.sourceServiceLabel,
-        sourceItemId: d.sourceEventId,
-        sourceItemName: d.sourceItemName,
-        sourceItemType: d.sourceItemType,
-        rooms: stored?.rooms?.length ? stored.rooms : d.room ? [d.room] : undefined,
-        description: stored?.description || d.description,
-        isDerived: true,
-      };
-    });
-
-    const manualOnly: MergedServerWsListener[] = (listeners || [])
-      .filter((l) => !derivedIds.has(l.id))
-      .map((l) => {
-        const srcNode = l.sourceServiceNodeId
-          ? nodes.find((n) => n.id === l.sourceServiceNodeId)
-          : undefined;
-        return {
-          ...l,
-          sourceServiceLabel: srcNode?.data?.label || l.sourceServiceLabel,
-          isDerived: false,
-        };
+  // Ensure a visual canvas edge connects mapped WebSocketNode listeners to this ServiceNode row
+  useEffect(() => {
+    for (const item of allListeners) {
+      if (!item.websocketNodeId || !item.websocketListenerId) continue;
+      const key = `${item.websocketNodeId}::${item.websocketListenerId}::${nodeId}::${item.id}`;
+      if (reconciledEdgeKeysRef.current.has(key)) continue;
+      reconciledEdgeKeysRef.current.add(key);
+      syncServiceWsListenerEdge({
+        serviceNodeId: nodeId,
+        serviceListenerId: item.id,
+        websocketNodeId: item.websocketNodeId,
+        websocketListenerId: item.websocketListenerId,
       });
-
-    return [...fromDerived, ...manualOnly];
-  }, [derivedIncoming, listeners, nodes]);
+    }
+  }, [allListeners, nodeId]);
 
   const handleAdd = () => {
     const newId = `wsl-${generateId()}`;
@@ -121,7 +85,6 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
       name: "",
       engine: "socket.io",
       listenerMode: "on",
-      reconnect: true,
       pipelineSteps: [],
     };
     updateNode(nodeId, {
@@ -130,76 +93,24 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
         webSocketListeners: [...listeners, newListener],
       },
     });
-    setEditingId(newId);
-    setEditingName("");
-  };
-
-  const handleSaveInline = (listenerId: string, rawName: string) => {
-    const trimmed = rawName.trim();
-    const target = listeners.find((l) => l.id === listenerId);
-    if (!target) {
-      setEditingId(null);
-      return;
-    }
-    if (!trimmed) {
-      if (!target.name && (!target.pipelineSteps || target.pipelineSteps.length === 0)) {
-        handleDelete(listenerId, false);
-      }
-      setEditingId(null);
-      return;
-    }
-    const wasEmpty = !target.name;
-    const nextListeners = listeners.map((l) =>
-      l.id === listenerId ? { ...l, name: trimmed } : l,
-    );
-    updateNode(nodeId, {
-      data: {
-        ...data,
-        webSocketListeners: nextListeners,
-      },
+    setActiveConfigItem({
+      type: "serviceWebSocket",
+      id: newId,
+      nodeId,
     });
-    setEditingId(null);
-    if (wasEmpty) {
-      setActiveConfigItem({
-        type: "serviceWebSocket",
-        id: listenerId,
-        nodeId,
-      });
-    }
   };
 
-  const handleDelete = (listenerId: string, isDerived?: boolean) => {
-    const store = useBackendCanvasStore.getState();
-    if (isDerived) {
-      deleteRealtimeConnection({
-        connId: listenerId,
-        nodeId,
-        store,
-      });
-    }
-
-    const latestNode = store.nodes.find((n) => n.id === nodeId);
-    const latestListeners: ServiceWebSocketListener[] =
-      latestNode?.data?.webSocketListeners || listeners;
-    if (latestListeners.some((l) => l.id === listenerId)) {
-      store.updateNode(nodeId, {
-        data: {
-          ...(latestNode?.data || data),
-          webSocketListeners: latestListeners.filter((l) => l.id !== listenerId),
-        },
-      });
-    }
-
-    store.edges
-      .filter((e) => e.target === nodeId && e.targetHandle === `rtc-in-${listenerId}`)
-      .forEach((e) => store.deleteEdge(e.id));
-
-    if (
-      store.activeConfigItem?.type === "serviceWebSocket" &&
-      store.activeConfigItem.id === listenerId
-    ) {
-      store.setActiveConfigItem(null);
-    }
+  const handleDelete = (
+    listener: Pick<
+      MergedServerWsListener,
+      "id" | "isDerived" | "derivedSource" | "websocketNodeId" | "websocketListenerId"
+    >,
+  ) => {
+    deleteServiceWebSocketListener({
+      nodeId,
+      listener,
+      fallbackListeners: listeners,
+    });
   };
 
   return (
@@ -218,7 +129,7 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
           type="button"
           className="opacity-0 group-hover:opacity-100 cursor-pointer text-muted-foreground hover:text-foreground transition-all p-0.5 rounded hover:bg-secondary"
           onClick={handleAdd}
-          title="Add Server WebSocket Event Listener"
+          title="Import WebSocket Listener"
         >
           <Plus size={12} />
         </button>
@@ -227,11 +138,10 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
       <div className="flex flex-col">
         {allListeners.length === 0 ? (
           <div className="px-3 py-2 text-[10px] text-muted-foreground/60 italic">
-            No WebSocket listeners. Add a listener or target this server from an upstream Push to Client step.
+            No WebSocket listeners. Import a listener from a WebSocket node or target this server from an upstream Push to Client step.
           </div>
         ) : (
           allListeners.map((item) => {
-            const isEditing = !item.isDerived && editingId === item.id;
             const hasSource = Boolean(
               item.isDerived ||
                 item.websocketNodeId ||
@@ -274,47 +184,6 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
                   title={`Listen for WebSocket event "${item.name || "message"}"`}
                 />
 
-                {isEditing ? (
-                  <div
-                    className="flex items-center gap-1 w-full"
-                    onBlur={(e) => {
-                      const related = e.relatedTarget as HTMLElement | null;
-                      if (!e.currentTarget.contains(related)) {
-                        handleSaveInline(item.id, editingName);
-                      }
-                    }}
-                  >
-                    <span className="text-[8px] font-bold px-1 py-0.2 rounded bg-cyan-500/15 text-cyan-500 border border-cyan-500/30 font-mono uppercase shrink-0">
-                      WS
-                    </span>
-                    <LocalInput
-                      value={editingName}
-                      debounceMs={0}
-                      onChange={(e) => setEditingName(e.target.value)}
-                      className="h-6 text-xs font-mono flex-1 nodrag"
-                      placeholder="e.g. order.created"
-                      autoFocus
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          handleSaveInline(item.id, e.currentTarget.value);
-                        } else if (e.key === "Escape") {
-                          if (!item.name) handleDelete(item.id, false);
-                          setEditingId(null);
-                        }
-                      }}
-                    />
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
-                      onClick={() => handleSaveInline(item.id, editingName)}
-                    >
-                      <Check size={13} />
-                    </Button>
-                  </div>
-                ) : (
-                  <>
                     <div
                       className="flex items-center gap-1.5 overflow-hidden flex-1 cursor-pointer"
                       onClick={() =>
@@ -338,11 +207,13 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
                           "text-xs font-mono truncate",
                           isUnconfigured
                             ? "text-destructive font-semibold"
-                            : "font-medium text-foreground",
+                            : !item.name
+                              ? "text-amber-500 italic"
+                              : "font-medium text-foreground",
                         )}
-                        title={`Listen: ${item.listenerMode || "on"}("${item.name || "message"}")`}
+                        title={`Listen: ${item.listenerMode || "on"}("${item.name || "Select listener"}")`}
                       >
-                        {item.name || "message"}
+                        {item.name || "Select listener..."}
                       </span>
                       {primaryRoom && (
                         <span
@@ -407,7 +278,7 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
                             nodeId,
                           });
                         }}
-                        title="Configure server WebSocket listener & pipeline"
+                        title="Select or view imported WebSocket listener"
                       >
                         <Settings size={11} />
                       </button>
@@ -416,15 +287,13 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
                         className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer"
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleDelete(item.id, item.isDerived);
+                          handleDelete(item);
                         }}
                         title="Delete WebSocket listener"
                       >
                         <Trash size={11} />
                       </button>
                     </div>
-                  </>
-                )}
               </div>
             );
           })

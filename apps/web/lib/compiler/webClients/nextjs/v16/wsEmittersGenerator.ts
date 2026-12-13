@@ -8,7 +8,11 @@ import {
   UIEventItem,
   WebSocketEmitterItem,
 } from "@workspace/canvas/types";
-import type { WebSocketPackageMeta } from "../../../compileWebSocketNodes";
+import {
+  renderSocketIoClientEventHandlers,
+  resolveSocketIoClientInitConfig,
+  type WebSocketPackageMeta,
+} from "../../../compileWebSocketNodes";
 
 function mapFieldTypeToTs(fieldType?: string): string {
   switch ((fieldType || "string").toLowerCase()) {
@@ -69,8 +73,8 @@ function resolveDefaultWsUrl(
   wsNode: BackendNode,
   allNodes: BackendNode[],
 ): string {
-  const override = wsNode.data?.clientConfig?.urlOverride?.trim();
-  if (override) return override;
+  const clientInit = resolveSocketIoClientInitConfig(wsNode);
+  if (clientInit.urlOverride) return clientInit.urlOverride;
   const hostService = wsNode.data?.hostServiceNodeId
     ? allNodes.find(
         (n) => n.id === wsNode.data?.hostServiceNodeId && n.type === "service",
@@ -135,6 +139,23 @@ export function generateWebAppWsEmittersFile(
   const wsNodes = allNodes.filter((n) => n.type === "websocket");
   if (wsNodes.length === 0) return null;
 
+  const collectedSteps: FrontendActionStepDraft[] = [];
+  for (const n of allNodes) {
+    if (n.type !== "webPage") continue;
+    collectWebPageWsEmitSteps(n.data?.unmountCleanup?.actionSteps, collectedSteps);
+    (n.data?.sections || []).forEach((sec) =>
+      (sec.actions || []).forEach((a) =>
+        collectWebPageWsEmitSteps(a.actionSteps, collectedSteps),
+      ),
+    );
+    (n.data?.events || []).forEach((ev) =>
+      collectWebPageWsEmitSteps(ev.actionSteps, collectedSteps),
+    );
+    (n.data?.realtimeConnections || []).forEach((c) =>
+      collectWebPageWsEmitSteps(c.actionSteps, collectedSteps),
+    );
+  }
+
   if (webSocketPackages.length > 0) {
     const pkgByNodeId = new Map(webSocketPackages.map((p) => [p.nodeId, p]));
     const reExportsByPkg = new Map<string, Set<string>>();
@@ -158,6 +179,26 @@ export function generateWebAppWsEmittersFile(
       }
     }
 
+    if (allMapped) {
+      for (const step of collectedSteps) {
+        const wsNode = step.websocketNodeId
+          ? wsNodes.find((n) => n.id === step.websocketNodeId)
+          : wsNodes[0];
+        const pkg = wsNode ? pkgByNodeId.get(wsNode.id) : undefined;
+        const fnName =
+          step.functionRef?.name ||
+          getWebSocketEmitterFunctionName(
+            step.websocketEmitterName || step.name || "message",
+            "client",
+          );
+        const fnSet = pkg ? reExportsByPkg.get(pkg.clientPackageName) : undefined;
+        if (!fnSet || !fnSet.has(fnName)) {
+          allMapped = false;
+          break;
+        }
+      }
+    }
+
     if (allMapped && reExportsByPkg.size > 0) {
       const lines = Array.from(reExportsByPkg.entries()).map(
         ([pkgName, fns]) =>
@@ -169,23 +210,6 @@ export function generateWebAppWsEmittersFile(
         content: `// Re-exported from workspace WebSocket client packages\n${lines.join("\n")}\n`,
       };
     }
-  }
-
-  const collectedSteps: FrontendActionStepDraft[] = [];
-  for (const n of allNodes) {
-    if (n.type !== "webPage") continue;
-    collectWebPageWsEmitSteps(n.data?.unmountCleanup?.actionSteps, collectedSteps);
-    (n.data?.sections || []).forEach((sec) =>
-      (sec.actions || []).forEach((a) =>
-        collectWebPageWsEmitSteps(a.actionSteps, collectedSteps),
-      ),
-    );
-    (n.data?.events || []).forEach((ev) =>
-      collectWebPageWsEmitSteps(ev.actionSteps, collectedSteps),
-    );
-    (n.data?.realtimeConnections || []).forEach((c) =>
-      collectWebPageWsEmitSteps(c.actionSteps, collectedSteps),
-    );
   }
 
   interface CollectedClientEmitter {
@@ -323,15 +347,21 @@ export function generateWebAppWsEmittersFile(
       const cacheName = `socketIoClients_${varSuffix}`;
       const getterName = `getSocketIoClient_${varSuffix}`;
       getterMap.set(nodeId, getterName);
-      const wsPath = wsNode.data?.serverConfig?.path || "/socket.io";
-      const autoConnect = wsNode.data?.clientConfig?.autoConnect !== false;
+      const clientInit = resolveSocketIoClientInitConfig(wsNode);
+      const wsPath = clientInit.path;
+      const autoConnect = clientInit.autoConnect;
 
-      const authPairs = Object.entries(wsNode.data?.clientConfig?.authBindings || {})
+      const authPairs = Object.entries(clientInit.authBindings)
         .filter(([k]) => Boolean(k.trim()))
         .map(([k, v]) => `    ${JSON.stringify(k.trim())}: ${JSON.stringify(v || "")},`);
-      const queryPairs = Object.entries(wsNode.data?.clientConfig?.queryBindings || {})
+      const queryPairs = Object.entries(clientInit.queryBindings)
         .filter(([k]) => Boolean(k.trim()))
         .map(([k, v]) => `    ${JSON.stringify(k.trim())}: ${JSON.stringify(v || "")},`);
+      const clientLifecycleHandlers = renderSocketIoClientEventHandlers(
+        "socket",
+        clientInit,
+        "  ",
+      );
 
       clientHelpers.push(`const ${cacheName} = new Map<string, Socket>();
 function ${getterName}(namespace = "/"): Socket {
@@ -351,7 +381,7 @@ function ${getterName}(namespace = "/"): Socket {
           ? `\n    query: {\n${queryPairs.join("\n")}\n    },`
           : ""
       }
-  });
+  });${clientLifecycleHandlers ? `\n${clientLifecycleHandlers}` : ""}
   ${cacheName}.set(normalizedNs, socket);
   return socket;
 }`);
@@ -419,7 +449,28 @@ async function ${getterName}(): Promise<WebSocket> {
             ? "socket.compress(false)"
             : "socket";
 
-      if (entry.mode === "emitWithAck") {
+      const clientInit = resolveSocketIoClientInitConfig(entry.wsNode);
+      if (
+        entry.mode === "io" ||
+        entry.mode === "manager" ||
+        entry.mode === "managerSocket"
+      ) {
+        bodyLines = [
+          `  const socket = ${getterName}(${nsArg});`,
+          ...(clientInit.autoConnect ? [`  if (!socket.connected) socket.connect();`] : []),
+          `  return { emitted: true, event: ${JSON.stringify(entry.mode)} };`,
+        ];
+      } else if (
+        entry.mode === "managerOpen" ||
+        entry.mode === "open" ||
+        entry.mode === "connect"
+      ) {
+        bodyLines = [
+          `  const socket = ${getterName}(${nsArg});`,
+          `  if (!socket.connected) socket.connect();`,
+          `  return { emitted: true, event: ${JSON.stringify(entry.mode)} };`,
+        ];
+      } else if (entry.mode === "emitWithAck") {
         bodyLines = [
           `  const socket = ${getterName}(${nsArg});`,
           `  return await ${chainPrefix}.emitWithAck(${JSON.stringify(entry.eventName)}, input);`,

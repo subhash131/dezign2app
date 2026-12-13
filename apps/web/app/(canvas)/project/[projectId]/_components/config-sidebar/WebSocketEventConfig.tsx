@@ -2,11 +2,15 @@
 
 import React from "react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { WebSocketClientEventConfig } from "./WebSocketClientEventConfig";
-import { WebSocketServerEventConfig } from "./WebSocketServerEventConfig";
+import { WebSocketClientEmitterConfig } from "./WebSocketClientEmitterConfig";
+import { WebSocketClientListenerConfig } from "./WebSocketClientListenerConfig";
+import { WebSocketServerEmitterConfig } from "./WebSocketServerEmitterConfig";
+import { WebSocketServerListenerConfig } from "./WebSocketServerListenerConfig";
 
-export { WebSocketClientEventConfig } from "./WebSocketClientEventConfig";
-export { WebSocketServerEventConfig } from "./WebSocketServerEventConfig";
+export { WebSocketClientEmitterConfig } from "./WebSocketClientEmitterConfig";
+export { WebSocketClientListenerConfig } from "./WebSocketClientListenerConfig";
+export { WebSocketServerEmitterConfig } from "./WebSocketServerEmitterConfig";
+export { WebSocketServerListenerConfig } from "./WebSocketServerListenerConfig";
 
 export interface WebSocketEventConfigProps {
   id: string;
@@ -15,8 +19,9 @@ export interface WebSocketEventConfigProps {
 }
 
 /**
- * Routes WebSocket event configuration to either the dedicated client config
- * (`WebSocketClientEventConfig`) or server config (`WebSocketServerEventConfig`).
+ * Routes WebSocket event configuration to one of the 4 dedicated configs:
+ * - Server (`socket.io`): `WebSocketServerEmitterConfig` / `WebSocketServerListenerConfig`
+ * - Client (`socket.io-client`): `WebSocketClientEmitterConfig` / `WebSocketClientListenerConfig`
  */
 export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
   id,
@@ -28,29 +33,31 @@ export const WebSocketEventConfig: React.FC<WebSocketEventConfigProps> = ({
   );
   const data = wsNode?.data;
 
-  const isExplicitClient =
-    sectionId === "clientEmitter" || sectionId === "clientListener";
-  const isExplicitServer =
-    sectionId === "emitter" || sectionId === "listener";
-
-  const hasServerMatch =
-    Boolean(data?.emitters?.some((e) => e.id === id)) ||
-    Boolean(data?.listeners?.some((l) => l.id === id));
-  const hasClientMatch =
-    Boolean(data?.clientEmitters?.some((e) => e.id === id)) ||
-    Boolean(data?.clientListeners?.some((l) => l.id === id));
-
-  const isClient =
-    isExplicitClient ||
-    (!isExplicitServer && !hasServerMatch && hasClientMatch);
-
-  if (isClient) {
-    return (
-      <WebSocketClientEventConfig id={id} nodeId={nodeId} sectionId={sectionId} />
-    );
+  if (sectionId === "clientEmitter") {
+    return <WebSocketClientEmitterConfig id={id} nodeId={nodeId} />;
+  }
+  if (sectionId === "clientListener") {
+    return <WebSocketClientListenerConfig id={id} nodeId={nodeId} />;
+  }
+  if (sectionId === "emitter") {
+    return <WebSocketServerEmitterConfig id={id} nodeId={nodeId} />;
+  }
+  if (sectionId === "listener") {
+    return <WebSocketServerListenerConfig id={id} nodeId={nodeId} />;
   }
 
-  return (
-    <WebSocketServerEventConfig id={id} nodeId={nodeId} sectionId={sectionId} />
-  );
+  if (data?.emitters?.some((e) => e.id === id)) {
+    return <WebSocketServerEmitterConfig id={id} nodeId={nodeId} />;
+  }
+  if (data?.listeners?.some((l) => l.id === id)) {
+    return <WebSocketServerListenerConfig id={id} nodeId={nodeId} />;
+  }
+  if (data?.clientEmitters?.some((e) => e.id === id)) {
+    return <WebSocketClientEmitterConfig id={id} nodeId={nodeId} />;
+  }
+  if (data?.clientListeners?.some((l) => l.id === id)) {
+    return <WebSocketClientListenerConfig id={id} nodeId={nodeId} />;
+  }
+
+  return <WebSocketServerEmitterConfig id={id} nodeId={nodeId} />;
 };
