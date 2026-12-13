@@ -1275,5 +1275,70 @@ describe("Dedicated Server & Client Emitter/Listener WebSocket Configs", () => {
       nodeId: "ws-node-quick-create",
       sectionId: "listener",
     });
+
+    // Expand to serverSideEmit (creates server listener) & join (creates room.join server listener)
+    const extraNode: BackendNode = {
+      id: "ws-node-extra-emitters",
+      type: "websocket",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "ExtraHub",
+        engine: "socket.io",
+        emitters: [
+          {
+            id: "srv-em-cluster",
+            name: "Cluster Sync",
+            eventNames: ["cluster.sync"],
+            action: "serverSideEmit",
+          },
+        ],
+        clientEmitters: [
+          {
+            id: "cli-em-join",
+            name: "Join Lobby",
+            action: "join",
+            rooms: ["lobby"],
+          },
+        ],
+        listeners: [],
+        clientListeners: [],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [structuredClone(extraNode)],
+      edges: [],
+      activeConfigItem: null,
+    });
+
+    rerender(
+      <WebSocketServerEmitterConfig
+        id="srv-em-cluster"
+        nodeId="ws-node-extra-emitters"
+      />,
+    );
+    expect(screen.getByText("Server Event Handlers")).toBeDefined();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Create Server Listener" }),
+    );
+    const clusterListener = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-extra-emitters")?.data?.listeners?.[0];
+    expect(clusterListener?.eventName).toBe("cluster.sync");
+
+    rerender(
+      <WebSocketClientEmitterConfig
+        id="cli-em-join"
+        nodeId="ws-node-extra-emitters"
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Create Server Listener" }),
+    );
+    const roomListener = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "ws-node-extra-emitters")?.data?.listeners?.[1];
+    expect(roomListener?.eventName).toBe("room.join");
+    expect(roomListener?.rooms).toEqual(["lobby"]);
   });
 });

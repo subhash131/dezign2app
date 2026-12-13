@@ -24,6 +24,7 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { ensureWsPackageInService } from "@/lib/stores/backendCanvas/packageTypesSync";
 import { parseSchemaJson } from "@/lib/compiler/utils";
 import { PipelineStepDraft, StepBinding } from "./types";
+import { EmitterLinkedListenersSection } from "../EmitterLinkedListenersSection";
 import {
   cleanupWebSocketEmitConnection,
   ensureWebSocketEmitConnection,
@@ -616,6 +617,18 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
 
       {/* Mapped Input Fields */}
       {children}
+
+      {selectedWsNode?.data && selectedEmitter && (
+        <EmitterLinkedListenersSection
+          emitter={selectedEmitter}
+          emitterRole="server"
+          action={selectedEmitter.action || selectedEmitter.socketIo?.action || "emit"}
+          nodeId={selectedWsNode.id}
+          data={selectedWsNode.data}
+          updateNode={updateNode}
+          setActiveConfigItem={setActiveConfigItem}
+        />
+      )}
     </div>
   );
 };

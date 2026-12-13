@@ -35,6 +35,7 @@ import {
   autoMatchFieldSource,
   extractPageMappingContext,
 } from "./fieldSourceUtils";
+import { EmitterLinkedListenersSection } from "../../EmitterLinkedListenersSection";
 
 interface EmitterFieldDraft {
   name: string;
@@ -102,6 +103,8 @@ export const WebSocketEmitStep: React.FC<WebSocketEmitStepProps> = ({
   itemPropSuggestions = [],
   onChange,
 }) => {
+  const updateNode = useBackendCanvasStore((s) => s.updateNode);
+  const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
   const priorSteps = useMemo(() => allSteps.slice(0, stepIndex), [allSteps, stepIndex]);
 
   const mappingCtx = useMemo(
@@ -498,6 +501,18 @@ export const WebSocketEmitStep: React.FC<WebSocketEmitStepProps> = ({
             import &#123; {fnName} &#125; from &quot;@/lib/ws-emitters&quot;
           </span>
         </div>
+      )}
+
+      {selectedWsNode?.data && selectedEmitter && (
+        <EmitterLinkedListenersSection
+          emitter={selectedEmitter}
+          emitterRole="client"
+          action={selectedEmitter.action || selectedEmitter.socketIo?.action || "emit"}
+          nodeId={selectedWsNode.id}
+          data={selectedWsNode.data}
+          updateNode={updateNode}
+          setActiveConfigItem={setActiveConfigItem}
+        />
       )}
 
       {/* Output Variable */}
