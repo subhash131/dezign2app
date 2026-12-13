@@ -143,6 +143,21 @@ export interface RealtimeConnection {
   websocketEmitterId?: string;
 }
 
+/**
+ * A mapped WebSocketNode client listener on a WebPageNode.
+ */
+export interface WebPageWebSocketListener {
+  id: string;
+  /** Linked decoupled WebSocketNode ID */
+  websocketNodeId?: string;
+  /** Linked client listener ID on that WebSocketNode (data.clientListeners[]) */
+  websocketListenerId?: string;
+  /** Cached listener event name for display & compiler fallback */
+  eventName?: string;
+  /** Optional human-readable description */
+  description?: string;
+}
+
 export interface GlobalStoreField {
   id: string;
   name: string;
@@ -303,6 +318,10 @@ export interface CanvasWebPageNodeData {
   requireAuth?: boolean;
   /** Real-time push connections (SSE, WebSocket, WebRTC, Polling) for this page */
   realtimeConnections?: RealtimeConnection[];
+  /** Whether WebSocket client listeners are enabled on this page */
+  websocketEnabled?: boolean;
+  /** Mapped WebSocketNode client listeners for this page */
+  websocketListeners?: WebPageWebSocketListener[];
   customDependencies?: NodeDependencyItem[];
   pageStores?: GlobalStoreDefinition[];
   stackOrder?: number;

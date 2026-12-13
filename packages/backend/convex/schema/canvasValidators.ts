@@ -1115,6 +1115,18 @@ export const webPageConvexDataValidator = v.object({
   stateObjects: v.optional(v.array(pageStateObjectConvexValidator)),
   pageStores: v.optional(v.array(v.any())),
   realtimeConnections: v.optional(v.array(realtimeConnectionConvexValidator)),
+  websocketEnabled: v.optional(v.boolean()),
+  websocketListeners: v.optional(
+    v.array(
+      v.object({
+        id: v.string(),
+        websocketNodeId: v.optional(v.string()),
+        websocketListenerId: v.optional(v.string()),
+        eventName: v.optional(v.string()),
+        description: v.optional(v.string()),
+      }),
+    ),
+  ),
   uiPrompt: v.optional(v.string()),
   renderMode: v.optional(v.union(v.literal("server"), v.literal("client"))),
   protectionOverride: v.optional(protectionRuleConvexValidator),
