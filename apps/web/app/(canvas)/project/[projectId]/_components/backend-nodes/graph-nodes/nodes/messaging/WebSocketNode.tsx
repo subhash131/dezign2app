@@ -37,6 +37,11 @@ import {
 } from "@workspace/ui/components/select";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
+  getWebSocketEmitterValidationIssues,
+  getWebSocketListenerValidationIssues,
+  useNodePipelineError,
+} from "@/lib/utils/pipelineValidation";
+import {
   NodeHeader,
   WebSocketSubHandles,
   generateId,
@@ -90,7 +95,9 @@ export const WebSocketNode = React.memo(
       (s) => s.setActiveConfigItem,
     );
     const nodes = useBackendCanvasStore((s) => s.nodes);
+    const edges = useBackendCanvasStore((s) => s.edges);
     const simulation = useSimulationNodeState(id);
+    const hasNodePipelineError = useNodePipelineError(id);
     const borderClass = getSimulationNodeBorderClass(
       simulation,
       Boolean(selected),
@@ -115,6 +122,62 @@ export const WebSocketNode = React.memo(
     const clientConfig = data.clientConfig || {};
     const defaultPath = engine === "ws" ? "/ws" : "/socket.io";
     const mountPath = serverConfig.path || defaultPath;
+
+    const getItemValidationIssues = (
+      desc: SectionDescriptor,
+      item: SectionItemLike,
+    ): string[] => {
+      if (desc.rowKindLabel === "consumer") {
+        const isClient = desc.sectionId === "clientListener";
+        return getWebSocketListenerValidationIssues(
+          item as WebSocketListenerItem,
+          {
+            nodeId: id,
+            role: isClient ? "client" : "server",
+            engine,
+            allNodes: nodes,
+            allEdges: edges,
+            counterpartyEmitters: isClient ? emitters : clientEmitters,
+          },
+        );
+      }
+      return getWebSocketEmitterValidationIssues(
+        item as WebSocketEmitterItem,
+        {
+          role: desc.sectionId === "clientEmitter" ? "client" : "server",
+        },
+      );
+    };
+
+    const hasItemValidationError =
+      emitters.some((em) =>
+        getWebSocketEmitterValidationIssues(em, { role: "server" }).length > 0,
+      ) ||
+      clientEmitters.some((em) =>
+        getWebSocketEmitterValidationIssues(em, { role: "client" }).length > 0,
+      ) ||
+      listeners.some((ls) =>
+        getWebSocketListenerValidationIssues(ls, {
+          nodeId: id,
+          role: "server",
+          engine,
+          allNodes: nodes,
+          allEdges: edges,
+          counterpartyEmitters: clientEmitters,
+        }).length > 0,
+      ) ||
+      clientListeners.some((ls) =>
+        getWebSocketListenerValidationIssues(ls, {
+          nodeId: id,
+          role: "client",
+          engine,
+          allNodes: nodes,
+          allEdges: edges,
+          counterpartyEmitters: emitters,
+        }).length > 0,
+      );
+
+    const hasAnyError = hasNodePipelineError || hasItemValidationError;
 
     const serviceNodes = nodes.filter((n) => n.type === "service");
     const hostService = data.hostServiceNodeId
@@ -373,10 +436,18 @@ export const WebSocketNode = React.memo(
                   desc.rowKindLabel === "emitter"
                     ? item.action || "emit"
                     : item.listenerMode || "on";
+                const validationIssues = getItemValidationIssues(desc, item);
+                const hasItemError = validationIssues.length > 0;
+                const errorTooltip = validationIssues.join("\n");
                 return (
                   <div
                     key={item.id}
-                    className="flex flex-col border-b text-xs relative group/row hover:bg-secondary/20 transition-colors nodrag"
+                    className={cn(
+                      "flex flex-col border-b text-xs relative group/row transition-colors nodrag",
+                      hasItemError
+                        ? "bg-destructive/5 hover:bg-destructive/10"
+                        : "hover:bg-secondary/20",
+                    )}
                   >
                     <div className="flex items-center justify-between px-3 py-1.5 relative">
                       <Handle
@@ -386,7 +457,8 @@ export const WebSocketNode = React.memo(
                         className={cn(
                           CANVAS_ROW_HANDLE_CLASS,
                           CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
-                          "!bg-cyan-500 !border-2 !border-background",
+                          "!border-2 !border-background",
+                          hasItemError ? "!bg-destructive" : "!bg-cyan-500",
                         )}
                         style={{ top: "50%" }}
                         title={desc.inHandleTitle(item.name || "")}
@@ -461,12 +533,26 @@ export const WebSocketNode = React.memo(
                               })
                             }
                           >
-                            <span className="text-[8px] font-bold px-1 py-0.2 rounded border font-mono uppercase shrink-0 bg-secondary/60 text-muted-foreground border-border">
+                            <span
+                              className={cn(
+                                "text-[8px] font-bold px-1 py-0.2 rounded border font-mono uppercase shrink-0 transition-colors",
+                                hasItemError
+                                  ? "bg-destructive/20 text-destructive border-destructive/40 shadow-sm"
+                                  : "bg-secondary/60 text-muted-foreground border-border",
+                              )}
+                            >
                               {badgeText}
                             </span>
                             <span
-                              className="font-mono text-xs truncate font-medium cursor-text hover:underline"
-                              title="Click to rename"
+                              className={cn(
+                                "font-mono text-xs truncate font-medium cursor-text hover:underline transition-colors",
+                                hasItemError && "text-destructive font-semibold",
+                              )}
+                              title={
+                                hasItemError
+                                  ? errorTooltip
+                                  : "Click to rename"
+                              }
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setEditingItem({
@@ -482,6 +568,12 @@ export const WebSocketNode = React.memo(
                               <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-secondary text-muted-foreground truncate max-w-[72px]">
                                 @{item.rooms[0]}
                               </span>
+                            )}
+                            {hasItemError && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full bg-destructive animate-pulse shrink-0"
+                                title={errorTooltip}
+                              />
                             )}
                           </div>
                           <div className="flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-all shrink-0 mr-1">
@@ -523,7 +615,8 @@ export const WebSocketNode = React.memo(
                         className={cn(
                           CANVAS_ROW_HANDLE_CLASS,
                           CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
-                          "!bg-cyan-500 !border-2 !border-background",
+                          "!border-2 !border-background",
+                          hasItemError ? "!bg-destructive" : "!bg-cyan-500",
                         )}
                         style={{ top: "50%" }}
                         title={desc.outHandleTitle(item.name || "")}
@@ -554,7 +647,12 @@ export const WebSocketNode = React.memo(
       <div
         className={cn(
           "shadow-md rounded-xl bg-card border-2 min-w-[295px] max-w-[375px] flex flex-col transition-all duration-300 relative group",
-          borderClass,
+          !simulation.hasRun && hasAnyError
+            ? cn(
+                "border-destructive/80 ring-1 ring-destructive/30 shadow-destructive/5",
+                selected && "ring-2 ring-destructive/60 border-destructive",
+              )
+            : borderClass,
         )}
       >
         {/* Node-level Socket.IO Target Handle (for room/socket management ops) */}

@@ -19,9 +19,10 @@ import { generateBetterAuthPermissions } from "../../../auth/better-auth/v1.6";
  * in-memory JWT cache checking `exp - 30s`) so decoupled microservices receive a JWKS-verifiable
  * JWT instead of an opaque Better Auth session token.
  */
-function buildAuthTokenHelperSource(useJwtClient: boolean): string {
-  const jwtClientBlock = useJwtClient
-    ? `  // 0. Check cached / live Better Auth JWT via jwtClient() (/api/auth/token)
+function buildAuthTokenHelperSource(useJwtClient: boolean, hasAuthClient = true): string {
+  const jwtClientBlock =
+    useJwtClient && hasAuthClient
+      ? `  // 0. Check cached / live Better Auth JWT via jwtClient() (/api/auth/token)
   //    Decoupled ServiceNodes verify this JWT locally via /api/auth/jwks.
   try {
     const nowSec = Math.floor(Date.now() / 1000);
@@ -45,10 +46,11 @@ function buildAuthTokenHelperSource(useJwtClient: boolean): string {
   } catch (_jwtErr) {}
 
 `
-    : "";
+      : "";
 
-  const jwtCacheHelpers = useJwtClient
-    ? `let _cachedJwtToken: string | null = null;
+  const jwtCacheHelpers =
+    useJwtClient && hasAuthClient
+      ? `let _cachedJwtToken: string | null = null;
 let _cachedJwtExp = 0;
 
 function parseJwtExpSeconds(jwt: string): number | null {
@@ -64,16 +66,10 @@ function parseJwtExpSeconds(jwt: string): number | null {
 }
 
 `
-    : "";
+      : "";
 
-  return `/**
- * Helper to retrieve the Bearer authorization token for client API requests.
- * ${useJwtClient ? "Fetches JWKS-verifiable JWTs via authClient.token() and falls back to session/cookies." : "Checks active Better Auth session, cookies, localStorage, and sessionStorage."}
- */
-${jwtCacheHelpers}export async function getAuthBearerToken(): Promise<string | null> {
-  if (typeof window === "undefined") return null;
-
-${jwtClientBlock}  // 1. Check active Better Auth client session
+  const authClientSessionBlock = hasAuthClient
+    ? `  // 1. Check active Better Auth client session
   try {
     const { authClient } = await import("@/lib/auth-client");
     if (authClient && typeof authClient.getSession === "function") {
@@ -89,7 +85,24 @@ ${jwtClientBlock}  // 1. Check active Better Auth client session
     }
   } catch (_e) {}
 
-  // 2. Check cookies for Better Auth session token (better-auth.session_token)
+`
+    : "";
+
+  const docDescription =
+    useJwtClient && hasAuthClient
+      ? "Fetches JWKS-verifiable JWTs via authClient.token() and falls back to session/cookies."
+      : hasAuthClient
+        ? "Checks active Better Auth session, cookies, localStorage, and sessionStorage."
+        : "Checks cookies, localStorage, and sessionStorage.";
+
+  return `/**
+ * Helper to retrieve the Bearer authorization token for client API requests.
+ * ${docDescription}
+ */
+${jwtCacheHelpers}export async function getAuthBearerToken(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+
+${jwtClientBlock}${authClientSessionBlock}  // 2. Check cookies for Better Auth session token (better-auth.session_token)
   try {
     const cookies = document.cookie.split(";");
     for (const c of cookies) {
@@ -720,14 +733,6 @@ export async function requirePlan(requiredPlans: string[], redirectTo: string = 
           n.data?.protectionOverride?.accessType === "protected"),
     );
 
-  if (hasProtectedPage && !files.some((f) => f.filename === "lib/auth-token.ts")) {
-    files.push({
-      filename: "lib/auth-token.ts",
-      language: "typescript",
-      content: buildAuthTokenHelperSource(false),
-    });
-  }
-
   if (hasStepAuthAnywhere && !files.some((f) => f.filename === "lib/auth-client.ts")) {
     files.push({
       filename: "lib/auth-client.ts",
@@ -738,6 +743,15 @@ export const authClient = createAuthClient({
   baseURL: typeof window !== "undefined" ? window.location.origin : "",
 });
 `,
+    });
+  }
+
+  if (hasProtectedPage && !files.some((f) => f.filename === "lib/auth-token.ts")) {
+    const hasAuthClient = files.some((f) => f.filename === "lib/auth-client.ts");
+    files.push({
+      filename: "lib/auth-token.ts",
+      language: "typescript",
+      content: buildAuthTokenHelperSource(false, hasAuthClient),
     });
   }
 }
