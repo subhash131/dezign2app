@@ -118,12 +118,13 @@ export default function CompilerPage({
   const detectedPorts = useMemo(() => {
     const list: Array<{ port: number | string; name: string; type?: string; url?: string }> = [];
     nodes.forEach((n) => {
-      if (n.type === "webApp" && n.data?.port) {
+      if (n.type === "webApp") {
+        const webPort = n.data?.port || "3000";
         list.push({
-          port: n.data.port,
-          name: n.data.label || "Web Application",
+          port: webPort,
+          name: n.data?.label || "Web Application",
           type: "Next.js App",
-          url: `http://localhost:${n.data.port}`,
+          url: `http://localhost:${webPort}`,
         });
       } else if (n.type === "service" && (n.data?.port || n.data?.targetServerId)) {
         list.push({

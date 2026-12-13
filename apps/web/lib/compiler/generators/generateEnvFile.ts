@@ -735,6 +735,101 @@ export function getDetectedPackageEnvVars(
         collectFromPackageNode(emailNode);
       }
     });
+
+    // E.2b Connected WebSocket nodes for webApp -> NEXT_PUBLIC_<WS>_URL
+    const wsNodes = allNodes.filter((n) => n.type === "websocket");
+    if (wsNodes.length > 0) {
+      const appWebPages = allNodes.filter((n) => n.type === "webPage");
+      const appAndPageIds = new Set<string>([
+        appNode.id,
+        ...appWebPages
+          .filter(
+            (p) =>
+              p.data?.appSlug === appNode.data?.appSlug ||
+              allEdges.some(
+                (e) =>
+                  (e.source === appNode.id && e.target === p.id) ||
+                  (e.target === appNode.id && e.source === p.id),
+              ),
+          )
+          .map((p) => p.id),
+      ]);
+      const isWsConnectedToApp = (wsNode: BackendNode): boolean => {
+        if (
+          allEdges.some(
+            (e) =>
+              (e.source === wsNode.id && appAndPageIds.has(e.target)) ||
+              (e.target === wsNode.id && appAndPageIds.has(e.source)),
+          )
+        ) {
+          return true;
+        }
+        if (
+          wsNode.data?.hostServiceNodeId &&
+          seenPackageNodeIds.has(wsNode.data.hostServiceNodeId)
+        ) {
+          return true;
+        }
+        for (const p of appWebPages) {
+          if (!appAndPageIds.has(p.id)) continue;
+          const conns = p.data?.realtimeConnections || [];
+          if (conns.some((c) => c.websocketNodeId === wsNode.id)) return true;
+        }
+        return wsNodes.length === 1;
+      };
+
+      for (const wsNode of wsNodes) {
+        if (!isWsConnectedToApp(wsNode)) continue;
+        const wsLabel = wsNode.data?.label || wsNode.id || "WS_SERVER";
+        const wsPrefix =
+          wsLabel
+            .replace(/[^a-zA-Z0-9]+/g, "_")
+            .replace(/^_+|_+$/g, "")
+            .toUpperCase() || "WS_SERVER";
+        const publicWsEnvName = `NEXT_PUBLIC_${wsPrefix}_URL`;
+        if (seenNames.has(publicWsEnvName)) continue;
+        seenNames.add(publicWsEnvName);
+
+        const isStandalone = wsNode.data?.attachMode === "standalone";
+        let hostService: BackendNode | undefined;
+        if (!isStandalone) {
+          if (wsNode.data?.hostServiceNodeId) {
+            hostService = allNodes.find(
+              (n) => n.id === wsNode.data?.hostServiceNodeId && n.type === "service",
+            );
+          } else {
+            const services = allNodes.filter((n) => n.type === "service");
+            if (services.length === 1) hostService = services[0];
+          }
+        }
+        const hostPort = String(
+          hostService?.data?.port ??
+            hostService?.data?.server?.port ??
+            hostService?.data?.serverConfig?.port ??
+            "",
+        ).trim();
+        const wsPort = isStandalone
+          ? String(wsNode.data?.port ?? "").trim() || "3001"
+          : hostPort || "8080";
+        const wsEngine = wsNode.data?.engine === "socket.io" ? "socket.io" : "ws";
+        const wsPath =
+          wsNode.data?.serverConfig?.path ||
+          (wsEngine === "socket.io" ? "/socket.io" : "/ws");
+        const defaultWsUrl =
+          wsEngine === "socket.io"
+            ? `http://localhost:${wsPort}`
+            : `ws://localhost:${wsPort}${wsPath}`;
+
+        detected.push({
+          name: publicWsEnvName,
+          description: `Public WebSocket server URL for ${wsLabel}`,
+          exampleValue: defaultWsUrl,
+          sourceNodeType: "websocket",
+          sourceNodeLabel: wsLabel,
+          sourceNodeId: wsNode.id,
+        });
+      }
+    }
   }
 
   // E.3 Connected Email nodes via email_send pipeline steps on services/serverless/workers

@@ -57,10 +57,17 @@ function resolveListenerSourceInfo(
     "UPSTREAM_WS";
   const envPrefix = sanitizeIdentifier(rawLabel, "UPSTREAM_WS").toUpperCase();
   const envVarName = `${envPrefix}_WS_URL`;
-  const port =
-    sourceService?.data?.port ||
-    (wsNode?.data?.attachMode === "standalone" ? wsNode.data?.port : undefined) ||
-    "3001";
+  const rawHostPort = String(
+    sourceService?.data?.port ??
+      sourceService?.data?.server?.port ??
+      sourceService?.data?.serverConfig?.port ??
+      "",
+  ).trim();
+  const port = sourceService
+    ? rawHostPort || "8080"
+    : (wsNode?.data?.attachMode === "standalone"
+        ? String(wsNode.data?.port ?? "").trim()
+        : undefined) || "3001";
   const scheme = engine === "socket.io" ? "http" : "ws";
   const defaultUrl =
     listener.sourceUrl?.trim() ||
@@ -171,7 +178,46 @@ function renderSocketIoListenerRegistration(
 }
 
 /**
- * Generates `src/lib/wsListeners.ts` when a ServiceNode declares incoming `webSocketListeners`.
+ * Returns true only when a ServiceWebSocketListener targets an external/different server
+ * (an explicit `sourceUrl`, another `ServiceNode`, or a standalone/external `WebSocketNode`).
+ * Listeners without an external target belong to this service's own WebSocket server.
+ */
+export function isOutboundWsListener(
+  listener: ServiceWebSocketListener,
+  hostServiceId: string | undefined,
+  allNodes: BackendNode[] = [],
+): boolean {
+  if (listener.sourceUrl?.trim()) return true;
+  if (listener.sourceServiceNodeId && listener.sourceServiceNodeId !== hostServiceId) {
+    return true;
+  }
+  if (listener.websocketNodeId) {
+    const wsNode = allNodes.find(
+      (n) => n.id === listener.websocketNodeId && n.type === "websocket",
+    );
+    if (!wsNode) return true;
+    if (wsNode.data?.attachMode === "standalone") return true;
+    if (wsNode.data?.hostServiceNodeId && wsNode.data.hostServiceNodeId !== hostServiceId) {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+export function hasOutboundWsListeners(
+  node: BackendNode | undefined,
+  allNodes: BackendNode[] = [],
+): boolean {
+  const listeners: ServiceWebSocketListener[] = Array.isArray(node?.data?.webSocketListeners)
+    ? node.data.webSocketListeners
+    : [];
+  return listeners.some((l) => isOutboundWsListener(l, node?.id, allNodes));
+}
+
+/**
+ * Generates `src/lib/wsListeners.ts` when a ServiceNode declares outbound `webSocketListeners`
+ * targeting an external WebSocket server.
  * Groups listeners per upstream server + namespace so only ONE outbound WebSocket / Socket.IO
  * client connection is opened per upstream WebSocket server.
  */
@@ -181,9 +227,10 @@ export function generateWsListenersFile(
   _allEdges: BackendEdge[] = [],
   webSocketPackages: WebSocketPackageMeta[] = [],
 ): CompiledFile | null {
-  const listeners: ServiceWebSocketListener[] = Array.isArray(node?.data?.webSocketListeners)
+  const allListeners: ServiceWebSocketListener[] = Array.isArray(node?.data?.webSocketListeners)
     ? node.data.webSocketListeners
     : [];
+  const listeners = allListeners.filter((l) => isOutboundWsListener(l, node?.id, allNodes));
   if (listeners.length === 0) return null;
 
   type Group = {
@@ -426,9 +473,9 @@ export function usesSocketIoClientForListeners(
   const listeners: ServiceWebSocketListener[] = Array.isArray(node?.data?.webSocketListeners)
     ? node.data.webSocketListeners
     : [];
-  return listeners.some(
-    (l) => resolveListenerSourceInfo(l, allNodes).engine === "socket.io",
-  );
+  return listeners
+    .filter((l) => isOutboundWsListener(l, node?.id, allNodes))
+    .some((l) => resolveListenerSourceInfo(l, allNodes).engine === "socket.io");
 }
 
 export function usesRawWsClientForListeners(
@@ -438,7 +485,7 @@ export function usesRawWsClientForListeners(
   const listeners: ServiceWebSocketListener[] = Array.isArray(node?.data?.webSocketListeners)
     ? node.data.webSocketListeners
     : [];
-  return listeners.some(
-    (l) => resolveListenerSourceInfo(l, allNodes).engine === "ws",
-  );
+  return listeners
+    .filter((l) => isOutboundWsListener(l, node?.id, allNodes))
+    .some((l) => resolveListenerSourceInfo(l, allNodes).engine === "ws");
 }

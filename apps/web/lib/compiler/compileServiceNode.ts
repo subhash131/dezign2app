@@ -165,6 +165,14 @@ export function buildServiceCompilerSharedContext(
     const inlineEvs = [...(n.data?.consumedEvents || []), ...(n.data?.publishedEvents || [])];
     if (inlineEvs.some((ev) => hasWebSocketStep(ev.pipelineSteps))) {
       wsConnectedServiceIds.add(n.id);
+      continue;
+    }
+    if (
+      n.data?.enableWebSocket === true &&
+      Array.isArray(n.data?.webSocketListeners) &&
+      n.data.webSocketListeners.length > 0
+    ) {
+      wsConnectedServiceIds.add(n.id);
     }
   }
   for (const ep of endpoints) {
@@ -330,6 +338,13 @@ export function isServiceConnectedToWebSocket(
   }
 
   // 3b. Check dedicated WebSocket nodes attached to this host service
+  if (
+    serviceNode.data?.enableWebSocket === true &&
+    Array.isArray(serviceNode.data?.webSocketListeners) &&
+    serviceNode.data.webSocketListeners.length > 0
+  ) {
+    return true;
+  }
   if (
     allNodes.some(
       (n) =>

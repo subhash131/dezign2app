@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { NodeProps, Handle, Position } from "@xyflow/react";
-import { Server, ChevronDown, Settings, AlertTriangle, AlertCircle, KeyRound, RefreshCw } from "lucide-react";
+import { Server, ChevronDown, Settings, AlertTriangle, AlertCircle, KeyRound, RefreshCw, Radio } from "lucide-react";
 import { BackendNode } from "@/types/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import {
@@ -113,6 +113,27 @@ export const ServiceNode = React.memo(({ id, data, selected }: NodeProps<Backend
       addEndpoint(id, healthEp);
     }
   }, [id, addEndpoint]);
+
+  const hostedWsNode = useBackendCanvasStore((s) =>
+    s.nodes.find(
+      (n) =>
+        n.type === "websocket" &&
+        n.data?.attachMode !== "standalone" &&
+        n.data?.hostServiceNodeId === id,
+    ),
+  );
+  const isWsEnabled =
+    data.enableWebSocket !== undefined
+      ? Boolean(data.enableWebSocket)
+      : Boolean(
+          hostedWsNode ||
+            (data.webSocketListeners && data.webSocketListeners.length > 0),
+        );
+  const wsEngine =
+    hostedWsNode?.data?.engine === "socket.io" ? "socket.io" : "ws";
+  const wsPath =
+    hostedWsNode?.data?.serverConfig?.path ||
+    (wsEngine === "socket.io" ? "/socket.io" : "/ws");
 
   const [configOpen, setConfigOpen] = useState(false);
 
@@ -337,13 +358,67 @@ export const ServiceNode = React.memo(({ id, data, selected }: NodeProps<Backend
         onUpdateItem={(eventId, changes) => updateEvent(eventId, changes)}
       />
 
-      {/* WebSocket Listeners Section */}
-      <ServiceWebSocketList
-        nodeId={id}
-        listeners={data.webSocketListeners}
-        data={data}
-        updateNode={updateNode}
-      />
+      {/* WebSocket Toggle & Config Section */}
+      <div className="border-t bg-secondary/10">
+        <div className="px-3 py-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Radio
+              size={12}
+              className={cn(
+                "shrink-0 transition-colors",
+                isWsEnabled ? "text-cyan-500" : "text-muted-foreground",
+              )}
+            />
+            <Label
+              htmlFor={`ws-enable-${id}`}
+              className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground cursor-pointer"
+            >
+              WebSocket
+            </Label>
+            {isWsEnabled && (
+              <span className="text-[9px] bg-cyan-500/15 text-cyan-500 px-1.5 py-0.5 rounded font-mono truncate">
+                {wsPath}
+              </span>
+            )}
+          </div>
+          <Switch
+            id={`ws-enable-${id}`}
+            className="nodrag"
+            checked={isWsEnabled}
+            onCheckedChange={(checked) =>
+              updateNode(id, { data: { ...data, enableWebSocket: checked } })
+            }
+          />
+        </div>
+
+        {isWsEnabled && (
+          <div className="px-3 pb-2 flex flex-col gap-1.5 border-t border-border/40 pt-2">
+            <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+              <span>Endpoint</span>
+              <span className="font-mono text-foreground truncate max-w-[175px]">
+                ws://localhost:{currentPort}
+                {wsPath}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+              <span>Engine</span>
+              <Badge variant="outline" className="text-[9px] h-4 px-1.5 font-mono">
+                {wsEngine}
+              </Badge>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* WebSocket Listeners Section (shown when WebSocket is enabled) */}
+      {isWsEnabled && (
+        <ServiceWebSocketList
+          nodeId={id}
+          listeners={data.webSocketListeners}
+          data={data}
+          updateNode={updateNode}
+        />
+      )}
 
       {/* Environment Variables (.env) Section */}
       <NodeEnvVarsSection nodeId={id} />

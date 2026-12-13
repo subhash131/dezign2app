@@ -56,6 +56,7 @@ interface NodeEnvVarsSectionProps {
   projectId?: string;
   defaultEnvVars?: EnvVarEntry[];
   onLoadDefaults?: () => void;
+  onSaveSecretValue?: (name: string, val: string) => void;
 }
 
 /** Generate a simple unique id without external deps. */
@@ -70,6 +71,7 @@ interface EnvVarRowProps {
   onChangeName: (id: string, name: string) => void;
   onChangeDescription: (id: string, desc: string) => void;
   onRemove: (id: string) => void;
+  onSaveSecretValue?: (name: string, val: string) => void;
 }
 
 const EnvVarRow: React.FC<EnvVarRowProps> = ({
@@ -79,8 +81,10 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
   onChangeName,
   onChangeDescription,
   onRemove,
+  onSaveSecretValue,
 }) => {
   const [secretValue, setSecretValue] = useState<string>(() => {
+    if (entry.name === "PORT" && fallbackValue) return fallbackValue;
     const cached = getLocalEnvVariable(entry.name);
     return cached || fallbackValue || "";
   });
@@ -91,14 +95,15 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
   useEffect(() => {
     setLocalName(entry.name);
     const cached = getLocalEnvVariable(entry.name);
-    const resolved = cached || fallbackValue || "";
+    const preferFallback = entry.name === "PORT" && Boolean(fallbackValue);
+    const resolved = preferFallback ? fallbackValue! : cached || fallbackValue || "";
     setSecretValue(resolved);
 
-    if (fallbackValue && !cached && entry.name) {
+    if (fallbackValue && (!cached || preferFallback) && entry.name) {
       saveLocalEnvVariable(entry.name, fallbackValue, projectId).catch(() => {});
     }
 
-    if (entry.name) {
+    if (entry.name && !preferFallback) {
       fetchLocalEnvVariable(entry.name, projectId).then((val) => {
         if (val) {
           setSecretValue(val);
@@ -121,13 +126,14 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
       if (!localName) return;
       try {
         await saveLocalEnvVariable(localName, val, projectId);
+        onSaveSecretValue?.(localName, val);
         setIsSaved(true);
         setTimeout(() => setIsSaved(false), 2000);
       } catch {
         toast.error(`Failed to save ${localName} to local .env`);
       }
     },
-    [localName, projectId],
+    [localName, projectId, onSaveSecretValue],
   );
 
   return (
@@ -217,6 +223,7 @@ export const NodeEnvVarsSection: React.FC<NodeEnvVarsSectionProps> = ({
   projectId,
   defaultEnvVars,
   onLoadDefaults,
+  onSaveSecretValue,
 }) => {
   const allNodes = useBackendCanvasStore((s) => s.nodes);
   const allEdges = useBackendCanvasStore((s) => s.edges);
@@ -490,6 +497,7 @@ export const NodeEnvVarsSection: React.FC<NodeEnvVarsSectionProps> = ({
               onChangeName={handleChangeName}
               onChangeDescription={handleChangeDescription}
               onRemove={handleRemove}
+              onSaveSecretValue={onSaveSecretValue}
             />
           ))}
         </div>

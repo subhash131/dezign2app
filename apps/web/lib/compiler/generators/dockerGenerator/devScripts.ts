@@ -2,7 +2,7 @@ export function generateDevSetupSh(
   projectName: string,
   hasInfra: boolean,
   services: { name: string; folderName: string }[],
-  webApps: { name: string; folderName: string }[],
+  webApps: { name: string; folderName: string; port?: string }[],
 ): string {
   const infraCheck = hasInfra
     ? '\nif ! command -v docker &> /dev/null; then\n  echo "Docker not found: https://www.docker.com/products/docker-desktop"\n  exit 1\nfi\n'
@@ -14,7 +14,7 @@ export function generateDevSetupSh(
     ...services.map((s) => `echo "  ${s.name}: http://localhost:8080"`),
     ...webApps.map(
       (w, i) =>
-        `echo "  ${w.name}: http://localhost:${i === 0 ? 3000 : 3000 + i}"`,
+        `echo "  ${w.name}: http://localhost:${w.port || (i === 0 ? 3000 : 3000 + i)}"`,
     ),
   ].join("\n");
 
@@ -42,7 +42,7 @@ export function generateDevSetupBat(
   projectName: string,
   hasInfra: boolean,
   services: { name: string; folderName: string }[],
-  webApps: { name: string; folderName: string }[],
+  webApps: { name: string; folderName: string; port?: string }[],
 ): string {
   const infraCheck = hasInfra
     ? "\nwhere docker >nul 2>nul\nif %errorlevel% neq 0 ( echo Docker not found & pause & exit /b 1 )\n"
@@ -54,7 +54,7 @@ export function generateDevSetupBat(
     ...services.map((s) => `echo   ${s.name}: http://localhost:8080`),
     ...webApps.map(
       (w, i) =>
-        `echo   ${w.name}: http://localhost:${i === 0 ? 3000 : 3000 + i}`,
+        `echo   ${w.name}: http://localhost:${w.port || (i === 0 ? 3000 : 3000 + i)}`,
     ),
   ].join("\n");
 

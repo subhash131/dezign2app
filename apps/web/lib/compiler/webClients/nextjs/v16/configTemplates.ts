@@ -10,6 +10,7 @@ export function generateProjectConfigFiles(
   hasTransformers: boolean = false,
   hasSocketIoClient: boolean = false,
   wsClientPackageNames: string[] = [],
+  port: string = "3000",
 ): CompiledFile[] {
   const hasTrans =
     hasTransformers ||
@@ -67,9 +68,9 @@ export function generateProjectConfigFiles(
       type: "module",
       private: true,
       scripts: {
-        dev: "next dev",
+        dev: `next dev -p ${port || "3000"}`,
         build: "next build",
-        start: "next start",
+        start: `next start -p ${port || "3000"}`,
         lint: "next lint",
         typecheck: "tsc --noEmit",
         test: "vitest run",

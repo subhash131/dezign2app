@@ -65,6 +65,34 @@ export {
  * 7. scripts/sync-env.mjs smart environment merge script
  * 8. dev-setup.sh / dev-setup.bat & start-prod.sh / start-prod.bat
  */
+import { BackendNode } from "@/types/canvas";
+
+/** Resolves the configured port for a WebApp client, falling back to 3000 + idx. */
+export function resolveWebAppPort(
+  client: { id?: string; folderName: string; port?: string },
+  idx: number,
+  nodes: BackendNode[],
+): string {
+  if (client.port && String(client.port).trim() !== "") {
+    return String(client.port).trim();
+  }
+  const webAppNodes = nodes.filter((n) => n.type === "webApp");
+  const matchedNode =
+    webAppNodes.find((n) => n.id === client.id) ||
+    webAppNodes.find(
+      (n) =>
+        (n.data?.appSlug ||
+          (n.data?.label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-")) ===
+        client.folderName,
+    ) ||
+    webAppNodes[idx];
+  const nodePort = matchedNode?.data?.port;
+  if (nodePort !== undefined && nodePort !== null && String(nodePort).trim() !== "") {
+    return String(nodePort).trim();
+  }
+  return idx === 0 ? "3000" : `${3000 + idx}`;
+}
+
 export function generateDockerFiles(
   options: DockerGeneratorOptions,
 ): CompiledFile[] {
@@ -148,12 +176,10 @@ export function generateDockerFiles(
 
   // 2. Generate Per-WebApp Dockerfiles
   webApps.forEach((client, idx) => {
-    const webPort = idx === 0 ? "3000" : `${3000 + idx}`;
-    // Dockerfile always exposes 3000 - Next.js internal container port.
-    // docker-compose maps webPort:3000 on the host. Dev mode uses webPort natively.
+    const webPort = resolveWebAppPort(client, idx, nodes);
     const dockerfileContent = generateNextjsDockerfile(
       client.folderName,
-      "3000",
+      webPort,
     );
     files.push({
       filename: `apps/${client.folderName}/Dockerfile`,
@@ -258,17 +284,22 @@ dist
 `,
   });
 
+  const webAppsWithPort = webApps.map((w, idx) => ({
+    ...w,
+    port: resolveWebAppPort(w, idx, nodes),
+  }));
+
   // 8. dev-setup scripts (infra only + native apps)
   files.push({
     filename: "dev-setup.sh",
     language: "shell",
-    content: generateDevSetupSh(projectName, hasInfra, services, webApps),
+    content: generateDevSetupSh(projectName, hasInfra, services, webAppsWithPort),
   });
 
   files.push({
     filename: "dev-setup.bat",
     language: "bat",
-    content: generateDevSetupBat(projectName, hasInfra, services, webApps),
+    content: generateDevSetupBat(projectName, hasInfra, services, webAppsWithPort),
   });
 
   // 9. Production start scripts (full docker stack)

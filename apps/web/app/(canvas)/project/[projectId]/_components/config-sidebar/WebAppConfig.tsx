@@ -51,6 +51,7 @@ import {
 import { NodePackageManager } from "./NodePackageManager";
 import { NodeEnvVarsSection } from "./NodeEnvVarsSection";
 import { NodeDependencyItem, getDefaultNodeEnvVars } from "@workspace/canvas";
+import { saveLocalEnvVariable } from "@/lib/utils/localEnvSync";
 
 function isWebClientTechStack(val: string): val is WebClientTechStack {
   return WEB_CLIENT_TECH_OPTIONS.some((t) => t.value === val);
@@ -307,7 +308,11 @@ export const WebAppConfig = ({
             <Label className="text-xs text-muted-foreground">Dev Server Port</Label>
             <Input
               value={port}
-              onChange={(e) => updateData({ port: e.target.value })}
+              onChange={(e) => {
+                const nextPort = e.target.value;
+                updateData({ port: nextPort });
+                saveLocalEnvVariable("PORT", nextPort.trim() || "3000", id).catch(() => {});
+              }}
               placeholder="3000"
               className="h-8 text-xs font-mono bg-background/50"
             />
@@ -548,6 +553,11 @@ export const WebAppConfig = ({
             defaultEnvVars={getDefaultNodeEnvVars("webApp", data)}
             onLoadDefaults={() => updateData({ envVars: getDefaultNodeEnvVars("webApp", data) })}
             onChange={(updated) => updateData({ envVars: updated })}
+            onSaveSecretValue={(name, val) => {
+              if (name === "PORT") {
+                updateData({ port: val.trim() || "3000" });
+              }
+            }}
           />
         </TabsContent>
       </Tabs>
