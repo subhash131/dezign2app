@@ -273,7 +273,6 @@ export function getEndpointSources(
         { path: "room", type: "string", description: "Room / channel where the event arrived" },
         { path: "namespace", type: "string", description: "Socket.IO namespace (e.g. /)" },
         { path: "socketId", type: "string", description: "Connected WebSocket client socket ID (socket.id)" },
-        { path: "id", type: "string", description: "Socket ID (socket.id)" },
         { path: "address", type: "string", description: "Client IP address (socket.handshake.address)" },
         { path: "userAgent", type: "string", description: 'Client User-Agent (socket.handshake.headers["user-agent"])' },
         { path: "headers", type: "object", description: "Handshake HTTP headers (socket.handshake.headers)" },

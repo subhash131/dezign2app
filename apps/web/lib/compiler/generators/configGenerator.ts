@@ -204,7 +204,6 @@ ${ioLevelRegistrations ? `\n${ioLevelRegistrations}\n` : ""}
     logger.info(\`Client connected via Socket.IO: \${socket.id}\`);
 
     const baseSocketMeta = {
-      id: socket.id,
       socketId: socket.id,
       namespace: socket.nsp.name,
       address: socket.handshake.address,
