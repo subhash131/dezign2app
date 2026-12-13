@@ -1,4 +1,4 @@
-import type { Endpoint, NodeDependencyItem } from "../schemas";
+import type { Endpoint, NodeDependencyItem, WebSocketListenerMode } from "../schemas";
 import type { InterServiceProtocol } from "../constants";
 import type { UIEventItem, Schema, Parameter } from "./simulation";
 import type { RealtimeConnection } from "./web-app";
@@ -121,30 +121,7 @@ export interface ServiceWebSocketListener {
   name: string;
   description?: string;
   engine?: "ws" | "socket.io";
-  listenerMode?:
-    | "on"
-    | "once"
-    | "off"
-    | "removeAllListeners"
-    | "onAny"
-    | "prependAny"
-    | "offAny"
-    | "connect"
-    | "disconnect"
-    | "connect_error"
-    | "ioOn"
-    | "ioOnce"
-    | "ioOff"
-    | "ioRemoveAllListeners"
-    | "open"
-    | "error"
-    | "close"
-    | "ping"
-    | "packet"
-    | "reconnect"
-    | "reconnect_attempt"
-    | "reconnect_error"
-    | "reconnect_failed";
+  listenerMode?: WebSocketListenerMode;
   sourceServiceNodeId?: string;
   sourceUrl?: string;
   path?: string;

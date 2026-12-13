@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Plus } from "lucide-react";
+import { Braces, Plus, Radio, Trash2 } from "lucide-react";
 import {
   ServiceWebSocketListener,
   SocketIoEventDeliveryOptions,
@@ -11,10 +11,12 @@ import {
 } from "@workspace/canvas/types";
 import { formatWebSocketEventName } from "@workspace/canvas";
 import { parseSchemaJson } from "@/lib/compiler/utils";
+import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
 import { LocalInput } from "../backend-nodes/graph-nodes/common/LocalInput";
+import { PipelineStepEditor } from "./PipelineStepEditor";
 import {
   AvailableSource,
   PipelineStepDraft,
@@ -25,22 +27,28 @@ import {
   accessorOrInlineToStepSource,
 } from "./pipeline-step-editor/push-to-client/ProtocolBindingField";
 import { stepSourceToAccessor } from "./pipeline-step-editor/langgraph-invoke/utils";
+import type { BackendEdge, BackendNode } from "@/types/canvas";
 
 export interface DedicatedWebSocketEventConfigProps {
   id: string;
   nodeId: string;
-  sectionId?: string;
 }
 
 export type ClientListenerMode = NonNullable<
   WebSocketListenerItem["listenerMode"]
 >;
 
+export type ListenerMode = ClientListenerMode;
+
 export type ClientListenerGroupId =
   | "socket_methods"
   | "socket_events"
   | "io_methods"
-  | "io_events";
+  | "io_events"
+  | "io_server_events"
+  | "ws_methods"
+  | "ws_server_events"
+  | "ws_events";
 
 export const CLIENT_LISTENER_GROUP_LABELS: Record<
   ClientListenerGroupId,
@@ -50,35 +58,404 @@ export const CLIENT_LISTENER_GROUP_LABELS: Record<
   socket_events: "Socket Events (socket.on)",
   io_methods: "IO / Manager Listeners (socket.io.*)",
   io_events: "IO / Manager Events (socket.io.on)",
+  io_server_events: "Server Events (io.on)",
+  ws_methods: "WebSocket Listeners (ws.*)",
+  ws_server_events: "WebSocketServer Events (wss.on)",
+  ws_events: "WebSocket Events (ws.on)",
 };
 
-const CLIENT_LISTENER_GROUP_ORDER: ClientListenerGroupId[] = [
+const LISTENER_GROUP_ORDER: ClientListenerGroupId[] = [
   "socket_methods",
+  "io_server_events",
   "socket_events",
   "io_methods",
   "io_events",
+  "ws_methods",
+  "ws_server_events",
+  "ws_events",
 ];
 
 export interface ClientListenerModeMeta {
   value: ClientListenerMode;
   label: string;
   group: ClientListenerGroupId;
-  target: "socket" | "io";
+  target: "socket" | "io" | "io_server" | "ws" | "wss";
   description: string;
   builtInEvent?: string;
   builtInArgSignature?: string;
   needsEventName: boolean;
 }
 
-export const SERVER_LISTENER_MODES: Array<{
-  value: ClientListenerMode;
-  label: string;
-}> = [
-  { value: "on", label: "socket.on(event)" },
-  { value: "once", label: "socket.once(event)" },
-  { value: "off", label: "socket.off(event)" },
-  { value: "onAny", label: "socket.onAny(*)" },
-  { value: "prependAny", label: "socket.prependAny(*)" },
+const SOCKET_IO_SERVER_LISTENER_MODES: ClientListenerModeMeta[] = [
+  {
+    value: "on",
+    label: "socket.on(event)",
+    group: "socket_methods",
+    target: "socket",
+    description: "Register a persistent listener for a named event on each connected socket.",
+    needsEventName: true,
+  },
+  {
+    value: "once",
+    label: "socket.once(event)",
+    group: "socket_methods",
+    target: "socket",
+    description: "Register a one-time listener invoked at most once on each connected socket.",
+    needsEventName: true,
+  },
+  {
+    value: "off",
+    label: "socket.off(event)",
+    group: "socket_methods",
+    target: "socket",
+    description: "Remove listener(s) for a named event on this socket.",
+    needsEventName: true,
+  },
+  {
+    value: "onAny",
+    label: "socket.onAny(*)",
+    group: "socket_methods",
+    target: "socket",
+    description: "Catch-all listener invoked for any incoming socket event.",
+    needsEventName: false,
+  },
+  {
+    value: "prependAny",
+    label: "socket.prependAny(*)",
+    group: "socket_methods",
+    target: "socket",
+    description: "Catch-all listener prepended before other socket listeners.",
+    needsEventName: false,
+  },
+  {
+    value: "offAny",
+    label: "socket.offAny()",
+    group: "socket_methods",
+    target: "socket",
+    description: "Remove catch-all onAny/prependAny listeners from this socket.",
+    needsEventName: false,
+  },
+  {
+    value: "removeAllListeners",
+    label: "socket.removeAllListeners()",
+    group: "socket_methods",
+    target: "socket",
+    description: "Remove all listeners (or all listeners for an event) on this socket.",
+    needsEventName: false,
+  },
+  {
+    value: "connection",
+    label: 'io.on("connection")',
+    group: "io_server_events",
+    target: "io_server",
+    builtInEvent: "connection",
+    builtInArgSignature: "socket: Socket",
+    description: "Fired by the Server/Namespace upon a new incoming client connection.",
+    needsEventName: false,
+  },
+  {
+    value: "new_namespace",
+    label: 'io.on("new_namespace")',
+    group: "io_server_events",
+    target: "io_server",
+    builtInEvent: "new_namespace",
+    builtInArgSignature: "namespace: Namespace",
+    description: "Fired by the Server when a new namespace is created.",
+    needsEventName: false,
+  },
+  {
+    value: "disconnect",
+    label: 'socket.on("disconnect")',
+    group: "socket_events",
+    target: "socket",
+    builtInEvent: "disconnect",
+    builtInArgSignature: "reason: DisconnectReason",
+    description: "Fired when the client socket disconnects from the server.",
+    needsEventName: false,
+  },
+  {
+    value: "disconnecting",
+    label: 'socket.on("disconnecting")',
+    group: "socket_events",
+    target: "socket",
+    builtInEvent: "disconnecting",
+    builtInArgSignature: "reason: DisconnectReason",
+    description: "Fired just before disconnection while the socket is still in its rooms.",
+    needsEventName: false,
+  },
+  {
+    value: "error",
+    label: 'socket.on("error")',
+    group: "socket_events",
+    target: "socket",
+    builtInEvent: "error",
+    builtInArgSignature: "error: Error",
+    description: "Fired when an error occurs on the server-side socket.",
+    needsEventName: false,
+  },
+];
+
+const WS_SERVER_LISTENER_MODES: ClientListenerModeMeta[] = [
+  {
+    value: "on",
+    label: "ws.on(event)",
+    group: "ws_methods",
+    target: "ws",
+    description: "Register a persistent JSON message event listener on connected client sockets.",
+    needsEventName: true,
+  },
+  {
+    value: "once",
+    label: "ws.once(event)",
+    group: "ws_methods",
+    target: "ws",
+    description: "Register a one-time JSON message event listener on connected client sockets.",
+    needsEventName: true,
+  },
+  {
+    value: "off",
+    label: "ws.off(event)",
+    group: "ws_methods",
+    target: "ws",
+    description: "Remove listener(s) for a named event on this WebSocket.",
+    needsEventName: true,
+  },
+  {
+    value: "removeAllListeners",
+    label: "ws.removeAllListeners()",
+    group: "ws_methods",
+    target: "ws",
+    description: "Remove all listeners (or all listeners for an event) on this WebSocket.",
+    needsEventName: false,
+  },
+  {
+    value: "connection",
+    label: 'wss.on("connection")',
+    group: "ws_server_events",
+    target: "wss",
+    builtInEvent: "connection",
+    builtInArgSignature: "ws: WebSocket, request: IncomingMessage",
+    description: "Emitted by WebSocketServer when the handshake is complete.",
+    needsEventName: false,
+  },
+  {
+    value: "listening",
+    label: 'wss.on("listening")',
+    group: "ws_server_events",
+    target: "wss",
+    builtInEvent: "listening",
+    builtInArgSignature: "",
+    description: "Emitted when the underlying WebSocketServer has been bound.",
+    needsEventName: false,
+  },
+  {
+    value: "headers",
+    label: 'wss.on("headers")',
+    group: "ws_server_events",
+    target: "wss",
+    builtInEvent: "headers",
+    builtInArgSignature: "headers: string[], request: IncomingMessage",
+    description: "Emitted before response headers are written to the socket during the handshake.",
+    needsEventName: false,
+  },
+  {
+    value: "wssClose",
+    label: 'wss.on("close")',
+    group: "ws_server_events",
+    target: "wss",
+    builtInEvent: "close",
+    builtInArgSignature: "",
+    description: "Emitted when the WebSocketServer closes.",
+    needsEventName: false,
+  },
+  {
+    value: "wssError",
+    label: 'wss.on("error")',
+    group: "ws_server_events",
+    target: "wss",
+    builtInEvent: "error",
+    builtInArgSignature: "error: Error",
+    description: "Emitted when an error occurs on the underlying WebSocketServer.",
+    needsEventName: false,
+  },
+  {
+    value: "wsClientError",
+    label: 'wss.on("wsClientError")',
+    group: "ws_server_events",
+    target: "wss",
+    builtInEvent: "wsClientError",
+    builtInArgSignature: "error: Error, socket: Duplex, request: IncomingMessage",
+    description: "Emitted when an error occurs before a WebSocket connection is established.",
+    needsEventName: false,
+  },
+  {
+    value: "message",
+    label: 'ws.on("message")',
+    group: "ws_events",
+    target: "ws",
+    builtInEvent: "message",
+    builtInArgSignature: "data: RawData, isBinary: boolean",
+    description: "Emitted when a raw message is received from the client WebSocket.",
+    needsEventName: false,
+  },
+  {
+    value: "close",
+    label: 'ws.on("close")',
+    group: "ws_events",
+    target: "ws",
+    builtInEvent: "close",
+    builtInArgSignature: "code: number, reason: Buffer",
+    description: "Emitted when the client WebSocket connection is closed.",
+    needsEventName: false,
+  },
+  {
+    value: "error",
+    label: 'ws.on("error")',
+    group: "ws_events",
+    target: "ws",
+    builtInEvent: "error",
+    builtInArgSignature: "error: Error",
+    description: "Emitted when an error occurs on a connected client WebSocket.",
+    needsEventName: false,
+  },
+  {
+    value: "ping",
+    label: 'ws.on("ping")',
+    group: "ws_events",
+    target: "ws",
+    builtInEvent: "ping",
+    builtInArgSignature: "data: Buffer",
+    description: "Emitted when a ping frame is received from the client.",
+    needsEventName: false,
+  },
+  {
+    value: "pong",
+    label: 'ws.on("pong")',
+    group: "ws_events",
+    target: "ws",
+    builtInEvent: "pong",
+    builtInArgSignature: "data: Buffer",
+    description: "Emitted when a pong frame is received from the client.",
+    needsEventName: false,
+  },
+];
+
+export const SERVER_LISTENER_MODES: ClientListenerModeMeta[] =
+  SOCKET_IO_SERVER_LISTENER_MODES;
+
+const WS_CLIENT_LISTENER_MODES: ClientListenerModeMeta[] = [
+  {
+    value: "on",
+    label: "ws.on(event)",
+    group: "ws_methods",
+    target: "ws",
+    description: "Register a persistent JSON message event listener on this WebSocket client.",
+    needsEventName: true,
+  },
+  {
+    value: "once",
+    label: "ws.once(event)",
+    group: "ws_methods",
+    target: "ws",
+    description: "Register a one-time JSON message event listener on this WebSocket client.",
+    needsEventName: true,
+  },
+  {
+    value: "off",
+    label: "ws.off(event)",
+    group: "ws_methods",
+    target: "ws",
+    description: "Remove listener(s) for a named event on this WebSocket client.",
+    needsEventName: true,
+  },
+  {
+    value: "removeAllListeners",
+    label: "ws.removeAllListeners()",
+    group: "ws_methods",
+    target: "ws",
+    description: "Remove all listeners (or all listeners for an event) on this WebSocket client.",
+    needsEventName: false,
+  },
+  {
+    value: "open",
+    label: 'ws.on("open")',
+    group: "ws_events",
+    target: "ws",
+    builtInEvent: "open",
+    builtInArgSignature: "",
+    description: "Emitted when the WebSocket connection is established.",
+    needsEventName: false,
+  },
+  {
+    value: "message",
+    label: 'ws.on("message")',
+    group: "ws_events",
+    target: "ws",
+    builtInEvent: "message",
+    builtInArgSignature: "data: RawData, isBinary: boolean",
+    description: "Emitted when a message is received from the server.",
+    needsEventName: false,
+  },
+  {
+    value: "close",
+    label: 'ws.on("close")',
+    group: "ws_events",
+    target: "ws",
+    builtInEvent: "close",
+    builtInArgSignature: "code: number, reason: Buffer",
+    description: "Emitted when the WebSocket connection is closed.",
+    needsEventName: false,
+  },
+  {
+    value: "error",
+    label: 'ws.on("error")',
+    group: "ws_events",
+    target: "ws",
+    builtInEvent: "error",
+    builtInArgSignature: "error: Error",
+    description: "Emitted when an error occurs on the WebSocket.",
+    needsEventName: false,
+  },
+  {
+    value: "ping",
+    label: 'ws.on("ping")',
+    group: "ws_events",
+    target: "ws",
+    builtInEvent: "ping",
+    builtInArgSignature: "data: Buffer",
+    description: "Emitted when a ping frame is received from the server.",
+    needsEventName: false,
+  },
+  {
+    value: "pong",
+    label: 'ws.on("pong")',
+    group: "ws_events",
+    target: "ws",
+    builtInEvent: "pong",
+    builtInArgSignature: "data: Buffer",
+    description: "Emitted when a pong frame is received from the server.",
+    needsEventName: false,
+  },
+  {
+    value: "upgrade",
+    label: 'ws.on("upgrade")',
+    group: "ws_events",
+    target: "ws",
+    builtInEvent: "upgrade",
+    builtInArgSignature: "response: IncomingMessage",
+    description: "Emitted when response headers are received from the server as part of the handshake.",
+    needsEventName: false,
+  },
+  {
+    value: "unexpected-response",
+    label: 'ws.on("unexpected-response")',
+    group: "ws_events",
+    target: "ws",
+    builtInEvent: "unexpected-response",
+    builtInArgSignature: "request: ClientRequest, response: IncomingMessage",
+    description: "Emitted when the server response is not the expected upgrade response (e.g. 401).",
+    needsEventName: false,
+  },
 ];
 
 export const CLIENT_LISTENER_MODES: ClientListenerModeMeta[] = [
@@ -292,32 +669,65 @@ export const CLIENT_LISTENER_MODES: ClientListenerModeMeta[] = [
   },
 ];
 
-export function getClientListenerModeMeta(
-  mode?: WebSocketListenerItem["listenerMode"] | string,
-): ClientListenerModeMeta {
-  return (
-    CLIENT_LISTENER_MODES.find((m) => m.value === mode) ||
-    CLIENT_LISTENER_MODES[0]!
-  );
-}
-
-export function getGroupedClientListenerModes(): Array<{
+function groupListenerModes(
+  modes: ClientListenerModeMeta[],
+): Array<{
   group: ClientListenerGroupId;
   label: string;
   items: ClientListenerModeMeta[];
 }> {
-  return CLIENT_LISTENER_GROUP_ORDER.map((group) => ({
+  return LISTENER_GROUP_ORDER.map((group) => ({
     group,
     label: CLIENT_LISTENER_GROUP_LABELS[group],
-    items: CLIENT_LISTENER_MODES.filter((m) => m.group === group),
-  }));
+    items: modes.filter((m) => m.group === group),
+  })).filter((g) => g.items.length > 0);
 }
 
-export function formatClientListenerSignature(
+export function getServerListenerModes(engine?: string): ClientListenerModeMeta[] {
+  return engine === "ws" ? WS_SERVER_LISTENER_MODES : SOCKET_IO_SERVER_LISTENER_MODES;
+}
+
+export function getClientListenerModes(engine?: string): ClientListenerModeMeta[] {
+  return engine === "ws" ? WS_CLIENT_LISTENER_MODES : CLIENT_LISTENER_MODES;
+}
+
+export function getServerListenerModeMeta(
+  mode?: WebSocketListenerItem["listenerMode"] | string,
+  engine?: string,
+): ClientListenerModeMeta {
+  const modes = getServerListenerModes(engine);
+  return modes.find((m) => m.value === mode) || modes[0]!;
+}
+
+export function getClientListenerModeMeta(
+  mode?: WebSocketListenerItem["listenerMode"] | string,
+  engine?: string,
+): ClientListenerModeMeta {
+  const modes = getClientListenerModes(engine);
+  return modes.find((m) => m.value === mode) || modes[0]!;
+}
+
+export function getGroupedServerListenerModes(engine?: string): Array<{
+  group: ClientListenerGroupId;
+  label: string;
+  items: ClientListenerModeMeta[];
+}> {
+  return groupListenerModes(getServerListenerModes(engine));
+}
+
+export function getGroupedClientListenerModes(engine?: string): Array<{
+  group: ClientListenerGroupId;
+  label: string;
+  items: ClientListenerModeMeta[];
+}> {
+  return groupListenerModes(getClientListenerModes(engine));
+}
+
+function formatListenerSignatureWithMeta(
   listener: WebSocketListenerItem,
-  fields: ConfiguredInputField[] = [],
+  fields: ConfiguredInputField[],
+  modeMeta: ClientListenerModeMeta,
 ): string {
-  const modeMeta = getClientListenerModeMeta(listener.listenerMode);
   const evName =
     modeMeta.builtInEvent ||
     listener.eventName?.trim() ||
@@ -332,37 +742,61 @@ export function formatClientListenerSignature(
         ? modeMeta.builtInArgSignature
         : "payload";
 
+  const receiver =
+    modeMeta.target === "io"
+      ? "socket.io"
+      : modeMeta.target === "io_server"
+        ? "io"
+        : modeMeta.target === "wss"
+          ? "wss"
+          : modeMeta.target === "ws"
+            ? "ws"
+            : "socket";
+
   switch (modeMeta.value) {
     case "onAny":
     case "prependAny":
-      return `socket.${modeMeta.value}((event, ...args) => { ... })`;
+      return `${receiver}.${modeMeta.value}((event, ...args) => { ... })`;
     case "offAny":
-      return "socket.offAny()";
+      return `${receiver}.offAny()`;
     case "removeAllListeners":
-      return listener.eventName?.trim()
-        ? `socket.removeAllListeners(${JSON.stringify(listener.eventName.trim())})`
-        : "socket.removeAllListeners()";
-    case "off":
-      return `socket.off(${JSON.stringify(evName)})`;
-    case "ioOff":
-      return `socket.io.off(${JSON.stringify(evName)})`;
     case "ioRemoveAllListeners":
       return listener.eventName?.trim()
-        ? `socket.io.removeAllListeners(${JSON.stringify(listener.eventName.trim())})`
-        : "socket.io.removeAllListeners()";
-    case "ioOn":
-    case "ioOnce": {
-      const method = modeMeta.value === "ioOnce" ? "once" : "on";
-      return `socket.io.${method}(${JSON.stringify(evName)}, (${payloadArgs}) => { ... })`;
-    }
-    default: {
-      if (modeMeta.target === "io") {
-        return `socket.io.on(${JSON.stringify(evName)}, (${payloadArgs}) => { ... })`;
-      }
-      const method = modeMeta.value === "once" ? "once" : "on";
-      return `socket.${method}(${JSON.stringify(evName)}, (${payloadArgs}) => { ... })`;
-    }
+        ? `${receiver}.removeAllListeners(${JSON.stringify(listener.eventName.trim())})`
+        : `${receiver}.removeAllListeners()`;
+    case "off":
+    case "ioOff":
+      return `${receiver}.off(${JSON.stringify(evName)})`;
+    case "once":
+    case "ioOnce":
+      return `${receiver}.once(${JSON.stringify(evName)}, (${payloadArgs}) => { ... })`;
+    default:
+      return `${receiver}.on(${JSON.stringify(evName)}, (${payloadArgs}) => { ... })`;
   }
+}
+
+export function formatServerListenerSignature(
+  listener: WebSocketListenerItem,
+  fields: ConfiguredInputField[] = [],
+  engine?: string,
+): string {
+  return formatListenerSignatureWithMeta(
+    listener,
+    fields,
+    getServerListenerModeMeta(listener.listenerMode, engine),
+  );
+}
+
+export function formatClientListenerSignature(
+  listener: WebSocketListenerItem,
+  fields: ConfiguredInputField[] = [],
+  engine?: string,
+): string {
+  return formatListenerSignatureWithMeta(
+    listener,
+    fields,
+    getClientListenerModeMeta(listener.listenerMode, engine),
+  );
 }
 
 export interface ConfiguredInputField {
@@ -492,8 +926,12 @@ export function buildBridgedWebSocketListener(
   listener: WebSocketListenerItem,
   nodeId: string,
   engine?: string,
+  role: "server" | "client" = "client",
 ): ServiceWebSocketListener {
-  const modeMeta = getClientListenerModeMeta(listener.listenerMode);
+  const modeMeta =
+    role === "server"
+      ? getServerListenerModeMeta(listener.listenerMode, engine)
+      : getClientListenerModeMeta(listener.listenerMode, engine);
   return {
     id: listener.id,
     name:
@@ -806,3 +1244,128 @@ export const ListenerDefaultRoomsSection: React.FC<
     </div>
   );
 };
+
+interface WebSocketEventConfigHeaderProps {
+  iconClassName: string;
+  displayName: string;
+  initialName: string;
+  onRename: (trimmed: string) => void;
+  badges: React.ReactNode;
+  subtitle: React.ReactNode;
+  signature?: string;
+  signatureClassName?: string;
+  onDelete: () => void;
+}
+
+export const WebSocketEventConfigHeader: React.FC<
+  WebSocketEventConfigHeaderProps
+> = ({
+  iconClassName,
+  displayName,
+  initialName,
+  onRename,
+  badges,
+  subtitle,
+  signature,
+  signatureClassName = "text-cyan-600 dark:text-cyan-400",
+  onDelete,
+}) => (
+  <div className="flex flex-col gap-2.5 pb-4 border-b border-border/50">
+    <div className="flex items-start justify-between gap-3">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <div className={`p-2.5 rounded-xl border ${iconClassName}`}>
+          <Radio className="w-4 h-4" />
+        </div>
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold flex items-center gap-2">
+            <EditableEventTitle
+              displayName={displayName}
+              initialValue={initialName}
+              formatAsEventName={false}
+              onCommit={onRename}
+            />
+            {badges}
+          </h2>
+          <p className="text-xs text-muted-foreground">{subtitle}</p>
+        </div>
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={onDelete}
+        className="text-muted-foreground hover:text-destructive gap-1"
+      >
+        <Trash2 className="w-3.5 h-3.5" />
+        Delete
+      </Button>
+    </div>
+
+    {signature !== undefined && (
+      <div
+        className={`px-2.5 py-1.5 rounded-md bg-muted/40 border border-border/50 font-mono text-[11px] truncate flex items-center gap-1.5 ${signatureClassName}`}
+      >
+        <Braces className="w-3.5 h-3.5 shrink-0" />
+        <span className="truncate">{signature}</span>
+      </div>
+    )}
+  </div>
+);
+
+interface WebSocketListenerPipelineSectionProps {
+  listener: WebSocketListenerItem;
+  bridgedWebSocketListener?: ServiceWebSocketListener;
+  allNodes: BackendNode[];
+  allEdges: BackendEdge[];
+  serviceNodeId?: string;
+  nodeId: string;
+  canvasTargetHandle: string;
+  canvasSourceHandle: string;
+  onChange: (pipelineSteps: PipelineStepDraft[]) => void;
+}
+
+export const WebSocketListenerPipelineSection: React.FC<
+  WebSocketListenerPipelineSectionProps
+> = ({
+  listener,
+  bridgedWebSocketListener,
+  allNodes,
+  allEdges,
+  serviceNodeId,
+  nodeId,
+  canvasTargetHandle,
+  canvasSourceHandle,
+  onChange,
+}) => (
+  <div className="space-y-2 pt-2 border-t border-border/50">
+    <div className="flex items-center justify-between gap-2">
+      <div>
+        <Label className="text-xs font-semibold">
+          On Event Handling (Pipeline Steps)
+        </Label>
+        <p className="text-[11px] text-muted-foreground">
+          Handle incoming payload: transform data, join/leave rooms, call
+          DB/services, or emit events.
+        </p>
+      </div>
+      {(listener.pipelineSteps?.length ?? 0) > 0 && (
+        <Badge variant="outline" className="text-[10px] font-mono shrink-0">
+          {listener.pipelineSteps!.length} step
+          {listener.pipelineSteps!.length === 1 ? "" : "s"}
+        </Badge>
+      )}
+    </div>
+    <PipelineStepEditor
+      steps={(listener.pipelineSteps || []) as PipelineStepDraft[]}
+      onChange={onChange}
+      webSocketListener={bridgedWebSocketListener}
+      allNodes={allNodes}
+      allEdges={allEdges}
+      serviceNodeId={serviceNodeId}
+      canvasTargetNodeId={nodeId}
+      canvasTargetHandle={canvasTargetHandle}
+      canvasSourceHandle={canvasSourceHandle}
+      droppableId={`ws-listener-steps-${listener.id}`}
+    />
+  </div>
+);

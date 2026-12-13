@@ -9,9 +9,14 @@ import {
   socketIoEventDeliveryOptionsSchema,
   socketIoMiddlewareSchema,
   socketIoServerListenerSchema,
+  socketIoClientEventEnum,
   socketIoClientListenerSchema,
+  socketIoManagerEventEnum,
   socketIoStepConfigSchema,
+  webSocketListenerModeEnum,
 } from "../shared";
+export { webSocketListenerModeEnum } from "../shared";
+export type { WebSocketListenerMode } from "../shared";
 import { baseNodeDataSchema } from "./base";
 
 export const webSocketEngineEnum = z.enum(["socket.io", "ws"]);
@@ -52,19 +57,8 @@ export const webSocketClientConfigSchema = z.object({
   authBindings: z.record(z.string()).optional(),
   queryBindings: z.record(z.string()).optional(),
   listeners: z.array(socketIoClientListenerSchema).optional(),
-  events: z.array(z.enum(["connect", "disconnect", "connect_error"])).optional(),
-  managerEvents: z
-    .array(
-      z.enum([
-        "reconnect",
-        "reconnect_attempt",
-        "reconnect_error",
-        "reconnect_failed",
-        "ping",
-        "error",
-      ]),
-    )
-    .optional(),
+  events: z.array(socketIoClientEventEnum).optional(),
+  managerEvents: z.array(socketIoManagerEventEnum).optional(),
   exposedProps: z.array(z.enum(["id", "connected", "active", "io"])).optional(),
   flags: z
     .object({
@@ -101,36 +95,6 @@ export const webSocketEmitterItemInputSchema = webSocketEmitterItemSchema
     ackSchema: schemaModelInputSchema.optional(),
   })
   .passthrough();
-
-export const webSocketListenerModeEnum = z.enum([
-  // Socket listener methods
-  "on",
-  "once",
-  "off",
-  "removeAllListeners",
-  "onAny",
-  "prependAny",
-  "offAny",
-  // Socket built-in lifecycle events
-  "connect",
-  "disconnect",
-  "connect_error",
-  // Socket.IO Manager (socket.io) listener methods
-  "ioOn",
-  "ioOnce",
-  "ioOff",
-  "ioRemoveAllListeners",
-  // Socket.IO Manager (socket.io) built-in events
-  "open",
-  "error",
-  "close",
-  "ping",
-  "packet",
-  "reconnect",
-  "reconnect_attempt",
-  "reconnect_error",
-  "reconnect_failed",
-]);
 
 export const webSocketListenerItemSchema = z.object({
   id: z.string(),

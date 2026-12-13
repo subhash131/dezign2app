@@ -96,6 +96,16 @@ const SOCKET_BUILT_IN_EVENTS = new Set([
   "connect_error",
 ]);
 
+const WS_BUILT_IN_CLIENT_EVENTS = new Set([
+  "open",
+  "close",
+  "error",
+  "ping",
+  "pong",
+  "upgrade",
+  "unexpected-response",
+]);
+
 const REMOVAL_ONLY_MODES = new Set([
   "off",
   "offAny",
@@ -275,13 +285,61 @@ ${items
   })
   .join("\n")}`);
     } else {
-      const switchCases = items
+      const wsBuiltInListeners = items.filter(
+        (item) => item.listenerMode && WS_BUILT_IN_CLIENT_EVENTS.has(item.listenerMode),
+      );
+      const wsRawMessageListeners = items.filter(
+        (item) => item.listenerMode === "message",
+      );
+      const wsRemovalListeners = items.filter(
+        (item) =>
+          item.listenerMode === "off" ||
+          item.listenerMode === "removeAllListeners",
+      );
+      const wsJsonEventListeners = items.filter(
+        (item) =>
+          !item.listenerMode ||
+          (!WS_BUILT_IN_CLIENT_EVENTS.has(item.listenerMode) &&
+            item.listenerMode !== "message" &&
+            !REMOVAL_ONLY_MODES.has(item.listenerMode)),
+      );
+
+      const switchCases = wsJsonEventListeners
         .map((item) => {
           const ev = item.name;
           const handlerName = toCamel(`on_${ev || "event"}_${item.id.slice(-4)}`);
           return `        case ${JSON.stringify(ev)}:
           ${handlerName}(msg.data ?? msg).catch((err) => logger.error(${JSON.stringify(`Error handling "${ev}":`)}, err));
           break;`;
+        })
+        .join("\n");
+
+      const rawMessageCalls = wsRawMessageListeners
+        .map((item) => {
+          const handlerName = toCamel(`on_${item.name || item.listenerMode || "message"}_${item.id.slice(-4)}`);
+          return `    ${handlerName}(raw).catch((err) => logger.error('Error handling "message":', err));`;
+        })
+        .join("\n");
+
+      const builtInRegistrations = wsBuiltInListeners
+        .map((item) => {
+          const mode = item.listenerMode!;
+          const handlerName = toCamel(`on_${item.name || mode}_${item.id.slice(-4)}`);
+          return `  ${clientVar}.on(${JSON.stringify(mode)}, (...args: unknown[]) => {
+    ${handlerName}(args.length <= 1 ? args[0] : args).catch((err) => logger.error(${JSON.stringify(`Error handling "${mode}":`)}, err));
+  });`;
+        })
+        .join("\n");
+
+      const removalRegistrations = wsRemovalListeners
+        .map((item) => {
+          const ev = (item.name || "").trim();
+          if (item.listenerMode === "off") {
+            return `  ${clientVar}.off(${JSON.stringify(ev || "message")}, () => {});`;
+          }
+          return ev
+            ? `  ${clientVar}.removeAllListeners(${JSON.stringify(ev)});`
+            : `  ${clientVar}.removeAllListeners();`;
         })
         .join("\n");
 
@@ -292,13 +350,9 @@ ${items
   const ${clientVar} = new WebSocket(url${idx});
   activeRawWsClients.push(${clientVar});`;
 
-      connectBlocks.push(`  // Upstream WebSocket client (${meta.envVarName})
-${clientInitLine}
-  ${clientVar}.on("open", () => {
-    logger.info(\`Connected outbound WebSocket listener to \${url${idx}}\`);
-  });
-  ${clientVar}.on("message", (${pkgAlias ? "raw" : "raw: WebSocket.RawData"}) => {
-    try {
+      const jsonDispatchBlock =
+        wsJsonEventListeners.length > 0 || wsRawMessageListeners.length === 0
+          ? `    try {
       const msg = JSON.parse(raw.toString()) as { event?: string; type?: string; data?: unknown };
       const eventName = msg.event || msg.type;
       switch (eventName) {
@@ -308,11 +362,20 @@ ${switchCases}
       }
     } catch (err) {
       logger.warn("Failed to parse inbound WebSocket message:", err);
-    }
+    }`
+          : "";
+
+      connectBlocks.push(`  // Upstream WebSocket client (${meta.envVarName})
+${clientInitLine}
+  ${clientVar}.on("open", () => {
+    logger.info(\`Connected outbound WebSocket listener to \${url${idx}}\`);
+  });
+  ${clientVar}.on("message", (${pkgAlias ? "raw" : "raw: WebSocket.RawData"}) => {
+${rawMessageCalls ? `${rawMessageCalls}\n` : ""}${jsonDispatchBlock}
   });
   ${clientVar}.on("error", (err: Error) => {
     logger.error(\`Outbound WebSocket error (\${url${idx}}):\`, err);
-  });`);
+  });${builtInRegistrations ? `\n${builtInRegistrations}` : ""}${removalRegistrations ? `\n${removalRegistrations}` : ""}`);
     }
   }
 

@@ -9,6 +9,7 @@ import {
   socketIoStepConfigSchema,
   pipelineStepSchema,
   pipelineStepInputSchema,
+  webSocketListenerModeEnum,
 } from "../shared";
 import { endpointSchema, endpointInputSchema } from "../endpoints";
 import {
@@ -815,33 +816,7 @@ export const serviceWebSocketListenerSchema = z.object({
   name: z.string().default(""),
   description: z.string().optional(),
   engine: z.enum(["ws", "socket.io"]).optional(),
-  listenerMode: z
-    .enum([
-      "on",
-      "once",
-      "off",
-      "removeAllListeners",
-      "onAny",
-      "prependAny",
-      "offAny",
-      "connect",
-      "disconnect",
-      "connect_error",
-      "ioOn",
-      "ioOnce",
-      "ioOff",
-      "ioRemoveAllListeners",
-      "open",
-      "error",
-      "close",
-      "ping",
-      "packet",
-      "reconnect",
-      "reconnect_attempt",
-      "reconnect_error",
-      "reconnect_failed",
-    ])
-    .optional(),
+  listenerMode: webSocketListenerModeEnum.optional(),
   sourceServiceNodeId: z.string().optional(),
   sourceUrl: z.string().optional(),
   path: z.string().optional(),
