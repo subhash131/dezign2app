@@ -221,6 +221,114 @@ export async function invokeTextOnlyLLM(
   }
 }
 
+const STRUCTURED_OUTPUT_UNSUPPORTED_RE =
+  /response_format|json_schema|structured.?output|tool.?choice|not supported|invalid parameter|unsupported/i;
+
+function extractRawTextFromMessage(raw: unknown): string {
+  if (!raw) return "";
+  if (typeof raw === "string") return raw;
+  if (typeof raw === "object" && "content" in raw) {
+    const c = (raw as { content?: unknown }).content;
+    return typeof c === "string" ? c : JSON.stringify(c ?? "");
+  }
+  return JSON.stringify(raw);
+}
+
+function trySafeParseJsonText<TSchema extends z.ZodTypeAny>(
+  schema: TSchema,
+  rawText: string,
+): z.infer<TSchema> | null {
+  try {
+    const cleaned = rawText.replace(/```json|```/g, "").trim();
+    const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
+    const parsed = JSON.parse(jsonText);
+    const validated = schema.safeParse(parsed);
+    return validated.success ? validated.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Invokes an LLM using native LangChain `withStructuredOutput(schema, ...)`
+ * (`jsonSchema` first, falling back to `functionCalling` if the endpoint rejects
+ * `response_format`, and gracefully handling plain-text/test-stub LLMs).
+ */
+export async function invokeStructuredOutputLLM<TSchema extends z.ZodTypeAny>(
+  llm: SupportedChatModel,
+  schema: TSchema,
+  messages: BaseMessage[],
+  config?: RunnableConfig,
+  options?: { name?: string },
+): Promise<{ parsed: z.infer<TSchema> | null; rawText: string }> {
+  type StructuredCapableModel = SupportedChatModel & {
+    withStructuredOutput?: (
+      outputSchema: TSchema,
+      cfg?: Record<string, unknown>,
+    ) => { invoke: (input: BaseMessage[], cfg?: RunnableConfig) => Promise<unknown> };
+  };
+
+  const structuredFn = (llm as StructuredCapableModel).withStructuredOutput;
+  if (typeof structuredFn === "function") {
+    const methods: Array<"jsonSchema" | "functionCalling"> = [
+      "jsonSchema",
+      "functionCalling",
+    ];
+    for (const method of methods) {
+      try {
+        const runnable = structuredFn.call(llm, schema, {
+          ...(options?.name ? { name: options.name } : {}),
+          method,
+          ...(method === "jsonSchema" ? { strict: false } : {}),
+          includeRaw: true,
+        });
+        const res = (await runnable.invoke(messages, config)) as
+          | { raw?: BaseMessage; parsed?: unknown }
+          | Record<string, unknown>
+          | null;
+
+        if (res && typeof res === "object" && ("parsed" in res || "raw" in res)) {
+          const rawText = extractRawTextFromMessage(res.raw);
+          if (res.parsed !== null && res.parsed !== undefined) {
+            const checked = schema.safeParse(res.parsed);
+            if (checked.success) {
+              return { parsed: checked.data, rawText };
+            }
+          }
+          const fromText = rawText ? trySafeParseJsonText(schema, rawText) : null;
+          return { parsed: fromText, rawText };
+        }
+
+        const direct = schema.safeParse(res);
+        return {
+          parsed: direct.success ? direct.data : null,
+          rawText: res ? JSON.stringify(res) : "",
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (CONTEXT_LENGTH_ERROR_RE.test(msg)) {
+          logger.warn(`[invokeStructuredOutputLLM] Context length exceeded; compacting: ${msg}`);
+          const fallbackMsg = await invokeTextOnlyLLM(llm, messages, config);
+          const rawText = extractRawTextFromMessage(fallbackMsg);
+          return { parsed: trySafeParseJsonText(schema, rawText), rawText };
+        }
+        if (STRUCTURED_OUTPUT_UNSUPPORTED_RE.test(msg)) {
+          logger.warn(`[invokeStructuredOutputLLM] ${method} unsupported by provider, trying fallback: ${msg}`);
+          continue;
+        }
+        break;
+      }
+    }
+  }
+
+  const response = await invokeTextOnlyLLM(llm, messages, config);
+  const rawText = extractRawTextFromMessage(response);
+  return {
+    parsed: trySafeParseJsonText(schema, rawText),
+    rawText,
+  };
+}
+
 const CORE_RECOVERY_TOOL_NAMES = new Set([
   "inspect_canvas_graph",
   "upsert_service",

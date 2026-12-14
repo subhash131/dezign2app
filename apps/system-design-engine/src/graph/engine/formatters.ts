@@ -1,10 +1,13 @@
-import type {
-  BackendNodeData,
-  CanvasElements,
-  CanvasGraph,
-  EngineGraphEdge,
-  GraphNode,
+import {
+  WEBSOCKET_HANDLE_PREFIXES,
+  WEBSOCKET_SECTION_METADATA,
+  type BackendNodeData,
+  type CanvasElements,
+  type CanvasGraph,
+  type EngineGraphEdge,
+  type GraphNode,
 } from "@workspace/canvas";
+import type { WebSocketSectionItemLike } from "@workspace/types";
 
 interface WebPageSectionLike {
   id: string;
@@ -84,7 +87,7 @@ export function resolveHandleLabel(
     return handleId;
   }
 
-  // WebPage realtime handles
+  // WebPage realtime & WebSocket listener handles
   if (
     handleId.startsWith("rtc-in-") ||
     handleId.startsWith("rtc-right-in-") ||
@@ -93,7 +96,37 @@ export function resolveHandleLabel(
     const rtcId = handleId.replace(/^(rtc-right-in-|rtc-in-|rtc-out-)/, "");
     const rtcs = (data?.realtimeConnections as RealtimeConnLike[] | undefined) || [];
     const rtc = rtcs.find((r) => r.id === rtcId);
-    return rtc ? `rtc(${rtc.protocol || "SSE"}): ${rtc.eventName || rtc.id}` : handleId;
+    if (rtc) {
+      return `rtc(${rtc.protocol || "SSE"}): ${rtc.eventName || rtc.id}`;
+    }
+    const wsListeners =
+      (data?.websocketListeners as Array<{ id: string; eventName?: string }> | undefined) || [];
+    const wsl = wsListeners.find((w) => w.id === rtcId);
+    return wsl ? `ws: ${wsl.eventName || wsl.id}` : handleId;
+  }
+
+  // WebSocketNode & ServiceNode WebSocket handles
+  if (handleId === WEBSOCKET_HANDLE_PREFIXES.NODE_IN) {
+    return handleId;
+  }
+  const wsHandleMatch = handleId.match(
+    /^(ws-emit|ws-listen|ws-client-emit|ws-client-listen)-(in|out)-(.+)$/,
+  );
+  if (wsHandleMatch) {
+    const [, prefix, , itemId] = wsHandleMatch;
+    const sectionMeta = Object.values(WEBSOCKET_SECTION_METADATA).find(
+      (m) => m.inHandlePrefix.startsWith(`${prefix}-`),
+    );
+    if (sectionMeta && itemId) {
+      const wsList =
+        (data?.[sectionMeta.dataKey] as Array<WebSocketSectionItemLike & { eventName?: string }> | undefined) || [];
+      const svcList =
+        sectionMeta.sectionId === "listener"
+          ? ((data?.webSocketListeners as Array<WebSocketSectionItemLike & { eventName?: string }> | undefined) || [])
+          : [];
+      const item = wsList.find((i) => i.id === itemId) || svcList.find((i) => i.id === itemId);
+      return `${prefix}: ${item?.name || item?.eventName || itemId}`;
+    }
   }
 
   // WebPage section action inbound/outbound handles

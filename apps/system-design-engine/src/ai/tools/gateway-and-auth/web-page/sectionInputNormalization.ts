@@ -47,6 +47,13 @@ const STEP_TYPE_ALIAS_MAP: Record<string, string> = {
   api_request: "api_call",
   request: "api_call",
   health_check: "api_call",
+  websocket: "websocket_emit",
+  ws: "websocket_emit",
+  ws_emit: "websocket_emit",
+  websocket_emit: "websocket_emit",
+  socket_emit: "websocket_emit",
+  socketio: "websocket_emit",
+  socket_io: "websocket_emit",
   toast: "notification",
   alert: "notification",
   notify: "notification",
@@ -92,6 +99,14 @@ function normalizeActionStepType(rawStep: Record<string, unknown>): string | und
     return STEP_TYPE_ALIAS_MAP[normalized] ?? normalized;
   }
 
+  if (
+    rawStep.websocketNodeId !== undefined ||
+    rawStep.websocketEmitterId !== undefined ||
+    rawStep.websocketEmitterName !== undefined ||
+    rawStep.websocketBindings !== undefined
+  ) {
+    return "websocket_emit";
+  }
   if (
     rawStep.method !== undefined ||
     rawStep.route !== undefined ||
@@ -492,6 +507,7 @@ export const upsertWebPageSectionBaseSchema = z.object({
                     "transform",
                     "browser_storage",
                     "storage_put",
+                    "websocket_emit",
                     "condition",
                   ])
                   .describe("Declarative WebPageNode action step type (no custom_code)"),
@@ -538,6 +554,19 @@ export const upsertWebPageSectionBaseSchema = z.object({
                 storageEngine: z.enum(["localStorage", "sessionStorage"]).optional(),
                 storageOperation: z.enum(["set", "remove", "clear", "toggle", "append"]).optional(),
                 storageKey: z.string().optional(),
+                websocketNodeId: z.string().optional(),
+                websocketEmitterId: z.string().optional(),
+                websocketEmitterName: z.string().optional(),
+                websocketBindings: z
+                  .array(
+                    z.object({
+                      id: z.string().optional(),
+                      argName: z.string(),
+                      targetField: z.string().optional(),
+                      source: z.object({ kind: z.string() }).passthrough(),
+                    }),
+                  )
+                  .optional(),
                 conditionExpr: z.string().optional(),
               })
               .passthrough(),

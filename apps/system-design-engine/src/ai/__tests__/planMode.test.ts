@@ -26,6 +26,11 @@ function makeState(
     directCanvasEdit: false,
     askBeforeSpecOrPlanEdit: false,
     activeBuilder: "",
+    specialistQueue: [],
+    activeSpecialistTask: null,
+    architectAction: "idle",
+    architectDispatchCount: 0,
+    completedSpecialistSteps: [],
     frontendToolTurns: 0,
     backendToolTurns: 0,
     clientStateToolTurns: 0,
@@ -43,16 +48,38 @@ function makeState(
 }
 
 describe("planMode routing", () => {
-  it("routes directly to canvasAgent or chatAgent when planMode is false, bypassing Specs/Design", () => {
+  it("routes normal-mode requests through Clarify -> Mini-Design -> Approve -> Architect -> Verify, and CHAT to chatAgent", () => {
     expect(
       routeAfterIntent(
         makeState({ planMode: false, intent: "EDIT_SYSTEM" }),
       ),
-    ).toBe("canvasAgent");
+    ).toBe("miniClarifyAgent");
 
     expect(
       routeAfterIntent(
         makeState({ planMode: false, intent: "CREATE_SYSTEM" }),
+      ),
+    ).toBe("miniClarifyAgent");
+
+    expect(
+      routeAfterIntent(
+        makeState({
+          planMode: false,
+          intent: "EDIT_SYSTEM",
+          requirements: { ...DEFAULT_REQUIREMENTS, status: "confirmed" },
+          implementationPlan: { content: "mini", status: "proposed" },
+          planDecision: "approve",
+        }),
+      ),
+    ).toBe("approveMiniDesign");
+
+    expect(
+      routeAfterIntent(
+        makeState({
+          planMode: false,
+          intent: "EDIT_SYSTEM",
+          directCanvasEdit: true,
+        }),
       ),
     ).toBe("canvasAgent");
 
@@ -68,10 +95,10 @@ describe("planMode routing", () => {
           messages: [new AIMessage("Done!")],
         }),
       ),
-    ).toBe("__end__");
+    ).toBe("verifyAgent");
   });
 
-  it("preserves Specs -> Design workflow when planMode is true", () => {
+  it("preserves full Specs -> Design workflow when planMode is true", () => {
     expect(
       routeAfterIntent(makeState({ planMode: true, intent: "CREATE_SYSTEM" })),
     ).toBe("requirementsAgent");

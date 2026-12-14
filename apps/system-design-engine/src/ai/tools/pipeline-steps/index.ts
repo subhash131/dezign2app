@@ -77,6 +77,8 @@ const STEP_CONFIGURATORS: Record<string, StepConfigurator> = {
     configurePushToClientStep(step, ctx.priorSteps, ctx.serviceNode),
   websocket: (step, ctx) =>
     configureWebSocketStep(step, ctx.priorSteps, ctx.nodes, ctx.serviceNode),
+  websocket_emit: (step, ctx) =>
+    configureWebSocketStep(step, ctx.priorSteps, ctx.nodes, ctx.serviceNode),
   return_response: (step, ctx) =>
     configureReturnResponseStep(step, ctx.priorSteps, ctx.endpointData, ctx.nodes),
   early_return: (step, ctx) =>
@@ -221,4 +223,34 @@ export function enrichEndpointPipelineSteps<T extends EndpointDataForBinding>(
     },
     nodes,
   );
+}
+
+/**
+ * Normalizes, resolves, and enriches `pipelineSteps` for a WebSocket event handler
+ * (`WebSocketNode.listeners[]`, `WebSocketNode.clientListeners[]`, or
+ * `ServiceNode.webSocketListeners[]`) with full PipelineStepEditor parity.
+ */
+export function enrichWebSocketListenerPipelineSteps(
+  steps: readonly PipelineStepLike[],
+  nodes: readonly NodeLike[],
+  options?: {
+    payloadFields?: readonly ParamFieldLike[];
+    existingSteps?: readonly PipelineStepLike[];
+    serviceNode?: NodeLike;
+  },
+): PipelineStepLike[] {
+  if (!steps || steps.length === 0) return [];
+  const syntheticEndpoint: EndpointDataForBinding = {
+    type: "POST",
+    name: "ws-event",
+    requestBody: {
+      fields: [...(options?.payloadFields || [])],
+    },
+    pipelineSteps: [...steps],
+  };
+  const enriched = enrichEndpointPipelineSteps(syntheticEndpoint, nodes, {
+    existingSteps: options?.existingSteps,
+    serviceNode: options?.serviceNode,
+  });
+  return enriched.pipelineSteps || [];
 }

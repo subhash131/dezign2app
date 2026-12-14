@@ -157,6 +157,27 @@ export function sliceFrontendContext(
     }
   }
 
+  const wsNodes = nodes.filter((n) => n.type === "websocket");
+  if (wsNodes.length > 0) {
+    lines.push("WebSocket Nodes:");
+    for (const w of wsNodes) {
+      const engine = typeof w.data?.engine === "string" ? w.data.engine : "socket.io";
+      const clientListeners = Array.isArray(w.data?.clientListeners)
+        ? (w.data.clientListeners as Array<{ id?: string; name?: string }>)
+            .map((l) => `${l.id}:${l.name || "message"}`)
+            .join(",")
+        : "";
+      const clientEmitters = Array.isArray(w.data?.clientEmitters)
+        ? (w.data.clientEmitters as Array<{ id?: string; name?: string }>)
+            .map((e) => `${e.id}:${e.name || "message"}`)
+            .join(",")
+        : "";
+      lines.push(
+        `- websocket ${w.id} "${truncate(w.data?.label, 50)}" engine=${engine} clientEmitters=[${clientEmitters}] clientListeners=[${clientListeners}]`,
+      );
+    }
+  }
+
   return lines.join("\n") || "(no frontend context yet)";
 }
 
@@ -214,6 +235,7 @@ export function sliceBackendContext(
     "external",
     "langgraph",
     "transformer",
+    "websocket",
     "webPage",
   ]);
   const infraNodes = nodes.filter((n) => n.type !== undefined && supportingTypes.has(n.type));
@@ -238,6 +260,23 @@ export function sliceBackendContext(
         if (parsed.success && parsed.data.topics?.length) {
           extra = ` topics=[${parsed.data.topics.map((t) => `${t.id}:${t.name}`).join(",")}]`;
         }
+      } else if (n.type === "websocket") {
+        const engine = typeof n.data?.engine === "string" ? n.data.engine : "socket.io";
+        const attachMode = typeof n.data?.attachMode === "string" ? n.data.attachMode : "attach";
+        const hostSvc = typeof n.data?.hostServiceNodeId === "string" ? n.data.hostServiceNodeId : "";
+        const emitters = Array.isArray(n.data?.emitters)
+          ? (n.data.emitters as Array<{ id?: string; name?: string }>).map((e) => `${e.id}:${e.name || "message"}`).join(",")
+          : "";
+        const listeners = Array.isArray(n.data?.listeners)
+          ? (n.data.listeners as Array<{ id?: string; name?: string }>).map((l) => `${l.id}:${l.name || "message"}`).join(",")
+          : "";
+        const clientEmitters = Array.isArray(n.data?.clientEmitters)
+          ? (n.data.clientEmitters as Array<{ id?: string; name?: string }>).map((e) => `${e.id}:${e.name || "message"}`).join(",")
+          : "";
+        const clientListeners = Array.isArray(n.data?.clientListeners)
+          ? (n.data.clientListeners as Array<{ id?: string; name?: string }>).map((l) => `${l.id}:${l.name || "message"}`).join(",")
+          : "";
+        extra = ` engine=${engine} attachMode=${attachMode}${hostSvc ? ` hostService=${hostSvc}` : ""} emitters=[${emitters}] listeners=[${listeners}] clientEmitters=[${clientEmitters}] clientListeners=[${clientListeners}]`;
       }
       lines.push(`- ${n.type} ${n.id} "${truncate(n.data?.label, 60)}"${extra}`);
     }

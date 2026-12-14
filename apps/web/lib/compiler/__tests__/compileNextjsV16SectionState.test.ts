@@ -1737,6 +1737,7 @@ describe("compileNextjsV16SectionState", () => {
             action: "emit",
             eventNames: ["chat:send"],
             payloadSchema: {
+              id: "ps-send",
               fields: [{ id: "f1", name: "text", type: "string", required: true }],
             },
           },

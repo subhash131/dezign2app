@@ -16,12 +16,19 @@ import {
   WebSocketEmitterItem,
   WebSocketListenerItem,
 } from "@workspace/canvas/types";
+import type {
+  WebSocketSectionDataKey,
+  WebSocketSectionDescriptor,
+  WebSocketSectionId,
+  WebSocketSectionItemLike,
+} from "@workspace/types";
 import {
   CANVAS_HANDLE_CLASS,
   CANVAS_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_ROW_HANDLE_CLASS,
   CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
+  WEBSOCKET_SECTION_METADATA,
 } from "@workspace/canvas/constants";
 import { cn } from "@workspace/ui/lib/utils";
 import { Badge } from "@workspace/ui/components/badge";
@@ -52,41 +59,10 @@ import { LocalInput } from "../../common/LocalInput";
 import { syncServiceWsListenerEdge } from "../compute/serviceWebSocketUtils";
 import { cleanupWebSocketListenerCanvasEffects } from "../../../../config-sidebar/pipeline-step-editor/pipelineStepCanvasCleanup";
 
-type WebSocketSectionId =
-  | "emitter"
-  | "listener"
-  | "clientEmitter"
-  | "clientListener";
-
-type WebSocketSectionDataKey =
-  | "emitters"
-  | "listeners"
-  | "clientEmitters"
-  | "clientListeners";
-
-interface SectionItemLike {
-  id: string;
-  name?: string;
-  action?: string;
-  listenerMode?: string;
-  rooms?: string[];
-  pipelineSteps?: WebSocketListenerItem["pipelineSteps"];
-}
-
-interface SectionDescriptor {
-  sectionId: WebSocketSectionId;
-  dataKey: WebSocketSectionDataKey;
-  title: string;
-  idPrefix: string;
-  inHandlePrefix: string;
-  outHandlePrefix: string;
-  placeholder: string;
-  emptyText: string;
-  addTitle: string;
-  rowKindLabel: "emitter" | "consumer";
-  inHandleTitle: (name: string) => string;
-  outHandleTitle: (name: string) => string;
-}
+type SectionItemLike = WebSocketSectionItemLike<
+  NonNullable<WebSocketListenerItem["pipelineSteps"]>[number]
+>;
+type SectionDescriptor = WebSocketSectionDescriptor<SectionItemLike>;
 
 export const WebSocketNode = React.memo(
   ({ id, data, selected }: NodeProps<BackendNode>) => {
@@ -195,34 +171,24 @@ export const WebSocketNode = React.memo(
 
     const serverSections: SectionDescriptor[] = [
       {
-        sectionId: "emitter",
-        dataKey: "emitters",
+        ...WEBSOCKET_SECTION_METADATA.emitter,
         title: "Emitters (Outbound)",
-        idPrefix: "wse-",
-        inHandlePrefix: "ws-emit-in-",
-        outHandlePrefix: "ws-emit-out-",
         placeholder: "e.g. chat.message",
         emptyText:
           "No server emitters. Click + to define outbound server events.",
         addTitle: "Add Server Emitter Event",
-        rowKindLabel: "emitter",
         inHandleTitle: (name) =>
           `Connect endpoint/event to emit "${name || "event"}" from server`,
         outHandleTitle: (name) =>
           `Map server emit "${name || "event"}" to client consumer or WebPage`,
       },
       {
-        sectionId: "listener",
-        dataKey: "listeners",
+        ...WEBSOCKET_SECTION_METADATA.listener,
         title: "Consumers (Inbound)",
-        idPrefix: "wsl-",
-        inHandlePrefix: "ws-listen-in-",
-        outHandlePrefix: "ws-listen-out-",
         placeholder: "e.g. typing.start",
         emptyText:
           "No server consumers. Click + to define inbound server listeners.",
         addTitle: "Add Server Consumer (Listener)",
-        rowKindLabel: "consumer",
         inHandleTitle: (name) =>
           `Map client emitter to server listener "${name || "event"}"`,
         outHandleTitle: (name) =>
@@ -232,34 +198,24 @@ export const WebSocketNode = React.memo(
 
     const clientSections: SectionDescriptor[] = [
       {
-        sectionId: "clientEmitter",
-        dataKey: "clientEmitters",
+        ...WEBSOCKET_SECTION_METADATA.clientEmitter,
         title: "Emitters (Outbound)",
-        idPrefix: "wsce-",
-        inHandlePrefix: "ws-client-emit-in-",
-        outHandlePrefix: "ws-client-emit-out-",
         placeholder: "e.g. room.join",
         emptyText:
           "No client emitters. Click + to define client-to-server emits.",
         addTitle: "Add Client Emitter Event",
-        rowKindLabel: "emitter",
         inHandleTitle: (name) =>
           `Connect WebPage action or Service to client emit "${name || "event"}"`,
         outHandleTitle: (name) =>
           `Map client emit "${name || "event"}" to server consumer or endpoint`,
       },
       {
-        sectionId: "clientListener",
-        dataKey: "clientListeners",
+        ...WEBSOCKET_SECTION_METADATA.clientListener,
         title: "Consumers (Inbound)",
-        idPrefix: "wscl-",
-        inHandlePrefix: "ws-client-listen-in-",
-        outHandlePrefix: "ws-client-listen-out-",
         placeholder: "e.g. notification.new",
         emptyText:
           "No client consumers. Click + to define client-side listeners.",
         addTitle: "Add Client Consumer (Listener)",
-        rowKindLabel: "consumer",
         inHandleTitle: (name) =>
           `Map server emitter to client consumer "${name || "event"}"`,
         outHandleTitle: (name) =>

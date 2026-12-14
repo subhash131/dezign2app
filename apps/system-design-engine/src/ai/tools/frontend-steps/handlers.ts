@@ -192,3 +192,42 @@ export function configureNotificationStep(
     notifyLevel: step.notifyLevel || "info",
   };
 }
+
+export function configureWebSocketEmitActionStep(
+  step: FrontendActionStepLike,
+  ctx: FrontendStepContext,
+): FrontendActionStepLike {
+  const wsNodes = ctx.nodes.filter((n) => n.type === "websocket");
+  const wsNode =
+    (step.websocketNodeId
+      ? wsNodes.find((n) => n.id === step.websocketNodeId)
+      : undefined) || wsNodes[0];
+
+  const clientEmitters =
+    (wsNode?.data?.clientEmitters as Array<{ id?: string; name?: string }> | undefined) || [];
+  const serverEmitters =
+    (wsNode?.data?.emitters as Array<{ id?: string; name?: string }> | undefined) || [];
+  const allEmitters = [...clientEmitters, ...serverEmitters];
+  const requestedName =
+    typeof step.websocketEmitterName === "string"
+      ? step.websocketEmitterName.trim().toLowerCase()
+      : "";
+  const matchedEmitter =
+    (step.websocketEmitterId
+      ? allEmitters.find((em) => em.id === step.websocketEmitterId)
+      : undefined) ||
+    (requestedName
+      ? allEmitters.find((em) => String(em.name || "").trim().toLowerCase() === requestedName)
+      : undefined) ||
+    clientEmitters[0] ||
+    serverEmitters[0];
+
+  return {
+    ...step,
+    ...(wsNode ? { websocketNodeId: wsNode.id } : {}),
+    ...(matchedEmitter?.id ? { websocketEmitterId: matchedEmitter.id } : {}),
+    ...(matchedEmitter?.name && !step.websocketEmitterName
+      ? { websocketEmitterName: matchedEmitter.name }
+      : {}),
+  };
+}

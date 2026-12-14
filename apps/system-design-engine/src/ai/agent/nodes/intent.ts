@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { BaseMessage, SystemMessage } from "@langchain/core/messages";
 import { api } from "@workspace/backend/_generated/api";
@@ -13,7 +14,7 @@ import {
   buildIntentIdentifierPrompt,
   hasLiveCanvasState,
 } from "../../prompts";
-import { invokeTextOnlyLLM, sanitizeMessages } from "../utils";
+import { invokeStructuredOutputLLM, sanitizeMessages } from "../utils";
 import {
   isAddWebPageRequest,
   isAddZoneLayoutRequest,
@@ -24,8 +25,20 @@ import {
   isCanvasErrorFixRequest,
   isErrorFixClarificationFollowUp,
 } from "../errorFixClarification";
+import { rollCompletedRequestIntoPriorContext } from "./miniWorkflow";
 
 export { isCanvasErrorFixRequest };
+
+const directIntentSchema = z.object({
+  intent: z.enum(["EDIT_SYSTEM", "CHAT"]),
+});
+
+const planIntentSchema = z.object({
+  intent: z.string().optional(),
+  affectsRequirements: z.boolean().optional(),
+  readyForRequirementsSync: z.boolean().optional(),
+  planDecision: z.enum(["approve", "revise", "not_applicable"]).optional(),
+});
 
 async function persistPendingRequirements(
   state: typeof GraphAnnotation.State,
@@ -181,15 +194,59 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     }
 
     if (state.planMode === false) {
-      const isDirectCommand =
-        isDirectCanvasComponentEditRequest(userText, !isCanvasEmpty) ||
+      const isErrorFixCmd =
         isCanvasErrorFixRequest(
           userText,
           prevAiText,
           state.canvasStateContext ?? "",
           !isCanvasEmpty,
-        ) ||
-        isErrorFixClarificationFollowUp(userText, prevAiText) ||
+        ) || isErrorFixClarificationFollowUp(userText, prevAiText);
+
+      if (isErrorFixCmd) {
+        return {
+          intent: "EDIT_SYSTEM",
+          readyForRequirementsSync: false,
+          planDecision: "not_applicable" as const,
+          directCanvasEdit: true,
+        };
+      }
+
+      const isExplicitMiniApproval =
+        /^(approve|approved|looks good|lgtm|proceed|go ahead|yes|ok|okay|start build|build it|implement(?: it)?)\b/i.test(
+          firstLine,
+        ) &&
+        !/\b(revise|change|instead|except|but|remove|delete|don't|adjust)\b/i.test(
+          firstLine,
+        );
+
+      if (plan.status === "proposed") {
+        if (isExplicitMiniApproval) {
+          return {
+            intent: "EDIT_SYSTEM",
+            readyForRequirementsSync: false,
+            planDecision: "approve" as const,
+            directCanvasEdit: false,
+          };
+        }
+        return {
+          intent: "EDIT_SYSTEM",
+          readyForRequirementsSync: false,
+          planDecision: "revise" as const,
+          directCanvasEdit: false,
+        };
+      }
+
+      if (plan.status === "approved") {
+        return {
+          intent: "EDIT_SYSTEM",
+          readyForRequirementsSync: false,
+          planDecision: "not_applicable" as const,
+          directCanvasEdit: false,
+        };
+      }
+
+      const isDirectCommand =
+        isDirectCanvasComponentEditRequest(userText, !isCanvasEmpty) ||
         isAddWebPageRequest(userText) ||
         isAddZoneLayoutRequest(userText) ||
         isWebPageClarificationFollowUp(userText, prevAiText) ||
@@ -207,31 +264,55 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
           )
           .join("\n\n");
         const directPrompt = new SystemMessage(
-          `Plan Mode is OFF (Direct Command Mode). Decide if the user's latest message asks to create, build, add, edit, fix, resolve, map, delete, or wire anything on the canvas ("EDIT_SYSTEM") or is purely a question/discussion ("CHAT"). Requests like "can you fix it?" or "fix the error" are "EDIT_SYSTEM".\nReturn ONLY JSON: { "intent": "EDIT_SYSTEM" | "CHAT" }\n\nConversation:\n${conversationContext}`,
+          `Decide if the user's latest message asks to create, build, add, edit, fix, resolve, map, delete, or wire anything on the canvas ("EDIT_SYSTEM") or is purely a question/discussion ("CHAT").\nReturn ONLY JSON: { "intent": "EDIT_SYSTEM" | "CHAT" }\n\nConversation:\n${conversationContext}`,
         );
-        const response = await invokeTextOnlyLLM(llm, [directPrompt], config);
-        try {
-          const cleaned = response.content
-            .toString()
-            .replace(/```json|```/g, "")
-            .trim();
-          const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
-          const parsed = JSON.parse(jsonText);
-          directIntent = parsed.intent === "CHAT" ? "CHAT" : "EDIT_SYSTEM";
-        } catch {
-          const text = response.content.toString().toUpperCase();
-          directIntent =
-            text.includes("CHAT") && !text.includes("EDIT_SYSTEM")
-              ? "CHAT"
-              : "EDIT_SYSTEM";
+        const structuredDirect = await invokeStructuredOutputLLM(
+          llm,
+          directIntentSchema,
+          [directPrompt],
+          config,
+          { name: "normal_mode_intent" },
+        );
+        if (structuredDirect.parsed) {
+          directIntent = structuredDirect.parsed.intent;
+        } else {
+          try {
+            const cleaned = structuredDirect.rawText
+              .replace(/```json|```/g, "")
+              .trim();
+            const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
+            const parsed = JSON.parse(jsonText);
+            directIntent = parsed.intent === "CHAT" ? "CHAT" : "EDIT_SYSTEM";
+          } catch {
+            const text = structuredDirect.rawText.toUpperCase();
+            directIntent =
+              text.includes("CHAT") && !text.includes("EDIT_SYSTEM")
+                ? "CHAT"
+                : "EDIT_SYSTEM";
+          }
         }
       }
 
+      if (directIntent === "CHAT") {
+        return {
+          intent: "CHAT",
+          readyForRequirementsSync: false,
+          planDecision: "not_applicable" as const,
+          directCanvasEdit: false,
+        };
+      }
+
+      const rolledUpdate =
+        plan.status === "edges_built"
+          ? await rollCompletedRequestIntoPriorContext(state, { llm, config })
+          : {};
+
       return {
-        intent: directIntent,
+        ...rolledUpdate,
+        intent: "EDIT_SYSTEM",
         readyForRequirementsSync: false,
         planDecision: "not_applicable" as const,
-        directCanvasEdit: directIntent !== "CHAT",
+        directCanvasEdit: false,
       };
     }
 
@@ -415,23 +496,40 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
         }),
       );
 
-      const response = await invokeTextOnlyLLM(llm, [intentPrompt], config);
+      const structuredPlan = await invokeStructuredOutputLLM(
+        llm,
+        planIntentSchema,
+        [intentPrompt],
+        config,
+        { name: "plan_mode_intent" },
+      );
 
-      try {
-        const cleaned = response.content
-          .toString()
-          .replace(/```json|```/g, "")
-          .trim();
-        const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
-        const parsed = JSON.parse(jsonText);
-        intent = parsed.intent ?? "CHAT";
-        affectsRequirements = Boolean(parsed.affectsRequirements);
-        readyForRequirementsSync = Boolean(parsed.readyForRequirementsSync);
-        if (parsed.planDecision === "approve" || parsed.planDecision === "revise") {
-          planDecision = parsed.planDecision;
+      if (structuredPlan.parsed) {
+        intent = structuredPlan.parsed.intent ?? "CHAT";
+        affectsRequirements = Boolean(structuredPlan.parsed.affectsRequirements);
+        readyForRequirementsSync = Boolean(structuredPlan.parsed.readyForRequirementsSync);
+        if (
+          structuredPlan.parsed.planDecision === "approve" ||
+          structuredPlan.parsed.planDecision === "revise"
+        ) {
+          planDecision = structuredPlan.parsed.planDecision;
         }
-      } catch {
-        intent = response.content.toString().trim();
+      } else {
+        try {
+          const cleaned = structuredPlan.rawText
+            .replace(/```json|```/g, "")
+            .trim();
+          const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
+          const parsed = JSON.parse(jsonText);
+          intent = parsed.intent ?? "CHAT";
+          affectsRequirements = Boolean(parsed.affectsRequirements);
+          readyForRequirementsSync = Boolean(parsed.readyForRequirementsSync);
+          if (parsed.planDecision === "approve" || parsed.planDecision === "revise") {
+            planDecision = parsed.planDecision;
+          }
+        } catch {
+          intent = structuredPlan.rawText.trim();
+        }
       }
     }
 

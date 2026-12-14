@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import fs from "fs";
-import path from "path";
+import {
+  ensureRuntimeDir,
+  joinRuntimePath,
+  readRuntimeDirEntries,
+  readRuntimeTextFile,
+  runtimePathExists,
+  writeRuntimeTextFile,
+} from "@/lib/server/runtimeFs";
 
 export interface SyncPackageJsonRequestBody {
   action: "add" | "update" | "remove";
@@ -44,15 +50,14 @@ function findTargetPackageJson(
   serviceName?: string,
 ): string | null {
   if (nodeType === "transformer") {
-    const transformerDir = path.join(cleanOutputDir, "packages", "transformers");
-    const transformerPkg = path.join(transformerDir, "package.json");
+    const transformerDir = joinRuntimePath(cleanOutputDir, "packages", "transformers");
+    const transformerSrcDir = joinRuntimePath(transformerDir, "src");
+    const transformerPkg = joinRuntimePath(transformerDir, "package.json");
 
     // Auto-scaffold packages/transformers if not yet created in the generated app
-    if (!fs.existsSync(transformerDir)) {
-      fs.mkdirSync(path.join(transformerDir, "src"), { recursive: true });
-    }
+    ensureRuntimeDir(transformerSrcDir);
 
-    if (!fs.existsSync(transformerPkg)) {
+    if (!runtimePathExists(transformerPkg)) {
       const initialPkg: PackageJsonShape = {
         name: "@workspace/transformers",
         version: "0.0.0",
@@ -74,11 +79,11 @@ function findTargetPackageJson(
           typescript: "^5.3.3",
         },
       };
-      fs.writeFileSync(transformerPkg, JSON.stringify(initialPkg, null, 2) + "\n", "utf-8");
+      writeRuntimeTextFile(transformerPkg, JSON.stringify(initialPkg, null, 2) + "\n");
     }
 
-    const transformerTsconfig = path.join(transformerDir, "tsconfig.json");
-    if (!fs.existsSync(transformerTsconfig)) {
+    const transformerTsconfig = joinRuntimePath(transformerDir, "tsconfig.json");
+    if (!runtimePathExists(transformerTsconfig)) {
       const initialTsconfig = {
         extends: "@workspace/typescript-config/base.json",
         compilerOptions: {
@@ -87,13 +92,13 @@ function findTargetPackageJson(
         },
         include: ["src/**/*"],
       };
-      fs.writeFileSync(transformerTsconfig, JSON.stringify(initialTsconfig, null, 2) + "\n", "utf-8");
+      writeRuntimeTextFile(transformerTsconfig, JSON.stringify(initialTsconfig, null, 2) + "\n");
     }
 
-    const transformerIndex = path.join(transformerDir, "src", "index.ts");
-    if (!fs.existsSync(transformerIndex)) {
-      fs.mkdirSync(path.join(transformerDir, "src"), { recursive: true });
-      fs.writeFileSync(transformerIndex, "export {};\n", "utf-8");
+    const transformerIndex = joinRuntimePath(transformerSrcDir, "index.ts");
+    if (!runtimePathExists(transformerIndex)) {
+      ensureRuntimeDir(transformerSrcDir);
+      writeRuntimeTextFile(transformerIndex, "export {};\n");
     }
 
     return transformerPkg;
@@ -104,77 +109,77 @@ function findTargetPackageJson(
     if (serviceName) {
       const trimmedService = serviceName.trim().replace(/^@workspace\//, "");
       const candidates = [
-        path.join(cleanOutputDir, "apps", trimmedService, "package.json"),
-        path.join(cleanOutputDir, "apps", trimmedService.toLowerCase(), "package.json"),
-        path.join(cleanOutputDir, "packages", trimmedService, "package.json"),
-        path.join(cleanOutputDir, "packages", trimmedService.toLowerCase(), "package.json"),
+        joinRuntimePath(cleanOutputDir, "apps", trimmedService, "package.json"),
+        joinRuntimePath(cleanOutputDir, "apps", trimmedService.toLowerCase(), "package.json"),
+        joinRuntimePath(cleanOutputDir, "packages", trimmedService, "package.json"),
+        joinRuntimePath(cleanOutputDir, "packages", trimmedService.toLowerCase(), "package.json"),
       ];
       for (const cand of candidates) {
-        if (fs.existsSync(cand)) return cand;
+        if (runtimePathExists(cand)) return cand;
       }
     }
 
     // 1. Direct candidate: packages/backend/package.json
     const backendCandidates = [
-      path.join(cleanOutputDir, "packages", "backend", "package.json"),
+      joinRuntimePath(cleanOutputDir, "packages", "backend", "package.json"),
     ];
     for (const cand of backendCandidates) {
-      if (fs.existsSync(cand)) return cand;
+      if (runtimePathExists(cand)) return cand;
     }
 
     // 2. apps/* services (skipping web app)
-    const appsDir = path.join(cleanOutputDir, "apps");
-    if (fs.existsSync(appsDir)) {
+    const appsDir = joinRuntimePath(cleanOutputDir, "apps");
+    if (runtimePathExists(appsDir)) {
       try {
-        const subs = fs.readdirSync(appsDir, { withFileTypes: true });
+        const subs = readRuntimeDirEntries(appsDir);
         for (const s of subs) {
           if (s.isDirectory() && s.name !== "web") {
-            const p = path.join(appsDir, s.name, "package.json");
-            if (fs.existsSync(p)) return p;
+            const p = joinRuntimePath(appsDir, s.name, "package.json");
+            if (runtimePathExists(p)) return p;
           }
         }
       } catch {}
     }
 
     // 3. packages/* packages (excluding transformers)
-    const packagesDir = path.join(cleanOutputDir, "packages");
-    if (fs.existsSync(packagesDir)) {
+    const packagesDir = joinRuntimePath(cleanOutputDir, "packages");
+    if (runtimePathExists(packagesDir)) {
       try {
-        const subs = fs.readdirSync(packagesDir, { withFileTypes: true });
+        const subs = readRuntimeDirEntries(packagesDir);
         for (const s of subs) {
           if (s.isDirectory() && s.name !== "transformers") {
-            const p = path.join(packagesDir, s.name, "package.json");
-            if (fs.existsSync(p)) return p;
+            const p = joinRuntimePath(packagesDir, s.name, "package.json");
+            if (runtimePathExists(p)) return p;
           }
         }
       } catch {}
     }
 
     // 4. Root package.json
-    const rootPkg = path.join(cleanOutputDir, "package.json");
-    if (fs.existsSync(rootPkg)) return rootPkg;
+    const rootPkg = joinRuntimePath(cleanOutputDir, "package.json");
+    if (runtimePathExists(rootPkg)) return rootPkg;
     return null;
   }
 
   // WebApp / WebPage / default client target
-  const webPkg = path.join(cleanOutputDir, "apps", "web", "package.json");
-  if (fs.existsSync(webPkg)) return webPkg;
+  const webPkg = joinRuntimePath(cleanOutputDir, "apps", "web", "package.json");
+  if (runtimePathExists(webPkg)) return webPkg;
 
-  const appsDir = path.join(cleanOutputDir, "apps");
-  if (fs.existsSync(appsDir)) {
+  const appsDir = joinRuntimePath(cleanOutputDir, "apps");
+  if (runtimePathExists(appsDir)) {
     try {
-      const subs = fs.readdirSync(appsDir, { withFileTypes: true });
+      const subs = readRuntimeDirEntries(appsDir);
       for (const s of subs) {
         if (s.isDirectory()) {
-          const p = path.join(appsDir, s.name, "package.json");
-          if (fs.existsSync(p)) return p;
+          const p = joinRuntimePath(appsDir, s.name, "package.json");
+          if (runtimePathExists(p)) return p;
         }
       }
     } catch {}
   }
 
-  const rootPkg = path.join(cleanOutputDir, "package.json");
-  if (fs.existsSync(rootPkg)) return rootPkg;
+  const rootPkg = joinRuntimePath(cleanOutputDir, "package.json");
+  if (runtimePathExists(rootPkg)) return rootPkg;
 
   return null;
 }
@@ -224,7 +229,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!fs.existsSync(cleanOutputDir)) {
+    if (!runtimePathExists(cleanOutputDir)) {
       return NextResponse.json<SyncPackageJsonResponse>(
         {
           success: false,
@@ -249,7 +254,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const raw = fs.readFileSync(pkgPath, "utf-8");
+    const raw = readRuntimeTextFile(pkgPath);
     const pkg: PackageJsonShape = JSON.parse(raw);
 
     // Normalize version
@@ -284,7 +289,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n", "utf-8");
+    writeRuntimeTextFile(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
 
     return NextResponse.json<SyncPackageJsonResponse>({
       success: true,

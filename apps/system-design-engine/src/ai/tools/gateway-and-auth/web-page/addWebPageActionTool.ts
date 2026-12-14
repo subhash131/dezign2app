@@ -19,6 +19,7 @@ import {
   buildWiredEdgeKeySet,
   resolveTargetWebPage,
   wireActionApiCallEndpoints,
+  wireActionWebSocketEmits,
 } from "./sectionHelpers";
 import {
   COMPONENT_TYPE_ALIASES,
@@ -96,6 +97,15 @@ const addWebPageActionSchema = z.object({
       "Endpoint route e.g. '/health', '/chat' (never append '-endpoint', '-route', or '-page' unless explicitly requested)",
     ),
   notifyMessage: z.string().optional().describe("Optional toast message after the call"),
+  websocketNodeId: z.string().optional().describe("Target WebSocketNode ID for websocket_emit"),
+  websocketEmitterId: z
+    .string()
+    .optional()
+    .describe("Client emitter ID on WebSocketNode.data.clientEmitters[]"),
+  websocketEmitterName: z
+    .string()
+    .optional()
+    .describe("Client emitter event name (e.g. 'chat.send', 'message.create')"),
 });
 
 /**
@@ -172,6 +182,14 @@ export const addWebPageActionTool = tool(
         ...(sanitizedInputRoute ? { route: sanitizedInputRoute } : {}),
         ...(input.serviceNodeId ? { serviceNodeId: input.serviceNodeId } : {}),
         ...(input.endpointId ? { endpointId: input.endpointId } : {}),
+      });
+    }
+    if (input.websocketNodeId || input.websocketEmitterId || input.websocketEmitterName) {
+      rawSteps.push({
+        type: "websocket_emit",
+        ...(input.websocketNodeId ? { websocketNodeId: input.websocketNodeId } : {}),
+        ...(input.websocketEmitterId ? { websocketEmitterId: input.websocketEmitterId } : {}),
+        ...(input.websocketEmitterName ? { websocketEmitterName: input.websocketEmitterName } : {}),
       });
     }
     if (input.notifyMessage) {
@@ -261,8 +279,12 @@ export const addWebPageActionTool = tool(
         ? prevSections.map((s, idx) => (idx === existingIdx ? updatedSection : s))
         : [...prevSections, updatedSection];
 
+    const hasWsEmitStep = builtSteps.some((s) => s.type === "websocket_emit");
     try {
-      await convexPatchNodeData(convex, projectId, page.id, { sections: nextSections });
+      await convexPatchNodeData(convex, projectId, page.id, {
+        sections: nextSections,
+        ...(hasWsEmitStep ? { websocketEnabled: true } : {}),
+      });
     } catch (err) {
       logger.error(
         `[add_web_page_action] convexPatchNodeData failed on page=${page.id} section=${sectionId}:`,
@@ -275,6 +297,7 @@ export const addWebPageActionTool = tool(
     let unmatchedApiCalls: Awaited<
       ReturnType<typeof wireActionApiCallEndpoints>
     >["unmatchedApiCalls"];
+    const wiredKeys = buildWiredEdgeKeySet(edges);
     try {
       ({ wiredEndpoints, unmatchedApiCalls } = await wireActionApiCallEndpoints({
         convex,
@@ -282,9 +305,17 @@ export const addWebPageActionTool = tool(
         pageId: page.id,
         nodes,
         endpoints,
-        wiredKeys: buildWiredEdgeKeySet(edges),
+        wiredKeys,
         actions: [builtAction],
       }));
+      await wireActionWebSocketEmits({
+        convex,
+        projectId,
+        pageId: page.id,
+        nodes,
+        wiredKeys,
+        actions: [builtAction],
+      });
     } catch (err) {
       logger.error(
         `[add_web_page_action] wireActionApiCallEndpoints failed on page=${page.id} action=${actionId}:`,

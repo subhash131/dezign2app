@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { MessagesAnnotation, Annotation } from "@langchain/langgraph";
-import type { CanvasContextReference } from "@workspace/types";
+import type {
+  ArchitectDispatchStepRecord,
+  CanvasContextReference,
+  SpecialistTaskSpec,
+  VerificationResultSummary,
+} from "@workspace/types";
 
 export const GraphAnnotation = Annotation.Root({
   ...MessagesAnnotation.spec,
@@ -81,6 +86,26 @@ export const GraphAnnotation = Annotation.Root({
     reducer: (_, y) => y,
     default: () => "",
   }),
+  specialistQueue: Annotation<SpecialistTaskSpec[]>({
+    reducer: (_, y) => y,
+    default: () => [],
+  }),
+  activeSpecialistTask: Annotation<SpecialistTaskSpec | null>({
+    reducer: (_, y) => y,
+    default: () => null,
+  }),
+  architectAction: Annotation<"dispatch" | "verify" | "idle">({
+    reducer: (_, y) => y,
+    default: () => "idle",
+  }),
+  architectDispatchCount: Annotation<number>({
+    reducer: (_, y) => y,
+    default: () => 0,
+  }),
+  completedSpecialistSteps: Annotation<ArchitectDispatchStepRecord[]>({
+    reducer: (_, y) => y,
+    default: () => [],
+  }),
   frontendToolTurns: Annotation<number>({
     reducer: (x, y) => x + y,
     default: () => 0,
@@ -101,13 +126,7 @@ export const GraphAnnotation = Annotation.Root({
     reducer: (_, y) => y,
     default: () => 0,
   }),
-  verificationResult: Annotation<{
-    passed: boolean;
-    canRetry: boolean;
-    missingItems: string[];
-    auditWarnings: string[];
-    summary: string;
-  }>({
+  verificationResult: Annotation<VerificationResultSummary>({
     reducer: (_, y) => y,
     default: () => ({
       passed: false,
