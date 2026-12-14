@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { BaseMessage, SystemMessage } from "@langchain/core/messages";
 import { api } from "@workspace/backend/_generated/api";
@@ -13,7 +14,7 @@ import {
   buildIntentIdentifierPrompt,
   hasLiveCanvasState,
 } from "../../prompts";
-import { invokeTextOnlyLLM, sanitizeMessages } from "../utils";
+import { invokeStructuredOutputLLM, sanitizeMessages } from "../utils";
 import {
   isAddWebPageRequest,
   isAddZoneLayoutRequest,
@@ -27,6 +28,17 @@ import {
 import { rollCompletedRequestIntoPriorContext } from "./miniWorkflow";
 
 export { isCanvasErrorFixRequest };
+
+const directIntentSchema = z.object({
+  intent: z.enum(["EDIT_SYSTEM", "CHAT"]),
+});
+
+const planIntentSchema = z.object({
+  intent: z.string().optional(),
+  affectsRequirements: z.boolean().optional(),
+  readyForRequirementsSync: z.boolean().optional(),
+  planDecision: z.enum(["approve", "revise", "not_applicable"]).optional(),
+});
 
 async function persistPendingRequirements(
   state: typeof GraphAnnotation.State,
@@ -254,21 +266,30 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
         const directPrompt = new SystemMessage(
           `Decide if the user's latest message asks to create, build, add, edit, fix, resolve, map, delete, or wire anything on the canvas ("EDIT_SYSTEM") or is purely a question/discussion ("CHAT").\nReturn ONLY JSON: { "intent": "EDIT_SYSTEM" | "CHAT" }\n\nConversation:\n${conversationContext}`,
         );
-        const response = await invokeTextOnlyLLM(llm, [directPrompt], config);
-        try {
-          const cleaned = response.content
-            .toString()
-            .replace(/```json|```/g, "")
-            .trim();
-          const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
-          const parsed = JSON.parse(jsonText);
-          directIntent = parsed.intent === "CHAT" ? "CHAT" : "EDIT_SYSTEM";
-        } catch {
-          const text = response.content.toString().toUpperCase();
-          directIntent =
-            text.includes("CHAT") && !text.includes("EDIT_SYSTEM")
-              ? "CHAT"
-              : "EDIT_SYSTEM";
+        const structuredDirect = await invokeStructuredOutputLLM(
+          llm,
+          directIntentSchema,
+          [directPrompt],
+          config,
+          { name: "normal_mode_intent" },
+        );
+        if (structuredDirect.parsed) {
+          directIntent = structuredDirect.parsed.intent;
+        } else {
+          try {
+            const cleaned = structuredDirect.rawText
+              .replace(/```json|```/g, "")
+              .trim();
+            const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
+            const parsed = JSON.parse(jsonText);
+            directIntent = parsed.intent === "CHAT" ? "CHAT" : "EDIT_SYSTEM";
+          } catch {
+            const text = structuredDirect.rawText.toUpperCase();
+            directIntent =
+              text.includes("CHAT") && !text.includes("EDIT_SYSTEM")
+                ? "CHAT"
+                : "EDIT_SYSTEM";
+          }
         }
       }
 
@@ -283,7 +304,7 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
 
       const rolledUpdate =
         plan.status === "edges_built"
-          ? rollCompletedRequestIntoPriorContext(state)
+          ? await rollCompletedRequestIntoPriorContext(state, { llm, config })
           : {};
 
       return {
@@ -475,23 +496,40 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
         }),
       );
 
-      const response = await invokeTextOnlyLLM(llm, [intentPrompt], config);
+      const structuredPlan = await invokeStructuredOutputLLM(
+        llm,
+        planIntentSchema,
+        [intentPrompt],
+        config,
+        { name: "plan_mode_intent" },
+      );
 
-      try {
-        const cleaned = response.content
-          .toString()
-          .replace(/```json|```/g, "")
-          .trim();
-        const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
-        const parsed = JSON.parse(jsonText);
-        intent = parsed.intent ?? "CHAT";
-        affectsRequirements = Boolean(parsed.affectsRequirements);
-        readyForRequirementsSync = Boolean(parsed.readyForRequirementsSync);
-        if (parsed.planDecision === "approve" || parsed.planDecision === "revise") {
-          planDecision = parsed.planDecision;
+      if (structuredPlan.parsed) {
+        intent = structuredPlan.parsed.intent ?? "CHAT";
+        affectsRequirements = Boolean(structuredPlan.parsed.affectsRequirements);
+        readyForRequirementsSync = Boolean(structuredPlan.parsed.readyForRequirementsSync);
+        if (
+          structuredPlan.parsed.planDecision === "approve" ||
+          structuredPlan.parsed.planDecision === "revise"
+        ) {
+          planDecision = structuredPlan.parsed.planDecision;
         }
-      } catch {
-        intent = response.content.toString().trim();
+      } else {
+        try {
+          const cleaned = structuredPlan.rawText
+            .replace(/```json|```/g, "")
+            .trim();
+          const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
+          const parsed = JSON.parse(jsonText);
+          intent = parsed.intent ?? "CHAT";
+          affectsRequirements = Boolean(parsed.affectsRequirements);
+          readyForRequirementsSync = Boolean(parsed.readyForRequirementsSync);
+          if (parsed.planDecision === "approve" || parsed.planDecision === "revise") {
+            planDecision = parsed.planDecision;
+          }
+        } catch {
+          intent = structuredPlan.rawText.trim();
+        }
       }
     }
 

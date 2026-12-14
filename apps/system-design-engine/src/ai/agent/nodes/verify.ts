@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { AIMessage, BaseMessage, SystemMessage } from "@langchain/core/messages";
 import { api } from "@workspace/backend/_generated/api";
@@ -19,7 +20,7 @@ import {
   syncTransformerTestCases,
 } from "../../utils";
 import { executeTransformerTests } from "../../tools/transformerRunner";
-import { getMessageToolCalls, invokeTextOnlyLLM } from "../utils";
+import { getMessageToolCalls, invokeStructuredOutputLLM } from "../utils";
 import {
   auditCanvasInvariants,
   filterAuditWarningsForDirectEdit,
@@ -215,6 +216,12 @@ export function extractRequestedPageRoutes(text: string): string[] {
   }
   return routes;
 }
+
+const verificationResponseSchema = z.object({
+  passed: z.boolean().optional(),
+  missingItems: z.array(z.string()).optional(),
+  summary: z.string().optional(),
+});
 
 function parseVerificationJson(raw: string): {
   passed?: boolean;
@@ -486,13 +493,41 @@ export function createVerifyNode(llm: SupportedChatModel) {
       }),
     );
 
-    const response = await invokeTextOnlyLLM(llm, [verificationPrompt], config);
-    const rawContent =
-      typeof response.content === "string"
-        ? response.content
-        : JSON.stringify(response.content ?? "");
-
-    const parsed = parseVerificationJson(rawContent);
+    const structuredVerify = await invokeStructuredOutputLLM(
+      llm,
+      verificationResponseSchema,
+      [verificationPrompt],
+      config,
+      { name: "verification_critic_result" },
+    );
+    const structuredVal = structuredVerify.parsed;
+    const rawFallbackParsed = parseVerificationJson(structuredVerify.rawText);
+    const parsed =
+      structuredVal &&
+      !structuredVal.missingItems?.some((item) => NON_GAP_PLACEHOLDER_RE.test(item.trim()))
+        ? {
+            passed: structuredVal.passed,
+            missingItems: structuredVal.missingItems?.filter((s) => s.trim().length > 0),
+            hadOnlyNonePlaceholder: false,
+            summary: structuredVal.summary?.trim(),
+          }
+        : rawFallbackParsed ??
+          (structuredVal
+            ? {
+                passed: structuredVal.passed,
+                missingItems: structuredVal.missingItems?.filter(
+                  (item) => item.trim().length > 0 && !NON_GAP_PLACEHOLDER_RE.test(item.trim()),
+                ),
+                hadOnlyNonePlaceholder: Boolean(
+                  structuredVal.missingItems &&
+                    structuredVal.missingItems.length > 0 &&
+                    structuredVal.missingItems.every((item) =>
+                      NON_GAP_PLACEHOLDER_RE.test(item.trim()),
+                    ),
+                ),
+                summary: structuredVal.summary?.trim(),
+              }
+            : null);
     const missingItems = [...(parsed?.missingItems ?? [])];
 
     for (const warning of [...auditWarnings, ...missingParentErrors]) {

@@ -25,7 +25,9 @@ export {
   createRequirementsNodes,
 } from "./requirements";
 export {
+  compressPriorPhasesContext,
   createMiniWorkflowNodes,
+  MAX_PRIOR_CONTEXT_CHARS,
   rollCompletedRequestIntoPriorContext,
 } from "./miniWorkflow";
 export { createSpecialistSwarmNodes } from "./specialists";

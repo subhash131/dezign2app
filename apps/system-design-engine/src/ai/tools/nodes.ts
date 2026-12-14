@@ -243,6 +243,28 @@ export const patchNodeDataTool = tool(
       }
     }
 
+    if (targetNode.type === "websocket") {
+      const structuralWsKeys = new Set([
+        "emitters",
+        "listeners",
+        "clientEmitters",
+        "clientListeners",
+        "serverConfig",
+        "clientConfig",
+        "engine",
+        "attachMode",
+        "hostServiceNodeId",
+      ]);
+      if (Object.keys(effectivePatch).some((k) => structuralWsKeys.has(k))) {
+        return JSON.stringify({
+          ok: false,
+          error: "use_upsert_websocket",
+          message:
+            "Do NOT use `patch_node_data` to modify `emitters`, `listeners`, `clientEmitters`, `clientListeners`, `serverConfig`, `clientConfig`, `engine`, or `attachMode` on a `websocket` node. Call `upsert_websocket` instead so IDs, `pipelineSteps[]`, `socketIo.scope`, `listenerMode`, and graph edges are properly normalized and wired.",
+        });
+      }
+    }
+
     if (targetNode.type === "webPage") {
       const normalized = normalizeWebPagePatch(
         (targetNode.data || {}) as Record<string, unknown>,

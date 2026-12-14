@@ -113,6 +113,7 @@ import {
 import { hasLiveCanvasState } from "../../prompts";
 import {
   getMessageToolCalls,
+  invokeStructuredOutputLLM,
   invokeTextOnlyLLM,
   invokeWithToolsRecovery,
   sliceCurrentTurnMessages,
@@ -613,17 +614,25 @@ Return ONLY valid JSON:
 }`,
     );
 
-    const response = await invokeTextOnlyLLM(
+    const structured = await invokeStructuredOutputLLM(
       routerLlm,
+      architectStepDecisionSchema,
       [prompt, ...recentMsgs],
       config,
+      { name: "architect_step_decision" },
     );
-    const rawText =
-      typeof response.content === "string"
-        ? response.content
-        : JSON.stringify(response.content ?? "");
-
-    const parsed = parseArchitectDecision(rawText, completedKinds);
+    const parsed: ArchitectStepDecision | null = structured.parsed
+      ? structured.parsed.action === "verify" || !structured.parsed.task
+        ? {
+            action: "verify",
+            rationale: structured.parsed.rationale,
+          }
+        : {
+            action: "dispatch",
+            task: structured.parsed.task,
+            rationale: structured.parsed.rationale,
+          }
+      : parseArchitectDecision(structured.rawText, completedKinds);
     const decision =
       parsed ??
       inferNextArchitectDecision(

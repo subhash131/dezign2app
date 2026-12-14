@@ -1,6 +1,7 @@
 import { RunnableConfig } from "@langchain/core/runnables";
-import { AIMessage, BaseMessage, SystemMessage } from "@langchain/core/messages";
+import { AIMessage, BaseMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { api } from "@workspace/backend/_generated/api";
+import { logger } from "@workspace/logger";
 import { z } from "zod";
 import {
   DEFAULT_PLAN,
@@ -12,10 +13,10 @@ import {
 import { SupportedChatModel } from "../../llmFactory";
 import { formatLiveCanvasBlock, formatReferencedEntitiesBlock } from "../../prompts/canvasContext";
 import { getConvexClient } from "../../utils";
-import { invokeTextOnlyLLM, sanitizeMessages } from "../utils";
+import { invokeStructuredOutputLLM, invokeTextOnlyLLM, sanitizeMessages } from "../utils";
 import { canonicalizeRequirementsPayload } from "./requirements";
 
-const MAX_PRIOR_CONTEXT_CHARS = 1800;
+export const MAX_PRIOR_CONTEXT_CHARS = 1800;
 
 const miniClarifyResponseSchema = z.object({
   needsClarification: z.boolean().optional(),
@@ -58,16 +59,122 @@ function summarizeCompletedPhase(
   return `Request/Phase ${phase}: ${funcPart}${nfrPart}${designPart}`;
 }
 
+function trimPriorContextByBoundary(
+  text: string,
+  maxChars: number,
+  separator: string,
+): string {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length <= maxChars) return trimmed;
+
+  const primaryBlocks = trimmed
+    .split(separator)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  const blocks =
+    primaryBlocks.length > 1
+      ? primaryBlocks
+      : trimmed
+          .split("\n")
+          .map((b) => b.trim())
+          .filter(Boolean);
+
+  const activeSep = primaryBlocks.length > 1 ? separator : "\n";
+
+  if (blocks.length > 1) {
+    const kept: string[] = [];
+    let currentLen = 0;
+    for (let i = blocks.length - 1; i >= 0; i--) {
+      const block = blocks[i]!;
+      const addedLen = kept.length === 0 ? block.length : block.length + activeSep.length;
+      if (currentLen + addedLen > maxChars) break;
+      kept.unshift(block);
+      currentLen += addedLen;
+    }
+    if (kept.length > 0) {
+      return kept.join(activeSep);
+    }
+  }
+
+  // Single oversized block: cut cleanly at the last line or word boundary.
+  const latest = blocks[blocks.length - 1] ?? trimmed;
+  const budget = Math.max(1, maxChars - 3);
+  const slice = latest.slice(0, budget);
+  const lastBreak = Math.max(slice.lastIndexOf("\n"), slice.lastIndexOf(" "));
+  const cleanCut = lastBreak > Math.floor(budget * 0.5) ? slice.slice(0, lastBreak) : slice;
+  return `${cleanCut.trimEnd()}...`;
+}
+
+/**
+ * Compresses accumulated prior-phase summaries using the provided LLM when they
+ * exceed `maxChars`, falling back to whole-block/line boundary trimming if no LLM
+ * is supplied or the call fails (never mid-character slicing).
+ */
+export async function compressPriorPhasesContext(
+  priorText: string,
+  options?: {
+    llm?: SupportedChatModel;
+    config?: RunnableConfig;
+    maxChars?: number;
+    separator?: string;
+  },
+): Promise<string> {
+  const maxChars = options?.maxChars ?? MAX_PRIOR_CONTEXT_CHARS;
+  const separator = options?.separator ?? "\n";
+  const trimmed = priorText.trim();
+  if (!trimmed || trimmed.length <= maxChars) {
+    return trimmed;
+  }
+
+  if (options?.llm) {
+    try {
+      const systemPrompt = new SystemMessage(
+        `You compress completed system-design phase summaries into a compact architectural baseline under ${maxChars} characters.
+Rules:
+- Preserve exact technical identifiers: page routes (e.g. /chat), service/table/transformer/queue/WebSocket node names, API method+paths, WebSocket event names & room IDs, and auth/scale constraints.
+- Condense older phases aggressively into dense summary lines while keeping the most recent phase's details high-fidelity.
+- Do NOT invent details or drop existing component/route names.
+- Output ONLY the compressed baseline text (no markdown code fences or commentary).`,
+      );
+      const userPrompt = new HumanMessage(
+        `Compress these completed phases to under ${maxChars} characters:\n\n${trimmed}`,
+      );
+      const res = await invokeTextOnlyLLM(options.llm, [systemPrompt, userPrompt], options.config);
+      const compressed = extractTextContent(res)
+        .replace(/^```[\w-]*\n?|\n?```$/g, "")
+        .trim();
+      if (compressed.length > 0) {
+        return compressed.length <= maxChars
+          ? compressed
+          : trimPriorContextByBoundary(compressed, maxChars, "\n");
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      logger.warn(
+        `[compressPriorPhasesContext] LLM compression failed; falling back to boundary trim: ${reason}`,
+      );
+    }
+  }
+
+  return trimPriorContextByBoundary(trimmed, maxChars, separator);
+}
+
 /**
  * Rolls a completed request (`requirements` + `implementationPlan`) into a bounded
  * `priorPhasesContext` string and resets the active state slots for the next request.
  */
-export function rollCompletedRequestIntoPriorContext(state: {
-  phase?: number;
-  priorPhasesContext?: string;
-  requirements?: RequirementsState;
-  implementationPlan?: ImplementationPlanState;
-}): Partial<typeof GraphAnnotation.State> {
+export async function rollCompletedRequestIntoPriorContext(
+  state: {
+    phase?: number;
+    priorPhasesContext?: string;
+    requirements?: RequirementsState;
+    implementationPlan?: ImplementationPlanState;
+  },
+  options?: {
+    llm?: SupportedChatModel;
+    config?: RunnableConfig;
+  },
+): Promise<Partial<typeof GraphAnnotation.State>> {
   const currentPhase = state.phase ?? 1;
   const req = state.requirements ?? DEFAULT_REQUIREMENTS;
   const plan = state.implementationPlan ?? DEFAULT_PLAN;
@@ -75,10 +182,12 @@ export function rollCompletedRequestIntoPriorContext(state: {
   const combined = [state.priorPhasesContext?.trim(), summaryLine]
     .filter(Boolean)
     .join("\n");
-  const bounded =
-    combined.length > MAX_PRIOR_CONTEXT_CHARS
-      ? combined.slice(combined.length - MAX_PRIOR_CONTEXT_CHARS)
-      : combined;
+  const bounded = await compressPriorPhasesContext(combined, {
+    llm: options?.llm,
+    config: options?.config,
+    maxChars: MAX_PRIOR_CONTEXT_CHARS,
+    separator: "\n",
+  });
 
   return {
     phase: currentPhase + 1,
@@ -230,13 +339,14 @@ Existing Draft Requirements:
 - Assumptions: ${existingReq.assumptions.join("; ") || "none"}`,
     );
 
-    const response = await invokeTextOnlyLLM(
+    const structured = await invokeStructuredOutputLLM(
       routerLlm,
+      miniClarifyResponseSchema,
       [clarifyPrompt, ...recentMsgs],
       config,
+      { name: "mini_clarify_response" },
     );
-    const raw = extractTextContent(response);
-    const parsed = parseMiniClarifyJson(raw);
+    const parsed = structured.parsed ?? parseMiniClarifyJson(structured.rawText);
 
     const canonicalized = canonicalizeRequirementsPayload({
       functional:

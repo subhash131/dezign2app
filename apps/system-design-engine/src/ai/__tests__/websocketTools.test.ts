@@ -10,6 +10,7 @@ import { enrichEndpointPipelineSteps, enrichWebSocketListenerPipelineSteps } fro
 import { normalizePipelineStepItem } from "../tools/pipeline-steps/inputNormalization";
 import { sliceBackendContext, sliceFrontendContext } from "../tools/action-generators/canvasSlice";
 import { upsertWebSocketTool } from "../tools/websocket";
+import { formatNodeSchemaContextForSpecialist } from "../tools/nodeSchemaContext";
 import {
   webSocketClientConfigSchema,
   webSocketNodeDataSchema,
@@ -351,5 +352,50 @@ describe("WebSocketNode system-design-engine integration", () => {
     expect(res.verificationResult.passed).toBe(false);
     expect(res.verificationResult.missingItems.some((m) => m.includes("upsert_websocket"))).toBe(true);
     expect(res.verificationResult.missingItems.some((m) => m.includes("No canvas mutation succeeded"))).toBe(true);
+  });
+
+  it("supports native listenerMode ('connection', 'open') and normalizes unknown modes + socketIo.scope ('broadcast') in upsert_websocket while keeping full WebSocket sections in nodeSchemaContext", () => {
+    const parsedInput = upsertWebSocketTool.schema.parse({
+      label: "Chat Socket",
+      emitters: [
+        {
+          name: "chat.message",
+          action: "broadcast",
+          socketIo: { scope: "broadcast", rooms: ["roomId"] },
+        },
+      ],
+      listeners: [
+        {
+          name: "chat.send",
+          listenerMode: "connection",
+        },
+        {
+          name: "custom.sub",
+          listenerMode: "subscribe",
+        },
+      ],
+      clientListeners: [
+        {
+          name: "chat.message",
+          listenerMode: "open",
+        },
+      ],
+    });
+
+    expect(parsedInput.listeners?.[0]?.listenerMode).toBe("connection");
+    expect(parsedInput.listeners?.[1]?.listenerMode).toBe("on");
+    expect(parsedInput.clientListeners?.[0]?.listenerMode).toBe("open");
+    expect(parsedInput.emitters?.[0]?.action).toBe("emit");
+    expect(parsedInput.emitters?.[0]?.socketIo?.scope).toBe("io");
+    expect(parsedInput.emitters?.[0]?.deliveryOptions?.broadcast).toBe(true);
+
+    const wsSchemaText = formatNodeSchemaContextForSpecialist("websocket");
+    expect(wsSchemaText).toContain("emitters?:");
+    expect(wsSchemaText).toContain("listeners?:");
+    expect(wsSchemaText).toContain("clientEmitters?:");
+    expect(wsSchemaText).toContain("clientListeners?:");
+    expect(wsSchemaText).toContain("listenerMode?:");
+    expect(wsSchemaText).toContain("socketIo?:");
+    expect(wsSchemaText).toContain("pipelineSteps?:");
   });
 });

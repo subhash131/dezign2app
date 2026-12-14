@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { WEBSOCKET_LISTENER_MODES } from "../constants/realtime";
 import { processingOperationEnum } from "./primitives";
 
 export const parameterSchema = z.object({
@@ -680,49 +681,7 @@ export const socketIoActionEnum = z.enum([
 ]);
 export type SocketIoAction = z.infer<typeof socketIoActionEnum>;
 
-export const webSocketListenerModeEnum = z.enum([
-  // Socket / WebSocket listener methods
-  "on",
-  "once",
-  "off",
-  "removeAllListeners",
-  "onAny",
-  "prependAny",
-  "offAny",
-  // Socket.IO Server (io) & Socket built-in lifecycle events
-  "connection",
-  "disconnecting",
-  "new_namespace",
-  // Socket.IO Client (socket) built-in lifecycle events
-  "connect",
-  "disconnect",
-  "connect_error",
-  // Socket.IO Manager (socket.io) listener methods
-  "ioOn",
-  "ioOnce",
-  "ioOff",
-  "ioRemoveAllListeners",
-  // Socket.IO Manager (socket.io) & ws built-in events
-  "open",
-  "error",
-  "close",
-  "ping",
-  "packet",
-  "reconnect",
-  "reconnect_attempt",
-  "reconnect_error",
-  "reconnect_failed",
-  // Native ws (WebSocketServer & WebSocket) predefined events
-  "listening",
-  "headers",
-  "wsClientError",
-  "wssClose",
-  "wssError",
-  "message",
-  "pong",
-  "upgrade",
-  "unexpected-response",
-]);
+export const webSocketListenerModeEnum = z.enum(WEBSOCKET_LISTENER_MODES);
 export type WebSocketListenerMode = z.infer<typeof webSocketListenerModeEnum>;
 
 export const socketIoMiddlewareSchema = z.object({

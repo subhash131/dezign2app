@@ -13,11 +13,14 @@ import {
   type CanvasContextReference,
 } from "@workspace/types";
 import {
+  compressPriorPhasesContext,
   createGraph,
   FALLBACK_TEXT_NODES,
+  MAX_PRIOR_CONTEXT_CHARS,
   STREAMING_TEXT_NODES,
 } from "../ai/agent";
 import {
+  createChatModel,
   parseLlmRequestConfig,
   resolveLlmConfig,
   type LlmRuntimeOverride,
@@ -362,7 +365,7 @@ canvasAiRouter.post("/", async (req, res) => {
       }),
     ]);
 
-    const priorPhasesContext =
+    const rawPriorPhasesContext =
       effectivePhase > 1
         ? allPhases
           .filter(
@@ -391,8 +394,22 @@ canvasAiRouter.post("/", async (req, res) => {
             return lines.join("\n");
           })
           .join("\n\n")
-          .slice(-1800)
         : "";
+
+    const priorPhasesContext =
+      rawPriorPhasesContext.length > MAX_PRIOR_CONTEXT_CHARS
+        ? await compressPriorPhasesContext(rawPriorPhasesContext, {
+            llm: createChatModel({
+              role: "router",
+              temperature: 0,
+              maxTokens: 768,
+              thinkingEnabled: false,
+              llmOverride,
+            }),
+            maxChars: MAX_PRIOR_CONTEXT_CHARS,
+            separator: "\n\n",
+          })
+        : rawPriorPhasesContext;
 
     // Fetch targeted canvas elements when user referenced specific entities, otherwise full project canvas
     const useTargetedFetch =

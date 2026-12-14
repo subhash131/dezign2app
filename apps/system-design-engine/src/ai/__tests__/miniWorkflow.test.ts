@@ -4,7 +4,13 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { SupportedChatModel } from "../llmFactory";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, type GraphAnnotation } from "../state";
-import { createAgentNodes, createRequirementsAndPlanNodes } from "../agent/nodes";
+import {
+  compressPriorPhasesContext,
+  createAgentNodes,
+  createRequirementsAndPlanNodes,
+  MAX_PRIOR_CONTEXT_CHARS,
+  rollCompletedRequestIntoPriorContext,
+} from "../agent/nodes";
 import {
   MAX_ARCHITECT_DISPATCHES,
   SPECIALIST_CONFIGS,
@@ -13,6 +19,7 @@ import {
   formatNodeSchemaContextForSpecialist,
   validateNodePatchAgainstSchema,
 } from "../tools";
+import { invokeStructuredOutputLLM } from "../agent/utils";
 import { formatCanvasState } from "../utils";
 import {
   afterTools,
@@ -506,5 +513,126 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
     expect(formatted).toContain("[Messaging:sqs]");
     expect(formatted).toContain("fifo=true");
     expect(formatted).toContain("failureHandling=dlq");
+  });
+
+  it("uses native withStructuredOutput on capable models and falls back gracefully if provider rejects jsonSchema", async () => {
+    let usedNative = false;
+    const schema = z.object({ action: z.enum(["dispatch", "verify"]), note: z.string() });
+    const nativeLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => new AIMessage("should not bypass withStructuredOutput"),
+      withStructuredOutput: () => ({
+        invoke: async () => {
+          usedNative = true;
+          return {
+            raw: new AIMessage('{"action":"verify","note":"ok"}'),
+            parsed: { action: "verify", note: "ok" },
+          };
+        },
+      }),
+    });
+    const res = await invokeStructuredOutputLLM(nativeLlm, schema, [], {}, { name: "test_schema" });
+    expect(usedNative).toBe(true);
+    expect(res.parsed).toEqual({ action: "verify", note: "ok" });
+
+    let calledFallbackMethod = "";
+    const fallbackLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => new AIMessage('{"action":"dispatch","note":"recovered"}'),
+      withStructuredOutput: (_s: unknown, cfg: { method?: string }) => ({
+        invoke: async () => {
+          calledFallbackMethod = cfg?.method || "";
+          if (cfg?.method === "jsonSchema") {
+            throw new Error("json_schema response_format not supported by provider");
+          }
+          return {
+            raw: new AIMessage('{"action":"dispatch","note":"tool"}'),
+            parsed: { action: "dispatch", note: "tool" },
+          };
+        },
+      }),
+    });
+    const fallbackRes = await invokeStructuredOutputLLM(
+      fallbackLlm,
+      schema,
+      [],
+      {},
+      { name: "test_schema" },
+    );
+    expect(calledFallbackMethod).toBe("functionCalling");
+    expect(fallbackRes.parsed).toEqual({ action: "dispatch", note: "tool" });
+  });
+
+  it("compresses oversized priorPhasesContext via LLM without mid-string slicing and falls back on line boundaries", async () => {
+    // 1. Fast path: below threshold does not call LLM
+    let llmCalls = 0;
+    const countingLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => {
+        llmCalls += 1;
+        return new AIMessage("Compressed baseline");
+      },
+    });
+    const shortPrior = "Request/Phase 1: Build /chat page with WebSocket chat.send";
+    expect(
+      await compressPriorPhasesContext(shortPrior, { llm: countingLlm }),
+    ).toBe(shortPrior);
+    expect(llmCalls).toBe(0);
+
+    // 2. Over threshold: invokes LLM compression and strips code fences
+    const longPhases = [
+      `Request/Phase 1: ${"Auth login and JWT session middleware. ".repeat(25)}`,
+      `Request/Phase 2: ${"Orders API POST /orders and Postgres orders table. ".repeat(25)}`,
+      `Request/Phase 3: WebSocket /ws chat.send -> roomId broadcast`,
+    ].join("\n");
+    expect(longPhases.length).toBeGreaterThan(MAX_PRIOR_CONTEXT_CHARS);
+
+    const compressed = await compressPriorPhasesContext(longPhases, {
+      llm: z.custom<SupportedChatModel>().parse({
+        invoke: async () => {
+          llmCalls += 1;
+          return new AIMessage(
+            "```\nBaseline: Auth JWT middleware; POST /orders -> orders table; WebSocket /ws chat.send (roomId).\n```",
+          );
+        },
+      }),
+    });
+    expect(llmCalls).toBe(1);
+    expect(compressed).toBe(
+      "Baseline: Auth JWT middleware; POST /orders -> orders table; WebSocket /ws chat.send (roomId).",
+    );
+
+    // 3. Fallback when LLM throws: drops oldest whole lines cleanly without mid-word cuts
+    const failingLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => {
+        throw new Error("rate limit");
+      },
+    });
+    const fallback = await compressPriorPhasesContext(longPhases, {
+      llm: failingLlm,
+    });
+    expect(fallback.length).toBeLessThanOrEqual(MAX_PRIOR_CONTEXT_CHARS);
+    expect(fallback).toContain("Request/Phase 3: WebSocket /ws chat.send -> roomId broadcast");
+    expect(fallback.startsWith("Request/Phase ")).toBe(true);
+
+    // 4. rollCompletedRequestIntoPriorContext compresses via LLM when combined exceeds threshold
+    const rolled = await rollCompletedRequestIntoPriorContext(
+      {
+        phase: 3,
+        priorPhasesContext: longPhases,
+        requirements: {
+          functional: ["Add /billing checkout endpoint"],
+          nonFunctional: ["Idempotent Stripe webhook"],
+          assumptions: [],
+          status: "confirmed",
+        },
+        implementationPlan: {
+          content: "POST /billing/checkout -> StripeService",
+          status: "edges_built",
+        },
+      },
+      { llm: countingLlm },
+    );
+    expect(rolled.phase).toBe(4);
+    expect(rolled.priorPhasesContext).toBe("Compressed baseline");
+    expect(rolled.requirements?.status).toBe("pending");
+    expect(rolled.implementationPlan?.status).toBe("none");
   });
 });

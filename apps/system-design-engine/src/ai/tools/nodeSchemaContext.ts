@@ -125,6 +125,26 @@ const VISUAL_BOILERPLATE_KEYS = new Set([
   "systemBadge",
 ]);
 
+const INHERITED_SERVICE_DB_ONLY_KEYS = new Set([
+  "dbEngine",
+  "dbEngineVersion",
+  "techStack",
+  "techVersion",
+  "pageSourceCode",
+  "targetServiceId",
+]);
+
+const SERVICE_OR_DB_NODE_TYPES = new Set<string>([
+  BACKEND_NODE_SERVICE,
+  BACKEND_NODE_WORKER,
+  BACKEND_NODE_SERVERLESS,
+  BACKEND_NODE_API_GATEWAY,
+  BACKEND_NODE_DATABASE,
+  BACKEND_NODE_ENTITY,
+  BACKEND_NODE_REDIS_INSTANCE,
+  BACKEND_NODE_REDIS_SCHEMA,
+]);
+
 const COMMON_FALLBACK_PATCH_KEYS = new Set([
   "label",
   "description",
@@ -199,6 +219,9 @@ function formatZodType(
   depth = 0,
   maxDepth = 3,
   seen = new Set<object>(),
+  stripInheritedBaseKeys = false,
+  sharedFieldAliases = new WeakMap<object, string>(),
+  currentFieldPath = "",
 ): string {
   const { inner } = unwrapZodSchema(schema);
   const def = inner?._def as AnyZodDef | undefined;
@@ -222,6 +245,9 @@ function formatZodType(
       return JSON.stringify(def?.value);
     case "ZodEnum": {
       const vals = Array.isArray(def?.values) ? def.values : [];
+      if (vals.length > 10) {
+        return `${vals.slice(0, 8).map((v) => JSON.stringify(v)).join(" | ")} | ... (${vals.length} values)`;
+      }
       return vals.map((v) => JSON.stringify(v)).join(" | ") || "string";
     }
     case "ZodNativeEnum": {
@@ -237,13 +263,28 @@ function formatZodType(
       const nextSeen = new Set(seen);
       nextSeen.add(inner);
       const elemType = def?.type
-        ? formatZodType(def.type, depth + 1, maxDepth, nextSeen)
+        ? formatZodType(
+            def.type,
+            depth + 1,
+            maxDepth,
+            nextSeen,
+            stripInheritedBaseKeys,
+            sharedFieldAliases,
+            currentFieldPath,
+          )
         : "unknown";
       return `${elemType}[]`;
     }
     case "ZodRecord": {
       const valType = def?.valueType
-        ? formatZodType(def.valueType, depth + 1, maxDepth, seen)
+        ? formatZodType(
+            def.valueType,
+            depth + 1,
+            maxDepth,
+            seen,
+            stripInheritedBaseKeys,
+            sharedFieldAliases,
+          )
         : "unknown";
       return `Record<string, ${valType}>`;
     }
@@ -260,34 +301,85 @@ function formatZodType(
       nextSeen.add(inner);
       return opts
         .slice(0, 6)
-        .map((o) => formatZodType(o, depth, maxDepth, nextSeen))
+        .map((o) =>
+          formatZodType(
+            o,
+            depth,
+            maxDepth,
+            nextSeen,
+            stripInheritedBaseKeys,
+            sharedFieldAliases,
+          ),
+        )
         .join(" | ");
     }
     case "ZodTuple": {
       const items = Array.isArray(def?.items) ? def.items : [];
-      return `[${items.map((i) => formatZodType(i, depth + 1, maxDepth, seen)).join(", ")}]`;
+      return `[${items
+        .map((i) =>
+          formatZodType(
+            i,
+            depth + 1,
+            maxDepth,
+            seen,
+            stripInheritedBaseKeys,
+            sharedFieldAliases,
+          ),
+        )
+        .join(", ")}]`;
     }
     case "ZodLazy": {
-      if (depth >= maxDepth) return "recursiveObject";
       const target = typeof def?.getter === "function" ? def.getter() : undefined;
       if (!target) return "object";
+      const lazyShape = getZodObjectShape(target);
+      if (lazyShape && "pipelineSteps" in lazyShape === false && "type" in lazyShape && "functionRef" in lazyShape) {
+        const stepTypeFormatted = formatZodType(
+          lazyShape.type,
+          depth + 1,
+          maxDepth,
+          seen,
+          stripInheritedBaseKeys,
+          sharedFieldAliases,
+        );
+        return `{ id: string; name: string; type: ${stepTypeFormatted}; outputVariable?: string; inputBindings?: { source: object; paramName?: string }[]; functionRef?: { name: string; importPath?: string; inputSchema?: { id?: string; name: string; type: string }[] }; websocketNodeId?: string; websocketResourceId?: string }`;
+      }
+      if (depth >= maxDepth) return "recursiveObject";
       const nextSeen = new Set(seen);
       nextSeen.add(inner);
-      return formatZodType(target, depth + 1, maxDepth, nextSeen);
+      return formatZodType(
+        target,
+        depth + 1,
+        maxDepth,
+        nextSeen,
+        stripInheritedBaseKeys,
+        sharedFieldAliases,
+      );
     }
     case "ZodObject": {
       const shape = getZodObjectShape(inner);
       if (!shape) return "object";
-      const entries = Object.entries(shape).filter(
-        ([k]) => depth > 0 || !VISUAL_BOILERPLATE_KEYS.has(k),
-      );
+      const entries = Object.entries(shape).filter(([k]) => {
+        if (depth > 0) return true;
+        if (VISUAL_BOILERPLATE_KEYS.has(k)) return false;
+        if (stripInheritedBaseKeys && INHERITED_SERVICE_DB_ONLY_KEYS.has(k)) return false;
+        return true;
+      });
+      if (depth >= 1 && entries.length >= 6) {
+        const existingAlias = sharedFieldAliases.get(inner);
+        if (existingAlias) {
+          return `SameShapeAs<${existingAlias}>`;
+        }
+        if (currentFieldPath) {
+          sharedFieldAliases.set(inner, currentFieldPath);
+        }
+      }
       if (depth >= maxDepth) {
         const keysPreview = entries.slice(0, 8).map(([k]) => k).join(", ");
         return `{ ${keysPreview}${entries.length > 8 ? ", ..." : ""} }`;
       }
       const nextSeen = new Set(seen);
       nextSeen.add(inner);
-      const maxFields = depth === 0 ? 28 : 12;
+      const maxFields = depth === 0 ? 36 : depth <= 2 ? 16 : 8;
       const parts = entries.slice(0, maxFields).map(([key, fieldSchema]) => {
         const { optional } = unwrapZodSchema(fieldSchema);
         const formatted = formatZodType(
@@ -295,6 +387,9 @@ function formatZodType(
           depth + 1,
           maxDepth,
           nextSeen,
+          stripInheritedBaseKeys,
+          sharedFieldAliases,
+          key,
         );
         return `${key}${optional ? "?" : ""}: ${formatted}`;
       });
@@ -310,11 +405,17 @@ function formatZodType(
 
 export function formatSingleNodeSchemaContract(
   nodeType: string,
-  maxChars = 1100,
+  maxChars = 4800,
 ): string | null {
   const schema = NODE_SCHEMA_MAP[nodeType];
   if (!schema) return null;
-  const formatted = formatZodType(schema, 0, 3);
+  const formatted = formatZodType(
+    schema,
+    0,
+    4,
+    new Set<object>(),
+    !SERVICE_OR_DB_NODE_TYPES.has(nodeType),
+  );
   const clipped =
     formatted.length > maxChars
       ? `${formatted.slice(0, maxChars - 3)}...`

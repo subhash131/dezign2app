@@ -60,6 +60,31 @@ const socketIoActionEnum = z.enum(SOCKET_IO_ACTIONS);
 
 const listenerModeEnum = z.enum(WEBSOCKET_LISTENER_MODES);
 
+const socketIoInputSchema = z
+  .object({
+    scope: z.enum(SOCKET_IO_SCOPES).optional(),
+    action: socketIoActionEnum.optional(),
+    namespace: z.string().optional(),
+    rooms: z.array(z.string()).optional(),
+    roomsSource: z.string().optional(),
+    exceptRooms: z.array(z.string()).optional(),
+    localOnly: z.boolean().optional(),
+    volatile: z.boolean().optional(),
+    compress: z.boolean().optional(),
+    timeoutMs: z.union([z.number(), z.string()]).optional(),
+  })
+  .passthrough();
+
+const deliveryOptionsInputSchema = z
+  .object({
+    broadcast: z.boolean().optional(),
+    volatile: z.boolean().optional(),
+    compress: z.boolean().optional(),
+    timeoutMs: z.union([z.number(), z.string()]).optional(),
+    local: z.boolean().optional(),
+  })
+  .passthrough();
+
 const emitterInputSchema = z
   .object({
     id: z.string().optional(),
@@ -67,14 +92,14 @@ const emitterInputSchema = z
     eventName: z.string().optional(),
     eventNames: z.array(z.string()).optional(),
     action: socketIoActionEnum.optional(),
-    scope: z.enum(["io", "socket", "client"]).optional(),
+    scope: z.enum(SOCKET_IO_SCOPES).optional(),
     namespace: z.string().optional(),
     rooms: z.array(z.string()).optional(),
     defaultRooms: z.array(z.string()).optional(),
     exceptRooms: z.array(z.string()).optional(),
     description: z.string().optional(),
-    deliveryOptions: z.record(z.unknown()).optional(),
-    socketIo: z.record(z.unknown()).optional(),
+    deliveryOptions: deliveryOptionsInputSchema.optional(),
+    socketIo: socketIoInputSchema.optional(),
     targetMappings: z.array(z.record(z.unknown())).optional(),
     payloadFields: z.array(payloadFieldSchema).optional(),
     payloadSchema: schemaModelInput.optional(),
@@ -302,16 +327,55 @@ async function wireListenerPipelineStepEdges(params: {
 
 const VALID_SOCKET_IO_ACTIONS = new Set<string>(SOCKET_IO_ACTIONS);
 const SCOPE_AS_ACTION_ALIASES = new Set<string>(SOCKET_IO_SCOPES);
+const VALID_LISTENER_MODES = new Set<string>(WEBSOCKET_LISTENER_MODES);
+
+function normalizeListenerModeValue(rawMode: unknown): string | undefined {
+  if (typeof rawMode !== "string") return undefined;
+  const trimmed = rawMode.trim();
+  if (!trimmed) return undefined;
+  if (VALID_LISTENER_MODES.has(trimmed)) return trimmed;
+  const lower = trimmed.toLowerCase();
+  const matched = listenerModeEnum.options.find((m) => m.toLowerCase() === lower);
+  if (matched) return matched;
+  // Common LLM hallucinations for Socket.IO connection / lifecycle events belong in `name`, with `listenerMode: "on"`.
+  return "on";
+}
+
+function normalizeSocketIoScopeValue(
+  rawScope: unknown,
+  isClient: boolean,
+): {
+  scope?: "io" | "socket" | "client";
+  impliedBroadcast?: boolean;
+} {
+  if (typeof rawScope !== "string") return {};
+  const trimmed = rawScope.trim().toLowerCase();
+  if (!trimmed) return {};
+  if (trimmed === "io" || trimmed === "socket" || trimmed === "client") {
+    return { scope: trimmed };
+  }
+  if (trimmed === "broadcast") {
+    return {
+      scope: isClient ? "client" : "io",
+      impliedBroadcast: true,
+    };
+  }
+  return { scope: isClient ? "client" : "io" };
+}
 
 function normalizeSocketIoAction(rawAction: unknown): {
   action?: string;
   inferredScope?: "io" | "socket" | "client";
+  impliedBroadcast?: boolean;
 } {
   if (typeof rawAction !== "string") return {};
   const trimmed = rawAction.trim();
   if (!trimmed) return {};
   if (VALID_SOCKET_IO_ACTIONS.has(trimmed)) return { action: trimmed };
   const lower = trimmed.toLowerCase();
+  if (lower === "broadcast") {
+    return { action: "emit", impliedBroadcast: true };
+  }
   if (SCOPE_AS_ACTION_ALIASES.has(lower)) {
     return {
       action: "emit",
@@ -322,27 +386,47 @@ function normalizeSocketIoAction(rawAction: unknown): {
   return { action: matched || "emit" };
 }
 
-function normalizeEmitterListInput(rawList: unknown): unknown {
+function normalizeEmitterListInput(rawList: unknown, isClient: boolean): unknown {
   if (!Array.isArray(rawList)) return rawList;
   return rawList.map((item) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return item;
     const next: Record<string, unknown> = { ...(item as Record<string, unknown>) };
-    const { action, inferredScope } = normalizeSocketIoAction(next.action);
+    const { action, inferredScope, impliedBroadcast: actionBroadcast } = normalizeSocketIoAction(next.action);
     if (action) next.action = action;
-    if (inferredScope) {
+    const topScope = normalizeSocketIoScopeValue(next.scope, isClient);
+    if (topScope.scope) next.scope = topScope.scope;
+    const effectiveScope = topScope.scope || inferredScope;
+    if (effectiveScope) {
       const existingSio =
         next.socketIo && typeof next.socketIo === "object" && !Array.isArray(next.socketIo)
           ? (next.socketIo as Record<string, unknown>)
           : {};
-      next.socketIo = { scope: inferredScope, ...existingSio };
+      next.socketIo = { scope: effectiveScope, ...existingSio };
     }
+    let setBroadcast = Boolean(actionBroadcast || topScope.impliedBroadcast);
     if (next.socketIo && typeof next.socketIo === "object" && !Array.isArray(next.socketIo)) {
       const sio = { ...(next.socketIo as Record<string, unknown>) };
       if (sio.action !== undefined) {
         const sioAction = normalizeSocketIoAction(sio.action);
         if (sioAction.action) sio.action = sioAction.action;
+        if (sioAction.impliedBroadcast) setBroadcast = true;
+      }
+      const sioScope = normalizeSocketIoScopeValue(sio.scope, isClient);
+      if (sioScope.scope) {
+        sio.scope = sioScope.scope;
+      }
+      if (sioScope.impliedBroadcast) {
+        setBroadcast = true;
       }
       next.socketIo = sio;
+    }
+    if (setBroadcast) {
+      if (!next.action) next.action = "emit";
+      const prevDelivery =
+        next.deliveryOptions && typeof next.deliveryOptions === "object" && !Array.isArray(next.deliveryOptions)
+          ? (next.deliveryOptions as Record<string, unknown>)
+          : {};
+      next.deliveryOptions = { broadcast: true, ...prevDelivery };
     }
     return next;
   });
@@ -353,6 +437,9 @@ function normalizeListenerListInput(rawList: unknown): unknown {
   return rawList.map((item) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return item;
     const next: Record<string, unknown> = { ...(item as Record<string, unknown>) };
+    if (next.listenerMode !== undefined) {
+      next.listenerMode = normalizeListenerModeValue(next.listenerMode);
+    }
     if (Array.isArray(next.pipelineSteps)) {
       next.pipelineSteps = next.pipelineSteps.map(normalizePipelineStepItem);
     }
@@ -372,10 +459,10 @@ function normalizeUpsertWebSocketInput(raw: unknown): unknown {
     next.clientConfig = cli;
   }
   if (Array.isArray(next.emitters)) {
-    next.emitters = normalizeEmitterListInput(next.emitters);
+    next.emitters = normalizeEmitterListInput(next.emitters, false);
   }
   if (Array.isArray(next.clientEmitters)) {
-    next.clientEmitters = normalizeEmitterListInput(next.clientEmitters);
+    next.clientEmitters = normalizeEmitterListInput(next.clientEmitters, true);
   }
   if (Array.isArray(next.listeners)) {
     next.listeners = normalizeListenerListInput(next.listeners);
@@ -389,6 +476,9 @@ function normalizeUpsertWebSocketInput(raw: unknown): unknown {
 function normalizeUpsertServiceWebSocketListenerInput(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const next: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  if (next.listenerMode !== undefined) {
+    next.listenerMode = normalizeListenerModeValue(next.listenerMode);
+  }
   if (Array.isArray(next.pipelineSteps)) {
     next.pipelineSteps = next.pipelineSteps.map(normalizePipelineStepItem);
   }
