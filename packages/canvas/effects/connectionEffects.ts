@@ -1,4 +1,8 @@
-import { isValidConnection } from "../validators";
+import {
+  isValidConnection,
+  validateDatabaseEngine,
+  validateWebAppPageConnection,
+} from "../validators";
 import {
   generateCanvasId,
   getWebSocketEmitterFunctionName,
@@ -281,6 +285,52 @@ export function resolveConnectionSideEffects({
       createdNodes: [],
       createdEdges: [],
     };
+  }
+
+  const dbEngineValidation = validateDatabaseEngine(sourceNode, targetNode);
+  if (!dbEngineValidation.valid) {
+    return {
+      valid: false,
+      reason: dbEngineValidation.message,
+      edgeType: "connection",
+      sourceHandle: effSourceHandle,
+      targetHandle: effTargetHandle,
+      nodePatches: [],
+      endpointPatches: [],
+      eventPatches: [],
+      createdNodes: [],
+      createdEdges: [],
+    };
+  }
+
+  if (
+    (sType === "webApp" && tType === "webPage") ||
+    (sType === "webPage" && tType === "webApp")
+  ) {
+    const webAppNode = sType === "webApp" ? sourceNode : targetNode;
+    const pageNode = sType === "webPage" ? sourceNode : targetNode;
+    const zoneHandle = sType === "webApp" ? effSourceHandle : effTargetHandle;
+    const pageValidation = validateWebAppPageConnection({
+      webAppNode,
+      pageNode,
+      zoneHandle,
+      nodes,
+      edges,
+    });
+    if (!pageValidation.valid) {
+      return {
+        valid: false,
+        reason: pageValidation.message,
+        edgeType: "connection",
+        sourceHandle: effSourceHandle,
+        targetHandle: effTargetHandle,
+        nodePatches: [],
+        endpointPatches: [],
+        eventPatches: [],
+        createdNodes: [],
+        createdEdges: [],
+      };
+    }
   }
 
   const nodePatches: DerivedNodePatch[] = [];

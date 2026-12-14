@@ -5,6 +5,7 @@ import {
   generateCanvasId,
   nodeDependencyItemInputSchema,
   transformerPackageImportInputSchema,
+  validateUniqueTransformerName,
   type NodeDependencyItem,
   type TransformerPackageImport,
 } from "@workspace/canvas";
@@ -120,6 +121,20 @@ export const upsertTransformerTool = tool(
       : undefined;
     const nodeId = existing?.id || generateCanvasId("transformer");
 
+    const nameCheck = validateUniqueTransformerName({
+      nodes,
+      rawName: input.functionName,
+      excludeNodeId: nodeId,
+    });
+    if (!nameCheck.valid) {
+      return JSON.stringify({
+        ok: false,
+        error: "duplicate_transformer_name",
+        conflictingNodeId: nameCheck.conflictingNodeId,
+        message: `${nameCheck.message} Pass nodeId="${nameCheck.conflictingNodeId}" to update that existing transformer instead.`,
+      });
+    }
+
     const existingDeps = Array.isArray(existing?.data?.customDependencies)
       ? existing.data.customDependencies
       : [];
@@ -161,8 +176,8 @@ export const upsertTransformerTool = tool(
       : undefined;
 
     const built = buildTransformerData({
-      label: input.label,
-      functionName: input.functionName,
+      label: input.label ? nameCheck.formattedName : undefined,
+      functionName: nameCheck.formattedName,
       description: input.description,
       scope: input.scope || "global",
       targetServiceId: input.targetServiceId,

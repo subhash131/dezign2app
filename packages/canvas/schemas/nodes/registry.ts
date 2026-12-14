@@ -12,11 +12,13 @@ import { storageDataSchema } from "./storage";
 import {
   externalDataSchema,
   webPageDataSchema,
+  webAppDataSchema,
   pageRefDataSchema,
   serviceDataSchema,
   workerDataSchema,
   serverlessDataSchema,
 } from "./services";
+import { typesNodeDataSchema } from "./typesNode/index";
 import { webSocketNodeDataSchema } from "./websocket";
 import {
   identityProviderDataSchema,
@@ -61,8 +63,10 @@ export const nodeDataSchemas: Record<string, z.ZodSchema> = {
   database: databaseDataSchema,
   service: serviceDataSchema,
   db_ref: dbRefDataSchema,
+  webApp: webAppDataSchema,
   webPage: webPageDataSchema,
   page_ref: pageRefDataSchema,
+  types: typesNodeDataSchema,
   external: externalDataSchema,
   group: simpleDataSchema,
   storage: storageDataSchema,

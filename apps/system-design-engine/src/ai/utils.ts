@@ -15,6 +15,7 @@ import {
   getStepValidationIssues,
   getWebPageActionInHandle,
   getWebPageActionOutHandle,
+  isBackendNode,
   toPascalCase,
   toVarName,
   WEBSOCKET_HANDLE_PREFIXES,
@@ -38,6 +39,7 @@ import {
   type RawTestCaseRecord,
   type TransformerTestCase,
 } from "@workspace/canvas";
+import { edgeDataSchema, nodeDataSchemas } from "@workspace/canvas/schemas";
 import { buildGraph } from "../graph/engine/builder";
 import { resolveHandleLabel } from "../graph/engine/formatters";
 import type { TargetedCanvasElementsInput } from "@workspace/types";
@@ -411,6 +413,22 @@ export async function convexUpsertNode(
   data: Record<string, unknown>,
   fractionalIndex?: string,
 ) {
+  if (!isBackendNode(type)) {
+    throw new Error(`Invalid backend node type "${type}" for node "${nodeId}".`);
+  }
+  const schema = nodeDataSchemas[type];
+  if (schema) {
+    const parsed = schema.safeParse(data);
+    if (!parsed.success) {
+      const details = parsed.error.issues
+        .slice(0, 4)
+        .map((iss) => `${iss.path.join(".") || "data"}: ${iss.message}`)
+        .join("; ");
+      throw new Error(
+        `Invalid ${type} node data for "${nodeId}": ${details}`,
+      );
+    }
+  }
   const body = {
     projectId: projectId as Id<"projects">,
     nodeId,
@@ -556,6 +574,18 @@ export async function convexUpsertEdge(
     edge.label && (!edge.data || edge.data.label === undefined)
       ? { ...(edge.data || {}), label: edge.label }
       : edge.data;
+  if (mergedData !== undefined) {
+    const parsedEdgeData = edgeDataSchema.safeParse(mergedData);
+    if (!parsedEdgeData.success) {
+      const details = parsedEdgeData.error.issues
+        .slice(0, 4)
+        .map((iss) => `${iss.path.join(".") || "data"}: ${iss.message}`)
+        .join("; ");
+      throw new Error(
+        `Invalid edge data for "${edge.edgeId}" (${edge.source} -> ${edge.target}): ${details}`,
+      );
+    }
+  }
   const body = {
     projectId: projectId as Id<"projects">,
     edgeId: edge.edgeId,

@@ -226,11 +226,28 @@ export function buildLangGraphData(input: BuildLangGraphDataInput) {
   const resolvedTools = (input.toolDefinitions || []).map((t) => ({
     ...t,
     id: (t.id as string | undefined) || generateCanvasId("lgtool"),
+    description: typeof t.description === "string" ? t.description : "",
+    source:
+      typeof t.source === "string" &&
+      ["inline", "mcp_server", "canvas_edge", "api_endpoint"].includes(t.source)
+        ? t.source
+        : "inline",
   }));
-  const resolvedMiddleware = (input.middlewareDefinitions || []).map((m) => ({
-    ...m,
-    id: (m.id as string | undefined) || generateCanvasId("lgmw"),
-  }));
+  const resolvedMiddleware = (input.middlewareDefinitions || []).map((m) => {
+    const rawType = typeof m.type === "string" ? m.type : "";
+    const rawName = typeof m.name === "string" ? m.name.toLowerCase() : "";
+    const normalizedType =
+      rawType === "guardrail"
+        ? rawName.includes("pii")
+          ? "pii_detection"
+          : "custom"
+        : rawType || "custom";
+    return {
+      ...m,
+      id: (m.id as string | undefined) || generateCanvasId("lgmw"),
+      type: normalizedType,
+    };
+  });
   const resolvedMemory = (input.memoryDefinitions || []).map((m) => ({
     ...m,
     id: (m.id as string | undefined) || generateCanvasId("lgmem"),

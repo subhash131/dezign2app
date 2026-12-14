@@ -5234,4 +5234,171 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(updated.installedPackages).toEqual(["date-fns@^3.6.0", "slugify@^1.6.6"]);
     expect(updated.unimportedInstalledPackages).toEqual(["date-fns"]);
   });
+
+  it("enforces shared LangGraph topology, DB engine, WebApp route/layout uniqueness, transformer uniqueness, and WebPage rename cascades", async () => {
+    // 1. LangGraph topology validation on upsert_langgraph_studio_graph
+    const lgCreate = parseToolResult(
+      await upsertLangGraphAgentTool.invoke(
+        { label: "Support Agent", checkpointer: "memory" },
+        RUN_CONFIG,
+      ),
+    );
+    expect(lgCreate.ok).toBe(true);
+    const lgId = String(lgCreate.nodeId);
+
+    const badLgTopology = parseToolResult(
+      await upsertLangGraphStudioGraphTool.invoke(
+        {
+          nodeId: lgId,
+          graphSteps: [{ id: "step-a", name: "Analyze", type: "llm_call" }],
+          graphEdges: [
+            {
+              source: "START",
+              targets: [{ id: "step-a", kind: "step" }],
+              isDefault: true,
+              condition: { field: "intent", operator: "eq", value: "help" },
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(badLgTopology.ok).toBe(false);
+    expect(badLgTopology.error).toBe("invalid_langgraph_schema");
+    expect(String(badLgTopology.message)).toContain("isDefault");
+
+    // 2. DB engine compatibility check via connect_graph_nodes
+    mockStore.nodes.set("redis-inst-1", {
+      nodeId: "redis-inst-1",
+      type: "redis_instance",
+      position: { x: 0, y: 0 },
+      data: { label: "Redis", dbEngine: "redis" },
+    });
+    mockStore.nodes.set("sql-ent-1", {
+      nodeId: "sql-ent-1",
+      type: "entity",
+      position: { x: 250, y: 0 },
+      data: { label: "users", tableName: "users", dbType: "relational", columns: [] },
+    });
+    const dbMismatch = parseToolResult(
+      await connectGraphNodesTool.invoke(
+        {
+          sourceNodeId: "redis-inst-1",
+          targetNodeId: "sql-ent-1",
+          sourceHandle: "database-source",
+          targetHandle: "database-entity-target",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dbMismatch.ok).toBe(false);
+    expect(String(dbMismatch.message)).toContain("Redis");
+
+    // 3. WebApp layout & route uniqueness enforced even when connecting pre-existing WebPages
+    const appRes = parseToolResult(
+      await upsertWebAppTool.invoke({ label: "Shop App" }, RUN_CONFIG),
+    );
+    const appId = String(appRes.nodeId);
+    const authRes = parseToolResult(
+      await upsertAuthNodeTool.invoke(
+        {
+          label: "Auth",
+          webAppNodeId: appId,
+          redirects: { signInPageUrl: "/login" },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(authRes.ok).toBe(true);
+    const authId = String(authRes.nodeId);
+
+    const loginPage = parseToolResult(
+      await upsertWebPageTool.invoke(
+        { webAppNodeId: appId, label: "/login", route: "/login", zoneId: "public", accessType: "public" },
+        RUN_CONFIG,
+      ),
+    );
+    expect(loginPage.ok).toBe(true);
+    const loginPageId = String(loginPage.nodeId);
+
+    // Pre-existing unattached duplicate /login page rejected by connect_web_page_to_zone
+    mockStore.nodes.set("page-dup-login", {
+      nodeId: "page-dup-login",
+      type: "webPage",
+      position: { x: 400, y: 200 },
+      data: { label: "/login", route: "/login", zoneId: "public" },
+    });
+    const dupZoneConnect = parseToolResult(
+      await connectWebPageToZoneTool.invoke(
+        { webAppNodeId: appId, webPageNodeId: "page-dup-login", zone: "public-in" },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dupZoneConnect.ok).toBe(false);
+    expect(String(dupZoneConnect.message)).toContain("unique");
+
+    // 4. WebPage rename cascades to Auth redirects via patch_node_data
+    const renamePatch = parseToolResult(
+      await patchNodeDataTool.invoke(
+        { nodeId: loginPageId, dataPatch: { route: "/auth/login", label: "/auth/login" } },
+        RUN_CONFIG,
+      ),
+    );
+    expect(renamePatch.ok).toBe(true);
+    const updatedAuth = mockStore.nodes.get(authId)?.data as
+      | { redirects?: Record<string, unknown> }
+      | undefined;
+    expect(updatedAuth?.redirects?.signInPageUrl).toBe("/auth/login");
+    expect(updatedAuth?.redirects?.signInPageNodeId).toBe(loginPageId);
+
+    // 5. Transformer camelCase & uniqueness guard across upsert_transformer and patch_node_data
+    const tx1 = parseToolResult(
+      await upsertTransformerTool.invoke(
+        {
+          functionName: "Compute Discount",
+          scope: "global",
+          logicMode: "code",
+          code: "return { total: 0 };",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(tx1.ok).toBe(true);
+    expect(tx1.functionName).toBe("computeDiscount");
+
+    const txDup = parseToolResult(
+      await upsertTransformerTool.invoke(
+        {
+          functionName: "compute_discount",
+          scope: "global",
+          logicMode: "code",
+          code: "return { total: 1 };",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(txDup.ok).toBe(false);
+    expect(txDup.error).toBe("duplicate_transformer_name");
+
+    const tx2 = parseToolResult(
+      await upsertTransformerTool.invoke(
+        {
+          functionName: "applyTax",
+          scope: "global",
+          logicMode: "code",
+          code: "return { tax: 0 };",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(tx2.ok).toBe(true);
+    const patchTxDup = parseToolResult(
+      await patchNodeDataTool.invoke(
+        { nodeId: String(tx2.nodeId), dataPatch: { functionName: "computeDiscount" } },
+        RUN_CONFIG,
+      ),
+    );
+    expect(patchTxDup.ok).toBe(false);
+    expect(patchTxDup.error).toBe("duplicate_transformer_name");
+  });
 });

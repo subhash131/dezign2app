@@ -1,5 +1,9 @@
 import { BackendNode, BackendEdge } from "@/types/canvas";
-import { MESSAGING_RESOURCE_TYPES, getDefaultNodeEnvVars } from "@workspace/canvas";
+import {
+  MESSAGING_RESOURCE_TYPES,
+  getDefaultNodeEnvVars,
+  validateDatabaseEngine as validateSharedDatabaseEngine,
+} from "@workspace/canvas";
 import type { MessagingResourceType } from "@workspace/canvas";
 
 import { toEnvVarName, toServiceBaseUrlEnvName } from "@/lib/compiler/utils";
@@ -29,14 +33,10 @@ export function validateDatabaseEngine(
   sourceNode: BackendNode,
   targetNode: BackendNode,
 ): boolean {
-  if (sourceNode.type === "database" && targetNode.type === "entity") {
-    const isRedisDb = sourceNode.data?.dbEngine === "redis";
-    const isRedisEntity = targetNode.data?.dbType === "redis";
-    if (isRedisDb !== isRedisEntity) {
-      console.warn(
-        "Cannot connect Redis instance to SQL table or SQL database to Redis schema",
-      );
-    }
+  const res = validateSharedDatabaseEngine(sourceNode, targetNode);
+  if (!res.valid) {
+    console.warn(res.message);
+    return false;
   }
   return true;
 }

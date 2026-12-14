@@ -3,15 +3,18 @@ import { z } from "zod";
 import {
   buildWebAppData,
   buildWebPageData,
+  computeWebPageRenameEffects,
   generateCanvasId,
   getWebAppZoneHandleId,
   normalizePageRoute,
+  validateWebAppPageConnection,
   WEB_PAGE_IN_HANDLE,
   type EdgeLike,
   type NodeLike,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../../../layout/tierLayout";
 import {
+  convexPatchNodeData,
   convexRemoveEdge,
   convexUpsertNode,
   fetchCanvasElements,
@@ -448,39 +451,29 @@ export const upsertWebPageTool = tool(
     const effectiveWebAppId = input.webAppNodeId || targetWebApp?.id;
 
     if (effectiveWebAppId) {
-      const siblingPageIds = new Set(
-        edges
-          .filter((e) => e.source === effectiveWebAppId && e.target !== nodeId)
-          .map((e) => e.target),
-      );
-      const siblingPages = nodes.filter(
-        (n) => n.type === "webPage" && siblingPageIds.has(n.id),
-      );
-      if (built.isLayout) {
-        const conflictLayout = siblingPages.find(
-          (p) =>
-            Boolean(p.data?.isLayout) &&
-            (readOptionalString(p.data, "zoneId") || "public") === effectiveZoneId,
-        );
-        if (conflictLayout) {
-          return JSON.stringify({
-            ok: false,
-            message: `Zone "${effectiveZoneId}" on WebApp "${effectiveWebAppId}" already has layout "${conflictLayout.id}". Update that nodeId instead.`,
-          });
-        }
-      } else {
-        const nextRoute = normalizePageRoute(built.route || "/");
-        const conflictRoute = siblingPages.find(
-          (p) =>
-            !p.data?.isLayout &&
-            normalizePageRoute(readOptionalString(p.data, "route") || "/") === nextRoute,
-        );
-        if (conflictRoute) {
-          return JSON.stringify({
-            ok: false,
-            message: `Route "${nextRoute}" already exists on WebApp "${effectiveWebAppId}" (page "${conflictRoute.id}"). Choose a distinct route or pass nodeId to update.`,
-          });
-        }
+      const effectiveZoneHandle = getWebAppZoneHandleId(effectiveZoneId);
+      const webAppNodeForCheck: NodeLike =
+        targetWebApp ?? { id: effectiveWebAppId, type: "webApp", data: {} };
+      const pageValidation = validateWebAppPageConnection({
+        webAppNode: webAppNodeForCheck,
+        pageNode: {
+          id: nodeId,
+          type: "webPage",
+          data: mergedData,
+        },
+        zoneHandle: effectiveZoneHandle,
+        nodes,
+        edges,
+      });
+      if (!pageValidation.valid) {
+        return JSON.stringify({
+          ok: false,
+          error:
+            pageValidation.code === "DUPLICATE_LAYOUT"
+              ? "duplicate_layout"
+              : "duplicate_page_route",
+          message: pageValidation.message,
+        });
       }
     }
 
@@ -504,6 +497,23 @@ export const upsertWebPageTool = tool(
     await convexUpsertNode(convex, projectId, nodeId, "webPage", position, mergedData);
 
     let wiringMessage = autoCreatedWebAppNote;
+    if (existing && !built.isLayout) {
+      const renameEffects = computeWebPageRenameEffects({
+        pageNodeId: nodeId,
+        existingPageData: existing.data as Record<string, unknown> | undefined,
+        newLabel: built.label,
+        newRouteInput: built.route,
+        nodes,
+      });
+      for (const authPatch of renameEffects.authNodePatches) {
+        await convexPatchNodeData(convex, projectId, authPatch.nodeId, {
+          redirects: authPatch.redirects,
+        });
+      }
+      if (renameEffects.authNodePatches.length > 0) {
+        wiringMessage += ` Cascaded route update to ${renameEffects.authNodePatches.length} Auth node(s).`;
+      }
+    }
     if (isProtectedPage && effectiveWebAppId && resolvedAuthNode) {
       const authAlreadyWired = edges.some(
         (e) =>

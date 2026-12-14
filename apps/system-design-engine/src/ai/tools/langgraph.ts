@@ -15,7 +15,8 @@ import {
   type NodeLike,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../layout/tierLayout";
-import { convexUpsertEdge, convexUpsertNode, fetchCanvasElements } from "../utils";
+import { convexUpsertNode, fetchCanvasElements } from "../utils";
+import { validateNodeDataAgainstSchema } from "./nodeSchemaContext";
 import {
   applyConnectionWithEffects,
   resolveToolContext,
@@ -167,23 +168,24 @@ export async function ensureLangGraphSchemaTablesOnCanvas(
         e.target === ent.entityId,
     );
     if (!hasDbConn) {
-      const edgeId = generateCanvasId("edge");
-      await convexUpsertEdge(convex, projectId, {
-        edgeId,
-        source: storageId,
-        target: ent.entityId,
-        type: "database-connection",
+      const dbConnRes = await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: storageId,
+        targetNodeId: ent.entityId,
         sourceHandle: "database-source",
         targetHandle: "database-entity-target",
       });
-      edges.push({
-        id: edgeId,
-        source: storageId,
-        target: ent.entityId,
-        type: "database-connection",
-        sourceHandle: "database-source",
-        targetHandle: "database-entity-target",
-      });
+      if (dbConnRes.ok) {
+        edges.push({
+          id: dbConnRes.edgeId || generateCanvasId("edge"),
+          source: storageId,
+          target: ent.entityId,
+          type: dbConnRes.edgeType || "database-connection",
+          sourceHandle: dbConnRes.sourceHandle || "database-source",
+          targetHandle: dbConnRes.targetHandle || "database-entity-target",
+        });
+      }
     }
   }
 
@@ -462,6 +464,14 @@ export const upsertLangGraphAgentTool = tool(
     });
 
     const mergedData = existing ? { ...existing.data, ...built } : built;
+    const schemaCheck = validateNodeDataAgainstSchema("langgraph", mergedData);
+    if (!schemaCheck.ok) {
+      return JSON.stringify({
+        ok: false,
+        error: "invalid_langgraph_schema",
+        message: schemaCheck.message,
+      });
+    }
     const position =
       existing?.position ||
       computeNextTierPosition(nodes, "langgraph", {
@@ -595,6 +605,14 @@ export const upsertLangGraphStudioGraphTool = tool(
       ...existingData,
       ...built,
     });
+    const schemaCheck = validateNodeDataAgainstSchema("langgraph", mergedData);
+    if (!schemaCheck.ok) {
+      return JSON.stringify({
+        ok: false,
+        error: "invalid_langgraph_schema",
+        message: schemaCheck.message,
+      });
+    }
 
     await convexUpsertNode(
       convex,

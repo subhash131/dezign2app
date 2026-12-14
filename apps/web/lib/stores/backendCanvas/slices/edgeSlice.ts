@@ -1,5 +1,10 @@
 import { BackendEdge, FrontendActionStepDraft } from "@/types/canvas";
-import { isValidConnection, normalizePageRoute, isBackendEdgeType, BackendNode } from "@workspace/canvas";
+import {
+  isValidConnection,
+  isBackendEdgeType,
+  validateWebAppPageConnection,
+  BackendNode,
+} from "@workspace/canvas";
 import { toast } from "sonner";
 import {
   applyEdgeChanges,
@@ -143,50 +148,27 @@ export const createEdgeSlice = (
 
     // Enforce matching DB engine (Redis DB -> Redis Entity, SQL DB -> SQL/Doc Entity)
     if (!validateDatabaseEngine(sourceNode, targetNode)) {
+      toast.error(
+        "Cannot connect a Redis instance to a SQL/document entity or a SQL/document database to a Redis schema.",
+      );
       return;
     }
 
-    // Enforce at most 1 layout node per WebApp section
+    // Enforce at most 1 layout node per WebApp section and unique page routes per WebApp
     const webApp = sourceNode.type === "webApp" ? sourceNode : targetNode.type === "webApp" ? targetNode : null;
     const pageNode = sourceNode.type === "webPage" ? sourceNode : targetNode.type === "webPage" ? targetNode : null;
     if (webApp && pageNode) {
-      const isLayout = Boolean(pageNode.data?.isLayout) || pageNode.data?.label?.trim().toLowerCase() === "layout";
-      if (isLayout) {
-        const zoneHandle = sourceNode.type === "webApp" ? connection.sourceHandle : connection.targetHandle;
-        const existingEdges = get().edges.filter(
-          (e) =>
-            (e.source === webApp.id && e.sourceHandle === zoneHandle) ||
-            (e.target === webApp.id && e.targetHandle === zoneHandle)
-        );
-        const alreadyHasLayout = existingEdges.some((e) => {
-          const connectedPageId = e.source === webApp.id ? e.target : e.source;
-          const otherNode = get().nodes.find((n) => n.id === connectedPageId);
-          return otherNode?.id !== pageNode.id && (Boolean(otherNode?.data?.isLayout) || otherNode?.data?.label?.trim().toLowerCase() === "layout");
-        });
-
-        if (alreadyHasLayout) {
-          toast.error("This section already has a layout node. Only 1 layout per section is allowed.");
-          return;
-        }
-      } else {
-        const normalizedTarget = normalizePageRoute(pageNode.data?.label || pageNode.data?.path || "");
-        const connectedEdges = get().edges.filter(
-          (e) => e.source === webApp.id || e.target === webApp.id,
-        );
-        const duplicatePage = connectedEdges
-          .map((e) => get().nodes.find((n) => n.id === (e.source === webApp.id ? e.target : e.source)))
-          .find((other) => {
-            if (!other || other.id === pageNode.id || other.type !== "webPage") return false;
-            if (other.data?.isLayout || other.data?.label?.trim().toLowerCase() === "layout") return false;
-            return normalizePageRoute(other.data?.label || other.data?.path || "") === normalizedTarget;
-          });
-
-        if (duplicatePage) {
-          toast.error(
-            `A page with route "${normalizedTarget}" is already connected to this Web App (node "${duplicatePage.data?.label || "Page"}"). Route names must be unique.`,
-          );
-          return;
-        }
+      const zoneHandle = sourceNode.type === "webApp" ? connection.sourceHandle : connection.targetHandle;
+      const pageValidation = validateWebAppPageConnection({
+        webAppNode: webApp,
+        pageNode,
+        zoneHandle,
+        nodes: get().nodes,
+        edges: get().edges,
+      });
+      if (!pageValidation.valid) {
+        toast.error(pageValidation.message);
+        return;
       }
     }
 
