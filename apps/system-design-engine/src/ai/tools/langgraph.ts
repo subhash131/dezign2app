@@ -15,7 +15,8 @@ import {
   type NodeLike,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../layout/tierLayout";
-import { convexUpsertEdge, convexUpsertNode, fetchCanvasElements } from "../utils";
+import { convexUpsertNode, fetchCanvasElements } from "../utils";
+import { validateNodeDataAgainstSchema } from "./nodeSchemaContext";
 import {
   applyConnectionWithEffects,
   resolveToolContext,
@@ -167,23 +168,24 @@ export async function ensureLangGraphSchemaTablesOnCanvas(
         e.target === ent.entityId,
     );
     if (!hasDbConn) {
-      const edgeId = generateCanvasId("edge");
-      await convexUpsertEdge(convex, projectId, {
-        edgeId,
-        source: storageId,
-        target: ent.entityId,
-        type: "database-connection",
+      const dbConnRes = await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: storageId,
+        targetNodeId: ent.entityId,
         sourceHandle: "database-source",
         targetHandle: "database-entity-target",
       });
-      edges.push({
-        id: edgeId,
-        source: storageId,
-        target: ent.entityId,
-        type: "database-connection",
-        sourceHandle: "database-source",
-        targetHandle: "database-entity-target",
-      });
+      if (dbConnRes.ok) {
+        edges.push({
+          id: dbConnRes.edgeId || generateCanvasId("edge"),
+          source: storageId,
+          target: ent.entityId,
+          type: dbConnRes.edgeType || "database-connection",
+          sourceHandle: dbConnRes.sourceHandle || "database-source",
+          targetHandle: dbConnRes.targetHandle || "database-entity-target",
+        });
+      }
     }
   }
 
@@ -384,17 +386,10 @@ export const upsertLangGraphAgentTool = tool(
     const nodeId = existing?.id || generateCanvasId("lg");
 
     const resolvedCheckpointer =
-      input.checkpointer ||
-      ((existing?.data?.memoryConfig as { checkpointer?: string } | undefined)
-        ?.checkpointer as string | undefined) ||
-      "postgres";
+      input.checkpointer || existing?.data?.memoryConfig?.checkpointer || "postgres";
     let checkpointerNodeId =
-      input.checkpointerNodeId ||
-      ((existing?.data?.memoryConfig as { checkpointerNodeId?: string } | undefined)
-        ?.checkpointerNodeId as string | undefined);
-    let checkpointerEnvVar = (
-      existing?.data?.memoryConfig as { checkpointerEnvVar?: string } | undefined
-    )?.checkpointerEnvVar;
+      input.checkpointerNodeId || existing?.data?.memoryConfig?.checkpointerNodeId;
+    let checkpointerEnvVar = existing?.data?.memoryConfig?.checkpointerEnvVar;
 
     if (
       input.autoProvisionCheckpointerTables !== false &&
@@ -469,6 +464,14 @@ export const upsertLangGraphAgentTool = tool(
     });
 
     const mergedData = existing ? { ...existing.data, ...built } : built;
+    const schemaCheck = validateNodeDataAgainstSchema("langgraph", mergedData);
+    if (!schemaCheck.ok) {
+      return JSON.stringify({
+        ok: false,
+        error: "invalid_langgraph_schema",
+        message: schemaCheck.message,
+      });
+    }
     const position =
       existing?.position ||
       computeNextTierPosition(nodes, "langgraph", {
@@ -534,19 +537,21 @@ export const upsertLangGraphStudioGraphTool = tool(
       );
     }
 
-    const existingData = existing.data || {};
-    const existingMemory = existingData.memoryConfig as
-      | { checkpointer?: string; checkpointerNodeId?: string; checkpointerEnvVar?: string; enabled?: boolean }
-      | undefined;
-    const primaryLlm = (
-      existingData.customLlmNodes as Array<{ provider?: string; model?: string }> | undefined
-    )?.[0];
+    const existingData = existing.data;
+    const existingMemory = existingData?.memoryConfig;
+    const primaryLlm = existingData?.customLlmNodes?.[0];
 
     const built = buildLangGraphData({
-      label: String(existingData.label || "AI Agent Graph"),
-      description: existingData.description as string | undefined,
-      recursionLimit: existingData.recursionLimit as number | undefined,
-      stepTimeoutMs: existingData.stepTimeoutMs as number | undefined,
+      label: String(existingData?.label || "AI Agent Graph"),
+      description: existingData?.description,
+      recursionLimit:
+        typeof existingData?.recursionLimit === "number"
+          ? existingData.recursionLimit
+          : undefined,
+      stepTimeoutMs:
+        typeof existingData?.stepTimeoutMs === "number"
+          ? existingData.stepTimeoutMs
+          : undefined,
       provider: primaryLlm?.provider,
       model: primaryLlm?.model,
       checkpointer: existingMemory?.checkpointer,
@@ -555,53 +560,59 @@ export const upsertLangGraphStudioGraphTool = tool(
       memoryEnabled: existingMemory?.enabled,
       stateChannels:
         input.stateChannels ||
-        (existingData.stateChannels as typeof input.stateChannels),
+        (existingData?.stateChannels as typeof input.stateChannels),
       inputChannels:
         input.inputChannels ||
-        (existingData.inputChannels as typeof input.inputChannels),
+        (existingData?.inputChannels as typeof input.inputChannels),
       outputChannels:
         input.outputChannels ||
-        (existingData.outputChannels as typeof input.outputChannels),
+        (existingData?.outputChannels as typeof input.outputChannels),
       graphSteps:
         (input.graphSteps as Array<
           Omit<Partial<LangGraphStepConfig>, "name" | "type"> & {
             name: string;
             type: LangGraphStepConfig["type"];
           }
-        > | undefined) ||
-        (existingData.graphSteps as LangGraphStepConfig[] | undefined),
+        > | undefined) || existingData?.graphSteps,
       graphEdges:
         (input.graphEdges as Array<
           Omit<Partial<LangGraphEdgeConfig>, "source" | "targets"> & {
             source: string;
             targets: LangGraphEdgeConfig["targets"];
           }
-        > | undefined) ||
-        (existingData.graphEdges as LangGraphEdgeConfig[] | undefined),
+        > | undefined) || existingData?.graphEdges,
       customReducers:
         input.customReducers ||
-        (existingData.customReducers as typeof input.customReducers),
+        (existingData?.customReducers as typeof input.customReducers),
       customLlmNodes:
         input.customLlmNodes ||
-        (existingData.customLlmNodes as typeof input.customLlmNodes),
+        (existingData?.customLlmNodes as typeof input.customLlmNodes),
       toolDefinitions:
         input.toolDefinitions ||
-        (existingData.toolDefinitions as Array<Record<string, unknown>> | undefined),
+        (existingData?.toolDefinitions as Array<Record<string, unknown>> | undefined),
       middlewareDefinitions:
         input.middlewareDefinitions ||
-        (existingData.middlewareDefinitions as Array<Record<string, unknown>> | undefined),
+        (existingData?.middlewareDefinitions as Array<Record<string, unknown>> | undefined),
       memoryDefinitions:
         input.memoryDefinitions ||
-        (existingData.memoryDefinitions as Array<Record<string, unknown>> | undefined),
+        (existingData?.memoryDefinitions as Array<Record<string, unknown>> | undefined),
       agentDefinitions:
         input.agentDefinitions ||
-        (existingData.agentDefinitions as Array<Record<string, unknown>> | undefined),
+        (existingData?.agentDefinitions as Array<Record<string, unknown>> | undefined),
     });
 
     const mergedData = ensureLangGraphDataReachability({
       ...existingData,
       ...built,
     });
+    const schemaCheck = validateNodeDataAgainstSchema("langgraph", mergedData);
+    if (!schemaCheck.ok) {
+      return JSON.stringify({
+        ok: false,
+        error: "invalid_langgraph_schema",
+        message: schemaCheck.message,
+      });
+    }
 
     await convexUpsertNode(
       convex,
@@ -621,9 +632,8 @@ export const upsertLangGraphStudioGraphTool = tool(
         type: s.type,
       })),
       graphEdgeCount: mergedData.graphEdges?.length ?? 0,
-      toolDefinitionCount: (mergedData.toolDefinitions as unknown[] | undefined)?.length ?? 0,
-      middlewareDefinitionCount:
-        (mergedData.middlewareDefinitions as unknown[] | undefined)?.length ?? 0,
+      toolDefinitionCount: mergedData.toolDefinitions?.length ?? 0,
+      middlewareDefinitionCount: mergedData.middlewareDefinitions?.length ?? 0,
     });
   },
   {

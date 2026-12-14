@@ -2,11 +2,13 @@ import { tool } from "@langchain/core/tools";
 import type { CanvasContextReference } from "@workspace/types";
 import { z } from "zod";
 import {
+  computeWebPageRenameEffects,
   getWebAppZoneHandleId,
   isCanonicalBetterAuthEntityName,
   isCanonicalLangGraphEntityName,
   pageRouteToFolderPath,
   parseRouteWithQueryParams,
+  validateUniqueTransformerName,
   WEB_PAGE_IN_HANDLE,
 } from "@workspace/canvas";
 import {
@@ -241,6 +243,29 @@ export const patchNodeDataTool = tool(
             "Do NOT use `patch_node_data` to modify `code` on a `transformer` node. Call `update_transformer_function` with `functionBody` instead.",
         });
       }
+      const rawName = effectivePatch.functionName ?? effectivePatch.label;
+      if (typeof rawName === "string" && rawName.trim()) {
+        const snapshotNodes = snapshot.rawNodes.map((n) => ({
+          id: n.nodeId,
+          type: n.type,
+          data: n.data,
+        }));
+        const nameCheck = validateUniqueTransformerName({
+          nodes: snapshotNodes,
+          rawName,
+          excludeNodeId: input.nodeId,
+        });
+        if (!nameCheck.valid) {
+          return JSON.stringify({
+            ok: false,
+            error: "duplicate_transformer_name",
+            conflictingNodeId: nameCheck.conflictingNodeId,
+            message: nameCheck.message,
+          });
+        }
+        effectivePatch.label = nameCheck.formattedName;
+        effectivePatch.functionName = nameCheck.formattedName;
+      }
     }
 
     if (targetNode.type === "websocket") {
@@ -297,6 +322,8 @@ export const patchNodeDataTool = tool(
       }
     }
 
+    const previousNodeData = { ...((targetNode.data || {}) as Record<string, unknown>) };
+
     try {
       await convexPatchNodeData(convex, projectId, input.nodeId, effectivePatch);
     } catch (err) {
@@ -309,6 +336,32 @@ export const patchNodeDataTool = tool(
     }
 
     let wiringNote = "";
+    if (
+      targetNode.type === "webPage" &&
+      (typeof effectivePatch.route === "string" || typeof effectivePatch.label === "string")
+    ) {
+      const renameEffects = computeWebPageRenameEffects({
+        pageNodeId: input.nodeId,
+        existingPageData: previousNodeData,
+        newLabel:
+          typeof effectivePatch.label === "string" ? effectivePatch.label : undefined,
+        newRouteInput:
+          typeof effectivePatch.route === "string" ? effectivePatch.route : undefined,
+        nodes: snapshot.rawNodes.map((n) => ({
+          id: n.nodeId,
+          type: n.type,
+          data: n.data as Record<string, unknown> | undefined,
+        })),
+      });
+      for (const authPatch of renameEffects.authNodePatches) {
+        await convexPatchNodeData(convex, projectId, authPatch.nodeId, {
+          redirects: authPatch.redirects,
+        });
+      }
+      if (renameEffects.authNodePatches.length > 0) {
+        wiringNote += ` Cascaded route update to ${renameEffects.authNodePatches.length} Auth node(s).`;
+      }
+    }
     if (
       targetNode.type === "webPage" &&
       typeof effectivePatch.zoneId === "string" &&
@@ -324,7 +377,7 @@ export const patchNodeDataTool = tool(
       for (const edge of webAppEdges) {
         const parentWebApp = snapshot.rawNodes.find((n) => n.nodeId === edge.source);
         const webAppZones = Array.isArray(parentWebApp?.data?.zones)
-          ? (parentWebApp!.data!.zones as Array<Record<string, unknown>>)
+          ? parentWebApp!.data!.zones
           : [];
         const matchedZone = webAppZones.find((z) => z.id === nextZoneId);
         const nextHandle =

@@ -3,8 +3,11 @@ import {
   getEndpointInHandle,
   getStepValidationIssues,
   getWebPageActionOutHandle,
+  WEBSOCKET_HANDLE_PREFIXES,
+  type PipelineStepDraft,
+  type WebSocketEmitterItem,
+  type WebSocketListenerItem,
 } from "@workspace/canvas";
-import type { PipelineStepLike } from "@workspace/types";
 import {
   findMatchingServiceEndpointForApiCall,
   snapshotToCanvasRecords,
@@ -294,7 +297,7 @@ export function auditCanvasInvariants(
           );
           if (!hasEdge) {
             warnings.push(
-              `WebPage "${page.id}" action "${actLabel}" (${act.id}) invokes ${matchedEp.type} ${matchedEp.name} on Service "${matchedEp.nodeId}" (\`${matchedEp.id}\`), but is missing an edge from \`${expectedSrcHandle}\` to \`${expectedTgtHandle}\`; call \`connect_graph_nodes\`.`,
+              `WebPage "${page.id}" action "${actLabel}" (${act.id}) invokes ${matchedEp.type} ${matchedEp.name} on Service "${matchedEp.nodeId}" (\`${matchedEp.id}\`), but is missing an edge from \`${expectedSrcHandle}\` to \`${expectedTgtHandle}\`; call \`connect_action_flow_edge\` (or \`connect_graph_nodes\`).`,
             );
           }
         }
@@ -324,8 +327,9 @@ export function auditCanvasInvariants(
     // 5. Check endpoint pipeline steps for unmapped args, missing EmailNode, and endpoint contract / LangGraph mismatches
     const svcEndpoints = (snapshot.endpoints || []).filter((ep) => ep.nodeId === svc.id);
     for (const ep of svcEndpoints) {
-      const steps =
-        (ep.pipelineSteps as PipelineStepLike[] | undefined) || [];
+      const steps = Array.isArray(ep.pipelineSteps)
+        ? (ep.pipelineSteps as PipelineStepDraft[])
+        : [];
       for (const step of flattenAllPipelineSteps(steps)) {
         if (step.enabled === false) continue;
         if (step.type === "email_send") {
@@ -401,7 +405,7 @@ export function auditCanvasInvariants(
       );
       if (!hasEmailAuthEdge) {
         warnings.push(
-          `AuthNode "${authNode.id}" enables email-based auth (${enabledEmailFeatures.join(", ")}), but \`email\` node "${emailNodes[0]?.id}" is not wired to it (\`injects-plugin-out\` -> \`email-plugin-in\`); call \`connect_graph_nodes\`.`,
+          `AuthNode "${authNode.id}" enables email-based auth (${enabledEmailFeatures.join(", ")}), but \`email\` node "${emailNodes[0]?.id}" is not wired to it (\`injects-plugin-out\` -> \`email-plugin-in\`); call \`connect_identity_edge\` or \`connect_email_edge\`.`,
         );
       }
     }
@@ -449,7 +453,7 @@ export function auditCanvasInvariants(
   const knownTypeIds = new Set<string>();
   for (const n of nodes) {
     if (n.type === "types" && Array.isArray(n.data?.types)) {
-      for (const t of n.data.types as Array<{ id?: string; name?: string }>) {
+      for (const t of n.data.types) {
         if (typeof t.id === "string" && t.id) knownTypeIds.add(t.id);
         if (typeof t.name === "string" && t.name.trim()) {
           knownTypeNames.add(t.name.trim().toLowerCase());
@@ -484,11 +488,7 @@ export function auditCanvasInvariants(
 
   for (const n of nodes) {
     if (n.type === "state_store" && Array.isArray(n.data?.fields)) {
-      for (const f of n.data.fields as Array<{
-        name?: string;
-        type?: string;
-        customTypeId?: string;
-      }>) {
+      for (const f of n.data.fields) {
         if (!isResolvableStateType(f.type, f.customTypeId)) {
           warnings.push(
             `StateStore "${n.id}" field "${f.name || "unnamed"}" uses non-primitive type "${f.type}" that is missing from \`TypesNode\` / SchemaView entities; define it via \`upsert_types_node\` or reference an existing entity type.`,
@@ -497,20 +497,7 @@ export function auditCanvasInvariants(
       }
     }
     if (n.type === "webPage" && Array.isArray(n.data?.sections)) {
-      for (const sec of n.data.sections as Array<{
-        id?: string;
-        name?: string;
-        stateObjects?: Array<{ name?: string; type?: string; customTypeId?: string }>;
-        actions?: Array<{
-          name?: string;
-          actionSteps?: Array<{
-            type?: string;
-            stateTargetKind?: string;
-            stateStoreNodeId?: string;
-            stateKey?: string;
-          }>;
-        }>;
-      }>) {
+      for (const sec of n.data.sections) {
         for (const st of sec.stateObjects || []) {
           if (!isResolvableStateType(st.type, st.customTypeId)) {
             warnings.push(
@@ -532,7 +519,7 @@ export function auditCanvasInvariants(
               } else if (
                 step.stateKey &&
                 Array.isArray(store.data?.fields) &&
-                !(store.data.fields as Array<{ name?: string }>).some(
+                !store.data.fields.some(
                   (f) => String(f.name || "").trim() === String(step.stateKey).trim(),
                 )
               ) {
@@ -550,24 +537,16 @@ export function auditCanvasInvariants(
   // 9. Enforce WebSocketNode connection-first, flow (client emit -> server listen -> server emit -> client listen), and room ID rules
   const wsNodes = nodes.filter((n) => n.type === "websocket");
   for (const ws of wsNodes) {
-    const wsData = (ws.data || {}) as Record<string, unknown>;
-    const attachMode = wsData.attachMode === "standalone" ? "standalone" : "attach";
+    const wsData = ws.data;
+    const attachMode = wsData?.attachMode === "standalone" ? "standalone" : "attach";
     const hostServiceNodeId =
-      typeof wsData.hostServiceNodeId === "string" ? wsData.hostServiceNodeId : undefined;
-    const serverConfig = isObjectRecord(wsData.serverConfig) ? wsData.serverConfig : {};
-    const clientConfig = isObjectRecord(wsData.clientConfig) ? wsData.clientConfig : {};
-    const emitters = Array.isArray(wsData.emitters)
-      ? (wsData.emitters as Array<Record<string, unknown>>)
-      : [];
-    const listeners = Array.isArray(wsData.listeners)
-      ? (wsData.listeners as Array<Record<string, unknown>>)
-      : [];
-    const clientEmitters = Array.isArray(wsData.clientEmitters)
-      ? (wsData.clientEmitters as Array<Record<string, unknown>>)
-      : [];
-    const clientListeners = Array.isArray(wsData.clientListeners)
-      ? (wsData.clientListeners as Array<Record<string, unknown>>)
-      : [];
+      typeof wsData?.hostServiceNodeId === "string" ? wsData.hostServiceNodeId : undefined;
+    const serverConfig = wsData?.serverConfig;
+    const clientConfig = wsData?.clientConfig;
+    const emitters = Array.isArray(wsData?.emitters) ? wsData.emitters : [];
+    const listeners = Array.isArray(wsData?.listeners) ? wsData.listeners : [];
+    const clientEmitters = Array.isArray(wsData?.clientEmitters) ? wsData.clientEmitters : [];
+    const clientListeners = Array.isArray(wsData?.clientListeners) ? wsData.clientListeners : [];
 
     // 9a. Connection must be established before emitting/listening
     if (attachMode === "attach") {
@@ -585,30 +564,30 @@ export function auditCanvasInvariants(
           const hasHostListenerEdge = edges.some(
             (e) =>
               e.source === ws.id &&
-              e.sourceHandle === `ws-listen-out-${lsId}` &&
+              e.sourceHandle === `${WEBSOCKET_HANDLE_PREFIXES.LISTEN_OUT}${lsId}` &&
               e.target === hostSvc.id &&
-              (e.targetHandle === `rtc-in-wsl-${ws.id}-${lsId}` ||
+              (e.targetHandle === `${WEBSOCKET_HANDLE_PREFIXES.SERVICE_WS_LISTENER_IN}${ws.id}-${lsId}` ||
                 String(e.targetHandle || "").startsWith("endpoint-in-")),
           );
           if (!hasHostListenerEdge) {
             warnings.push(
-              `WebSocketNode "${ws.id}" server listener "${String(ls.name || lsId)}" is missing edge \`ws-listen-out-${lsId}\` -> ServiceNode "${hostSvc.id}" (\`rtc-in-wsl-${ws.id}-${lsId}\`).`,
+              `WebSocketNode "${ws.id}" server listener "${String(ls.name || lsId)}" is missing edge \`${WEBSOCKET_HANDLE_PREFIXES.LISTEN_OUT}${lsId}\` -> ServiceNode "${hostSvc.id}" (\`${WEBSOCKET_HANDLE_PREFIXES.SERVICE_WS_LISTENER_IN}${ws.id}-${lsId}\`).`,
             );
           }
         }
       }
-    } else if (!wsData.port) {
+    } else if (!wsData?.port) {
       warnings.push(
         `WebSocketNode "${ws.id}" is in standalone mode without a \`port\` configured.`,
       );
     }
 
-    if ((emitters.length > 0 || listeners.length > 0) && serverConfig.enabled === false) {
+    if ((emitters.length > 0 || listeners.length > 0) && serverConfig?.enabled === false) {
       warnings.push(
         `WebSocketNode "${ws.id}" defines server emitters/listeners while \`serverConfig.enabled\` is false.`,
       );
     }
-    if ((clientEmitters.length > 0 || clientListeners.length > 0) && clientConfig.enabled === false) {
+    if ((clientEmitters.length > 0 || clientListeners.length > 0) && clientConfig?.enabled === false) {
       warnings.push(
         `WebSocketNode "${ws.id}" defines client emitters/listeners while \`clientConfig.enabled\` is false.`,
       );
@@ -617,7 +596,7 @@ export function auditCanvasInvariants(
     // 9b. Flow enforcement: client emit -> server listen -> server emit -> client listen
     for (const ce of clientEmitters) {
       const ceId = String(ce.id || "");
-      const ceName = String(ce.name || ce.eventName || "").trim();
+      const ceName = String(ce.name || ("eventName" in ce ? ce.eventName : "") || "").trim();
       const hasMatchingServerListener =
         listeners.some(
           (ls) =>
@@ -650,7 +629,7 @@ export function auditCanvasInvariants(
         }
       }
       if (Array.isArray(ls.pipelineSteps)) {
-        for (const step of flattenAllPipelineSteps(ls.pipelineSteps as PipelineStepLike[])) {
+        for (const step of flattenAllPipelineSteps(ls.pipelineSteps)) {
           const issues = getStepValidationIssues(step, nodes);
           if (issues.length > 0) {
             warnings.push(
@@ -671,7 +650,7 @@ export function auditCanvasInvariants(
         }
       }
       if (Array.isArray(cl.pipelineSteps)) {
-        for (const step of flattenAllPipelineSteps(cl.pipelineSteps as PipelineStepLike[])) {
+        for (const step of flattenAllPipelineSteps(cl.pipelineSteps)) {
           const issues = getStepValidationIssues(step, nodes);
           if (issues.length > 0) {
             warnings.push(
@@ -684,11 +663,13 @@ export function auditCanvasInvariants(
 
     // 9c. Room ID enforcement for room-scoped events & actions
     const checkRoomRequirement = (
-      item: Record<string, unknown>,
+      item: WebSocketEmitterItem,
       kind: "server emitter" | "client emitter",
     ) => {
+      const sio = isObjectRecord(item.socketIo) ? item.socketIo : {};
+      const delivery = isObjectRecord(item.deliveryOptions) ? item.deliveryOptions : {};
       const action = String(
-        (isObjectRecord(item.socketIo) ? item.socketIo.action : undefined) ||
+        sio.action ||
           item.action ||
           "emit",
       );
@@ -697,11 +678,9 @@ export function auditCanvasInvariants(
         action === "leave" ||
         action === "socketsJoin" ||
         action === "socketsLeave";
-      const sio = isObjectRecord(item.socketIo) ? item.socketIo : {};
-      const delivery = isObjectRecord(item.deliveryOptions) ? item.deliveryOptions : {};
       const targetsRoom =
-        sio.broadcastTo === "room" ||
-        delivery.target === "room" ||
+        ("broadcastTo" in sio && sio.broadcastTo === "room") ||
+        ("target" in delivery && delivery.target === "room") ||
         Array.isArray(item.rooms) ||
         Array.isArray(item.exceptRooms);
 
@@ -716,10 +695,9 @@ export function auditCanvasInvariants(
       const hasRoomsSource =
         (typeof sio.roomsSource === "string" && sio.roomsSource.trim().length > 0) ||
         isObjectRecord(sio.roomsSource);
-      const payloadFields =
-        isObjectRecord(item.payloadSchema) && Array.isArray(item.payloadSchema.fields)
-          ? (item.payloadSchema.fields as Array<{ name?: string }>)
-          : [];
+      const payloadFields = Array.isArray(item.payloadSchema?.fields)
+        ? item.payloadSchema.fields
+        : [];
       const hasRoomPayloadField = payloadFields.some((f) =>
         /^(?:room|roomid|room_id|channelid|channel_id)$/i.test(String(f.name || "").trim()),
       );
@@ -742,10 +720,10 @@ export function auditCanvasInvariants(
 
   // 9d. WebPageNode WebSocket connection-first & edge wiring checks
   for (const page of nodes.filter((n) => n.type === "webPage")) {
-    const pageData = (page.data || {}) as Record<string, unknown>;
-    const wsEnabled = pageData.websocketEnabled === true;
-    const wsListeners = Array.isArray(pageData.websocketListeners)
-      ? (pageData.websocketListeners as Array<Record<string, unknown>>)
+    const pageData = page.data;
+    const wsEnabled = pageData?.websocketEnabled === true;
+    const wsListeners = Array.isArray(pageData?.websocketListeners)
+      ? pageData.websocketListeners
       : [];
 
     for (const wl of wsListeners) {
@@ -765,7 +743,7 @@ export function auditCanvasInvariants(
         );
       } else {
         const clientListeners = Array.isArray(wsNode.data?.clientListeners)
-          ? (wsNode.data.clientListeners as Array<{ id?: string }>)
+          ? wsNode.data.clientListeners
           : [];
         if (targetListenerId && !clientListeners.some((c) => c.id === targetListenerId)) {
           warnings.push(
@@ -776,28 +754,24 @@ export function auditCanvasInvariants(
           const hasEdge = edges.some(
             (e) =>
               e.source === page.id &&
-              e.sourceHandle === `rtc-out-${wlId}` &&
+              e.sourceHandle === `${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}${wlId}` &&
               e.target === wsId &&
-              e.targetHandle === `ws-client-listen-in-${targetListenerId}`,
+              e.targetHandle === `${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}${targetListenerId}`,
           );
           if (!hasEdge) {
             warnings.push(
-              `WebPage "${page.id}" is missing edge \`rtc-out-${wlId}\` -> WebSocketNode "${wsId}" (\`ws-client-listen-in-${targetListenerId}\`).`,
+              `WebPage "${page.id}" is missing edge \`${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}${wlId}\` -> WebSocketNode "${wsId}" (\`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}${targetListenerId}\`).`,
             );
           }
         }
       }
     }
 
-    const sections = Array.isArray(pageData.sections)
-      ? (pageData.sections as Array<{ id?: string; actions?: Array<Record<string, unknown>> }>)
-      : [];
+    const sections = Array.isArray(pageData?.sections) ? pageData.sections : [];
     for (const sec of sections) {
       for (const act of sec.actions || []) {
         const actId = String(act.id || "");
-        const steps = Array.isArray(act.actionSteps)
-          ? (act.actionSteps as Array<Record<string, unknown>>)
-          : [];
+        const steps = Array.isArray(act.actionSteps) ? act.actionSteps : [];
         for (const st of steps) {
           if (st.type !== "websocket_emit") continue;
           if (!wsEnabled) {

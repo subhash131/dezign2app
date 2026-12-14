@@ -1,5 +1,13 @@
-import { isValidConnection } from "../validators";
-import { generateCanvasId, toServiceBaseUrlEnvName } from "../naming";
+import {
+  isValidConnection,
+  validateDatabaseEngine,
+  validateWebAppPageConnection,
+} from "../validators";
+import {
+  generateCanvasId,
+  getWebSocketEmitterFunctionName,
+  toServiceBaseUrlEnvName,
+} from "../naming";
 import {
   buildEmailEnvVarEntries,
   buildPaymentsEnvVarEntries,
@@ -11,12 +19,15 @@ import {
   type EnvVarTemplate,
 } from "../constants/envVars";
 import { computeCompiledPageRoute, normalizePageRoute } from "../utils";
+import type { z } from "zod";
 import type {
   EdgeLike,
   EndpointLikeRecord,
   EventLikeRecord,
+  FrontendActionStepLike,
   NodeLike,
-} from "../builders/types";
+  PipelineStepLike,
+} from "@workspace/types";
 import { buildTransformerRefData } from "../builders/serviceAndTypesBuilders";
 import {
   AUTH_OUT_HANDLE,
@@ -32,13 +43,39 @@ import {
   parsePaymentsWebhookOutHandle,
   PAYMENTS_PLUGIN_IN_HANDLE,
   PAYMENTS_PLUGIN_OUT_HANDLE,
-  STORAGE_REF_HEADER_HANDLE,
   TRANSFORMER_IN_HANDLE,
   TRANSFORMER_OUT_HANDLE,
   WEB_APP_AUTH_IN_HANDLE,
   WEB_PAGE_IN_HANDLE,
 } from "../handles";
-import { buildEmailTemplateSendStep, type EmailTemplateStepSource } from "../constants/email";
+import type {
+  BackendNodeType,
+  BaseNodeData,
+  CanvasAuthNodeData,
+  CanvasBrowserStorageNodeData,
+  CanvasEmailNodeData,
+  CanvasEntityNodeData,
+  CanvasLangGraphNodeData,
+  CanvasPageRefNodeData,
+  CanvasPaymentsNodeData,
+  CanvasServiceNodeData,
+  CanvasStateStoreNodeData,
+  CanvasStorageNodeData,
+  CanvasTransformerNodeData,
+  CanvasTypesNodeData,
+  CanvasWebAppNodeData,
+  CanvasWebPageNodeData,
+  Endpoint,
+  FrontendActionStepDraft,
+  PageSection,
+  PageStateObject,
+  StoreActionBinding,
+  UIEventItem,
+  webPageEventSchema,
+  WebSocketNodeData,
+} from "../types";
+import { buildEmailTemplateSendStep } from "../constants/email";
+import { WEBSOCKET_HANDLE_PREFIXES } from "../constants/realtime";
 
 export interface DerivedNodePatch {
   nodeId: string;
@@ -87,6 +124,30 @@ export interface ConnectionSideEffectsResult {
     data?: Record<string, unknown>;
     label?: string;
   }>;
+}
+
+type WebPageEventPatch = Partial<UIEventItem & z.infer<typeof webPageEventSchema>>;
+
+function readNodeData<T>(node: NodeLike | undefined): Partial<T & BaseNodeData> {
+  return (node?.data ?? {}) as Partial<T & BaseNodeData>;
+}
+
+function readEndpointRecord(endpoint: EndpointLikeRecord): EndpointLikeRecord & Partial<Endpoint> {
+  return endpoint as EndpointLikeRecord & Partial<Endpoint>;
+}
+
+function readPipelineSteps(record: EndpointLikeRecord | EventLikeRecord): PipelineStepLike[] {
+  return Array.isArray(record.pipelineSteps)
+    ? (record.pipelineSteps as PipelineStepLike[])
+    : [];
+}
+
+function asActionStepLike(step: FrontendActionStepDraft): FrontendActionStepLike {
+  return step as FrontendActionStepLike;
+}
+
+function asActionStepDraft(step: FrontendActionStepLike): FrontendActionStepDraft {
+  return step as FrontendActionStepDraft;
 }
 
 function findWebAppForPage(
@@ -170,8 +231,8 @@ export function resolveConnectionSideEffects({
   // (e.g. only sourceHandle="protected-in" or zone.id="protected") and duplicate
   // edge detection use the canonical zone handleId and "page-in".
   if (sType === "webApp" && tType === "webPage") {
-    const zones =
-      (sourceNode.data?.zones as Array<{ id: string; handleId: string }> | undefined) || [];
+    const zones = readNodeData<CanvasWebAppNodeData>(sourceNode).zones || [];
+    const targetZoneId = readNodeData<CanvasWebPageNodeData>(targetNode).zoneId;
     const normalizedZoneSourceHandle =
       effSourceHandle === "zone-public-in"
         ? "public-in"
@@ -181,14 +242,14 @@ export function resolveConnectionSideEffects({
     const matchedZone =
       (effSourceHandle
         ? zones.find(
-            (z) =>
-              z.handleId === effSourceHandle ||
-              z.handleId === normalizedZoneSourceHandle ||
-              z.id === effSourceHandle,
-          )
+          (z) =>
+            z.handleId === effSourceHandle ||
+            z.handleId === normalizedZoneSourceHandle ||
+            z.id === effSourceHandle,
+        )
         : undefined) ||
-      (targetNode.data?.zoneId
-        ? zones.find((z) => z.id === (targetNode.data?.zoneId as string))
+      (targetZoneId
+        ? zones.find((z) => z.id === targetZoneId)
         : undefined) ||
       zones[0];
     if (matchedZone?.handleId) {
@@ -202,9 +263,9 @@ export function resolveConnectionSideEffects({
   }
 
   const validation = isValidConnection(
-    sType as Parameters<typeof isValidConnection>[0],
+    sType as BackendNodeType,
     effSourceHandle,
-    tType as Parameters<typeof isValidConnection>[2],
+    tType as BackendNodeType,
     effTargetHandle,
     {
       sourceNodeId: sourceNode.id,
@@ -227,6 +288,52 @@ export function resolveConnectionSideEffects({
     };
   }
 
+  const dbEngineValidation = validateDatabaseEngine(sourceNode, targetNode);
+  if (!dbEngineValidation.valid) {
+    return {
+      valid: false,
+      reason: dbEngineValidation.message,
+      edgeType: "connection",
+      sourceHandle: effSourceHandle,
+      targetHandle: effTargetHandle,
+      nodePatches: [],
+      endpointPatches: [],
+      eventPatches: [],
+      createdNodes: [],
+      createdEdges: [],
+    };
+  }
+
+  if (
+    (sType === "webApp" && tType === "webPage") ||
+    (sType === "webPage" && tType === "webApp")
+  ) {
+    const webAppNode = sType === "webApp" ? sourceNode : targetNode;
+    const pageNode = sType === "webPage" ? sourceNode : targetNode;
+    const zoneHandle = sType === "webApp" ? effSourceHandle : effTargetHandle;
+    const pageValidation = validateWebAppPageConnection({
+      webAppNode,
+      pageNode,
+      zoneHandle,
+      nodes,
+      edges,
+    });
+    if (!pageValidation.valid) {
+      return {
+        valid: false,
+        reason: pageValidation.message,
+        edgeType: "connection",
+        sourceHandle: effSourceHandle,
+        targetHandle: effTargetHandle,
+        nodePatches: [],
+        endpointPatches: [],
+        eventPatches: [],
+        createdNodes: [],
+        createdEdges: [],
+      };
+    }
+  }
+
   const nodePatches: DerivedNodePatch[] = [];
   const endpointPatches: DerivedEndpointPatch[] = [];
   const eventPatches: DerivedEventPatch[] = [];
@@ -240,8 +347,9 @@ export function resolveConnectionSideEffects({
   if ((sType === "auth" && tType === "webApp") || (sType === "webApp" && tType === "auth")) {
     const authNode = sType === "auth" ? sourceNode : targetNode;
     const webAppNode = sType === "webApp" ? sourceNode : targetNode;
-    const existingEnvVars =
-      (webAppNode.data?.envVars as EnvVarTemplate[] | undefined) || [];
+    const authData = readNodeData<CanvasAuthNodeData>(authNode);
+    const webAppData = readNodeData<CanvasWebAppNodeData>(webAppNode);
+    const existingEnvVars = webAppData.envVars || [];
     const authAdditions: EnvVarTemplate[] = [
       { id: generateCanvasId("env"), name: "BETTER_AUTH_URL", description: "Better Auth base URL" },
       { id: generateCanvasId("env"), name: "AUTH_SERVICE_URL", description: "Auth backend service URL" },
@@ -254,11 +362,10 @@ export function resolveConnectionSideEffects({
       syntheticEdges,
     );
     const paymentsAdditions = connectedPayments.flatMap((p) =>
-      buildPaymentsEnvVarEntries(p.data as Record<string, string | undefined>),
+      buildPaymentsEnvVarEntries(readNodeData<CanvasPaymentsNodeData>(p)),
     );
-    if (paymentsAdditions.length === 0 && authNode.data?.paymentsPlugin) {
-      const pp = authNode.data.paymentsPlugin as Record<string, string | undefined>;
-      paymentsAdditions.push(...buildPaymentsEnvVarEntries(pp));
+    if (paymentsAdditions.length === 0 && authData.paymentsPlugin) {
+      paymentsAdditions.push(...buildPaymentsEnvVarEntries(authData.paymentsPlugin));
     }
     const connectedEmails = findEmailNodesForWebApp(
       { ...webAppNode, data: { ...webAppNode.data, authNodeId: authNode.id } },
@@ -266,11 +373,10 @@ export function resolveConnectionSideEffects({
       syntheticEdges,
     );
     const emailAdditions = connectedEmails.flatMap((em) =>
-      buildEmailEnvVarEntries(em.data as Record<string, string | undefined>),
+      buildEmailEnvVarEntries(readNodeData<CanvasEmailNodeData>(em)),
     );
-    if (emailAdditions.length === 0 && authNode.data?.emailPlugin) {
-      const ep = authNode.data.emailPlugin as Record<string, string | undefined>;
-      emailAdditions.push(...buildEmailEnvVarEntries(ep));
+    if (emailAdditions.length === 0 && authData.emailPlugin) {
+      emailAdditions.push(...buildEmailEnvVarEntries(authData.emailPlugin));
     }
     const { merged: mergedEnvVars } = mergeEnvVarEntries(existingEnvVars, [
       ...authAdditions,
@@ -292,25 +398,22 @@ export function resolveConnectionSideEffects({
   if ((sType === "payments" && tType === "auth") || (sType === "auth" && tType === "payments")) {
     const paymentsNode = sType === "payments" ? sourceNode : targetNode;
     const authNode = sType === "auth" ? sourceNode : targetNode;
-    const capabilities = (paymentsNode.data?.capabilities as { portal?: boolean } | undefined) || {};
+    const paymentsData = readNodeData<CanvasPaymentsNodeData>(paymentsNode);
+    const capabilities = paymentsData.capabilities || {};
     nodePatches.push({
       nodeId: authNode.id,
       dataPatch: {
         paymentsPlugin: {
           provider: "creem",
-          apiKeyEnv: (paymentsNode.data?.apiKeyEnv as string | undefined) || "CREEM_API_KEY",
-          webhookSecretEnv:
-            (paymentsNode.data?.webhookSecretEnv as string | undefined) || "CREEM_WEBHOOK_SECRET",
-          integrationMode:
-            (paymentsNode.data?.integrationMode as "better_auth_plugin" | "standalone_sdk" | undefined) ||
-            "better_auth_plugin",
+          apiKeyEnv: paymentsData.apiKeyEnv || "CREEM_API_KEY",
+          webhookSecretEnv: paymentsData.webhookSecretEnv || "CREEM_WEBHOOK_SECRET",
+          integrationMode: paymentsData.integrationMode || "better_auth_plugin",
           gracePeriodDays:
-            typeof paymentsNode.data?.gracePeriodDays === "number"
-              ? paymentsNode.data.gracePeriodDays
+            typeof paymentsData.gracePeriodDays === "number"
+              ? paymentsData.gracePeriodDays
               : 3,
           enablePortal: capabilities.portal !== false,
-          defaultSuccessUrl:
-            (paymentsNode.data?.successUrl as string | undefined) || "/billing/success",
+          defaultSuccessUrl: paymentsData.successUrl || "/billing/success",
         },
       },
     });
@@ -318,9 +421,9 @@ export function resolveConnectionSideEffects({
     // Propagate Creem env vars onto every WebApp connected to this AuthNode
     const syntheticEdges = [...edges, { source: sourceNode.id, target: targetNode.id }];
     const connectedWebApps = findWebAppsForPaymentsNode(paymentsNode.id, nodes, syntheticEdges);
-    const payVars = buildPaymentsEnvVarEntries(paymentsNode.data as Record<string, string | undefined>);
+    const payVars = buildPaymentsEnvVarEntries(paymentsData);
     for (const webAppNode of connectedWebApps) {
-      const existingEnvVars = (webAppNode.data?.envVars as EnvVarTemplate[] | undefined) || [];
+      const existingEnvVars = readNodeData<CanvasWebAppNodeData>(webAppNode).envVars || [];
       const { merged, added } = mergeEnvVarEntries(existingEnvVars, payVars);
       if (added.length > 0) {
         nodePatches.push({
@@ -335,8 +438,8 @@ export function resolveConnectionSideEffects({
   if ((sType === "payments" && tType === "webApp") || (sType === "webApp" && tType === "payments")) {
     const paymentsNode = sType === "payments" ? sourceNode : targetNode;
     const webAppNode = sType === "webApp" ? sourceNode : targetNode;
-    const existingEnvVars = (webAppNode.data?.envVars as EnvVarTemplate[] | undefined) || [];
-    const payVars = buildPaymentsEnvVarEntries(paymentsNode.data as Record<string, string | undefined>);
+    const existingEnvVars = readNodeData<CanvasWebAppNodeData>(webAppNode).envVars || [];
+    const payVars = buildPaymentsEnvVarEntries(readNodeData<CanvasPaymentsNodeData>(paymentsNode));
     const { merged } = mergeEnvVarEntries(existingEnvVars, payVars);
     nodePatches.push({
       nodeId: webAppNode.id,
@@ -351,25 +454,16 @@ export function resolveConnectionSideEffects({
   if ((sType === "email" && tType === "auth") || (sType === "auth" && tType === "email")) {
     const emailNode = sType === "email" ? sourceNode : targetNode;
     const authNode = sType === "auth" ? sourceNode : targetNode;
-    const authFlows =
-      (emailNode.data?.authFlows as
-        | {
-            verification?: boolean;
-            passwordReset?: boolean;
-            magicLink?: boolean;
-            orgInvitation?: boolean;
-          }
-        | undefined) || {};
+    const emailData = readNodeData<CanvasEmailNodeData>(emailNode);
+    const authFlows = emailData.authFlows || {};
     nodePatches.push({
       nodeId: authNode.id,
       dataPatch: {
         emailPlugin: {
           provider: "resend",
-          apiKeyEnv: (emailNode.data?.apiKeyEnv as string | undefined) || "RESEND_API_KEY",
-          fromEmailEnv: (emailNode.data?.fromEmailEnv as string | undefined) || "EMAIL_FROM",
-          defaultFromEmail:
-            (emailNode.data?.defaultFromEmail as string | undefined) ||
-            "Acme <onboarding@resend.dev>",
+          apiKeyEnv: emailData.apiKeyEnv || "RESEND_API_KEY",
+          fromEmailEnv: emailData.fromEmailEnv || "EMAIL_FROM",
+          defaultFromEmail: emailData.defaultFromEmail || "Acme <onboarding@resend.dev>",
           flows: {
             verification: authFlows.verification !== false,
             passwordReset: authFlows.passwordReset !== false,
@@ -383,11 +477,9 @@ export function resolveConnectionSideEffects({
     // Propagate Resend env vars onto every WebApp connected to this AuthNode
     const syntheticEdges = [...edges, { source: sourceNode.id, target: targetNode.id }];
     const connectedWebApps = findWebAppsForEmailNode(emailNode.id, nodes, syntheticEdges);
-    const emailVars = buildEmailEnvVarEntries(
-      emailNode.data as Record<string, string | undefined>,
-    );
+    const emailVars = buildEmailEnvVarEntries(emailData);
     for (const webAppNode of connectedWebApps) {
-      const existingEnvVars = (webAppNode.data?.envVars as EnvVarTemplate[] | undefined) || [];
+      const existingEnvVars = readNodeData<CanvasWebAppNodeData>(webAppNode).envVars || [];
       const { merged, added } = mergeEnvVarEntries(existingEnvVars, emailVars);
       if (added.length > 0) {
         nodePatches.push({
@@ -406,12 +498,10 @@ export function resolveConnectionSideEffects({
   ) {
     const emailNode = sType === "email" ? sourceNode : targetNode;
     const consumerNode = sType === "email" ? targetNode : sourceNode;
-    const existingEnvVars = (consumerNode.data?.envVars as EnvVarTemplate[] | undefined) || [];
-    const emailVars = buildEmailEnvVarEntries(
-      emailNode.data as Record<string, string | undefined>,
-    );
+    const existingEnvVars = readNodeData<CanvasWebAppNodeData>(consumerNode).envVars || [];
+    const emailVars = buildEmailEnvVarEntries(readNodeData<CanvasEmailNodeData>(emailNode));
     const { merged, added } = mergeEnvVarEntries(existingEnvVars, emailVars);
-    if (added.length > 0 || (consumerNode.type === "webApp" && consumerNode.data?.emailNodeId !== emailNode.id)) {
+    if (added.length > 0 || (consumerNode.type === "webApp" && readNodeData<CanvasWebAppNodeData>(consumerNode).emailNodeId !== emailNode.id)) {
       nodePatches.push({
         nodeId: consumerNode.id,
         dataPatch: {
@@ -424,13 +514,9 @@ export function resolveConnectionSideEffects({
 
   // 3. WebApp Zone -> WebPage
   if (sType === "webApp" && tType === "webPage") {
-    const zones =
-      (sourceNode.data?.zones as Array<{
-        id: string;
-        handleId: string;
-        accessType?: string;
-        hasLayout?: boolean;
-      }> | undefined) || [];
+    const webAppData = readNodeData<CanvasWebAppNodeData>(sourceNode);
+    const webPageData = readNodeData<CanvasWebPageNodeData>(targetNode);
+    const zones = webAppData.zones || [];
     const normalizedZoneSourceHandle =
       effSourceHandle === "zone-public-in"
         ? "public-in"
@@ -444,15 +530,15 @@ export function resolveConnectionSideEffects({
           z.handleId === normalizedZoneSourceHandle ||
           z.id === effSourceHandle,
       ) ||
-      zones.find((z) => z.id === (targetNode.data?.zoneId as string | undefined)) ||
+      zones.find((z) => z.id === webPageData.zoneId) ||
       zones[0];
     if (matchedZone?.handleId) {
       effSourceHandle = matchedZone.handleId;
     }
 
     const isLayout =
-      Boolean(targetNode.data?.isLayout) ||
-      String(targetNode.data?.label || "").trim().toLowerCase() === "layout";
+      Boolean(webPageData.isLayout) ||
+      String(webPageData.label || "").trim().toLowerCase() === "layout";
 
     // Prevent route & layout collisions under same zone / webApp
     const siblingPages = edges
@@ -461,11 +547,13 @@ export function resolveConnectionSideEffects({
       .filter((n): n is NodeLike => Boolean(n && n.type === "webPage"));
 
     if (matchedZone && isLayout) {
-      const dupLayout = siblingPages.find(
-        (p) =>
-          p.data?.zoneId === matchedZone.id &&
-          (p.data?.isLayout || String(p.data?.label || "").trim().toLowerCase() === "layout"),
-      );
+      const dupLayout = siblingPages.find((p) => {
+        const pData = readNodeData<CanvasWebPageNodeData>(p);
+        return (
+          pData.zoneId === matchedZone.id &&
+          (pData.isLayout || String(pData.label || "").trim().toLowerCase() === "layout")
+        );
+      });
       if (dupLayout) {
         return {
           valid: false,
@@ -483,22 +571,17 @@ export function resolveConnectionSideEffects({
     } else if (!isLayout) {
       const candidateRoute = normalizePageRoute(
         computeCompiledPageRoute({
-          label:
-            (targetNode.data?.route as string | undefined) ||
-            (targetNode.data?.label as string | undefined) ||
-            "/",
-          pathParams: targetNode.data?.pathParams as Array<{ name?: string }> | undefined,
+          label: webPageData.route || webPageData.label || "/",
+          pathParams: webPageData.pathParams,
         }),
       );
       const dupRoutePage = siblingPages.find((p) => {
-        if (p.data?.isLayout) return false;
+        const pData = readNodeData<CanvasWebPageNodeData>(p);
+        if (pData.isLayout) return false;
         const pRoute = normalizePageRoute(
           computeCompiledPageRoute({
-            label:
-              (p.data?.route as string | undefined) ||
-              (p.data?.label as string | undefined) ||
-              "/",
-            pathParams: p.data?.pathParams as Array<{ name?: string }> | undefined,
+            label: pData.route || pData.label || "/",
+            pathParams: pData.pathParams,
           }),
         );
         return pRoute === candidateRoute;
@@ -519,7 +602,7 @@ export function resolveConnectionSideEffects({
       }
     }
 
-    const existingAccess = targetNode.data?.accessType as string | undefined;
+    const existingAccess = webPageData.accessType;
     const isGranularProtected =
       existingAccess === "role-gated" ||
       existingAccess === "org-gated" ||
@@ -528,8 +611,8 @@ export function resolveConnectionSideEffects({
       matchedZone !== undefined
         ? matchedZone.accessType === "protected"
         : effSourceHandle !== undefined &&
-          effSourceHandle !== "public-in" &&
-          effSourceHandle !== "zone-public-in";
+        effSourceHandle !== "public-in" &&
+        effSourceHandle !== "zone-public-in";
     const accessType =
       effIsProtectedZone
         ? isGranularProtected
@@ -541,13 +624,13 @@ export function resolveConnectionSideEffects({
       dataPatch: {
         zoneId:
           matchedZone?.id ||
-          (targetNode.data?.zoneId as string | undefined) ||
+          webPageData.zoneId ||
           (effIsProtectedZone ? "private" : "public"),
         useZoneDefault: accessType === "public" || !isGranularProtected,
         accessType,
         requireAuth: accessType !== "public",
-        ...(sourceNode.data?.authNodeId ? { authNodeId: sourceNode.data.authNodeId } : {}),
-        ...(sourceNode.data?.appSlug ? { appSlug: sourceNode.data.appSlug } : {}),
+        ...(webAppData.authNodeId ? { authNodeId: webAppData.authNodeId } : {}),
+        ...(webAppData.appSlug ? { appSlug: webAppData.appSlug } : {}),
         ...(isLayout ? { isLayout: true, stackOrder: 0 } : {}),
       },
     });
@@ -570,29 +653,15 @@ export function resolveConnectionSideEffects({
     effTargetHandle?.startsWith("section-state-in-")
   ) {
     const fieldId = effSourceHandle.replace("store-field-out-", "");
-    const storeFields =
-      (sourceNode.data?.fields as Array<{
-        id: string;
-        name: string;
-        type: string;
-        isArray?: boolean;
-        customTypeId?: string;
-        customTypeGroupId?: string;
-      }> | undefined) || [];
+    const storeData = readNodeData<CanvasStateStoreNodeData>(sourceNode);
+    const storeFields = storeData.fields || [];
     const matchedField = storeFields.find((f) => f.id === fieldId);
-    const sections =
-      (targetNode.data?.sections as Array<{
-        id: string;
-        stateObjects?: Array<Record<string, unknown>>;
-        [key: string]: unknown;
-      }> | undefined) || [];
+    const sections = readNodeData<CanvasWebPageNodeData>(targetNode).sections || [];
 
     const suffix = effTargetHandle.replace("section-state-in-", "");
     const matchedSection = sections.find((s) => suffix.startsWith(`${s.id}-`)) || sections[0];
     if (matchedSection && matchedField) {
-      const storeName =
-        (sourceNode.data?.storeName as string | undefined) ||
-        (sourceNode.data?.label as string | undefined);
+      const storeName = storeData.storeName || storeData.label;
       edgeData.isStateSubscription = true;
       if (storeName) edgeData.storeName = storeName;
       edgeData.fieldName = matchedField.name;
@@ -602,31 +671,29 @@ export function resolveConnectionSideEffects({
         : generateCanvasId("st");
       const existingStates = matchedSection.stateObjects || [];
       if (!existingStates.some((st) => st.id === stateObjId)) {
-        const updatedSections = sections.map((sec) =>
+        const nextStateObject: PageStateObject = {
+          id: stateObjId,
+          name: matchedField.name,
+          type: matchedField.type,
+          isArray: matchedField.isArray ?? matchedField.type.endsWith("[]"),
+          storeId: sourceNode.id,
+          storeNodeId: sourceNode.id,
+          storeName,
+          fieldId: matchedField.id,
+          storeFieldId: matchedField.id,
+          ...(matchedField.customTypeId
+            ? { customTypeId: matchedField.customTypeId }
+            : {}),
+          ...(matchedField.customTypeGroupId
+            ? { customTypeGroupId: matchedField.customTypeGroupId }
+            : {}),
+        };
+        const updatedSections: PageSection[] = sections.map((sec) =>
           sec.id === matchedSection.id
             ? {
-                ...sec,
-                stateObjects: [
-                  ...existingStates,
-                  {
-                    id: stateObjId,
-                    name: matchedField.name,
-                    type: matchedField.type,
-                    isArray: matchedField.isArray ?? matchedField.type.endsWith("[]"),
-                    storeId: sourceNode.id,
-                    storeNodeId: sourceNode.id,
-                    storeName,
-                    fieldId: matchedField.id,
-                    storeFieldId: matchedField.id,
-                    ...(matchedField.customTypeId
-                      ? { customTypeId: matchedField.customTypeId }
-                      : {}),
-                    ...(matchedField.customTypeGroupId
-                      ? { customTypeGroupId: matchedField.customTypeGroupId }
-                      : {}),
-                  },
-                ],
-              }
+              ...sec,
+              stateObjects: [...existingStates, nextStateObject],
+            }
             : sec,
         );
         nodePatches.push({
@@ -640,15 +707,13 @@ export function resolveConnectionSideEffects({
   // 4B. TypesNode item (`type-out-*`) -> StateStore field or WebPage section stateObject
   if (sType === "types" && effSourceHandle?.startsWith("type-out-")) {
     const typeId = effSourceHandle.replace(/^type-out-/, "");
-    const typesList =
-      (sourceNode.data?.types as Array<{ id: string; name: string }> | undefined) || [];
+    const typesList = readNodeData<CanvasTypesNodeData>(sourceNode).types || [];
     const matchedType = typesList.find((t) => t.id === typeId);
     if (matchedType) {
       edgeData.baseTypeName = matchedType.name;
       if (tType === "state_store" && effTargetHandle?.startsWith("store-field-in-")) {
         const fieldId = effTargetHandle.replace("store-field-in-", "");
-        const fields =
-          (targetNode.data?.fields as Array<Record<string, unknown>> | undefined) || [];
+        const fields = readNodeData<CanvasStateStoreNodeData>(targetNode).fields || [];
         const updatedFields = fields.map((f) => {
           if (f.id !== fieldId) return f;
           const isArray = Boolean(
@@ -666,13 +731,8 @@ export function resolveConnectionSideEffects({
           dataPatch: { fields: updatedFields },
         });
       } else if (tType === "webPage" && effTargetHandle?.startsWith("section-state-in-")) {
-        const sections =
-          (targetNode.data?.sections as Array<{
-            id: string;
-            stateObjects?: Array<Record<string, unknown>>;
-            [key: string]: unknown;
-          }> | undefined) || [];
-        const updatedSections = sections.map((sec) => ({
+        const sections = readNodeData<CanvasWebPageNodeData>(targetNode).sections || [];
+        const updatedSections: PageSection[] = sections.map((sec) => ({
           ...sec,
           stateObjects: (sec.stateObjects || []).map((st) => {
             if (effTargetHandle !== `section-state-in-${sec.id}-${st.id}`) return st;
@@ -705,23 +765,21 @@ export function resolveConnectionSideEffects({
     edgeData.label = String(stepOrder);
     edgeLabel = String(stepOrder);
 
-    const sections =
-      (sourceNode.data?.sections as Array<{
-        id: string;
-        actions?: Array<Record<string, unknown>>;
-        [key: string]: unknown;
-      }> | undefined) || [];
+    const sections = readNodeData<CanvasWebPageNodeData>(sourceNode).sections || [];
 
-    const appendActionStep = (step: Record<string, unknown>, extraActionPatch?: Record<string, unknown>) => {
-      const updatedSections = sections.map((sec) => ({
+    const appendActionStep = (
+      step: FrontendActionStepLike,
+      extraActionPatch?: WebPageEventPatch,
+    ) => {
+      const updatedSections: PageSection[] = sections.map((sec) => ({
         ...sec,
         actions: (sec.actions || []).map((act) => {
           if (act.id !== actionId) return act;
-          const prevSteps = (act.actionSteps as Array<Record<string, unknown>> | undefined) || [];
+          const prevSteps = act.actionSteps || [];
           return {
             ...act,
             ...(extraActionPatch || {}),
-            actionSteps: [...prevSteps, step],
+            actionSteps: [...prevSteps, asActionStepDraft(step)],
           };
         }),
       }));
@@ -732,11 +790,11 @@ export function resolveConnectionSideEffects({
     };
 
     const upsertApiCallActionStep = (
-      stepPatch: Record<string, unknown>,
+      stepPatch: FrontendActionStepLike,
       epMethod: string,
       epRoute: string,
       epId: string,
-      extraActionPatch?: Record<string, unknown>,
+      extraActionPatch?: WebPageEventPatch,
     ) => {
       const normRoute = (v: unknown) =>
         typeof v === "string" ? v.trim().replace(/\/+$/, "") || "/" : "";
@@ -745,37 +803,38 @@ export function resolveConnectionSideEffects({
       const targetNormRoute = normRoute(epRoute);
       const targetNormMethod = normMethod(epMethod);
 
-      const updatedSections = sections.map((sec) => ({
+      const updatedSections: PageSection[] = sections.map((sec) => ({
         ...sec,
         actions: (sec.actions || []).map((act) => {
           if (act.id !== actionId) return act;
-          const prevSteps = (act.actionSteps as Array<Record<string, unknown>> | undefined) || [];
-          const matchIdx = prevSteps.findIndex((s) => {
+          const prevSteps = act.actionSteps || [];
+          const matchIdx = prevSteps.findIndex((rawStep) => {
+            const s = asActionStepLike(rawStep);
             if (s.type !== "api_call") return false;
             if (s.endpointId === epId || s.targetEndpointId === epId) return true;
             const sRoute = normRoute(s.route ?? s.url);
             const sMethod = normMethod(s.method) || "GET";
             return Boolean(sRoute) && sRoute === targetNormRoute && sMethod === targetNormMethod;
           });
-          const nextSteps =
+          const nextSteps: FrontendActionStepDraft[] =
             matchIdx >= 0
-              ? prevSteps.map((s, idx) =>
-                  idx === matchIdx
-                    ? {
-                        ...s,
-                        ...stepPatch,
-                        id: s.id || stepPatch.id,
-                        order: typeof s.order === "number" ? s.order : idx + 1,
-                      }
-                    : s,
-                )
+              ? prevSteps.map((rawStep, idx) => {
+                if (idx !== matchIdx) return rawStep;
+                const s = asActionStepLike(rawStep);
+                return asActionStepDraft({
+                  ...s,
+                  ...stepPatch,
+                  id: s.id || stepPatch.id,
+                  order: typeof s.order === "number" ? s.order : idx + 1,
+                });
+              })
               : [
-                  ...prevSteps,
-                  {
-                    ...stepPatch,
-                    order: prevSteps.length + 1,
-                  },
-                ];
+                ...prevSteps,
+                asActionStepDraft({
+                  ...stepPatch,
+                  order: prevSteps.length + 1,
+                }),
+              ];
           return {
             ...act,
             ...(extraActionPatch || {}),
@@ -792,9 +851,8 @@ export function resolveConnectionSideEffects({
     if (tType === "service" && effTargetHandle?.startsWith("endpoint-in-")) {
       const epId = effTargetHandle.replace("endpoint-in-", "");
       const ep = endpoints.find((e) => e.id === epId && e.nodeId === targetNode.id);
-      const { publicEnvVarName } = toServiceBaseUrlEnvName(
-        (targetNode.data?.label as string | undefined) || targetNode.id,
-      );
+      const serviceLabel = readNodeData<CanvasServiceNodeData>(targetNode).label || targetNode.id;
+      const { publicEnvVarName } = toServiceBaseUrlEnvName(serviceLabel);
       if (ep) {
         upsertApiCallActionStep(
           {
@@ -824,9 +882,7 @@ export function resolveConnectionSideEffects({
 
       const webApp = findWebAppForPage(sourceNode.id, nodes, edges);
       if (webApp) {
-        const curEnv =
-          (webApp.data?.envVars as Array<{ id: string; name: string; description?: string }> | undefined) ||
-          [];
+        const curEnv = readNodeData<CanvasWebAppNodeData>(webApp).envVars || [];
         if (!curEnv.some((v) => v.name === publicEnvVarName)) {
           nodePatches.push({
             nodeId: webApp.id,
@@ -836,7 +892,7 @@ export function resolveConnectionSideEffects({
                 {
                   id: generateCanvasId("env"),
                   name: publicEnvVarName,
-                  description: `Public base URL for ${(targetNode.data?.label as string | undefined) || targetNode.id}`,
+                  description: `Public base URL for ${serviceLabel}`,
                 },
               ],
             },
@@ -847,14 +903,14 @@ export function resolveConnectionSideEffects({
       const fieldId = effTargetHandle?.startsWith("store-field-in-")
         ? effTargetHandle.replace("store-field-in-", "")
         : undefined;
-      const fields =
-        (targetNode.data?.fields as Array<{ id: string; name: string }> | undefined) || [];
+      const targetStore = readNodeData<CanvasStateStoreNodeData>(targetNode);
+      const fields = targetStore.fields || [];
       const matchedField = fieldId ? fields.find((f) => f.id === fieldId) : fields[0];
       if (matchedField) {
-        const binding = {
+        const binding: StoreActionBinding = {
           id: generateCanvasId("sab"),
           storeNodeId: targetNode.id,
-          storeName: (targetNode.data?.storeName as string | undefined) || targetNode.data?.label,
+          storeName: targetStore.storeName || targetStore.label,
           targetFieldId: matchedField.id,
           targetFieldName: matchedField.name,
           actionType: "set",
@@ -875,23 +931,23 @@ export function resolveConnectionSideEffects({
       const keyId = effTargetHandle?.startsWith("storage-key-in-")
         ? effTargetHandle.replace("storage-key-in-", "")
         : undefined;
-      const keys =
-        (targetNode.data?.keys as Array<{ id: string; name: string }> | undefined) || [];
+      const storageData = readNodeData<CanvasBrowserStorageNodeData>(targetNode);
+      const keys = storageData.keys || [];
       const matchedKey = keyId ? keys.find((k) => k.id === keyId) : keys[0];
       appendActionStep({
         id: generateCanvasId("astep"),
         type: "browser_storage",
         storageNodeId: targetNode.id,
-        storageName: targetNode.data?.storageName || targetNode.data?.label,
-        storageEngine: targetNode.data?.storageEngine || "localStorage",
+        storageName: storageData.storageName || storageData.label,
+        storageEngine: storageData.storageEngine || "localStorage",
         keyId: matchedKey?.id,
         keyName: matchedKey?.name,
         operation: "set",
       });
     } else if (tType === "page_ref") {
-      const targetPageId = targetNode.data?.targetPageId as string | undefined;
+      const targetPageId = readNodeData<CanvasPageRefNodeData>(targetNode).targetPageId;
       const targetPage = targetPageId ? nodes.find((n) => n.id === targetPageId) : undefined;
-      const targetRoute = (targetPage?.data?.route as string | undefined) || "/";
+      const targetRoute = readNodeData<CanvasWebPageNodeData>(targetPage).route || "/";
       appendActionStep(
         {
           id: generateCanvasId("astep"),
@@ -906,7 +962,121 @@ export function resolveConnectionSideEffects({
           navigationType: "router",
         },
       );
+    } else if (tType === "websocket") {
+      const emMatch = effTargetHandle?.match(/^ws-(?:client-)?emit-(?:in|out)-(.+)$/);
+      const wsData = readNodeData<WebSocketNodeData>(targetNode);
+      const clientEmitters = wsData.clientEmitters || [];
+      const serverEmitters = wsData.emitters || [];
+      const matchedEmitter = emMatch?.[1]
+        ? clientEmitters.find((em) => em.id === emMatch[1]) ||
+        serverEmitters.find((em) => em.id === emMatch[1])
+        : clientEmitters[0];
+      const emitterName = matchedEmitter?.name?.trim() || "";
+      const fnName = getWebSocketEmitterFunctionName(
+        emitterName || "message",
+        "client",
+      );
+      const inputFields = (matchedEmitter?.payloadSchema?.fields || [])
+        .filter((f) => Boolean(f?.name?.trim()))
+        .map((f) => ({
+          name: f.name.trim(),
+          type: f.type || "string",
+          required: f.required !== false,
+        }));
+      const returnFields = matchedEmitter?.ackSchema?.fields
+        ?.filter((f) => Boolean(f?.name?.trim()))
+        .map((f) => ({
+          name: f.name.trim(),
+          type: f.type || "string",
+          required: f.required !== false,
+        }));
+
+      const wsEmitStep: FrontendActionStepDraft = {
+        id: generateCanvasId("astep"),
+        order: 1,
+        type: "websocket_emit",
+        name: emitterName ? `Emit ${emitterName}` : "WebSocket Emit",
+        outputVariable: `${fnName}Result`,
+        websocketNodeId: targetNode.id,
+        ...(matchedEmitter?.id ? { websocketEmitterId: matchedEmitter.id } : {}),
+        ...(emitterName ? { websocketEmitterName: emitterName } : {}),
+        functionRef: {
+          name: fnName,
+          importPath: "@/lib/ws-emitters",
+          isGlobal: false,
+          inputSchema: inputFields,
+          ...(returnFields ? { returnSchema: returnFields } : {}),
+        },
+        websocketBindings: inputFields.map((field) => ({
+          argName: field.name,
+          source: { kind: "literal", value: "" },
+        })),
+      };
+
+      const updatedSections: PageSection[] = sections.map((sec) => ({
+        ...sec,
+        actions: (sec.actions || []).map((act) => {
+          if (act.id !== actionId) return act;
+          const prevSteps = act.actionSteps || [];
+          const matchIdx = prevSteps.findIndex(
+            (s) =>
+              s.type === "websocket_emit" &&
+              s.websocketNodeId === targetNode.id &&
+              (!matchedEmitter?.id || s.websocketEmitterId === matchedEmitter.id),
+          );
+          const nextSteps: FrontendActionStepDraft[] =
+            matchIdx >= 0
+              ? prevSteps.map((s, idx) =>
+                idx === matchIdx
+                  ? {
+                    ...s,
+                    ...wsEmitStep,
+                    id: s.id || wsEmitStep.id,
+                    order: typeof s.order === "number" ? s.order : idx + 1,
+                    websocketBindings:
+                      Array.isArray(s.websocketBindings) && s.websocketBindings.length > 0
+                        ? s.websocketBindings
+                        : wsEmitStep.websocketBindings,
+                  }
+                  : s,
+              )
+              : [
+                ...prevSteps,
+                {
+                  ...wsEmitStep,
+                  order: prevSteps.length + 1,
+                },
+              ];
+          return {
+            ...act,
+            actionSteps: nextSteps,
+          };
+        }),
+      }));
+
+      nodePatches.push({
+        nodeId: sourceNode.id,
+        dataPatch: {
+          sections: updatedSections,
+          websocketEnabled: true,
+        },
+      });
     }
+  }
+
+  // 5b. WebPage subscription (`ws-client-listen-out-*`) -> WebSocketNode client listener (`ws-client-listen-in-*`)
+  if (
+    sType === "webPage" &&
+    tType === "websocket" &&
+    effSourceHandle?.startsWith(WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT) &&
+    sourceNode.data?.websocketEnabled !== true
+  ) {
+    nodePatches.push({
+      nodeId: sourceNode.id,
+      dataPatch: {
+        websocketEnabled: true,
+      },
+    });
   }
 
   // 6. Global Transformer -> Service / WebPage (auto-bridge via transformer_ref!)
@@ -930,11 +1100,9 @@ export function resolveConnectionSideEffects({
           (tType === "webPage" && n.data?.targetWebPageId === targetNode.id)),
     );
 
+    const transformerData = readNodeData<CanvasTransformerNodeData>(sourceNode);
     const refId = existingRef?.id || generateCanvasId("node");
-    const fnName =
-      (sourceNode.data?.functionName as string | undefined) ||
-      (sourceNode.data?.label as string | undefined) ||
-      "transform";
+    const fnName = transformerData.functionName || transformerData.label || "transform";
 
     if (!existingRef) {
       createdNodes.push({
@@ -982,22 +1150,22 @@ export function resolveConnectionSideEffects({
     const endpoint = endpoints.find((e) => e.id === epId && e.nodeId === serviceNode.id);
 
     if (endpoint && epId) {
+      const dbRefData = readNodeData<CanvasEntityNodeData>(dbRefNode);
       const dbRefHandle = sType === "db_ref" ? effSourceHandle : effTargetHandle;
       const opName = dbRefHandle?.replace(/^(?:func-out-|func-)/, "") || "queryRecords";
       const opNorm = opName.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
       const refLabelNorm =
-        typeof dbRefNode.data?.label === "string"
-          ? dbRefNode.data.label.trim().toLowerCase().replace(/[^a-z0-9]/g, "")
+        typeof dbRefData.label === "string"
+          ? dbRefData.label.trim().toLowerCase().replace(/[^a-z0-9]/g, "")
           : "";
-      const existingSteps =
-        (endpoint.pipelineSteps as Array<Record<string, unknown>> | undefined) || [];
+      const existingSteps = readPipelineSteps(endpoint);
       const hasLinkedStep = existingSteps.some(
         (s) => s.type === "db_operation" && s.dbRefNodeId === dbRefNode.id,
       );
       if (!hasLinkedStep) {
         const unlinkedMatchIdx = existingSteps.findIndex((s) => {
           if (s.type !== "db_operation" || s.dbRefNodeId) return false;
-          if (dbRefNode.data?.tableRef && s.tableNodeId === dbRefNode.data.tableRef) {
+          if (dbRefData.tableRef && s.tableNodeId === dbRefData.tableRef) {
             return true;
           }
           const stepTableNorm =
@@ -1015,17 +1183,15 @@ export function resolveConnectionSideEffects({
             .trim()
             .toLowerCase()
             .replace(/[^a-z0-9]/g, "");
-          const fnNameNorm = String(
-            (s.functionRef as { name?: string } | undefined)?.name || "",
-          )
+          const fnNameNorm = String(s.functionRef?.name || "")
             .trim()
             .toLowerCase()
             .replace(/[^a-z0-9]/g, "");
           return Boolean(
             opNorm &&
-              (stepOpNorm === opNorm ||
-                stepNameNorm === opNorm ||
-                fnNameNorm === opNorm),
+            (stepOpNorm === opNorm ||
+              stepNameNorm === opNorm ||
+              fnNameNorm === opNorm),
           );
         });
         const nextSteps = [...existingSteps];
@@ -1033,19 +1199,19 @@ export function resolveConnectionSideEffects({
           const existingStep = nextSteps[unlinkedMatchIdx]!;
           nextSteps[unlinkedMatchIdx] = {
             ...existingStep,
-            databaseId: existingStep.databaseId ?? dbRefNode.data?.databaseId,
-            tableNodeId: existingStep.tableNodeId ?? dbRefNode.data?.tableRef,
+            databaseId: existingStep.databaseId ?? dbRefData.databaseId,
+            tableNodeId: existingStep.tableNodeId ?? dbRefData.tableRef,
             dbRefNodeId: dbRefNode.id,
             operationId: existingStep.operationId || opName,
           };
         } else {
-          const dbStep = {
+          const dbStep: PipelineStepLike = {
             id: generateCanvasId("step-db"),
             name: opName,
             type: "db_operation",
             enabled: true,
-            databaseId: dbRefNode.data?.databaseId,
-            tableNodeId: dbRefNode.data?.tableRef,
+            databaseId: dbRefData.databaseId,
+            tableNodeId: dbRefData.tableRef,
             dbRefNodeId: dbRefNode.id,
             operationId: opName,
             outputVariable: `${opName}Result`,
@@ -1056,8 +1222,9 @@ export function resolveConnectionSideEffects({
           else nextSteps.push(dbStep);
         }
 
-        const prevDbIds = (endpoint.databaseNodeIds as string[] | undefined) || [];
-        const targetDbId = dbRefNode.data?.databaseId as string | undefined;
+        const epRecord = readEndpointRecord(endpoint);
+        const prevDbIds = epRecord.databaseNodeIds || [];
+        const targetDbId = dbRefData.databaseId;
         endpointPatches.push({
           endpointId: endpoint.id,
           nodeId: serviceNode.id,
@@ -1083,27 +1250,25 @@ export function resolveConnectionSideEffects({
     const epId = srvHandle?.replace(/^(?:endpoint-out-|endpoint-in-)/, "");
     const endpoint = endpoints.find((e) => e.id === epId && e.nodeId === serviceNode.id);
     if (endpoint) {
-      const existingSteps =
-        (endpoint.pipelineSteps as Array<Record<string, unknown>> | undefined) || [];
-      const tableNodeId = (cacheNode.data?.schemaRef as string | undefined) || cacheNode.id;
+      const cacheData = readNodeData<CanvasEntityNodeData>(cacheNode);
+      const existingSteps = readPipelineSteps(endpoint);
+      const tableNodeId = cacheData.schemaRef || cacheNode.id;
       if (!existingSteps.some((s) => s.type === "redis_operation" && s.tableNodeId === tableNodeId)) {
+        const redisStep: PipelineStepLike = {
+          id: generateCanvasId("step-redis"),
+          name: `Cache ${cacheData.label || "Lookup"}`,
+          type: "redis_operation",
+          enabled: true,
+          databaseId: cacheData.databaseId,
+          tableNodeId,
+          outputVariable: "cachedResult",
+          inputBindings: [],
+        };
         endpointPatches.push({
           endpointId: endpoint.id,
           nodeId: serviceNode.id,
           patch: {
-            pipelineSteps: [
-              ...existingSteps,
-              {
-                id: generateCanvasId("step-redis"),
-                name: `Cache ${(cacheNode.data?.label as string | undefined) || "Lookup"}`,
-                type: "redis_operation",
-                enabled: true,
-                databaseId: cacheNode.data?.databaseId,
-                tableNodeId,
-                outputVariable: "cachedResult",
-                inputBindings: [],
-              },
-            ],
+            pipelineSteps: [...existingSteps, redisStep],
           },
         });
       }
@@ -1117,10 +1282,11 @@ export function resolveConnectionSideEffects({
   ) {
     const storageNode = sType === "storage" ? sourceNode : targetNode;
     const refNode = sType === "storage" ? targetNode : sourceNode;
+    const storageData = readNodeData<CanvasStorageNodeData>(storageNode);
+    const refData = readNodeData<CanvasStorageNodeData>(refNode);
     const handle = sType === "storage" ? effSourceHandle : effTargetHandle;
     const bucketIdMatch = handle?.match(/^buckets?:(?:out|in):(.+)$/);
-    const buckets =
-      (storageNode.data?.buckets as Array<{ id: string; name: string }> | undefined) || [];
+    const buckets = storageData.buckets || [];
     const matchedBucket =
       (bucketIdMatch?.[1]
         ? buckets.find((b) => b.id === bucketIdMatch[1] || b.name === bucketIdMatch[1])
@@ -1132,8 +1298,8 @@ export function resolveConnectionSideEffects({
           storageNodeId: storageNode.id,
           bucketId: matchedBucket.id,
           bucketName: matchedBucket.name,
-          storageProvider: (storageNode.data?.storageProvider as string | undefined) || "s3",
-          label: (refNode.data?.label as string | undefined) || matchedBucket.name,
+          storageProvider: storageData.storageProvider || "s3",
+          label: refData.label || matchedBucket.name,
         },
       });
     }
@@ -1186,30 +1352,29 @@ export function resolveConnectionSideEffects({
     const epId = srvHandle?.replace(/^(?:endpoint-in-|endpoint-out-)/, "");
     const endpoint = endpoints.find((e) => e.id === epId && e.nodeId === serviceNode.id);
     if (endpoint) {
-      const existingSteps =
-        (endpoint.pipelineSteps as Array<Record<string, unknown>> | undefined) || [];
+      const lgData = readNodeData<CanvasLangGraphNodeData>(lgNode);
+      const serviceData = readNodeData<CanvasServiceNodeData>(serviceNode);
+      const existingSteps = readPipelineSteps(endpoint);
       if (!existingSteps.some((s) => s.type === "langgraph_invoke" && s.langGraphTargetNodeId === lgNode.id)) {
+        const lgStep: PipelineStepLike = {
+          id: generateCanvasId("step-lg"),
+          name: lgData.label || "Invoke AI Agent",
+          type: "langgraph_invoke",
+          enabled: true,
+          langGraphAction: "invoke",
+          langGraphTargetNodeId: lgNode.id,
+          langGraphStreamingEnabled: Boolean(serviceData.enableSse),
+          langGraphStreamingProtocol: serviceData.enableSse ? "sse" : "sse",
+          langGraphStateMapping: { messages: "body.message" },
+          langGraphThreadIdSource: "body.thread_id",
+          outputVariable: "agentResult",
+          inputBindings: [],
+        };
         endpointPatches.push({
           endpointId: endpoint.id,
           nodeId: serviceNode.id,
           patch: {
-            pipelineSteps: [
-              ...existingSteps,
-              {
-                id: generateCanvasId("step-lg"),
-                name: (lgNode.data?.label as string | undefined) || "Invoke AI Agent",
-                type: "langgraph_invoke",
-                enabled: true,
-                langGraphAction: "invoke",
-                langGraphTargetNodeId: lgNode.id,
-                langGraphStreamingEnabled: Boolean(serviceNode.data?.enableSse),
-                langGraphStreamingProtocol: serviceNode.data?.enableSse ? "sse" : "sse",
-                langGraphStateMapping: { messages: "body.message" },
-                langGraphThreadIdSource: "body.thread_id",
-                outputVariable: "agentResult",
-                inputBindings: [],
-              },
-            ],
+            pipelineSteps: [...existingSteps, lgStep],
           },
         });
       }
@@ -1224,8 +1389,7 @@ export function resolveConnectionSideEffects({
     effTargetHandle?.startsWith("rtc-right-in-")
   ) {
     const rtcId = effTargetHandle.replace("rtc-right-in-", "");
-    const existingRtcs =
-      (targetNode.data?.realtimeConnections as Array<{ id: string }> | undefined) || [];
+    const existingRtcs = readNodeData<CanvasWebPageNodeData>(targetNode).realtimeConnections || [];
     if (!existingRtcs.some((c) => c.id === rtcId)) {
       nodePatches.push({
         nodeId: targetNode.id,
@@ -1245,12 +1409,10 @@ export function resolveConnectionSideEffects({
 
   // 13. Email Webhook (`email-out-webhook-<id-or-event>`) or Template (`email-out-template-<id>`)
   if (sType === "email" && effSourceHandle?.startsWith("email-out")) {
+    const emailData = readNodeData<CanvasEmailNodeData>(sourceNode);
     const webhookKey = parseEmailWebhookOutHandle(effSourceHandle);
     if (webhookKey) {
-      const handlers =
-        (sourceNode.data?.webhookHandlers as
-          | Array<{ id: string; name?: string; events: string[] }>
-          | undefined) || [];
+      const handlers = emailData.webhookHandlers || [];
       const matchedHandler = handlers.find((h) => h.id === webhookKey);
       if (matchedHandler) {
         edgeData.emailWebhookHandlerId = matchedHandler.id;
@@ -1262,8 +1424,7 @@ export function resolveConnectionSideEffects({
       }
     } else {
       const templateId = parseEmailTemplateOutHandle(effSourceHandle);
-      const templates =
-        (sourceNode.data?.templates as EmailTemplateStepSource[] | undefined) || [];
+      const templates = emailData.templates || [];
       const matchedTemplate = templateId
         ? templates.find((t) => t.id === templateId) || templates[0]
         : templates[0];
@@ -1281,7 +1442,7 @@ export function resolveConnectionSideEffects({
           ? effTargetHandle.replace("consumedEvents-in-", "")
           : undefined;
 
-        const buildNextSteps = (existingSteps: Array<Record<string, unknown>>) => {
+        const buildNextSteps = (existingSteps: PipelineStepLike[]) => {
           const alreadyHas = existingSteps.some(
             (s) =>
               s.type === "email_send" &&
@@ -1294,7 +1455,7 @@ export function resolveConnectionSideEffects({
             emailNodeId: sourceNode.id,
             template: matchedTemplate,
             existingOutputVariables: existingSteps
-              .map((s) => s.outputVariable as string | undefined)
+              .map((s) => s.outputVariable)
               .filter((v): v is string => Boolean(v)),
           });
           const returnIdx = existingSteps.findIndex((s) => s.type === "return_response");
@@ -1306,8 +1467,7 @@ export function resolveConnectionSideEffects({
         if (epId) {
           const ep = endpoints.find((e) => e.id === epId && e.nodeId === targetNode.id);
           if (ep) {
-            const existingSteps =
-              (ep.pipelineSteps as Array<Record<string, unknown>> | undefined) || [];
+            const existingSteps = readPipelineSteps(ep);
             const nextSteps = buildNextSteps(existingSteps);
             if (nextSteps) {
               endpointPatches.push({
@@ -1320,8 +1480,7 @@ export function resolveConnectionSideEffects({
         } else if (evId) {
           const ev = events.find((e) => e.id === evId && e.nodeId === targetNode.id);
           if (ev) {
-            const existingSteps =
-              (ev.pipelineSteps as Array<Record<string, unknown>> | undefined) || [];
+            const existingSteps = readPipelineSteps(ev);
             const nextSteps = buildNextSteps(existingSteps);
             if (nextSteps) {
               eventPatches.push({
@@ -1339,12 +1498,10 @@ export function resolveConnectionSideEffects({
 
   // 14. Payments Webhook (`payments-out-webhook-<id-or-event>`) or Product (`payments-out-product-<id>`)
   if (sType === "payments" && effSourceHandle?.startsWith("payments-out")) {
+    const paymentsData = readNodeData<CanvasPaymentsNodeData>(sourceNode);
     const webhookKey = parsePaymentsWebhookOutHandle(effSourceHandle);
     if (webhookKey) {
-      const handlers =
-        (sourceNode.data?.webhookHandlers as
-          | Array<{ id: string; name?: string; events: string[] }>
-          | undefined) || [];
+      const handlers = paymentsData.webhookHandlers || [];
       const matchedHandler = handlers.find((h) => h.id === webhookKey);
       if (matchedHandler) {
         edgeData.paymentsWebhookHandlerId = matchedHandler.id;
@@ -1357,8 +1514,7 @@ export function resolveConnectionSideEffects({
     } else {
       const discountId = parsePaymentsDiscountOutHandle(effSourceHandle);
       if (discountId) {
-        const discounts =
-          (sourceNode.data?.discounts as Array<{ id: string; code: string }> | undefined) || [];
+        const discounts = paymentsData.discounts || [];
         const matchedDiscount = discounts.find((d) => d.id === discountId) || discounts[0];
         if (matchedDiscount) {
           edgeData.paymentsDiscountId = matchedDiscount.id;
@@ -1366,8 +1522,7 @@ export function resolveConnectionSideEffects({
         }
       } else {
         const productId = parsePaymentsProductOutHandle(effSourceHandle);
-        const plans =
-          (sourceNode.data?.plans as Array<{ id: string; name: string }> | undefined) || [];
+        const plans = paymentsData.plans || [];
         const matchedPlan = productId
           ? plans.find((p) => p.id === productId) || plans[0]
           : plans[0];
@@ -1377,6 +1532,87 @@ export function resolveConnectionSideEffects({
           edgeData.paymentsProductName = matchedPlan.name;
         }
       }
+    }
+  }
+
+  // 15. Database / Redis instance -> Entity / Redis schema (`databaseId` sync)
+  if (
+    (sType === "database" && tType === "entity") ||
+    (sType === "redis_instance" && (tType === "redis_schema" || tType === "entity"))
+  ) {
+    const targetEntity = readNodeData<CanvasEntityNodeData>(targetNode);
+    if (targetEntity.databaseId !== sourceNode.id) {
+      nodePatches.push({
+        nodeId: targetNode.id,
+        dataPatch: { databaseId: sourceNode.id },
+      });
+    }
+  }
+
+  // 16. Entity <-> Entity Foreign Key (`foreign-key` column reference sync)
+  if (
+    sType === "entity" &&
+    tType === "entity" &&
+    validation.edgeType === "foreign-key"
+  ) {
+    let sourceColIndex: number | undefined;
+    let targetColIndex: number | undefined;
+    if (effSourceHandle?.startsWith("source-")) {
+      sourceColIndex = parseInt(effSourceHandle.replace("source-", ""), 10);
+    } else if (effSourceHandle?.startsWith("target-")) {
+      targetColIndex = parseInt(effSourceHandle.replace("target-", ""), 10);
+    }
+    if (effTargetHandle?.startsWith("target-")) {
+      targetColIndex = parseInt(effTargetHandle.replace("target-", ""), 10);
+    } else if (effTargetHandle?.startsWith("source-")) {
+      sourceColIndex = parseInt(effTargetHandle.replace("source-", ""), 10);
+    }
+
+    const srcData = readNodeData<CanvasEntityNodeData>(sourceNode);
+    const tgtData = readNodeData<CanvasEntityNodeData>(targetNode);
+    const srcCols = Array.isArray(srcData.columns) ? srcData.columns : [];
+    const tgtCols = Array.isArray(tgtData.columns) ? tgtData.columns : [];
+
+    if (
+      sourceColIndex !== undefined &&
+      !Number.isNaN(sourceColIndex) &&
+      targetColIndex !== undefined &&
+      !Number.isNaN(targetColIndex) &&
+      srcCols[sourceColIndex] &&
+      tgtCols[targetColIndex]
+    ) {
+      const sourceCol = srcCols[sourceColIndex]!;
+      const targetCol = tgtCols[targetColIndex]!;
+      const isSourcePK = Boolean(
+        sourceCol.isPrimaryKey || sourceCol.isUnique || sourceCol.name === "_id" || sourceCol.name === "id",
+      );
+      const isTargetPK = Boolean(
+        targetCol.isPrimaryKey || targetCol.isUnique || targetCol.name === "_id" || targetCol.name === "id",
+      );
+
+      const fkIsTarget = !(isTargetPK && !isSourcePK);
+      const fkNode = fkIsTarget ? targetNode : sourceNode;
+      const fkCols = fkIsTarget ? tgtCols : srcCols;
+      const fkColIndex = fkIsTarget ? targetColIndex : sourceColIndex;
+      const refNodeData = fkIsTarget ? srcData : tgtData;
+      const refCol = fkIsTarget ? sourceCol : targetCol;
+      const fkCol = fkCols[fkColIndex]!;
+
+      const refTable = String(refNodeData.tableName || refNodeData.label || fkNode.id);
+      const refColName = String(refCol.name || "_id");
+      const nextCols = [...fkCols];
+      nextCols[fkColIndex] = {
+        ...fkCol,
+        isForeignKey: true,
+        references: {
+          table: refTable,
+          column: refColName,
+        },
+      };
+      nodePatches.push({
+        nodeId: fkNode.id,
+        dataPatch: { columns: nextCols },
+      });
     }
   }
 

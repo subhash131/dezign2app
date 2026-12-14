@@ -138,12 +138,17 @@ export function createReflectNode(llm: SupportedChatModel) {
         : "\n\nStructural Audit: 0 invariant violations.") + verificationBlock;
 
     let toolCallsSinceLastHuman = 0;
+    let alreadyInspectedThisTurn = false;
     for (let i = state.messages.length - 1; i >= 0; i--) {
       const msg = state.messages[i];
       if (!msg) continue;
       if (msg.type === "human") break;
-      if (getMessageToolCalls(msg).length > 0) {
+      const calls = getMessageToolCalls(msg);
+      if (calls.length > 0) {
         toolCallsSinceLastHuman += 1;
+        if (calls.some((c) => c.name === "inspect_canvas_graph")) {
+          alreadyInspectedThisTurn = true;
+        }
       }
     }
     const priorStage2BuilderTurns =
@@ -194,11 +199,27 @@ export function createReflectNode(llm: SupportedChatModel) {
           state.referencedEntities,
         ),
       );
+      const baseReflectTools = state.directCanvasEdit
+        ? allTools
+        : selectToolsForPlanStatus(plan.status);
+      // Fresh canvas state is already in SystemMessage (unless targeted refs narrowed it);
+      // disallow repeated inspect_canvas_graph loops once full canvas is present,
+      // already inspected, or a mutation already succeeded with 0 audit warnings.
+      const hasAnySuccessTool = recentToolMsgs.some(
+        (m) =>
+          (m as { status?: string }).status !== "error" &&
+          typeof m.name === "string" &&
+          m.name !== "inspect_canvas_graph",
+      );
+      const effectiveReflectTools =
+        !hasTargetedRefs ||
+        alreadyInspectedThisTurn ||
+        (hasAnySuccessTool && !hasFailure && auditWarnings.length === 0)
+          ? baseReflectTools.filter((t) => t.name !== "inspect_canvas_graph")
+          : baseReflectTools;
       response = await invokeWithToolsRecovery(
         llm,
-        toActionIntentTools(
-          state.directCanvasEdit ? allTools : selectToolsForPlanStatus(plan.status),
-        ),
+        toActionIntentTools(effectiveReflectTools),
         [systemMsg, ...sliceCurrentTurnMessages(state.messages), reflectionPrompt],
         config,
       );

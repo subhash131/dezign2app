@@ -435,7 +435,7 @@ ${priorBlock}${refsBlock}${liveCanvasBlock}
 
 Write a crisp, concrete Mini-Design covering:
 1. **Mental Model & Flow**: Exact runtime flow (e.g., UI trigger -> API endpoint / WebSocket \`connection -> client emit -> server listen -> server emit -> client listen\`, room IDs if room-scoped, auth).
-2. **Planned Canvas Changes**: Exact existing nodes to reuse (by ID/label) or new nodes/actions/endpoints/steps/edges to create or update (exact handles like \`events-<actId> -> ws-client-emit-in-<emId>\`, \`rtc-out-<id> -> ws-client-listen-in-<clId>\`, \`ws-listen-out-<lsId> -> rtc-in-wsl-<wsId>-<lsId>\`; remember \`ServiceNode\` has NO \`service-out\` handle).
+2. **Planned Canvas Changes**: Exact existing nodes to reuse (by ID/label) or new nodes/actions/endpoints/steps/edges to create or update (exact handles like \`events-<actId> -> ws-client-emit-in-<emId>\`, \`ws-client-listen-out-<id> -> ws-client-listen-in-<clId>\`, \`ws-listen-out-<lsId> -> ws-listen-in-wsl-<wsId>-<lsId>\`; remember \`ServiceNode\` has NO \`service-out\` handle).
 3. **Verification Criteria**: Concrete checks to verify after implementation.
 
 Keep it concise (under 25 lines). End with:

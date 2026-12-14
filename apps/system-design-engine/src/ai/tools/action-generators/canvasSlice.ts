@@ -2,12 +2,19 @@ import {
   databaseDataSchema,
   endpointSchema,
   entityDataSchema,
+  getSectionStateInHandle,
+  getStateStoreFieldInHandle,
+  getStateStoreFieldOutHandle,
+  getWebPageActionInHandle,
+  getWebPageActionOutHandle,
   kafkaDataSchema,
   stateStoreNodeDataSchema,
   storageDataSchema,
   typesNodeDataSchema,
   webAppDataSchema,
   webPageDataSchema,
+  WEBSOCKET_HANDLE_PREFIXES,
+  WEBSOCKET_SECTION_METADATA,
   type EdgeLike,
   type EndpointLikeRecord,
   type EventLikeRecord,
@@ -111,7 +118,11 @@ export function sliceFrontendContext(
           .map((s) => {
             const states = (s.stateObjects ?? []).map((st) => st.name).join(",");
             const acts = (s.actions ?? [])
-              .map((a) => (a.id ? `${a.id}:${a.name}` : a.name))
+              .map((a) =>
+                a.id
+                  ? `${a.id}:${a.name}(out="${getWebPageActionOutHandle(a.id)}")`
+                  : a.name,
+              )
               .join(",");
             return `${s.id}:"${s.name}"(states=[${states}],actions=[${acts}])`;
           })
@@ -249,7 +260,15 @@ export function sliceBackendContext(
         extra = `${tableRef ? ` tableRef=${tableRef}` : ""}${dbId ? ` db=${dbId}` : ""}`;
       } else if (n.type === "webPage") {
         const parsed = webPageDataSchema.safeParse(n.data);
-        if (parsed.success && parsed.data.route) extra = ` route="${parsed.data.route}"`;
+        if (parsed.success) {
+          const routePart = parsed.data.route ? ` route="${parsed.data.route}"` : "";
+          const actionSummaries = (parsed.data.sections ?? []).flatMap((sec) =>
+            (sec.actions ?? []).map((a) => `${a.id}:${a.name}`),
+          );
+          const actionsPart =
+            actionSummaries.length > 0 ? ` actions=[${actionSummaries.join(",")}]` : "";
+          extra = `${routePart}${actionsPart}`;
+        }
       } else if (n.type === "storage") {
         const parsed = storageDataSchema.safeParse(n.data);
         if (parsed.success && parsed.data.buckets?.length) {
@@ -310,6 +329,105 @@ export function sliceGraphTopologyContext(
           );
         }
       }
+    } else if (n.type === "webPage") {
+      const parsed = webPageDataSchema.safeParse(n.data);
+      if (parsed.success) {
+        for (const sec of parsed.data.sections ?? []) {
+          const actParts = (sec.actions ?? []).map((a) => {
+            const actId = a.id || "";
+            return actId
+              ? `${a.name}[id="${actId}", event=${a.event || "click"}](out="${getWebPageActionOutHandle(actId)}", in="${getWebPageActionInHandle(actId, a.event)}")`
+              : `${a.name}[event=${a.event || "click"}]`;
+          });
+          const stateParts = (sec.stateObjects ?? []).map(
+            (st) => `${st.name}(in="${getSectionStateInHandle(sec.id, st.id)}")`,
+          );
+          if (actParts.length > 0 || stateParts.length > 0) {
+            lines.push(
+              `  section ${sec.id} "${truncate(sec.name, 40)}":${actParts.length > 0 ? ` actions=[${actParts.join(", ")}]` : ""}${stateParts.length > 0 ? ` states=[${stateParts.join(", ")}]` : ""}`,
+            );
+          }
+        }
+        const wsListeners = Array.isArray(n.data?.websocketListeners)
+          ? (n.data.websocketListeners as Array<{
+              id?: string;
+              eventName?: string;
+              websocketListenerId?: string;
+            }>)
+          : [];
+        if (wsListeners.length > 0) {
+          lines.push(
+            `  websocketListeners: ${wsListeners
+              .map(
+                (wl) =>
+                  `${wl.eventName || wl.id}(in="${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_IN}${wl.id}", out="${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}${wl.id}"${wl.websocketListenerId ? `, clientListenerId="${wl.websocketListenerId}"` : ""})`,
+              )
+              .join(", ")}`,
+          );
+        }
+        const rtcs = parsed.data.realtimeConnections ?? [];
+        if (rtcs.length > 0) {
+          lines.push(
+            `  realtimeConnections: ${rtcs.map((r) => `${r.protocol}:${r.eventName || r.id}(rightIn="rtc-right-in-${r.id}")`).join(", ")}`,
+          );
+        }
+      }
+    } else if (n.type === "websocket") {
+      const formatItems = (key: keyof typeof WEBSOCKET_SECTION_METADATA) => {
+        const meta = WEBSOCKET_SECTION_METADATA[key];
+        const items = Array.isArray(n.data?.[meta.dataKey])
+          ? (n.data[meta.dataKey] as Array<{ id?: string; name?: string; eventName?: string }>)
+          : [];
+        return items
+          .map((item) => {
+            const itemId = String(item.id || "");
+            const itemName = String(item.name || item.eventName || itemId);
+            return `${itemName}(id="${itemId}", in="${meta.inHandlePrefix}${itemId}", out="${meta.outHandlePrefix}${itemId}")`;
+          })
+          .join(", ");
+      };
+      const ce = formatItems("clientEmitter");
+      const sl = formatItems("listener");
+      const se = formatItems("emitter");
+      const cl = formatItems("clientListener");
+      lines.push(`  wsHandleIn="${WEBSOCKET_HANDLE_PREFIXES.NODE_IN}"`);
+      if (ce) lines.push(`  clientEmitters: ${ce}`);
+      if (sl) lines.push(`  serverListeners: ${sl}`);
+      if (se) lines.push(`  serverEmitters: ${se}`);
+      if (cl) lines.push(`  clientListeners: ${cl}`);
+    } else if (n.type === "state_store") {
+      const parsed = stateStoreNodeDataSchema.safeParse(n.data);
+      if (parsed.success && parsed.data.fields?.length) {
+        lines.push(
+          `  fields: ${parsed.data.fields
+            .map(
+              (f) =>
+                `${f.name}:${f.type}(in="${getStateStoreFieldInHandle(f.id)}", out="${getStateStoreFieldOutHandle(f.id)}")`,
+            )
+            .join(", ")}`,
+        );
+      }
+    } else if (n.type === "storage") {
+      const parsed = storageDataSchema.safeParse(n.data);
+      if (parsed.success && parsed.data.buckets?.length) {
+        lines.push(
+          `  buckets: ${parsed.data.buckets.map((b) => `${b.name}(out="buckets:out:${b.id}")`).join(", ")}`,
+        );
+      }
+    } else if (n.type === "kafka") {
+      const parsed = kafkaDataSchema.safeParse(n.data);
+      if (parsed.success && parsed.data.topics?.length) {
+        lines.push(
+          `  topics: ${parsed.data.topics.map((t) => `${t.name}(in="topics:in:${t.id}", out="topics:out:${t.id}")`).join(", ")}`,
+        );
+      }
+    } else if (n.type === "types") {
+      const parsed = typesNodeDataSchema.safeParse(n.data);
+      if (parsed.success && parsed.data.types?.length) {
+        lines.push(
+          `  types: ${parsed.data.types.slice(0, 20).map((t) => `${t.name}(out="type-out-${t.id}")`).join(", ")}`,
+        );
+      }
     }
   }
   if (webAppZoneLines.length > 0) {
@@ -319,13 +437,19 @@ export function sliceGraphTopologyContext(
   if (endpoints.length > 0) {
     lines.push("Endpoints:");
     for (const ep of endpoints.slice(0, 30)) {
-      lines.push(`- ${ep.id} on ${ep.nodeId}: ${ep.type} ${ep.name}`);
+      lines.push(
+        `- ${ep.id} on ${ep.nodeId}: ${ep.type} ${ep.name} (in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}")`,
+      );
     }
   }
   if (events.length > 0) {
     lines.push("Events:");
     for (const ev of events.slice(0, 20)) {
-      lines.push(`- ${ev.id} on ${ev.nodeId}: ${ev.name} (${ev.variant ?? ""})`);
+      const handleHint =
+        ev.variant === "consume"
+          ? `in="consumedEvents-in-${ev.id}"`
+          : `out="publishedEvents-out-${ev.id}"`;
+      lines.push(`- ${ev.id} on ${ev.nodeId}: ${ev.name} (${ev.variant ?? ""}, ${handleHint})`);
     }
   }
   if (edges.length > 0) {

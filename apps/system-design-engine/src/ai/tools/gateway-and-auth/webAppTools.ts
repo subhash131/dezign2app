@@ -17,11 +17,13 @@ import {
   convexPatchNodeData,
   convexUpsertNode,
   fetchCanvasElements,
+  type CanvasNodeDataRecord,
 } from "../../utils";
 import {
   applyConnectionWithEffects,
   resolveToolContext,
   snapshotToCanvasRecords,
+  type CanvasNodeRecord,
 } from "../shared";
 import {
   extractHumanConversationText,
@@ -408,11 +410,11 @@ export const designWebAppAndPagesTool = tool(
 
       await convexUpsertNode(convex, projectId, pageId, "webPage", pagePos, mergedPageData);
 
-      const pageNodeRecord: NodeLike = {
+      const pageNodeRecord: CanvasNodeRecord = {
         id: pageId,
         type: "webPage",
         position: pagePos,
-        data: mergedPageData,
+        data: mergedPageData as CanvasNodeDataRecord,
       };
       const existingNodeIdx = nodes.findIndex((n) => n.id === pageId);
       if (existingNodeIdx >= 0) {

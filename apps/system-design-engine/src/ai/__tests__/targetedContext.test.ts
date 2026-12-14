@@ -4,7 +4,7 @@ import { api } from "@workspace/backend/_generated/api";
 import { formatReferencedEntitiesBlock } from "../prompts/canvasContext";
 import { buildChatAssistantPrompt } from "../prompts/agentControl";
 import { systemPromptTemplate } from "../prompts/canvasBuild";
-import { formatCanvasState } from "../utils";
+import { formatCanvasState, formatToolCallLog } from "../utils";
 import { inspectCanvasGraphTool } from "../tools/nodes";
 import { resolveReferencedEntitiesForTurn } from "../../routes/canvas-ai";
 
@@ -280,5 +280,40 @@ describe("Targeted context references in system-design-engine", () => {
       "export function generateUuid({ inputId }: GenerateUuidInput): GenerateUuidOutput {",
     );
     expect(formatted).toContain("  return { id: inputId || v4() };");
+  });
+
+  it("formats inspect_canvas_graph and patch_node_data logs with specific target titles or intent", () => {
+    const labels = new Map<string, string>([
+      ["page_home", "/home"],
+      ["ws_chat", "WebSocket"],
+    ]);
+
+    expect(
+      formatToolCallLog("inspect_canvas_graph", { nodeIds: ["page_home", "ws_chat"] }, labels),
+    ).toBe("Inspecting /home, WebSocket");
+
+    expect(
+      formatToolCallLog(
+        "inspect_canvas_graph",
+        { intent: "Inspect the /home sendMessage action and WebSocket client emit" },
+        labels,
+      ),
+    ).toBe("Inspecting the /home sendMessage action and WebSocket client emit");
+
+    expect(
+      formatToolCallLog(
+        "inspect_canvas_graph",
+        { endpointRefs: [{ nodeId: "svc_1", endpointId: "ep_send" }] },
+        new Map([["svc_1", "ChatService"]]),
+      ),
+    ).toBe("Inspecting ChatService:ep_send");
+
+    expect(formatToolCallLog("inspect_canvas_graph", {})).toBe(
+      "Inspecting live canvas architecture",
+    );
+
+    expect(formatToolCallLog("patch_node_data", { nodeId: "page_home" }, labels)).toBe(
+      "Patching node /home",
+    );
   });
 });

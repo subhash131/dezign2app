@@ -286,6 +286,15 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
         conns.forEach((c: { id?: string }) => {
           if (c?.id) keys.add(`${n.id}::${c.id}`);
         });
+      }
+    });
+    return keys;
+  }, [nodes]);
+
+  const validWebPageWsListenerKeys = React.useMemo(() => {
+    const keys = new Set<string>();
+    nodes.forEach((n) => {
+      if (n.type === "webPage") {
         const wsListeners = Array.isArray(n.data?.websocketListeners) ? n.data.websocketListeners : [];
         wsListeners.forEach((wl: { id?: string }) => {
           if (wl?.id) keys.add(`${n.id}::${wl.id}`);
@@ -299,8 +308,8 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
   // Keyed by structural signature so 1px node drags never re-run orphan healing.
   const wpHealSignature = React.useMemo(() => {
     if (nodes.length === 0) return "";
-    return `${edges.length}|${Array.from(validWebPageActionKeys).join(",")}|${Array.from(validWebPageRealtimeKeys).join(",")}`;
-  }, [nodes.length, edges.length, validWebPageActionKeys, validWebPageRealtimeKeys]);
+    return `${edges.length}|${Array.from(validWebPageActionKeys).join(",")}|${Array.from(validWebPageRealtimeKeys).join(",")}|${Array.from(validWebPageWsListenerKeys).join(",")}`;
+  }, [nodes.length, edges.length, validWebPageActionKeys, validWebPageRealtimeKeys, validWebPageWsListenerKeys]);
 
   const lastWpHealSigRef = React.useRef<string>("");
   useEffect(() => {
@@ -360,12 +369,12 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
 
       if (
         e.targetHandle &&
-        /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|webrtc-in-)/.test(
+        /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|ws-client-listen-in-|webrtc-in-)/.test(
           e.targetHandle,
         )
       ) {
         const actId = e.targetHandle.replace(
-          /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|webrtc-in-)/,
+          /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|ws-client-listen-in-|webrtc-in-)/,
           "",
         );
         if (webPageNodeIdsSet.has(e.target) && !validWebPageActionKeys.has(`${e.target}::${actId}`)) {
@@ -397,9 +406,16 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
         }
       }
 
+      if (e.sourceHandle?.startsWith("ws-client-listen-out-")) {
+        const wlId = e.sourceHandle.replace(/^ws-client-listen-out-/, "");
+        if (webPageNodeIdsSet.has(e.source) && !validWebPageWsListenerKeys.has(`${e.source}::${wlId}`)) {
+          return false;
+        }
+      }
+
       return true;
     });
-  }, [edges, graphNodeIds, validEndpointKeys, validEventKeys, validWebPageActionKeys, validWebPageRealtimeKeys, webPageNodeIdsSet]);
+  }, [edges, graphNodeIds, validEndpointKeys, validEventKeys, validWebPageActionKeys, validWebPageRealtimeKeys, validWebPageWsListenerKeys, webPageNodeIdsSet]);
 
   const selectedCanvasNodeIdSet = React.useMemo(() => {
     const set = new Set<string>();

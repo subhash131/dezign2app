@@ -166,7 +166,7 @@ export const ServiceWebSocketList: React.FC<ServiceWebSocketListProps> = ({
                 <Handle
                   type="target"
                   position={Position.Left}
-                  id={`rtc-in-${item.id}`}
+                  id={`ws-listen-in-${item.id}`}
                   className={cn(
                     CANVAS_ROW_HANDLE_CLASS,
                     CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,

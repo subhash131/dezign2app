@@ -136,16 +136,16 @@ export function classifyHandle(
 ): HandleKind {
   const id = handleId ?? "";
 
+  if (id === "ws-node-in" || id.startsWith("ws-node-in")) return "ws-node-in";
+  if (id.startsWith("ws-client-emit-in-")) return "ws-client-emit-in";
+  if (id.startsWith("ws-client-emit-out-")) return "ws-client-emit-out";
+  if (id.startsWith("ws-client-listen-in-")) return "ws-client-listen-in";
+  if (id.startsWith("ws-client-listen-out-")) return "ws-client-listen-out";
+  if (id.startsWith("ws-emit-in-")) return "ws-emit-in";
+  if (id.startsWith("ws-emit-out-")) return "ws-emit-out";
+  if (id.startsWith("ws-listen-in-")) return "ws-listen-in";
+  if (id.startsWith("ws-listen-out-")) return "ws-listen-out";
   if (nodeType === "websocket") {
-    if (id === "ws-node-in" || id.startsWith("ws-node-in")) return "ws-node-in";
-    if (id.startsWith("ws-client-emit-in-")) return "ws-client-emit-in";
-    if (id.startsWith("ws-client-emit-out-")) return "ws-client-emit-out";
-    if (id.startsWith("ws-client-listen-in-")) return "ws-client-listen-in";
-    if (id.startsWith("ws-client-listen-out-")) return "ws-client-listen-out";
-    if (id.startsWith("ws-emit-in-")) return "ws-emit-in";
-    if (id.startsWith("ws-emit-out-")) return "ws-emit-out";
-    if (id.startsWith("ws-listen-in-")) return "ws-listen-in";
-    if (id.startsWith("ws-listen-out-")) return "ws-listen-out";
     return handleDirection === "target" ? "ws-node-in" : "ws-emit-out";
   }
 
@@ -860,6 +860,121 @@ export function normalizePageRoute(raw: string): string {
  */
 export function arePageRoutesEqual(routeA: string, routeB: string): boolean {
   return normalizePageRoute(routeA) === normalizePageRoute(routeB);
+}
+
+const AUTH_REDIRECT_PAIRS: ReadonlyArray<{
+  urlKey: string;
+  nodeIdKey: string;
+}> = [
+  { urlKey: "signInPageUrl", nodeIdKey: "signInPageNodeId" },
+  { urlKey: "signUpPageUrl", nodeIdKey: "signUpPageNodeId" },
+  { urlKey: "signInRedirectUrl", nodeIdKey: "signInRedirectNodeId" },
+  { urlKey: "signUpRedirectUrl", nodeIdKey: "signUpRedirectNodeId" },
+  { urlKey: "signOutRedirectUrl", nodeIdKey: "signOutRedirectNodeId" },
+  { urlKey: "unauthorizedUrl", nodeIdKey: "unauthorizedNodeId" },
+  { urlKey: "pricingUrl", nodeIdKey: "pricingNodeId" },
+];
+
+/**
+ * Computes synchronized WebPage route metadata (`label`, `path`, `route`, `pageSlug`, `isRoot`)
+ * and cascading `auth` redirect patches when a WebPage is renamed or its route changes.
+ */
+export function computeWebPageRenameEffects({
+  pageNodeId,
+  existingPageData,
+  newLabel,
+  newRouteInput,
+  nodes,
+}: {
+  pageNodeId: string;
+  existingPageData?: object;
+  newLabel?: string;
+  newRouteInput?: string;
+  nodes: ReadonlyArray<{
+    id: string;
+    type?: string;
+    data?: object;
+  }>;
+}): {
+  pageDataPatch: {
+    label: string;
+    path: string;
+    pageSlug: string;
+    route: string;
+    isRoot: boolean;
+  };
+  authNodePatches: Array<{
+    nodeId: string;
+    redirects: Record<string, unknown>;
+  }>;
+} {
+  const existingRecord = existingPageData as Record<string, unknown> | undefined;
+  const effectiveRouteSource =
+    (typeof newRouteInput === "string" && newRouteInput.trim()) ||
+    (typeof newLabel === "string" && newLabel.trim()) ||
+    "/";
+  const newPath = pageRouteToUrl(effectiveRouteSource);
+  const newSlug = pageRouteToFolderPath(effectiveRouteSource);
+  const resolvedLabel =
+    typeof newLabel === "string" && newLabel.trim() ? newLabel : newPath;
+
+  const oldCandidate =
+    (typeof existingRecord?.route === "string" && existingRecord.route) ||
+    (typeof existingRecord?.label === "string" && existingRecord.label) ||
+    (typeof existingRecord?.path === "string" && existingRecord.path) ||
+    "";
+  const oldPath = oldCandidate ? pageRouteToUrl(oldCandidate) : "";
+
+  const authNodePatches: Array<{
+    nodeId: string;
+    redirects: Record<string, unknown>;
+  }> = [];
+
+  for (const n of nodes) {
+    const nodeData = n.data as Record<string, unknown> | undefined;
+    if (
+      n.type !== "auth" ||
+      !nodeData?.redirects ||
+      typeof nodeData.redirects !== "object"
+    ) {
+      continue;
+    }
+    const r = { ...(nodeData.redirects as Record<string, unknown>) };
+    let changed = false;
+
+    for (const pair of AUTH_REDIRECT_PAIRS) {
+      const refNodeId =
+        typeof r[pair.nodeIdKey] === "string"
+          ? (r[pair.nodeIdKey] as string)
+          : "";
+      const refUrl =
+        typeof r[pair.urlKey] === "string" ? (r[pair.urlKey] as string) : "";
+
+      if (
+        refNodeId === pageNodeId ||
+        (oldPath && refUrl && arePageRoutesEqual(refUrl, oldPath))
+      ) {
+        r[pair.urlKey] = newPath;
+        r[pair.nodeIdKey] = pageNodeId;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      authNodePatches.push({ nodeId: n.id, redirects: r });
+    }
+  }
+
+  return {
+    pageDataPatch: {
+      label: resolvedLabel,
+      path: newPath,
+      pageSlug: newSlug,
+      route: newPath,
+      isRoot: newPath === "/",
+    },
+    authNodePatches,
+  };
 }
 
 /**

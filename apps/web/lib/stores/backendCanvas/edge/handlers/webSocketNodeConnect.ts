@@ -100,7 +100,8 @@ function buildStepFromWebSocketEmitter(params: {
  * Handles connections involving a dedicated `WebSocketNode` (`type: "websocket"`):
  * 0. WebSocketNode <-> WebSocketNode emitter-to-consumer mapping (`ws-emit-out-*` -> `ws-client-listen-in-*`, `ws-client-emit-out-*` -> `ws-listen-in-*`).
  * 1. WebSocketNode (`ws-emit-out-*` / `ws-client-listen-out-*`) -> WebPage / PageRef: derives shared RealtimeConnection.
- * 2. WebSocketNode (`ws-client-listen-out-*` / `ws-listen-out-*`) -> ServiceNode (node/rtc handle): adds/syncs ServiceWebSocketListener.
+ * 1b. WebPage (`ws-client-listen-out-*`) -> WebSocketNode (`ws-client-listen-in-*`): maps WebPageWebSocketListener & enables websocketEnabled.
+ * 2. WebSocketNode (`ws-client-listen-out-*` / `ws-listen-out-*`) -> ServiceNode (node/ws-listen-in handle): adds/syncs ServiceWebSocketListener.
  * 3. Service endpoint / event -> WebSocketNode (`ws-node-in` / `ws-emit-in-*` / `ws-client-emit-in-*`): auto-adds a `"websocket"` step.
  */
 export function handleWebSocketNodeConnect({
@@ -390,8 +391,8 @@ export function handleWebSocketNodeConnect({
         ? clientListeners[0]
         : listeners[0]);
     if (listenerItem) {
-      const explicitTargetId = otherHandle?.startsWith("rtc-in-")
-        ? otherHandle.slice("rtc-in-".length)
+      const explicitTargetId = otherHandle?.startsWith("ws-listen-in-")
+        ? otherHandle.slice("ws-listen-in-".length)
         : undefined;
       const explicitTargetEntry = explicitTargetId
         ? existingListeners.find((l) => l.id === explicitTargetId)
@@ -450,6 +451,51 @@ export function handleWebSocketNodeConnect({
       wsHandle?.startsWith("ws-client-listen-out-") ||
       wsHandle?.startsWith("ws-emit-out-"))
   ) {
+    return false;
+  }
+
+  // Case 2c: WebPage subscription (`ws-client-listen-out-*`) -> WebSocketNode client listener (`ws-client-listen-in-*`)
+  if (
+    !isSourceWs &&
+    otherNode.type === "webPage" &&
+    otherHandle?.startsWith("ws-client-listen-out-") &&
+    wsHandle?.startsWith("ws-client-listen-in-") &&
+    matchedClientListener
+  ) {
+    const wlMappingId = otherHandle.slice("ws-client-listen-out-".length);
+    const existingListeners = otherNode.data?.websocketListeners || [];
+    const hasExisting = existingListeners.some((l) => l.id === wlMappingId);
+    const nextListeners = hasExisting
+      ? existingListeners.map((l) =>
+          l.id === wlMappingId
+            ? {
+                ...l,
+                websocketNodeId: wsNode.id,
+                websocketListenerId: matchedClientListener.id,
+                eventName: matchedClientListener.name || l.eventName,
+              }
+            : l,
+        )
+      : [
+          ...existingListeners,
+          {
+            id: wlMappingId,
+            websocketNodeId: wsNode.id,
+            websocketListenerId: matchedClientListener.id,
+            eventName: matchedClientListener.name,
+          },
+        ];
+
+    get().updateNode(otherNode.id, {
+      data: {
+        ...otherNode.data,
+        websocketEnabled: true,
+        websocketListeners: nextListeners,
+      },
+    });
+    toast.success(
+      `Subscribed ${otherNode.data?.label || "page"} to "${matchedClientListener.name || "WebSocket"}"`,
+    );
     return false;
   }
 

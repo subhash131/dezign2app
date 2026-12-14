@@ -158,16 +158,16 @@ export function findAndRemoveOrphanedGraphEdges<
       }
     }
 
-    // 6. Inbound action handles on WebPage
+    // 6. Inbound action & WebSocket listener handles on WebPage
     if (
       edge.targetHandle &&
-      /^(?:event-in-|action-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|ws-in-|webrtc-in-)/.test(
+      /^(?:event-in-|action-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|ws-in-|ws-client-listen-in-|webrtc-in-)/.test(
         edge.targetHandle,
       )
     ) {
       if (targetNode.type === "webPage") {
         const actionId = edge.targetHandle.replace(
-          /^(?:event-in-|action-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|ws-in-|webrtc-in-)/,
+          /^(?:event-in-|action-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|ws-in-|ws-client-listen-in-|webrtc-in-)/,
           "",
         );
         const sections = targetNode.data?.sections || [];
@@ -219,12 +219,25 @@ export function findAndRemoveOrphanedGraphEdges<
       }
     }
 
-    // 9. Outgoing realtime handle on WebPage (rtc-out-*)
+    // 9. Outgoing realtime handle on WebPage (rtc-out-*) — strictly for realtimeConnections
     if (edge.sourceHandle?.startsWith("rtc-out-") && sourceNode.type === "webPage") {
       const rtcId = edge.sourceHandle.replace(/^rtc-out-/, "");
       const rtcs = sourceNode.data?.realtimeConnections || [];
+      if (!rtcs.some((c) => c.id === rtcId)) {
+        orphanedSet.add(edge.id);
+        orphanedEdgeIds.push(edge.id);
+        continue;
+      }
+    }
+
+    // 10. Outgoing WebSocket listener handle on WebPage (ws-client-listen-out-*)
+    if (
+      edge.sourceHandle?.startsWith("ws-client-listen-out-") &&
+      sourceNode.type === "webPage"
+    ) {
+      const wlId = edge.sourceHandle.replace(/^ws-client-listen-out-/, "");
       const wls = sourceNode.data?.websocketListeners || [];
-      if (!rtcs.some((c) => c.id === rtcId) && !wls.some((wl) => wl.id === rtcId)) {
+      if (!wls.some((wl) => wl.id === wlId)) {
         orphanedSet.add(edge.id);
         orphanedEdgeIds.push(edge.id);
         continue;
