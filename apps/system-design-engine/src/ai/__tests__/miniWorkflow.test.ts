@@ -47,6 +47,7 @@ function makeBaseState(
     intent: "EDIT_SYSTEM",
     planDecision: "not_applicable",
     directCanvasEdit: false,
+    directEditDomains: [],
     referencedEntities: [],
     activeBuilder: "canvasAgent",
     activeSpecialistTask: null,
@@ -82,8 +83,11 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
     const stubLlm = z.custom<SupportedChatModel>().parse({
       invoke: async (msgs: Array<{ content?: unknown }>) => {
         const sys = String(msgs?.[0]?.content ?? "");
-        if (sys.includes("purely a question/discussion")) {
-          return new AIMessage(JSON.stringify({ intent: "EDIT_SYSTEM" }));
+        if (sys.includes("Classify the user's latest message into one route")) {
+          const isApprove = sys.includes('implementationPlan.status: "proposed"') && /HUMAN:\s*approve/i.test(sys);
+          return new AIMessage(
+            JSON.stringify({ route: isApprove ? "APPROVE_PLAN" : "MINI_DESIGN" }),
+          );
         }
         if (sys.includes("Requirements Clarifier")) {
           clarifyCalls += 1;
@@ -187,24 +191,27 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
             "Implemented and verified chat.send WebSocket flow with roomId.",
           );
         }
-        verifyCalls += 1;
-        if (verifyCalls === 1) {
+        if (sys.includes("System Architecture Verification Agent")) {
+          verifyCalls += 1;
+          if (verifyCalls === 1) {
+            return new AIMessage(
+              JSON.stringify({
+                passed: false,
+                missingItems: ["roomId payload field is missing on chat.send"],
+                summary: "Missing roomId.",
+              }),
+            );
+          }
           return new AIMessage(
             JSON.stringify({
-              passed: false,
-              missingItems: ["roomId payload field is missing on chat.send"],
-              summary: "Missing roomId.",
+              passed: true,
+              missingItems: [],
+              summary:
+                "Verified WebSocket send action and roomId against approved mini-design.",
             }),
           );
         }
-        return new AIMessage(
-          JSON.stringify({
-            passed: true,
-            missingItems: [],
-            summary:
-              "Verified WebSocket send action and roomId against approved mini-design.",
-          }),
-        );
+        return new AIMessage("{}");
       },
       bindTools: () => ({
         invoke: async () => new AIMessage("Completed assigned node task."),

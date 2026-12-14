@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronRight,
   LocateFixed,
+  Play,
   RotateCcw,
 } from "lucide-react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -39,7 +40,9 @@ import {
   hasNodeAddingTools,
   parseAssistantMessageSegments,
 } from "./aiMessageUtils";
+import { isAssistantErrorMessage } from "./chatSessionState";
 import { ToolActivityGroup } from "./ToolActivityGroup";
+import { MermaidDiagram } from "./MermaidDiagram";
 import {
   AiModelSelector,
   AiThinkingToggle,
@@ -74,6 +77,7 @@ interface AiPanelChatViewProps {
     promptOverride?: string,
     submitOptions?: { references?: CanvasContextReference[] },
   ) => void;
+  onContinue?: () => void;
   onStop: () => void;
 }
 
@@ -418,6 +422,7 @@ export function AiPanelChatView({
   onRevertCheckpoint,
   onAutoLayout,
   onSubmit,
+  onContinue,
   onStop,
 }: AiPanelChatViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -617,6 +622,13 @@ export function AiPanelChatView({
             !isLoading &&
             hasNodeAdditions &&
             Boolean(onAutoLayout);
+          const showContinueButton =
+            msg.role === "assistant" &&
+            isLast &&
+            !isLoading &&
+            !msg.isStreaming &&
+            isAssistantErrorMessage(msg) &&
+            Boolean(onContinue);
 
           if (msg.role === "user") {
             const matchedMentions = findMentionsInText(msg.content, mentionNodeTree);
@@ -781,6 +793,23 @@ export function AiPanelChatView({
                               p: ({ ...props }) => (
                                 <p className="mb-1.5 last:mb-0" {...props} />
                               ),
+                              pre: ({ children, ...props }) => {
+                                const child = React.Children.toArray(children)[0];
+                                if (
+                                  React.isValidElement<{
+                                    className?: string;
+                                    children?: React.ReactNode;
+                                  }>(child) &&
+                                  typeof child.props.className === "string" &&
+                                  child.props.className.includes("language-mermaid")
+                                ) {
+                                  const rawChart = Array.isArray(child.props.children)
+                                    ? child.props.children.join("")
+                                    : String(child.props.children ?? "");
+                                  return <MermaidDiagram chart={rawChart} />;
+                                }
+                                return <pre {...props}>{children}</pre>;
+                              },
                             }}
                           >
                             {formatCanvasNodeMentions(seg.content, canvasNodes)}
@@ -799,18 +828,32 @@ export function AiPanelChatView({
                   </div>
                 )}
 
-                {showLayoutChip && onAutoLayout && (
+                {(showContinueButton || (showLayoutChip && onAutoLayout)) && (
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-6 text-[11px] px-2 border-sidebar-border/80 bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1 rounded-md"
-                      onClick={onAutoLayout}
-                    >
-                      <LayoutGrid className="w-3 h-3" />
-                      Auto-Layout
-                    </Button>
+                    {showContinueButton && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-6 text-[11px] px-2 border-destructive/40 bg-destructive/10 hover:bg-destructive/20 text-destructive gap-1 rounded-md"
+                        onClick={onContinue}
+                      >
+                        <Play className="w-3 h-3" />
+                        Continue
+                      </Button>
+                    )}
+                    {showLayoutChip && onAutoLayout && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-6 text-[11px] px-2 border-sidebar-border/80 bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1 rounded-md"
+                        onClick={onAutoLayout}
+                      >
+                        <LayoutGrid className="w-3 h-3" />
+                        Auto-Layout
+                      </Button>
+                    )}
                   </div>
                 )}
 

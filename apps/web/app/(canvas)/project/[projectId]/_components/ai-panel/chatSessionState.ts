@@ -1,6 +1,18 @@
 import type { CanvasContextReference } from "@workspace/types";
 import { Message } from "./types";
 
+export const AI_ERROR_MESSAGE_PREFIX =
+  "Sorry, I encountered an error while designing the architecture:";
+
+export function isAssistantErrorMessage(
+  message: Pick<Message, "role" | "content" | "isError">,
+): boolean {
+  if (message.role !== "assistant") return false;
+  return Boolean(
+    message.isError || message.content.includes(AI_ERROR_MESSAGE_PREFIX),
+  );
+}
+
 export interface ChatSessionStreamState {
   isLoading: boolean;
   streamingStatus: string;
@@ -121,6 +133,7 @@ export function failChatSessionStream(
         role: "assistant",
         content: errorContent,
         isStreaming: false,
+        isError: true,
         timestamp: timestamp ?? new Date(),
       },
     ],

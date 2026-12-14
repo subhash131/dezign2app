@@ -1,78 +1,83 @@
 import { z } from "zod";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { BaseMessage, SystemMessage } from "@langchain/core/messages";
-import {
-  DEFAULT_PLAN,
-  GraphAnnotation,
-} from "../../state";
+import { SPECIALIST_AGENT_KINDS, type SpecialistAgentKind } from "@workspace/types";
+import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation } from "../../state";
 import { SupportedChatModel } from "../../llmFactory";
 import { hasLiveCanvasState } from "../../prompts";
 import { invokeStructuredOutputLLM, sanitizeMessages } from "../utils";
-import {
-  isAddWebPageRequest,
-  isAddZoneLayoutRequest,
-  isWebPageClarificationFollowUp,
-} from "../webpageClarification";
-import { isComponentClarificationFollowUp } from "../componentClarification";
-import {
-  isCanvasErrorFixRequest,
-  isErrorFixClarificationFollowUp,
-} from "../errorFixClarification";
-import { isDirectNodeConnectionRequest } from "./directConnectionContext";
 import { rollCompletedRequestIntoPriorContext } from "./miniWorkflow";
 
-export { isCanvasErrorFixRequest };
-
-const directIntentSchema = z.object({
-  intent: z.enum(["EDIT_SYSTEM", "CHAT"]),
+const intentClassificationSchema = z.object({
+  route: z.enum([
+    "CHAT",
+    "DIRECT_CANVAS_EDIT",
+    "MINI_DESIGN",
+    "APPROVE_PLAN",
+    "REVISE_PLAN",
+  ]),
+  targetDomains: z.array(z.enum(SPECIALIST_AGENT_KINDS)).optional(),
 });
 
-export const TRIVIAL_GREETING_RE =
-  /^(?:hi|hello|hey|yo|hiya|howdy|good\s+(?:morning|afternoon|evening)|thanks?|thank\s+you|thx|cool|nice)[!.\s]*$/i;
+type IntentRoute = z.infer<typeof intentClassificationSchema>["route"];
 
-const PLAN_OR_REQUIREMENTS_TERM_RE =
-  /\b(design\s*plan|design\s*spec|architecture\s*(?:plan|design|spec)|reqs?|requirements?|specs?|discovery|revise\s+(?:the\s+)?(?:design|plan|spec)|from\s+scratch|entire\s+(?:app|system)|whole\s+(?:app|system))\b/i;
+const DOMAIN_DIRECTORY = [
+  '- "webPage": Next.js WebApp (`webApp`), WebPages (`webPage`), zones (`public`/`private`), zone layouts, page sections, UI buttons/actions, `page_ref`.',
+  '- "service": Backend API services (`service`), REST endpoints, endpoint `pipelineSteps[]`, workers, serverless.',
+  '- "database": SchemaView `database`, `entity` (tables/columns/FKs/indexes), `db_ref` (service DB bindings).',
+  '- "cache": Redis instance (`redis_instance`), `redis_schema`, `redis_cache_ref`, `vector_db_ref`.',
+  '- "storage": Object storage (`storage`), buckets, `storage_operation_ref`.',
+  '- "messaging": Kafka (`kafka`), topics, published/consumed events.',
+  '- "websocket": WebSocket (`websocket`), client/server emitters & listeners, service WS listeners.',
+  '- "transformer": Data transformer (`transformer`), npm packages, function body, tests.',
+  '- "langgraph": LangGraph AI agent (`langgraph`), studio graph steps/edges/tools, `langgraph_invoke` steps.',
+  '- "authGateway": Auth (`auth`), identity providers, API gateway, load balancer, payments, email, webhooks, external APIs.',
+  '- "clientState": Shared TypeScript `types`, `state_store`, `browser_storage`, custom hooks.',
+  '- "edgeWiring": Connecting, wiring, or disconnecting existing nodes/handles/edges.',
+].join("\n");
 
-const DIRECT_CANVAS_COMPONENT_TARGETS =
-  "(?:server|service|service\\s*node|microservice|webapp|web\\s*app|webapp\\s*node|webappnode|endpoint|api\\s+endpoint|route|database|db|db\\s*node|dbnode|db\\s*ref|table|entity|entity\\s*node|entitynode|redis|cache|kafka|kafka\\s*node|kafkanode|topic|broker|queue|storage|storage\\s*node|bucket|auth|auth\\s+node|authnode|payments?|payments?\\s+node|email|email\\s+node|webhook|websocket|client[\\s-]+(?:emit(?:ter)?|listen(?:er)?|consumer)|server[\\s-]+(?:emit(?:ter)?|listen(?:er)?|consumer)|transformer|state\\s+store|browser\\s+storage|custom\\s+hook|hook|(?:ai|langgraph)(?:\\s+(?:agent|studio|graph|workflow))?|external\\s+api|(?:section\\s+|zone\\s+)?layout|page\\s*section|section|ui\\s*action|action|event|handler|button|form|api\\s*call|node|edge|connection|wire)s?";
-
-const DIRECT_CANVAS_COMPONENT_EDIT_RE = new RegExp(
-  `\\b(add|create|insert|put|make|spin\\s*up|set\\s*up|update|edit|modify|patch|rename|change|remove|delete|drop|connect|wire|link|bind|attach|hook\\s*up|disconnect|unwire)\\b(?:\\s+[^\\s,;.!?]+){0,6}\\s+${DIRECT_CANVAS_COMPONENT_TARGETS}\\b`,
-  "i",
-);
-
-const EXISTING_CANVAS_COMPONENT_BUILD_RE = new RegExp(
-  `\\b(build|implement|scaffold)\\b(?:\\s+[^\\s,;.!?]+){0,6}\\s+${DIRECT_CANVAS_COMPONENT_TARGETS}\\b`,
-  "i",
-);
-
-const AI_AGENT_SYSTEM_REQUEST_RE =
-  /\b(?:help\s+(?:me|us)\s+)?(?:add|create|make|spin\s*up|set\s*up|build|implement|scaffold|design)\s+(?:a\s+|an\s+|new\s+|simple\s+|my\s+|our\s+){0,3}(?:ai\s+agent|langgraph\s+(?:agent|workflow))s?\b/i;
-
-const DIRECT_PAGE_TO_ENDPOINT_EDIT_RE =
-  /\b(invoke|call|trigger|hook\s*up|connect|wire|link|bind|attach|remove|delete|drop|rename|disconnect|unwire)\b[\s\S]{0,80}\b(web\s*page|webpage|page|layout|endpoint|service|action)\b/i;
-
-/**
- * Returns true when the user is explicitly asking to add, modify, remove, or wire
- * a specific canvas component (e.g. "can you add a simple server? to create a conversation?",
- * "add an action on the page to invoke the create conversation")
- * rather than asking for a multi-component Mini-Design.
- */
-export function isDirectCanvasComponentEditRequest(
-  userText: string,
-  hasExistingCanvas = false,
-): boolean {
-  const trimmed = userText.trim();
-  if (!trimmed || PLAN_OR_REQUIREMENTS_TERM_RE.test(trimmed)) return false;
-  if (!hasExistingCanvas && AI_AGENT_SYSTEM_REQUEST_RE.test(trimmed)) {
-    return false;
+function parseIntentFallback(rawText: string): {
+  route: IntentRoute;
+  targetDomains: SpecialistAgentKind[];
+} {
+  const cleaned = rawText.replace(/```json|```/g, "").trim();
+  const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
+  try {
+    const parsed = JSON.parse(jsonText) as {
+      route?: unknown;
+      intent?: unknown;
+      targetDomains?: unknown;
+    };
+    const rawRoute =
+      typeof parsed.route === "string"
+        ? parsed.route
+        : typeof parsed.intent === "string"
+          ? parsed.intent
+          : "";
+    const validRoute = intentClassificationSchema.shape.route.safeParse(rawRoute);
+    const validDomains = Array.isArray(parsed.targetDomains)
+      ? parsed.targetDomains.filter((d): d is SpecialistAgentKind =>
+          (SPECIALIST_AGENT_KINDS as readonly string[]).includes(String(d)),
+        )
+      : [];
+    if (validRoute.success) {
+      return { route: validRoute.data, targetDomains: validDomains };
+    }
+  } catch {
+    // Fall through to keyword inspection
   }
-  return (
-    DIRECT_CANVAS_COMPONENT_EDIT_RE.test(trimmed) ||
-    (hasExistingCanvas && EXISTING_CANVAS_COMPONENT_BUILD_RE.test(trimmed)) ||
-    DIRECT_PAGE_TO_ENDPOINT_EDIT_RE.test(trimmed) ||
-    (hasExistingCanvas && isDirectNodeConnectionRequest(trimmed))
-  );
+
+  const upper = rawText.toUpperCase();
+  if (upper.includes("APPROVE_PLAN")) return { route: "APPROVE_PLAN", targetDomains: [] };
+  if (upper.includes("REVISE_PLAN")) return { route: "REVISE_PLAN", targetDomains: [] };
+  if (upper.includes("DIRECT_CANVAS_EDIT")) {
+    return { route: "DIRECT_CANVAS_EDIT", targetDomains: [] };
+  }
+  if (upper.includes("MINI_DESIGN")) return { route: "MINI_DESIGN", targetDomains: [] };
+  if (upper.includes("CHAT") && !upper.includes("EDIT_SYSTEM")) {
+    return { route: "CHAT", targetDomains: [] };
+  }
+  return { route: "DIRECT_CANVAS_EDIT", targetDomains: [] };
 }
 
 export function createIntentIdentifierNode(llm: SupportedChatModel) {
@@ -84,164 +89,105 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     if (!lastMessage || lastMessage.type !== "human") return {};
 
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
-    const isCanvasEmpty = !hasLiveCanvasState(state.canvasStateContext);
+    const req = state.requirements ?? DEFAULT_REQUIREMENTS;
+    const hasLiveCanvas = hasLiveCanvasState(state.canvasStateContext);
 
-    const prevAiMsg = [...state.messages]
-      .slice(0, -1)
-      .reverse()
-      .find((m) => m.type === "ai");
-    const prevAiText = prevAiMsg
-      ? (typeof prevAiMsg.content === "string"
-          ? prevAiMsg.content
-          : JSON.stringify(prevAiMsg.content ?? "")
-        ).trim()
-      : "";
+    const conversationContext = sanitizeMessages(state.messages)
+      .slice(-6)
+      .map(
+        (m: BaseMessage) =>
+          `${m.type.toUpperCase()}: ${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}`,
+      )
+      .join("\n\n");
 
-    const userText = (
-      typeof lastMessage.content === "string"
-        ? lastMessage.content
-        : JSON.stringify(lastMessage.content)
-    ).trim();
-    const firstLine = (userText.split("\n")[0] ?? userText).trim();
+    const refSummary =
+      Array.isArray(state.referencedEntities) && state.referencedEntities.length > 0
+        ? state.referencedEntities
+            .map((r) => {
+              const label =
+                "name" in r
+                  ? String(r.name)
+                  : String((r as { kind?: string }).kind ?? "reference");
+              const nodeType =
+                "nodeType" in r
+                  ? r.nodeType
+                  : "parentNodeType" in r
+                    ? r.parentNodeType
+                    : "";
+              return `${label}${nodeType ? ` (${nodeType})` : ""}`;
+            })
+            .join(", ")
+        : "none";
 
-    if (userText.length <= 40 && TRIVIAL_GREETING_RE.test(userText)) {
+    const classifierPrompt = new SystemMessage(
+      `Classify the user's latest message into one route for the System Design Architect.
+
+Current State:
+- implementationPlan.status: "${plan.status}"
+- requirements.status: "${req.status}"
+- hasLiveCanvas: ${hasLiveCanvas}
+- referencedEntities: ${refSummary}
+
+Routes:
+- "CHAT": Greetings, thanks, questions, explanations, or asking about canvas state/errors without asking to modify anything.
+- "DIRECT_CANVAS_EDIT": Asking to add, create, update, edit, rename, delete, connect, wire, disconnect, or fix specific node(s), sub-item(s), edge(s), or pipeline error(s) on the canvas right now (including follow-ups answering a clarification question about a specific node/page/endpoint/error, and @-mentioned targeted edits).
+- "MINI_DESIGN": Asking to design, architect, or plan an entire app/system or multi-component feature from scratch, or answering requirements-discovery questions for a full design plan.
+- "APPROVE_PLAN": (Only when implementationPlan.status === "proposed") User approves/confirms the proposed design plan to start building.
+- "REVISE_PLAN": (Only when implementationPlan.status === "proposed") User asks to modify or revise the proposed design plan.
+
+When route is "DIRECT_CANVAS_EDIT", also select 1-3 relevant \`targetDomains\` from:
+${DOMAIN_DIRECTORY}
+
+Return ONLY JSON: { "route": "...", "targetDomains": ["..."] }
+
+Conversation:
+${conversationContext}`,
+    );
+
+    const structured = await invokeStructuredOutputLLM(
+      llm,
+      intentClassificationSchema,
+      [classifierPrompt],
+      config,
+      { name: "intent_classifier" },
+    );
+
+    const classified = structured.parsed
+      ? {
+          route: structured.parsed.route,
+          targetDomains: structured.parsed.targetDomains ?? [],
+        }
+      : parseIntentFallback(structured.rawText);
+
+    let route = classified.route;
+    if (plan.status !== "proposed" && (route === "APPROVE_PLAN" || route === "REVISE_PLAN")) {
+      route = "MINI_DESIGN";
+    }
+
+    if (route === "CHAT") {
       return {
         intent: "CHAT",
         planDecision: "not_applicable" as const,
         directCanvasEdit: false,
+        directEditDomains: [],
       };
     }
 
-    const isErrorFixCmd =
-      isCanvasErrorFixRequest(
-        userText,
-        prevAiText,
-        state.canvasStateContext ?? "",
-        !isCanvasEmpty,
-      ) || isErrorFixClarificationFollowUp(userText, prevAiText);
-
-    if (isErrorFixCmd) {
+    if (route === "APPROVE_PLAN") {
       return {
         intent: "EDIT_SYSTEM",
-        planDecision: "not_applicable" as const,
-        directCanvasEdit: true,
+        planDecision: "approve" as const,
+        directCanvasEdit: false,
+        directEditDomains: [],
       };
     }
 
-    const isExplicitMiniApproval =
-      /^(approve|approved|looks good|lgtm|proceed|go ahead|yes|ok|okay|start build|build it|implement(?: it)?)\b/i.test(
-        firstLine,
-      ) &&
-      !/\b(revise|change|instead|except|but|remove|delete|don't|adjust)\b/i.test(
-        firstLine,
-      );
-
-    const hasTargetedEditCommand =
-      Array.isArray(state.referencedEntities) &&
-      state.referencedEntities.length > 0 &&
-      /\b(?:rename|patch|update|edit|modify|change|remove|delete|drop|disconnect|unwire)\b/i.test(
-        userText.replace(/@[^\s]+/g, " "),
-      );
-
-    if (
-      !isCanvasEmpty &&
-      !isExplicitMiniApproval &&
-      (isDirectNodeConnectionRequest(userText) || hasTargetedEditCommand)
-    ) {
-      return {
-        intent: "EDIT_SYSTEM",
-        planDecision: "not_applicable" as const,
-        directCanvasEdit: true,
-      };
-    }
-
-    const isClarificationFollowUp =
-      isWebPageClarificationFollowUp(userText, prevAiText) ||
-      isComponentClarificationFollowUp(userText, prevAiText);
-
-    if (isClarificationFollowUp) {
-      return {
-        intent: "EDIT_SYSTEM",
-        planDecision: "not_applicable" as const,
-        directCanvasEdit: true,
-      };
-    }
-
-    if (plan.status === "proposed") {
-      if (isExplicitMiniApproval) {
-        return {
-          intent: "EDIT_SYSTEM",
-          planDecision: "approve" as const,
-          directCanvasEdit: false,
-        };
-      }
+    if (route === "REVISE_PLAN") {
       return {
         intent: "EDIT_SYSTEM",
         planDecision: "revise" as const,
         directCanvasEdit: false,
-      };
-    }
-
-    if (plan.status === "approved") {
-      return {
-        intent: "EDIT_SYSTEM",
-        planDecision: "not_applicable" as const,
-        directCanvasEdit: false,
-      };
-    }
-
-    const isDirectCommand =
-      isDirectCanvasComponentEditRequest(userText, !isCanvasEmpty) ||
-      isAddWebPageRequest(userText) ||
-      isAddZoneLayoutRequest(userText) ||
-      isClarificationFollowUp;
-
-    let directIntent: "CHAT" | "EDIT_SYSTEM" = isDirectCommand
-      ? "EDIT_SYSTEM"
-      : "CHAT";
-    if (!isDirectCommand) {
-      const conversationContext = sanitizeMessages(state.messages)
-        .slice(-6)
-        .map(
-          (m: BaseMessage) =>
-            `${m.type.toUpperCase()}: ${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}`,
-        )
-        .join("\n\n");
-      const directPrompt = new SystemMessage(
-        `Decide if the user's latest message asks to create, build, add, edit, fix, resolve, map, delete, or wire anything on the canvas ("EDIT_SYSTEM") or is purely a question/discussion ("CHAT").\nReturn ONLY JSON: { "intent": "EDIT_SYSTEM" | "CHAT" }\n\nConversation:\n${conversationContext}`,
-      );
-      const structuredDirect = await invokeStructuredOutputLLM(
-        llm,
-        directIntentSchema,
-        [directPrompt],
-        config,
-        { name: "normal_mode_intent" },
-      );
-      if (structuredDirect.parsed) {
-        directIntent = structuredDirect.parsed.intent;
-      } else {
-        try {
-          const cleaned = structuredDirect.rawText
-            .replace(/```json|```/g, "")
-            .trim();
-          const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
-          const parsed = JSON.parse(jsonText);
-          directIntent = parsed.intent === "CHAT" ? "CHAT" : "EDIT_SYSTEM";
-        } catch {
-          const text = structuredDirect.rawText.toUpperCase();
-          directIntent =
-            text.includes("CHAT") && !text.includes("EDIT_SYSTEM")
-              ? "CHAT"
-              : "EDIT_SYSTEM";
-        }
-      }
-    }
-
-    if (directIntent === "CHAT") {
-      return {
-        intent: "CHAT",
-        planDecision: "not_applicable" as const,
-        directCanvasEdit: false,
+        directEditDomains: [],
       };
     }
 
@@ -250,11 +196,22 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
         ? await rollCompletedRequestIntoPriorContext(state, { llm, config })
         : {};
 
+    if (route === "DIRECT_CANVAS_EDIT") {
+      return {
+        ...rolledUpdate,
+        intent: "EDIT_SYSTEM",
+        planDecision: "not_applicable" as const,
+        directCanvasEdit: true,
+        directEditDomains: classified.targetDomains,
+      };
+    }
+
     return {
       ...rolledUpdate,
       intent: "EDIT_SYSTEM",
       planDecision: "not_applicable" as const,
       directCanvasEdit: false,
+      directEditDomains: [],
     };
   };
 

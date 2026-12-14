@@ -335,6 +335,7 @@ describe("WebSocketNode system-design-engine integration", () => {
       intent: "EDIT_SYSTEM",
       planDecision: "not_applicable",
       directCanvasEdit: true,
+      directEditDomains: [],
       referencedEntities: [],
       activeBuilder: "canvasAgent",
       specialistQueue: [],
@@ -502,6 +503,7 @@ describe("WebSocketNode system-design-engine integration", () => {
           intent: "EDIT_SYSTEM",
           planDecision: "not_applicable",
           directCanvasEdit: true,
+          directEditDomains: [],
           referencedEntities: [],
           activeBuilder: "canvasAgent",
           specialistQueue: [],
@@ -591,6 +593,7 @@ describe("WebSocketNode system-design-engine integration", () => {
           intent: "EDIT_SYSTEM",
           planDecision: "not_applicable",
           directCanvasEdit: true,
+          directEditDomains: [],
           referencedEntities: [],
           activeBuilder: "canvasAgent",
           specialistQueue: [],
@@ -746,7 +749,10 @@ describe("WebSocketNode system-design-engine integration", () => {
 
   it("routes explicit @mention connect commands in Normal Mode (even with approved mini-design) directly to canvasAgent instead of architectOrchestrator", async () => {
     const stubLlm = z.custom<SupportedChatModel>().parse({
-      invoke: async () => new AIMessage("{}"),
+      invoke: async () =>
+        new AIMessage(
+          JSON.stringify({ route: "DIRECT_CANVAS_EDIT", targetDomains: ["edgeWiring"] }),
+        ),
     });
     const { intentIdentifier } = createIntentIdentifierNode(stubLlm);
     const connectPrompt =
@@ -767,6 +773,7 @@ describe("WebSocketNode system-design-engine integration", () => {
       intent: "EDIT_SYSTEM",
       planDecision: "not_applicable",
       directCanvasEdit: false,
+      directEditDomains: [],
       referencedEntities: [],
       activeBuilder: "canvasAgent",
       specialistQueue: [],
@@ -864,7 +871,10 @@ describe("WebSocketNode system-design-engine integration", () => {
     let boundToolNames: string[] = [];
     let capturedSystemPrompt = "";
     const stubLlm = z.custom<SupportedChatModel>().parse({
-      invoke: async () => new AIMessage("{}"),
+      invoke: async () =>
+        new AIMessage(
+          JSON.stringify({ route: "DIRECT_CANVAS_EDIT", targetDomains: ["websocket"] }),
+        ),
       bindTools: (boundTools: StructuredToolInterface[]) => {
         boundToolNames = boundTools.map((t) => t.name);
         return {
@@ -927,6 +937,7 @@ describe("WebSocketNode system-design-engine integration", () => {
       intent: "EDIT_SYSTEM",
       planDecision: "not_applicable",
       directCanvasEdit: false,
+      directEditDomains: [],
       referencedEntities: wsRefs,
       activeBuilder: "canvasAgent",
       specialistQueue: [],

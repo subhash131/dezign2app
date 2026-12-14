@@ -38,6 +38,7 @@ import {
   type ToolActivityDetail,
 } from "./aiMessageUtils";
 import {
+  AI_ERROR_MESSAGE_PREFIX,
   ChatSessionStreamState,
   completeChatSessionStream,
   failChatSessionStream,
@@ -842,7 +843,7 @@ export function useCanvasAiAssistant({
         console.error("[useCanvasAiAssistant] Submission error:", error);
         const errorMessage =
           error instanceof Error ? error.message : "Unknown error";
-        const errorContent = `Sorry, I encountered an error while designing the architecture: ${errorMessage}`;
+        const errorContent = `${AI_ERROR_MESSAGE_PREFIX} ${errorMessage}`;
         didFail = true;
         if (checkpointId && targetChatId) {
           const pendingCheckpointId = checkpointId;
@@ -934,6 +935,10 @@ export function useCanvasAiAssistant({
     ],
   );
 
+  const handleContinue = useCallback(() => {
+    void handleSubmit(undefined, "Continue");
+  }, [handleSubmit]);
+
   const input = inputBySession[currentSessionKey] ?? "";
   const selectedReferences = referencesBySession[currentSessionKey] ?? [];
   const activeSession = sessionsByKey[currentSessionKey];
@@ -965,6 +970,7 @@ export function useCanvasAiAssistant({
     streamingChatIds,
     messages,
     handleSubmit,
+    handleContinue,
     handleStop,
     abortSession,
   };

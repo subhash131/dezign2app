@@ -69,6 +69,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     streamingChatIds,
     messages,
     handleSubmit,
+    handleContinue,
     handleStop,
     abortSession,
   } = useCanvasAiAssistant({
@@ -197,6 +198,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             }}
             onAutoLayout={handleAutoLayout}
             onSubmit={handleSubmit}
+            onContinue={handleContinue}
             onStop={handleStop}
           />
         )}
