@@ -5,6 +5,7 @@ import {
   buildNumberedStepParts,
   buildSchemaFieldParts,
   buildSimulationTestCasesPart,
+  buildWebSocketListenerSubParts,
   getNodeTypeDisplayLabel,
   getPrimaryNodeLabel,
   makePart,
@@ -396,18 +397,10 @@ export function buildWebSocketChildren(node: BackendNode): MentionPartItem[] {
   ): MentionPartItem => {
     const label =
       item.name || item.eventName || `${sectionKey === "clientListeners" ? "clientListen" : "listen"}_${idx + 1}`;
-    const steps = item.pipelineSteps ?? [];
-    const children: MentionPartItem[] = [];
-    if (steps.length > 0) {
-      children.push(
-        makePart(`${item.id || `${node.id}-${sectionKey}-${idx}`}-steps`, "Pipeline Steps", "section", {
-          detail: `${steps.length}`,
-          children: buildNumberedStepParts(`${item.id || idx}-ps`, steps),
-        }),
-      );
-    }
+    const prefix = item.id || `${node.id}-${sectionKey}-${idx}`;
+    const children = buildWebSocketListenerSubParts(prefix, item);
     return makePart(
-      item.id || `${node.id}-${sectionKey}-${idx}`,
+      prefix,
       label,
       kind,
       {

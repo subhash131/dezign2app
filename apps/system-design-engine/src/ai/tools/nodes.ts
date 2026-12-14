@@ -411,7 +411,7 @@ export const patchNodeDataTool = tool(
   {
     name: "patch_node_data",
     description:
-      "Granularly merge partial updates into any existing node's `data` object without removing unrelated fields. For `webPage` nodes, prefer `upsert_web_page` or use valid schema fields (`accessType`, `zoneId`, `requireAuth`, `label`, `route`, `pathParams`, `queryParams`) — never `access` or `zone`.",
+      "Granularly merge partial updates into an existing node's `data` object without removing unrelated fields. NEVER use for `websocket` emitters/listeners/configs (use `upsert_websocket`), `transformer` code/packages (use `update_transformer_function` / `configure_transformer_packages`), or adding/renaming/removing `webPage` actions (use `add_web_page_action` / `rename_web_page_action` / `remove_web_page_action`). For `webPage` scalar fields, prefer `upsert_web_page` or valid schema fields (`accessType`, `zoneId`, `requireAuth`, `label`, `route`, `pathParams`, `queryParams`).",
     schema: z.object({
       nodeId: z.string(),
       dataPatch: z.record(z.any()),

@@ -314,3 +314,62 @@ export function buildNumberedStepParts(
     );
   });
 }
+
+export interface WebSocketListenerLike {
+  id?: string;
+  rooms?: string[];
+  payloadSchema?: {
+    fields?: Array<{ id?: string; name?: string; type?: string; required?: boolean }>;
+  };
+  ackSchema?: {
+    fields?: Array<{ id?: string; name?: string; type?: string; required?: boolean }>;
+  };
+  pipelineSteps?: Array<{ id?: string; label?: string; name?: string; type?: string }>;
+}
+
+export function buildWebSocketListenerSubParts(
+  prefixId: string,
+  listener: WebSocketListenerLike | undefined,
+): MentionPartItem[] {
+  if (!listener) return [];
+  const children: MentionPartItem[] = [];
+  const steps = listener.pipelineSteps ?? [];
+  if (steps.length > 0) {
+    children.push(
+      makePart(`${prefixId}-steps`, "Pipeline Steps", "section", {
+        detail: formatCount(steps.length, "step"),
+        children: buildNumberedStepParts(`${prefixId}-ps`, steps),
+      }),
+    );
+  }
+  const payloadFields = listener.payloadSchema?.fields ?? [];
+  if (payloadFields.length > 0) {
+    children.push(
+      makePart(`${prefixId}-payload`, "Payload", "section", {
+        detail: formatCount(payloadFields.length, "field"),
+        children: buildSchemaFieldParts(`${prefixId}-pf`, payloadFields),
+      }),
+    );
+  }
+  const ackFields = listener.ackSchema?.fields ?? [];
+  if (ackFields.length > 0) {
+    children.push(
+      makePart(`${prefixId}-ack`, "Ack Schema", "section", {
+        detail: formatCount(ackFields.length, "field"),
+        children: buildSchemaFieldParts(`${prefixId}-af`, ackFields),
+      }),
+    );
+  }
+  const rooms = listener.rooms ?? [];
+  if (rooms.length > 0) {
+    children.push(
+      makePart(`${prefixId}-rooms`, "Rooms", "section", {
+        detail: formatCount(rooms.length, "room"),
+        children: rooms.map((room, rIdx) =>
+          makePart(`${prefixId}-room-${rIdx}`, room, "ws_room"),
+        ),
+      }),
+    );
+  }
+  return children;
+}

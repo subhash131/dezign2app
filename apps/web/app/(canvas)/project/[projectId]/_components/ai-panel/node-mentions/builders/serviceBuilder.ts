@@ -1,20 +1,24 @@
 import type { EndpointWithNode, EventWithNode } from "@/lib/stores/backendCanvasStore";
-import type { BackendNode, SimulationTestCase } from "@/types/canvas";
+import type { BackendEdge, BackendNode, SimulationTestCase } from "@/types/canvas";
 import type { MentionPartItem } from "../types";
 import {
   buildEnvVarsPart,
   buildNumberedStepParts,
   buildSchemaFieldParts,
   buildSimulationTestCasesPart,
+  buildWebSocketListenerSubParts,
   formatCount,
   makePart,
 } from "../helpers";
+import { resolveServiceWebSocketListeners } from "../../../backend-nodes/graph-nodes/nodes/compute/serviceWebSocketUtils";
 
 export function buildServiceChildren(
   node: BackendNode,
   endpoints: EndpointWithNode[],
   events: EventWithNode[],
   testCases: SimulationTestCase[] = [],
+  allNodes: BackendNode[] = [],
+  edges: BackendEdge[] = [],
 ): MentionPartItem[] {
   const data = node.data;
   const nodeEndpoints = endpoints.filter((ep) => ep.nodeId === node.id);
@@ -308,6 +312,75 @@ export function buildServiceChildren(
       }),
     );
   }
+
+  const hostedWsNode = allNodes.find(
+    (n) =>
+      n.type === "websocket" &&
+      n.data?.attachMode !== "standalone" &&
+      n.data?.hostServiceNodeId === node.id,
+  );
+  const isWsEnabled =
+    data.enableWebSocket !== undefined
+      ? Boolean(data.enableWebSocket)
+      : Boolean(
+          hostedWsNode ||
+            (data.webSocketListeners && data.webSocketListeners.length > 0),
+        );
+  const wsEngine =
+    hostedWsNode?.data?.engine === "socket.io" ? "socket.io" : "ws";
+  const wsPath =
+    hostedWsNode?.data?.serverConfig?.path ||
+    (wsEngine === "socket.io" ? "/socket.io" : "/ws");
+  const resolvedWsListeners = resolveServiceWebSocketListeners({
+    nodeId: node.id,
+    storedListeners: data.webSocketListeners,
+    nodes: allNodes,
+    edges,
+    events,
+    endpoints,
+  });
+
+  parts.push(
+    makePart(`${node.id}-ws-listeners`, "WebSocket Listeners", "section", {
+      detail:
+        resolvedWsListeners.length > 0
+          ? isWsEnabled
+            ? formatCount(resolvedWsListeners.length, "listener")
+            : `${formatCount(resolvedWsListeners.length, "listener")} · disabled`
+          : isWsEnabled
+            ? "enabled · empty"
+            : "disabled",
+      children: resolvedWsListeners.map((ws, idx) => {
+        const prefix = ws.id || `${node.id}-wsl-${idx}`;
+        const sourceLabel = ws.sourceServiceLabel
+          ? `← ${ws.sourceServiceLabel}`
+          : ws.sourceUrl?.trim()
+            ? `← ${ws.sourceUrl.trim()}`
+            : undefined;
+        return makePart(prefix, ws.name || `listener_${idx + 1}`, "ws_server_listener", {
+          detail: [ws.engine === "ws" ? "WS" : "IO", sourceLabel]
+            .filter(Boolean)
+            .join(" · "),
+          meta: {
+            wsListenerId: ws.id,
+            ...(ws.websocketNodeId ? { websocketNodeId: ws.websocketNodeId } : {}),
+            ...(ws.websocketListenerId
+              ? { websocketListenerId: ws.websocketListenerId }
+              : {}),
+          },
+          children: buildWebSocketListenerSubParts(prefix, ws),
+        });
+      }),
+    }),
+  );
+
+  parts.push(
+    makePart(`${node.id}-ws-config`, "WebSocket Config", "config", {
+      detail: isWsEnabled
+        ? `${wsEngine} · ws://localhost:${data.port ?? "8080"}${wsPath}`
+        : "disabled",
+    }),
+  );
 
   parts.push(
     makePart(`${node.id}-server-config`, "Server Config", "config", {

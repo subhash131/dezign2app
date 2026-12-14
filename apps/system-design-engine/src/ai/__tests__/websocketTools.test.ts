@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { resolveHandleLabel } from "../../graph/engine/formatters";
 import { auditCanvasInvariants } from "../agent/nodes/audit";
+import { createCanvasBuilderNodes } from "../agent/nodes/canvasBuilders";
 import { buildDirectConnectionResolution, isDirectNodeConnectionRequest } from "../agent/nodes/directConnectionContext";
 import { createIntentIdentifierNode } from "../agent/nodes/intent";
 import { createVerifyNode } from "../agent/nodes/verify";
@@ -881,5 +882,109 @@ describe("WebSocketNode system-design-engine integration", () => {
       source: { nodeId: "page_root", handleId: "events-act_send" },
       target: { nodeId: "ws_1", handleId: "ws-client-emit-in-wsce_send" },
     });
+  });
+
+  it("routes WebSocket sub-item rename requests directly to canvasAgent with upsert_websocket (never patch_node_data) and preserves IDs", async () => {
+    let boundToolNames: string[] = [];
+    let capturedSystemPrompt = "";
+    const stubLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => new AIMessage("{}"),
+      bindTools: (boundTools: StructuredToolInterface[]) => {
+        boundToolNames = boundTools.map((t) => t.name);
+        return {
+          invoke: async (msgs: Array<{ content?: unknown }>) => {
+            capturedSystemPrompt = String(msgs?.[0]?.content ?? "");
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "call_ws_rename",
+                  name: "upsert_websocket",
+                  args: {
+                    nodeId: "ws_1",
+                    label: "WebSocket",
+                    listeners: [
+                      {
+                        id: "wsl_send",
+                        previousName: "sendMessage",
+                        name: "handle sendMessage",
+                      },
+                    ],
+                  },
+                },
+              ],
+            });
+          },
+        };
+      },
+    });
+
+    const { intentIdentifier } = createIntentIdentifierNode(stubLlm);
+    const { canvasAgent } = createCanvasBuilderNodes(stubLlm);
+
+    const renamePrompt = "on the \n@WebSocket:Server-Consumers:sendMessage\n rename it to handle sendMessage";
+    const wsRefs = [
+      {
+        kind: "subItem" as const,
+        subKind: "section" as const,
+        id: "wsl_send",
+        name: "sendMessage",
+        path: "WebSocket > Server Consumers > sendMessage",
+        parentNodeId: "ws_1",
+        parentNodeName: "WebSocket",
+        parentNodeType: "websocket",
+      },
+    ];
+
+    const state: typeof GraphAnnotation.State = {
+      messages: [new HumanMessage(renamePrompt)],
+      projectId: "",
+      convexUrl: "",
+      token: "",
+      viewportCenter: { x: 0, y: 0 },
+      canvasStateContext:
+        '### EXISTING CANVAS NODES (1)\n- **WebSocket** [id: `ws_1`, type: `websocket`]\n  serverListeners: sendMessage(id="wsl_send")',
+      requirements: DEFAULT_REQUIREMENTS,
+      implementationPlan: { content: "", status: "none" },
+      phase: 1,
+      priorPhasesContext: "",
+      intent: "EDIT_SYSTEM",
+      planDecision: "not_applicable",
+      planMode: false,
+      directCanvasEdit: false,
+      readyForRequirementsSync: false,
+      askBeforeSpecOrPlanEdit: false,
+      referencedEntities: wsRefs,
+      activeBuilder: "canvasAgent",
+      specialistQueue: [],
+      activeSpecialistTask: null,
+      architectAction: "idle",
+      architectDispatchCount: 0,
+      completedSpecialistSteps: [],
+      frontendToolTurns: 0,
+      backendToolTurns: 0,
+      clientStateToolTurns: 0,
+      verifyRetries: 0,
+      lastVerifyToolCallCount: 0,
+      toolCallCount: 0,
+      verificationResult: {
+        passed: false,
+        missingItems: [],
+        canRetry: false,
+        auditWarnings: [],
+        summary: "",
+      },
+    };
+
+    const intentRes = await intentIdentifier(state, {});
+    expect(intentRes.directCanvasEdit).toBe(true);
+    expect(routeAfterIntent({ ...state, ...intentRes })).toBe("canvasAgent");
+
+    await canvasAgent({ ...state, ...intentRes }, {});
+    expect(boundToolNames).toContain("upsert_websocket");
+    expect(boundToolNames).not.toContain("patch_node_data");
+    expect(boundToolNames).not.toContain("inspect_canvas_graph");
+    expect(capturedSystemPrompt).toContain("TARGETED WEBSOCKET ITEM UPDATE");
+    expect(capturedSystemPrompt).toContain('listeners: [{ id: "wsl_send", previousName: "sendMessage"');
   });
 });
