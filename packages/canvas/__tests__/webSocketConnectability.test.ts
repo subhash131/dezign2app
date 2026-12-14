@@ -72,6 +72,14 @@ describe("WebSocketNode 4-section handle classification and connectability", () 
         "websocket",
         "ws-client-listen-out-cl1",
         "webPage",
+        "ws-client-listen-in-wscl-1",
+      ).valid,
+    ).toBe(true);
+    expect(
+      isValidConnection(
+        "websocket",
+        "ws-client-listen-out-cl1",
+        "webPage",
         "page-in",
       ).valid,
     ).toBe(true);
@@ -80,7 +88,23 @@ describe("WebSocketNode 4-section handle classification and connectability", () 
         "websocket",
         "ws-client-listen-out-cl1",
         "service",
-        "rtc-in-1",
+        "ws-listen-in-wsl-1",
+      ).valid,
+    ).toBe(true);
+    expect(
+      isValidConnection(
+        "websocket",
+        "ws-listen-out-l1",
+        "service",
+        "ws-listen-in-wsl-1",
+      ).valid,
+    ).toBe(true);
+    expect(
+      isValidConnection(
+        "webPage",
+        "ws-client-listen-out-wscl-1",
+        "websocket",
+        "ws-client-listen-in-cl1",
       ).valid,
     ).toBe(true);
     expect(

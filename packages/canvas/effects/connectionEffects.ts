@@ -75,6 +75,7 @@ import type {
   WebSocketNodeData,
 } from "../types";
 import { buildEmailTemplateSendStep } from "../constants/email";
+import { WEBSOCKET_HANDLE_PREFIXES } from "../constants/realtime";
 
 export interface DerivedNodePatch {
   nodeId: string;
@@ -1063,11 +1064,11 @@ export function resolveConnectionSideEffects({
     }
   }
 
-  // 5b. WebPage subscription (`rtc-out-*`) -> WebSocketNode client listener (`ws-client-listen-in-*`)
+  // 5b. WebPage subscription (`ws-client-listen-out-*`) -> WebSocketNode client listener (`ws-client-listen-in-*`)
   if (
     sType === "webPage" &&
     tType === "websocket" &&
-    effSourceHandle?.startsWith("rtc-out-") &&
+    effSourceHandle?.startsWith(WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT) &&
     sourceNode.data?.websocketEnabled !== true
   ) {
     nodePatches.push({

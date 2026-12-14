@@ -9,6 +9,7 @@ import {
   normalizePageRoute,
   validateWebAppPageConnection,
   WEB_PAGE_IN_HANDLE,
+  WEBSOCKET_HANDLE_PREFIXES,
   type EdgeLike,
   type NodeLike,
 } from "@workspace/canvas";
@@ -422,7 +423,7 @@ export const upsertWebPageTool = tool(
                   )
                 : undefined);
             return {
-              id: wl.id || generateCanvasId("wsl"),
+              id: wl.id || generateCanvasId("wscl"),
               websocketNodeId: wsNode?.id || wl.websocketNodeId,
               websocketListenerId:
                 readOptionalString(matchedCl, "id") || wl.websocketListenerId,
@@ -582,8 +583,8 @@ export const upsertWebPageTool = tool(
             projectId,
             sourceNodeId: nodeId,
             targetNodeId: wsNodeId,
-            sourceHandle: `rtc-out-${wlId}`,
-            targetHandle: `ws-client-listen-in-${wsListenerId}`,
+            sourceHandle: `${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}${wlId}`,
+            targetHandle: `${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}${wsListenerId}`,
             extraEdgeData: evName ? { label: evName } : undefined,
           });
           if (wsWireRes.ok) {
@@ -700,7 +701,7 @@ export const upsertWebPageTool = tool(
         )
         .optional()
         .describe(
-          "WebSocketNode client listeners subscribed by this WebPage (auto-wires rtc-out-<id> -> ws-client-listen-in-<websocketListenerId>)",
+          "WebSocketNode client listeners subscribed by this WebPage (auto-wires ws-client-listen-out-<id> -> ws-client-listen-in-<websocketListenerId>)",
         ),
     }),
   },

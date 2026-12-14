@@ -136,16 +136,16 @@ export function classifyHandle(
 ): HandleKind {
   const id = handleId ?? "";
 
+  if (id === "ws-node-in" || id.startsWith("ws-node-in")) return "ws-node-in";
+  if (id.startsWith("ws-client-emit-in-")) return "ws-client-emit-in";
+  if (id.startsWith("ws-client-emit-out-")) return "ws-client-emit-out";
+  if (id.startsWith("ws-client-listen-in-")) return "ws-client-listen-in";
+  if (id.startsWith("ws-client-listen-out-")) return "ws-client-listen-out";
+  if (id.startsWith("ws-emit-in-")) return "ws-emit-in";
+  if (id.startsWith("ws-emit-out-")) return "ws-emit-out";
+  if (id.startsWith("ws-listen-in-")) return "ws-listen-in";
+  if (id.startsWith("ws-listen-out-")) return "ws-listen-out";
   if (nodeType === "websocket") {
-    if (id === "ws-node-in" || id.startsWith("ws-node-in")) return "ws-node-in";
-    if (id.startsWith("ws-client-emit-in-")) return "ws-client-emit-in";
-    if (id.startsWith("ws-client-emit-out-")) return "ws-client-emit-out";
-    if (id.startsWith("ws-client-listen-in-")) return "ws-client-listen-in";
-    if (id.startsWith("ws-client-listen-out-")) return "ws-client-listen-out";
-    if (id.startsWith("ws-emit-in-")) return "ws-emit-in";
-    if (id.startsWith("ws-emit-out-")) return "ws-emit-out";
-    if (id.startsWith("ws-listen-in-")) return "ws-listen-in";
-    if (id.startsWith("ws-listen-out-")) return "ws-listen-out";
     return handleDirection === "target" ? "ws-node-in" : "ws-emit-out";
   }
 

@@ -1357,6 +1357,74 @@ describe("@workspace/canvas builders & effects", () => {
       websocketEmitterId: "wsce-send",
       websocketEmitterName: "sendMessage",
     });
+
+    const subPage = {
+      id: "page-sub",
+      type: "webPage",
+      position: { x: 0, y: 200 },
+      data: {
+        ...buildWebPageData({
+          label: "/feed",
+          route: "/feed",
+        }),
+        websocketEnabled: false,
+        websocketListeners: [
+          {
+            id: "wscl-feed-1",
+            websocketNodeId: "ws-1",
+            websocketListenerId: "wscl-srv-1",
+          },
+        ],
+      },
+    };
+    const subWsNode = {
+      id: "ws-1",
+      type: "websocket",
+      position: { x: 400, y: 200 },
+      data: {
+        label: "Feed Socket",
+        clientListeners: [{ id: "wscl-srv-1", name: "feed.updated" }],
+      },
+    };
+    const subEffect = resolveConnectionSideEffects({
+      nodes: [subPage, subWsNode],
+      edges: [],
+      sourceNode: subPage,
+      targetNode: subWsNode,
+      sourceHandle: "ws-client-listen-out-wscl-feed-1",
+      targetHandle: "ws-client-listen-in-wscl-srv-1",
+    });
+    expect(subEffect.valid).toBe(true);
+    expect(subEffect.nodePatches.find((p) => p.nodeId === "page-sub")?.dataPatch.websocketEnabled).toBe(true);
+
+    const orphanRes = findAndRemoveOrphanedGraphEdges({
+      nodes: [subPage, subWsNode],
+      edges: [
+        {
+          id: "e-ws-valid",
+          source: "page-sub",
+          target: "ws-1",
+          sourceHandle: "ws-client-listen-out-wscl-feed-1",
+          targetHandle: "ws-client-listen-in-wscl-srv-1",
+        },
+        {
+          id: "e-ws-stale-rtc",
+          source: "page-sub",
+          target: "ws-1",
+          sourceHandle: "rtc-out-wscl-feed-1",
+          targetHandle: "ws-client-listen-in-wscl-srv-1",
+        },
+        {
+          id: "e-ws-missing-wl",
+          source: "page-sub",
+          target: "ws-1",
+          sourceHandle: "ws-client-listen-out-wscl-missing",
+          targetHandle: "ws-client-listen-in-wscl-srv-1",
+        },
+      ],
+    });
+    expect(orphanRes.orphanedEdgeIds).toEqual(["e-ws-stale-rtc", "e-ws-missing-wl"]);
+    expect(orphanRes.edges.map((e) => e.id)).toEqual(["e-ws-valid"]);
   });
 
   it("enforces shared DB engine, WebApp layout/route uniqueness, transformer uniqueness, and WebPage rename cascades", () => {

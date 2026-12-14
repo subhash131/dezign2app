@@ -78,7 +78,7 @@ export const WebSocketSection: React.FC<WebSocketSectionProps> = ({
 
   const handleAdd = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const newId = `wsl-${generateId()}`;
+    const newId = `wscl-${generateId()}`;
     const newListener: WebPageWebSocketListener = {
       id: newId,
     };
@@ -192,7 +192,7 @@ export const WebSocketSection: React.FC<WebSocketSectionProps> = ({
                 <Handle
                   type="target"
                   position={Position.Left}
-                  id={`websocket-in-${item.id}`}
+                  id={`ws-client-listen-in-${item.id}`}
                   className={cn(
                     CANVAS_ROW_HANDLE_CLASS,
                     CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
@@ -262,7 +262,7 @@ export const WebSocketSection: React.FC<WebSocketSectionProps> = ({
                 <Handle
                   type="source"
                   position={Position.Right}
-                  id={`rtc-out-${item.id}`}
+                  id={`ws-client-listen-out-${item.id}`}
                   className={cn(
                     CANVAS_ROW_HANDLE_CLASS,
                     CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,

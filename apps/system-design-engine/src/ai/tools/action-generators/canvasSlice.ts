@@ -360,7 +360,7 @@ export function sliceGraphTopologyContext(
             `  websocketListeners: ${wsListeners
               .map(
                 (wl) =>
-                  `${wl.eventName || wl.id}(out="rtc-out-${wl.id}"${wl.websocketListenerId ? `, clientListenerId="${wl.websocketListenerId}"` : ""})`,
+                  `${wl.eventName || wl.id}(in="${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_IN}${wl.id}", out="${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}${wl.id}"${wl.websocketListenerId ? `, clientListenerId="${wl.websocketListenerId}"` : ""})`,
               )
               .join(", ")}`,
           );

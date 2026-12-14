@@ -969,8 +969,8 @@ export const upsertServiceWebSocketListenerTool = tool(
         convex,
         projectId,
         sourceNodeId: serviceNode.id,
-        listenerInHandle: `rtc-in-${listenerId}`,
-        listenerOutHandle: `rtc-out-${listenerId}`,
+        listenerInHandle: `${WEBSOCKET_HANDLE_PREFIXES.SERVICE_LISTENER_IN}${listenerId}`,
+        listenerOutHandle: getWsListenOutHandle(listenerId),
         steps: enrichedSteps,
         nodes,
       });

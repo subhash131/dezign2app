@@ -334,11 +334,13 @@ export function cleanWebPageEdge(
       Boolean(webHandle?.startsWith("sse-in-")) ||
       Boolean(webHandle?.startsWith("websocket-in-")) ||
       Boolean(webHandle?.startsWith("ws-in-")) ||
+      Boolean(webHandle?.startsWith("ws-client-listen-in-")) ||
+      Boolean(webHandle?.startsWith("ws-client-listen-out-")) ||
       Boolean(webHandle?.startsWith("webrtc-in-"));
 
     if (isActionHandle) {
       const actionId = webHandle!.replace(
-        /^(events-|event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|action-in-|sse-in-|websocket-in-|ws-in-|webrtc-in-)/,
+        /^(events-|event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|action-in-|sse-in-|websocket-in-|ws-in-|ws-client-listen-in-|ws-client-listen-out-|webrtc-in-)/,
         "",
       );
       const hasOtherActionEdge = ctx.nextEdges.some(

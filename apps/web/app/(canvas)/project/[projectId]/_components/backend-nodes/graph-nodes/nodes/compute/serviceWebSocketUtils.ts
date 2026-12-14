@@ -258,7 +258,7 @@ export function deleteServiceWebSocketListener({
     .filter(
       (e) =>
         e.target === nodeId &&
-        (e.targetHandle === `rtc-in-${listener.id}` ||
+        (e.targetHandle === `ws-listen-in-${listener.id}` ||
           (listener.websocketNodeId &&
             listener.websocketListenerId &&
             e.source === listener.websocketNodeId &&
@@ -277,7 +277,7 @@ export function deleteServiceWebSocketListener({
 
 /**
  * Ensures a canvas edge connects a WebSocketNode listener handle (`ws-listen-out-*` or
- * `ws-client-listen-out-*`) to a ServiceNode WebSocket listener handle (`rtc-in-*`),
+ * `ws-client-listen-out-*`) to a ServiceNode WebSocket listener handle (`ws-listen-in-*`),
  * removing any stale WebSocket->Service edge for that service listener handle.
  */
 export function syncServiceWsListenerEdge({
@@ -294,7 +294,8 @@ export function syncServiceWsListenerEdge({
   isClientListener?: boolean;
 }): void {
   const store = useBackendCanvasStore.getState();
-  const targetHandle = `rtc-in-${serviceListenerId}`;
+  const targetHandle = `ws-listen-in-${serviceListenerId}`;
+  const legacyTargetHandle = `rtc-in-${serviceListenerId}`;
   const wsNodeIds = new Set(
     store.nodes.filter((n) => n.type === "websocket").map((n) => n.id),
   );
@@ -322,11 +323,12 @@ export function syncServiceWsListenerEdge({
   for (const edge of store.edges) {
     if (
       edge.target === serviceNodeId &&
-      edge.targetHandle === targetHandle &&
+      (edge.targetHandle === targetHandle || edge.targetHandle === legacyTargetHandle) &&
       wsNodeIds.has(edge.source)
     ) {
       const matchesTarget =
         Boolean(expectedSourceHandle) &&
+        edge.targetHandle === targetHandle &&
         edge.source === websocketNodeId &&
         edge.sourceHandle === expectedSourceHandle;
       if (!matchesTarget) {
@@ -389,9 +391,10 @@ export function syncHostServiceWsEdges({
         edge.source === websocketNodeId &&
         edge.target === previousHostServiceNodeId &&
         edge.sourceHandle?.startsWith("ws-listen-out-") &&
-        edge.targetHandle?.startsWith(`rtc-in-wsl-${websocketNodeId}-`)
+        (edge.targetHandle?.startsWith(`ws-listen-in-wsl-${websocketNodeId}-`) ||
+          edge.targetHandle?.startsWith(`rtc-in-wsl-${websocketNodeId}-`))
       ) {
-        const listenerId = edge.targetHandle.slice("rtc-in-".length);
+        const listenerId = edge.targetHandle.replace(/^(?:ws-listen-in-|rtc-in-)/, "");
         if (!oldStoredIds.has(listenerId)) {
           store.deleteEdge(edge.id);
         }

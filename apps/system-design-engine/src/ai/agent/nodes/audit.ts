@@ -3,6 +3,7 @@ import {
   getEndpointInHandle,
   getStepValidationIssues,
   getWebPageActionOutHandle,
+  WEBSOCKET_HANDLE_PREFIXES,
   type PipelineStepDraft,
   type WebSocketEmitterItem,
   type WebSocketListenerItem,
@@ -563,14 +564,14 @@ export function auditCanvasInvariants(
           const hasHostListenerEdge = edges.some(
             (e) =>
               e.source === ws.id &&
-              e.sourceHandle === `ws-listen-out-${lsId}` &&
+              e.sourceHandle === `${WEBSOCKET_HANDLE_PREFIXES.LISTEN_OUT}${lsId}` &&
               e.target === hostSvc.id &&
-              (e.targetHandle === `rtc-in-wsl-${ws.id}-${lsId}` ||
+              (e.targetHandle === `${WEBSOCKET_HANDLE_PREFIXES.SERVICE_WS_LISTENER_IN}${ws.id}-${lsId}` ||
                 String(e.targetHandle || "").startsWith("endpoint-in-")),
           );
           if (!hasHostListenerEdge) {
             warnings.push(
-              `WebSocketNode "${ws.id}" server listener "${String(ls.name || lsId)}" is missing edge \`ws-listen-out-${lsId}\` -> ServiceNode "${hostSvc.id}" (\`rtc-in-wsl-${ws.id}-${lsId}\`).`,
+              `WebSocketNode "${ws.id}" server listener "${String(ls.name || lsId)}" is missing edge \`${WEBSOCKET_HANDLE_PREFIXES.LISTEN_OUT}${lsId}\` -> ServiceNode "${hostSvc.id}" (\`${WEBSOCKET_HANDLE_PREFIXES.SERVICE_WS_LISTENER_IN}${ws.id}-${lsId}\`).`,
             );
           }
         }
@@ -753,13 +754,13 @@ export function auditCanvasInvariants(
           const hasEdge = edges.some(
             (e) =>
               e.source === page.id &&
-              e.sourceHandle === `rtc-out-${wlId}` &&
+              e.sourceHandle === `${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}${wlId}` &&
               e.target === wsId &&
-              e.targetHandle === `ws-client-listen-in-${targetListenerId}`,
+              e.targetHandle === `${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}${targetListenerId}`,
           );
           if (!hasEdge) {
             warnings.push(
-              `WebPage "${page.id}" is missing edge \`rtc-out-${wlId}\` -> WebSocketNode "${wsId}" (\`ws-client-listen-in-${targetListenerId}\`).`,
+              `WebPage "${page.id}" is missing edge \`${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}${wlId}\` -> WebSocketNode "${wsId}" (\`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}${targetListenerId}\`).`,
             );
           }
         }

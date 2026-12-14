@@ -79,7 +79,8 @@ describe("WebSocketNode system-design-engine integration", () => {
     expect(resolveHandleLabel(wsNode, "ws-client-listen-in-wscl-1")).toBe("ws-client-listen: notification.new");
     expect(resolveHandleLabel(wsNode, "ws-client-listen-out-wscl-1")).toBe("ws-client-listen: notification.new");
     expect(resolveHandleLabel(svcNode, "ws-listen-in-wsl-svc-1")).toBe("ws-listen: presence.ping");
-    expect(resolveHandleLabel(pageNode, "rtc-out-wpwl-1")).toBe("ws: notification.new");
+    expect(resolveHandleLabel(pageNode, "ws-client-listen-out-wpwl-1")).toBe("ws-client-listen: notification.new");
+    expect(resolveHandleLabel(pageNode, "ws-client-listen-in-wpwl-1")).toBe("ws-client-listen: notification.new");
   });
 
   it("includes WebSocketNode 4 sections in backend and frontend canvas slices", () => {

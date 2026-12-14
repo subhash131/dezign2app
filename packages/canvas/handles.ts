@@ -303,3 +303,15 @@ export function getWsClientListenInHandle(listenerId: string): string {
 export function getWsClientListenOutHandle(listenerId: string): string {
   return `ws-client-listen-out-${listenerId}`;
 }
+
+export function getServiceWsListenerInHandle(listenerId: string): string {
+  return `ws-listen-in-${listenerId}`;
+}
+
+export function getWebPageWsListenerInHandle(listenerMappingId: string): string {
+  return `ws-client-listen-in-${listenerMappingId}`;
+}
+
+export function getWebPageWsListenerOutHandle(listenerMappingId: string): string {
+  return `ws-client-listen-out-${listenerMappingId}`;
+}

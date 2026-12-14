@@ -73,7 +73,7 @@ export function resolveHandleLabel(
     return handleId;
   }
 
-  // WebPage realtime & WebSocket listener handles
+  // WebPage realtime handles (strictly for realtimeConnections)
   if (
     handleId.startsWith("rtc-in-") ||
     handleId.startsWith("rtc-right-in-") ||
@@ -85,12 +85,10 @@ export function resolveHandleLabel(
     if (rtc) {
       return `rtc(${rtc.protocol || "SSE"}): ${rtc.eventName || rtc.id}`;
     }
-    const wsListeners = data?.websocketListeners || [];
-    const wsl = wsListeners.find((w) => w.id === rtcId);
-    return wsl ? `ws: ${wsl.eventName || wsl.id}` : handleId;
+    return handleId;
   }
 
-  // WebSocketNode & ServiceNode WebSocket handles
+  // WebSocketNode, ServiceNode & WebPageNode WebSocket handles
   if (handleId === WEBSOCKET_HANDLE_PREFIXES.NODE_IN) {
     return handleId;
   }
@@ -106,12 +104,18 @@ export function resolveHandleLabel(
       const wsList = data?.[sectionMeta.dataKey] || [];
       const svcList =
         sectionMeta.sectionId === "listener" ? data?.webSocketListeners || [] : [];
-      const item = wsList.find((i) => i.id === itemId) || svcList.find((i) => i.id === itemId);
+      const pageList =
+        sectionMeta.sectionId === "clientListener" ? data?.websocketListeners || [] : [];
+      const item =
+        wsList.find((i) => i.id === itemId) ||
+        svcList.find((i) => i.id === itemId) ||
+        pageList.find((i) => i.id === itemId);
       const eventName =
         item && "eventName" in item && typeof item.eventName === "string"
           ? item.eventName
           : undefined;
-      return `${prefix}: ${item?.name || eventName || itemId}`;
+      const itemName = item && "name" in item && typeof item.name === "string" ? item.name : undefined;
+      return `${prefix}: ${itemName || eventName || itemId}`;
     }
   }
 

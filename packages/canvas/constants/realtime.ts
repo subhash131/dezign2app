@@ -198,9 +198,10 @@ export const WEBSOCKET_HANDLE_PREFIXES = {
   CLIENT_EMIT_OUT: "ws-client-emit-out-",
   CLIENT_LISTEN_IN: "ws-client-listen-in-",
   CLIENT_LISTEN_OUT: "ws-client-listen-out-",
-  SERVICE_LISTENER_IN: "rtc-in-",
-  SERVICE_WS_LISTENER_IN: "rtc-in-wsl-",
-  PAGE_WS_LISTENER_OUT: "rtc-out-",
+  SERVICE_LISTENER_IN: "ws-listen-in-",
+  SERVICE_WS_LISTENER_IN: "ws-listen-in-wsl-",
+  PAGE_WS_LISTENER_IN: "ws-client-listen-in-",
+  PAGE_WS_LISTENER_OUT: "ws-client-listen-out-",
 } as const;
 
 export const WEBSOCKET_SECTION_METADATA = {
