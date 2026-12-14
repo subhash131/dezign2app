@@ -1,5 +1,6 @@
 import {
   generateCanvasId,
+  resolveDbHelperImportPath,
   toPascalCase,
   toSqlIdentifier,
   toTableName,
@@ -756,10 +757,16 @@ export function enrichEndpointDbOperationSteps<T extends EndpointDataForBinding>
         ? {
             operationId: resolvedOp.id,
             functionRef: rawStep.functionRef?.name
-              ? rawStep.functionRef
+              ? {
+                  ...rawStep.functionRef,
+                  importPath: resolveDbHelperImportPath(
+                    tableName,
+                    rawStep.functionRef.importPath,
+                  ),
+                }
               : {
                   name: resolvedOp.name,
-                  importPath: `@workspace/db/helpers/${tableName}`,
+                  importPath: resolveDbHelperImportPath(tableName),
                   signature: resolvedOp.signature,
                   returnIsArray: resolvedOp.returnIsArray,
                 },

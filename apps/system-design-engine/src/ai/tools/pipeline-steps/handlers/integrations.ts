@@ -1,6 +1,7 @@
 import {
   buildEmailTemplateSendStep,
   getPaymentsActionDefinition,
+  resolveMessagingPublisherImportPath,
   toPascalCase,
   toVarName,
   type EmailTemplateConfig,
@@ -90,6 +91,8 @@ export function configureKafkaPublishStep(
     step.functionRef?.name ||
     (matchedResource?.name ? `publish${toPascalCase(matchedResource.name)}` : undefined);
 
+  const brokerLabel = matchedBroker?.data?.label ? String(matchedBroker.data.label) : undefined;
+
   return {
     ...step,
     ...(matchedBroker ? { brokerNodeId: matchedBroker.id } : {}),
@@ -99,6 +102,10 @@ export function configureKafkaPublishStep(
           functionRef: {
             ...(step.functionRef || {}),
             name: fnName,
+            importPath: resolveMessagingPublisherImportPath(
+              brokerLabel,
+              step.functionRef?.importPath,
+            ),
           },
         }
       : {}),

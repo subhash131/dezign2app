@@ -36,6 +36,7 @@ import {
   consumedEventSchema,
   identityProviderSchema,
 } from "@workspace/canvas/schemas";
+import { healEndpointPipelineStepImportPaths } from "@workspace/canvas";
 import { convexNodeToBackendNode } from "@/lib/stores/backendCanvas/utils";
 
 
@@ -163,11 +164,14 @@ export default function ProjectCanvasPage({
         nodeId: z.string(),
       });
 
-      const rawEndpoints = (snapshot.endpoints || []).map((ep) => ({
+      const rawEndpoints = healEndpointPipelineStepImportPaths(
+        (snapshot.endpoints || []).map((ep) => ({
           ...ep.data,
           nodeId: ep.nodeId,
           id: ep.endpointId,
-        }));
+        })),
+        previewNodes,
+      );
       const previewEndpoints: EndpointWithNode[] = z
         .array(fullEndpointSchema)
         .parse(rawEndpoints);
