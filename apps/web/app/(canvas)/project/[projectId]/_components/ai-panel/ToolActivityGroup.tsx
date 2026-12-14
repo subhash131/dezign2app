@@ -163,9 +163,12 @@ export function ToolActivityGroup({
 
   const getHeaderLabel = () => {
     if ((isStreaming || runningItems.length > 0) && latest) {
-      return latest.category === "inspect"
-        ? `Inspecting canvas (${latest.summary})...`
-        : `Applying ${latest.summary}...`;
+      if (latest.category === "inspect") {
+        return /^inspecting\b/i.test(latest.summary)
+          ? `${latest.summary}...`
+          : `Inspecting canvas (${latest.summary})...`;
+      }
+      return `Applying ${latest.summary}...`;
     }
     if (failedItems.length > 0 && appliedItems.length === 0) {
       return `${failedItems.length} canvas ${failedItems.length === 1 ? "change" : "changes"} failed`;

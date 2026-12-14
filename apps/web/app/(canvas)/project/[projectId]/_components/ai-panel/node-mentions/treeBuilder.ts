@@ -34,6 +34,7 @@ import {
   buildLangGraphStepChildren,
   buildMessagingChildren,
   buildPaymentsChildren,
+  buildWebSocketChildren,
 } from "./builders/infraAndAiBuilder";
 
 function buildNodeChildren(
@@ -99,6 +100,8 @@ function buildNodeChildren(
     case "redis-streams":
     case "redis-pubsub":
       return buildMessagingChildren(node);
+    case "websocket":
+      return buildWebSocketChildren(node);
     case "external":
       return buildExternalChildren(node);
     default:
@@ -143,6 +146,13 @@ function getNodeSummaryDetail(
       `${data.method ?? "GET"} ${data.endpointPath ?? data.url ?? ""}`.trim() ||
       undefined
     );
+  }
+  if (node.type === "websocket") {
+    const ce = data.clientEmitters?.length ?? 0;
+    const cl = data.clientListeners?.length ?? 0;
+    const se = data.emitters?.length ?? 0;
+    const sl = data.listeners?.length ?? 0;
+    return `${ce + cl + se + sl} events`;
   }
   return data.description ? data.description.slice(0, 42) : undefined;
 }

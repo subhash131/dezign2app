@@ -3,15 +3,19 @@ import { z } from "zod";
 import {
   buildWebAppData,
   buildWebPageData,
+  computeWebPageRenameEffects,
   generateCanvasId,
   getWebAppZoneHandleId,
   normalizePageRoute,
+  validateWebAppPageConnection,
   WEB_PAGE_IN_HANDLE,
+  WEBSOCKET_HANDLE_PREFIXES,
   type EdgeLike,
   type NodeLike,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../../../layout/tierLayout";
 import {
+  convexPatchNodeData,
   convexRemoveEdge,
   convexUpsertNode,
   fetchCanvasElements,
@@ -20,7 +24,9 @@ import {
   applyConnectionWithEffects,
   resolveToolContext,
   snapshotToCanvasRecords,
+  type CanvasNodeRecord,
 } from "../../shared";
+import type { CanvasNodeDataRecord } from "../../../utils";
 import {
   extractHumanConversationText,
   sanitizeWebPageLabelAndRoute,
@@ -347,13 +353,14 @@ export const upsertWebPageTool = tool(
       });
       const autoAppPos = computeNextTierPosition(nodes, "webApp");
       await convexUpsertNode(convex, projectId, autoAppId, "webApp", autoAppPos, autoAppData);
-      targetWebApp = {
+      const createdApp: CanvasNodeRecord = {
         id: autoAppId,
         type: "webApp",
         position: autoAppPos,
-        data: autoAppData,
+        data: autoAppData as CanvasNodeDataRecord,
       };
-      nodes.push(targetWebApp);
+      targetWebApp = createdApp;
+      nodes.push(createdApp);
       webAppZones.push(
         ...readPlainObjectArray(autoAppData.zones).map((z) => ({
           id: readOptionalString(z, "id") || "",
@@ -416,7 +423,7 @@ export const upsertWebPageTool = tool(
                   )
                 : undefined);
             return {
-              id: wl.id || generateCanvasId("wsl"),
+              id: wl.id || generateCanvasId("wscl"),
               websocketNodeId: wsNode?.id || wl.websocketNodeId,
               websocketListenerId:
                 readOptionalString(matchedCl, "id") || wl.websocketListenerId,
@@ -445,39 +452,29 @@ export const upsertWebPageTool = tool(
     const effectiveWebAppId = input.webAppNodeId || targetWebApp?.id;
 
     if (effectiveWebAppId) {
-      const siblingPageIds = new Set(
-        edges
-          .filter((e) => e.source === effectiveWebAppId && e.target !== nodeId)
-          .map((e) => e.target),
-      );
-      const siblingPages = nodes.filter(
-        (n) => n.type === "webPage" && siblingPageIds.has(n.id),
-      );
-      if (built.isLayout) {
-        const conflictLayout = siblingPages.find(
-          (p) =>
-            Boolean(p.data?.isLayout) &&
-            (readOptionalString(p.data, "zoneId") || "public") === effectiveZoneId,
-        );
-        if (conflictLayout) {
-          return JSON.stringify({
-            ok: false,
-            message: `Zone "${effectiveZoneId}" on WebApp "${effectiveWebAppId}" already has layout "${conflictLayout.id}". Update that nodeId instead.`,
-          });
-        }
-      } else {
-        const nextRoute = normalizePageRoute(built.route || "/");
-        const conflictRoute = siblingPages.find(
-          (p) =>
-            !p.data?.isLayout &&
-            normalizePageRoute(readOptionalString(p.data, "route") || "/") === nextRoute,
-        );
-        if (conflictRoute) {
-          return JSON.stringify({
-            ok: false,
-            message: `Route "${nextRoute}" already exists on WebApp "${effectiveWebAppId}" (page "${conflictRoute.id}"). Choose a distinct route or pass nodeId to update.`,
-          });
-        }
+      const effectiveZoneHandle = getWebAppZoneHandleId(effectiveZoneId);
+      const webAppNodeForCheck: NodeLike =
+        targetWebApp ?? { id: effectiveWebAppId, type: "webApp", data: {} };
+      const pageValidation = validateWebAppPageConnection({
+        webAppNode: webAppNodeForCheck,
+        pageNode: {
+          id: nodeId,
+          type: "webPage",
+          data: mergedData,
+        },
+        zoneHandle: effectiveZoneHandle,
+        nodes,
+        edges,
+      });
+      if (!pageValidation.valid) {
+        return JSON.stringify({
+          ok: false,
+          error:
+            pageValidation.code === "DUPLICATE_LAYOUT"
+              ? "duplicate_layout"
+              : "duplicate_page_route",
+          message: pageValidation.message,
+        });
       }
     }
 
@@ -501,6 +498,23 @@ export const upsertWebPageTool = tool(
     await convexUpsertNode(convex, projectId, nodeId, "webPage", position, mergedData);
 
     let wiringMessage = autoCreatedWebAppNote;
+    if (existing && !built.isLayout) {
+      const renameEffects = computeWebPageRenameEffects({
+        pageNodeId: nodeId,
+        existingPageData: existing.data as Record<string, unknown> | undefined,
+        newLabel: built.label,
+        newRouteInput: built.route,
+        nodes,
+      });
+      for (const authPatch of renameEffects.authNodePatches) {
+        await convexPatchNodeData(convex, projectId, authPatch.nodeId, {
+          redirects: authPatch.redirects,
+        });
+      }
+      if (renameEffects.authNodePatches.length > 0) {
+        wiringMessage += ` Cascaded route update to ${renameEffects.authNodePatches.length} Auth node(s).`;
+      }
+    }
     if (isProtectedPage && effectiveWebAppId && resolvedAuthNode) {
       const authAlreadyWired = edges.some(
         (e) =>
@@ -569,8 +583,8 @@ export const upsertWebPageTool = tool(
             projectId,
             sourceNodeId: nodeId,
             targetNodeId: wsNodeId,
-            sourceHandle: `rtc-out-${wlId}`,
-            targetHandle: `ws-client-listen-in-${wsListenerId}`,
+            sourceHandle: `${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}${wlId}`,
+            targetHandle: `${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}${wsListenerId}`,
             extraEdgeData: evName ? { label: evName } : undefined,
           });
           if (wsWireRes.ok) {
@@ -687,7 +701,7 @@ export const upsertWebPageTool = tool(
         )
         .optional()
         .describe(
-          "WebSocketNode client listeners subscribed by this WebPage (auto-wires rtc-out-<id> -> ws-client-listen-in-<websocketListenerId>)",
+          "WebSocketNode client listeners subscribed by this WebPage (auto-wires ws-client-listen-out-<id> -> ws-client-listen-in-<websocketListenerId>)",
         ),
     }),
   },

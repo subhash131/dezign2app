@@ -234,6 +234,12 @@ function extractActionIdFromHandle(handleId: string | null | undefined): string 
   if (handleId.startsWith("websocket-in-")) {
     return handleId.slice("websocket-in-".length);
   }
+  if (handleId.startsWith("ws-client-listen-out-")) {
+    return handleId.slice("ws-client-listen-out-".length);
+  }
+  if (handleId.startsWith("ws-client-listen-in-")) {
+    return handleId.slice("ws-client-listen-in-".length);
+  }
   if (handleId.startsWith("ws-in-")) {
     return handleId.slice("ws-in-".length);
   }

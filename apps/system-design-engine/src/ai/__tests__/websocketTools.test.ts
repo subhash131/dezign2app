@@ -1,14 +1,23 @@
 import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
-import { describe, expect, it } from "vitest";
+import type { StructuredToolInterface } from "@langchain/core/tools";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { resolveHandleLabel } from "../../graph/engine/formatters";
 import { auditCanvasInvariants } from "../agent/nodes/audit";
+import { buildDirectConnectionResolution, isDirectNodeConnectionRequest } from "../agent/nodes/directConnectionContext";
+import { createIntentIdentifierNode } from "../agent/nodes/intent";
 import { createVerifyNode } from "../agent/nodes/verify";
+import { routeAfterIntent } from "../agent/router";
 import type { SupportedChatModel } from "../llmFactory";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, type GraphAnnotation } from "../state";
 import { enrichEndpointPipelineSteps, enrichWebSocketListenerPipelineSteps } from "../tools/pipelineStepConfig";
 import { normalizePipelineStepItem } from "../tools/pipeline-steps/inputNormalization";
-import { sliceBackendContext, sliceFrontendContext } from "../tools/action-generators/canvasSlice";
+import {
+  sliceBackendContext,
+  sliceFrontendContext,
+  sliceGraphTopologyContext,
+} from "../tools/action-generators/canvasSlice";
+import { getActionBodyGenerator } from "../tools";
 import { upsertWebSocketTool } from "../tools/websocket";
 import { formatNodeSchemaContextForSpecialist } from "../tools/nodeSchemaContext";
 import {
@@ -73,7 +82,8 @@ describe("WebSocketNode system-design-engine integration", () => {
     expect(resolveHandleLabel(wsNode, "ws-client-listen-in-wscl-1")).toBe("ws-client-listen: notification.new");
     expect(resolveHandleLabel(wsNode, "ws-client-listen-out-wscl-1")).toBe("ws-client-listen: notification.new");
     expect(resolveHandleLabel(svcNode, "ws-listen-in-wsl-svc-1")).toBe("ws-listen: presence.ping");
-    expect(resolveHandleLabel(pageNode, "rtc-out-wpwl-1")).toBe("ws: notification.new");
+    expect(resolveHandleLabel(pageNode, "ws-client-listen-out-wpwl-1")).toBe("ws-client-listen: notification.new");
+    expect(resolveHandleLabel(pageNode, "ws-client-listen-in-wpwl-1")).toBe("ws-client-listen: notification.new");
   });
 
   it("includes WebSocketNode 4 sections in backend and frontend canvas slices", () => {
@@ -264,6 +274,7 @@ describe("WebSocketNode system-design-engine integration", () => {
                     actionSteps: [
                       {
                         id: "st-1",
+                        order: 0,
                         type: "websocket_emit",
                         websocketNodeId: "ws-1",
                         websocketEmitterId: "wsce-1",
@@ -397,5 +408,478 @@ describe("WebSocketNode system-design-engine integration", () => {
     expect(wsSchemaText).toContain("listenerMode?:");
     expect(wsSchemaText).toContain("socketIo?:");
     expect(wsSchemaText).toContain("pipelineSteps?:");
+  });
+
+  it("includes WebPage action handles and WebSocket 4-section handles in sliceGraphTopologyContext and sliceBackendContext for connect_graph_nodes & add_web_page_action", async () => {
+    const nodes: NodeLike[] = [
+      {
+        id: "page-chat",
+        type: "webPage",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "/chat",
+          route: "/chat",
+          sections: [
+            {
+              id: "sec-main",
+              name: "Chat Form",
+              actions: [
+                {
+                  id: "act-send",
+                  name: "sendMessage",
+                  event: "submit",
+                  actionSteps: [],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        id: "ws-1",
+        type: "websocket",
+        position: { x: 400, y: 0 },
+        data: {
+          label: "Chat Hub",
+          clientEmitters: [{ id: "wsce-send", name: "sendmessage" }],
+          listeners: [{ id: "wsl-send", name: "sendmessage" }],
+          emitters: [{ id: "wse-msg", name: "newMessage" }],
+          clientListeners: [{ id: "wscl-msg", name: "newMessage" }],
+        },
+      },
+    ];
+
+    const topology = sliceGraphTopologyContext(nodes, [], [], []);
+    expect(topology).toContain('sendMessage[id="act-send", event=submit](out="events-act-send"');
+    expect(topology).toContain('sendmessage(id="wsce-send", in="ws-client-emit-in-wsce-send", out="ws-client-emit-out-wsce-send")');
+    expect(topology).toContain('sendmessage(id="wsl-send", in="ws-listen-in-wsl-send", out="ws-listen-out-wsl-send")');
+    expect(topology).toContain('newMessage(id="wse-msg", in="ws-emit-in-wse-msg", out="ws-emit-out-wse-msg")');
+    expect(topology).toContain('newMessage(id="wscl-msg", in="ws-client-listen-in-wscl-msg", out="ws-client-listen-out-wscl-msg")');
+
+    const backendCtx = sliceBackendContext(nodes, []);
+    expect(backendCtx).toContain("actions=[act-send:sendMessage]");
+
+    const capturedPrompts: string[] = [];
+    const stubLlm = z.custom<SupportedChatModel>().parse({
+      bindTools: (boundTools: StructuredToolInterface[]) => {
+        const toolName = boundTools[0]?.name ?? "";
+        return {
+          invoke: async (msgs: Array<{ content?: unknown }>) => {
+            capturedPrompts.push(String(msgs[1]?.content ?? ""));
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "call_gen",
+                  name: toolName,
+                  args: {
+                    sourceNodeId: "page-chat",
+                    targetNodeId: "ws-1",
+                    sourceHandle: "events-act-send",
+                    targetHandle: "ws-client-emit-in-wsce-send",
+                  },
+                },
+              ],
+            });
+          },
+        };
+      },
+      invoke: vi.fn(async () => new AIMessage({ content: "{}" })),
+    });
+
+    const connectGen = getActionBodyGenerator("connect_graph_nodes");
+    expect(connectGen).toBeDefined();
+    const expandedConnect = await connectGen!.generateFromRaw(
+      { intent: "connect the send message action to sendmessage client emit" },
+      {
+        toolName: "connect_graph_nodes",
+        state: {
+          messages: [new HumanMessage("connect the send message action to sendmessage client emit")],
+          projectId: "",
+          convexUrl: "",
+          token: "",
+          viewportCenter: { x: 0, y: 0 },
+          canvasStateContext: "",
+          requirements: DEFAULT_REQUIREMENTS,
+          implementationPlan: DEFAULT_PLAN,
+          phase: 1,
+          priorPhasesContext: "",
+          intent: "EDIT_SYSTEM",
+          planDecision: "not_applicable",
+          planMode: false,
+          directCanvasEdit: true,
+          readyForRequirementsSync: false,
+          askBeforeSpecOrPlanEdit: false,
+          referencedEntities: [],
+          activeBuilder: "canvasAgent",
+          specialistQueue: [],
+          activeSpecialistTask: null,
+          architectAction: "idle",
+          architectDispatchCount: 0,
+          completedSpecialistSteps: [],
+          frontendToolTurns: 0,
+          backendToolTurns: 0,
+          clientStateToolTurns: 0,
+          verifyRetries: 0,
+          lastVerifyToolCallCount: 0,
+          toolCallCount: 0,
+          verificationResult: {
+            passed: true,
+            missingItems: [],
+            canRetry: false,
+            auditWarnings: [],
+            summary: "",
+          },
+        },
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes,
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: stubLlm,
+      },
+    );
+
+    expect(capturedPrompts[0]).toContain("events-act-send");
+    expect(capturedPrompts[0]).toContain("ws-client-emit-in-wsce-send");
+    expect(expandedConnect).toMatchObject({
+      sourceNodeId: "page-chat",
+      targetNodeId: "ws-1",
+      sourceHandle: "events-act-send",
+      targetHandle: "ws-client-emit-in-wsce-send",
+    });
+
+    const addActionGen = getActionBodyGenerator("add_web_page_action");
+    expect(addActionGen).toBeDefined();
+    const wsActionLlm = z.custom<SupportedChatModel>().parse({
+      bindTools: (boundTools: StructuredToolInterface[]) => {
+        const toolName = boundTools[0]?.name ?? "";
+        return {
+          invoke: async () =>
+            new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "call_act",
+                  name: toolName,
+                  args: {
+                    webPageNodeId: "page-chat",
+                    sectionId: "sec-main",
+                    actionName: "sendMessage",
+                    event: "submit",
+                    websocketNodeId: "ws-1",
+                    websocketEmitterName: "sendmessage",
+                  },
+                },
+              ],
+            }),
+        };
+      },
+      invoke: vi.fn(async () => new AIMessage({ content: "{}" })),
+    });
+    const expandedAction = await addActionGen!.generateFromRaw(
+      { webPageNodeId: "page-chat", intent: "trigger sendmessage client emit" },
+      {
+        toolName: "add_web_page_action",
+        state: {
+          messages: [new HumanMessage("trigger sendmessage client emit")],
+          projectId: "",
+          convexUrl: "",
+          token: "",
+          viewportCenter: { x: 0, y: 0 },
+          canvasStateContext: "",
+          requirements: DEFAULT_REQUIREMENTS,
+          implementationPlan: DEFAULT_PLAN,
+          phase: 1,
+          priorPhasesContext: "",
+          intent: "EDIT_SYSTEM",
+          planDecision: "not_applicable",
+          planMode: false,
+          directCanvasEdit: true,
+          readyForRequirementsSync: false,
+          askBeforeSpecOrPlanEdit: false,
+          referencedEntities: [],
+          activeBuilder: "canvasAgent",
+          specialistQueue: [],
+          activeSpecialistTask: null,
+          architectAction: "idle",
+          architectDispatchCount: 0,
+          completedSpecialistSteps: [],
+          frontendToolTurns: 0,
+          backendToolTurns: 0,
+          clientStateToolTurns: 0,
+          verifyRetries: 0,
+          lastVerifyToolCallCount: 0,
+          toolCallCount: 0,
+          verificationResult: {
+            passed: true,
+            missingItems: [],
+            canRetry: false,
+            auditWarnings: [],
+            summary: "",
+          },
+        },
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes,
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: wsActionLlm,
+      },
+    );
+    expect(expandedAction).toMatchObject({
+      webPageNodeId: "page-chat",
+      websocketNodeId: "ws-1",
+      websocketEmitterId: "wsce-send",
+      websocketEmitterName: "sendmessage",
+    });
+  });
+
+  it("resolves exact handles, connection rules, and edge tool for explicit WebPage action -> WebSocket client emit connection prompts", async () => {
+    const promptText =
+      "connect the  @/home:Sections:Main-Section:Actions:sendMessage action to @WebSocket send message client emit";
+    expect(isDirectNodeConnectionRequest(promptText)).toBe(true);
+    expect(
+      isDirectNodeConnectionRequest(
+        "connect @/home:Sections:Main:Actions:createOrder to @Orders:POST /orders",
+      ),
+    ).toBe(true);
+    expect(isDirectNodeConnectionRequest("add a sendMessage action on /home")).toBe(false);
+
+    const resolution = buildDirectConnectionResolution({
+      userText: promptText,
+      referencedEntities: [
+        {
+          kind: "subItem",
+          subKind: "sectionAction",
+          id: "act_send",
+          name: "sendMessage",
+          path: "/home > Sections > Main-Section > Actions > sendMessage",
+          parentNodeId: "page_home",
+          parentNodeName: "/home",
+          parentNodeType: "webPage",
+          ancestorIds: ["sec_main"],
+        },
+        {
+          kind: "node",
+          id: "ws_1",
+          name: "WebSocket",
+          nodeType: "websocket",
+        },
+      ],
+      snapshot: {
+        rawNodes: [
+          {
+            nodeId: "page_home",
+            type: "webPage",
+            position: { x: 0, y: 0 },
+            data: {
+              label: "/home",
+              route: "/home",
+              sections: [
+                {
+                  id: "sec_main",
+                  name: "Main-Section",
+                  actions: [
+                    { id: "act_send", name: "sendMessage", event: "click", actionSteps: [] },
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            nodeId: "ws_1",
+            type: "websocket",
+            position: { x: 400, y: 0 },
+            data: {
+              label: "WebSocket",
+              clientEmitters: [
+                { id: "wsce_ping", name: "ping" },
+                { id: "wsce_send_msg", name: "send message" },
+              ],
+              clientListeners: [{ id: "wscl_msg", name: "newMessage" }],
+            },
+          },
+        ],
+        rawEdges: [],
+        endpoints: [],
+        events: [],
+        identityProviders: [],
+        testCases: [],
+      },
+    });
+
+    expect(resolution.isDirectConnection).toBe(true);
+    expect(resolution.resolvedAllEndpoints).toBe(true);
+    expect(resolution.validatedPairs.length).toBeGreaterThan(0);
+    expect(resolution.validatedPairs[0]).toMatchObject({
+      recommendedEdgeTool: "connect_websocket_edge",
+      source: {
+        nodeId: "page_home",
+        handleId: "events-act_send",
+      },
+      target: {
+        nodeId: "ws_1",
+        handleId: "ws-client-emit-in-wsce_send_msg",
+      },
+    });
+    expect(resolution.directive).toContain("events-act_send");
+    expect(resolution.directive).toContain("ws-client-emit-in-wsce_send_msg");
+    expect(resolution.directive).toContain("connect_websocket_edge");
+    expect(resolution.directive).toContain("Do NOT call `patch_node_data` or `inspect_canvas_graph`");
+
+    // Also verify connect_websocket_edge action generator triggers semantic expansion when handles are omitted
+    const wsEdgeGen = getActionBodyGenerator("connect_websocket_edge");
+    expect(wsEdgeGen).toBeDefined();
+    expect(
+      wsEdgeGen!.hasRequiredStructure({
+        sourceNodeId: "page_home",
+        targetNodeId: "ws_1",
+      }),
+    ).toBe(false);
+    expect(
+      wsEdgeGen!.hasRequiredStructure({
+        sourceNodeId: "page_home",
+        targetNodeId: "ws_1",
+        sourceHandle: "events-act_send",
+        targetHandle: "ws-client-emit-in-wsce_send_msg",
+      }),
+    ).toBe(true);
+  });
+
+  it("routes explicit @mention connect commands in Normal Mode (even with approved mini-design) directly to canvasAgent instead of architectOrchestrator", async () => {
+    const stubLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => new AIMessage("{}"),
+    });
+    const { intentIdentifier } = createIntentIdentifierNode(stubLlm);
+    const connectPrompt =
+      "connect the  @/:Sections:Main-Section:Actions:sendMessage action to @WebSocket:Client-Emitters:sendMessage ";
+
+    const state: typeof GraphAnnotation.State = {
+      messages: [new HumanMessage(connectPrompt)],
+      projectId: "proj_1",
+      convexUrl: "",
+      token: "",
+      viewportCenter: { x: 0, y: 0 },
+      canvasStateContext:
+        '### EXISTING CANVAS NODES (2)\n- **/** [id: `page_root`, type: `webPage`]\n- **WebSocket** [id: `ws_1`, type: `websocket`]',
+      requirements: DEFAULT_REQUIREMENTS,
+      implementationPlan: { content: "Prior mini-design", status: "approved" },
+      phase: 1,
+      priorPhasesContext: "",
+      intent: "EDIT_SYSTEM",
+      planDecision: "not_applicable",
+      planMode: false,
+      directCanvasEdit: false,
+      readyForRequirementsSync: false,
+      askBeforeSpecOrPlanEdit: false,
+      referencedEntities: [],
+      activeBuilder: "canvasAgent",
+      specialistQueue: [],
+      activeSpecialistTask: null,
+      architectAction: "idle",
+      architectDispatchCount: 0,
+      completedSpecialistSteps: [],
+      frontendToolTurns: 0,
+      backendToolTurns: 0,
+      clientStateToolTurns: 0,
+      verifyRetries: 0,
+      lastVerifyToolCallCount: 0,
+      toolCallCount: 0,
+      verificationResult: {
+        passed: false,
+        missingItems: [],
+        canRetry: false,
+        auditWarnings: [],
+        summary: "",
+      },
+    };
+
+    const intentRes = await intentIdentifier(state, {});
+    expect(intentRes.directCanvasEdit).toBe(true);
+    expect(routeAfterIntent({ ...state, ...intentRes })).toBe("canvasAgent");
+
+    const resolved = buildDirectConnectionResolution({
+      userText: connectPrompt,
+      referencedEntities: [
+        {
+          kind: "subItem",
+          subKind: "sectionAction",
+          id: "act_send",
+          name: "sendMessage",
+          path: "/ > Sections > Main-Section > Actions > sendMessage",
+          parentNodeId: "page_root",
+          parentNodeName: "/",
+          parentNodeType: "webPage",
+          ancestorIds: ["sec_main"],
+        },
+        {
+          kind: "subItem",
+          subKind: "section",
+          id: "wsce_send",
+          name: "sendMessage",
+          path: "WebSocket > Client Emitters > sendMessage",
+          parentNodeId: "ws_1",
+          parentNodeName: "WebSocket",
+          parentNodeType: "websocket",
+        },
+      ],
+      snapshot: {
+        rawNodes: [
+          {
+            nodeId: "page_root",
+            type: "webPage",
+            position: { x: 0, y: 0 },
+            data: {
+              label: "/",
+              route: "/",
+              sections: [
+                {
+                  id: "sec_main",
+                  name: "Main-Section",
+                  actions: [{ id: "act_send", name: "sendMessage", event: "click", actionSteps: [] }],
+                },
+              ],
+            },
+          },
+          {
+            nodeId: "ws_1",
+            type: "websocket",
+            position: { x: 400, y: 0 },
+            data: {
+              label: "WebSocket",
+              clientEmitters: [{ id: "wsce_send", name: "sendMessage" }],
+              emitters: [{ id: "wse_other", name: "sendMessage" }],
+            },
+          },
+        ],
+        rawEdges: [],
+        endpoints: [],
+        events: [],
+        identityProviders: [],
+        testCases: [],
+      },
+    });
+
+    expect(resolved.resolvedAllEndpoints).toBe(true);
+    expect(resolved.validatedPairs[0]).toMatchObject({
+      recommendedEdgeTool: "connect_websocket_edge",
+      source: { nodeId: "page_root", handleId: "events-act_send" },
+      target: { nodeId: "ws_1", handleId: "ws-client-emit-in-wsce_send" },
+    });
   });
 });

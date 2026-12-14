@@ -426,6 +426,39 @@ canvasAiRouter.post("/", async (req, res) => {
         });
     const backendCanvasState = formatCanvasState(elements);
 
+    const nodeLabelLookup = new Map<string, string>();
+    const registerNodesForLabels = (
+      rawNodesList: ReadonlyArray<{ nodeId?: string; data?: Record<string, unknown> }> | undefined,
+    ) => {
+      if (!Array.isArray(rawNodesList)) return;
+      for (const n of rawNodesList) {
+        if (!n?.nodeId) continue;
+        const d = n.data;
+        const candidate =
+          (typeof d?.label === "string" && d.label.trim()) ||
+          (typeof d?.tableName === "string" && d.tableName.trim()) ||
+          (typeof d?.storeName === "string" && d.storeName.trim()) ||
+          (typeof d?.route === "string" && d.route.trim()) ||
+          "";
+        if (candidate) {
+          nodeLabelLookup.set(n.nodeId, candidate);
+        }
+      }
+    };
+    registerNodesForLabels(elements.nodes);
+    for (const ref of referencedEntities) {
+      if (ref.kind === "node" && ref.id && ref.name) {
+        nodeLabelLookup.set(ref.id, ref.name);
+      } else if (
+        "parentNodeId" in ref &&
+        ref.parentNodeId &&
+        "parentNodeName" in ref &&
+        ref.parentNodeName
+      ) {
+        nodeLabelLookup.set(ref.parentNodeId, ref.parentNodeName);
+      }
+    }
+
     let beforeNodeIds: Set<string>;
     if (!useTargetedFetch) {
       beforeNodeIds = new Set((elements.nodes ?? []).map((n) => n.nodeId));
@@ -437,6 +470,7 @@ canvasAiRouter.post("/", async (req, res) => {
       const fullBeforeElements = await client.query(api.canvas.getBackendElements, {
         projectId: typedProjectId,
       });
+      registerNodesForLabels(fullBeforeElements.nodes);
       beforeNodeIds = new Set((fullBeforeElements.nodes ?? []).map((n) => n.nodeId));
     }
 
@@ -628,7 +662,7 @@ canvasAiRouter.post("/", async (req, res) => {
               const name = call?.name;
               if (!name || name === "deliver_response") continue;
               const callId = typeof call?.id === "string" ? call.id : undefined;
-              const message = formatToolCallLog(name, call.args);
+              const message = formatToolCallLog(name, call.args, nodeLabelLookup);
               const previewArgs = sanitizeToolPayloadPreview(call.args);
               logger.info(
                 `[canvas-ai] tool_call node=${nodeName || "unknown"} id=${callId || "none"} name=${name} summary="${message}"`,
@@ -679,14 +713,32 @@ canvasAiRouter.post("/", async (req, res) => {
                 expandedQueue && expandedQueue.length > 0
                   ? expandedQueue.shift()
                   : undefined;
+              const toolOutputText = extractMessageTextContent(tm);
+              if (name === "inspect_canvas_graph" && toolOutputText) {
+                const nodeHeaderRe = /^-\s+\*\*([^*]+)\*\*\s+\[id:\s*`([^`]+)`/gm;
+                let m: RegExpExecArray | null;
+                while ((m = nodeHeaderRe.exec(toolOutputText)) !== null) {
+                  if (m[2] && m[1] && !nodeLabelLookup.has(m[2])) {
+                    nodeLabelLookup.set(m[2], m[1].trim());
+                  }
+                }
+              }
               const finalArgs = executedArgs ?? pending?.args;
               const formattedFromFinal = finalArgs
-                ? formatToolCallLog(name, finalArgs as ToolCallLogArgs)
+                ? formatToolCallLog(name, finalArgs as ToolCallLogArgs, nodeLabelLookup)
                 : undefined;
+              const isGenericInspectFallback =
+                name === "inspect_canvas_graph" &&
+                formattedFromFinal === "Inspecting live canvas architecture";
               const message =
-                (pending?.args && "intent" in pending.args && formattedFromFinal)
+                pending?.args &&
+                "intent" in pending.args &&
+                formattedFromFinal &&
+                !isGenericInspectFallback
                   ? formattedFromFinal
-                  : pending?.message || formattedFromFinal || formatToolCallLog(name, {});
+                  : pending?.message ||
+                    formattedFromFinal ||
+                    formatToolCallLog(name, {}, nodeLabelLookup);
               const outcome = inspectToolOutcome(tm);
               const outputPreview = summarizeToolResultOutput(tm);
               const logFn = outcome.isError ? logger.error : logger.info;

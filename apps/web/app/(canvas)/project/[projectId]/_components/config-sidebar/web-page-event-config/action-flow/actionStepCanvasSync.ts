@@ -961,7 +961,7 @@ export interface SyncWebPageWebSocketListenerEdgeParams {
 
 /**
  * Syncs the canvas edge from a WebPageNode listener row's right handle
- * (`rtc-out-<listenerMappingId>`) to a decoupled WebSocketNode client listener's
+ * (`ws-client-listen-out-<listenerMappingId>`) to a decoupled WebSocketNode client listener's
  * left handle (`ws-client-listen-in-<listenerId>`). Passing no node/listener IDs removes existing edges.
  */
 export function syncWebPageWebSocketListenerEdge({
@@ -974,15 +974,20 @@ export function syncWebPageWebSocketListenerEdge({
   if (!webPageNodeId || !listenerMappingId) return;
 
   const store = useBackendCanvasStore.getState();
-  const sourceHandle = `rtc-out-${listenerMappingId}`;
+  const sourceHandle = `ws-client-listen-out-${listenerMappingId}`;
+  const legacySourceHandle = `rtc-out-${listenerMappingId}`;
   const legacyTargetHandle = `websocket-in-${listenerMappingId}`;
   const targetHandle = websocketListenerId
     ? `ws-client-listen-in-${websocketListenerId}`
     : undefined;
 
-  // Remove any legacy inbound edges from earlier direction
+  // Remove any legacy inbound/outbound edges from earlier handle prefixes
   store.edges
-    .filter((e) => e.target === webPageNodeId && e.targetHandle === legacyTargetHandle)
+    .filter(
+      (e) =>
+        (e.target === webPageNodeId && e.targetHandle === legacyTargetHandle) ||
+        (e.source === webPageNodeId && e.sourceHandle === legacySourceHandle),
+    )
     .forEach((e) => store.deleteEdge(e.id));
 
   const matchingEdges = store.edges.filter(

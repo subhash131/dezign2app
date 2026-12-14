@@ -244,12 +244,14 @@ export function handleTransformerConnect({
       webHandle.startsWith("interval-in-") ||
       webHandle.startsWith("effect-in-") ||
       webHandle.startsWith("action-in-") ||
+      webHandle.startsWith("ws-client-listen-out-") ||
+      webHandle.startsWith("ws-client-listen-in-") ||
       webHandle.startsWith("rtc-out-") ||
       webHandle.startsWith("rtc-in-");
 
     let actionId = isActionHandle
       ? webHandle.replace(
-          /^(?:events-|event-in-|pageload-in-|mount-in-|unmount-in-|interval-in-|effect-in-|action-in-|rtc-out-|rtc-in-)/,
+          /^(?:events-|event-in-|pageload-in-|mount-in-|unmount-in-|interval-in-|effect-in-|action-in-|ws-client-listen-out-|ws-client-listen-in-|rtc-out-|rtc-in-)/,
           "",
         )
       : (passedRefNode?.data?.targetActionId || "");
@@ -512,7 +514,7 @@ export function handleTransformerConnect({
       ? (connection.targetHandle ?? "")
       : (connection.sourceHandle ?? "");
     const actionId = webHandle.replace(
-      /^(?:events-|event-in-|pageload-in-|mount-in-|unmount-in-|interval-in-|effect-in-|action-in-|rtc-out-|rtc-in-)/,
+      /^(?:events-|event-in-|pageload-in-|mount-in-|unmount-in-|interval-in-|effect-in-|action-in-|ws-client-listen-out-|ws-client-listen-in-|rtc-out-|rtc-in-)/,
       "",
     );
 

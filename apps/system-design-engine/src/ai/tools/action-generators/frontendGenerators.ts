@@ -418,6 +418,9 @@ const addWebPageActionIntentSchema = z
     actionName: z.string().optional(),
     method: z.string().optional(),
     route: z.string().optional(),
+    websocketNodeId: z.string().optional(),
+    websocketEmitterId: z.string().optional(),
+    websocketEmitterName: z.string().optional(),
     intent: z.string().optional(),
   })
   .passthrough();
@@ -450,7 +453,7 @@ export const addWebPageActionGenerator = defineActionGenerator({
       toolName: "add_web_page_action",
       semanticSchema: addWebPageActionOutputSchema,
       systemPrompt:
-        "Choose exact `webPageNodeId`, `sectionId`, `actionName`, `event`, `buttonLabel`, and matching `serviceNodeId`/`endpointId`/`method`/`route` from context.",
+        "Choose exact `webPageNodeId`, `sectionId`, `actionName`, `event`, `buttonLabel`, and matching `serviceNodeId`/`endpointId`/`method`/`route` (for `api_call`) OR `websocketNodeId`/`websocketEmitterId`/`websocketEmitterName` (for `websocket_emit` to a WebSocket clientEmitter) from context.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
       config,
     });
@@ -461,6 +464,32 @@ export const addWebPageActionGenerator = defineActionGenerator({
       method: semantic?.method ?? intentArgs.method,
       route: semantic?.route ?? intentArgs.route,
     });
+
+    const requestedWsNodeId = semantic?.websocketNodeId ?? intentArgs.websocketNodeId;
+    const requestedWsEmitterId = semantic?.websocketEmitterId ?? intentArgs.websocketEmitterId;
+    const requestedWsEmitterName =
+      semantic?.websocketEmitterName ?? intentArgs.websocketEmitterName;
+    const wsNodes = nodes.filter((n) => n.type === "websocket");
+    const matchedWsNode =
+      (requestedWsNodeId ? wsNodes.find((w) => w.id === requestedWsNodeId) : undefined) ??
+      (wsNodes.length === 1 && (requestedWsEmitterId || requestedWsEmitterName)
+        ? wsNodes[0]
+        : undefined);
+    const matchedClientEmitters = Array.isArray(matchedWsNode?.data?.clientEmitters)
+      ? (matchedWsNode.data.clientEmitters as Array<{ id?: string; name?: string; eventName?: string }>)
+      : [];
+    const matchedWsEmitter =
+      (requestedWsEmitterId
+        ? matchedClientEmitters.find((e) => e.id === requestedWsEmitterId)
+        : undefined) ??
+      (requestedWsEmitterName
+        ? matchedClientEmitters.find(
+            (e) =>
+              String(e.name || e.eventName || "")
+                .trim()
+                .toLowerCase() === requestedWsEmitterName.trim().toLowerCase(),
+          )
+        : undefined);
 
     return {
       webPageNodeId: semantic?.webPageNodeId ?? page?.id ?? intentArgs.webPageNodeId ?? "",
@@ -494,6 +523,20 @@ export const addWebPageActionGenerator = defineActionGenerator({
                 }
               : {}),
           }),
+      ...(matchedWsNode ? { websocketNodeId: matchedWsNode.id } : requestedWsNodeId ? { websocketNodeId: requestedWsNodeId } : {}),
+      ...(matchedWsEmitter?.id
+        ? { websocketEmitterId: matchedWsEmitter.id }
+        : requestedWsEmitterId
+          ? { websocketEmitterId: requestedWsEmitterId }
+          : {}),
+      ...(matchedWsEmitter?.name || matchedWsEmitter?.eventName || requestedWsEmitterName
+        ? {
+            websocketEmitterName:
+              matchedWsEmitter?.name ||
+              matchedWsEmitter?.eventName ||
+              requestedWsEmitterName,
+          }
+        : {}),
       ...(semantic?.notifyMessage ? { notifyMessage: semantic.notifyMessage } : {}),
     };
   },

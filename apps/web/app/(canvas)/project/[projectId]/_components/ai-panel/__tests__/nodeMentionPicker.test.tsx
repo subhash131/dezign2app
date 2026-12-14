@@ -555,4 +555,84 @@ describe("AiPanelChatView @ mention picker", () => {
       { nodeId: "service-orders", endpointId: "ep-get-orders" },
     ]);
   });
+
+  it("drills into WebSocketNode client/server emitters and consumers and resolves CanvasContextReference", () => {
+    const wsNode: BackendNode = {
+      id: "ws-chat",
+      type: "websocket",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a6",
+      data: {
+        label: "WebSocket",
+        engine: "socket.io",
+        clientEmitters: [
+          {
+            id: "wsce-send",
+            name: "send message",
+            action: "emit",
+            payloadSchema: {
+              id: "ps-1",
+              fields: [{ id: "f-1", name: "text", type: "string", required: true }],
+            },
+          },
+        ],
+        clientListeners: [{ id: "wscl-msg", name: "newMessage", listenerMode: "on" }],
+        emitters: [{ id: "wse-msg", name: "newMessage", action: "emit" }],
+        listeners: [
+          {
+            id: "wsl-send",
+            name: "send message",
+            listenerMode: "on",
+            pipelineSteps: [{ id: "ps-ws-1", type: "websocket_emit", name: "Broadcast" } as never],
+          },
+        ],
+        rooms: [{ id: "room-1", name: "chatRoom" } as never],
+      },
+    };
+
+    const tree = buildMentionNodeTree([...makeTestNodes(), wsNode], [], [], []);
+    const wsTreeNode = tree.find((n) => n.nodeId === "ws-chat");
+    expect(wsTreeNode?.detail).toBe("4 events");
+    expect(wsTreeNode?.children.map((c) => c.label)).toEqual(
+      expect.arrayContaining([
+        "Client Emitters",
+        "Client Consumers",
+        "Server Emitters",
+        "Server Consumers",
+        "Rooms",
+        "Client Config",
+        "Server Config",
+      ]),
+    );
+
+    const q = parseActiveMentionQuery("@WebSocket:Client-Emitters:", 27)!;
+    const menu = resolveMentionMenuState(tree, q);
+    expect(menu.level).toBe("part");
+    if (menu.level !== "part") throw new Error("expected part level");
+    expect(menu.items.map((p) => p.label)).toEqual(["send message"]);
+
+    const mentions = findMentionsInText(
+      "connect @Dashboard:Sections:Orders-Table:Actions:refreshOrders to @WebSocket:Client-Emitters:send-message",
+      tree,
+    );
+    const refs = matchedMentionsToContextReferences(mentions);
+    expect(refs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "subItem",
+          subKind: "sectionAction",
+          id: "act-refresh",
+          parentNodeId: "webpage-dashboard",
+        }),
+        expect.objectContaining({
+          kind: "subItem",
+          id: "wsce-send",
+          name: "send message",
+          parentNodeId: "ws-chat",
+          parentNodeType: "websocket",
+          path: "WebSocket > Client Emitters > send message",
+        }),
+      ]),
+    );
+  });
 });

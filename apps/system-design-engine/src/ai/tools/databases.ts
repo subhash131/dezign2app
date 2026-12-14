@@ -58,8 +58,9 @@ export const upsertDatabaseAndEntityTool = tool(
         dbEngine: input.dbEngine || "postgres",
       });
       await convexUpsertNode(convex, projectId, dbId, "database", dbPos, dbData);
-      dbNode = { id: dbId, type: "database", position: dbPos, data: dbData };
-      nodes.push(dbNode);
+      const createdDbNode = { id: dbId, type: "database" as const, position: dbPos, data: dbData };
+      dbNode = createdDbNode;
+      nodes.push(createdDbNode);
     }
 
     const createdEntities: Array<{
@@ -232,13 +233,7 @@ export const upsertDatabaseAndEntityTool = tool(
 
     for (const childMeta of createdEntities) {
       const childNode = allEntityNodes.find((n) => n.id === childMeta.id);
-      const childCols =
-        (childNode?.data?.columns as Array<{
-          name: string;
-          isPrimaryKey?: boolean;
-          isForeignKey?: boolean;
-          references?: { table: string; column: string };
-        }> | undefined) || [];
+      const childCols = childNode?.data?.columns || [];
 
       for (let fkColIdx = 0; fkColIdx < childCols.length; fkColIdx++) {
         const col = childCols[fkColIdx];
@@ -249,16 +244,12 @@ export const upsertDatabaseAndEntityTool = tool(
         const parentNode = allEntityNodes.find(
           (n) =>
             n.id !== childMeta.id &&
-            (normalizeTableKey(n.data?.tableName as string | undefined) === targetKey ||
-              normalizeTableKey(n.data?.label as string | undefined) === targetKey),
+            (normalizeTableKey(n.data?.tableName) === targetKey ||
+              normalizeTableKey(n.data?.label) === targetKey),
         );
         if (!parentNode) continue;
 
-        const parentCols =
-          (parentNode.data?.columns as Array<{
-            name: string;
-            isPrimaryKey?: boolean;
-          }> | undefined) || [];
+        const parentCols = parentNode.data?.columns || [];
         let pkColIdx = parentCols.findIndex(
           (c) =>
             normalizeTableKey(c.name) === normalizeTableKey(col.references?.column),
@@ -278,7 +269,7 @@ export const upsertDatabaseAndEntityTool = tool(
         });
         if (fkRes.ok) {
           foreignKeysCreated.push({
-            fromTable: (parentNode.data?.tableName as string | undefined) || col.references.table,
+            fromTable: parentNode.data?.tableName || col.references.table,
             fromColumn: parentCols[pkColIdx]?.name || col.references.column || "id",
             toTable: childMeta.tableName,
             toColumn: col.name,
@@ -363,8 +354,9 @@ export const upsertRedisInstanceAndSchemaTool = tool(
         dbEngine: "redis",
       });
       await convexUpsertNode(convex, projectId, instId, "redis_instance", pos, data);
-      inst = { id: instId, type: "redis_instance", position: pos, data };
-      nodes.push(inst);
+      const createdInst = { id: instId, type: "redis_instance" as const, position: pos, data };
+      inst = createdInst;
+      nodes.push(createdInst);
     }
 
     const schemaId = input.schemaNodeId || generateCanvasId("rschema");
@@ -438,9 +430,9 @@ export const upsertDbRefTool = tool(
     const nodeId = existing?.id || generateCanvasId("dbref");
 
     const built = buildDbRefData({
-      label: input.label || (entity.data?.label as string | undefined) || "Table Ref",
+      label: input.label || entity.data?.label || "Table Ref",
       tableRef: entity.id,
-      databaseId: input.databaseId || (entity.data?.databaseId as string | undefined),
+      databaseId: input.databaseId || entity.data?.databaseId,
       targetServiceId: input.wireToService?.serviceNodeId,
       endpointId: input.wireToService?.endpointId,
     });

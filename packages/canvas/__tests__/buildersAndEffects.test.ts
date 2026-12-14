@@ -27,8 +27,10 @@ import {
   buildVectorDbRefData,
   buildWebAppData,
   buildWebPageData,
+  computeWebPageRenameEffects,
   ensureCanonicalLangGraphSchemaInMarkdown,
   isCanonicalLangGraphEntityName,
+  nodeDataSchemas,
   planBetterAuthSchemaTables,
   planLangGraphSchemaTables,
   planWebAppAndPagesBundle,
@@ -53,7 +55,10 @@ import {
   getWebPageActionOutHandle,
   getWebAppZoneHandleId,
   WEB_PAGE_IN_HANDLE,
+  validateDatabaseEngine,
   validateEmailAddressInput,
+  validateUniqueTransformerName,
+  validateWebAppPageConnection,
   hookNodeDataSchema,
   hookRefDataSchema,
   kafkaDataSchema,
@@ -1282,5 +1287,306 @@ describe("@workspace/canvas builders & effects", () => {
     expect(partialEffect.nodePatches[0]?.dataPatch.zoneId).toBe("protected");
     expect(partialEffect.nodePatches[0]?.dataPatch.accessType).toBe("private");
     expect(partialEffect.nodePatches[0]?.dataPatch.requireAuth).toBe(true);
+  });
+
+  it("connects WebPage action (events-*) to WebSocketNode client emitter (ws-client-emit-in-*) and provisions websocket_emit + websocketEnabled", () => {
+    const page = {
+      id: "page-chat",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      data: buildWebPageData({
+        label: "/chat",
+        route: "/chat",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main Content",
+            actions: [
+              {
+                id: "act-send",
+                name: "sendMessage",
+                event: "submit",
+                actionSteps: [],
+              },
+            ],
+          },
+        ],
+      }),
+    };
+    const wsNode = {
+      id: "ws-1",
+      type: "websocket",
+      position: { x: 400, y: 0 },
+      data: {
+        label: "Chat Socket",
+        clientEmitters: [
+          {
+            id: "wsce-send",
+            name: "sendMessage",
+            payloadSchema: {
+              fields: [{ name: "text", type: "string", required: true }],
+            },
+          },
+        ],
+      },
+    };
+
+    const effect = resolveConnectionSideEffects({
+      nodes: [page, wsNode],
+      edges: [],
+      sourceNode: page,
+      targetNode: wsNode,
+      sourceHandle: "events-act-send",
+      targetHandle: "ws-client-emit-in-wsce-send",
+    });
+
+    expect(effect.valid).toBe(true);
+    expect(effect.edgeType).toBe("connection");
+    expect(effect.sourceHandle).toBe("events-act-send");
+    expect(effect.targetHandle).toBe("ws-client-emit-in-wsce-send");
+    const pagePatch = effect.nodePatches.find((p) => p.nodeId === "page-chat");
+    expect(pagePatch?.dataPatch.websocketEnabled).toBe(true);
+    const updatedSections = pagePatch?.dataPatch.sections as Array<{
+      actions: Array<{ id: string; actionSteps: Array<Record<string, unknown>> }>;
+    }>;
+    const steps = updatedSections[0]?.actions[0]?.actionSteps ?? [];
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({
+      type: "websocket_emit",
+      websocketNodeId: "ws-1",
+      websocketEmitterId: "wsce-send",
+      websocketEmitterName: "sendMessage",
+    });
+
+    const subPage = {
+      id: "page-sub",
+      type: "webPage",
+      position: { x: 0, y: 200 },
+      data: {
+        ...buildWebPageData({
+          label: "/feed",
+          route: "/feed",
+        }),
+        websocketEnabled: false,
+        websocketListeners: [
+          {
+            id: "wscl-feed-1",
+            websocketNodeId: "ws-1",
+            websocketListenerId: "wscl-srv-1",
+          },
+        ],
+      },
+    };
+    const subWsNode = {
+      id: "ws-1",
+      type: "websocket",
+      position: { x: 400, y: 200 },
+      data: {
+        label: "Feed Socket",
+        clientListeners: [{ id: "wscl-srv-1", name: "feed.updated" }],
+      },
+    };
+    const subEffect = resolveConnectionSideEffects({
+      nodes: [subPage, subWsNode],
+      edges: [],
+      sourceNode: subPage,
+      targetNode: subWsNode,
+      sourceHandle: "ws-client-listen-out-wscl-feed-1",
+      targetHandle: "ws-client-listen-in-wscl-srv-1",
+    });
+    expect(subEffect.valid).toBe(true);
+    expect(subEffect.nodePatches.find((p) => p.nodeId === "page-sub")?.dataPatch.websocketEnabled).toBe(true);
+
+    const orphanRes = findAndRemoveOrphanedGraphEdges({
+      nodes: [
+        {
+          id: subPage.id,
+          type: subPage.type,
+          data: { websocketListeners: subPage.data.websocketListeners },
+        },
+        {
+          id: subWsNode.id,
+          type: subWsNode.type,
+        },
+      ],
+      edges: [
+        {
+          id: "e-ws-valid",
+          source: "page-sub",
+          target: "ws-1",
+          sourceHandle: "ws-client-listen-out-wscl-feed-1",
+          targetHandle: "ws-client-listen-in-wscl-srv-1",
+        },
+        {
+          id: "e-ws-stale-rtc",
+          source: "page-sub",
+          target: "ws-1",
+          sourceHandle: "rtc-out-wscl-feed-1",
+          targetHandle: "ws-client-listen-in-wscl-srv-1",
+        },
+        {
+          id: "e-ws-missing-wl",
+          source: "page-sub",
+          target: "ws-1",
+          sourceHandle: "ws-client-listen-out-wscl-missing",
+          targetHandle: "ws-client-listen-in-wscl-srv-1",
+        },
+      ],
+    });
+    expect(orphanRes.orphanedEdgeIds).toEqual(["e-ws-stale-rtc", "e-ws-missing-wl"]);
+    expect(orphanRes.edges.map((e) => e.id)).toEqual(["e-ws-valid"]);
+  });
+
+  it("enforces shared DB engine, WebApp layout/route uniqueness, transformer uniqueness, and WebPage rename cascades", () => {
+    expect(nodeDataSchemas.webApp).toBe(webAppDataSchema);
+    expect(nodeDataSchemas.types).toBe(typesNodeDataSchema);
+
+    const redisDb = {
+      id: "redis-1",
+      type: "redis_instance",
+      data: buildDatabaseData({ label: "Redis", dbEngine: "redis" }),
+    };
+    const sqlDb = {
+      id: "db-1",
+      type: "database",
+      data: buildDatabaseData({ label: "Postgres", dbEngine: "postgres" }),
+    };
+    const sqlEntity = {
+      id: "ent-1",
+      type: "entity",
+      data: buildEntityData({ label: "users", dbType: "relational" }),
+    };
+    const redisEntity = {
+      id: "rschema-1",
+      type: "redis_schema",
+      data: buildEntityData({ label: "session", dbType: "redis" }),
+    };
+
+    expect(validateDatabaseEngine(redisDb, sqlEntity).valid).toBe(false);
+    expect(validateDatabaseEngine(sqlDb, redisEntity).valid).toBe(false);
+    expect(validateDatabaseEngine(sqlDb, sqlEntity).valid).toBe(true);
+    expect(validateDatabaseEngine(redisDb, redisEntity).valid).toBe(true);
+
+    const mismatchEffect = resolveConnectionSideEffects({
+      nodes: [redisDb, sqlEntity],
+      edges: [],
+      sourceNode: redisDb,
+      targetNode: sqlEntity,
+      sourceHandle: "database-source",
+      targetHandle: "database-entity-target",
+    });
+    expect(mismatchEffect.valid).toBe(false);
+    expect(mismatchEffect.reason).toContain("Redis");
+
+    const webApp = {
+      id: "app-1",
+      type: "webApp",
+      data: buildWebAppData({ label: "Portal" }),
+    };
+    const layout1 = {
+      id: "page-layout-1",
+      type: "webPage",
+      data: buildWebPageData({ label: "layout", isLayout: true, zoneId: "private" }),
+    };
+    const layout2 = {
+      id: "page-layout-2",
+      type: "webPage",
+      data: buildWebPageData({ label: "layout", isLayout: true, zoneId: "private" }),
+    };
+    const orders1 = {
+      id: "page-orders-1",
+      type: "webPage",
+      data: buildWebPageData({ label: "Orders", route: "/orders", zoneId: "private" }),
+    };
+    const orders2 = {
+      id: "page-orders-2",
+      type: "webPage",
+      data: buildWebPageData({ label: "Orders Copy", route: "orders", zoneId: "public" }),
+    };
+    const existingAppEdges = [
+      {
+        id: "e-layout",
+        source: "app-1",
+        target: "page-layout-1",
+        sourceHandle: "private-in",
+        targetHandle: "page-in",
+      },
+      {
+        id: "e-orders",
+        source: "app-1",
+        target: "page-orders-1",
+        sourceHandle: "private-in",
+        targetHandle: "page-in",
+      },
+    ];
+
+    const dupLayout = resolveConnectionSideEffects({
+      nodes: [webApp, layout1, layout2],
+      edges: existingAppEdges,
+      sourceNode: webApp,
+      targetNode: layout2,
+      sourceHandle: "private-in",
+      targetHandle: "page-in",
+    });
+    expect(dupLayout.valid).toBe(false);
+
+    const dupRoute = validateWebAppPageConnection({
+      webAppNode: webApp,
+      pageNode: orders2,
+      zoneHandle: "public-in",
+      nodes: [webApp, orders1, orders2],
+      edges: existingAppEdges,
+    });
+    expect(dupRoute.valid).toBe(false);
+    expect(dupRoute.code).toBe("DUPLICATE_PAGE_ROUTE");
+
+    const transformers = [
+      { id: "tr-1", type: "transformer", data: { functionName: "formatOrder", label: "formatOrder" } },
+    ];
+    expect(
+      validateUniqueTransformerName({ nodes: transformers, rawName: "Format Order" }).valid,
+    ).toBe(false);
+    expect(
+      validateUniqueTransformerName({
+        nodes: transformers,
+        rawName: "Format Order",
+        excludeNodeId: "tr-1",
+      }),
+    ).toEqual({ valid: true, formattedName: "formatOrder" });
+
+    const authNode = {
+      id: "auth-1",
+      type: "auth",
+      data: {
+        redirects: {
+          signInPageUrl: "/login",
+          signInPageNodeId: "page-login",
+          signInRedirectUrl: "/dashboard",
+        },
+      },
+    };
+    const rename = computeWebPageRenameEffects({
+      pageNodeId: "page-login",
+      existingPageData: { label: "/login", route: "/login" },
+      newLabel: "/sign-in",
+      nodes: [authNode],
+    });
+    expect(rename.pageDataPatch).toMatchObject({
+      label: "/sign-in",
+      path: "/sign-in",
+      pageSlug: "sign-in",
+      route: "/sign-in",
+      isRoot: false,
+    });
+    expect(rename.authNodePatches).toEqual([
+      {
+        nodeId: "auth-1",
+        redirects: {
+          signInPageUrl: "/sign-in",
+          signInPageNodeId: "page-login",
+          signInRedirectUrl: "/dashboard",
+        },
+      },
+    ]);
   });
 });

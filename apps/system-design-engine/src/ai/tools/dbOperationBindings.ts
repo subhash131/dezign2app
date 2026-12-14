@@ -5,6 +5,8 @@ import {
   toTableName,
   toVarName,
   type NodeLike,
+  type PipelineStepDraft,
+  type PipelineStepInputBinding,
 } from "@workspace/canvas";
 import type {
   AvailableDbOpSummary,
@@ -83,7 +85,7 @@ function isOrgIdentityField(argName: string): boolean {
 }
 
 export function isBindingConfigured(
-  binding: Partial<StepInputBindingLike> | undefined,
+  binding: Partial<PipelineStepInputBinding> | Partial<StepInputBindingLike> | undefined,
 ): boolean {
   if (!binding?.source?.kind) return false;
   const src = binding.source;
@@ -103,13 +105,13 @@ export function isBindingConfigured(
   if (src.kind === "step_output") {
     if (!src.stepId?.trim()) return false;
     if (isWholeObjectArg) return true;
-    return Boolean(src.field !== undefined && String(src.field).trim().length > 0);
+    return "field" in src && src.field !== undefined && String(src.field).trim().length > 0;
   }
   if (src.kind === "req_body" || src.kind === "auth") {
     if (isWholeObjectArg) return true;
-    return Boolean(src.field !== undefined && String(src.field).trim().length > 0);
+    return "field" in src && src.field !== undefined && String(src.field).trim().length > 0;
   }
-  return Boolean(src.field !== undefined && String(src.field).trim().length > 0);
+  return "field" in src && src.field !== undefined && String(src.field).trim().length > 0;
 }
 
 function matchesEntityName(candidateNorm: string, entity: NodeLike): boolean {
@@ -139,7 +141,7 @@ function matchesEntityName(candidateNorm: string, entity: NodeLike): boolean {
  * `dbRefNodeId`, `databaseId`, or operation/step naming conventions.
  */
 export function resolveDbOperationTargetEntity(
-  step: PipelineStepLike,
+  step: PipelineStepDraft | PipelineStepLike,
   nodes: readonly NodeLike[],
 ): { entity?: NodeLike; databaseId?: string } {
   const entities = nodes.filter(
@@ -438,7 +440,7 @@ function inferKindFromName(opName: string): string {
  * Resolves a `db_operation` step against the target entity's available DB operations.
  */
 export function resolveDbOperationForEntity(
-  step: PipelineStepLike,
+  step: PipelineStepDraft | PipelineStepLike,
   entity: NodeLike,
 ): AvailableDbOpSummary | undefined {
   const available = getAvailableEntityDbOperations(entity);
@@ -488,7 +490,7 @@ export function resolveDbOperationForEntity(
 }
 
 function getExpectedDbArgs(
-  step: PipelineStepLike,
+  step: PipelineStepDraft | PipelineStepLike,
   entity: NodeLike,
 ): Array<{ name: string; type: string; required: boolean }> {
   const resolvedOp = resolveDbOperationForEntity(step, entity);
@@ -786,7 +788,7 @@ export function enrichEndpointDbOperationSteps<T extends EndpointDataForBinding>
  * Finds missing required argument names (or unknown operation) for a `db_operation` step.
  */
 export function findUnmappedDbOperationArgs(
-  step: PipelineStepLike,
+  step: PipelineStepDraft | PipelineStepLike,
   nodes: readonly NodeLike[],
 ): string[] {
   const { entity } = resolveDbOperationTargetEntity(step, nodes);

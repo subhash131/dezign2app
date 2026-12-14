@@ -309,7 +309,7 @@ describe("ServiceNode dedicated WebSocket Listeners section and config", () => {
       source: "ws-hub-1",
       target: "svc-billing",
       sourceHandle: "ws-listen-out-ws-srv-1",
-      targetHandle: "rtc-in-wsl-ws-hub-1-ws-srv-1",
+      targetHandle: "ws-listen-in-wsl-ws-hub-1-ws-srv-1",
       type: "connection",
     });
   });
@@ -347,7 +347,7 @@ describe("ServiceNode dedicated WebSocket Listeners section and config", () => {
       source: "ws-hub-1",
       target: "svc-billing",
       sourceHandle: "ws-listen-out-ws-srv-1",
-      targetHandle: "rtc-in-wsl-manual-1",
+      targetHandle: "ws-listen-in-wsl-manual-1",
       type: "connection",
     });
 
@@ -364,7 +364,7 @@ describe("ServiceNode dedicated WebSocket Listeners section and config", () => {
       source: "ws-hub-1",
       target: "svc-billing",
       sourceHandle: "ws-listen-out-ws-srv-2",
-      targetHandle: "rtc-in-wsl-manual-1",
+      targetHandle: "ws-listen-in-wsl-manual-1",
     });
 
     // Clearing the link removes the edge

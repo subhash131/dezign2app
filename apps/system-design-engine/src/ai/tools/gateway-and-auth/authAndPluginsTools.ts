@@ -716,8 +716,7 @@ export const upsertEmailNodeTool = tool(
       : nodes.find(
           (n) =>
             n.type === "auth" &&
-            detectEmailAuthRequirements(n.data as Record<string, unknown> | undefined)
-              .needsEmailNode,
+            detectEmailAuthRequirements(n.data).needsEmailNode,
         );
     const targetAuthId = input.authNodeId || targetAuthNode?.id;
     if (targetAuthId) {

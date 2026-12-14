@@ -1,9 +1,12 @@
 import { BackendCanvasView, BackendNode } from "@/types/canvas";
-import { toVarName, normalizeDbEngine } from "../../../compiler/utils";
+import { normalizeDbEngine } from "../../../compiler/utils";
 import { resolvePipelineDbSteps } from "../../../compiler/resolveDbStepRefs";
 import { getEntityDbOperations } from "../../../utils/entityOperationsHelper";
 import { applyNodeChanges, NodeChange } from "@xyflow/react";
-import { pageRouteToUrl, pageRouteToFolderPath, arePageRoutesEqual } from "@workspace/canvas";
+import {
+  computeWebPageRenameEffects,
+  validateUniqueTransformerName,
+} from "@workspace/canvas";
 import { BackendCanvasState, SyncServiceTypesSummary } from "../types";
 import {
   isSchemaNodeType,
@@ -255,15 +258,12 @@ export const createNodeSlice = (
     if (updatedNode.type === "transformer" && changes.data) {
       const rawName = changes.data.functionName ?? changes.data.label;
       if (rawName && typeof rawName === "string") {
-        const formatted = toVarName(rawName);
-        const isDuplicate = get().nodes.some(
-          (n) =>
-            n.id !== id &&
-            n.type === "transformer" &&
-            toVarName(n.data?.functionName || n.data?.label || "").toLowerCase() ===
-              formatted.toLowerCase(),
-        );
-        if (isDuplicate) {
+        const nameCheck = validateUniqueTransformerName({
+          nodes: get().nodes,
+          rawName,
+          excludeNodeId: id,
+        });
+        if (!nameCheck.valid) {
           // Reject update if name collides with an existing transformer
           return;
         }
@@ -272,8 +272,8 @@ export const createNodeSlice = (
           data: {
             ...updatedNode.data,
             ...changes.data,
-            label: formatted,
-            functionName: formatted,
+            label: nameCheck.formattedName,
+            functionName: nameCheck.formattedName,
           },
         };
       }
@@ -290,75 +290,35 @@ export const createNodeSlice = (
     let modifiedAuthNodes: BackendNode[] = [];
 
     if (isWebPageRename) {
-      const newLabel = changes.data!.label!;
-      const newPath = pageRouteToUrl(newLabel);
-      const newSlug = pageRouteToFolderPath(newLabel);
-      const oldPath = pageRouteToUrl(updatedNode.data?.label || updatedNode.data?.path || "");
+      const renameEffects = computeWebPageRenameEffects({
+        pageNodeId: id,
+        existingPageData: updatedNode.data,
+        newLabel: changes.data!.label!,
+        nodes: get().nodes,
+      });
 
       effectiveChanges = {
         ...changes,
         data: {
           ...updatedNode.data,
           ...changes.data,
-          label: newLabel,
-          path: newPath,
-          pageSlug: newSlug,
-          route: newPath,
+          ...renameEffects.pageDataPatch,
         },
       };
 
-      // Cascade updated path to all auth nodes that reference this webPage (by nodeId or by oldPath)
       const currentNodes = get().nodes;
-      currentNodes.forEach((n) => {
-        if (n.type === "auth" && n.data?.redirects) {
-          const r = { ...n.data.redirects };
-          let changed = false;
-          if (r.signInPageNodeId === id || (oldPath && arePageRoutesEqual(r.signInPageUrl || "", oldPath))) {
-            r.signInPageUrl = newPath;
-            r.signInPageNodeId = id;
-            changed = true;
-          }
-          if (r.signUpPageNodeId === id || (oldPath && arePageRoutesEqual(r.signUpPageUrl || "", oldPath))) {
-            r.signUpPageUrl = newPath;
-            r.signUpPageNodeId = id;
-            changed = true;
-          }
-          if (r.signInRedirectNodeId === id || (oldPath && arePageRoutesEqual(r.signInRedirectUrl || "", oldPath))) {
-            r.signInRedirectUrl = newPath;
-            r.signInRedirectNodeId = id;
-            changed = true;
-          }
-          if (r.signUpRedirectNodeId === id || (oldPath && arePageRoutesEqual(r.signUpRedirectUrl || "", oldPath))) {
-            r.signUpRedirectUrl = newPath;
-            r.signUpRedirectNodeId = id;
-            changed = true;
-          }
-          if (r.signOutRedirectNodeId === id || (oldPath && arePageRoutesEqual(r.signOutRedirectUrl || "", oldPath))) {
-            r.signOutRedirectUrl = newPath;
-            r.signOutRedirectNodeId = id;
-            changed = true;
-          }
-          if (r.unauthorizedNodeId === id || (oldPath && arePageRoutesEqual(r.unauthorizedUrl || "", oldPath))) {
-            r.unauthorizedUrl = newPath;
-            r.unauthorizedNodeId = id;
-            changed = true;
-          }
-          if (r.pricingNodeId === id || (oldPath && arePageRoutesEqual(r.pricingUrl || "", oldPath))) {
-            r.pricingUrl = newPath;
-            r.pricingNodeId = id;
-            changed = true;
-          }
-          if (changed) {
-            modifiedAuthNodes.push({
-              ...n,
-              data: {
-                ...n.data,
-                redirects: r,
-              },
-            });
-          }
+      for (const authPatch of renameEffects.authNodePatches) {
+        const authNode = currentNodes.find((n) => n.id === authPatch.nodeId);
+        if (authNode) {
+          modifiedAuthNodes.push({
+            ...authNode,
+            data: {
+              ...authNode.data,
+              redirects: authPatch.redirects,
+            },
+          });
         }
-      });
+      }
     }
 
     // 1. Sync entity table rename references across referencing columns, db_ref nodes, and state_store nodes

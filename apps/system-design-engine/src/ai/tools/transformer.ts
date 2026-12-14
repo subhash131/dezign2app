@@ -5,6 +5,9 @@ import {
   generateCanvasId,
   nodeDependencyItemInputSchema,
   transformerPackageImportInputSchema,
+  validateUniqueTransformerName,
+  type NodeDependencyItem,
+  type TransformerPackageImport,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../layout/tierLayout";
 import {
@@ -14,36 +17,24 @@ import {
   fetchTransformerTestCases,
   renderCompiledTransformerPreview,
   syncTransformerTestCases,
+  type CanvasNodeDataRecord,
 } from "../utils";
 import {
   applyConnectionWithEffects,
   resolveToolContext,
   snapshotToCanvasRecords,
+  type CanvasNodeRecord,
 } from "./shared";
 import { executeTransformerTests } from "./transformerRunner";
 
 // ─── Transformer Tools ───────────────────────────────────────────────────────
 
-type TransformerDependencyInput = {
-  name: string;
-  version?: string;
-  isDev?: boolean;
-  description?: string;
-  category?: string;
-  source?: "manual" | "ai_inferred" | "canvas_inferred";
-};
-
-type TransformerPackageImportInput = {
+type TransformerPackageImportInput = Omit<TransformerPackageImport, "id"> & {
   id?: string;
-  packageName: string;
-  namedImports?: string[];
-  defaultImport?: string;
-  namespaceImport?: string;
-  isTypeOnly?: boolean;
 };
 
 function findTransformerNode(
-  nodes: Array<{ id: string; type?: string; position?: { x: number; y: number }; data?: Record<string, unknown> }>,
+  nodes: readonly CanvasNodeRecord[],
   nodeId?: string,
   functionName?: string,
 ) {
@@ -63,14 +54,14 @@ function findTransformerNode(
   );
 }
 
-function formatInstalledPackagesList(deps: readonly TransformerDependencyInput[]): string[] {
+function formatInstalledPackagesList(deps: readonly NodeDependencyItem[]): string[] {
   return deps
     .filter((d) => Boolean(d?.name?.trim()))
     .map((d) => `${d.name.trim()}@${d.version?.trim() || "latest"}`);
 }
 
 function getUnimportedInstalledPackages(
-  deps: readonly TransformerDependencyInput[],
+  deps: readonly NodeDependencyItem[],
   packageImports: readonly TransformerPackageImportInput[],
 ): string[] {
   const importedNames = new Set(
@@ -85,8 +76,8 @@ function getUnimportedInstalledPackages(
 }
 
 async function resolveNpmPackageVersions(
-  deps: TransformerDependencyInput[],
-): Promise<TransformerDependencyInput[]> {
+  deps: NodeDependencyItem[],
+): Promise<NodeDependencyItem[]> {
   if (deps.length === 0 || process.env.VITEST) {
     return deps.map((d) => ({ ...d, version: d.version?.trim() || "latest" }));
   }
@@ -130,17 +121,31 @@ export const upsertTransformerTool = tool(
       : undefined;
     const nodeId = existing?.id || generateCanvasId("transformer");
 
+    const nameCheck = validateUniqueTransformerName({
+      nodes,
+      rawName: input.functionName,
+      excludeNodeId: nodeId,
+    });
+    if (!nameCheck.valid) {
+      return JSON.stringify({
+        ok: false,
+        error: "duplicate_transformer_name",
+        conflictingNodeId: nameCheck.conflictingNodeId,
+        message: `${nameCheck.message} Pass nodeId="${nameCheck.conflictingNodeId}" to update that existing transformer instead.`,
+      });
+    }
+
     const existingDeps = Array.isArray(existing?.data?.customDependencies)
-      ? (existing.data.customDependencies as TransformerDependencyInput[])
+      ? existing.data.customDependencies
       : [];
     const existingImports = Array.isArray(existing?.data?.packageImports)
-      ? (existing.data.packageImports as TransformerPackageImportInput[])
+      ? existing.data.packageImports
       : [];
 
     const resolvedPackageImports =
       input.packageImports !== undefined ? input.packageImports : existingImports;
 
-    const mergedDepsMap = new Map<string, TransformerDependencyInput>();
+    const mergedDepsMap = new Map<string, NodeDependencyItem>();
     for (const d of existingDeps) {
       if (d?.name?.trim()) mergedDepsMap.set(d.name.trim(), d);
     }
@@ -171,8 +176,8 @@ export const upsertTransformerTool = tool(
       : undefined;
 
     const built = buildTransformerData({
-      label: input.label,
-      functionName: input.functionName,
+      label: input.label ? nameCheck.formattedName : undefined,
+      functionName: nameCheck.formattedName,
       description: input.description,
       scope: input.scope || "global",
       targetServiceId: input.targetServiceId,
@@ -309,12 +314,12 @@ export const runTransformerTestsTool = tool(
       targetNode: {
         id: targetNode.id,
         type: targetNode.type ?? "transformer",
-        data: targetNode.data as Record<string, unknown>,
+        data: targetNode.data,
       },
       allNodes: nodes.map((n) => ({
         id: n.id,
         type: n.type ?? "unknown",
-        data: n.data as Record<string, unknown>,
+        data: n.data,
       })),
       allEdges: edges.map((e) => ({
         source: e.source,
@@ -326,7 +331,7 @@ export const runTransformerTestsTool = tool(
     });
 
     const installedDeps = Array.isArray(targetNode.data?.customDependencies)
-      ? (targetNode.data.customDependencies as TransformerDependencyInput[])
+      ? targetNode.data.customDependencies
       : [];
 
     if (input.saveResults !== false && !result.skipped && !result.skippedExecution) {
@@ -461,10 +466,10 @@ export const configureTransformerPackagesTool = tool(
 
     const action = input.action || "add";
     const existingDeps = Array.isArray(targetNode.data?.customDependencies)
-      ? (targetNode.data.customDependencies as TransformerDependencyInput[])
+      ? targetNode.data.customDependencies
       : [];
     const existingImports = Array.isArray(targetNode.data?.packageImports)
-      ? (targetNode.data.packageImports as TransformerPackageImportInput[])
+      ? targetNode.data.packageImports
       : [];
 
     if (action === "list") {
@@ -497,7 +502,7 @@ export const configureTransformerPackagesTool = tool(
       });
     }
 
-    const depsMap = new Map<string, TransformerDependencyInput>();
+    const depsMap = new Map<string, NodeDependencyItem>();
     const importsMap = new Map<string, TransformerPackageImportInput>();
 
     if (action !== "replace") {
@@ -899,38 +904,35 @@ export const updateTransformerFunctionTool = tool(
       });
     }
 
-    const existingData = (targetNode.data || {}) as Record<string, unknown>;
+    const existingData: Partial<CanvasNodeDataRecord> = targetNode.data ?? {};
     const rawTrimmed = input.functionBody.trim();
 
-    const effectiveInputSchema = (
+    const effectiveInputSchema =
       input.inputSchema !== undefined
         ? input.inputSchema
         : Array.isArray(existingData.inputSchema)
           ? existingData.inputSchema
-          : []
-    ) as Array<{ name?: string; type?: string }>;
+          : [];
     const inputParamNames = effectiveInputSchema
       .map((f) => f?.name?.trim())
       .filter((n): n is string => Boolean(n));
 
-    const effectiveReturnSchema = (
+    const effectiveReturnSchema =
       input.returnSchema !== undefined
         ? input.returnSchema
         : Array.isArray(existingData.returnSchema)
           ? existingData.returnSchema
-          : []
-    ) as Array<{ name?: string; type?: string }>;
+          : [];
     const returnFieldNames = effectiveReturnSchema
       .map((f) => f?.name?.trim())
       .filter((n): n is string => Boolean(n));
 
-    const effectiveImports = (
+    const effectiveImports: TransformerPackageImportInput[] =
       input.packageImports !== undefined
         ? input.packageImports
         : Array.isArray(existingData.packageImports)
           ? existingData.packageImports
-          : []
-    ) as TransformerPackageImportInput[];
+          : [];
 
     const inScopeSymbols = effectiveImports
       .flatMap((imp) => [
@@ -941,7 +943,7 @@ export const updateTransformerFunctionTool = tool(
       .filter(Boolean);
 
     const existingDeps = Array.isArray(existingData.customDependencies)
-      ? (existingData.customDependencies as TransformerDependencyInput[])
+      ? existingData.customDependencies
       : [];
     const installedPkgList = formatInstalledPackagesList(existingDeps);
 
@@ -986,7 +988,7 @@ export const updateTransformerFunctionTool = tool(
 
     const extractedBody = extractTransformerFunctionBody(rawTrimmed);
     const existingPackageImports = Array.isArray(existingData.packageImports)
-      ? (existingData.packageImports as TransformerPackageImportInput[])
+      ? existingData.packageImports
       : [];
     const inferredImports =
       input.packageImports === undefined
@@ -1001,13 +1003,13 @@ export const updateTransformerFunctionTool = tool(
           ? mergeTransformerPackageImports(existingPackageImports, inferredImports)
           : existingPackageImports;
 
-    let resolvedDeps: TransformerDependencyInput[] | undefined;
+    let resolvedDeps: NodeDependencyItem[] | undefined;
     if (
       input.customDependencies !== undefined ||
       input.packageImports !== undefined ||
       hasInferredImports
     ) {
-      const depsMap = new Map<string, TransformerDependencyInput>();
+      const depsMap = new Map<string, NodeDependencyItem>();
       for (const d of existingDeps) {
         if (d?.name?.trim()) depsMap.set(d.name.trim(), d);
       }
@@ -1031,7 +1033,8 @@ export const updateTransformerFunctionTool = tool(
       resolvedDeps = await resolveNpmPackageVersions(Array.from(depsMap.values()));
     }
 
-    const updatedData: Record<string, unknown> = {
+    const updatedData: CanvasNodeDataRecord = {
+      label: String(existingData.label || existingData.functionName || "Transform"),
       ...existingData,
       logicMode: "code",
       code: extractedBody,
@@ -1039,7 +1042,7 @@ export const updateTransformerFunctionTool = tool(
       ...(input.returnSchema !== undefined ? { returnSchema: input.returnSchema } : {}),
       ...(input.isAsync !== undefined ? { isAsync: input.isAsync } : {}),
       ...(input.packageImports !== undefined || hasInferredImports
-        ? { packageImports: resolvedPackageImports }
+        ? { packageImports: resolvedPackageImports as TransformerPackageImport[] }
         : {}),
       ...(resolvedDeps !== undefined ? { customDependencies: resolvedDeps } : {}),
     };

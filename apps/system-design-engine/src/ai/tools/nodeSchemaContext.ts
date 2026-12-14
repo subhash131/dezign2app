@@ -40,19 +40,12 @@ import {
   BACKEND_NODE_WEBHOOK,
   BACKEND_NODE_WEBSOCKET,
   BACKEND_NODE_WORKER,
+  isBackendNode,
 } from "@workspace/canvas";
-import {
-  nodeDataSchemas,
-  typesNodeDataSchema,
-  webAppDataSchema,
-} from "@workspace/canvas/schemas";
+import { nodeDataSchemas } from "@workspace/canvas/schemas";
 import { z } from "zod";
 
-const NODE_SCHEMA_MAP: Record<string, z.ZodTypeAny> = {
-  ...nodeDataSchemas,
-  webApp: webAppDataSchema,
-  types: typesNodeDataSchema,
-};
+const NODE_SCHEMA_MAP: Record<string, z.ZodTypeAny> = nodeDataSchemas;
 
 export const SPECIALIST_OWNED_NODE_TYPES: Record<
   SpecialistAgentKind,
@@ -491,5 +484,40 @@ export function validateNodePatchAgainstSchema(
   return {
     ok: false,
     message: `Invalid ${nodeType} dataPatch against node schema: ${details}`,
+  };
+}
+
+/**
+ * Validates full node `data` against `@workspace/canvas` `isBackendNode` and
+ * `nodeDataSchemas[nodeType]` (including `langgraphDataSchema`'s `validateLangGraphTopology`).
+ */
+export function validateNodeDataAgainstSchema(
+  nodeType: string,
+  data: Record<string, unknown>,
+): NodePatchValidationResult {
+  if (!isBackendNode(nodeType)) {
+    return {
+      ok: false,
+      message: `Unknown or unsupported backend node type "${nodeType}".`,
+    };
+  }
+
+  const schema = NODE_SCHEMA_MAP[nodeType];
+  if (!schema) {
+    return { ok: true };
+  }
+
+  const parsed = schema.safeParse(data);
+  if (parsed.success) {
+    return { ok: true };
+  }
+
+  const details = parsed.error.issues
+    .slice(0, 4)
+    .map((iss) => `${iss.path.join(".") || "data"}: ${iss.message}`)
+    .join("; ");
+  return {
+    ok: false,
+    message: `Invalid ${nodeType} node data against schema: ${details}`,
   };
 }
