@@ -33,6 +33,7 @@ import {
   consumedEventSchema,
   identityProviderSchema,
 } from "@workspace/canvas/schemas";
+import { healEndpointPipelineStepImportPaths } from "@workspace/canvas";
 
 export function useBackendSync(projectId: string, view: BackendCanvasView) {
   const {
@@ -325,9 +326,13 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
       nodeId: z.string(),
     });
 
+    const healedEndpointsInput = healEndpointPipelineStepImportPaths(
+      (initialElements.endpoints || []) as Array<{ pipelineSteps?: unknown[] }>,
+      nodesToSet,
+    );
     const rawEndpoints = z
       .array(fullEndpointSchema)
-      .parse(initialElements.endpoints || []);
+      .parse(healedEndpointsInput);
     const endpointsToSet: EndpointWithNode[] = [];
     const addedEndpointIds = new Set<string>();
 

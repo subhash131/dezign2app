@@ -29,11 +29,9 @@ function resolveEnginePaths(): { engineDir: string; entryPath: string } {
   }
 
   const engineDir = path.resolve(__dirname, "../../../system-design-engine");
-  const distIndex = path.join(engineDir, "dist", "index.js");
-  const distDesktop = path.join(engineDir, "dist", "desktop.cjs");
   return {
     engineDir,
-    entryPath: fs.existsSync(distIndex) ? distIndex : distDesktop,
+    entryPath: path.join(engineDir, "dist", "desktop.cjs"),
   };
 }
 
@@ -142,7 +140,7 @@ export async function ensureLocalEngineRunning(
     const { engineDir, entryPath } = resolveEnginePaths();
     if (!fs.existsSync(entryPath)) {
       throw new Error(
-        `Local system-design-engine bundle not found at ${entryPath}. Run "pnpm --filter system-design-engine build" first.`,
+        `Local system-design-engine bundle not found at ${entryPath}. Run "pnpm --filter system-design-engine run build:desktop" first.`,
       );
     }
 

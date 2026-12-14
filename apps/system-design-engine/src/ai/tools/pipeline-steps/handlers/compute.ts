@@ -1,4 +1,4 @@
-import { toVarName } from "@workspace/canvas";
+import { resolveTransformerImportPath, toVarName } from "@workspace/canvas";
 import type {
   EndpointDataForBinding,
   NodeLike,
@@ -49,6 +49,17 @@ export function configureTransformStep(
     (masterNode?.data?.functionName ? String(masterNode.data.functionName) : undefined) ||
     toVarName(step.name || "transform");
 
+  const isGlobal =
+    masterNode?.data?.scope === "global" ||
+    matchedNode?.type === "transformer_ref" ||
+    Boolean((step.functionRef as { isGlobal?: boolean } | undefined)?.isGlobal);
+
+  const importPath = resolveTransformerImportPath({
+    functionName: resolvedFnName,
+    isGlobal,
+    existingImportPath: step.functionRef?.importPath,
+  });
+
   const mappedBindings =
     inputSchema.length > 0
       ? autoMapArgsForStep(
@@ -68,6 +79,7 @@ export function configureTransformStep(
     functionRef: {
       ...(step.functionRef || {}),
       name: resolvedFnName,
+      importPath,
       ...(masterNode?.data?.inputSchema
         ? { inputSchema: masterNode.data.inputSchema }
         : {}),

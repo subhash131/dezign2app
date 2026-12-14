@@ -112,3 +112,189 @@ export function formatWebSocketEventName(raw: string): string {
     .replace(/\.{2,}/g, ".")
     .replace(/^\.+|\.+$/g, "");
 }
+
+/**
+ * Computes the canonical `functionRef.importPath` for a `transform` pipeline step,
+ * matching the codegen output for global (`@workspace/transformers`) and local
+ * (`../transformers/<fnName>`) transformers.
+ */
+export function resolveTransformerImportPath(options: {
+  functionName: string;
+  isGlobal?: boolean;
+  existingImportPath?: string;
+}): string {
+  if (options.isGlobal) {
+    return "@workspace/transformers";
+  }
+  const cleanFn = toVarName(options.functionName || "transform");
+  const existing = options.existingImportPath?.trim();
+  if (existing && !existing.startsWith("@/")) {
+    return existing;
+  }
+  return `../transformers/${cleanFn}`;
+}
+
+/**
+ * Computes the canonical `functionRef.importPath` for a messaging publisher step.
+ */
+export function resolveMessagingPublisherImportPath(
+  brokerLabel?: string,
+  existingImportPath?: string,
+): string {
+  const existing = existingImportPath?.trim();
+  if (existing) return existing;
+  const packageFolder = toFolderName(brokerLabel || "kafka");
+  return `@workspace/${packageFolder}/publishers`;
+}
+
+/**
+ * Computes the canonical `functionRef.importPath` for a database helper operation.
+ */
+export function resolveDbHelperImportPath(
+  tableName: string,
+  existingImportPath?: string,
+): string {
+  const existing = existingImportPath?.trim();
+  if (existing) return existing;
+  return `@workspace/db/helpers/${toTableName(tableName)}`;
+}
+
+type HealableNode = {
+  id: string;
+  type?: string;
+  data?: Record<string, unknown>;
+};
+
+type HealableStep = Record<string, unknown> & {
+  type?: string;
+  name?: string;
+  transformerNodeId?: string;
+  transformerRefNodeId?: string;
+  brokerNodeId?: string;
+  tableNodeId?: string;
+  databaseId?: string;
+  externalNodeId?: string;
+  functionRef?: {
+    name?: string;
+    importPath?: string;
+    isGlobal?: boolean;
+    [k: string]: unknown;
+  };
+  thenSteps?: HealableStep[];
+  elseSteps?: HealableStep[];
+  trySteps?: HealableStep[];
+  catchSteps?: HealableStep[];
+  cacheMiss?: { childSteps?: HealableStep[]; [k: string]: unknown };
+};
+
+function healStepImportPath(
+  step: HealableStep,
+  nodes: readonly HealableNode[],
+): HealableStep {
+  let next: HealableStep = step;
+
+  const nestedKeys = ["thenSteps", "elseSteps", "trySteps", "catchSteps"] as const;
+  for (const key of nestedKeys) {
+    const arr = step[key];
+    if (Array.isArray(arr)) {
+      const healedArr = arr.map((s) => healStepImportPath(s, nodes));
+      if (healedArr.some((s, i) => s !== arr[i])) {
+        next = { ...next, [key]: healedArr };
+      }
+    }
+  }
+
+  if (step.cacheMiss && Array.isArray(step.cacheMiss.childSteps)) {
+    const healedChild = step.cacheMiss.childSteps.map((s) =>
+      healStepImportPath(s, nodes),
+    );
+    if (healedChild.some((s, i) => s !== step.cacheMiss!.childSteps![i])) {
+      next = {
+        ...next,
+        cacheMiss: { ...step.cacheMiss, childSteps: healedChild },
+      };
+    }
+  }
+
+  if (next.functionRef && typeof next.functionRef === "object" && !next.functionRef.importPath?.trim()) {
+    const fnName = String(next.functionRef.name || next.name || "fn");
+    let resolvedImportPath: string | undefined;
+
+    if (next.type === "transform" || next.transformerNodeId || next.transformerRefNodeId) {
+      const matched = nodes.find(
+        (n) =>
+          (next.transformerNodeId && n.id === next.transformerNodeId) ||
+          (next.transformerRefNodeId && n.id === next.transformerRefNodeId) ||
+          ((n.type === "transformer" || n.type === "transformer_ref") &&
+            (n.data?.functionName === fnName || n.data?.label === fnName)),
+      );
+      let master = matched;
+      if (matched?.type === "transformer_ref" && matched.data?.transformerRef) {
+        master =
+          nodes.find(
+            (m) => m.type === "transformer" && m.id === String(matched.data?.transformerRef),
+          ) || matched;
+      }
+      const isGlobal =
+        master?.data?.scope === "global" ||
+        matched?.type === "transformer_ref" ||
+        Boolean(next.functionRef.isGlobal);
+      resolvedImportPath = resolveTransformerImportPath({
+        functionName: fnName,
+        isGlobal,
+      });
+    } else if (next.type === "publish_event" || next.brokerNodeId) {
+      const broker = next.brokerNodeId
+        ? nodes.find((n) => n.id === next.brokerNodeId)
+        : undefined;
+      resolvedImportPath = resolveMessagingPublisherImportPath(
+        broker?.data?.label ? String(broker.data.label) : undefined,
+      );
+    } else if (next.type === "db_operation" || next.tableNodeId) {
+      const tableNode = next.tableNodeId
+        ? nodes.find((n) => n.id === next.tableNodeId)
+        : undefined;
+      const tableName = String(
+        tableNode?.data?.tableName || tableNode?.data?.label || "table",
+      );
+      resolvedImportPath = resolveDbHelperImportPath(tableName);
+    } else if (next.type === "external_api" || next.externalNodeId) {
+      resolvedImportPath = "@workspace/external-apis";
+    } else if (next.type === "cache_operation") {
+      const cacheId = next.databaseId || next.tableNodeId;
+      const cacheNode = cacheId ? nodes.find((n) => n.id === cacheId) : undefined;
+      resolvedImportPath = `@workspace/${toFolderName(
+        cacheNode?.data?.label ? String(cacheNode.data.label) : "redis-cache",
+      )}`;
+    }
+
+    if (resolvedImportPath) {
+      next = {
+        ...next,
+        functionRef: {
+          ...next.functionRef,
+          importPath: resolvedImportPath,
+        },
+      };
+    }
+  }
+
+  return next;
+}
+
+/**
+ * Heals any `pipelineSteps[].functionRef` entries missing `importPath` before
+ * strict Zod validation on canvas load, using the same resolution rules as codegen.
+ */
+export function healEndpointPipelineStepImportPaths<
+  T extends { pipelineSteps?: unknown[] },
+>(endpoints: readonly T[], nodes: readonly HealableNode[]): T[] {
+  return endpoints.map((ep) => {
+    if (!Array.isArray(ep.pipelineSteps)) return ep;
+    const healed = ep.pipelineSteps.map((s) =>
+      s && typeof s === "object" ? healStepImportPath(s as HealableStep, nodes) : s,
+    );
+    if (healed.every((s, i) => s === ep.pipelineSteps![i])) return ep;
+    return { ...ep, pipelineSteps: healed };
+  });
+}

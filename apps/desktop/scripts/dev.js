@@ -3,10 +3,10 @@ const fs = require("fs");
 const path = require("path");
 const electron = require("electron");
 
-const engineBundle = path.join(__dirname, "../../system-design-engine/dist/index.js");
+const engineBundle = path.join(__dirname, "../../system-design-engine/dist/desktop.cjs");
 if (!fs.existsSync(engineBundle)) {
-  console.log("[desktop:dev] Building system-design-engine for local sidecar...");
-  execSync("pnpm --filter system-design-engine build", {
+  console.log("[desktop:dev] Building system-design-engine desktop bundle for local sidecar...");
+  execSync("pnpm --filter system-design-engine run build:desktop", {
     stdio: "inherit",
     cwd: path.join(__dirname, "../../.."),
   });
