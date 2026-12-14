@@ -1535,6 +1535,87 @@ export function resolveConnectionSideEffects({
     }
   }
 
+  // 15. Database / Redis instance -> Entity / Redis schema (`databaseId` sync)
+  if (
+    (sType === "database" && tType === "entity") ||
+    (sType === "redis_instance" && (tType === "redis_schema" || tType === "entity"))
+  ) {
+    const targetEntity = readNodeData<CanvasEntityNodeData>(targetNode);
+    if (targetEntity.databaseId !== sourceNode.id) {
+      nodePatches.push({
+        nodeId: targetNode.id,
+        dataPatch: { databaseId: sourceNode.id },
+      });
+    }
+  }
+
+  // 16. Entity <-> Entity Foreign Key (`foreign-key` column reference sync)
+  if (
+    sType === "entity" &&
+    tType === "entity" &&
+    validation.edgeType === "foreign-key"
+  ) {
+    let sourceColIndex: number | undefined;
+    let targetColIndex: number | undefined;
+    if (effSourceHandle?.startsWith("source-")) {
+      sourceColIndex = parseInt(effSourceHandle.replace("source-", ""), 10);
+    } else if (effSourceHandle?.startsWith("target-")) {
+      targetColIndex = parseInt(effSourceHandle.replace("target-", ""), 10);
+    }
+    if (effTargetHandle?.startsWith("target-")) {
+      targetColIndex = parseInt(effTargetHandle.replace("target-", ""), 10);
+    } else if (effTargetHandle?.startsWith("source-")) {
+      sourceColIndex = parseInt(effTargetHandle.replace("source-", ""), 10);
+    }
+
+    const srcData = readNodeData<CanvasEntityNodeData>(sourceNode);
+    const tgtData = readNodeData<CanvasEntityNodeData>(targetNode);
+    const srcCols = Array.isArray(srcData.columns) ? srcData.columns : [];
+    const tgtCols = Array.isArray(tgtData.columns) ? tgtData.columns : [];
+
+    if (
+      sourceColIndex !== undefined &&
+      !Number.isNaN(sourceColIndex) &&
+      targetColIndex !== undefined &&
+      !Number.isNaN(targetColIndex) &&
+      srcCols[sourceColIndex] &&
+      tgtCols[targetColIndex]
+    ) {
+      const sourceCol = srcCols[sourceColIndex]!;
+      const targetCol = tgtCols[targetColIndex]!;
+      const isSourcePK = Boolean(
+        sourceCol.isPrimaryKey || sourceCol.isUnique || sourceCol.name === "_id" || sourceCol.name === "id",
+      );
+      const isTargetPK = Boolean(
+        targetCol.isPrimaryKey || targetCol.isUnique || targetCol.name === "_id" || targetCol.name === "id",
+      );
+
+      const fkIsTarget = !(isTargetPK && !isSourcePK);
+      const fkNode = fkIsTarget ? targetNode : sourceNode;
+      const fkCols = fkIsTarget ? tgtCols : srcCols;
+      const fkColIndex = fkIsTarget ? targetColIndex : sourceColIndex;
+      const refNodeData = fkIsTarget ? srcData : tgtData;
+      const refCol = fkIsTarget ? sourceCol : targetCol;
+      const fkCol = fkCols[fkColIndex]!;
+
+      const refTable = String(refNodeData.tableName || refNodeData.label || fkNode.id);
+      const refColName = String(refCol.name || "_id");
+      const nextCols = [...fkCols];
+      nextCols[fkColIndex] = {
+        ...fkCol,
+        isForeignKey: true,
+        references: {
+          table: refTable,
+          column: refColName,
+        },
+      };
+      nodePatches.push({
+        nodeId: fkNode.id,
+        dataPatch: { columns: nextCols },
+      });
+    }
+  }
+
   // Ensure canonical non-empty handle if PAGE_REF target
   if (tType === "page_ref" && !effTargetHandle) {
     effTargetHandle = PAGE_REF_IN_HANDLE;

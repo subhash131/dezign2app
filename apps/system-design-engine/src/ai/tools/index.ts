@@ -1,5 +1,23 @@
 import { inspectCanvasGraphTool, patchNodeDataTool, removeGraphElementTool } from "./nodes";
-import { connectGraphNodesTool, connectWebPageToZoneTool, deleteEdgeTool } from "./edges";
+import {
+  ALL_EDGE_TOOLS,
+  connectActionFlowEdgeTool,
+  connectDatabaseEdgeTool,
+  connectEmailEdgeTool,
+  connectForeignKeyEdgeTool,
+  connectGraphNodesTool,
+  connectIdentityEdgeTool,
+  connectLangGraphEdgeTool,
+  connectMessagingEdgeTool,
+  connectPaymentsEdgeTool,
+  connectServiceCallEdgeTool,
+  connectStateStoreEdgeTool,
+  connectStorageEdgeTool,
+  connectTypeReferenceEdgeTool,
+  connectWebPageToZoneTool,
+  connectWebSocketEdgeTool,
+  deleteEdgeTool,
+} from "./edges";
 import {
   addWebPageActionTool,
   configureAuthTool,
@@ -131,9 +149,7 @@ export const BACKEND_AND_INFRA_TOOLS = [
 
 export const UNIVERSAL_WIRING_AND_EDIT_TOOLS = [
   inspectCanvasGraphTool,
-  connectGraphNodesTool,
-  connectWebPageToZoneTool,
-  deleteEdgeTool,
+  ...ALL_EDGE_TOOLS,
   patchNodeDataTool,
   removeGraphElementTool,
 ];
@@ -183,9 +199,7 @@ export const allTools = [
   upsertStateStoreTool,
   upsertBrowserStorageTool,
   upsertCustomHookTool,
-  connectGraphNodesTool,
-  connectWebPageToZoneTool,
-  deleteEdgeTool,
+  ...ALL_EDGE_TOOLS,
   patchNodeDataTool,
   removeGraphElementTool,
 ];
@@ -196,7 +210,11 @@ export function selectToolsForPlanStatus(planStatus?: string) {
   if (planStatus === "approved") {
     return [
       ...SCHEMA_FOUNDATION_TOOLS,
+      connectForeignKeyEdgeTool,
+      connectDatabaseEdgeTool,
+      connectTypeReferenceEdgeTool,
       connectGraphNodesTool,
+      deleteEdgeTool,
       patchNodeDataTool,
       removeGraphElementTool,
     ];
@@ -231,3 +249,19 @@ export function selectToolsForPlanStatus(planStatus?: string) {
   }
   return allTools;
 }
+
+export {
+  connectActionFlowEdgeTool,
+  connectDatabaseEdgeTool,
+  connectEmailEdgeTool,
+  connectForeignKeyEdgeTool,
+  connectIdentityEdgeTool,
+  connectLangGraphEdgeTool,
+  connectMessagingEdgeTool,
+  connectPaymentsEdgeTool,
+  connectServiceCallEdgeTool,
+  connectStateStoreEdgeTool,
+  connectStorageEdgeTool,
+  connectTypeReferenceEdgeTool,
+  connectWebSocketEdgeTool,
+};

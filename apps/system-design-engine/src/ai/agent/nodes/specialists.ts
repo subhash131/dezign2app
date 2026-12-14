@@ -59,11 +59,9 @@ import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation } from "../../state
 import { SupportedChatModel } from "../../llmFactory";
 import {
   addWebPageActionTool,
+  ALL_EDGE_TOOLS,
   configureAuthTool,
   configureTransformerPackagesTool,
-  connectGraphNodesTool,
-  connectWebPageToZoneTool,
-  deleteEdgeTool,
   designWebAppAndPagesTool,
   inspectCanvasGraphTool,
   manageWebAppZoneTool,
@@ -352,26 +350,28 @@ RULES:
   },
   edgeWiring: {
     nodeName: "edgeWiringAgent",
-    architectSummary: `Graph connections & interactions ONLY (connect_graph_nodes, connect_web_page_to_zone, delete_graph_edge).`,
-    fallbackPattern: /\b(edge|wire|connect|link|disconnect|unwire|missing\s*edge|handle|events-|endpoint-in|rtc-out|ws-)\b/i,
+    architectSummary: `Graph connections & edge schemas ONLY (typed edge tools: connect_web_page_to_zone, connect_foreign_key_edge, connect_database_edge, connect_identity_edge, connect_messaging_edge, connect_langgraph_edge, connect_websocket_edge, connect_state_store_edge, connect_storage_edge, connect_type_reference_edge, connect_payments_edge, connect_email_edge, connect_action_flow_edge, connect_service_call_edge, plus connect_graph_nodes / delete_graph_edge).`,
+    fallbackPattern: /\b(edge|wire|connect|link|disconnect|unwire|missing\s*edge|handle|events-|endpoint-in|rtc-out|ws-|foreign\s*key|payloadmapping)\b/i,
     tools: [
       inspectCanvasGraphTool,
-      connectGraphNodesTool,
-      connectWebPageToZoneTool,
-      deleteEdgeTool,
+      ...ALL_EDGE_TOOLS,
     ],
     systemPrompt: `You are the **Edge & Interaction Wiring Specialist Agent**.
-You own ONLY graph connections (\`connect_graph_nodes\`, \`connect_web_page_to_zone\`, \`delete_graph_edge\`).
-STRICT CANONICAL HANDLES:
-- WebApp zone -> WebPage: ALWAYS \`connect_web_page_to_zone(webPageNodeId, zone)\` (\`zone.handleId\` -> \`${WEB_PAGE_IN_HANDLE}\`).
-- WebPage action -> Service endpoint: \`events-<actionId>\` -> \`endpoint-in-<endpointId>\`.
-- WebPage action -> WebSocket client emit: \`events-<actionId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_EMIT_IN}<clientEmitterId>\`.
-- WebPage subscription -> WebSocket client listener: \`${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}<mappingId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}<clientListenerId>\`.
-- WebSocket client emit -> server listen: \`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_EMIT_OUT}<clientEmitterId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.LISTEN_IN}<serverListenerId>\`.
-- WebSocket server emit -> client listen: \`${WEBSOCKET_HANDLE_PREFIXES.EMIT_OUT}<serverEmitterId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}<clientListenerId>\`.
-- WebSocket server listener -> host Service: \`${WEBSOCKET_HANDLE_PREFIXES.LISTEN_OUT}<serverListenerId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.SERVICE_WS_LISTENER_IN}<wsNodeId>-<serverListenerId>\`.
-- Service endpoint -> WebSocket emit/node: \`endpoint-out-<epId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.EMIT_IN}<emitterId>\` or \`${WEBSOCKET_HANDLE_PREFIXES.NODE_IN}\`.
-- CRITICAL: \`ServiceNode\` has NO \`service-out\` handle — NEVER pass \`sourceHandle: "service-out"\`.`,
+You own ONLY graph connections using the schema-specific edge tools (upsert semantics — calling them on an existing edge updates its edge data schema cleanly):
+- \`connect_web_page_to_zone\`: WebApp zone (\`zone.handleId\`) -> WebPage (\`${WEB_PAGE_IN_HANDLE}\`).
+- \`connect_foreign_key_edge\`: SchemaView \`entity\` <-> \`entity\` FK edges (\`sourceCardinality\`/\`targetCardinality\`, column names/handles).
+- \`connect_database_edge\`: \`database\`/\`redis_instance\` -> \`entity\`/\`redis_schema\`, or \`db_ref\`/\`service\` <-> DB/cache/vector refs (enforces SQL vs Redis engine match).
+- \`connect_identity_edge\`: \`auth\` <-> \`webApp\`, \`payments\`/\`email\` -> \`auth\`, \`identity_provider\` -> \`auth\` (OAuth/OIDC metadata).
+- \`connect_messaging_edge\`: Producer -> Broker (\`topics:in:<id>\`, plural!) -> Consumer (\`consumedEvents-in-<evId>\`).
+- \`connect_langgraph_edge\`: Service/event <-> \`langgraph\` / \`langgraph_step\` / \`llm\` (\`payloadMapping\`, \`responseExecutionMode\`, \`responseFields\`, pre/post invoke logic).
+- \`connect_websocket_edge\`: 4-section WebSocket edges (\`events-<actId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_EMIT_IN}<ceId>\`, \`${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}<wlId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}<clId>\`, \`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_EMIT_OUT}<ceId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.LISTEN_IN}<lsId>\`, \`${WEBSOCKET_HANDLE_PREFIXES.EMIT_OUT}<emId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}<clId>\`, \`${WEBSOCKET_HANDLE_PREFIXES.LISTEN_OUT}<lsId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.SERVICE_WS_LISTENER_IN}<wsNodeId>-<lsId>\`, \`endpoint-out-<epId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.EMIT_IN}<emId>\` or \`${WEBSOCKET_HANDLE_PREFIXES.NODE_IN}\`). NEVER pass \`service-out\` or legacy \`rtc-in-wsl-*\`.
+- \`connect_state_store_edge\`: \`state_store\` / \`browser_storage\` <-> \`webPage\` (\`isStateSubscription\`, \`isStateMutation\`, \`storeName\`, \`fieldName\`).
+- \`connect_type_reference_edge\`: \`types\` <-> consumers / extensions (\`isTypeReference\`, \`isExtensionEdge\`, \`baseTypeName\`).
+- \`connect_storage_edge\`: \`storage\` bucket -> \`storage_operation_ref\` -> \`service\`/\`webPage\`.
+- \`connect_payments_edge\` / \`connect_email_edge\`: Creem products/discounts/webhooks and Resend templates/webhooks.
+- \`connect_action_flow_edge\`: \`webPage\` action (\`events-<actId>\`) -> \`service\`/\`external\`/\`page_ref\` (\`sequenceOrder\`), or \`page_ref\` (\`ref-out\`) -> \`webPage\`.
+- \`connect_service_call_edge\`: \`service\`/\`worker\`/\`transformer\` <-> \`service\`/\`external\` (auto-bridges global transformers via \`transformer_ref\`).
+- \`connect_graph_nodes\` / \`delete_graph_edge\`: fallback wiring or edge removal.`,
   },
 };
 

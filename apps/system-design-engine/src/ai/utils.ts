@@ -754,6 +754,8 @@ export interface ToolCallLogArgs {
   action?: string;
   actionId?: string;
   newActionName?: string;
+  webPageNodeId?: string;
+  zone?: string;
   topics?: Array<{ name?: string }>;
   intent?: string;
 }
@@ -914,10 +916,27 @@ export function formatToolCallLog(
       const tgt = safeArgs.target || "";
       return src && tgt ? `Connecting ${src} -> ${tgt}` : "Connecting nodes";
     }
-    default:
+    default: {
+      if (toolName === "connect_web_page_to_zone") {
+        const page = safeArgs.webPageNodeId || "page";
+        const zone = safeArgs.zone || "zone";
+        return `Zone Wire: ${zone} -> ${page}`;
+      }
+      if (toolName.startsWith("connect_") && toolName.endsWith("_edge")) {
+        const src = safeArgs.sourceNodeId || safeArgs.source || "";
+        const tgt = safeArgs.targetNodeId || safeArgs.target || "";
+        const srcHandle = safeArgs.sourceHandle || "";
+        const tgtHandle = safeArgs.targetHandle || "";
+        if (src && tgt) {
+          const srcPart = srcHandle ? `${src} : ${srcHandle}` : src;
+          const tgtPart = tgtHandle ? `${tgtHandle} : ${tgt}` : tgt;
+          return `${toolName}: ${srcPart} -> ${tgtPart}`;
+        }
+      }
       return safeArgs.intent
         ? `${toolName}: ${safeArgs.intent.slice(0, 60)}`
         : `${toolName}`;
+    }
   }
 }
 

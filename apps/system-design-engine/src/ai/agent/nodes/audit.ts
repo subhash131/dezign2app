@@ -297,7 +297,7 @@ export function auditCanvasInvariants(
           );
           if (!hasEdge) {
             warnings.push(
-              `WebPage "${page.id}" action "${actLabel}" (${act.id}) invokes ${matchedEp.type} ${matchedEp.name} on Service "${matchedEp.nodeId}" (\`${matchedEp.id}\`), but is missing an edge from \`${expectedSrcHandle}\` to \`${expectedTgtHandle}\`; call \`connect_graph_nodes\`.`,
+              `WebPage "${page.id}" action "${actLabel}" (${act.id}) invokes ${matchedEp.type} ${matchedEp.name} on Service "${matchedEp.nodeId}" (\`${matchedEp.id}\`), but is missing an edge from \`${expectedSrcHandle}\` to \`${expectedTgtHandle}\`; call \`connect_action_flow_edge\` (or \`connect_graph_nodes\`).`,
             );
           }
         }
@@ -405,7 +405,7 @@ export function auditCanvasInvariants(
       );
       if (!hasEmailAuthEdge) {
         warnings.push(
-          `AuthNode "${authNode.id}" enables email-based auth (${enabledEmailFeatures.join(", ")}), but \`email\` node "${emailNodes[0]?.id}" is not wired to it (\`injects-plugin-out\` -> \`email-plugin-in\`); call \`connect_graph_nodes\`.`,
+          `AuthNode "${authNode.id}" enables email-based auth (${enabledEmailFeatures.join(", ")}), but \`email\` node "${emailNodes[0]?.id}" is not wired to it (\`injects-plugin-out\` -> \`email-plugin-in\`); call \`connect_identity_edge\` or \`connect_email_edge\`.`,
         );
       }
     }

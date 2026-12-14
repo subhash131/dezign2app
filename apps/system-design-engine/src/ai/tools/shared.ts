@@ -284,6 +284,11 @@ export async function applyConnectionWithEffects({
   targetHandle,
   edgeId,
   extraEdgeData,
+  extraLabel,
+  extraNodePatches,
+  allowedEdgeTypes,
+  upsertExisting,
+  preloadedSnapshot,
 }: {
   convex: ConvexHttpClient;
   projectId: string;
@@ -293,16 +298,23 @@ export async function applyConnectionWithEffects({
   targetHandle?: string;
   edgeId?: string;
   extraEdgeData?: Record<string, unknown>;
+  extraLabel?: string;
+  extraNodePatches?: Array<{ nodeId: string; dataPatch: Record<string, unknown> }>;
+  allowedEdgeTypes?: readonly string[];
+  upsertExisting?: boolean;
+  preloadedSnapshot?: FetchedCanvasElements;
 }): Promise<{
   ok: boolean;
+  updated?: boolean;
   message: string;
   edgeId?: string;
   edgeType?: string;
   sourceHandle?: string;
   targetHandle?: string;
+  edgeData?: Record<string, unknown>;
   createdNodeIds: string[];
 }> {
-  const snapshot = await fetchCanvasElements(convex, projectId);
+  const snapshot = preloadedSnapshot ?? (await fetchCanvasElements(convex, projectId));
   const { nodes, edges, endpoints, events } = snapshotToCanvasRecords(snapshot);
 
   let sourceNode = nodes.find((n) => n.id === sourceNodeId);
@@ -382,19 +394,91 @@ export async function applyConnectionWithEffects({
           (e.targetHandle || null) === (effects.sourceHandle || null)),
     );
     if (existingEdge) {
+      if (
+        allowedEdgeTypes &&
+        allowedEdgeTypes.length > 0 &&
+        existingEdge.type &&
+        !allowedEdgeTypes.includes(existingEdge.type)
+      ) {
+        return {
+          ok: false,
+          message: `Existing edge ${existingEdge.id} has edgeType "${existingEdge.type}", which is not allowed for this tool (expected: ${allowedEdgeTypes.join(", ")}).`,
+          createdNodeIds: [],
+        };
+      }
+      const hasUpsertData =
+        Boolean(upsertExisting) &&
+        Boolean(
+          (extraEdgeData && Object.keys(extraEdgeData).length > 0) ||
+            extraLabel ||
+            (extraNodePatches && extraNodePatches.length > 0),
+        );
+      if (hasUpsertData) {
+        const mergedExistingPatches = new Map<string, Record<string, unknown>>();
+        for (const np of extraNodePatches || []) {
+          const prev = mergedExistingPatches.get(np.nodeId) || {};
+          mergedExistingPatches.set(np.nodeId, { ...prev, ...np.dataPatch });
+        }
+        for (const [nodeId, dataPatch] of mergedExistingPatches.entries()) {
+          await convexPatchNodeData(convex, projectId, nodeId, dataPatch);
+        }
+        const mergedData =
+          existingEdge.data || extraEdgeData || extraLabel
+            ? {
+                ...(existingEdge.data || {}),
+                ...(extraEdgeData || {}),
+                ...(extraLabel ? { label: extraLabel } : {}),
+              }
+            : undefined;
+        await convexUpsertEdge(convex, projectId, {
+          edgeId: existingEdge.id,
+          source: existingEdge.source,
+          target: existingEdge.target,
+          type: existingEdge.type || "connection",
+          sourceHandle: existingEdge.sourceHandle ?? undefined,
+          targetHandle: existingEdge.targetHandle ?? undefined,
+          data: mergedData,
+          label: extraLabel ?? existingEdge.data?.label,
+        });
+        return {
+          ok: true,
+          updated: true,
+          message: `Updated edge ${existingEdge.id} (${existingEdge.source} (${existingEdge.sourceHandle ?? "default"}) -> ${existingEdge.target} (${existingEdge.targetHandle ?? "default"})) [${existingEdge.type || "connection"}].`,
+          edgeId: existingEdge.id,
+          edgeType: existingEdge.type,
+          sourceHandle: existingEdge.sourceHandle ?? effects.sourceHandle,
+          targetHandle: existingEdge.targetHandle ?? effects.targetHandle,
+          edgeData: mergedData,
+          createdNodeIds: [],
+        };
+      }
       return {
         ok: true,
+        updated: false,
         message: `Already connected ${sourceNodeId} (${effects.sourceHandle ?? "default"}) -> ${targetNodeId} (${effects.targetHandle ?? "default"}).`,
         edgeId: existingEdge.id,
         edgeType: existingEdge.type,
         sourceHandle: effects.sourceHandle,
         targetHandle: effects.targetHandle,
+        edgeData: existingEdge.data,
         createdNodeIds: [],
       };
     }
     return {
       ok: false,
       message: `Invalid connection (${sourceNodeId} -> ${targetNodeId}): ${effects.reason || "Rule rejected"}`,
+      createdNodeIds: [],
+    };
+  }
+
+  if (
+    allowedEdgeTypes &&
+    allowedEdgeTypes.length > 0 &&
+    !allowedEdgeTypes.includes(effects.edgeType)
+  ) {
+    return {
+      ok: false,
+      message: `Connection (${sourceNodeId} -> ${targetNodeId}) resolved to edgeType "${effects.edgeType}", which is not permitted for this edge tool (expected: ${allowedEdgeTypes.join(", ")}).`,
       createdNodeIds: [],
     };
   }
@@ -409,6 +493,10 @@ export async function applyConnectionWithEffects({
   // 2. Patch node data on affected nodes (coalesced per nodeId)
   const mergedNodePatches = new Map<string, Record<string, unknown>>();
   for (const np of effects.nodePatches) {
+    const prev = mergedNodePatches.get(np.nodeId) || {};
+    mergedNodePatches.set(np.nodeId, { ...prev, ...np.dataPatch });
+  }
+  for (const np of extraNodePatches || []) {
     const prev = mergedNodePatches.get(np.nodeId) || {};
     mergedNodePatches.set(np.nodeId, { ...prev, ...np.dataPatch });
   }
@@ -477,11 +565,17 @@ export async function applyConnectionWithEffects({
 
   // 6. Persist original edge unless replaced by bridge
   const finalEdgeId = edgeId || generateCanvasId("edge");
+  let persistedEdgeData: Record<string, unknown> | undefined;
   if (!effects.skipOriginalEdge) {
     const mergedData =
-      effects.edgeData || extraEdgeData
-        ? { ...(effects.edgeData || {}), ...(extraEdgeData || {}) }
+      effects.edgeData || extraEdgeData || extraLabel
+        ? {
+            ...(effects.edgeData || {}),
+            ...(extraEdgeData || {}),
+            ...(extraLabel ? { label: extraLabel } : {}),
+          }
         : undefined;
+    persistedEdgeData = mergedData;
     await convexUpsertEdge(convex, projectId, {
       edgeId: finalEdgeId,
       source: sourceNodeId,
@@ -490,12 +584,13 @@ export async function applyConnectionWithEffects({
       sourceHandle: effects.sourceHandle,
       targetHandle: effects.targetHandle,
       data: mergedData,
-      label: effects.edgeLabel,
+      label: extraLabel ?? effects.edgeLabel,
     });
   }
 
   return {
     ok: true,
+    updated: false,
     message: effects.skipOriginalEdge
       ? `Bridged ${sourceNodeId} -> ${targetNodeId} via created ref node(s) [${createdNodeIds.join(", ")}].`
       : `Connected ${sourceNodeId} (${effects.sourceHandle ?? "default"}) -> ${targetNodeId} (${effects.targetHandle ?? "default"}) [${effects.edgeType}].`,
@@ -503,6 +598,7 @@ export async function applyConnectionWithEffects({
     edgeType: effects.edgeType,
     sourceHandle: effects.sourceHandle,
     targetHandle: effects.targetHandle,
+    ...(persistedEdgeData ? { edgeData: persistedEdgeData } : {}),
     createdNodeIds,
   };
 }

@@ -8,6 +8,7 @@ import type { GraphAnnotation } from "../../state";
 import { fetchCanvasElements, getConvexClient } from "../../utils";
 import { snapshotToCanvasRecords } from "../shared";
 import { BACKEND_LANGGRAPH_EDIT_GENERATORS } from "./backendLangGraphEditGenerators";
+import { EDGE_ACTION_BODY_GENERATORS } from "./edgeGenerators";
 import { FRONTEND_GENERATORS } from "./frontendGenerators";
 import { getStringProp } from "./generatorRuntime";
 import { SCHEMA_AUTH_INFRA_GENERATORS } from "./schemaAuthInfraGenerators";
@@ -23,6 +24,7 @@ export const ALL_ACTION_BODY_GENERATORS: readonly ActionBodyGenerator[] = [
   ...SCHEMA_AUTH_INFRA_GENERATORS,
   ...FRONTEND_GENERATORS,
   ...BACKEND_LANGGRAPH_EDIT_GENERATORS,
+  ...EDGE_ACTION_BODY_GENERATORS,
 ];
 
 const GENERATOR_BY_TOOL_NAME = new Map<string, ActionBodyGenerator>(

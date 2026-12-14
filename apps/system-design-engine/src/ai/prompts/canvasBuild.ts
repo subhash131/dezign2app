@@ -81,7 +81,7 @@ SchemaView foundations already exist. Now create ALL GraphView nodes and rich de
     stageBlock += `\n\n${FRONTEND_ACTION_STEP_KNOWLEDGE}\n\n${BACKEND_PIPELINE_STEP_KNOWLEDGE}`;
   } else if (plan.status === "nodes_approved") {
     stageBlock = `STAGE 3: GRAPH WIRING & END-TO-END VERIFICATION.
-Inspect every created node and verify all required edges are connected via \`connect_graph_nodes\`:
+Inspect every created node and verify all required edges are connected via the schema-specific edge tools (\`connect_web_page_to_zone\`, \`connect_foreign_key_edge\`, \`connect_database_edge\`, \`connect_identity_edge\`, \`connect_messaging_edge\`, \`connect_langgraph_edge\`, \`connect_websocket_edge\`, \`connect_state_store_edge\`, \`connect_storage_edge\`, \`connect_type_reference_edge\`, \`connect_payments_edge\`, \`connect_email_edge\`, \`connect_action_flow_edge\`, \`connect_service_call_edge\`, or \`connect_graph_nodes\` fallback):
 - **Cluster 1 Wires**:
   - \`payments\` (\`injects-plugin-out\`) -> \`auth\` (\`payments-plugin-in\`)
   - \`email\` (\`injects-plugin-out\`) -> \`auth\` (\`email-plugin-in\`) (whenever email-based auth such as magic link, email verification, email OTP, or org invitations is enabled)

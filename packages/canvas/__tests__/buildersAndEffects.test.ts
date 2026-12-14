@@ -1398,7 +1398,17 @@ describe("@workspace/canvas builders & effects", () => {
     expect(subEffect.nodePatches.find((p) => p.nodeId === "page-sub")?.dataPatch.websocketEnabled).toBe(true);
 
     const orphanRes = findAndRemoveOrphanedGraphEdges({
-      nodes: [subPage, subWsNode],
+      nodes: [
+        {
+          id: subPage.id,
+          type: subPage.type,
+          data: { websocketListeners: subPage.data.websocketListeners },
+        },
+        {
+          id: subWsNode.id,
+          type: subWsNode.type,
+        },
+      ],
       edges: [
         {
           id: "e-ws-valid",
