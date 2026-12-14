@@ -8,15 +8,9 @@ import { AiPanelHeader } from "../AiPanelHeader";
 import { encodeToolDetailComment } from "../aiMessageUtils";
 import type { AiChatCheckpoint, Message } from "../types";
 
-vi.mock("@/lib/stores/aiModelStore", () => ({
-  useAiModelStore: (selector: (s: { planModeEnabled: boolean }) => unknown) =>
-    selector({ planModeEnabled: false }),
-}));
-
 vi.mock("../AiModelSelector", () => ({
   AiModelSelector: () => <div data-testid="mock-model-selector" />,
   AiThinkingToggle: () => <div data-testid="mock-thinking-toggle" />,
-  AiPlanModeToggle: () => <div data-testid="mock-plan-toggle" />,
 }));
 
 describe("AI per-message change tracking & revert UI", () => {

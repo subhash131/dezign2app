@@ -6,19 +6,13 @@ import { Resizable } from "re-resizable";
 import { ChevronLeft, Sparkles } from "lucide-react";
 import { useSidebarStore } from "@/lib/stores/sidebarStore";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { useAiModelStore } from "@/lib/stores/aiModelStore";
 import {
   AiPanelProps,
   useProjectChats,
-  useProjectWorkflow,
   useCanvasAiAssistant,
   AiPanelHeader,
-  AiPanelWorkflowBar,
-  AiPanelRequirementsView,
-  AiPanelDesignView,
   AiPanelHistory,
   AiPanelChatView,
-  isDesignSpecPrompt,
 } from "./ai-panel";
 
 export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
@@ -28,7 +22,6 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
   const nodes = useBackendCanvasStore((s) => s.nodes);
   const edges = useBackendCanvasStore((s) => s.edges);
   const canvasView = useBackendCanvasStore((s) => s.canvasView);
-  const planModeEnabled = useAiModelStore((s) => s.planModeEnabled);
   const [isResizing, setIsResizing] = useState(false);
 
   const handleAutoLayout = useCallback(() => {
@@ -39,7 +32,6 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     );
   }, [projectId]);
 
-  // 1. Hook: Manage conversation threads, messages & Convex persistence
   const {
     chats,
     activeChatId,
@@ -47,7 +39,6 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     activeSessionKey,
     convexMessages,
     messages: persistedMessages,
-    setMessages,
     checkpointsByMessageId,
     latestActiveCheckpoint,
     revertingCheckpointId,
@@ -64,33 +55,12 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     handleClearHistory,
     createChat,
     addMessage,
-    updateMessage,
     updateChatTitleMutation,
     captureAiCheckpoint,
     finalizeAiCheckpoint,
     discardAiCheckpoint,
   } = useProjectChats({ projectId });
 
-  // 2. Hook: Manage Convex project Requirements & Design Plan phases & stages
-  const {
-    activeTab,
-    setActiveTab,
-    activePhase,
-    setActivePhase,
-    phases,
-    priorPhases,
-    createNewPhase,
-    renamePhase,
-    isCreatingPhase,
-    requirements,
-    plan,
-    isSavingSpecs,
-    saveRequirements,
-    savePlan,
-    clearPlan,
-  } = useProjectWorkflow({ projectId });
-
-  // 3. Hook: Manage canvas AI streaming, tool calls & submission (isolated per session)
   const {
     input,
     setInput,
@@ -103,7 +73,6 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     abortSession,
   } = useCanvasAiAssistant({
     projectId,
-    activePhase,
     activeChatId,
     activeSessionKey,
     setActiveChatId,
@@ -132,36 +101,6 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     }
     await handleClearHistory();
   }, [activeChatId, abortSession, handleClearHistory]);
-
-  const hasPendingDesignInChat = messages.some(
-    (m) =>
-      m.role === "assistant" &&
-      !m.isStreaming &&
-      isDesignSpecPrompt(m.content),
-  );
-
-  const handleSelectWorkflowTab = useCallback(
-    (tab: typeof activeTab) => {
-      setShowHistory(false);
-      setActiveTab(tab);
-    },
-    [setShowHistory, setActiveTab],
-  );
-
-  const handleTriggerInBuildChat = useCallback(
-    (prompt: string) => {
-      setShowHistory(false);
-      setActiveTab("implement");
-      handleSubmit(undefined, prompt, { forcePlanMode: true });
-    },
-    [setShowHistory, setActiveTab, handleSubmit],
-  );
-
-  const handleRequestRevision = useCallback(() => {
-    setShowHistory(false);
-    setActiveTab("implement");
-    setInput("Revise the design plan: ");
-  }, [setShowHistory, setActiveTab, setInput]);
 
   return (
     <>
@@ -211,9 +150,6 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
           isLoading={isLoading}
           nodeCount={nodes.length}
           canvasView={canvasView}
-          activePhase={activePhase}
-          phases={phases}
-          isCreatingPhase={isCreatingPhase}
           latestActiveCheckpoint={latestActiveCheckpoint}
           revertingCheckpointId={revertingCheckpointId}
           onUndoLatestAiChange={
@@ -223,32 +159,12 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
                 }
               : undefined
           }
-          onSelectPhase={setActivePhase}
-          onCreatePhase={(phaseLabel) => {
-            void createNewPhase(phaseLabel);
-          }}
-          onRenamePhase={(phase, phaseLabel) => {
-            void renamePhase(phase, phaseLabel);
-          }}
           onBackToChat={() => setShowHistory(false)}
           onOpenHistory={() => setShowHistory(true)}
-          onNewChat={() => {
-            handleNewChat();
-            setActiveTab("implement");
-          }}
+          onNewChat={handleNewChat}
           onClearHistory={activeChatId ? handleClearHistoryWithAbort : undefined}
           onClose={onClose}
         />
-
-        {!showHistory && planModeEnabled && (
-          <AiPanelWorkflowBar
-            activeTab={activeTab}
-            onSelectTab={handleSelectWorkflowTab}
-            requirements={requirements}
-            plan={plan}
-            nodeCount={nodes.length}
-          />
-        )}
 
         {/* Body */}
         {showHistory ? (
@@ -260,66 +176,25 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             activeChatId={activeChatId}
             deletingChatId={deletingChatId}
             streamingChatIds={streamingChatIds}
-            onSelectChat={(chatId) => {
-              handleSelectChat(chatId);
-              setActiveTab("implement");
-            }}
+            onSelectChat={handleSelectChat}
             onDeleteChat={handleDeleteChatWithAbort}
-            onNewChat={() => {
-              handleNewChat();
-              setActiveTab("implement");
-            }}
-          />
-        ) : planModeEnabled && activeTab === "requirements" ? (
-          <AiPanelRequirementsView
-            projectId={projectId}
-            requirements={requirements}
-            activePhase={activePhase}
-            priorPhases={priorPhases}
-            nodes={nodes}
-            edges={edges}
-            isSaving={isSavingSpecs}
-            isLoadingChat={isLoading}
-            onSaveRequirements={saveRequirements}
-          />
-        ) : planModeEnabled && activeTab === "design" ? (
-          <AiPanelDesignView
-            requirements={requirements}
-            plan={plan}
-            hasPendingDesignInChat={hasPendingDesignInChat}
-            activePhase={activePhase}
-            isSaving={isSavingSpecs}
-            isLoadingChat={isLoading}
-            onSavePlan={savePlan}
-            onClearPlan={clearPlan}
-            onGoToRequirements={() => setActiveTab("requirements")}
-            onGoToChat={() => setActiveTab("implement")}
-            onTriggerChatAction={handleTriggerInBuildChat}
-            onRequestRevision={handleRequestRevision}
-            onAutoLayout={handleAutoLayout}
+            onNewChat={handleNewChat}
           />
         ) : (
           <AiPanelChatView
             messages={messages}
-            setMessages={setMessages}
             input={input}
             setInput={setInput}
             isLoading={isLoading}
-            isSavingSpecs={isSavingSpecs}
             streamingStatus={streamingStatus}
             nodeCount={nodes.length}
             edgeCount={edges.length}
-            requirements={requirements}
-            plan={plan}
             checkpointsByMessageId={checkpointsByMessageId}
             latestActiveCheckpointId={latestActiveCheckpoint?._id}
             revertingCheckpointId={revertingCheckpointId}
             onRevertCheckpoint={(checkpointId) => {
               void handleRevertCheckpoint(checkpointId);
             }}
-            onSavePlan={savePlan}
-            onUpdateMessage={updateMessage}
-            onSelectWorkflowTab={handleSelectWorkflowTab}
             onAutoLayout={handleAutoLayout}
             onSubmit={handleSubmit}
             onStop={handleStop}

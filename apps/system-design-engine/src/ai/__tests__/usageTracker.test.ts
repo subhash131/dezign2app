@@ -134,12 +134,12 @@ describe("AI Usage Tracking Helpers", () => {
     collector.handleEvent({
       event: "on_chat_model_start",
       run_id: "run_2",
-      metadata: { langgraph_node: "planAgent" },
+      metadata: { langgraph_node: "miniDesignAgent" },
     });
     collector.handleEvent({
       event: "on_chat_model_error",
       run_id: "run_2",
-      metadata: { langgraph_node: "planAgent" },
+      metadata: { langgraph_node: "miniDesignAgent" },
       data: { error: new Error("Rate limit reached") },
     });
 
@@ -159,7 +159,7 @@ describe("AI Usage Tracking Helpers", () => {
     });
     expect(events[1]).toMatchObject({
       feature: "canvas_ai",
-      operation: "planAgent",
+      operation: "miniDesignAgent",
       status: "error",
       errorMessage: "Rate limit reached",
     });

@@ -514,8 +514,7 @@ export function createSpecialistSwarmNodes(
         const convex = getConvexClient(state);
         const hasTargetedRefs =
           Array.isArray(state.referencedEntities) &&
-          state.referencedEntities.length > 0 &&
-          (state.directCanvasEdit || !state.planMode);
+          state.referencedEntities.length > 0;
         const snapshot = hasTargetedRefs
           ? await fetchTargetedCanvasElements(
               convex,

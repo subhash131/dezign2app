@@ -39,13 +39,6 @@ import {
   type ToolCallLogArgs,
 } from "../ai/utils";
 
-const STAGE_BUILDER_NODES = new Set([
-  "schemaBuilder",
-  "frontendAuthBuilder",
-  "backendBuilder",
-  "wiringBuilder",
-]);
-
 const NON_MUTATION_TOOL_NAMES = new Set(["inspect_canvas_graph", "deliver_response"]);
 
 type MessageFieldValue = string | number | boolean | null | undefined | object;
@@ -280,14 +273,12 @@ canvasAiRouter.post("/", async (req, res) => {
       projectId,
       chatId,
       phase: rawPhase,
-      planMode: rawPlanMode,
       convexUrl: bodyConvexUrl,
       token,
       viewportCenter,
       llmConfig: rawLlmConfig,
       references: rawReferences,
     } = body;
-    const planMode = typeof rawPlanMode === "boolean" ? rawPlanMode : false;
     const parsedLlmConfig = parseLlmRequestConfig(rawLlmConfig);
     let llmOverride = parsedLlmConfig.override;
     const activePhase =
@@ -351,7 +342,7 @@ canvasAiRouter.post("/", async (req, res) => {
       projectId: typedProjectId,
     });
     const effectivePhase =
-      !planMode && !body.phase && allPhases.length > 0
+      !body.phase && allPhases.length > 0
         ? Math.max(...allPhases.map((p) => p.phase))
         : activePhase;
     const [existingRequirements, existingPlan] = await Promise.all([
@@ -412,8 +403,7 @@ canvasAiRouter.post("/", async (req, res) => {
         : rawPriorPhasesContext;
 
     // Fetch targeted canvas elements when user referenced specific entities, otherwise full project canvas
-    const useTargetedFetch =
-      referencedEntities.length > 0 && !Boolean(body.buildAllStages);
+    const useTargetedFetch = referencedEntities.length > 0;
     const elements = useTargetedFetch
       ? await client.query(api.canvas.getTargetedBackendElements, {
           projectId: typedProjectId,
@@ -520,7 +510,6 @@ canvasAiRouter.post("/", async (req, res) => {
           token,
           viewportCenter,
           phase: effectivePhase,
-          planMode,
           priorPhasesContext,
           canvasStateContext: passCanvasState,
           referencedEntities,
@@ -540,7 +529,6 @@ canvasAiRouter.post("/", async (req, res) => {
         }
         return s;
       };
-      let sawStageBuilder = false;
       let editedLangGraphNodeId: string | null = null;
       let suppressedReasoningChars = 0;
       const suppressedReasoningNodes = new Set<string>();
@@ -574,9 +562,6 @@ canvasAiRouter.post("/", async (req, res) => {
             continue;
           }
           const nodeName = event.metadata?.langgraph_node;
-          if (nodeName && STAGE_BUILDER_NODES.has(nodeName)) {
-            sawStageBuilder = true;
-          }
           if (event.event === "on_chat_model_stream") {
             const chunk = event.data.chunk;
             const { reasoning: explicitReasoning, rawText } =
@@ -610,11 +595,6 @@ canvasAiRouter.post("/", async (req, res) => {
 
             if (split.text) {
               if (nodeName) {
-                if (nodeName === "requirementsAgent" && !streamedTextNodes.has(nodeName)) {
-                  emitText("<!-- DISCOVERY_CARD -->\n");
-                } else if (nodeName === "planAgent" && !streamedTextNodes.has(nodeName)) {
-                  emitText("<!-- DESIGN_SPEC_CARD -->\n");
-                }
                 streamedTextNodes.add(nodeName);
               }
               emitText(split.text);
@@ -783,11 +763,6 @@ canvasAiRouter.post("/", async (req, res) => {
                 streamedTextNodes.add(nodeName);
                 emitText(fallbackText);
               }
-            } else if (
-              nodeName === "verifyAgent" &&
-              fallbackText.includes("<!-- STAGE_APPROVAL_CARD -->")
-            ) {
-              emitText("\n<!-- STAGE_APPROVAL_CARD -->");
             }
           } else if (event.event === "on_tool_end") {
             const lgNodeId = extractEditedLangGraphNodeId(
@@ -851,7 +826,7 @@ canvasAiRouter.post("/", async (req, res) => {
         }
         await usageCollector.flush();
       }
-      return { sawStageBuilder, editedLangGraphNodeId };
+      return { editedLangGraphNodeId };
     };
 
     const inferPendingDesignFromMessages = (): {
@@ -861,22 +836,10 @@ canvasAiRouter.post("/", async (req, res) => {
       for (let i = messages.length - 1; i >= 0; i--) {
         const msg = messages[i];
         if (!msg || msg.role !== "assistant") continue;
-        if (msg.content.includes("<!-- CONFIRMED_DESIGN_SPEC -->")) {
+        if (/Verified the live canvas/i.test(msg.content)) {
           return null;
         }
-        if (msg.content.includes("<!-- DISCOVERY_CARD -->")) {
-          return null;
-        }
-        if (!planMode && /Verified the live canvas/i.test(msg.content)) {
-          return null;
-        }
-        if (planMode && msg.content.includes("<!-- DESIGN_SPEC_CARD -->")) {
-          const clean = msg.content
-            .replace(/<!--\s*(DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC)\s*-->/g, "")
-            .trim();
-          return clean ? { content: clean, status: "proposed" } : null;
-        }
-        if (!planMode && msg.content.includes("<!-- MINI_DESIGN_CARD -->")) {
+        if (msg.content.includes("<!-- MINI_DESIGN_CARD -->")) {
           const clean = msg.content
             .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
             .trim();
@@ -892,75 +855,12 @@ canvasAiRouter.post("/", async (req, res) => {
         content: "",
         status: "none" as const,
       };
-    // Pause after Stage 1 (`schema_built`) and Stage 2 (`nodes_built`) by default so the user
-    // can inspect SchemaView & GraphView nodes before advancing. Auto-chain only when explicitly requested.
-    const shouldAutoChainStages =
-      planMode &&
-      Boolean(body.buildAllStages) &&
-      (initialPlan.status === "proposed" || initialPlan.status === "approved");
 
     const initialPassResult = await runGraphPass(
       formattedMessages,
       backendCanvasState,
       initialPlan,
     );
-
-    if (shouldAutoChainStages && !clientDisconnected) {
-      const followUpStages: Array<{
-        builtStatus: "schema_built" | "nodes_built";
-        approvedStatus: "schema_approved" | "nodes_approved";
-        banner: string;
-        prompt: string;
-      }> = [
-          {
-            builtStatus: "schema_built",
-            approvedStatus: "schema_approved",
-            banner:
-              "\n\n---\n**Stage 2:** Building WebPages (and endpoints they hit) and Backend Services (with endpoints & pseudo-code)...\n\n",
-            prompt:
-              "Execute Stage 2: build all GraphView nodes (Auth, Payments, WebApp, WebPages with sections/actions & endpoints hit, StateStores, Backend Services with every endpoint + pseudo-code businessLogic + pipelineSteps, DB/Redis refs) according to the approved plan.",
-          },
-          {
-            builtStatus: "nodes_built",
-            approvedStatus: "nodes_approved",
-            banner:
-              "\n\n---\n**Stage 3:** Wiring WebPages to Service endpoints, Auth, DB refs, and verifying canvas...\n\n",
-            prompt:
-              "Execute Stage 3: connect all edges (`auth -> webApp -> webPage`, `webPage action -> service endpoint`, `service -> db_ref / redis / kafka`) and verify structural invariants.",
-          },
-        ];
-
-      for (const stage of followUpStages) {
-        if (clientDisconnected) break;
-        const latestPlan = await client.query(api.requirements.getPlan, {
-          projectId: typedProjectId,
-          phase: activePhase,
-        });
-        if (!latestPlan || latestPlan.status !== stage.builtStatus) {
-          break;
-        }
-
-        await client.mutation(api.requirements.upsertPlan, {
-          projectId: typedProjectId,
-          phase: activePhase,
-          content: latestPlan.content,
-          status: stage.approvedStatus,
-        });
-
-        res.write(JSON.stringify({ type: "text", content: stage.banner }) + "\n");
-
-        const freshElements = await client.query(api.canvas.getBackendElements, {
-          projectId: typedProjectId,
-        });
-        const freshCanvasState = formatCanvasState(freshElements);
-
-        await runGraphPass(
-          [new HumanMessage(stage.prompt)],
-          freshCanvasState,
-          { content: latestPlan.content, status: stage.approvedStatus },
-        );
-      }
-    }
 
     if (emittedCanvasMutation && !clientDisconnected) {
       const afterElements = await client.query(api.canvas.getBackendElements, {
@@ -981,8 +881,6 @@ canvasAiRouter.post("/", async (req, res) => {
       }
     }
     if (
-      !shouldAutoChainStages &&
-      !initialPassResult.sawStageBuilder &&
       initialPassResult.editedLangGraphNodeId &&
       !clientDisconnected
     ) {

@@ -259,7 +259,6 @@ export function useCanvasAiAssistant({
       e?: React.FormEvent | React.KeyboardEvent,
       promptOverride?: string,
       submitOptions?: {
-        forcePlanMode?: boolean;
         references?: CanvasContextReference[];
       },
     ) => {
@@ -472,9 +471,6 @@ export function useCanvasAiAssistant({
           projectId,
           chatId: targetChatId,
           phase: activePhase,
-          planMode: submitOptions?.forcePlanMode
-            ? true
-            : modelState.planModeEnabled,
           ...(canvasStateContext !== undefined ? { canvasStateContext } : {}),
           ...(submittedReferences.length > 0
             ? { references: submittedReferences }
