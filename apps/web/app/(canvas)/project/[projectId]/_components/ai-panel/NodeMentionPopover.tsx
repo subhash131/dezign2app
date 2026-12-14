@@ -81,6 +81,7 @@ function getNodeTypeIcon(nodeType: string) {
     case "queue":
     case "redis-streams":
     case "redis-pubsub":
+    case "websocket":
       return <MessageSquare className="w-3.5 h-3.5 text-orange-500 shrink-0" />;
     case "langgraph":
     case "langgraph_step":

@@ -2,6 +2,7 @@ import { RunnableConfig } from "@langchain/core/runnables";
 import { AIMessage, SystemMessage } from "@langchain/core/messages";
 import {
   SPECIALIST_AGENT_KINDS,
+  groupContextReferencesToQueryInput,
   type ArchitectDispatchStepRecord,
   type ArchitectStepDecision,
   type SpecialistAgentKind,
@@ -105,6 +106,7 @@ import {
 } from "../../tools";
 import {
   fetchCanvasElements,
+  fetchTargetedCanvasElements,
   formatSnapshotCanvasState,
   getConvexClient,
 } from "../../utils";
@@ -510,7 +512,17 @@ export function createSpecialistSwarmNodes(
     if (state.projectId && state.convexUrl) {
       try {
         const convex = getConvexClient(state);
-        const snapshot = await fetchCanvasElements(convex, state.projectId);
+        const hasTargetedRefs =
+          Array.isArray(state.referencedEntities) &&
+          state.referencedEntities.length > 0 &&
+          (state.directCanvasEdit || !state.planMode);
+        const snapshot = hasTargetedRefs
+          ? await fetchTargetedCanvasElements(
+              convex,
+              state.projectId,
+              groupContextReferencesToQueryInput(state.referencedEntities),
+            )
+          : await fetchCanvasElements(convex, state.projectId);
         const fetchedState = formatSnapshotCanvasState(snapshot);
         if (
           hasLiveCanvasState(fetchedState) ||
@@ -709,9 +721,13 @@ ${liveCanvas}
 Execute ONLY your assigned task using your specialized tools. When your tools finish and no more tool calls are needed, reply concisely with the created/updated IDs and changes so the Canvas Architect can inspect the canvas and decide the next step.`,
       );
 
+      const specialistTools = hasLiveCanvasState(liveCanvas)
+        ? cfg.tools.filter((t) => t.name !== "inspect_canvas_graph")
+        : cfg.tools;
+
       const response = await invokeWithToolsRecovery(
         builderLlm,
-        toActionIntentTools(cfg.tools),
+        toActionIntentTools(specialistTools),
         [sysMsg, ...sliceCurrentTurnMessages(state.messages, 6)],
         config,
       );

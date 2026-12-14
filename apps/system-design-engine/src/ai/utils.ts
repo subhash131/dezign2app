@@ -758,16 +758,107 @@ export interface ToolCallLogArgs {
   zone?: string;
   topics?: Array<{ name?: string }>;
   intent?: string;
+  nodeIds?: string[];
+  endpointRefs?: Array<{ nodeId?: string; endpointId?: string }>;
+  eventRefs?: Array<{ nodeId?: string; eventId?: string }>;
+  testCaseIds?: string[];
+  identityProviderRefs?: Array<{ nodeId?: string; providerId?: string }>;
+}
+
+const LEADING_INSPECT_VERB_RE =
+  /^(?:inspect(?:ing)?|analyze|analyzing|check(?:ing)?|fetch(?:ing)?|look\s+up|view(?:ing)?)\s+/i;
+
+function resolveNodeLabel(
+  nodeId: string | undefined,
+  nodeLabelLookup?: ReadonlyMap<string, string>,
+): string {
+  if (!nodeId) return "";
+  const resolved = nodeLabelLookup?.get(nodeId)?.trim();
+  return resolved || nodeId;
+}
+
+function formatInspectGraphLog(
+  safeArgs: ToolCallLogArgs,
+  nodeLabelLookup?: ReadonlyMap<string, string>,
+): string {
+  const targets: string[] = [];
+  const seen = new Set<string>();
+  const pushTarget = (value: string) => {
+    const clean = value.trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    targets.push(clean);
+  };
+
+  if (Array.isArray(safeArgs.nodeIds)) {
+    for (const id of safeArgs.nodeIds) {
+      if (typeof id === "string" && id.trim()) {
+        pushTarget(resolveNodeLabel(id.trim(), nodeLabelLookup));
+      }
+    }
+  }
+  if (Array.isArray(safeArgs.endpointRefs)) {
+    for (const ref of safeArgs.endpointRefs) {
+      if (ref?.nodeId && ref?.endpointId) {
+        pushTarget(
+          `${resolveNodeLabel(ref.nodeId, nodeLabelLookup)}:${ref.endpointId}`,
+        );
+      }
+    }
+  }
+  if (Array.isArray(safeArgs.eventRefs)) {
+    for (const ref of safeArgs.eventRefs) {
+      if (ref?.nodeId && ref?.eventId) {
+        pushTarget(
+          `${resolveNodeLabel(ref.nodeId, nodeLabelLookup)}:${ref.eventId}`,
+        );
+      }
+    }
+  }
+  if (Array.isArray(safeArgs.identityProviderRefs)) {
+    for (const ref of safeArgs.identityProviderRefs) {
+      if (ref?.nodeId && ref?.providerId) {
+        pushTarget(
+          `${resolveNodeLabel(ref.nodeId, nodeLabelLookup)}:${ref.providerId}`,
+        );
+      }
+    }
+  }
+  if (Array.isArray(safeArgs.testCaseIds)) {
+    for (const id of safeArgs.testCaseIds) {
+      if (typeof id === "string" && id.trim()) {
+        pushTarget(`test:${id.trim()}`);
+      }
+    }
+  }
+
+  if (targets.length > 0) {
+    const shown = targets.slice(0, 3);
+    const remaining = targets.length - shown.length;
+    return `Inspecting ${shown.join(", ")}${remaining > 0 ? ` (+${remaining} more)` : ""}`;
+  }
+
+  if (typeof safeArgs.intent === "string" && safeArgs.intent.trim()) {
+    const cleaned = safeArgs.intent
+      .trim()
+      .replace(LEADING_INSPECT_VERB_RE, "")
+      .trim();
+    const subject = cleaned || safeArgs.intent.trim();
+    return `Inspecting ${subject.length > 72 ? `${subject.slice(0, 72)}…` : subject}`;
+  }
+
+  return "Inspecting live canvas architecture";
 }
 
 export function formatToolCallLog(
   toolName: string,
   args: ToolCallLogArgs | undefined,
+  nodeLabelLookup?: ReadonlyMap<string, string>,
 ): string {
   const safeArgs = args ?? {};
   switch (toolName) {
     case "inspect_canvas_graph":
-      return "Inspecting live canvas architecture";
+      return formatInspectGraphLog(safeArgs, nodeLabelLookup);
     case "upsert_database_and_entity": {
       const entityNames = Array.isArray(safeArgs.entities)
         ? safeArgs.entities
@@ -903,8 +994,12 @@ export function formatToolCallLog(
     }
     case "delete_graph_edge":
       return safeArgs.edgeId ? `Removing edge ${safeArgs.edgeId}` : "Removing edge";
-    case "patch_node_data":
-      return safeArgs.nodeId ? `Patching node ${safeArgs.nodeId}` : "Patching node";
+    case "patch_node_data": {
+      const target = safeArgs.nodeId
+        ? resolveNodeLabel(safeArgs.nodeId, nodeLabelLookup)
+        : "";
+      return target ? `Patching node ${target}` : "Patching node";
+    }
     case "remove_graph_element": {
       const target = safeArgs.nodeId || safeArgs.edgeId;
       return target ? `Removing element ${target}` : "Removing element";

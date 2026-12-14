@@ -3,6 +3,7 @@ import { RunnableConfig } from "@langchain/core/runnables";
 import { AIMessage, BaseMessage, SystemMessage } from "@langchain/core/messages";
 import { api } from "@workspace/backend/_generated/api";
 import { normalizePageRoute } from "@workspace/canvas";
+import { groupContextReferencesToQueryInput } from "@workspace/types";
 import {
   DEFAULT_PLAN,
   DEFAULT_REQUIREMENTS,
@@ -13,6 +14,7 @@ import { SupportedChatModel } from "../../llmFactory";
 import { buildVerificationPrompt } from "../../prompts";
 import {
   fetchCanvasElements,
+  fetchTargetedCanvasElements,
   fetchTransformerTestCases,
   formatSnapshotCanvasState,
   formatToolErrorSummary,
@@ -295,7 +297,15 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const convex = hasConvex ? getConvexClient(state) : null;
 
     if (convex && state.projectId) {
-      const snapshot = await fetchCanvasElements(convex, state.projectId);
+      const hasTargetedRefs =
+        refs.length > 0 && (state.directCanvasEdit || !state.planMode);
+      const snapshot = hasTargetedRefs
+        ? await fetchTargetedCanvasElements(
+            convex,
+            state.projectId,
+            groupContextReferencesToQueryInput(refs),
+          )
+        : await fetchCanvasElements(convex, state.projectId);
       currentCanvasState = formatSnapshotCanvasState(snapshot);
       const liveNodeIds = new Set(snapshot.rawNodes.map((n) => n.nodeId));
       for (const ref of refs) {

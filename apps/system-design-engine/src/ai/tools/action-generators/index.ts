@@ -2,10 +2,15 @@ import type { AIMessage } from "@langchain/core/messages";
 import { tool, type StructuredToolInterface } from "@langchain/core/tools";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { logger } from "@workspace/logger";
+import { groupContextReferencesToQueryInput } from "@workspace/types";
 import { z } from "zod";
 import type { SupportedChatModel } from "../../llmFactory";
 import type { GraphAnnotation } from "../../state";
-import { fetchCanvasElements, getConvexClient } from "../../utils";
+import {
+  fetchCanvasElements,
+  fetchTargetedCanvasElements,
+  getConvexClient,
+} from "../../utils";
 import { snapshotToCanvasRecords } from "../shared";
 import { BACKEND_LANGGRAPH_EDIT_GENERATORS } from "./backendLangGraphEditGenerators";
 import { EDGE_ACTION_BODY_GENERATORS } from "./edgeGenerators";
@@ -109,7 +114,17 @@ export async function expandToolCallsWithActionGenerators(opts: {
   if (state.projectId && state.convexUrl) {
     try {
       const convex = getConvexClient(state);
-      snapshot = await fetchCanvasElements(convex, state.projectId);
+      const hasTargetedRefs =
+        Array.isArray(state.referencedEntities) &&
+        state.referencedEntities.length > 0 &&
+        (state.directCanvasEdit || !state.planMode);
+      snapshot = hasTargetedRefs
+        ? await fetchTargetedCanvasElements(
+            convex,
+            state.projectId,
+            groupContextReferencesToQueryInput(state.referencedEntities),
+          )
+        : await fetchCanvasElements(convex, state.projectId);
     } catch (err) {
       logger.warn(
         `[actionBodyGenerators] Failed to fetch canvas snapshot before generation: ${err instanceof Error ? err.message : String(err)}`,

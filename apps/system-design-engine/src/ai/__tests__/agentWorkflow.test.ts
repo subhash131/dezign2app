@@ -18,6 +18,14 @@ vi.mock("../utils", async (importOriginal) => {
       identityProviders: [],
       testCases: [],
     })),
+    fetchTargetedCanvasElements: vi.fn(async () => ({
+      rawNodes: [],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    })),
   };
 });
 

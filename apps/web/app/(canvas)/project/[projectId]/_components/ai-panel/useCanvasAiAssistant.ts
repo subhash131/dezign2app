@@ -619,7 +619,11 @@ export function useCanvasAiAssistant({
               ...prev,
               streamingStatus:
                 data.name === "inspect_canvas_graph"
-                  ? "Inspecting canvas..."
+                  ? data.message
+                    ? data.message.endsWith("...")
+                      ? data.message
+                      : `${data.message}...`
+                    : "Inspecting canvas..."
                   : `Applying: ${data.name}...`,
               streamingMessage: prev.streamingMessage
                 ? { ...prev.streamingMessage, content: assistantContent }
@@ -677,7 +681,7 @@ export function useCanvasAiAssistant({
                 status === "error"
                   ? `Tool failed: ${data.name}`
                   : data.name === "inspect_canvas_graph"
-                    ? "Analyzing canvas..."
+                    ? data.message || "Analyzing canvas..."
                     : `Applied: ${data.name}`,
               streamingMessage: prev.streamingMessage
                 ? { ...prev.streamingMessage, content: assistantContent }

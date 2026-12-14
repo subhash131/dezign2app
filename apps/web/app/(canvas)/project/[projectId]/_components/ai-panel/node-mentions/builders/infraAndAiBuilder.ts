@@ -337,6 +337,141 @@ export function buildMessagingChildren(node: BackendNode): MentionPartItem[] {
   ];
 }
 
+export function buildWebSocketChildren(node: BackendNode): MentionPartItem[] {
+  const data = node.data;
+  const engine = data.engine === "socket.io" ? "socket.io" : "ws";
+  const serverPath =
+    data.serverConfig?.path || (engine === "ws" ? "/ws" : "/socket.io");
+
+  const clientEmitters = data.clientEmitters ?? [];
+  const clientListeners = data.clientListeners ?? [];
+  const emitters = data.emitters ?? [];
+  const listeners = data.listeners ?? [];
+  const rooms = data.rooms ?? [];
+
+  const buildEmitterPart = (
+    item: NonNullable<BackendNode["data"]["emitters"]>[number],
+    idx: number,
+    sectionKey: "clientEmitters" | "emitters",
+    kind: string,
+  ): MentionPartItem => {
+    const label =
+      item.name || item.eventName || `${sectionKey === "clientEmitters" ? "clientEmit" : "emit"}_${idx + 1}`;
+    const payloadFields = item.payloadSchema?.fields ?? [];
+    const ackFields = item.ackSchema?.fields ?? [];
+    const children: MentionPartItem[] = [];
+    if (payloadFields.length > 0) {
+      children.push(
+        makePart(`${item.id || `${node.id}-${sectionKey}-${idx}`}-payload`, "Payload", "section", {
+          detail: `${payloadFields.length} fields`,
+          children: buildSchemaFieldParts(`${item.id || idx}-pf`, payloadFields),
+        }),
+      );
+    }
+    if (ackFields.length > 0) {
+      children.push(
+        makePart(`${item.id || `${node.id}-${sectionKey}-${idx}`}-ack`, "Ack Schema", "section", {
+          detail: `${ackFields.length} fields`,
+          children: buildSchemaFieldParts(`${item.id || idx}-af`, ackFields),
+        }),
+      );
+    }
+    return makePart(
+      item.id || `${node.id}-${sectionKey}-${idx}`,
+      label,
+      kind,
+      {
+        detail: item.action || "emit",
+        meta: item.id ? { wsSection: sectionKey, wsItemId: item.id } : undefined,
+        ...(children.length > 0 ? { children } : {}),
+      },
+    );
+  };
+
+  const buildListenerPart = (
+    item: NonNullable<BackendNode["data"]["listeners"]>[number],
+    idx: number,
+    sectionKey: "clientListeners" | "listeners",
+    kind: string,
+  ): MentionPartItem => {
+    const label =
+      item.name || item.eventName || `${sectionKey === "clientListeners" ? "clientListen" : "listen"}_${idx + 1}`;
+    const steps = item.pipelineSteps ?? [];
+    const children: MentionPartItem[] = [];
+    if (steps.length > 0) {
+      children.push(
+        makePart(`${item.id || `${node.id}-${sectionKey}-${idx}`}-steps`, "Pipeline Steps", "section", {
+          detail: `${steps.length}`,
+          children: buildNumberedStepParts(`${item.id || idx}-ps`, steps),
+        }),
+      );
+    }
+    return makePart(
+      item.id || `${node.id}-${sectionKey}-${idx}`,
+      label,
+      kind,
+      {
+        detail: item.listenerMode || "on",
+        meta: item.id ? { wsSection: sectionKey, wsItemId: item.id } : undefined,
+        ...(children.length > 0 ? { children } : {}),
+      },
+    );
+  };
+
+  const parts: MentionPartItem[] = [
+    makePart(`${node.id}-client-emitters`, "Client Emitters", "section", {
+      detail: clientEmitters.length > 0 ? `${clientEmitters.length}` : "empty",
+      children: clientEmitters.map((em, idx) =>
+        buildEmitterPart(em, idx, "clientEmitters", "ws_client_emitter"),
+      ),
+    }),
+    makePart(`${node.id}-client-consumers`, "Client Consumers", "section", {
+      detail: clientListeners.length > 0 ? `${clientListeners.length}` : "empty",
+      children: clientListeners.map((ls, idx) =>
+        buildListenerPart(ls, idx, "clientListeners", "ws_client_listener"),
+      ),
+    }),
+    makePart(`${node.id}-server-emitters`, "Server Emitters", "section", {
+      detail: emitters.length > 0 ? `${emitters.length}` : "empty",
+      children: emitters.map((em, idx) =>
+        buildEmitterPart(em, idx, "emitters", "ws_server_emitter"),
+      ),
+    }),
+    makePart(`${node.id}-server-consumers`, "Server Consumers", "section", {
+      detail: listeners.length > 0 ? `${listeners.length}` : "empty",
+      children: listeners.map((ls, idx) =>
+        buildListenerPart(ls, idx, "listeners", "ws_server_listener"),
+      ),
+    }),
+  ];
+
+  if (rooms.length > 0) {
+    parts.push(
+      makePart(`${node.id}-rooms`, "Rooms", "section", {
+        detail: `${rooms.length}`,
+        children: rooms.map((rm, idx) =>
+          makePart(
+            typeof rm === "string" ? `${node.id}-rm-${idx}` : rm.id || `${node.id}-rm-${idx}`,
+            typeof rm === "string" ? rm : rm.name || rm.id || `Room ${idx + 1}`,
+            "ws_room",
+          ),
+        ),
+      }),
+    );
+  }
+
+  parts.push(
+    makePart(`${node.id}-client-cfg`, "Client Config", "config", {
+      detail: data.clientConfig?.enabled === false ? "disabled" : "enabled",
+    }),
+    makePart(`${node.id}-server-cfg`, "Server Config", "config", {
+      detail: `${engine} · ${serverPath}`,
+    }),
+  );
+
+  return parts;
+}
+
 export function buildExternalChildren(node: BackendNode): MentionPartItem[] {
   const data = node.data;
   return [

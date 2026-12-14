@@ -25,6 +25,7 @@ import {
   isCanvasErrorFixRequest,
   isErrorFixClarificationFollowUp,
 } from "../errorFixClarification";
+import { isDirectNodeConnectionRequest } from "./directConnectionContext";
 import { rollCompletedRequestIntoPriorContext } from "./miniWorkflow";
 
 export { isCanvasErrorFixRequest };
@@ -73,7 +74,7 @@ const EXPLICIT_SPECS_OPEN_OR_RESET_RE =
   /\b(?:edit|update|modify|change|revise|open|show|reopen|pull\s+up|reset)\b[\s\S]{0,40}\b(?:reqs?|requirements?|specs?|discovery|design\s*(?:&|and)\s*security\s*input)\b|\b(?:from\s+scratch|start\s+over)\b/i;
 
 const DIRECT_CANVAS_COMPONENT_TARGETS =
-  "(?:server|service|service\\s*node|microservice|webapp|web\\s*app|webapp\\s*node|webappnode|endpoint|api\\s+endpoint|route|database|db|db\\s*node|dbnode|db\\s*ref|table|entity|entity\\s*node|entitynode|redis|cache|kafka|kafka\\s*node|kafkanode|topic|broker|queue|storage|storage\\s*node|bucket|auth|auth\\s+node|authnode|payments?|payments?\\s+node|email|email\\s+node|webhook|transformer|state\\s+store|browser\\s+storage|custom\\s+hook|hook|(?:ai|langgraph)(?:\\s+(?:agent|studio|graph|workflow))?|external\\s+api|(?:section\\s+|zone\\s+)?layout|page\\s*section|section|ui\\s*action|action|event|handler|button|form|api\\s*call|node|edge|connection|wire)s?";
+  "(?:server|service|service\\s*node|microservice|webapp|web\\s*app|webapp\\s*node|webappnode|endpoint|api\\s+endpoint|route|database|db|db\\s*node|dbnode|db\\s*ref|table|entity|entity\\s*node|entitynode|redis|cache|kafka|kafka\\s*node|kafkanode|topic|broker|queue|storage|storage\\s*node|bucket|auth|auth\\s+node|authnode|payments?|payments?\\s+node|email|email\\s+node|webhook|websocket|client[\\s-]+(?:emit(?:ter)?|listen(?:er)?|consumer)|server[\\s-]+(?:emit(?:ter)?|listen(?:er)?|consumer)|transformer|state\\s+store|browser\\s+storage|custom\\s+hook|hook|(?:ai|langgraph)(?:\\s+(?:agent|studio|graph|workflow))?|external\\s+api|(?:section\\s+|zone\\s+)?layout|page\\s*section|section|ui\\s*action|action|event|handler|button|form|api\\s*call|node|edge|connection|wire)s?";
 
 const DIRECT_CANVAS_COMPONENT_EDIT_RE = new RegExp(
   `\\b(add|create|insert|put|make|spin\\s*up|set\\s*up|update|edit|modify|patch|rename|change|remove|delete|drop|connect|wire|link|bind|attach|hook\\s*up|disconnect|unwire)\\b(?:\\s+[^\\s,;.!?]+){0,6}\\s+${DIRECT_CANVAS_COMPONENT_TARGETS}\\b`,
@@ -149,7 +150,8 @@ export function isDirectCanvasComponentEditRequest(
   return (
     DIRECT_CANVAS_COMPONENT_EDIT_RE.test(trimmed) ||
     (hasExistingCanvas && EXISTING_CANVAS_COMPONENT_BUILD_RE.test(trimmed)) ||
-    DIRECT_PAGE_TO_ENDPOINT_EDIT_RE.test(trimmed)
+    DIRECT_PAGE_TO_ENDPOINT_EDIT_RE.test(trimmed) ||
+    (hasExistingCanvas && isDirectNodeConnectionRequest(trimmed))
   );
 }
 
@@ -218,6 +220,19 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
         !/\b(revise|change|instead|except|but|remove|delete|don't|adjust)\b/i.test(
           firstLine,
         );
+
+      if (
+        !isCanvasEmpty &&
+        !isExplicitMiniApproval &&
+        isDirectNodeConnectionRequest(userText)
+      ) {
+        return {
+          intent: "EDIT_SYSTEM",
+          readyForRequirementsSync: false,
+          planDecision: "not_applicable" as const,
+          directCanvasEdit: true,
+        };
+      }
 
       if (plan.status === "proposed") {
         if (isExplicitMiniApproval) {

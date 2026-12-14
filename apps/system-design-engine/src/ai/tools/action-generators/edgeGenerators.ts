@@ -36,13 +36,22 @@ export const EDGE_ACTION_BODY_GENERATORS: ActionBodyGenerator[] = EDGE_TOOL_ENTR
       })
       .passthrough();
 
+    const requiresSourceHandle = Boolean(
+      rawSchema.shape.sourceHandle && !rawSchema.shape.sourceHandle.isOptional(),
+    );
+    const requiresTargetHandle = Boolean(
+      rawSchema.shape.targetHandle && !rawSchema.shape.targetHandle.isOptional(),
+    );
+
     return defineActionGenerator({
       toolName: entry.metadata.name,
       intentSchema,
       outputSchema: rawSchema,
       hasRequiredStructure: (raw) =>
         hasNonEmptyStringProp(raw, "sourceNodeId") &&
-        hasNonEmptyStringProp(raw, "targetNodeId"),
+        hasNonEmptyStringProp(raw, "targetNodeId") &&
+        (!requiresSourceHandle || hasNonEmptyStringProp(raw, "sourceHandle")) &&
+        (!requiresTargetHandle || hasNonEmptyStringProp(raw, "targetHandle")),
       generate: async (ctx) => {
         const { intentArgs, nodes, edges, endpoints, events, llm, config } = ctx;
         const semantic = await invokeSemanticGenerator({
