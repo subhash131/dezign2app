@@ -1010,7 +1010,7 @@ export const upsertWebSocketGenerator = defineActionGenerator({
       toolName: "upsert_websocket",
       semanticSchema: upsertWebSocketOutputSchema.omit({ nodeId: true }),
       systemPrompt:
-        "Configure a WebSocketNode (`label`, `engine`: 'socket.io'|'ws', `attachMode`: 'attach'|'standalone', `hostServiceNodeId`, `serverConfig`, `clientConfig`, plus `emitters[]`, `listeners[]` with `pipelineSteps[]`, `clientEmitters[]`, and `clientListeners[]` with `pipelineSteps[]`).",
+        "Configure or update a WebSocketNode (`label`, `engine`: 'socket.io'|'ws', `attachMode`: 'attach'|'standalone', `hostServiceNodeId`, `serverConfig`, `clientConfig`, plus `emitters[]`, `listeners[]` with `pipelineSteps[]`, `clientEmitters[]`, and `clientListeners[]` with `pipelineSteps[]`). When renaming or updating an existing emitter/listener item, ALWAYS include its existing `id` (and optional `previousName`) alongside the updated `name` so its handle, `pipelineSteps[]`, and edges are preserved in place.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints, hostService?.id)}`,
       config,
     });

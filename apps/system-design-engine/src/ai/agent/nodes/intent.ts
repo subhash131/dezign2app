@@ -221,10 +221,17 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
           firstLine,
         );
 
+      const hasTargetedEditCommand =
+        Array.isArray(state.referencedEntities) &&
+        state.referencedEntities.length > 0 &&
+        /\b(?:rename|patch|update|edit|modify|change|remove|delete|drop|disconnect|unwire)\b/i.test(
+          userText.replace(/@[^\s]+/g, " "),
+        );
+
       if (
         !isCanvasEmpty &&
         !isExplicitMiniApproval &&
-        isDirectNodeConnectionRequest(userText)
+        (isDirectNodeConnectionRequest(userText) || hasTargetedEditCommand)
       ) {
         return {
           intent: "EDIT_SYSTEM",

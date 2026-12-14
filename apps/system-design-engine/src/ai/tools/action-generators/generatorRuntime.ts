@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { SupportedChatModel } from "../../llmFactory";
 import { getMessageToolCalls } from "../../agent/utils";
 import type { BaseActionGeneratorContext } from "./types";
+import { formatReferencedEntitiesBlock } from "../../prompts/canvasContext";
 
 export function normalizeRoute(route?: string): string {
   if (!route) return "/";
@@ -44,6 +45,10 @@ export function extractAnchorDetails(
   }
   if (humanText) {
     lines.push(`Latest User Request: ${humanText}`);
+  }
+  const refBlock = formatReferencedEntitiesBlock(ctx.state.referencedEntities).trim();
+  if (refBlock) {
+    lines.push(refBlock);
   }
   if (planSnippet && !ctx.state.directCanvasEdit) {
     lines.push(`Relevant Plan Context:\n${planSnippet}`);
