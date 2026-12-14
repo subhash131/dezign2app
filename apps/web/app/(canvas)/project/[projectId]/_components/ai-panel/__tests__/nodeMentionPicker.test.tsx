@@ -635,4 +635,205 @@ describe("AiPanelChatView @ mention picker", () => {
       ]),
     );
   });
+
+  it("drills through WebSocket sections on WebPageNode and ServiceNode in NodeMentionPopover", () => {
+    const wsNode: BackendNode = {
+      id: "ws-chat",
+      type: "websocket",
+      position: { x: 400, y: 0 },
+      fractionalIndex: "a6",
+      data: {
+        label: "Chat Socket",
+        engine: "socket.io",
+        attachMode: "attach",
+        hostServiceNodeId: "service-orders",
+        serverConfig: { path: "/ws-chat" },
+        clientListeners: [
+          {
+            id: "wscl-order-update",
+            name: "orderUpdated",
+            listenerMode: "on",
+            rooms: ["orders"],
+            payloadSchema: {
+              id: "ps-client",
+              fields: [{ id: "f-status", name: "status", type: "string", required: true }],
+            },
+            pipelineSteps: [
+              { id: "ps-cl-1", type: "state_update", name: "Sync order row" } as never,
+            ],
+          },
+        ],
+        listeners: [
+          {
+            id: "wsl-subscribe",
+            name: "subscribeOrder",
+            listenerMode: "on",
+            rooms: ["orders"],
+            payloadSchema: {
+              id: "ps-srv",
+              fields: [{ id: "f-oid", name: "orderId", type: "string", required: true }],
+            },
+            pipelineSteps: [
+              { id: "ps-srv-1", type: "db_query", name: "Load order" } as never,
+            ],
+          },
+        ],
+      },
+    };
+
+    const pageNode: BackendNode = {
+      id: "webpage-live",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a7",
+      data: {
+        label: "Live Orders",
+        route: "/live",
+        websocketEnabled: true,
+        websocketListeners: [
+          {
+            id: "wp-ws-map-1",
+            websocketNodeId: "ws-chat",
+            websocketListenerId: "wscl-order-update",
+          },
+        ],
+        realtimeConnections: [
+          {
+            id: "rtc-manual-ws",
+            protocol: "WEBSOCKET",
+            eventName: "legacyTick",
+            actionSteps: [
+              { id: "rtc-step-1", type: "state_update", label: "Apply tick" } as never,
+            ],
+          },
+        ],
+      },
+    };
+
+    const serviceNode: BackendNode = {
+      id: "service-orders",
+      type: "service",
+      position: { x: 200, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Orders Service",
+        port: "8081",
+        enableWebSocket: true,
+        webSocketListeners: [
+          {
+            id: "wsl-manual",
+            name: "pingCheck",
+            engine: "ws",
+            listenerMode: "on",
+            pipelineSteps: [
+              { id: "ps-manual-1", type: "return", label: "Pong" } as never,
+            ],
+          },
+        ],
+      },
+    };
+
+    useBackendCanvasStore.setState({
+      nodes: [serviceNode, pageNode, wsNode],
+      edges: [],
+      endpoints: [],
+      events: [],
+    });
+
+    const onSubmit = vi.fn();
+    render(<ChatViewHarness onSubmit={onSubmit} />);
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+
+    // 1. Drill into WebPageNode -> WebSockets -> orderUpdated -> Payload -> status
+    fireEvent.change(textarea, {
+      target: { value: "@Live-Orders:", selectionStart: 13 },
+    });
+    expect(screen.getByText("WebSockets")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("WebSockets"));
+    expect(textarea.value).toBe("@Live-Orders:WebSockets:");
+
+    expect(screen.getByText("orderUpdated")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("orderUpdated"));
+    expect(textarea.value).toBe("@Live-Orders:WebSockets:orderUpdated:");
+
+    expect(screen.getByText("Payload")).toBeInTheDocument();
+    expect(screen.getByText("Pipeline Steps")).toBeInTheDocument();
+    expect(screen.getByText("Rooms")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Payload"));
+    expect(textarea.value).toBe("@Live-Orders:WebSockets:orderUpdated:Payload:");
+    expect(screen.getByText("status")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("status"));
+    expect(textarea.value).toBe("@Live-Orders:WebSockets:orderUpdated:Payload:status ");
+
+    // 2. Drill into WebPageNode -> Realtime Connections -> legacyTick -> Action Steps
+    fireEvent.change(textarea, {
+      target: { value: "@Live-Orders:Realtime-Connections:", selectionStart: 34 },
+    });
+    expect(screen.getByText("legacyTick")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("legacyTick"));
+    expect(textarea.value).toBe("@Live-Orders:Realtime-Connections:legacyTick:");
+    expect(screen.getByText("Action Steps")).toBeInTheDocument();
+
+    // 3. Drill into ServiceNode -> WebSocket Listeners -> subscribeOrder (attached WS node) & pingCheck (stored)
+    fireEvent.change(textarea, {
+      target: { value: "@Orders-Service:", selectionStart: 16 },
+    });
+    expect(screen.getByText("WebSocket Listeners")).toBeInTheDocument();
+    expect(screen.getByText("WebSocket Config")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("WebSocket Listeners"));
+    expect(textarea.value).toBe("@Orders-Service:WebSocket-Listeners:");
+    expect(screen.getByText("subscribeOrder")).toBeInTheDocument();
+    expect(screen.getByText("pingCheck")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("subscribeOrder"));
+    expect(textarea.value).toBe("@Orders-Service:WebSocket-Listeners:subscribeOrder:");
+    expect(screen.getByText("Pipeline Steps")).toBeInTheDocument();
+    expect(screen.getByText("Payload")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Pipeline Steps"));
+    expect(textarea.value).toBe(
+      "@Orders-Service:WebSocket-Listeners:subscribeOrder:Pipeline-Steps:",
+    );
+    expect(screen.getByText("1. Load order")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("1. Load order"));
+    expect(textarea.value).toBe(
+      "@Orders-Service:WebSocket-Listeners:subscribeOrder:Pipeline-Steps:1-Load-order ",
+    );
+
+    const tree = buildMentionNodeTree(
+      [serviceNode, pageNode, wsNode],
+      [],
+      [],
+      [],
+      [],
+    );
+    const mentions = findMentionsInText(
+      "@Live-Orders:WebSockets:orderUpdated and @Orders-Service:WebSocket-Listeners:subscribeOrder:Pipeline-Steps:1-Load-order",
+      tree,
+    );
+    const refs = matchedMentionsToContextReferences(mentions);
+    expect(refs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "subItem",
+          id: "wp-ws-map-1",
+          name: "orderUpdated",
+          parentNodeId: "webpage-live",
+          parentNodeType: "webPage",
+        }),
+        expect.objectContaining({
+          kind: "subItem",
+          subKind: "pipelineStep",
+          id: "ps-srv-1",
+          name: "1. Load order",
+          parentNodeId: "service-orders",
+          parentNodeType: "service",
+        }),
+      ]),
+    );
+  });
 });

@@ -884,6 +884,7 @@ export function AiPanelChatView({
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const canvasNodes = useBackendCanvasStore((s) => s.nodes);
+  const canvasEdges = useBackendCanvasStore((s) => s.edges);
   const canvasEndpoints = useBackendCanvasStore((s) => s.endpoints);
   const canvasEvents = useBackendCanvasStore((s) => s.events);
   const simulationTestCases = useSimulationStore((s) => s.testCases);
@@ -900,8 +901,9 @@ export function AiPanelChatView({
         canvasEndpoints,
         canvasEvents,
         simulationTestCases,
+        canvasEdges,
       ),
-    [canvasNodes, canvasEndpoints, canvasEvents, simulationTestCases],
+    [canvasNodes, canvasEndpoints, canvasEvents, simulationTestCases, canvasEdges],
   );
 
   const activeMentionQuery = useMemo(() => {

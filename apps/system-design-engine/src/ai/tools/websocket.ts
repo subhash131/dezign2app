@@ -88,6 +88,7 @@ const deliveryOptionsInputSchema = z
 const emitterInputSchema = z
   .object({
     id: z.string().optional(),
+    previousName: z.string().optional(),
     name: z.string().optional(),
     eventName: z.string().optional(),
     eventNames: z.array(z.string()).optional(),
@@ -113,6 +114,7 @@ const emitterInputSchema = z
 const listenerInputSchema = z
   .object({
     id: z.string().optional(),
+    previousName: z.string().optional(),
     name: z.string().optional(),
     eventName: z.string().optional(),
     description: z.string().optional(),
@@ -573,8 +575,12 @@ export const upsertWebSocketTool = tool(
       prevList: WsNamedItem[],
     ): WsNamedItem => {
       const eventName = (em.name || em.eventName || "message").trim();
+      const prevNameLower = em.previousName?.trim().toLowerCase();
       const prev = prevList.find(
-        (p) => (em.id && p.id === em.id) || String(p.name || "").toLowerCase() === eventName.toLowerCase(),
+        (p) =>
+          (em.id && p.id === em.id) ||
+          (prevNameLower && String(p.name || "").toLowerCase() === prevNameLower) ||
+          String(p.name || "").toLowerCase() === eventName.toLowerCase(),
       );
       const id = em.id || (prev?.id as string | undefined) || generateCanvasId(isClient ? "wsce" : "wse");
       const rooms = em.rooms ?? em.defaultRooms ?? (prev?.rooms as string[] | undefined);
@@ -612,8 +618,12 @@ export const upsertWebSocketTool = tool(
       prevList: WsNamedItem[],
     ): WsNamedItem => {
       const eventName = (ls.name || ls.eventName || "message").trim();
+      const prevNameLower = ls.previousName?.trim().toLowerCase();
       const prev = prevList.find(
-        (p) => (ls.id && p.id === ls.id) || String(p.name || "").toLowerCase() === eventName.toLowerCase(),
+        (p) =>
+          (ls.id && p.id === ls.id) ||
+          (prevNameLower && String(p.name || "").toLowerCase() === prevNameLower) ||
+          String(p.name || "").toLowerCase() === eventName.toLowerCase(),
       );
       const id = ls.id || (prev?.id as string | undefined) || generateCanvasId(isClient ? "wscl" : "wsl");
       const payloadSchema = buildPayloadModel(
@@ -853,7 +863,7 @@ export const upsertWebSocketTool = tool(
   {
     name: "upsert_websocket",
     description:
-      "Create or update a dedicated reusable WebSocketNode (`type: \"websocket\"`) owning Socket.IO / WS `serverConfig`, `clientConfig`, and all 4 event sections: server `emitters[]`, server `listeners[]` (with `pipelineSteps[]`), `clientEmitters[]`, and `clientListeners[]` (with `pipelineSteps[]`). Automatically wires host ServiceNode and emitter->consumer / pipeline edges.",
+      "Create, update, or rename items on a dedicated reusable WebSocketNode (`type: \"websocket\"`) owning Socket.IO / WS `serverConfig`, `clientConfig`, and all 4 event sections: server `emitters[]`, server `listeners[]` (with `pipelineSteps[]`), `clientEmitters[]`, and `clientListeners[]` (with `pipelineSteps[]`). Pass existing item `id` (or `previousName`) + new `name` to rename in place while preserving handles, `pipelineSteps[]`, and graph edges.",
     schema: upsertWebSocketSchema,
   },
 );

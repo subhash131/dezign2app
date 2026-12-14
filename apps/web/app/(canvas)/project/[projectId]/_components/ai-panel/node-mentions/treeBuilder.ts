@@ -1,5 +1,5 @@
 import type { EndpointWithNode, EventWithNode } from "@/lib/stores/backendCanvasStore";
-import type { BackendNode, SimulationTestCase } from "@/types/canvas";
+import type { BackendEdge, BackendNode, SimulationTestCase } from "@/types/canvas";
 import type { MentionNodeItem, MentionPartItem } from "./types";
 import {
   assignUniquePartSlugs,
@@ -43,12 +43,27 @@ function buildNodeChildren(
   endpoints: EndpointWithNode[],
   events: EventWithNode[],
   testCases: SimulationTestCase[],
+  edges: BackendEdge[],
 ): MentionPartItem[] {
   switch (node.type) {
     case "service":
-      return buildServiceChildren(node, endpoints, events, testCases);
+      return buildServiceChildren(
+        node,
+        endpoints,
+        events,
+        testCases,
+        allNodes,
+        edges,
+      );
     case "webPage":
-      return buildWebPageChildren(node, testCases);
+      return buildWebPageChildren(
+        node,
+        testCases,
+        allNodes,
+        endpoints,
+        events,
+        edges,
+      );
     case "webApp":
       return buildWebAppChildren(node);
     case "state_store":
@@ -166,6 +181,7 @@ export function buildMentionNodeTree(
   endpoints: EndpointWithNode[] = [],
   events: EventWithNode[] = [],
   testCases: SimulationTestCase[] = [],
+  edges: BackendEdge[] = [],
 ): MentionNodeItem[] {
   const rawItems = nodes.map((node) => {
     const label = getPrimaryNodeLabel(node);
@@ -173,7 +189,7 @@ export function buildMentionNodeTree(
     const baseSlug = formatMentionSegment(label, node.type || "node");
     const detail = getNodeSummaryDetail(node, endpoints);
     const children = assignUniquePartSlugs(
-      buildNodeChildren(node, nodes, endpoints, events, testCases),
+      buildNodeChildren(node, nodes, endpoints, events, testCases, edges),
     );
     return {
       nodeId: node.id,
