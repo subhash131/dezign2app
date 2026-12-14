@@ -20,6 +20,7 @@ export const systemPromptTemplate = (
   focusDirective?: string,
   isDirectCanvasEdit?: boolean,
   referencedEntities?: readonly CanvasContextReference[],
+  directEditDomains?: readonly string[],
 ) => {
   const activePhase = typeof phase === "number" && phase >= 1 ? phase : 1;
   const req = requirements ?? DEFAULT_REQUIREMENTS;
@@ -37,7 +38,7 @@ Confirmed Phase ${activePhase} Requirements:
     Assumptions: ${req.assumptions.join("; ") || "none"}${priorBlock}`;
 
   const planBlock = isDirectCanvasEdit
-    ? `DIRECT CANVAS EDIT MODE: Execute ONLY the user's requested canvas additions or edits immediately without asking for explicit confirmation, using the appropriate tools (e.g. \`add_web_page_action\`, \`rename_web_page_action\`, \`remove_web_page_action\`, \`upsert_web_page\`, \`upsert_web_page_section\`, \`upsert_service\`, \`upsert_service_endpoint\`, \`upsert_database_and_entity\`, \`upsert_db_ref\`, \`connect_graph_nodes\`, \`patch_node_data\`, \`remove_graph_element\`). Remember: a \`webPage\` holds component sections (\`sections[]\`, e.g. \`Main Content\` \`[secId]\`), and all \`actions[]\` + \`stateObjects[]\` + \`componentBindings[]\` (e.g. \`button\`) live inside a section. Prefer the flat \`add_web_page_action\` tool when adding a single button/action to an existing page (or \`upsert_web_page_section\` for multi-state/multi-step sections, reusing \`sectionId\` / \`secId\`); both auto-wire \`api_call\` steps (\`webPage\` \`events-<actId>\` -> \`service\` \`endpoint-in-<epId>\`) and \`websocket_emit\` steps (\`webPage\` \`events-<actId>\` -> \`websocket\` \`ws-client-emit-in-<emId>\`). When connecting an **existing** WebPage action to an **existing** WebSocket client emitter or Service endpoint, call \`connect_graph_nodes\` directly with exact handles (\`events-<actId>\` -> \`ws-client-emit-in-<emId>\` or \`endpoint-in-<epId>\`) instead of \`patch_node_data\`. When renaming an existing action, ALWAYS call \`rename_web_page_action\` (\`webPageNodeId\`, \`sectionId\`, \`actionId\`/\`actionName\`, \`newActionName\`) — NEVER call \`remove_web_page_action\` + \`add_web_page_action\`, which destroys existing \`actionSteps\` and edges! Use \`remove_web_page_action\` ONLY when deleting an action from a page section (NEVER call \`remove_graph_element\` on the \`webPage\` node when removing an action or sub-item!). When connecting or moving a \`webPage\` to a \`webApp\` zone/section (e.g. "connect dashboard to the private/protected section"), ALWAYS use the dedicated \`connect_web_page_to_zone\` tool (\`webPageNodeId\`, \`zone\`, optional \`webAppNodeId\`) instead of \`connect_graph_nodes\` — NEVER pass a WebPage section ID (\`sec-...\`) as a node ID. When adding a new \`webPage\`, NEVER default it to \`private\` ignoring auth protection: match the user's confirmed \`public\` vs \`private\` choice and access control (\`private\`, \`role-gated\`, \`org-gated\`, \`payment-gated\`), and ensure \`AuthNode\`, \`auth -> webApp\`, and protected zones exist before wiring protected pages. Keep page routes clean (on \`webPage\` nodes \`label\` and \`route\` are unified as the route, e.g. \`"/chat"\` or \`"/c/[id]"\` with \`pathParams\`/\`queryParams\` configured, NOT \`"Chat Page"\` or \`"/chat-page"\`) and keep endpoint routes clean without \`"-endpoint"\`/\`"-route"\`/\`"-page"\` unless explicitly requested by the user (e.g. \`"chat-page"\`). Preserve all unrelated existing nodes and edges, and do NOT rebuild an entire system or require an approved design plan.`
+    ? `DIRECT CANVAS EDIT MODE: Execute ONLY the user's requested canvas additions or edits immediately using the appropriate tools; preserve all unrelated existing nodes and edges, and do NOT rebuild an entire system or require an approved design plan.`
     : plan.status === "approved" ||
         plan.status === "schema_built" ||
         plan.status === "schema_approved" ||
@@ -106,9 +107,18 @@ Inspect every created node and verify all required edges are connected via the s
   - \`webPage\` subscription -> client listen: \`webPage\` (\`ws-client-listen-out-<wlId>\`) -> \`websocket\` (\`ws-client-listen-in-<clientListenerId>\`) with \`websocketEnabled: true\` on \`webPage\`.`;
   }
 
+  const hasScopedDomains = Boolean(
+    isDirectCanvasEdit && Array.isArray(directEditDomains) && directEditDomains.length > 0,
+  );
+  const scopedDirectRules = `UNIVERSAL DIRECT EDIT RULES:
+1. Reuse existing \`nodeId\`, \`endpointId\`, and \`secId\` from Current Canvas State — never create duplicates.
+2. NEVER call \`patch_node_data\` to create a new node or with a guessed/invented \`nodeId\` — \`patch_node_data\` only updates an existing node whose exact \`id\` is in Current Canvas State.
+3. \`webApp\` (\`WebAppNode\`, port 3000, created via \`upsert_web_app\` / \`design_web_app_and_pages\`) is distinct from \`service\` (\`ServiceNode\`, port 3001+, created via \`upsert_service\`).
+4. Keep \`webPage\` routes/labels clean (e.g. \`"/chat"\`, never \`"-page"\` unless requested) and \`service\` endpoint routes clean (never \`"-endpoint"\`/\`"-route"\` unless requested).`;
+
   return `You are an expert software architect building a live Dezign2App GraphView & SchemaView canvas.
 
-STRICT HANDLE & SCHEMA RULES:
+${hasScopedDomains ? scopedDirectRules : `STRICT HANDLE & SCHEMA RULES:
 1. NEVER use legacy/deleted handle formats like \`endpoints-in-\`, \`endpoints-out-\`, \`topic:in:\` (singular), or flat \`webPage.data.events\`. Always use:
    - Services: \`endpoint-in-<epId>\`, \`endpoint-out-<epId>\`, \`publishedEvents-out-<evId>\`, \`consumedEvents-in-<evId>\`
    - Kafka: \`topics:in:<topicId>\`, \`topics:out:<topicId>\`
@@ -133,7 +143,7 @@ STRICT HANDLE & SCHEMA RULES:
    - Non-primitive fields/state holding DB entities or API responses MUST use canonical \`TypesNode\` items (\`type-entity-*\`, \`type-endpoint-*\`, or \`upsert_types_node\`) with \`customTypeId\` rather than invented ad-hoc type names.
 8. **Page & Route Naming Rules (STRICT — Routes Are Meant to Navigate)**:
    - When adding a \`webPage\` (\`upsert_web_page\`, \`design_web_app_and_pages\`), NEVER include the word \`"Page"\`/\`"page"\` or \`"-page"\` in the page \`label\` or \`route\` (e.g. for \`/chat\`, use \`label: "/chat"\` or \`"Chat"\` and \`route: "/chat"\`, NEVER \`"Chat Page"\` or \`"/chat-page"\`) — UNLESS the user explicitly requested that literal name (e.g. \`"chat-page"\` or \`"/chat-page"\`).
-   - Same for backend \`service\` endpoint routes (\`upsert_service_endpoint\`): keep routes clean for navigation/API calls (e.g. \`"/chat"\`, \`"/users"\`) and NEVER append \`"-endpoint"\`, \`"-route"\`, or \`"-page"\` unless the user explicitly asked for that literal path.
+   - Same for backend \`service\` endpoint routes (\`upsert_service_endpoint\`): keep routes clean for navigation/API calls (e.g. \`"/chat"\`, \`"/users"\`) and NEVER append \`"-endpoint"\`, \`"-route"\`, or \`"-page"\` unless the user explicitly asked for that literal path.`}
 
 ${requirementsBlock}
 

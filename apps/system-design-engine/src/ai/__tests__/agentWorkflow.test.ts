@@ -74,17 +74,18 @@ import {
   extractRequestedPageRoutes,
   getEffectiveUserRequestText,
 } from "../agent/nodes/verify";
-import {
-  isCanvasErrorFixRequest,
-  isDirectCanvasComponentEditRequest,
-} from "../agent/nodes/intent";
+import { isCanvasErrorFixRequest } from "../agent/errorFixClarification";
+import { createIntentIdentifierNode } from "../agent/nodes/intent";
 import {
   invokeTextOnlyLLM,
   invokeWithToolsRecovery,
   sanitizeMessages,
   sliceCurrentTurnMessages,
 } from "../agent/utils";
-import { allTools } from "../tools";
+import {
+  allTools,
+  expandToolCallsWithActionGenerators,
+} from "../tools";
 import {
   afterTools,
   routeAfterIntent,
@@ -113,6 +114,7 @@ function makeTestState(
     implementationPlan: DEFAULT_PLAN,
     planDecision: "not_applicable",
     directCanvasEdit: false,
+    directEditDomains: [],
     activeBuilder: "",
     specialistQueue: [],
     activeSpecialistTask: null,
@@ -486,15 +488,19 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(hasLiveCanvasState(liveCanvas)).toBe(true);
   });
 
-  it("bypasses LLM calls for trivial greetings while compressing tool history", async () => {
+  it("classifies trivial greetings as CHAT via router LLM and compresses tool history", async () => {
     const routerModel = createStubChatModel();
     const chatModel = createStubChatModel();
     const verifierModel = createStubChatModel();
     const plannerModel = createStubChatModel();
     const builderModel = createStubChatModel();
 
-    const routerSpy = vi.spyOn(routerModel, "invoke");
-    const chatSpy = vi.spyOn(chatModel, "invoke");
+    const routerSpy = vi.spyOn(routerModel, "invoke").mockResolvedValue(
+      new AIMessageChunk({ content: JSON.stringify({ route: "CHAT" }) }),
+    );
+    const chatSpy = vi.spyOn(chatModel, "invoke").mockResolvedValue(
+      new AIMessageChunk({ content: "Hello! How can I help you with your system architecture today?" }),
+    );
 
     const tieredNodes = createAgentNodes({
       router: routerModel,
@@ -518,11 +524,11 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     const hiIntent = await tieredNodes.intentIdentifier(hiState, {});
     expect(hiIntent.intent).toBe("CHAT");
-    expect(routerSpy).not.toHaveBeenCalled();
+    expect(routerSpy).toHaveBeenCalledTimes(1);
 
     const hiChat = await tieredNodes.chatAgent({ ...hiState, ...hiIntent }, {});
     expect(String(hiChat.messages[0]?.content)).toContain("Hello!");
-    expect(chatSpy).not.toHaveBeenCalled();
+    expect(chatSpy).toHaveBeenCalledTimes(1);
 
     // sliceCurrentTurnMessages drops old ToolMessages and truncates superseded tool outputs while keeping latest batch
     const hugePayload = "x".repeat(600);
@@ -550,9 +556,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const routerSpy = vi.spyOn(routerModel, "invoke").mockResolvedValue(
       new AIMessageChunk({
         content: JSON.stringify({
-          intent: "EDIT_SYSTEM",
-          affectsRequirements: false,
-          planDecision: "not_applicable",
+          route: "DIRECT_CANVAS_EDIT",
+          targetDomains: ["service"],
         }),
       }),
     );
@@ -637,7 +642,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       {},
     );
     expect(followUpIntent.directCanvasEdit).toBe(true);
-    expect(routerSpy).not.toHaveBeenCalled();
+    expect(routerSpy).toHaveBeenCalledTimes(1);
     const canvasRes = await nodes.canvasAgent(
       { ...pendingState, ...followUpIntent, messages: serviceFollowUpMsgs },
       {},
@@ -876,7 +881,14 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
   it("routes WebPage action-to-endpoint requests directly to canvasAgent without confirmation and audits disconnected api_call actions", async () => {
     const routerModel = createStubChatModel();
-    const routerSpy = vi.spyOn(routerModel, "invoke");
+    const routerSpy = vi.spyOn(routerModel, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          route: "DIRECT_CANVAS_EDIT",
+          targetDomains: ["webPage", "service"],
+        }),
+      }),
+    );
     const builderModel = createStubChatModel();
     let capturedBuilderSystem = "";
     vi.spyOn(builderModel, "bindTools").mockImplementation(() => builderModel);
@@ -950,7 +962,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(connectUpdate.intent).toBe("EDIT_SYSTEM");
     expect(connectUpdate.planDecision).toBe("not_applicable");
     expect(routeAfterIntent({ ...connectState, ...connectUpdate })).toBe("canvasAgent");
-    expect(routerSpy).not.toHaveBeenCalled();
+    expect(routerSpy).toHaveBeenCalledTimes(1);
 
     // Builder prompt explicitly instructs single-edge page->service wiring without confirmation
     await nodes.canvasAgent(
@@ -961,7 +973,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       {},
     );
     expect(capturedBuilderSystem).toContain("DIRECT CANVAS EDIT MODE");
-    expect(capturedBuilderSystem).toContain("without asking for explicit confirmation");
+    expect(capturedBuilderSystem).toContain("Execute ONLY the user's requested canvas additions or edits immediately");
     expect(capturedBuilderSystem).toContain("events-<actId>");
 
     // Verifier prompt includes the single-edge topology rule for WebPage -> Service endpoint
@@ -1088,7 +1100,14 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
   it("asks public vs private first, then asks Access control when private, before adding a webpage", async () => {
     const routerModel = createStubChatModel();
-    const routerSpy = vi.spyOn(routerModel, "invoke");
+    const routerSpy = vi.spyOn(routerModel, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          route: "DIRECT_CANVAS_EDIT",
+          targetDomains: ["webPage"],
+        }),
+      }),
+    );
     const builderModel = createStubChatModel();
 
     let capturedPrompts: string[] = [];
@@ -1259,7 +1278,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     );
     expect(proposedApprovalGuard.planDecision).toBe("not_applicable");
     expect(proposedApprovalGuard.directCanvasEdit).toBe(true);
-    expect(routerSpy).not.toHaveBeenCalled();
+    expect(routerSpy).toHaveBeenCalled();
 
     // Direct-edit audit filter surfaces auth/zone warnings when editing webpages, hides them for unrelated backend edits
     const sampleWarnings = [
@@ -1281,7 +1300,19 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     let capturedPrompts: string[] = [];
     let toolBindingCount = 0;
 
-    vi.spyOn(routerModel, "invoke").mockRejectedValue(new Error("stub_offline"));
+    vi.spyOn(routerModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Classify the user's latest message into one route")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            route: "DIRECT_CANVAS_EDIT",
+            targetDomains: ["webPage"],
+          }),
+        });
+      }
+      throw new Error("stub_offline");
+    });
     vi.spyOn(builderModel, "bindTools").mockImplementation(() => {
       toolBindingCount += 1;
       return builderModel;
@@ -1387,7 +1418,19 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const capturedPrompts: string[] = [];
     let toolBindingCount = 0;
 
-    vi.spyOn(routerModel, "invoke").mockRejectedValue(new Error("stub_offline"));
+    vi.spyOn(routerModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Classify the user's latest message into one route")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            route: "DIRECT_CANVAS_EDIT",
+            targetDomains: ["webPage"],
+          }),
+        });
+      }
+      throw new Error("stub_offline");
+    });
     vi.spyOn(builderModel, "bindTools").mockImplementation(() => {
       toolBindingCount += 1;
       return builderModel;
@@ -1631,7 +1674,19 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const capturedPrompts: string[] = [];
     let toolBindingCount = 0;
 
-    vi.spyOn(routerModel, "invoke").mockRejectedValue(new Error("stub_offline"));
+    vi.spyOn(routerModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Classify the user's latest message into one route")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            route: "DIRECT_CANVAS_EDIT",
+            targetDomains: ["webPage"],
+          }),
+        });
+      }
+      throw new Error("stub_offline");
+    });
     vi.spyOn(builderModel, "bindTools").mockImplementation(() => {
       toolBindingCount += 1;
       return builderModel;
@@ -1684,7 +1739,19 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const capturedPrompts: string[] = [];
     let toolBindingCount = 0;
 
-    vi.spyOn(routerModel, "invoke").mockRejectedValue(new Error("stub_offline"));
+    vi.spyOn(routerModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Classify the user's latest message into one route")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            route: "DIRECT_CANVAS_EDIT",
+            targetDomains: ["webPage"],
+          }),
+        });
+      }
+      throw new Error("stub_offline");
+    });
     vi.spyOn(builderModel, "bindTools").mockImplementation(() => {
       toolBindingCount += 1;
       return builderModel;
@@ -1796,7 +1863,17 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const capturedPrompts: string[] = [];
     let toolBindingCount = 0;
 
-    vi.spyOn(routerModel, "invoke").mockImplementation(async () => {
+    vi.spyOn(routerModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Classify the user's latest message into one route")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            route: "DIRECT_CANVAS_EDIT",
+            targetDomains: ["service"],
+          }),
+        });
+      }
       throw new Error("UNEXPECTED_ROUTER_CALL");
     });
     vi.spyOn(builderModel, "bindTools").mockImplementation(() => {
@@ -1900,7 +1977,17 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const capturedPrompts: string[] = [];
     let toolBindingCount = 0;
 
-    vi.spyOn(routerModel, "invoke").mockImplementation(async () => {
+    vi.spyOn(routerModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Classify the user's latest message into one route")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            route: "DIRECT_CANVAS_EDIT",
+            targetDomains: ["service"],
+          }),
+        });
+      }
       throw new Error("UNEXPECTED_ROUTER_CALL");
     });
     vi.spyOn(builderModel, "bindTools").mockImplementation(() => {
@@ -1976,6 +2063,14 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       const msgs = extractMessagesArray(input);
       const system = String(msgs[0]?.content ?? "");
       const userContent = String(msgs[msgs.length - 1]?.content ?? "");
+      if (system.includes("Classify the user's latest message into one route")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            route: "DIRECT_CANVAS_EDIT",
+            targetDomains: ["service"],
+          }),
+        });
+      }
       step2MatcherPayloads.push({ system, user: userContent });
 
       if (userContent.includes("BillingHub")) {
@@ -2155,9 +2250,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(capturedBuilderPrompts[capturedBuilderPrompts.length - 1]).toContain("/settings");
   });
 
-  it("extracts edited LangGraph node IDs and recognizes direct LangGraph edit requests", () => {
-    expect(isDirectCanvasComponentEditRequest("edit the langgraph to add a summarizer")).toBe(true);
-    expect(isDirectCanvasComponentEditRequest("update langgraph studio with a router step")).toBe(true);
+  it("extracts edited LangGraph node IDs", () => {
 
     expect(formatToolCallLog("upsert_langgraph_studio_graph", { nodeId: "lg_1" })).toBe(
       "LangGraph Studio: lg_1",
@@ -2355,6 +2448,19 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     // 5. Targeted layout update on @layout routes directly to canvasAgent via referencedEntities
     const routerModel = createStubChatModel();
+    vi.spyOn(routerModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Classify the user's latest message into one route")) {
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            route: "DIRECT_CANVAS_EDIT",
+            targetDomains: ["webPage"],
+          }),
+        });
+      }
+      throw new Error("stub_offline");
+    });
     const nodes = createAgentNodes(routerModel);
     const layoutActionState = makeTestState({
       canvasStateContext: canvasWithPrivateLayout,
@@ -2544,11 +2650,16 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     const mockLlm = createStubChatModel();
     const invokeSpy = vi.spyOn(mockLlm, "invoke").mockResolvedValue(
-      new AIMessageChunk({ content: '{"intent":"CHAT"}' }),
+      new AIMessageChunk({
+        content: JSON.stringify({
+          route: "DIRECT_CANVAS_EDIT",
+          targetDomains: ["langgraph", "service"],
+        }),
+      }),
     );
     const { intentIdentifier } = createAgentNodes(mockLlm);
 
-    // "can you fix it?" routes directly to EDIT_SYSTEM
+    // "can you fix it?" routes directly to EDIT_SYSTEM via LLM classifier (no regex)
     const directModeRes = await intentIdentifier(
       makeTestState({
         canvasStateContext: errorCanvas,
@@ -2562,7 +2673,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     );
     expect(directModeRes.intent).toBe("EDIT_SYSTEM");
     expect(directModeRes.directCanvasEdit).toBe(true);
-    expect(invokeSpy).not.toHaveBeenCalled();
+    expect(directModeRes.directEditDomains).toEqual(["langgraph", "service"]);
+    expect(invokeSpy).toHaveBeenCalledTimes(1);
   });
 
   it("proposes options for ambiguous error fixes, routes confirmations back to EDIT_SYSTEM, and auto-executes unambiguous/explicit fixes", async () => {
@@ -3255,6 +3367,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       shouldContinue(
         makeTestState({
           directCanvasEdit: false,
+    directEditDomains: [],
           implementationPlan: { content: "## Plan", status: "approved" },
           verifyRetries: 1,
           verificationResult: verify1.verificationResult,
@@ -3485,6 +3598,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     await nodes.canvasAgent(
       makeTestState({
         directCanvasEdit: false,
+    directEditDomains: [],
         implementationPlan: { content: "Build auth + webapp + service + db", status: "approved" },
         messages: [new HumanMessage("approve")],
       }),
@@ -3498,6 +3612,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     await nodes.architectOrchestrator(
       makeTestState({
         directCanvasEdit: false,
+    directEditDomains: [],
         implementationPlan: { content: "Build auth + webapp + service + db", status: "approved" },
         messages: [new HumanMessage("approve")],
       }),
@@ -3510,5 +3625,114 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(archPrompt.indexOf('"authGateway"')).toBeLessThan(archPrompt.indexOf('"service"'));
     expect(archPrompt.indexOf('"webPage"')).toBeLessThan(archPrompt.indexOf('"service"'));
     expect(archPrompt.indexOf('"service"')).toBeLessThan(archPrompt.indexOf('"cache"'));
+  });
+
+  it("classifies intents via LLM without regexes, scopes canvasAgent to targetDomains with upsert_web_app, and guards patch_node_data against fake IDs", async () => {
+    const routerLlm = createStubChatModel();
+    vi.spyOn(routerLlm, "invoke")
+      .mockResolvedValueOnce(
+        new AIMessageChunk({
+          content: JSON.stringify({
+            route: "DIRECT_CANVAS_EDIT",
+            targetDomains: ["webPage"],
+          }),
+        }),
+      )
+      .mockResolvedValueOnce(
+        new AIMessageChunk({
+          content: JSON.stringify({ route: "CHAT" }),
+        }),
+      )
+      .mockResolvedValueOnce(
+        new AIMessageChunk({
+          content: JSON.stringify({ route: "APPROVE_PLAN" }),
+        }),
+      );
+
+    const { intentIdentifier } = createIntentIdentifierNode(routerLlm);
+
+    const webAppIntent = await intentIdentifier(
+      makeTestState({ messages: [new HumanMessage("add a webapp node")] }),
+      {},
+    );
+    expect(webAppIntent.intent).toBe("EDIT_SYSTEM");
+    expect(webAppIntent.directCanvasEdit).toBe(true);
+    expect(webAppIntent.directEditDomains).toEqual(["webPage"]);
+
+    const chatIntent = await intentIdentifier(
+      makeTestState({ messages: [new HumanMessage("hello")] }),
+      {},
+    );
+    expect(chatIntent.intent).toBe("CHAT");
+    expect(chatIntent.directCanvasEdit).toBe(false);
+
+    const approveIntent = await intentIdentifier(
+      makeTestState({
+        implementationPlan: { content: "Proposed plan", status: "proposed" },
+        messages: [new HumanMessage("looks good")],
+      }),
+      {},
+    );
+    expect(approveIntent.planDecision).toBe("approve");
+    expect(approveIntent.directCanvasEdit).toBe(false);
+
+    // Scoped canvasAgent binds only webPage specialist tools (including upsert_web_app) and skips unrelated rules
+    let boundToolNames: string[] = [];
+    let capturedPrompt = "";
+    const builderLlm = createStubChatModel();
+    vi.spyOn(builderLlm, "bindTools").mockImplementation((tools) => {
+      boundToolNames = Array.isArray(tools)
+        ? tools
+            .map((t) => ("name" in t && typeof t.name === "string" ? t.name : ""))
+            .filter(Boolean)
+        : [];
+      return builderLlm;
+    });
+    vi.spyOn(builderLlm, "invoke").mockImplementation(async (msgs) => {
+      const msgList = Array.isArray(msgs) ? msgs : [];
+      capturedPrompt = String((msgList[0] as { content?: unknown } | undefined)?.content ?? "");
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "tc_webapp",
+            name: "upsert_web_app",
+            args: { label: "Web App" },
+          },
+        ],
+      });
+    });
+    const nodes = createAgentNodes(builderLlm);
+    await nodes.canvasAgent(
+      makeTestState({
+        directCanvasEdit: true,
+        directEditDomains: ["webPage"],
+        messages: [new HumanMessage("add a webapp node")],
+      }),
+      {},
+    );
+    expect(boundToolNames).toContain("upsert_web_app");
+    expect(boundToolNames).not.toContain("upsert_kafka_and_events");
+    expect(boundToolNames).not.toContain("upsert_transformer");
+    expect(capturedPrompt).toContain("upsert_web_app");
+    expect(capturedPrompt).not.toContain("STRICT HANDLE & SCHEMA RULES:");
+    expect(capturedPrompt.length).toBeLessThan(4000);
+
+    // patchNodeDataGenerator never invokes semantic LLM on empty canvas to invent fake IDs
+    const genLlm = createStubChatModel();
+    const genSpy = vi.spyOn(genLlm, "invoke");
+    const expanded = await expandToolCallsWithActionGenerators({
+      toolCalls: [
+        {
+          id: "tc_patch",
+          name: "patch_node_data",
+          args: { label: "WebApp", intent: "add a webapp node" },
+        },
+      ],
+      state: makeTestState({ projectId: "", convexUrl: "" }),
+      generatorLlm: genLlm,
+    });
+    expect(genSpy).not.toHaveBeenCalled();
+    expect(expanded[0]?.args?.nodeId).toBe("");
   });
 });
