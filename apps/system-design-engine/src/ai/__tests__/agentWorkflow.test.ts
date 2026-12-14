@@ -35,6 +35,7 @@ import {
   createAgentNodes,
   filterAuditWarningsForDirectEdit,
 } from "../agent/nodes";
+import { NODE_BUILD_FLOW_DIRECTIVE } from "../agent/nodes/canvasBuilders";
 import {
   analyzeWebPageAdditionConversation,
   analyzeZoneLayoutAdditionConversation,
@@ -3442,5 +3443,72 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         }),
       ),
     ).toBe("__end__");
+  });
+
+  it("injects the 5-step node build flow into canvasAgent and architectOrchestrator", async () => {
+    const capturedCanvasPrompts: string[] = [];
+    const capturedArchitectPrompts: string[] = [];
+
+    const stubModel = {
+      bindTools: () => ({
+        invoke: async (msgs: BaseMessage[]) => {
+          capturedCanvasPrompts.push(String(msgs[0]?.content ?? ""));
+          return new AIMessage("Built canvas following 5-step node build flow.");
+        },
+      }),
+      invoke: async (msgs: BaseMessage[]) => {
+        const sys = String(msgs[0]?.content ?? "");
+        if (sys.includes("Canvas Architect")) {
+          capturedArchitectPrompts.push(sys);
+        }
+        return new AIMessage(
+          JSON.stringify({
+            action: "dispatch",
+            task: {
+              specialist: "database",
+              instruction: "Build SchemaView tables only (no db_ref yet).",
+            },
+            rationale: "Step 1: SchemaView first",
+          }),
+        );
+      },
+    } as unknown as SupportedChatModel;
+
+    const nodes = createAgentNodes({
+      router: stubModel,
+      chat: stubModel,
+      planner: stubModel,
+      builder: stubModel,
+      verifier: stubModel,
+    });
+
+    await nodes.canvasAgent(
+      makeTestState({
+        directCanvasEdit: false,
+        implementationPlan: { content: "Build auth + webapp + service + db", status: "approved" },
+        messages: [new HumanMessage("approve")],
+      }),
+      {},
+    );
+
+    expect(capturedCanvasPrompts[0]).toContain("NODE BUILD FLOW");
+    expect(capturedCanvasPrompts[0]).toContain(NODE_BUILD_FLOW_DIRECTIVE);
+    expect(capturedCanvasPrompts[0]).toContain("NEVER start GraphView with `db_ref`");
+
+    await nodes.architectOrchestrator(
+      makeTestState({
+        directCanvasEdit: false,
+        implementationPlan: { content: "Build auth + webapp + service + db", status: "approved" },
+        messages: [new HumanMessage("approve")],
+      }),
+      {},
+    );
+
+    const archPrompt = capturedArchitectPrompts[0] ?? "";
+    expect(archPrompt).toContain("MANDATORY NODE BUILD FLOW");
+    expect(archPrompt).toContain("NEVER start GraphView with `db_ref` nodes");
+    expect(archPrompt.indexOf('"authGateway"')).toBeLessThan(archPrompt.indexOf('"service"'));
+    expect(archPrompt.indexOf('"webPage"')).toBeLessThan(archPrompt.indexOf('"service"'));
+    expect(archPrompt.indexOf('"service"')).toBeLessThan(archPrompt.indexOf('"cache"'));
   });
 });

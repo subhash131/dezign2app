@@ -206,4 +206,54 @@ describe("AI per-message change tracking & revert UI", () => {
     expect(screen.getByText(/- prev: "invokeConversationApi"/)).toBeTruthy();
     expect(screen.getByText(/\+ now: "send message"/)).toBeTruthy();
   });
+
+  it("shows a Continue button on the latest assistant error message and hides it after continuing", () => {
+    const onContinue = vi.fn();
+    const errorMessages: Message[] = [
+      { role: "user", content: "Design an API" },
+      {
+        role: "assistant",
+        content:
+          "Sorry, I encountered an error while designing the architecture: Upstream timeout",
+        isError: true,
+      },
+    ];
+
+    const { rerender } = render(
+      <AiPanelChatView
+        messages={errorMessages}
+        input=""
+        setInput={vi.fn()}
+        isLoading={false}
+        streamingStatus=""
+        onSubmit={vi.fn()}
+        onContinue={onContinue}
+        onStop={vi.fn()}
+      />,
+    );
+
+    const continueBtn = screen.getByRole("button", { name: /^Continue$/i });
+    fireEvent.click(continueBtn);
+    expect(onContinue).toHaveBeenCalledTimes(1);
+
+    // Once another turn follows the error, the Continue button is no longer shown
+    rerender(
+      <AiPanelChatView
+        messages={[
+          ...errorMessages,
+          { role: "user", content: "Continue" },
+          { role: "assistant", content: "Resumed and finished." },
+        ]}
+        input=""
+        setInput={vi.fn()}
+        isLoading={false}
+        streamingStatus=""
+        onSubmit={vi.fn()}
+        onContinue={onContinue}
+        onStop={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: /^Continue$/i })).toBeNull();
+  });
 });

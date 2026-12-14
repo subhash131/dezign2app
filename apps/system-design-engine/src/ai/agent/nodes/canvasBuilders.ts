@@ -42,8 +42,15 @@ import {
 } from "../errorFixClarification";
 import { buildDirectConnectionResolution } from "./directConnectionContext";
 
+export const NODE_BUILD_FLOW_DIRECTIVE = `NODE BUILD FLOW (follow this relative order for the layers included in the plan/request; skip any step not needed or omitted by the plan):
+1. **SchemaView (DB Schemas FIRST, if DB/Redis schemas are in plan)**: Build database schemas first via \`upsert_database_and_entity\` (tables, columns, primary/foreign keys, indexes) and \`upsert_redis_instance_and_schema\` (if Redis caching is needed), plus \`upsert_types_node\` for shared DTOs if needed. Do NOT create GraphView \`db_ref\` nodes yet in Step 1.
+2. **GraphView Start — \`webApp\` & \`auth\` (NEVER start GraphView with \`db_ref\`)**: Start GraphView by creating/updating the \`webApp\` node (\`WebAppNode\`) and \`auth\` node (\`AuthNode\` via \`configure_auth\` / \`upsert_auth_node\`, plus \`payments\` / \`email\` if auth requires billing/email), and connect \`auth\` -> \`webApp\` (\`auth-out\` -> \`auth-in\`) when both are part of the plan.
+3. **WebApp Zones & WebPages (if frontend pages/zones are in plan)**: Once \`webApp\` is connected with \`auth\` (when auth is used), configure the \`webApp\` security zones (\`public\`, \`private\`, and any nested protected sub-zones like \`roles\`, \`org\`, \`billing\`) and create/connect the \`webPage\` nodes (plus zone layouts, \`sections[]\`, \`actions[]\`, \`stateObjects[]\`, and shared \`state_store\` if needed) into their target zones via \`design_web_app_and_pages\` / \`upsert_web_page\` + \`connect_web_page_to_zone\`.
+4. **Service Nodes & WebSockets (if backend services/realtime are in plan)**: Next, create/update backend \`service\` nodes (\`upsert_service\`) with their REST endpoints (\`upsert_service_endpoint\`), and \`websocket\` nodes (\`upsert_websocket\` with \`attachMode: "attach"\` + \`hostServiceNodeId\`, \`upsert_service_websocket_listener\`) if realtime/WebSocket is needed.
+5. **Configure Steps & Implement \`db_ref\` / Other Refs During Step 4 (if steps use them)**: While configuring the endpoint \`pipelineSteps[]\` (and WebSocket listener \`pipelineSteps[]\`) in Step 4, implement and wire only the GraphView data/integration ref nodes required by those steps — \`db_ref\` (\`upsert_db_ref\` with \`wireToService\` for \`db_operation\` steps), \`redis_cache_ref\` / \`vector_db_ref\` (for \`redis_operation\` / vector steps), \`storage\` / \`storage_operation_ref\` (for \`storage_operation\` steps), \`kafka\` (for \`kafka_publish\` / consumers), \`transformer\` (for \`transform\` steps), \`langgraph\` (for \`langgraph_invoke\` steps), and \`external\` (for \`external_call\` steps) — and verify all end-to-end edges.`;
+
 const DIRECT_CANVAS_EDIT_FOCUS =
-  "Focus strictly on executing the user's targeted canvas edit request immediately using the modern canvas tools (`connect_web_page_to_zone`, `add_web_page_action`, `rename_web_page_action`, `remove_web_page_action`, `upsert_web_page`, `upsert_web_page_section`, `upsert_service`, `upsert_service_endpoint`, `upsert_endpoint_pipeline_steps`, `upsert_langgraph_invoke_step`, `upsert_websocket`, `upsert_service_websocket_listener`, `upsert_transformer`, `update_transformer_function`, `configure_transformer_packages`, `search_npm_packages`, `run_transformer_tests`, `upsert_database_and_entity`, `upsert_db_ref`, `upsert_redis_instance_and_schema`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). For WebSocket tasks: use `upsert_websocket` (with `attachMode: 'attach'` + `hostServiceNodeId`, valid emitter `action` enum `'emit'|'send'|'emitWithAck'|'join'|'leave'|...` — never `action: 'io'`, `path` inside `serverConfig` — never `clientConfig.path`, and `rooms[]`/`roomId` for room events; NEVER wire `service-out` -> `ws-node-in` because `ServiceNode` has no `service-out` handle). To rename or update an existing WebSocket emitter or listener (`emitters[]`, `listeners[]`, `clientEmitters[]`, `clientListeners[]`), ALWAYS call `upsert_websocket` passing the node's `nodeId` + `label` and the item's existing `id` (or `previousName`) + new `name` so its handle, `pipelineSteps[]`, and edges are preserved (NEVER use `patch_node_data` on a `websocket` node). When connecting an **existing** WebPage action (`events-<actId>`) to an **existing** WebSocket client emitter (`ws-client-emit-in-<emitterId>`), call `connect_websocket_edge` (or `connect_graph_nodes`) (`sourceNodeId: <webPageId>`, `sourceHandle: 'events-<actId>'`, `targetNodeId: <wsNodeId>`, `targetHandle: 'ws-client-emit-in-<emitterId>'`) — this validates the edge, creates the connection, auto-adds the `websocket_emit` action step, and sets `websocketEnabled: true` on `webPage` (NEVER use `patch_node_data` on `webPage` or `websocket` just to wire an edge). When creating a new WebPage action for a WebSocket client emit, use `add_web_page_action` / `upsert_web_page_section` (`actionSteps` with `type: 'websocket_emit'`, auto-enabling `websocketEnabled: true` and wiring `events-<actId>` -> `ws-client-emit-in-<emitterId>`), and configure WebPage subscriptions via `upsert_web_page` (`websocketEnabled: true`, `websocketListeners[]`). When creating or updating a `TransformerNode`: note that `Current Canvas State` shows both the node's raw `data` JSON and its `compiledCode` (the full TypeScript file auto-generated from `packageImports`, `inputSchema`, `returnSchema`, `isAsync`, `functionName`, and `code`). To implement or update the function logic of an **existing** `TransformerNode`, ALWAYS use the dedicated `update_transformer_function` tool (NEVER use `patch_node_data` on `transformer` nodes; pass `nodeId` or `functionName` and `functionBody` with ONLY the inner function body — it preserves existing schemas/packages and returns the updated `compiledCode`). To add, update, or remove npm packages or top-level ES/TS imports (`packageImports`, e.g. importing `v4` from `uuid`) on an **existing** `TransformerNode`, ALWAYS call `configure_transformer_packages` (with `packages: [{ packageName, namedImports / defaultImport / namespaceImport }]`, plus optional `code`) — this is what generates the top-level `import` statements in `compiledCode`. When creating a **new** `TransformerNode` via `upsert_transformer`, configure `customDependencies` + `packageImports` for npm imports, `inputSchema` + `returnSchema` for typed I/O, `logicMode: 'code'`, and `code` containing **ONLY the inner function body** (statements + `return { ... };` matching `returnSchema`) — NEVER put `import`, `require(...)`, `export interface`, `export function`, `function fn(input)`, or `input.<field>` inside `code`/`functionBody`, NEVER emit placeholder `result: 'transformed'` code when real logic or an npm package was requested, reference `inputSchema` fields directly as destructured parameters (e.g. `id`, NOT `input.id`), call `packageImports` symbols directly (e.g. `v4()`), and ALWAYS `return` a plain object matching `returnSchema`; then run `run_transformer_tests` if `testCases` exist or were requested. When the user asks to connect, move, or assign a WebPage to a WebApp zone/section (e.g. \"connect the dashboard page to the webapp private section\"), ALWAYS call `connect_web_page_to_zone` (`webPageNodeId`, `zone`, optional `webAppNodeId`) — NEVER call `connect_graph_nodes`. ALWAYS inspect `Current Canvas State` first and REUSE existing nodes, `endpointId`s, and `sectionId`s instead of creating duplicates: if a matching Service endpoint (e.g. `POST /conversations`) already exists, do NOT call `upsert_service` or `upsert_service_endpoint` to create a duplicate — wire to the existing endpoint instead (or use `upsert_endpoint_pipeline_steps` / `upsert_langgraph_invoke_step` / `upsert_service_endpoint` with that exact `endpointId` when fixing/updating `pipelineSteps[]`, LangGraph streaming/history, or contract fields on that existing endpoint). When fixing `DETECTED PIPELINE / STEP ERRORS` (e.g. missing `thread_id`, missing `requestBodyFields`/`pathParams`/`queryParams`/`headers`, or unmapped `db_operation` / `langgraph_invoke` mappings): preserve all existing contract fields (`body=[...]`, `params=[...]`, `query=[...]`, `headers=[...]`) alongside any newly added fields, and preserve all existing `pipeline=[...]` steps when calling `upsert_service_endpoint` or `upsert_endpoint_pipeline_steps` (and prefer `upsert_langgraph_invoke_step` for `langgraph_invoke` streaming/messages/history updates). Remember the WebPage data model: a `webPage` holds **component sections** (`sections[]`, e.g. `\"Main Content\"` `[secId: \"...\"]`), and ALL UI state (`stateObjects[]`), actions (`actions[]`), and UI components (`componentBindings[]`) live **inside a section**. When the user asks to add a simple/demo button, control, or action on an existing WebPage (or has already @-referenced the target `webPage` in `USER-REFERENCED TARGET ENTITIES` and gives a short name like `\"demo action\"` / `\"simple action to test\"` without asking to create a separate page), DO NOT ask a multi-question form for confirmation or missing optional fields — immediately call the flat `add_web_page_action` tool (`webPageNodeId`, `sectionId`, `actionName`, `event: \"click\"`, `buttonLabel`, plus matched `method`/`route`/`serviceNodeId`/`endpointId` or `notifyMessage` if no backend endpoint is specified). It preserves the existing section, adds both the action and bound button, and auto-wires `webPage` (`events-<actionId>`) -> `service` (`endpoint-in-<endpointId>`). When the user asks to rename an existing action in a WebPage section, ALWAYS call `rename_web_page_action` (`webPageNodeId`, `sectionId`, `actionId` or `actionName`, `newActionName`) — NEVER remove and recreate the action via `remove_web_page_action` + `add_web_page_action`, because that destroys existing `actionSteps`, bindings, and connected edges. When the user asks to delete or remove an action from a WebPage section, ALWAYS call `remove_web_page_action` (`webPageNodeId`, `sectionId`, `actionId` or `actionName`) — NEVER call `remove_graph_element` on the `webPage` node or any other parent node when removing a sub-item (action, button, section, endpoint, step, or column). Use `upsert_web_page_section` when creating a new section or complex multi-state/multi-step sections (`stateObjects[]`, `sidebar`, `chat`). Never use `patch_node_data` to overwrite `webPage` `sections` when adding actions. When adding a new endpoint via `upsert_service_endpoint` while an `AuthNode` (`auth`) already exists on the canvas, set `requireAuth: true` (and `auth_verify` step as needed) unless the user explicitly requested a public/unauthenticated endpoint. Keep endpoint routes clean for navigation/calls (never append `-endpoint`, `-route`, or `-page` unless the user explicitly asked for that literal path). When adding a new `webPage`, NEVER default it to `private` ignoring auth protection: respect the user's chosen visibility (`public` vs `private`) and access control (`private`, `role-gated`, `org-gated`, `payment-gated`), and ensure `AuthNode`, `auth -> webApp`, and protected zones are configured before adding protected pages (leave unrelated existing nodes untouched). Also on WebPage nodes, `label` and `route` are unified as the route itself (e.g. `label: \"/chat\"`, `route: \"/chat\"`, or for dynamic routes `label: \"/c/[id]\"`, `route: \"/c/[id]\"`, with `pathParams`/`queryParams` configured for dynamic segments or query strings). NEVER include `'Page'`/`'page'` or `'-page'` in a `webPage` `label` or `route` (NEVER `\"Chat Page\"` or `\"/chat-page\"`) unless the user explicitly asked for a literal `-page` name like `\"chat-page\"`.";
+  "Focus strictly on executing the user's targeted canvas edit request immediately using the modern canvas tools (`connect_web_page_to_zone`, `add_web_page_action`, `rename_web_page_action`, `remove_web_page_action`, `upsert_web_page`, `upsert_web_page_section`, `upsert_service`, `upsert_service_endpoint`, `upsert_endpoint_pipeline_steps`, `upsert_langgraph_invoke_step`, `upsert_websocket`, `upsert_service_websocket_listener`, `upsert_transformer`, `update_transformer_function`, `configure_transformer_packages`, `search_npm_packages`, `run_transformer_tests`, `upsert_database_and_entity`, `upsert_db_ref`, `upsert_redis_instance_and_schema`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). When building or extending multiple layers of a system, follow the 5-step Node Build Flow (skipping any step omitted by the plan/request): (1) SchemaView DB schemas first -> (2) GraphView starts with `webApp` + `auth` (`auth -> webApp`), NEVER `db_ref` first -> (3) `webApp` zones + `webPage` connections -> (4) `service` nodes & `websocket` (if needed) -> (5) configure endpoint/listener `pipelineSteps[]` and implement `db_ref` and other ref nodes during Step 4. For WebSocket tasks: use `upsert_websocket` (with `attachMode: 'attach'` + `hostServiceNodeId`, valid emitter `action` enum `'emit'|'send'|'emitWithAck'|'join'|'leave'|...` — never `action: 'io'`, `path` inside `serverConfig` — never `clientConfig.path`, and `rooms[]`/`roomId` for room events; NEVER wire `service-out` -> `ws-node-in` because `ServiceNode` has no `service-out` handle). To rename or update an existing WebSocket emitter or listener (`emitters[]`, `listeners[]`, `clientEmitters[]`, `clientListeners[]`), ALWAYS call `upsert_websocket` passing the node's `nodeId` + `label` and the item's existing `id` (or `previousName`) + new `name` so its handle, `pipelineSteps[]`, and edges are preserved (NEVER use `patch_node_data` on a `websocket` node). When connecting an **existing** WebPage action (`events-<actId>`) to an **existing** WebSocket client emitter (`ws-client-emit-in-<emitterId>`), call `connect_websocket_edge` (or `connect_graph_nodes`) (`sourceNodeId: <webPageId>`, `sourceHandle: 'events-<actId>'`, `targetNodeId: <wsNodeId>`, `targetHandle: 'ws-client-emit-in-<emitterId>'`) — this validates the edge, creates the connection, auto-adds the `websocket_emit` action step, and sets `websocketEnabled: true` on `webPage` (NEVER use `patch_node_data` on `webPage` or `websocket` just to wire an edge). When creating a new WebPage action for a WebSocket client emit, use `add_web_page_action` / `upsert_web_page_section` (`actionSteps` with `type: 'websocket_emit'`, auto-enabling `websocketEnabled: true` and wiring `events-<actId>` -> `ws-client-emit-in-<emitterId>`), and configure WebPage subscriptions via `upsert_web_page` (`websocketEnabled: true`, `websocketListeners[]`). When creating or updating a `TransformerNode`: note that `Current Canvas State` shows both the node's raw `data` JSON and its `compiledCode` (the full TypeScript file auto-generated from `packageImports`, `inputSchema`, `returnSchema`, `isAsync`, `functionName`, and `code`). To implement or update the function logic of an **existing** `TransformerNode`, ALWAYS use the dedicated `update_transformer_function` tool (NEVER use `patch_node_data` on `transformer` nodes; pass `nodeId` or `functionName` and `functionBody` with ONLY the inner function body — it preserves existing schemas/packages and returns the updated `compiledCode`). To add, update, or remove npm packages or top-level ES/TS imports (`packageImports`, e.g. importing `v4` from `uuid`) on an **existing** `TransformerNode`, ALWAYS call `configure_transformer_packages` (with `packages: [{ packageName, namedImports / defaultImport / namespaceImport }]`, plus optional `code`) — this is what generates the top-level `import` statements in `compiledCode`. When creating a **new** `TransformerNode` via `upsert_transformer`, configure `customDependencies` + `packageImports` for npm imports, `inputSchema` + `returnSchema` for typed I/O, `logicMode: 'code'`, and `code` containing **ONLY the inner function body** (statements + `return { ... };` matching `returnSchema`) — NEVER put `import`, `require(...)`, `export interface`, `export function`, `function fn(input)`, or `input.<field>` inside `code`/`functionBody`, NEVER emit placeholder `result: 'transformed'` code when real logic or an npm package was requested, reference `inputSchema` fields directly as destructured parameters (e.g. `id`, NOT `input.id`), call `packageImports` symbols directly (e.g. `v4()`), and ALWAYS `return` a plain object matching `returnSchema`; then run `run_transformer_tests` if `testCases` exist or were requested. When the user asks to connect, move, or assign a WebPage to a WebApp zone/section (e.g. \"connect the dashboard page to the webapp private section\"), ALWAYS call `connect_web_page_to_zone` (`webPageNodeId`, `zone`, optional `webAppNodeId`) — NEVER call `connect_graph_nodes`. ALWAYS inspect `Current Canvas State` first and REUSE existing nodes, `endpointId`s, and `sectionId`s instead of creating duplicates: if a matching Service endpoint (e.g. `POST /conversations`) already exists, do NOT call `upsert_service` or `upsert_service_endpoint` to create a duplicate — wire to the existing endpoint instead (or use `upsert_endpoint_pipeline_steps` / `upsert_langgraph_invoke_step` / `upsert_service_endpoint` with that exact `endpointId` when fixing/updating `pipelineSteps[]`, LangGraph streaming/history, or contract fields on that existing endpoint). When fixing `DETECTED PIPELINE / STEP ERRORS` (e.g. missing `thread_id`, missing `requestBodyFields`/`pathParams`/`queryParams`/`headers`, or unmapped `db_operation` / `langgraph_invoke` mappings): preserve all existing contract fields (`body=[...]`, `params=[...]`, `query=[...]`, `headers=[...]`) alongside any newly added fields, and preserve all existing `pipeline=[...]` steps when calling `upsert_service_endpoint` or `upsert_endpoint_pipeline_steps` (and prefer `upsert_langgraph_invoke_step` for `langgraph_invoke` streaming/messages/history updates). Remember the WebPage data model: a `webPage` holds **component sections** (`sections[]`, e.g. `\"Main Content\"` `[secId: \"...\"]`), and ALL UI state (`stateObjects[]`), actions (`actions[]`), and UI components (`componentBindings[]`) live **inside a section**. When the user asks to add a simple/demo button, control, or action on an existing WebPage (or has already @-referenced the target `webPage` in `USER-REFERENCED TARGET ENTITIES` and gives a short name like `\"demo action\"` / `\"simple action to test\"` without asking to create a separate page), DO NOT ask a multi-question form for confirmation or missing optional fields — immediately call the flat `add_web_page_action` tool (`webPageNodeId`, `sectionId`, `actionName`, `event: \"click\"`, `buttonLabel`, plus matched `method`/`route`/`serviceNodeId`/`endpointId` or `notifyMessage` if no backend endpoint is specified). It preserves the existing section, adds both the action and bound button, and auto-wires `webPage` (`events-<actionId>`) -> `service` (`endpoint-in-<endpointId>`). When the user asks to rename an existing action in a WebPage section, ALWAYS call `rename_web_page_action` (`webPageNodeId`, `sectionId`, `actionId` or `actionName`, `newActionName`) — NEVER remove and recreate the action via `remove_web_page_action` + `add_web_page_action`, because that destroys existing `actionSteps`, bindings, and connected edges. When the user asks to delete or remove an action from a WebPage section, ALWAYS call `remove_web_page_action` (`webPageNodeId`, `sectionId`, `actionId` or `actionName`) — NEVER call `remove_graph_element` on the `webPage` node or any other parent node when removing a sub-item (action, button, section, endpoint, step, or column). Use `upsert_web_page_section` when creating a new section or complex multi-state/multi-step sections (`stateObjects[]`, `sidebar`, `chat`). Never use `patch_node_data` to overwrite `webPage` `sections` when adding actions. When adding a new endpoint via `upsert_service_endpoint` while an `AuthNode` (`auth`) already exists on the canvas, set `requireAuth: true` (and `auth_verify` step as needed) unless the user explicitly requested a public/unauthenticated endpoint. Keep endpoint routes clean for navigation/calls (never append `-endpoint`, `-route`, or `-page` unless the user explicitly asked for that literal path). When adding a new `webPage`, NEVER default it to `private` ignoring auth protection: respect the user's chosen visibility (`public` vs `private`) and access control (`private`, `role-gated`, `org-gated`, `payment-gated`), and ensure `AuthNode`, `auth -> webApp`, and protected zones are configured before adding protected pages (leave unrelated existing nodes untouched). Also on WebPage nodes, `label` and `route` are unified as the route itself (e.g. `label: \"/chat\"`, `route: \"/chat\"`, or for dynamic routes `label: \"/c/[id]\"`, `route: \"/c/[id]\"`, with `pathParams`/`queryParams` configured for dynamic segments or query strings). NEVER include `'Page'`/`'page'` or `'-page'` in a `webPage` `label` or `route` (NEVER `\"Chat Page\"` or `\"/chat-page\"`) unless the user explicitly asked for a literal `-page` name like `\"chat-page\"`.";
 
 export function createCanvasBuilderNodes(
   llm: SupportedChatModel,
@@ -78,10 +85,10 @@ export function createCanvasBuilderNodes(
         const convex = getConvexClient(state);
         const snapshot = hasTargetedRefs
           ? await fetchTargetedCanvasElements(
-              convex,
-              state.projectId,
-              groupContextReferencesToQueryInput(state.referencedEntities),
-            )
+            convex,
+            state.projectId,
+            groupContextReferencesToQueryInput(state.referencedEntities),
+          )
           : await fetchCanvasElements(convex, state.projectId);
 
         const fetchedState = formatSnapshotCanvasState(snapshot);
@@ -128,10 +135,10 @@ export function createCanvasBuilderNodes(
     const repairFeedbackMessages =
       isVerificationRepair && feedbackItems.length > 0
         ? [
-            new HumanMessage(
-              `Verification failed on the previous attempt. Fix ONLY the following issues on the live canvas now using tool calls (update existing nodes/edges in place; do not create duplicates):\n- ${feedbackItems.join("\n- ")}`,
-            ),
-          ]
+          new HumanMessage(
+            `Verification failed on the previous attempt. Fix ONLY the following issues on the live canvas now using tool calls (update existing nodes/edges in place; do not create duplicates):\n- ${feedbackItems.join("\n- ")}`,
+          ),
+        ]
         : [];
     const response = await invokeWithToolsRecovery(
       llm,
@@ -161,10 +168,10 @@ export function createCanvasBuilderNodes(
         const convex = getConvexClient(state);
         const snapshot = hasTargetedRefs
           ? await fetchTargetedCanvasElements(
-              convex,
-              state.projectId,
-              groupContextReferencesToQueryInput(state.referencedEntities),
-            )
+            convex,
+            state.projectId,
+            groupContextReferencesToQueryInput(state.referencedEntities),
+          )
           : await fetchCanvasElements(convex, state.projectId);
         fullSnapshot = snapshot;
         const fetchedState = formatSnapshotCanvasState(snapshot);
@@ -215,57 +222,18 @@ export function createCanvasBuilderNodes(
           semanticMatcherLlm,
           state.referencedEntities,
         );
-      if (
-        webPageAnalysis.status === "needs_webapp_selection" ||
-        webPageAnalysis.status === "existing_page_conflict" ||
-        webPageAnalysis.status === "needs_visibility" ||
-        webPageAnalysis.status === "needs_access_control" ||
-        webPageAnalysis.status === "needs_page_details"
-      ) {
-        const clarificationPrompt = new SystemMessage(
-          buildWebPageClarificationPrompt({
-            analysis: webPageAnalysis,
-            canvasStateContext: liveCanvasContext,
-          }),
-        );
-        const response = await invokeTextOnlyLLM(
-          llm,
-          [clarificationPrompt, ...sliceCurrentTurnMessages(state.messages, 6)],
-          config,
-        );
-        return {
-          messages: [response],
-          activeBuilder: "canvasAgent",
-        };
-      }
-
-      if (webPageAnalysis.status === "ready") {
-        const updateTargetNote =
-          webPageAnalysis.mode === "update_existing" && webPageAnalysis.existingPage
-            ? `\n- UPDATE EXISTING PAGE IN PLACE: reuse existing \`nodeId: "${webPageAnalysis.existingPage.id}"\` (\`route: "${webPageAnalysis.existingPage.route}"\`) instead of creating a duplicate node or route.`
-            : "";
-        const targetWebAppNote = webPageAnalysis.targetWebApp
-          ? `\n- TARGET WEBAPP: Attach this \`webPage\` to existing \`webAppNodeId: "${webPageAnalysis.targetWebApp.id}"\` ("${webPageAnalysis.targetWebApp.label}").`
-          : webPageAnalysis.noWebAppExists
-            ? `\n- NO WEBAPP EXISTS YET: Create a Next.js \`webApp\` node via \`upsert_web_app\` (or let \`upsert_web_page\` auto-create a default one) before/when adding this \`webPage\`.`
-            : "";
-        const accessInstruction =
-          webPageAnalysis.visibility === "public"
-            ? `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):${updateTargetNote}${targetWebAppNote}\n- The user confirmed this webpage is **public** (\`accessType: "public"\`, \`requireAuth: false\`, \`zoneId: "public"\`).\n- Ensure a \`webApp\` exists (create one with \`upsert_web_app\` if missing), create/update and wire the \`webPage\` into the \`public\` zone (\`public-in\`), and call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). On \`webPage\` nodes \`label\` and \`route\` are unified as the route itself (e.g. use \`label: "/chat"\`, \`route: "/chat"\`, or \`label: "/c/[id]"\`, \`route: "/c/[id]"\`), and NEVER include "Page"/"page" or "-page" unless the user explicitly asked for a literal \`-page\` route like \`"chat-page"\`. Keep your reply concise and scoped ONLY to this webpage.`
-            : `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):${updateTargetNote}${targetWebAppNote}\n- The user confirmed this webpage is **private** with access control: "${webPageAnalysis.accessControlSummary}" (target \`accessType: "${webPageAnalysis.suggestedAccessType}"\`).\n- MANDATORY AUTH PROTECTION CHECKLIST (never ignore auth protection):\n  1. Inspect Current Canvas State: if no \`auth\` node (\`AuthNode\`) exists on the canvas yet, FIRST call \`configure_auth\` (or \`upsert_auth_node\`) to configure BetterAuth v1.6 protection (plus \`rbac\` roles if \`role-gated\`, or \`organization.enabled: true\` if \`org-gated\`), and ensure \`/login\` + \`/register\` public pages exist on \`webApp\`.\n  2. If \`AuthNode\` already exists and lacks required \`rbac.roles\` (for \`role-gated\`) or \`organization.enabled\` (for \`org-gated\`), update it via \`configure_auth\` / \`upsert_auth_node\`.\n  3. If \`payment-gated\`, ensure a \`payments\` node (\`upsert_payments_node\`) with the required plans exists and is linked to \`AuthNode\`.\n  4. Ensure \`webApp\` has a matching protected zone (\`private\`, \`roles\`, \`org\`, or \`billing\` with \`accessType: "protected"\`) via \`upsert_web_app\` / \`manage_web_app_zone\`, and ensure \`auth -> webApp\` (\`auth-out -> auth-in\`) is connected.\n  5. Call \`upsert_web_page\` with \`webAppNodeId\`, the protected \`zoneId\`, \`accessType: "${webPageAnalysis.suggestedAccessType}"\`, \`requireAuth: true\`, and \`allowedRoles\` / \`allowedOrgRoles\` / \`requiredPlans\` as applicable (do NOT include "Page"/"page" or "-page" in \`label\` or \`route\` unless the user explicitly asked for e.g. \`"chat-page"\`), AND call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). Keep your reply concise and scoped ONLY to this webpage.`;
-        focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}${accessInstruction}`;
-      } else {
-        const layoutAnalysis = analyzeZoneLayoutAdditionConversation(
-          state.messages,
-          liveCanvasContext,
-        );
         if (
-          layoutAnalysis.status === "needs_webapp_selection" ||
-          layoutAnalysis.status === "needs_layout_details" ||
-          layoutAnalysis.status === "existing_layout_conflict"
+          webPageAnalysis.status === "needs_webapp_selection" ||
+          webPageAnalysis.status === "existing_page_conflict" ||
+          webPageAnalysis.status === "needs_visibility" ||
+          webPageAnalysis.status === "needs_access_control" ||
+          webPageAnalysis.status === "needs_page_details"
         ) {
           const clarificationPrompt = new SystemMessage(
-            buildZoneLayoutClarificationPrompt({ analysis: layoutAnalysis }),
+            buildWebPageClarificationPrompt({
+              analysis: webPageAnalysis,
+              canvasStateContext: liveCanvasContext,
+            }),
           );
           const response = await invokeTextOnlyLLM(
             llm,
@@ -278,79 +246,118 @@ export function createCanvasBuilderNodes(
           };
         }
 
-        if (layoutAnalysis.status === "ready_layout") {
-          const appNote = layoutAnalysis.targetWebApp
-            ? `\n- TARGET WEBAPP: Attach this layout to \`webAppNodeId: "${layoutAnalysis.targetWebApp.id}"\` ("${layoutAnalysis.targetWebApp.label}").`
-            : layoutAnalysis.noWebAppExists
-              ? `\n- NO WEBAPP EXISTS YET: Create a Next.js \`webApp\` via \`upsert_web_app\` (or let \`upsert_web_page\` auto-create one) before/when adding this layout.`
+        if (webPageAnalysis.status === "ready") {
+          const updateTargetNote =
+            webPageAnalysis.mode === "update_existing" && webPageAnalysis.existingPage
+              ? `\n- UPDATE EXISTING PAGE IN PLACE: reuse existing \`nodeId: "${webPageAnalysis.existingPage.id}"\` (\`route: "${webPageAnalysis.existingPage.route}"\`) instead of creating a duplicate node or route.`
               : "";
-          const updateNote =
-            layoutAnalysis.mode === "update_existing" && layoutAnalysis.existingLayout
-              ? `\n- UPDATE EXISTING LAYOUT IN PLACE: Reuse \`nodeId: "${layoutAnalysis.existingLayout.id}"\`.`
+          const targetWebAppNote = webPageAnalysis.targetWebApp
+            ? `\n- TARGET WEBAPP: Attach this \`webPage\` to existing \`webAppNodeId: "${webPageAnalysis.targetWebApp.id}"\` ("${webPageAnalysis.targetWebApp.label}").`
+            : webPageAnalysis.noWebAppExists
+              ? `\n- NO WEBAPP EXISTS YET: Create a Next.js \`webApp\` node via \`upsert_web_app\` (or let \`upsert_web_page\` auto-create a default one) before/when adding this \`webPage\`.`
               : "";
-          const navVariantNote = layoutAnalysis.layoutNavVariant
-            ? `, \`layoutNavVariant: "${layoutAnalysis.layoutNavVariant}"\``
-            : "";
-          focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED ZONE / SECTION LAYOUT (${layoutAnalysis.pageHint}):${updateNote}${appNote}\n- Target zone: \`zoneId: "${layoutAnalysis.targetZoneId}"\` (${layoutAnalysis.isProtectedZone ? "protected" : "public"}).\n- Call \`upsert_web_page\` with \`isLayout: true\`, \`label: "layout"\`, \`zoneId: "${layoutAnalysis.targetZoneId}"\`, \`accessType: "${layoutAnalysis.isProtectedZone ? "private" : "public"}"\`${navVariantNote}.\n- If the user requested layout navigation customizations, \`SidebarActionButton\` items (\`itemType: "action"\`, \`actionName\`, \`actionId\`), \`stateObjects[]\`, or persistent **actions/events** (\`onMount\`, \`click\`, \`submit\`, \`sse\`, \`websocket\` + \`actionSteps[]\`), call \`upsert_web_page_section\` on the layout \`nodeId\` (and wire any matching Service endpoints automatically).`;
+          const accessInstruction =
+            webPageAnalysis.visibility === "public"
+              ? `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):${updateTargetNote}${targetWebAppNote}\n- The user confirmed this webpage is **public** (\`accessType: "public"\`, \`requireAuth: false\`, \`zoneId: "public"\`).\n- Ensure a \`webApp\` exists (create one with \`upsert_web_app\` if missing), create/update and wire the \`webPage\` into the \`public\` zone (\`public-in\`), and call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). On \`webPage\` nodes \`label\` and \`route\` are unified as the route itself (e.g. use \`label: "/chat"\`, \`route: "/chat"\`, or \`label: "/c/[id]"\`, \`route: "/c/[id]"\`), and NEVER include "Page"/"page" or "-page" unless the user explicitly asked for a literal \`-page\` route like \`"chat-page"\`. Keep your reply concise and scoped ONLY to this webpage.`
+              : `\n\nCONFIRMED WEBPAGE ACCESS (${webPageAnalysis.pageHint}):${updateTargetNote}${targetWebAppNote}\n- The user confirmed this webpage is **private** with access control: "${webPageAnalysis.accessControlSummary}" (target \`accessType: "${webPageAnalysis.suggestedAccessType}"\`).\n- MANDATORY AUTH PROTECTION CHECKLIST (never ignore auth protection):\n  1. Inspect Current Canvas State: if no \`auth\` node (\`AuthNode\`) exists on the canvas yet, FIRST call \`configure_auth\` (or \`upsert_auth_node\`) to configure BetterAuth v1.6 protection (plus \`rbac\` roles if \`role-gated\`, or \`organization.enabled: true\` if \`org-gated\`), and ensure \`/login\` + \`/register\` public pages exist on \`webApp\`.\n  2. If \`AuthNode\` already exists and lacks required \`rbac.roles\` (for \`role-gated\`) or \`organization.enabled\` (for \`org-gated\`), update it via \`configure_auth\` / \`upsert_auth_node\`.\n  3. If \`payment-gated\`, ensure a \`payments\` node (\`upsert_payments_node\`) with the required plans exists and is linked to \`AuthNode\`.\n  4. Ensure \`webApp\` has a matching protected zone (\`private\`, \`roles\`, \`org\`, or \`billing\` with \`accessType: "protected"\`) via \`upsert_web_app\` / \`manage_web_app_zone\`, and ensure \`auth -> webApp\` (\`auth-out -> auth-in\`) is connected.\n  5. Call \`upsert_web_page\` with \`webAppNodeId\`, the protected \`zoneId\`, \`accessType: "${webPageAnalysis.suggestedAccessType}"\`, \`requireAuth: true\`, and \`allowedRoles\` / \`allowedOrgRoles\` / \`requiredPlans\` as applicable (do NOT include "Page"/"page" or "-page" in \`label\` or \`route\` unless the user explicitly asked for e.g. \`"chat-page"\`), AND call \`upsert_web_page_section\` for the page's requested requirements, \`stateObjects[]\`, \`componentBindings[]\`, and \`actions[]\` (\`actionSteps[]\`). Keep your reply concise and scoped ONLY to this webpage.`;
+          focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}${accessInstruction}`;
         } else {
-        const componentConflict = await analyzeDirectComponentConflictWithAI(
-          state.messages,
-          liveCanvasContext,
-          semanticMatcherLlm,
-          state.referencedEntities,
-        );
-        if (
-          componentConflict.status === "existing_component_conflict" ||
-          componentConflict.status === "needs_service_details" ||
-          componentConflict.status === "needs_transformer_details" ||
-          componentConflict.status === "needs_endpoint_details" ||
-          componentConflict.status === "needs_component_details"
-        ) {
-          const clarificationPrompt = new SystemMessage(
-            buildComponentConflictClarificationPrompt(
-              componentConflict,
-              liveCanvasContext,
-            ),
+          const layoutAnalysis = analyzeZoneLayoutAdditionConversation(
+            state.messages,
+            liveCanvasContext,
           );
-          const response = await invokeTextOnlyLLM(
-            llm,
-            [clarificationPrompt, ...sliceCurrentTurnMessages(state.messages, 6)],
-            config,
-          );
-          return {
-            messages: [response],
-            activeBuilder: "canvasAgent",
-          };
-        }
-        if (componentConflict.status === "update_existing") {
-          const parentNote = componentConflict.parentServiceId
-            ? ` on parent service \`nodeId: "${componentConflict.parentServiceId}"\``
-            : "";
-          focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nUPDATE EXISTING COMPONENT IN PLACE:\n- The user chose to update the existing ${componentConflict.kind} (\`id: "${componentConflict.existingId}"\`, "${componentConflict.existingLabel}"${parentNote}) in place rather than creating a duplicate. Reuse that exact \`nodeId\` / \`endpointId\` / table name and leave unrelated nodes untouched.`;
-        } else if (componentConflict.status === "ready") {
-          if (componentConflict.kind === "service") {
-            const labelNote = componentConflict.targetLabel
-              ? ` (${componentConflict.targetLabel})`
+          if (
+            layoutAnalysis.status === "needs_webapp_selection" ||
+            layoutAnalysis.status === "needs_layout_details" ||
+            layoutAnalysis.status === "existing_layout_conflict"
+          ) {
+            const clarificationPrompt = new SystemMessage(
+              buildZoneLayoutClarificationPrompt({ analysis: layoutAnalysis }),
+            );
+            const response = await invokeTextOnlyLLM(
+              llm,
+              [clarificationPrompt, ...sliceCurrentTurnMessages(state.messages, 6)],
+              config,
+            );
+            return {
+              messages: [response],
+              activeBuilder: "canvasAgent",
+            };
+          }
+
+          if (layoutAnalysis.status === "ready_layout") {
+            const appNote = layoutAnalysis.targetWebApp
+              ? `\n- TARGET WEBAPP: Attach this layout to \`webAppNodeId: "${layoutAnalysis.targetWebApp.id}"\` ("${layoutAnalysis.targetWebApp.label}").`
+              : layoutAnalysis.noWebAppExists
+                ? `\n- NO WEBAPP EXISTS YET: Create a Next.js \`webApp\` via \`upsert_web_app\` (or let \`upsert_web_page\` auto-create one) before/when adding this layout.`
+                : "";
+            const updateNote =
+              layoutAnalysis.mode === "update_existing" && layoutAnalysis.existingLayout
+                ? `\n- UPDATE EXISTING LAYOUT IN PLACE: Reuse \`nodeId: "${layoutAnalysis.existingLayout.id}"\`.`
+                : "";
+            const navVariantNote = layoutAnalysis.layoutNavVariant
+              ? `, \`layoutNavVariant: "${layoutAnalysis.layoutNavVariant}"\``
               : "";
-            focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED SERVICE REQUIREMENTS${labelNote}:\n- User requirements & config:\n${componentConflict.combinedDetails}\n- Call \`upsert_service\` applying the confirmed runtime (\`techStack\`), \`port\`, \`cors\`, \`enableWebSocket\`, \`enableSse\`, \`interServiceProtocol\`, and any additional config via \`patch_node_data\` (e.g. allowed origins / rate limits / env vars).\n- For EVERY endpoint requested by the user, call \`upsert_service_endpoint\` on that \`serviceNodeId\` with full \`requestBodyFields\`/\`responseBodyFields\`, \`requireAuth\` (protected vs public), \`requiredRoles\` if specified, concise \`businessLogic\`, and ordered \`pipelineSteps[]\`. Keep your reply concise and scoped ONLY to this service.`;
-          } else if (componentConflict.kind === "transformer") {
-            const labelNote = componentConflict.targetLabel
-              ? ` (${componentConflict.targetLabel})`
-              : "";
-            focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED TRANSFORMER REQUIREMENTS${labelNote}:\n- User requirements & config:\n${componentConflict.combinedDetails}\n- If an external npm package was requested and its exact package name/version is uncertain, call \`search_npm_packages\` first.\n- Call \`upsert_transformer\` configuring the node's declarative fields (the UI/compiler algorithm auto-generates top-level \`import\` statements, \`Input\`/\`Output\` TypeScript interfaces, and the outer \`export [async] function <functionName>({ ... })\` wrapper from these, as previewed in \`compiledCode\` in \`Current Canvas State\`):\n  - \`functionName\`, \`label\`, \`scope\` (default \`"global"\` unless local was requested)\n  - \`customDependencies\` + \`packageImports\` for any external npm packages & imported symbols (e.g. \`packageImports: [{ packageName: "uuid", namedImports: ["v4"] }]\`)\n  - \`inputSchema\` (confirmed input variables, or \`[]\` if none) and \`returnSchema\` (confirmed output variables)\n  - \`logicMode: "code"\` with \`code\` containing **ONLY the inner function body** (or \`logicMode: "natural_language"\` + \`prompt\` if only a natural-language prompt was given):\n    - **NEVER** write \`import ...\`, \`require(...)\`, \`export interface ...\`, \`export function ...\`, or \`const input = {}\` inside \`code\` — call imported symbols directly by their \`packageImports\` identifier (e.g. \`v4()\`) and reference \`inputSchema\` fields directly as destructured parameters (e.g. \`id\`, NOT \`input.id\`).\n    - **IMPORTANT: \`code\` MUST ALWAYS \`return\` a plain object** matching \`returnSchema\` (e.g. \`return { id: newUuid };\` — NEVER return a primitive, \`null\`, \`undefined\`, or an array, even when \`returnSchema\` has only 1 field or is empty).\n  - \`testCases\` (1–2 representative test cases with \`label\`, \`inputs\`, and \`expectedOutput\` or \`expectedPattern\` regex to assert the requirement).\n- If the user chose to reuse/import another existing transformer on the canvas, ALSO call \`connect_graph_nodes\` wiring that existing transformer's \`transformer-out\` handle to the new transformer's \`transformer-in\` handle (\`sourceHandle: "transformer-out"\`, \`targetHandle: "transformer-in"\`).\n- After \`upsert_transformer\` (and any wiring), call \`run_transformer_tests\` with the created \`nodeId\` to execute and verify the generated logic (and fix \`code\` if any test fails). Keep your reply concise and scoped ONLY to this transformer.`;
+            focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED ZONE / SECTION LAYOUT (${layoutAnalysis.pageHint}):${updateNote}${appNote}\n- Target zone: \`zoneId: "${layoutAnalysis.targetZoneId}"\` (${layoutAnalysis.isProtectedZone ? "protected" : "public"}).\n- Call \`upsert_web_page\` with \`isLayout: true\`, \`label: "layout"\`, \`zoneId: "${layoutAnalysis.targetZoneId}"\`, \`accessType: "${layoutAnalysis.isProtectedZone ? "private" : "public"}"\`${navVariantNote}.\n- If the user requested layout navigation customizations, \`SidebarActionButton\` items (\`itemType: "action"\`, \`actionName\`, \`actionId\`), \`stateObjects[]\`, or persistent **actions/events** (\`onMount\`, \`click\`, \`submit\`, \`sse\`, \`websocket\` + \`actionSteps[]\`), call \`upsert_web_page_section\` on the layout \`nodeId\` (and wire any matching Service endpoints automatically).`;
           } else {
-            const epName =
-              [componentConflict.method, componentConflict.route].filter(Boolean).join(" ") ||
-              "requested endpoint";
-            const authDirective =
-              componentConflict.endpointVisibility === "public"
-                ? "- Route access confirmed **public** (`requireAuth: false`). Do NOT require auth verification on this route."
-                : `- Route access confirmed **protected**: "${componentConflict.accessControlSummary}" (\`requireAuth: true\`, include \`auth_verify\` at the start of \`pipelineSteps[]\`, and set \`requiredRoles\` if roles were specified). If no \`auth\` node (\`AuthNode\`) exists on the canvas yet, ensure \`configure_auth\` / \`upsert_auth_node\` configures auth protection first.`;
-            focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED ENDPOINT REQUIREMENTS (\`${epName}\`):\n- User requirements & detailed action:\n${componentConflict.combinedDetails}\n${authDirective}\n- Call \`upsert_service_endpoint\` on the appropriate \`serviceNodeId\` with complete \`pathParams\`/\`queryParams\`/\`requestBodyFields\`, \`responseBodyFields\`, concise \`businessLogic\`, and ordered declarative \`pipelineSteps[]\` implementing the detailed action. Keep your reply concise and scoped ONLY to this endpoint.`;
+            const componentConflict = await analyzeDirectComponentConflictWithAI(
+              state.messages,
+              liveCanvasContext,
+              semanticMatcherLlm,
+              state.referencedEntities,
+            );
+            if (
+              componentConflict.status === "existing_component_conflict" ||
+              componentConflict.status === "needs_service_details" ||
+              componentConflict.status === "needs_transformer_details" ||
+              componentConflict.status === "needs_endpoint_details" ||
+              componentConflict.status === "needs_component_details"
+            ) {
+              const clarificationPrompt = new SystemMessage(
+                buildComponentConflictClarificationPrompt(
+                  componentConflict,
+                  liveCanvasContext,
+                ),
+              );
+              const response = await invokeTextOnlyLLM(
+                llm,
+                [clarificationPrompt, ...sliceCurrentTurnMessages(state.messages, 6)],
+                config,
+              );
+              return {
+                messages: [response],
+                activeBuilder: "canvasAgent",
+              };
+            }
+            if (componentConflict.status === "update_existing") {
+              const parentNote = componentConflict.parentServiceId
+                ? ` on parent service \`nodeId: "${componentConflict.parentServiceId}"\``
+                : "";
+              focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nUPDATE EXISTING COMPONENT IN PLACE:\n- The user chose to update the existing ${componentConflict.kind} (\`id: "${componentConflict.existingId}"\`, "${componentConflict.existingLabel}"${parentNote}) in place rather than creating a duplicate. Reuse that exact \`nodeId\` / \`endpointId\` / table name and leave unrelated nodes untouched.`;
+            } else if (componentConflict.status === "ready") {
+              if (componentConflict.kind === "service") {
+                const labelNote = componentConflict.targetLabel
+                  ? ` (${componentConflict.targetLabel})`
+                  : "";
+                focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED SERVICE REQUIREMENTS${labelNote}:\n- User requirements & config:\n${componentConflict.combinedDetails}\n- Call \`upsert_service\` applying the confirmed runtime (\`techStack\`), \`port\`, \`cors\`, \`enableWebSocket\`, \`enableSse\`, \`interServiceProtocol\`, and any additional config via \`patch_node_data\` (e.g. allowed origins / rate limits / env vars).\n- For EVERY endpoint requested by the user, call \`upsert_service_endpoint\` on that \`serviceNodeId\` with full \`requestBodyFields\`/\`responseBodyFields\`, \`requireAuth\` (protected vs public), \`requiredRoles\` if specified, concise \`businessLogic\`, and ordered \`pipelineSteps[]\`. Keep your reply concise and scoped ONLY to this service.`;
+              } else if (componentConflict.kind === "transformer") {
+                const labelNote = componentConflict.targetLabel
+                  ? ` (${componentConflict.targetLabel})`
+                  : "";
+                focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED TRANSFORMER REQUIREMENTS${labelNote}:\n- User requirements & config:\n${componentConflict.combinedDetails}\n- If an external npm package was requested and its exact package name/version is uncertain, call \`search_npm_packages\` first.\n- Call \`upsert_transformer\` configuring the node's declarative fields (the UI/compiler algorithm auto-generates top-level \`import\` statements, \`Input\`/\`Output\` TypeScript interfaces, and the outer \`export [async] function <functionName>({ ... })\` wrapper from these, as previewed in \`compiledCode\` in \`Current Canvas State\`):\n  - \`functionName\`, \`label\`, \`scope\` (default \`"global"\` unless local was requested)\n  - \`customDependencies\` + \`packageImports\` for any external npm packages & imported symbols (e.g. \`packageImports: [{ packageName: "uuid", namedImports: ["v4"] }]\`)\n  - \`inputSchema\` (confirmed input variables, or \`[]\` if none) and \`returnSchema\` (confirmed output variables)\n  - \`logicMode: "code"\` with \`code\` containing **ONLY the inner function body** (or \`logicMode: "natural_language"\` + \`prompt\` if only a natural-language prompt was given):\n    - **NEVER** write \`import ...\`, \`require(...)\`, \`export interface ...\`, \`export function ...\`, or \`const input = {}\` inside \`code\` — call imported symbols directly by their \`packageImports\` identifier (e.g. \`v4()\`) and reference \`inputSchema\` fields directly as destructured parameters (e.g. \`id\`, NOT \`input.id\`).\n    - **IMPORTANT: \`code\` MUST ALWAYS \`return\` a plain object** matching \`returnSchema\` (e.g. \`return { id: newUuid };\` — NEVER return a primitive, \`null\`, \`undefined\`, or an array, even when \`returnSchema\` has only 1 field or is empty).\n  - \`testCases\` (1–2 representative test cases with \`label\`, \`inputs\`, and \`expectedOutput\` or \`expectedPattern\` regex to assert the requirement).\n- If the user chose to reuse/import another existing transformer on the canvas, ALSO call \`connect_graph_nodes\` wiring that existing transformer's \`transformer-out\` handle to the new transformer's \`transformer-in\` handle (\`sourceHandle: "transformer-out"\`, \`targetHandle: "transformer-in"\`).\n- After \`upsert_transformer\` (and any wiring), call \`run_transformer_tests\` with the created \`nodeId\` to execute and verify the generated logic (and fix \`code\` if any test fails). Keep your reply concise and scoped ONLY to this transformer.`;
+              } else {
+                const epName =
+                  [componentConflict.method, componentConflict.route].filter(Boolean).join(" ") ||
+                  "requested endpoint";
+                const authDirective =
+                  componentConflict.endpointVisibility === "public"
+                    ? "- Route access confirmed **public** (`requireAuth: false`). Do NOT require auth verification on this route."
+                    : `- Route access confirmed **protected**: "${componentConflict.accessControlSummary}" (\`requireAuth: true\`, include \`auth_verify\` at the start of \`pipelineSteps[]\`, and set \`requiredRoles\` if roles were specified). If no \`auth\` node (\`AuthNode\`) exists on the canvas yet, ensure \`configure_auth\` / \`upsert_auth_node\` configures auth protection first.`;
+                focusDirective = `${DIRECT_CANVAS_EDIT_FOCUS}\n\nCONFIRMED ENDPOINT REQUIREMENTS (\`${epName}\`):\n- User requirements & detailed action:\n${componentConflict.combinedDetails}\n${authDirective}\n- Call \`upsert_service_endpoint\` on the appropriate \`serviceNodeId\` with complete \`pathParams\`/\`queryParams\`/\`requestBodyFields\`, \`responseBodyFields\`, concise \`businessLogic\`, and ordered declarative \`pipelineSteps[]\` implementing the detailed action. Keep your reply concise and scoped ONLY to this endpoint.`;
+              }
+            }
           }
         }
-        }
-      }
       }
     }
 
@@ -374,12 +381,12 @@ export function createCanvasBuilderNodes(
 
     let directConnectionResolution =
       !isDirectZoneWireRequest &&
-      fullSnapshot
+        fullSnapshot
         ? buildDirectConnectionResolution({
-            userText: latestUserText,
-            referencedEntities: state.referencedEntities,
-            snapshot: fullSnapshot,
-          })
+          userText: latestUserText,
+          referencedEntities: state.referencedEntities,
+          snapshot: fullSnapshot,
+        })
         : undefined;
 
     if (
@@ -421,23 +428,23 @@ export function createCanvasBuilderNodes(
 
     const wsSubItemDirective = isDirectWebSocketSubItemEdit
       ? `\n\nTARGETED WEBSOCKET ITEM UPDATE (do NOT call \`patch_node_data\` or \`inspect_canvas_graph\`):\n${wsSubItemRefs
-          .map((ref) => {
-            const sectionKey = /client\s*emitters/i.test(ref.path)
-              ? "clientEmitters"
-              : /client\s*(?:consumers|listeners)/i.test(ref.path)
-                ? "clientListeners"
-                : /server\s*emitters/i.test(ref.path)
-                  ? "emitters"
-                  : "listeners";
-            return `- Call \`upsert_websocket\` with \`nodeId: "${ref.parentNodeId}"\`, \`label: "${ref.parentNodeName}"\`, and \`${sectionKey}: [{ id: "${ref.id}", previousName: "${ref.name}", name: "<new name from user>" }]\` (preserving existing IDs, \`pipelineSteps[]\`, and edges).`;
-          })
-          .join("\n")}`
+        .map((ref) => {
+          const sectionKey = /client\s*emitters/i.test(ref.path)
+            ? "clientEmitters"
+            : /client\s*(?:consumers|listeners)/i.test(ref.path)
+              ? "clientListeners"
+              : /server\s*emitters/i.test(ref.path)
+                ? "emitters"
+                : "listeners";
+          return `- Call \`upsert_websocket\` with \`nodeId: "${ref.parentNodeId}"\`, \`label: "${ref.parentNodeName}"\`, and \`${sectionKey}: [{ id: "${ref.id}", previousName: "${ref.name}", name: "<new name from user>" }]\` (preserving existing IDs, \`pipelineSteps[]\`, and edges).`;
+        })
+        .join("\n")}`
       : "";
 
     const hasApprovedMiniDesign = plan.status === "approved";
     const req = state.requirements;
     const miniDesignPrefix = hasApprovedMiniDesign
-      ? `MINI-DESIGN EXECUTION MODE: Implement the approved Mini-Design below completely and accurately on the live canvas, then verify all connections and rules.\n\nAPPROVED MINI-DESIGN:\n${plan.content}\n\nCONFIRMED REQUIREMENTS:\n- Functional: ${req?.functional?.join("; ") || "none"}\n- Non-Functional: ${req?.nonFunctional?.join("; ") || "none"}\n- Assumptions: ${req?.assumptions?.join("; ") || "none"}\n\n`
+      ? `MINI-DESIGN EXECUTION MODE: Implement the approved Mini-Design below completely and accurately on the live canvas, then verify all connections and rules.\n\n${NODE_BUILD_FLOW_DIRECTIVE}\n\nAPPROVED DESIGN:\n${plan.content}\n\nCONFIRMED REQUIREMENTS:\n- Functional: ${req?.functional?.join("; ") || "none"}\n- Non-Functional: ${req?.nonFunctional?.join("; ") || "none"}\n- Assumptions: ${req?.assumptions?.join("; ") || "none"}\n\n`
       : "";
     const directModePrefix =
       !hasApprovedMiniDesign
@@ -448,10 +455,10 @@ export function createCanvasBuilderNodes(
       : "";
     const effectiveFocusDirective =
       miniDesignPrefix ||
-      directModePrefix ||
-      focusDirective ||
-      connectionResolutionSuffix ||
-      wsSubItemDirective
+        directModePrefix ||
+        focusDirective ||
+        connectionResolutionSuffix ||
+        wsSubItemDirective
         ? `${miniDesignPrefix}${directModePrefix}${focusDirective ?? DIRECT_CANVAS_EDIT_FOCUS}${connectionResolutionSuffix}${wsSubItemDirective}`
         : undefined;
 

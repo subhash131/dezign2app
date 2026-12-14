@@ -60,6 +60,7 @@ export interface Message {
   references?: CanvasContextReference[];
   reasoning?: string;
   isStreaming?: boolean;
+  isError?: boolean;
   timestamp?: Date;
 }
 

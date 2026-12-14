@@ -184,9 +184,9 @@ function trimPriorContextByBoundary(
     primaryBlocks.length > 1
       ? primaryBlocks
       : trimmed
-          .split("\n")
-          .map((b) => b.trim())
-          .filter(Boolean);
+        .split("\n")
+        .map((b) => b.trim())
+        .filter(Boolean);
 
   const activeSep = primaryBlocks.length > 1 ? separator : "\n";
 
@@ -531,8 +531,8 @@ Existing Draft Requirements:
       : "";
 
     const designPrompt = new SystemMessage(
-      `You are proposing a concise **Mini-Design** for a single incremental request (Normal Mode) before any canvas tools execute.
-${isRevision ? `The user requested revisions to the previous Mini-Design:\n${priorPlan.content}\n\nUpdate the Mini-Design to address their feedback.` : ""}
+      `You are proposing a concise **Design** for a single incremental request (Normal Mode) before any canvas tools execute.
+${isRevision ? `The user requested revisions to the previous Design:\n${priorPlan.content}\n\nUpdate the Design to address their feedback.` : ""}
 
 Confirmed Request Requirements:
 - Functional: ${req.functional.join("; ") || "none"}
@@ -540,12 +540,45 @@ Confirmed Request Requirements:
 - Assumptions: ${req.assumptions.join("; ") || "none"}
 ${priorBlock}${refsBlock}${liveCanvasBlock}
 
-Write a crisp, concrete Mini-Design covering:
-1. **Mental Model & Flow**: Exact runtime flow (e.g., UI trigger -> API endpoint / WebSocket \`connection -> client emit -> server listen -> server emit -> client listen\`, room IDs if room-scoped, auth).
-2. **Planned Canvas Changes**: Exact existing nodes to reuse (by ID/label) or new nodes/actions/endpoints/steps/edges to create or update (exact handles like \`events-<actId> -> ws-client-emit-in-<emId>\`, \`ws-client-listen-out-<id> -> ws-client-listen-in-<clId>\`, \`ws-listen-out-<lsId> -> ws-listen-in-wsl-<wsId>-<lsId>\`; remember \`ServiceNode\` has NO \`service-out\` handle).
-3. **Verification Criteria**: Concrete checks to verify after implementation.
+Write a clean, well-formatted Markdown Design using indexed subsections, blank lines between sections, and scannable bullets.
+NEVER use the phrase "Mini-Design". NEVER repeat a category prefix on every bullet (put the category in the indexed subsection heading instead, and write plain bullets underneath).
 
-Keep it concise (under 25 lines). End with:
+Structure it exactly as:
+
+### Design: <Short Title>
+
+#### 1. Design and Flow
+
+##### 1.1 Auth & Access
+- Auth provider, public vs. protected routes, and redirect rules.
+
+##### 1.2 API & Data Flow
+- UI triggers -> session-authenticated REST endpoints -> validation & DB read/write.
+
+##### 1.3 Realtime Flow *(omit if not applicable)*
+- WebSocket connection, room scoping (e.g., \`conversation:<id>\`, \`user:<id>\`), and emit/broadcast flow.
+
+##### 1.4 Flow Diagram
+- Include a valid Mermaid \`sequenceDiagram\` inside a fenced \`\`\`mermaid code block showing the end-to-end interaction across components (e.g., \`Webpage\`, \`Auth\`, \`Service\`, \`WebSocket\`, \`Database\`). Use clean participant aliases (e.g., \`participant W as Webpage\`), and ensure every message line strictly follows \`ActorA->>ActorB: label\` or \`ActorA-->>ActorB: label\` (always include target actor and \`:\`, no special characters in actor IDs).
+
+#### 2. Planned Canvas Changes
+
+##### 2.1 Reuse & Updates
+- Exact existing node IDs/labels/test cases to reuse or modify.
+
+##### 2.2 Web Pages
+- Cleanly grouped routes (e.g., Public vs. Private) and shared layouts/nav.
+
+##### 2.3 Data & Services
+- Database tables and backend services/endpoints.
+
+##### 2.4 WebSocket & Wiring *(omit if not applicable)*
+- WebSocket node, client/server events, and high-level wiring in plain terms (do NOT dump raw internal handle templates like \`events-<actId>\` or \`ws-listen-in-wsl-...\`).
+
+#### 3. Verification Criteria
+- Concrete, testable checks covering auth/guards, core features, and realtime/edge cases.
+
+Keep each bullet concise (1–2 lines) and readable. End with a blank line followed by:
 "Reply **approve** to implement this design, or tell me what to adjust."`,
     );
 

@@ -165,8 +165,9 @@ export const SPECIALIST_CONFIGS: Record<
 You own ONLY \`${BACKEND_NODE_DATABASE}\`, \`${BACKEND_NODE_ENTITY}\`, and \`${BACKEND_NODE_DB_REF}\` nodes.
 RULES:
 1. Reuse existing \`entity\` / \`database\` nodes; define complete typed columns (\`isPrimaryKey\`, \`isNullable\`, \`unique\`, \`relations\`).
-2. Attach DB usage to a Service via \`upsert_db_ref\` (with \`wireToService\`).
-3. Never modify protected system tables (\`user\`, \`session\`, LangGraph checkpointers).`,
+2. **SchemaView FIRST (Step 1)**: When building DB schemas before \`service\` nodes exist, ONLY create/update SchemaView \`database\` and \`entity\` nodes via \`upsert_database_and_entity\` — do NOT create GraphView \`db_ref\` nodes yet.
+3. **GraphView \`db_ref\` (Step 5)**: Only create/attach \`db_ref\` nodes via \`upsert_db_ref\` (with \`wireToService\`) AFTER the target \`service\` node and its endpoints exist and their \`pipelineSteps[]\` need DB operations.
+4. Never modify protected system tables (\`user\`, \`session\`, LangGraph checkpointers).`,
   },
   cache: {
     nodeName: "cacheAgent",
@@ -183,7 +184,8 @@ RULES:
 You own ONLY \`${BACKEND_NODE_REDIS_INSTANCE}\`, \`${BACKEND_NODE_REDIS_SCHEMA}\`, \`${BACKEND_NODE_REDIS_CACHE}\`, \`${BACKEND_NODE_VECTOR_DB_REF}\`, and \`${BACKEND_NODE_SEARCH_INDEX}\` nodes.
 RULES:
 1. Reuse existing Redis/Vector/Search node IDs; configure TTL, key patterns, and index dimensions cleanly.
-2. Bind vector or search index config with \`upsert_vector_db_ref\` or \`patch_node_data\`.`,
+2. Create SchemaView \`redis_instance\` / \`redis_schema\` first when needed; only create GraphView \`redis_cache\` / \`vector_db_ref\` / \`search_index\` refs AFTER the target \`service\` node exists (during Step 5 pipeline configuration).
+3. Bind vector or search index config with \`upsert_vector_db_ref\` or \`patch_node_data\`.`,
   },
   storage: {
     nodeName: "storageAgent",
@@ -387,16 +389,16 @@ export const SPECIALIST_NODE_NAMES = new Set<string>(
 
 const DEPENDENCY_ORDER: SpecialistAgentKind[] = [
   "database",
+  "authGateway",
+  "webPage",
+  "clientState",
+  "service",
+  "websocket",
   "cache",
   "storage",
-  "authGateway",
   "messaging",
-  "websocket",
   "transformer",
   "langgraph",
-  "service",
-  "clientState",
-  "webPage",
   "edgeWiring",
 ];
 
@@ -604,6 +606,13 @@ After each specialist finishes, control returns to YOU with the freshly updated 
 
 Available Specialists (pick AT MOST ONE per step):
 ${getSpecialistCatalogBlock()}
+
+MANDATORY NODE BUILD FLOW (follow this relative 5-step order for layers included in the approved design/requirements — skip any step not needed or omitted by the plan, and NEVER start GraphView with \`db_ref\` nodes):
+1. **SchemaView (DB Schemas FIRST, if DB/Redis schemas are in plan)**: Dispatch \`"database"\` FIRST to build SchemaView \`database\` + \`entity\` tables/columns/FKs/indexes ONLY (instruct it NOT to create GraphView \`db_ref\` nodes yet). If Redis SchemaView structures are needed, dispatch \`"cache"\` for \`redis_instance\`/\`redis_schema\` only.
+2. **GraphView Start — \`webApp\` & \`auth\` (if in plan)**: Start GraphView with \`"authGateway"\` (\`auth\` node, plus \`payments\`/\`email\` if needed) and \`"webPage"\` (\`webApp\` node + connecting \`auth -> webApp\`).
+3. **WebApp Zones & WebPages (if frontend pages/zones are in plan)**: Once \`webApp\` is connected with \`auth\` (when auth is used), configure \`webApp\` zones (\`public\`, \`private\`, etc.) and create/connect \`webPage\` nodes (and \`"clientState"\` for shared \`types\`/\`state_store\` if needed) into those zones.
+4. **Service Nodes & WebSockets (if backend services/realtime are in plan)**: Dispatch \`"service"\` (and \`"websocket"\` if realtime/WebSocket is needed) to build backend services, REST endpoints, and WebSocket nodes/listeners.
+5. **Configure Steps & Implement \`db_ref\` / Other Refs (if steps use them)**: During/after Step 4, configure endpoint/listener \`pipelineSteps[]\` (\`"service"\`) and dispatch \`"database"\` (\`upsert_db_ref\` wired to Service), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` for the ref/integration nodes used by those steps, then \`"edgeWiring"\` if any connections remain before \`"verify"\`.
 
 ${isCriticRetry ? `CRITIC FEEDBACK FROM VERIFICATION (fix remaining gaps now):\n- ${feedbackItems.join("\n- ")}` : `APPROVED DESIGN TO IMPLEMENT:\n${plan.content || "(targeted canvas edit from latest user turn)"}`}
 

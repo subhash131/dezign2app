@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { GRAPH_TOOL_NAMES, serializeBackendCanvasForAI } from "../serializeCanvasForAI";
 import {
+  AI_ERROR_MESSAGE_PREFIX,
   failChatSessionStream,
+  isAssistantErrorMessage,
   startChatSessionStream,
   stopChatSessionStream,
 } from "../chatSessionState";
@@ -307,5 +309,39 @@ describe("aiMessageUtils", () => {
       ],
     });
     expect(hasNodeAddingTools(removeActionSegments)).toBe(false);
+  });
+
+  it("identifies assistant error messages for transient and persisted error states", () => {
+    const started = startChatSessionStream(undefined, {
+      userMessage: "Build auth",
+      baselineConvexCount: 0,
+    });
+    const failed = failChatSessionStream(
+      started,
+      `${AI_ERROR_MESSAGE_PREFIX} Upstream timeout`,
+    );
+
+    expect(failed.transientMessages).toHaveLength(1);
+    expect(failed.transientMessages[0]?.isError).toBe(true);
+    expect(isAssistantErrorMessage(failed.transientMessages[0]!)).toBe(true);
+    expect(
+      isAssistantErrorMessage({
+        role: "assistant",
+        content: `${AI_ERROR_MESSAGE_PREFIX} Model rate limited`,
+      }),
+    ).toBe(true);
+    expect(
+      isAssistantErrorMessage({
+        role: "assistant",
+        content: "Created your service successfully.",
+      }),
+    ).toBe(false);
+    expect(
+      isAssistantErrorMessage({
+        role: "user",
+        content: `${AI_ERROR_MESSAGE_PREFIX} quoted by user`,
+        isError: true,
+      }),
+    ).toBe(false);
   });
 });
