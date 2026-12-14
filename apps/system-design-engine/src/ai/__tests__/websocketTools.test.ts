@@ -1,5 +1,6 @@
 import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
-import { describe, expect, it } from "vitest";
+import type { StructuredToolInterface } from "@langchain/core/tools";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { resolveHandleLabel } from "../../graph/engine/formatters";
 import { auditCanvasInvariants } from "../agent/nodes/audit";
@@ -8,7 +9,12 @@ import type { SupportedChatModel } from "../llmFactory";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, type GraphAnnotation } from "../state";
 import { enrichEndpointPipelineSteps, enrichWebSocketListenerPipelineSteps } from "../tools/pipelineStepConfig";
 import { normalizePipelineStepItem } from "../tools/pipeline-steps/inputNormalization";
-import { sliceBackendContext, sliceFrontendContext } from "../tools/action-generators/canvasSlice";
+import {
+  sliceBackendContext,
+  sliceFrontendContext,
+  sliceGraphTopologyContext,
+} from "../tools/action-generators/canvasSlice";
+import { getActionBodyGenerator } from "../tools";
 import { upsertWebSocketTool } from "../tools/websocket";
 import { formatNodeSchemaContextForSpecialist } from "../tools/nodeSchemaContext";
 import {
@@ -398,5 +404,244 @@ describe("WebSocketNode system-design-engine integration", () => {
     expect(wsSchemaText).toContain("listenerMode?:");
     expect(wsSchemaText).toContain("socketIo?:");
     expect(wsSchemaText).toContain("pipelineSteps?:");
+  });
+
+  it("includes WebPage action handles and WebSocket 4-section handles in sliceGraphTopologyContext and sliceBackendContext for connect_graph_nodes & add_web_page_action", async () => {
+    const nodes: NodeLike[] = [
+      {
+        id: "page-chat",
+        type: "webPage",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "/chat",
+          route: "/chat",
+          sections: [
+            {
+              id: "sec-main",
+              name: "Chat Form",
+              actions: [
+                {
+                  id: "act-send",
+                  name: "sendMessage",
+                  event: "submit",
+                  actionSteps: [],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        id: "ws-1",
+        type: "websocket",
+        position: { x: 400, y: 0 },
+        data: {
+          label: "Chat Hub",
+          clientEmitters: [{ id: "wsce-send", name: "sendmessage" }],
+          listeners: [{ id: "wsl-send", name: "sendmessage" }],
+          emitters: [{ id: "wse-msg", name: "newMessage" }],
+          clientListeners: [{ id: "wscl-msg", name: "newMessage" }],
+        },
+      },
+    ];
+
+    const topology = sliceGraphTopologyContext(nodes, [], [], []);
+    expect(topology).toContain('sendMessage[id="act-send", event=submit](out="events-act-send"');
+    expect(topology).toContain('sendmessage(id="wsce-send", in="ws-client-emit-in-wsce-send", out="ws-client-emit-out-wsce-send")');
+    expect(topology).toContain('sendmessage(id="wsl-send", in="ws-listen-in-wsl-send", out="ws-listen-out-wsl-send")');
+    expect(topology).toContain('newMessage(id="wse-msg", in="ws-emit-in-wse-msg", out="ws-emit-out-wse-msg")');
+    expect(topology).toContain('newMessage(id="wscl-msg", in="ws-client-listen-in-wscl-msg", out="ws-client-listen-out-wscl-msg")');
+
+    const backendCtx = sliceBackendContext(nodes, []);
+    expect(backendCtx).toContain("actions=[act-send:sendMessage]");
+
+    const capturedPrompts: string[] = [];
+    const stubLlm = z.custom<SupportedChatModel>().parse({
+      bindTools: (boundTools: StructuredToolInterface[]) => {
+        const toolName = boundTools[0]?.name ?? "";
+        return {
+          invoke: async (msgs: Array<{ content?: unknown }>) => {
+            capturedPrompts.push(String(msgs[1]?.content ?? ""));
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "call_gen",
+                  name: toolName,
+                  args: {
+                    sourceNodeId: "page-chat",
+                    targetNodeId: "ws-1",
+                    sourceHandle: "events-act-send",
+                    targetHandle: "ws-client-emit-in-wsce-send",
+                  },
+                },
+              ],
+            });
+          },
+        };
+      },
+      invoke: vi.fn(async () => new AIMessage({ content: "{}" })),
+    });
+
+    const connectGen = getActionBodyGenerator("connect_graph_nodes");
+    expect(connectGen).toBeDefined();
+    const expandedConnect = await connectGen!.generateFromRaw(
+      { intent: "connect the send message action to sendmessage client emit" },
+      {
+        toolName: "connect_graph_nodes",
+        state: {
+          messages: [new HumanMessage("connect the send message action to sendmessage client emit")],
+          projectId: "",
+          convexUrl: "",
+          token: "",
+          viewportCenter: { x: 0, y: 0 },
+          canvasStateContext: "",
+          requirements: DEFAULT_REQUIREMENTS,
+          implementationPlan: DEFAULT_PLAN,
+          phase: 1,
+          priorPhasesContext: "",
+          intent: "EDIT_SYSTEM",
+          planDecision: "not_applicable",
+          planMode: false,
+          directCanvasEdit: true,
+          readyForRequirementsSync: false,
+          askBeforeSpecOrPlanEdit: false,
+          referencedEntities: [],
+          activeBuilder: "canvasAgent",
+          specialistQueue: [],
+          activeSpecialistTask: null,
+          architectAction: "idle",
+          architectDispatchCount: 0,
+          completedSpecialistSteps: [],
+          frontendToolTurns: 0,
+          backendToolTurns: 0,
+          clientStateToolTurns: 0,
+          verifyRetries: 0,
+          lastVerifyToolCallCount: 0,
+          toolCallCount: 0,
+          verificationResult: {
+            passed: true,
+            missingItems: [],
+            canRetry: false,
+            auditWarnings: [],
+            summary: "",
+          },
+        },
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes,
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: stubLlm,
+      },
+    );
+
+    expect(capturedPrompts[0]).toContain("events-act-send");
+    expect(capturedPrompts[0]).toContain("ws-client-emit-in-wsce-send");
+    expect(expandedConnect).toMatchObject({
+      sourceNodeId: "page-chat",
+      targetNodeId: "ws-1",
+      sourceHandle: "events-act-send",
+      targetHandle: "ws-client-emit-in-wsce-send",
+    });
+
+    const addActionGen = getActionBodyGenerator("add_web_page_action");
+    expect(addActionGen).toBeDefined();
+    const wsActionLlm = z.custom<SupportedChatModel>().parse({
+      bindTools: (boundTools: StructuredToolInterface[]) => {
+        const toolName = boundTools[0]?.name ?? "";
+        return {
+          invoke: async () =>
+            new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "call_act",
+                  name: toolName,
+                  args: {
+                    webPageNodeId: "page-chat",
+                    sectionId: "sec-main",
+                    actionName: "sendMessage",
+                    event: "submit",
+                    websocketNodeId: "ws-1",
+                    websocketEmitterName: "sendmessage",
+                  },
+                },
+              ],
+            }),
+        };
+      },
+      invoke: vi.fn(async () => new AIMessage({ content: "{}" })),
+    });
+    const expandedAction = await addActionGen!.generateFromRaw(
+      { webPageNodeId: "page-chat", intent: "trigger sendmessage client emit" },
+      {
+        toolName: "add_web_page_action",
+        state: {
+          messages: [new HumanMessage("trigger sendmessage client emit")],
+          projectId: "",
+          convexUrl: "",
+          token: "",
+          viewportCenter: { x: 0, y: 0 },
+          canvasStateContext: "",
+          requirements: DEFAULT_REQUIREMENTS,
+          implementationPlan: DEFAULT_PLAN,
+          phase: 1,
+          priorPhasesContext: "",
+          intent: "EDIT_SYSTEM",
+          planDecision: "not_applicable",
+          planMode: false,
+          directCanvasEdit: true,
+          readyForRequirementsSync: false,
+          askBeforeSpecOrPlanEdit: false,
+          referencedEntities: [],
+          activeBuilder: "canvasAgent",
+          specialistQueue: [],
+          activeSpecialistTask: null,
+          architectAction: "idle",
+          architectDispatchCount: 0,
+          completedSpecialistSteps: [],
+          frontendToolTurns: 0,
+          backendToolTurns: 0,
+          clientStateToolTurns: 0,
+          verifyRetries: 0,
+          lastVerifyToolCallCount: 0,
+          toolCallCount: 0,
+          verificationResult: {
+            passed: true,
+            missingItems: [],
+            canRetry: false,
+            auditWarnings: [],
+            summary: "",
+          },
+        },
+        snapshot: {
+          rawNodes: [],
+          rawEdges: [],
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        },
+        nodes,
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: wsActionLlm,
+      },
+    );
+    expect(expandedAction).toMatchObject({
+      webPageNodeId: "page-chat",
+      websocketNodeId: "ws-1",
+      websocketEmitterId: "wsce-send",
+      websocketEmitterName: "sendmessage",
+    });
   });
 });

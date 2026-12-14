@@ -1283,4 +1283,74 @@ describe("@workspace/canvas builders & effects", () => {
     expect(partialEffect.nodePatches[0]?.dataPatch.accessType).toBe("private");
     expect(partialEffect.nodePatches[0]?.dataPatch.requireAuth).toBe(true);
   });
+
+  it("connects WebPage action (events-*) to WebSocketNode client emitter (ws-client-emit-in-*) and provisions websocket_emit + websocketEnabled", () => {
+    const page = {
+      id: "page-chat",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      data: buildWebPageData({
+        label: "/chat",
+        route: "/chat",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main Content",
+            actions: [
+              {
+                id: "act-send",
+                name: "sendMessage",
+                event: "submit",
+                actionSteps: [],
+              },
+            ],
+          },
+        ],
+      }),
+    };
+    const wsNode = {
+      id: "ws-1",
+      type: "websocket",
+      position: { x: 400, y: 0 },
+      data: {
+        label: "Chat Socket",
+        clientEmitters: [
+          {
+            id: "wsce-send",
+            name: "sendMessage",
+            payloadSchema: {
+              fields: [{ name: "text", type: "string", required: true }],
+            },
+          },
+        ],
+      },
+    };
+
+    const effect = resolveConnectionSideEffects({
+      nodes: [page, wsNode],
+      edges: [],
+      sourceNode: page,
+      targetNode: wsNode,
+      sourceHandle: "events-act-send",
+      targetHandle: "ws-client-emit-in-wsce-send",
+    });
+
+    expect(effect.valid).toBe(true);
+    expect(effect.edgeType).toBe("connection");
+    expect(effect.sourceHandle).toBe("events-act-send");
+    expect(effect.targetHandle).toBe("ws-client-emit-in-wsce-send");
+    const pagePatch = effect.nodePatches.find((p) => p.nodeId === "page-chat");
+    expect(pagePatch?.dataPatch.websocketEnabled).toBe(true);
+    const updatedSections = pagePatch?.dataPatch.sections as Array<{
+      actions: Array<{ id: string; actionSteps: Array<Record<string, unknown>> }>;
+    }>;
+    const steps = updatedSections[0]?.actions[0]?.actionSteps ?? [];
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({
+      type: "websocket_emit",
+      websocketNodeId: "ws-1",
+      websocketEmitterId: "wsce-send",
+      websocketEmitterName: "sendMessage",
+    });
+  });
 });

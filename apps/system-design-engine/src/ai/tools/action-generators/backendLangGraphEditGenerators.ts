@@ -658,7 +658,7 @@ export const connectGraphNodesGenerator = defineActionGenerator({
       toolName: "connect_graph_nodes",
       semanticSchema: connectNodesOutputSchema,
       systemPrompt:
-        "Resolve exact `sourceNodeId`, `targetNodeId`, `sourceHandle`, and `targetHandle` using canonical handle IDs: for WebApp -> WebPage, `sourceNodeId` is the `webApp` node ID, `sourceHandle` is the exact `zone.handleId` from `WebApp Zones` (e.g. `zone-...-in`, `public-in`, `private-in`, `protected-in`), `targetNodeId` is the `webPage` node ID, and `targetHandle` is `page-in` (NEVER use `webPage` as source to a `webApp`, and NEVER pass a `sec-...` section ID as a node ID). Other canonical handles: `auth-out`->`auth-in`, `events-<actId>`->`endpoint-in-<epId>`, `func-out-<op>`->`endpoint-in-<epId>`, `endpoint-out-<epId>`->`database-target`, `langgraph-out`->`endpoint-in-<epId>`, `ref-out`->`rtc-right-in-<rtcId>`.",
+        "Resolve exact `sourceNodeId`, `targetNodeId`, `sourceHandle`, and `targetHandle` using canonical handle IDs from the canvas topology:\n- WebApp -> WebPage: `sourceNodeId` is the `webApp` node ID, `sourceHandle` is the exact `zone.handleId` (e.g. `public-in`, `private-in`, `protected-in`), `targetNodeId` is the `webPage` node ID, and `targetHandle` is `page-in` (NEVER pass a `sec-...` section ID as a node ID).\n- WebPage action -> Service endpoint: `events-<actId>` -> `endpoint-in-<epId>`.\n- WebPage action -> WebSocket client emit: `sourceNodeId` is the `webPage` ID, `sourceHandle` is `events-<actId>`, `targetNodeId` is the `websocket` ID, `targetHandle` is `ws-client-emit-in-<clientEmitterId>`.\n- WebPage subscription -> WebSocket client listen: `rtc-out-<wlId>` -> `ws-client-listen-in-<clientListenerId>`.\n- WebSocket internal flow: client emit -> server listen (`ws-client-emit-out-<ceId>` -> `ws-listen-in-<lsId>`); server emit -> client listen (`ws-emit-out-<emId>` -> `ws-client-listen-in-<clId>`).\n- WebSocket server listener -> host Service: `ws-listen-out-<lsId>` -> `rtc-in-wsl-<wsId>-<lsId>`.\n- Service endpoint -> WebSocket emit/node: `endpoint-out-<epId>` -> `ws-emit-in-<emId>` or `ws-node-in` (ServiceNode has NO `service-out`).\n- Other canonical handles: `auth-out`->`auth-in`, `store-field-out-<fId>`->`section-state-in-<secId>-<stId>`, `events-<actId>`->`store-field-in-<fId>`, `func-out-<op>`->`endpoint-in-<epId>`, `endpoint-out-<epId>`->`database-target`, `langgraph-out`->`endpoint-in-<epId>`, `ref-out`->`rtc-right-in-<rtcId>`, `topics:out:<tId>`->`consumedEvents-in-<evId>`, `publishedEvents-out-<evId>`->`topics:in:<tId>`.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceGraphTopologyContext(nodes, edges, endpoints, events)}`,
       config,
     });
@@ -757,13 +757,16 @@ export const patchNodeDataGenerator = defineActionGenerator({
           )
         : undefined;
 
+    const targetDataPreview = targetNode?.data
+      ? `\nTarget Node Current Data (${targetNode.id}, type=${targetNode.type}):\n${JSON.stringify(targetNode.data).slice(0, 3500)}`
+      : "";
     const semantic = await invokeSemanticGenerator({
       llm,
       toolName: "patch_node_data",
       semanticSchema: patchNodeDataOutputSchema,
       systemPrompt:
-        "Build the exact `nodeId` and minimal `dataPatch` object to update the target node.",
-      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceGraphTopologyContext(nodes, edges, endpoints, events)}`,
+        "Build the exact `nodeId` and minimal `dataPatch` object to update the target node. Do NOT replace whole `sections[]` blindly if preserving existing sections/actions, and do NOT use `patch_node_data` for edge wiring.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}${targetDataPreview}\n\n${sliceGraphTopologyContext(nodes, edges, endpoints, events)}`,
       config,
     });
 
