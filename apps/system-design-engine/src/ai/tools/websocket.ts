@@ -62,12 +62,35 @@ const listenerModeEnum = z.enum(WEBSOCKET_LISTENER_MODES);
 
 const socketIoInputSchema = z
   .object({
-    scope: z.enum(SOCKET_IO_SCOPES).optional(),
-    action: socketIoActionEnum.optional(),
-    namespace: z.string().optional(),
-    rooms: z.array(z.string()).optional(),
-    roomsSource: z.string().optional(),
-    exceptRooms: z.array(z.string()).optional(),
+    scope: z
+      .enum(SOCKET_IO_SCOPES)
+      .optional()
+      .describe(
+        "Execution target: 'io' (server/namespace: io.emit, io.to(room).emit, socketsJoin/socketsLeave, fetchSockets, disconnectSockets, serverSideEmit), 'socket' (current server socket: join, leave, broadcast excluding sender, disconnect), or 'client' (clientEmitters only: emit, emitWithAck, send, connect, disconnect, close).",
+      ),
+    action: socketIoActionEnum
+      .optional()
+      .describe(
+        "Socket.IO operation. Server supports emit, emitWithAck, send, join, leave, socketsJoin, socketsLeave, broadcast, disconnect, disconnectSockets, fetchSockets, serverSideEmit. Client supports only io, connect, disconnect, close, emit, emitWithAck, send.",
+      ),
+    namespace: z
+      .string()
+      .optional()
+      .describe("Socket.IO namespace path (default '/'). Use namespaces to partition connection/auth boundaries."),
+    rooms: z
+      .array(z.string())
+      .optional()
+      .describe(
+        "Target room IDs/bindings (e.g. ['room:${roomId}', 'user:${userId}']). Use rooms to scope WHO receives an event or which rooms a socket joins/leaves. Server-only (not supported on clientEmitters).",
+      ),
+    roomsSource: z
+      .string()
+      .optional()
+      .describe("Dynamic binding expression/field for room IDs (e.g. 'input.roomId' or 'payload.channelId')."),
+    exceptRooms: z
+      .array(z.string())
+      .optional()
+      .describe("Room IDs to exclude from server emit/broadcast (io.to(a).except(b).emit). Server-only."),
     localOnly: z.boolean().optional(),
     volatile: z.boolean().optional(),
     compress: z.boolean().optional(),
@@ -77,7 +100,10 @@ const socketIoInputSchema = z
 
 const deliveryOptionsInputSchema = z
   .object({
-    broadcast: z.boolean().optional(),
+    broadcast: z
+      .boolean()
+      .optional()
+      .describe("True for socket.broadcast.emit (send to all/room except the sender socket). Server-only."),
     volatile: z.boolean().optional(),
     compress: z.boolean().optional(),
     timeoutMs: z.union([z.number(), z.string()]).optional(),
@@ -89,13 +115,24 @@ const emitterInputSchema = z
   .object({
     id: z.string().optional(),
     previousName: z.string().optional(),
-    name: z.string().optional(),
+    name: z
+      .string()
+      .optional()
+      .describe("Event name representing WHAT happened (e.g. 'message.new', 'room.joined')."),
     eventName: z.string().optional(),
     eventNames: z.array(z.string()).optional(),
-    action: socketIoActionEnum.optional(),
-    scope: z.enum(SOCKET_IO_SCOPES).optional(),
+    action: socketIoActionEnum
+      .optional()
+      .describe("Socket.IO action (e.g. 'emit', 'broadcast', 'join', 'leave')."),
+    scope: z
+      .enum(SOCKET_IO_SCOPES)
+      .optional()
+      .describe("Scope: 'io' (server/room-wide), 'socket' (current socket), or 'client' (clientEmitters only)."),
     namespace: z.string().optional(),
-    rooms: z.array(z.string()).optional(),
+    rooms: z
+      .array(z.string())
+      .optional()
+      .describe("Target rooms for server emitters (who receives it or which room to join/leave). Omit on clientEmitters."),
     defaultRooms: z.array(z.string()).optional(),
     exceptRooms: z.array(z.string()).optional(),
     description: z.string().optional(),
@@ -115,13 +152,18 @@ const listenerInputSchema = z
   .object({
     id: z.string().optional(),
     previousName: z.string().optional(),
-    name: z.string().optional(),
+    name: z
+      .string()
+      .optional()
+      .describe("Event name to listen for (e.g. 'chat.send', 'typing.start', 'connection')."),
     eventName: z.string().optional(),
     description: z.string().optional(),
     sourceEmitterId: z.string().optional(),
-    listenerMode: listenerModeEnum.optional(),
+    listenerMode: listenerModeEnum
+      .optional()
+      .describe("Listener registration mode: 'on' (persistent), 'once', 'off', 'onAny', 'prependAny', or lifecycle modes."),
     namespace: z.string().optional(),
-    rooms: z.array(z.string()).optional(),
+    rooms: z.array(z.string()).optional().describe("Rooms associated with this listener's scope."),
     defaultRoomsEnabled: z.boolean().optional(),
     ackEnabled: z.boolean().optional(),
     payloadFields: z.array(payloadFieldSchema).optional(),
@@ -493,21 +535,42 @@ const upsertWebSocketSchema = z.preprocess(
     nodeId: z.string().optional(),
     label: z.string(),
     description: z.string().optional(),
-    attachMode: z.enum(WEBSOCKET_ATTACH_MODES).optional(),
-    hostServiceNodeId: z.string().optional(),
+    attachMode: z
+      .enum(WEBSOCKET_ATTACH_MODES)
+      .optional()
+      .describe("'attach' mounts on a ServiceNode (hostServiceNodeId); 'standalone' runs its own server on standalonePort (default 8085)."),
+    hostServiceNodeId: z.string().optional().describe("Host ServiceNode ID when attachMode is 'attach'."),
     standalonePort: z.union([z.number(), z.string()]).optional(),
     port: z.union([z.number(), z.string()]).optional(),
-    engine: z.enum(WEBSOCKET_ENGINES).optional(),
-    path: z.string().optional(),
+    engine: z
+      .enum(WEBSOCKET_ENGINES)
+      .optional()
+      .describe("'socket.io' (default; supports rooms, namespaces, acks, adapters) or 'ws' (raw WebSocket frames, no rooms/namespaces, default path '/ws')."),
+    path: z.string().optional().describe("Server mount path (defaults to '/socket.io' or '/ws')."),
     namespace: z.string().optional(),
-    adapter: z.enum(["memory", "redis", "custom"]).optional(),
+    adapter: z
+      .enum(["memory", "redis", "custom"])
+      .optional()
+      .describe("Socket.IO adapter: 'memory' (single instance) or 'redis' (multi-instance horizontal scaling / cross-node rooms)."),
     corsOrigin: z.string().optional(),
     serverConfig: serverConfigInputSchema.optional(),
     clientConfig: clientConfigInputSchema.optional(),
-    emitters: z.array(emitterInputSchema).optional(),
-    listeners: z.array(listenerInputSchema).optional(),
-    clientEmitters: z.array(emitterInputSchema).optional(),
-    clientListeners: z.array(listenerInputSchema).optional(),
+    emitters: z
+      .array(emitterInputSchema)
+      .optional()
+      .describe("Server outbound emitters (server -> client). Use `scope: 'io'` for global/room-targeted pushes (`io.to(room).emit`, `socketsJoin`), or `scope: 'socket'` for current-socket actions (`join`, `leave`, `broadcast` excluding sender)."),
+    listeners: z
+      .array(listenerInputSchema)
+      .optional()
+      .describe("Server inbound listeners (client -> server) with optional `pipelineSteps[]`."),
+    clientEmitters: z
+      .array(emitterInputSchema)
+      .optional()
+      .describe("Client outbound emitters (client -> server). Always `scope: 'client'`; clients cannot target rooms directly (emit an event to server, then server joins/broadcasts to rooms)."),
+    clientListeners: z
+      .array(listenerInputSchema)
+      .optional()
+      .describe("Client inbound listeners (server -> client) with optional `pipelineSteps[]`."),
   }),
 );
 
@@ -863,7 +926,7 @@ export const upsertWebSocketTool = tool(
   {
     name: "upsert_websocket",
     description:
-      "Create, update, or rename items on a dedicated reusable WebSocketNode (`type: \"websocket\"`) owning Socket.IO / WS `serverConfig`, `clientConfig`, and all 4 event sections: server `emitters[]`, server `listeners[]` (with `pipelineSteps[]`), `clientEmitters[]`, and `clientListeners[]` (with `pipelineSteps[]`). Pass existing item `id` (or `previousName`) + new `name` to rename in place while preserving handles, `pipelineSteps[]`, and graph edges.",
+      "Create, update, or rename items on a dedicated reusable WebSocketNode (`type: \"websocket\"`) owning Socket.IO / WS `serverConfig` (attach to ServiceNode or standalone port, `redis`/`memory` adapter, namespaces, built-in events), `clientConfig` (autoConnect, auth/query bindings, lifecycle events), and all 4 event sections: server `emitters[]`, server `listeners[]` (with `pipelineSteps[]`), `clientEmitters[]`, and `clientListeners[]` (with `pipelineSteps[]`). Use **events** (`name`) for WHAT happened and **rooms** (`rooms[]`/`exceptRooms[]`/`roomsSource`) for WHO receives it. On server `emitters[]`, use `scope: 'io'` for server/room-targeted pushes (`io.to(room).emit`, `socketsJoin`, `socketsLeave`, `fetchSockets`, `disconnectSockets`) and `scope: 'socket'` for current-connection actions (`join`, `leave`, `broadcast` excluding sender, `disconnect`). On `clientEmitters[]`, use `scope: 'client'` only (no rooms). Pass existing item `id` (or `previousName`) + new `name` to rename in place while preserving handles, `pipelineSteps[]`, and graph edges.",
     schema: upsertWebSocketSchema,
   },
 );

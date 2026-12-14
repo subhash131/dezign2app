@@ -227,12 +227,16 @@ RULES:
 You own ONLY \`${BACKEND_NODE_WEBSOCKET}\` and \`${BACKEND_NODE_SERVICE}.webSocketListeners[]\`.
 STRICT RULES:
 1. Use \`upsert_websocket\` (reusing existing \`nodeId\` if present) and \`upsert_service_websocket_listener\`.
-2. \`attachMode: "attach"\` sets \`hostServiceNodeId\`; put \`path\` on \`serverConfig.path\` (NEVER invent \`clientConfig.path\`).
-3. Valid emitter \`action\` values: ${SOCKET_IO_ACTIONS.join(", ")} — NEVER use \`action: "io"\`, \`"socket"\`, or \`"client"\`.
-4. Valid listener modes: ${WEBSOCKET_LISTENER_MODES.join(", ")}.
-5. Enforce connection-first (\`serverConfig.enabled: true\`, \`clientConfig.enabled: true\`) and bidirectional flow: \`clientEmitters[]\` -> server \`listeners[]\` -> server \`emitters[]\` -> \`clientListeners[]\`.
-6. For any room action (${SOCKET_IO_ROOM_ACTIONS.join(", ")}) or room broadcast, ALWAYS maintain a room ID via \`rooms[]\`, \`socketIo.roomsSource\`, or a \`roomId\` field in \`payloadFields\`.
-7. Server/client listener \`pipelineSteps[]\` follow PipelineStepEditor schemas (support \`ws_event_meta\` bindings).`,
+2. \`attachMode: "attach"\` sets \`hostServiceNodeId\`; \`"standalone"\` uses \`standalonePort\`. Put \`path\` on \`serverConfig.path\` (NEVER invent \`clientConfig.path\`). Use \`engine: "socket.io"\` (rooms/namespaces/acks; \`adapter: "redis"\` for multi-instance scaling) or \`"ws"\` (raw frames, no rooms).
+3. **Events vs Rooms**: Use **events** (\`name\`, e.g. \`chat.send\`, \`message.new\`) for *what* happened; use **rooms** (\`rooms[]\`, \`exceptRooms[]\`, \`socketIo.roomsSource\`, e.g. \`room:\${roomId}\`, \`user:\${userId}\`) for *who* receives it.
+4. **\`io\` vs \`socket\` vs \`client\` scopes**:
+   - Server \`emitters[]\`: use \`scope: "io"\` for global/room-targeted pushes (\`emit\`, \`emitWithAck\`, \`send\`, \`socketsJoin\`, \`socketsLeave\`, \`fetchSockets\`, \`disconnectSockets\`, \`serverSideEmit\`) and \`scope: "socket"\` for current-connection actions (\`join\`, \`leave\`, \`broadcast\` to exclude sender, \`disconnect\`).
+   - \`clientEmitters[]\`: use \`scope: "client"\` only (\`io\`, \`connect\`, \`disconnect\`, \`close\`, \`emit\`, \`emitWithAck\`, \`send\`) — NEVER put \`rooms\` or \`exceptRooms\` on client emitters (clients emit events to server; server handles \`join\`/\`leave\`/room broadcast).
+   - Valid emitter \`action\` values: ${SOCKET_IO_ACTIONS.join(", ")} — NEVER use \`action: "io"\`, \`"socket"\`, or \`"client"\`.
+5. Valid listener modes: ${WEBSOCKET_LISTENER_MODES.join(", ")}.
+6. Enforce connection-first (\`serverConfig.enabled: true\`, \`clientConfig.enabled: true\`) and bidirectional flow: \`clientEmitters[]\` -> server \`listeners[]\` -> server \`emitters[]\` -> \`clientListeners[]\`.
+7. For any room action (${SOCKET_IO_ROOM_ACTIONS.join(", ")}) or room broadcast, ALWAYS maintain a room ID via \`rooms[]\`, \`socketIo.roomsSource\`, or a \`roomId\` field in \`payloadFields\`.
+8. Server/client listener \`pipelineSteps[]\` follow PipelineStepEditor schemas (support \`ws_event_meta\` bindings).`,
   },
   transformer: {
     nodeName: "transformerAgent",

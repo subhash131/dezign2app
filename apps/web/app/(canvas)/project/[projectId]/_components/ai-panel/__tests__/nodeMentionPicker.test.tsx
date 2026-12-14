@@ -580,8 +580,8 @@ describe("AiPanelChatView @ mention picker", () => {
             pipelineSteps: [{ id: "ps-ws-1", type: "websocket_emit", name: "Broadcast" } as never],
           },
         ],
-        rooms: [{ id: "room-1", name: "chatRoom" } as never],
-      },
+        rooms: [{ id: "room-1", name: "chatRoom" }],
+      } as BackendNode["data"],
     };
 
     const tree = buildMentionNodeTree([...makeTestNodes(), wsNode], [], [], []);
