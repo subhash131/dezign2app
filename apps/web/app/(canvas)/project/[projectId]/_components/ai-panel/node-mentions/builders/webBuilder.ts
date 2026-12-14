@@ -1,4 +1,5 @@
-import type { BackendNode, SimulationTestCase } from "@/types/canvas";
+import type { EndpointWithNode, EventWithNode } from "@/lib/stores/backendCanvasStore";
+import type { BackendEdge, BackendNode, SimulationTestCase } from "@/types/canvas";
 import type { GlobalStoreDefinition } from "@workspace/canvas/types";
 import type { MentionPartItem } from "../types";
 import {
@@ -6,9 +7,11 @@ import {
   buildNumberedStepParts,
   buildSchemaFieldParts,
   buildSimulationTestCasesPart,
+  buildWebSocketListenerSubParts,
   formatCount,
   makePart,
 } from "../helpers";
+import { derivePageRealtimeConnections } from "../../../config-sidebar/web-page-realtime-config/useAllPageRealtimeConnections";
 
 function buildStoreChildrenParts(
   storeId: string,
@@ -73,6 +76,10 @@ function buildStoreChildrenParts(
 export function buildWebPageChildren(
   node: BackendNode,
   testCases: SimulationTestCase[] = [],
+  allNodes: BackendNode[] = [],
+  endpoints: EndpointWithNode[] = [],
+  events: EventWithNode[] = [],
+  edges: BackendEdge[] = [],
 ): MentionPartItem[] {
   const data = node.data;
   const sections = data.sections ?? [];
@@ -208,7 +215,28 @@ export function buildWebPageChildren(
   });
 
   const pageEvents = data.events ?? [];
-  const rtcConnections = data.realtimeConnections ?? [];
+  const wsListeners = data.websocketListeners ?? [];
+  const storedRtcConnections = data.realtimeConnections ?? [];
+  const derivedRtcConnections = derivePageRealtimeConnections({
+    nodeId: node.id,
+    nodes: allNodes,
+    edges,
+    events,
+    endpoints,
+    dedupeEmbeddedServiceItems: true,
+  });
+  const storedRtcMap = new Map(storedRtcConnections.map((c) => [c.id, c]));
+  const derivedRtcIds = new Set(derivedRtcConnections.map((d) => d.id));
+  const rtcConnections = [
+    ...derivedRtcConnections.map((d) => {
+      const match = storedRtcMap.get(d.id);
+      return {
+        ...d,
+        actionSteps: match?.actionSteps ?? d.actionSteps,
+      };
+    }),
+    ...storedRtcConnections.filter((c) => !derivedRtcIds.has(c.id)),
+  ];
   const pageStores = data.pageStores ?? [];
 
   const parts: MentionPartItem[] = [
@@ -245,16 +273,75 @@ export function buildWebPageChildren(
         );
       }),
     }),
+    makePart(`${node.id}-websockets`, "WebSockets", "section", {
+      detail:
+        wsListeners.length > 0
+          ? data.websocketEnabled === false
+            ? `${formatCount(wsListeners.length, "listener")} · paused`
+            : formatCount(wsListeners.length, "listener")
+          : data.websocketEnabled
+            ? "enabled · empty"
+            : "empty",
+      children: wsListeners.map((item, idx) => {
+        const wsNode = item.websocketNodeId
+          ? allNodes.find(
+              (n) => n.id === item.websocketNodeId && n.type === "websocket",
+            )
+          : undefined;
+        const clientListener =
+          wsNode && item.websocketListenerId
+            ? (wsNode.data?.clientListeners ?? []).find(
+                (l) => l.id === item.websocketListenerId,
+              )
+            : undefined;
+        const displayName =
+          clientListener?.name ||
+          clientListener?.eventName ||
+          item.eventName ||
+          `listener_${idx + 1}`;
+        const prefix = item.id || `${node.id}-ws-${idx}`;
+        return makePart(prefix, displayName, "ws_client_listener", {
+          detail: wsNode
+            ? `WS · ← ${wsNode.data?.label || "WebSocket"}`
+            : "WS · unmapped",
+          meta: {
+            wsMappingId: item.id,
+            ...(item.websocketNodeId
+              ? { websocketNodeId: item.websocketNodeId }
+              : {}),
+            ...(item.websocketListenerId
+              ? { websocketListenerId: item.websocketListenerId }
+              : {}),
+          },
+          children: buildWebSocketListenerSubParts(prefix, clientListener),
+        });
+      }),
+    }),
     makePart(`${node.id}-realtime`, "Realtime Connections", "section", {
       detail: rtcConnections.length > 0 ? `${rtcConnections.length}` : "empty",
-      children: rtcConnections.map((rc, idx) =>
-        makePart(
-          rc.id || `${node.id}-rtc-${idx}`,
+      children: rtcConnections.map((rc, idx) => {
+        const prefix = rc.id || `${node.id}-rtc-${idx}`;
+        const rcChildren: MentionPartItem[] = [];
+        if (rc.actionSteps?.length) {
+          rcChildren.push(
+            makePart(`${prefix}-steps`, "Action Steps", "section", {
+              detail: formatCount(rc.actionSteps.length, "step"),
+              children: buildNumberedStepParts(`${prefix}-st`, rc.actionSteps),
+            }),
+          );
+        }
+        return makePart(
+          prefix,
           rc.eventName || rc.room || `${rc.protocol} ${idx + 1}`,
           "realtime",
-          { detail: rc.protocol },
-        ),
-      ),
+          {
+            detail: rc.sourceServiceLabel
+              ? `${rc.protocol} · ← ${rc.sourceServiceLabel}`
+              : rc.protocol,
+            children: rcChildren,
+          },
+        );
+      }),
     }),
     makePart(`${node.id}-page-stores`, "Page Stores", "section", {
       detail: pageStores.length > 0 ? `${pageStores.length}` : "empty",
