@@ -23,6 +23,7 @@ import {
   formatToolErrorSummary,
 } from "../utils";
 import { applyConnectionWithEffects, resolveToolContext } from "./shared";
+import { validateNodePatchAgainstSchema } from "./nodeSchemaContext";
 
 export const inspectCanvasGraphTool = tool(
   async (input, config) => {
@@ -88,6 +89,8 @@ const WEB_PAGE_ALLOWED_PATCH_KEYS = new Set<string>([
   "targetServiceId",
   "targetServiceName",
   "pageStores",
+  "websocketEnabled",
+  "websocketListeners",
 ]);
 
 const VALID_WEB_PAGE_ACCESS_TYPES = new Set([
@@ -240,6 +243,28 @@ export const patchNodeDataTool = tool(
       }
     }
 
+    if (targetNode.type === "websocket") {
+      const structuralWsKeys = new Set([
+        "emitters",
+        "listeners",
+        "clientEmitters",
+        "clientListeners",
+        "serverConfig",
+        "clientConfig",
+        "engine",
+        "attachMode",
+        "hostServiceNodeId",
+      ]);
+      if (Object.keys(effectivePatch).some((k) => structuralWsKeys.has(k))) {
+        return JSON.stringify({
+          ok: false,
+          error: "use_upsert_websocket",
+          message:
+            "Do NOT use `patch_node_data` to modify `emitters`, `listeners`, `clientEmitters`, `clientListeners`, `serverConfig`, `clientConfig`, `engine`, or `attachMode` on a `websocket` node. Call `upsert_websocket` instead so IDs, `pipelineSteps[]`, `socketIo.scope`, `listenerMode`, and graph edges are properly normalized and wired.",
+        });
+      }
+    }
+
     if (targetNode.type === "webPage") {
       const normalized = normalizeWebPagePatch(
         (targetNode.data || {}) as Record<string, unknown>,
@@ -253,6 +278,23 @@ export const patchNodeDataTool = tool(
         });
       }
       effectivePatch = normalized.patch;
+    } else {
+      const mergedPreview = {
+        ...((targetNode.data || {}) as Record<string, unknown>),
+        ...effectivePatch,
+      };
+      const patchCheck = validateNodePatchAgainstSchema(
+        targetNode.type,
+        mergedPreview,
+        Object.keys(effectivePatch),
+      );
+      if (!patchCheck.ok) {
+        return JSON.stringify({
+          ok: false,
+          error: "invalid_node_patch_schema",
+          message: patchCheck.message,
+        });
+      }
     }
 
     try {

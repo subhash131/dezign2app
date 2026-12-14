@@ -1,8 +1,14 @@
-import fs from "fs";
 import path from "path";
 import { DatabaseSync, SqliteBindValue } from "node:sqlite";
 import { CanvasEntityColumn } from "@workspace/canvas/types";
 import { executeFunctionCode } from "../database-runner/functionCodeRunner";
+import {
+  ensureRuntimeParentDir,
+  getRuntimeFileSizeBytes,
+  joinRuntimePath,
+  resolveRuntimePath,
+  runtimePathExists,
+} from "../server/runtimeFs";
 import type { CanvasForeignKey, PrerequisiteTableDefinition } from "./postgresRunner";
 
 // Strongly-typed JSON structures avoiding any / unknown
@@ -27,14 +33,14 @@ export function resolveSqlitePath(dbFilePath = "dev.db", projectDir?: string): s
   let searchDir = projectDir || process.cwd();
   while (searchDir && searchDir !== path.dirname(searchDir)) {
     if (
-      fs.existsSync(path.join(searchDir, "pnpm-workspace.yaml")) ||
-      fs.existsSync(path.join(searchDir, "turbo.json"))
+      runtimePathExists(joinRuntimePath(searchDir, "pnpm-workspace.yaml")) ||
+      runtimePathExists(joinRuntimePath(searchDir, "turbo.json"))
     ) {
-      return path.resolve(searchDir, dbFilePath);
+      return resolveRuntimePath(searchDir, dbFilePath);
     }
     searchDir = path.dirname(searchDir);
   }
-  return path.resolve(process.cwd(), dbFilePath);
+  return resolveRuntimePath(process.cwd(), dbFilePath);
 }
 
 /**
@@ -312,10 +318,7 @@ export async function executeSqliteLiveOperation(
 ): Promise<SqliteExecutionResult> {
   const start = performance.now();
   const resolvedPath = resolveSqlitePath(options.dbFilePath, options.projectDir);
-  const dir = path.dirname(resolvedPath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
+  ensureRuntimeParentDir(resolvedPath);
 
   let db: DatabaseSync | null = null;
   try {
@@ -380,7 +383,7 @@ export async function executeSqliteLiveOperation(
         safeTable,
       });
 
-      const sizeBytes = fs.existsSync(resolvedPath) ? fs.statSync(resolvedPath).size : 0;
+      const sizeBytes = getRuntimeFileSizeBytes(resolvedPath);
       return {
         success: codeRes.success,
         output: codeRes.output as JsonValue,
@@ -414,7 +417,7 @@ export async function executeSqliteLiveOperation(
         const stmt = db.prepare(trimmed);
         const rows = stmt.all();
         const durationMs = Math.round((performance.now() - start) * 100) / 100;
-        const sizeBytes = fs.existsSync(resolvedPath) ? fs.statSync(resolvedPath).size : 0;
+        const sizeBytes = getRuntimeFileSizeBytes(resolvedPath);
         return {
           success: true,
           output: rows.map(formatSqliteRow),
@@ -426,7 +429,7 @@ export async function executeSqliteLiveOperation(
         const stmt = db.prepare(trimmed);
         const res = stmt.run();
         const durationMs = Math.round((performance.now() - start) * 100) / 100;
-        const sizeBytes = fs.existsSync(resolvedPath) ? fs.statSync(resolvedPath).size : 0;
+        const sizeBytes = getRuntimeFileSizeBytes(resolvedPath);
         return {
           success: true,
           output: { success: true, changes: Number(res.changes) },
@@ -446,7 +449,7 @@ export async function executeSqliteLiveOperation(
       const stmt = db.prepare(`SELECT * FROM ${safeTable} LIMIT ? OFFSET ?`);
       const rows = stmt.all(limit, offset);
       const durationMs = Math.round((performance.now() - start) * 100) / 100;
-      const sizeBytes = fs.existsSync(resolvedPath) ? fs.statSync(resolvedPath).size : 0;
+      const sizeBytes = getRuntimeFileSizeBytes(resolvedPath);
 
       return {
         success: true,
@@ -465,7 +468,7 @@ export async function executeSqliteLiveOperation(
       const stmt = db.prepare(`SELECT * FROM ${safeTable} WHERE id = ? LIMIT 1`);
       const row = stmt.get(idVal);
       const durationMs = Math.round((performance.now() - start) * 100) / 100;
-      const sizeBytes = fs.existsSync(resolvedPath) ? fs.statSync(resolvedPath).size : 0;
+      const sizeBytes = getRuntimeFileSizeBytes(resolvedPath);
 
       return {
         success: true,
@@ -529,7 +532,7 @@ export async function executeSqliteLiveOperation(
       );
       const created = stmt.get(...bindVals);
       const durationMs = Math.round((performance.now() - start) * 100) / 100;
-      const sizeBytes = fs.existsSync(resolvedPath) ? fs.statSync(resolvedPath).size : 0;
+      const sizeBytes = getRuntimeFileSizeBytes(resolvedPath);
 
       return {
         success: true,
@@ -607,7 +610,7 @@ export async function executeSqliteLiveOperation(
       );
       const upserted = stmt.get(...bindVals);
       const durationMs = Math.round((performance.now() - start) * 100) / 100;
-      const sizeBytes = fs.existsSync(resolvedPath) ? fs.statSync(resolvedPath).size : 0;
+      const sizeBytes = getRuntimeFileSizeBytes(resolvedPath);
 
       return {
         success: true,
@@ -663,7 +666,7 @@ export async function executeSqliteLiveOperation(
       );
       const updated = stmt.get(...bindVals);
       const durationMs = Math.round((performance.now() - start) * 100) / 100;
-      const sizeBytes = fs.existsSync(resolvedPath) ? fs.statSync(resolvedPath).size : 0;
+      const sizeBytes = getRuntimeFileSizeBytes(resolvedPath);
 
       return {
         success: true,
@@ -684,7 +687,7 @@ export async function executeSqliteLiveOperation(
       const stmt = db.prepare(`DELETE FROM ${safeTable} WHERE id = ?`);
       const res = stmt.run(idVal);
       const durationMs = Math.round((performance.now() - start) * 100) / 100;
-      const sizeBytes = fs.existsSync(resolvedPath) ? fs.statSync(resolvedPath).size : 0;
+      const sizeBytes = getRuntimeFileSizeBytes(resolvedPath);
 
       return {
         success: true,
@@ -704,7 +707,7 @@ export async function executeSqliteLiveOperation(
     const stmt = db.prepare(fallbackSql);
     const rows = stmt.all();
     const durationMs = Math.round((performance.now() - start) * 100) / 100;
-    const sizeBytes = fs.existsSync(resolvedPath) ? fs.statSync(resolvedPath).size : 0;
+    const sizeBytes = getRuntimeFileSizeBytes(resolvedPath);
 
     return {
       success: true,
@@ -715,7 +718,7 @@ export async function executeSqliteLiveOperation(
     };
   } catch (err) {
     const durationMs = Math.round((performance.now() - start) * 100) / 100;
-    const sizeBytes = fs.existsSync(resolvedPath) ? fs.statSync(resolvedPath).size : 0;
+    const sizeBytes = getRuntimeFileSizeBytes(resolvedPath);
     const errMessage = err instanceof Error ? err.message : String(err);
 
     return {
@@ -728,7 +731,7 @@ export async function executeSqliteLiveOperation(
         path: resolvedPath,
         sizeBytes,
         table: sanitizeIdentifier(options.tableName, "records"),
-        exists: fs.existsSync(resolvedPath),
+        exists: runtimePathExists(resolvedPath),
       },
     };
   } finally {
@@ -756,10 +759,7 @@ export function checkSqliteConnection(
 } {
   const start = performance.now();
   const resolvedPath = resolveSqlitePath(dbFilePath, projectDir);
-  const dir = path.dirname(resolvedPath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
+  ensureRuntimeParentDir(resolvedPath);
 
   let db: DatabaseSync | null = null;
   try {
@@ -776,7 +776,7 @@ export function checkSqliteConnection(
       tableCount = Number(countRow.count);
     }
     const latencyMs = Math.round((performance.now() - start) * 10) / 10;
-    const sizeBytes = fs.existsSync(resolvedPath) ? fs.statSync(resolvedPath).size : 0;
+    const sizeBytes = getRuntimeFileSizeBytes(resolvedPath);
     return {
       success: true,
       latencyMs: Math.max(0.4, latencyMs),
@@ -904,7 +904,7 @@ export function checkSqliteTableSync(
 
   try {
     const resolvedPath = resolveSqlitePath(dbFilePath, projectDir);
-    if (!fs.existsSync(resolvedPath)) {
+    if (!runtimePathExists(resolvedPath)) {
       return {
         success: true,
         serverReachable: true,
@@ -1214,10 +1214,7 @@ export function applySqliteTableSync(
 
   try {
     const resolvedPath = resolveSqlitePath(dbFilePath, projectDir);
-    const dir = path.dirname(resolvedPath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
+    ensureRuntimeParentDir(resolvedPath);
 
     db = new DatabaseSync(resolvedPath);
 
@@ -1554,7 +1551,7 @@ export function dropSqliteTable(
   }
 
   const resolvedPath = resolveSqlitePath(dbFilePath, projectDir);
-  if (!fs.existsSync(resolvedPath)) {
+  if (!runtimePathExists(resolvedPath)) {
     return {
       success: true,
       droppedTable: safeTable,
@@ -1613,7 +1610,7 @@ export function renameSqliteTable(
   }
 
   const resolvedPath = resolveSqlitePath(dbFilePath, projectDir);
-  if (!fs.existsSync(resolvedPath)) {
+  if (!runtimePathExists(resolvedPath)) {
     return {
       success: true,
       oldTableName: safeOld,
@@ -1679,7 +1676,7 @@ export function renameSqliteColumn(
   }
 
   const resolvedPath = resolveSqlitePath(dbFilePath, projectDir);
-  if (!fs.existsSync(resolvedPath)) {
+  if (!runtimePathExists(resolvedPath)) {
     return {
       success: true,
       tableName: safeTable,

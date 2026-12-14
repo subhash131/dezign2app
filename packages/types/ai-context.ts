@@ -282,3 +282,52 @@ export function groupContextReferencesToQueryInput(
     includeConnectedEdges: options?.includeConnectedEdges ?? true,
   };
 }
+
+export const SPECIALIST_AGENT_KINDS = [
+  "database",
+  "cache",
+  "storage",
+  "messaging",
+  "websocket",
+  "transformer",
+  "langgraph",
+  "service",
+  "authGateway",
+  "webPage",
+  "clientState",
+  "edgeWiring",
+] as const;
+
+export type SpecialistAgentKind = (typeof SPECIALIST_AGENT_KINDS)[number];
+
+export interface SpecialistTaskSpec {
+  specialist: SpecialistAgentKind;
+  instruction: string;
+  targetNodeIds?: string[];
+}
+
+export interface ArchitectDispatchStepRecord {
+  specialist: SpecialistAgentKind;
+  instruction: string;
+  targetNodeIds?: string[];
+  outcomeSummary?: string;
+}
+
+export interface ArchitectStepDecision {
+  action: "dispatch" | "verify";
+  task?: SpecialistTaskSpec;
+  rationale?: string;
+}
+
+export interface ArchitectDispatchPlan {
+  tasks: SpecialistTaskSpec[];
+  rationale?: string;
+}
+
+export interface VerificationResultSummary {
+  passed: boolean;
+  canRetry: boolean;
+  missingItems: string[];
+  auditWarnings: string[];
+  summary: string;
+}

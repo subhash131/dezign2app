@@ -1,4 +1,3 @@
-import fs from "fs";
 import path from "path";
 import type * as tsType from "typescript";
 import type {
@@ -6,6 +5,13 @@ import type {
   CustomTypeField,
   CustomTypeKind,
 } from "@workspace/canvas/types";
+import {
+  joinRuntimePath,
+  readRuntimeDirEntries,
+  readRuntimeTextFile,
+  resolveRuntimePath,
+  runtimePathExists,
+} from "./runtimeFs";
 
 declare const __non_webpack_require__: typeof require | undefined;
 
@@ -181,15 +187,15 @@ export const UUID_BUILTIN_EXPORTS: PackageExportSymbol[] = [
 ];
 
 function findInPnpmStore(pnpmStoreDir: string, pkg: string): string | null {
-  if (!fs.existsSync(pnpmStoreDir)) return null;
+  if (!runtimePathExists(pnpmStoreDir)) return null;
   const pkgParts = pkg.split("/");
   const escapedPkgPrefix = pkg.replace(/\//g, "+") + "@";
   try {
-    const entries = fs.readdirSync(pnpmStoreDir, { withFileTypes: true });
+    const entries = readRuntimeDirEntries(pnpmStoreDir);
     for (const entry of entries) {
       if (entry.isDirectory() && entry.name.startsWith(escapedPkgPrefix)) {
-        const candidate = path.join(pnpmStoreDir, entry.name, "node_modules", ...pkgParts);
-        if (fs.existsSync(candidate) && fs.existsSync(path.join(candidate, "package.json"))) {
+        const candidate = joinRuntimePath(pnpmStoreDir, entry.name, "node_modules", ...pkgParts);
+        if (runtimePathExists(candidate) && runtimePathExists(joinRuntimePath(candidate, "package.json"))) {
           return candidate;
         }
       }
@@ -233,31 +239,31 @@ export function resolvePackageDirectory(pkg: string, projectDir?: string): strin
 
   const searchStarts: string[] = [];
   if (projectDir) {
-    const clean = path.resolve(projectDir);
-    if (fs.existsSync(clean)) {
+    const clean = resolveRuntimePath(projectDir);
+    if (runtimePathExists(clean)) {
       searchStarts.push(clean);
-      const subTransformers = path.join(clean, "packages", "transformers");
-      if (fs.existsSync(subTransformers)) searchStarts.push(subTransformers);
-      const subBackend = path.join(clean, "packages", "backend");
-      if (fs.existsSync(subBackend)) searchStarts.push(subBackend);
-      const subLg = path.join(clean, "packages", "langgraph");
-      if (fs.existsSync(subLg)) searchStarts.push(subLg);
-      const directLg = path.join(clean, "langgraph");
-      if (fs.existsSync(directLg)) searchStarts.push(directLg);
+      const subTransformers = joinRuntimePath(clean, "packages", "transformers");
+      if (runtimePathExists(subTransformers)) searchStarts.push(subTransformers);
+      const subBackend = joinRuntimePath(clean, "packages", "backend");
+      if (runtimePathExists(subBackend)) searchStarts.push(subBackend);
+      const subLg = joinRuntimePath(clean, "packages", "langgraph");
+      if (runtimePathExists(subLg)) searchStarts.push(subLg);
+      const directLg = joinRuntimePath(clean, "langgraph");
+      if (runtimePathExists(directLg)) searchStarts.push(directLg);
     }
   }
   searchStarts.push(cwd);
 
   const knownLocations = [
-    path.resolve(cwd, ".."),
-    path.resolve(cwd, "../.."),
-    path.resolve(cwd, "apps/web"),
-    path.resolve(cwd, "packages/backend"),
-    path.resolve(cwd, "packages/langgraph"),
-    path.resolve(cwd, "langgraph"),
+    resolveRuntimePath(cwd, ".."),
+    resolveRuntimePath(cwd, "../.."),
+    resolveRuntimePath(cwd, "apps/web"),
+    resolveRuntimePath(cwd, "packages/backend"),
+    resolveRuntimePath(cwd, "packages/langgraph"),
+    resolveRuntimePath(cwd, "langgraph"),
   ];
   for (const loc of knownLocations) {
-    if (fs.existsSync(loc) && !searchStarts.includes(loc)) {
+    if (runtimePathExists(loc) && !searchStarts.includes(loc)) {
       searchStarts.push(loc);
     }
   }
@@ -270,13 +276,13 @@ export function resolvePackageDirectory(pkg: string, projectDir?: string): strin
       visitedDirs.add(currentDir);
 
       // 1. Direct candidate: <currentDir>/node_modules/<pkg>
-      const direct = path.join(currentDir, "node_modules", ...pkgParts);
-      if (fs.existsSync(direct) && fs.existsSync(path.join(direct, "package.json"))) {
+      const direct = joinRuntimePath(currentDir, "node_modules", ...pkgParts);
+      if (runtimePathExists(direct) && runtimePathExists(joinRuntimePath(direct, "package.json"))) {
         return direct;
       }
 
       // 2. pnpm virtual store: <currentDir>/node_modules/.pnpm/<escapedPkg>@<version>/node_modules/<pkg>
-      const pnpmVirtual = path.join(currentDir, "node_modules", ".pnpm");
+      const pnpmVirtual = joinRuntimePath(currentDir, "node_modules", ".pnpm");
       const foundInPnpm = findInPnpmStore(pnpmVirtual, basePkg);
       if (foundInPnpm) {
         return foundInPnpm;
@@ -286,14 +292,14 @@ export function resolvePackageDirectory(pkg: string, projectDir?: string): strin
       // Also check nested langgraph folders: <currentDir>/packages/langgraph/*/node_modules/<pkg> & <currentDir>/langgraph/*/node_modules/<pkg>
       const subFolderCandidates = ["apps", "packages", "langgraph", "packages/langgraph"];
       for (const sub of subFolderCandidates) {
-        const subFolder = path.join(currentDir, sub);
-        if (fs.existsSync(subFolder)) {
+        const subFolder = joinRuntimePath(currentDir, sub);
+        if (runtimePathExists(subFolder)) {
           try {
-            const entries = fs.readdirSync(subFolder, { withFileTypes: true });
+            const entries = readRuntimeDirEntries(subFolder);
             for (const entry of entries) {
               if (entry.isDirectory() || entry.isSymbolicLink()) {
-                const cand = path.join(subFolder, entry.name, "node_modules", ...pkgParts);
-                if (fs.existsSync(cand) && fs.existsSync(path.join(cand, "package.json"))) {
+                const cand = joinRuntimePath(subFolder, entry.name, "node_modules", ...pkgParts);
+                if (runtimePathExists(cand) && runtimePathExists(joinRuntimePath(cand, "package.json"))) {
                   return cand;
                 }
               }
@@ -304,17 +310,17 @@ export function resolvePackageDirectory(pkg: string, projectDir?: string): strin
 
       // 4. Workspace package check: if pkg is a workspace package (e.g. @workspace/langgraph-agent), find its directory by package.json name or folder slug
       for (const sub of subFolderCandidates) {
-        const subFolder = path.join(currentDir, sub);
-        if (fs.existsSync(subFolder)) {
+        const subFolder = joinRuntimePath(currentDir, sub);
+        if (runtimePathExists(subFolder)) {
           try {
-            const entries = fs.readdirSync(subFolder, { withFileTypes: true });
+            const entries = readRuntimeDirEntries(subFolder);
             for (const entry of entries) {
               if (entry.isDirectory() || entry.isSymbolicLink()) {
-                const dir = path.join(subFolder, entry.name);
-                const pjPath = path.join(dir, "package.json");
-                if (fs.existsSync(pjPath)) {
+                const dir = joinRuntimePath(subFolder, entry.name);
+                const pjPath = joinRuntimePath(dir, "package.json");
+                if (runtimePathExists(pjPath)) {
                   try {
-                    const pj = JSON.parse(fs.readFileSync(pjPath, "utf-8"));
+                    const pj = JSON.parse(readRuntimeTextFile(pjPath));
                     if (pj.name === basePkg) {
                       return dir;
                     }
@@ -358,16 +364,16 @@ function findTypesInExportEntry(entry: ExportTargetValue, pkgDir: string): strin
       entry.endsWith(".d.mts") ||
       entry.endsWith(".d.cts")
     ) {
-      const cand = path.resolve(pkgDir, entry);
-      if (fs.existsSync(cand)) return cand;
+      const cand = resolveRuntimePath(pkgDir, entry);
+      if (runtimePathExists(cand)) return cand;
     }
     return null;
   }
   if (typeof entry === "object" && entry !== null) {
     const entryObj = entry as Record<string, ExportTargetValue | undefined>;
     if (typeof entryObj.types === "string") {
-      const cand = path.resolve(pkgDir, entryObj.types);
-      if (fs.existsSync(cand)) return cand;
+      const cand = resolveRuntimePath(pkgDir, entryObj.types);
+      if (runtimePathExists(cand)) return cand;
     }
     for (const key of ["import", "require", "node", "default"]) {
       const val = entryObj[key];
@@ -380,8 +386,8 @@ function findTypesInExportEntry(entry: ExportTargetValue, pkgDir: string): strin
           val.endsWith(".d.mts") ||
           val.endsWith(".d.cts"))
       ) {
-        const cand = path.resolve(pkgDir, val);
-        if (fs.existsSync(cand)) return cand;
+        const cand = resolveRuntimePath(pkgDir, val);
+        if (runtimePathExists(cand)) return cand;
       }
     }
   }
@@ -409,14 +415,14 @@ function resolveDtsEntry(
   version?: string;
   subpathDtsPaths?: string[];
 } {
-  const pkgJsonPath = path.join(pkgDir, "package.json");
-  if (!fs.existsSync(pkgJsonPath)) {
+  const pkgJsonPath = joinRuntimePath(pkgDir, "package.json");
+  if (!runtimePathExists(pkgJsonPath)) {
     return { dtsPath: null, jsPath: null };
   }
 
   let pkgJson: PackageJsonStructure = {};
   try {
-    const raw = fs.readFileSync(pkgJsonPath, "utf-8");
+    const raw = readRuntimeTextFile(pkgJsonPath);
     pkgJson = JSON.parse(raw);
   } catch {
     return { dtsPath: null, jsPath: null };
@@ -442,7 +448,7 @@ function resolveDtsEntry(
         continue;
       }
       const subDts = findTypesInExportEntry(expVal, pkgDir);
-      if (subDts && fs.existsSync(subDts) && !subpathDtsPaths.includes(subDts)) {
+      if (subDts && runtimePathExists(subDts) && !subpathDtsPaths.includes(subDts)) {
         subpathDtsPaths.push(subDts);
       }
     }
@@ -460,8 +466,8 @@ function resolveDtsEntry(
   if (!dtsCandidate) {
     const explicitTypes = pkgJson.types || pkgJson.typings;
     if (explicitTypes) {
-      const candidate = path.resolve(pkgDir, explicitTypes);
-      if (fs.existsSync(candidate)) dtsCandidate = candidate;
+      const candidate = resolveRuntimePath(pkgDir, explicitTypes);
+      if (runtimePathExists(candidate)) dtsCandidate = candidate;
     }
   }
 
@@ -482,8 +488,8 @@ function resolveDtsEntry(
       "src/index.ts",
     ];
     for (const fallback of commonDtsFallbacks) {
-      const candidate = path.resolve(pkgDir, fallback);
-      if (fs.existsSync(candidate)) {
+      const candidate = resolveRuntimePath(pkgDir, fallback);
+      if (runtimePathExists(candidate)) {
         dtsCandidate = candidate;
         break;
       }
@@ -509,8 +515,8 @@ function resolveDtsEntry(
     const jsFields = [pkgJson.module, pkgJson.main];
     for (const f of jsFields) {
       if (typeof f === "string") {
-        const cand = path.resolve(pkgDir, f);
-        if (fs.existsSync(cand)) {
+        const cand = resolveRuntimePath(pkgDir, f);
+        if (runtimePathExists(cand)) {
           jsCandidate = cand;
           break;
         }
@@ -528,8 +534,8 @@ function resolveDtsEntry(
       "wrapper.mjs",
     ];
     for (const fallback of commonJsFallbacks) {
-      const candidate = path.resolve(pkgDir, fallback);
-      if (fs.existsSync(candidate)) {
+      const candidate = resolveRuntimePath(pkgDir, fallback);
+      if (runtimePathExists(candidate)) {
         jsCandidate = candidate;
         break;
       }
@@ -889,10 +895,10 @@ export function extractPackageTypesFromNodeModules(
   ) {
     // If workspace package folder doesn't exist yet on disk, but @langchain is installed in node_modules, use node_modules
     const lcCandidate = [
-      projectDir ? path.join(projectDir, "node_modules", "@langchain") : null,
-      path.join(process.cwd(), "apps", "web", "node_modules", "@langchain"),
-      path.join(process.cwd(), "node_modules", "@langchain"),
-    ].find((d) => d && fs.existsSync(d));
+      projectDir ? joinRuntimePath(projectDir, "node_modules", "@langchain") : null,
+      joinRuntimePath(process.cwd(), "apps", "web", "node_modules", "@langchain"),
+      joinRuntimePath(process.cwd(), "node_modules", "@langchain"),
+    ].find((d) => d && runtimePathExists(d));
     if (lcCandidate) {
       pkgDir = path.dirname(lcCandidate);
     }
@@ -939,7 +945,7 @@ export function extractPackageTypesFromNodeModules(
 
   // Determine entry files to parse
   const entryFiles: string[] = [];
-  if (targetEntryPath && fs.existsSync(targetEntryPath)) {
+  if (targetEntryPath && runtimePathExists(targetEntryPath)) {
     entryFiles.push(targetEntryPath);
   }
 
@@ -1130,22 +1136,22 @@ export function extractPackageTypesFromNodeModules(
 
   if (isLangGraphPackage) {
     const langchainCandidateDirs: string[] = [
-      path.join(pkgDir, "@langchain"),
-      path.join(pkgDir, "node_modules", "@langchain"),
-      path.join(process.cwd(), "apps", "web", "node_modules", "@langchain"),
-      path.join(process.cwd(), "node_modules", "@langchain"),
+      joinRuntimePath(pkgDir, "@langchain"),
+      joinRuntimePath(pkgDir, "node_modules", "@langchain"),
+      joinRuntimePath(process.cwd(), "apps", "web", "node_modules", "@langchain"),
+      joinRuntimePath(process.cwd(), "node_modules", "@langchain"),
     ];
     if (projectDir) {
-      langchainCandidateDirs.unshift(path.join(projectDir, "node_modules", "@langchain"));
+      langchainCandidateDirs.unshift(joinRuntimePath(projectDir, "node_modules", "@langchain"));
       // Check subproject folders like projectDir/langgraph/*/node_modules/@langchain
       for (const sub of ["langgraph", "packages/langgraph"]) {
-        const subRoot = path.join(projectDir, sub);
-        if (fs.existsSync(subRoot)) {
+        const subRoot = joinRuntimePath(projectDir, sub);
+        if (runtimePathExists(subRoot)) {
           try {
-            const entries = fs.readdirSync(subRoot, { withFileTypes: true });
+            const entries = readRuntimeDirEntries(subRoot);
             for (const entry of entries) {
               if (entry.isDirectory() || entry.isSymbolicLink()) {
-                langchainCandidateDirs.unshift(path.join(subRoot, entry.name, "node_modules", "@langchain"));
+                langchainCandidateDirs.unshift(joinRuntimePath(subRoot, entry.name, "node_modules", "@langchain"));
               }
             }
           } catch {}
@@ -1154,9 +1160,9 @@ export function extractPackageTypesFromNodeModules(
     }
 
     for (const lcDir of langchainCandidateDirs) {
-      if (fs.existsSync(lcDir)) {
+      if (runtimePathExists(lcDir)) {
         try {
-          const pkgs = fs.readdirSync(lcDir, { withFileTypes: true });
+          const pkgs = readRuntimeDirEntries(lcDir);
           for (const pkgEntry of pkgs) {
             if (!(pkgEntry.isDirectory() || pkgEntry.isSymbolicLink())) continue;
             const fullPkgName = `@langchain/${pkgEntry.name}`;

@@ -1,4 +1,5 @@
 import { GraphAnnotation, DEFAULT_REQUIREMENTS, DEFAULT_PLAN } from "../state";
+import { SPECIALIST_CONFIGS, SPECIALIST_NODE_NAMES } from "./nodes/specialists";
 import { getMessageToolCalls } from "./utils";
 
 function selectBuilderForPlanStatus(status: string): string {
@@ -16,9 +17,46 @@ function selectBuilderForPlanStatus(status: string): string {
   }
 }
 
+export const routeAfterMiniClarify = (state: typeof GraphAnnotation.State) => {
+  const req = state.requirements ?? DEFAULT_REQUIREMENTS;
+  return req.status === "confirmed" ? "miniDesignAgent" : "__end__";
+};
+
+export const routeAfterArchitect = (state: typeof GraphAnnotation.State) => {
+  if (state.architectAction === "verify" || !state.activeSpecialistTask) {
+    return "verifyAgent";
+  }
+  const specialistCfg = SPECIALIST_CONFIGS[state.activeSpecialistTask.specialist];
+  return specialistCfg ? specialistCfg.nodeName : "verifyAgent";
+};
+
+export const shouldContinueSpecialist = (state: typeof GraphAnnotation.State) => {
+  if (hasMessageToolCalls(state)) return "tools";
+  return "architectOrchestrator";
+};
+
 export const routeAfterIntent = (state: typeof GraphAnnotation.State) => {
   if (state.planMode === false) {
-    return state.intent === "CHAT" ? "chatAgent" : "canvasAgent";
+    if (state.directCanvasEdit) {
+      return "canvasAgent";
+    }
+    if (state.intent === "CHAT" && state.planDecision === "not_applicable") {
+      return "chatAgent";
+    }
+    const req = state.requirements ?? DEFAULT_REQUIREMENTS;
+    const plan = state.implementationPlan ?? DEFAULT_PLAN;
+    if (plan.status === "proposed") {
+      return state.planDecision === "approve"
+        ? "approveMiniDesign"
+        : "miniDesignAgent";
+    }
+    if (plan.status === "approved") {
+      return "architectOrchestrator";
+    }
+    if (req.status !== "confirmed") {
+      return "miniClarifyAgent";
+    }
+    return "miniDesignAgent";
   }
 
   if (state.askBeforeSpecOrPlanEdit) {
@@ -131,6 +169,9 @@ export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   ) {
     return "verifyAgent";
   }
+  if (state.planMode === false && state.implementationPlan?.status === "approved") {
+    return "verifyAgent";
+  }
   if (state.directCanvasEdit || state.planMode === false) {
     if ((state.verifyRetries ?? 0) === 0 && didTurnTouchTransformerTools(state.messages)) {
       return "verifyAgent";
@@ -180,6 +221,10 @@ function getLatestToolBatchCallNames(
 }
 
 export const afterTools = (state: typeof GraphAnnotation.State) => {
+  if (state.activeBuilder && SPECIALIST_NODE_NAMES.has(state.activeBuilder)) {
+    return state.activeBuilder;
+  }
+
   const latestTools = getLatestToolBatchCallNames(state.messages);
 
   if (state.activeBuilder === "frontendAuthBuilder") {
@@ -241,6 +286,9 @@ function selectRepairBuilderForState(state: typeof GraphAnnotation.State): strin
   if (state.directCanvasEdit) {
     return "canvasAgent";
   }
+  if (state.planMode === false) {
+    return "architectOrchestrator";
+  }
   const status = state.implementationPlan?.status;
   if (status === "approved") {
     return "schemaBuilder";
@@ -257,6 +305,9 @@ export const routeAfterVerify = (
   const verification = state.verificationResult;
   if (verification && !verification.passed && verification.canRetry) {
     return selectRepairBuilderForState(state);
+  }
+  if (verification?.passed && state.planMode === false && !state.directCanvasEdit) {
+    return "summarizeAgent";
   }
   return "__end__";
 };

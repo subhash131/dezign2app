@@ -1,3 +1,44 @@
+import type { PipelineStepLike } from "./pipeline-steps";
+
+export type WebSocketSectionId =
+  | "emitter"
+  | "listener"
+  | "clientEmitter"
+  | "clientListener";
+
+export type WebSocketSectionDataKey =
+  | "emitters"
+  | "listeners"
+  | "clientEmitters"
+  | "clientListeners";
+
+export interface WebSocketSectionItemLike<TStep = PipelineStepLike> {
+  id: string;
+  name?: string;
+  action?: string;
+  listenerMode?: string;
+  rooms?: string[];
+  pipelineSteps?: TStep[];
+}
+
+export interface WebSocketSectionDescriptor<
+  TItem extends WebSocketSectionItemLike<unknown> = WebSocketSectionItemLike,
+> {
+  sectionId: WebSocketSectionId;
+  dataKey: WebSocketSectionDataKey;
+  title: string;
+  idPrefix: string;
+  inHandlePrefix: string;
+  outHandlePrefix: string;
+  placeholder: string;
+  emptyText: string;
+  addTitle: string;
+  rowKindLabel: "emitter" | "consumer";
+  inHandleTitle: (name: string) => string;
+  outHandleTitle: (name: string) => string;
+  _itemType?: TItem;
+}
+
 export interface NodeLike {
   id: string;
   type?: string;

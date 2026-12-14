@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { AIMessage, BaseMessage, SystemMessage } from "@langchain/core/messages";
 import { api } from "@workspace/backend/_generated/api";
@@ -19,7 +20,7 @@ import {
   syncTransformerTestCases,
 } from "../../utils";
 import { executeTransformerTests } from "../../tools/transformerRunner";
-import { getMessageToolCalls, invokeTextOnlyLLM } from "../utils";
+import { getMessageToolCalls, invokeStructuredOutputLLM } from "../utils";
 import {
   auditCanvasInvariants,
   filterAuditWarningsForDirectEdit,
@@ -41,12 +42,22 @@ export interface VerifyNodeResult {
 const NON_GAP_PLACEHOLDER_RE =
   /^(?:none|n\/a|na|nil|nothing|no\s+(?:remaining\s+)?gaps?)\.?$/i;
 
+const READ_ONLY_TOOL_NAMES = new Set([
+  "inspect_canvas_graph",
+  "search_npm_packages",
+  "run_transformer_tests",
+]);
+
 function isToolErrorContent(content: unknown): boolean {
   if (typeof content !== "string") return false;
+  const trimmed = content.trim();
   return (
-    content.startsWith("Failed") ||
-    content.startsWith("Error:") ||
-    /"ok"\s*:\s*false/.test(content)
+    trimmed.startsWith("Failed") ||
+    /^error\b[:\s]/i.test(trimmed) ||
+    /Received tool input did not match expected schema/i.test(trimmed) ||
+    /Invalid enum value|Schema validation|ToolException/i.test(trimmed) ||
+    /"ok"\s*:\s*false/.test(trimmed) ||
+    /"error"\s*:\s*"[^"]+"/.test(trimmed)
   );
 }
 
@@ -68,20 +79,46 @@ function summarizeToolFailure(msg: BaseMessage): string {
     : `Tool \`${toolName}\` returned an error.`;
 }
 
-function getLatestToolBatch(messages: BaseMessage[]): BaseMessage[] {
-  const batch: BaseMessage[] = [];
-  let inBatch = false;
+function getCurrentTurnToolMessages(messages: BaseMessage[]): BaseMessage[] {
+  const turnTools: BaseMessage[] = [];
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
     if (!msg) continue;
+    if (msg.type === "human") break;
     if (msg.type === "tool") {
-      inBatch = true;
-      batch.unshift(msg);
-    } else if (inBatch) {
-      break;
+      turnTools.unshift(msg);
     }
   }
-  return batch;
+  return turnTools;
+}
+
+function analyzeTurnToolOutcomes(turnTools: readonly BaseMessage[]): {
+  unresolvedFailures: BaseMessage[];
+  mutatingSuccessCount: number;
+} {
+  const succeededLaterByTool = new Set<string>();
+  const unresolvedFailures: BaseMessage[] = [];
+  let mutatingSuccessCount = 0;
+
+  for (let i = turnTools.length - 1; i >= 0; i--) {
+    const msg = turnTools[i];
+    if (!msg) continue;
+    const toolName =
+      typeof (msg as { name?: string }).name === "string"
+        ? (msg as { name?: string }).name!
+        : "tool";
+    const isErr = isToolErrorMessage(msg);
+    if (!isErr) {
+      succeededLaterByTool.add(toolName);
+      if (!READ_ONLY_TOOL_NAMES.has(toolName)) {
+        mutatingSuccessCount += 1;
+      }
+    } else if (!succeededLaterByTool.has(toolName)) {
+      unresolvedFailures.unshift(msg);
+    }
+  }
+
+  return { unresolvedFailures, mutatingSuccessCount };
 }
 
 function getMessageText(msg: BaseMessage | undefined): string {
@@ -180,6 +217,12 @@ export function extractRequestedPageRoutes(text: string): string[] {
   return routes;
 }
 
+const verificationResponseSchema = z.object({
+  passed: z.boolean().optional(),
+  missingItems: z.array(z.string()).optional(),
+  summary: z.string().optional(),
+});
+
 function parseVerificationJson(raw: string): {
   passed?: boolean;
   missingItems?: string[];
@@ -224,9 +267,16 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const recentToolMsgs = state.messages
       .slice(-12)
       .filter((m) => m.type === "tool");
-    const trailingToolBatch = getLatestToolBatch(state.messages);
-    const trailingFailures = trailingToolBatch.filter((m) => isToolErrorMessage(m));
+    const turnToolMsgs = getCurrentTurnToolMessages(state.messages);
+    const {
+      unresolvedFailures: trailingFailures,
+      mutatingSuccessCount,
+    } = analyzeTurnToolOutcomes(turnToolMsgs);
     const hasTrailingToolFailure = trailingFailures.length > 0;
+    const zeroMutationInDirectEdit =
+      Boolean(state.directCanvasEdit) &&
+      turnToolMsgs.length > 0 &&
+      mutatingSuccessCount === 0;
     const recentToolOutput = recentToolMsgs
       .map((m) =>
         typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""),
@@ -443,13 +493,41 @@ export function createVerifyNode(llm: SupportedChatModel) {
       }),
     );
 
-    const response = await invokeTextOnlyLLM(llm, [verificationPrompt], config);
-    const rawContent =
-      typeof response.content === "string"
-        ? response.content
-        : JSON.stringify(response.content ?? "");
-
-    const parsed = parseVerificationJson(rawContent);
+    const structuredVerify = await invokeStructuredOutputLLM(
+      llm,
+      verificationResponseSchema,
+      [verificationPrompt],
+      config,
+      { name: "verification_critic_result" },
+    );
+    const structuredVal = structuredVerify.parsed;
+    const rawFallbackParsed = parseVerificationJson(structuredVerify.rawText);
+    const parsed =
+      structuredVal &&
+      !structuredVal.missingItems?.some((item) => NON_GAP_PLACEHOLDER_RE.test(item.trim()))
+        ? {
+            passed: structuredVal.passed,
+            missingItems: structuredVal.missingItems?.filter((s) => s.trim().length > 0),
+            hadOnlyNonePlaceholder: false,
+            summary: structuredVal.summary?.trim(),
+          }
+        : rawFallbackParsed ??
+          (structuredVal
+            ? {
+                passed: structuredVal.passed,
+                missingItems: structuredVal.missingItems?.filter(
+                  (item) => item.trim().length > 0 && !NON_GAP_PLACEHOLDER_RE.test(item.trim()),
+                ),
+                hadOnlyNonePlaceholder: Boolean(
+                  structuredVal.missingItems &&
+                    structuredVal.missingItems.length > 0 &&
+                    structuredVal.missingItems.every((item) =>
+                      NON_GAP_PLACEHOLDER_RE.test(item.trim()),
+                    ),
+                ),
+                summary: structuredVal.summary?.trim(),
+              }
+            : null);
     const missingItems = [...(parsed?.missingItems ?? [])];
 
     for (const warning of [...auditWarnings, ...missingParentErrors]) {
@@ -465,7 +543,14 @@ export function createVerifyNode(llm: SupportedChatModel) {
         }
       }
       if (missingItems.length === 0) {
-        missingItems.push("One or more tool calls in the latest batch returned an error.");
+        missingItems.push("One or more tool calls in this turn returned an error.");
+      }
+    }
+    if (zeroMutationInDirectEdit) {
+      const noOpMsg =
+        "No canvas mutation succeeded in this turn; the requested change was not applied to the live canvas.";
+      if (!missingItems.includes(noOpMsg)) {
+        missingItems.push(noOpMsg);
       }
     }
 
@@ -474,26 +559,33 @@ export function createVerifyNode(llm: SupportedChatModel) {
       parsed?.passed === false &&
       parsed.hadOnlyNonePlaceholder &&
       !hasTrailingToolFailure &&
+      !zeroMutationInDirectEdit &&
       auditWarnings.length === 0 &&
       !hasMissingParent
         ? true
         : (parsed?.passed ??
-          (!hasTrailingToolFailure && auditWarnings.length === 0 && !hasMissingParent));
+          (!hasTrailingToolFailure &&
+            !zeroMutationInDirectEdit &&
+            auditWarnings.length === 0 &&
+            !hasMissingParent));
 
     const passed =
       llmPassed &&
       auditWarnings.length === 0 &&
       !hasTrailingToolFailure &&
+      !zeroMutationInDirectEdit &&
       !hasMissingParent;
 
     const summary = hasMissingParent
       ? "Verification failed: a parent node was deleted when only a child sub-item was targeted."
       : hasTrailingToolFailure && !passed
         ? "One or more canvas tool calls failed, so the requested update could not be completed."
-        : parsed?.summary ||
-          (passed
-            ? "Verified the live canvas against your request and stage requirements."
-            : "Verification detected remaining gaps between your request and the live canvas.");
+        : zeroMutationInDirectEdit && !passed
+          ? "No canvas mutation succeeded in this turn, so the requested update was not applied."
+          : parsed?.summary ||
+            (passed
+              ? "Verified the live canvas against your request and stage requirements."
+              : "Verification detected remaining gaps between your request and the live canvas.");
 
     if (!passed) {
       if (missingItems.length === 0) {
@@ -549,9 +641,15 @@ export function createVerifyNode(llm: SupportedChatModel) {
     type ValidStatus = Exclude<ImplementationPlanState["status"], "none">;
     let nextStatus: ValidStatus | "none" = plan.status;
     if (!state.directCanvasEdit) {
-      if (plan.status === "approved") nextStatus = "schema_built";
-      else if (plan.status === "schema_approved") nextStatus = "nodes_built";
-      else if (plan.status === "nodes_approved") nextStatus = "edges_built";
+      if (state.planMode === false && plan.status === "approved") {
+        nextStatus = "edges_built";
+      } else if (plan.status === "approved") {
+        nextStatus = "schema_built";
+      } else if (plan.status === "schema_approved") {
+        nextStatus = "nodes_built";
+      } else if (plan.status === "nodes_approved") {
+        nextStatus = "edges_built";
+      }
     }
 
     const cleanSummary = summary
@@ -560,6 +658,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
 
     const userFacingText =
       !state.directCanvasEdit &&
+      state.planMode !== false &&
       (nextStatus === "schema_built" || nextStatus === "nodes_built")
         ? `<!-- STAGE_APPROVAL_CARD -->\n${cleanSummary}`
         : cleanSummary;

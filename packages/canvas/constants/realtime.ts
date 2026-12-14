@@ -120,5 +120,123 @@ export function isWebRtcPeerRole(val: string): val is "peer" | "initiator" | "re
   return val === "peer" || val === "initiator" || val === "responder";
 }
 
+export const SOCKET_IO_ACTIONS = [
+  "emit",
+  "send",
+  "emitWithAck",
+  "join",
+  "leave",
+  "socketsJoin",
+  "socketsLeave",
+  "fetchSockets",
+  "disconnect",
+  "disconnectSockets",
+  "serverSideEmit",
+] as const;
+
+export const SOCKET_IO_ROOM_ACTIONS = [
+  "join",
+  "leave",
+  "socketsJoin",
+  "socketsLeave",
+] as const;
+
+export const SOCKET_IO_SCOPES = ["io", "socket", "client"] as const;
+
+export const WEBSOCKET_LISTENER_MODES = [
+  "on",
+  "once",
+  "off",
+  "removeAllListeners",
+  "onAny",
+  "prependAny",
+  "offAny",
+  "connection",
+  "disconnecting",
+  "new_namespace",
+  "connect",
+  "disconnect",
+  "connect_error",
+  "ioOn",
+  "ioOnce",
+  "ioOff",
+  "ioRemoveAllListeners",
+  "open",
+  "error",
+  "close",
+  "ping",
+  "packet",
+  "reconnect",
+  "reconnect_attempt",
+  "reconnect_error",
+  "reconnect_failed",
+  "listening",
+  "headers",
+  "wsClientError",
+  "wssClose",
+  "wssError",
+  "message",
+  "pong",
+  "upgrade",
+  "unexpected-response",
+] as const;
+
+export const WEBSOCKET_ENGINES = ["socket.io", "ws"] as const;
+export const WEBSOCKET_ATTACH_MODES = ["attach", "standalone"] as const;
+export const WEBSOCKET_DEFAULT_PATHS = {
+  "socket.io": "/socket.io",
+  ws: "/ws",
+} as const;
+
+export const WEBSOCKET_HANDLE_PREFIXES = {
+  NODE_IN: "ws-node-in",
+  EMIT_IN: "ws-emit-in-",
+  EMIT_OUT: "ws-emit-out-",
+  LISTEN_IN: "ws-listen-in-",
+  LISTEN_OUT: "ws-listen-out-",
+  CLIENT_EMIT_IN: "ws-client-emit-in-",
+  CLIENT_EMIT_OUT: "ws-client-emit-out-",
+  CLIENT_LISTEN_IN: "ws-client-listen-in-",
+  CLIENT_LISTEN_OUT: "ws-client-listen-out-",
+  SERVICE_LISTENER_IN: "rtc-in-",
+  SERVICE_WS_LISTENER_IN: "rtc-in-wsl-",
+  PAGE_WS_LISTENER_OUT: "rtc-out-",
+} as const;
+
+export const WEBSOCKET_SECTION_METADATA = {
+  emitter: {
+    sectionId: "emitter",
+    dataKey: "emitters",
+    idPrefix: "wse-",
+    inHandlePrefix: WEBSOCKET_HANDLE_PREFIXES.EMIT_IN,
+    outHandlePrefix: WEBSOCKET_HANDLE_PREFIXES.EMIT_OUT,
+    rowKindLabel: "emitter",
+  },
+  listener: {
+    sectionId: "listener",
+    dataKey: "listeners",
+    idPrefix: "wsl-",
+    inHandlePrefix: WEBSOCKET_HANDLE_PREFIXES.LISTEN_IN,
+    outHandlePrefix: WEBSOCKET_HANDLE_PREFIXES.LISTEN_OUT,
+    rowKindLabel: "consumer",
+  },
+  clientEmitter: {
+    sectionId: "clientEmitter",
+    dataKey: "clientEmitters",
+    idPrefix: "wsce-",
+    inHandlePrefix: WEBSOCKET_HANDLE_PREFIXES.CLIENT_EMIT_IN,
+    outHandlePrefix: WEBSOCKET_HANDLE_PREFIXES.CLIENT_EMIT_OUT,
+    rowKindLabel: "emitter",
+  },
+  clientListener: {
+    sectionId: "clientListener",
+    dataKey: "clientListeners",
+    idPrefix: "wscl-",
+    inHandlePrefix: WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN,
+    outHandlePrefix: WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_OUT,
+    rowKindLabel: "consumer",
+  },
+} as const;
+
 
 

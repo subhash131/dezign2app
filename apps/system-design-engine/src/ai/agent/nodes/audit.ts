@@ -547,6 +547,290 @@ export function auditCanvasInvariants(
     }
   }
 
+  // 9. Enforce WebSocketNode connection-first, flow (client emit -> server listen -> server emit -> client listen), and room ID rules
+  const wsNodes = nodes.filter((n) => n.type === "websocket");
+  for (const ws of wsNodes) {
+    const wsData = (ws.data || {}) as Record<string, unknown>;
+    const attachMode = wsData.attachMode === "standalone" ? "standalone" : "attach";
+    const hostServiceNodeId =
+      typeof wsData.hostServiceNodeId === "string" ? wsData.hostServiceNodeId : undefined;
+    const serverConfig = isObjectRecord(wsData.serverConfig) ? wsData.serverConfig : {};
+    const clientConfig = isObjectRecord(wsData.clientConfig) ? wsData.clientConfig : {};
+    const emitters = Array.isArray(wsData.emitters)
+      ? (wsData.emitters as Array<Record<string, unknown>>)
+      : [];
+    const listeners = Array.isArray(wsData.listeners)
+      ? (wsData.listeners as Array<Record<string, unknown>>)
+      : [];
+    const clientEmitters = Array.isArray(wsData.clientEmitters)
+      ? (wsData.clientEmitters as Array<Record<string, unknown>>)
+      : [];
+    const clientListeners = Array.isArray(wsData.clientListeners)
+      ? (wsData.clientListeners as Array<Record<string, unknown>>)
+      : [];
+
+    // 9a. Connection must be established before emitting/listening
+    if (attachMode === "attach") {
+      const hostSvc = hostServiceNodeId
+        ? nodes.find((n) => n.id === hostServiceNodeId && n.type === "service")
+        : undefined;
+      if (!hostSvc) {
+        warnings.push(
+          `WebSocketNode "${ws.id}" is in attach mode without a valid \`hostServiceNodeId\`; attach it to a ServiceNode before emitting or listening.`,
+        );
+      } else {
+        for (const ls of listeners) {
+          const lsId = String(ls.id || "");
+          if (!lsId) continue;
+          const hasHostListenerEdge = edges.some(
+            (e) =>
+              e.source === ws.id &&
+              e.sourceHandle === `ws-listen-out-${lsId}` &&
+              e.target === hostSvc.id &&
+              (e.targetHandle === `rtc-in-wsl-${ws.id}-${lsId}` ||
+                String(e.targetHandle || "").startsWith("endpoint-in-")),
+          );
+          if (!hasHostListenerEdge) {
+            warnings.push(
+              `WebSocketNode "${ws.id}" server listener "${String(ls.name || lsId)}" is missing edge \`ws-listen-out-${lsId}\` -> ServiceNode "${hostSvc.id}" (\`rtc-in-wsl-${ws.id}-${lsId}\`).`,
+            );
+          }
+        }
+      }
+    } else if (!wsData.port) {
+      warnings.push(
+        `WebSocketNode "${ws.id}" is in standalone mode without a \`port\` configured.`,
+      );
+    }
+
+    if ((emitters.length > 0 || listeners.length > 0) && serverConfig.enabled === false) {
+      warnings.push(
+        `WebSocketNode "${ws.id}" defines server emitters/listeners while \`serverConfig.enabled\` is false.`,
+      );
+    }
+    if ((clientEmitters.length > 0 || clientListeners.length > 0) && clientConfig.enabled === false) {
+      warnings.push(
+        `WebSocketNode "${ws.id}" defines client emitters/listeners while \`clientConfig.enabled\` is false.`,
+      );
+    }
+
+    // 9b. Flow enforcement: client emit -> server listen -> server emit -> client listen
+    for (const ce of clientEmitters) {
+      const ceId = String(ce.id || "");
+      const ceName = String(ce.name || ce.eventName || "").trim();
+      const hasMatchingServerListener =
+        listeners.some(
+          (ls) =>
+            (ceId && ls.sourceEmitterId === ceId) ||
+            (ceName &&
+              String(ls.name || ls.eventName || "").trim().toLowerCase() ===
+                ceName.toLowerCase()),
+        ) ||
+        edges.some(
+          (e) =>
+            e.source === ws.id &&
+            e.sourceHandle === `ws-client-emit-out-${ceId}` &&
+            e.target === ws.id &&
+            String(e.targetHandle || "").startsWith("ws-listen-in-"),
+        );
+      if (ceName && !hasMatchingServerListener) {
+        warnings.push(
+          `WebSocketNode "${ws.id}" client emitter "${ceName}" has no matching server listener in \`listeners[]\` to handle it (required flow: client emit -> server listen -> server emit -> client listen).`,
+        );
+      }
+    }
+
+    for (const ls of listeners) {
+      if (ls.sourceEmitterId) {
+        const foundCe = clientEmitters.some((ce) => ce.id === ls.sourceEmitterId);
+        if (!foundCe) {
+          warnings.push(
+            `WebSocketNode "${ws.id}" server listener "${String(ls.name || ls.id || "")}" references missing client emitter "${String(ls.sourceEmitterId)}".`,
+          );
+        }
+      }
+      if (Array.isArray(ls.pipelineSteps)) {
+        for (const step of flattenAllPipelineSteps(ls.pipelineSteps as PipelineStepLike[])) {
+          const issues = getStepValidationIssues(step, nodes);
+          if (issues.length > 0) {
+            warnings.push(
+              `WebSocketNode "${ws.id}" listener "${String(ls.name || ls.id || "")}" step "${step.name || step.type}" has invalid/missing mapping(s): ${issues.join("; ")}`,
+            );
+          }
+        }
+      }
+    }
+
+    for (const cl of clientListeners) {
+      if (cl.sourceEmitterId) {
+        const foundSrvEm = emitters.some((em) => em.id === cl.sourceEmitterId);
+        if (!foundSrvEm) {
+          warnings.push(
+            `WebSocketNode "${ws.id}" client listener "${String(cl.name || cl.id || "")}" references missing server emitter "${String(cl.sourceEmitterId)}".`,
+          );
+        }
+      }
+      if (Array.isArray(cl.pipelineSteps)) {
+        for (const step of flattenAllPipelineSteps(cl.pipelineSteps as PipelineStepLike[])) {
+          const issues = getStepValidationIssues(step, nodes);
+          if (issues.length > 0) {
+            warnings.push(
+              `WebSocketNode "${ws.id}" client listener "${String(cl.name || cl.id || "")}" step "${step.name || step.type}" has invalid/missing mapping(s): ${issues.join("; ")}`,
+            );
+          }
+        }
+      }
+    }
+
+    // 9c. Room ID enforcement for room-scoped events & actions
+    const checkRoomRequirement = (
+      item: Record<string, unknown>,
+      kind: "server emitter" | "client emitter",
+    ) => {
+      const action = String(
+        (isObjectRecord(item.socketIo) ? item.socketIo.action : undefined) ||
+          item.action ||
+          "emit",
+      );
+      const isRoomAction =
+        action === "join" ||
+        action === "leave" ||
+        action === "socketsJoin" ||
+        action === "socketsLeave";
+      const sio = isObjectRecord(item.socketIo) ? item.socketIo : {};
+      const delivery = isObjectRecord(item.deliveryOptions) ? item.deliveryOptions : {};
+      const targetsRoom =
+        sio.broadcastTo === "room" ||
+        delivery.target === "room" ||
+        Array.isArray(item.rooms) ||
+        Array.isArray(item.exceptRooms);
+
+      if (!isRoomAction && !targetsRoom) return;
+
+      const itemRooms = Array.isArray(item.rooms)
+        ? item.rooms.filter((r): r is string => typeof r === "string" && r.trim().length > 0)
+        : [];
+      const sioRooms = Array.isArray(sio.rooms)
+        ? sio.rooms.filter((r): r is string => typeof r === "string" && r.trim().length > 0)
+        : [];
+      const hasRoomsSource =
+        (typeof sio.roomsSource === "string" && sio.roomsSource.trim().length > 0) ||
+        isObjectRecord(sio.roomsSource);
+      const payloadFields =
+        isObjectRecord(item.payloadSchema) && Array.isArray(item.payloadSchema.fields)
+          ? (item.payloadSchema.fields as Array<{ name?: string }>)
+          : [];
+      const hasRoomPayloadField = payloadFields.some((f) =>
+        /^(?:room|roomid|room_id|channelid|channel_id)$/i.test(String(f.name || "").trim()),
+      );
+
+      if (
+        itemRooms.length === 0 &&
+        sioRooms.length === 0 &&
+        !hasRoomsSource &&
+        !hasRoomPayloadField
+      ) {
+        warnings.push(
+          `WebSocketNode "${ws.id}" ${kind} "${String(item.name || item.id || action)}" uses room-scoped action "${action}" without maintaining a room ID (set \`rooms[]\`, \`socketIo.roomsSource\`, or a \`roomId\` payload field).`,
+        );
+      }
+    };
+
+    for (const em of emitters) checkRoomRequirement(em, "server emitter");
+    for (const ce of clientEmitters) checkRoomRequirement(ce, "client emitter");
+  }
+
+  // 9d. WebPageNode WebSocket connection-first & edge wiring checks
+  for (const page of nodes.filter((n) => n.type === "webPage")) {
+    const pageData = (page.data || {}) as Record<string, unknown>;
+    const wsEnabled = pageData.websocketEnabled === true;
+    const wsListeners = Array.isArray(pageData.websocketListeners)
+      ? (pageData.websocketListeners as Array<Record<string, unknown>>)
+      : [];
+
+    for (const wl of wsListeners) {
+      const wlId = String(wl.id || "");
+      const wsId = typeof wl.websocketNodeId === "string" ? wl.websocketNodeId : "";
+      const targetListenerId =
+        typeof wl.websocketListenerId === "string" ? wl.websocketListenerId : "";
+      if (!wsEnabled) {
+        warnings.push(
+          `WebPage "${page.id}" subscribes to WebSocket listener "${String(wl.eventName || wlId)}" but \`websocketEnabled\` is not true.`,
+        );
+      }
+      const wsNode = wsId ? wsNodes.find((n) => n.id === wsId) : undefined;
+      if (!wsNode) {
+        warnings.push(
+          `WebPage "${page.id}" WebSocket listener "${wlId}" references missing WebSocketNode "${wsId}".`,
+        );
+      } else {
+        const clientListeners = Array.isArray(wsNode.data?.clientListeners)
+          ? (wsNode.data.clientListeners as Array<{ id?: string }>)
+          : [];
+        if (targetListenerId && !clientListeners.some((c) => c.id === targetListenerId)) {
+          warnings.push(
+            `WebPage "${page.id}" WebSocket listener "${wlId}" references missing \`clientListeners[]\` item "${targetListenerId}" on WebSocketNode "${wsId}".`,
+          );
+        }
+        if (wlId && targetListenerId) {
+          const hasEdge = edges.some(
+            (e) =>
+              e.source === page.id &&
+              e.sourceHandle === `rtc-out-${wlId}` &&
+              e.target === wsId &&
+              e.targetHandle === `ws-client-listen-in-${targetListenerId}`,
+          );
+          if (!hasEdge) {
+            warnings.push(
+              `WebPage "${page.id}" is missing edge \`rtc-out-${wlId}\` -> WebSocketNode "${wsId}" (\`ws-client-listen-in-${targetListenerId}\`).`,
+            );
+          }
+        }
+      }
+    }
+
+    const sections = Array.isArray(pageData.sections)
+      ? (pageData.sections as Array<{ id?: string; actions?: Array<Record<string, unknown>> }>)
+      : [];
+    for (const sec of sections) {
+      for (const act of sec.actions || []) {
+        const actId = String(act.id || "");
+        const steps = Array.isArray(act.actionSteps)
+          ? (act.actionSteps as Array<Record<string, unknown>>)
+          : [];
+        for (const st of steps) {
+          if (st.type !== "websocket_emit") continue;
+          if (!wsEnabled) {
+            warnings.push(
+              `WebPage "${page.id}" action "${String(act.name || actId)}" emits over WebSocket without \`websocketEnabled: true\` (connection must be established first).`,
+            );
+          }
+          const wsId = typeof st.websocketNodeId === "string" ? st.websocketNodeId : "";
+          const emId = typeof st.websocketEmitterId === "string" ? st.websocketEmitterId : "";
+          const wsNode = wsId ? wsNodes.find((n) => n.id === wsId) : undefined;
+          if (!wsNode || !emId) {
+            warnings.push(
+              `WebPage "${page.id}" action "${String(act.name || actId)}" has \`websocket_emit\` missing a valid \`websocketNodeId\` or \`websocketEmitterId\`.`,
+            );
+          } else {
+            const hasEdge = edges.some(
+              (e) =>
+                e.source === page.id &&
+                e.sourceHandle === getWebPageActionOutHandle(actId) &&
+                e.target === wsId &&
+                e.targetHandle === `ws-client-emit-in-${emId}`,
+            );
+            if (!hasEdge) {
+              warnings.push(
+                `WebPage "${page.id}" action "${String(act.name || actId)}" is missing edge \`events-${actId}\` -> WebSocketNode "${wsId}" (\`ws-client-emit-in-${emId}\`).`,
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
   return warnings;
 }
 
@@ -566,7 +850,11 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("unmapped `db_operation`") ||
       w.includes("has invalid/missing mapping(s):") ||
       w.includes("is missing an edge from") ||
-      w.includes("`email_send` pipeline step")
+      w.includes("`email_send` pipeline step") ||
+      w.includes("WebSocketNode") ||
+      w.includes("websocketEnabled") ||
+      w.includes("websocket_emit") ||
+      w.includes("WebSocket listener")
     ) {
       return true;
     }

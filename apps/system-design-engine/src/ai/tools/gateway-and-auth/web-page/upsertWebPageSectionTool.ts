@@ -40,6 +40,7 @@ import {
   buildWiredEdgeKeySet,
   resolveTargetWebPage,
   wireActionApiCallEndpoints,
+  wireActionWebSocketEmits,
 } from "./sectionHelpers";
 import {
   normalizeUpsertWebPageSectionInput,
@@ -307,7 +308,7 @@ function buildSectionActions(params: {
       endpoints,
       userText,
     );
-    const builtSteps = enrichActionSteps(sanitizedInputSteps || [], {
+    const builtSteps = enrichActionSteps((sanitizedInputSteps || []) as FrontendActionStepLike[], {
       nodes,
       endpoints,
       sectionStates: builtStates,
@@ -401,6 +402,15 @@ async function wireSectionEdges(params: {
     actions: builtActions,
   });
 
+  const { wiredWebSocketEmits } = await wireActionWebSocketEmits({
+    convex,
+    projectId,
+    pageId,
+    nodes,
+    wiredKeys,
+    actions: builtActions,
+  });
+
   for (const st of builtStates) {
     if (!st.storeId || !st.fieldId) continue;
     const sourceHandle = getStateStoreFieldOutHandle(st.fieldId);
@@ -454,7 +464,7 @@ async function wireSectionEdges(params: {
     }
   }
 
-  return { wiredEndpoints, wiredStoreBindings, unmatchedApiCalls };
+  return { wiredEndpoints, wiredStoreBindings, unmatchedApiCalls, wiredWebSocketEmits };
 }
 
 /**
@@ -571,8 +581,15 @@ export const upsertWebPageSectionTool = tool(
         ? prevSections.map((s, idx) => (idx === existingIdx ? { ...s, ...newSection } : s))
         : [...prevSections, newSection];
 
+    const hasWebSocketEmitStep = builtActions.some((a) =>
+      a.actionSteps.some((s) => s.type === "websocket_emit"),
+    );
+
     try {
-      await convexPatchNodeData(convex, projectId, page.id, { sections: nextSections });
+      await convexPatchNodeData(convex, projectId, page.id, {
+        sections: nextSections,
+        ...(hasWebSocketEmitStep ? { websocketEnabled: true } : {}),
+      });
     } catch (err) {
       logger.error(
         `[upsert_web_page_section] convexPatchNodeData failed on page=${page.id} section=${sectionId}:`,
