@@ -4,11 +4,16 @@ import {
   generateCanvasId,
   getWebAppZoneHandleId,
   resolveConnectionSideEffects,
+  type BackendEdgeType,
+  type BackendNodeType,
   type CustomTypeItem,
+  type EdgeData,
   type EdgeLike,
   type EndpointLikeRecord,
   type EventLikeRecord,
   type NodeLike,
+  type RawEndpointRecord,
+  type RawEventRecord,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../layout/tierLayout";
 import { GraphAnnotation } from "../state";
@@ -20,9 +25,21 @@ import {
   convexUpsertNode,
   fetchCanvasElements,
   getConvexClient,
+  type CanvasNodeDataRecord,
+  type FetchedCanvasElements,
 } from "../utils";
 import type { EndpointDataForBinding } from "@workspace/types";
 import { enrichEndpointDbOperationSteps } from "./dbOperationBindings";
+
+export interface CanvasNodeRecord extends NodeLike {
+  type?: BackendNodeType | (string & {});
+  data?: CanvasNodeDataRecord;
+}
+
+export interface CanvasEdgeRecord extends EdgeLike {
+  type?: BackendEdgeType | (string & {});
+  data?: EdgeData & Record<string, unknown>;
+}
 
 export function findMatchingServiceEndpointForApiCall(
   step: Record<string, unknown>,
@@ -122,19 +139,19 @@ export function resolveToolContext(config: { configurable?: Record<string, unkno
 }
 
 export function snapshotToCanvasRecords(
-  snapshot: Awaited<ReturnType<typeof fetchCanvasElements>>,
+  snapshot: FetchedCanvasElements,
 ): {
-  nodes: NodeLike[];
-  edges: EdgeLike[];
-  endpoints: EndpointLikeRecord[];
-  events: EventLikeRecord[];
+  nodes: CanvasNodeRecord[];
+  edges: CanvasEdgeRecord[];
+  endpoints: FetchedCanvasElements["endpoints"];
+  events: Array<RawEventRecord & Record<string, unknown>>;
 } {
   return {
     nodes: snapshot.rawNodes.map((n) => ({
       id: n.nodeId,
       type: n.type,
       position: n.position,
-      data: n.data || {},
+      data: n.data,
     })),
     edges: snapshot.rawEdges.map((e) => ({
       id: e.edgeId,
@@ -171,13 +188,13 @@ function resolveEndpointOwnerNode(
 
 function resolveWebPageActionOwnerNode(
   candidateId: string,
-  nodes: readonly NodeLike[],
+  nodes: readonly CanvasNodeRecord[],
 ): { nodeId: string; handleId: string } | undefined {
   const isHandle = /^(?:events-|event-in-|pageload-in-)/.test(candidateId);
   const actId = candidateId.replace(/^(?:events-|event-in-|pageload-in-)/, "");
   for (const node of nodes) {
     if (node.type !== "webPage" || !Array.isArray(node.data?.sections)) continue;
-    for (const sec of node.data.sections as Array<{ actions?: Array<{ id?: string }> }>) {
+    for (const sec of node.data.sections) {
       if (Array.isArray(sec?.actions) && sec.actions.some((a) => a?.id === actId)) {
         return {
           nodeId: node.id,
@@ -191,7 +208,7 @@ function resolveWebPageActionOwnerNode(
 
 function resolveStateStoreFieldOwnerNode(
   candidateId: string,
-  nodes: readonly NodeLike[],
+  nodes: readonly CanvasNodeRecord[],
 ): { nodeId: string; handleId: string } | undefined {
   const isOut = candidateId.startsWith("store-field-out-");
   const isIn = candidateId.startsWith("store-field-in-");
@@ -199,7 +216,7 @@ function resolveStateStoreFieldOwnerNode(
   const fieldId = candidateId.replace(/^store-field-(?:in|out)-/, "");
   for (const node of nodes) {
     if (node.type !== "state_store" || !Array.isArray(node.data?.fields)) continue;
-    if ((node.data.fields as Array<{ id?: string }>).some((f) => f?.id === fieldId)) {
+    if (node.data.fields.some((f) => f?.id === fieldId)) {
       return { nodeId: node.id, handleId: candidateId };
     }
   }
@@ -208,11 +225,11 @@ function resolveStateStoreFieldOwnerNode(
 
 function resolveWebAppZoneOwnerNode(
   candidateId: string,
-  nodes: readonly NodeLike[],
+  nodes: readonly CanvasNodeRecord[],
 ): { nodeId: string; handleId: string } | undefined {
   for (const node of nodes) {
     if (node.type !== "webApp" || !Array.isArray(node.data?.zones)) continue;
-    const zones = node.data.zones as Array<{ id?: string; handleId?: string }>;
+    const zones = node.data.zones;
     const matched = zones.find(
       (z) => z?.handleId === candidateId || z?.id === candidateId,
     );
@@ -221,6 +238,33 @@ function resolveWebAppZoneOwnerNode(
         nodeId: node.id,
         handleId: matched.handleId || getWebAppZoneHandleId(matched.id || candidateId),
       };
+    }
+  }
+  return undefined;
+}
+
+function resolveWebSocketItemOwnerNode(
+  candidateId: string,
+  nodes: readonly CanvasNodeRecord[],
+): { nodeId: string; handleId: string } | undefined {
+  const m = candidateId.match(
+    /^(ws-client-emit|ws-client-listen|ws-emit|ws-listen)-(in|out)-(.+)$/,
+  );
+  if (!m) return undefined;
+  const [, prefix, , itemId] = m;
+  const dataKey =
+    prefix === "ws-client-emit"
+      ? "clientEmitters"
+      : prefix === "ws-client-listen"
+        ? "clientListeners"
+        : prefix === "ws-emit"
+          ? "emitters"
+          : "listeners";
+  for (const node of nodes) {
+    if (node.type !== "websocket") continue;
+    const list = node.data?.[dataKey];
+    if (Array.isArray(list) && list.some((item) => item?.id === itemId)) {
+      return { nodeId: node.id, handleId: candidateId };
     }
   }
   return undefined;
@@ -267,7 +311,8 @@ export async function applyConnectionWithEffects({
       resolveWebPageActionOwnerNode(sourceNodeId, nodes) ??
       resolveEndpointOwnerNode(sourceNodeId, endpoints) ??
       resolveStateStoreFieldOwnerNode(sourceNodeId, nodes) ??
-      resolveWebAppZoneOwnerNode(sourceNodeId, nodes);
+      resolveWebAppZoneOwnerNode(sourceNodeId, nodes) ??
+      resolveWebSocketItemOwnerNode(sourceNodeId, nodes);
     if (resolved) {
       sourceNode = nodes.find((n) => n.id === resolved.nodeId);
       if (sourceNode) {
@@ -283,7 +328,8 @@ export async function applyConnectionWithEffects({
       resolveEndpointOwnerNode(targetNodeId, endpoints) ??
       resolveWebPageActionOwnerNode(targetNodeId, nodes) ??
       resolveStateStoreFieldOwnerNode(targetNodeId, nodes) ??
-      resolveWebAppZoneOwnerNode(targetNodeId, nodes);
+      resolveWebAppZoneOwnerNode(targetNodeId, nodes) ??
+      resolveWebSocketItemOwnerNode(targetNodeId, nodes);
     if (resolved) {
       targetNode = nodes.find((n) => n.id === resolved.nodeId);
       if (targetNode) {
@@ -489,7 +535,7 @@ export async function ensureCustomTypesOnGlobalNode({
     ) || nodes.find((n) => n.type === "types");
 
   if (targetNode) {
-    const existingTypes = (targetNode.data?.types as CustomTypeItem[] | undefined) || [];
+    const existingTypes = targetNode.data?.types || [];
     const nextTypes = [...existingTypes];
     let changed = false;
     for (const item of items) {

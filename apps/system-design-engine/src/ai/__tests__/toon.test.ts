@@ -59,9 +59,7 @@ describe("formatCanvasState TOON snapshot", () => {
             label: "Orders API",
             customFlag: "preserve_me",
           },
-        } as unknown as NonNullable<
-          NonNullable<Parameters<typeof formatCanvasState>[0]>["nodes"]
-        >[number],
+        },
       ],
       edges: [],
       endpoints: [

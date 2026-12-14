@@ -289,12 +289,18 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
           data: {
             label: "WebApp",
             zones: [
-              { id: "public", handleId: "public-in", accessType: "public" },
+              { id: "public", name: "Public", handleId: "public-in", accessType: "public" },
               {
                 id: "private",
+                name: "Private",
                 handleId: "private-in",
                 accessType: "protected",
-                rule: { redirects: { unauthenticated: "/login" } },
+                rule: {
+                  id: "rule_priv",
+                  scope: "zone",
+                  conditions: { kind: "leaf", condition: { type: "auth", op: "signedIn" } },
+                  redirects: { "no-auth": "/login", default: "/login" },
+                },
               },
             ],
           },
@@ -306,7 +312,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
           data: {
             label: "Dashboard",
             route: "/dashboard",
-            accessType: "private",
+            accessType: "private" as const,
             requireAuth: true,
           },
         },
@@ -381,9 +387,9 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
             label: "Portal",
             authNodeId: "auth_1",
             zones: [
-              { id: "public", handleId: "public-in", accessType: "public" },
-              { id: "roles", handleId: "roles-in", accessType: "protected" },
-              { id: "org", handleId: "org-in", accessType: "protected" },
+              { id: "public", name: "Public", handleId: "public-in", accessType: "public" },
+              { id: "roles", name: "Roles", handleId: "roles-in", accessType: "protected" },
+              { id: "org", name: "Org", handleId: "org-in", accessType: "protected" },
             ],
           },
         },
@@ -1758,7 +1764,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
           nodeId: "svc_1",
           type: "service",
           position: { x: 200, y: 0 },
-          data: { label: "Conversations API", techStack: "express", port: "3001" },
+          data: { label: "Conversations API", techStack: "express" as const, port: "3001" },
         },
       ],
       rawEdges: [],
@@ -1772,7 +1778,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
             {
               id: "step_1",
               name: "createConversation",
-              type: "db_operation",
+              type: "db_operation" as const,
               tableNodeId: "ent_conv",
               operationId: "createConversation",
               inputBindings: [],
@@ -1839,14 +1845,14 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
           data: {
             label: "AIConsultantAgent",
             memoryConfig: { enabled: true, checkpointer: "postgres" },
-            stateChannels: [{ key: "messages", type: "BaseMessage[]" }],
+            stateChannels: [{ key: "messages", type: "messages" as const, reducer: "add_messages" }],
           },
         },
         {
           nodeId: "svc_1",
           type: "service",
           position: { x: 100, y: 0 },
-          data: { label: "Chat API", techStack: "express", port: "3001" },
+          data: { label: "Chat API", techStack: "express" as const, port: "3001" },
         },
       ],
       rawEdges: [],
@@ -2068,7 +2074,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
           position: { x: 0, y: 0 },
           data: {
             label: "WebApp",
-            zones: [{ id: "public", handleId: "public-in", accessType: "public" }],
+            zones: [{ id: "public", name: "Public", handleId: "public-in", accessType: "public" as const }],
           },
         },
         {
@@ -2090,7 +2096,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
                     actionSteps: [
                       {
                         id: "astep_1",
-                        type: "api_call",
+                        order: 0,
+                        type: "api_call" as const,
                         method: "POST",
                         route: "/conversations",
                         serviceNodeId: "svc_conv",
@@ -2107,7 +2114,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
           nodeId: "svc_conv",
           type: "service",
           position: { x: 600, y: 0 },
-          data: { label: "Conversation Service", techStack: "express", port: "3001" },
+          data: { label: "Conversation Service", techStack: "express" as const, port: "3001" },
         },
       ],
       rawEdges: [
@@ -4736,8 +4743,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
             label: "WebApp",
             authNodeId: "auth_1",
             zones: [
-              { id: "public", handleId: "public-in", accessType: "public" },
-              { id: "private", handleId: "private-in", accessType: "protected" },
+              { id: "public", name: "Public", handleId: "public-in", accessType: "public" as const },
+              { id: "private", name: "Private", handleId: "private-in", accessType: "protected" as const },
             ],
           },
         },
@@ -4748,7 +4755,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
           data: {
             label: "/pricing",
             route: "/pricing",
-            accessType: "private",
+            accessType: "private" as const,
             requireAuth: true,
           },
         },
@@ -4862,8 +4869,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
           data: {
             label: "WebApp",
             zones: [
-              { id: "public", handleId: "public-in", accessType: "public" },
-              { id: "private", handleId: "private-in", accessType: "protected" },
+              { id: "public", name: "Public", handleId: "public-in", accessType: "public" as const },
+              { id: "private", name: "Private", handleId: "private-in", accessType: "protected" as const },
             ],
           },
         },

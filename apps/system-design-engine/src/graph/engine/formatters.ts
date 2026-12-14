@@ -7,20 +7,6 @@ import {
   type EngineGraphEdge,
   type GraphNode,
 } from "@workspace/canvas";
-import type { WebSocketSectionItemLike } from "@workspace/types";
-
-interface WebPageSectionLike {
-  id: string;
-  name?: string;
-  stateObjects?: Array<{ id: string; name?: string; storeName?: string }>;
-  actions?: Array<{ id: string; name?: string; event?: string }>;
-}
-
-interface RealtimeConnLike {
-  id: string;
-  protocol?: string;
-  eventName?: string;
-}
 
 export function resolveHandleLabel(
   node: GraphNode | undefined,
@@ -29,7 +15,7 @@ export function resolveHandleLabel(
 ): string | null {
   if (!node || !handleId) return null;
 
-  const data = node.data as (BackendNodeData & Record<string, unknown>) | undefined;
+  const data = node.data;
 
   // 0. Gateway / Auth / Cluster 1 handles
   if (handleId === "auth-out" || handleId === "auth-in") return handleId;
@@ -38,20 +24,20 @@ export function resolveHandleLabel(
     return handleId;
   }
   if (handleId === "hook-in" || handleId === "hook-out") {
-    const hName = (data?.hookName as string | undefined) || node.label;
+    const hName = data?.hookName || node.label;
     return `hook: ${hName}`;
   }
   if (handleId === "types-in" || handleId === "types-out") return handleId;
   if (handleId.startsWith("type-in-") || handleId.startsWith("type-out-")) {
     const tId = handleId.replace(/^type-(in|out)-/, "");
-    const tList = (data?.types as Array<{ id: string; name?: string }> | undefined) || [];
+    const tList = data?.types || [];
     const matched = tList.find((t) => t.id === tId || t.name === tId);
     return matched?.name ? `type: ${matched.name}` : handleId;
   }
 
   // WebApp zone handles
   if (node.type === "webApp") {
-    const zones = (data?.zones as Array<{ id: string; name?: string; handleId?: string }> | undefined) || [];
+    const zones = data?.zones || [];
     const zone = zones.find((z) => z.handleId === handleId || `${z.id}-in` === handleId);
     if (zone) return `zone: ${zone.name || zone.id}`;
   }
@@ -59,7 +45,7 @@ export function resolveHandleLabel(
   // StateStore handles
   if (handleId.startsWith("store-field-out-") || handleId.startsWith("store-field-in-")) {
     const fId = handleId.replace(/^store-field-(out|in)-/, "");
-    const fields = (data?.fields as Array<{ id: string; name?: string }> | undefined) || [];
+    const fields = data?.fields || [];
     const field = fields.find((f) => f.id === fId);
     return field?.name ? `state: ${field.name}` : handleId;
   }
@@ -68,7 +54,7 @@ export function resolveHandleLabel(
   // BrowserStorage handles
   if (handleId.startsWith("storage-key-out-") || handleId.startsWith("storage-key-in-")) {
     const kId = handleId.replace(/^storage-key-(out|in)-/, "");
-    const keys = (data?.keys as Array<{ id: string; name?: string }> | undefined) || [];
+    const keys = data?.keys || [];
     const key = keys.find((k) => k.id === kId);
     return key?.name ? `storageKey: ${key.name}` : handleId;
   }
@@ -76,7 +62,7 @@ export function resolveHandleLabel(
   // WebPage section state handles
   if (handleId.startsWith("section-state-in-")) {
     const rest = handleId.replace("section-state-in-", "");
-    const sections = (data?.sections as WebPageSectionLike[] | undefined) || [];
+    const sections = data?.sections || [];
     for (const sec of sections) {
       for (const st of sec.stateObjects || []) {
         if (`${sec.id}-${st.id}` === rest) {
@@ -94,13 +80,12 @@ export function resolveHandleLabel(
     handleId.startsWith("rtc-out-")
   ) {
     const rtcId = handleId.replace(/^(rtc-right-in-|rtc-in-|rtc-out-)/, "");
-    const rtcs = (data?.realtimeConnections as RealtimeConnLike[] | undefined) || [];
+    const rtcs = data?.realtimeConnections || [];
     const rtc = rtcs.find((r) => r.id === rtcId);
     if (rtc) {
       return `rtc(${rtc.protocol || "SSE"}): ${rtc.eventName || rtc.id}`;
     }
-    const wsListeners =
-      (data?.websocketListeners as Array<{ id: string; eventName?: string }> | undefined) || [];
+    const wsListeners = data?.websocketListeners || [];
     const wsl = wsListeners.find((w) => w.id === rtcId);
     return wsl ? `ws: ${wsl.eventName || wsl.id}` : handleId;
   }
@@ -118,14 +103,15 @@ export function resolveHandleLabel(
       (m) => m.inHandlePrefix.startsWith(`${prefix}-`),
     );
     if (sectionMeta && itemId) {
-      const wsList =
-        (data?.[sectionMeta.dataKey] as Array<WebSocketSectionItemLike & { eventName?: string }> | undefined) || [];
+      const wsList = data?.[sectionMeta.dataKey] || [];
       const svcList =
-        sectionMeta.sectionId === "listener"
-          ? ((data?.webSocketListeners as Array<WebSocketSectionItemLike & { eventName?: string }> | undefined) || [])
-          : [];
+        sectionMeta.sectionId === "listener" ? data?.webSocketListeners || [] : [];
       const item = wsList.find((i) => i.id === itemId) || svcList.find((i) => i.id === itemId);
-      return `${prefix}: ${item?.name || item?.eventName || itemId}`;
+      const eventName =
+        item && "eventName" in item && typeof item.eventName === "string"
+          ? item.eventName
+          : undefined;
+      return `${prefix}: ${item?.name || eventName || itemId}`;
     }
   }
 
@@ -139,14 +125,12 @@ export function resolveHandleLabel(
     const actId = handleId
       .replace(/^events-/, "")
       .replace(/^(?:event|pageload|mount|onmount|unmount|interval|effect|sse|websocket|webrtc)-in-/, "");
-    const sections = (data?.sections as WebPageSectionLike[] | undefined) || [];
+    const sections = data?.sections || [];
     for (const sec of sections) {
       const act = (sec.actions || []).find((a) => a.id === actId);
       if (act) return `action: ${act.name || act.event || act.id}`;
     }
-    const legacyEv = (data?.events as Array<{ id?: string; name?: string }> | undefined)?.find(
-      (e) => e.id === actId,
-    );
+    const legacyEv = data?.events?.find((e) => e.id === actId);
     if (legacyEv?.name) return `event: ${legacyEv.name}`;
   }
 
@@ -241,7 +225,7 @@ export function resolveHandleLabel(
   if (handleId === "langgraph-out") return "langgraph-out";
   if (handleId.startsWith("channel-out-")) {
     const chId = handleId.replace("channel-out-", "");
-    const outChs = (data?.outputChannels as Array<{ id: string; name?: string }> | undefined) || [];
+    const outChs = data?.outputChannels || [];
     const matched = outChs.find((c) => c.id === chId);
     return matched?.name ? `channel: ${matched.name}` : handleId;
   }

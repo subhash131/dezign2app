@@ -19,18 +19,28 @@ import {
   toVarName,
   WEBSOCKET_HANDLE_PREFIXES,
   WEBSOCKET_SECTION_METADATA,
+  type BackendEdgeType,
+  type BackendNodeData,
+  type BackendNodeType,
+  type CanvasAuthNodeData,
   type CanvasElements,
+  type CanvasEntityNodeData,
+  type CanvasTransformerNodeData,
+  type CanvasWebAppNodeData,
+  type EdgeData,
+  type IdentityProviderWithNode,
+  type Parameter,
+  type PipelineStepDraft,
   type RawEdgeRecord,
+  type RawEndpointRecord,
+  type RawEventRecord,
   type RawNodeRecord,
+  type RawTestCaseRecord,
   type TransformerTestCase,
 } from "@workspace/canvas";
 import { buildGraph } from "../graph/engine/builder";
 import { resolveHandleLabel } from "../graph/engine/formatters";
-import type {
-  PipelineStepLike,
-  TargetedCanvasElementsInput,
-  TestCaseLikeRecord,
-} from "@workspace/types";
+import type { TargetedCanvasElementsInput } from "@workspace/types";
 import {
   findUnmappedDbOperationArgs,
   getAvailableEntityDbOperations,
@@ -60,28 +70,115 @@ export function getConvexClient(state: { convexUrl?: string; token?: string }) {
   return client;
 }
 
+export type CanvasNodeDataRecord = Omit<
+  BackendNodeData,
+  "authMode" | "dbType" | "framework" | "inputSchema" | "returnSchema"
+> & {
+  authMode?: CanvasWebAppNodeData["authMode"] | CanvasAuthNodeData["authMode"];
+  dbType?: CanvasEntityNodeData["dbType"] | "nosql";
+  framework?: CanvasAuthNodeData["framework"] | string;
+  inputSchema?: Array<
+    | Parameter
+    | {
+        id?: string;
+        name: string;
+        type: string;
+        required?: boolean;
+        isArray?: boolean;
+        description?: string;
+      }
+  >;
+  returnSchema?: Array<
+    | Parameter
+    | {
+        id?: string;
+        name: string;
+        type: string;
+        required?: boolean;
+        isArray?: boolean;
+        description?: string;
+      }
+  >;
+} & Record<string, unknown>;
+
+export interface FetchedCanvasNode extends Omit<RawNodeRecord, "type" | "data"> {
+  nodeId: string;
+  type: BackendNodeType | (string & {});
+  position: { x: number; y: number };
+  data?: CanvasNodeDataRecord;
+}
+
+export interface FetchedCanvasEdge
+  extends Omit<RawEdgeRecord, "type" | "sourceHandle" | "targetHandle" | "data"> {
+  edgeId: string;
+  source: string;
+  target: string;
+  type: BackendEdgeType | (string & {});
+  sourceHandle?: string;
+  targetHandle?: string;
+  data?: EdgeData & Record<string, unknown>;
+}
+
+export type CanvasSnapshotEndpointRecord =
+  | RawEndpointRecord
+  | (Omit<Partial<RawEndpointRecord>, "pipelineSteps" | "publishedEvents"> & {
+      id: string;
+      nodeId: string;
+      name: string;
+      type: string;
+      pipelineSteps?: Array<
+        | PipelineStepDraft
+        | (Omit<
+            Partial<PipelineStepDraft>,
+            "type" | "langGraphMessagesConfig" | "inputBindings" | "functionRef"
+          > & {
+            name: string;
+            type: string;
+            inputBindings?: Array<{
+              argName: string;
+              source: { kind: string; [k: string]: unknown };
+            }>;
+            functionRef?: { name?: string; importPath?: string; [k: string]: unknown };
+            langGraphMessagesConfig?: Record<string, unknown>;
+            [key: string]: unknown;
+          })
+      >;
+      publishedEvents?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    });
+
+export type CanvasSnapshotTestCaseRecord = (RawTestCaseRecord | (Partial<RawTestCaseRecord> & { id: string })) & {
+  label?: string;
+  targetRouteId?: string;
+  initialState?: Record<string, unknown>;
+  expectedState?: Record<string, unknown>;
+  expectedPath?: string[];
+};
+
+export interface FetchedCanvasElements {
+  rawNodes: FetchedCanvasNode[];
+  rawEdges: FetchedCanvasEdge[];
+  endpoints: Array<CanvasSnapshotEndpointRecord & Record<string, unknown>>;
+  events: Array<RawEventRecord & Record<string, unknown>>;
+  identityProviders: Array<IdentityProviderWithNode & Record<string, unknown>>;
+  testCases: CanvasSnapshotTestCaseRecord[];
+}
+
 export async function fetchCanvasElements(
   convex: ConvexHttpClient,
   projectId: string,
-): Promise<{
-  rawNodes: Array<Record<string, unknown> & { nodeId: string; type: string; position: { x: number; y: number }; data?: Record<string, unknown> }>;
-  rawEdges: Array<Record<string, unknown> & { edgeId: string; source: string; target: string; type: string; sourceHandle?: string; targetHandle?: string; data?: Record<string, unknown> }>;
-  endpoints: Array<Record<string, unknown> & { id: string; nodeId: string; name: string; type: string }>;
-  events: Array<Record<string, unknown> & { id: string; nodeId: string; variant?: "publish" | "consume"; name: string }>;
-  identityProviders: Array<Record<string, unknown> & { id: string; nodeId: string; name: string }>;
-  testCases: TestCaseLikeRecord[];
-}> {
+): Promise<FetchedCanvasElements> {
   const elements = await convex.query(api.canvas.getBackendElements, {
     projectId: projectId as Id<"projects">,
     view: "all",
   });
   return {
-    rawNodes: (elements.nodes || []) as Array<Record<string, unknown> & { nodeId: string; type: string; position: { x: number; y: number }; data?: Record<string, unknown> }>,
-    rawEdges: (elements.edges || []) as Array<Record<string, unknown> & { edgeId: string; source: string; target: string; type: string; sourceHandle?: string; targetHandle?: string; data?: Record<string, unknown> }>,
-    endpoints: (elements.endpoints || []) as Array<Record<string, unknown> & { id: string; nodeId: string; name: string; type: string }>,
-    events: (elements.events || []) as Array<Record<string, unknown> & { id: string; nodeId: string; variant?: "publish" | "consume"; name: string }>,
-    identityProviders: (elements.identityProviders || []) as Array<Record<string, unknown> & { id: string; nodeId: string; name: string }>,
-    testCases: (elements.testCases || []) as TestCaseLikeRecord[],
+    rawNodes: (elements.nodes || []) as FetchedCanvasNode[],
+    rawEdges: (elements.edges || []) as FetchedCanvasEdge[],
+    endpoints: (elements.endpoints || []) as FetchedCanvasElements["endpoints"],
+    events: (elements.events || []) as FetchedCanvasElements["events"],
+    identityProviders: (elements.identityProviders || []) as FetchedCanvasElements["identityProviders"],
+    testCases: (elements.testCases || []) as CanvasSnapshotTestCaseRecord[],
   };
 }
 
@@ -89,23 +186,23 @@ export async function fetchTargetedCanvasElements(
   convex: ConvexHttpClient,
   projectId: string,
   input: TargetedCanvasElementsInput,
-): Promise<Awaited<ReturnType<typeof fetchCanvasElements>>> {
+): Promise<FetchedCanvasElements> {
   const elements = await convex.query(api.canvas.getTargetedBackendElements, {
     projectId: projectId as Id<"projects">,
     ...input,
   });
   return {
-    rawNodes: (elements.nodes || []) as Array<Record<string, unknown> & { nodeId: string; type: string; position: { x: number; y: number }; data?: Record<string, unknown> }>,
-    rawEdges: (elements.edges || []) as Array<Record<string, unknown> & { edgeId: string; source: string; target: string; type: string; sourceHandle?: string; targetHandle?: string; data?: Record<string, unknown> }>,
-    endpoints: (elements.endpoints || []) as Array<Record<string, unknown> & { id: string; nodeId: string; name: string; type: string }>,
-    events: (elements.events || []) as Array<Record<string, unknown> & { id: string; nodeId: string; variant?: "publish" | "consume"; name: string }>,
-    identityProviders: (elements.identityProviders || []) as Array<Record<string, unknown> & { id: string; nodeId: string; name: string }>,
-    testCases: (elements.testCases || []) as TestCaseLikeRecord[],
+    rawNodes: (elements.nodes || []) as FetchedCanvasNode[],
+    rawEdges: (elements.edges || []) as FetchedCanvasEdge[],
+    endpoints: (elements.endpoints || []) as FetchedCanvasElements["endpoints"],
+    events: (elements.events || []) as FetchedCanvasElements["events"],
+    identityProviders: (elements.identityProviders || []) as FetchedCanvasElements["identityProviders"],
+    testCases: (elements.testCases || []) as CanvasSnapshotTestCaseRecord[],
   };
 }
 
 export function renderCompiledTransformerPreview(
-  data: Record<string, unknown>,
+  data: CanvasTransformerNodeData | BackendNodeData | CanvasNodeDataRecord,
   label: string,
 ): string {
   const fnName = toVarName(String(data.functionName || label || "transform")) || "transform";
@@ -113,15 +210,7 @@ export function renderCompiledTransformerPreview(
   const inputTypeName = `${pascal}Input`;
   const outputTypeName = `${pascal}Output`;
 
-  const packageImports = Array.isArray(data.packageImports)
-    ? (data.packageImports as Array<{
-        packageName?: string;
-        namedImports?: string[];
-        defaultImport?: string;
-        namespaceImport?: string;
-        isTypeOnly?: boolean;
-      }>)
-    : [];
+  const packageImports = Array.isArray(data.packageImports) ? data.packageImports : [];
 
   const importsStr = packageImports
     .map((item) => {
@@ -148,16 +237,9 @@ export function renderCompiledTransformerPreview(
     .filter(Boolean)
     .join("\n");
 
-  const inputSchema = Array.isArray(data.inputSchema)
-    ? (data.inputSchema as Array<{
-        name?: string;
-        type?: string;
-        required?: boolean;
-        isArray?: boolean;
-      }>)
-    : [];
+  const inputSchema = Array.isArray(data.inputSchema) ? data.inputSchema : [];
   const validInputs = inputSchema.filter((f) => Boolean(f?.name?.trim()));
-  const inputParamNames = validInputs.map((f) => f.name!.trim());
+  const inputParamNames = validInputs.map((f) => f.name.trim());
 
   const formatFieldType = (f: { type?: string; isArray?: boolean }) => {
     const base = f.type?.trim() || "string";
@@ -169,26 +251,19 @@ export function renderCompiledTransformerPreview(
       ? `export interface ${inputTypeName} {\n${validInputs
           .map(
             (f) =>
-              `  ${f.name!.trim()}${f.required === false ? "?" : ""}: ${formatFieldType(f)};`,
+              `  ${f.name.trim()}${f.required === false ? "?" : ""}: ${formatFieldType(f)};`,
           )
           .join("\n")}\n}\n\n`
       : "";
 
-  const returnSchema = Array.isArray(data.returnSchema)
-    ? (data.returnSchema as Array<{
-        name?: string;
-        type?: string;
-        required?: boolean;
-        isArray?: boolean;
-      }>)
-    : [];
+  const returnSchema = Array.isArray(data.returnSchema) ? data.returnSchema : [];
   const validReturns = returnSchema.filter((f) => Boolean(f?.name?.trim()));
   const outputFields =
     validReturns.length > 0
       ? validReturns
           .map(
             (f) =>
-              `  ${f.name!.trim()}${f.required === false ? "?" : ""}: ${formatFieldType(f)};`,
+              `  ${f.name.trim()}${f.required === false ? "?" : ""}: ${formatFieldType(f)};`,
           )
           .join("\n")
       : "  [key: string]: string | number | boolean | null;";
@@ -908,51 +983,38 @@ export function formatToolErrorSummary(
   return combined.replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
-export interface CanvasSnapshotNodeData {
-  label?: string;
-  description?: string;
-  [key: string]: unknown;
-}
+export type CanvasSnapshotNodeData = CanvasNodeDataRecord;
 
 export interface CanvasSnapshotElements {
-  nodes?: Array<{
-    id?: string;
-    nodeId?: string;
-    type?: string;
-    data?: CanvasSnapshotNodeData;
-    position?: { x: number; y: number };
-  }>;
-  edges?: Array<{
-    id?: string;
-    edgeId?: string;
-    source?: string;
-    target?: string;
-    type?: string;
-    sourceHandle?: string;
-    targetHandle?: string;
-    label?: string;
-  }>;
-  endpoints?: Array<{
-    id?: string;
-    nodeId?: string;
-    name?: string;
-    type?: string;
-    [key: string]: unknown;
-  }>;
-  events?: Array<{
-    id?: string;
-    nodeId?: string;
-    variant?: "publish" | "consume";
-    name?: string;
-    [key: string]: unknown;
-  }>;
-  identityProviders?: Array<{
-    id?: string;
-    nodeId?: string;
-    name?: string;
-    [key: string]: unknown;
-  }>;
-  testCases?: TestCaseLikeRecord[];
+  nodes?: Array<
+    Omit<RawNodeRecord, "type" | "data"> & {
+      type?: BackendNodeType | (string & {});
+      data?: CanvasNodeDataRecord | Record<string, unknown>;
+      position?: { x: number; y: number };
+      selected?: boolean;
+      dragging?: boolean;
+      measured?: { width?: number; height?: number };
+    }
+  >;
+  edges?: Array<
+    Omit<RawEdgeRecord, "type" | "sourceHandle" | "targetHandle" | "data"> & {
+      source?: string;
+      target?: string;
+      type?: BackendEdgeType | (string & {});
+      sourceHandle?: string | null;
+      targetHandle?: string | null;
+      label?: string;
+      data?: EdgeData | Record<string, unknown>;
+    }
+  >;
+  endpoints?: CanvasSnapshotEndpointRecord[];
+  events?: Array<
+    RawEventRecord | (Partial<RawEventRecord> & { id: string; nodeId: string; name?: string; variant?: "publish" | "consume" })
+  >;
+  identityProviders?: Array<
+    IdentityProviderWithNode | { id?: string; nodeId?: string; name?: string; [key: string]: unknown }
+  >;
+  testCases?: CanvasSnapshotTestCaseRecord[];
 }
 
 function summarizeConditionNode(node: unknown): string[] {
@@ -1006,11 +1068,25 @@ export function formatCanvasState(
   const events = elements?.events || [];
 
   const graphElements: CanvasElements = {
-    nodes: rawNodes as unknown as RawNodeRecord[],
-    edges: rawEdges as unknown as RawEdgeRecord[],
-    endpoints: endpoints as unknown as CanvasElements["endpoints"],
-    events: events as unknown as CanvasElements["events"],
-    testCases: testCases as unknown as CanvasElements["testCases"],
+    nodes: rawNodes.map((n) => ({
+      id: n.id,
+      nodeId: n.nodeId,
+      type: n.type as BackendNodeType | undefined,
+      data: n.data as BackendNodeData | undefined,
+    })),
+    edges: rawEdges.map((e) => ({
+      id: e.id,
+      edgeId: e.edgeId,
+      source: e.source ?? "",
+      target: e.target ?? "",
+      type: e.type as BackendEdgeType | undefined,
+      sourceHandle: e.sourceHandle ?? null,
+      targetHandle: e.targetHandle ?? null,
+      data: e.data as EdgeData | undefined,
+    })),
+    endpoints: endpoints as RawEndpointRecord[],
+    events: events as RawEventRecord[],
+    testCases: testCases as RawTestCaseRecord[],
   };
   const graph = buildGraph(graphElements);
 
@@ -1018,7 +1094,7 @@ export function formatCanvasState(
   for (const rawNode of rawNodes) {
     const nid = rawNode.nodeId || rawNode.id || "unknown";
     const type = rawNode.type || "unknown";
-    const data = rawNode.data || {};
+    const data = (rawNode.data || {}) as CanvasNodeDataRecord;
     const label = data.label || nid;
     const pos = rawNode.position
       ? `(${Math.round(rawNode.position.x)}, ${Math.round(rawNode.position.y)})`
@@ -1031,17 +1107,7 @@ export function formatCanvasState(
       lines.push(
         `  [WebAppNode - Next.js v16 Frontend] port=${data.port ?? "3000"}, slug=${data.appSlug ?? ""}, authNodeId=${data.authNodeId ?? "none"}, authMode=${data.authMode ?? "none"}`,
       );
-      const zones =
-        (data.zones as Array<{
-          id: string;
-          name: string;
-          parentId?: string;
-          handleId: string;
-          accessType: string;
-          protectionMode?: string;
-          hasLayout?: boolean;
-          rule?: { conditions?: unknown; redirects?: Record<string, string> };
-        }> | undefined) || [];
+      const zones = data.zones || [];
       if (zones.length > 0) {
         lines.push(
           `  zones (wire to WebPage \`page-in\` via sourceNodeId=\`${nid}\`, sourceHandle=<handleId>): ${zones
@@ -1085,22 +1151,7 @@ export function formatCanvasState(
         `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, renderMode=${data.renderMode ?? "client"}, ${isDisconnected ? "connected=false (DISCONNECTED: not connected to any WebApp node)" : `connectedWebAppId=${connectedWebAppId}`}`,
       );
       lines.push(`  handles: target=\`page-in\``);
-      const sections =
-        (data.sections as Array<{
-          id: string;
-          name: string;
-          renderMode?: string;
-          stateObjects?: Array<{ id: string; name: string; type?: string; storeNodeId?: string }>;
-          actions?: Array<{ id: string; name: string; event?: string; actionSteps?: unknown[] }>;
-          componentBindings?: Array<{
-            id: string;
-            name?: string;
-            component?: string;
-            componentType?: string;
-            valueStateName?: string;
-            actionId?: string;
-          }>;
-        }> | undefined) || [];
+      const sections = data.sections || [];
       for (const sec of sections) {
         lines.push(`  section "${sec.name}" [secId: \`${sec.id}\`]`);
         if (sec.stateObjects?.length) {
@@ -1117,25 +1168,33 @@ export function formatCanvasState(
           lines.push(
             `    actions: ${sec.actions
               .map((a) => {
-                const steps = Array.isArray(a.actionSteps)
-                  ? (a.actionSteps as Array<Record<string, unknown>>)
-                  : [];
+                const steps = Array.isArray(a.actionSteps) ? a.actionSteps : [];
                 const flow = steps
                   .map((st) => {
                     const stType = typeof st.type === "string" ? st.type : "step";
                     if (stType === "api_call") {
+                      const legacy = st as { method?: string; route?: string; url?: string };
                       const m =
-                        typeof st.method === "string" ? st.method.toUpperCase() : "";
+                        typeof legacy.method === "string" ? legacy.method.toUpperCase() : "";
                       const r =
-                        typeof st.route === "string"
-                          ? st.route
-                          : typeof st.url === "string"
-                            ? st.url
+                        typeof legacy.route === "string"
+                          ? legacy.route
+                          : typeof legacy.url === "string"
+                            ? legacy.url
                             : "";
                       return [stType, m, r].filter(Boolean).join(" ");
                     }
                     if (stType === "navigation" && typeof st.targetRoute === "string") {
                       return `navigation ${st.targetRoute}`;
+                    }
+                    if (stType === "websocket_emit") {
+                      const targetEm =
+                        typeof st.websocketEmitterName === "string" && st.websocketEmitterName
+                          ? st.websocketEmitterName
+                          : typeof st.websocketEmitterId === "string"
+                            ? st.websocketEmitterId
+                            : "";
+                      return targetEm ? `${stType} ${targetEm}` : stType;
                     }
                     return stType;
                   })
@@ -1150,15 +1209,13 @@ export function formatCanvasState(
             `    components: ${sec.componentBindings
               .map(
                 (c) =>
-                  `${c.componentType || c.component || c.name || "component"}(id="${c.id}"${c.valueStateName ? `, value=${c.valueStateName}` : ""}${c.actionId ? `, action=${c.actionId}` : ""})`,
+                  `${c.componentType || c.name || "component"}(id="${c.id}"${c.valueStateName ? `, value=${c.valueStateName}` : ""}${c.actionId ? `, action=${c.actionId}` : ""})`,
               )
               .join(", ")}`,
           );
         }
       }
-      const rtcs =
-        (data.realtimeConnections as Array<{ id: string; protocol: string; eventName?: string }> | undefined) ||
-        [];
+      const rtcs = data.realtimeConnections || [];
       if (rtcs.length > 0) {
         lines.push(
           `  realtimeConnections: ${rtcs.map((r) => `${r.protocol}:${r.eventName || r.id}(rtcId="${r.id}")`).join(", ")}`,
@@ -1166,7 +1223,7 @@ export function formatCanvasState(
       }
     } else if (type === "auth") {
       lines.push(
-        `  framework=${data.framework || DEFAULT_AUTH_FRAMEWORK}, version=${data.version || DEFAULT_BETTER_AUTH_VERSION}, plugins=[${((data.plugins as string[]) || []).join(",")}], dbId=${data.databaseId ?? "none"}`,
+        `  framework=${data.framework || DEFAULT_AUTH_FRAMEWORK}, version=${data.version || DEFAULT_BETTER_AUTH_VERSION}, plugins=[${(data.plugins || []).join(",")}], dbId=${data.databaseId ?? "none"}`,
       );
       if (data.tableMappings) {
         lines.push(`  tableMappings=${JSON.stringify(data.tableMappings)}`);
@@ -1176,10 +1233,10 @@ export function formatCanvasState(
       }
       lines.push(`  handles: targets=\`payments-plugin-in\`, \`email-plugin-in\`; source=\`auth-out\``);
     } else if (type === "payments") {
-      const plans = (data.plans as Array<{ id: string; name: string; price: string }> | undefined) || [];
+      const plans = data.plans || [];
       lines.push(`  plans: ${plans.map((p) => `${p.name}(${p.price})`).join(", ")}; source=\`injects-plugin-out\``);
     } else if (type === "email") {
-      const templates = (data.templates as Array<{ id: string; name: string }> | undefined) || [];
+      const templates = data.templates || [];
       lines.push(
         `  provider=${data.provider || "resend"}, templates=[${templates
           .map((t) => `${t.name}(out="${getEmailTemplateOutHandle(t.id)}")`)
@@ -1188,10 +1245,7 @@ export function formatCanvasState(
     } else if (type === "page_ref") {
       lines.push(`  targetPageId=${data.targetPageId ?? "none"}; handles: target=\`page-ref-in\`, source=\`ref-out\``);
     } else if (type === "state_store") {
-      const fields =
-        (data.fields as
-          | Array<{ id: string; name: string; type: string; customTypeId?: string }>
-          | undefined) || [];
+      const fields = data.fields || [];
       lines.push(
         `  storeName=${data.storeName || label}, fields=[${fields
           .map(
@@ -1201,7 +1255,7 @@ export function formatCanvasState(
           .join(", ")}]`,
       );
     } else if (type === "browser_storage") {
-      const keys = (data.keys as Array<{ id: string; name: string; type: string }> | undefined) || [];
+      const keys = data.keys || [];
       lines.push(
         `  engine=${data.storageEngine || "localStorage"}, keys=[${keys.map((k) => `${k.name}:${k.type}(id="${k.id}")`).join(", ")}]`,
       );
@@ -1241,7 +1295,7 @@ export function formatCanvasState(
           `  endpoints: ${nodeEps
             .map((ep) => {
               const steps = Array.isArray(ep.pipelineSteps)
-                ? (ep.pipelineSteps as PipelineStepLike[])
+                ? (ep.pipelineSteps as PipelineStepDraft[])
                 : [];
               const allSteps = flattenAllPipelineSteps(steps);
               const unmapped = allSteps
@@ -1301,8 +1355,8 @@ export function formatCanvasState(
                           : "";
                       const tgt =
                         s.type === "langgraph_invoke" &&
-                          typeof (s as Record<string, unknown>).langGraphTargetNodeId === "string"
-                          ? `(target=${String((s as Record<string, unknown>).langGraphTargetNodeId)})`
+                          typeof s.langGraphTargetNodeId === "string"
+                          ? `(target=${s.langGraphTargetNodeId})`
                           : "";
                       return `${idx + 1}:${s.type}:${s.name || s.type}${tgt}${outVar}`;
                     })
@@ -1313,44 +1367,43 @@ export function formatCanvasState(
                 lgSteps.length > 0
                   ? `, langgraph=[${lgSteps
                     .map((s) => {
-                      const rec = s as Record<string, unknown>;
                       const lgParts: string[] = [];
-                      if (typeof rec.langGraphTargetNodeId === "string" && rec.langGraphTargetNodeId) {
-                        lgParts.push(`target=${rec.langGraphTargetNodeId}`);
+                      if (typeof s.langGraphTargetNodeId === "string" && s.langGraphTargetNodeId) {
+                        lgParts.push(`target=${s.langGraphTargetNodeId}`);
                       }
-                      lgParts.push(`action=${rec.langGraphAction === "history" ? "history" : "invoke"}`);
-                      if (typeof rec.langGraphThreadIdSource === "string" && rec.langGraphThreadIdSource) {
-                        lgParts.push(`thread=${rec.langGraphThreadIdSource}`);
+                      lgParts.push(`action=${s.langGraphAction === "history" ? "history" : "invoke"}`);
+                      if (typeof s.langGraphThreadIdSource === "string" && s.langGraphThreadIdSource) {
+                        lgParts.push(`thread=${s.langGraphThreadIdSource}`);
                       }
-                      if (rec.langGraphAction === "history") {
-                        if (typeof rec.langGraphHistoryFormat === "string") {
-                          lgParts.push(`format=${rec.langGraphHistoryFormat}`);
+                      if (s.langGraphAction === "history") {
+                        if (typeof s.langGraphHistoryFormat === "string") {
+                          lgParts.push(`format=${s.langGraphHistoryFormat}`);
                         }
-                        if (rec.langGraphHistoryPaginationEnabled) {
+                        if (s.langGraphHistoryPaginationEnabled) {
                           lgParts.push("paginated=true");
                         }
-                      } else if (rec.langGraphStreamingEnabled) {
-                        const proto = String(rec.langGraphStreamingProtocol || "sse");
-                        const modes = Array.isArray(rec.langGraphStreamModes)
-                          ? rec.langGraphStreamModes.join("+")
+                      } else if (s.langGraphStreamingEnabled) {
+                        const proto = String(s.langGraphStreamingProtocol || "sse");
+                        const modes = Array.isArray(s.langGraphStreamModes)
+                          ? s.langGraphStreamModes.join("+")
                           : "messages";
                         lgParts.push(`stream=${proto}[${modes}]`);
-                        if (typeof rec.clientDeliveryTargetPageId === "string" && rec.clientDeliveryTargetPageId) {
-                          lgParts.push(`targetPage=${rec.clientDeliveryTargetPageId}`);
+                        if (typeof s.clientDeliveryTargetPageId === "string" && s.clientDeliveryTargetPageId) {
+                          lgParts.push(`targetPage=${s.clientDeliveryTargetPageId}`);
                         }
-                        if (typeof rec.clientDeliveryEventName === "string" && rec.clientDeliveryEventName) {
-                          lgParts.push(`event=${rec.clientDeliveryEventName}`);
+                        if (typeof s.clientDeliveryEventName === "string" && s.clientDeliveryEventName) {
+                          lgParts.push(`event=${s.clientDeliveryEventName}`);
                         }
-                        if (rec.langGraphStreamIncludeReasoning === false) {
+                        if (s.langGraphStreamIncludeReasoning === false) {
                           lgParts.push("reasoning=off");
                         }
-                        if (rec.langGraphStreamSubgraphs) {
+                        if (s.langGraphStreamSubgraphs) {
                           lgParts.push("subgraphs=true");
                         }
-                      } else if (typeof rec.langGraphOutputMode === "string") {
-                        lgParts.push(`output=${rec.langGraphOutputMode}`);
+                      } else if (typeof s.langGraphOutputMode === "string") {
+                        lgParts.push(`output=${s.langGraphOutputMode}`);
                       }
-                      if (rec.langGraphTrackTokenUsage) {
+                      if (s.langGraphTrackTokenUsage) {
                         lgParts.push("tokenUsage=true");
                       }
                       return `${s.name || "langgraph_invoke"}(${lgParts.join(", ")})`;
@@ -1372,9 +1425,9 @@ export function formatCanvasState(
       }
     } else if (type === "transformer") {
       const installedPkgs = Array.isArray(data.customDependencies)
-        ? (data.customDependencies as Array<{ name?: string; version?: string }>)
+        ? data.customDependencies
             .filter((d) => Boolean(d?.name?.trim()))
-            .map((d) => `${d.name!.trim()}@${d.version?.trim() || "latest"}`)
+            .map((d) => `${d.name.trim()}@${d.version?.trim() || "latest"}`)
         : [];
       const installedSuffix =
         installedPkgs.length > 0 ? `, installedPackages=[${installedPkgs.join(", ")}]` : "";
@@ -1391,16 +1444,7 @@ export function formatCanvasState(
       );
       lines.push(`  data: ${JSON.stringify(data)}`);
     } else if (type === "types") {
-      const typesList =
-        (data.types as
-          | Array<{
-            id: string;
-            name: string;
-            kind?: string;
-            fields?: Array<{ name: string; type?: string }>;
-            enumValues?: string[];
-          }>
-          | undefined) || [];
+      const typesList = data.types || [];
       lines.push(
         `  scope=${data.scope ?? "global"}, types=[${typesList
           .map((t) => {
@@ -1421,21 +1465,8 @@ export function formatCanvasState(
     } else if (type === "database" || type === "redis_instance") {
       lines.push(`  [SchemaView] engine=${data.dbEngine || "postgres"}, type=${data.dbType || "relational"}`);
     } else if (type === "entity" || type === "redis_schema") {
-      const cols =
-        (data.columns as
-          | Array<{
-            name: string;
-            type: string;
-            isPrimaryKey?: boolean;
-            isUnique?: boolean;
-            isForeignKey?: boolean;
-            references?: { table?: string; column?: string };
-          }>
-          | undefined) || [];
-      const idxs =
-        (data.indexes as
-          | Array<{ name?: string; columns?: string; isUnique?: boolean }>
-          | undefined) || [];
+      const cols = data.columns || [];
+      const idxs = data.indexes || [];
       const colStr = cols
         .map((c) => {
           const tags: string[] = [];
@@ -1498,14 +1529,14 @@ export function formatCanvasState(
     } else if (type === "vector_db_ref") {
       lines.push(`  collectionRef=${data.collectionRef ?? "none"}, dbRef=${data.dbRef ?? "none"}; target=\`database-target\``);
     } else if (type === "storage") {
-      const buckets = (data.buckets as Array<{ id: string; name: string }> | undefined) || [];
+      const buckets = data.buckets || [];
       lines.push(
         `  provider=${data.storageProvider || "s3"}, buckets=[${buckets.map((b) => `${b.name}(out="buckets:out:${b.id}")`).join(", ")}]`,
       );
     } else if (type === "storage_operation_ref") {
       lines.push(`  storageNodeId=${data.storageNodeId ?? ""}, bucket=${data.bucketName ?? ""}; target=\`storage-ref-header\``);
     } else if (type === "kafka") {
-      const topics = (data.topics as Array<{ id: string; name: string }> | undefined) || [];
+      const topics = data.topics || [];
       lines.push(
         `  topics=[${topics.map((t) => `${t.name}(in="topics:in:${t.id}", out="topics:out:${t.id}")`).join(", ")}]`,
       );
@@ -1514,14 +1545,14 @@ export function formatCanvasState(
         `  fn=${data.functionName ?? label}, ${data.method || "POST"} ${data.url || ""}; targets=\`input-vars-in\`, \`external-in\`; source=\`external-out\``,
       );
     } else if (type === "langgraph") {
-      const steps = (data.graphSteps as Array<{ id: string; name: string; type: string }> | undefined) || [];
-      const graphEdges = (data.graphEdges as Array<{ source: string; targets?: Array<{ id: string; kind: string }> }> | undefined) || [];
-      const stateChs = (data.stateChannels as Array<{ key: string; type: string }> | undefined) || [];
-      const inChs = (data.inputChannels as Array<{ key: string; type?: string; required?: boolean }> | undefined) || [];
-      const outChs = (data.outputChannels as Array<{ id: string; name: string }> | undefined) || [];
-      const toolDefs = (data.toolDefinitions as Array<{ name?: string; id?: string }> | undefined) || [];
-      const mwDefs = (data.middlewareDefinitions as Array<{ name?: string; type?: string }> | undefined) || [];
-      const memCfg = data.memoryConfig as { checkpointer?: string; enabled?: boolean } | undefined;
+      const steps = data.graphSteps || [];
+      const graphEdges = data.graphEdges || [];
+      const stateChs = data.stateChannels || [];
+      const inChs = data.inputChannels || [];
+      const outChs = data.outputChannels || [];
+      const toolDefs = data.toolDefinitions || [];
+      const mwDefs = data.middlewareDefinitions || [];
+      const memCfg = data.memoryConfig;
       const edgeSummary = graphEdges
         .map((e) => `${e.source}->${(e.targets || []).map((t) => t.id).join("|")}`)
         .join(", ");
@@ -1529,18 +1560,28 @@ export function formatCanvasState(
         `  checkpointer=${memCfg?.enabled === false ? "none" : memCfg?.checkpointer || "postgres"}, stateChannels=[${stateChs.map((c) => `${c.key}:${c.type}`).join(", ")}], inputChannels=[${inChs.map((c) => (c.required ? `${c.key}*` : c.key)).join(", ")}], steps=[${steps.map((s) => `${s.name}:${s.type}(${s.id})`).join(", ")}], graphEdges=[${edgeSummary}], tools=[${toolDefs.map((t) => t.name || t.id).join(", ")}], middleware=[${mwDefs.map((m) => m.name || m.type).join(", ")}], outputChannels=[${outChs.map((c) => `${c.name}(out="channel-out-${c.id}")`).join(", ")}]; source=\`langgraph-out\``,
       );
     } else if (type === "websocket") {
-      const serverCfg = (data.serverConfig as Record<string, unknown> | undefined) || {};
-      const clientCfg = (data.clientConfig as Record<string, unknown> | undefined) || {};
+      const serverCfg = data.serverConfig;
+      const clientCfg = data.clientConfig;
       const formatSectionItems = (key: keyof typeof WEBSOCKET_SECTION_METADATA) => {
         const meta = WEBSOCKET_SECTION_METADATA[key];
-        const items = (data[meta.dataKey] as Array<Record<string, unknown>> | undefined) || [];
+        const items = data[meta.dataKey] || [];
         return items.map((item) => {
-          const itemId = String(item.id || "");
-          const itemName = String(item.name || item.eventName || itemId);
-          const actionTag = item.action ? `, action=${String(item.action)}` : "";
-          const rooms = Array.isArray(item.rooms) && item.rooms.length > 0 ? `, rooms=[${item.rooms.join(",")}]` : "";
-          const stepsCount = Array.isArray(item.pipelineSteps) ? `, steps=${item.pipelineSteps.length}` : "";
-          return `${itemName}(id="${itemId}", in="${meta.inHandlePrefix}${itemId}", out="${meta.outHandlePrefix}${itemId}"${actionTag}${rooms}${stepsCount})`;
+          const itemId = item.id || "";
+          const eventName =
+            "eventName" in item && typeof item.eventName === "string"
+              ? item.eventName
+              : undefined;
+          const itemName = item.name || eventName || itemId;
+          const action = "action" in item && item.action ? `, action=${item.action}` : "";
+          const rooms =
+            Array.isArray(item.rooms) && item.rooms.length > 0
+              ? `, rooms=[${item.rooms.join(",")}]`
+              : "";
+          const stepsCount =
+            "pipelineSteps" in item && Array.isArray(item.pipelineSteps)
+              ? `, steps=${item.pipelineSteps.length}`
+              : "";
+          return `${itemName}(id="${itemId}", in="${meta.inHandlePrefix}${itemId}", out="${meta.outHandlePrefix}${itemId}"${action}${rooms}${stepsCount})`;
         });
       };
       const ce = formatSectionItems("clientEmitter");
@@ -1548,7 +1589,7 @@ export function formatCanvasState(
       const se = formatSectionItems("emitter");
       const cl = formatSectionItems("clientListener");
       lines.push(
-        `  [WebSocketNode] attachMode=${String(data.attachMode || "attach")}, hostServiceNodeId=${String(data.hostServiceNodeId || "none")}, serverEnabled=${serverCfg.enabled !== false}, serverPath=${String(serverCfg.path || "/ws")}, clientEnabled=${clientCfg.enabled !== false}, handleIn=\`${WEBSOCKET_HANDLE_PREFIXES.NODE_IN}\``,
+        `  [WebSocketNode] attachMode=${data.attachMode || "attach"}, hostServiceNodeId=${data.hostServiceNodeId || "none"}, serverEnabled=${serverCfg?.enabled !== false}, serverPath=${serverCfg?.path || "/ws"}, clientEnabled=${clientCfg?.enabled !== false}, handleIn=\`${WEBSOCKET_HANDLE_PREFIXES.NODE_IN}\``,
       );
       if (ce.length > 0) lines.push(`  clientEmitters: ${ce.join(", ")}`);
       if (sl.length > 0) lines.push(`  serverListeners: ${sl.join(", ")}`);
@@ -1562,14 +1603,14 @@ export function formatCanvasState(
       type === "redis-pubsub" ||
       type === "redis-streams"
     ) {
-      const queues = (data.queues as Array<{ id?: string; name?: string }> | undefined) || [];
-      const channels = (data.channels as Array<{ id?: string; name?: string }> | undefined) || [];
-      const streams = (data.streams as Array<{ id?: string; name?: string }> | undefined) || [];
+      const queues = data.queues || [];
+      const channels = data.channels || [];
+      const streams = data.streams || [];
       const resourceItems = queues.length > 0 ? queues : channels.length > 0 ? channels : streams;
       const itemsStr = resourceItems.map((r) => `${r.name || r.id || "item"}(id="${r.id || ""}")`).join(", ");
-      const sqsBroker = (data.sqsBroker as Record<string, unknown> | undefined) || {};
+      const sqsBroker = data.sqsBroker;
       const brokerMeta = [
-        sqsBroker.fifo !== undefined ? `fifo=${Boolean(sqsBroker.fifo)}` : "",
+        sqsBroker?.fifo !== undefined ? `fifo=${Boolean(sqsBroker.fifo)}` : "",
         data.delivery ? `delivery=${String(data.delivery)}` : "",
         data.failureHandling ? `failureHandling=${String(data.failureHandling)}` : "",
       ].filter(Boolean).join(", ");
@@ -1688,7 +1729,7 @@ const TRANSIENT_UI_KEYS = new Set([
   "hidden",
 ]);
 
-function stripTransientUiFields<T extends Record<string, unknown>>(
+function stripTransientUiFields<T extends object>(
   record: T,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};

@@ -24,6 +24,7 @@ import {
   resolveCustomTypeRef,
   resolveToolContext,
   snapshotToCanvasRecords,
+  type CanvasNodeRecord,
 } from "./shared";
 
 function normalizeNameKey(value: unknown): string {
@@ -35,12 +36,12 @@ function normalizeNameKey(value: unknown): string {
  * store/storage/hook/label identifier so repeated tool calls update instead of duplicating.
  */
 function findExistingFrontendNode(
-  nodes: readonly NodeLike[],
+  nodes: readonly CanvasNodeRecord[],
   type: string,
   nodeId: string | undefined,
   candidateNames: Array<string | undefined>,
-  fallbackMatcher?: (node: NodeLike) => boolean,
-): NodeLike | undefined {
+  fallbackMatcher?: (node: CanvasNodeRecord) => boolean,
+): CanvasNodeRecord | undefined {
   if (nodeId) {
     const byId = nodes.find((n) => n.id === nodeId && n.type === type);
     if (byId) return byId;
@@ -78,13 +79,15 @@ export const upsertStateStoreTool = tool(
     ]);
     const nodeId = existing?.id || generateCanvasId("store");
 
-    type StateFieldInput = NonNullable<Parameters<typeof buildStateStoreData>[0]["fields"]>[number];
-    type StateActionInput = NonNullable<Parameters<typeof buildStateStoreData>[0]["actions"]>[number];
     const existingFields = Array.isArray(existing?.data?.fields)
-      ? (existing.data.fields as StateFieldInput[])
+      ? existing.data.fields
       : [];
-    const existingActions = Array.isArray(existing?.data?.actions)
-      ? (existing.data.actions as StateActionInput[])
+    type StateStoreActionInput = NonNullable<Parameters<typeof buildStateStoreData>[0]["actions"]>[number];
+    const existingActions: StateStoreActionInput[] = Array.isArray(existing?.data?.actions)
+      ? existing.data.actions.map((a) => ({
+          ...a,
+          actionType: a.actionType === "stream" ? "custom" : a.actionType,
+        }))
       : [];
     const mergedFields = mergeNamedItemsByIdOrName(existingFields, input.fields).map((f) => {
       const resolvedType = resolveCustomTypeRef(
@@ -262,10 +265,7 @@ export const upsertBrowserStorageTool = tool(
     );
     const nodeId = existing?.id || generateCanvasId("bstorage");
 
-    type BrowserKeyInput = NonNullable<Parameters<typeof buildBrowserStorageData>[0]["keys"]>[number];
-    const existingKeys = Array.isArray(existing?.data?.keys)
-      ? (existing.data.keys as BrowserKeyInput[])
-      : [];
+    const existingKeys = Array.isArray(existing?.data?.keys) ? existing.data.keys : [];
     const mergedKeys = mergeNamedItemsByIdOrName(existingKeys, input.keys);
 
     const built = buildBrowserStorageData({
@@ -351,13 +351,11 @@ export const upsertCustomHookTool = tool(
     ]);
     const nodeId = existing?.id || generateCanvasId("hook");
 
-    type HookParamInput = NonNullable<Parameters<typeof buildHookData>[0]["inputParams"]>[number];
-    type HookReturnInput = NonNullable<Parameters<typeof buildHookData>[0]["returnSchema"]>[number];
     const existingParams = Array.isArray(existing?.data?.inputParams)
-      ? (existing.data.inputParams as HookParamInput[])
+      ? existing.data.inputParams
       : [];
     const existingReturns = Array.isArray(existing?.data?.returnSchema)
-      ? (existing.data.returnSchema as HookReturnInput[])
+      ? existing.data.returnSchema
       : [];
 
     const built = buildHookData({

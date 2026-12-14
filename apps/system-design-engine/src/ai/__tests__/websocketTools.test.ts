@@ -264,6 +264,7 @@ describe("WebSocketNode system-design-engine integration", () => {
                     actionSteps: [
                       {
                         id: "st-1",
+                        order: 0,
                         type: "websocket_emit",
                         websocketNodeId: "ws-1",
                         websocketEmitterId: "wsce-1",

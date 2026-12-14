@@ -20,7 +20,9 @@ import {
   applyConnectionWithEffects,
   resolveToolContext,
   snapshotToCanvasRecords,
+  type CanvasNodeRecord,
 } from "../../shared";
+import type { CanvasNodeDataRecord } from "../../../utils";
 import {
   extractHumanConversationText,
   sanitizeWebPageLabelAndRoute,
@@ -347,13 +349,14 @@ export const upsertWebPageTool = tool(
       });
       const autoAppPos = computeNextTierPosition(nodes, "webApp");
       await convexUpsertNode(convex, projectId, autoAppId, "webApp", autoAppPos, autoAppData);
-      targetWebApp = {
+      const createdApp: CanvasNodeRecord = {
         id: autoAppId,
         type: "webApp",
         position: autoAppPos,
-        data: autoAppData,
+        data: autoAppData as CanvasNodeDataRecord,
       };
-      nodes.push(targetWebApp);
+      targetWebApp = createdApp;
+      nodes.push(createdApp);
       webAppZones.push(
         ...readPlainObjectArray(autoAppData.zones).map((z) => ({
           id: readOptionalString(z, "id") || "",

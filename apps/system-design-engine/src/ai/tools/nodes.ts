@@ -324,7 +324,7 @@ export const patchNodeDataTool = tool(
       for (const edge of webAppEdges) {
         const parentWebApp = snapshot.rawNodes.find((n) => n.nodeId === edge.source);
         const webAppZones = Array.isArray(parentWebApp?.data?.zones)
-          ? (parentWebApp!.data!.zones as Array<Record<string, unknown>>)
+          ? parentWebApp!.data!.zones
           : [];
         const matchedZone = webAppZones.find((z) => z.id === nextZoneId);
         const nextHandle =

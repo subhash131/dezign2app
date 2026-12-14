@@ -3,6 +3,7 @@ import {
   conditionNodeSchema,
   normalizePageRoute,
   type BuildWebAppZoneInput,
+  type CanvasAuthNodeData,
   type ConditionNode,
   type NodeLike,
 } from "@workspace/canvas";
@@ -238,7 +239,7 @@ export function resolveAuthRedirectLinks(
 }
 
 export function detectEmailAuthRequirements(
-  authData: Record<string, unknown> | undefined,
+  authData: CanvasAuthNodeData | Record<string, unknown> | undefined,
 ): {
   needsEmailNode: boolean;
   hasMagicLink: boolean;
