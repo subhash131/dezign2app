@@ -645,7 +645,7 @@ describe("AiPanelChatView @ mention picker", () => {
       data: {
         label: "Chat Socket",
         engine: "socket.io",
-        attachMode: "service",
+        attachMode: "attach",
         hostServiceNodeId: "service-orders",
         serverConfig: { path: "/ws-chat" },
         clientListeners: [
