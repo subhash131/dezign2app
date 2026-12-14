@@ -348,7 +348,8 @@ export function buildWebSocketChildren(node: BackendNode): MentionPartItem[] {
   const clientListeners = data.clientListeners ?? [];
   const emitters = data.emitters ?? [];
   const listeners = data.listeners ?? [];
-  const rooms = data.rooms ?? [];
+  type WebSocketRoomEntry = string | { id?: string; name?: string };
+  const rooms = (data as { rooms?: WebSocketRoomEntry[] }).rooms ?? [];
 
   const buildEmitterPart = (
     item: NonNullable<BackendNode["data"]["emitters"]>[number],
@@ -357,7 +358,7 @@ export function buildWebSocketChildren(node: BackendNode): MentionPartItem[] {
     kind: string,
   ): MentionPartItem => {
     const label =
-      item.name || item.eventName || `${sectionKey === "clientEmitters" ? "clientEmit" : "emit"}_${idx + 1}`;
+      item.name || item.eventNames?.[0] || `${sectionKey === "clientEmitters" ? "clientEmit" : "emit"}_${idx + 1}`;
     const payloadFields = item.payloadSchema?.fields ?? [];
     const ackFields = item.ackSchema?.fields ?? [];
     const children: MentionPartItem[] = [];
