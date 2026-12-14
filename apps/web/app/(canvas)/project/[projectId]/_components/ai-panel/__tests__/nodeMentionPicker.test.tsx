@@ -17,15 +17,9 @@ import {
 import { groupContextReferencesToQueryInput } from "@workspace/types";
 import { AiPanelChatView } from "../AiPanelChatView";
 
-vi.mock("@/lib/stores/aiModelStore", () => ({
-  useAiModelStore: (selector: (s: { planModeEnabled: boolean }) => unknown) =>
-    selector({ planModeEnabled: false }),
-}));
-
 vi.mock("../AiModelSelector", () => ({
   AiModelSelector: () => <div data-testid="mock-model-selector" />,
   AiThinkingToggle: () => <div data-testid="mock-thinking-toggle" />,
-  AiPlanModeToggle: () => <div data-testid="mock-plan-toggle" />,
 }));
 
 function makeTestNodes(): BackendNode[] {

@@ -10,8 +10,6 @@ export async function POST(req: NextRequest) {
       projectId,
       chatId,
       phase,
-      planMode,
-      buildAllStages,
       canvasStateContext,
       references,
       knownNodeIds,
@@ -40,8 +38,6 @@ export async function POST(req: NextRequest) {
       projectId,
       chatId,
       ...(typeof phase === "number" ? { phase } : {}),
-      ...(typeof planMode === "boolean" ? { planMode } : {}),
-      ...(typeof buildAllStages === "boolean" ? { buildAllStages } : {}),
       ...(canvasStateContext !== undefined ? { canvasStateContext } : {}),
       ...(Array.isArray(references) && references.length > 0
         ? { references }

@@ -12,14 +12,12 @@ import {
 } from "../../state";
 import {
   allTools,
-  selectToolsForPlanStatus,
   snapshotToCanvasRecords,
   toActionIntentTools,
 } from "../../tools";
 import {
   buildReflectionClosingPrompt,
   buildReflectionPrompt,
-  getStageClosingInstruction,
   systemPromptTemplate,
 } from "../../prompts";
 import {
@@ -67,8 +65,7 @@ export function createReflectNode(llm: SupportedChatModel) {
     const convex = getConvexClient(state);
     const hasTargetedRefs =
       Array.isArray(state.referencedEntities) &&
-      state.referencedEntities.length > 0 &&
-      (state.directCanvasEdit || !state.planMode);
+      state.referencedEntities.length > 0;
     let snapshot = hasTargetedRefs
       ? await fetchTargetedCanvasElements(
           convex,
@@ -100,23 +97,14 @@ export function createReflectNode(llm: SupportedChatModel) {
       isWebPageOrAuthToolBatch(recentToolNames) ||
       analyzeWebPageAdditionConversation(state.messages).status !== "not_applicable";
 
-    const auditWarnings =
-      plan.status === "approved"
-        ? []
-        : state.directCanvasEdit
-          ? filterAuditWarningsForDirectEdit(auditCanvasInvariants(snapshot), {
-              isWebPageOrAuthEdit,
-            })
-          : plan.status === "schema_approved"
-            ? auditCanvasInvariants(snapshot).filter(
-                (w) => !w.includes("is missing an edge from"),
-              )
-            : auditCanvasInvariants(snapshot);
+    const auditWarnings = state.directCanvasEdit
+      ? filterAuditWarningsForDirectEdit(auditCanvasInvariants(snapshot), {
+          isWebPageOrAuthEdit,
+        })
+      : auditCanvasInvariants(snapshot);
     const currentCanvasState = formatSnapshotCanvasState(snapshot);
 
-    const stageClosingInstruction = state.directCanvasEdit
-      ? ""
-      : getStageClosingInstruction(plan.status);
+    const stageClosingInstruction = "";
 
     const verificationFeedbackItems =
       (state.verifyRetries ?? 0) > 0 &&
@@ -151,14 +139,7 @@ export function createReflectNode(llm: SupportedChatModel) {
         }
       }
     }
-    const priorStage2BuilderTurns =
-      (state.frontendToolTurns ?? 0) +
-      (state.backendToolTurns ?? 0) +
-      (state.clientStateToolTurns ?? 0);
-    const effectiveReflectTurns = Math.max(
-      0,
-      toolCallsSinceLastHuman - priorStage2BuilderTurns,
-    );
+    const effectiveReflectTurns = toolCallsSinceLastHuman;
     const maxAllowedToolTurns = 3 + (state.verifyRetries ?? 0) * 2;
     const allowMoreToolCalls = effectiveReflectTurns < maxAllowedToolTurns;
 
@@ -199,9 +180,7 @@ export function createReflectNode(llm: SupportedChatModel) {
           state.referencedEntities,
         ),
       );
-      const baseReflectTools = state.directCanvasEdit
-        ? allTools
-        : selectToolsForPlanStatus(plan.status);
+      const baseReflectTools = allTools;
       // Fresh canvas state is already in SystemMessage (unless targeted refs narrowed it);
       // disallow repeated inspect_canvas_graph loops once full canvas is present,
       // already inspected, or a mutation already succeeded with 0 audit warnings.

@@ -297,8 +297,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const convex = hasConvex ? getConvexClient(state) : null;
 
     if (convex && state.projectId) {
-      const hasTargetedRefs =
-        refs.length > 0 && (state.directCanvasEdit || !state.planMode);
+      const hasTargetedRefs = refs.length > 0;
       const snapshot = hasTargetedRefs
         ? await fetchTargetedCanvasElements(
             convex,
@@ -322,8 +321,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
           );
         }
       }
-      const rawWarnings =
-        plan.status === "approved" ? [] : auditCanvasInvariants(snapshot);
+      const rawWarnings = auditCanvasInvariants(snapshot);
       const recentToolNames = recentToolMsgs
         .map((m) => (typeof m.name === "string" ? m.name : ""))
         .filter(Boolean);
@@ -337,9 +335,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
         webPageAnalysis.status !== "not_applicable";
       auditWarnings = state.directCanvasEdit
         ? filterAuditWarningsForDirectEdit(rawWarnings, { isWebPageOrAuthEdit })
-        : plan.status === "schema_approved"
-          ? rawWarnings.filter((w) => !w.includes("is missing an edge from"))
-          : rawWarnings;
+        : rawWarnings;
 
       const touchedTransformerTool = recentToolNames.some(
         (n) =>
@@ -650,28 +646,15 @@ export function createVerifyNode(llm: SupportedChatModel) {
 
     type ValidStatus = Exclude<ImplementationPlanState["status"], "none">;
     let nextStatus: ValidStatus | "none" = plan.status;
-    if (!state.directCanvasEdit) {
-      if (state.planMode === false && plan.status === "approved") {
-        nextStatus = "edges_built";
-      } else if (plan.status === "approved") {
-        nextStatus = "schema_built";
-      } else if (plan.status === "schema_approved") {
-        nextStatus = "nodes_built";
-      } else if (plan.status === "nodes_approved") {
-        nextStatus = "edges_built";
-      }
+    if (!state.directCanvasEdit && plan.status === "approved") {
+      nextStatus = "edges_built";
     }
 
     const cleanSummary = summary
       .replace(/<!--\s*(STAGE_APPROVAL_CARD|CONFIRMED_STAGE_APPROVAL)\s*-->/g, "")
       .trim();
 
-    const userFacingText =
-      !state.directCanvasEdit &&
-      state.planMode !== false &&
-      (nextStatus === "schema_built" || nextStatus === "nodes_built")
-        ? `<!-- STAGE_APPROVAL_CARD -->\n${cleanSummary}`
-        : cleanSummary;
+    const userFacingText = cleanSummary;
 
     const update: VerifyNodeResult = {
       messages: [new AIMessage(userFacingText)],

@@ -14,7 +14,116 @@ import { SupportedChatModel } from "../../llmFactory";
 import { formatLiveCanvasBlock, formatReferencedEntitiesBlock } from "../../prompts/canvasContext";
 import { getConvexClient } from "../../utils";
 import { invokeStructuredOutputLLM, invokeTextOnlyLLM, sanitizeMessages } from "../utils";
-import { canonicalizeRequirementsPayload } from "./requirements";
+
+const CANON_PAGE_ROUTE_TOKEN = String.raw`(?:[^|\[\]]|\[[^\]]+\])+?`;
+const CANON_PAGE_ENTRY_RE = new RegExp(
+  String.raw`^\[\s*(?:Page(?:\s*:\s*|\s+)(?=[^|\]]+)|(?=\/))(${CANON_PAGE_ROUTE_TOKEN})(?:\s*\|\s*([^|\]]+?))?(?:\s*\|\s*([^\]]+?))?\s*\]\s*(.*)$`,
+  "i",
+);
+const CANON_CLIENT_ENTRY_RE =
+  /^\[\s*Client(?:\s*:\s*|\s+)([^|\]]+?)(?:\s*\|\s*([^\]]+?))?\s*\]\s*(.*)$/i;
+const CANON_WEBHOOK_ENTRY_RE =
+  /^\[\s*Webhook(?:\s*:\s*|\s+)([^|\]]+?)(?:\s*\|\s*([^\]]+?))?\s*\]\s*(.*)$/i;
+
+function normalizeCanonicalRoute(rawRoute: string): string {
+  const cleaned = rawRoute.trim().replace(/\s+/g, "-");
+  if (!cleaned || cleaned === "/") return "/";
+  return cleaned.startsWith("/") ? cleaned : `/${cleaned}`;
+}
+
+function defaultTitleFromRoute(route: string): string {
+  if (route === "/") return "Landing";
+  const seg = route
+    .split("/")
+    .filter(Boolean)
+    .pop()
+    ?.replace(/^\[(.+)\]$/, "$1")
+    .replace(/[-_]/g, " ");
+  if (!seg) return "Page";
+  return seg.charAt(0).toUpperCase() + seg.slice(1);
+}
+
+function canonicalizeFunctionalEntry(rawEntry: string): string {
+  let current = rawEntry.trim();
+  if (!current) return "";
+
+  for (let depth = 0; depth < 3; depth++) {
+    const pageMatch = current.match(CANON_PAGE_ENTRY_RE);
+    if (pageMatch) {
+      const route = normalizeCanonicalRoute(pageMatch[1] ?? "/");
+      const name = (pageMatch[2] ?? "").trim() || defaultTitleFromRoute(route);
+      const access = (pageMatch[3] ?? "").trim() || "public";
+      const feature = (pageMatch[4] ?? "").trim();
+
+      if (
+        route === "/app" &&
+        name.toLowerCase() === "core app" &&
+        feature.startsWith("[") &&
+        (CANON_PAGE_ENTRY_RE.test(feature) ||
+          CANON_CLIENT_ENTRY_RE.test(feature) ||
+          CANON_WEBHOOK_ENTRY_RE.test(feature))
+      ) {
+        current = feature;
+        continue;
+      }
+
+      const prefix = `[Page ${route} | ${name} | ${access}]`;
+      return feature ? `${prefix} ${feature}` : prefix;
+    }
+
+    const clientMatch = current.match(CANON_CLIENT_ENTRY_RE);
+    if (clientMatch) {
+      const clientType = (clientMatch[1] ?? "other").trim().toLowerCase() || "other";
+      const name = (clientMatch[2] ?? "").trim() || "Client";
+      const cap = (clientMatch[3] ?? "").trim();
+      const prefix = `[Client ${clientType} | ${name}]`;
+      return cap ? `${prefix} ${cap}` : prefix;
+    }
+
+    const webhookMatch = current.match(CANON_WEBHOOK_ENTRY_RE);
+    if (webhookMatch) {
+      const platform = (webhookMatch[1] ?? "custom").trim().toLowerCase() || "custom";
+      const name = (webhookMatch[2] ?? "").trim() || "Webhook";
+      const events = (webhookMatch[3] ?? "").trim();
+      const prefix = `[Webhook ${platform} | ${name}]`;
+      return events ? `${prefix} ${events}` : prefix;
+    }
+
+    break;
+  }
+
+  return current;
+}
+
+function dedupeTrimmed(items: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of items) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+export function canonicalizeRequirementsPayload(input: {
+  functional: string[];
+  nonFunctional: string[];
+  assumptions: string[];
+}): {
+  functional: string[];
+  nonFunctional: string[];
+  assumptions: string[];
+} {
+  return {
+    functional: dedupeTrimmed(input.functional.map(canonicalizeFunctionalEntry)),
+    nonFunctional: dedupeTrimmed(input.nonFunctional),
+    assumptions: dedupeTrimmed(input.assumptions),
+  };
+}
 
 export const MAX_PRIOR_CONTEXT_CHARS = 1800;
 
@@ -387,7 +496,6 @@ Existing Draft Requirements:
       const msgText = `Before drafting the mini-design, please clarify these details (or reply **"use defaults"**):\n\n${qLines}`;
       return {
         requirements: pendingReqs,
-        readyForRequirementsSync: false,
         messages: [new AIMessage(msgText)],
       };
     }
@@ -399,7 +507,6 @@ Existing Draft Requirements:
     await persistRequirements(state, confirmedReqs, activePhase);
     return {
       requirements: confirmedReqs,
-      readyForRequirementsSync: true,
     };
   };
 

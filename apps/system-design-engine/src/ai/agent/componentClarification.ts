@@ -172,9 +172,7 @@ function messageText(msg: BaseMessage | undefined): string {
 }
 
 function hasCardMarker(text: string): boolean {
-  return /<!--\s*(?:DISCOVERY_CARD|DESIGN_SPEC_CARD|STAGE_APPROVAL_CARD)\s*-->/i.test(
-    text,
-  );
+  return /<!--\s*MINI_DESIGN_CARD\s*-->/i.test(text);
 }
 
 function normalizeRoute(route: string): string {

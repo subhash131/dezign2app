@@ -29,8 +29,6 @@ export function createChatNode(llm: SupportedChatModel) {
 
     const systemMsg = new SystemMessage(
       buildChatAssistantPrompt(state.canvasStateContext, state.requirements, {
-        askBeforeSpecOrPlanEdit: state.askBeforeSpecOrPlanEdit,
-        plan: state.implementationPlan,
         referencedEntities: state.referencedEntities,
       }),
     );

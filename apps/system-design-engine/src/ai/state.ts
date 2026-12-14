@@ -23,10 +23,6 @@ export const GraphAnnotation = Annotation.Root({
     reducer: (_, y) => y,
     default: () => 1,
   }),
-  planMode: Annotation<boolean>({
-    reducer: (_, y) => y,
-    default: () => false,
-  }),
   priorPhasesContext: Annotation<string>({
     reducer: (_, y) => y,
     default: () => "",
@@ -66,19 +62,11 @@ export const GraphAnnotation = Annotation.Root({
   }),
   // Per-turn classifier signals, consumed immediately by routing — not meant to
   // carry meaning across turns the way requirements/implementationPlan do.
-  readyForRequirementsSync: Annotation<boolean>({
-    reducer: (_, y) => y,
-    default: () => false,
-  }),
   planDecision: Annotation<"approve" | "revise" | "not_applicable">({
     reducer: (_, y) => y,
     default: () => "not_applicable",
   }),
   directCanvasEdit: Annotation<boolean>({
-    reducer: (_, y) => y,
-    default: () => false,
-  }),
-  askBeforeSpecOrPlanEdit: Annotation<boolean>({
     reducer: (_, y) => y,
     default: () => false,
   }),
@@ -106,18 +94,6 @@ export const GraphAnnotation = Annotation.Root({
     reducer: (_, y) => y,
     default: () => [],
   }),
-  frontendToolTurns: Annotation<number>({
-    reducer: (x, y) => x + y,
-    default: () => 0,
-  }),
-  backendToolTurns: Annotation<number>({
-    reducer: (x, y) => x + y,
-    default: () => 0,
-  }),
-  clientStateToolTurns: Annotation<number>({
-    reducer: (x, y) => x + y,
-    default: () => 0,
-  }),
   verifyRetries: Annotation<number>({
     reducer: (x, y) => x + y,
     default: () => 0,
@@ -136,12 +112,6 @@ export const GraphAnnotation = Annotation.Root({
       summary: "",
     }),
   }),
-});
-
-export const requirementsSchema = z.object({
-  functional: z.array(z.string()),
-  nonFunctional: z.array(z.string()),
-  assumptions: z.array(z.string()),
 });
 
 export type RequirementsState = (typeof GraphAnnotation.State)["requirements"];
