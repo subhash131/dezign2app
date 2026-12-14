@@ -8,7 +8,6 @@ import {
   Brain,
   Check,
   ChevronDown,
-  ClipboardList,
   Cpu,
   KeyRound,
   Loader2,
@@ -110,28 +109,6 @@ export function AiThinkingToggle({
       disabledLabel="No Think"
       enabledTitle="Thinking mode enabled — click to disable reasoning for faster responses"
       disabledTitle="Thinking mode disabled — click to re-enable reasoning"
-    />
-  );
-}
-
-export function AiPlanModeToggle({
-  disabled = false,
-  compact = false,
-}: AiModeToggleProps) {
-  const planModeEnabled = useAiModelStore((s) => s.planModeEnabled);
-  const togglePlanModeEnabled = useAiModelStore((s) => s.togglePlanModeEnabled);
-
-  return (
-    <AiModeToggleButton
-      enabled={planModeEnabled}
-      onToggle={togglePlanModeEnabled}
-      disabled={disabled}
-      compact={compact}
-      icon={<ClipboardList className="w-3 h-3 shrink-0" />}
-      enabledLabel="Plan"
-      disabledLabel="Direct"
-      enabledTitle="Plan mode enabled — follows Specs & Design workflow before building (click for Direct command mode)"
-      disabledTitle="Plan mode disabled — executes your commands directly on the canvas (click to enable Plan mode)"
     />
   );
 }

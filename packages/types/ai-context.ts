@@ -166,8 +166,6 @@ export interface CanvasAiRequestPayload {
   projectId: string;
   chatId: string;
   phase?: number;
-  planMode?: boolean;
-  buildAllStages?: boolean;
   canvasStateContext?: string;
   references?: CanvasContextReference[];
   knownNodeIds?: string[];

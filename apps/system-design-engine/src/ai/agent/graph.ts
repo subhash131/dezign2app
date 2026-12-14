@@ -9,8 +9,6 @@ import {
   routeAfterIntent,
   routeAfterMiniClarify,
   shouldContinue,
-  shouldContinueClientState,
-  shouldContinueFrontend,
   shouldContinueSpecialist,
   afterTools,
   shouldContinueReflect,
@@ -44,17 +42,6 @@ export function createGraph(llmOverride?: LlmRuntimeOverride) {
     .addNode("clientStateAgent", agentNodes.clientStateAgent)
     .addNode("edgeWiringAgent", agentNodes.edgeWiringAgent)
     .addNode("summarizeAgent", agentNodes.summarizeAgent)
-    .addNode("requirementsAgent", reqPlanNodes.requirementsAgent)
-    .addNode("syncRequirements", reqPlanNodes.syncRequirements)
-    .addNode("planAgent", reqPlanNodes.planAgent)
-    .addNode("approvePlan", reqPlanNodes.approvePlan)
-    .addNode("approveSchema", reqPlanNodes.approveSchema)
-    .addNode("approveNodes", reqPlanNodes.approveNodes)
-    .addNode("schemaBuilder", agentNodes.schemaBuilder)
-    .addNode("frontendAuthBuilder", agentNodes.frontendAuthBuilder)
-    .addNode("backendBuilder", agentNodes.backendBuilder)
-    .addNode("clientStateBuilder", agentNodes.clientStateBuilder)
-    .addNode("wiringBuilder", agentNodes.wiringBuilder)
     .addNode("canvasAgent", agentNodes.canvasAgent)
     .addNode("tools", agentNodes.customToolNode)
     .addNode("reflectAgent", agentNodes.reflectAgent)
@@ -81,18 +68,7 @@ export function createGraph(llmOverride?: LlmRuntimeOverride) {
     .addConditionalEdges("clientStateAgent", shouldContinueSpecialist)
     .addConditionalEdges("edgeWiringAgent", shouldContinueSpecialist)
     .addEdge("summarizeAgent", "__end__")
-    .addEdge("requirementsAgent", "__end__")
-    .addEdge("syncRequirements", "planAgent")
-    .addEdge("planAgent", "__end__")
-    .addEdge("approvePlan", "schemaBuilder")
-    .addEdge("approveSchema", "frontendAuthBuilder")
-    .addEdge("approveNodes", "wiringBuilder")
 
-    .addConditionalEdges("schemaBuilder", shouldContinue)
-    .addConditionalEdges("frontendAuthBuilder", shouldContinueFrontend)
-    .addConditionalEdges("backendBuilder", shouldContinue)
-    .addConditionalEdges("clientStateBuilder", shouldContinueClientState)
-    .addConditionalEdges("wiringBuilder", shouldContinue)
     .addConditionalEdges("canvasAgent", shouldContinue)
     .addConditionalEdges("tools", afterTools)
     .addConditionalEdges("reflectAgent", shouldContinueReflect)

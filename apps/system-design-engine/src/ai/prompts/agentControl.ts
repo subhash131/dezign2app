@@ -3,7 +3,6 @@ import { ImplementationPlanState, RequirementsState } from "../state";
 import {
   formatLiveCanvasBlock,
   formatReferencedEntitiesBlock,
-  hasLiveCanvasState,
 } from "./canvasContext";
 
 function summarizeSpecsForIntent(items: string[], maxItems = 8, maxChars = 600): string {
@@ -17,91 +16,6 @@ function summarizeSpecsForIntent(items: string[], maxItems = 8, maxChars = 600):
   return remaining > 0 ? `${joined} (+${remaining} more)` : joined;
 }
 
-export function buildIntentIdentifierPrompt(params: {
-  hasPriorAssistantTurns: boolean;
-  existing: RequirementsState;
-  plan: ImplementationPlanState;
-  conversationContext: string;
-  canvasStateContext?: string;
-  referencedEntities?: readonly CanvasContextReference[];
-}): string {
-  const {
-    hasPriorAssistantTurns,
-    existing,
-    plan,
-    conversationContext,
-    canvasStateContext,
-    referencedEntities,
-  } = params;
-  const isCanvasEmpty = !hasLiveCanvasState(canvasStateContext);
-  const liveCanvasSummary = !isCanvasEmpty
-    ? canvasStateContext!.trim().slice(0, 800)
-    : "Canvas is empty.";
-  const referencedBlock = formatReferencedEntitiesBlock(referencedEntities);
-
-  const existingCanvasComponentRule = isCanvasEmpty
-    ? `- Note: The canvas is currently EMPTY. If the user asks to build an app or AI Agent (e.g. "help me build an AI Agent"), set "intent": "CREATE_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable". Only set "intent": "EDIT_SYSTEM", "affectsRequirements": false when they explicitly ask to add a single concrete infrastructure node (e.g. "add a simple server").`
-    : `- If the user asks to directly build, add, edit, fix, resolve, map, remove, or connect specific components/features/errors on the existing canvas (e.g. "build a simple ai agent", "add a simple server", "add an endpoint", "can you fix it?", "fix the mapping"), or is replying to an assistant clarification question (e.g. "public", "private", access control), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".`;
-
-  const gateContext =
-    existing.status === "confirmed" && plan.status === "none"
-      ? `Requirements are already confirmed, and no architecture design plan exists yet.
-Do NOT automatically return CREATE_SYSTEM unless the user EXPLICITLY asks to generate, propose, create, or move to the architecture design plan / design specification from the confirmed specs.
-- If the user says something is missing in req/specs/requirements, or asks to add, update, change, or include an app-level feature/page/capability in requirements or specs, set "intent": "EDIT_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable".
-${existingCanvasComponentRule}
-- If the user is asking a question, discussing tradeoffs, or asking for an explanation (not requesting a Design Spec or canvas edit), set "intent": "CHAT", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".
-- ONLY set "intent": "CREATE_SYSTEM", "affectsRequirements": false when the user explicitly requests generating/proposing the architecture design plan or starting a full-system design spec.`
-      : !hasPriorAssistantTurns
-        ? `This is the FIRST message in a brand-new chat (the assistant has not asked discovery questions or proposed a plan in this chat yet). If the user is asking to design or build an app, system, or AI agent from scratch on an empty canvas (e.g. "help me build a simple chat app", "help me build an AI Agent"), set "intent": "CREATE_SYSTEM", "affectsRequirements": true, "readyForRequirementsSync": false, "planDecision": "not_applicable". ${isCanvasEmpty ? 'Only if they ask to add a single concrete infrastructure node (e.g. "add a simple server"), set "intent": "EDIT_SYSTEM", "affectsRequirements": false.' : 'If they are asking to directly add/modify/remove/connect a specific canvas component (e.g. a server/service, endpoint, table, cache, or edge), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "readyForRequirementsSync": false, "planDecision": "not_applicable".'}`
-        : existing.status !== "confirmed"
-          ? `The assistant is currently gathering or refining requirements in Discovery. The UI already provides a "Confirm & Generate Design" button, so users will chat to discuss or edit requirements before confirming.
-Set "readyForRequirementsSync": true ONLY if the user explicitly confirms the specs or asks to proceed/use defaults (e.g. "confirm requirements", "looks good, proceed to design", "use defaults", "skip questions").
-If the user provides route/feature clarifications, corrections, or edits (e.g. clarifying what /chat vs /chat/:id should do), set "readyForRequirementsSync": false and "affectsRequirements": true so the Discovery Draft gets updated instead of jumping to Design.`
-          : plan.status === "proposed" ||
-              plan.status === "schema_built" ||
-              plan.status === "nodes_built"
-            ? `The assistant just proposed an architecture stage (plan, schema, or nodes) and is awaiting approval.
-Determine "planDecision": "approve" if the user accepts it (e.g. "looks good", "proceed",
-"build it"), "revise" if they explicitly want changes to the proposed design plan or stage, or "not_applicable" if their message is a pure question or a direct canvas component edit unrelated to approving/revising the plan.`
-            : plan.status === "edges_built"
-              ? `The architecture has already been built onto the live canvas (edges_built).
-If the user asks to add, edit, remove, or connect specific canvas components (e.g. add a server/service, endpoint, database/table, cache, page, or edge), set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "planDecision": "not_applicable".
-Only set "affectsRequirements": true if the user explicitly asks to redesign the whole system or start a brand-new architecture plan.`
-              : `The architecture plan is approved and in stage execution (${plan.status}).
-If the user asks to execute the current build stage (Schema, Nodes, or Wiring) based on the approved plan, set "intent": "EDIT_SYSTEM", "affectsRequirements": false, "planDecision": "not_applicable".`;
-
-  return `Analyze the user's latest message in the context of the recent conversation and determine the intent.
-Available Intents:
-- CREATE_SYSTEM: The user wants to build a new system architecture from scratch.
-- EDIT_SYSTEM: The user wants to modify the existing system (add/edit/fix/map/delete/connect nodes, pipeline steps, endpoint schemas, webApp zones, pages, layouts, auth, state stores, services, endpoints, DBs, Kafka, external APIs, or LangGraph agents).
-- CHAT: The user is ONLY asking a pure question or making a trivial comment that does NOT involve any canvas change whatsoever.
-
-Also determine "affectsRequirements": true only if the message introduces a NEW app-level capability,
-page, scale target, or constraint that requires updating Discovery/Requirements before planning.
-Direct canvas component additions or structural edits (e.g. adding a server/service, endpoint, database, cache, or edge) MUST set "affectsRequirements": false.
-Answers to clarifying questions or plan-approval replies are also false.
-
-${gateContext}
-
-Confirmed Requirements So Far:
-Functional: ${summarizeSpecsForIntent(existing.functional)}
-Non-Functional: ${summarizeSpecsForIntent(existing.nonFunctional, 6, 400)}
-
-Live Canvas State (Current Codebase):
-${liveCanvasSummary}${referencedBlock}
-
-Return ONLY JSON, no prose, no markdown fences:
-{
-  "intent": "CREATE_SYSTEM" | "EDIT_SYSTEM" | "CHAT",
-  "affectsRequirements": boolean,
-  "readyForRequirementsSync": boolean,
-  "planDecision": "approve" | "revise" | "not_applicable"
-}
-
-Recent Conversation Context:
-${conversationContext}`;
-}
-
 const NODE_REFERENCE_FORMAT_RULE =
   `\n- **Node references in replies**: NEVER print raw internal node IDs or UUIDs (e.g. \`auth-ec368948-...\`, \`webapp-62949b04-...\`, \`service-...\`, \`entity-...\`) in parentheses or prose. Refer to nodes by their human-readable label as clickable links \`[Node Label](node:<nodeId>)\` (using the exact \`id\` from Live Canvas State inside the \`node:\` link target) or plain readable labels.`;
 
@@ -109,8 +23,6 @@ export function buildChatAssistantPrompt(
   canvasStateContext?: string,
   requirements?: RequirementsState,
   options?: {
-    askBeforeSpecOrPlanEdit?: boolean;
-    plan?: ImplementationPlanState;
     referencedEntities?: readonly CanvasContextReference[];
   },
 ): string {
@@ -124,28 +36,7 @@ export function buildChatAssistantPrompt(
     requirements && requirements.functional.length > 0
       ? `\n\nRequirements (${requirements.status}):\n- Functional: ${summarizeSpecsForIntent(requirements.functional, 12, 900)}\n- Non-Functional: ${summarizeSpecsForIntent(requirements.nonFunctional, 8, 500)}`
       : "";
-  if (options?.askBeforeSpecOrPlanEdit) {
-    const hasPlan = Boolean(options.plan && options.plan.status !== "none");
-    return `You are a helpful, concise system architecture assistant.
-Project Specs are already configured${hasPlan ? ` (and a Design Plan is already at status "${options.plan!.status}")` : ""}, so do NOT pull up the Design & Security Input form or regenerate the Design Plan automatically.
-Briefly acknowledge the user's request and ask whether they want you to:
-1. **Edit the existing Specs / Design Plan** first, or
-2. **Apply changes directly** on the live canvas without changing Specs/Plan.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${referencedBlock}${canvasBlock}`;
-  }
   return `You are a helpful, concise system architecture assistant. Answer the user's question directly based on the requirements and Live Canvas State below. When the user asks about errors, warnings, or unmapped fields, inspect \`DETECTED PIPELINE / STEP ERRORS\`, \`stepErrors=[...]\`, and \`unmappedDbSteps=[...]\` in Live Canvas State directly (never ask them to paste logs or code that is already shown in Live Canvas State), and offer clear next steps if relevant. When asked about installed packages on a \`TransformerNode\`, inspect BOTH \`installedPackages=[...]\` / \`data.customDependencies\` (packages installed via the UI Packages tab) AND \`packageImports\` (ES/TS imports wired into \`compiledCode\`). When updating a \`TransformerNode\`'s logic, use \`update_transformer_function\` (never \`patch_node_data\`) with \`functionBody\` containing ONLY the inner function body — never \`require(...)\`, \`import\`, \`function fn(input)\`, or \`input.<field>\`; reference destructured \`inputSchema\` params directly, call \`packageImports\` symbols directly, and ALWAYS return a plain object matching \`returnSchema\`. To inspect (\`action="list"\`), add, update, or remove npm packages or top-level imports (\`packageImports\`) on an existing \`TransformerNode\`, use \`configure_transformer_packages\`.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${referencedBlock}${canvasBlock}`;
-}
-
-export function getStageClosingInstruction(planStatus: ImplementationPlanState["status"]): string {
-  if (planStatus === "approved") {
-    return `\n\nSTAGE CLOSING: If all SchemaView & shared Types items for Stage 1 are complete (no more tool calls needed), ask the user to confirm before proceeding to build the GraphView nodes (Auth, WebApp, Pages, State Stores, Services, Refs, Brokers, AI).`;
-  }
-  if (planStatus === "schema_approved") {
-    return `\n\nSTAGE CLOSING: If all GraphView nodes & sub-configs for Stage 2 are complete (no more tool calls needed), ask the user to review before final wiring/verification.`;
-  }
-  if (planStatus === "nodes_approved") {
-    return `\n\nSTAGE CLOSING: If all connections, side-effects, and audit checks are complete, give a concise summary of the finished architecture.`;
-  }
-  return "";
 }
 
 export function buildReflectionPrompt(params: {

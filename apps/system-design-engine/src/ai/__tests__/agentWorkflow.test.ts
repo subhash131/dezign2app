@@ -33,7 +33,6 @@ import {
   auditCanvasInvariants,
   canonicalizeRequirementsPayload,
   createAgentNodes,
-  createRequirementsAndPlanNodes,
   filterAuditWarningsForDirectEdit,
 } from "../agent/nodes";
 import {
@@ -52,14 +51,11 @@ import {
   isTransformerDetailsQuestion,
 } from "../agent/componentClarification";
 import {
-  buildArchitecturePlanPrompt,
   buildChatAssistantPrompt,
-  buildIntentIdentifierPrompt,
   buildVerificationPrompt,
   hasLiveCanvasState,
 } from "../prompts";
 import {
-  convexUpsertNode,
   extractEditedLangGraphNodeId,
   fetchCanvasElements,
   formatCanvasState,
@@ -93,8 +89,6 @@ import {
   routeAfterIntent,
   routeAfterVerify,
   shouldContinue,
-  shouldContinueClientState,
-  shouldContinueFrontend,
   shouldContinueReflect,
 } from "../agent/router";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation } from "../state";
@@ -112,24 +106,18 @@ function makeTestState(
     canvasStateContext: "",
     referencedEntities: [],
     phase: 1,
-    planMode: true,
     priorPhasesContext: "",
     toolCallCount: 0,
     requirements: DEFAULT_REQUIREMENTS,
     implementationPlan: DEFAULT_PLAN,
-    readyForRequirementsSync: false,
     planDecision: "not_applicable",
     directCanvasEdit: false,
-    askBeforeSpecOrPlanEdit: false,
     activeBuilder: "",
     specialistQueue: [],
     activeSpecialistTask: null,
     architectAction: "idle",
     architectDispatchCount: 0,
     completedSpecialistSteps: [],
-    frontendToolTurns: 0,
-    backendToolTurns: 0,
-    clientStateToolTurns: 0,
     verifyRetries: 0,
     lastVerifyToolCallCount: 0,
     verificationResult: {
@@ -159,91 +147,6 @@ function extractMessagesArray(input: unknown): BaseMessage[] {
 }
 
 describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
-  it("routes terse/rude web app requests to capability discovery even if dummy specs exist", async () => {
-    const invokedPrompts: string[] = [];
-    const mockLlm = createStubChatModel();
-    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
-    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
-      const msgs = extractMessagesArray(input);
-      const sys = String(msgs[0]?.content ?? "");
-      invokedPrompts.push(sys);
-      if (sys.includes("Analyze the user's latest message")) {
-        return new AIMessageChunk({
-          content: JSON.stringify({
-            intent: "CREATE_SYSTEM",
-            affectsRequirements: false,
-            readyForRequirementsSync: true,
-            planDecision: "not_applicable",
-          }),
-        });
-      }
-      return new AIMessageChunk({
-        content:
-          "1. Public/unsecured or Protected? 2. Public & private pages? 3. BetterAuth v1.6 options.",
-      });
-    });
-
-    const agentNodes = createAgentNodes(mockLlm);
-    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
-
-    // Simulate stale dummy fallback specs + vague/rude user messages
-    const baseState = makeTestState({
-      messages: [
-        new HumanMessage("hey create a web app"),
-        new HumanMessage("boss"),
-        new HumanMessage("you are dumb"),
-      ],
-      requirements: {
-        functional: ["Phase 1 architecture defined via approved design specification"],
-        nonFunctional: [],
-        assumptions: [],
-        status: "confirmed",
-      },
-      implementationPlan: { content: "", status: "none" },
-    });
-
-    const intentUpdate = await agentNodes.intentIdentifier(baseState, {});
-    expect(intentUpdate.readyForRequirementsSync).toBe(false);
-    expect(intentUpdate.requirements?.status).toBe("pending");
-
-    const mergedState = { ...baseState, ...intentUpdate };
-    expect(routeAfterIntent(mergedState)).toBe("requirementsAgent");
-
-    const reqRes = await reqNodes.requirementsAgent(mergedState, {});
-    expect(reqRes.messages).toHaveLength(1);
-    expect(String(reqRes.messages[0]?.content)).toContain("<!-- DISCOVERY_CARD -->");
-    const interviewPrompt = invokedPrompts[1] ?? "";
-    expect(interviewPrompt).toContain("Public / Unsecured");
-    expect(interviewPrompt).toContain("scale of the project");
-    expect(interviewPrompt).toContain("functionality of each page");
-    expect(interviewPrompt).toContain("BetterAuth (v1.6)");
-    expect(interviewPrompt).toContain("Global RBAC");
-    expect(interviewPrompt).toContain("Organizations");
-    expect(interviewPrompt).toContain("<!-- DISCOVERY_DRAFT -->");
-    expect(interviewPrompt).toContain("<!-- /DISCOVERY_DRAFT -->");
-    expect(interviewPrompt).toContain("STRICT ROUTE CONSISTENCY");
-
-    // Submitting Confirmed Design Input from the editable card routes to syncRequirements -> planAgent
-    const confirmUpdate = await agentNodes.intentIdentifier(
-      makeTestState({
-        ...mergedState,
-        messages: [
-          new HumanMessage("Confirmed Design Input:\nSecurity: Protected\nPages:\n- / | Home | public"),
-        ],
-        requirements: {
-          functional: [],
-          nonFunctional: [],
-          assumptions: [],
-          status: "confirmed",
-        },
-      }),
-      {},
-    );
-    expect(confirmUpdate.readyForRequirementsSync).toBe(true);
-    expect(confirmUpdate.requirements?.status).toBe("pending");
-    expect(routeAfterIntent({ ...mergedState, ...confirmUpdate })).toBe("syncRequirements");
-  });
-
   it("closes reflectAgent cleanly without tool-calling directives when tool limit is reached", async () => {
     let capturedSystemPrompt = "";
     let capturedMessages: BaseMessage[] = [];
@@ -271,7 +174,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const res = await agentNodes.reflectAgent(
       makeTestState({
         messages: threeToolTurns,
-        implementationPlan: { content: "Plan", status: "schema_approved" },
+        implementationPlan: { content: "Plan", status: "approved" },
       }),
       {},
     );
@@ -430,270 +333,6 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(warnings.some((w) => w.includes("tableMappings.userEntityId"))).toBe(true);
   });
 
-  it("asks the user via chatAgent before pulling up Discovery Card when specs are already configured, until explicitly asked to edit", async () => {
-    const mockLlm = createStubChatModel();
-    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
-    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
-      const msgs = extractMessagesArray(input);
-      const sys = String(msgs[0]?.content ?? "");
-      if (sys.includes("Analyze the user's latest message")) {
-        return new AIMessageChunk({
-          content: JSON.stringify({
-            intent: "CREATE_SYSTEM",
-            affectsRequirements: false,
-            readyForRequirementsSync: true,
-            planDecision: "not_applicable",
-          }),
-        });
-      }
-      return new AIMessageChunk({
-        content: "1. Public or Protected? 2. Pages? 3. BetterAuth v1.6 options.",
-      });
-    });
-
-    const agentNodes = createAgentNodes(mockLlm);
-    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
-
-    const freshChatState = makeTestState({
-      messages: [new HumanMessage("help me build a simple chat app")],
-      requirements: {
-        functional: ["[Page /tasks | Tasks | private] Manage tasks"],
-        nonFunctional: ["BetterAuth email/password"],
-        assumptions: ["MVP scale"],
-        status: "confirmed",
-      },
-      implementationPlan: {
-        content: "## Previous Proposed Plan",
-        status: "proposed",
-      },
-    });
-
-    const intentUpdate = await agentNodes.intentIdentifier(freshChatState, {});
-    expect(intentUpdate.readyForRequirementsSync).toBe(false);
-    expect(intentUpdate.askBeforeSpecOrPlanEdit).toBe(true);
-    expect(intentUpdate.requirements).toBeUndefined();
-    expect(intentUpdate.implementationPlan).toBeUndefined();
-
-    const mergedState = { ...freshChatState, ...intentUpdate };
-    expect(routeAfterIntent(mergedState)).toBe("chatAgent");
-
-    // When the user explicitly asks to edit/reset specs, Discovery Card opens as requested
-    const explicitEditState = makeTestState({
-      ...freshChatState,
-      messages: [new HumanMessage("edit the specs to add chat")],
-    });
-    const explicitUpdate = await agentNodes.intentIdentifier(explicitEditState, {});
-    expect(explicitUpdate.askBeforeSpecOrPlanEdit).toBe(false);
-    expect(explicitUpdate.requirements?.status).toBe("pending");
-
-    const explicitMerged = { ...explicitEditState, ...explicitUpdate };
-    expect(routeAfterIntent(explicitMerged)).toBe("requirementsAgent");
-
-    const reqRes = await reqNodes.requirementsAgent(explicitMerged, {});
-    expect(String(reqRes.messages[0]?.content)).toContain("<!-- DISCOVERY_CARD -->");
-  });
-
-  it("emits DESIGN_SPEC_CARD marker from planAgent and routes edited/approved design specs to canvasAgent", async () => {
-    const mockLlm = createStubChatModel();
-    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
-    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
-      const msgs = extractMessagesArray(input);
-      const sys = String(msgs[0]?.content ?? "");
-      if (sys.includes("Analyze the user's latest message")) {
-        // Simulate LLM mistakenly returning CHAT + affectsRequirements: true on a long spec submission
-        return new AIMessageChunk({
-          content: JSON.stringify({
-            intent: "CHAT",
-            affectsRequirements: true,
-            readyForRequirementsSync: false,
-            planDecision: "not_applicable",
-          }),
-        });
-      }
-      return new AIMessageChunk({
-        content:
-          "## Architecture\n- Monolith (Next.js + Express)\n\n## SchemaView\n- PostgreSQL: users, tasks",
-      });
-    });
-
-    const agentNodes = createAgentNodes(mockLlm);
-    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
-
-    // 1. planAgent emits <!-- DESIGN_SPEC_CARD --> in message while keeping implementationPlan.content clean
-    const planRes = await reqNodes.planAgent(
-      makeTestState({
-        messages: [new HumanMessage("Confirmed Design Input:\nSecurity: Public")],
-        requirements: {
-          functional: ["[Page / | Home | public] Landing"],
-          nonFunctional: [],
-          assumptions: [],
-          status: "confirmed",
-        },
-      }),
-      {},
-    );
-    expect(String(planRes.messages[0]?.content)).toContain("<!-- DESIGN_SPEC_CARD -->");
-    expect(planRes.implementationPlan?.status).toBe("proposed");
-    expect(planRes.implementationPlan?.content).not.toContain("<!-- DESIGN_SPEC_CARD -->");
-
-    // 2. Submitting an edited design spec containing words like "delete" / "change" approves and routes to approvePlan
-    const editedSpecState = makeTestState({
-      messages: [
-        new AIMessage("<!-- DESIGN_SPEC_CARD -->\n## Architecture\n- Monolith"),
-        new HumanMessage(
-          "Confirmed Design Spec:\n## Architecture\n- Monolith\n## Services\n- DELETE /api/tasks/:id\n- POST /api/change-password",
-        ),
-      ],
-      requirements: {
-        functional: ["Phase 1 architecture defined via approved design specification"],
-        nonFunctional: [],
-        assumptions: [],
-        status: "confirmed",
-      },
-      implementationPlan: {
-        content: "## Architecture\n- Monolith",
-        status: "proposed",
-      },
-    });
-    const confirmUpdate = await agentNodes.intentIdentifier(editedSpecState, {});
-    expect(confirmUpdate.planDecision).toBe("approve");
-    expect(confirmUpdate.implementationPlan?.content).toContain("DELETE /api/tasks/:id");
-    expect(routeAfterIntent({ ...editedSpecState, ...confirmUpdate })).toBe("approvePlan");
-
-    // 3. Stage 1 execution command after UI persisted status: "approved" with dummy specs does NOT reset to Discovery
-    const stage1ExecState = makeTestState({
-      messages: [
-        new AIMessage("<!-- CONFIRMED_DESIGN_SPEC -->\n## Architecture\n- Monolith"),
-        new HumanMessage(
-          "Approve design and execute Stage 1: build SchemaView databases, entity tables, Redis structures, and shared Types nodes.",
-        ),
-      ],
-      requirements: {
-        functional: ["Phase 1 architecture defined via approved design specification"],
-        nonFunctional: [],
-        assumptions: [],
-        status: "confirmed",
-      },
-      implementationPlan: {
-        content: "## Architecture\n- Monolith",
-        status: "approved",
-      },
-    });
-    const stage1Update = await agentNodes.intentIdentifier(stage1ExecState, {});
-    expect(stage1Update.requirements).toBeUndefined();
-    expect(stage1Update.implementationPlan).toBeUndefined();
-    expect(routeAfterIntent({ ...stage1ExecState, ...stage1Update })).toBe("schemaBuilder");
-
-    // 4. reflectAgent hands off via shouldContinueReflect -> verifyAgent, which emits <!-- STAGE_APPROVAL_CARD --> at schema_built, and "Revise current stage:" routes back to schemaBuilder
-    const reflectRes = await agentNodes.reflectAgent(
-      makeTestState({
-        messages: [
-          new HumanMessage("Approve design and execute Stage 1"),
-          new AIMessage({ content: "", tool_calls: [{ id: "1", name: "t1", args: {} }] }),
-          new AIMessage({ content: "", tool_calls: [{ id: "2", name: "t2", args: {} }] }),
-          new AIMessage({ content: "", tool_calls: [{ id: "3", name: "t3", args: {} }] }),
-        ],
-        implementationPlan: { content: "Plan", status: "approved" },
-      }),
-      {},
-    );
-    expect((reflectRes as { implementationPlan?: { status: string } }).implementationPlan).toBeUndefined();
-    expect(
-      shouldContinueReflect(
-        makeTestState({
-          messages: reflectRes.messages,
-        }),
-      ),
-    ).toBe("verifyAgent");
-
-    const verifyPassLlm = createStubChatModel();
-    vi.spyOn(verifyPassLlm, "invoke").mockResolvedValue(
-      new AIMessageChunk({
-        content: JSON.stringify({
-          passed: true,
-          missingItems: [],
-          summary: "SchemaView tables verified against Stage 1.",
-        }),
-      }),
-    );
-    const verifyPassNodes = createAgentNodes(verifyPassLlm);
-    const verifyRes = await verifyPassNodes.verifyAgent(
-      makeTestState({
-        messages: [new HumanMessage("Approve design and execute Stage 1")],
-        implementationPlan: { content: "Plan", status: "approved" },
-      }),
-      {},
-    );
-    expect(verifyRes.implementationPlan?.status).toBe("schema_built");
-    expect(verifyRes.verificationResult.passed).toBe(true);
-    expect(String(verifyRes.messages[0]?.content)).toContain("<!-- STAGE_APPROVAL_CARD -->");
-    expect(routeAfterVerify(makeTestState(verifyRes))).toBe("__end__");
-
-    const reviseStageState = makeTestState({
-      messages: [
-        new AIMessage("<!-- STAGE_APPROVAL_CARD -->\nSchemaView built."),
-        new HumanMessage("Revise current stage:\nAdd created_at index to tasks table"),
-      ],
-      requirements: {
-        functional: ["[Page / | Home | public] Landing"],
-        nonFunctional: [],
-        assumptions: [],
-        status: "confirmed",
-      },
-      implementationPlan: {
-        content: "## SchemaView\n- PostgreSQL",
-        status: "schema_built",
-      },
-    });
-    const reviseStageUpdate = await agentNodes.intentIdentifier(reviseStageState, {});
-    expect(reviseStageUpdate.planDecision).toBe("revise");
-    expect(routeAfterIntent({ ...reviseStageState, ...reviseStageUpdate })).toBe("schemaBuilder");
-
-    // 5. Stage 2 (schema_approved) chains frontendAuthBuilder -> backendBuilder -> reflectAgent
-    const stage2State = makeTestState({
-      intent: "EDIT_SYSTEM",
-      requirements: {
-        functional: ["[Page / | Home | public] Landing"],
-        nonFunctional: [],
-        assumptions: [],
-        status: "confirmed",
-      },
-      implementationPlan: {
-        content: "## GraphView",
-        status: "schema_approved",
-      },
-    });
-    expect(routeAfterIntent(stage2State)).toBe("frontendAuthBuilder");
-    expect(
-      shouldContinueFrontend({
-        ...stage2State,
-        messages: [new AIMessage({ content: "", tool_calls: [{ id: "1", name: "configure_auth", args: {} }] })],
-      }),
-    ).toBe("tools");
-    expect(
-      shouldContinueFrontend({
-        ...stage2State,
-        messages: [new AIMessage("Cluster 1 already built")],
-      }),
-    ).toBe("backendBuilder");
-    expect(afterTools({ ...stage2State, activeBuilder: "frontendAuthBuilder" })).toBe("backendBuilder");
-    expect(afterTools({ ...stage2State, activeBuilder: "backendBuilder" })).toBe("clientStateBuilder");
-    expect(afterTools({ ...stage2State, activeBuilder: "clientStateBuilder" })).toBe("clientStateBuilder");
-    expect(
-      shouldContinueClientState({
-        ...stage2State,
-        activeBuilder: "clientStateBuilder",
-        messages: [new AIMessage("Client state & sections done")],
-      }),
-    ).toBe("reflectAgent");
-    expect(
-      routeAfterIntent({
-        ...stage2State,
-        implementationPlan: { content: "## GraphView", status: "nodes_approved" },
-      }),
-    ).toBe("wiringBuilder");
-  });
-
   it("verifyAgent compares user request vs canvas implementation and loops back on gaps until retries exhaust", async () => {
     const failingLlm = createStubChatModel();
     vi.spyOn(failingLlm, "invoke").mockResolvedValue(
@@ -711,8 +350,9 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     // First failure -> canRetry = true, does not advance status, routes back to canvasAgent
     const firstFail = await nodes.verifyAgent(
       makeTestState({
+        directCanvasEdit: true,
         messages: [new HumanMessage("Add a /billing page with Stripe checkout")],
-        implementationPlan: { content: "## GraphView", status: "schema_approved" },
+        implementationPlan: { content: "## GraphView", status: "edges_built" },
         verifyRetries: 0,
       }),
       {},
@@ -725,7 +365,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(
       routeAfterVerify(
         makeTestState({
-          implementationPlan: { content: "## GraphView", status: "schema_approved" },
+          directCanvasEdit: true,
+          implementationPlan: { content: "## GraphView", status: "edges_built" },
           verificationResult: firstFail.verificationResult,
           verifyRetries: 1,
         }),
@@ -735,8 +376,9 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     // Exhausted retries -> canRetry = false, emits gap report, does not advance status, ends
     const exhaustedFail = await nodes.verifyAgent(
       makeTestState({
+        directCanvasEdit: true,
         messages: [new HumanMessage("Add a /billing page with Stripe checkout")],
-        implementationPlan: { content: "## GraphView", status: "schema_approved" },
+        implementationPlan: { content: "## GraphView", status: "edges_built" },
         verifyRetries: 2,
       }),
       {},
@@ -745,11 +387,11 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(exhaustedFail.verificationResult.canRetry).toBe(false);
     expect((exhaustedFail as { implementationPlan?: unknown }).implementationPlan).toBeUndefined();
     expect(String(exhaustedFail.messages[0]?.content)).toContain("Missing WebPage /billing requested by user");
-    expect(String(exhaustedFail.messages[0]?.content)).not.toContain("<!-- STAGE_APPROVAL_CARD -->");
     expect(
       routeAfterVerify(
         makeTestState({
-          implementationPlan: { content: "## GraphView", status: "schema_approved" },
+          directCanvasEdit: true,
+          implementationPlan: { content: "## GraphView", status: "edges_built" },
           verificationResult: exhaustedFail.verificationResult,
           verifyRetries: 2,
         }),
@@ -803,41 +445,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(warnings.some((w) => w.includes("no `webApp` node"))).toBe(true);
   });
 
-  it("includes canonical BetterAuth/Creem tables and explicit per-table index rules in design spec prompt and canvas formatter", () => {
-    const prompt = buildArchitecturePlanPrompt({
-      activePhase: 1,
-      req: {
-        functional: ["[Page /channels | Channels | org-gated: owner, admin, member] Chat"],
-        nonFunctional: ["BetterAuth v1.6 with twoFactor and organizations", "Creem subscriptions"],
-        assumptions: [],
-        status: "confirmed",
-      },
-      priorPlan: DEFAULT_PLAN,
-      isRevision: false,
-    });
-
-    for (const table of [
-      "`user`",
-      "`session`",
-      "`account`",
-      "`verification`",
-      "`organization`",
-      "`member`",
-      "`invitation`",
-      "`jwks`",
-      "`twoFactor`",
-      "`subscription`",
-      "`webhook_event`",
-    ]) {
-      expect(prompt).toContain(table);
-    }
-    expect(prompt).toContain("| Indexes:");
-    expect(prompt).toContain("idx_account_provider_account");
-    expect(prompt).toContain("idx_member_org_user");
-    expect(prompt).toContain("NO implementation code");
-    expect(prompt).toContain("WebPageNode");
-    expect(prompt).toContain("pipelineSteps");
-
+  it("formats entity foreign keys and indexes in canvas formatter", () => {
     const formatted = formatCanvasState({
       nodes: [
         {
@@ -866,556 +474,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(formatted).toContain("indexes=[idx_member_org_user(organizationId, userId,unique)]");
   });
 
-  it("preserves confirmed requirements and routes to planAgent when proposing design plan from confirmed requirements (even in a fresh chat)", async () => {
-    const confirmedRequirements = {
-      functional: [
-        "[Page / | Landing | public] Product overview and CTA",
-        "[Page /channels | Channels | private] Real-time messaging and voice channels",
-      ],
-      nonFunctional: [
-        "Scale: ~1k DAU (MVP), Realtime Updates (<1s)",
-        "Security: Protected / Hybrid (BetterAuth v1.6, middleware)",
-      ],
-      assumptions: ["Email/Password auth"],
-      status: "confirmed" as const,
-    };
-
-    const freshPrompt = buildIntentIdentifierPrompt({
-      hasPriorAssistantTurns: false,
-      existing: confirmedRequirements,
-      plan: DEFAULT_PLAN,
-      conversationContext:
-        "HUMAN: Propose the complete architecture design plan from our confirmed requirements.",
-    });
-    expect(freshPrompt).toContain("Requirements are already confirmed");
-    expect(freshPrompt).toContain('"affectsRequirements": false');
-
-    const capturedPlanSystemPrompts: string[] = [];
-    const mockLlm = createStubChatModel();
-    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
-    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
-      const msgs = extractMessagesArray(input);
-      const sys = String(msgs[0]?.content ?? "");
-      if (sys.includes("Analyze the user's latest message")) {
-        // Even if the LLM mistakenly returns affectsRequirements: true, deterministic guard must protect confirmed specs
-        return new AIMessageChunk({
-          content: JSON.stringify({
-            intent: "CREATE_SYSTEM",
-            affectsRequirements: true,
-            readyForRequirementsSync: false,
-            planDecision: "not_applicable",
-          }),
-        });
-      }
-      capturedPlanSystemPrompts.push(sys);
-      return new AIMessageChunk({
-        content: "## Architecture\n- Monolith (Next.js + Express)",
-      });
-    });
-
-    const agentNodes = createAgentNodes(mockLlm);
-    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
-
-    // 1. Fresh chat "Generate Design Plan" trigger from Chat/Design view
-    const freshChatTriggerState = makeTestState({
-      messages: [
-        new HumanMessage(
-          "Propose the complete architecture design plan from our confirmed requirements.",
-        ),
-      ],
-      requirements: confirmedRequirements,
-      implementationPlan: { content: "", status: "none" },
-    });
-    const freshTriggerUpdate = await agentNodes.intentIdentifier(freshChatTriggerState, {});
-    expect(freshTriggerUpdate.requirements).toBeUndefined();
-    expect(freshTriggerUpdate.readyForRequirementsSync).toBe(false);
-    const freshTriggerMerged = { ...freshChatTriggerState, ...freshTriggerUpdate };
-    expect(routeAfterIntent(freshTriggerMerged)).toBe("planAgent");
-
-    const planRes = await reqNodes.planAgent(freshTriggerMerged, {});
-    expect(String(planRes.messages[0]?.content)).toContain("<!-- DESIGN_SPEC_CARD -->");
-    expect(capturedPlanSystemPrompts[0]).toContain("[Page /channels | Channels | private]");
-
-    // 2. Fresh chat "Confirm & Generate Design" trigger from 1. Specs tab
-    const confirmSpecsTriggerState = makeTestState({
-      messages: [
-        new HumanMessage(
-          "Requirements are confirmed. Propose the complete system architecture design in 2. Design (Databases & Schemas, Auth/Organizations & Billing, WebApp & WebPages, Backend Services, Caching, Storage, Brokers, AI Agents) scaled to the Non-Functional scale targets.\n\nPhase 1 Functionalities:\n- [Page /channels | Channels | private] Real-time messaging",
-        ),
-      ],
-      requirements: confirmedRequirements,
-      implementationPlan: { content: "", status: "none" },
-    });
-    const confirmSpecsUpdate = await agentNodes.intentIdentifier(confirmSpecsTriggerState, {});
-    expect(confirmSpecsUpdate.requirements).toBeUndefined();
-    expect(confirmSpecsUpdate.readyForRequirementsSync).toBe(false);
-    expect(routeAfterIntent({ ...confirmSpecsTriggerState, ...confirmSpecsUpdate })).toBe(
-      "planAgent",
-    );
-
-    // 3. Existing chat with prior assistant turns
-    const existingChatTriggerState = makeTestState({
-      messages: [
-        new AIMessage("Let me know when your requirements are ready."),
-        new HumanMessage(
-          "Propose the complete architecture design plan from our confirmed requirements.",
-        ),
-      ],
-      requirements: confirmedRequirements,
-      implementationPlan: { content: "", status: "none" },
-    });
-    const existingTriggerUpdate = await agentNodes.intentIdentifier(
-      existingChatTriggerState,
-      {},
-    );
-    expect(existingTriggerUpdate.requirements).toBeUndefined();
-    expect(routeAfterIntent({ ...existingChatTriggerState, ...existingTriggerUpdate })).toBe(
-      "planAgent",
-    );
-
-    // 4. Natural-language "Generate design plan" in a fresh chat when requirements are confirmed & plan is none
-    const naturalTriggerState = makeTestState({
-      messages: [new HumanMessage("Generate the design plan")],
-      requirements: confirmedRequirements,
-      implementationPlan: { content: "", status: "none" },
-    });
-    const naturalUpdate = await agentNodes.intentIdentifier(naturalTriggerState, {});
-    expect(naturalUpdate.requirements).toBeUndefined();
-    expect(routeAfterIntent({ ...naturalTriggerState, ...naturalUpdate })).toBe("planAgent");
-
-    // 5. Draft specs (status: "pending") in a fresh chat are preserved rather than wiped to []
-    const draftSpecsState = makeTestState({
-      messages: [new HumanMessage("add voice channels")],
-      requirements: {
-        ...confirmedRequirements,
-        status: "pending",
-      },
-      implementationPlan: { content: "", status: "none" },
-    });
-    const draftUpdate = await agentNodes.intentIdentifier(draftSpecsState, {});
-    expect(draftUpdate.requirements?.functional).toEqual(confirmedRequirements.functional);
-    expect(draftUpdate.requirements?.nonFunctional).toEqual(
-      confirmedRequirements.nonFunctional,
-    );
-  });
-
-  it("recovers automatically in schemaBuilder when Groq returns 400 Failed to parse tool call arguments as JSON", async () => {
-    let attempts = 0;
-    const capturedPrompts: string[] = [];
-    const mockLlm = createStubChatModel();
-    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
-    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
-      attempts += 1;
-      const msgs = extractMessagesArray(input);
-      capturedPrompts.push(msgs.map((m) => String(m.content)).join("\n---\n"));
-      if (attempts <= 2) {
-        throw new Error("400 Failed to parse tool call arguments as JSON");
-      }
-      return new AIMessageChunk({
-        content: "",
-        tool_calls: [
-          {
-            id: "call_ok",
-            name: "upsert_database_and_entity",
-            args: { dbEngine: "postgres", entities: [{ label: "user", columns: [] }] },
-          },
-        ],
-      });
-    });
-
-    const agentNodes = createAgentNodes(mockLlm);
-    const res = await agentNodes.schemaBuilder(
-      makeTestState({
-        messages: [new HumanMessage("Approve design and execute Stage 1")],
-        implementationPlan: { content: "## SchemaView\n- user", status: "approved" },
-      }),
-      {},
-    );
-
-    expect(attempts).toBe(3);
-    expect(capturedPrompts[1]).toContain("IMPORTANT RECOVERY");
-    expect(capturedPrompts[2]).toContain("IMPORTANT RECOVERY");
-    expect(res.activeBuilder).toBe("schemaBuilder");
-    expect(res.messages).toHaveLength(1);
-    const firstMsg = res.messages[0] as AIMessage;
-    expect(firstMsg.tool_calls?.[0]?.name).toBe("upsert_database_and_entity");
-  });
-
-  it("enforces full requirement-to-table/endpoint traceability in plan and verification prompts", () => {
-    const planPrompt = buildArchitecturePlanPrompt({
-      activePhase: 1,
-      req: {
-        functional: [
-          "[Page /feed | Feed | private] View followed posts, like and comment on posts",
-          "[Page /projects | Projects | org-gated: owner, admin] Create and archive team projects",
-        ],
-        nonFunctional: ["Protected / Hybrid", "BetterAuth: Email/Password", "Organizations / Multi-Tenant"],
-        assumptions: [],
-        status: "confirmed",
-      },
-      priorPlan: DEFAULT_PLAN,
-      isRevision: false,
-    });
-
-    expect(planPrompt).toContain("REQUIREMENTS-TO-DESIGN TRACEABILITY");
-    expect(planPrompt).toContain("PostgreSQL — App Tables");
-    expect(planPrompt).not.toContain("2-4 representative");
-
-    const stage1Verify = buildVerificationPrompt({
-      latestUserMessage: "Execute Stage 1",
-      functionalRequirements: ["[Page /projects | Projects | private] Create and archive projects"],
-      nonFunctionalRequirements: ["Protected / Hybrid"],
-      assumptions: [],
-      planStatus: "approved",
-      approvedPlanContent: "## SchemaView",
-      currentCanvasState: "",
-      recentToolOutput: "",
-      auditWarnings: [],
-    });
-    expect(stage1Verify).toContain("Fail if only auth/billing tables were created");
-
-    const stage2Verify = buildVerificationPrompt({
-      latestUserMessage: "Execute Stage 2",
-      functionalRequirements: ["[Page /projects | Projects | private] Create and archive projects"],
-      nonFunctionalRequirements: ["Protected / Hybrid"],
-      assumptions: [],
-      planStatus: "schema_approved",
-      approvedPlanContent: "## GraphView",
-      currentCanvasState: "",
-      recentToolOutput: "",
-      auditWarnings: [],
-    });
-    expect(stage2Verify).toContain("sections` with `actions`");
-    expect(stage2Verify).toContain("not just `/health`");
-  });
-
-  it("chains frontendAuthBuilder -> backendBuilder -> clientStateBuilder [Types/StateStores -> WebPage Sections] without starving reflectAgent", async () => {
-    // 1. frontendAuthBuilder transitions to backendBuilder once WebApp/Pages are created
-    const afterWebAppCreate = afterTools(
-      makeTestState({
-        activeBuilder: "frontendAuthBuilder",
-        frontendToolTurns: 1,
-        messages: [
-          new HumanMessage("Execute Stage 2"),
-          new AIMessage({
-            content: "",
-            tool_calls: [{ id: "c1", name: "design_web_app_and_pages", args: {} }],
-          }),
-          new ToolMessage({ content: '{"ok":true}', tool_call_id: "c1" }),
-        ],
-      }),
-    );
-    expect(afterWebAppCreate).toBe("backendBuilder");
-
-    // 2. backendBuilder loops across upsert_service -> upsert_service_endpoint -> upsert_db_ref, then transitions to clientStateBuilder
-    const afterServiceCreate = afterTools(
-      makeTestState({
-        activeBuilder: "backendBuilder",
-        backendToolTurns: 1,
-        messages: [
-          new HumanMessage("Execute Stage 2"),
-          new AIMessage({
-            content: "",
-            tool_calls: [{ id: "b1", name: "upsert_service", args: {} }],
-          }),
-          new ToolMessage({ content: '{"ok":true}', tool_call_id: "b1" }),
-        ],
-      }),
-    );
-    expect(afterServiceCreate).toBe("backendBuilder");
-
-    const afterEndpointsCreate = afterTools(
-      makeTestState({
-        activeBuilder: "backendBuilder",
-        backendToolTurns: 2,
-        messages: [
-          new HumanMessage("Execute Stage 2"),
-          new AIMessage({
-            content: "",
-            tool_calls: [{ id: "b2", name: "upsert_service_endpoint", args: {} }],
-          }),
-          new ToolMessage({ content: '{"ok":true}', tool_call_id: "b2" }),
-        ],
-      }),
-    );
-    expect(afterEndpointsCreate).toBe("backendBuilder");
-
-    const afterRefsCreate = afterTools(
-      makeTestState({
-        activeBuilder: "backendBuilder",
-        backendToolTurns: 3,
-        messages: [
-          new HumanMessage("Execute Stage 2"),
-          new AIMessage({
-            content: "",
-            tool_calls: [{ id: "b3", name: "upsert_db_ref", args: {} }],
-          }),
-          new ToolMessage({ content: '{"ok":true}', tool_call_id: "b3" }),
-        ],
-      }),
-    );
-    expect(afterRefsCreate).toBe("clientStateBuilder");
-
-    // 3. clientStateBuilder runs Pass 0 (Types & StateStores) then Pass 1 (WebPage Sections), then reflects
-    const afterClientStatePass0 = afterTools(
-      makeTestState({
-        activeBuilder: "clientStateBuilder",
-        clientStateToolTurns: 1,
-        messages: [
-          new HumanMessage("Execute Stage 2"),
-          new AIMessage({
-            content: "",
-            tool_calls: [{ id: "cs1", name: "upsert_state_store", args: {} }],
-          }),
-          new ToolMessage({ content: '{"ok":true}', tool_call_id: "cs1" }),
-        ],
-      }),
-    );
-    expect(afterClientStatePass0).toBe("clientStateBuilder");
-
-    const afterClientSectionsPass1 = afterTools(
-      makeTestState({
-        activeBuilder: "clientStateBuilder",
-        clientStateToolTurns: 2,
-        messages: [
-          new HumanMessage("Execute Stage 2"),
-          new AIMessage({
-            content: "",
-            tool_calls: [{ id: "cs2", name: "upsert_web_page_section", args: {} }],
-          }),
-          new ToolMessage({ content: '{"ok":true}', tool_call_id: "cs2" }),
-        ],
-      }),
-    );
-    expect(afterClientSectionsPass1).toBe("reflectAgent");
-
-    // Verify clientStateBuilder Pass 0 binds upsert_types_node + upsert_state_store before upsert_web_page_section
-    const passPrompts: string[] = [];
-    const passToolNames: string[][] = [];
-    const clientPassLlm = createStubChatModel();
-    vi.spyOn(clientPassLlm, "bindTools").mockImplementation((tools) => {
-      passToolNames.push((tools as Array<{ name: string }>).map((t) => t.name));
-      return clientPassLlm;
-    });
-    vi.spyOn(clientPassLlm, "invoke").mockImplementation(async (input) => {
-      const msgs = extractMessagesArray(input);
-      passPrompts.push(String(msgs[0]?.content ?? ""));
-      return new AIMessageChunk({ content: "Done." });
-    });
-    const clientNodes = createAgentNodes(clientPassLlm);
-    await clientNodes.clientStateBuilder(
-      makeTestState({
-        implementationPlan: { content: "## GraphView", status: "schema_approved" },
-        clientStateToolTurns: 0,
-      }),
-      {},
-    );
-    expect(passToolNames[0]).toContain("upsert_types_node");
-    expect(passToolNames[0]).toContain("upsert_state_store");
-    expect(passToolNames[0]).not.toContain("upsert_web_page_section");
-    expect(passPrompts[0]).toContain("CLIENT STATE & TYPES GUIDE");
-
-    await clientNodes.clientStateBuilder(
-      makeTestState({
-        implementationPlan: { content: "## GraphView", status: "schema_approved" },
-        clientStateToolTurns: 1,
-      }),
-      {},
-    );
-    expect(passToolNames[1]).toContain("upsert_web_page_section");
-    expect(passPrompts[1]).toContain("WebPage & Layout Sections, Rendering & Actions");
-
-    // 3. reflectAgent still gets tool-calling turns even after frontendToolTurns + backendToolTurns >= 3
-    let bindToolsCalled = false;
-    const mockLlm = createStubChatModel();
-    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => {
-      bindToolsCalled = true;
-      return mockLlm;
-    });
-    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
-      new AIMessageChunk({ content: "All Stage 2 nodes and sections verified." }),
-    );
-
-    const agentNodes = createAgentNodes(mockLlm);
-    await agentNodes.reflectAgent(
-      makeTestState({
-        frontendToolTurns: 2,
-        backendToolTurns: 2,
-        implementationPlan: { content: "Plan", status: "schema_approved" },
-        messages: [
-          new HumanMessage("Execute Stage 2"),
-          new AIMessage({ content: "", tool_calls: [{ id: "f1", name: "design_web_app_and_pages", args: {} }] }),
-          new AIMessage({ content: "", tool_calls: [{ id: "f2", name: "upsert_web_page_section", args: {} }] }),
-          new AIMessage({ content: "", tool_calls: [{ id: "b1", name: "upsert_service", args: {} }] }),
-          new AIMessage({ content: "", tool_calls: [{ id: "b2", name: "upsert_service_endpoint", args: {} }] }),
-        ],
-      }),
-      {},
-    );
-    expect(bindToolsCalled).toBe(true);
-  });
-
-  it("deterministically pre-provisions BetterAuth SchemaView tables in Stage 1 schemaBuilder before LLM domain table calls", async () => {
-    const upsertedNodes: Array<{ nodeId: string; type: string; data: Record<string, unknown> }> = [];
-    const mockUtils = await import("../utils");
-    vi.spyOn(mockUtils, "convexUpsertNode").mockImplementation(
-      async (_convex, _projectId, nodeId, type, _pos, data) => {
-        upsertedNodes.push({ nodeId, type, data });
-      },
-    );
-    vi.spyOn(mockUtils, "convexUpsertEdge").mockImplementation(async () => { });
-
-    const mockLlm = createStubChatModel();
-    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
-    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
-      new AIMessageChunk({
-        content: "",
-        tool_calls: [
-          {
-            id: "call_domain",
-            name: "upsert_database_and_entity",
-            args: { dbEngine: "postgres", entities: [{ label: "projects", columns: [] }] },
-          },
-        ],
-      }),
-    );
-
-    const agentNodes = createAgentNodes(mockLlm);
-    await agentNodes.schemaBuilder(
-      makeTestState({
-        messages: [new HumanMessage("Approve design and execute Stage 1")],
-        requirements: {
-          functional: ["[Page /projects | Projects | org-gated: owner] Manage projects"],
-          nonFunctional: ["Protected / Hybrid", "BetterAuth: Email/Password", "Organizations / Multi-Tenant"],
-          assumptions: [],
-          status: "confirmed",
-        },
-        implementationPlan: { content: "## SchemaView\n- projects", status: "approved" },
-      }),
-      {},
-    );
-
-    const entityTables = upsertedNodes
-      .filter((n) => n.type === "entity")
-      .map((n) => String(n.data.tableName || n.data.label));
-    expect(entityTables).toEqual(
-      expect.arrayContaining(["user", "session", "account", "verification", "organization", "member", "invitation"]),
-    );
-    void convexUpsertNode;
-  });
-
-  it("includes canonical LangGraph checkpointer schema config in design prompt, planAgent output, and Stage 1 schemaBuilder", async () => {
-    const prompt = buildArchitecturePlanPrompt({
-      activePhase: 1,
-      req: {
-        functional: ["[Page /chat | AI Chat | private] Chat with AI Agent powered by LangGraph"],
-        nonFunctional: ["Protected / Hybrid", "AI Agent: LangGraph (postgres)"],
-        assumptions: [],
-        status: "confirmed",
-      },
-      priorPlan: DEFAULT_PLAN,
-      isRevision: false,
-    });
-
-    for (const table of [
-      "`checkpoints`",
-      "`checkpoint_blobs`",
-      "`checkpoint_writes`",
-      "`checkpoint_migrations`",
-      "`langgraph_checkpoints`",
-    ]) {
-      expect(prompt).toContain(table);
-    }
-
-    const upsertedNodes: Array<{ nodeId: string; type: string; data: Record<string, unknown> }> = [];
-    const mockUtils = await import("../utils");
-    vi.spyOn(mockUtils, "convexUpsertNode").mockImplementation(
-      async (_convex, _projectId, nodeId, type, _pos, data) => {
-        upsertedNodes.push({ nodeId, type, data });
-      },
-    );
-    vi.spyOn(mockUtils, "convexUpsertEdge").mockImplementation(async () => { });
-
-    const mockLlm = createStubChatModel();
-    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
-    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
-      new AIMessageChunk({
-        content: [
-          "## Architecture",
-          "- **Pattern**: Agentic monolith",
-          "",
-          "## SchemaView (Data Storage & Auth Tables)",
-          "### PostgreSQL — App Tables",
-          "- `conversations` (id PK, userId FK->user.id, title) | Indexes: idx_conversations_userId(userId)",
-          "",
-          "## LangGraphStudioView",
-          "- Agent Graph (`SupportAgent`), checkpointer: `postgres`",
-        ].join("\n"),
-      }),
-    );
-
-    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
-    const planRes = await reqNodes.planAgent(
-      makeTestState({
-        messages: [new HumanMessage("Propose the architecture design plan")],
-        requirements: {
-          functional: ["[Page /chat | AI Chat | private] Chat with AI Agent"],
-          nonFunctional: ["Protected / Hybrid", "AI Agent: LangGraph (postgres)"],
-          assumptions: [],
-          status: "confirmed",
-        },
-      }),
-      {},
-    );
-    expect(planRes.implementationPlan?.content).toContain("### PostgreSQL — LangGraph Checkpointer Tables");
-    expect(planRes.implementationPlan?.content).toContain("- **`checkpoints`** [langgraph]");
-    expect(planRes.implementationPlan?.content).toContain("- **`checkpoint_migrations`** [langgraph]");
-
-    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
-      new AIMessageChunk({
-        content: "",
-        tool_calls: [
-          {
-            id: "call_domain",
-            name: "upsert_database_and_entity",
-            args: { dbEngine: "postgres", entities: [{ label: "conversations", columns: [] }] },
-          },
-        ],
-      }),
-    );
-
-    const agentNodes = createAgentNodes(mockLlm);
-    await agentNodes.schemaBuilder(
-      makeTestState({
-        messages: [new HumanMessage("Execute Stage 1")],
-        requirements: {
-          functional: ["[Page /chat | AI Chat | private] Chat with AI Agent"],
-          nonFunctional: ["Protected / Hybrid", "AI Agent: LangGraph (postgres)"],
-          assumptions: [],
-          status: "confirmed",
-        },
-        implementationPlan: {
-          content: planRes.implementationPlan?.content || "",
-          status: "approved",
-        },
-      }),
-      {},
-    );
-
-    const entityTables = upsertedNodes
-      .filter((n) => n.type === "entity")
-      .map((n) => String(n.data.tableName || n.data.label));
-    expect(entityTables).toEqual(
-      expect.arrayContaining([
-        "checkpoints",
-        "checkpoint_blobs",
-        "checkpoint_writes",
-        "checkpoint_migrations",
-      ]),
-    );
-  });
-
-  it("incorporates existing live canvas nodes into intent, requirements discovery/sync, and Phase 1 design planning", async () => {
+  it("detects empty vs populated live canvas state via hasLiveCanvasState", () => {
     expect(hasLiveCanvasState("")).toBe(false);
     expect(hasLiveCanvasState("The canvas is currently EMPTY (0 nodes, 0 edges).")).toBe(false);
 
@@ -1424,87 +483,9 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 - **Orders Service** [id: \`svc_orders\`, type: \`service\`]
 - **Orders Page** [id: \`page_orders\`, type: \`webPage\`] route=/orders, access=private`;
     expect(hasLiveCanvasState(liveCanvas)).toBe(true);
-
-    const invokedPrompts: string[] = [];
-    const mockLlm = createStubChatModel();
-    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
-    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
-      const msgs = extractMessagesArray(input);
-      const sys = String(msgs[0]?.content ?? "");
-      invokedPrompts.push(sys);
-      if (sys.includes("Analyze the user's latest message")) {
-        return new AIMessageChunk({
-          content: JSON.stringify({
-            intent: "EDIT_SYSTEM",
-            affectsRequirements: true,
-            readyForRequirementsSync: false,
-            planDecision: "not_applicable",
-          }),
-        });
-      }
-      if (sys.includes("Return the FULL updated requirements as JSON only")) {
-        return new AIMessageChunk({
-          content: JSON.stringify({
-            functional: [
-              "[Page /orders | Orders Page | private] View and manage orders",
-              "[Page /analytics | Analytics | private] View order analytics",
-            ],
-            nonFunctional: ["Protected / Hybrid"],
-            assumptions: [],
-          }),
-        });
-      }
-      return new AIMessageChunk({
-        content: "Questions about analytics?\n<!-- DISCOVERY_DRAFT -->\nPages:\n  private (logged in):\n    - /orders (Orders Page)\n    - /analytics (Analytics)\n<!-- /DISCOVERY_DRAFT -->",
-      });
-    });
-
-    const agentNodes = createAgentNodes(mockLlm);
-    const reqNodes = createRequirementsAndPlanNodes(mockLlm);
-
-    const baseState = makeTestState({
-      phase: 1,
-      canvasStateContext: liveCanvas,
-      messages: [new HumanMessage("Add an analytics page on top of our orders system")],
-      requirements: DEFAULT_REQUIREMENTS,
-      implementationPlan: DEFAULT_PLAN,
-    });
-
-    const intentUpdate = await agentNodes.intentIdentifier(baseState, {});
-    expect(invokedPrompts[0]).toContain("Live Canvas State (Current Codebase):");
-    expect(invokedPrompts[0]).toContain("svc_orders");
-
-    const mergedState = { ...baseState, ...intentUpdate };
-    expect(routeAfterIntent(mergedState)).toBe("requirementsAgent");
-
-    await reqNodes.requirementsAgent(mergedState, {});
-    const reqPrompt = invokedPrompts[1] ?? "";
-    expect(reqPrompt).toContain("Existing Live Canvas State (CURRENT CODEBASE STATE");
-    expect(reqPrompt).toContain("svc_orders");
-    expect(reqPrompt).toContain("route=/orders");
-    expect(reqPrompt).toContain("NEVER use markdown tables");
-    expect(reqPrompt).toContain("<!-- DISCOVERY_DRAFT -->");
-    expect(reqPrompt).toContain("private (logged in):");
-
-    const syncRes = await reqNodes.syncRequirements(mergedState, {});
-    const syncPrompt = invokedPrompts[2] ?? "";
-    expect(syncPrompt).toContain("Existing Live Canvas State (CURRENT CODEBASE STATE");
-    expect(syncPrompt).toContain("db_orders");
-    expect(syncRes.requirements?.status).toBe("confirmed");
-
-    const phase1PlanPrompt = buildArchitecturePlanPrompt({
-      activePhase: 1,
-      req: syncRes.requirements ?? DEFAULT_REQUIREMENTS,
-      priorPlan: DEFAULT_PLAN,
-      isRevision: false,
-      canvasStateContext: liveCanvas,
-    });
-    expect(phase1PlanPrompt).toContain("Existing Live Canvas Topology (CURRENT CODEBASE STATE");
-    expect(phase1PlanPrompt).toContain("svc_orders");
-    expect(phase1PlanPrompt).toContain("reusing their exact IDs, table names, routes, and endpoints");
   });
 
-  it("bypasses LLM calls for trivial greetings and deterministic stage triggers while compressing large specs and tool history", async () => {
+  it("bypasses LLM calls for trivial greetings while compressing tool history", async () => {
     const routerModel = createStubChatModel();
     const chatModel = createStubChatModel();
     const verifierModel = createStubChatModel();
@@ -1542,29 +523,6 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(String(hiChat.messages[0]?.content)).toContain("Hello!");
     expect(chatSpy).not.toHaveBeenCalled();
 
-    // Deterministic stage approval & plan proposal also skip intentIdentifier LLM
-    const approvalIntent = await tieredNodes.intentIdentifier(
-      makeTestState({
-        messages: [new HumanMessage("Approve Schema and execute Stage 2")],
-        requirements: { functional: manySpecs, nonFunctional: [], assumptions: [], status: "confirmed" },
-        implementationPlan: { content: "Design", status: "schema_built" },
-      }),
-      {},
-    );
-    expect(approvalIntent.planDecision).toBe("approve");
-    expect(approvalIntent.intent).toBe("EDIT_SYSTEM");
-    expect(routerSpy).not.toHaveBeenCalled();
-
-    // Oversized spec lists are compacted in buildIntentIdentifierPrompt
-    const compactIntentPrompt = buildIntentIdentifierPrompt({
-      hasPriorAssistantTurns: false,
-      existing: { functional: manySpecs, nonFunctional: [], assumptions: [], status: "confirmed" },
-      plan: DEFAULT_PLAN,
-      conversationContext: "HUMAN: what is on the canvas?",
-    });
-    expect(compactIntentPrompt).toContain("(+18 more)");
-    expect(compactIntentPrompt).not.toContain("/p25");
-
     // sliceCurrentTurnMessages drops old ToolMessages and truncates superseded tool outputs while keeping latest batch
     const hugePayload = "x".repeat(600);
     const sliced = sliceCurrentTurnMessages([
@@ -1593,7 +551,6 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         content: JSON.stringify({
           intent: "EDIT_SYSTEM",
           affectsRequirements: false,
-          readyForRequirementsSync: false,
           planDecision: "not_applicable",
         }),
       }),
@@ -1609,6 +566,12 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     vi.spyOn(builderModel, "invoke").mockImplementation(async (input) => {
       const msgs = extractMessagesArray(input);
       capturedBuilderSystem = String(msgs[0]?.content ?? "");
+      if (boundToolNames.length === 0) {
+        return new AIMessageChunk({
+          content:
+            "For this new service, what list of endpoints (`METHOD /path`, protected vs public), detailed actions, and server config (framework, port, CORS, rate limit) would you like?",
+        });
+      }
       return new AIMessageChunk({
         content: "",
         tool_calls: [
@@ -1645,49 +608,22 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     const userMsg = new HumanMessage("can you add a simple server? to create a conversation?");
 
-    // 1. Confirmed requirements + none/proposed plan -> must NOT hit planAgent
-    for (const planStatus of ["none", "proposed", "edges_built"] as const) {
-      const state = makeTestState({
-        messages: [userMsg],
-        requirements: {
-          functional: ["[Page / | Home | public] Landing"],
-          nonFunctional: ["Protected / Hybrid", "BetterAuth v1.6"],
-          assumptions: [],
-          status: "confirmed",
-        },
-        implementationPlan: {
-          content: planStatus === "none" ? "" : "## Architecture\n- Existing plan",
-          status: planStatus,
-        },
-      });
-      const update = await nodes.intentIdentifier(state, {});
-      expect(update.directCanvasEdit).toBe(true);
-      expect(update.intent).toBe("EDIT_SYSTEM");
-      expect(update.requirements).toBeUndefined();
-      expect(update.implementationPlan).toBeUndefined();
-      expect(routeAfterIntent({ ...state, ...update })).toBe("canvasAgent");
-    }
-
-    // 2. Pending requirements + empty canvas -> still goes directly to canvasAgent
+    // 1. Direct canvas edit flow via canvasAgent asks for endpoints list, actions, and server config before creating an underspecified service
     const pendingState = makeTestState({
       messages: [userMsg],
+      directCanvasEdit: true,
       requirements: DEFAULT_REQUIREMENTS,
       implementationPlan: DEFAULT_PLAN,
     });
-    const pendingUpdate = await nodes.intentIdentifier(pendingState, {});
-    expect(pendingUpdate.directCanvasEdit).toBe(true);
-    expect(routeAfterIntent({ ...pendingState, ...pendingUpdate })).toBe("canvasAgent");
-    expect(routerSpy).not.toHaveBeenCalled();
 
-    // 3. canvasAgent asks for endpoints list, actions, and server config before creating an underspecified service
     const serviceClarifyRes = await nodes.canvasAgent(
-      { ...pendingState, ...pendingUpdate },
+      pendingState,
       {},
     );
     expect(boundToolNames).toHaveLength(0);
     expect(String(serviceClarifyRes.messages[0]?.content ?? "")).not.toContain("<!-- DISCOVERY_CARD -->");
 
-    // 3b. Once the user answers with endpoints, actions & server config, intent routes back and executes tools
+    // 2. Once the user answers with endpoints, actions & server config, intent routes back and executes tools
     const serviceFollowUpMsgs = [
       userMsg,
       serviceClarifyRes.messages[0]!,
@@ -1700,6 +636,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       {},
     );
     expect(followUpIntent.directCanvasEdit).toBe(true);
+    expect(routerSpy).not.toHaveBeenCalled();
     const canvasRes = await nodes.canvasAgent(
       { ...pendingState, ...followUpIntent, messages: serviceFollowUpMsgs },
       {},
@@ -1710,7 +647,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(capturedBuilderSystem).not.toContain("Do not use any tools");
     expect((canvasRes.messages[0] as AIMessage).tool_calls?.[0]?.name).toBe("upsert_service");
 
-    // 4. verifyAgent uses INCREMENTAL / EDIT SCOPE and does not emit STAGE_APPROVAL_CARD
+    // 3. verifyAgent uses INCREMENTAL / EDIT SCOPE and does not emit STAGE_APPROVAL_CARD
     const verifyRes = await nodes.verifyAgent(
       makeTestState({
         messages: [userMsg],
@@ -1722,34 +659,6 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(capturedVerifyPrompt).toContain("INCREMENTAL / EDIT SCOPE");
     expect(verifyRes.implementationPlan).toBeUndefined();
     expect(String(verifyRes.messages[0]?.content)).not.toContain("<!-- STAGE_APPROVAL_CARD -->");
-
-    // 5. Plan revision explicitly mentioning design plan still routes to planAgent
-    routerSpy.mockResolvedValueOnce(
-      new AIMessageChunk({
-        content: JSON.stringify({
-          intent: "EDIT_SYSTEM",
-          affectsRequirements: false,
-          readyForRequirementsSync: false,
-          planDecision: "revise",
-        }),
-      }),
-    );
-    const revisePlanState = makeTestState({
-      messages: [
-        new AIMessage("<!-- DESIGN_SPEC_CARD -->\n## Architecture"),
-        new HumanMessage("Revise the design plan: add a simple server"),
-      ],
-      requirements: {
-        functional: ["[Page / | Home | public] Landing"],
-        nonFunctional: [],
-        assumptions: [],
-        status: "confirmed",
-      },
-      implementationPlan: { content: "## Architecture", status: "proposed" },
-    });
-    const reviseUpdate = await nodes.intentIdentifier(revisePlanState, {});
-    expect(reviseUpdate.directCanvasEdit).toBe(false);
-    expect(routeAfterIntent({ ...revisePlanState, ...reviseUpdate })).toBe("planAgent");
   });
 
   it("audits and surfaces unmapped db_operation inputBindings in formatCanvasState and auditCanvasInvariants", () => {
@@ -2017,37 +926,29 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       builder: builderModel,
     });
 
-    const phrases = [
-      "fine now add a action to create the conversation",
-      "yes please add an action on the page to invoke the create conversation",
-      "connect the New Conversation page with POST /conversations",
-    ];
-
-    for (const phrase of phrases) {
-      for (const planStatus of ["none", "proposed", "schema_built", "nodes_built", "edges_built"] as const) {
-        const state = makeTestState({
-          messages: [
-            new AIMessage("<!-- STAGE_APPROVAL_CARD -->\nBuilt nodes."),
-            new HumanMessage(phrase),
-          ],
-          requirements: {
-            functional: ["[Page /conversations/new | New Conversation | public] Create conversation"],
-            nonFunctional: [],
-            assumptions: [],
-            status: "confirmed",
-          },
-          implementationPlan: {
-            content: planStatus === "none" ? "" : "## Architecture\n- Chat App",
-            status: planStatus,
-          },
-        });
-        const update = await nodes.intentIdentifier(state, {});
-        expect(update.directCanvasEdit).toBe(true);
-        expect(update.intent).toBe("EDIT_SYSTEM");
-        expect(update.planDecision).toBe("not_applicable");
-        expect(routeAfterIntent({ ...state, ...update })).toBe("canvasAgent");
-      }
-    }
+    const connectState = makeTestState({
+      canvasStateContext: [
+        "### EXISTING CANVAS NODES (2)",
+        "- **New Conversation** [id: `page_new_conv`, type: `webPage`] route=/conversations/new",
+        "- **API** [id: `svc_api`, type: `service`]",
+      ].join("\n"),
+      messages: [new HumanMessage("connect the New Conversation page with POST /conversations")],
+      requirements: {
+        functional: ["[Page /conversations/new | New Conversation | public] Create conversation"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+      implementationPlan: {
+        content: "## Architecture\n- Chat App",
+        status: "edges_built",
+      },
+    });
+    const connectUpdate = await nodes.intentIdentifier(connectState, {});
+    expect(connectUpdate.directCanvasEdit).toBe(true);
+    expect(connectUpdate.intent).toBe("EDIT_SYSTEM");
+    expect(connectUpdate.planDecision).toBe("not_applicable");
+    expect(routeAfterIntent({ ...connectState, ...connectUpdate })).toBe("canvasAgent");
     expect(routerSpy).not.toHaveBeenCalled();
 
     // Builder prompt explicitly instructs single-edge page->service wiring without confirmation
@@ -2242,17 +1143,10 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       implementationPlan: { content: "## App", status: "edges_built" },
     });
 
-    // Turn 1: User asks to add a webpage without specifying public vs private -> asks public or private, NO tools bound/called
+    // Turn 1: Direct canvas edit asks public vs private before adding a webpage, NO tools bound/called
     const turn1Messages = [new HumanMessage("add a settings webpage")];
-    const turn1Intent = await nodes.intentIdentifier(
-      { ...baseAppState, messages: turn1Messages },
-      {},
-    );
-    expect(turn1Intent.directCanvasEdit).toBe(true);
-    expect(routeAfterIntent({ ...baseAppState, ...turn1Intent, messages: turn1Messages })).toBe("canvasAgent");
-
     const turn1Res = await nodes.canvasAgent(
-      { ...baseAppState, ...turn1Intent, messages: turn1Messages },
+      { ...baseAppState, directCanvasEdit: true, messages: turn1Messages },
       {},
     );
     expect(toolBindingCount).toBe(0);
@@ -2261,7 +1155,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(
       shouldContinue({
         ...baseAppState,
-        ...turn1Intent,
+        directCanvasEdit: true,
         messages: [...turn1Messages, ...turn1Res.messages],
       }),
     ).toBe("__end__");
@@ -2315,7 +1209,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       shouldContinue({
         ...baseAppState,
         ...turn2PrivateIntent,
-        implementationPlan: { content: "## App", status: "nodes_approved" },
+        implementationPlan: { content: "## App", status: "edges_built" },
         messages: [...turn2PrivateMessages, ...turn2PrivateRes.messages],
       }),
     ).toBe("__end__");
@@ -2448,10 +1342,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     // 1. User says "add a new settings page" when /settings already exists -> asks update vs new route, NO tools bound
     const turn1Messages = [new HumanMessage("add a new settings page")];
-    const turn1Intent = await nodes.intentIdentifier({ ...state, messages: turn1Messages }, {});
-    expect(turn1Intent.directCanvasEdit).toBe(true);
     const turn1Res = await nodes.canvasAgent(
-      { ...state, ...turn1Intent, messages: turn1Messages },
+      { ...state, directCanvasEdit: true, messages: turn1Messages },
       {},
     );
     expect(toolBindingCount).toBe(0);
@@ -2550,10 +1442,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     // 1. User asks to add a matching orders service -> asks update vs create separate (no tools bound)
     const turn1Messages = [new HumanMessage("add a new orders service")];
-    const turn1Intent = await nodes.intentIdentifier({ ...state, messages: turn1Messages }, {});
-    expect(turn1Intent.directCanvasEdit).toBe(true);
     const turn1Res = await nodes.canvasAgent(
-      { ...state, ...turn1Intent, messages: turn1Messages },
+      { ...state, directCanvasEdit: true, messages: turn1Messages },
       {},
     );
     expect(toolBindingCount).toBe(0);
@@ -2692,10 +1582,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     // 1. Conflicting POST /conversations -> asks without binding tools
     const conflictMessages = [new HumanMessage("add a POST /conversations endpoint")];
-    const conflictIntent = await nodes.intentIdentifier({ ...state, messages: conflictMessages }, {});
-    expect(conflictIntent.directCanvasEdit).toBe(true);
     const conflictRes = await nodes.canvasAgent(
-      { ...state, ...conflictIntent, messages: conflictMessages },
+      { ...state, directCanvasEdit: true, messages: conflictMessages },
       {},
     );
     expect(toolBindingCount).toBe(0);
@@ -2704,10 +1592,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     // 2. Distinct method GET /conversations -> asks for detailed action + protected vs public before creating
     const distinctMessages = [new HumanMessage("add a GET /conversations endpoint")];
-    const distinctIntent = await nodes.intentIdentifier({ ...state, messages: distinctMessages }, {});
-    expect(distinctIntent.directCanvasEdit).toBe(true);
     const distinctAskRes = await nodes.canvasAgent(
-      { ...state, ...distinctIntent, messages: distinctMessages },
+      { ...state, directCanvasEdit: true, messages: distinctMessages },
       {},
     );
     expect(toolBindingCount).toBe(0);
@@ -2782,10 +1668,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     });
 
     const turn1Messages = [new HumanMessage("add an orders table")];
-    const turn1Intent = await nodes.intentIdentifier({ ...state, messages: turn1Messages }, {});
-    expect(turn1Intent.directCanvasEdit).toBe(true);
     const turn1Res = await nodes.canvasAgent(
-      { ...state, ...turn1Intent, messages: turn1Messages },
+      { ...state, directCanvasEdit: true, messages: turn1Messages },
       {},
     );
     expect(toolBindingCount).toBe(0);
@@ -2860,9 +1744,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     // Turn 1: missing both protection and detailed action
     const turn1Messages = [new HumanMessage("add a POST /webhooks/stripe endpoint")];
-    const turn1Intent = await nodes.intentIdentifier({ ...state, messages: turn1Messages }, {});
     const turn1Res = await nodes.canvasAgent(
-      { ...state, ...turn1Intent, messages: turn1Messages },
+      { ...state, directCanvasEdit: true, messages: turn1Messages },
       {},
     );
     expect(toolBindingCount).toBe(0);
@@ -2970,18 +1853,14 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     // 1. Same name ("add a new conversation service")
     const sameMsgs = [new HumanMessage("add a new conversation service")];
-    const sameIntent = await nodes.intentIdentifier({ ...state, messages: sameMsgs }, {});
-    expect(sameIntent.directCanvasEdit).toBe(true);
-    await nodes.canvasAgent({ ...state, ...sameIntent, messages: sameMsgs }, {});
+    await nodes.canvasAgent({ ...state, directCanvasEdit: true, messages: sameMsgs }, {});
     expect(toolBindingCount).toBe(0);
     expect(capturedPrompts[0]).toContain("ConversationService");
 
     // 2. Similar name ("add a new chat conversation service") -> still catches ConversationService
     const similarMsgs = [new HumanMessage("add a new chat conversation service")];
-    const similarIntent = await nodes.intentIdentifier({ ...state, messages: similarMsgs }, {});
-    expect(similarIntent.directCanvasEdit).toBe(true);
     const similarRes = await nodes.canvasAgent(
-      { ...state, ...similarIntent, messages: similarMsgs },
+      { ...state, directCanvasEdit: true, messages: similarMsgs },
       {},
     );
     expect(toolBindingCount).toBe(0);
@@ -3079,9 +1958,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     for (const tc of promptsToTest) {
       const msgs = [new HumanMessage(tc.text)];
-      const intentRes = await nodes.intentIdentifier({ ...fullCanvasState, messages: msgs }, {});
-      expect(intentRes.directCanvasEdit).toBe(true);
-      await nodes.canvasAgent({ ...fullCanvasState, ...intentRes, messages: msgs }, {});
+      await nodes.canvasAgent({ ...fullCanvasState, directCanvasEdit: true, messages: msgs }, {});
       expect(toolBindingCount).toBe(0);
       expect(capturedPrompts[capturedPrompts.length - 1]).toContain(tc.expectedId);
     }
@@ -3232,18 +2109,14 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     // 1. Step 1 < 50%: "add a payments service" vs ConversationService -> 0 Step-2 AI calls, treated immediately as new
     const msgUnrelated = [new HumanMessage("add a payments service")];
-    const unrelatedIntent = await nodes.intentIdentifier({ ...state, messages: msgUnrelated }, {});
-    expect(unrelatedIntent.directCanvasEdit).toBe(true);
-    await nodes.canvasAgent({ ...state, ...unrelatedIntent, messages: msgUnrelated }, {});
+    await nodes.canvasAgent({ ...state, directCanvasEdit: true, messages: msgUnrelated }, {});
     expect(step2MatcherPayloads).toHaveLength(0);
     expect(toolBindingCount).toBe(0);
     expect(capturedBuilderPrompts[0]).toContain("Endpoints & actions");
 
     // 2. Step 1 >= 50% ("order"), Step 2 AI <= 50% (25%) -> pushes only ent_orders to AI, then proceeds to create new table
     const msgChildEntity = [new HumanMessage("add an order items entitynode")];
-    const entityIntent = await nodes.intentIdentifier({ ...state, messages: msgChildEntity }, {});
-    expect(entityIntent.directCanvasEdit).toBe(true);
-    const entityRes = await nodes.canvasAgent({ ...state, ...entityIntent, messages: msgChildEntity }, {});
+    const entityRes = await nodes.canvasAgent({ ...state, directCanvasEdit: true, messages: msgChildEntity }, {});
     expect(step2MatcherPayloads).toHaveLength(1);
     expect(step2MatcherPayloads[0]!.system).toContain("ent_orders");
     expect(step2MatcherPayloads[0]!.system).not.toContain("svc_conv");
@@ -3255,8 +2128,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     // 3. Step 1 >= 50%, Step 2 AI > 50% (85%) -> asks clarity for ConversationService, then extracts BillingHub
     toolBindingCount = 0;
     const msgSimilarSvc = [new HumanMessage("add a chat conversation service")];
-    const svcIntent = await nodes.intentIdentifier({ ...state, messages: msgSimilarSvc }, {});
-    const svcRes = await nodes.canvasAgent({ ...state, ...svcIntent, messages: msgSimilarSvc }, {});
+    const svcRes = await nodes.canvasAgent({ ...state, directCanvasEdit: true, messages: msgSimilarSvc }, {});
     expect(step2MatcherPayloads).toHaveLength(2);
     expect(step2MatcherPayloads[1]!.system).toContain("svc_conv");
     expect(toolBindingCount).toBe(0);
@@ -3275,8 +2147,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     // 4. WebPage 2-step: Step 1 >= 50% ("settings"), Step 2 AI > 50% (88%) -> asks clarity
     const msgPage = [new HumanMessage("add an account settings webpage")];
-    const pageIntent = await nodes.intentIdentifier({ ...state, messages: msgPage }, {});
-    await nodes.canvasAgent({ ...state, ...pageIntent, messages: msgPage }, {});
+    await nodes.canvasAgent({ ...state, directCanvasEdit: true, messages: msgPage }, {});
     expect(step2MatcherPayloads).toHaveLength(4);
     expect(step2MatcherPayloads[3]!.system).toContain("page_settings");
     expect(toolBindingCount).toBe(0);
@@ -3325,82 +2196,6 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         JSON.stringify({ ok: true, nodeId: "svc_1" }),
       ),
     ).toBeNull();
-  });
-
-  it("keeps design-discussion webpage suggestions in discovery/planning instead of jumping to canvasAgent", async () => {
-    expect(isAddWebPageRequest("I think we need to have a web page for  /chat/:id")).toBe(false);
-    expect(isAddWebPageRequest("add a settings webpage")).toBe(true);
-
-    const routerModel = createStubChatModel();
-    const routerSpy = vi.spyOn(routerModel, "invoke").mockResolvedValue(
-      new AIMessageChunk({
-        content: JSON.stringify({
-          intent: "EDIT_SYSTEM",
-          affectsRequirements: false,
-          readyForRequirementsSync: false,
-          planDecision: "not_applicable",
-        }),
-      }),
-    );
-
-    const nodes = createAgentNodes({
-      router: routerModel,
-      chat: routerModel,
-      verifier: routerModel,
-      planner: routerModel,
-      builder: routerModel,
-    });
-
-    // 1. Active Discovery discussion (requirements pending, empty canvas) -> stays in requirementsAgent
-    const discoveryState = makeTestState({
-      messages: [
-        new HumanMessage("build a realtime chat app"),
-        new AIMessage(
-          "<!-- DISCOVERY_CARD -->\nWhat pages and access levels do you need?\n<!-- DISCOVERY_DRAFT -->\nPages:\n  private (logged in):\n    - /chat (Chat)\n<!-- /DISCOVERY_DRAFT -->",
-        ),
-        new HumanMessage("I think we need to have a web page for  /chat/:id"),
-      ],
-      requirements: DEFAULT_REQUIREMENTS,
-      implementationPlan: DEFAULT_PLAN,
-    });
-    const discoveryIntent = await nodes.intentIdentifier(discoveryState, {});
-    expect(discoveryIntent.directCanvasEdit).toBe(false);
-    expect(routeAfterIntent({ ...discoveryState, ...discoveryIntent })).toBe("requirementsAgent");
-
-    // Even explicit "add" phrasing during Discovery on an empty canvas stays in requirementsAgent
-    const discoveryAddState = {
-      ...discoveryState,
-      messages: [
-        ...discoveryState.messages.slice(0, 2),
-        new HumanMessage("let's also add a /chat/:id web page"),
-      ],
-    };
-    const discoveryAddIntent = await nodes.intentIdentifier(discoveryAddState, {});
-    expect(discoveryAddIntent.directCanvasEdit).toBe(false);
-    expect(routeAfterIntent({ ...discoveryAddState, ...discoveryAddIntent })).toBe("requirementsAgent");
-
-    // 2. Active Design Spec discussion (plan.status === "proposed", empty canvas, DESIGN_SPEC_CARD shown) -> routes to planAgent
-    const designSpecState = makeTestState({
-      messages: [
-        new AIMessage("<!-- DESIGN_SPEC_CARD -->\n## GraphView Cluster 1\n- /chat"),
-        new HumanMessage("I think we need to have a web page for  /chat/:id"),
-      ],
-      requirements: {
-        functional: ["[Page /chat | Chat | private] Chat workspace"],
-        nonFunctional: ["Protected / Hybrid"],
-        assumptions: [],
-        status: "confirmed",
-      },
-      implementationPlan: {
-        content: "## GraphView Cluster 1\n- /chat",
-        status: "proposed",
-      },
-    });
-    const designSpecIntent = await nodes.intentIdentifier(designSpecState, {});
-    expect(designSpecIntent.directCanvasEdit).toBe(false);
-    expect(designSpecIntent.planDecision).toBe("revise");
-    expect(routeAfterIntent({ ...designSpecState, ...designSpecIntent })).toBe("planAgent");
-    expect(routerSpy).toHaveBeenCalled();
   });
 
   it("handles 0 WebAppNodes, multiple WebAppNodes disambiguation, and abstract add requests via clarification", async () => {
@@ -3504,9 +2299,6 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
   });
 
   it("supports asking about and configuring WebApp section layouts and layout actions/events", async () => {
-    const discoveryPrompt = buildArchitecturePlanPrompt;
-    expect(discoveryPrompt).toBeTypeOf("function");
-
     // 1. WebPage clarification includes optional section layout + layout actions question when none exist
     const pageAsk = analyzeWebPageAdditionConversation([new HumanMessage("add a webpage")]);
     expect(pageAsk.status).toBe("needs_visibility");
@@ -3560,12 +2352,20 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     );
     expect(conflictLayout.status).toBe("existing_layout_conflict");
 
-    // 5. Adding an action/event onto an existing layout routes directly to canvasAgent
+    // 5. Targeted layout update on @layout routes directly to canvasAgent via referencedEntities
     const routerModel = createStubChatModel();
     const nodes = createAgentNodes(routerModel);
     const layoutActionState = makeTestState({
       canvasStateContext: canvasWithPrivateLayout,
-      messages: [new HumanMessage("add an onMount fetchProfile action to the private layout")],
+      referencedEntities: [
+        {
+          kind: "node",
+          id: "page_layout_priv",
+          name: "layout",
+          nodeType: "webPage",
+        },
+      ],
+      messages: [new HumanMessage("edit @layout to add an onMount fetchProfile action")],
       requirements: {
         functional: ["[Page /dashboard | Dashboard | private] Dashboard"],
         nonFunctional: ["Protected / Hybrid"],
@@ -3577,157 +2377,6 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const layoutActionIntent = await nodes.intentIdentifier(layoutActionState, {});
     expect(layoutActionIntent.directCanvasEdit).toBe(true);
     expect(routeAfterIntent({ ...layoutActionState, ...layoutActionIntent })).toBe("canvasAgent");
-  });
-
-  it("does not force confirmed specs with plan.status=none into planAgent for req updates, feature builds, or questions", async () => {
-    const existingCanvasContext = [
-      "### EXISTING CANVAS NODES (10)",
-      "- **Main API** [id: `svc_api`, type: `serviceNode`]",
-      "- **Web App** [id: `webapp_1`, type: `webApp`]",
-    ].join("\n");
-    const confirmedReqs = {
-      functional: [
-        "[Page / | Home | public] Landing page",
-        "[Page /chat | Chat | private] Chat workspace",
-      ],
-      nonFunctional: ["BetterAuth v1.6 email/password + Google OAuth", "PostgreSQL 16.x"],
-      assumptions: ["MVP scale"],
-      status: "confirmed" as const,
-    };
-
-    // 1. User says something is missing in req (even with a new feature) -> preserves specs, resets to pending, routes to requirementsAgent
-    const reqGapModel = createStubChatModel();
-    const reqGapNodes = createAgentNodes(reqGapModel);
-    const reqGapState = makeTestState({
-      canvasStateContext: existingCanvasContext,
-      messages: [
-        new HumanMessage(
-          "bro help us build a simple ai agent... i think we need a /chat/[id] page which is missing in req",
-        ),
-      ],
-      requirements: confirmedReqs,
-      implementationPlan: { content: "", status: "none" },
-    });
-    const reqGapUpdate = await reqGapNodes.intentIdentifier(reqGapState, {});
-    expect(reqGapUpdate.requirements?.status).toBe("pending");
-    expect(reqGapUpdate.requirements?.functional).toEqual(confirmedReqs.functional);
-    expect(reqGapUpdate.readyForRequirementsSync).toBe(false);
-    expect(routeAfterIntent({ ...reqGapState, ...reqGapUpdate })).toBe("requirementsAgent");
-
-    // 2. User asks to build a component/feature on existing populated canvas -> routes to canvasAgent (not planAgent)
-    const buildFeatureModel = createStubChatModel();
-    const buildFeatureNodes = createAgentNodes(buildFeatureModel);
-    const buildFeatureState = makeTestState({
-      canvasStateContext: existingCanvasContext,
-      messages: [new HumanMessage("bro help us build a simple ai agent")],
-      requirements: confirmedReqs,
-      implementationPlan: { content: "", status: "none" },
-    });
-    const buildFeatureUpdate = await buildFeatureNodes.intentIdentifier(buildFeatureState, {});
-    expect(buildFeatureUpdate.directCanvasEdit).toBe(true);
-    expect(routeAfterIntent({ ...buildFeatureState, ...buildFeatureUpdate })).toBe("canvasAgent");
-
-    // 3. Even if LLM wrongly guesses CREATE_SYSTEM for an unprompted command/question with plan.status=none, never dump Design Spec
-    const fallbackMockLlm = createStubChatModel();
-    vi.spyOn(fallbackMockLlm, "invoke").mockResolvedValue(
-      new AIMessageChunk({
-        content: JSON.stringify({
-          intent: "CREATE_SYSTEM",
-          affectsRequirements: false,
-          readyForRequirementsSync: false,
-          planDecision: "not_applicable",
-        }),
-      }),
-    );
-    const fallbackNodes = createAgentNodes(fallbackMockLlm);
-
-    const questionState = makeTestState({
-      canvasStateContext: existingCanvasContext,
-      messages: [new HumanMessage("what auth provider are we using?")],
-      requirements: confirmedReqs,
-      implementationPlan: { content: "", status: "none" },
-    });
-    const questionUpdate = await fallbackNodes.intentIdentifier(questionState, {});
-    expect(routeAfterIntent({ ...questionState, ...questionUpdate })).toBe("chatAgent");
-
-    const stripeState = makeTestState({
-      canvasStateContext: existingCanvasContext,
-      messages: [new HumanMessage("let's support stripe subscriptions")],
-      requirements: confirmedReqs,
-      implementationPlan: { content: "", status: "none" },
-    });
-    const stripeUpdate = await fallbackNodes.intentIdentifier(stripeState, {});
-    expect(routeAfterIntent({ ...stripeState, ...stripeUpdate })).toBe("canvasAgent");
-
-    // 4. Explicit request to design the system still routes to planAgent
-    const explicitDesignState = makeTestState({
-      canvasStateContext: "",
-      messages: [new HumanMessage("Proceed to 2. Design and generate the design spec")],
-      requirements: confirmedReqs,
-      implementationPlan: { content: "", status: "none" },
-    });
-    const explicitDesignUpdate = await fallbackNodes.intentIdentifier(explicitDesignState, {});
-    expect(routeAfterIntent({ ...explicitDesignState, ...explicitDesignUpdate })).toBe("planAgent");
-  });
-
-  it("stays in requirementsAgent when editing/clarifying open Discovery Card in chat even on populated canvas", async () => {
-    const mockLlm = createStubChatModel();
-    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
-      new AIMessageChunk({
-        content: JSON.stringify({
-          intent: "EDIT_SYSTEM",
-          affectsRequirements: true,
-          readyForRequirementsSync: true,
-          planDecision: "not_applicable",
-        }),
-      }),
-    );
-
-    const nodes = createAgentNodes(mockLlm);
-    const existingCanvasContext = [
-      "### EXISTING CANVAS NODES (10)",
-      "- **Main API** [id: `svc_api`, type: `serviceNode`]",
-      "- **Web App** [id: `webapp_1`, type: `webApp`]",
-    ].join("\n");
-
-    const openDiscoveryMessages = [
-      new HumanMessage("bro help us build a simple ai agent... i think we need a /chat/[id] page which is missing in req"),
-      new AIMessage(
-        "<!-- DISCOVERY_CARD -->\nWhat should /chat/[id] do?\n<!-- DISCOVERY_DRAFT -->\nPages:\n  private (logged in):\n    - /chat (Chat)\n      - New chat\n<!-- /DISCOVERY_DRAFT -->",
-      ),
-      new HumanMessage(
-        "bro /chat is for blank/new chats /chat/:id is for chat history of that session... hope you are aware of chatGPT claude",
-      ),
-    ];
-
-    const state = makeTestState({
-      canvasStateContext: existingCanvasContext,
-      messages: openDiscoveryMessages,
-      requirements: {
-        functional: ["[Page /chat | Chat | private] Chat workspace"],
-        nonFunctional: ["Protected / Hybrid", "BetterAuth: Email/Password"],
-        assumptions: [],
-        status: "pending",
-      },
-      implementationPlan: { content: "", status: "none" },
-    });
-
-    const update = await nodes.intentIdentifier(state, {});
-    expect(update.directCanvasEdit).toBe(false);
-    expect(update.readyForRequirementsSync).toBe(false);
-    expect(routeAfterIntent({ ...state, ...update })).toBe("requirementsAgent");
-
-    // Explicit "confirm requirements" still proceeds to syncRequirements -> planAgent
-    const confirmState = {
-      ...state,
-      messages: [
-        ...openDiscoveryMessages.slice(0, 2),
-        new HumanMessage("confirm requirements"),
-      ],
-    };
-    const confirmUpdate = await nodes.intentIdentifier(confirmState, {});
-    expect(confirmUpdate.readyForRequirementsSync).toBe(true);
-    expect(routeAfterIntent({ ...confirmState, ...confirmUpdate })).toBe("syncRequirements");
   });
 
   it("verifyAgent filters placeholder 'None' gaps and reports trailing tool failures without claiming stage completion in directCanvasEdit mode", async () => {
@@ -3801,7 +2450,6 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         new AIMessage(""),
       ],
       directCanvasEdit: true,
-      planMode: false,
       verifyRetries: 1,
       verificationResult: {
         passed: false,
@@ -3899,27 +2547,9 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     );
     const { intentIdentifier } = createAgentNodes(mockLlm);
 
-    // 1. Plan Mode ON: "can you fix it?" bypasses LLM CHAT and routes directly to canvasAgent
-    const planModeRes = await intentIdentifier(
-      makeTestState({
-        planMode: true,
-        canvasStateContext: errorCanvas,
-        messages: [
-          new HumanMessage("do you see the errors?"),
-          new AIMessage("Yes, I see one detected pipeline error: Session thread_id source is not configured."),
-          new HumanMessage("can you fix it?"),
-        ],
-      }),
-      {},
-    );
-    expect(planModeRes.intent).toBe("EDIT_SYSTEM");
-    expect(planModeRes.directCanvasEdit).toBe(true);
-    expect(invokeSpy).not.toHaveBeenCalled();
-
-    // 2. Plan Mode OFF: "can you fix it?" also routes directly to EDIT_SYSTEM
+    // "can you fix it?" routes directly to EDIT_SYSTEM
     const directModeRes = await intentIdentifier(
       makeTestState({
-        planMode: false,
         canvasStateContext: errorCanvas,
         messages: [
           new HumanMessage("do you see the errors?"),
@@ -3987,7 +2617,6 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     const followUpIntentPlanOn = await intentIdentifier(
       makeTestState({
-        planMode: true,
         implementationPlan: { ...DEFAULT_PLAN, status: "proposed", content: "Architecture plan" },
         canvasStateContext: ambiguousErrorCanvas,
         messages: [
@@ -4358,7 +2987,6 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const res = await nodes.verifyAgent(
       makeTestState({
         directCanvasEdit: true,
-        planMode: false,
         referencedEntities: [
           {
             kind: "subItem",
@@ -4394,7 +3022,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(String(res.messages[0]?.content ?? "")).toContain("Verification failed: a parent node was deleted");
   });
 
-  it("canonicalizeRequirementsPayload and syncRequirements normalize bracketed pages missing the Page keyword", async () => {
+  it("canonicalizeRequirementsPayload normalizes bracketed pages missing the Page keyword", () => {
     const direct = canonicalizeRequirementsPayload({
       functional: [
         "[ / | Landing Page | public ] Should be able to display a hero overview",
@@ -4409,236 +3037,6 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     ]);
     expect(direct.nonFunctional).toEqual(["Protected / Hybrid"]);
     expect(direct.assumptions).toEqual(["Uses BetterAuth"]);
-
-    const mockLlm = createStubChatModel();
-    vi.spyOn(mockLlm, "invoke").mockResolvedValue(
-      new AIMessageChunk({
-        content: `<think>formatting json</think>\n${JSON.stringify({
-          functional: [
-            "[ / | Landing Page | public ] Hero overview",
-            "[ /login | Sign In | public ] Sign in form",
-            "[ /dashboard | Dashboard | private ] Manage items",
-          ],
-          nonFunctional: ["Protected / Hybrid", "BetterAuth: Email/Password"],
-          assumptions: [],
-        })}`,
-      }),
-    );
-
-    const reqPlan = createRequirementsAndPlanNodes({
-      router: mockLlm,
-      chat: mockLlm,
-      verifier: mockLlm,
-      planner: mockLlm,
-      builder: mockLlm,
-    });
-    const res = await reqPlan.syncRequirements(
-      makeTestState({
-        messages: [new HumanMessage("use defaults")],
-      }),
-      {},
-    );
-    expect(res.requirements.status).toBe("confirmed");
-    expect(res.requirements.functional).toEqual([
-      "[Page / | Landing Page | public] Hero overview",
-      "[Page /login | Sign In | public] Sign in form",
-      "[Page /dashboard | Dashboard | private] Manage items",
-    ]);
-  });
-
-  it("repairs unfilled <route>/<functionality> placeholders in requirementsAgent DISCOVERY_DRAFT", async () => {
-    const mockLlm = createStubChatModel();
-    let callIdx = 0;
-    vi.spyOn(mockLlm, "invoke").mockImplementation(async () => {
-      callIdx += 1;
-      if (callIdx === 1) {
-        return new AIMessageChunk({
-          content: [
-            "1. Which OAuth providers do you want?",
-            "<!-- DISCOVERY_DRAFT -->",
-            "Security: Protected / Hybrid (BetterAuth v1.6, middleware)",
-            "Scale: <existing scale tier + traits>",
-            "Pages:",
-            "  private (logged in):",
-            "    - /<route> (<Page Name>)",
-            "      - <functionality1>",
-            "<!-- /DISCOVERY_DRAFT -->",
-          ].join("\n"),
-        });
-      }
-      return new AIMessageChunk({
-        content: JSON.stringify({
-          functional: [
-            "[ /chat | New Chat | private ] Start new AI conversations",
-            "[ /chat/[id] | Chat Thread | private ] Stream replies and view history",
-            "[ / | Landing | public ] Product overview",
-            "[ /login | Sign In | public ] Sign-in form",
-            "[ /register | Sign Up | public ] Account registration",
-          ],
-          nonFunctional: [
-            "Protected / Hybrid",
-            "~1k DAU (MVP)",
-            "Realtime Updates (<1s)",
-            "BetterAuth: Email/Password",
-          ],
-          assumptions: [],
-        }),
-      });
-    });
-
-    const reqPlan = createRequirementsAndPlanNodes({
-      router: mockLlm,
-      chat: mockLlm,
-      verifier: mockLlm,
-      planner: mockLlm,
-      builder: mockLlm,
-    });
-    const res = await reqPlan.requirementsAgent(
-      makeTestState({
-        messages: [new HumanMessage("help me build a chat gpt like app")],
-      }),
-      {},
-    );
-
-    const text = String(res.messages[0]?.content ?? "");
-    expect(text).toContain("<!-- DISCOVERY_CARD -->");
-    expect(text).toContain("- /chat (New Chat)");
-    expect(text).toContain("- /chat/[id] (Chat Thread)");
-    expect(text).toContain("3. onSignIn = /chat");
-    expect(text).not.toContain("/<route>");
-    expect(text).not.toContain("<functionality1>");
-    expect(text).not.toContain("<existing scale tier + traits>");
-  });
-
-  it("asks for AI Agent implementation details in Plan Mode on an empty canvas instead of LangGraph node distinct-name clarification", async () => {
-    const capturedDiscoveryPrompts: string[] = [];
-    const mockLlm = createStubChatModel();
-    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => mockLlm);
-    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
-      const msgs = extractMessagesArray(input);
-      const sys = String(msgs[0]?.content ?? "");
-      if (sys.includes("Analyze the user's latest message")) {
-        // Even if the router guesses EDIT_SYSTEM/affectsRequirements:false, empty-canvas guards must keep it in Plan Mode
-        return new AIMessageChunk({
-          content: JSON.stringify({
-            intent: "EDIT_SYSTEM",
-            affectsRequirements: false,
-            readyForRequirementsSync: false,
-            planDecision: "not_applicable",
-          }),
-        });
-      }
-      capturedDiscoveryPrompts.push(sys);
-      return new AIMessageChunk({
-        content: [
-          "1. What core tasks and LangGraph workflow steps should your AI agent run?",
-          "2. Which LLM provider/model, tools, and checkpointer (`postgres`, `redis`, or `memory`) do you want?",
-          "3. Do you want SSE/WebSocket streaming and a protected Web UI (`/chat`) or API-only?",
-          "<!-- DISCOVERY_DRAFT -->",
-          "Security: Protected / Hybrid (BetterAuth v1.6, middleware)",
-          "Scale: ~1k DAU (MVP), Realtime Updates (<1s)",
-          "AI Agent: LangGraph (postgres)",
-          "Pages:",
-          "  private (logged in):",
-          "    - /chat (Agent Workspace)",
-          "      - Stream AI agent responses",
-          "  public:",
-          "    - / (Landing)",
-          "      - Agent overview",
-          "    - /not-found (Not Found)",
-          "      - 404 fallback",
-          "    - /login (Sign In)",
-          "      - Sign in",
-          "    - /register (Sign Up)",
-          "      - Sign up",
-          "Auth Providers: Email/Password",
-          "Auth Redirects:",
-          "  1. signIn = /login",
-          "  2. signUp = /register",
-          "  3. onSignIn = /chat",
-          "  4. onSignUp = /chat",
-          "  5. onSignOut = /login",
-          "Roles / Org: none",
-          "<!-- /DISCOVERY_DRAFT -->",
-        ].join("\n"),
-      });
-    });
-
-    const nodes = createAgentNodes(mockLlm);
-    const reqPlan = createRequirementsAndPlanNodes(mockLlm);
-
-    // 1. Empty canvas + Plan Mode ON + pending requirements -> routes to requirementsAgent (never componentClarification)
-    for (const phrase of [
-      "help me build an AI Agent",
-      "create an AI Agent",
-      "add an AI Agent",
-    ]) {
-      expect(isDirectCanvasComponentEditRequest(phrase, false)).toBe(false);
-      const pendingState = makeTestState({
-        planMode: true,
-        canvasStateContext: "The canvas is currently EMPTY (0 nodes, 0 edges).",
-        messages: [new HumanMessage(phrase)],
-        requirements: DEFAULT_REQUIREMENTS,
-        implementationPlan: DEFAULT_PLAN,
-      });
-      const intentRes = await nodes.intentIdentifier(pendingState, {});
-      expect(intentRes.directCanvasEdit).toBe(false);
-      expect(routeAfterIntent({ ...pendingState, ...intentRes })).toBe("requirementsAgent");
-    }
-
-    // 2. requirementsAgent prompts specifically for AI Agent implementation plan details
-    const emptyAgentState = makeTestState({
-      planMode: true,
-      canvasStateContext: "The canvas is currently EMPTY (0 nodes, 0 edges).",
-      messages: [new HumanMessage("help me build an AI Agent")],
-      requirements: DEFAULT_REQUIREMENTS,
-      implementationPlan: DEFAULT_PLAN,
-    });
-    const reqRes = await reqPlan.requirementsAgent(emptyAgentState, {});
-    expect(String(reqRes.messages[0]?.content ?? "")).toContain("<!-- DISCOVERY_CARD -->");
-    expect(capturedDiscoveryPrompts[0]).toContain("Agent Purpose & LangGraph Workflow Steps");
-    expect(capturedDiscoveryPrompts[0]).toContain("LLM Provider, Tools & Data");
-    expect(capturedDiscoveryPrompts[0]).toContain("Memory, Checkpointer & Streaming");
-    expect(capturedDiscoveryPrompts[0]).toContain("AI Agent: LangGraph (postgres)");
-
-    // 3. Empty canvas + Plan Mode ON + confirmed specs + plan.status="none" -> does NOT hijack into directCanvasEdit
-    const confirmedEmptyState = makeTestState({
-      planMode: true,
-      canvasStateContext: "The canvas is currently EMPTY (0 nodes, 0 edges).",
-      messages: [new HumanMessage("help me build an AI Agent")],
-      requirements: {
-        functional: ["[Page / | Home | public] Landing"],
-        nonFunctional: ["Public / Unsecured"],
-        assumptions: [],
-        status: "confirmed",
-      },
-      implementationPlan: { content: "", status: "none" },
-    });
-    const confirmedIntent = await nodes.intentIdentifier(confirmedEmptyState, {});
-    expect(confirmedIntent.directCanvasEdit).toBe(false);
-    expect(confirmedIntent.askBeforeSpecOrPlanEdit).toBe(true);
-    expect(routeAfterIntent({ ...confirmedEmptyState, ...confirmedIntent })).toBe("chatAgent");
-
-    // 4. Populated canvas + "help me build an AI Agent" -> STILL routes to canvasAgent for component clarification
-    const populatedState = makeTestState({
-      planMode: true,
-      canvasStateContext: [
-        "### EXISTING CANVAS NODES (2)",
-        "- **Main API** [id: `svc_api`, type: `service`]",
-        "- **Web App** [id: `webapp_1`, type: `webApp`]",
-      ].join("\n"),
-      messages: [new HumanMessage("help me build an AI Agent")],
-      requirements: {
-        functional: ["[Page / | Home | public] Landing"],
-        nonFunctional: ["Public / Unsecured"],
-        assumptions: [],
-        status: "confirmed",
-      },
-      implementationPlan: { content: "", status: "none" },
-    });
-    const populatedIntent = await nodes.intentIdentifier(populatedState, {});
-    expect(populatedIntent.directCanvasEdit).toBe(true);
-    expect(routeAfterIntent({ ...populatedState, ...populatedIntent })).toBe("canvasAgent");
   });
 
   it("tags semanticNodeMatcher as internal_silent and prevents premature update_existing on Turn 1", async () => {
@@ -4806,7 +3204,6 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       ],
       canvasStateContext: canvasWithWrongPrivatePage,
       directCanvasEdit: true,
-      planMode: false,
       toolCallCount: 1,
       verifyRetries: 0,
       lastVerifyToolCallCount: 0,
@@ -4856,9 +3253,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(
       shouldContinue(
         makeTestState({
-          planMode: true,
           directCanvasEdit: false,
-          implementationPlan: { content: "## Plan", status: "nodes_built" },
+          implementationPlan: { content: "## Plan", status: "approved" },
           verifyRetries: 1,
           verificationResult: verify1.verificationResult,
           messages: [new HumanMessage("fix"), new AIMessage("Could not update")],
@@ -5016,7 +3412,6 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(
       shouldContinue(
         makeTestState({
-          planMode: false,
           directCanvasEdit: true,
           messages: [
             new HumanMessage("add a transformer to generate a uuid"),
@@ -5034,7 +3429,6 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(
       shouldContinue(
         makeTestState({
-          planMode: false,
           directCanvasEdit: true,
           messages: [
             new HumanMessage("add a service"),

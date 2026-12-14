@@ -3,9 +3,7 @@ import { createCanvasBuilderNodes } from "./canvasBuilders";
 import { createChatNode } from "./chat";
 import { createIntentIdentifierNode } from "./intent";
 import { createMiniWorkflowNodes } from "./miniWorkflow";
-import { createPlanNodes } from "./plan";
 import { createReflectNode } from "./reflect";
-import { createRequirementsNodes } from "./requirements";
 import { createSpecialistSwarmNodes } from "./specialists";
 import { createToolExecutorNode } from "./tools";
 import { createVerifyNode } from "./verify";
@@ -18,13 +16,8 @@ export {
 export { createCanvasBuilderNodes } from "./canvasBuilders";
 export { createChatNode } from "./chat";
 export { createIntentIdentifierNode } from "./intent";
-export { createPlanNodes } from "./plan";
-export { createReflectNode } from "./reflect";
 export {
   canonicalizeRequirementsPayload,
-  createRequirementsNodes,
-} from "./requirements";
-export {
   compressPriorPhasesContext,
   createMiniWorkflowNodes,
   MAX_PRIOR_CONTEXT_CHARS,
@@ -38,12 +31,6 @@ export const STREAMING_TEXT_NODES = new Set([
   "chatAgent",
   "miniDesignAgent",
   "summarizeAgent",
-  "planAgent",
-  "schemaBuilder",
-  "frontendAuthBuilder",
-  "backendBuilder",
-  "clientStateBuilder",
-  "wiringBuilder",
   "canvasAgent",
 ]);
 
@@ -52,8 +39,6 @@ export const FALLBACK_TEXT_NODES = new Set([
   "miniClarifyAgent",
   "miniDesignAgent",
   "summarizeAgent",
-  "requirementsAgent",
-  "planAgent",
   "verifyAgent",
 ]);
 
@@ -92,8 +77,6 @@ export function createRequirementsAndPlanNodes(
 ) {
   const models = normalizeModels(llmOrModels);
   return {
-    ...createRequirementsNodes(models.planner),
-    ...createPlanNodes(models.planner),
     ...createMiniWorkflowNodes(models.router, models.planner),
   };
 }

@@ -57,7 +57,6 @@ vi.mock("@/lib/stores/backendCanvasStore", () => ({
 vi.mock("@/lib/stores/aiModelStore", () => ({
   useAiModelStore: {
     getState: () => ({
-      planModeEnabled: false,
       activeSelection: { mode: "builtin" },
       connections: [],
       getActiveLlmConfig: () => undefined,

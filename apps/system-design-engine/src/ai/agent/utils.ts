@@ -3,7 +3,6 @@ import { RunnableConfig } from "@langchain/core/runnables";
 import { tool } from "@langchain/core/tools";
 import { logger } from "@workspace/logger";
 import { z } from "zod";
-import { requirementsSchema } from "../state";
 import { SupportedChatModel } from "../llmFactory";
 import { stripInlineThinkTags } from "../reasoningStream";
 
@@ -27,10 +26,7 @@ const deliverResponseFallbackTool = tool(
 function stripToolLogNoise(raw: BaseMessage["content"]): string {
   const text = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
   return text
-    .replace(
-      /<!--\s*(DISCOVERY_CARD|CONFIRMED_DISCOVERY|DESIGN_SPEC_CARD|CONFIRMED_DESIGN_SPEC|STAGE_APPROVAL_CARD|CONFIRMED_STAGE_APPROVAL)\s*-->/g,
-      "",
-    )
+    .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
     .split("\n")
     .filter(
       (line) =>
@@ -580,46 +576,3 @@ export async function invokeWithToolsRecovery(
     }
   }
 }
-
-export const parseRequirementsWithRetry = async (
-  llm: SupportedChatModel,
-  prompt: string,
-  config: RunnableConfig,
-  maxAttempts = 2,
-  onAttemptResponse?: (response: BaseMessage) => void,
-) => {
-  let lastError = "";
-  for (let i = 0; i < maxAttempts; i++) {
-    const suffix = lastError
-      ? `\n\nYour previous output was invalid: ${lastError}. Return valid JSON only, no prose, no markdown fences.`
-      : "";
-    console.log(
-      `[DEBUG] Helper: parseRequirementsWithRetry invoking LLM (attempt ${i})`,
-    );
-    const silentConfig: RunnableConfig = {
-      ...config,
-      tags: [...(config?.tags ?? []), "internal_silent"],
-      metadata: { ...(config?.metadata ?? {}), internalSilent: true },
-    };
-    const response = await invokeTextOnlyLLM(
-      llm,
-      [new SystemMessage(prompt + suffix)],
-      silentConfig,
-    );
-    onAttemptResponse?.(response);
-    try {
-      const rawText =
-        typeof response.content === "string"
-          ? response.content
-          : JSON.stringify(response.content ?? "");
-      const cleaned = stripInlineThinkTags(rawText)
-        .replace(/```json|```/gi, "")
-        .trim();
-      const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
-      return requirementsSchema.parse(JSON.parse(jsonText));
-    } catch (error: unknown) {
-      lastError = error instanceof Error ? error.message : String(error);
-    }
-  }
-  return null;
-};

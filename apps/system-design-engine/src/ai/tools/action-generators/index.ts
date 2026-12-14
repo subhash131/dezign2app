@@ -116,8 +116,7 @@ export async function expandToolCallsWithActionGenerators(opts: {
       const convex = getConvexClient(state);
       const hasTargetedRefs =
         Array.isArray(state.referencedEntities) &&
-        state.referencedEntities.length > 0 &&
-        (state.directCanvasEdit || !state.planMode);
+        state.referencedEntities.length > 0;
       snapshot = hasTargetedRefs
         ? await fetchTargetedCanvasElements(
             convex,
