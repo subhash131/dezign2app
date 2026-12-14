@@ -747,6 +747,13 @@ export const patchNodeDataGenerator = defineActionGenerator({
     hasNonEmptyStringProp(raw, "nodeId") && hasObjectProp(raw, "dataPatch"),
   generate: async (ctx) => {
     const { intentArgs, nodes, edges, endpoints, events, llm, config } = ctx;
+    if (nodes.length === 0) {
+      return {
+        nodeId: intentArgs.nodeId ?? "",
+        dataPatch: {},
+      };
+    }
+
     const targetNode = intentArgs.nodeId
       ? nodes.find((n) => n.id === intentArgs.nodeId)
       : intentArgs.label
@@ -757,6 +764,13 @@ export const patchNodeDataGenerator = defineActionGenerator({
           )
         : undefined;
 
+    if (intentArgs.nodeId && !targetNode) {
+      return {
+        nodeId: intentArgs.nodeId,
+        dataPatch: {},
+      };
+    }
+
     const targetDataPreview = targetNode?.data
       ? `\nTarget Node Current Data (${targetNode.id}, type=${targetNode.type}):\n${JSON.stringify(targetNode.data).slice(0, 3500)}`
       : "";
@@ -765,13 +779,18 @@ export const patchNodeDataGenerator = defineActionGenerator({
       toolName: "patch_node_data",
       semanticSchema: patchNodeDataOutputSchema,
       systemPrompt:
-        "Build the exact `nodeId` and minimal `dataPatch` object to update the target node. Do NOT replace whole `sections[]` blindly if preserving existing sections/actions, and do NOT use `patch_node_data` for edge wiring.",
+        "Build the exact `nodeId` (MUST be an existing node ID from Existing Canvas Nodes — never invent a new ID) and minimal `dataPatch` object to update the target node. If no matching existing node exists on the canvas, return an empty `nodeId` (`\"\"`). Do NOT replace whole `sections[]` blindly if preserving existing sections/actions, and do NOT use `patch_node_data` for edge wiring.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}${targetDataPreview}\n\n${sliceGraphTopologyContext(nodes, edges, endpoints, events)}`,
       config,
     });
 
+    const verifiedSemanticNodeId =
+      semantic?.nodeId && nodes.some((n) => n.id === semantic.nodeId)
+        ? semantic.nodeId
+        : undefined;
+
     return {
-      nodeId: semantic?.nodeId ?? targetNode?.id ?? intentArgs.nodeId ?? "",
+      nodeId: targetNode?.id ?? verifiedSemanticNodeId ?? intentArgs.nodeId ?? "",
       dataPatch: semantic?.dataPatch ?? {},
     };
   },

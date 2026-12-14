@@ -3,6 +3,7 @@ import { MessagesAnnotation, Annotation } from "@langchain/langgraph";
 import type {
   ArchitectDispatchStepRecord,
   CanvasContextReference,
+  SpecialistAgentKind,
   SpecialistTaskSpec,
   VerificationResultSummary,
 } from "@workspace/types";
@@ -69,6 +70,10 @@ export const GraphAnnotation = Annotation.Root({
   directCanvasEdit: Annotation<boolean>({
     reducer: (_, y) => y,
     default: () => false,
+  }),
+  directEditDomains: Annotation<SpecialistAgentKind[]>({
+    reducer: (_, y) => y,
+    default: () => [],
   }),
   activeBuilder: Annotation<string>({
     reducer: (_, y) => y,

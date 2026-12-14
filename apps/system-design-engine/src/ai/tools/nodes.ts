@@ -194,7 +194,7 @@ export const patchNodeDataTool = tool(
       return JSON.stringify({
         ok: false,
         error: "node_not_found",
-        message: `Node "${input.nodeId}" not found on canvas.`,
+        message: `Node "${input.nodeId || "(empty)"}" not found on canvas. \`patch_node_data\` can only update existing nodes — to create a new node, call the dedicated creation tool instead (e.g. \`upsert_web_app\`, \`upsert_web_page\`, \`upsert_service\`, \`upsert_database_and_entity\`).`,
       });
     }
 
