@@ -290,9 +290,16 @@ export const SPECIALIST_AGENT_KINDS = [
   "transformer",
   "langgraph",
   "service",
-  "authGateway",
+  "auth",
+  "payments",
+  "email",
+  "gatewayExternal",
+  "webApp",
   "webPage",
-  "clientState",
+  "stateStore",
+  "browserStorage",
+  "types",
+  "customHook",
   "edgeWiring",
 ] as const;
 

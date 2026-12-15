@@ -504,6 +504,33 @@ export function auditCanvasInvariants(
               `WebPage "${n.id}" section "${sec.name || sec.id}" state "${st.name || "unnamed"}" uses non-primitive type "${st.type}" not found in \`TypesNode\` or SchemaView entities; define it via \`upsert_types_node\`.`,
             );
           }
+          const linkedStoreId =
+            typeof st.storeId === "string" && st.storeId
+              ? st.storeId
+              : typeof st.storeNodeId === "string" && st.storeNodeId
+                ? st.storeNodeId
+                : undefined;
+          const linkedStore = linkedStoreId
+            ? nodes.find((sn) => sn.id === linkedStoreId && sn.type === "state_store")
+            : undefined;
+          if (!linkedStore) {
+            warnings.push(
+              `WebPage "${n.id}" section "${sec.name || sec.id}" state "${st.name || "unnamed"}" is missing a backing \`StateStoreNode\` (create/update a \`state_store\` via \`upsert_state_store\` or \`upsert_web_page_section\` and bind it).`,
+            );
+          } else if (st.id && sec.id) {
+            const expectedTargetHandle = `section-state-in-${sec.id}-${st.id}`;
+            const hasSubEdge = edges.some(
+              (e) =>
+                e.source === linkedStore.id &&
+                e.target === n.id &&
+                e.targetHandle === expectedTargetHandle,
+            );
+            if (!hasSubEdge) {
+              warnings.push(
+                `WebPage "${n.id}" section "${sec.name || sec.id}" state "${st.name || st.id}" is missing subscription edge from \`StateStoreNode\` "${linkedStore.id}" (\`store-field-out-...\` -> \`${expectedTargetHandle}\`).`,
+              );
+            }
+          }
         }
         for (const act of sec.actions || []) {
           for (const step of act.actionSteps || []) {

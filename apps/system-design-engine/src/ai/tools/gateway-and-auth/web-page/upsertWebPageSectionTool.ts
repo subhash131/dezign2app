@@ -1,6 +1,7 @@
 import { tool } from "@langchain/core/tools";
 import { logger } from "@workspace/logger";
 import {
+  buildStateStoreData,
   createChatMessageCustomType,
   createNavItemCustomType,
   generateCanvasId,
@@ -15,15 +16,18 @@ import {
 } from "@workspace/canvas";
 import type { FrontendActionStepLike } from "@workspace/types";
 import { z } from "zod";
-import { convexPatchNodeData, fetchCanvasElements } from "../../../utils";
+import { computeNextTierPosition } from "../../../layout/tierLayout";
+import { convexPatchNodeData, convexUpsertNode, fetchCanvasElements } from "../../../utils";
 import { enrichActionSteps } from "../../frontendStepConfig";
 import {
   applyConnectionWithEffects,
   ensureCustomTypesOnGlobalNode,
   findMatchingServiceEndpointForApiCall,
+  mergeNamedItemsByIdOrName,
   resolveCustomTypeRef,
   resolveToolContext,
   snapshotToCanvasRecords,
+  type CanvasNodeRecord,
 } from "../../shared";
 import {
   extractHumanConversationText,
@@ -85,6 +89,250 @@ function readStoreFields(storeNode: NodeLike | undefined): StoreFieldSummary[] {
   return fields;
 }
 
+function toPascalIdentifier(raw: string): string {
+  const parts = raw
+    .replace(/\[([^\]]+)\]/g, " $1 ")
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "";
+  return parts
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+    .join("");
+}
+
+function deriveDefaultStoreName(
+  page: NodeLike,
+  existingStores: readonly NodeLike[],
+): string {
+  const isLayout = Boolean(page.data?.isLayout);
+  if (isLayout) {
+    const rawZone = typeof page.data?.zoneId === "string" ? page.data.zoneId.trim() : "";
+    const layoutBaseExists = existingStores.some(
+      (s) =>
+        String(s.data?.storeName || s.data?.label || "")
+          .trim()
+          .toLowerCase() === "uselayoutstore" &&
+        s.data?.targetPageId !== page.id,
+    );
+    if (layoutBaseExists && rawZone) {
+      const zonePascal = toPascalIdentifier(rawZone);
+      if (zonePascal) return `use${zonePascal}LayoutStore`;
+    }
+    return "useLayoutStore";
+  }
+
+  const rawRoute =
+    (typeof page.data?.route === "string" ? page.data.route : "") ||
+    (typeof page.data?.label === "string" ? page.data.label : "");
+  const routePascal = toPascalIdentifier(rawRoute);
+  return routePascal ? `use${routePascal}Store` : "useAppStore";
+}
+
+/**
+ * Ensures every `stateObject` on a `WebPage` section has a backing `StateStoreNode`
+ * and field on the canvas, creating or updating `state_store` nodes as needed so
+ * `WebPage` `stateObjects` remain true references/subscriptions rather than orphans.
+ */
+async function ensureStateStoresForSectionStates(params: {
+  convex: Parameters<typeof convexUpsertNode>[0];
+  projectId: string;
+  page: NodeLike;
+  inputStates: UpsertWebPageSectionInput["stateObjects"];
+  nodes: CanvasNodeRecord[];
+  stateStores: CanvasNodeRecord[];
+}): Promise<Array<{ nodeId: string; storeName: string; addedFields: string[] }>> {
+  const { convex, projectId, page, inputStates, nodes, stateStores } = params;
+  if (!inputStates || inputStates.length === 0) return [];
+
+  type PendingField = {
+    name: string;
+    type: string;
+    isArray?: boolean;
+    defaultValue?: unknown;
+    description?: string;
+    customTypeId?: string;
+    customTypeGroupId?: string;
+  };
+  type StorePlan = {
+    existing?: CanvasNodeRecord;
+    storeId: string;
+    storeName: string;
+    pendingFields: PendingField[];
+  };
+
+  const plansByStoreId = new Map<string, StorePlan>();
+  const plansByStoreNameKey = new Map<string, StorePlan>();
+
+  const findStoreByName = (name: string) => {
+    const key = name.trim().toLowerCase();
+    return stateStores.find(
+      (s) =>
+        String(s.data?.storeName || s.data?.label || "")
+          .trim()
+          .toLowerCase() === key,
+    );
+  };
+
+  const pageTargetStore = stateStores.find((s) => s.data?.targetPageId === page.id);
+
+  for (const st of inputStates) {
+    const requestedStoreId = st.storeId || st.storeNodeId;
+    const requestedStoreName = st.storeName?.trim();
+    const stateNameKey = st.name.trim().toLowerCase();
+
+    let targetStore =
+      (requestedStoreId ? stateStores.find((s) => s.id === requestedStoreId) : undefined) ||
+      (requestedStoreName ? findStoreByName(requestedStoreName) : undefined) ||
+      stateStores.find((s) =>
+        readStoreFields(s).some(
+          (f) => String(f.name || "").trim().toLowerCase() === stateNameKey,
+        ),
+      ) ||
+      (!requestedStoreName ? pageTargetStore : undefined);
+
+    const targetStoreName =
+      (typeof targetStore?.data?.storeName === "string" && targetStore.data.storeName.trim()) ||
+      (typeof targetStore?.data?.label === "string" && targetStore.data.label.trim()) ||
+      requestedStoreName ||
+      deriveDefaultStoreName(page, stateStores);
+
+    if (!targetStore) {
+      targetStore = findStoreByName(targetStoreName);
+    }
+
+    const nameKey = targetStoreName.trim().toLowerCase();
+    let plan = targetStore
+      ? plansByStoreId.get(targetStore.id)
+      : plansByStoreNameKey.get(nameKey);
+
+    if (!plan) {
+      const storeId = targetStore?.id || generateCanvasId("store");
+      plan = {
+        existing: targetStore,
+        storeId,
+        storeName: targetStoreName,
+        pendingFields: [],
+      };
+      plansByStoreId.set(storeId, plan);
+      plansByStoreNameKey.set(nameKey, plan);
+    }
+
+    plan.pendingFields.push({
+      name: st.name,
+      type: st.type || "string",
+      ...(st.isArray !== undefined ? { isArray: st.isArray } : {}),
+      ...(st.defaultValue !== undefined ? { defaultValue: st.defaultValue } : {}),
+      ...(st.description ? { description: st.description } : {}),
+      ...(st.customTypeId ? { customTypeId: st.customTypeId } : {}),
+      ...(st.customTypeGroupId ? { customTypeGroupId: st.customTypeGroupId } : {}),
+    });
+  }
+
+  const provisioned: Array<{ nodeId: string; storeName: string; addedFields: string[] }> = [];
+
+  for (const plan of plansByStoreId.values()) {
+    const existingFields = Array.isArray(plan.existing?.data?.fields)
+      ? plan.existing.data.fields
+      : [];
+    const existingFieldNameKeys = new Set(
+      existingFields.map((f) => String(f.name || "").trim().toLowerCase()).filter(Boolean),
+    );
+    const missingFields = plan.pendingFields.filter(
+      (pf) => !existingFieldNameKeys.has(pf.name.trim().toLowerCase()),
+    );
+
+    if (plan.existing && missingFields.length === 0) {
+      continue;
+    }
+
+    const mergedFields = mergeNamedItemsByIdOrName(existingFields, missingFields).map((f) => {
+      const resolvedType = resolveCustomTypeRef(
+        f.type,
+        nodes,
+        f.customTypeId,
+        f.customTypeGroupId,
+      );
+      return {
+        ...f,
+        ...(resolvedType.customTypeId ? { customTypeId: resolvedType.customTypeId } : {}),
+        ...(resolvedType.customTypeGroupId
+          ? { customTypeGroupId: resolvedType.customTypeGroupId }
+          : {}),
+      };
+    });
+
+    type StateStoreActionInput = NonNullable<
+      Parameters<typeof buildStateStoreData>[0]["actions"]
+    >[number];
+    const existingActions: StateStoreActionInput[] = Array.isArray(plan.existing?.data?.actions)
+      ? plan.existing.data.actions.map((a) => ({
+          ...a,
+          actionType: a.actionType === "stream" ? "custom" : a.actionType,
+        }))
+      : [];
+
+    const built = buildStateStoreData({
+      label:
+        typeof plan.existing?.data?.label === "string"
+          ? plan.existing.data.label
+          : plan.storeName,
+      storeName: plan.storeName,
+      targetWebAppId:
+        typeof plan.existing?.data?.targetWebAppId === "string"
+          ? plan.existing.data.targetWebAppId
+          : undefined,
+      targetPageId:
+        typeof plan.existing?.data?.targetPageId === "string"
+          ? plan.existing.data.targetPageId
+          : page.id,
+      description:
+        typeof plan.existing?.data?.description === "string"
+          ? plan.existing.data.description
+          : undefined,
+      fields: mergedFields,
+      actions: existingActions,
+    });
+
+    const position =
+      plan.existing?.position ||
+      computeNextTierPosition(nodes, "state_store", {
+        anchorNodeId: page.id,
+        offsetX: -340,
+        offsetY: 0,
+      });
+
+    const nextData = {
+      ...(plan.existing?.data || {}),
+      ...built,
+    };
+
+    await convexUpsertNode(convex, projectId, plan.storeId, "state_store", position, nextData);
+
+    const updatedRecord: CanvasNodeRecord = {
+      id: plan.storeId,
+      type: "state_store",
+      position,
+      data: nextData as CanvasNodeRecord["data"],
+    };
+
+    const nodeIdx = nodes.findIndex((n) => n.id === plan.storeId);
+    if (nodeIdx >= 0) nodes[nodeIdx] = updatedRecord;
+    else nodes.push(updatedRecord);
+
+    const storeIdx = stateStores.findIndex((s) => s.id === plan.storeId);
+    if (storeIdx >= 0) stateStores[storeIdx] = updatedRecord;
+    else stateStores.push(updatedRecord);
+
+    provisioned.push({
+      nodeId: plan.storeId,
+      storeName: plan.storeName,
+      addedFields: missingFields.map((f) => f.name),
+    });
+  }
+
+  return provisioned;
+}
+
 function buildSectionStates(
   inputStates: UpsertWebPageSectionInput["stateObjects"],
   nodes: readonly NodeLike[],
@@ -93,6 +341,7 @@ function buildSectionStates(
   return (inputStates || []).map((st) => {
     const requestedStoreId = st.storeId || st.storeNodeId;
     const requestedStoreNameKey = st.storeName?.trim().toLowerCase();
+    const stateNameKey = st.name.trim().toLowerCase();
     const matchedStore = requestedStoreId
       ? stateStores.find((s) => s.id === requestedStoreId)
       : requestedStoreNameKey
@@ -102,10 +351,13 @@ function buildSectionStates(
                 .trim()
                 .toLowerCase() === requestedStoreNameKey,
           )
-        : undefined;
+        : stateStores.find((s) =>
+            readStoreFields(s).some(
+              (f) => String(f.name || "").trim().toLowerCase() === stateNameKey,
+            ),
+          );
     const storeFields = readStoreFields(matchedStore);
     const requestedFieldId = st.fieldId || st.storeFieldId;
-    const stateNameKey = st.name.trim().toLowerCase();
     const matchedStoreField = requestedFieldId
       ? storeFields.find((f) => f.id === requestedFieldId)
       : matchedStore
@@ -514,6 +766,14 @@ export const upsertWebPageSectionTool = tool(
       existingIdx >= 0 ? readPlainObjectArray(prevSections[existingIdx]?.componentBindings) : [];
 
     const stateStores = nodes.filter((n) => n.type === "state_store");
+    const provisionedStores = await ensureStateStoresForSectionStates({
+      convex,
+      projectId,
+      page,
+      inputStates: input.stateObjects,
+      nodes,
+      stateStores,
+    });
     const builtStates = buildSectionStates(input.stateObjects, nodes, stateStores);
     const builtActions = buildSectionActions({
       inputActions: input.actions,
@@ -678,6 +938,7 @@ export const upsertWebPageSectionTool = tool(
       })),
       ...(wiredEndpoints.length > 0 ? { wiredEndpoints } : {}),
       ...(wiredStoreBindings.length > 0 ? { wiredStoreBindings } : {}),
+      ...(provisionedStores.length > 0 ? { provisionedStores } : {}),
       ...(unmatchedApiCalls.length > 0 ? { unmatchedApiCalls } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
       message: `Updated section "${input.name}" on WebPage "${pageLabel}" (${page.id}): ${builtActions.length} action(s), ${builtStates.length} state(s), ${builtComponents.length} component(s), ${wiredEndpoints.length} wired endpoint(s).${warnings.length > 0 ? ` Warnings: ${warnings.join(" ")}` : ""}`,

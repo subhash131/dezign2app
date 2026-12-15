@@ -1307,7 +1307,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         return new AIMessageChunk({
           content: JSON.stringify({
             route: "DIRECT_CANVAS_EDIT",
-            targetDomains: ["webPage"],
+            targetDomains: ["webApp"],
           }),
         });
       }
@@ -1425,7 +1425,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         return new AIMessageChunk({
           content: JSON.stringify({
             route: "DIRECT_CANVAS_EDIT",
-            targetDomains: ["webPage"],
+            targetDomains: ["webApp"],
           }),
         });
       }
@@ -1681,7 +1681,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         return new AIMessageChunk({
           content: JSON.stringify({
             route: "DIRECT_CANVAS_EDIT",
-            targetDomains: ["webPage"],
+            targetDomains: ["webApp"],
           }),
         });
       }
@@ -1746,7 +1746,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         return new AIMessageChunk({
           content: JSON.stringify({
             route: "DIRECT_CANVAS_EDIT",
-            targetDomains: ["webPage"],
+            targetDomains: ["webApp"],
           }),
         });
       }
@@ -2455,7 +2455,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         return new AIMessageChunk({
           content: JSON.stringify({
             route: "DIRECT_CANVAS_EDIT",
-            targetDomains: ["webPage"],
+            targetDomains: ["webApp"],
           }),
         });
       }
@@ -3622,8 +3622,8 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const archPrompt = capturedArchitectPrompts[0] ?? "";
     expect(archPrompt).toContain("MANDATORY NODE BUILD FLOW");
     expect(archPrompt).toContain("NEVER start GraphView with `db_ref` nodes");
-    expect(archPrompt.indexOf('"authGateway"')).toBeLessThan(archPrompt.indexOf('"service"'));
-    expect(archPrompt.indexOf('"webPage"')).toBeLessThan(archPrompt.indexOf('"service"'));
+    expect(archPrompt.indexOf('"auth"')).toBeLessThan(archPrompt.indexOf('"service"'));
+    expect(archPrompt.indexOf('"webApp"')).toBeLessThan(archPrompt.indexOf('"service"'));
     expect(archPrompt.indexOf('"service"')).toBeLessThan(archPrompt.indexOf('"cache"'));
   });
 
@@ -3634,7 +3634,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         new AIMessageChunk({
           content: JSON.stringify({
             route: "DIRECT_CANVAS_EDIT",
-            targetDomains: ["webPage"],
+            targetDomains: ["webApp"],
           }),
         }),
       )
@@ -3657,7 +3657,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     );
     expect(webAppIntent.intent).toBe("EDIT_SYSTEM");
     expect(webAppIntent.directCanvasEdit).toBe(true);
-    expect(webAppIntent.directEditDomains).toEqual(["webPage"]);
+    expect(webAppIntent.directEditDomains).toEqual(["webApp"]);
 
     const chatIntent = await intentIdentifier(
       makeTestState({ messages: [new HumanMessage("hello")] }),
@@ -3706,7 +3706,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     await nodes.canvasAgent(
       makeTestState({
         directCanvasEdit: true,
-        directEditDomains: ["webPage"],
+        directEditDomains: ["webApp"],
         messages: [new HumanMessage("add a webapp node")],
       }),
       {},

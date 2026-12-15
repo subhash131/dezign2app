@@ -5661,4 +5661,134 @@ describe("system-design-engine modern canvas AI tools", () => {
       { argName: "userId", source: { kind: "req_params", field: "userId" } },
     ]);
   });
+
+  it("auto-provisions StateStoreNode and subscription edges when adding stateObjects to a WebPage/layout section", async () => {
+    const bundleRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Workspace App",
+          zones: [{ id: "public", name: "Public", accessType: "public", hasLayout: true }],
+          pages: [{ route: "/", label: "/", accessType: "public" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(bundleRes.ok).toBe(true);
+    const layoutNode = Array.from(mockStore.nodes.values()).find(
+      (n) => n.type === "webPage" && (n.data as { isLayout?: boolean })?.isLayout === true,
+    )!;
+    expect(layoutNode).toBeDefined();
+
+    // 1. Add stateObjects to layout section WITHOUT calling upsert_state_store first
+    const sec1Res = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: String(layoutNode.nodeId),
+          name: "Page Content ({children})",
+          stateObjects: [
+            { name: "sidebarCollapsed", type: "boolean", defaultValue: false },
+            { name: "sidebarMobileOpen", type: "boolean", defaultValue: false },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(sec1Res.ok).toBe(true);
+
+    const storeNodesAfterFirst = Array.from(mockStore.nodes.values()).filter(
+      (n) => n.type === "state_store",
+    );
+    expect(storeNodesAfterFirst).toHaveLength(1);
+    const storeNode = storeNodesAfterFirst[0]!;
+    const storeFields = ((storeNode.data as { fields?: Array<{ id: string; name: string }> })?.fields || []);
+    expect(storeFields.map((f) => f.name)).toEqual(["sidebarCollapsed", "sidebarMobileOpen"]);
+
+    const sec1States = sec1Res.stateObjects as Array<{
+      id: string;
+      name: string;
+      storeId?: string;
+      fieldId?: string;
+    }>;
+    expect(sec1States).toHaveLength(2);
+    expect(sec1States[0]?.storeId).toBe(storeNode.nodeId);
+    expect(sec1States[1]?.storeId).toBe(storeNode.nodeId);
+
+    // Subscription edges store-field-out -> section-state-in must exist
+    const edgesAfterFirst = Array.from(mockStore.edges.values());
+    for (const st of sec1States) {
+      expect(
+        edgesAfterFirst.some(
+          (e) =>
+            e.source === storeNode.nodeId &&
+            e.target === layoutNode.nodeId &&
+            e.sourceHandle === getStateStoreFieldOutHandle(st.fieldId!) &&
+            e.targetHandle === `section-state-in-${sec1Res.sectionId}-${st.id}`,
+        ),
+      ).toBe(true);
+    }
+
+    // 2. Adding another stateObject reuses the same StateStoreNode instead of duplicating
+    const sec2Res = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: String(layoutNode.nodeId),
+          sectionId: String(sec1Res.sectionId),
+          name: "Page Content ({children})",
+          stateObjects: [
+            { name: "activeTheme", type: "string", defaultValue: "dark" },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(sec2Res.ok).toBe(true);
+    const storeNodesAfterSecond = Array.from(mockStore.nodes.values()).filter(
+      (n) => n.type === "state_store",
+    );
+    expect(storeNodesAfterSecond).toHaveLength(1);
+    const updatedFields = ((storeNodesAfterSecond[0]!.data as { fields?: Array<{ name: string }> })?.fields || []);
+    expect(updatedFields).toHaveLength(3);
+    expect(updatedFields.map((f) => f.name)).toEqual(
+      expect.arrayContaining(["sidebarCollapsed", "sidebarMobileOpen", "activeTheme"]),
+    );
+
+    // 3. auditCanvasInvariants passes for the wired layout, and flags an unbound stateObject
+    const cleanWarnings = auditCanvasInvariants({
+      rawNodes: Array.from(mockStore.nodes.values()) as never,
+      rawEdges: Array.from(mockStore.edges.values()) as never,
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    expect(
+      cleanWarnings.filter((w) => w.includes("StateStoreNode") || w.includes("subscription edge")),
+    ).toEqual([]);
+
+    const orphanAudit = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "page_orphan",
+          type: "webPage",
+          data: {
+            route: "/orphan",
+            label: "/orphan",
+            sections: [
+              {
+                id: "sec_1",
+                name: "Main",
+                stateObjects: [{ id: "st_1", name: "sidebarCollapsed", type: "boolean" }],
+              },
+            ],
+          },
+        },
+      ] as never,
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    expect(orphanAudit.some((w) => w.includes("missing a backing `StateStoreNode`"))).toBe(true);
+  });
 });

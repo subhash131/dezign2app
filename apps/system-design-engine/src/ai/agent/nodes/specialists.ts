@@ -299,69 +299,161 @@ STRICT RULES:
 2. Never emit \`custom_code\` in \`pipelineSteps[]\` — use declarative steps (\`auth_verify\`, \`db_operation\`, \`redis_operation\`, \`storage_operation\`, \`transform\`, \`kafka_publish\`, \`websocket_emit\`, \`langgraph_invoke\`, \`return_response\`) with \`inputBindings[]\` and \`outputVariable\`.
 3. Never use \`upsert_service\` to represent a Next.js \`webApp\`. Only delete leaf sub-items, never parent nodes unless instructed.`,
   },
-  authGateway: {
-    nodeName: "authGatewayAgent",
-    architectSummary: `${BACKEND_NODE_AUTH}, ${BACKEND_NODE_IDENTITY_PROVIDER}, ${BACKEND_NODE_API_GATEWAY}, ${BACKEND_NODE_LOAD_BALANCER}, ${BACKEND_NODE_PAYMENTS}, ${BACKEND_NODE_EMAIL}, ${BACKEND_NODE_WEBHOOK}, ${BACKEND_NODE_EXTERNAL}.`,
-    fallbackPattern: /\b(auth|betterauth|oauth|rbac|identity_provider|gateway|load_balancer|stripe|payment|email|smtp|resend|webhook|external\s*api)\b/i,
+  auth: {
+    nodeName: "authAgent",
+    architectSummary: `${BACKEND_NODE_AUTH}, ${BACKEND_NODE_IDENTITY_PROVIDER} (BetterAuth, OAuth, RBAC, organization).`,
+    fallbackPattern: /\b(auth|betterauth|oauth|rbac|identity_provider|login|signup|session)\b/i,
     tools: [
       inspectCanvasGraphTool,
       configureAuthTool,
       upsertAuthNodeTool,
+      patchNodeDataTool,
+    ],
+    systemPrompt: `You are the **Auth & Identity Specialist Agent**.
+You own ONLY \`${BACKEND_NODE_AUTH}\` and \`${BACKEND_NODE_IDENTITY_PROVIDER}\`.
+RULES:
+1. Configure BetterAuth, plugins, RBAC, organization, and providers via \`configure_auth\` / \`upsert_auth_node\`.`,
+  },
+  payments: {
+    nodeName: "paymentsAgent",
+    architectSummary: `${BACKEND_NODE_PAYMENTS} (Creem plans, subscriptions, billing).`,
+    fallbackPattern: /\b(payments?|billing|subscription|plan|creem|stripe)\b/i,
+    tools: [
+      inspectCanvasGraphTool,
       upsertPaymentsNodeTool,
+      patchNodeDataTool,
+    ],
+    systemPrompt: `You are the **Payments Specialist Agent**.
+You own ONLY \`${BACKEND_NODE_PAYMENTS}\`.
+RULES:
+1. Configure plans, pricing, and billing settings via \`upsert_payments_node\`.`,
+  },
+  email: {
+    nodeName: "emailAgent",
+    architectSummary: `${BACKEND_NODE_EMAIL} (Resend outbound/inbound email & mailbox).`,
+    fallbackPattern: /\b(email|smtp|resend|mailer|mailbox|magic\s*link)\b/i,
+    tools: [
+      inspectCanvasGraphTool,
       upsertEmailNodeTool,
+      patchNodeDataTool,
+    ],
+    systemPrompt: `You are the **Email Specialist Agent**.
+You own ONLY \`${BACKEND_NODE_EMAIL}\`.
+RULES:
+1. Configure email providers, outbound/inbound templates, and \`authNodeId\` linking via \`upsert_email_node\`.`,
+  },
+  gatewayExternal: {
+    nodeName: "gatewayExternalAgent",
+    architectSummary: `${BACKEND_NODE_API_GATEWAY}, ${BACKEND_NODE_LOAD_BALANCER}, ${BACKEND_NODE_WEBHOOK}, ${BACKEND_NODE_EXTERNAL}.`,
+    fallbackPattern: /\b(gateway|load_balancer|webhook|external\s*api)\b/i,
+    tools: [
+      inspectCanvasGraphTool,
       upsertExternalApiTool,
       patchNodeDataTool,
     ],
-    systemPrompt: `You are the **Auth, Gateway & External Integrations Specialist Agent**.
-You own ONLY \`${BACKEND_NODE_AUTH}\`, \`${BACKEND_NODE_IDENTITY_PROVIDER}\`, \`${BACKEND_NODE_API_GATEWAY}\`, \`${BACKEND_NODE_LOAD_BALANCER}\`, \`${BACKEND_NODE_PAYMENTS}\`, \`${BACKEND_NODE_EMAIL}\`, \`${BACKEND_NODE_WEBHOOK}\`, and \`${BACKEND_NODE_EXTERNAL}\`.
+    systemPrompt: `You are the **Gateway & External APIs Specialist Agent**.
+You own ONLY \`${BACKEND_NODE_API_GATEWAY}\`, \`${BACKEND_NODE_LOAD_BALANCER}\`, \`${BACKEND_NODE_WEBHOOK}\`, and \`${BACKEND_NODE_EXTERNAL}\`.
 RULES:
-1. Configure BetterAuth, plugins, RBAC, and providers via \`configure_auth\` / \`upsert_auth_node\`.
-2. Configure billing, email, external REST APIs, API gateway routes, or webhooks via their dedicated tools or \`patch_node_data\`.`,
+1. Configure external REST APIs via \`upsert_external_api\` and gateway/load-balancer/webhook nodes via \`patch_node_data\`.`,
   },
-  webPage: {
-    nodeName: "webPageAgent",
-    architectSummary: `webApp, ${BACKEND_NODE_WEB_PAGE}, ${BACKEND_NODE_PAGE_REF} (zones, page sections, UI actions including websocket_emit, websocketListeners).`,
-    fallbackPattern: /\b(webapp|webpage|web\s*page|page|zone|layout|section|button|action|ui|click|submit|form)\b/i,
+  webApp: {
+    nodeName: "webAppAgent",
+    architectSummary: `webApp (Next.js WebAppNode, port 3000, security zones public/private/protected, zone creation).`,
+    fallbackPattern: /\b(webapp|web\s*app|zone|protected\s*zone|public\s*zone)\b/i,
     tools: [
       inspectCanvasGraphTool,
       designWebAppAndPagesTool,
       upsertWebAppTool,
       manageWebAppZoneTool,
+      patchNodeDataTool,
+    ],
+    systemPrompt: `You are the **WebAppNode Specialist Agent**.
+You own ONLY \`webApp\` (\`WebAppNode\`, port 3000) and its security \`zones[]\`.
+STRICT RULES:
+1. To create or update the \`webApp\` node, ALWAYS call \`upsert_web_app\` (or \`design_web_app_and_pages\` when creating a WebApp together with pages/zones) — NEVER call \`patch_node_data\` to create a node or with a guessed \`nodeId\`.
+2. Add, update, or nest security zones (\`public\`, \`private\`, \`roles\`, \`org\`, \`billing\`) via \`manage_web_app_zone\` or \`upsert_web_app\`.`,
+  },
+  webPage: {
+    nodeName: "webPageAgent",
+    architectSummary: `${BACKEND_NODE_WEB_PAGE}, ${BACKEND_NODE_PAGE_REF} (routes, zone layouts, page sections, UI actions/components, rendered stateObjects[]).`,
+    fallbackPattern: /\b(webpage|web\s*page|page|layout|section|button|action|ui|click|submit|form)\b/i,
+    tools: [
+      inspectCanvasGraphTool,
       upsertWebPageTool,
       addWebPageActionTool,
       removeWebPageActionTool,
       removeWebPageComponentTool,
       renameWebPageActionTool,
       upsertWebPageSectionTool,
+      upsertStateStoreTool,
       upsertPageRefTool,
       patchNodeDataTool,
     ],
-    systemPrompt: `You are the **WebApp & WebPage UI Specialist Agent**.
-You own ONLY \`webApp\`, \`${BACKEND_NODE_WEB_PAGE}\`, \`${BACKEND_NODE_PAGE_REF}\`, page \`sections[]\`, \`actions[]\`, and WebPage \`websocketEnabled\` / \`websocketListeners[]\`.
+    systemPrompt: `You are the **WebPageNode Specialist Agent**.
+You own ONLY \`${BACKEND_NODE_WEB_PAGE}\`, \`${BACKEND_NODE_PAGE_REF}\`, page \`sections[]\`, \`actions[]\`, and WebPage \`websocketEnabled\` / \`websocketListeners[]\`.
 STRICT RULES:
-1. To create or update the \`webApp\` node itself (\`WebAppNode\`, port 3000), ALWAYS call \`upsert_web_app\` (or \`design_web_app_and_pages\` when creating a WebApp together with pages/zones) — NEVER call \`patch_node_data\` to create a node or with a guessed \`nodeId\`.
-2. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`.
-3. For single button/action additions on an existing section, prefer \`add_web_page_action\`. For WebSocket emit actions, pass \`websocketNodeId\`, \`websocketEmitterId\`, \`websocketEmitterName\` (or \`type: "websocket_emit"\` in \`upsert_web_page_section\`).
-4. To remove a UI component from a WebPage or layout section (e.g. \`AppTopbar\`, \`topbar\`, \`sidebar\`, \`card\`, \`button\`), ALWAYS call \`remove_web_page_component\` — NEVER use \`upsert_web_page_section\` (which only merges/adds components and does not delete them) or \`remove_graph_element\`.
-5. For WebPage inbound WebSocket subscriptions, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.`,
+1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`.
+2. For single button/action additions on an existing section, prefer \`add_web_page_action\`. For WebSocket emit actions, pass \`websocketNodeId\`, \`websocketEmitterId\`, \`websocketEmitterName\` (or \`type: "websocket_emit"\` in \`upsert_web_page_section\`).
+3. To remove a UI component from a WebPage or layout section (e.g. \`AppTopbar\`, \`topbar\`, \`sidebar\`, \`card\`, \`button\`), ALWAYS call \`remove_web_page_component\` — NEVER use \`upsert_web_page_section\` (which only merges/adds components and does not delete them) or \`remove_graph_element\`.
+4. For WebPage inbound WebSocket subscriptions, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.
+5. \`section.stateObjects[]\` ("Rendered Store State (Zustand)") is ONLY for **which \`StateStoreNode\` variables to render on the UI** (wired \`store-field-out-<fieldId>\` -> \`section-state-in-<secId>-<stId>\`). Background state management variables remain on \`StateStoreNode\` (\`upsert_state_store\`) and are manipulated in \`actions[]\` (\`state_mutation\` -> \`store-field-in-<fieldId>\`). Whenever adding rendered state variables to \`section.stateObjects[]\`, ensure the backing \`StateStoreNode\` exists (via \`upsert_state_store\` or \`storeName\`/\`storeId\` — \`upsert_web_page_section\` also auto-creates/updates it).`,
   },
-  clientState: {
-    nodeName: "clientStateAgent",
-    architectSummary: `${BACKEND_NODE_CUSTOM_TYPES}, state_store, browser_storage, ${BACKEND_NODE_HOOK}, ${BACKEND_NODE_HOOK_REF} (shared TypeScript DTOs, stores, hooks).`,
-    fallbackPattern: /\b(types?|dto|interface|state\s*store|zustand|redux|browser\s*storage|localstorage|sessionstorage|custom\s*hook|hook)\b/i,
+  stateStore: {
+    nodeName: "stateStoreAgent",
+    architectSummary: `state_store (StateStoreNode: Zustand store fields, defaultValues, reducers, and actions).`,
+    fallbackPattern: /\b(state\s*store|statestore|zustand|store\s*field|store\s*variable)\b/i,
+    tools: [
+      inspectCanvasGraphTool,
+      upsertStateStoreTool,
+      patchNodeDataTool,
+    ],
+    systemPrompt: `You are the **StateStoreNode Specialist Agent**.
+You own ONLY \`state_store\` (\`StateStoreNode\`, Zustand).
+RULES:
+1. \`StateStoreNode\` holds BOTH UI-rendered state variables (referenced by \`WebPageNode\` \`section.stateObjects[]\`) and background state management variables (e.g. \`isLoading\`, \`error\`, internal flags manipulated by \`actions[]\`).
+2. Reuse existing stores by \`nodeId\`/\`storeName\` via \`upsert_state_store\`; never create duplicate stores.`,
+  },
+  browserStorage: {
+    nodeName: "browserStorageAgent",
+    architectSummary: `browser_storage (BrowserStorageNode: localStorage / sessionStorage keys).`,
+    fallbackPattern: /\b(browser\s*storage|localstorage|sessionstorage)\b/i,
+    tools: [
+      inspectCanvasGraphTool,
+      upsertBrowserStorageTool,
+      patchNodeDataTool,
+    ],
+    systemPrompt: `You are the **BrowserStorageNode Specialist Agent**.
+You own ONLY \`browser_storage\` (\`localStorage\` / \`sessionStorage\`).
+RULES:
+1. Create or update persistent browser storage keys via \`upsert_browser_storage\`, reusing existing nodes by \`nodeId\`/\`storageName\`.`,
+  },
+  types: {
+    nodeName: "typesAgent",
+    architectSummary: `${BACKEND_NODE_CUSTOM_TYPES} (TypesNode: shared TypeScript interfaces, DTOs, enums).`,
+    fallbackPattern: /\b(types?|dto|interface|enum|custom\s*type)\b/i,
     tools: [
       inspectCanvasGraphTool,
       upsertTypesNodeTool,
-      upsertStateStoreTool,
-      upsertBrowserStorageTool,
+      patchNodeDataTool,
+    ],
+    systemPrompt: `You are the **TypesNode Specialist Agent**.
+You own ONLY \`${BACKEND_NODE_CUSTOM_TYPES}\` (\`TypesNode\`).
+RULES:
+1. Put shared client/server TypeScript interfaces, DTOs, and enums on the existing global \`types\` node via \`upsert_types_node\`.`,
+  },
+  customHook: {
+    nodeName: "customHookAgent",
+    architectSummary: `${BACKEND_NODE_HOOK}, ${BACKEND_NODE_HOOK_REF} (Custom React hooks).`,
+    fallbackPattern: /\b(custom\s*hook|hook)\b/i,
+    tools: [
+      inspectCanvasGraphTool,
       upsertCustomHookTool,
       patchNodeDataTool,
     ],
-    systemPrompt: `You are the **Client State, Types & Hooks Specialist Agent**.
-You own ONLY \`${BACKEND_NODE_CUSTOM_TYPES}\`, \`state_store\`, \`browser_storage\`, \`${BACKEND_NODE_HOOK}\`, and \`${BACKEND_NODE_HOOK_REF}\`.
+    systemPrompt: `You are the **CustomHookNode Specialist Agent**.
+You own ONLY \`${BACKEND_NODE_HOOK}\` and \`${BACKEND_NODE_HOOK_REF}\`.
 RULES:
-1. Put shared client/server TypeScript interfaces on the existing \`types\` node via \`upsert_types_node\`.
-2. Create \`state_store\` only for cross-page shared state (reuse existing store \`nodeId\`).`,
+1. Create or update reusable React hooks via \`upsert_custom_hook\`.`,
   },
   edgeWiring: {
     nodeName: "edgeWiringAgent",
@@ -396,9 +488,16 @@ export const SPECIALIST_NODE_NAMES = new Set<string>(
 
 const DEPENDENCY_ORDER: SpecialistAgentKind[] = [
   "database",
-  "authGateway",
+  "auth",
+  "payments",
+  "email",
+  "gatewayExternal",
+  "webApp",
+  "types",
+  "stateStore",
+  "browserStorage",
+  "customHook",
   "webPage",
-  "clientState",
   "service",
   "websocket",
   "cache",
@@ -616,8 +715,8 @@ ${getSpecialistCatalogBlock()}
 
 MANDATORY NODE BUILD FLOW (follow this relative 5-step order for layers included in the approved design/requirements — skip any step not needed or omitted by the plan, and NEVER start GraphView with \`db_ref\` nodes):
 1. **SchemaView (DB Schemas FIRST, if DB/Redis schemas are in plan)**: Dispatch \`"database"\` FIRST to build SchemaView \`database\` + \`entity\` tables/columns/FKs/indexes ONLY (instruct it NOT to create GraphView \`db_ref\` nodes yet). If Redis SchemaView structures are needed, dispatch \`"cache"\` for \`redis_instance\`/\`redis_schema\` only.
-2. **GraphView Start — \`webApp\` & \`auth\` (if in plan)**: Start GraphView with \`"authGateway"\` (\`auth\` node, plus \`payments\`/\`email\` if needed) and \`"webPage"\` (\`webApp\` node + connecting \`auth -> webApp\`).
-3. **WebApp Zones & WebPages (if frontend pages/zones are in plan)**: Once \`webApp\` is connected with \`auth\` (when auth is used), configure \`webApp\` zones (\`public\`, \`private\`, etc.) and create/connect \`webPage\` nodes (and \`"clientState"\` for shared \`types\`/\`state_store\` if needed) into those zones.
+2. **GraphView Start — \`webApp\` & \`auth\` (if in plan)**: Start GraphView with \`"auth"\` (\`auth\` node, plus \`"payments"\`/\`"email"\` if needed) and \`"webApp"\` (\`webApp\` node + connecting \`auth -> webApp\`).
+3. **WebApp Zones & WebPages (if frontend pages/zones are in plan)**: Once \`webApp\` is connected with \`auth\` (when auth is used), configure \`webApp\` zones (\`"webApp"\`), \`"types"\` / \`"stateStore"\` / \`"browserStorage"\` / \`"customHook"\` as needed, and create/connect \`webPage\` nodes (\`"webPage"\`) into those zones.
 4. **Service Nodes & WebSockets (if backend services/realtime are in plan)**: Dispatch \`"service"\` (and \`"websocket"\` if realtime/WebSocket is needed) to build backend services, REST endpoints, and WebSocket nodes/listeners.
 5. **Configure Steps & Implement \`db_ref\` / Other Refs (if steps use them)**: During/after Step 4, configure endpoint/listener \`pipelineSteps[]\` (\`"service"\`) and dispatch \`"database"\` (\`upsert_db_ref\` wired to Service), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` for the ref/integration nodes used by those steps, then \`"edgeWiring"\` if any connections remain before \`"verify"\`.
 
@@ -835,9 +934,16 @@ ${liveCanvas}`,
     transformerAgent: createSpecialistNode("transformer"),
     langgraphAgent: createSpecialistNode("langgraph"),
     serviceAgent: createSpecialistNode("service"),
-    authGatewayAgent: createSpecialistNode("authGateway"),
+    authAgent: createSpecialistNode("auth"),
+    paymentsAgent: createSpecialistNode("payments"),
+    emailAgent: createSpecialistNode("email"),
+    gatewayExternalAgent: createSpecialistNode("gatewayExternal"),
+    webAppAgent: createSpecialistNode("webApp"),
     webPageAgent: createSpecialistNode("webPage"),
-    clientStateAgent: createSpecialistNode("clientState"),
+    stateStoreAgent: createSpecialistNode("stateStore"),
+    browserStorageAgent: createSpecialistNode("browserStorage"),
+    typesAgent: createSpecialistNode("types"),
+    customHookAgent: createSpecialistNode("customHook"),
     edgeWiringAgent: createSpecialistNode("edgeWiring"),
     summarizeAgent,
   };
