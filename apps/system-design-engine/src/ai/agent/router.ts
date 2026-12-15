@@ -82,6 +82,13 @@ export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   ) {
     return "verifyAgent";
   }
+  if (
+    state.directCanvasEdit &&
+    (state.directEditPlan?.length ?? 0) > 0 &&
+    (state.verifyRetries ?? 0) === 0
+  ) {
+    return "verifyAgent";
+  }
   if (state.implementationPlan?.status === "approved") {
     return "verifyAgent";
   }

@@ -280,9 +280,12 @@ export function createVerifyNode(llm: SupportedChatModel) {
       mutatingSuccessCount,
     } = analyzeTurnToolOutcomes(turnToolMsgs);
     const hasTrailingToolFailure = trailingFailures.length > 0;
+    const hasPendingPlannedMutations = (state.directEditPlan ?? []).some(
+      (s) => s.operation !== "inspect" && s.operation !== "verify",
+    );
     const zeroMutationInDirectEdit =
       Boolean(state.directCanvasEdit) &&
-      turnToolMsgs.length > 0 &&
+      (turnToolMsgs.length > 0 || hasPendingPlannedMutations) &&
       mutatingSuccessCount === 0;
     const recentToolOutput = recentToolMsgs
       .map((m) =>

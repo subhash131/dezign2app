@@ -811,11 +811,29 @@ export const upsertWebPageSectionTool = tool(
       ...builtActions,
     ];
     const replacedStateNames = new Set(builtStates.map((st) => st.name.trim().toLowerCase()));
+    const removeStateNameSet = new Set(
+      (input.removeStateNames ?? [])
+        .map((n) => n.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const basePrevStates = input.clearStateObjects
+      ? []
+      : prevStates.filter(
+          (ps) =>
+            typeof ps.name !== "string" ||
+            (!replacedStateNames.has(ps.name.trim().toLowerCase()) &&
+              !removeStateNameSet.has(ps.name.trim().toLowerCase())),
+        );
+    const removedStateCount =
+      prevStates.length -
+      basePrevStates.length -
+      (input.clearStateObjects
+        ? 0
+        : prevStates.filter(
+            (ps) => typeof ps.name === "string" && replacedStateNames.has(ps.name.trim().toLowerCase()),
+          ).length);
     const mergedStates = [
-      ...prevStates.filter(
-        (ps) =>
-          typeof ps.name !== "string" || !replacedStateNames.has(ps.name.trim().toLowerCase()),
-      ),
+      ...basePrevStates,
       ...builtStates,
     ];
     const replacedCompIds = new Set(builtComponents.map((c) => c.id));
@@ -941,7 +959,7 @@ export const upsertWebPageSectionTool = tool(
       ...(provisionedStores.length > 0 ? { provisionedStores } : {}),
       ...(unmatchedApiCalls.length > 0 ? { unmatchedApiCalls } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
-      message: `Updated section "${input.name}" on WebPage "${pageLabel}" (${page.id}): ${builtActions.length} action(s), ${builtStates.length} state(s), ${builtComponents.length} component(s), ${wiredEndpoints.length} wired endpoint(s).${warnings.length > 0 ? ` Warnings: ${warnings.join(" ")}` : ""}`,
+      message: `Updated section "${input.name}" on WebPage "${pageLabel}" (${page.id}): ${builtActions.length} action(s), ${builtStates.length} state(s)${removedStateCount > 0 ? `, ${removedStateCount} removed state(s)` : ""}, ${builtComponents.length} component(s), ${wiredEndpoints.length} wired endpoint(s).${warnings.length > 0 ? ` Warnings: ${warnings.join(" ")}` : ""}`,
     });
   },
   {

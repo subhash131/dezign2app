@@ -207,19 +207,23 @@ interface ToolOutcomeRecord {
 function isStepOperationMatchedByTool(
   operation: DirectEditStepOperation,
   toolName: string,
+  content: string,
 ): boolean {
   switch (operation) {
     case "create":
     case "update":
       return CREATE_UPDATE_TOOLS.has(toolName);
     case "delete":
-      return DELETE_TOOLS.has(toolName);
+      return (
+        DELETE_TOOLS.has(toolName) ||
+        (toolName === "upsert_web_page_section" && /removed state\(s\)/i.test(content))
+      );
     case "wire":
       return WIRE_TOOLS.has(toolName) || CREATE_UPDATE_TOOLS.has(toolName);
     case "inspect":
       return toolName === "inspect_canvas_graph";
     case "verify":
-      return true;
+      return false;
   }
 }
 
@@ -269,7 +273,7 @@ export function reconcileDirectEditStepsWithToolOutcomes(
     }
     const matchedSuccess = succeeded.some(
       (o) =>
-        isStepOperationMatchedByTool(step.operation, o.name) &&
+        isStepOperationMatchedByTool(step.operation, o.name, o.content) &&
         doesToolOutputMentionTarget(step.target, o.content),
     );
     if (matchedSuccess) {
