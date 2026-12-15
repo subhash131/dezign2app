@@ -29,7 +29,6 @@ export * from "./ReturnResponseStepRow";
 export * from "./StepRowHeader";
 export * from "./ArgumentBindingsSection";
 export * from "./GenericFunctionRefSection";
-export * from "./CustomCodeSection";
 export * from "./useStepRowState";
 export * from "./StepRow";
 export * from "./PushToClientStepSection";

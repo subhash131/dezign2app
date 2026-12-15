@@ -89,15 +89,6 @@ export function createDefaultFrontendStep(
         ...defaults,
       };
 
-    case "custom_code":
-      return {
-        id,
-        order,
-        type: "custom_code",
-        code: "// Custom client-side action\nconsole.log('Action executed');",
-        ...defaults,
-      };
-
     case "condition":
       return {
         id,
@@ -177,6 +168,14 @@ export function createDefaultFrontendStep(
         name: "WebSocket Emit",
         outputVariable: "wsEmitResult",
         websocketBindings: [],
+        ...defaults,
+      };
+
+    default:
+      return {
+        id,
+        order,
+        type,
         ...defaults,
       };
   }

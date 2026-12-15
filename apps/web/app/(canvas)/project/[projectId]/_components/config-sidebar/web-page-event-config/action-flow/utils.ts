@@ -1145,14 +1145,26 @@ function formatDraftStep(
       lines.push(`// Step ${stepNum}: [TRANSFORMER] const ${varName} = ${fnName}(...)`);
       break;
     }
-    case "custom_code": {
-      lines.push(`// Step ${stepNum}: [CUSTOM CODE]`);
-      break;
-    }
     case "condition": {
       lines.push(
         `// Step ${stepNum}: [CONDITION] if (${draft.conditionExpr || "condition"})`,
       );
+      if (draft.thenSteps && draft.thenSteps.length > 0) {
+        lines.push(`//   THEN (${draft.thenSteps.length}):`);
+        draft.thenSteps.forEach((child, idx) => {
+          const childLines: string[] = [];
+          formatDraftStep(child, idx + 1, childLines);
+          childLines.forEach((l) => lines.push(`//     ${l.replace(/^\/\/\s*/, "")}`));
+        });
+      }
+      if (draft.elseSteps && draft.elseSteps.length > 0) {
+        lines.push(`//   ELSE (${draft.elseSteps.length}):`);
+        draft.elseSteps.forEach((child, idx) => {
+          const childLines: string[] = [];
+          formatDraftStep(child, idx + 1, childLines);
+          childLines.forEach((l) => lines.push(`//     ${l.replace(/^\/\/\s*/, "")}`));
+        });
+      }
       break;
     }
     case "notification": {

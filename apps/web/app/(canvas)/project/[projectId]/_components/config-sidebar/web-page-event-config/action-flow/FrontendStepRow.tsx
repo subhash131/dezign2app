@@ -12,7 +12,6 @@ import { StateMutationStep } from "./StateMutationStep";
 import { NavigationStep } from "./NavigationStep";
 import { QueryParamsStep } from "./QueryParamsStep";
 import { TransformerStep } from "./TransformerStep";
-import { CustomCodeStep } from "./CustomCodeStep";
 import { ConditionStep } from "./ConditionStep";
 import { NotificationStep } from "./NotificationStep";
 import { ResetFormStep } from "./ResetFormStep";
@@ -262,16 +261,23 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                 />
               )}
 
-              {step.type === "custom_code" && (
-                <CustomCodeStep
-                  draft={step}
-                  onChange={onChange}
-                />
-              )}
-
               {step.type === "condition" && (
                 <ConditionStep
                   draft={step}
+                  allSteps={allSteps}
+                  stepIndex={index}
+                  allNodes={allNodes}
+                  serviceNodes={serviceNodes}
+                  endpoints={endpoints}
+                  webPageNodeId={webPageNodeId}
+                  actionId={actionId}
+                  actionItem={actionItem}
+                  isProtected={isProtected}
+                  incomingPaths={incomingPaths}
+                  isItemScoped={isItemScoped}
+                  itemKeyField={itemKeyField}
+                  itemSourceStateName={itemSourceStateName}
+                  itemPropSuggestions={itemPropSuggestions}
                   onChange={onChange}
                 />
               )}

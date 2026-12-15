@@ -139,13 +139,14 @@ export function formatStepCodePreview(
       return `const ${varName} = ${fnName}(...)`;
     }
 
-    case "custom_code": {
-      const firstLine = step.code?.trim().split("\n")[0] || "// custom code";
-      return firstLine.slice(0, 40);
-    }
-
     case "condition": {
-      return `if (${step.conditionExpr || "condition"})`;
+      const thenCount = step.thenSteps?.length ?? 0;
+      const elseCount = step.elseSteps?.length ?? 0;
+      const branchSummary =
+        thenCount > 0 || elseCount > 0
+          ? ` (${thenCount} then, ${elseCount} else)`
+          : "";
+      return `if (${step.conditionExpr || "condition"})${branchSummary}`;
     }
 
     case "notification": {
@@ -228,6 +229,9 @@ export function formatStepCodePreview(
       const fnName = step.functionRef?.name || "emitMessage";
       return `const ${varName} = await ${fnName}(...)`;
     }
+
+    default:
+      return step.name || step.type;
   }
 }
 

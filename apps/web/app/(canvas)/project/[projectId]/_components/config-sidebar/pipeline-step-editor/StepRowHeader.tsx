@@ -215,11 +215,6 @@ export const StepRowHeader = ({
                   {step.functionRef.name}(...)
                 </span>
               )}
-              {step.type === "custom_code" && (
-                <span className="text-[11px] text-muted-foreground/50 font-mono italic truncate max-w-[120px]">
-                  {`{ /* code */ }`}
-                </span>
-              )}
             </>
           )}
 

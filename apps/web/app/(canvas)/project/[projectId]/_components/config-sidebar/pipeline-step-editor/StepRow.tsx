@@ -18,7 +18,6 @@ import { ExternalCallStepSection } from "./ExternalCallStepSection";
 import { EmailSendStepSection } from "./EmailSendStepSection";
 import { PaymentsOperationStepSection } from "./PaymentsOperationStepSection";
 import { GenericFunctionRefSection } from "./GenericFunctionRefSection";
-import { CustomCodeSection } from "./CustomCodeSection";
 import { ArgumentBindingsSection } from "./ArgumentBindingsSection";
 import { ConditionStepSection } from "./ConditionStepSection";
 import { TryCatchStepSection } from "./TryCatchStepSection";
@@ -50,7 +49,6 @@ const HAS_OUTPUT_VAR_TYPES = new Set<StepType>([
   "external_call",
   "email_send",
   "payments_operation",
-  "custom_code",
   "websocket_emit",
   "langgraph_invoke",
 ]);
@@ -666,10 +664,6 @@ const StepRowComponent = ({
                   );
                 }
 
-                if (step.type === "custom_code") {
-                  return <CustomCodeSection step={step} onChange={onChange} />;
-                }
-
                 if (step.type === "push_to_client") {
                   return (
                     <PushToClientStepSection
@@ -823,7 +817,7 @@ const StepRowComponent = ({
               {/* Enable / Disable Step */}
               <div className="flex items-center justify-between pt-1 border-t border-border/30">
                 <span className="text-[9px] text-muted-foreground/50 font-mono">
-                  {step.type !== "custom_code" && step.functionRef?.name
+                  {step.functionRef?.name
                     ? `const ${displayVarName} = await ${step.functionRef.name}(...)`
                     : `Step ${index + 1}`}
                 </span>
