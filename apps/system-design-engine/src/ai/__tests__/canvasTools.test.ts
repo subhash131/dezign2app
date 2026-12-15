@@ -141,6 +141,7 @@ import {
   upsertCustomHookTool,
   upsertDatabaseAndEntityTool,
   upsertDbRefTool,
+  upsertEntityDbOperationTool,
   upsertEmailNodeTool,
   upsertEndpointPipelineStepsTool,
   upsertKafkaAndEventsTool,
@@ -5400,5 +5401,143 @@ describe("system-design-engine modern canvas AI tools", () => {
     );
     expect(patchTxDup.ok).toBe(false);
     expect(patchTxDup.error).toBe("duplicate_transformer_name");
+  });
+
+  it("supports creating and updating custom dbOperations via upsert_database_and_entity and upsert_entity_db_operation", async () => {
+    const schemaNames = selectToolsForPlanStatus("approved").map((t) => t.name);
+    expect(schemaNames).toContain("upsert_entity_db_operation");
+    expect(allTools.map((t) => t.name)).toContain("upsert_entity_db_operation");
+
+    expect(
+      formatToolCallLog("upsert_entity_db_operation", {
+        tableName: "orders",
+        operation: { name: "getOrderRevenueSummary" },
+      }),
+    ).toBe("DB Operation: orders.getOrderRevenueSummary");
+
+    // 1. Create entity with an inline custom dbOperation
+    const dbRes = parseToolResult(
+      await upsertDatabaseAndEntityTool.invoke(
+        {
+          dbEngine: "postgres",
+          entities: [
+            {
+              label: "orders",
+              tableName: "orders",
+              columns: [
+                { name: "id", type: "uuid", isPrimaryKey: true },
+                { name: "user_id", type: "uuid", isNotNull: true },
+                { name: "total_cents", type: "integer", isNotNull: true },
+                { name: "status", type: "text", isNotNull: true },
+              ],
+              dbOperations: [
+                {
+                  name: "hasActiveOrdersForUser",
+                  kind: "custom",
+                  description: "Check if user has at least one active order",
+                  params: [{ name: "userId", type: "string", required: true }],
+                  returnType: "boolean",
+                  code: `export async function hasActiveOrdersForUser(userId: string): Promise<boolean> { const res = await query('SELECT 1 FROM "orders" WHERE "user_id" = $1 AND "status" = $2 LIMIT 1', [userId, "active"]); return (res.rowCount ?? 0) > 0; }`,
+                },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dbRes.ok).toBe(true);
+    const orderEntityId = (dbRes.entities as Array<{ id: string }>)[0]!.id;
+    const savedEntity = mockStore.nodes.get(orderEntityId)!;
+    const initialOps = ((savedEntity.data as Record<string, unknown>)?.dbOperations as Array<Record<string, unknown>>) || [];
+    expect(initialOps).toHaveLength(1);
+    expect(initialOps[0]!.name).toBe("hasActiveOrdersForUser");
+    expect(initialOps[0]!.signature).toBe("hasActiveOrdersForUser(userId: string): Promise<boolean>");
+
+    // 2. Add a complex aggregation operation via upsert_entity_db_operation (by tableName)
+    const addOpRes = parseToolResult(
+      await upsertEntityDbOperationTool.invoke(
+        {
+          tableName: "orders",
+          operation: {
+            name: "getOrderRevenueSummary",
+            kind: "custom",
+            description: "Aggregate total revenue and order count for a user",
+            params: [
+              { name: "userId", type: "string", required: true },
+              { name: "minTotalCents", type: "number", required: false },
+            ],
+            returnType: "{ totalCents: number; orderCount: number }",
+            prompt: "Sum total_cents and count rows for user_id filtered by optional minTotalCents",
+            pagination: { enabled: true, defaultLimit: 20, maxLimit: 100, mode: "offset" },
+            generateCode: false,
+          },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(addOpRes.ok).toBe(true);
+    expect(addOpRes.entityNodeId).toBe(orderEntityId);
+    expect(addOpRes.totalCustomOperations).toBe(2);
+
+    // 3. Update existing operation in-place without duplicating
+    const updateOpRes = parseToolResult(
+      await upsertEntityDbOperationTool.invoke(
+        {
+          entityNodeId: orderEntityId,
+          operation: {
+            name: "getOrderRevenueSummary",
+            kind: "custom",
+            params: [{ name: "userId", type: "string", required: true }],
+            returnType: "{ totalCents: number; orderCount: number }",
+            code: `export async function getOrderRevenueSummary(userId: string): Promise<{ totalCents: number; orderCount: number }> { const res = await query('SELECT COALESCE(SUM("total_cents"), 0) AS "totalCents", COUNT(*)::int AS "orderCount" FROM "orders" WHERE "user_id" = $1', [userId]); return res.rows[0]; }`,
+          },
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(updateOpRes.ok).toBe(true);
+    expect(updateOpRes.totalCustomOperations).toBe(2);
+
+    const updatedEntity = mockStore.nodes.get(orderEntityId)!;
+    const opsAfterUpdate = ((updatedEntity.data as Record<string, unknown>)?.dbOperations as Array<Record<string, unknown>>) || [];
+    const revenueOp = opsAfterUpdate.find((o) => o.name === "getOrderRevenueSummary");
+    expect(revenueOp).toBeDefined();
+    expect(revenueOp?.logicMode).toBe("code");
+    expect(String(revenueOp?.code)).toContain("SUM");
+
+    // 4. Consume the custom operation in a Service endpoint db_operation step
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        { label: "Orders Service", port: 3005 },
+        RUN_CONFIG,
+      ),
+    );
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: String(svcRes.nodeId),
+          method: "GET",
+          route: "/api/users/:userId/revenue",
+          pipelineSteps: [
+            {
+              name: "fetchRevenue",
+              type: "db_operation",
+              tableNodeId: orderEntityId,
+              operationId: "getOrderRevenueSummary",
+              outputVariable: "summary",
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(epRes.ok).toBe(true);
+    const ep = mockStore.endpoints.get(`${svcRes.nodeId}::${epRes.endpointId}`)!;
+    const dbStep = (ep.pipelineSteps as Array<Record<string, unknown>>)[0]!;
+    expect((dbStep.functionRef as { name?: string })?.name).toBe("getOrderRevenueSummary");
+    expect(dbStep.inputBindings).toEqual([
+      { argName: "userId", source: { kind: "req_params", field: "userId" } },
+    ]);
   });
 });

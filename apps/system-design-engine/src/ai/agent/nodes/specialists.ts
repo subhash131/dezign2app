@@ -80,6 +80,7 @@ import {
   upsertCustomHookTool,
   upsertDatabaseAndEntityTool,
   upsertDbRefTool,
+  upsertEntityDbOperationTool,
   upsertEmailNodeTool,
   upsertEndpointPipelineStepsTool,
   upsertExternalApiTool,
@@ -158,6 +159,7 @@ export const SPECIALIST_CONFIGS: Record<
     tools: [
       inspectCanvasGraphTool,
       upsertDatabaseAndEntityTool,
+      upsertEntityDbOperationTool,
       upsertDbRefTool,
       patchNodeDataTool,
     ],
@@ -166,8 +168,9 @@ You own ONLY \`${BACKEND_NODE_DATABASE}\`, \`${BACKEND_NODE_ENTITY}\`, and \`${B
 RULES:
 1. Reuse existing \`entity\` / \`database\` nodes; define complete typed columns (\`isPrimaryKey\`, \`isNullable\`, \`unique\`, \`relations\`).
 2. **SchemaView FIRST (Step 1)**: When building DB schemas before \`service\` nodes exist, ONLY create/update SchemaView \`database\` and \`entity\` nodes via \`upsert_database_and_entity\` — do NOT create GraphView \`db_ref\` nodes yet.
-3. **GraphView \`db_ref\` (Step 5)**: Only create/attach \`db_ref\` nodes via \`upsert_db_ref\` (with \`wireToService\`) AFTER the target \`service\` node and its endpoints exist and their \`pipelineSteps[]\` need DB operations.
-4. Never modify protected system tables (\`user\`, \`session\`, LangGraph checkpointers).`,
+3. **Custom DB Operations & Complex Queries**: Use \`upsert_entity_db_operation\` (or \`dbOperations[]\` on \`upsert_database_and_entity\`) to create complex queries, multi-table JOINs, aggregations, boolean predicates, or paginated custom queries with \`name\`, \`kind\`, typed \`params[]\`, \`returnType\`, optional \`pagination\`, and a detailed \`prompt\`/\`query\`.
+4. **GraphView \`db_ref\` (Step 5)**: Only create/attach \`db_ref\` nodes via \`upsert_db_ref\` (with \`wireToService\`) AFTER the target \`service\` node and its endpoints exist and their \`pipelineSteps[]\` need DB operations.
+5. Never modify protected system tables (\`user\`, \`session\`, LangGraph checkpointers).`,
   },
   cache: {
     nodeName: "cacheAgent",
