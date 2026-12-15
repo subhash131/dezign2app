@@ -94,10 +94,11 @@ describe("hangingStateStoreLayout - Auto-Layout for Zone-Stacked State Store Nod
     const webPagePos = posMap.get("web-page-1")!;
     const storePos = posMap.get("store-conv-1")!;
 
-    // Column ordering: WebApp | StateStore -> WebPage
+    // Column ordering: WebApp | StateStore -> WebPage, lowered below WebPage header
     expect(storePos.x).toBeGreaterThanOrEqual(webAppPos.x + 310);
     expect(storePos.x + 390).toBeLessThanOrEqual(webPagePos.x);
-    expect(Math.abs(storePos.y - webPagePos.y)).toBeLessThanOrEqual(30);
+    expect(storePos.y - webPagePos.y).toBeGreaterThanOrEqual(80);
+    expect(storePos.y - webPagePos.y).toBeLessThanOrEqual(140);
   });
 
   it("stacks multiple StateStore nodes per zone as a hand of cards between WebApp and stacked WebPages", () => {
@@ -251,5 +252,111 @@ describe("hangingStateStoreLayout - Auto-Layout for Zone-Stacked State Store Nod
     const storePos = posMap.get("unattached-store")!;
     expect(storePos).toBeDefined();
     expect(storePos.x).toBeGreaterThan(webAppPos.x + 310);
+  });
+
+  it("aligns a StateStore node right before the webpage where it is majorly used when pages are spread", () => {
+    const nodes: LayoutNode[] = [
+      {
+        id: "web-app-1",
+        type: "webApp",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "web",
+          zones: [{ id: "zone-public", handleId: "public-in", name: "Public", accessType: "public" }],
+          expandedZones: ["zone-public"],
+          expandedStoreZones: ["zone-public"],
+        },
+      },
+      { id: "page-home", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/" } },
+      { id: "page-chat", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/chat" } },
+      { id: "page-chat-id", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/chat/[id]" } },
+      { id: "store-chat-id", type: "state_store", position: { x: 0, y: 0 }, data: { label: "useChatIdStore", storeName: "useChatIdStore" } },
+    ];
+
+    const edges: LayoutEdge[] = [
+      { id: "e1", source: "web-app-1", target: "page-home", sourceHandle: "public-in", targetHandle: "page-in" },
+      { id: "e2", source: "web-app-1", target: "page-chat", sourceHandle: "public-in", targetHandle: "page-in" },
+      { id: "e3", source: "web-app-1", target: "page-chat-id", sourceHandle: "public-in", targetHandle: "page-in" },
+      // Minor usage on /chat (1 edge), major usage on /chat/[id] (3 edges)
+      { id: "e-c1", source: "store-chat-id", target: "page-chat", sourceHandle: "store-field-out-id", targetHandle: "section-state-in-s1-id" },
+      { id: "e-cid1", source: "store-chat-id", target: "page-chat-id", sourceHandle: "store-field-out-draft", targetHandle: "section-state-in-s2-draft" },
+      { id: "e-cid2", source: "store-chat-id", target: "page-chat-id", sourceHandle: "store-field-out-msgs", targetHandle: "section-state-in-s2-msgs" },
+      { id: "e-cid3", source: "page-chat-id", target: "store-chat-id", sourceHandle: "action-out-send", targetHandle: "store-action-in-send" },
+    ];
+
+    let appliedChanges: PositionNodeChange[] = [];
+    performGraphLayout({
+      nodes,
+      edges,
+      onNodesChange: (c) => {
+        appliedChanges = c;
+      },
+      fitView: vi.fn(),
+      direction: "LR",
+    });
+
+    const posMap = new Map(appliedChanges.map((c) => [c.id, c.position]));
+    const chatIdPagePos = posMap.get("page-chat-id")!;
+    const chatIdStorePos = posMap.get("store-chat-id")!;
+
+    expect(chatIdStorePos.x + 390).toBeLessThanOrEqual(chatIdPagePos.x);
+    expect(chatIdStorePos.y - chatIdPagePos.y).toBeGreaterThanOrEqual(80);
+    expect(chatIdStorePos.y - chatIdPagePos.y).toBeLessThanOrEqual(140);
+  });
+
+  it("aligns the frontmost StateStore in a stacked zone deck with the webpage where it is majorly used", () => {
+    const nodes: LayoutNode[] = [
+      {
+        id: "web-app-1",
+        type: "webApp",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "web",
+          zones: [{ id: "zone-public", handleId: "public-in", name: "Public", accessType: "public" }],
+          expandedZones: [],
+          expandedStoreZones: [],
+        },
+      },
+      { id: "page-1", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/not-found", stackOrder: 0 } },
+      { id: "page-2", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/chat", stackOrder: 1 } },
+      { id: "page-3", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/layout", stackOrder: 2 } },
+      { id: "page-4", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/", stackOrder: 3 } },
+      { id: "page-5", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/chat/[id]", stackOrder: 4 } },
+      { id: "store-layout", type: "state_store", position: { x: 0, y: 0 }, data: { label: "useLayoutStore", storeName: "useLayoutStore", stackOrder: 0 } },
+      { id: "store-chat-id", type: "state_store", position: { x: 0, y: 0 }, data: { label: "useChatIdStore", storeName: "useChatIdStore", stackOrder: 1 } },
+    ];
+
+    const edges: LayoutEdge[] = [
+      { id: "e1", source: "web-app-1", target: "page-1", sourceHandle: "public-in", targetHandle: "page-in" },
+      { id: "e2", source: "web-app-1", target: "page-2", sourceHandle: "public-in", targetHandle: "page-in" },
+      { id: "e3", source: "web-app-1", target: "page-3", sourceHandle: "public-in", targetHandle: "page-in" },
+      { id: "e4", source: "web-app-1", target: "page-4", sourceHandle: "public-in", targetHandle: "page-in" },
+      { id: "e5", source: "web-app-1", target: "page-5", sourceHandle: "public-in", targetHandle: "page-in" },
+      { id: "e-lay", source: "store-layout", target: "page-3", sourceHandle: "store-field-out-nav", targetHandle: "section-state-in-s1-nav" },
+      { id: "e-cid1", source: "store-chat-id", target: "page-5", sourceHandle: "store-field-out-draft", targetHandle: "section-state-in-s2-draft" },
+      { id: "e-cid2", source: "store-chat-id", target: "page-5", sourceHandle: "store-field-out-msgs", targetHandle: "section-state-in-s2-msgs" },
+    ];
+
+    let appliedChanges: PositionNodeChange[] = [];
+    performGraphLayout({
+      nodes,
+      edges,
+      onNodesChange: (c) => {
+        appliedChanges = c;
+      },
+      fitView: vi.fn(),
+      direction: "LR",
+    });
+
+    const posMap = new Map(appliedChanges.map((c) => [c.id, c.position]));
+    const page5Pos = posMap.get("page-5")!;
+    const chatIdStorePos = posMap.get("store-chat-id")!;
+    const layoutStorePos = posMap.get("store-layout")!;
+
+    // Frontmost store (useChatIdStore) sits below page-5's header, aligned with its body
+    expect(chatIdStorePos.y - page5Pos.y).toBeGreaterThanOrEqual(80);
+    expect(chatIdStorePos.y - page5Pos.y).toBeLessThanOrEqual(140);
+    // Deck offset is preserved
+    expect(chatIdStorePos.y - layoutStorePos.y).toBeCloseTo(STORE_CARD_HEADER_OFFSET_Y, 0);
   });
 });

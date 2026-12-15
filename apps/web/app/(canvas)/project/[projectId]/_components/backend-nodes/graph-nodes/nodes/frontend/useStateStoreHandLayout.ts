@@ -378,6 +378,167 @@ export function findDominantStateStoreForPage<
   return bestStore;
 }
 
+interface StoreRefFields {
+  storeId?: string;
+  storeNodeId?: string;
+  storeName?: string;
+}
+
+interface SectionActionStepRef {
+  type?: string;
+  stateStoreNodeId?: string;
+  storeName?: string;
+}
+
+interface SectionActionRef {
+  storeActionBinding?: StoreRefFields;
+  storeActionBindings?: StoreRefFields[];
+  actionSteps?: SectionActionStepRef[];
+}
+
+interface PageSectionRef {
+  stateObjects?: StoreRefFields[];
+  actions?: SectionActionRef[];
+}
+
+/**
+ * Counts how strongly `storeId` is used by each WebPage node (via direct edges,
+ * indirect transformer/hook edges, and fallback section state/action references)
+ * and returns the WebPage node(s) tied for the highest usage count.
+ */
+export function findMajorWebPagesForStore<
+  N extends StateStoreZoneNodeLike,
+  E extends StateStoreZoneEdgeLike,
+>(
+  storeId: string,
+  nodes: N[],
+  edges: E[],
+): N[] {
+  const storeNode = nodes.find((n) => n.id === storeId && n.type === "state_store");
+  if (!storeNode) return [];
+
+  const nodeById = new Map<string, N>();
+  const pageById = new Map<string, N>();
+  nodes.forEach((n) => {
+    nodeById.set(n.id, n);
+    if (n.type === "webPage") {
+      pageById.set(n.id, n);
+    }
+  });
+  if (pageById.size === 0) return [];
+
+  const counts = new Map<string, number>();
+  const addCount = (pageId: string | undefined, delta = 1) => {
+    if (!pageId || !pageById.has(pageId)) return;
+    counts.set(pageId, (counts.get(pageId) ?? 0) + delta);
+  };
+
+  const stepToPages = new Map<string, string[]>();
+  const storeSteps: string[] = [];
+
+  edges.forEach((e) => {
+    const srcNode = nodeById.get(e.source);
+    const tgtNode = nodeById.get(e.target);
+    if (!srcNode || !tgtNode) return;
+
+    if (e.source === storeId && tgtNode.type === "webPage") {
+      addCount(tgtNode.id, 1);
+    } else if (e.target === storeId && srcNode.type === "webPage") {
+      addCount(srcNode.id, 1);
+    } else if (e.source === storeId && INTERMEDIATE_STEP_TYPES.has(tgtNode.type || "")) {
+      storeSteps.push(tgtNode.id);
+    } else if (e.target === storeId && INTERMEDIATE_STEP_TYPES.has(srcNode.type || "")) {
+      storeSteps.push(srcNode.id);
+    } else if (INTERMEDIATE_STEP_TYPES.has(srcNode.type || "") && tgtNode.type === "webPage") {
+      const arr = stepToPages.get(srcNode.id) ?? [];
+      arr.push(tgtNode.id);
+      stepToPages.set(srcNode.id, arr);
+    } else if (INTERMEDIATE_STEP_TYPES.has(tgtNode.type || "") && srcNode.type === "webPage") {
+      const arr = stepToPages.get(tgtNode.id) ?? [];
+      arr.push(srcNode.id);
+      stepToPages.set(tgtNode.id, arr);
+    }
+  });
+
+  storeSteps.forEach((stepId) => {
+    (stepToPages.get(stepId) ?? []).forEach((pageId) => addCount(pageId, 1));
+  });
+
+  const storeName = String(storeNode.data?.storeName || storeNode.data?.label || "")
+    .trim()
+    .toLowerCase();
+  const matchesStore = (refId?: string, refName?: string): boolean =>
+    (typeof refId === "string" && refId.length > 0 && refId === storeId) ||
+    (storeName.length > 0 &&
+      typeof refName === "string" &&
+      refName.trim().toLowerCase() === storeName);
+
+  pageById.forEach((pageNode, pageId) => {
+    if ((counts.get(pageId) ?? 0) > 0) return;
+    const sections: PageSectionRef[] = Array.isArray(pageNode.data?.sections)
+      ? pageNode.data.sections
+      : [];
+    if (sections.length === 0) return;
+
+    let metaCount = 0;
+    sections.forEach((sec: PageSectionRef) => {
+      const stateObjects: StoreRefFields[] = Array.isArray(sec?.stateObjects)
+        ? sec.stateObjects
+        : [];
+      stateObjects.forEach((st: StoreRefFields) => {
+        if (matchesStore(st?.storeId || st?.storeNodeId, st?.storeName)) {
+          metaCount += 1;
+        }
+      });
+
+      const actions: SectionActionRef[] = Array.isArray(sec?.actions) ? sec.actions : [];
+      actions.forEach((act: SectionActionRef) => {
+        const bindings: StoreRefFields[] =
+          Array.isArray(act?.storeActionBindings) && act.storeActionBindings.length > 0
+            ? act.storeActionBindings
+            : act?.storeActionBinding
+              ? [act.storeActionBinding]
+              : [];
+        bindings.forEach((b: StoreRefFields) => {
+          if (matchesStore(b?.storeNodeId || b?.storeId, b?.storeName)) {
+            metaCount += 1;
+          }
+        });
+
+        const actionSteps: SectionActionStepRef[] = Array.isArray(act?.actionSteps)
+          ? act.actionSteps
+          : [];
+        actionSteps.forEach((step: SectionActionStepRef) => {
+          if (
+            step?.type === "state_mutation" &&
+            matchesStore(step?.stateStoreNodeId, step?.storeName)
+          ) {
+            metaCount += 1;
+          }
+        });
+      });
+    });
+
+    if (metaCount > 0) {
+      counts.set(pageId, metaCount);
+    }
+  });
+
+  let maxScore = 0;
+  counts.forEach((score) => {
+    if (score > maxScore) maxScore = score;
+  });
+  if (maxScore <= 0) return [];
+
+  const result: N[] = [];
+  pageById.forEach((pageNode, pageId) => {
+    if (counts.get(pageId) === maxScore) {
+      result.push(pageNode);
+    }
+  });
+  return result;
+}
+
 /**
  * Brings the dominant StateStore linked to `pageId` to the front of its stacked zone deck
  * (without altering node selection). No-op if the store is unstacked or already in front.

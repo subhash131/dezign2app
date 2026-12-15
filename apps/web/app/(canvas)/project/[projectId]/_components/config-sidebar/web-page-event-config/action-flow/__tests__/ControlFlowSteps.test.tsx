@@ -51,10 +51,10 @@ describe("Frontend control-flow steps", () => {
     };
 
     render(<TryCatchStep draft={draft} onChange={onChange} />);
-    expect(screen.getByText("TRY Block")).toBeTruthy();
-    expect(screen.getByText("CATCH Block")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "TRY Block" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "CATCH Block" })).toBeTruthy();
 
-    fireEvent.click(screen.getByText("CATCH Block"));
+    fireEvent.click(screen.getByRole("button", { name: "CATCH Block" }));
     expect(screen.getByText("CATCH Block (err)")).toBeTruthy();
   });
 
