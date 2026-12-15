@@ -54,6 +54,7 @@ import {
 import {
   upsertDatabaseAndEntityTool,
   upsertDbRefTool,
+  upsertEntityDbOperationTool,
   upsertRedisCacheRefTool,
   upsertRedisInstanceAndSchemaTool,
   upsertStorageAndOpRefTool,
@@ -82,6 +83,7 @@ export * from "./action-generators";
 export const SCHEMA_FOUNDATION_TOOLS = [
   inspectCanvasGraphTool,
   upsertDatabaseAndEntityTool,
+  upsertEntityDbOperationTool,
   upsertRedisInstanceAndSchemaTool,
   upsertTypesNodeTool,
 ];
@@ -136,6 +138,7 @@ export const BACKEND_AND_INFRA_TOOLS = [
   searchNpmPackagesTool,
   runTransformerTestsTool,
   upsertDbRefTool,
+  upsertEntityDbOperationTool,
   upsertRedisCacheRefTool,
   upsertVectorDbRefTool,
   upsertStorageAndOpRefTool,
@@ -162,6 +165,7 @@ export const UNIVERSAL_WIRING_AND_EDIT_TOOLS = [
 export const allTools = [
   inspectCanvasGraphTool,
   upsertDatabaseAndEntityTool,
+  upsertEntityDbOperationTool,
   upsertRedisInstanceAndSchemaTool,
   upsertTypesNodeTool,
   configureAuthTool,
@@ -178,6 +182,7 @@ export const allTools = [
   searchNpmPackagesTool,
   runTransformerTestsTool,
   upsertDbRefTool,
+  upsertEntityDbOperationTool,
   upsertRedisCacheRefTool,
   upsertVectorDbRefTool,
   upsertStorageAndOpRefTool,
@@ -239,6 +244,7 @@ export function selectToolsForPlanStatus(planStatus?: string) {
       upsertPaymentsNodeTool,
       upsertEmailNodeTool,
       upsertPageRefTool,
+      upsertEntityDbOperationTool,
       upsertDbRefTool,
       upsertRedisCacheRefTool,
       upsertKafkaAndEventsTool,
