@@ -336,6 +336,7 @@ const CORE_RECOVERY_TOOL_NAMES = new Set([
   "upsert_db_ref",
   "add_web_page_action",
   "remove_web_page_action",
+  "remove_web_page_component",
   "rename_web_page_action",
   "upsert_web_page_section",
   "connect_graph_nodes",
@@ -372,7 +373,7 @@ function selectReducedCoreTools(
     typeof latestHuman?.content === "string"
       ? latestHuman.content.toLowerCase()
       : "";
-  const isFrontendActionRequest = /\b(page|webpage|section|action|button|form|invoke)\b/.test(
+  const isFrontendActionRequest = /\b(page|webpage|layout|section|component|action|button|form|invoke)\b/.test(
     text,
   );
   const droppedForFrontend = new Set([
@@ -389,6 +390,7 @@ function selectReducedCoreTools(
       (name === "upsert_web_page_section" ||
         name === "add_web_page_action" ||
         name === "remove_web_page_action" ||
+        name === "remove_web_page_component" ||
         name === "rename_web_page_action")
     ) {
       return false;

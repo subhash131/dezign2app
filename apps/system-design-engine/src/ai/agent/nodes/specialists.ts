@@ -69,6 +69,7 @@ import {
   patchNodeDataTool,
   removeGraphElementTool,
   removeWebPageActionTool,
+  removeWebPageComponentTool,
   renameWebPageActionTool,
   runTransformerTestsTool,
   searchNpmPackagesTool,
@@ -329,6 +330,7 @@ RULES:
       upsertWebPageTool,
       addWebPageActionTool,
       removeWebPageActionTool,
+      removeWebPageComponentTool,
       renameWebPageActionTool,
       upsertWebPageSectionTool,
       upsertPageRefTool,
@@ -340,7 +342,8 @@ STRICT RULES:
 1. To create or update the \`webApp\` node itself (\`WebAppNode\`, port 3000), ALWAYS call \`upsert_web_app\` (or \`design_web_app_and_pages\` when creating a WebApp together with pages/zones) — NEVER call \`patch_node_data\` to create a node or with a guessed \`nodeId\`.
 2. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`.
 3. For single button/action additions on an existing section, prefer \`add_web_page_action\`. For WebSocket emit actions, pass \`websocketNodeId\`, \`websocketEmitterId\`, \`websocketEmitterName\` (or \`type: "websocket_emit"\` in \`upsert_web_page_section\`).
-4. For WebPage inbound WebSocket subscriptions, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.`,
+4. To remove a UI component from a WebPage or layout section (e.g. \`AppTopbar\`, \`topbar\`, \`sidebar\`, \`card\`, \`button\`), ALWAYS call \`remove_web_page_component\` — NEVER use \`upsert_web_page_section\` (which only merges/adds components and does not delete them) or \`remove_graph_element\`.
+5. For WebPage inbound WebSocket subscriptions, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.`,
   },
   clientState: {
     nodeName: "clientStateAgent",

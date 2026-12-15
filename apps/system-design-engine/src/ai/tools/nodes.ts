@@ -492,6 +492,9 @@ export function checkParentNodeDeletionGuard(
     if (childRef.kind === "subItem" && childRef.subKind === "sectionAction") {
       return `Blocked: cannot delete parent node "${nodeId}" because the user targeted section action "${childRef.name}" (id="${childRef.id}") inside it. Call \`remove_web_page_action\` with webPageNodeId="${nodeId}", actionId="${childRef.id}", actionName="${childRef.name}" instead.`;
     }
+    if (childRef.kind === "subItem" && childRef.subKind === "sectionComponent") {
+      return `Blocked: cannot delete parent node "${nodeId}" because the user targeted UI component "${childRef.name}" (id="${childRef.id}") inside it. Call \`remove_web_page_component\` with webPageNodeId="${nodeId}", componentId="${childRef.id}", componentName="${childRef.name}" instead.`;
+    }
     return `Blocked: cannot delete parent node "${nodeId}" because the user targeted ${childKind} "${childRef.name}" (id="${childRef.id}") inside it rather than the parent node itself. Use the specific sub-item edit/removal tool instead.`;
   }
 
@@ -503,7 +506,7 @@ export function checkParentNodeDeletionGuard(
     (!targetNodeType || CONTAINER_NODE_TYPES.has(targetNodeType))
   ) {
     if (targetNodeType === "webPage") {
-      return `Blocked: cannot delete WebPage node "${nodeId}" when the user asked to delete an action, button, component, or section inside it. Call \`remove_web_page_action\` to remove a WebPage action (or update the section instead).`;
+      return `Blocked: cannot delete WebPage node "${nodeId}" when the user asked to delete an action, button, component, or section inside it. Call \`remove_web_page_action\` to remove a WebPage action or \`remove_web_page_component\` to remove a UI component (or update the section instead).`;
     }
     return `Blocked: cannot delete container node "${nodeId}" (${targetNodeType || "node"}) when the user asked to delete a sub-item inside it. Use the specific sub-item removal or update tool instead.`;
   }

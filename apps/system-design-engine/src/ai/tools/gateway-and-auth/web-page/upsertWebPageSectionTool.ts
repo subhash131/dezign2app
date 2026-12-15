@@ -564,11 +564,17 @@ export const upsertWebPageSectionTool = tool(
       ...builtComponents,
     ];
 
+    const prevSection = existingIdx >= 0 ? prevSections[existingIdx] : undefined;
+    const prevRenderMode =
+      typeof prevSection?.renderMode === "string" ? prevSection.renderMode : undefined;
+    const prevLoadStrategy =
+      typeof prevSection?.loadStrategy === "string" ? prevSection.loadStrategy : undefined;
+
     const newSection = {
       id: sectionId,
       name: input.name,
-      renderMode: input.renderMode || "client",
-      loadStrategy: input.loadStrategy || "eager",
+      renderMode: input.renderMode || prevRenderMode || "client",
+      loadStrategy: input.loadStrategy || prevLoadStrategy || "eager",
       ...(input.description ? { description: input.description } : {}),
       ...(input.uiPrompt ? { uiPrompt: input.uiPrompt } : {}),
       actions: existingIdx >= 0 ? mergedActions : builtActions,
