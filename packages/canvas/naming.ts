@@ -3,6 +3,8 @@
  * apps/web, and apps/system-design-engine.
  */
 
+import type { PipelineStep, PipelineStepCacheMiss } from "./schemas/shared";
+
 export function generateCanvasId(prefix = "id"): string {
   if (typeof globalThis.crypto !== "undefined" && typeof globalThis.crypto.randomUUID === "function") {
     return `${prefix}-${globalThis.crypto.randomUUID()}`;
@@ -159,32 +161,45 @@ export function resolveDbHelperImportPath(
   return `@workspace/db/helpers/${toTableName(tableName)}`;
 }
 
+type HealableNodeData = {
+  label?: string;
+  tableName?: string;
+  functionName?: string;
+  transformerRef?: string;
+  scope?: string;
+};
+
 type HealableNode = {
   id: string;
   type?: string;
-  data?: Record<string, unknown>;
+  data?: HealableNodeData;
 };
 
-type HealableStep = Record<string, unknown> & {
+type HealableFunctionRef = Partial<NonNullable<PipelineStep["functionRef"]>>;
+
+type HealableCacheMiss = PipelineStepCacheMiss & {
+  childSteps?: HealableStep[];
+};
+
+type HealableStep = Partial<
+  Omit<
+    PipelineStep,
+    | "type"
+    | "functionRef"
+    | "thenSteps"
+    | "elseSteps"
+    | "trySteps"
+    | "catchSteps"
+    | "cacheMiss"
+  >
+> & {
   type?: string;
-  name?: string;
-  transformerNodeId?: string;
-  transformerRefNodeId?: string;
-  brokerNodeId?: string;
-  tableNodeId?: string;
-  databaseId?: string;
-  externalNodeId?: string;
-  functionRef?: {
-    name?: string;
-    importPath?: string;
-    isGlobal?: boolean;
-    [k: string]: unknown;
-  };
+  functionRef?: HealableFunctionRef;
   thenSteps?: HealableStep[];
   elseSteps?: HealableStep[];
   trySteps?: HealableStep[];
   catchSteps?: HealableStep[];
-  cacheMiss?: { childSteps?: HealableStep[]; [k: string]: unknown };
+  cacheMiss?: HealableCacheMiss;
 };
 
 function healStepImportPath(
@@ -287,14 +302,14 @@ function healStepImportPath(
  * strict Zod validation on canvas load, using the same resolution rules as codegen.
  */
 export function healEndpointPipelineStepImportPaths<
-  T extends { pipelineSteps?: unknown[] },
+  T extends { pipelineSteps?: HealableStep[] },
 >(endpoints: readonly T[], nodes: readonly HealableNode[]): T[] {
   return endpoints.map((ep) => {
     if (!Array.isArray(ep.pipelineSteps)) return ep;
     const healed = ep.pipelineSteps.map((s) =>
-      s && typeof s === "object" ? healStepImportPath(s as HealableStep, nodes) : s,
+      s && typeof s === "object" ? healStepImportPath(s, nodes) : s,
     );
-    if (healed.every((s, i) => s === ep.pipelineSteps![i])) return ep;
+    if (healed.every((s, i) => s === ep.pipelineSteps?.[i])) return ep;
     return { ...ep, pipelineSteps: healed };
   });
 }

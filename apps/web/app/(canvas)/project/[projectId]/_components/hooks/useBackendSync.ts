@@ -327,7 +327,7 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
     });
 
     const healedEndpointsInput = healEndpointPipelineStepImportPaths(
-      (initialElements.endpoints || []) as Array<{ pipelineSteps?: unknown[] }>,
+      initialElements.endpoints || [],
       nodesToSet,
     );
     const rawEndpoints = z
