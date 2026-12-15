@@ -397,8 +397,11 @@ interface SectionActionRef {
 }
 
 interface PageSectionRef {
-  stateObjects?: StoreRefFields[];
+  id?: string;
+  stateObjects?: Array<StoreRefFields & { id?: string }>;
   actions?: SectionActionRef[];
+  componentBindings?: Array<{ id?: string }>;
+  realtimeConnections?: Array<{ id?: string }>;
 }
 
 /**
@@ -540,6 +543,91 @@ export function findMajorWebPagesForStore<
 }
 
 /**
+ * Estimates the average vertical Y coordinate of the target handles on WebPage nodes
+ * connected to `storeId`, so multiple stores can be ordered top-to-bottom without edge crossings.
+ */
+export function estimateStoreTargetHandleY<
+  N extends StateStoreZoneNodeLike,
+  E extends StateStoreZoneEdgeLike,
+>(
+  storeId: string,
+  nodes: N[],
+  edges: E[],
+  getPageY: (page: N) => number | undefined,
+): number | null {
+  const pageById = new Map<string, N>();
+  nodes.forEach((n) => {
+    if (n.type === "webPage") {
+      pageById.set(n.id, n);
+    }
+  });
+
+  const estimateHandleOffsetInPage = (page: N, handleId?: string | null): number => {
+    const hasDesc = Boolean(page.data?.description);
+    const baseChrome = 160 + (hasDesc ? 44 : 0);
+    const sections: PageSectionRef[] = Array.isArray(page.data?.sections)
+      ? page.data.sections
+      : [];
+
+    if (!handleId || sections.length === 0) {
+      return baseChrome + 80;
+    }
+
+    let cursorY = baseChrome;
+    for (const sec of sections) {
+      const stateObjects = Array.isArray(sec.stateObjects) ? sec.stateObjects : [];
+      const actions = Array.isArray(sec.actions) ? sec.actions : [];
+      const comps = Array.isArray(sec.componentBindings) ? sec.componentBindings : [];
+      const rts = Array.isArray(sec.realtimeConnections) ? sec.realtimeConnections : [];
+
+      if (sec.id && handleId.startsWith(`section-state-in-${sec.id}-`)) {
+        const stId = handleId.slice(`section-state-in-${sec.id}-`.length);
+        const stIdx = stateObjects.findIndex((st) => st.id === stId);
+        return cursorY + 36 + 26 + Math.max(0, stIdx) * 28;
+      }
+
+      const stateBlockH = stateObjects.length > 0 ? 26 + stateObjects.length * 28 : 58;
+      if (handleId.includes("action")) {
+        return cursorY + 36 + stateBlockH + 26;
+      }
+
+      const actBlockH = 26 + 28 + actions.length * 34;
+      const compBlockH = comps.length > 0 ? 26 + comps.length * 28 : 58;
+      const rtBlockH = rts.length > 0 ? 26 + rts.length * 28 : 58;
+      cursorY += 36 + stateBlockH + actBlockH + compBlockH + rtBlockH;
+    }
+
+    return baseChrome + 80;
+  };
+
+  const sampleYs: number[] = [];
+  edges.forEach((e) => {
+    if (e.source !== storeId && e.target !== storeId) return;
+    const otherId = e.source === storeId ? e.target : e.source;
+    const page = pageById.get(otherId);
+    if (!page) return;
+    const pageY = getPageY(page);
+    if (typeof pageY !== "number") return;
+
+    const pageHandle = e.source === storeId ? e.targetHandle : e.sourceHandle;
+    sampleYs.push(pageY + estimateHandleOffsetInPage(page, pageHandle));
+  });
+
+  if (sampleYs.length === 0) {
+    const majorPages = findMajorWebPagesForStore(storeId, nodes, edges);
+    majorPages.forEach((page) => {
+      const pageY = getPageY(page);
+      if (typeof pageY === "number") {
+        sampleYs.push(pageY + estimateHandleOffsetInPage(page, undefined));
+      }
+    });
+  }
+
+  if (sampleYs.length === 0) return null;
+  return sampleYs.reduce((sum, y) => sum + y, 0) / sampleYs.length;
+}
+
+/**
  * Brings the dominant StateStore linked to `pageId` to the front of its stacked zone deck
  * (without altering node selection). No-op if the store is unstacked or already in front.
  */
@@ -650,8 +738,22 @@ export function toggleStateStoreZoneHandLayout({
       },
     });
 
+    const orderedStores = stores
+      .map((store, idx) => ({
+        store,
+        idx,
+        handleY:
+          estimateStoreTargetHandleY(store.id, allNodes, allEdges, (p) => p.position?.y) ??
+          Infinity,
+      }))
+      .sort((a, b) => {
+        const diff = a.handleY - b.handleY;
+        return Math.abs(diff) > 1 ? diff : a.idx - b.idx;
+      })
+      .map((item) => item.store);
+
     let cursorY = baseY;
-    stores.forEach((store) => {
+    orderedStores.forEach((store) => {
       const fieldsCount = Array.isArray(store.data?.fields) ? store.data.fields.length : 0;
       const estimatedCardHeight = Math.max(220, 140 + fieldsCount * 42);
       updateNode(store.id, {

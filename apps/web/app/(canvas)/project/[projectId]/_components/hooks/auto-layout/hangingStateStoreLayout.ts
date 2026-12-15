@@ -3,6 +3,7 @@ import { getNodeDimensions } from "./nodeDimensions";
 import {
   STORE_CARD_HEADER_OFFSET_X,
   STORE_CARD_HEADER_OFFSET_Y,
+  estimateStoreTargetHandleY,
   findMajorWebPagesForStore,
   resolveStateStoreZoneGroups,
 } from "../../backend-nodes/graph-nodes/nodes/frontend/useStateStoreHandLayout";
@@ -270,14 +271,22 @@ export function layoutHangingStateStoreNodes({
         } else {
           const fallbackY = getZoneFallbackY(g);
           const storesWithTargetY = g.stores
-            .map((store, idx) => ({
-              store,
-              idx,
-              targetY: getStoreTargetY(store, g) ?? fallbackY,
-            }))
+            .map((store, idx) => {
+              const targetY = getStoreTargetY(store, g) ?? fallbackY;
+              const handleY =
+                estimateStoreTargetHandleY(
+                  store.id,
+                  nodes,
+                  edgesForResolution,
+                  (p) => positionsMap.get(p.id)?.y,
+                ) ?? targetY;
+              return { store, idx, targetY, handleY };
+            })
             .sort((a, b) => {
-              const diff = a.targetY - b.targetY;
-              return Math.abs(diff) > 1 ? diff : a.idx - b.idx;
+              const handleDiff = a.handleY - b.handleY;
+              if (Math.abs(handleDiff) > 1) return handleDiff;
+              const targetDiff = a.targetY - b.targetY;
+              return Math.abs(targetDiff) > 1 ? targetDiff : a.idx - b.idx;
             });
 
           let cursorY =
