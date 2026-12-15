@@ -332,6 +332,7 @@ const CORE_RECOVERY_TOOL_NAMES = new Set([
   "upsert_endpoint_pipeline_steps",
   "upsert_langgraph_invoke_step",
   "upsert_database_and_entity",
+  "upsert_entity_db_operation",
   "upsert_db_ref",
   "add_web_page_action",
   "remove_web_page_action",
@@ -374,7 +375,11 @@ function selectReducedCoreTools(
   const isFrontendActionRequest = /\b(page|webpage|section|action|button|form|invoke)\b/.test(
     text,
   );
-  const droppedForFrontend = new Set(["upsert_database_and_entity", "upsert_db_ref"]);
+  const droppedForFrontend = new Set([
+    "upsert_database_and_entity",
+    "upsert_entity_db_operation",
+    "upsert_db_ref",
+  ]);
   const filtered = tools.filter((t) => {
     const name = readBoundToolName(t);
     if (!CORE_RECOVERY_TOOL_NAMES.has(name)) return false;

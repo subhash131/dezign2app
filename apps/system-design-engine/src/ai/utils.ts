@@ -748,6 +748,9 @@ export interface ToolCallLogArgs {
   storageEngine?: string;
   storageProvider?: string;
   entityNodeId?: string;
+  tableName?: string;
+  operation?: { name?: string };
+  operations?: Array<{ name?: string }>;
   redisSchemaNodeId?: string;
   collectionEntityId?: string;
   targetPageId?: string;
@@ -879,6 +882,20 @@ export function formatToolCallLog(
         return `Schema DB/Entity: ${entityNames.join(", ")}`;
       }
       return `Schema DB/Entity: ${dbTarget || "Database"}`;
+    }
+    case "upsert_entity_db_operation": {
+      const opName =
+        safeArgs.operation?.name ||
+        (Array.isArray(safeArgs.operations)
+          ? safeArgs.operations
+              .map((o) => o?.name)
+              .filter(Boolean)
+              .join(", ")
+          : "");
+      const target = safeArgs.tableName || safeArgs.entityNodeId || "Entity";
+      return opName
+        ? `DB Operation: ${target}.${opName}`
+        : `DB Operation: ${target}`;
     }
     case "upsert_redis_instance_and_schema": {
       const target =
