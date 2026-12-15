@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import {
+  AlertCircle,
   Layers,
   Plus,
   Settings,
@@ -28,6 +29,7 @@ import {
   PageSection,
   SectionComponentBinding,
   ComponentBindingType,
+  type SectionTypeMismatch,
 } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -40,6 +42,7 @@ export interface SectionComponentBindingsListProps {
   section: PageSection;
   sections: PageSection[];
   updateSections: (sections: PageSection[]) => void;
+  typeMismatches?: SectionTypeMismatch[];
   isLastSubsection?: boolean;
 }
 
@@ -61,6 +64,7 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
   section,
   sections,
   updateSections,
+  typeMismatches = [],
   isLastSubsection,
 }) => {
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
@@ -407,12 +411,21 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
           {visibleBindings.map((comp) => {
             const Icon = COMPONENT_ICON_MAP[comp.componentType] || Layout;
             const boundAction = section.actions.find((a) => a.id === comp.actionId);
+            const compErrors = typeMismatches.filter(
+              (m) => m.itemId === comp.id || (!m.itemId && m.itemName === (comp.name || comp.componentType)),
+            );
+            const hasCompError = compErrors.length > 0;
+            const compErrorTooltip = compErrors.map((m) => m.message).join("\n");
 
             return (
               <div
                 key={comp.id}
                 onClick={(e) => handleOpenConfig(comp.id, e)}
-                className="group flex flex-col gap-1 px-2.5 py-1.5 hover:bg-muted/30 transition-colors cursor-pointer text-[10px] w-full overflow-hidden"
+                title={hasCompError ? compErrorTooltip : undefined}
+                className={cn(
+                  "group flex flex-col gap-1 px-2.5 py-1.5 hover:bg-muted/30 transition-colors cursor-pointer text-[10px] w-full overflow-hidden",
+                  hasCompError && "bg-destructive/10 hover:bg-destructive/15 border-l-2 border-l-destructive",
+                )}
               >
                 {/* Top Row: Component Identity (left) & Actions (right) */}
                 <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
@@ -449,11 +462,19 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                     ) : (
                       <span
                         onDoubleClick={(e) => handleStartRename(comp, e)}
-                        title="Double-click to rename"
-                        className="font-semibold text-foreground truncate text-[10px] cursor-text hover:text-purple-600 dark:hover:text-purple-400 transition-colors"
+                        title={hasCompError ? compErrorTooltip : "Double-click to rename"}
+                        className={cn(
+                          "font-semibold truncate text-[10px] cursor-text transition-colors",
+                          hasCompError
+                            ? "text-destructive"
+                            : "text-foreground hover:text-purple-600 dark:hover:text-purple-400",
+                        )}
                       >
                         {comp.label || comp.name || "Untitled"}
                       </span>
+                    )}
+                    {hasCompError && (
+                      <AlertCircle size={10} className="text-destructive shrink-0" />
                     )}
                     {comp.elements && comp.elements.length > 1 ? (
                       <Badge

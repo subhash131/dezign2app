@@ -598,6 +598,7 @@ export const SectionBlock = ({
             section={section}
             sections={sections}
             updateSections={updateSections}
+            typeMismatches={typeMismatches.filter((m) => m.kind === "state")}
           />
 
           {/* Subsection 2: Actions & Triggers */}
@@ -648,6 +649,11 @@ export const SectionBlock = ({
                   updateSections={updateSections}
                   getLinkedEndpoints={resolveLinkedEndpoints}
                   onTriggerEvent={onTriggerEvent}
+                  typeMismatches={typeMismatches.filter(
+                    (m) =>
+                      m.kind === "action" &&
+                      (m.itemId === act.id || (!m.itemId && m.itemName === act.name)),
+                  )}
                   isEditing={editingActionId === act.id}
                   onStartEdit={() => setEditingActionId(act.id)}
                   onFinishEdit={() => {
@@ -679,6 +685,7 @@ export const SectionBlock = ({
             section={section}
             sections={sections}
             updateSections={updateSections}
+            typeMismatches={typeMismatches.filter((m) => m.kind === "component")}
             isLastSubsection={isLastSection}
           />
         </div>
