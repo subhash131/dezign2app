@@ -49,7 +49,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { TwoStepTypeSelector } from "../../../../shared/TwoStepTypeSelector";
+import { TypeCombobox } from "../../../../config-sidebar/TypeCombobox";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -991,7 +991,7 @@ export const StateStoreNode = ({
                         autoFocus
                         onChange={(e) => handleUpdateField(f.id, { name: e.target.value })}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter") {
+                          if (e.key === "Enter" || e.key === "Escape") {
                             setEditingFieldId(null);
                           }
                         }}
@@ -1053,19 +1053,14 @@ export const StateStoreNode = ({
                           )}
                         </button>
                       </div>
-                      <TwoStepTypeSelector
+                      <TypeCombobox
                         value={cleanFieldBaseType}
-                        selectedTypeId={f.customTypeId}
-                        selectedGroupId={f.customTypeGroupId}
-                        onValueChange={(newType, typeItem, groupId) => {
+                        onValueChange={(newType) => {
                           const cleanNewType = newType.replace(/\[\]$/, "").trim();
-                          const matchedCustom =
-                            typeItem ||
-                            resolveCustomType({
-                              availableTypes: availableCustomTypes,
-                              typeName: cleanNewType,
-                              typeId: f.customTypeId,
-                            });
+                          const matchedCustom = resolveCustomType({
+                            availableTypes: availableCustomTypes,
+                            typeName: cleanNewType,
+                          });
                           const isCustom = Boolean(matchedCustom);
                           const isTargetArray = isFieldArray || cleanNewType === "array";
                           const targetType = isTargetArray
@@ -1088,7 +1083,7 @@ export const StateStoreNode = ({
                             actions: targetActions,
                             customReducerCode: generatedReducerCode,
                             customTypeId: matchedCustom?.id,
-                            customTypeGroupId: groupId,
+                            customTypeGroupId: undefined,
                           };
                           if (isCustom && !isTargetArray && (f.defaultValue === "" || f.defaultValue === undefined)) {
                             patch.defaultValue = null;
@@ -1098,7 +1093,9 @@ export const StateStoreNode = ({
                           handleUpdateField(f.id, patch);
                         }}
                         allNodes={allNodes}
-                        compact
+                        includeDatabaseTables
+                        wrapperClassName="w-full"
+                        className="w-full h-6 text-[10px] bg-background/60 border border-border/40"
                       />
                     </div>
 
@@ -1150,19 +1147,29 @@ export const StateStoreNode = ({
                     className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setEditingFieldId(f.id);
+                      setActiveConfigItem({
+                        id,
+                        nodeId: id,
+                        type: "state_store",
+                        sectionId: f.id,
+                      });
                     }}
-                    title="Click to edit field name & reducer configuration"
+                    title={`Click to configure ${f.name || "state variable"}`}
                   >
                     <span
                       className={cn(
-                        "font-bold truncate max-w-[150px]",
+                        "font-bold truncate max-w-[150px] cursor-text hover:text-indigo-400 hover:underline transition-colors",
                         isDupe
                           ? "text-destructive font-bold"
                           : !f.name
                             ? "text-amber-500 italic"
                             : "text-foreground",
                       )}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingFieldId(f.id);
+                      }}
+                      title="Click to edit state variable"
                     >
                       {f.name || "(unnamed)"}
                     </span>
@@ -1204,11 +1211,16 @@ export const StateStoreNode = ({
                       className="h-6 w-6 text-muted-foreground hover:text-foreground hover:bg-secondary cursor-pointer"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setEditingFieldId(f.id);
+                        setActiveConfigItem({
+                          id,
+                          nodeId: id,
+                          type: "state_store",
+                          sectionId: f.id,
+                        });
                       }}
-                      title="Edit state variable"
+                      title={`Configure ${f.name || "state variable"}`}
                     >
-                      <Pencil className="w-3 h-3" />
+                      <Settings className="w-3 h-3" />
                     </Button>
                     <Button
                       variant="ghost"
@@ -1263,7 +1275,14 @@ export const StateStoreNode = ({
                           <Zap className="w-3.5 h-3.5 fill-current" /> Test actions for {f.name}
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          onClick={() => handleOpenConfig()}
+                          onClick={() =>
+                            setActiveConfigItem({
+                              id,
+                              nodeId: id,
+                              type: "state_store",
+                              sectionId: f.id,
+                            })
+                          }
                           className="gap-2 text-xs cursor-pointer"
                         >
                           <Settings2 className="w-3.5 h-3.5" /> Open in Inspector

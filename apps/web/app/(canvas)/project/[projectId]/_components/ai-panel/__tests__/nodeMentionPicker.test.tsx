@@ -830,4 +830,103 @@ describe("AiPanelChatView @ mention picker", () => {
       ]),
     );
   });
+
+  it("shows the zone for WebPageNode layouts in NodeMentionPopover and allows filtering by zone", () => {
+    const webAppNode: BackendNode = {
+      id: "webapp-main",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Main App",
+        zones: [
+          { id: "zone-public", handleId: "public-in", name: "Public Section", accessType: "public" },
+          { id: "zone-admin", handleId: "admin-in", name: "Admin Portal", accessType: "protected" },
+        ],
+      },
+    };
+
+    const publicLayout: BackendNode = {
+      id: "webpage-layout-public",
+      type: "webPage",
+      position: { x: 200, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "layout",
+        isLayout: true,
+        route: "/layout",
+      },
+    };
+
+    const adminLayout: BackendNode = {
+      id: "webpage-layout-admin",
+      type: "webPage",
+      position: { x: 200, y: 200 },
+      fractionalIndex: "a2",
+      data: {
+        label: "layout",
+        isLayout: true,
+        zoneId: "zone-admin",
+      },
+    };
+
+    const regularPage: BackendNode = {
+      id: "webpage-home",
+      type: "webPage",
+      position: { x: 400, y: 0 },
+      fractionalIndex: "a3",
+      data: {
+        label: "Home",
+        route: "/",
+        zoneId: "zone-public",
+      },
+    };
+
+    const edges = [
+      {
+        id: "edge-webapp-public-layout",
+        source: "webapp-main",
+        target: "webpage-layout-public",
+        sourceHandle: "public-in",
+        targetHandle: "page-in",
+      },
+    ];
+
+    useBackendCanvasStore.setState({
+      nodes: [webAppNode, publicLayout, adminLayout, regularPage],
+      edges: edges as never,
+      endpoints: [],
+      events: [],
+    });
+
+    const onSubmit = vi.fn();
+    render(<ChatViewHarness onSubmit={onSubmit} />);
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, {
+      target: { value: "@", selectionStart: 1, selectionEnd: 1 },
+    });
+
+    expect(screen.getByText("Public Section")).toBeInTheDocument();
+    expect(screen.getByText("Admin Portal")).toBeInTheDocument();
+
+    // Regular pages should not get a layout zone badge
+    const tree = buildMentionNodeTree(
+      [webAppNode, publicLayout, adminLayout, regularPage],
+      [],
+      [],
+      [],
+      edges as never,
+    );
+    expect(tree.find((n) => n.nodeId === "webpage-layout-public")?.zoneName).toBe("Public Section");
+    expect(tree.find((n) => n.nodeId === "webpage-layout-admin")?.zoneName).toBe("Admin Portal");
+    expect(tree.find((n) => n.nodeId === "webpage-home")?.zoneName).toBeUndefined();
+
+    // Filtering by "@admin" matches the Admin Portal layout
+    fireEvent.change(textarea, {
+      target: { value: "@admin", selectionStart: 6, selectionEnd: 6 },
+    });
+    expect(screen.getByText("Admin Portal")).toBeInTheDocument();
+    expect(screen.queryByText("Public Section")).not.toBeInTheDocument();
+  });
 });

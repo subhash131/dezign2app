@@ -33,6 +33,7 @@ import {
 } from "../../common";
 import {
   parseRouteWithQueryParams,
+  getWebPageTypeMismatches,
   parsePageRoute,
   normalizePageRoute,
   arePageRoutesEqual,
@@ -431,6 +432,26 @@ export const WebPageNode = React.memo(({
     useShallow((s) => s.nodes.filter((n) => n.type === "webApp" || n.type === "webPage")),
   );
   const edges = useBackendCanvasStore((s) => s.edges);
+  const typeValidationNodes = useBackendCanvasStore(
+    useShallow((s) =>
+      s.nodes.filter(
+        (n) =>
+          n.type === "types" ||
+          n.type === "entity" ||
+          n.type === "redis_schema" ||
+          n.type === "redis-cache" ||
+          n.type === "state_store" ||
+          n.type === "service" ||
+          n.type === "serverless" ||
+          n.type === "api_gateway",
+      ),
+    ),
+  );
+  const typeMismatches = React.useMemo(
+    () => getWebPageTypeMismatches(data.sections || [], typeValidationNodes),
+    [data.sections, typeValidationNodes],
+  );
+  const hasTypeMismatch = typeMismatches.length > 0;
 
   const {
     cardIndex,
@@ -1315,7 +1336,7 @@ export const WebPageNode = React.memo(({
               "border-destructive/80 ring-1 ring-destructive/30 shadow-destructive/5",
               selected && "ring-2 ring-destructive/60 border-destructive",
             )
-            : isDuplicateRoute
+            : isDuplicateRoute || hasTypeMismatch
               ? cn(
                 "border-destructive/80 ring-1 ring-destructive/30 shadow-destructive/5",
                 selected && "ring-2 ring-destructive/60 border-destructive",
@@ -1484,6 +1505,19 @@ export const WebPageNode = React.memo(({
         <div className="px-3 py-1.5 bg-destructive/10 border-b border-destructive/25 flex items-center gap-1.5 text-[10px] text-destructive font-medium leading-tight nodrag">
           <AlertCircle size={12} className="shrink-0 text-destructive animate-pulse" />
           <span>Duplicate route: Route "{currentNormalizedRoute}" conflicts with "{duplicateRouteNodeLabel || "Page"}"</span>
+        </div>
+      )}
+
+      {/* Type mismatch error banner */}
+      {hasTypeMismatch && (
+        <div
+          className="px-3 py-1.5 bg-destructive/10 border-b border-destructive/25 flex items-center gap-1.5 text-[10px] text-destructive font-medium leading-tight nodrag"
+          title={typeMismatches.map((m) => `[${m.sectionName}] ${m.message}`).join("\n")}
+        >
+          <AlertCircle size={12} className="shrink-0 text-destructive animate-pulse" />
+          <span className="truncate">
+            Type mismatch ({typeMismatches.length}): {typeMismatches[0]?.message}
+          </span>
         </div>
       )}
 

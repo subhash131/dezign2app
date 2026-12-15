@@ -3,6 +3,8 @@ import { getNodeDimensions } from "./nodeDimensions";
 import {
   STORE_CARD_HEADER_OFFSET_X,
   STORE_CARD_HEADER_OFFSET_Y,
+  estimateStoreTargetHandleY,
+  findMajorWebPagesForStore,
   resolveStateStoreZoneGroups,
 } from "../../backend-nodes/graph-nodes/nodes/frontend/useStateStoreHandLayout";
 
@@ -28,6 +30,8 @@ export const STATE_STORE_WEBAPP_GAP = 60;
 export const STATE_STORE_WEBPAGE_GAP = 80;
 export const STATE_STORE_TRANSFORMER_RESERVE = 340;
 export const STATE_STORE_VERTICAL_GAP = 30;
+export const STATE_STORE_WEBPAGE_BODY_OFFSET_MIN = 80;
+export const STATE_STORE_WEBPAGE_BODY_OFFSET_MAX = 140;
 
 /**
  * Positions StateStore nodes (Zustand state stores) in the column between WebApp and WebPage
@@ -147,11 +151,90 @@ export function layoutHangingStateStoreNodes({
           ? (webAppNode.data.expandedStoreZones as string[])
           : [];
 
-      const getZoneTargetY = (g: (typeof zoneGroupsForApp)[number]): number => {
+      const getZoneFallbackY = (g: (typeof zoneGroupsForApp)[number]): number => {
         const ys = g.pages
           .map((p) => positionsMap.get(p.id)?.y)
           .filter((y): y is number => typeof y === "number");
         return ys.length > 0 ? Math.min(...ys) : webAppPos.y;
+      };
+
+      const getPagesBodyAlignedY = (store: LayoutNode, pages: LayoutNode[]): number | null => {
+        const positionedPages = pages.filter((p) => positionsMap.has(p.id));
+        if (positionedPages.length === 0) return null;
+
+        const avgPageY =
+          positionedPages.reduce((sum, p) => sum + (positionsMap.get(p.id)?.y ?? 0), 0) /
+          positionedPages.length;
+        const avgPageH =
+          positionedPages.reduce((sum, p) => sum + getNodeDimensions(p).height, 0) /
+          positionedPages.length;
+        const { height: storeH } = getNodeDimensions(store);
+        const bodyOffsetY = Math.min(
+          STATE_STORE_WEBPAGE_BODY_OFFSET_MAX,
+          Math.max(STATE_STORE_WEBPAGE_BODY_OFFSET_MIN, Math.round((avgPageH - storeH) / 2)),
+        );
+        return avgPageY + bodyOffsetY;
+      };
+
+      const getStoreTargetY = (
+        store: LayoutNode,
+        g: (typeof zoneGroupsForApp)[number],
+      ): number | null => {
+        const majorPages = findMajorWebPagesForStore(store.id, nodes, edgesForResolution);
+        const zonePageIds = new Set(g.pages.map((p) => p.id));
+        const zoneMajorPages = majorPages.filter((p) => zonePageIds.has(p.id));
+        const targetPages = zoneMajorPages.length > 0 ? zoneMajorPages : majorPages;
+        return getPagesBodyAlignedY(store, targetPages);
+      };
+
+      const doesZoneStoreGroupOverlap = (g: (typeof zoneGroupsForApp)[number]): boolean => {
+        if (g.stores.length <= 1) return false;
+        const fallbackY = getZoneFallbackY(g);
+        const items = g.stores
+          .map((store, idx) => ({
+            idx,
+            targetY: getStoreTargetY(store, g) ?? fallbackY,
+            height: getNodeDimensions(store).height,
+          }))
+          .sort((a, b) => {
+            const diff = a.targetY - b.targetY;
+            return Math.abs(diff) > 1 ? diff : a.idx - b.idx;
+          });
+
+        for (let i = 1; i < items.length; i++) {
+          const prev = items[i - 1]!;
+          const curr = items[i]!;
+          if (curr.targetY < prev.targetY + prev.height + STATE_STORE_VERTICAL_GAP) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      const shouldStackZoneStores = (g: (typeof zoneGroupsForApp)[number]): boolean =>
+        g.stores.length > 1 &&
+        !expandedStoreZones.includes(g.zone.id) &&
+        doesZoneStoreGroupOverlap(g);
+
+      const getZoneTargetY = (g: (typeof zoneGroupsForApp)[number]): number => {
+        const isStacked = shouldStackZoneStores(g);
+        if (isStacked) {
+          for (let i = g.stores.length - 1; i >= 0; i--) {
+            const targetY = getStoreTargetY(g.stores[i]!, g);
+            if (targetY !== null) {
+              return targetY - (g.stores.length - 1) * STORE_CARD_HEADER_OFFSET_Y;
+            }
+          }
+          return getZoneFallbackY(g);
+        }
+
+        const storeTargetYs = g.stores
+          .map((s) => getStoreTargetY(s, g))
+          .filter((y): y is number => y !== null);
+        if (storeTargetYs.length > 0) {
+          return Math.min(...storeTargetYs);
+        }
+        return getZoneFallbackY(g);
       };
 
       const sortedZoneGroups = [...zoneGroupsForApp].sort((a, b) => {
@@ -163,15 +246,14 @@ export function layoutHangingStateStoreNodes({
       let prevBottomY = -Infinity;
 
       sortedZoneGroups.forEach((g) => {
-        let startY = getZoneTargetY(g);
-        if (prevBottomY !== -Infinity && startY < prevBottomY + STATE_STORE_VERTICAL_GAP) {
-          startY = prevBottomY + STATE_STORE_VERTICAL_GAP;
-        }
-
-        const isStacked =
-          g.stores.length > 1 && !expandedStoreZones.includes(g.zone.id);
+        const isStacked = shouldStackZoneStores(g);
 
         if (isStacked) {
+          let startY = getZoneTargetY(g);
+          if (prevBottomY !== -Infinity && startY < prevBottomY + STATE_STORE_VERTICAL_GAP) {
+            startY = prevBottomY + STATE_STORE_VERTICAL_GAP;
+          }
+
           const baseX =
             frontCardX + (g.stores.length - 1) * Math.abs(STORE_CARD_HEADER_OFFSET_X);
           g.stores.forEach((store, idx) => {
@@ -187,16 +269,42 @@ export function layoutHangingStateStoreNodes({
             startY + (g.stores.length - 1) * STORE_CARD_HEADER_OFFSET_Y + maxStoreH;
           stackedStoreDeckGroups.push(g.stores.map((s) => s.id));
         } else {
-          let cursorY = startY;
-          g.stores.forEach((store) => {
+          const fallbackY = getZoneFallbackY(g);
+          const storesWithTargetY = g.stores
+            .map((store, idx) => {
+              const targetY = getStoreTargetY(store, g) ?? fallbackY;
+              const handleY =
+                estimateStoreTargetHandleY(
+                  store.id,
+                  nodes,
+                  edgesForResolution,
+                  (p) => positionsMap.get(p.id)?.y,
+                ) ?? targetY;
+              return { store, idx, targetY, handleY };
+            })
+            .sort((a, b) => {
+              const handleDiff = a.handleY - b.handleY;
+              if (Math.abs(handleDiff) > 1) return handleDiff;
+              const targetDiff = a.targetY - b.targetY;
+              return Math.abs(targetDiff) > 1 ? targetDiff : a.idx - b.idx;
+            });
+
+          let cursorY =
+            prevBottomY !== -Infinity
+              ? prevBottomY + STATE_STORE_VERTICAL_GAP
+              : -Infinity;
+          storesWithTargetY.forEach(({ store, targetY }) => {
             const { height: storeH } = getNodeDimensions(store);
+            const y = cursorY === -Infinity ? targetY : Math.max(cursorY, targetY);
             positionsMap.set(store.id, {
               x: frontCardX,
-              y: cursorY,
+              y,
             });
-            cursorY += storeH + STATE_STORE_VERTICAL_GAP;
+            cursorY = y + storeH + STATE_STORE_VERTICAL_GAP;
           });
-          prevBottomY = cursorY - STATE_STORE_VERTICAL_GAP;
+          if (cursorY !== -Infinity) {
+            prevBottomY = cursorY - STATE_STORE_VERTICAL_GAP;
+          }
         }
       });
 
@@ -225,16 +333,9 @@ export function layoutHangingStateStoreNodes({
   const standaloneStores: LayoutNode[] = [];
 
   hangingStateStoreNodes.forEach((storeNode) => {
-    const edge = edgesForResolution.find(
-      (e) =>
-        (e.source === storeNode.id && nodes.find((n) => n.id === e.target)?.type === "webPage") ||
-        (e.target === storeNode.id && nodes.find((n) => n.id === e.source)?.type === "webPage"),
-    );
-    const targetPageId = edge
-      ? edge.source === storeNode.id
-        ? edge.target
-        : edge.source
-      : undefined;
+    const majorPages = findMajorWebPagesForStore(storeNode.id, nodes, edgesForResolution);
+    const positionedMajorPage = majorPages.find((p) => positionsMap.has(p.id));
+    const targetPageId = positionedMajorPage?.id;
 
     if (targetPageId && positionsMap.has(targetPageId)) {
       const arr = storesByPage.get(targetPageId) ?? [];
@@ -247,8 +348,15 @@ export function layoutHangingStateStoreNodes({
 
   storesByPage.forEach((stores, pageId) => {
     const pagePos = positionsMap.get(pageId);
+    const pageNode = nodes.find((n) => n.id === pageId);
     if (!pagePos) return;
-    let cursorY = pagePos.y;
+    const pageH = pageNode ? getNodeDimensions(pageNode).height : 260;
+    const firstStoreH = stores[0] ? getNodeDimensions(stores[0]).height : 220;
+    const bodyOffsetY = Math.min(
+      STATE_STORE_WEBPAGE_BODY_OFFSET_MAX,
+      Math.max(STATE_STORE_WEBPAGE_BODY_OFFSET_MIN, Math.round((pageH - firstStoreH) / 2)),
+    );
+    let cursorY = pagePos.y + bodyOffsetY;
     stores.forEach((storeNode) => {
       const { width: storeW, height: storeH } = getNodeDimensions(storeNode);
       positionsMap.set(storeNode.id, {

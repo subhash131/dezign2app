@@ -378,6 +378,255 @@ export function findDominantStateStoreForPage<
   return bestStore;
 }
 
+interface StoreRefFields {
+  storeId?: string;
+  storeNodeId?: string;
+  storeName?: string;
+}
+
+interface SectionActionStepRef {
+  type?: string;
+  stateStoreNodeId?: string;
+  storeName?: string;
+}
+
+interface SectionActionRef {
+  storeActionBinding?: StoreRefFields;
+  storeActionBindings?: StoreRefFields[];
+  actionSteps?: SectionActionStepRef[];
+}
+
+interface PageSectionRef {
+  id?: string;
+  stateObjects?: Array<StoreRefFields & { id?: string }>;
+  actions?: SectionActionRef[];
+  componentBindings?: Array<{ id?: string }>;
+  realtimeConnections?: Array<{ id?: string }>;
+}
+
+/**
+ * Counts how strongly `storeId` is used by each WebPage node (via direct edges,
+ * indirect transformer/hook edges, and fallback section state/action references)
+ * and returns the WebPage node(s) tied for the highest usage count.
+ */
+export function findMajorWebPagesForStore<
+  N extends StateStoreZoneNodeLike,
+  E extends StateStoreZoneEdgeLike,
+>(
+  storeId: string,
+  nodes: N[],
+  edges: E[],
+): N[] {
+  const storeNode = nodes.find((n) => n.id === storeId && n.type === "state_store");
+  if (!storeNode) return [];
+
+  const nodeById = new Map<string, N>();
+  const pageById = new Map<string, N>();
+  nodes.forEach((n) => {
+    nodeById.set(n.id, n);
+    if (n.type === "webPage") {
+      pageById.set(n.id, n);
+    }
+  });
+  if (pageById.size === 0) return [];
+
+  const counts = new Map<string, number>();
+  const addCount = (pageId: string | undefined, delta = 1) => {
+    if (!pageId || !pageById.has(pageId)) return;
+    counts.set(pageId, (counts.get(pageId) ?? 0) + delta);
+  };
+
+  const stepToPages = new Map<string, string[]>();
+  const storeSteps: string[] = [];
+
+  edges.forEach((e) => {
+    const srcNode = nodeById.get(e.source);
+    const tgtNode = nodeById.get(e.target);
+    if (!srcNode || !tgtNode) return;
+
+    if (e.source === storeId && tgtNode.type === "webPage") {
+      addCount(tgtNode.id, 1);
+    } else if (e.target === storeId && srcNode.type === "webPage") {
+      addCount(srcNode.id, 1);
+    } else if (e.source === storeId && INTERMEDIATE_STEP_TYPES.has(tgtNode.type || "")) {
+      storeSteps.push(tgtNode.id);
+    } else if (e.target === storeId && INTERMEDIATE_STEP_TYPES.has(srcNode.type || "")) {
+      storeSteps.push(srcNode.id);
+    } else if (INTERMEDIATE_STEP_TYPES.has(srcNode.type || "") && tgtNode.type === "webPage") {
+      const arr = stepToPages.get(srcNode.id) ?? [];
+      arr.push(tgtNode.id);
+      stepToPages.set(srcNode.id, arr);
+    } else if (INTERMEDIATE_STEP_TYPES.has(tgtNode.type || "") && srcNode.type === "webPage") {
+      const arr = stepToPages.get(tgtNode.id) ?? [];
+      arr.push(srcNode.id);
+      stepToPages.set(tgtNode.id, arr);
+    }
+  });
+
+  storeSteps.forEach((stepId) => {
+    (stepToPages.get(stepId) ?? []).forEach((pageId) => addCount(pageId, 1));
+  });
+
+  const storeName = String(storeNode.data?.storeName || storeNode.data?.label || "")
+    .trim()
+    .toLowerCase();
+  const matchesStore = (refId?: string, refName?: string): boolean =>
+    (typeof refId === "string" && refId.length > 0 && refId === storeId) ||
+    (storeName.length > 0 &&
+      typeof refName === "string" &&
+      refName.trim().toLowerCase() === storeName);
+
+  pageById.forEach((pageNode, pageId) => {
+    if ((counts.get(pageId) ?? 0) > 0) return;
+    const sections: PageSectionRef[] = Array.isArray(pageNode.data?.sections)
+      ? pageNode.data.sections
+      : [];
+    if (sections.length === 0) return;
+
+    let metaCount = 0;
+    sections.forEach((sec: PageSectionRef) => {
+      const stateObjects: StoreRefFields[] = Array.isArray(sec?.stateObjects)
+        ? sec.stateObjects
+        : [];
+      stateObjects.forEach((st: StoreRefFields) => {
+        if (matchesStore(st?.storeId || st?.storeNodeId, st?.storeName)) {
+          metaCount += 1;
+        }
+      });
+
+      const actions: SectionActionRef[] = Array.isArray(sec?.actions) ? sec.actions : [];
+      actions.forEach((act: SectionActionRef) => {
+        const bindings: StoreRefFields[] =
+          Array.isArray(act?.storeActionBindings) && act.storeActionBindings.length > 0
+            ? act.storeActionBindings
+            : act?.storeActionBinding
+              ? [act.storeActionBinding]
+              : [];
+        bindings.forEach((b: StoreRefFields) => {
+          if (matchesStore(b?.storeNodeId || b?.storeId, b?.storeName)) {
+            metaCount += 1;
+          }
+        });
+
+        const actionSteps: SectionActionStepRef[] = Array.isArray(act?.actionSteps)
+          ? act.actionSteps
+          : [];
+        actionSteps.forEach((step: SectionActionStepRef) => {
+          if (
+            step?.type === "state_mutation" &&
+            matchesStore(step?.stateStoreNodeId, step?.storeName)
+          ) {
+            metaCount += 1;
+          }
+        });
+      });
+    });
+
+    if (metaCount > 0) {
+      counts.set(pageId, metaCount);
+    }
+  });
+
+  let maxScore = 0;
+  counts.forEach((score) => {
+    if (score > maxScore) maxScore = score;
+  });
+  if (maxScore <= 0) return [];
+
+  const result: N[] = [];
+  pageById.forEach((pageNode, pageId) => {
+    if (counts.get(pageId) === maxScore) {
+      result.push(pageNode);
+    }
+  });
+  return result;
+}
+
+/**
+ * Estimates the average vertical Y coordinate of the target handles on WebPage nodes
+ * connected to `storeId`, so multiple stores can be ordered top-to-bottom without edge crossings.
+ */
+export function estimateStoreTargetHandleY<
+  N extends StateStoreZoneNodeLike,
+  E extends StateStoreZoneEdgeLike,
+>(
+  storeId: string,
+  nodes: N[],
+  edges: E[],
+  getPageY: (page: N) => number | undefined,
+): number | null {
+  const pageById = new Map<string, N>();
+  nodes.forEach((n) => {
+    if (n.type === "webPage") {
+      pageById.set(n.id, n);
+    }
+  });
+
+  const estimateHandleOffsetInPage = (page: N, handleId?: string | null): number => {
+    const hasDesc = Boolean(page.data?.description);
+    const baseChrome = 160 + (hasDesc ? 44 : 0);
+    const sections: PageSectionRef[] = Array.isArray(page.data?.sections)
+      ? page.data.sections
+      : [];
+
+    if (!handleId || sections.length === 0) {
+      return baseChrome + 80;
+    }
+
+    let cursorY = baseChrome;
+    for (const sec of sections) {
+      const stateObjects = Array.isArray(sec.stateObjects) ? sec.stateObjects : [];
+      const actions = Array.isArray(sec.actions) ? sec.actions : [];
+      const comps = Array.isArray(sec.componentBindings) ? sec.componentBindings : [];
+      const rts = Array.isArray(sec.realtimeConnections) ? sec.realtimeConnections : [];
+
+      if (sec.id && handleId.startsWith(`section-state-in-${sec.id}-`)) {
+        const stId = handleId.slice(`section-state-in-${sec.id}-`.length);
+        const stIdx = stateObjects.findIndex((st) => st.id === stId);
+        return cursorY + 36 + 26 + Math.max(0, stIdx) * 28;
+      }
+
+      const stateBlockH = stateObjects.length > 0 ? 26 + stateObjects.length * 28 : 58;
+      if (handleId.includes("action")) {
+        return cursorY + 36 + stateBlockH + 26;
+      }
+
+      const actBlockH = 26 + 28 + actions.length * 34;
+      const compBlockH = comps.length > 0 ? 26 + comps.length * 28 : 58;
+      const rtBlockH = rts.length > 0 ? 26 + rts.length * 28 : 58;
+      cursorY += 36 + stateBlockH + actBlockH + compBlockH + rtBlockH;
+    }
+
+    return baseChrome + 80;
+  };
+
+  const sampleYs: number[] = [];
+  edges.forEach((e) => {
+    if (e.source !== storeId && e.target !== storeId) return;
+    const otherId = e.source === storeId ? e.target : e.source;
+    const page = pageById.get(otherId);
+    if (!page) return;
+    const pageY = getPageY(page);
+    if (typeof pageY !== "number") return;
+
+    const pageHandle = e.source === storeId ? e.targetHandle : e.sourceHandle;
+    sampleYs.push(pageY + estimateHandleOffsetInPage(page, pageHandle));
+  });
+
+  if (sampleYs.length === 0) {
+    const majorPages = findMajorWebPagesForStore(storeId, nodes, edges);
+    majorPages.forEach((page) => {
+      const pageY = getPageY(page);
+      if (typeof pageY === "number") {
+        sampleYs.push(pageY + estimateHandleOffsetInPage(page, undefined));
+      }
+    });
+  }
+
+  if (sampleYs.length === 0) return null;
+  return sampleYs.reduce((sum, y) => sum + y, 0) / sampleYs.length;
+}
+
 /**
  * Brings the dominant StateStore linked to `pageId` to the front of its stacked zone deck
  * (without altering node selection). No-op if the store is unstacked or already in front.
@@ -489,8 +738,22 @@ export function toggleStateStoreZoneHandLayout({
       },
     });
 
+    const orderedStores = stores
+      .map((store, idx) => ({
+        store,
+        idx,
+        handleY:
+          estimateStoreTargetHandleY(store.id, allNodes, allEdges, (p) => p.position?.y) ??
+          Infinity,
+      }))
+      .sort((a, b) => {
+        const diff = a.handleY - b.handleY;
+        return Math.abs(diff) > 1 ? diff : a.idx - b.idx;
+      })
+      .map((item) => item.store);
+
     let cursorY = baseY;
-    stores.forEach((store) => {
+    orderedStores.forEach((store) => {
       const fieldsCount = Array.isArray(store.data?.fields) ? store.data.fields.length : 0;
       const estimatedCardHeight = Math.max(220, 140 + fieldsCount * 42);
       updateNode(store.id, {
@@ -539,12 +802,37 @@ export function useStateStoreHandLayout(
     return expandedList.includes(connectedZone.id);
   }, [connectedWebAppNode, connectedZone]);
 
-  const isStacked = hasMultipleCards && !isZoneExpanded;
+  const hasOverlappingPositions = useMemo(() => {
+    if (siblingStores.length <= 1) return false;
+    const positioned = siblingStores
+      .filter((s) => Boolean(s.position))
+      .map((s) => {
+        const fieldsCount = Array.isArray(s.data?.fields) ? s.data.fields.length : 0;
+        const estHeight = Math.max(220, 140 + fieldsCount * 42);
+        return {
+          y: s.position?.y ?? 0,
+          height: estHeight,
+        };
+      })
+      .sort((a, b) => a.y - b.y);
+
+    if (positioned.length <= 1) return true;
+    for (let i = 1; i < positioned.length; i++) {
+      const prev = positioned[i - 1]!;
+      const curr = positioned[i]!;
+      if (curr.y < prev.y + prev.height + 30) {
+        return true;
+      }
+    }
+    return false;
+  }, [siblingStores]);
+
+  const isStacked = hasMultipleCards && !isZoneExpanded && hasOverlappingPositions;
 
   const hasAlignedRef = React.useRef(false);
   React.useEffect(() => {
     if (hasAlignedRef.current) return;
-    if (cardIndex !== 0 || !hasMultipleCards || isZoneExpanded || !connectedWebAppNode || !connectedZone) {
+    if (cardIndex !== 0 || !isStacked || !connectedWebAppNode || !connectedZone) {
       return;
     }
 

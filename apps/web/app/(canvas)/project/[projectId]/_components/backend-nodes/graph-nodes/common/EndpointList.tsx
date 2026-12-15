@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Handle, Position } from "@xyflow/react";
-import { Plus, Trash, Check, Settings } from "lucide-react";
+import { AlertCircle, Plus, Trash, Check, Settings } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import {
   AlertDialog,
@@ -312,9 +312,12 @@ export const EndpointRow = ({
                 })()}
                 {isUnconfigured && (
                   <span
-                    className="w-1.5 h-1.5 rounded-full bg-destructive animate-pulse shrink-0"
+                    className="flex items-center gap-0.5 text-[8px] font-mono font-semibold px-1 py-0.2 rounded border bg-destructive/15 text-destructive border-destructive/40 shrink-0"
                     title={errorTooltip}
-                  />
+                  >
+                    <AlertCircle size={9} className="shrink-0 animate-pulse" />
+                    {validationIssues.length || "!"}
+                  </span>
                 )}
               </div>
               <div className="flex items-center gap-1 opacity-0 group-hover/row:opacity-100 transition-all">

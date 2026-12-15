@@ -89,15 +89,6 @@ export function createDefaultFrontendStep(
         ...defaults,
       };
 
-    case "custom_code":
-      return {
-        id,
-        order,
-        type: "custom_code",
-        code: "// Custom client-side action\nconsole.log('Action executed');",
-        ...defaults,
-      };
-
     case "condition":
       return {
         id,
@@ -177,6 +168,82 @@ export function createDefaultFrontendStep(
         name: "WebSocket Emit",
         outputVariable: "wsEmitResult",
         websocketBindings: [],
+        ...defaults,
+      };
+
+    case "variable":
+      return {
+        id,
+        order,
+        type: "variable",
+        name: "Variable",
+        variableOperation: "declare",
+        declarationKind: "const",
+        variableOperator: "=",
+        outputVariable: `var${order}`,
+        variableSource: {
+          kind: "literal",
+          value: "",
+        },
+        ...defaults,
+      };
+
+    case "loop":
+      return {
+        id,
+        order,
+        type: "loop",
+        name: "Loop",
+        loopKind: "for_each",
+        iteratorVariable: "item",
+        loopSource: {
+          kind: "state_var",
+          stateKey: "",
+        },
+        loopSteps: [],
+        ...defaults,
+      };
+
+    case "try_catch":
+      return {
+        id,
+        order,
+        type: "try_catch",
+        name: "Try / Catch",
+        catchErrorVariable: "caughtError",
+        trySteps: [],
+        catchSteps: [],
+        ...defaults,
+      };
+
+    case "parallel":
+      return {
+        id,
+        order,
+        type: "parallel",
+        name: "Parallel",
+        failureMode: "all",
+        parallelBranches: [
+          { id: `${id}-b1`, label: "Branch 1", steps: [] },
+          { id: `${id}-b2`, label: "Branch 2", steps: [] },
+        ],
+        ...defaults,
+      };
+
+    case "early_return":
+      return {
+        id,
+        order,
+        type: "early_return",
+        name: "Early Return",
+        ...defaults,
+      };
+
+    default:
+      return {
+        id,
+        order,
+        type,
         ...defaults,
       };
   }

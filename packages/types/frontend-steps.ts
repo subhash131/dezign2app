@@ -13,7 +13,12 @@ export type FrontendActionStepType =
   | "transform"
   | "browser_storage"
   | "auth"
-  | "websocket_emit";
+  | "websocket_emit"
+  | "variable"
+  | "loop"
+  | "try_catch"
+  | "parallel"
+  | "early_return";
 
 export type QueryParamUpdateItem = {
   key: string;
@@ -78,6 +83,12 @@ export type NavigationMethod =
   | "router_replace"
   | "history_push"
   | "history_replace";
+
+export type FrontendParallelBranch = {
+  id: string;
+  label: string;
+  steps: FrontendActionStepDraft[];
+};
 
 export type FrontendActionStepDraft = {
   id: string;
@@ -206,6 +217,38 @@ export type FrontendActionStepDraft = {
   websocketEmitterId?: string;
   websocketEmitterName?: string;
   websocketBindings?: FrontendTransformBinding[];
+
+  // --- For type === "variable" ---
+  variableOperation?: "declare" | "mutate";
+  declarationKind?: "const" | "let";
+  variableOperator?: "=" | "+=" | "-=" | "push";
+  variableDataType?: string;
+  variableMutationKind?: "variable" | "property" | "array_push";
+  variablePropertyPath?: string;
+  variableSource?: FrontendFieldSource;
+
+  // --- For type === "loop" ---
+  loopKind?: "for_each" | "while" | "for";
+  loopSource?: FrontendFieldSource;
+  iteratorVariable?: string;
+  loopConditionExpr?: string;
+  loopForStart?: number;
+  loopForEnd?: number;
+  loopForStep?: number;
+  loopMaxIterations?: number;
+  loopSteps?: FrontendActionStepDraft[];
+
+  // --- For type === "try_catch" ---
+  trySteps?: FrontendActionStepDraft[];
+  catchSteps?: FrontendActionStepDraft[];
+  catchErrorVariable?: string;
+
+  // --- For type === "parallel" ---
+  failureMode?: "all" | "allSettled";
+  parallelBranches?: FrontendParallelBranch[];
+
+  // --- For type === "early_return" ---
+  returnValueSource?: FrontendFieldSource;
 };
 
 export type EndpointRecordLike = EndpointLikeRecord;

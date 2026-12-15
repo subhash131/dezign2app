@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Position, Handle } from "@xyflow/react";
-import { Play, Settings, Trash } from "lucide-react";
+import { AlertCircle, Play, Settings, Trash } from "lucide-react";
 import { BackendNode, Endpoint, UIEventItem, PageSection } from "@/types/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Input } from "@workspace/ui/components/input";
@@ -23,6 +23,7 @@ import {
   CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
   CANVAS_HANDLE_CONNECTED_CLASS,
+  type SectionTypeMismatch,
 } from "@workspace/canvas";
 import { NodeDeletionDialog } from "../../../../../node-deletion-dialog";
 
@@ -43,6 +44,7 @@ export interface SectionActionRowProps {
   getLinkedEndpoint?: (actionId: string) => { targetNode: BackendNode; endpoint: Endpoint } | null;
   getLinkedEndpoints?: (actionId: string) => StepLink[];
   onTriggerEvent: (triggerInfo: { event: UIEventItem; targetNode: BackendNode; endpoint: Endpoint }) => void;
+  typeMismatches?: SectionTypeMismatch[];
   isEditing?: boolean;
   onStartEdit?: () => void;
   onFinishEdit?: () => void;
@@ -57,6 +59,7 @@ export const SectionActionRow = ({
   getLinkedEndpoint,
   getLinkedEndpoints,
   onTriggerEvent,
+  typeMismatches = [],
   isEditing: isEditingProp,
   onStartEdit,
   onFinishEdit,
@@ -416,12 +419,17 @@ export const SectionActionRow = ({
     ? parentSection?.stateObjects?.find((st) => st.id === action.itemSourceStateId)
     : undefined;
 
+  const hasError = typeMismatches.length > 0;
+  const errorTooltip = typeMismatches.map((m) => m.message).join("\n");
+
   return (
     <div
       className={cn(
         "flex flex-col px-3 py-1.5 border-b border-border/40 text-xs relative group/row hover:bg-secondary/20 nodrag",
         action.scope === "item" && "border-l-2 border-l-violet-500 bg-violet-500/[0.03]",
+        hasError && "bg-destructive/10 hover:bg-destructive/15 border-l-2 border-l-destructive",
       )}
+      title={hasError ? errorTooltip : undefined}
     >
       {/* Right outgoing event handle */}
       <Handle
@@ -731,8 +739,19 @@ export const SectionActionRow = ({
                   {sourceState ? `${sourceState.name}[]` : "item"}
                 </span>
               )}
-              <span className="font-medium text-xs truncate">{action.name}</span>
+              <span className={cn("font-medium text-xs truncate", hasError && "text-destructive font-semibold")}>
+                {action.name}
+              </span>
               {getEventBadge()}
+              {hasError && (
+                <span
+                  className="flex items-center gap-0.5 text-[8px] font-mono font-semibold px-1 py-0.2 rounded border bg-destructive/15 text-destructive border-destructive/40 shrink-0"
+                  title={errorTooltip}
+                >
+                  <AlertCircle size={9} className="shrink-0 animate-pulse" />
+                  {typeMismatches.length}
+                </span>
+              )}
             </div>
           </div>
           <div

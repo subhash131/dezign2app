@@ -32,12 +32,16 @@ import { StateMutationStep } from "./StateMutationStep";
 import { NavigationStep } from "./NavigationStep";
 import { QueryParamsStep } from "./QueryParamsStep";
 import { TransformerStep } from "./TransformerStep";
-import { CustomCodeStep } from "./CustomCodeStep";
 import { ConditionStep } from "./ConditionStep";
 import { NotificationStep } from "./NotificationStep";
 import { ResetFormStep } from "./ResetFormStep";
 import { BrowserStorageStep } from "./BrowserStorageStep";
 import { WebSocketEmitStep } from "./WebSocketEmitStep";
+import { VariableStep } from "./VariableStep";
+import { LoopStep } from "./LoopStep";
+import { TryCatchStep } from "./TryCatchStep";
+import { ParallelStep } from "./ParallelStep";
+import { EarlyReturnStep } from "./EarlyReturnStep";
 
 export interface SubActionStepListProps {
   steps: FrontendActionStepDraft[];
@@ -429,16 +433,23 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                       />
                     )}
 
-                    {childStep.type === "custom_code" && (
-                      <CustomCodeStep
-                        draft={childStep}
-                        onChange={(updated) => handleUpdateStep(i, updated)}
-                      />
-                    )}
-
                     {childStep.type === "condition" && (
                       <ConditionStep
                         draft={childStep}
+                        allSteps={steps}
+                        stepIndex={i}
+                        allNodes={allNodes}
+                        serviceNodes={serviceNodes}
+                        endpoints={endpoints}
+                        webPageNodeId={webPageNodeId}
+                        actionId={actionId}
+                        actionItem={actionItem}
+                        isProtected={isProtected}
+                        incomingPaths={incomingPaths}
+                        isItemScoped={isItemScoped}
+                        itemKeyField={itemKeyField}
+                        itemSourceStateName={itemSourceStateName}
+                        itemPropSuggestions={itemPropSuggestions}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -450,6 +461,107 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         stepIndex={i}
                         allNodes={allNodes}
                         webPageNodeId={webPageNodeId}
+                        onChange={(updated) => handleUpdateStep(i, updated)}
+                      />
+                    )}
+
+                    {childStep.type === "variable" && (
+                      <VariableStep
+                        draft={childStep}
+                        allSteps={steps}
+                        stepIndex={i}
+                        allNodes={allNodes}
+                        endpoints={endpoints}
+                        webPageNodeId={webPageNodeId}
+                        actionId={actionId}
+                        actionItem={actionItem}
+                        incomingPaths={incomingPaths}
+                        isItemScoped={isItemScoped}
+                        itemKeyField={itemKeyField}
+                        itemSourceStateName={itemSourceStateName}
+                        itemPropSuggestions={itemPropSuggestions}
+                        onChange={(updated) => handleUpdateStep(i, updated)}
+                      />
+                    )}
+
+                    {childStep.type === "loop" && (
+                      <LoopStep
+                        draft={childStep}
+                        allSteps={steps}
+                        stepIndex={i}
+                        allNodes={allNodes}
+                        serviceNodes={serviceNodes}
+                        endpoints={endpoints}
+                        webPageNodeId={webPageNodeId}
+                        actionId={actionId}
+                        actionItem={actionItem}
+                        isProtected={isProtected}
+                        incomingPaths={incomingPaths}
+                        isItemScoped={isItemScoped}
+                        itemKeyField={itemKeyField}
+                        itemSourceStateName={itemSourceStateName}
+                        itemPropSuggestions={itemPropSuggestions}
+                        onChange={(updated) => handleUpdateStep(i, updated)}
+                      />
+                    )}
+
+                    {childStep.type === "try_catch" && (
+                      <TryCatchStep
+                        draft={childStep}
+                        allSteps={steps}
+                        stepIndex={i}
+                        allNodes={allNodes}
+                        serviceNodes={serviceNodes}
+                        endpoints={endpoints}
+                        webPageNodeId={webPageNodeId}
+                        actionId={actionId}
+                        actionItem={actionItem}
+                        isProtected={isProtected}
+                        incomingPaths={incomingPaths}
+                        isItemScoped={isItemScoped}
+                        itemKeyField={itemKeyField}
+                        itemSourceStateName={itemSourceStateName}
+                        itemPropSuggestions={itemPropSuggestions}
+                        onChange={(updated) => handleUpdateStep(i, updated)}
+                      />
+                    )}
+
+                    {childStep.type === "parallel" && (
+                      <ParallelStep
+                        draft={childStep}
+                        allSteps={steps}
+                        stepIndex={i}
+                        allNodes={allNodes}
+                        serviceNodes={serviceNodes}
+                        endpoints={endpoints}
+                        webPageNodeId={webPageNodeId}
+                        actionId={actionId}
+                        actionItem={actionItem}
+                        isProtected={isProtected}
+                        incomingPaths={incomingPaths}
+                        isItemScoped={isItemScoped}
+                        itemKeyField={itemKeyField}
+                        itemSourceStateName={itemSourceStateName}
+                        itemPropSuggestions={itemPropSuggestions}
+                        onChange={(updated) => handleUpdateStep(i, updated)}
+                      />
+                    )}
+
+                    {childStep.type === "early_return" && (
+                      <EarlyReturnStep
+                        draft={childStep}
+                        allSteps={steps}
+                        stepIndex={i}
+                        allNodes={allNodes}
+                        endpoints={endpoints}
+                        webPageNodeId={webPageNodeId}
+                        actionId={actionId}
+                        actionItem={actionItem}
+                        incomingPaths={incomingPaths}
+                        isItemScoped={isItemScoped}
+                        itemKeyField={itemKeyField}
+                        itemSourceStateName={itemSourceStateName}
+                        itemPropSuggestions={itemPropSuggestions}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}

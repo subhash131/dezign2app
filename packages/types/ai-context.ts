@@ -290,9 +290,16 @@ export const SPECIALIST_AGENT_KINDS = [
   "transformer",
   "langgraph",
   "service",
-  "authGateway",
+  "auth",
+  "payments",
+  "email",
+  "gatewayExternal",
+  "webApp",
   "webPage",
-  "clientState",
+  "stateStore",
+  "browserStorage",
+  "types",
+  "customHook",
   "edgeWiring",
 ] as const;
 
@@ -328,4 +335,28 @@ export interface VerificationResultSummary {
   missingItems: string[];
   auditWarnings: string[];
   summary: string;
+}
+
+export type DirectEditStepStatus =
+  | "pending"
+  | "in_progress"
+  | "done"
+  | "failed"
+  | "skipped";
+
+export type DirectEditStepOperation =
+  | "inspect"
+  | "create"
+  | "update"
+  | "delete"
+  | "wire"
+  | "verify";
+
+export interface DirectEditPlanStep {
+  id: string;
+  order: number;
+  title: string;
+  operation: DirectEditStepOperation;
+  target?: string;
+  status: DirectEditStepStatus;
 }

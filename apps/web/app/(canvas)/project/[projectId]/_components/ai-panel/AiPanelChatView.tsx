@@ -42,6 +42,7 @@ import {
 } from "./aiMessageUtils";
 import { isAssistantErrorMessage } from "./chatSessionState";
 import { ToolActivityGroup } from "./ToolActivityGroup";
+import { PlanStepsCard } from "./PlanStepsCard";
 import { MermaidDiagram } from "./MermaidDiagram";
 import {
   AiModelSelector,
@@ -731,7 +732,13 @@ export function AiPanelChatView({
                 ) : (
                   <div className="space-y-1.5">
                     {segments.map((seg, sIdx) =>
-                      seg.kind === "tools" ? (
+                      seg.kind === "plan" ? (
+                        <PlanStepsCard
+                          key={`plan-${sIdx}`}
+                          steps={seg.steps}
+                          isStreaming={Boolean(msg.isStreaming)}
+                        />
+                      ) : seg.kind === "tools" ? (
                         <ToolActivityGroup
                           key={`tools-${sIdx}`}
                           items={seg.items}

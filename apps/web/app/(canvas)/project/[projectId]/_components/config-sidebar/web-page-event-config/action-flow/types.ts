@@ -1,3 +1,4 @@
+import type { FrontendParallelBranch } from "@workspace/types";
 import type {
   BindingSlot,
   FrontendActionStepType,
@@ -27,6 +28,7 @@ export type {
   NavigationQueryParamBinding,
   NavigationMethod,
   FrontendActionStepDraft,
+  FrontendParallelBranch,
   QueryParamUpdateItem,
   BackendNode,
   Endpoint,

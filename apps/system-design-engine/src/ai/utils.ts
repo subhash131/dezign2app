@@ -757,6 +757,9 @@ export interface ToolCallLogArgs {
   action?: string;
   actionId?: string;
   newActionName?: string;
+  componentId?: string;
+  componentName?: string;
+  componentType?: string;
   webPageNodeId?: string;
   zone?: string;
   topics?: Array<{ name?: string }>;
@@ -922,6 +925,8 @@ export function formatToolCallLog(
       return `Page Action: ${safeArgs.buttonLabel || safeArgs.actionName || safeArgs.name || "Action"}`;
     case "remove_web_page_action":
       return `Remove Page Action: ${safeArgs.actionName || safeArgs.actionId || "Action"}`;
+    case "remove_web_page_component":
+      return `Remove UI Component: ${safeArgs.componentName || safeArgs.componentId || safeArgs.componentType || "Component"}`;
     case "rename_web_page_action": {
       const from = safeArgs.actionName || safeArgs.actionId || "Action";
       const to = safeArgs.newActionName || safeArgs.name || "";
@@ -1370,7 +1375,7 @@ export function formatCanvasState(
             `    components: ${sec.componentBindings
               .map(
                 (c) =>
-                  `${c.componentType || c.name || "component"}(id="${c.id}"${c.valueStateName ? `, value=${c.valueStateName}` : ""}${c.actionId ? `, action=${c.actionId}` : ""})`,
+                  `${c.componentType || c.name || "component"}(id="${c.id}"${c.name && c.name !== c.componentType ? `, name="${c.name}"` : ""}${c.valueStateName ? `, value=${c.valueStateName}` : ""}${c.actionId ? `, action=${c.actionId}` : ""})`,
               )
               .join(", ")}`,
           );

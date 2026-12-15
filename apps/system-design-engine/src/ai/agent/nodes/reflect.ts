@@ -41,6 +41,10 @@ import {
   isWebPageOrAuthToolBatch,
 } from "./audit";
 import { analyzeWebPageAdditionConversation } from "../webpageClarification";
+import {
+  formatDirectEditPlanDirective,
+  reconcileDirectEditStepsWithToolOutcomes,
+} from "../directEditPlanner";
 
 export function createReflectNode(llm: SupportedChatModel) {
   if (!llm.bindTools) {
@@ -120,10 +124,20 @@ export function createReflectNode(llm: SupportedChatModel) {
       verificationFeedbackItems.length > 0
         ? `\n\nPRIOR VERIFICATION FEEDBACK (ensure all of these are resolved before closing):\n- ${verificationFeedbackItems.join("\n- ")}`
         : "";
+    const updatedDirectEditPlan =
+      state.directEditPlan && state.directEditPlan.length > 0
+        ? reconcileDirectEditStepsWithToolOutcomes(state.directEditPlan, recentToolMsgs)
+        : undefined;
+    const directEditPlanDirective = updatedDirectEditPlan
+      ? formatDirectEditPlanDirective(updatedDirectEditPlan)
+      : "";
+
     const auditBlock =
       (auditWarnings.length > 0
         ? `\n\nDETECTED STRUCTURAL WARNINGS (fix using modern tools if applicable to current stage):\n- ${auditWarnings.join("\n- ")}`
-        : "\n\nStructural Audit: 0 invariant violations.") + verificationBlock;
+        : "\n\nStructural Audit: 0 invariant violations.") +
+      verificationBlock +
+      directEditPlanDirective;
 
     let toolCallsSinceLastHuman = 0;
     let alreadyInspectedThisTurn = false;
@@ -224,7 +238,11 @@ export function createReflectNode(llm: SupportedChatModel) {
       );
     }
 
-    return { messages: [response], activeBuilder: "reflectAgent" };
+    return {
+      messages: [response],
+      activeBuilder: "reflectAgent",
+      ...(updatedDirectEditPlan ? { directEditPlan: updatedDirectEditPlan } : {}),
+    };
   };
 
   return { reflectAgent };
