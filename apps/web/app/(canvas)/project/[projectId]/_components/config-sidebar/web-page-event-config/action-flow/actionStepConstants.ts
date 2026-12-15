@@ -12,6 +12,11 @@ import {
   Shuffle,
   ShieldCheck,
   Radio,
+  Variable,
+  Repeat,
+  ShieldAlert,
+  Layers,
+  LogOut,
 } from "lucide-react";
 import type { FrontendActionStepType } from "./types";
 
@@ -104,9 +109,40 @@ export const FRONTEND_STEP_TYPE_META: Record<
     color: "text-sky-500 bg-sky-500/10 border-sky-500/30",
     description: "Invoke a predefined client emitter configured on a WebSocketNode",
   },
+  variable: {
+    label: "Variable",
+    icon: React.createElement(Variable, { size: 12 }),
+    color: "text-blue-400 bg-blue-500/10 border-blue-500/30",
+    description: "Declare or mutate a local variable in this event handler",
+  },
+  loop: {
+    label: "Loop",
+    icon: React.createElement(Repeat, { size: 12 }),
+    color: "text-violet-500 bg-violet-500/10 border-violet-500/30",
+    description: "Iterate over an array, numeric range, or while condition",
+  },
+  try_catch: {
+    label: "Try / Catch",
+    icon: React.createElement(ShieldAlert, { size: 12 }),
+    color: "text-rose-500 bg-rose-500/10 border-rose-500/30",
+    description: "Wrap steps in a try/catch block for centralized error handling",
+  },
+  parallel: {
+    label: "Parallel",
+    icon: React.createElement(Layers, { size: 12 }),
+    color: "text-sky-500 bg-sky-500/10 border-sky-500/30",
+    description: "Run multiple branches concurrently with Promise.all or allSettled",
+  },
+  early_return: {
+    label: "Early Return",
+    icon: React.createElement(LogOut, { size: 12 }),
+    color: "text-orange-500 bg-orange-500/10 border-orange-500/30",
+    description: "Exit the event handler immediately without running subsequent steps",
+  },
 };
 
 export const FRONTEND_ADDABLE_STEP_TYPES: readonly FrontendActionStepType[] = [
+  "variable",
   "api_call",
   "auth",
   "websocket_emit",
@@ -117,6 +153,10 @@ export const FRONTEND_ADDABLE_STEP_TYPES: readonly FrontendActionStepType[] = [
   "update_query_params",
   "transform",
   "condition",
+  "loop",
+  "try_catch",
+  "parallel",
+  "early_return",
   "notification",
   "reset_form",
 ];

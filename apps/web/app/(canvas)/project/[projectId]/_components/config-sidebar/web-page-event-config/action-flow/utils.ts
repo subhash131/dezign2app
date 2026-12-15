@@ -1185,6 +1185,46 @@ function formatDraftStep(
       lines.push(`// Step ${stepNum}: [WEBSOCKET EMIT] const ${varName} = await ${fnName}(...)`);
       break;
     }
+    case "variable": {
+      const op = draft.variableOperation || "declare";
+      const varName = draft.outputVariable || "myVar";
+      const val = formatFieldSource(draft.variableSource);
+      if (op === "declare") {
+        const kind = draft.declarationKind || "const";
+        const typeSuffix = draft.variableDataType ? `: ${draft.variableDataType}` : "";
+        lines.push(`// Step ${stepNum}: [VARIABLE] ${kind} ${varName}${typeSuffix} = ${val}`);
+      } else if (draft.variableMutationKind === "array_push" || draft.variableOperator === "push") {
+        lines.push(`// Step ${stepNum}: [VARIABLE] ${varName}.push(${val})`);
+      } else {
+        const target = draft.variablePropertyPath ? `${varName}.${draft.variablePropertyPath}` : varName;
+        lines.push(`// Step ${stepNum}: [VARIABLE] ${target} ${draft.variableOperator || "="} ${val}`);
+      }
+      break;
+    }
+    case "loop": {
+      const kind = draft.loopKind || "for_each";
+      const iter = draft.iteratorVariable || (kind === "for" ? "i" : "item");
+      lines.push(`// Step ${stepNum}: [LOOP:${kind}] (${iter}) — ${(draft.loopSteps || []).length} steps`);
+      break;
+    }
+    case "try_catch": {
+      lines.push(
+        `// Step ${stepNum}: [TRY/CATCH] try (${(draft.trySteps || []).length}) catch (${(draft.catchSteps || []).length})`,
+      );
+      break;
+    }
+    case "parallel": {
+      const mode = draft.failureMode === "allSettled" ? "Promise.allSettled" : "Promise.all";
+      lines.push(
+        `// Step ${stepNum}: [PARALLEL] ${mode} (${(draft.parallelBranches || []).length} branches)`,
+      );
+      break;
+    }
+    case "early_return": {
+      const val = draft.returnValueSource ? ` ${formatFieldSource(draft.returnValueSource)}` : "";
+      lines.push(`// Step ${stepNum}: [EARLY RETURN] return${val};`);
+      break;
+    }
   }
 }
 

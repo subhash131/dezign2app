@@ -18,6 +18,11 @@ import { ResetFormStep } from "./ResetFormStep";
 import { BrowserStorageStep } from "./BrowserStorageStep";
 import { AuthStep } from "./AuthStep";
 import { WebSocketEmitStep } from "./WebSocketEmitStep";
+import { VariableStep } from "./VariableStep";
+import { LoopStep } from "./LoopStep";
+import { TryCatchStep } from "./TryCatchStep";
+import { ParallelStep } from "./ParallelStep";
+import { EarlyReturnStep } from "./EarlyReturnStep";
 
 export interface FrontendStepRowProps {
   step: FrontendActionStepDraft;
@@ -298,6 +303,107 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
 
               {step.type === "websocket_emit" && (
                 <WebSocketEmitStep
+                  draft={step}
+                  allSteps={allSteps}
+                  stepIndex={index}
+                  allNodes={allNodes}
+                  endpoints={endpoints}
+                  webPageNodeId={webPageNodeId}
+                  actionId={actionId}
+                  actionItem={actionItem}
+                  incomingPaths={incomingPaths}
+                  isItemScoped={isItemScoped}
+                  itemKeyField={itemKeyField}
+                  itemSourceStateName={itemSourceStateName}
+                  itemPropSuggestions={itemPropSuggestions}
+                  onChange={onChange}
+                />
+              )}
+
+              {step.type === "variable" && (
+                <VariableStep
+                  draft={step}
+                  allSteps={allSteps}
+                  stepIndex={index}
+                  allNodes={allNodes}
+                  endpoints={endpoints}
+                  webPageNodeId={webPageNodeId}
+                  actionId={actionId}
+                  actionItem={actionItem}
+                  incomingPaths={incomingPaths}
+                  isItemScoped={isItemScoped}
+                  itemKeyField={itemKeyField}
+                  itemSourceStateName={itemSourceStateName}
+                  itemPropSuggestions={itemPropSuggestions}
+                  onChange={onChange}
+                />
+              )}
+
+              {step.type === "loop" && (
+                <LoopStep
+                  draft={step}
+                  allSteps={allSteps}
+                  stepIndex={index}
+                  allNodes={allNodes}
+                  serviceNodes={serviceNodes}
+                  endpoints={endpoints}
+                  webPageNodeId={webPageNodeId}
+                  actionId={actionId}
+                  actionItem={actionItem}
+                  isProtected={isProtected}
+                  incomingPaths={incomingPaths}
+                  isItemScoped={isItemScoped}
+                  itemKeyField={itemKeyField}
+                  itemSourceStateName={itemSourceStateName}
+                  itemPropSuggestions={itemPropSuggestions}
+                  onChange={onChange}
+                />
+              )}
+
+              {step.type === "try_catch" && (
+                <TryCatchStep
+                  draft={step}
+                  allSteps={allSteps}
+                  stepIndex={index}
+                  allNodes={allNodes}
+                  serviceNodes={serviceNodes}
+                  endpoints={endpoints}
+                  webPageNodeId={webPageNodeId}
+                  actionId={actionId}
+                  actionItem={actionItem}
+                  isProtected={isProtected}
+                  incomingPaths={incomingPaths}
+                  isItemScoped={isItemScoped}
+                  itemKeyField={itemKeyField}
+                  itemSourceStateName={itemSourceStateName}
+                  itemPropSuggestions={itemPropSuggestions}
+                  onChange={onChange}
+                />
+              )}
+
+              {step.type === "parallel" && (
+                <ParallelStep
+                  draft={step}
+                  allSteps={allSteps}
+                  stepIndex={index}
+                  allNodes={allNodes}
+                  serviceNodes={serviceNodes}
+                  endpoints={endpoints}
+                  webPageNodeId={webPageNodeId}
+                  actionId={actionId}
+                  actionItem={actionItem}
+                  isProtected={isProtected}
+                  incomingPaths={incomingPaths}
+                  isItemScoped={isItemScoped}
+                  itemKeyField={itemKeyField}
+                  itemSourceStateName={itemSourceStateName}
+                  itemPropSuggestions={itemPropSuggestions}
+                  onChange={onChange}
+                />
+              )}
+
+              {step.type === "early_return" && (
+                <EarlyReturnStep
                   draft={step}
                   allSteps={allSteps}
                   stepIndex={index}

@@ -230,6 +230,50 @@ export function formatStepCodePreview(
       return `const ${varName} = await ${fnName}(...)`;
     }
 
+    case "variable": {
+      const op = step.variableOperation || "declare";
+      const varName = step.outputVariable || "myVar";
+      const val = formatFieldSourceSummary(step.variableSource, '""');
+      if (op === "declare") {
+        const kind = step.declarationKind || "const";
+        const typeSuffix = step.variableDataType ? `: ${step.variableDataType}` : "";
+        return `${kind} ${varName}${typeSuffix} = ${val}`;
+      }
+      if (step.variableMutationKind === "array_push" || step.variableOperator === "push") {
+        return `${varName}.push(${val})`;
+      }
+      const target = step.variablePropertyPath ? `${varName}.${step.variablePropertyPath}` : varName;
+      return `${target} ${step.variableOperator || "="} ${val}`;
+    }
+
+    case "loop": {
+      const kind = step.loopKind || "for_each";
+      const iter = step.iteratorVariable || (kind === "for" ? "i" : "item");
+      const count = step.loopSteps?.length ?? 0;
+      if (kind === "while") return `while (${step.loopConditionExpr || "cond"}) (${count} steps)`;
+      if (kind === "for") return `for (${iter} = ${step.loopForStart ?? 0}..${step.loopForEnd ?? 10}) (${count} steps)`;
+      return `for (const ${iter} of ${formatFieldSourceSummary(step.loopSource, "items")}) (${count} steps)`;
+    }
+
+    case "try_catch": {
+      const tryCount = step.trySteps?.length ?? 0;
+      const catchCount = step.catchSteps?.length ?? 0;
+      return `try (${tryCount}) catch (${catchCount})`;
+    }
+
+    case "parallel": {
+      const mode = step.failureMode === "allSettled" ? "Promise.allSettled" : "Promise.all";
+      const count = step.parallelBranches?.length ?? 0;
+      return `${mode}([${count} branches])`;
+    }
+
+    case "early_return": {
+      if (step.returnValueSource) {
+        return `return ${formatFieldSourceSummary(step.returnValueSource)}`;
+      }
+      return "return;";
+    }
+
     default:
       return step.name || step.type;
   }
