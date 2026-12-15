@@ -5,7 +5,7 @@ import { Endpoint, BackendNode, BackendEdge, AnyMessagingResource, ServiceWebSoc
 import { BufferedInput } from "./BufferedInput";
 import { Label } from "@workspace/ui/components/label";
 import { StepCombobox, StepComboboxOption } from "./StepCombobox";
-import { Check, AlertTriangle } from "lucide-react";
+import { Check, AlertCircle } from "lucide-react";
 import { Draggable } from "@hello-pangea/dnd";
 import { StepRowHeader } from "./StepRowHeader";
 import { TransformerStepSection } from "./TransformerStepSection";
@@ -152,7 +152,9 @@ const StepRowComponent = ({
           } ${
             snapshot.isDragging
               ? "border-primary shadow-xl shadow-black/25 bg-background z-50 ring-1 ring-primary/40"
-              : "border-border/60 bg-card/40 hover:border-border/80"
+              : isUnconfigured
+                ? "border-destructive/70 ring-1 ring-destructive/25 bg-destructive/[0.03]"
+                : "border-border/60 bg-card/40 hover:border-border/80"
           }`}
         >
           {/* Header */}
@@ -162,6 +164,7 @@ const StepRowComponent = ({
             meta={meta}
             displayVarName={displayVarName}
             isUnconfigured={isUnconfigured}
+            validationIssues={validationIssues}
             expanded={expanded}
             isFirst={isFirst}
             isLast={isLast}
@@ -173,24 +176,28 @@ const StepRowComponent = ({
             onChange={onChange}
           />
 
+          {/* Inline Error Strip (visible even when collapsed) */}
+          {isUnconfigured && (
+            <div className="px-2.5 py-1.5 bg-destructive/10 border-t border-destructive/20 flex flex-col gap-0.5 text-[11px] text-destructive">
+              {validationIssues.length > 0 ? (
+                validationIssues.map((issue, idx) => (
+                  <div key={idx} className="flex items-start gap-1.5">
+                    <AlertCircle size={12} className="shrink-0 mt-0.5" />
+                    <span>{issue}</span>
+                  </div>
+                ))
+              ) : (
+                <div className="flex items-start gap-1.5">
+                  <AlertCircle size={12} className="shrink-0 mt-0.5" />
+                  <span>Input variables for this step are not configured. Map the arguments below.</span>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Expanded Step Body */}
           {expanded && (
             <div className="border-t border-border/40 px-3 pt-3 pb-3 flex flex-col gap-3.5">
-              {/* Unconfigured Warning Banner */}
-              {isUnconfigured && (
-                <div className="flex items-start gap-2 px-2.5 py-1.5 rounded-md border border-destructive/40 bg-destructive/10 text-destructive text-[11px]">
-                  <AlertTriangle size={12} className="shrink-0 mt-0.5" />
-                  {validationIssues.length > 0 ? (
-                    <div className="flex flex-col gap-0.5 min-w-0">
-                      {validationIssues.map((issue, idx) => (
-                        <span key={idx}>{issue}</span>
-                      ))}
-                    </div>
-                  ) : (
-                    <span>Input variables for this step are not configured. Map the arguments below.</span>
-                  )}
-                </div>
-              )}
 
               {/* Step Identification & Type */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

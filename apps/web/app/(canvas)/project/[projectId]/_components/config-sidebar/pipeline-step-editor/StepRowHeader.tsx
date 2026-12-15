@@ -8,7 +8,7 @@ import {
   ArrowUp,
   ArrowDown,
   Trash,
-  AlertTriangle,
+  AlertCircle,
 } from "lucide-react";
 import { DraggableProvidedDragHandleProps } from "@hello-pangea/dnd";
 import { PipelineStepDraft } from "./types";
@@ -21,6 +21,7 @@ export interface StepRowHeaderProps {
   meta: StepTypeMeta;
   displayVarName: string;
   isUnconfigured: boolean;
+  validationIssues?: string[];
   expanded: boolean;
   isFirst: boolean;
   isLast: boolean;
@@ -38,6 +39,7 @@ export const StepRowHeader = ({
   meta,
   displayVarName,
   isUnconfigured,
+  validationIssues = [],
   expanded,
   isFirst,
   isLast,
@@ -49,7 +51,9 @@ export const StepRowHeader = ({
 }: StepRowHeaderProps) => {
   return (
     <div
-      className="flex flex-col gap-0.5 px-2.5 py-1.5 cursor-pointer select-none"
+      className={`flex flex-col gap-0.5 px-2.5 py-1.5 cursor-pointer select-none transition-colors ${
+        isUnconfigured ? "bg-destructive/10 hover:bg-destructive/15" : "hover:bg-muted/20"
+      }`}
       onClick={onToggleExpand}
     >
       {/* Top Line: Grip, Index, Type Badge, Summary/Code Preview, Actions, Chevron */}
@@ -229,9 +233,16 @@ export const StepRowHeader = ({
 
         {/* Unconfigured Warning Badge */}
         {isUnconfigured && (
-          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-destructive/15 text-destructive border border-destructive/30 flex items-center gap-1 shrink-0">
-            <AlertTriangle size={10} />
-            Unconfigured
+          <span
+            className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-destructive/15 text-destructive border border-destructive/30 flex items-center gap-1 shrink-0"
+            title={
+              validationIssues.length > 0
+                ? validationIssues.join("\n")
+                : "Input variables for this step are not configured."
+            }
+          >
+            <AlertCircle size={11} className="shrink-0" />
+            {validationIssues.length > 0 ? validationIssues.length : "!"}
           </span>
         )}
 
