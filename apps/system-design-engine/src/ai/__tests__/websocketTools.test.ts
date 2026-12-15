@@ -968,4 +968,47 @@ describe("WebSocketNode system-design-engine integration", () => {
     expect(capturedSystemPrompt).toContain("TARGETED WEBSOCKET ITEM UPDATE");
     expect(capturedSystemPrompt).toContain('listeners: [{ id: "wsl_send", previousName: "sendMessage"');
   });
+
+  it("normalizes event aliases (eventName, event, eventNames, label, title, channel, topic) into name and requires name on emitters/listeners", () => {
+    const parsed = upsertWebSocketTool.schema.parse({
+      label: "Chat Socket",
+      emitters: [
+        { eventName: "message.new" },
+        { event: "room.joined" },
+        { eventNames: ["typing.update"] },
+      ],
+      listeners: [
+        { event: "chat.send" },
+        { label: "chat.join" },
+        { channel: "presence.ping" },
+      ],
+      clientEmitters: [{ title: "message.send" }],
+      clientListeners: [{ topic: "message.received" }],
+    });
+
+    expect(parsed.emitters?.map((e) => e.name)).toEqual([
+      "message.new",
+      "room.joined",
+      "typing.update",
+    ]);
+    expect(parsed.listeners?.map((l) => l.name)).toEqual([
+      "chat.send",
+      "chat.join",
+      "presence.ping",
+    ]);
+    expect(parsed.clientEmitters?.[0]?.name).toBe("message.send");
+    expect(parsed.clientListeners?.[0]?.name).toBe("message.received");
+
+    const invalid = (upsertWebSocketTool.schema as z.ZodTypeAny).safeParse({
+      label: "Chat Socket",
+      emitters: [{ action: "emit" }],
+      listeners: [{ listenerMode: "on" }],
+    });
+    expect(invalid.success).toBe(false);
+    if (!invalid.success) {
+      const messages = invalid.error.issues.map((i) => i.message);
+      expect(messages).toContain("Emitter requires name or eventName");
+      expect(messages).toContain("Listener requires name or eventName");
+    }
+  });
 });
