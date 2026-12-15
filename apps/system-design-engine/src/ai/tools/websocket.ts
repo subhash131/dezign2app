@@ -111,70 +111,62 @@ const deliveryOptionsInputSchema = z
   })
   .passthrough();
 
-const emitterInputSchema = z
-  .object({
-    id: z.string().optional(),
-    previousName: z.string().optional(),
-    name: z
-      .string()
-      .optional()
-      .describe("Event name representing WHAT happened (e.g. 'message.new', 'room.joined')."),
-    eventName: z.string().optional(),
-    eventNames: z.array(z.string()).optional(),
-    action: socketIoActionEnum
-      .optional()
-      .describe("Socket.IO action (e.g. 'emit', 'broadcast', 'join', 'leave')."),
-    scope: z
-      .enum(SOCKET_IO_SCOPES)
-      .optional()
-      .describe("Scope: 'io' (server/room-wide), 'socket' (current socket), or 'client' (clientEmitters only)."),
-    namespace: z.string().optional(),
-    rooms: z
-      .array(z.string())
-      .optional()
-      .describe("Target rooms for server emitters (who receives it or which room to join/leave). Omit on clientEmitters."),
-    defaultRooms: z.array(z.string()).optional(),
-    exceptRooms: z.array(z.string()).optional(),
-    description: z.string().optional(),
-    deliveryOptions: deliveryOptionsInputSchema.optional(),
-    socketIo: socketIoInputSchema.optional(),
-    targetMappings: z.array(z.record(z.unknown())).optional(),
-    payloadFields: z.array(payloadFieldSchema).optional(),
-    payloadSchema: schemaModelInput.optional(),
-    ackFields: z.array(payloadFieldSchema).optional(),
-    ackSchema: schemaModelInput.optional(),
-  })
-  .refine((v) => Boolean((v.name || v.eventName || "").trim()), {
-    message: "Emitter requires name or eventName",
-  });
+const emitterInputSchema = z.object({
+  id: z.string().optional(),
+  previousName: z.string().optional(),
+  name: z
+    .string({ required_error: "Emitter requires name or eventName" })
+    .min(1, "Emitter requires name or eventName")
+    .describe("REQUIRED event name representing WHAT happened (e.g. 'message.new', 'room.joined')."),
+  eventName: z.string().optional(),
+  eventNames: z.array(z.string()).optional(),
+  action: socketIoActionEnum
+    .optional()
+    .describe("Socket.IO action (e.g. 'emit', 'broadcast', 'join', 'leave')."),
+  scope: z
+    .enum(SOCKET_IO_SCOPES)
+    .optional()
+    .describe("Scope: 'io' (server/room-wide), 'socket' (current socket), or 'client' (clientEmitters only)."),
+  namespace: z.string().optional(),
+  rooms: z
+    .array(z.string())
+    .optional()
+    .describe("Target rooms for server emitters (who receives it or which room to join/leave). Omit on clientEmitters."),
+  defaultRooms: z.array(z.string()).optional(),
+  exceptRooms: z.array(z.string()).optional(),
+  description: z.string().optional(),
+  deliveryOptions: deliveryOptionsInputSchema.optional(),
+  socketIo: socketIoInputSchema.optional(),
+  targetMappings: z.array(z.record(z.unknown())).optional(),
+  payloadFields: z.array(payloadFieldSchema).optional(),
+  payloadSchema: schemaModelInput.optional(),
+  ackFields: z.array(payloadFieldSchema).optional(),
+  ackSchema: schemaModelInput.optional(),
+});
 
-const listenerInputSchema = z
-  .object({
-    id: z.string().optional(),
-    previousName: z.string().optional(),
-    name: z
-      .string()
-      .optional()
-      .describe("Event name to listen for (e.g. 'chat.send', 'typing.start', 'connection')."),
-    eventName: z.string().optional(),
-    description: z.string().optional(),
-    sourceEmitterId: z.string().optional(),
-    listenerMode: listenerModeEnum
-      .optional()
-      .describe("Listener registration mode: 'on' (persistent), 'once', 'off', 'onAny', 'prependAny', or lifecycle modes."),
-    namespace: z.string().optional(),
-    rooms: z.array(z.string()).optional().describe("Rooms associated with this listener's scope."),
-    defaultRoomsEnabled: z.boolean().optional(),
-    ackEnabled: z.boolean().optional(),
-    payloadFields: z.array(payloadFieldSchema).optional(),
-    payloadSchema: schemaModelInput.optional(),
-    ackFields: z.array(payloadFieldSchema).optional(),
-    ackSchema: schemaModelInput.optional(),
-    pipelineSteps: z.array(pipelineStepToolSchema).optional(),
-  })
-  .refine((v) => Boolean((v.name || v.eventName || "").trim()), {
-    message: "Listener requires name or eventName",
-  });
+const listenerInputSchema = z.object({
+  id: z.string().optional(),
+  previousName: z.string().optional(),
+  name: z
+    .string({ required_error: "Listener requires name or eventName" })
+    .min(1, "Listener requires name or eventName")
+    .describe("REQUIRED event name to listen for (e.g. 'chat.send', 'typing.start', 'connection')."),
+  eventName: z.string().optional(),
+  description: z.string().optional(),
+  sourceEmitterId: z.string().optional(),
+  listenerMode: listenerModeEnum
+    .optional()
+    .describe("Listener registration mode: 'on' (persistent), 'once', 'off', 'onAny', 'prependAny', or lifecycle modes."),
+  namespace: z.string().optional(),
+  rooms: z.array(z.string()).optional().describe("Rooms associated with this listener's scope."),
+  defaultRoomsEnabled: z.boolean().optional(),
+  ackEnabled: z.boolean().optional(),
+  payloadFields: z.array(payloadFieldSchema).optional(),
+  payloadSchema: schemaModelInput.optional(),
+  ackFields: z.array(payloadFieldSchema).optional(),
+  ackSchema: schemaModelInput.optional(),
+  pipelineSteps: z.array(pipelineStepToolSchema).optional(),
+});
 
 const serverConfigInputSchema = z
   .object({
@@ -430,11 +422,34 @@ function normalizeSocketIoAction(rawAction: unknown): {
   return { action: matched || "emit" };
 }
 
+function resolveWsItemEventName(item: Record<string, unknown>): string | undefined {
+  const candidates: unknown[] = [
+    item.name,
+    item.eventName,
+    item.event,
+    Array.isArray(item.eventNames) ? item.eventNames[0] : undefined,
+    item.label,
+    item.title,
+    item.channel,
+    item.topic,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  return undefined;
+}
+
 function normalizeEmitterListInput(rawList: unknown, isClient: boolean): unknown {
   if (!Array.isArray(rawList)) return rawList;
   return rawList.map((item) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return item;
     const next: Record<string, unknown> = { ...(item as Record<string, unknown>) };
+    const resolvedName = resolveWsItemEventName(next);
+    if (resolvedName) {
+      next.name = resolvedName;
+    }
     const { action, inferredScope, impliedBroadcast: actionBroadcast } = normalizeSocketIoAction(next.action);
     if (action) next.action = action;
     const topScope = normalizeSocketIoScopeValue(next.scope, isClient);
@@ -481,6 +496,10 @@ function normalizeListenerListInput(rawList: unknown): unknown {
   return rawList.map((item) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return item;
     const next: Record<string, unknown> = { ...(item as Record<string, unknown>) };
+    const resolvedName = resolveWsItemEventName(next);
+    if (resolvedName) {
+      next.name = resolvedName;
+    }
     if (next.listenerMode !== undefined) {
       next.listenerMode = normalizeListenerModeValue(next.listenerMode);
     }
