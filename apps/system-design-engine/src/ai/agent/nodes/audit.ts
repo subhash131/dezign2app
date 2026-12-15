@@ -530,6 +530,56 @@ export function auditCanvasInvariants(
                 `WebPage "${n.id}" section "${sec.name || sec.id}" state "${st.name || st.id}" is missing subscription edge from \`StateStoreNode\` "${linkedStore.id}" (\`store-field-out-...\` -> \`${expectedTargetHandle}\`).`,
               );
             }
+            const storeFields = Array.isArray(linkedStore.data?.fields)
+              ? linkedStore.data.fields
+              : [];
+            const targetFieldId = st.fieldId || st.storeFieldId;
+            const matchedStoreField = targetFieldId
+              ? storeFields.find((f) => f.id === targetFieldId)
+              : storeFields.find(
+                  (f) =>
+                    String(f.name || "").trim().toLowerCase() ===
+                    String(st.name || "").trim().toLowerCase(),
+                );
+            if (matchedStoreField) {
+              const stType = String(st.type || "").trim().toLowerCase();
+              const sfType = String(matchedStoreField.type || "").trim().toLowerCase();
+              if (stType && sfType && stType !== sfType) {
+                warnings.push(
+                  `WebPage "${n.id}" section "${sec.name || sec.id}" state "${st.name || st.id}" has type "${st.type}" which mismatches backing StateStore "${linkedStore.id}" field "${matchedStoreField.name}" ("${matchedStoreField.type}").`,
+                );
+              }
+            }
+          }
+        }
+        for (const comp of sec.componentBindings || []) {
+          const pm = comp.propMappings as Record<string, unknown> | undefined;
+          const expectedCustomType =
+            comp.componentType === "chat"
+              ? "ChatMessage"
+              : comp.componentType === "sidebar" || comp.componentType === "topbar"
+                ? "NavItem"
+                : undefined;
+          if (!expectedCustomType) continue;
+          const boundStateName =
+            comp.componentType === "chat"
+              ? (typeof pm?.chatMessagesBinding === "string" && pm.chatMessagesBinding.trim()) ||
+                comp.valueStateName
+              : (typeof pm?.sidebarNavBinding === "string" && pm.sidebarNavBinding.trim()) ||
+                comp.valueStateName;
+          if (!boundStateName) continue;
+          const boundState = (sec.stateObjects || []).find(
+            (st) =>
+              (comp.valueStateId && st.id === comp.valueStateId) ||
+              String(st.name || "").trim().toLowerCase() === boundStateName.trim().toLowerCase(),
+          );
+          if (boundState) {
+            const baseType = String(boundState.type || "").trim().replace(/\[\]$/, "").toLowerCase();
+            if (baseType !== expectedCustomType.toLowerCase()) {
+              warnings.push(
+                `WebPage "${n.id}" section "${sec.name || sec.id}" component "${comp.name || comp.componentType}" binds "${boundStateName}" with type "${boundState.type || "unknown"}", expected "${expectedCustomType}[]".`,
+              );
+            }
           }
         }
         for (const act of sec.actions || []) {

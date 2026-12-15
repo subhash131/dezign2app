@@ -466,7 +466,6 @@ export const upsertWebPageSectionBaseSchema = z.object({
         fieldId: z.string().optional().describe("Existing field ID inside the StateStoreNode"),
         storeFieldId: z.string().optional(),
         customTypeId: z.string().optional().describe("TypesNode item ID or type-entity-<entityId>"),
-        customTypeGroupId: z.string().optional(),
         renderConfig: z
           .object({
             enabled: z.boolean().optional(),

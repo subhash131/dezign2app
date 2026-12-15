@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { Position, Handle, useUpdateNodeInternals } from "@xyflow/react";
-import { ChevronDown, ChevronRight, Settings, Trash, Plus, Zap } from "lucide-react";
+import { AlertCircle, ChevronDown, ChevronRight, Settings, Trash, Plus, Zap } from "lucide-react";
 import { BackendNode, Endpoint, UIEventItem, PageSection } from "@/types/canvas";
+import type { SectionTypeMismatch } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   CANVAS_ROW_HANDLE_CLASS,
@@ -32,6 +33,7 @@ export interface SectionBlockProps {
   isEditingName?: boolean;
   onStartEditName?: () => void;
   onFinishEditName?: () => void;
+  typeMismatches?: SectionTypeMismatch[];
 }
 
 export const SectionBlock = ({
@@ -46,6 +48,7 @@ export const SectionBlock = ({
   isEditingName: isEditingNameProp,
   onStartEditName,
   onFinishEditName,
+  typeMismatches = [],
 }: SectionBlockProps) => {
   const resolveLinkedEndpoints = (actionId: string): StepLink[] => {
     if (getLinkedEndpoints) return getLinkedEndpoints(actionId);
@@ -257,11 +260,14 @@ export const SectionBlock = ({
 
   const renderMode = section.renderMode || "server";
   const loadStrategy = section.loadStrategy || "eager";
+  const hasTypeMismatch = typeMismatches.length > 0;
+  const mismatchTooltip = typeMismatches.map((m) => m.message).join("\n");
 
   return (
     <div
       className={cn(
         "flex flex-col border-b last:border-b-0 bg-card/60",
+        hasTypeMismatch && "bg-destructive/[0.04] ring-1 ring-inset ring-destructive/50",
         isLastSection && "rounded-b-[10px]",
       )}
     >
@@ -269,6 +275,7 @@ export const SectionBlock = ({
       <div
         className={cn(
           "px-2.5 py-1.5 bg-secondary/30 hover:bg-secondary/50 flex items-center justify-between gap-1.5 cursor-pointer nodrag select-none transition-colors group/sec relative",
+          hasTypeMismatch && "bg-destructive/10 hover:bg-destructive/15 border-b border-destructive/25",
           isLastSection && !isOpen && "rounded-b-[10px]",
         )}
         onClick={() => toggleSectionCollapsed(nodeId, section.id)}
@@ -445,6 +452,15 @@ export const SectionBlock = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+          {hasTypeMismatch && (
+            <span
+              className="flex items-center gap-0.5 text-[8px] font-mono font-semibold px-1 py-0.2 rounded border bg-destructive/15 text-destructive border-destructive/40"
+              title={mismatchTooltip}
+            >
+              <AlertCircle size={9} className="shrink-0 animate-pulse" />
+              {typeMismatches.length}
+            </span>
+          )}
           {/* Render Mode Badge: Server / Client */}
           <button
             type="button"
@@ -566,6 +582,16 @@ export const SectionBlock = ({
             isLastSection && "rounded-b-[10px]",
           )}
         >
+          {hasTypeMismatch && (
+            <div className="px-2.5 py-1.5 bg-destructive/10 border-b border-destructive/25 flex flex-col gap-0.5 text-[10px] text-destructive leading-tight nodrag">
+              {typeMismatches.map((m, idx) => (
+                <div key={`${m.kind}-${m.itemId || idx}`} className="flex items-start gap-1.5">
+                  <AlertCircle size={11} className="shrink-0 mt-0.5 text-destructive" />
+                  <span>{m.message}</span>
+                </div>
+              ))}
+            </div>
+          )}
           {/* Subsection 1: Rendered Store State (Zustand) */}
           <SectionStateObjectsList
             nodeId={nodeId}

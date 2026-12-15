@@ -49,7 +49,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { TwoStepTypeSelector } from "../../../../shared/TwoStepTypeSelector";
+import { TypeCombobox } from "../../../../config-sidebar/TypeCombobox";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1053,19 +1053,14 @@ export const StateStoreNode = ({
                           )}
                         </button>
                       </div>
-                      <TwoStepTypeSelector
+                      <TypeCombobox
                         value={cleanFieldBaseType}
-                        selectedTypeId={f.customTypeId}
-                        selectedGroupId={f.customTypeGroupId}
-                        onValueChange={(newType, typeItem, groupId) => {
+                        onValueChange={(newType) => {
                           const cleanNewType = newType.replace(/\[\]$/, "").trim();
-                          const matchedCustom =
-                            typeItem ||
-                            resolveCustomType({
-                              availableTypes: availableCustomTypes,
-                              typeName: cleanNewType,
-                              typeId: f.customTypeId,
-                            });
+                          const matchedCustom = resolveCustomType({
+                            availableTypes: availableCustomTypes,
+                            typeName: cleanNewType,
+                          });
                           const isCustom = Boolean(matchedCustom);
                           const isTargetArray = isFieldArray || cleanNewType === "array";
                           const targetType = isTargetArray
@@ -1088,7 +1083,7 @@ export const StateStoreNode = ({
                             actions: targetActions,
                             customReducerCode: generatedReducerCode,
                             customTypeId: matchedCustom?.id,
-                            customTypeGroupId: groupId,
+                            customTypeGroupId: undefined,
                           };
                           if (isCustom && !isTargetArray && (f.defaultValue === "" || f.defaultValue === undefined)) {
                             patch.defaultValue = null;
@@ -1098,7 +1093,9 @@ export const StateStoreNode = ({
                           handleUpdateField(f.id, patch);
                         }}
                         allNodes={allNodes}
-                        compact
+                        includeDatabaseTables
+                        wrapperClassName="w-full"
+                        className="w-full h-6 text-[10px] bg-background/60 border border-border/40"
                       />
                     </div>
 

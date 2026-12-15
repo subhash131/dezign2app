@@ -133,6 +133,63 @@ function deriveDefaultStoreName(
  * and field on the canvas, creating or updating `state_store` nodes as needed so
  * `WebPage` `stateObjects` remain true references/subscriptions rather than orphans.
  */
+const UNTYPED_ARRAY_OR_OBJECT_TYPES = new Set([
+  "",
+  "array",
+  "unknown",
+  "unknown[]",
+  "any",
+  "any[]",
+  "object",
+  "object[]",
+]);
+
+function inferComponentBoundStateTypes(
+  inputStates: UpsertWebPageSectionInput["stateObjects"],
+  inputComponents: UpsertWebPageSectionInput["componentBindings"],
+): UpsertWebPageSectionInput["stateObjects"] {
+  if (!inputStates || inputStates.length === 0 || !inputComponents || inputComponents.length === 0) {
+    return inputStates;
+  }
+
+  const promotedTypeByStateName = new Map<string, string>();
+  for (const comp of inputComponents) {
+    const compType = comp.component;
+    const pm = isPlainObject(comp.propMappings) ? comp.propMappings : undefined;
+    if (compType === "chat") {
+      const chatState =
+        (typeof pm?.chatMessagesBinding === "string" ? pm.chatMessagesBinding.trim() : "") ||
+        (comp.stateName ? comp.stateName.trim() : "");
+      if (chatState) {
+        promotedTypeByStateName.set(chatState.toLowerCase(), "ChatMessage[]");
+      }
+    } else if (compType === "sidebar" || compType === "topbar") {
+      const navState =
+        (typeof pm?.sidebarNavBinding === "string" ? pm.sidebarNavBinding.trim() : "") ||
+        (comp.stateName ? comp.stateName.trim() : "");
+      if (navState) {
+        promotedTypeByStateName.set(navState.toLowerCase(), "NavItem[]");
+      }
+    }
+  }
+
+  if (promotedTypeByStateName.size === 0) return inputStates;
+
+  return inputStates.map((st) => {
+    const promoted = promotedTypeByStateName.get(st.name.trim().toLowerCase());
+    if (!promoted) return st;
+    const currentType = (st.type || "").trim().toLowerCase();
+    if (UNTYPED_ARRAY_OR_OBJECT_TYPES.has(currentType)) {
+      return {
+        ...st,
+        type: promoted,
+        isArray: true,
+      };
+    }
+    return st;
+  });
+}
+
 async function ensureStateStoresForSectionStates(params: {
   convex: Parameters<typeof convexUpsertNode>[0];
   projectId: string;
@@ -224,7 +281,6 @@ async function ensureStateStoresForSectionStates(params: {
       ...(st.defaultValue !== undefined ? { defaultValue: st.defaultValue } : {}),
       ...(st.description ? { description: st.description } : {}),
       ...(st.customTypeId ? { customTypeId: st.customTypeId } : {}),
-      ...(st.customTypeGroupId ? { customTypeGroupId: st.customTypeGroupId } : {}),
     });
   }
 
@@ -240,12 +296,47 @@ async function ensureStateStoresForSectionStates(params: {
     const missingFields = plan.pendingFields.filter(
       (pf) => !existingFieldNameKeys.has(pf.name.trim().toLowerCase()),
     );
+    const pendingByNameKey = new Map(
+      plan.pendingFields.map((pf) => [pf.name.trim().toLowerCase(), pf]),
+    );
+    const hasUpgradableUntypedField = existingFields.some((ef) => {
+      const key = String(ef.name || "").trim().toLowerCase();
+      const pf = pendingByNameKey.get(key);
+      if (!pf) return false;
+      const efType = String(ef.type || "").trim().toLowerCase();
+      const pfType = String(pf.type || "").trim().toLowerCase();
+      return (
+        UNTYPED_ARRAY_OR_OBJECT_TYPES.has(efType) &&
+        !UNTYPED_ARRAY_OR_OBJECT_TYPES.has(pfType)
+      );
+    });
 
-    if (plan.existing && missingFields.length === 0) {
+    if (plan.existing && missingFields.length === 0 && !hasUpgradableUntypedField) {
       continue;
     }
 
-    const mergedFields = mergeNamedItemsByIdOrName(existingFields, missingFields).map((f) => {
+    const upgradedExistingFields = existingFields.map((ef) => {
+      const key = String(ef.name || "").trim().toLowerCase();
+      const pf = pendingByNameKey.get(key);
+      if (!pf) return ef;
+      const efType = String(ef.type || "").trim().toLowerCase();
+      const pfType = String(pf.type || "").trim().toLowerCase();
+      if (
+        UNTYPED_ARRAY_OR_OBJECT_TYPES.has(efType) &&
+        !UNTYPED_ARRAY_OR_OBJECT_TYPES.has(pfType)
+      ) {
+        return {
+          ...ef,
+          type: pf.type,
+          ...(pf.isArray !== undefined ? { isArray: pf.isArray } : {}),
+          ...(pf.customTypeId ? { customTypeId: pf.customTypeId } : {}),
+          ...(pf.customTypeGroupId ? { customTypeGroupId: pf.customTypeGroupId } : {}),
+        };
+      }
+      return ef;
+    });
+
+    const mergedFields = mergeNamedItemsByIdOrName(upgradedExistingFields, missingFields).map((f) => {
       const resolvedType = resolveCustomTypeRef(
         f.type,
         nodes,
@@ -377,7 +468,7 @@ function buildSectionStates(
       resolvedType,
       nodes,
       st.customTypeId || matchedStoreField?.customTypeId,
-      st.customTypeGroupId || matchedStoreField?.customTypeGroupId,
+      matchedStoreField?.customTypeGroupId,
     );
 
     return {
@@ -765,16 +856,44 @@ export const upsertWebPageSectionTool = tool(
     const prevComponents =
       existingIdx >= 0 ? readPlainObjectArray(prevSections[existingIdx]?.componentBindings) : [];
 
+    const promotedInputStates = inferComponentBoundStateTypes(
+      input.stateObjects,
+      input.componentBindings,
+    );
+
+    const typesNeeded = [];
+    const usesNavItem =
+      (input.componentBindings || []).some(
+        (c) => c.component === "sidebar" || c.component === "topbar",
+      ) ||
+      (promotedInputStates || []).some((st) => /\bNavItem\b/i.test(st.type || ""));
+    const usesChatMessage =
+      (input.componentBindings || []).some((c) => c.component === "chat") ||
+      (promotedInputStates || []).some((st) => /\bChatMessage\b/i.test(st.type || ""));
+    if (usesNavItem) {
+      typesNeeded.push(createNavItemCustomType());
+    }
+    if (usesChatMessage) {
+      typesNeeded.push(createChatMessageCustomType());
+    }
+    if (typesNeeded.length > 0) {
+      await ensureCustomTypesOnGlobalNode({ convex, projectId, items: typesNeeded });
+      const refreshedSnapshot = await fetchCanvasElements(convex, projectId);
+      const refreshedNodes = snapshotToCanvasRecords(refreshedSnapshot).nodes;
+      nodes.length = 0;
+      nodes.push(...refreshedNodes);
+    }
+
     const stateStores = nodes.filter((n) => n.type === "state_store");
     const provisionedStores = await ensureStateStoresForSectionStates({
       convex,
       projectId,
       page,
-      inputStates: input.stateObjects,
+      inputStates: promotedInputStates,
       nodes,
       stateStores,
     });
-    const builtStates = buildSectionStates(input.stateObjects, nodes, stateStores);
+    const builtStates = buildSectionStates(promotedInputStates, nodes, stateStores);
     const builtActions = buildSectionActions({
       inputActions: input.actions,
       prevActions,
@@ -789,21 +908,6 @@ export const upsertWebPageSectionTool = tool(
       builtStates,
       builtActions,
     );
-
-    const typesNeeded = [];
-    if (
-      builtComponents.some(
-        (c) => c.componentType === "sidebar" || c.componentType === "topbar",
-      )
-    ) {
-      typesNeeded.push(createNavItemCustomType());
-    }
-    if (builtComponents.some((c) => c.componentType === "chat")) {
-      typesNeeded.push(createChatMessageCustomType());
-    }
-    if (typesNeeded.length > 0) {
-      await ensureCustomTypesOnGlobalNode({ convex, projectId, items: typesNeeded });
-    }
 
     const replacedActionIds = new Set(builtActions.map((a) => a.id));
     const mergedActions = [

@@ -49,7 +49,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { TwoStepTypeSelector } from "../../shared/TwoStepTypeSelector";
 import { TypeCombobox } from "../TypeCombobox";
 import { LocalInput, LocalTextarea } from "../../backend-nodes/graph-nodes/shared";
 import { cn } from "@workspace/ui/lib/utils";
@@ -302,17 +301,14 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
   );
 
   const handleTypeChange = useCallback(
-    (selectedBase: string, selectedTypeItem?: CustomTypeItem, groupId?: string) => {
+    (selectedBase: string) => {
       const cleanBase = selectedBase.replace(/\[\]$/, "").trim();
       const targetIsArray = isArray || cleanBase === "array";
       const newType = targetIsArray ? (cleanBase === "array" ? "array" : `${cleanBase}[]`) : cleanBase;
-      const customMatch =
-        selectedTypeItem ||
-        resolveCustomType({
-          availableTypes: availableCustomTypes,
-          typeName: cleanBase,
-          typeId: field.customTypeId,
-        });
+      const customMatch = resolveCustomType({
+        availableTypes: availableCustomTypes,
+        typeName: cleanBase,
+      });
       const newActions = getSupportedActionsForType(newType, targetIsArray, field.name, customMatch);
       const newSuggestedCode = getSuggestedReducerCodeForChannelType(
         newType,
@@ -326,7 +322,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
         actions: newActions,
         customReducerCode: newSuggestedCode,
         customTypeId: customMatch?.id,
-        customTypeGroupId: groupId,
+        customTypeGroupId: undefined,
       };
 
       if (customMatch && !targetIsArray && (field.defaultValue === "" || field.defaultValue === undefined)) {
@@ -573,13 +569,13 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
             <Label className="text-[10px] text-muted-foreground font-mono shrink-0 pt-1.5">
               Type
             </Label>
-            <TwoStepTypeSelector
+            <TypeCombobox
               value={baseType}
-              selectedTypeId={field.customTypeId}
-              selectedGroupId={field.customTypeGroupId}
               onValueChange={handleTypeChange}
               allNodes={allNodes}
-              className="flex-1"
+              includeDatabaseTables
+              wrapperClassName="flex-1"
+              className="w-full h-7 text-[11px] bg-background/60 border border-border/50"
             />
             <Button
               type="button"

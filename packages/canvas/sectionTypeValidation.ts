@@ -1,0 +1,305 @@
+import type {
+  BackendNode,
+  Endpoint,
+  GlobalStoreField,
+  PageSection,
+  PageStateObject,
+  SectionComponentBinding,
+  UIEventItem,
+} from "./types";
+
+export interface SectionTypeMismatch {
+  sectionId: string;
+  sectionName: string;
+  kind: "state" | "component" | "action";
+  itemId?: string;
+  itemName?: string;
+  expected?: string;
+  actual?: string;
+  message: string;
+}
+
+const PRIMITIVE_OR_BUILTIN_TYPES = new Set([
+  "string",
+  "number",
+  "boolean",
+  "unknown",
+  "any",
+  "void",
+  "null",
+  "undefined",
+  "never",
+  "date",
+  "object",
+  "array",
+  "json",
+]);
+
+const UNTYPED_GENERIC_TYPES = new Set([
+  "array",
+  "unknown",
+  "unknown[]",
+  "any",
+  "any[]",
+  "object",
+  "object[]",
+]);
+
+function normalizeTypeString(rawType: string | undefined, isArray?: boolean): string {
+  const trimmed = (rawType || "").trim();
+  if (!trimmed) return "";
+  if (isArray && !trimmed.endsWith("[]") && trimmed.toLowerCase() !== "array") {
+    return `${trimmed}[]`;
+  }
+  return trimmed;
+}
+
+function normalizeTypeKey(rawType: string | undefined): string {
+  return (rawType || "").trim().replace(/\[\]$/, "").trim().toLowerCase();
+}
+
+function collectKnownTypes(allNodes: readonly BackendNode[]): {
+  knownTypeIds: Set<string>;
+  knownTypeNames: Set<string>;
+} {
+  const knownTypeIds = new Set<string>();
+  const knownTypeNames = new Set<string>();
+
+  for (const n of allNodes) {
+    if (n.type === "types" && Array.isArray(n.data?.types)) {
+      for (const item of n.data.types as Array<{ id?: string; name?: string }>) {
+        if (item?.id) knownTypeIds.add(item.id);
+        if (item?.name) knownTypeNames.add(item.name.trim().toLowerCase());
+      }
+    } else if (n.type === "entity" || n.type === "redis_schema" || n.type === "redis-cache") {
+      knownTypeIds.add(`type-entity-${n.id}`);
+      const lbl = String(n.data?.label || "").trim().toLowerCase();
+      const tbl = String(n.data?.tableName || "").trim().toLowerCase();
+      if (lbl) knownTypeNames.add(lbl);
+      if (tbl) {
+        knownTypeNames.add(tbl);
+        if (tbl.endsWith("s") && tbl.length > 3) knownTypeNames.add(tbl.slice(0, -1));
+      }
+    }
+  }
+
+  return { knownTypeIds, knownTypeNames };
+}
+
+function findBackingStoreField(
+  st: PageStateObject,
+  allNodes: readonly BackendNode[],
+): { storeName: string; field: GlobalStoreField } | undefined {
+  const storeId = st.storeId || st.storeNodeId;
+  const storeNameKey = (st.storeName || "").trim().toLowerCase();
+  const storeNode = storeId
+    ? allNodes.find((n) => n.id === storeId && n.type === "state_store")
+    : storeNameKey
+      ? allNodes.find(
+          (n) =>
+            n.type === "state_store" &&
+            String(n.data?.storeName || n.data?.label || "")
+              .trim()
+              .toLowerCase() === storeNameKey,
+        )
+      : undefined;
+
+  if (!storeNode || !Array.isArray(storeNode.data?.fields)) return undefined;
+  const fields = storeNode.data.fields as GlobalStoreField[];
+  const targetFieldId = st.fieldId || st.storeFieldId;
+  const stateNameKey = (st.name || "").trim().toLowerCase();
+  const field = targetFieldId
+    ? fields.find((f) => f.id === targetFieldId)
+    : fields.find((f) => String(f.name || "").trim().toLowerCase() === stateNameKey);
+  if (!field) return undefined;
+
+  return {
+    storeName: String(storeNode.data?.storeName || storeNode.data?.label || storeNode.id),
+    field,
+  };
+}
+
+function findLinkedEndpoint(
+  step: Record<string, unknown>,
+  allNodes: readonly BackendNode[],
+): Endpoint | undefined {
+  const endpointId = typeof step.endpointId === "string" ? step.endpointId : undefined;
+  const serviceNodeId = typeof step.serviceNodeId === "string" ? step.serviceNodeId : undefined;
+  const route = typeof step.route === "string" ? step.route.trim() : undefined;
+  const method = typeof step.method === "string" ? step.method.trim().toUpperCase() : undefined;
+
+  const serviceNodes = serviceNodeId
+    ? allNodes.filter((n) => n.id === serviceNodeId)
+    : allNodes.filter((n) => n.type === "service" || n.type === "serverless" || n.type === "api_gateway");
+
+  for (const svc of serviceNodes) {
+    const eps = Array.isArray(svc.data?.endpoints) ? (svc.data.endpoints as Endpoint[]) : [];
+    for (const ep of eps) {
+      if (endpointId && ep.id === endpointId) return ep;
+      if (route && ep.name?.trim() === route && (!method || (ep.type || "GET").toUpperCase() === method)) {
+        return ep;
+      }
+    }
+  }
+  return undefined;
+}
+
+export function getWebPageSectionTypeMismatches(
+  section: PageSection,
+  allNodes: readonly BackendNode[],
+): SectionTypeMismatch[] {
+  const mismatches: SectionTypeMismatch[] = [];
+  const sectionName = section.name || section.id;
+  const { knownTypeIds, knownTypeNames } = collectKnownTypes(allNodes);
+  const hasTypeRegistry = knownTypeIds.size > 0 || knownTypeNames.size > 0;
+  const states = section.stateObjects || [];
+
+  // 1. Check stateObjects against TypesNode / entities and backing StateStore fields
+  for (const st of states) {
+    const rawType = normalizeTypeString(st.type, st.isArray);
+    const baseKey = normalizeTypeKey(st.type);
+
+    if (
+      hasTypeRegistry &&
+      baseKey &&
+      !PRIMITIVE_OR_BUILTIN_TYPES.has(baseKey) &&
+      !/^record<|[\s|&{}<>()=>]/.test(baseKey) &&
+      !(st.customTypeId && knownTypeIds.has(st.customTypeId)) &&
+      !knownTypeNames.has(baseKey)
+    ) {
+      mismatches.push({
+        sectionId: section.id,
+        sectionName,
+        kind: "state",
+        itemId: st.id,
+        itemName: st.name,
+        expected: "Defined custom type in TypesNode or Entity",
+        actual: rawType,
+        message: `State "${st.name}" uses undefined type "${rawType}".`,
+      });
+    }
+
+    const backing = findBackingStoreField(st, allNodes);
+    if (backing) {
+      const storeFieldType = normalizeTypeString(backing.field.type, backing.field.isArray);
+      if (
+        rawType &&
+        storeFieldType &&
+        rawType.toLowerCase() !== storeFieldType.toLowerCase()
+      ) {
+        mismatches.push({
+          sectionId: section.id,
+          sectionName,
+          kind: "state",
+          itemId: st.id,
+          itemName: st.name,
+          expected: storeFieldType,
+          actual: rawType,
+          message: `State "${st.name}" (${rawType}) mismatches store "${backing.storeName}.${backing.field.name}" (${storeFieldType}).`,
+        });
+      }
+    }
+  }
+
+  // 2. Check componentBindings against their bound stateObjects / store fields
+  const checkComponentBinding = (comp: SectionComponentBinding) => {
+    const pm = comp.propMappings as Record<string, unknown> | undefined;
+    const expectedType =
+      comp.componentType === "chat"
+        ? "ChatMessage[]"
+        : comp.componentType === "sidebar" || comp.componentType === "topbar"
+          ? "NavItem[]"
+          : undefined;
+    if (!expectedType) return;
+
+    const boundStateName =
+      comp.componentType === "chat"
+        ? (typeof pm?.chatMessagesBinding === "string" && pm.chatMessagesBinding.trim()) ||
+          comp.valueStateName
+        : (typeof pm?.sidebarNavBinding === "string" && pm.sidebarNavBinding.trim()) ||
+          comp.valueStateName;
+    if (!boundStateName) return;
+
+    const boundState = states.find(
+      (st) =>
+        (comp.valueStateId && st.id === comp.valueStateId) ||
+        st.name.trim().toLowerCase() === boundStateName.trim().toLowerCase(),
+    );
+    if (!boundState) return;
+
+    const actualType = normalizeTypeString(boundState.type, boundState.isArray);
+    const expectedBase = normalizeTypeKey(expectedType);
+    const actualBase = normalizeTypeKey(boundState.type);
+    if (UNTYPED_GENERIC_TYPES.has(actualType.toLowerCase()) || actualBase !== expectedBase) {
+      mismatches.push({
+        sectionId: section.id,
+        sectionName,
+        kind: "component",
+        itemId: comp.id,
+        itemName: comp.name || comp.componentType,
+        expected: expectedType,
+        actual: actualType || "unknown",
+        message: `${comp.componentType} "${comp.name || comp.componentType}" expects ${expectedType}, but "${boundState.name}" is ${actualType || "untyped"}.`,
+      });
+    }
+  };
+
+  for (const comp of section.componentBindings || []) {
+    checkComponentBinding(comp);
+  }
+
+  // 3. Check actionSteps for missing required endpoint params (undefined -> string mismatch)
+  const checkActionSteps = (act: UIEventItem, steps: unknown[]) => {
+    for (const rawStep of steps) {
+      if (!rawStep || typeof rawStep !== "object") continue;
+      const step = rawStep as Record<string, unknown>;
+      if (step.type === "api_call") {
+        const ep = findLinkedEndpoint(step, allNodes);
+        if (ep) {
+          const pathParams = ep.pathParams || [];
+          const bindings = (step.paramBindings || step.pathParamBindings || {}) as Record<string, unknown>;
+          for (const p of pathParams) {
+            if (!p?.name) continue;
+            const boundVal = bindings[p.name];
+            if (boundVal === undefined || boundVal === null || String(boundVal).trim() === "") {
+              mismatches.push({
+                sectionId: section.id,
+                sectionName,
+                kind: "action",
+                itemId: act.id,
+                itemName: act.name,
+                expected: p.type || "string",
+                actual: "undefined",
+                message: `Action "${act.name}" is missing required path param "${p.name}" (${p.type || "string"}) for ${ep.name}.`,
+              });
+            }
+          }
+        }
+      }
+      for (const nestedKey of ["thenSteps", "elseSteps", "onSuccessSteps", "onErrorSteps"]) {
+        if (Array.isArray(step[nestedKey])) {
+          checkActionSteps(act, step[nestedKey] as unknown[]);
+        }
+      }
+    }
+  };
+
+  for (const act of section.actions || []) {
+    if (Array.isArray(act.actionSteps)) {
+      checkActionSteps(act, act.actionSteps);
+    }
+  }
+
+  return mismatches;
+}
+
+export function getWebPageTypeMismatches(
+  sections: readonly PageSection[],
+  allNodes: readonly BackendNode[],
+): SectionTypeMismatch[] {
+  const all: SectionTypeMismatch[] = [];
+  for (const sec of sections) {
+    all.push(...getWebPageSectionTypeMismatches(sec, allNodes));
+  }
+  return all;
+}
