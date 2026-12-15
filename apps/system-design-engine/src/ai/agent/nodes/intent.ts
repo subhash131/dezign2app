@@ -22,7 +22,12 @@ const intentClassificationSchema = z.object({
 type IntentRoute = z.infer<typeof intentClassificationSchema>["route"];
 
 const DOMAIN_DIRECTORY = [
-  '- "webPage": Next.js WebApp (`webApp`), WebPages (`webPage`), zones (`public`/`private`), zone layouts, page sections, UI buttons/actions, `page_ref`.',
+  '- "webApp": Next.js `WebAppNode` (`webApp`, port 3000), security zones (`public`/`private`/`protected`), zone management.',
+  '- "webPage": `WebPageNode` (`webPage`), routes, zone layouts, page sections, UI actions/buttons/components, `page_ref`.',
+  '- "stateStore": `StateStoreNode` (`state_store`, Zustand fields, defaultValues, reducers/actions).',
+  '- "browserStorage": `BrowserStorageNode` (`browser_storage`, `localStorage`/`sessionStorage` keys).',
+  '- "types": `TypesNode` (`types`, shared TypeScript interfaces, DTOs, enums).',
+  '- "customHook": `CustomHookNode` (`hook`, `hook_ref`, custom React hooks).',
   '- "service": Backend API services (`service`), REST endpoints, endpoint `pipelineSteps[]`, workers, serverless.',
   '- "database": SchemaView `database`, `entity` (tables/columns/FKs/indexes), `db_ref` (service DB bindings).',
   '- "cache": Redis instance (`redis_instance`), `redis_schema`, `redis_cache_ref`, `vector_db_ref`.',
@@ -31,8 +36,10 @@ const DOMAIN_DIRECTORY = [
   '- "websocket": WebSocket (`websocket`), client/server emitters & listeners, service WS listeners.',
   '- "transformer": Data transformer (`transformer`), npm packages, function body, tests.',
   '- "langgraph": LangGraph AI agent (`langgraph`), studio graph steps/edges/tools, `langgraph_invoke` steps.',
-  '- "authGateway": Auth (`auth`), identity providers, API gateway, load balancer, payments, email, webhooks, external APIs.',
-  '- "clientState": Shared TypeScript `types`, `state_store`, `browser_storage`, custom hooks.',
+  '- "auth": `AuthNode` (`auth`), BetterAuth, OAuth, RBAC, `identity_provider`.',
+  '- "payments": `PaymentsNode` (`payments`), Creem plans, billing.',
+  '- "email": `EmailNode` (`email`), Resend outbound/inbound email.',
+  '- "gatewayExternal": `api_gateway`, `load_balancer`, `webhook`, `external` APIs.',
   '- "edgeWiring": Connecting, wiring, or disconnecting existing nodes/handles/edges.',
 ].join("\n");
 

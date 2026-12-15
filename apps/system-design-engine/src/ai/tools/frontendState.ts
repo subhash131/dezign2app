@@ -94,7 +94,9 @@ export const upsertStateStoreTool = tool(
         f.type,
         nodes,
         f.customTypeId,
-        f.customTypeGroupId,
+        "customTypeGroupId" in f && typeof f.customTypeGroupId === "string"
+          ? f.customTypeGroupId
+          : undefined,
       );
       return {
         ...f,
@@ -204,7 +206,6 @@ export const upsertStateStoreTool = tool(
           defaultValue: z.any().optional(),
           description: z.string().optional(),
           customTypeId: z.string().optional().describe("Optional TypesNode item id or type-entity-<entityId>"),
-          customTypeGroupId: z.string().optional(),
         }),
       ),
       actions: z

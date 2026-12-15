@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useEffect } from "react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Badge } from "@workspace/ui/components/badge";
 import {
@@ -55,6 +55,7 @@ const StateStoreConfigContent: React.FC<
   const allEdges = useBackendCanvasStore((s) => s.edges);
   const deleteEdge = useBackendCanvasStore((s) => s.deleteEdge);
   const activeConfigItem = useBackendCanvasStore((s) => s.activeConfigItem);
+  const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
 
   const [activeTab, setActiveTab] = useState<"schema" | "playground">(() => {
     if (activeConfigItem?.initialTab === "playground" || activeConfigItem?.initialTab === "test") {
@@ -66,7 +67,21 @@ const StateStoreConfigContent: React.FC<
     activeConfigItem?.sectionId || null,
   );
 
+  useEffect(() => {
+    if (activeConfigItem?.type !== "state_store") return;
+    if (activeConfigItem.initialTab === "playground" || activeConfigItem.initialTab === "test") {
+      setActiveTab("playground");
+      setSelectedFieldForTest(activeConfigItem.sectionId || null);
+    } else if (activeConfigItem.sectionId || activeConfigItem.initialTab === "schema") {
+      setActiveTab("schema");
+    }
+  }, [activeConfigItem]);
+
   const fields: GlobalStoreField[] = useMemo(() => node.data.fields || [], [node.data.fields]);
+  const focusedField = useMemo(
+    () => (activeConfigItem?.sectionId ? fields.find((f) => f.id === activeConfigItem.sectionId) : undefined),
+    [fields, activeConfigItem?.sectionId],
+  );
   const actions: GlobalStoreAction[] = useMemo(() => node.data.actions || [], [node.data.actions]);
   const savedTestCases: StateStoreTestCase[] = useMemo(() => node.data.testCases || [], [node.data.testCases]);
   const disabledDefaultManipulators: string[] = useMemo(
@@ -1112,23 +1127,33 @@ const StateStoreConfigContent: React.FC<
 
         {/* TAB 1: Variables & Reducers (1 Reducer Architecture) */}
         <TabsContent value="schema" className="mt-4 space-y-4">
-          <StoreIdentitySection
-            storeName={storeName}
-            description={data.description || ""}
-            connectedPages={connectedPages}
-            isDuplicateStoreName={isDuplicateStoreName}
-            duplicateStoreMessage={
-              isDuplicateStoreName
-                ? `Another App Store is already named "${storeName}" (${duplicateStoreNodes[0]?.data?.label || duplicateStoreNodes[0]?.id}). Store names must be unique.`
-                : undefined
-            }
-            onUpdateStoreName={handleUpdateStoreName}
-            onUpdateDescription={handleUpdateDescription}
-          />
+          {!focusedField && (
+            <StoreIdentitySection
+              storeName={storeName}
+              description={data.description || ""}
+              connectedPages={connectedPages}
+              isDuplicateStoreName={isDuplicateStoreName}
+              duplicateStoreMessage={
+                isDuplicateStoreName
+                  ? `Another App Store is already named "${storeName}" (${duplicateStoreNodes[0]?.data?.label || duplicateStoreNodes[0]?.id}). Store names must be unique.`
+                  : undefined
+              }
+              onUpdateStoreName={handleUpdateStoreName}
+              onUpdateDescription={handleUpdateDescription}
+            />
+          )}
 
           <StoreFieldsSection
             fields={fields}
             actions={actions}
+            selectedFieldId={activeConfigItem?.sectionId}
+            onClearSelectedField={() =>
+              setActiveConfigItem({
+                id: targetNodeId,
+                nodeId: targetNodeId,
+                type: "state_store",
+              })
+            }
             onAddField={handleAddField}
             onUpdateField={handleUpdateField}
             onRemoveField={handleRemoveField}

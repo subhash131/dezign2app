@@ -1,12 +1,13 @@
 import React from "react";
 import {
+  AlertCircle,
   ChevronDown,
   ChevronRight,
   GripVertical,
   Trash2,
 } from "lucide-react";
 import type { DraggableProvidedDragHandleProps } from "@hello-pangea/dnd";
-import type { BackendNode, Endpoint } from "@workspace/canvas";
+import type { BackendNode, Endpoint, SectionTypeMismatch } from "@workspace/canvas";
 import type { FrontendActionStepDraft } from "./types";
 import { FRONTEND_STEP_TYPE_META } from "./actionStepConstants";
 import { formatFieldSourceSummary } from "./fieldSourceUtils";
@@ -18,6 +19,7 @@ export interface FrontendStepRowHeaderProps {
   allNodes: BackendNode[];
   endpoints: (Endpoint & { nodeId: string })[];
   dragHandleProps?: DraggableProvidedDragHandleProps | null;
+  stepErrors?: SectionTypeMismatch[];
   onToggleExpand: () => void;
   onDelete: () => void;
 }
@@ -137,13 +139,14 @@ export function formatStepCodePreview(
       return `const ${varName} = ${fnName}(...)`;
     }
 
-    case "custom_code": {
-      const firstLine = step.code?.trim().split("\n")[0] || "// custom code";
-      return firstLine.slice(0, 40);
-    }
-
     case "condition": {
-      return `if (${step.conditionExpr || "condition"})`;
+      const thenCount = step.thenSteps?.length ?? 0;
+      const elseCount = step.elseSteps?.length ?? 0;
+      const branchSummary =
+        thenCount > 0 || elseCount > 0
+          ? ` (${thenCount} then, ${elseCount} else)`
+          : "";
+      return `if (${step.conditionExpr || "condition"})${branchSummary}`;
     }
 
     case "notification": {
@@ -226,6 +229,53 @@ export function formatStepCodePreview(
       const fnName = step.functionRef?.name || "emitMessage";
       return `const ${varName} = await ${fnName}(...)`;
     }
+
+    case "variable": {
+      const op = step.variableOperation || "declare";
+      const varName = step.outputVariable || "myVar";
+      const val = formatFieldSourceSummary(step.variableSource, '""');
+      if (op === "declare") {
+        const kind = step.declarationKind || "const";
+        const typeSuffix = step.variableDataType ? `: ${step.variableDataType}` : "";
+        return `${kind} ${varName}${typeSuffix} = ${val}`;
+      }
+      if (step.variableMutationKind === "array_push" || step.variableOperator === "push") {
+        return `${varName}.push(${val})`;
+      }
+      const target = step.variablePropertyPath ? `${varName}.${step.variablePropertyPath}` : varName;
+      return `${target} ${step.variableOperator || "="} ${val}`;
+    }
+
+    case "loop": {
+      const kind = step.loopKind || "for_each";
+      const iter = step.iteratorVariable || (kind === "for" ? "i" : "item");
+      const count = step.loopSteps?.length ?? 0;
+      if (kind === "while") return `while (${step.loopConditionExpr || "cond"}) (${count} steps)`;
+      if (kind === "for") return `for (${iter} = ${step.loopForStart ?? 0}..${step.loopForEnd ?? 10}) (${count} steps)`;
+      return `for (const ${iter} of ${formatFieldSourceSummary(step.loopSource, "items")}) (${count} steps)`;
+    }
+
+    case "try_catch": {
+      const tryCount = step.trySteps?.length ?? 0;
+      const catchCount = step.catchSteps?.length ?? 0;
+      return `try (${tryCount}) catch (${catchCount})`;
+    }
+
+    case "parallel": {
+      const mode = step.failureMode === "allSettled" ? "Promise.allSettled" : "Promise.all";
+      const count = step.parallelBranches?.length ?? 0;
+      return `${mode}([${count} branches])`;
+    }
+
+    case "early_return": {
+      if (step.returnValueSource) {
+        return `return ${formatFieldSourceSummary(step.returnValueSource)}`;
+      }
+      return "return;";
+    }
+
+    default:
+      return step.name || step.type;
   }
 }
 
@@ -236,15 +286,21 @@ export const FrontendStepRowHeader: React.FC<FrontendStepRowHeaderProps> = ({
   allNodes,
   endpoints,
   dragHandleProps,
+  stepErrors = [],
   onToggleExpand,
   onDelete,
 }) => {
   const meta = FRONTEND_STEP_TYPE_META[step.type];
   const codePreview = formatStepCodePreview(step, allNodes, endpoints);
+  const hasErrors = stepErrors.length > 0;
 
   return (
     <div
-      className="flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer select-none bg-muted/20 hover:bg-muted/40 transition-colors"
+      className={`flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer select-none transition-colors ${
+        hasErrors
+          ? "bg-destructive/10 hover:bg-destructive/15"
+          : "bg-muted/20 hover:bg-muted/40"
+      }`}
       onClick={onToggleExpand}
     >
       {/* Drag Grip */}
@@ -274,6 +330,16 @@ export const FrontendStepRowHeader: React.FC<FrontendStepRowHeaderProps> = ({
       <span className="text-xs font-mono font-medium text-foreground/90 flex-1 truncate min-w-0">
         {codePreview}
       </span>
+
+      {hasErrors && (
+        <span
+          className="flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded border bg-destructive/15 text-destructive border-destructive/30 shrink-0"
+          title={stepErrors.map((e) => e.message).join("\n")}
+        >
+          <AlertCircle size={11} className="shrink-0" />
+          {stepErrors.length}
+        </span>
+      )}
 
       {/* Delete Button */}
       <button

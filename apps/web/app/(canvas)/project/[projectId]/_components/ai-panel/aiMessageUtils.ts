@@ -1,6 +1,9 @@
+import type { DirectEditPlanStep } from "@workspace/types";
+
 export type MessageSegment =
   | { kind: "text"; content: string }
-  | { kind: "tools"; items: ToolActivityItem[] };
+  | { kind: "tools"; items: ToolActivityItem[] }
+  | { kind: "plan"; steps: DirectEditPlanStep[] };
 
 export type ToolCategory =
   | "gateway"
@@ -32,6 +35,30 @@ export interface ToolActivityItem {
 
 const TOOL_LINE_REGEX = /^\*(🔧 Tool used|⏳ Tool running|❌ Tool failed): `([^`]+)`\*(.*)$/;
 const TOOL_DETAIL_REGEX = /<!--\s*TOOL_DETAIL:([\s\S]*?)\s*-->/;
+const PLAN_STEPS_REGEX = /^<!--\s*PLAN_STEPS:([\s\S]*?)\s*-->$/;
+
+export function encodePlanStepsComment(steps: readonly DirectEditPlanStep[]): string {
+  if (!Array.isArray(steps) || steps.length === 0) return "";
+  try {
+    const json = JSON.stringify({ steps }).replace(/-->/g, "--\\u003E");
+    return `<!-- PLAN_STEPS:${json} -->`;
+  } catch {
+    return "";
+  }
+}
+
+export function upsertPlanStepsInContent(
+  content: string,
+  steps: readonly DirectEditPlanStep[],
+): string {
+  const marker = encodePlanStepsComment(steps);
+  if (!marker) return content;
+  const lineRegex = /^<!--\s*PLAN_STEPS:[\s\S]*?\s*-->$/m;
+  if (lineRegex.test(content)) {
+    return content.replace(lineRegex, marker);
+  }
+  return content ? `${marker}\n${content}` : `${marker}\n`;
+}
 
 export function encodeToolDetailComment(detail: ToolActivityDetail | undefined): string {
   if (!detail) return "";
@@ -191,7 +218,26 @@ export function parseAssistantMessageSegments(content: string): MessageSegment[]
   };
 
   for (const line of lines) {
-    const match = line.trim().match(TOOL_LINE_REGEX);
+    const trimmedLine = line.trim();
+    const planMatch = trimmedLine.match(PLAN_STEPS_REGEX);
+    if (planMatch?.[1]) {
+      flushTools();
+      flushText();
+      try {
+        const parsed = JSON.parse(planMatch[1]) as { steps?: unknown };
+        if (Array.isArray(parsed.steps) && parsed.steps.length > 0) {
+          segments.push({
+            kind: "plan",
+            steps: parsed.steps as DirectEditPlanStep[],
+          });
+        }
+      } catch {
+        // Ignore malformed plan marker
+      }
+      continue;
+    }
+
+    const match = trimmedLine.match(TOOL_LINE_REGEX);
     if (match) {
       flushText();
       const markerKind = match[1] ?? "🔧 Tool used";

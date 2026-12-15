@@ -4,6 +4,7 @@ import { BackendNode, Endpoint, UIEventItem, PageSection } from "@/types/canvas"
 import { cn } from "@workspace/ui/lib/utils";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { generateId } from "../../../common";
+import { getWebPageSectionTypeMismatches } from "@workspace/canvas";
 import { SectionBlock } from "./SectionBlock";
 
 import { isStorageRefNode } from "@/lib/stores/backendCanvas/edge/utils";
@@ -302,6 +303,7 @@ export const SectionList = ({
             updateSections={updateSections}
             getLinkedEndpoints={getLinkedEndpoints}
             onTriggerEvent={onTriggerEvent}
+            typeMismatches={getWebPageSectionTypeMismatches(section, nodes)}
             isEditingName={editingSectionId === section.id}
             onStartEditName={() => setEditingSectionId(section.id)}
             onFinishEditName={() => {

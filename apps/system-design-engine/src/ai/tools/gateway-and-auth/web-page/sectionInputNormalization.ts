@@ -434,6 +434,14 @@ export const upsertWebPageSectionBaseSchema = z.object({
   uiPrompt: z.string().optional(),
   renderMode: z.enum(["server", "client"]).optional(),
   loadStrategy: z.enum(["eager", "dynamic", "dynamic-no-ssr"]).optional(),
+  removeStateNames: z
+    .array(z.string())
+    .optional()
+    .describe("Optional stateObjects[].name values to remove from this section"),
+  clearStateObjects: z
+    .boolean()
+    .optional()
+    .describe("Set true to remove all existing stateObjects from this section"),
   stateObjects: z
     .array(
       z.object({
@@ -458,7 +466,6 @@ export const upsertWebPageSectionBaseSchema = z.object({
         fieldId: z.string().optional().describe("Existing field ID inside the StateStoreNode"),
         storeFieldId: z.string().optional(),
         customTypeId: z.string().optional().describe("TypesNode item ID or type-entity-<entityId>"),
-        customTypeGroupId: z.string().optional(),
         renderConfig: z
           .object({
             enabled: z.boolean().optional(),

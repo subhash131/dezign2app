@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Handle, Position } from "@xyflow/react";
 import {
+  AlertCircle,
   Database,
   Settings,
   Plus,
@@ -24,6 +25,7 @@ import {
   CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_HANDLE_CONNECTED_CLASS,
 } from "@workspace/canvas/constants";
+import type { SectionTypeMismatch } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
   Dialog,
@@ -50,6 +52,7 @@ interface SectionStateObjectsListProps {
   section: PageSection;
   sections: PageSection[];
   updateSections: (sections: PageSection[]) => void;
+  typeMismatches?: SectionTypeMismatch[];
 }
 
 const FIELD_TYPES = ["string", "number", "boolean", "array", "object"];
@@ -59,6 +62,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
   section,
   sections,
   updateSections,
+  typeMismatches = [],
 }) => {
   const nodes = useBackendCanvasStore((s) => s.nodes);
   const edges = useBackendCanvasStore((s) => s.edges);
@@ -679,17 +683,32 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                 (act) => act.scope === "item" && act.itemSourceStateId === st.id,
               );
 
+              const rowErrors = typeMismatches.filter(
+                (m) => m.itemId === st.id || (!m.itemId && m.itemName === st.name),
+              );
+              const hasRowError = rowErrors.length > 0;
+              const rowErrorTooltip = rowErrors.map((m) => m.message).join("\n");
+
               return (
                 <div key={st.id} className="flex flex-col gap-1">
                   <div className="relative px-2.5">
                     {/* Left incoming handle positioned on the outer node edge like action handles */}
                     {renderStateHandle(st, isConnected)}
 
-                    <div className="group/row flex items-center justify-between px-2 py-1 rounded bg-background/60 border border-border/50 text-[9px] hover:bg-muted/30 transition-colors font-mono">
+                    <div
+                      className={cn(
+                        "group/row flex items-center justify-between px-2 py-1 rounded bg-background/60 border border-border/50 text-[9px] hover:bg-muted/30 transition-colors font-mono",
+                        hasRowError && "bg-destructive/10 border-destructive/60 hover:bg-destructive/15",
+                      )}
+                      title={hasRowError ? rowErrorTooltip : undefined}
+                    >
                       <div className="flex items-center gap-1.5 min-w-0 flex-1 pl-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 shrink-0" />
+                      <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", hasRowError ? "bg-destructive animate-pulse" : "bg-cyan-500")} />
                       <span
-                        className="font-medium text-foreground/90 truncate cursor-pointer hover:text-cyan-400 transition-colors"
+                        className={cn(
+                          "font-medium truncate cursor-pointer transition-colors",
+                          hasRowError ? "text-destructive font-semibold" : "text-foreground/90 hover:text-cyan-400",
+                        )}
                         onClick={(e) => {
                           e.stopPropagation();
                           setActiveConfigItem({
@@ -699,10 +718,13 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                             sectionId: section.id,
                           });
                         }}
-                        title="Click to configure state variable"
+                        title={hasRowError ? rowErrorTooltip : "Click to configure state variable"}
                       >
                         {st.name}
                       </span>
+                      {hasRowError && (
+                        <AlertCircle size={10} className="text-destructive shrink-0" />
+                      )}
                       <span className="text-[7px] px-1 py-0.2 rounded bg-secondary text-muted-foreground/80 border border-border/40 shrink-0">
                         {st.type}
                       </span>

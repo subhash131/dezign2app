@@ -76,6 +76,8 @@ If the requested component(s) and their sub-configs are complete — for example
 - if the user asked to connect a WebPage action to a WebSocket client emitter, verify BOTH that \`webPage\` has \`websocketEnabled: true\` + a \`websocket_emit\` step on that action AND that ONE edge in \`EXISTING CONNECTIONS\` connects \`webPage\` (\`events-<actId>\`) to \`websocket\` (\`ws-client-emit-in-<emId>\`) —
 - if the user asked to rename an action on a \`webPage\`, verify that \`rename_web_page_action\` renamed ONLY that action in-place (preserving its \`actionId\`, \`actionSteps\`, and connected edges) —
 - if the user asked to delete/remove an action from a \`webPage\`, verify that \`remove_web_page_action\` removed ONLY that action (and NOT the \`webPage\` node itself!) —
+- if the user asked to delete/remove a UI component from a \`webPage\` or layout section, verify that \`remove_web_page_component\` actually removed that component from \`sections[].componentBindings[]\` (NEVER accept merely updating \`section.description\` or \`renderMode\` via \`upsert_web_page_section\`) —
+- if the user asked to **move** a UI component or action from one section to another on a \`webPage\` or layout, verify BOTH that it was removed from the source section (\`remove_web_page_component\` / \`remove_web_page_action\`) AND that it was added to the destination section (\`upsert_web_page_section\` / \`add_web_page_action\`) with its \`componentBindings[]\` and \`actions[]\` intact —
 - if the user asked to add a new \`webPage\`, verify its \`accessType\` (\`public\` vs \`private\`/\`role-gated\`/\`org-gated\`/\`payment-gated\`) and \`webApp\` zone handle match what the user confirmed, and when protected, verify an \`auth\` node (\`AuthNode\`) is configured and wired (\`auth-out -> auth-in\`) with any required RBAC/Org/Payments config —
 respond concisely WITHOUT calling tools.
 If a requested action, endpoint, DB ref, or connection from the user's edit request is still missing, call the exact modern tools now.${auditBlock}${canvasBlock}
@@ -120,6 +122,7 @@ export function buildVerificationPrompt(params: {
   auditWarnings: string[];
   isDirectCanvasEdit?: boolean;
   referencedEntities?: readonly CanvasContextReference[];
+  directEditPlanDirective?: string;
 }): string {
   const {
     latestUserMessage,
@@ -133,6 +136,7 @@ export function buildVerificationPrompt(params: {
     auditWarnings,
     isDirectCanvasEdit,
     referencedEntities,
+    directEditPlanDirective,
   } = params;
 
   const stageExpectation = isDirectCanvasEdit
@@ -175,7 +179,7 @@ Recent Tool Execution Results:
 ${recentToolOutput || "(none)"}
 
 Deterministic Structural Audit Warnings:
-${auditSection}
+${auditSection}${directEditPlanDirective ? `\n${directEditPlanDirective}` : ""}
 
 Rules:
 1. Mark "passed": false if ANY required entity, page, endpoint, service, auth/zone rule, or connection within the current stage scope is missing, broken, contradicted by a failed tool result, or flagged by a structural audit warning.
@@ -185,6 +189,8 @@ Rules:
 5. Fail verification ("passed": false) if a backend \`service\` node (ServiceNode) was mistakenly created to represent the frontend Next.js \`webApp\` (e.g. labeled \`webApp\`, on port \`3000\` as Next.js, or describing public/private zones instead of a real \`webApp\` node).
 6. Graph Topology Rule for WebPage -> Service Endpoint: Endpoints live ON \`ServiceNode\`s (\`endpoint-in-<epId>\`). A SINGLE edge from \`webPage\` (\`events-<actId>\`) to \`service\` (\`endpoint-in-<epId>\`) — shown in \`EXISTING CONNECTIONS\` as \`pageId (action: ...) --[connection]--> serviceId (METHOD /path)\` — connects the page action to BOTH the endpoint and the service node. NEVER require a second separate edge to the service node.
 7. Sub-item Deletion Integrity Rule: When the user asked to delete or remove a sub-item inside a parent node (e.g. a WebPage section action, button, section, endpoint, pipeline step, or column), NEVER mark "passed": true simply because the sub-item is absent if its parent node (\`parentNodeId\`) was deleted or is missing from \`Actual Live Canvas State\`. Verify BOTH that the parent node still exists on the canvas AND that only the targeted sub-item was removed.
+8. Section Move Integrity Rule: When the user asked to **move** a UI component or action from one \`WebPage\`/layout section to another, NEVER mark "passed": true if it was only removed from the source section without being added to the destination section. Verify BOTH that it is absent from the source section AND that it (along with its bound action/steps) is present in the destination section in \`Actual Live Canvas State\`.
+9. Direct Edit Plan Completion Rule: When a \`DIRECT EDIT EXECUTION PLAN\` is provided, verify EVERY step against \`Actual Live Canvas State\` (not just tool call logs). If a step says to delete or remove an item (e.g. a section state object, component, action, or node), verify that the item is ACTUALLY ABSENT from \`Actual Live Canvas State\`; if it is still present, mark "passed": false.
 
 Return ONLY valid JSON, no markdown fences, no extra prose:
 {

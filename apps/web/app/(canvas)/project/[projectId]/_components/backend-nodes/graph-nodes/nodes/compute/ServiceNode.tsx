@@ -12,7 +12,7 @@ import { Input } from "@workspace/ui/components/input";
 import { Switch } from "@workspace/ui/components/switch";
 import { Label } from "@workspace/ui/components/label";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { useNodePipelineError } from "@/lib/utils/pipelineValidation";
+import { useNodePipelineError, getEndpointPipelineValidationIssues } from "@/lib/utils/pipelineValidation";
 import {
   NodeHeader,
   EndpointList,
@@ -210,6 +210,20 @@ export const ServiceNode = React.memo(({ id, data, selected }: NodeProps<Backend
 
 
   const hasPipelineError = useNodePipelineError(id);
+  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  const allEdges = useBackendCanvasStore((s) => s.edges);
+  const pipelineIssues = React.useMemo(() => {
+    if (!hasPipelineError) return [];
+    const nodeEndpoints = allEndpoints.filter((ep) => ep.nodeId === id);
+    const issues: string[] = [];
+    for (const ep of nodeEndpoints) {
+      const epIssues = getEndpointPipelineValidationIssues(ep, id, allNodes, allEdges);
+      for (const issue of epIssues) {
+        issues.push(`${ep.type || "GET"} ${ep.name || "/"}: ${issue}`);
+      }
+    }
+    return issues;
+  }, [hasPipelineError, allEndpoints, id, allNodes, allEdges]);
 
   return (
     <div
@@ -315,9 +329,16 @@ export const ServiceNode = React.memo(({ id, data, selected }: NodeProps<Backend
 
       {/* Pipeline unmapped error banner */}
       {hasPipelineError && (
-        <div className="px-3 py-1.5 bg-destructive/10 border-b border-destructive/25 flex items-center gap-1.5 text-[10px] text-destructive font-medium leading-tight nodrag">
+        <div
+          className="px-3 py-1.5 bg-destructive/10 border-b border-destructive/25 flex items-center gap-1.5 text-[10px] text-destructive font-medium leading-tight nodrag"
+          title={pipelineIssues.length > 0 ? pipelineIssues.join("\n") : "Required pipeline field(s) not mapped"}
+        >
           <AlertCircle size={12} className="shrink-0 text-destructive animate-pulse" />
-          <span>Required pipeline field(s) not mapped</span>
+          <span className="truncate">
+            {pipelineIssues.length > 0
+              ? `Pipeline error (${pipelineIssues.length}): ${pipelineIssues[0]}`
+              : "Required pipeline field(s) not mapped"}
+          </span>
         </div>
       )}
 

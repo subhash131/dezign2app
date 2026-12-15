@@ -538,6 +538,7 @@ canvasAiRouter.post("/", async (req, res) => {
       >();
       const executedArgsByToolName = new Map<string, Record<string, unknown>[]>();
       let emittedAnyText = false;
+      let lastEmittedPlanStepsJson = "";
       const toolOutcomes: Array<{
         name: string;
         message: string;
@@ -746,6 +747,36 @@ canvasAiRouter.post("/", async (req, res) => {
                   ...(outputPreview !== undefined ? { output: outputPreview } : {}),
                 }) + "\n",
               );
+            }
+          } else if (
+            event.event === "on_chain_end" &&
+            (nodeName === "canvasAgent" ||
+              nodeName === "reflectAgent" ||
+              nodeName === "verifyAgent")
+          ) {
+            const planSteps = event.data?.output?.directEditPlan;
+            if (Array.isArray(planSteps) && planSteps.length > 0) {
+              const serialized = JSON.stringify(planSteps);
+              if (serialized !== lastEmittedPlanStepsJson) {
+                lastEmittedPlanStepsJson = serialized;
+                res.write(
+                  JSON.stringify({ type: "plan_steps", steps: planSteps }) + "\n",
+                );
+              }
+            }
+            if (FALLBACK_TEXT_NODES.has(nodeName)) {
+              const outMessages = event.data?.output?.messages;
+              const lastOut = Array.isArray(outMessages)
+                ? outMessages[outMessages.length - 1]
+                : undefined;
+              const rawFallback = extractMessageTextContent(lastOut);
+              const fallbackText = rawFallback ? stripInlineThinkTags(rawFallback) : "";
+              if (!streamedTextNodes.has(nodeName)) {
+                if (fallbackText) {
+                  streamedTextNodes.add(nodeName);
+                  emitText(fallbackText);
+                }
+              }
             }
           } else if (
             event.event === "on_chain_end" &&

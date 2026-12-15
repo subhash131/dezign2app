@@ -30,6 +30,7 @@ function makeBaseState(messages: Array<HumanMessage | AIMessage>): typeof GraphA
     planDecision: "not_applicable",
     directCanvasEdit: true,
     directEditDomains: [],
+    directEditPlan: [],
     referencedEntities: [],
     activeBuilder: "canvasAgent",
     specialistQueue: [],

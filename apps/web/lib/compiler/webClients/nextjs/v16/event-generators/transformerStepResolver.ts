@@ -78,32 +78,70 @@ export function resolveTransformerImports(
   let needsUseParams = false;
   let needsUseSearchParams = false;
 
-  for (const step of steps) {
-    const fnName = getTransformerFunctionName(step);
-    const importPath =
-      step.functionRef?.importPath ||
-      (step.functionRef?.isGlobal !== false
-        ? "@workspace/transformers"
-        : `../transformers/${fnName}`);
-
-    const existingSet = pathMap.get(importPath);
-    if (existingSet) {
-      existingSet.add(fnName);
-    } else {
-      pathMap.set(importPath, new Set([fnName]));
+  const collectSourceDeps = (src?: FrontendFieldSource) => {
+    if (!src) return;
+    if (src.kind === "state_var" && src.storeName) {
+      storeNames.add(src.storeName.replace(/Store$/i, ""));
+    } else if (src.kind === "route_param") {
+      needsUseParams = true;
+    } else if (src.kind === "query_param") {
+      needsUseSearchParams = true;
     }
+  };
 
-    for (const b of step.transformBindings || []) {
-      const src = b.source;
-      if (src.kind === "state_var" && src.storeName) {
-        storeNames.add(src.storeName.replace(/Store$/i, ""));
-      } else if (src.kind === "route_param") {
-        needsUseParams = true;
-      } else if (src.kind === "query_param") {
-        needsUseSearchParams = true;
+  const collectFromSteps = (stepList: FrontendActionStepDraft[]) => {
+    for (const step of stepList) {
+      if (step.type === "variable") {
+        collectSourceDeps(step.variableSource);
+        continue;
+      }
+      if (step.type === "early_return") {
+        collectSourceDeps(step.returnValueSource);
+        continue;
+      }
+      if (step.type === "loop") {
+        collectSourceDeps(step.loopSource);
+        if (step.loopSteps?.length) collectFromSteps(step.loopSteps);
+        continue;
+      }
+      if (step.type === "try_catch") {
+        if (step.trySteps?.length) collectFromSteps(step.trySteps);
+        if (step.catchSteps?.length) collectFromSteps(step.catchSteps);
+        continue;
+      }
+      if (step.type === "parallel") {
+        for (const b of step.parallelBranches || []) {
+          if (b.steps?.length) collectFromSteps(b.steps);
+        }
+        continue;
+      }
+      if (step.type === "condition") {
+        if (step.thenSteps?.length) collectFromSteps(step.thenSteps);
+        if (step.elseSteps?.length) collectFromSteps(step.elseSteps);
+        continue;
+      }
+
+      const fnName = getTransformerFunctionName(step);
+      const importPath =
+        step.functionRef?.importPath ||
+        (step.functionRef?.isGlobal !== false
+          ? "@workspace/transformers"
+          : `../transformers/${fnName}`);
+
+      const existingSet = pathMap.get(importPath);
+      if (existingSet) {
+        existingSet.add(fnName);
+      } else {
+        pathMap.set(importPath, new Set([fnName]));
+      }
+
+      for (const b of step.transformBindings || []) {
+        collectSourceDeps(b.source);
       }
     }
-  }
+  };
+
+  collectFromSteps(steps);
 
   const importStatements: string[] = [];
   pathMap.forEach((names, impPath) => {
@@ -202,7 +240,17 @@ export function partitionTransformerSteps(
     return { preSteps: [], postSteps: [] };
   }
 
-  const transformerSteps = filterTransformerSteps(actionSteps);
+  const INLINE_STEP_TYPES = new Set([
+    "transform",
+    "variable",
+    "loop",
+    "try_catch",
+    "parallel",
+    "early_return",
+  ]);
+  const transformerSteps = Array.isArray(actionSteps)
+    ? actionSteps.filter((s) => INLINE_STEP_TYPES.has(s.type))
+    : [];
   if (transformerSteps.length === 0) {
     return { preSteps: [], postSteps: [] };
   }
@@ -223,11 +271,14 @@ export function partitionTransformerSteps(
     const preStepIds = new Set<string>();
 
     for (const step of transformerSteps) {
-      const referencesTriggerResponse = (step.transformBindings || []).some(
-        (b) =>
-          b.source.kind === "prev_response" &&
-          (!b.source.stepId || !preStepIds.has(b.source.stepId)),
-      );
+      const referencesTriggerResponse =
+        (step.transformBindings || []).some(
+          (b) =>
+            b.source.kind === "prev_response" &&
+            (!b.source.stepId || !preStepIds.has(b.source.stepId)),
+        ) ||
+        (step.variableSource?.kind === "prev_response" &&
+          (!step.variableSource.stepId || !preStepIds.has(step.variableSource.stepId)));
 
       if (referencesTriggerResponse || step.order > 1) {
         postSteps.push(step);
@@ -264,6 +315,135 @@ export function renderTransformerInvocationList(
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
     if (!step) continue;
+
+    if (step.type === "variable") {
+      const varName = toVarName(step.outputVariable || `var${i + 1}`);
+      stepOutputMap.set(step.id, varName);
+      if (step.outputVariable) {
+        stepOutputMap.set(step.outputVariable, varName);
+      }
+      const valueExpr = step.variableSource
+        ? resolveFieldSourceExpression(step.variableSource, {
+            stepOutputMap,
+            hasTriggerResult: ctx.hasTriggerResult,
+            payloadVar: ctx.payloadVar,
+            resDataVar: ctx.resDataVar,
+          })
+        : "undefined";
+
+      if ((step.variableOperation || "declare") === "declare") {
+        const declKind = step.declarationKind || "const";
+        const typeAnnotation = step.variableDataType?.trim()
+          ? `: ${step.variableDataType.trim()}`
+          : "";
+        lines.push(`${indent}${declKind} ${varName}${typeAnnotation} = ${valueExpr};`);
+      } else if (
+        step.variableMutationKind === "array_push" ||
+        step.variableOperator === "push"
+      ) {
+        lines.push(`${indent}${varName}.push(${valueExpr});`);
+      } else {
+        const target =
+          step.variableMutationKind === "property" && step.variablePropertyPath?.trim()
+            ? `${varName}.${step.variablePropertyPath.trim()}`
+            : varName;
+        lines.push(`${indent}${target} ${step.variableOperator || "="} ${valueExpr};`);
+      }
+      continue;
+    }
+
+    if (step.type === "early_return") {
+      if (step.returnValueSource) {
+        const valExpr = resolveFieldSourceExpression(step.returnValueSource, {
+          stepOutputMap,
+          hasTriggerResult: ctx.hasTriggerResult,
+          payloadVar: ctx.payloadVar,
+          resDataVar: ctx.resDataVar,
+        });
+        lines.push(`${indent}return ${valExpr};`);
+      } else {
+        lines.push(`${indent}return;`);
+      }
+      continue;
+    }
+
+    if (step.type === "loop") {
+      const kind = step.loopKind || "for_each";
+      const iterVar = toVarName(step.iteratorVariable || (kind === "for" ? "i" : "item"));
+      const bodyCode = renderTransformerInvocationList(
+        step.loopSteps || [],
+        stepOutputMap,
+        { ...ctx, indent: `${indent}  ` },
+      );
+      if (kind === "for") {
+        const start = step.loopForStart ?? 0;
+        const end = step.loopForEnd ?? 10;
+        const inc = step.loopForStep ?? 1;
+        lines.push(`${indent}for (let ${iterVar} = ${start}; ${iterVar} < ${end}; ${iterVar} += ${inc}) {`);
+      } else if (kind === "while") {
+        const cond = step.loopConditionExpr?.trim() || "false";
+        const maxIters = step.loopMaxIterations ?? 100;
+        const guardVar = `_loopGuard${i}`;
+        lines.push(`${indent}let ${guardVar} = 0;`);
+        lines.push(`${indent}while ((${cond}) && ${guardVar}++ < ${maxIters}) {`);
+      } else {
+        const collectionExpr = step.loopSource
+          ? resolveFieldSourceExpression(step.loopSource, {
+              stepOutputMap,
+              hasTriggerResult: ctx.hasTriggerResult,
+              payloadVar: ctx.payloadVar,
+              resDataVar: ctx.resDataVar,
+            })
+          : "[]";
+        lines.push(`${indent}for (const ${iterVar} of (${collectionExpr} ?? [])) {`);
+      }
+      if (bodyCode) lines.push(bodyCode.replace(/\n$/, ""));
+      lines.push(`${indent}}`);
+      continue;
+    }
+
+    if (step.type === "try_catch") {
+      const errVar = toVarName(step.catchErrorVariable || "caughtError");
+      const tryCode = renderTransformerInvocationList(
+        step.trySteps || [],
+        stepOutputMap,
+        { ...ctx, indent: `${indent}  ` },
+      );
+      const catchCode = renderTransformerInvocationList(
+        step.catchSteps || [],
+        stepOutputMap,
+        { ...ctx, indent: `${indent}  ` },
+      );
+      lines.push(`${indent}try {`);
+      if (tryCode) lines.push(tryCode.replace(/\n$/, ""));
+      lines.push(`${indent}} catch (${errVar}) {`);
+      if (catchCode) lines.push(catchCode.replace(/\n$/, ""));
+      lines.push(`${indent}}`);
+      continue;
+    }
+
+    if (step.type === "parallel") {
+      const mode = step.failureMode === "allSettled" ? "Promise.allSettled" : "Promise.all";
+      const branches = step.parallelBranches || [];
+      if (branches.length === 0) {
+        lines.push(`${indent}await ${mode}([]);`);
+      } else {
+        lines.push(`${indent}await ${mode}([`);
+        for (const branch of branches) {
+          const branchCode = renderTransformerInvocationList(
+            branch.steps || [],
+            stepOutputMap,
+            { ...ctx, indent: `${indent}    ` },
+          );
+          lines.push(`${indent}  (async () => {`);
+          if (branchCode) lines.push(branchCode.replace(/\n$/, ""));
+          lines.push(`${indent}  })(),`);
+        }
+        lines.push(`${indent}]);`);
+      }
+      continue;
+    }
+
     const fnName = getTransformerFunctionName(step);
     const outVar = getTransformerOutputVarName(step, i);
     stepOutputMap.set(step.id, outVar);

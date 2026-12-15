@@ -888,7 +888,6 @@ const stateStoreFieldSchema = globalStoreFieldSchema
     required: true,
     description: true,
     customTypeId: true,
-    customTypeGroupId: true,
   })
   .extend({
     id: z.string().optional(),
