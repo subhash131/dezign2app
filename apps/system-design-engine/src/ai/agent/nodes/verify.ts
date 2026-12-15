@@ -3,7 +3,7 @@ import { RunnableConfig } from "@langchain/core/runnables";
 import { AIMessage, BaseMessage, SystemMessage } from "@langchain/core/messages";
 import { api } from "@workspace/backend/_generated/api";
 import { normalizePageRoute } from "@workspace/canvas";
-import { groupContextReferencesToQueryInput } from "@workspace/types";
+import { groupContextReferencesToQueryInput, type DirectEditPlanStep } from "@workspace/types";
 import {
   DEFAULT_PLAN,
   DEFAULT_REQUIREMENTS,
@@ -29,6 +29,10 @@ import {
   isWebPageOrAuthToolBatch,
 } from "./audit";
 import { analyzeWebPageAdditionConversation } from "../webpageClarification";
+import {
+  finalizeDirectEditStepsAfterVerify,
+  formatDirectEditPlanDirective,
+} from "../directEditPlanner";
 import { getReferenceParentNodeId } from "../../tools/nodes";
 
 export const MAX_VERIFY_RETRIES = 2;
@@ -38,6 +42,7 @@ export interface VerifyNodeResult {
   verifyRetries?: number;
   lastVerifyToolCallCount?: number;
   implementationPlan?: ImplementationPlanState;
+  directEditPlan?: DirectEditPlanStep[];
   verificationResult: (typeof GraphAnnotation.State)["verificationResult"];
 }
 
@@ -483,6 +488,10 @@ export function createVerifyNode(llm: SupportedChatModel) {
       }
     }
 
+    const directEditPlanDirective =
+      state.directEditPlan && state.directEditPlan.length > 0
+        ? formatDirectEditPlanDirective(state.directEditPlan)
+        : "";
     const verificationPrompt = new SystemMessage(
       buildVerificationPrompt({
         latestUserMessage,
@@ -496,6 +505,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
         auditWarnings: [...auditWarnings, ...missingParentErrors],
         isDirectCanvasEdit: state.directCanvasEdit,
         referencedEntities: state.referencedEntities,
+        directEditPlanDirective,
       }),
     );
 
@@ -613,6 +623,14 @@ export function createVerifyNode(llm: SupportedChatModel) {
           messages: [],
           verifyRetries: 1,
           lastVerifyToolCallCount: state.toolCallCount ?? 0,
+          ...(state.directEditPlan && state.directEditPlan.length > 0
+            ? {
+                directEditPlan: finalizeDirectEditStepsAfterVerify(
+                  state.directEditPlan,
+                  { passed: false, canRetry: true },
+                ),
+              }
+            : {}),
           verificationResult: {
             passed: false,
             canRetry: true,
@@ -634,6 +652,14 @@ export function createVerifyNode(llm: SupportedChatModel) {
       return {
         messages: [new AIMessage(failureMessage)],
         lastVerifyToolCallCount: state.toolCallCount ?? 0,
+        ...(state.directEditPlan && state.directEditPlan.length > 0
+          ? {
+              directEditPlan: finalizeDirectEditStepsAfterVerify(
+                state.directEditPlan,
+                { passed: false, canRetry: false },
+              ),
+            }
+          : {}),
         verificationResult: {
           passed: false,
           canRetry: false,
@@ -659,6 +685,14 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const update: VerifyNodeResult = {
       messages: [new AIMessage(userFacingText)],
       lastVerifyToolCallCount: state.toolCallCount ?? 0,
+      ...(state.directEditPlan && state.directEditPlan.length > 0
+        ? {
+            directEditPlan: finalizeDirectEditStepsAfterVerify(
+              state.directEditPlan,
+              { passed: true, canRetry: false },
+            ),
+          }
+        : {}),
       verificationResult: {
         passed: true,
         canRetry: false,

@@ -115,6 +115,7 @@ function makeTestState(
     planDecision: "not_applicable",
     directCanvasEdit: false,
     directEditDomains: [],
+    directEditPlan: [],
     activeBuilder: "",
     specialistQueue: [],
     activeSpecialistTask: null,
@@ -3368,6 +3369,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
         makeTestState({
           directCanvasEdit: false,
     directEditDomains: [],
+    directEditPlan: [],
           implementationPlan: { content: "## Plan", status: "approved" },
           verifyRetries: 1,
           verificationResult: verify1.verificationResult,
@@ -3599,6 +3601,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       makeTestState({
         directCanvasEdit: false,
     directEditDomains: [],
+    directEditPlan: [],
         implementationPlan: { content: "Build auth + webapp + service + db", status: "approved" },
         messages: [new HumanMessage("approve")],
       }),
@@ -3613,6 +3616,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       makeTestState({
         directCanvasEdit: false,
     directEditDomains: [],
+    directEditPlan: [],
         implementationPlan: { content: "Build auth + webapp + service + db", status: "approved" },
         messages: [new HumanMessage("approve")],
       }),

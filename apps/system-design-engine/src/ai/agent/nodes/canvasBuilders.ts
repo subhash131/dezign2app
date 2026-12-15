@@ -1,7 +1,8 @@
 import { RunnableConfig } from "@langchain/core/runnables";
-import { HumanMessage, SystemMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
 import {
   groupContextReferencesToQueryInput,
+  type DirectEditPlanStep,
   type SpecialistAgentKind,
 } from "@workspace/types";
 import { DEFAULT_PLAN, GraphAnnotation } from "../../state";
@@ -44,6 +45,10 @@ import {
   buildErrorFixExecutionDirective,
 } from "../errorFixClarification";
 import { buildDirectConnectionResolution } from "./directConnectionContext";
+import {
+  formatDirectEditPlanDirective,
+  planDirectCanvasEdit,
+} from "../directEditPlanner";
 import { SPECIALIST_CONFIGS } from "./specialists";
 
 export const NODE_BUILD_FLOW_DIRECTIVE = `NODE BUILD FLOW (follow this relative order for the layers included in the plan/request; skip any step not needed or omitted by the plan):
@@ -54,7 +59,7 @@ export const NODE_BUILD_FLOW_DIRECTIVE = `NODE BUILD FLOW (follow this relative 
 5. **Configure Steps & Implement \`db_ref\` / Other Refs During Step 4 (if steps use them)**: While configuring the endpoint \`pipelineSteps[]\` (and WebSocket listener \`pipelineSteps[]\`) in Step 4, implement and wire only the GraphView data/integration ref nodes required by those steps — \`db_ref\` (\`upsert_db_ref\` with \`wireToService\` for \`db_operation\` steps), \`redis_cache_ref\` / \`vector_db_ref\` (for \`redis_operation\` / vector steps), \`storage\` / \`storage_operation_ref\` (for \`storage_operation\` steps), \`kafka\` (for \`kafka_publish\` / consumers), \`transformer\` (for \`transform\` steps), \`langgraph\` (for \`langgraph_invoke\` steps), and \`external\` (for \`external_call\` steps) — and verify all end-to-end edges.`;
 
 const DIRECT_CANVAS_EDIT_FOCUS =
-  "Execute the user's targeted canvas edit immediately using dedicated node tools (`design_web_app_and_pages`, `upsert_web_app`, `manage_web_app_zone`, `connect_web_page_to_zone`, `upsert_web_page`, `upsert_web_page_section`, `add_web_page_action`, `rename_web_page_action`, `remove_web_page_action`, `remove_web_page_component`, `upsert_state_store`, `upsert_service`, `upsert_service_endpoint`, `upsert_endpoint_pipeline_steps`, `upsert_langgraph_invoke_step`, `upsert_websocket`, `upsert_service_websocket_listener`, `upsert_transformer`, `update_transformer_function`, `configure_transformer_packages`, `upsert_database_and_entity`, `upsert_entity_db_operation`, `upsert_db_ref`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). RULES: (1) Inspect `Current Canvas State` first and REUSE existing `nodeId`s, `endpointId`s, and `sectionId`s — never create duplicates. (2) NEVER use `patch_node_data` to create a new node or with a guessed `nodeId`, and NEVER use `remove_graph_element` on a parent node when removing a sub-item (use `remove_web_page_action` / `remove_web_page_component`). (3) `webApp` (`WebAppNode`, port 3000) is distinct from `service` (`ServiceNode`, port 3001+); keep `webPage` routes/labels unified as clean paths (never `-page`) and endpoint routes clean (never `-endpoint`/`-route`). (4) On `WebPage` sections, `section.stateObjects[]` is ONLY for UI-rendered `StateStoreNode` variables (`storeId`/`fieldId`), while background state management vars stay on `StateStoreNode` and are mutated in `actions[]` (and `api_call` actions wire `events-<actId>` -> `endpoint-in-<endpointId>` via `add_web_page_action` / `upsert_web_page_section`). (5) Follow `NODE_BUILD_FLOW_DIRECTIVE` when creating multiple layers (SchemaView DB -> `webApp` + `auth` -> zones + `webPage` -> `service`/`websocket` -> `pipelineSteps[]` + `db_ref`s).";
+  "Execute the user's targeted canvas edit immediately using dedicated node tools (`design_web_app_and_pages`, `upsert_web_app`, `manage_web_app_zone`, `connect_web_page_to_zone`, `upsert_web_page`, `upsert_web_page_section`, `add_web_page_action`, `rename_web_page_action`, `remove_web_page_action`, `remove_web_page_component`, `upsert_state_store`, `upsert_service`, `upsert_service_endpoint`, `upsert_endpoint_pipeline_steps`, `upsert_langgraph_invoke_step`, `upsert_websocket`, `upsert_service_websocket_listener`, `upsert_transformer`, `update_transformer_function`, `configure_transformer_packages`, `upsert_database_and_entity`, `upsert_entity_db_operation`, `upsert_db_ref`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). RULES: (1) Inspect `Current Canvas State` first and REUSE existing `nodeId`s, `endpointId`s, and `sectionId`s — never create duplicates. (2) NEVER use `patch_node_data` to create a new node or with a guessed `nodeId`, and NEVER use `remove_graph_element` on a parent node when removing a sub-item (use `remove_web_page_action` / `remove_web_page_component`). When **moving** a UI component or action from one `WebPage`/layout section to another, you MUST do BOTH steps: remove it from the source section (`remove_web_page_component` / `remove_web_page_action`) AND add it (including its `componentBindings[]` and `actions[]`) to the destination section (`upsert_web_page_section` / `add_web_page_action`). (3) `webApp` (`WebAppNode`, port 3000) is distinct from `service` (`ServiceNode`, port 3001+); keep `webPage` routes/labels unified as clean paths (never `-page`) and endpoint routes clean (never `-endpoint`/`-route`). (4) On `WebPage` sections, `section.stateObjects[]` is ONLY for UI-rendered `StateStoreNode` variables (`storeId`/`fieldId`), while background state management vars stay on `StateStoreNode` and are mutated in `actions[]` (and `api_call` actions wire `events-<actId>` -> `endpoint-in-<endpointId>` via `add_web_page_action` / `upsert_web_page_section`). (5) Follow `NODE_BUILD_FLOW_DIRECTIVE` when creating multiple layers (SchemaView DB -> `webApp` + `auth` -> zones + `webPage` -> `service`/`websocket` -> `pipelineSteps[]` + `db_ref`s).";
 
 function resolveDirectEditDomainScope(domains?: readonly SpecialistAgentKind[]) {
   if (!Array.isArray(domains) || domains.length === 0) return undefined;
@@ -96,6 +101,7 @@ export function createCanvasBuilderNodes(
       focusDirective?: string;
       preloadedFullContext?: string;
       usePreloadedContext?: boolean;
+      directEditPlan?: DirectEditPlanStep[];
     },
   ) {
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
@@ -177,6 +183,7 @@ export function createCanvasBuilderNodes(
     return {
       messages: [response],
       activeBuilder: opts.nodeName,
+      ...(opts.directEditPlan ? { directEditPlan: opts.directEditPlan } : {}),
     };
   }
 
@@ -454,6 +461,46 @@ export function createCanvasBuilderNodes(
         latestUserText.replace(/@[^\s]+/g, " "),
       );
 
+    let plannedDirectEditSteps: DirectEditPlanStep[] | undefined;
+    if (
+      state.directCanvasEdit &&
+      !isVerificationRepair &&
+      (state.directEditPlan?.length ?? 0) === 0 &&
+      !isDirectZoneWireRequest &&
+      !directConnectionResolution?.resolvedAllEndpoints &&
+      !isDirectWebSocketSubItemEdit
+    ) {
+      const planResult = await planDirectCanvasEdit({
+        llm,
+        userMessage: latestUserText,
+        liveCanvasContext,
+        referencedEntities: state.referencedEntities,
+        config,
+      });
+      if (!planResult.isValid) {
+        return {
+          messages: [
+            new AIMessage(
+              planResult.validationMessage ||
+                "I couldn't validate this request against the current canvas state.",
+            ),
+          ],
+          activeBuilder: "canvasAgent",
+        };
+      }
+      if (planResult.steps.length > 0) {
+        plannedDirectEditSteps = planResult.steps;
+      }
+    }
+    const activeDirectEditSteps =
+      plannedDirectEditSteps ??
+      (state.directEditPlan && state.directEditPlan.length > 0
+        ? state.directEditPlan
+        : undefined);
+    const directEditPlanDirective = activeDirectEditSteps
+      ? formatDirectEditPlanDirective(activeDirectEditSteps)
+      : "";
+
     const wsSubItemDirective = isDirectWebSocketSubItemEdit
       ? `\n\nTARGETED WEBSOCKET ITEM UPDATE (do NOT call \`patch_node_data\` or \`inspect_canvas_graph\`):\n${wsSubItemRefs
         .map((ref) => {
@@ -503,8 +550,9 @@ export function createCanvasBuilderNodes(
         focusDirective ||
         domainScope ||
         connectionResolutionSuffix ||
-        wsSubItemDirective
-        ? `${miniDesignPrefix}${directModePrefix}${resolvedFocusBody}${connectionResolutionSuffix}${wsSubItemDirective}`
+        wsSubItemDirective ||
+        directEditPlanDirective
+        ? `${miniDesignPrefix}${directModePrefix}${resolvedFocusBody}${connectionResolutionSuffix}${wsSubItemDirective}${directEditPlanDirective}`
         : undefined;
 
     const focusedEdgeTools = ALL_EDGE_TOOLS.filter((t) => t.name !== "delete_graph_edge");
@@ -523,6 +571,7 @@ export function createCanvasBuilderNodes(
       focusDirective: effectiveFocusDirective,
       preloadedFullContext: liveCanvasContext,
       usePreloadedContext: Boolean(directConnectionResolution?.resolvedAllEndpoints),
+      directEditPlan: plannedDirectEditSteps,
     });
   };
 

@@ -12,6 +12,7 @@ import {
   CanvasAiRequestPayload,
   CanvasContextReference,
   deduplicateCanvasContextReferences,
+  type DirectEditPlanStep,
 } from "@workspace/types";
 import {
   Message,
@@ -35,6 +36,7 @@ import { useAiModelStore } from "@/lib/stores/aiModelStore";
 import { resolveCanvasAiRequestTarget } from "@/lib/ai/engineRouting";
 import {
   encodeToolDetailComment,
+  upsertPlanStepsInContent,
   type ToolActivityDetail,
 } from "./aiMessageUtils";
 import {
@@ -569,6 +571,29 @@ export function useCanvasAiAssistant({
             assistantContent += data.content;
             updateSession(sessionKey, (prev) => ({
               ...prev,
+              streamingMessage: prev.streamingMessage
+                ? { ...prev.streamingMessage, content: assistantContent }
+                : {
+                    role: "assistant",
+                    content: assistantContent,
+                    reasoning: assistantReasoning,
+                    isStreaming: true,
+                    timestamp: new Date(),
+                  },
+            }));
+          } else if (
+            data.type === "plan_steps" &&
+            Array.isArray(data.steps) &&
+            data.steps.length > 0
+          ) {
+            const steps = data.steps as DirectEditPlanStep[];
+            assistantContent = upsertPlanStepsInContent(assistantContent, steps);
+            const activeStep = steps.find((s) => s.status === "in_progress");
+            updateSession(sessionKey, (prev) => ({
+              ...prev,
+              ...(activeStep
+                ? { streamingStatus: `Step ${activeStep.order}/${steps.length}: ${activeStep.title}...` }
+                : {}),
               streamingMessage: prev.streamingMessage
                 ? { ...prev.streamingMessage, content: assistantContent }
                 : {

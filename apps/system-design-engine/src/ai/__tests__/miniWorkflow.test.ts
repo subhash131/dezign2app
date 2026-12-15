@@ -48,6 +48,7 @@ function makeBaseState(
     planDecision: "not_applicable",
     directCanvasEdit: false,
     directEditDomains: [],
+    directEditPlan: [],
     referencedEntities: [],
     activeBuilder: "canvasAgent",
     activeSpecialistTask: null,

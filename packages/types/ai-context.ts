@@ -336,3 +336,27 @@ export interface VerificationResultSummary {
   auditWarnings: string[];
   summary: string;
 }
+
+export type DirectEditStepStatus =
+  | "pending"
+  | "in_progress"
+  | "done"
+  | "failed"
+  | "skipped";
+
+export type DirectEditStepOperation =
+  | "inspect"
+  | "create"
+  | "update"
+  | "delete"
+  | "wire"
+  | "verify";
+
+export interface DirectEditPlanStep {
+  id: string;
+  order: number;
+  title: string;
+  operation: DirectEditStepOperation;
+  target?: string;
+  status: DirectEditStepStatus;
+}
