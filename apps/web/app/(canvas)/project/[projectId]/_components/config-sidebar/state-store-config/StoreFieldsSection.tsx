@@ -13,6 +13,7 @@ import {
   GitMerge,
   ChevronDown,
   ChevronRight,
+  ArrowLeft,
   Code2,
   RotateCcw,
   Sparkles,
@@ -149,6 +150,8 @@ export const ARRAY_REDUCER_PRESETS = {
 export interface StoreFieldsSectionProps {
   fields: GlobalStoreField[];
   actions?: GlobalStoreAction[];
+  selectedFieldId?: string | null;
+  onClearSelectedField?: () => void;
   onAddField: () => void;
   onUpdateField: (fieldId: string, patch: Partial<GlobalStoreField>) => void;
   onRemoveField: (fieldId: string) => void;
@@ -160,6 +163,7 @@ interface StoreVariableCardProps {
   field: GlobalStoreField;
   index: number;
   isDuplicate?: boolean;
+  isSelected?: boolean;
   availableCustomTypes: CustomTypeItem[];
   allNodes?: ReturnType<typeof useBackendCanvasStore.getState>["nodes"];
   onUpdateField: (fieldId: string, patch: Partial<GlobalStoreField>) => void;
@@ -171,17 +175,25 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
   field,
   index,
   isDuplicate = false,
+  isSelected = false,
   availableCustomTypes,
   allNodes,
   onUpdateField,
   onRemoveField,
   onOpenTestForField,
 }: StoreVariableCardProps) {
+  const cardRef = useRef<HTMLDivElement>(null);
   const [isExpanded, setIsExpanded] = useState<boolean>(true);
   const [showCodeEditor, setShowCodeEditor] = useState<boolean>(true);
   const [isTallEditor, setIsTallEditor] = useState<boolean>(false);
   const [isDialogOpen, setIsDialogOpen] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (isSelected && cardRef.current) {
+      cardRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [isSelected]);
 
   const isArray = Boolean(field.isArray || field.type?.endsWith("[]"));
   const baseType = (field.type || "string").replace(/\[\]$/, "").trim();
@@ -486,11 +498,14 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
 
   return (
     <div
+      ref={cardRef}
       className={cn(
         "rounded-xl border bg-card/70 shadow-xs overflow-hidden transition-all text-xs backdrop-blur-sm",
         isDuplicate
           ? "border-destructive/60 bg-destructive/5"
-          : "border-border/70 hover:border-indigo-500/40",
+          : isSelected
+            ? "border-indigo-500/70 ring-2 ring-indigo-500/25"
+            : "border-border/70 hover:border-indigo-500/40",
       )}
     >
       {/* ── State Var Header: Index, Key & Fast Actions (LangGraph StateChannelItem style) ── */}
@@ -1191,12 +1206,20 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
 export const StoreFieldsSection: React.FC<StoreFieldsSectionProps> = ({
   fields,
   actions = [],
+  selectedFieldId,
+  onClearSelectedField,
   onAddField,
   onUpdateField,
   onRemoveField,
   onOpenTestForField,
 }) => {
   const allNodes = useBackendCanvasStore((s) => s.nodes);
+
+  const focusedFieldIndex = useMemo(
+    () => (selectedFieldId ? fields.findIndex((f) => f.id === selectedFieldId) : -1),
+    [fields, selectedFieldId],
+  );
+  const focusedField = focusedFieldIndex >= 0 ? fields[focusedFieldIndex] : undefined;
 
   const availableCustomTypes = useMemo(() => {
     return getAvailableCustomTypes(allNodes);
@@ -1216,6 +1239,43 @@ export const StoreFieldsSection: React.FC<StoreFieldsSectionProps> = ({
     }
     return duplicates;
   }, [fields]);
+
+  if (focusedField) {
+    const key = focusedField.name?.trim().toLowerCase();
+    const isDuplicate = Boolean(key && duplicateFieldNames.has(key));
+    return (
+      <div className="flex flex-col gap-2.5">
+        {onClearSelectedField && (
+          <div className="flex items-center justify-between">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onClearSelectedField}
+              className="h-6 px-2 text-[11px] gap-1 text-muted-foreground hover:text-foreground cursor-pointer font-mono"
+            >
+              <ArrowLeft size={12} />
+              <span>All Variables ({fields.length})</span>
+            </Button>
+          </div>
+        )}
+        <StoreVariableCard
+          key={focusedField.id}
+          field={focusedField}
+          index={focusedFieldIndex}
+          isDuplicate={isDuplicate}
+          availableCustomTypes={availableCustomTypes}
+          allNodes={allNodes}
+          onUpdateField={onUpdateField}
+          onRemoveField={(fieldId) => {
+            onRemoveField(fieldId);
+            onClearSelectedField?.();
+          }}
+          onOpenTestForField={onOpenTestForField}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-2.5 pt-2 border-t border-border/40">
@@ -1273,6 +1333,7 @@ export const StoreFieldsSection: React.FC<StoreFieldsSectionProps> = ({
                 field={f}
                 index={idx}
                 isDuplicate={isDuplicate}
+                isSelected={selectedFieldId === f.id}
                 availableCustomTypes={availableCustomTypes}
                 allNodes={allNodes}
                 onUpdateField={onUpdateField}

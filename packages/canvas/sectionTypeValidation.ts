@@ -14,6 +14,7 @@ export interface SectionTypeMismatch {
   kind: "state" | "component" | "action";
   itemId?: string;
   itemName?: string;
+  stepId?: string;
   expected?: string;
   actual?: string;
   message: string;
@@ -144,6 +145,188 @@ function findLinkedEndpoint(
   return undefined;
 }
 
+function hasAnySourceConfigured(src: unknown): boolean {
+  if (!src || typeof src !== "object") return false;
+  const s = src as Record<string, unknown>;
+  return typeof s.kind === "string" && s.kind.trim().length > 0;
+}
+
+export function getActionStepTypeMismatches(
+  steps: readonly unknown[],
+  allNodes: readonly BackendNode[],
+  options?: {
+    sectionId?: string;
+    sectionName?: string;
+    actionId?: string;
+    actionName?: string;
+    hasPriorProducerStep?: boolean;
+  },
+): SectionTypeMismatch[] {
+  const mismatches: SectionTypeMismatch[] = [];
+  const sectionId = options?.sectionId || "";
+  const sectionName = options?.sectionName || "";
+  const actionId = options?.actionId;
+  const actionName = options?.actionName || "action";
+  let sawProducerStep = Boolean(options?.hasPriorProducerStep);
+
+  const sorted = [...steps].sort((a, b) => {
+    const ao = typeof (a as Record<string, unknown>)?.order === "number" ? ((a as Record<string, unknown>).order as number) : 0;
+    const bo = typeof (b as Record<string, unknown>)?.order === "number" ? ((b as Record<string, unknown>).order as number) : 0;
+    return ao - bo;
+  });
+
+  for (const rawStep of sorted) {
+    if (!rawStep || typeof rawStep !== "object") continue;
+    const step = rawStep as Record<string, unknown>;
+    const stepType = typeof step.type === "string" ? step.type : "";
+    const stepId = typeof step.id === "string" ? step.id : undefined;
+
+    if (stepType === "api_call") {
+      const ep = findLinkedEndpoint(step, allNodes);
+      if (ep) {
+        const pathParams = ep.pathParams || [];
+        const bindings = (step.paramBindings || step.pathParamBindings || {}) as Record<string, unknown>;
+        const apiBindings = Array.isArray(step.apiBindings)
+          ? (step.apiBindings as Array<{ name?: string; argName?: string; source?: unknown }>)
+          : [];
+        for (const p of pathParams) {
+          if (!p?.name) continue;
+          const boundVal = bindings[p.name];
+          const apiBinding = apiBindings.find(
+            (ab) => ab.name === p.name || ab.argName === p.name,
+          );
+          const hasDirectVal =
+            boundVal !== undefined && boundVal !== null && String(boundVal).trim() !== "";
+          const hasApiBinding = apiBinding && hasAnySourceConfigured(apiBinding.source);
+          if (!hasDirectVal && !hasApiBinding) {
+            mismatches.push({
+              sectionId,
+              sectionName,
+              kind: "action",
+              itemId: actionId,
+              itemName: actionName,
+              stepId,
+              expected: p.type || "string",
+              actual: "undefined",
+              message: `Action "${actionName}" is missing required path param "${p.name}" (${p.type || "string"}) for ${ep.name}.`,
+            });
+          }
+        }
+      }
+      sawProducerStep = true;
+    } else if (stepType === "transform") {
+      const tBindings = Array.isArray(step.transformBindings)
+        ? (step.transformBindings as Array<{ argName?: string; source?: Record<string, unknown> }>)
+        : [];
+      for (const b of tBindings) {
+        const argLabel = b.argName || "arg";
+        if (!hasAnySourceConfigured(b.source)) {
+          mismatches.push({
+            sectionId,
+            sectionName,
+            kind: "action",
+            itemId: actionId,
+            itemName: actionName,
+            stepId,
+            expected: "string",
+            actual: "undefined",
+            message: `Action "${actionName}" transform arg "${argLabel}" has no source (passes undefined).`,
+          });
+        } else if (b.source?.kind === "prev_response" && !sawProducerStep) {
+          mismatches.push({
+            sectionId,
+            sectionName,
+            kind: "action",
+            itemId: actionId,
+            itemName: actionName,
+            stepId,
+            expected: "string",
+            actual: "undefined",
+            message: `Action "${actionName}" transform arg "${argLabel}" uses prev_response with no preceding step (passes undefined).`,
+          });
+        }
+      }
+      sawProducerStep = true;
+    } else if (stepType === "websocket_emit") {
+      const wsBindings = Array.isArray(step.websocketBindings)
+        ? (step.websocketBindings as Array<{ argName?: string; source?: Record<string, unknown> }>)
+        : [];
+      for (const b of wsBindings) {
+        const argLabel = b.argName || "arg";
+        if (!hasAnySourceConfigured(b.source)) {
+          mismatches.push({
+            sectionId,
+            sectionName,
+            kind: "action",
+            itemId: actionId,
+            itemName: actionName,
+            stepId,
+            expected: "string",
+            actual: "undefined",
+            message: `Action "${actionName}" websocket arg "${argLabel}" has no source (passes undefined).`,
+          });
+        } else if (b.source?.kind === "prev_response" && !sawProducerStep) {
+          mismatches.push({
+            sectionId,
+            sectionName,
+            kind: "action",
+            itemId: actionId,
+            itemName: actionName,
+            stepId,
+            expected: "string",
+            actual: "undefined",
+            message: `Action "${actionName}" websocket arg "${argLabel}" uses prev_response with no preceding step (passes undefined).`,
+          });
+        }
+      }
+      sawProducerStep = true;
+    } else if (stepType === "state_mutation") {
+      const src = step.stateValueSource as Record<string, unknown> | undefined;
+      if (src?.kind === "literal" && (src.value === undefined || src.value === null || String(src.value).trim() === "")) {
+        mismatches.push({
+          sectionId,
+          sectionName,
+          kind: "action",
+          itemId: actionId,
+          itemName: actionName,
+          stepId,
+          expected: "string",
+          actual: "undefined",
+          message: `Action "${actionName}" state mutation "${String(step.stateKey || "state")}" has empty literal value (passes undefined).`,
+        });
+      } else if (src?.kind === "prev_response" && !sawProducerStep) {
+        mismatches.push({
+          sectionId,
+          sectionName,
+          kind: "action",
+          itemId: actionId,
+          itemName: actionName,
+          stepId,
+          expected: "string",
+          actual: "undefined",
+          message: `Action "${actionName}" state mutation "${String(step.stateKey || "state")}" uses prev_response with no preceding step (passes undefined).`,
+        });
+      }
+    }
+
+    for (const nestedKey of ["thenSteps", "elseSteps", "onSuccessSteps", "onErrorSteps"]) {
+      if (Array.isArray(step[nestedKey])) {
+        mismatches.push(
+          ...getActionStepTypeMismatches(step[nestedKey] as unknown[], allNodes, {
+            sectionId,
+            sectionName,
+            actionId,
+            actionName,
+            hasPriorProducerStep: sawProducerStep,
+          }),
+        );
+      }
+    }
+  }
+
+  return mismatches;
+}
+
 export function getWebPageSectionTypeMismatches(
   section: PageSection,
   allNodes: readonly BackendNode[],
@@ -248,45 +431,51 @@ export function getWebPageSectionTypeMismatches(
     checkComponentBinding(comp);
   }
 
-  // 3. Check actionSteps for missing required endpoint params (undefined -> string mismatch)
-  const checkActionSteps = (act: UIEventItem, steps: unknown[]) => {
-    for (const rawStep of steps) {
-      if (!rawStep || typeof rawStep !== "object") continue;
-      const step = rawStep as Record<string, unknown>;
-      if (step.type === "api_call") {
-        const ep = findLinkedEndpoint(step, allNodes);
-        if (ep) {
-          const pathParams = ep.pathParams || [];
-          const bindings = (step.paramBindings || step.pathParamBindings || {}) as Record<string, unknown>;
-          for (const p of pathParams) {
-            if (!p?.name) continue;
-            const boundVal = bindings[p.name];
-            if (boundVal === undefined || boundVal === null || String(boundVal).trim() === "") {
-              mismatches.push({
-                sectionId: section.id,
-                sectionName,
-                kind: "action",
-                itemId: act.id,
-                itemName: act.name,
-                expected: p.type || "string",
-                actual: "undefined",
-                message: `Action "${act.name}" is missing required path param "${p.name}" (${p.type || "string"}) for ${ep.name}.`,
-              });
-            }
+  for (const act of section.actions || []) {
+    const storeBindings = [
+      ...(Array.isArray(act.storeActionBindings) ? act.storeActionBindings : []),
+      ...(act.storeActionBinding && !act.storeActionBindings?.length ? [act.storeActionBinding] : []),
+    ];
+    for (const sb of storeBindings) {
+      if (sb.updateSource === "static" && (!sb.customValue || !String(sb.customValue).trim())) {
+        mismatches.push({
+          sectionId: section.id,
+          sectionName,
+          kind: "action",
+          itemId: act.id,
+          itemName: act.name,
+          expected: sb.targetFieldType || "string",
+          actual: "undefined",
+          message: `Action "${act.name}" store update "${sb.actionName || sb.targetFieldName || "action"}" has static source with empty value (passes undefined).`,
+        });
+      }
+      if (sb.actionType === "custom" && sb.parameterMappings) {
+        for (const [paramKey, paramPath] of Object.entries(sb.parameterMappings)) {
+          if (!paramPath || !String(paramPath).trim()) {
+            mismatches.push({
+              sectionId: section.id,
+              sectionName,
+              kind: "action",
+              itemId: act.id,
+              itemName: act.name,
+              expected: "string",
+              actual: "undefined",
+              message: `Action "${act.name}" store action "${sb.actionName || "custom"}" param "${paramKey}" is unbound (passes undefined).`,
+            });
           }
         }
       }
-      for (const nestedKey of ["thenSteps", "elseSteps", "onSuccessSteps", "onErrorSteps"]) {
-        if (Array.isArray(step[nestedKey])) {
-          checkActionSteps(act, step[nestedKey] as unknown[]);
-        }
-      }
     }
-  };
 
-  for (const act of section.actions || []) {
     if (Array.isArray(act.actionSteps)) {
-      checkActionSteps(act, act.actionSteps);
+      mismatches.push(
+        ...getActionStepTypeMismatches(act.actionSteps, allNodes, {
+          sectionId: section.id,
+          sectionName,
+          actionId: act.id,
+          actionName: act.name,
+        }),
+      );
     }
   }
 

@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
+import { AlertCircle } from "lucide-react";
 import { Draggable } from "@hello-pangea/dnd";
-import type { BackendNode, Endpoint, UIEventItem } from "@workspace/canvas";
+import { getActionStepTypeMismatches, type BackendNode, type Endpoint, type UIEventItem } from "@workspace/canvas";
 import type { ActionStepItem } from "../TargetEndpointSection";
 import type { FrontendActionStepDraft, AvailablePath } from "./types";
 import type { ComboboxOption } from "./ActionFlowCombobox";
@@ -63,6 +64,15 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
   onDelete,
 }) => {
   const [expanded, setExpanded] = useState(false);
+  const stepErrors = useMemo(
+    () =>
+      getActionStepTypeMismatches(allSteps, allNodes, {
+        actionId,
+        actionName: actionItem?.name,
+      }).filter((m) => m.stepId === step.id),
+    [allSteps, allNodes, actionId, actionItem?.name, step.id],
+  );
+  const hasStepErrors = stepErrors.length > 0;
 
   return (
     <Draggable draggableId={step.id} index={index}>
@@ -73,7 +83,9 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
           className={`rounded-lg border bg-card transition-all ${
             snapshot.isDragging
               ? "shadow-lg border-primary/50 opacity-90 ring-1 ring-primary/30"
-              : "shadow-xs border-border/70 hover:border-border"
+              : hasStepErrors
+                ? "shadow-xs border-destructive/70 ring-1 ring-destructive/25 bg-destructive/[0.03]"
+                : "shadow-xs border-border/70 hover:border-border"
           }`}
         >
           {/* Header Row */}
@@ -84,9 +96,21 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
             allNodes={allNodes}
             endpoints={endpoints}
             dragHandleProps={provided.dragHandleProps}
+            stepErrors={stepErrors}
             onToggleExpand={() => setExpanded(!expanded)}
             onDelete={onDelete}
           />
+
+          {hasStepErrors && (
+            <div className="px-2.5 py-1.5 bg-destructive/10 border-t border-destructive/20 flex flex-col gap-0.5 text-[11px] text-destructive">
+              {stepErrors.map((err, errIdx) => (
+                <div key={errIdx} className="flex items-start gap-1.5">
+                  <AlertCircle size={12} className="shrink-0 mt-0.5" />
+                  <span>{err.message}</span>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Expanded Step Body */}
           {expanded && (

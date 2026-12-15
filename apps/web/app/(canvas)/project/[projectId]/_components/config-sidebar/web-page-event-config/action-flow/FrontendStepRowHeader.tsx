@@ -1,12 +1,13 @@
 import React from "react";
 import {
+  AlertCircle,
   ChevronDown,
   ChevronRight,
   GripVertical,
   Trash2,
 } from "lucide-react";
 import type { DraggableProvidedDragHandleProps } from "@hello-pangea/dnd";
-import type { BackendNode, Endpoint } from "@workspace/canvas";
+import type { BackendNode, Endpoint, SectionTypeMismatch } from "@workspace/canvas";
 import type { FrontendActionStepDraft } from "./types";
 import { FRONTEND_STEP_TYPE_META } from "./actionStepConstants";
 import { formatFieldSourceSummary } from "./fieldSourceUtils";
@@ -18,6 +19,7 @@ export interface FrontendStepRowHeaderProps {
   allNodes: BackendNode[];
   endpoints: (Endpoint & { nodeId: string })[];
   dragHandleProps?: DraggableProvidedDragHandleProps | null;
+  stepErrors?: SectionTypeMismatch[];
   onToggleExpand: () => void;
   onDelete: () => void;
 }
@@ -236,15 +238,21 @@ export const FrontendStepRowHeader: React.FC<FrontendStepRowHeaderProps> = ({
   allNodes,
   endpoints,
   dragHandleProps,
+  stepErrors = [],
   onToggleExpand,
   onDelete,
 }) => {
   const meta = FRONTEND_STEP_TYPE_META[step.type];
   const codePreview = formatStepCodePreview(step, allNodes, endpoints);
+  const hasErrors = stepErrors.length > 0;
 
   return (
     <div
-      className="flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer select-none bg-muted/20 hover:bg-muted/40 transition-colors"
+      className={`flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer select-none transition-colors ${
+        hasErrors
+          ? "bg-destructive/10 hover:bg-destructive/15"
+          : "bg-muted/20 hover:bg-muted/40"
+      }`}
       onClick={onToggleExpand}
     >
       {/* Drag Grip */}
@@ -274,6 +282,16 @@ export const FrontendStepRowHeader: React.FC<FrontendStepRowHeaderProps> = ({
       <span className="text-xs font-mono font-medium text-foreground/90 flex-1 truncate min-w-0">
         {codePreview}
       </span>
+
+      {hasErrors && (
+        <span
+          className="flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded border bg-destructive/15 text-destructive border-destructive/30 shrink-0"
+          title={stepErrors.map((e) => e.message).join("\n")}
+        >
+          <AlertCircle size={11} className="shrink-0" />
+          {stepErrors.length}
+        </span>
+      )}
 
       {/* Delete Button */}
       <button
