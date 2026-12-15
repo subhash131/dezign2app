@@ -186,9 +186,37 @@ export function layoutHangingStateStoreNodes({
         return getPagesBodyAlignedY(store, targetPages);
       };
 
+      const doesZoneStoreGroupOverlap = (g: (typeof zoneGroupsForApp)[number]): boolean => {
+        if (g.stores.length <= 1) return false;
+        const fallbackY = getZoneFallbackY(g);
+        const items = g.stores
+          .map((store, idx) => ({
+            idx,
+            targetY: getStoreTargetY(store, g) ?? fallbackY,
+            height: getNodeDimensions(store).height,
+          }))
+          .sort((a, b) => {
+            const diff = a.targetY - b.targetY;
+            return Math.abs(diff) > 1 ? diff : a.idx - b.idx;
+          });
+
+        for (let i = 1; i < items.length; i++) {
+          const prev = items[i - 1]!;
+          const curr = items[i]!;
+          if (curr.targetY < prev.targetY + prev.height + STATE_STORE_VERTICAL_GAP) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      const shouldStackZoneStores = (g: (typeof zoneGroupsForApp)[number]): boolean =>
+        g.stores.length > 1 &&
+        !expandedStoreZones.includes(g.zone.id) &&
+        doesZoneStoreGroupOverlap(g);
+
       const getZoneTargetY = (g: (typeof zoneGroupsForApp)[number]): number => {
-        const isStacked =
-          g.stores.length > 1 && !expandedStoreZones.includes(g.zone.id);
+        const isStacked = shouldStackZoneStores(g);
         if (isStacked) {
           for (let i = g.stores.length - 1; i >= 0; i--) {
             const targetY = getStoreTargetY(g.stores[i]!, g);
@@ -217,8 +245,7 @@ export function layoutHangingStateStoreNodes({
       let prevBottomY = -Infinity;
 
       sortedZoneGroups.forEach((g) => {
-        const isStacked =
-          g.stores.length > 1 && !expandedStoreZones.includes(g.zone.id);
+        const isStacked = shouldStackZoneStores(g);
 
         if (isStacked) {
           let startY = getZoneTargetY(g);

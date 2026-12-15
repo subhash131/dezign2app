@@ -700,12 +700,37 @@ export function useStateStoreHandLayout(
     return expandedList.includes(connectedZone.id);
   }, [connectedWebAppNode, connectedZone]);
 
-  const isStacked = hasMultipleCards && !isZoneExpanded;
+  const hasOverlappingPositions = useMemo(() => {
+    if (siblingStores.length <= 1) return false;
+    const positioned = siblingStores
+      .filter((s) => Boolean(s.position))
+      .map((s) => {
+        const fieldsCount = Array.isArray(s.data?.fields) ? s.data.fields.length : 0;
+        const estHeight = Math.max(220, 140 + fieldsCount * 42);
+        return {
+          y: s.position?.y ?? 0,
+          height: estHeight,
+        };
+      })
+      .sort((a, b) => a.y - b.y);
+
+    if (positioned.length <= 1) return true;
+    for (let i = 1; i < positioned.length; i++) {
+      const prev = positioned[i - 1]!;
+      const curr = positioned[i]!;
+      if (curr.y < prev.y + prev.height + 30) {
+        return true;
+      }
+    }
+    return false;
+  }, [siblingStores]);
+
+  const isStacked = hasMultipleCards && !isZoneExpanded && hasOverlappingPositions;
 
   const hasAlignedRef = React.useRef(false);
   React.useEffect(() => {
     if (hasAlignedRef.current) return;
-    if (cardIndex !== 0 || !hasMultipleCards || isZoneExpanded || !connectedWebAppNode || !connectedZone) {
+    if (cardIndex !== 0 || !isStacked || !connectedWebAppNode || !connectedZone) {
       return;
     }
 

@@ -359,4 +359,57 @@ describe("hangingStateStoreLayout - Auto-Layout for Zone-Stacked State Store Nod
     // Deck offset is preserved
     expect(chatIdStorePos.y - layoutStorePos.y).toBeCloseTo(STORE_CARD_HEADER_OFFSET_Y, 0);
   });
+
+  it("does not stack StateStore nodes when their target WebPages are far apart and stores do not overlap", () => {
+    const nodes: LayoutNode[] = [
+      {
+        id: "web-app-1",
+        type: "webApp",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "web",
+          zones: [{ id: "zone-public", handleId: "public-in", name: "Public", accessType: "public" }],
+          expandedZones: ["zone-public"],
+          expandedStoreZones: [],
+        },
+      },
+      { id: "page-home", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/" } },
+      { id: "page-mid", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/mid" } },
+      { id: "page-far", type: "webPage", position: { x: 0, y: 0 }, data: { label: "/far" } },
+      { id: "store-home", type: "state_store", position: { x: 0, y: 0 }, data: { label: "homeStore", storeName: "homeStore" } },
+      { id: "store-far", type: "state_store", position: { x: 0, y: 0 }, data: { label: "farStore", storeName: "farStore" } },
+    ];
+
+    const edges: LayoutEdge[] = [
+      { id: "e1", source: "web-app-1", target: "page-home", sourceHandle: "public-in", targetHandle: "page-in" },
+      { id: "e2", source: "web-app-1", target: "page-mid", sourceHandle: "public-in", targetHandle: "page-in" },
+      { id: "e3", source: "web-app-1", target: "page-far", sourceHandle: "public-in", targetHandle: "page-in" },
+      { id: "e-s1", source: "store-home", target: "page-home", sourceHandle: "store-field-out-a", targetHandle: "section-state-in-s1-a" },
+      { id: "e-s2", source: "store-far", target: "page-far", sourceHandle: "store-field-out-b", targetHandle: "section-state-in-s2-b" },
+    ];
+
+    let appliedChanges: PositionNodeChange[] = [];
+    performGraphLayout({
+      nodes,
+      edges,
+      onNodesChange: (c) => {
+        appliedChanges = c;
+      },
+      fitView: vi.fn(),
+      direction: "LR",
+    });
+
+    const posMap = new Map(appliedChanges.map((c) => [c.id, c.position]));
+    const pageHomePos = posMap.get("page-home")!;
+    const pageFarPos = posMap.get("page-far")!;
+    const storeHomePos = posMap.get("store-home")!;
+    const storeFarPos = posMap.get("store-far")!;
+
+    // Neither store is stacked; each sits individually next to its own target webpage
+    expect(storeHomePos.x).toBeCloseTo(storeFarPos.x, 0);
+    expect(storeHomePos.y - pageHomePos.y).toBeGreaterThanOrEqual(80);
+    expect(storeHomePos.y - pageHomePos.y).toBeLessThanOrEqual(140);
+    expect(storeFarPos.y - pageFarPos.y).toBeGreaterThanOrEqual(80);
+    expect(storeFarPos.y - pageFarPos.y).toBeLessThanOrEqual(140);
+  });
 });
