@@ -248,6 +248,11 @@ export function NodeMentionPopover({
                         <span className="px-1 py-0 rounded bg-sidebar/80 border border-sidebar-border/70 text-[9px] text-muted-foreground shrink-0">
                           {node.typeLabel}
                         </span>
+                        {node.zoneName && (
+                          <span className="px-1 py-0 rounded bg-indigo-500/10 border border-indigo-500/25 text-[9px] text-indigo-400 shrink-0 truncate max-w-[140px]">
+                            {node.zoneName}
+                          </span>
+                        )}
                       </div>
                       {node.detail && (
                         <span className="text-[10px] text-muted-foreground truncate">

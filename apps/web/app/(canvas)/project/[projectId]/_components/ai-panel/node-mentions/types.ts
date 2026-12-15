@@ -15,6 +15,7 @@ export interface MentionNodeItem {
   slug: string;
   label: string;
   detail?: string;
+  zoneName?: string;
   children: MentionPartItem[];
 }
 

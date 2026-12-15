@@ -124,9 +124,75 @@ function buildNodeChildren(
   }
 }
 
+const DEFAULT_WEBAPP_ZONES = [
+  { id: "zone-public", handleId: "public-in", name: "Public Section" },
+  { id: "zone-private", handleId: "private-in", name: "Private Section" },
+] as const;
+
+function isWebPageLayout(node: BackendNode): boolean {
+  if (node.type !== "webPage") return false;
+  const rawLabel = (node.data?.label ?? "").trim();
+  const cleanLabel = rawLabel.replace(/^\/+/, "").toLowerCase();
+  return Boolean(node.data?.isLayout) || cleanLabel === "layout";
+}
+
+function resolveWebPageZoneName(
+  node: BackendNode,
+  allNodes: BackendNode[],
+  edges: BackendEdge[],
+): string | undefined {
+  if (node.type !== "webPage") return undefined;
+
+  const incomingEdge = edges.find((e) => {
+    if (e.target !== node.id && e.source !== node.id) return false;
+    const otherId = e.source === node.id ? e.target : e.source;
+    const otherNode = allNodes.find((n) => n.id === otherId);
+    return otherNode?.type === "webApp";
+  });
+
+  if (incomingEdge) {
+    const otherId =
+      incomingEdge.source === node.id ? incomingEdge.target : incomingEdge.source;
+    const connectedWebAppNode = allNodes.find(
+      (n) => n.id === otherId && n.type === "webApp",
+    );
+    if (connectedWebAppNode) {
+      const handleId =
+        incomingEdge.source === connectedWebAppNode.id
+          ? incomingEdge.sourceHandle
+          : incomingEdge.targetHandle;
+      const zones =
+        connectedWebAppNode.data?.zones && connectedWebAppNode.data.zones.length > 0
+          ? connectedWebAppNode.data.zones
+          : DEFAULT_WEBAPP_ZONES;
+      const matchedZone = zones.find((z) => z.handleId === handleId);
+      if (matchedZone?.name) return matchedZone.name;
+      if (handleId === "public-in") return "Public Section";
+      if (handleId === "private-in") return "Private Section";
+    }
+  }
+
+  const zoneId = node.data?.zoneId;
+  if (zoneId) {
+    for (const candidate of allNodes) {
+      if (candidate.type !== "webApp" || !candidate.data?.zones?.length) continue;
+      const matched = candidate.data.zones.find((z) => z.id === zoneId);
+      if (matched?.name) return matched.name;
+    }
+    const defaultMatch = DEFAULT_WEBAPP_ZONES.find((z) => z.id === zoneId);
+    if (defaultMatch) return defaultMatch.name;
+    if (zoneId === "public") return "Public Section";
+    if (zoneId === "private") return "Private Section";
+    return zoneId;
+  }
+
+  return undefined;
+}
+
 function getNodeSummaryDetail(
   node: BackendNode,
   endpoints: EndpointWithNode[],
+  zoneName?: string,
 ): string | undefined {
   const data = node.data;
   if (node.type === "service") {
@@ -139,6 +205,13 @@ function getNodeSummaryDetail(
       : `port ${data.port ?? "8080"}`;
   }
   if (node.type === "webPage") {
+    if (isWebPageLayout(node)) {
+      const route = data.route?.trim();
+      if (route && route.replace(/^\/+/, "").toLowerCase() !== "layout") {
+        return route;
+      }
+      return zoneName ? undefined : "Layout";
+    }
     return data.route || data.label;
   }
   if (node.type === "webApp") {
@@ -187,7 +260,10 @@ export function buildMentionNodeTree(
     const label = getPrimaryNodeLabel(node);
     const typeLabel = getNodeTypeDisplayLabel(node.type);
     const baseSlug = formatMentionSegment(label, node.type || "node");
-    const detail = getNodeSummaryDetail(node, endpoints);
+    const zoneName = isWebPageLayout(node)
+      ? resolveWebPageZoneName(node, nodes, edges)
+      : undefined;
+    const detail = getNodeSummaryDetail(node, endpoints, zoneName);
     const children = assignUniquePartSlugs(
       buildNodeChildren(node, nodes, endpoints, events, testCases, edges),
     );
@@ -198,6 +274,7 @@ export function buildMentionNodeTree(
       slug: baseSlug,
       label,
       ...(detail ? { detail } : {}),
+      ...(zoneName ? { zoneName } : {}),
       children,
     };
   });

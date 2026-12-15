@@ -93,6 +93,7 @@ export function resolveMentionMenuState(
           node.label,
           node.nodeType,
           node.typeLabel,
+          node.zoneName,
           node.detail,
         ]),
       }))
