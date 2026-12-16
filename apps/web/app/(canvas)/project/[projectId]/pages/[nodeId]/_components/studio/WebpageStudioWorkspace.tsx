@@ -14,6 +14,8 @@ import {
   ThemeDesignTokens,
   buildDefaultStudioBinding,
   ensureSectionHasGrid,
+  pageRouteToUrl,
+  parsePageRoute,
   resolveSectionGridConfig,
 } from "@workspace/canvas";
 import { BackendEdge, BackendNode } from "@/types/canvas";
@@ -30,11 +32,26 @@ import {
   PopoverTrigger,
 } from "@workspace/ui/components/popover";
 import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select";
+import {
+  ArrowUpDown,
+  Eye,
+  EyeOff,
   Grid3x3,
   Laptop,
+  Lock,
+  MonitorSmartphone,
   Moon,
   Palette,
   Play,
+  RotateCw,
   Save,
   Smartphone,
   Sun,
@@ -43,6 +60,13 @@ import {
 import { toast } from "sonner";
 import { StudioLeftPanel } from "./StudioLeftPanel";
 import { StudioCanvasBoard, StudioViewport } from "./StudioCanvasBoard";
+import {
+  DEFAULT_DEVICE_PRESET_BY_VIEWPORT,
+  DeviceScrollMode,
+  DeviceZoomMode,
+  STUDIO_DEVICE_PRESETS,
+  getDevicePresetById,
+} from "./DevicePreviewFrame";
 import { StudioRightInspector } from "./StudioRightInspector";
 import { CustomComponentDialog } from "./CustomComponentDialog";
 
@@ -99,10 +123,29 @@ export function WebpageStudioWorkspace({
     bindingId: string;
   } | null>(null);
   const [viewport, setViewport] = useState<StudioViewport>("desktop");
+  const [devicePreview, setDevicePreview] = useState(false);
+  const [devicePresetByViewport, setDevicePresetByViewport] = useState<
+    Record<StudioViewport, string>
+  >(DEFAULT_DEVICE_PRESET_BY_VIEWPORT);
+  const [deviceLandscape, setDeviceLandscape] = useState(false);
+  const [scrollMode, setScrollMode] = useState<DeviceScrollMode>("scrollable");
+  const [showScrollbar, setShowScrollbar] = useState(true);
+  const [deviceZoom, setDeviceZoom] = useState<DeviceZoomMode>("fit");
   const [showGrid, setShowGrid] = useState(true);
   const [darkPreview, setDarkPreview] = useState(true);
   const [motionReplayKey, setMotionReplayKey] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
+
+  const activeDevicePreset = useMemo(
+    () => getDevicePresetById(devicePresetByViewport[viewport]),
+    [devicePresetByViewport, viewport],
+  );
+
+  const rawPageLabel = typeof pageNode.data?.label === "string" ? pageNode.data.label : "";
+  const pageRoute = pageRouteToUrl(rawPageLabel);
+  const pageTitle = parsePageRoute(rawPageLabel) || rawPageLabel || "Page";
+  const appPort = webAppNode?.data?.port || "3000";
+  const pageUrl = `http://localhost:${appPort}${pageRoute}`;
 
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [customSourceBinding, setCustomSourceBinding] =
@@ -420,12 +463,27 @@ export function WebpageStudioWorkspace({
             })}
           </div>
 
+          {/* Device Preview Mode Toggle */}
           <Button
             type="button"
-            variant={showGrid ? "secondary" : "ghost"}
+            variant={devicePreview ? "default" : "outline"}
             size="sm"
+            className="h-7 px-2.5 text-[11px] gap-1.5"
+            onClick={() => setDevicePreview((prev) => !prev)}
+            title="Preview inside device & browser frame with viewport clipping"
+          >
+            <MonitorSmartphone className="w-3.5 h-3.5" />
+            <span>Device Preview</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant={showGrid && !devicePreview ? "secondary" : "ghost"}
+            size="sm"
+            disabled={devicePreview}
             className="h-7 px-2 text-[11px] gap-1"
             onClick={() => setShowGrid((g) => !g)}
+            title={devicePreview ? "Grid guides are hidden in Device Preview" : "Toggle grid guides"}
           >
             <Grid3x3 className="w-3.5 h-3.5" />
             <span>Grid</span>
@@ -506,6 +564,137 @@ export function WebpageStudioWorkspace({
         </Button>
       </div>
 
+      {/* Contextual Device & Scrollable Preview Options Bar */}
+      {devicePreview && (
+        <div className="px-3 py-1.5 border-b border-sidebar-border bg-muted/35 flex flex-wrap items-center justify-between gap-2 shrink-0 select-none">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Device Preset Selector */}
+            <Select
+              value={activeDevicePreset.id}
+              onValueChange={(nextId) => {
+                const chosen = getDevicePresetById(nextId);
+                setViewport(chosen.viewport);
+                setDevicePresetByViewport((prev) => ({
+                  ...prev,
+                  [chosen.viewport]: chosen.id,
+                }));
+                if (!chosen.rotatable) {
+                  setDeviceLandscape(false);
+                }
+              }}
+            >
+              <SelectTrigger size="sm" className="h-7 text-[11px] min-w-[175px] bg-background/80">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(["desktop", "tablet", "mobile"] as const).map((vpGroup) => (
+                  <SelectGroup key={vpGroup}>
+                    <SelectLabel className="text-[10px] uppercase tracking-wider">
+                      {vpGroup}
+                    </SelectLabel>
+                    {STUDIO_DEVICE_PRESETS.filter((p) => p.viewport === vpGroup).map((p) => (
+                      <SelectItem key={p.id} value={p.id} className="text-xs">
+                        {p.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                ))}
+              </SelectContent>
+            </Select>
+
+            {/* Orientation Toggle (Tablet / Mobile) */}
+            {activeDevicePreset.rotatable && (
+              <Button
+                type="button"
+                variant={deviceLandscape ? "secondary" : "ghost"}
+                size="sm"
+                className="h-7 px-2 text-[11px] gap-1"
+                onClick={() => setDeviceLandscape((l) => !l)}
+                title="Rotate device orientation (Portrait / Landscape)"
+              >
+                <RotateCw className="w-3 h-3" />
+                <span>{deviceLandscape ? "Landscape" : "Portrait"}</span>
+              </Button>
+            )}
+
+            <div className="h-4 w-px bg-border" />
+
+            {/* Scrollable Options */}
+            <div className="flex items-center bg-background/70 border border-border rounded-md p-0.5">
+              <button
+                type="button"
+                onClick={() => setScrollMode("scrollable")}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors ${
+                  scrollMode === "scrollable"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+                title="Allow scrolling inside the browser viewport"
+              >
+                <ArrowUpDown className="w-3 h-3" />
+                <span>Scrollable</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setScrollMode("fixed")}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors ${
+                  scrollMode === "fixed"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+                title="Clip strictly to the visible viewport (no scroll)"
+              >
+                <Lock className="w-3 h-3" />
+                <span>Fold Only</span>
+              </button>
+            </div>
+
+            {scrollMode === "scrollable" && (
+              <Button
+                type="button"
+                variant={showScrollbar ? "secondary" : "ghost"}
+                size="sm"
+                className="h-7 px-2 text-[11px] gap-1"
+                onClick={() => setShowScrollbar((s) => !s)}
+                title="Toggle scrollbar visibility inside the device browser"
+              >
+                {showScrollbar ? (
+                  <Eye className="w-3 h-3" />
+                ) : (
+                  <EyeOff className="w-3 h-3" />
+                )}
+                <span>Scrollbar</span>
+              </Button>
+            )}
+          </div>
+
+          {/* Zoom Controls */}
+          <div className="flex items-center gap-1 bg-background/70 border border-border rounded-md p-0.5">
+            {(
+              [
+                { value: "fit", label: "Fit" },
+                { value: 0.5, label: "50%" },
+                { value: 0.75, label: "75%" },
+                { value: 1, label: "100%" },
+              ] as const
+            ).map((z) => (
+              <button
+                key={String(z.value)}
+                type="button"
+                onClick={() => setDeviceZoom(z.value)}
+                className={`px-2 py-0.5 rounded text-[11px] font-mono cursor-pointer transition-colors ${
+                  deviceZoom === z.value
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {z.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* 3-Pane Studio Workspace */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <StudioLeftPanel
@@ -579,6 +768,15 @@ export function WebpageStudioWorkspace({
           darkPreview={darkPreview}
           motionReplayKey={motionReplayKey}
           customComponents={customComponents}
+          devicePreview={devicePreview}
+          devicePreset={activeDevicePreset}
+          deviceLandscape={deviceLandscape}
+          scrollMode={scrollMode}
+          showScrollbar={showScrollbar}
+          deviceZoom={deviceZoom}
+          pageTitle={pageTitle}
+          pageUrl={pageUrl}
+          onReplayMotion={() => setMotionReplayKey((k) => k + 1)}
           onSelectSection={(secId) => {
             setSelectedSectionId(secId);
             setSelectedBindingId(null);

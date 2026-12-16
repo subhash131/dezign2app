@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ComponentBindingType,
   ComponentElementBinding,
@@ -17,6 +17,14 @@ import {
 } from "@workspace/canvas";
 import { BackendNode } from "@/types/canvas";
 import { StudioBrickRenderer } from "./StudioBrickRenderer";
+import {
+  DevicePreviewFrame,
+  DeviceScrollMode,
+  DeviceZoomMode,
+  StudioDevicePreset,
+  getDevicePresetById,
+  DEFAULT_DEVICE_PRESET_BY_VIEWPORT,
+} from "./DevicePreviewFrame";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
@@ -46,6 +54,15 @@ interface StudioCanvasBoardProps {
   darkPreview: boolean;
   motionReplayKey: number;
   customComponents: CustomStudioComponent[];
+  devicePreview?: boolean;
+  devicePreset?: StudioDevicePreset;
+  deviceLandscape?: boolean;
+  scrollMode?: DeviceScrollMode;
+  showScrollbar?: boolean;
+  deviceZoom?: DeviceZoomMode;
+  pageTitle?: string;
+  pageUrl?: string;
+  onReplayMotion?: () => void;
   onSelectSection: (sectionId: string) => void;
   onSelectBinding: (sectionId: string, bindingId: string) => void;
   onDropNewBrick: (
@@ -87,6 +104,15 @@ export function StudioCanvasBoard({
   darkPreview,
   motionReplayKey,
   customComponents,
+  devicePreview = false,
+  devicePreset,
+  deviceLandscape = false,
+  scrollMode = "scrollable",
+  showScrollbar = true,
+  deviceZoom = "fit",
+  pageTitle = "Page",
+  pageUrl = "http://localhost:3000/",
+  onReplayMotion,
   onSelectSection,
   onSelectBinding,
   onDropNewBrick,
@@ -109,6 +135,36 @@ export function StudioCanvasBoard({
     rowSpan: number;
   } | null>(null);
   const boardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const updateSize = () => {
+      setStageSize({ width: el.clientWidth, height: el.clientHeight });
+    };
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const resolvedPreset =
+    devicePreset ?? getDevicePresetById(DEFAULT_DEVICE_PRESET_BY_VIEWPORT[viewport]);
+  const activeViewportWidth = devicePreview
+    ? resolvedPreset.rotatable && deviceLandscape
+      ? resolvedPreset.height
+      : resolvedPreset.width
+    : viewport === "mobile"
+      ? 390
+      : viewport === "tablet"
+        ? 768
+        : 1280;
+  const isCompactMobile = devicePreview ? activeViewportWidth < 640 : viewport === "mobile";
 
   // Resolve layout shell topbar / sidebar from connected layoutNode
   const layoutSections: PageSection[] = layoutNode?.data?.sections || [];
@@ -219,35 +275,62 @@ export function StudioCanvasBoard({
     ? (overlaySection.componentBindings || []).find((b) => b.id === activeOverlay.bindingId) || null
     : null;
 
-  return (
-    <div className="flex-1 min-w-0 h-full overflow-auto bg-muted/40 relative flex flex-col items-center p-6">
-      {/* Artboard Frame */}
-      <div
-        className={cn(
-          "rounded-xl border border-border shadow-xl transition-all duration-200 flex flex-col min-h-[680px] overflow-hidden relative",
-          darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
-        )}
-        style={{
-          width: VIEWPORT_WIDTH_MAP[viewport],
-          maxWidth: viewport === "desktop" ? "1280px" : VIEWPORT_WIDTH_MAP[viewport],
-        }}
-      >
-        {/* Connected Zone Layout Shell Topbar (Locked Chrome) */}
-        {!isLayoutPage && layoutNode && layoutTopbar && (
-          <div className="px-4 py-2.5 border-b border-border/60 bg-muted/30 flex items-center justify-between opacity-75 select-none">
-            <div className="flex items-center gap-2 text-xs font-semibold">
-              <PanelTop className="w-4 h-4 text-indigo-400" />
-              <span>{layoutTopbar.propMappings?.topbarTitle || "App Header"}</span>
+  const artboardBody = (
+    <>
+      {/* Connected Zone Layout Shell Topbar (Locked Chrome) */}
+      {!isLayoutPage && layoutNode && layoutTopbar && (
+        <div className="px-4 py-2.5 border-b border-border/60 bg-muted/30 flex items-center justify-between opacity-85 select-none shrink-0">
+          <div className="flex items-center gap-2 text-xs font-semibold">
+            <PanelTop className="w-4 h-4 text-indigo-400" />
+            <span>{layoutTopbar.propMappings?.topbarTitle || "App Header"}</span>
+            {!devicePreview && (
               <Badge variant="outline" className="text-[9px] px-1.5 py-0">
                 Layout Shell
               </Badge>
+            )}
+          </div>
+          {!devicePreview && onJumpToLayout && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 text-[10px]"
+              onClick={onJumpToLayout}
+            >
+              Edit Layout
+            </Button>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-1 min-h-0">
+        {/* Connected Zone Layout Shell Sidebar (Locked Chrome) */}
+        {!isLayoutPage && layoutNode && layoutSidebar && !isCompactMobile && (
+          <div className="w-48 shrink-0 border-r border-border/60 bg-muted/20 p-3 flex flex-col justify-between opacity-85 select-none">
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                <PanelLeft className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="truncate">
+                  {layoutSidebar.propMappings?.sidebarTitle || "Navigation"}
+                </span>
+              </div>
+              <div className="space-y-1 pt-2">
+                {(layoutSidebar.propMappings?.sidebarStaticItems || []).slice(0, 5).map((item) => (
+                  <div
+                    key={item.id}
+                    className="px-2 py-1 rounded text-[11px] text-muted-foreground bg-background/40 truncate"
+                  >
+                    {item.name}
+                  </div>
+                ))}
+              </div>
             </div>
-            {onJumpToLayout && (
+            {!devicePreview && onJumpToLayout && (
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="sm"
-                className="h-6 text-[10px]"
+                className="h-6 text-[10px] w-full"
                 onClick={onJumpToLayout}
               >
                 Edit Layout
@@ -256,80 +339,52 @@ export function StudioCanvasBoard({
           </div>
         )}
 
-        <div className="flex flex-1 min-h-0">
-          {/* Connected Zone Layout Shell Sidebar (Locked Chrome) */}
-          {!isLayoutPage && layoutNode && layoutSidebar && viewport !== "mobile" && (
-            <div className="w-48 shrink-0 border-r border-border/60 bg-muted/20 p-3 flex flex-col justify-between opacity-75 select-none">
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <PanelLeft className="w-3.5 h-3.5 text-indigo-400" />
-                  <span className="truncate">
-                    {layoutSidebar.propMappings?.sidebarTitle || "Navigation"}
-                  </span>
-                </div>
-                <div className="space-y-1 pt-2">
-                  {(layoutSidebar.propMappings?.sidebarStaticItems || []).slice(0, 5).map((item) => (
-                    <div
-                      key={item.id}
-                      className="px-2 py-1 rounded text-[11px] text-muted-foreground bg-background/40 truncate"
-                    >
-                      {item.name}
-                    </div>
-                  ))}
-                </div>
-              </div>
-              {onJumpToLayout && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-6 text-[10px] w-full"
-                  onClick={onJumpToLayout}
-                >
-                  Edit Layout
-                </Button>
-              )}
-            </div>
+        {/* Main {children} Page Content Sections */}
+        <div
+          className={cn(
+            "flex-1 min-w-0 flex flex-col",
+            !devicePreview && "divide-y divide-border/50",
           )}
+        >
+          {sections.map((sec) => {
+            const isChildrenPlaceholder =
+              isLayoutPage && sec.name.toLowerCase().includes("children");
+            const cfg = resolveSectionGridConfig(sec.gridConfig);
+            const bindings = sec.componentBindings || [];
+            const rowCount = devicePreview
+              ? Math.max(1, computeBoardRowCount(bindings, 1))
+              : Math.max(cfg.minRows, computeBoardRowCount(bindings, cfg.minRows) + 2);
+            const isMobileView = isCompactMobile;
+            const isSecSelected = !devicePreview && selectedSectionId === sec.id;
 
-          {/* Main {children} Page Content Sections */}
-          <div className="flex-1 min-w-0 flex flex-col divide-y divide-border/50">
-            {sections.map((sec) => {
-              const isChildrenPlaceholder =
-                isLayoutPage && sec.name.toLowerCase().includes("children");
-              const cfg = resolveSectionGridConfig(sec.gridConfig);
-              const bindings = sec.componentBindings || [];
-              const rowCount = Math.max(cfg.minRows, computeBoardRowCount(bindings, cfg.minRows) + 2);
-              const isMobileView = viewport === "mobile";
-              const isSecSelected = selectedSectionId === sec.id;
-
-              if (isChildrenPlaceholder) {
-                return (
-                  <div
-                    key={sec.id}
-                    className="p-6 m-4 rounded-xl border-2 border-dashed border-indigo-500/40 bg-indigo-500/5 flex flex-col items-center justify-center text-center min-h-[260px]"
-                  >
-                    <LayoutTemplate className="w-7 h-7 text-indigo-400 mb-2" />
-                    <div className="text-sm font-semibold text-indigo-400">
-                      Next.js {"{children}"} Slot
-                    </div>
-                    <p className="text-xs text-muted-foreground max-w-md mt-1">
-                      Child pages connected to this route group render inside this frame.
-                    </p>
-                  </div>
-                );
-              }
-
+            if (isChildrenPlaceholder) {
               return (
                 <div
                   key={sec.id}
-                  onClick={() => onSelectSection(sec.id)}
-                  className={cn(
-                    "relative transition-colors",
-                    isSecSelected && !selectedBindingId && "ring-2 ring-inset ring-primary/40",
-                  )}
+                  className="p-6 m-4 rounded-xl border-2 border-dashed border-indigo-500/40 bg-indigo-500/5 flex flex-col items-center justify-center text-center min-h-[260px]"
                 >
-                  {/* Section Pill Label */}
+                  <LayoutTemplate className="w-7 h-7 text-indigo-400 mb-2" />
+                  <div className="text-sm font-semibold text-indigo-400">
+                    Next.js {"{children}"} Slot
+                  </div>
+                  <p className="text-xs text-muted-foreground max-w-md mt-1">
+                    Child pages connected to this route group render inside this frame.
+                  </p>
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={sec.id}
+                onClick={() => onSelectSection(sec.id)}
+                className={cn(
+                  "relative transition-colors",
+                  isSecSelected && !selectedBindingId && "ring-2 ring-inset ring-primary/40",
+                )}
+              >
+                {/* Section Pill Label (Editor only) */}
+                {!devicePreview && (
                   <div className="px-3 py-1 bg-muted/30 border-b border-border/40 flex items-center justify-between text-[10px]">
                     <span className="font-semibold text-muted-foreground uppercase tracking-wider">
                       {sec.name}
@@ -338,16 +393,17 @@ export function StudioCanvasBoard({
                       {cfg.columns}-col Lego Grid · {cfg.rowUnitPx}px tracks
                     </span>
                   </div>
+                )}
 
-                  {/* Interactive Lego Grid Board */}
-                  <div
-                    ref={(el) => {
-                      if (el) boardRefs.current.set(sec.id, el);
-                      else boardRefs.current.delete(sec.id);
-                    }}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      if (isMobileView) return;
+                {/* Interactive Lego Grid Board */}
+                <div
+                  ref={(el) => {
+                    if (el) boardRefs.current.set(sec.id, el);
+                    else boardRefs.current.delete(sec.id);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (isMobileView || devicePreview) return;
 
                       let colSpan = 4;
                       let rowSpan = 2;
@@ -389,7 +445,7 @@ export function StudioCanvasBoard({
                     onDrop={(e) => {
                       e.preventDefault();
                       setDragGhost(null);
-                      if (isMobileView) return;
+                      if (isMobileView || devicePreview) return;
 
                       if (draggingExisting && draggingExisting.sectionId === sec.id) {
                         const candidate = computeGridCoordsFromPointer(
@@ -457,12 +513,16 @@ export function StudioCanvasBoard({
                       gridAutoRows: isMobileView ? "auto" : `${cfg.rowUnitPx}px`,
                       gap: `${cfg.gapPx}px`,
                       padding: `${cfg.paddingY}px ${cfg.paddingX}px`,
-                      minHeight: isMobileView ? "240px" : `${rowCount * (cfg.rowUnitPx + cfg.gapPx)}px`,
+                      minHeight: isMobileView
+                        ? devicePreview
+                          ? undefined
+                          : "240px"
+                        : `${rowCount * (cfg.rowUnitPx + cfg.gapPx)}px`,
                       backgroundColor: cfg.background || undefined,
                     }}
                   >
                     {/* Visual Grid Guides (background overlay) */}
-                    {showGrid && !isMobileView && (
+                    {showGrid && !isMobileView && !devicePreview && (
                       <div
                         className="pointer-events-none absolute inset-0 grid"
                         style={{
@@ -507,9 +567,9 @@ export function StudioCanvasBoard({
                       return (
                         <div
                           key={b.id}
-                          draggable={!b.locked && !isMobileView}
+                          draggable={!b.locked && !isMobileView && !devicePreview}
                           onDragStart={(e) => {
-                            if (b.locked || isMobileView) {
+                            if (b.locked || isMobileView || devicePreview) {
                               e.preventDefault();
                               return;
                             }
@@ -537,10 +597,12 @@ export function StudioCanvasBoard({
                           }}
                           className={cn(
                             "group relative rounded-md transition-shadow",
-                            !b.locked && !isMobileView && "cursor-grab active:cursor-grabbing",
-                            isSelected
+                            !b.locked && !isMobileView && !devicePreview && "cursor-grab active:cursor-grabbing",
+                            isSelected && !devicePreview
                               ? "ring-2 ring-primary ring-offset-1 ring-offset-background"
-                              : "hover:ring-1 hover:ring-primary/50",
+                              : isSelected && devicePreview
+                                ? "ring-1 ring-primary/70"
+                                : "hover:ring-1 hover:ring-primary/50",
                           )}
                           style={{
                             gridColumn: isMobileView
@@ -553,7 +615,7 @@ export function StudioCanvasBoard({
                           }}
                         >
                           {/* Selection Coordinate Pill */}
-                          {isSelected && (
+                          {isSelected && !devicePreview && (
                             <div className="absolute -top-5 left-0 z-50 flex items-center gap-1 px-1.5 py-0.5 rounded bg-primary text-primary-foreground text-[9px] font-mono shadow-sm pointer-events-none">
                               <span>
                                 ({g.colStart},{g.rowStart}) · {g.colSpan}x{g.rowSpan}
@@ -570,7 +632,7 @@ export function StudioCanvasBoard({
                           />
 
                           {/* Lego Resize Handles (Right, Bottom, Bottom-Right) */}
-                          {isSelected && !b.locked && !isMobileView && (
+                          {isSelected && !b.locked && !isMobileView && !devicePreview && (
                             <>
                               <div
                                 onMouseDown={(e) => handleStartResize(e, sec, b, "x")}
@@ -751,7 +813,44 @@ export function StudioCanvasBoard({
             </div>
           </div>
         )}
-      </div>
+    </>
+  );
+
+  return (
+    <div
+      ref={stageRef}
+      className="flex-1 min-w-0 h-full overflow-auto bg-muted/40 relative flex flex-col items-center p-6"
+    >
+      {devicePreview ? (
+        <DevicePreviewFrame
+          viewport={viewport}
+          preset={resolvedPreset}
+          landscape={deviceLandscape}
+          scrollMode={scrollMode}
+          showScrollbar={showScrollbar}
+          zoom={deviceZoom}
+          stageSize={stageSize}
+          darkPreview={darkPreview}
+          pageTitle={pageTitle}
+          pageUrl={pageUrl}
+          onReplayMotion={onReplayMotion}
+        >
+          {artboardBody}
+        </DevicePreviewFrame>
+      ) : (
+        <div
+          className={cn(
+            "rounded-xl border border-border shadow-xl transition-all duration-200 flex flex-col min-h-[680px] overflow-hidden relative",
+            darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
+          )}
+          style={{
+            width: VIEWPORT_WIDTH_MAP[viewport],
+            maxWidth: viewport === "desktop" ? "1280px" : VIEWPORT_WIDTH_MAP[viewport],
+          }}
+        >
+          {artboardBody}
+        </div>
+      )}
     </div>
   );
 }
