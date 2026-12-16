@@ -58,9 +58,8 @@ export default function PageEditorPage({
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const patchNodeData = useMutation(api.canvas.patchNodeData);
 
-  // Layout sidebar stores
-  const aiPanelOpen = useSidebarStore((s) => s.aiPanelOpen);
-  const setAiPanelOpen = useSidebarStore((s) => s.setAiPanelOpen);
+  // Layout sidebar stores (keep page AI panel closed by default so Studio isn't covered)
+  const [aiPanelOpen, setAiPanelOpen] = useState(false);
   const terminalOpen = useSidebarStore((s) => s.terminalOpen);
   const setTerminalOpen = useSidebarStore((s) => s.setTerminalOpen);
 
