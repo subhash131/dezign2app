@@ -270,7 +270,7 @@ export function StudioBrickRenderer({
           <Textarea
             readOnly
             placeholder={binding.propMappings?.placeholder || labelText}
-            className="w-full h-full text-xs resize-none pointer-events-none"
+            className="w-full h-full min-h-0 text-xs resize-none pointer-events-none"
           />
         );
       case "select":
@@ -522,7 +522,7 @@ export function StudioBrickRenderer({
     return (
       <motion.div
         key={`${binding.id}-${motionReplayKey}`}
-        className="w-full h-full"
+        className="w-full h-full min-w-0 min-h-0 overflow-hidden"
         style={inlineStyle}
         {...motionProps}
       >
@@ -532,7 +532,7 @@ export function StudioBrickRenderer({
   }
 
   return (
-    <div className="w-full h-full" style={inlineStyle}>
+    <div className="w-full h-full min-w-0 min-h-0 overflow-hidden" style={inlineStyle}>
       {renderBody()}
     </div>
   );

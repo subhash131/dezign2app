@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
 import { api } from "@workspace/backend/_generated/api";
@@ -429,6 +429,43 @@ export function WebpageStudioWorkspace({
     activeSection && selectedBindingId
       ? (activeSection.componentBindings || []).find((b) => b.id === selectedBindingId) || null
       : null;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (customModalOpen || activeOverlay) return;
+      if (!activeSection || !activeBinding) return;
+
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable ||
+          Boolean(
+            target.closest(
+              '[contenteditable="true"], .monaco-editor, [role="textbox"]',
+            ),
+          ))
+      ) {
+        return;
+      }
+
+      if (activeBinding.locked) {
+        e.preventDefault();
+        toast.info("Component is locked. Unlock it to delete.");
+        return;
+      }
+
+      e.preventDefault();
+      handleDeleteBinding(activeSection.id, activeBinding.id);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeSection, activeBinding, customModalOpen, activeOverlay, handleDeleteBinding]);
 
   return (
     <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden bg-background">

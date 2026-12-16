@@ -18,6 +18,13 @@ import {
 import { BackendNode } from "@/types/canvas";
 import { StudioBrickRenderer } from "./StudioBrickRenderer";
 import {
+  RESIZE_CURSOR_MAP,
+  ResizeDirection,
+  ResizePreviewCalculation,
+  areGridsEqual,
+  computeResizePreview,
+} from "./studioResize";
+import {
   DevicePreviewFrame,
   DeviceScrollMode,
   DeviceZoomMode,
@@ -92,6 +99,60 @@ const VIEWPORT_WIDTH_MAP: Record<StudioViewport, string> = {
   mobile: "390px",
 };
 
+interface ActiveResizePreview extends ResizePreviewCalculation {
+  sectionId: string;
+  bindingId: string;
+  direction: ResizeDirection;
+  startGrid: GridPlacement;
+}
+
+const RESIZE_HANDLES: Array<{
+  dir: ResizeDirection;
+  title: string;
+  className: string;
+}> = [
+  {
+    dir: "n",
+    title: "Resize top edge",
+    className: "-top-1.5 left-1/2 -translate-x-1/2 h-2.5 w-6 cursor-ns-resize",
+  },
+  {
+    dir: "s",
+    title: "Resize bottom edge",
+    className: "-bottom-1.5 left-1/2 -translate-x-1/2 h-2.5 w-6 cursor-ns-resize",
+  },
+  {
+    dir: "w",
+    title: "Resize left edge",
+    className: "top-1/2 -left-1.5 -translate-y-1/2 w-2.5 h-6 cursor-ew-resize",
+  },
+  {
+    dir: "e",
+    title: "Resize right edge",
+    className: "top-1/2 -right-1.5 -translate-y-1/2 w-2.5 h-6 cursor-ew-resize",
+  },
+  {
+    dir: "nw",
+    title: "Resize top-left corner",
+    className: "-top-1.5 -left-1.5 w-3 h-3 cursor-nwse-resize",
+  },
+  {
+    dir: "ne",
+    title: "Resize top-right corner",
+    className: "-top-1.5 -right-1.5 w-3 h-3 cursor-nesw-resize",
+  },
+  {
+    dir: "sw",
+    title: "Resize bottom-left corner",
+    className: "-bottom-1.5 -left-1.5 w-3 h-3 cursor-nesw-resize",
+  },
+  {
+    dir: "se",
+    title: "Resize bottom-right corner",
+    className: "-bottom-1.5 -right-1.5 w-3 h-3 cursor-nwse-resize",
+  },
+];
+
 export function StudioCanvasBoard({
   pageNode,
   layoutNode,
@@ -134,12 +195,24 @@ export function StudioCanvasBoard({
     colSpan: number;
     rowSpan: number;
   } | null>(null);
+  const [resizePreview, setResizePreview] = useState<ActiveResizePreview | null>(null);
   const boardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const brickRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const suppressNextClickRef = useRef(false);
+  const onMoveResizeBrickRef = useRef(onMoveResizeBrick);
+  onMoveResizeBrickRef.current = onMoveResizeBrick;
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
   });
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -213,58 +286,126 @@ export function StudioCanvasBoard({
     e: React.MouseEvent,
     section: PageSection,
     binding: SectionComponentBinding,
-    axis: "x" | "y" | "xy",
+    direction: ResizeDirection,
   ) => {
     e.stopPropagation();
     e.preventDefault();
     if (binding.locked) return;
     const boardEl = boardRefs.current.get(section.id);
-    if (!boardEl) return;
+    const brickEl = brickRefs.current.get(binding.id);
+    if (!boardEl || !brickEl) return;
+
+    resizeCleanupRef.current?.();
 
     const cfg = resolveSectionGridConfig(section.gridConfig);
     const startGrid = binding.grid || { colStart: 1, colSpan: 4, rowStart: 1, rowSpan: 2 };
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const rect = boardEl.getBoundingClientRect();
-    const innerWidth = Math.max(1, rect.width - cfg.paddingX * 2);
-    const colStep = (innerWidth - cfg.gapPx * (cfg.columns - 1)) / cfg.columns + cfg.gapPx;
-    const rowStep = cfg.rowUnitPx + cfg.gapPx;
+    const boardRect = boardEl.getBoundingClientRect();
+    const brickRect = brickEl.getBoundingClientRect();
+    const startRect = {
+      left: brickRect.left - boardRect.left,
+      top: brickRect.top - boardRect.top,
+      width: brickRect.width,
+      height: brickRect.height,
+    };
+    const startPointerX = e.clientX - boardRect.left;
+    const startPointerY = e.clientY - boardRect.top;
+
+    let latestPreview: ActiveResizePreview = {
+      sectionId: section.id,
+      bindingId: binding.id,
+      direction,
+      startGrid,
+      snappedGrid: startGrid,
+      valid: true,
+      liveLeft: startRect.left,
+      liveTop: startRect.top,
+      liveWidth: startRect.width,
+      liveHeight: startRect.height,
+    };
+    setResizePreview(latestPreview);
+
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = RESIZE_CURSOR_MAP[direction];
+    document.body.style.userSelect = "none";
+
+    let finished = false;
+    const cleanup = () => {
+      if (finished) return;
+      finished = true;
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", onCancel);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      if (resizeCleanupRef.current === cleanup) {
+        resizeCleanupRef.current = null;
+      }
+      setResizePreview(null);
+    };
 
     const onMouseMove = (moveEvt: MouseEvent) => {
-      const dx = moveEvt.clientX - startX;
-      const dy = moveEvt.clientY - startY;
-      const deltaCols = axis === "x" || axis === "xy" ? Math.round(dx / colStep) : 0;
-      const deltaRows = axis === "y" || axis === "xy" ? Math.round(dy / rowStep) : 0;
-
-      const candidate = clampGridPlacement(
-        {
-          ...startGrid,
-          colSpan: Math.max(1, Math.min(cfg.columns - startGrid.colStart + 1, startGrid.colSpan + deltaCols)),
-          rowSpan: Math.max(1, startGrid.rowSpan + deltaRows),
+      const currentBoardRect = boardEl.getBoundingClientRect();
+      const dx = moveEvt.clientX - currentBoardRect.left - startPointerX;
+      const dy = moveEvt.clientY - currentBoardRect.top - startPointerY;
+      const calc = computeResizePreview({
+        direction,
+        startGrid,
+        startRect,
+        dx,
+        dy,
+        metrics: {
+          columns: cfg.columns,
+          rowUnitPx: cfg.rowUnitPx,
+          gapPx: cfg.gapPx,
+          paddingX: cfg.paddingX,
+          paddingY: cfg.paddingY,
+          boardWidth: currentBoardRect.width,
+          allowOverlap: cfg.allowOverlap,
         },
-        cfg.columns,
-      );
-
-      if (
-        canPlaceAt(
-          section.componentBindings || [],
-          candidate,
-          binding.id,
-          cfg.columns,
-          cfg.allowOverlap,
-        )
-      ) {
-        onMoveResizeBrick(section.id, binding.id, candidate);
-      }
+        bindings: section.componentBindings || [],
+        bindingId: binding.id,
+      });
+      latestPreview = {
+        sectionId: section.id,
+        bindingId: binding.id,
+        direction,
+        startGrid,
+        ...calc,
+      };
+      setResizePreview(latestPreview);
     };
 
     const onMouseUp = () => {
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseup", onMouseUp);
+      const committed = latestPreview;
+      cleanup();
+      suppressNextClickRef.current = true;
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 0);
+      if (committed.valid && !areGridsEqual(committed.snappedGrid, startGrid)) {
+        onMoveResizeBrickRef.current(section.id, binding.id, committed.snappedGrid);
+      }
     };
 
+    const onCancel = () => {
+      cleanup();
+    };
+
+    const onKeyDown = (keyEvt: KeyboardEvent) => {
+      if (keyEvt.key === "Escape") {
+        keyEvt.preventDefault();
+        keyEvt.stopPropagation();
+        cleanup();
+      }
+    };
+
+    resizeCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", onCancel);
   };
 
   // Overlay Sub-Artboard Target
@@ -351,9 +492,17 @@ export function StudioCanvasBoard({
               isLayoutPage && sec.name.toLowerCase().includes("children");
             const cfg = resolveSectionGridConfig(sec.gridConfig);
             const bindings = sec.componentBindings || [];
+            const activeResizeRowEnd =
+              resizePreview && resizePreview.sectionId === sec.id
+                ? resizePreview.snappedGrid.rowStart + resizePreview.snappedGrid.rowSpan - 1
+                : 0;
             const rowCount = devicePreview
               ? Math.max(1, computeBoardRowCount(bindings, 1))
-              : Math.max(cfg.minRows, computeBoardRowCount(bindings, cfg.minRows) + 2);
+              : Math.max(
+                  cfg.minRows,
+                  computeBoardRowCount(bindings, cfg.minRows) + 2,
+                  activeResizeRowEnd > 0 ? activeResizeRowEnd + 2 : 0,
+                );
             const isMobileView = isCompactMobile;
             const isSecSelected = !devicePreview && selectedSectionId === sec.id;
 
@@ -377,7 +526,13 @@ export function StudioCanvasBoard({
             return (
               <div
                 key={sec.id}
-                onClick={() => onSelectSection(sec.id)}
+                onClick={(e) => {
+                  if (suppressNextClickRef.current) {
+                    e.stopPropagation();
+                    return;
+                  }
+                  onSelectSection(sec.id);
+                }}
                 className={cn(
                   "relative transition-colors",
                   isSecSelected && !selectedBindingId && "ring-2 ring-inset ring-primary/40",
@@ -557,19 +712,53 @@ export function StudioCanvasBoard({
                       />
                     )}
 
+                    {/* Live Resize Origin Placeholder & Snap Target Ghost */}
+                    {resizePreview && resizePreview.sectionId === sec.id && !isMobileView && (
+                      <>
+                        <div
+                          data-testid="resize-origin-placeholder"
+                          className="pointer-events-none rounded-md border border-dashed border-muted-foreground/40 bg-muted/15"
+                          style={{
+                            gridColumn: `${resizePreview.startGrid.colStart} / span ${resizePreview.startGrid.colSpan}`,
+                            gridRow: `${resizePreview.startGrid.rowStart} / span ${resizePreview.startGrid.rowSpan}`,
+                          }}
+                        />
+                        <div
+                          data-testid="resize-snap-ghost"
+                          className={cn(
+                            "pointer-events-none rounded-md border-2 z-40 transition-all duration-75",
+                            resizePreview.valid
+                              ? "border-emerald-500 bg-emerald-500/15"
+                              : "border-destructive bg-destructive/15",
+                          )}
+                          style={{
+                            gridColumn: `${resizePreview.snappedGrid.colStart} / span ${resizePreview.snappedGrid.colSpan}`,
+                            gridRow: `${resizePreview.snappedGrid.rowStart} / span ${resizePreview.snappedGrid.rowSpan}`,
+                          }}
+                        />
+                      </>
+                    )}
+
                     {/* Placed Lego Bricks */}
                     {bindings.map((b) => {
                       if (b.visibilityRule?.studioHidden) return null;
                       const g = b.grid || { colStart: 1, colSpan: 4, rowStart: 1, rowSpan: 2 };
                       const zIdx = resolveStackTierZIndex(b.stackTier, b.zOrder);
                       const isSelected = selectedBindingId === b.id;
+                      const isResizingThis =
+                        resizePreview?.sectionId === sec.id && resizePreview.bindingId === b.id;
 
                       return (
                         <div
                           key={b.id}
-                          draggable={!b.locked && !isMobileView && !devicePreview}
+                          ref={(el) => {
+                            if (el) brickRefs.current.set(b.id, el);
+                            else brickRefs.current.delete(b.id);
+                          }}
+                          data-brick-id={b.id}
+                          draggable={!resizePreview && !b.locked && !isMobileView && !devicePreview}
                           onDragStart={(e) => {
-                            if (b.locked || isMobileView || devicePreview) {
+                            if (resizePreview || b.locked || isMobileView || devicePreview) {
                               e.preventDefault();
                               return;
                             }
@@ -587,6 +776,7 @@ export function StudioCanvasBoard({
                           }}
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (suppressNextClickRef.current) return;
                             onSelectBinding(sec.id, b.id);
                           }}
                           onDoubleClick={(e) => {
@@ -596,32 +786,78 @@ export function StudioCanvasBoard({
                             }
                           }}
                           className={cn(
-                            "group relative rounded-md transition-shadow",
-                            !b.locked && !isMobileView && !devicePreview && "cursor-grab active:cursor-grabbing",
-                            isSelected && !devicePreview
-                              ? "ring-2 ring-primary ring-offset-1 ring-offset-background"
-                              : isSelected && devicePreview
-                                ? "ring-1 ring-primary/70"
-                                : "hover:ring-1 hover:ring-primary/50",
+                            "group relative min-w-0 min-h-0 rounded-md",
+                            isResizingThis ? "transition-none" : "transition-shadow",
+                            !resizePreview &&
+                              !b.locked &&
+                              !isMobileView &&
+                              !devicePreview &&
+                              "cursor-grab active:cursor-grabbing",
+                            isResizingThis
+                              ? resizePreview.valid
+                                ? "ring-2 ring-emerald-500 ring-offset-1 ring-offset-background shadow-xl"
+                                : "ring-2 ring-destructive ring-offset-1 ring-offset-background shadow-xl"
+                              : isSelected && !devicePreview
+                                ? "ring-2 ring-primary ring-offset-1 ring-offset-background"
+                                : isSelected && devicePreview
+                                  ? "ring-1 ring-primary/70"
+                                  : "hover:ring-1 hover:ring-primary/50",
                           )}
-                          style={{
-                            gridColumn: isMobileView
-                              ? "1 / -1"
-                              : `${g.colStart} / span ${g.colSpan}`,
-                            gridRow: isMobileView
-                              ? "auto"
-                              : `${g.rowStart} / span ${g.rowSpan}`,
-                            zIndex: isSelected ? Math.max(zIdx, 35) : zIdx > 0 ? zIdx : 1,
-                          }}
+                          style={
+                            isResizingThis
+                              ? {
+                                  position: "absolute",
+                                  left: `${resizePreview.liveLeft}px`,
+                                  top: `${resizePreview.liveTop}px`,
+                                  width: `${resizePreview.liveWidth}px`,
+                                  height: `${resizePreview.liveHeight}px`,
+                                  zIndex: 55,
+                                }
+                              : {
+                                  gridColumn: isMobileView
+                                    ? "1 / -1"
+                                    : `${g.colStart} / span ${g.colSpan}`,
+                                  gridRow: isMobileView
+                                    ? "auto"
+                                    : `${g.rowStart} / span ${g.rowSpan}`,
+                                  zIndex: isSelected ? Math.max(zIdx, 35) : zIdx > 0 ? zIdx : 1,
+                                }
+                          }
                         >
-                          {/* Selection Coordinate Pill */}
-                          {isSelected && !devicePreview && (
-                            <div className="absolute -top-5 left-0 z-50 flex items-center gap-1 px-1.5 py-0.5 rounded bg-primary text-primary-foreground text-[9px] font-mono shadow-sm pointer-events-none">
+                          {/* Selection / Live Resize Coordinate Pill */}
+                          {isResizingThis ? (
+                            <div
+                              data-testid="live-resize-hud"
+                              className={cn(
+                                "absolute -top-6 left-0 z-50 flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[9px] font-mono shadow-sm pointer-events-none whitespace-nowrap",
+                                resizePreview.valid
+                                  ? "bg-emerald-600 text-white"
+                                  : "bg-destructive text-destructive-foreground",
+                              )}
+                            >
                               <span>
-                                ({g.colStart},{g.rowStart}) · {g.colSpan}x{g.rowSpan}
+                                ({resizePreview.snappedGrid.colStart},
+                                {resizePreview.snappedGrid.rowStart}) ·{" "}
+                                {resizePreview.snappedGrid.colSpan}×
+                                {resizePreview.snappedGrid.rowSpan} ·{" "}
+                                {Math.round(resizePreview.liveWidth)}×
+                                {Math.round(resizePreview.liveHeight)}px
                               </span>
-                              {b.locked && <Lock className="w-2.5 h-2.5" />}
+                              {!resizePreview.valid && (
+                                <span className="font-semibold">· Overlap</span>
+                              )}
+                              <span className="opacity-85">· Esc cancel</span>
                             </div>
+                          ) : (
+                            isSelected &&
+                            !devicePreview && (
+                              <div className="absolute -top-6 left-0 z-50 flex items-center gap-1 px-1.5 py-0.5 rounded bg-primary text-primary-foreground text-[9px] font-mono shadow-sm pointer-events-none">
+                                <span>
+                                  ({g.colStart},{g.rowStart}) · {g.colSpan}x{g.rowSpan}
+                                </span>
+                                {b.locked && <Lock className="w-2.5 h-2.5" />}
+                              </div>
+                            )
                           )}
 
                           <StudioBrickRenderer
@@ -631,26 +867,32 @@ export function StudioCanvasBoard({
                             onOpenOverlay={(id) => onOpenOverlay(sec.id, id)}
                           />
 
-                          {/* Lego Resize Handles (Right, Bottom, Bottom-Right) */}
-                          {isSelected && !b.locked && !isMobileView && !devicePreview && (
-                            <>
-                              <div
-                                onMouseDown={(e) => handleStartResize(e, sec, b, "x")}
-                                className="absolute top-1/2 -right-1.5 -translate-y-1/2 w-2.5 h-6 rounded-full bg-primary border border-background cursor-ew-resize z-50 shadow"
-                                title="Resize columns"
-                              />
-                              <div
-                                onMouseDown={(e) => handleStartResize(e, sec, b, "y")}
-                                className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 h-2.5 w-6 rounded-full bg-primary border border-background cursor-ns-resize z-50 shadow"
-                                title="Resize rows"
-                              />
-                              <div
-                                onMouseDown={(e) => handleStartResize(e, sec, b, "xy")}
-                                className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-full bg-primary border-2 border-background cursor-nwse-resize z-50 shadow"
-                                title="Resize width & height"
-                              />
-                            </>
-                          )}
+                          {/* Lego Resize Handles (8-way edges & corners) */}
+                          {(isSelected || isResizingThis) &&
+                            !b.locked &&
+                            !isMobileView &&
+                            !devicePreview &&
+                            RESIZE_HANDLES.map((handle) => {
+                              const isActiveHandle =
+                                isResizingThis && resizePreview.direction === handle.dir;
+                              return (
+                                <div
+                                  key={handle.dir}
+                                  data-resize-handle={handle.dir}
+                                  onMouseDown={(e) => handleStartResize(e, sec, b, handle.dir)}
+                                  className={cn(
+                                    "absolute rounded-full border border-background z-50 shadow transition-transform",
+                                    handle.className,
+                                    isActiveHandle
+                                      ? resizePreview.valid
+                                        ? "bg-emerald-500 scale-110"
+                                        : "bg-destructive scale-110"
+                                      : "bg-primary hover:scale-110",
+                                  )}
+                                  title={handle.title}
+                                />
+                              );
+                            })}
                         </div>
                       );
                     })}
