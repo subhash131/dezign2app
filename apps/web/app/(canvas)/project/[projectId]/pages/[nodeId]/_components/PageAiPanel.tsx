@@ -5,7 +5,6 @@ import { Resizable } from "re-resizable";
 import {
   Sparkles,
   Trash,
-  ChevronLeft,
   ArrowLeft,
   AlertTriangle,
   Send,
@@ -208,22 +207,6 @@ export function PageAiPanel({
 
   return (
     <>
-      {/* Floating Trigger Button when closed */}
-      <button
-        type="button"
-        onClick={onToggle}
-        className={`pointer-events-auto absolute top-3 right-3 z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sidebar border border-sidebar-border shadow-md text-xs font-semibold text-sidebar-foreground hover:bg-sidebar-accent select-none group transition-all duration-200 ease-in-out ${
-          isOpen
-            ? "opacity-0 translate-x-4 pointer-events-none scale-95"
-            : "opacity-100 translate-x-0 pointer-events-auto scale-100"
-        }`}
-        title="Open AI Assistant"
-      >
-        <ChevronLeft className="w-3.5 h-3.5 text-muted-foreground group-hover:-translate-x-0.5 transition-transform" />
-        <Sparkles className="w-4 h-4 text-primary group-hover:scale-110 transition-transform" />
-        <span className="font-semibold text-[11px]">AI Assistant</span>
-      </button>
-
       {/* Resizable Sidebar Panel */}
       <Resizable
         size={{ width: isOpen ? aiPanelWidth : 0, height: "100%" }}
