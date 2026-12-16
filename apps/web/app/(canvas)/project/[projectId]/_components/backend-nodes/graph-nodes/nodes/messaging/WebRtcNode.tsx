@@ -785,6 +785,21 @@ export const WebRtcNode = React.memo(
                       DEFAULT_WEBRTC_DATA_CHANNEL_LABEL}
                 </span>
               </div>
+              <div className="flex items-center justify-between text-muted-foreground">
+                <span>Media / Video</span>
+                <span className="font-mono text-foreground">
+                  {clientConfig.videoConstraints?.width || 1280}×
+                  {clientConfig.videoConstraints?.height || 720} @{" "}
+                  {clientConfig.videoConstraints?.frameRate || 30}fps
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-muted-foreground">
+                <span>ICE Policy / Stats</span>
+                <span className="font-mono text-foreground">
+                  {serverConfig.iceTransportPolicy || "all"} ·{" "}
+                  {clientConfig.diagnostics?.statsEnabled ? "getStats" : "no-stats"}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() =>
@@ -858,6 +873,13 @@ export const WebRtcNode = React.memo(
                     })
                   }
                 />
+              </div>
+              <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
+                <span>Auth / Trickle ICE</span>
+                <span className="font-mono text-foreground">
+                  {serverConfig.auth?.mode || "none"} ·{" "}
+                  {serverConfig.trickleIce !== false ? "trickle" : "non-trickle"}
+                </span>
               </div>
             </div>
           )}

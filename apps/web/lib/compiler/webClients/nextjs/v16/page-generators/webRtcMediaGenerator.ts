@@ -7,6 +7,7 @@ export interface WebRtcMediaCapabilities {
   hasScreenShare: boolean;
   hasRemoteVideo: boolean;
   hasMediaStream: boolean;
+  screenShareConstraints?: NonNullable<LinkedRealtimeConnectionInfo["rtcClientConfig"]>["screenShareConstraints"];
 }
 
 export function resolveWebRtcMediaCapabilities(
@@ -38,6 +39,9 @@ export function resolveWebRtcMediaCapabilities(
         (c.enableVideo === true || c.mediaMode === "video" || c.mediaMode === "audio-video")),
   );
   const hasMediaStream = hasMic || hasSpeaker || hasCamera || hasScreenShare || hasRemoteVideo;
+  const screenShareConstraints = activeMediaConns.find(
+    (c) => c.rtcClientConfig?.screenShareConstraints,
+  )?.rtcClientConfig?.screenShareConstraints;
 
   return {
     hasMic,
@@ -46,6 +50,7 @@ export function resolveWebRtcMediaCapabilities(
     hasScreenShare,
     hasRemoteVideo,
     hasMediaStream,
+    screenShareConstraints,
   };
 }
 
@@ -76,7 +81,29 @@ export function generateMediaStateJsx(
 
 export function generateMediaSectionJsx(capabilities: WebRtcMediaCapabilities): string {
   if (!capabilities.hasMediaStream) return "";
-  const { hasMic, hasSpeaker, hasCamera, hasScreenShare, hasRemoteVideo } = capabilities;
+  const {
+    hasMic,
+    hasSpeaker,
+    hasCamera,
+    hasScreenShare,
+    hasRemoteVideo,
+    screenShareConstraints,
+  } = capabilities;
+  const displayMediaOpts: Record<string, unknown> = {
+    video: screenShareConstraints?.frameRate || screenShareConstraints?.cursor
+      ? {
+          ...(screenShareConstraints.frameRate ? { frameRate: screenShareConstraints.frameRate } : {}),
+          ...(screenShareConstraints.cursor ? { cursor: screenShareConstraints.cursor } : {}),
+        }
+      : true,
+    ...(screenShareConstraints?.audio ? { audio: true } : {}),
+    ...(screenShareConstraints?.surfaceSwitching
+      ? { surfaceSwitching: screenShareConstraints.surfaceSwitching }
+      : {}),
+  };
+  const displayMediaLiteral = screenShareConstraints
+    ? JSON.stringify(displayMediaOpts)
+    : "{ video: true }";
 
   return `        {/* Section: WebRTC Live Media */}
         <Card className="border-border shadow-sm overflow-hidden">
@@ -166,7 +193,7 @@ export function generateMediaSectionJsx(capabilities: WebRtcMediaCapabilities): 
 
                     if (typeof navigator !== "undefined" && navigator.mediaDevices?.getDisplayMedia) {
                       try {
-                        const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+                        const displayStream = await navigator.mediaDevices.getDisplayMedia(${displayMediaLiteral});
                         screenStreamRef.current = displayStream;
                         if (screenVideoRef.current) {
                           screenVideoRef.current.srcObject = displayStream;

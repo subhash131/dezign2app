@@ -67,6 +67,86 @@ export function generateWebRtcEffects(
     );
     const connIsMedia = connHasMic || connHasSpeaker || connHasCamera || connHasScreenShare || connHasRemoteVideo;
     const customIceServer = conns.find((c) => c.iceServerUrl)?.iceServerUrl || "stun:stun.l.google.com:19302";
+    const rtcServerCfg = conns.find((c) => c.rtcServerConfig)?.rtcServerConfig;
+    const rtcClientCfg = conns.find((c) => c.rtcClientConfig)?.rtcClientConfig;
+    const dcCfg = conns.find((c) => c.dataChannelConfig)?.dataChannelConfig;
+    const resolvedChannelLabel = dcCfg?.label || defaultChannelLabel;
+
+    const iceServersList =
+      rtcServerCfg?.iceServers && rtcServerCfg.iceServers.length > 0
+        ? rtcServerCfg.iceServers
+        : [{ urls: customIceServer }];
+
+    const rtcConfigObj: Record<string, unknown> = {
+      iceServers: iceServersList,
+    };
+    if (rtcServerCfg?.iceTransportPolicy) rtcConfigObj.iceTransportPolicy = rtcServerCfg.iceTransportPolicy;
+    if (rtcServerCfg?.bundlePolicy) rtcConfigObj.bundlePolicy = rtcServerCfg.bundlePolicy;
+    if (rtcServerCfg?.rtcpMuxPolicy) rtcConfigObj.rtcpMuxPolicy = rtcServerCfg.rtcpMuxPolicy;
+    if (rtcClientCfg?.iceCandidatePoolSize !== undefined) {
+      rtcConfigObj.iceCandidatePoolSize = rtcClientCfg.iceCandidatePoolSize;
+    }
+    if (rtcClientCfg?.peerIdentity) rtcConfigObj.peerIdentity = rtcClientCfg.peerIdentity;
+    const hasAdvancedRtcConfig =
+      Boolean(rtcServerCfg?.iceTransportPolicy) ||
+      Boolean(rtcServerCfg?.bundlePolicy) ||
+      Boolean(rtcServerCfg?.rtcpMuxPolicy) ||
+      rtcClientCfg?.iceCandidatePoolSize !== undefined ||
+      Boolean(rtcClientCfg?.peerIdentity) ||
+      iceServersList.length > 1 ||
+      Boolean(iceServersList[0]?.username) ||
+      Boolean(iceServersList[0]?.credential);
+
+    const rtcConfigLiteral = hasAdvancedRtcConfig
+      ? JSON.stringify(rtcConfigObj, null, 2).replace(/\n/g, "\n        ")
+      : `{\n          iceServers: [{ urls: "${iceServersList[0]?.urls || customIceServer}" }],\n        }`;
+
+    const buildAudioConstraint = (): string => {
+      if (!connHasMic) return "false";
+      const ac = rtcClientCfg?.audioConstraints;
+      const devId = rtcClientCfg?.audioDeviceId;
+      if (!ac && !devId) return "true";
+      const obj: Record<string, unknown> = {};
+      if (ac?.echoCancellation !== undefined) obj.echoCancellation = ac.echoCancellation;
+      if (ac?.noiseSuppression !== undefined) obj.noiseSuppression = ac.noiseSuppression;
+      if (ac?.autoGainControl !== undefined) obj.autoGainControl = ac.autoGainControl;
+      if (devId) obj.deviceId = { exact: devId };
+      return Object.keys(obj).length > 0 ? JSON.stringify(obj) : "true";
+    };
+
+    const buildVideoConstraint = (): string => {
+      if (!connHasCamera) return "false";
+      const vc = rtcClientCfg?.videoConstraints;
+      const devId = rtcClientCfg?.videoDeviceId;
+      if (!vc && !devId) return "true";
+      const obj: Record<string, unknown> = {};
+      if (vc?.width !== undefined) obj.width = vc.width;
+      if (vc?.height !== undefined) obj.height = vc.height;
+      if (vc?.frameRate !== undefined) obj.frameRate = vc.frameRate;
+      if (vc?.aspectRatio !== undefined) obj.aspectRatio = vc.aspectRatio;
+      if (vc?.facingMode) obj.facingMode = vc.facingMode;
+      if (devId) obj.deviceId = { exact: devId };
+      return Object.keys(obj).length > 0 ? JSON.stringify(obj) : "true";
+    };
+
+    const dcInitObj: Record<string, unknown> = {};
+    if (dcCfg?.ordered !== undefined) dcInitObj.ordered = dcCfg.ordered;
+    if (dcCfg?.maxRetransmits !== undefined) dcInitObj.maxRetransmits = dcCfg.maxRetransmits;
+    if (dcCfg?.maxPacketLifeTime !== undefined) dcInitObj.maxPacketLifeTime = dcCfg.maxPacketLifeTime;
+    if (dcCfg?.protocol) dcInitObj.protocol = dcCfg.protocol;
+    if (dcCfg?.negotiated !== undefined) dcInitObj.negotiated = dcCfg.negotiated;
+    if (dcCfg?.id !== undefined) dcInitObj.id = dcCfg.id;
+    const dcInitArg = Object.keys(dcInitObj).length > 0 ? `, ${JSON.stringify(dcInitObj)}` : "";
+    const dcBinaryType = dcCfg?.binaryType;
+
+    const reconnectEnabled = rtcServerCfg?.reconnection?.enabled !== false;
+    const reconnectBackoffMs = rtcServerCfg?.reconnection?.backoffMs ?? 3000;
+    const reconnectMaxAttempts = rtcServerCfg?.reconnection?.maxAttempts;
+    const heartbeatEnabled = Boolean(rtcServerCfg?.heartbeat?.enabled);
+    const heartbeatIntervalMs = rtcServerCfg?.heartbeat?.intervalMs ?? 25000;
+    const statsEnabled = Boolean(rtcClientCfg?.diagnostics?.statsEnabled);
+    const statsIntervalMs = rtcClientCfg?.diagnostics?.statsIntervalMs ?? 2000;
+    const iceRestartOnFail = rtcClientCfg?.recovery?.iceRestartOnFail === true;
 
     effectBlocks.push(`  // Real-time WebRTC Data Channel listener for ${conns[0]?.sourceServiceName || "Service"}
   useEffect(() => {
@@ -75,6 +155,7 @@ export function generateWebRtcEffects(
     let ws: WebSocket | null = null;
     ${connHasMic || connHasCamera ? "let localStream: MediaStream | null = null;\n    " : ""}let isMounted = true;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    ${heartbeatEnabled ? "let heartbeatTimer: ReturnType<typeof setInterval> | null = null;\n    " : ""}${statsEnabled ? "let statsTimer: ReturnType<typeof setInterval> | null = null;\n    " : ""}${reconnectMaxAttempts !== undefined ? "let reconnectAttempts = 0;\n    " : ""}
 
     function handleIncomingData(raw: unknown, sourceChannel: string) {
       if (!isMounted) return;
@@ -122,9 +203,7 @@ export function generateWebRtcEffects(
           return;
         }
 
-        pc = new RTCPeerConnection({
-          iceServers: [{ urls: "${customIceServer}" }],
-        });
+        pc = new RTCPeerConnection(${rtcConfigLiteral});
         ${connIsMedia ? "pcRef.current = pc;\n        " : ""}
         ${connHasMic || connHasCamera ? `if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia) {
           try {
@@ -132,8 +211,8 @@ export function generateWebRtcEffects(
               try { localStream.getTracks().forEach((t) => t.stop()); } catch {}
             }
             localStream = await navigator.mediaDevices.getUserMedia({
-              audio: ${connHasMic},
-              video: ${connHasCamera},
+              audio: ${buildAudioConstraint()},
+              video: ${buildVideoConstraint()},
             });
             if (!isMounted || !pc) {
               localStream?.getTracks().forEach((t) => t.stop());
@@ -169,12 +248,12 @@ export function generateWebRtcEffects(
         if (!isMounted || !pc) return;
 
         // Setup local Data Channel
-        dc = pc.createDataChannel("${defaultChannelLabel}");
-        dc.onopen = () => {
-          if (isMounted) console.log("[WebRTC] Data channel open (${defaultChannelLabel})");
+        dc = pc.createDataChannel("${resolvedChannelLabel}"${dcInitArg});
+        ${dcBinaryType ? `dc.binaryType = "${dcBinaryType}";\n        ` : ""}dc.onopen = () => {
+          if (isMounted) console.log("[WebRTC] Data channel open (${resolvedChannelLabel})");
         };
         dc.onmessage = (event) => {
-          handleIncomingData(event.data, dc?.label || "${defaultChannelLabel}");
+          handleIncomingData(event.data, dc?.label || "${resolvedChannelLabel}");
         };
         dc.onerror = (err) => {
           if (isMounted) console.warn("[WebRTC] Data channel error:", err);
@@ -183,10 +262,28 @@ export function generateWebRtcEffects(
         // Handle remote inbound Data Channel
         pc.ondatachannel = (event) => {
           const remoteDc = event.channel;
-          remoteDc.onmessage = (e) => {
+          ${dcBinaryType ? `remoteDc.binaryType = "${dcBinaryType}";\n          ` : ""}remoteDc.onmessage = (e) => {
             handleIncomingData(e.data, remoteDc.label);
           };
-        };
+        };${iceRestartOnFail ? `
+
+        pc.onconnectionstatechange = () => {
+          if (!isMounted || !pc) return;
+          if (pc.connectionState === "failed" && typeof pc.restartIce === "function") {
+            console.warn("[WebRTC] Connection failed; triggering ICE restart");
+            pc.restartIce();
+          }
+        };` : ""}${statsEnabled ? `
+
+        statsTimer = setInterval(async () => {
+          if (!isMounted || !pc) return;
+          try {
+            const report = await pc.getStats();
+            if (report && report.size > 0) {
+              console.debug("[WebRTC] Stats collected:", report.size);
+            }
+          } catch {}
+        }, ${statsIntervalMs});` : ""}
 
         if (!isMounted || !pc) return;
 
@@ -198,7 +295,13 @@ export function generateWebRtcEffects(
 
         ws.onopen = async () => {
           if (!isMounted || !pc) return;
-          console.log("[WebRTC] Signaling channel connected to " + targetUrl);
+          ${reconnectMaxAttempts !== undefined ? "reconnectAttempts = 0;\n          " : ""}console.log("[WebRTC] Signaling channel connected to " + targetUrl);
+          ${heartbeatEnabled ? `if (heartbeatTimer) clearInterval(heartbeatTimer);
+          heartbeatTimer = setInterval(() => {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ action: "ping" }));
+            }
+          }, ${heartbeatIntervalMs});\n          ` : ""}
 ${joinStatements ? `${joinStatements}\n` : ""}          if (isMounted && pc) {
             try {
               const offer = await pc.createOffer();
@@ -272,8 +375,18 @@ ${joinStatements ? `${joinStatements}\n` : ""}          if (isMounted && pc) {
 
         ws.onclose = (_event) => {
           if (!isMounted) return;
-          console.warn("[WebRTC] Signaling channel closed (${streamUrl}). Reconnecting in 3s...");
-          reconnectTimer = setTimeout(initWebRtc, 3000);
+          ${heartbeatEnabled ? "if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }\n          " : ""}${
+            reconnectEnabled
+              ? reconnectMaxAttempts !== undefined
+                ? `if (reconnectAttempts < ${reconnectMaxAttempts}) {
+            reconnectAttempts += 1;
+            console.warn("[WebRTC] Signaling channel closed (${streamUrl}). Reconnecting in ${reconnectBackoffMs}ms...");
+            reconnectTimer = setTimeout(initWebRtc, ${reconnectBackoffMs});
+          }`
+                : `console.warn("[WebRTC] Signaling channel closed (${streamUrl}). Reconnecting in ${reconnectBackoffMs}ms...");
+          reconnectTimer = setTimeout(initWebRtc, ${reconnectBackoffMs});`
+              : `console.warn("[WebRTC] Signaling channel closed (${streamUrl}).");`
+          }
         };
       } catch (err) {
         if (!isMounted) return;
@@ -290,6 +403,13 @@ ${joinStatements ? `${joinStatements}\n` : ""}          if (isMounted && pc) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
       }
+      ${heartbeatEnabled ? `if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }\n      ` : ""}${statsEnabled ? `if (statsTimer) {
+        clearInterval(statsTimer);
+        statsTimer = null;
+      }\n      ` : ""}
       ${connIsMedia ? `${connHasScreenShare ? `if (screenStreamRef.current) {
         try {
           screenStreamRef.current.getTracks().forEach((t) => t.stop());

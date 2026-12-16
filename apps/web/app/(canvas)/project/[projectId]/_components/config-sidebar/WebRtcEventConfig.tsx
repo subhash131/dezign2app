@@ -332,6 +332,75 @@ export const WebRtcEventConfig: React.FC<WebRtcEventConfigProps> = ({
                   />
                 </div>
               </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-[10.5px]">Protocol</Label>
+                  <Input
+                    value={emitterItem.protocol || ""}
+                    onChange={(e) =>
+                      patchEmitter({ protocol: e.target.value || undefined })
+                    }
+                    placeholder="json"
+                    className="h-7 text-xs font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10.5px]">Binary Type</Label>
+                  <Select
+                    value={emitterItem.binaryType || "arraybuffer"}
+                    onValueChange={(val: "blob" | "arraybuffer") =>
+                      patchEmitter({ binaryType: val })
+                    }
+                  >
+                    <SelectTrigger className="h-7 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="arraybuffer" className="text-xs">
+                        arraybuffer
+                      </SelectItem>
+                      <SelectItem value="blob" className="text-xs">
+                        blob
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="flex items-center justify-between pt-1">
+                <div>
+                  <Label className="text-xs">Negotiated</Label>
+                  <p className="text-[10.5px] text-muted-foreground">
+                    Manually negotiated channel with explicit ID
+                  </p>
+                </div>
+                <Switch
+                  checked={Boolean(emitterItem.negotiated)}
+                  onCheckedChange={(checked) =>
+                    patchEmitter({
+                      negotiated: checked,
+                      ...(checked ? {} : { channelId: undefined }),
+                    })
+                  }
+                />
+              </div>
+              {emitterItem.negotiated && (
+                <div className="space-y-1">
+                  <Label className="text-[10.5px]">Channel ID (0–65534)</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={65534}
+                    value={emitterItem.channelId ?? ""}
+                    onChange={(e) =>
+                      patchEmitter({
+                        channelId: e.target.value ? Number(e.target.value) : undefined,
+                      })
+                    }
+                    placeholder="0"
+                    className="h-7 text-xs font-mono"
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -441,6 +510,98 @@ export const WebRtcEventConfig: React.FC<WebRtcEventConfigProps> = ({
               </div>
             </div>
           )}
+
+          {isClient &&
+            (listenerItem.channelKind === "data_channel" ||
+              listenerItem.listenerMode === "message" ||
+              listenerItem.listenerMode === "datachannel") && (
+              <div className="space-y-2.5 rounded-lg border border-border/60 bg-muted/20 p-3">
+                <Label className="text-xs font-medium">
+                  DataChannel Consumer Options
+                </Label>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">DataChannel Label</Label>
+                    <Input
+                      value={listenerItem.dataChannelLabel || ""}
+                      onChange={(e) =>
+                        patchListener({
+                          dataChannelLabel: e.target.value || undefined,
+                        })
+                      }
+                      placeholder="data-channel"
+                      className="h-7 text-xs font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">Protocol</Label>
+                    <Input
+                      value={listenerItem.protocol || ""}
+                      onChange={(e) =>
+                        patchListener({ protocol: e.target.value || undefined })
+                      }
+                      placeholder="json"
+                      className="h-7 text-xs font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">Binary Type</Label>
+                    <Select
+                      value={listenerItem.binaryType || "arraybuffer"}
+                      onValueChange={(val: "blob" | "arraybuffer") =>
+                        patchListener({ binaryType: val })
+                      }
+                    >
+                      <SelectTrigger className="h-7 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="arraybuffer" className="text-xs">
+                          arraybuffer
+                        </SelectItem>
+                        <SelectItem value="blob" className="text-xs">
+                          blob
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="flex items-center justify-between pt-4">
+                    <Label className="text-xs">Negotiated</Label>
+                    <Switch
+                      checked={Boolean(listenerItem.negotiated)}
+                      onCheckedChange={(checked) =>
+                        patchListener({
+                          negotiated: checked,
+                          ...(checked ? {} : { channelId: undefined }),
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+                {listenerItem.negotiated && (
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">Channel ID (0–65534)</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={65534}
+                      value={listenerItem.channelId ?? ""}
+                      onChange={(e) =>
+                        patchListener({
+                          channelId: e.target.value
+                            ? Number(e.target.value)
+                            : undefined,
+                        })
+                      }
+                      placeholder="0"
+                      className="h-7 text-xs font-mono"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
           <SchemaEditor
             title="Expected Payload Schema"

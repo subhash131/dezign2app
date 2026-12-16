@@ -49,6 +49,28 @@ export const webRtcServerConfigSchema = z.object({
   trickleIce: z.boolean().optional(),
   maxPeersPerRoom: z.number().optional(),
   rooms: z.array(z.string()).optional(),
+  auth: z
+    .object({
+      mode: z.enum(["none", "bearer", "query", "cookie"]).optional(),
+      tokenHeader: z.string().optional(),
+    })
+    .optional(),
+  reconnection: z
+    .object({
+      enabled: z.boolean().optional(),
+      maxAttempts: z.number().optional(),
+      backoffMs: z.number().optional(),
+      maxBackoffMs: z.number().optional(),
+    })
+    .optional(),
+  heartbeat: z
+    .object({
+      enabled: z.boolean().optional(),
+      intervalMs: z.number().optional(),
+      timeoutMs: z.number().optional(),
+    })
+    .optional(),
+  connectionTimeoutMs: z.number().optional(),
   builtInEvents: z
     .array(
       z.enum([
@@ -77,7 +99,28 @@ export const webRtcClientConfigSchema = z.object({
   enableScreenShare: z.boolean().optional(),
   enableRemoteVideo: z.boolean().optional(),
   dataChannelLabel: z.string().optional(),
+  dataChannelDefaults: z
+    .object({
+      protocol: z.string().optional(),
+      negotiated: z.boolean().optional(),
+      id: z.number().optional(),
+      binaryType: z.enum(["blob", "arraybuffer"]).optional(),
+    })
+    .optional(),
   iceCandidatePoolSize: z.number().optional(),
+  peerIdMode: z.enum(["auto", "auth-user", "custom"]).optional(),
+  peerIdPrefix: z.string().optional(),
+  peerIdentity: z.string().optional(),
+  certificates: z
+    .array(
+      z.object({
+        algorithm: z.enum(["ECDSA", "RSA"]),
+        expiresMs: z.number().optional(),
+      }),
+    )
+    .optional(),
+  audioDeviceId: z.string().optional(),
+  videoDeviceId: z.string().optional(),
   audioConstraints: z
     .object({
       echoCancellation: z.boolean().optional(),
@@ -90,7 +133,81 @@ export const webRtcClientConfigSchema = z.object({
       width: z.number().optional(),
       height: z.number().optional(),
       frameRate: z.number().optional(),
+      aspectRatio: z.number().optional(),
       facingMode: z.enum(["user", "environment"]).optional(),
+    })
+    .optional(),
+  screenShareConstraints: z
+    .object({
+      audio: z.boolean().optional(),
+      cursor: z.enum(["always", "motion", "never"]).optional(),
+      frameRate: z.number().optional(),
+      surfaceSwitching: z.enum(["include", "exclude"]).optional(),
+    })
+    .optional(),
+  trackHandling: z
+    .object({
+      autoAttachRemote: z.boolean().optional(),
+      replaceTrackOnSwitch: z.boolean().optional(),
+      stopTracksOnUnmount: z.boolean().optional(),
+    })
+    .optional(),
+  permissions: z
+    .object({
+      promptOnMount: z.boolean().optional(),
+      fallbackToDataOnly: z.boolean().optional(),
+    })
+    .optional(),
+  rtpConfig: z
+    .object({
+      transceiverDirection: z
+        .enum(["sendrecv", "sendonly", "recvonly", "inactive"])
+        .optional(),
+      preferredAudioCodecs: z.array(z.string()).optional(),
+      preferredVideoCodecs: z.array(z.string()).optional(),
+      degradationPreference: z
+        .enum(["maintain-framerate", "maintain-resolution", "balanced"])
+        .optional(),
+      maxBitrateKbps: z.number().optional(),
+      maxFramerate: z.number().optional(),
+      scaleResolutionDownBy: z.number().optional(),
+      simulcast: z
+        .object({
+          enabled: z.boolean().optional(),
+          layers: z
+            .array(
+              z.object({
+                rid: z.string(),
+                scaleResolutionDownBy: z.number(),
+                maxBitrateKbps: z.number(),
+              }),
+            )
+            .optional(),
+        })
+        .optional(),
+      rtcpFeedback: z.array(z.string()).optional(),
+    })
+    .optional(),
+  diagnostics: z
+    .object({
+      statsEnabled: z.boolean().optional(),
+      statsIntervalMs: z.number().optional(),
+      metrics: z
+        .array(z.enum(["rtt", "packetLoss", "jitter", "bitrate"]))
+        .optional(),
+      logLevel: z.enum(["debug", "info", "warn", "error"]).optional(),
+    })
+    .optional(),
+  recovery: z
+    .object({
+      iceRestartOnFail: z.boolean().optional(),
+      reconnectOnDisconnect: z.boolean().optional(),
+    })
+    .optional(),
+  encryption: z
+    .object({
+      dtlsRole: z.enum(["auto", "client", "server"]).optional(),
+      srtpRequired: z.boolean().optional(),
     })
     .optional(),
   events: z
@@ -127,6 +244,10 @@ export const webRtcEmitterItemSchema = z.object({
   ordered: z.boolean().optional(),
   maxRetransmits: z.number().optional(),
   maxPacketLifeTime: z.number().optional(),
+  protocol: z.string().optional(),
+  negotiated: z.boolean().optional(),
+  channelId: z.number().optional(),
+  binaryType: z.enum(["blob", "arraybuffer"]).optional(),
   rooms: z.array(z.string()).optional(),
   exceptRooms: z.array(z.string()).optional(),
   mediaCapabilities: webRtcMediaCapabilitiesSchema.optional(),
@@ -154,6 +275,13 @@ export const webRtcListenerItemSchema = z.object({
   listenerMode: webRtcListenerModeEnum.optional(),
   channelKind: webRtcChannelKindEnum.optional(),
   dataChannelLabel: z.string().optional(),
+  ordered: z.boolean().optional(),
+  maxRetransmits: z.number().optional(),
+  maxPacketLifeTime: z.number().optional(),
+  protocol: z.string().optional(),
+  negotiated: z.boolean().optional(),
+  channelId: z.number().optional(),
+  binaryType: z.enum(["blob", "arraybuffer"]).optional(),
   rooms: z.array(z.string()).optional(),
   defaultRoomsEnabled: z.boolean().optional(),
   payloadSchema: schemaModelSchema.optional(),

@@ -3,6 +3,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Globe,
   Plus,
   Server,
@@ -121,6 +123,16 @@ export const WebRtcNodeConfig: React.FC<WebRtcNodeConfigProps> = ({
   const [iceUrl, setIceUrl] = useState("");
   const [iceUser, setIceUser] = useState("");
   const [iceCred, setIceCred] = useState("");
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
+    media: false,
+    dataChannelDefaults: false,
+    signalingAdvanced: false,
+    peerAdvanced: false,
+    rtp: false,
+    diagnostics: false,
+  });
+  const toggleSection = (key: string) =>
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
 
   if (!rtcNode || !data) {
     return (
@@ -793,7 +805,7 @@ export const WebRtcNodeConfig: React.FC<WebRtcNodeConfigProps> = ({
 
           {/* ICE Policies & Room Controls */}
           <div className="space-y-2.5 rounded-lg border border-border/60 bg-muted/20 p-3">
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label className="text-[10.5px]">ICE Policy</Label>
                 <Select
@@ -816,7 +828,7 @@ export const WebRtcNodeConfig: React.FC<WebRtcNodeConfigProps> = ({
                 </Select>
               </div>
               <div className="space-y-1">
-                <Label className="text-[10.5px]">Bundle</Label>
+                <Label className="text-[10.5px]">Bundle Policy</Label>
                 <Select
                   value={serverConfig.bundlePolicy || "balanced"}
                   onValueChange={(val: "balanced" | "max-bundle" | "max-compat") =>
@@ -840,7 +852,28 @@ export const WebRtcNodeConfig: React.FC<WebRtcNodeConfigProps> = ({
                 </Select>
               </div>
               <div className="space-y-1">
-                <Label className="text-[10.5px]">Max Peers</Label>
+                <Label className="text-[10.5px]">RTCP Mux Policy</Label>
+                <Select
+                  value={serverConfig.rtcpMuxPolicy || "require"}
+                  onValueChange={(val: "require" | "negotiate") =>
+                    updateServerConfig({ rtcpMuxPolicy: val })
+                  }
+                >
+                  <SelectTrigger className="h-7 text-[11px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="require" className="text-xs">
+                      require
+                    </SelectItem>
+                    <SelectItem value="negotiate" className="text-xs">
+                      negotiate
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[10.5px]">Max Peers / Room</Label>
                 <Input
                   type="number"
                   min={2}
@@ -872,6 +905,235 @@ export const WebRtcNodeConfig: React.FC<WebRtcNodeConfigProps> = ({
                 }
               />
             </div>
+          </div>
+
+          {/* Signaling Auth, Reconnection & Heartbeat */}
+          <div className="rounded-lg border border-border/60 bg-muted/20">
+            <button
+              type="button"
+              onClick={() => toggleSection("signalingAdvanced")}
+              className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold cursor-pointer hover:bg-muted/40 rounded-lg"
+            >
+              <span>Signaling Auth, Reconnection & Heartbeat</span>
+              {openSections.signalingAdvanced ? (
+                <ChevronUp className="w-3.5 h-3.5 text-muted-foreground" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+              )}
+            </button>
+            {openSections.signalingAdvanced && (
+              <div className="px-3 pb-3 pt-1 space-y-3 border-t border-border/50">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">Auth Mode</Label>
+                    <Select
+                      value={serverConfig.auth?.mode || "none"}
+                      onValueChange={(val: "none" | "bearer" | "query" | "cookie") =>
+                        updateServerConfig({
+                          auth: { ...serverConfig.auth, mode: val },
+                        })
+                      }
+                    >
+                      <SelectTrigger className="h-7 text-[11px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none" className="text-xs">
+                          None
+                        </SelectItem>
+                        <SelectItem value="bearer" className="text-xs">
+                          Bearer Token
+                        </SelectItem>
+                        <SelectItem value="query" className="text-xs">
+                          Query Token
+                        </SelectItem>
+                        <SelectItem value="cookie" className="text-xs">
+                          Session Cookie
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">Connection Timeout (ms)</Label>
+                    <Input
+                      type="number"
+                      min={1000}
+                      value={serverConfig.connectionTimeoutMs ?? ""}
+                      onChange={(e) =>
+                        updateServerConfig({
+                          connectionTimeoutMs: e.target.value
+                            ? Number(e.target.value)
+                            : undefined,
+                        })
+                      }
+                      placeholder="15000"
+                      className="h-7 text-[11px] font-mono"
+                    />
+                  </div>
+                </div>
+
+                {serverConfig.auth?.mode === "bearer" && (
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">Token Header</Label>
+                    <Input
+                      value={serverConfig.auth?.tokenHeader || ""}
+                      onChange={(e) =>
+                        updateServerConfig({
+                          auth: {
+                            ...serverConfig.auth,
+                            tokenHeader: e.target.value || undefined,
+                          },
+                        })
+                      }
+                      placeholder="Authorization"
+                      className="h-7 text-[11px] font-mono"
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-2 pt-1 border-t border-border/40">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs">Reconnection Policy</Label>
+                    <Switch
+                      checked={serverConfig.reconnection?.enabled !== false}
+                      onCheckedChange={(checked) =>
+                        updateServerConfig({
+                          reconnection: {
+                            ...serverConfig.reconnection,
+                            enabled: checked,
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                  {serverConfig.reconnection?.enabled !== false && (
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <div className="space-y-1">
+                        <Label className="text-[10px]">Max Attempts</Label>
+                        <Input
+                          type="number"
+                          min={1}
+                          value={serverConfig.reconnection?.maxAttempts ?? ""}
+                          onChange={(e) =>
+                            updateServerConfig({
+                              reconnection: {
+                                ...serverConfig.reconnection,
+                                maxAttempts: e.target.value
+                                  ? Number(e.target.value)
+                                  : undefined,
+                              },
+                            })
+                          }
+                          placeholder="5"
+                          className="h-7 text-[11px] font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[10px]">Backoff (ms)</Label>
+                        <Input
+                          type="number"
+                          min={100}
+                          value={serverConfig.reconnection?.backoffMs ?? ""}
+                          onChange={(e) =>
+                            updateServerConfig({
+                              reconnection: {
+                                ...serverConfig.reconnection,
+                                backoffMs: e.target.value
+                                  ? Number(e.target.value)
+                                  : undefined,
+                              },
+                            })
+                          }
+                          placeholder="1000"
+                          className="h-7 text-[11px] font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[10px]">Max Backoff</Label>
+                        <Input
+                          type="number"
+                          min={500}
+                          value={serverConfig.reconnection?.maxBackoffMs ?? ""}
+                          onChange={(e) =>
+                            updateServerConfig({
+                              reconnection: {
+                                ...serverConfig.reconnection,
+                                maxBackoffMs: e.target.value
+                                  ? Number(e.target.value)
+                                  : undefined,
+                              },
+                            })
+                          }
+                          placeholder="15000"
+                          className="h-7 text-[11px] font-mono"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2 pt-1 border-t border-border/40">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs">Heartbeat / Ping</Label>
+                    <Switch
+                      checked={Boolean(serverConfig.heartbeat?.enabled)}
+                      onCheckedChange={(checked) =>
+                        updateServerConfig({
+                          heartbeat: {
+                            ...serverConfig.heartbeat,
+                            enabled: checked,
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                  {serverConfig.heartbeat?.enabled && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div className="space-y-1">
+                        <Label className="text-[10px]">Interval (ms)</Label>
+                        <Input
+                          type="number"
+                          min={1000}
+                          value={serverConfig.heartbeat?.intervalMs ?? ""}
+                          onChange={(e) =>
+                            updateServerConfig({
+                              heartbeat: {
+                                ...serverConfig.heartbeat,
+                                intervalMs: e.target.value
+                                  ? Number(e.target.value)
+                                  : undefined,
+                              },
+                            })
+                          }
+                          placeholder="25000"
+                          className="h-7 text-[11px] font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[10px]">Timeout (ms)</Label>
+                        <Input
+                          type="number"
+                          min={1000}
+                          value={serverConfig.heartbeat?.timeoutMs ?? ""}
+                          onChange={(e) =>
+                            updateServerConfig({
+                              heartbeat: {
+                                ...serverConfig.heartbeat,
+                                timeoutMs: e.target.value
+                                  ? Number(e.target.value)
+                                  : undefined,
+                              },
+                            })
+                          }
+                          placeholder="5000"
+                          className="h-7 text-[11px] font-mono"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Predefined Rooms */}
@@ -1149,6 +1411,243 @@ export const WebRtcNodeConfig: React.FC<WebRtcNodeConfigProps> = ({
             </div>
           </div>
 
+          {/* Peer Identity, Certificates & Security */}
+          <div className="rounded-lg border border-border/60 bg-muted/20">
+            <button
+              type="button"
+              onClick={() => toggleSection("peerAdvanced")}
+              className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold cursor-pointer hover:bg-muted/40 rounded-lg"
+            >
+              <span>Peer Identity, Certificates & DTLS</span>
+              {openSections.peerAdvanced ? (
+                <ChevronUp className="w-3.5 h-3.5 text-muted-foreground" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+              )}
+            </button>
+            {openSections.peerAdvanced && (
+              <div className="px-3 pb-3 pt-1 space-y-2.5 border-t border-border/50">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">Peer ID Mode</Label>
+                    <Select
+                      value={clientConfig.peerIdMode || "auto"}
+                      onValueChange={(val: "auto" | "auth-user" | "custom") =>
+                        updateClientConfig({ peerIdMode: val })
+                      }
+                    >
+                      <SelectTrigger className="h-7 text-[11px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto" className="text-xs">
+                          Auto UUID
+                        </SelectItem>
+                        <SelectItem value="auth-user" className="text-xs">
+                          Auth User ID
+                        </SelectItem>
+                        <SelectItem value="custom" className="text-xs">
+                          Custom Prefix
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">Peer Identity</Label>
+                    <Input
+                      value={clientConfig.peerIdentity || ""}
+                      onChange={(e) =>
+                        updateClientConfig({
+                          peerIdentity: e.target.value || undefined,
+                        })
+                      }
+                      placeholder="optional peerIdentity"
+                      className="h-7 text-[11px] font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">DTLS Certificate</Label>
+                    <Select
+                      value={clientConfig.certificates?.[0]?.algorithm || "__default__"}
+                      onValueChange={(val) =>
+                        updateClientConfig({
+                          certificates:
+                            val === "__default__"
+                              ? undefined
+                              : [{ algorithm: val as "ECDSA" | "RSA" }],
+                        })
+                      }
+                    >
+                      <SelectTrigger className="h-7 text-[11px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__default__" className="text-xs">
+                          Browser Default
+                        </SelectItem>
+                        <SelectItem value="ECDSA" className="text-xs">
+                          ECDSA (P-256)
+                        </SelectItem>
+                        <SelectItem value="RSA" className="text-xs">
+                          RSA-2048
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">DTLS Role</Label>
+                    <Select
+                      value={clientConfig.encryption?.dtlsRole || "auto"}
+                      onValueChange={(val: "auto" | "client" | "server") =>
+                        updateClientConfig({
+                          encryption: {
+                            ...clientConfig.encryption,
+                            dtlsRole: val,
+                          },
+                        })
+                      }
+                    >
+                      <SelectTrigger className="h-7 text-[11px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto" className="text-xs">
+                          auto
+                        </SelectItem>
+                        <SelectItem value="client" className="text-xs">
+                          client
+                        </SelectItem>
+                        <SelectItem value="server" className="text-xs">
+                          server
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <Label className="text-xs">Require SRTP Encryption</Label>
+                  <Switch
+                    checked={clientConfig.encryption?.srtpRequired !== false}
+                    onCheckedChange={(checked) =>
+                      updateClientConfig({
+                        encryption: {
+                          ...clientConfig.encryption,
+                          srtpRequired: checked,
+                        },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* DataChannel Defaults */}
+          <div className="rounded-lg border border-border/60 bg-muted/20">
+            <button
+              type="button"
+              onClick={() => toggleSection("dataChannelDefaults")}
+              className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold cursor-pointer hover:bg-muted/40 rounded-lg"
+            >
+              <span>DataChannel Defaults</span>
+              {openSections.dataChannelDefaults ? (
+                <ChevronUp className="w-3.5 h-3.5 text-muted-foreground" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+              )}
+            </button>
+            {openSections.dataChannelDefaults && (
+              <div className="px-3 pb-3 pt-1 space-y-2.5 border-t border-border/50">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">Protocol</Label>
+                    <Input
+                      value={clientConfig.dataChannelDefaults?.protocol || ""}
+                      onChange={(e) =>
+                        updateClientConfig({
+                          dataChannelDefaults: {
+                            ...clientConfig.dataChannelDefaults,
+                            protocol: e.target.value || undefined,
+                          },
+                        })
+                      }
+                      placeholder="json"
+                      className="h-7 text-[11px] font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">Binary Type</Label>
+                    <Select
+                      value={clientConfig.dataChannelDefaults?.binaryType || "arraybuffer"}
+                      onValueChange={(val: "blob" | "arraybuffer") =>
+                        updateClientConfig({
+                          dataChannelDefaults: {
+                            ...clientConfig.dataChannelDefaults,
+                            binaryType: val,
+                          },
+                        })
+                      }
+                    >
+                      <SelectTrigger className="h-7 text-[11px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="arraybuffer" className="text-xs">
+                          arraybuffer
+                        </SelectItem>
+                        <SelectItem value="blob" className="text-xs">
+                          blob
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <Label className="text-xs">Negotiated</Label>
+                    <p className="text-[10px] text-muted-foreground">
+                      Manually negotiated channel with explicit ID
+                    </p>
+                  </div>
+                  <Switch
+                    checked={Boolean(clientConfig.dataChannelDefaults?.negotiated)}
+                    onCheckedChange={(checked) =>
+                      updateClientConfig({
+                        dataChannelDefaults: {
+                          ...clientConfig.dataChannelDefaults,
+                          negotiated: checked,
+                        },
+                      })
+                    }
+                  />
+                </div>
+                {clientConfig.dataChannelDefaults?.negotiated && (
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">Channel ID (0–65534)</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={65534}
+                      value={clientConfig.dataChannelDefaults?.id ?? ""}
+                      onChange={(e) =>
+                        updateClientConfig({
+                          dataChannelDefaults: {
+                            ...clientConfig.dataChannelDefaults,
+                            id: e.target.value ? Number(e.target.value) : undefined,
+                          },
+                        })
+                      }
+                      placeholder="0"
+                      className="h-7 text-[11px] font-mono"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Media & Data Capabilities */}
           <div className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-3">
             <div className="flex items-center justify-between">
@@ -1187,6 +1686,666 @@ export const WebRtcNodeConfig: React.FC<WebRtcNodeConfigProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          {/* Media Constraints, Devices & Screen Capture */}
+          <div className="rounded-lg border border-border/60 bg-muted/20">
+            <button
+              type="button"
+              onClick={() => toggleSection("media")}
+              className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold cursor-pointer hover:bg-muted/40 rounded-lg"
+            >
+              <span>Media Constraints, Devices & Tracks</span>
+              {openSections.media ? (
+                <ChevronUp className="w-3.5 h-3.5 text-muted-foreground" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+              )}
+            </button>
+            {openSections.media && (
+              <div className="px-3 pb-3 pt-1 space-y-3 border-t border-border/50">
+                {/* Audio Constraints */}
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                    Audio Constraints
+                  </Label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ["echoCancellation", "Echo Cancel"],
+                        ["noiseSuppression", "Noise Supp."],
+                        ["autoGainControl", "Auto Gain"],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <label
+                        key={key}
+                        className="flex items-center gap-1.5 text-[11px] cursor-pointer"
+                      >
+                        <Checkbox
+                          checked={clientConfig.audioConstraints?.[key] !== false}
+                          onCheckedChange={(val) =>
+                            updateClientConfig({
+                              audioConstraints: {
+                                ...clientConfig.audioConstraints,
+                                [key]: Boolean(val),
+                              },
+                            })
+                          }
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                  <Input
+                    value={clientConfig.audioDeviceId || ""}
+                    onChange={(e) =>
+                      updateClientConfig({
+                        audioDeviceId: e.target.value || undefined,
+                      })
+                    }
+                    placeholder="Audio deviceId (default)"
+                    className="h-7 text-[11px] font-mono"
+                  />
+                </div>
+
+                {/* Video Constraints */}
+                <div className="space-y-1.5 pt-1 border-t border-border/40">
+                  <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                    Video Constraints
+                  </Label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <div className="space-y-1">
+                      <Label className="text-[10px]">Width</Label>
+                      <Input
+                        type="number"
+                        min={160}
+                        value={clientConfig.videoConstraints?.width ?? ""}
+                        onChange={(e) =>
+                          updateClientConfig({
+                            videoConstraints: {
+                              ...clientConfig.videoConstraints,
+                              width: e.target.value ? Number(e.target.value) : undefined,
+                            },
+                          })
+                        }
+                        placeholder="1280"
+                        className="h-7 text-[11px] font-mono"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[10px]">Height</Label>
+                      <Input
+                        type="number"
+                        min={120}
+                        value={clientConfig.videoConstraints?.height ?? ""}
+                        onChange={(e) =>
+                          updateClientConfig({
+                            videoConstraints: {
+                              ...clientConfig.videoConstraints,
+                              height: e.target.value ? Number(e.target.value) : undefined,
+                            },
+                          })
+                        }
+                        placeholder="720"
+                        className="h-7 text-[11px] font-mono"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[10px]">FPS</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={120}
+                        value={clientConfig.videoConstraints?.frameRate ?? ""}
+                        onChange={(e) =>
+                          updateClientConfig({
+                            videoConstraints: {
+                              ...clientConfig.videoConstraints,
+                              frameRate: e.target.value ? Number(e.target.value) : undefined,
+                            },
+                          })
+                        }
+                        placeholder="30"
+                        className="h-7 text-[11px] font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div className="space-y-1">
+                      <Label className="text-[10px]">Facing Mode</Label>
+                      <Select
+                        value={clientConfig.videoConstraints?.facingMode || "user"}
+                        onValueChange={(val: "user" | "environment") =>
+                          updateClientConfig({
+                            videoConstraints: {
+                              ...clientConfig.videoConstraints,
+                              facingMode: val,
+                            },
+                          })
+                        }
+                      >
+                        <SelectTrigger className="h-7 text-[11px]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="user" className="text-xs">
+                            user (front)
+                          </SelectItem>
+                          <SelectItem value="environment" className="text-xs">
+                            environment (rear)
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[10px]">Aspect Ratio</Label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        value={clientConfig.videoConstraints?.aspectRatio ?? ""}
+                        onChange={(e) =>
+                          updateClientConfig({
+                            videoConstraints: {
+                              ...clientConfig.videoConstraints,
+                              aspectRatio: e.target.value
+                                ? Number(e.target.value)
+                                : undefined,
+                            },
+                          })
+                        }
+                        placeholder="1.77"
+                        className="h-7 text-[11px] font-mono"
+                      />
+                    </div>
+                  </div>
+                  <Input
+                    value={clientConfig.videoDeviceId || ""}
+                    onChange={(e) =>
+                      updateClientConfig({
+                        videoDeviceId: e.target.value || undefined,
+                      })
+                    }
+                    placeholder="Video deviceId (default)"
+                    className="h-7 text-[11px] font-mono"
+                  />
+                </div>
+
+                {/* Screen Capture */}
+                <div className="space-y-1.5 pt-1 border-t border-border/40">
+                  <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                    Screen Capture (getDisplayMedia)
+                  </Label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div className="space-y-1">
+                      <Label className="text-[10px]">Cursor</Label>
+                      <Select
+                        value={clientConfig.screenShareConstraints?.cursor || "always"}
+                        onValueChange={(val: "always" | "motion" | "never") =>
+                          updateClientConfig({
+                            screenShareConstraints: {
+                              ...clientConfig.screenShareConstraints,
+                              cursor: val,
+                            },
+                          })
+                        }
+                      >
+                        <SelectTrigger className="h-7 text-[11px]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="always" className="text-xs">
+                            always
+                          </SelectItem>
+                          <SelectItem value="motion" className="text-xs">
+                            motion
+                          </SelectItem>
+                          <SelectItem value="never" className="text-xs">
+                            never
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[10px]">Screen FPS</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={60}
+                        value={clientConfig.screenShareConstraints?.frameRate ?? ""}
+                        onChange={(e) =>
+                          updateClientConfig({
+                            screenShareConstraints: {
+                              ...clientConfig.screenShareConstraints,
+                              frameRate: e.target.value
+                                ? Number(e.target.value)
+                                : undefined,
+                            },
+                          })
+                        }
+                        placeholder="30"
+                        className="h-7 text-[11px] font-mono"
+                      />
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                    <Checkbox
+                      checked={Boolean(clientConfig.screenShareConstraints?.audio)}
+                      onCheckedChange={(val) =>
+                        updateClientConfig({
+                          screenShareConstraints: {
+                            ...clientConfig.screenShareConstraints,
+                            audio: Boolean(val),
+                          },
+                        })
+                      }
+                    />
+                    Capture tab/system audio
+                  </label>
+                </div>
+
+                {/* Track Handling & Permissions */}
+                <div className="space-y-1.5 pt-1 border-t border-border/40">
+                  <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                    Tracks & Permissions
+                  </Label>
+                  <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                    <Checkbox
+                      checked={clientConfig.trackHandling?.replaceTrackOnSwitch !== false}
+                      onCheckedChange={(val) =>
+                        updateClientConfig({
+                          trackHandling: {
+                            ...clientConfig.trackHandling,
+                            replaceTrackOnSwitch: Boolean(val),
+                          },
+                        })
+                      }
+                    />
+                    Use replaceTrack() when switching devices
+                  </label>
+                  <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                    <Checkbox
+                      checked={clientConfig.permissions?.fallbackToDataOnly !== false}
+                      onCheckedChange={(val) =>
+                        updateClientConfig({
+                          permissions: {
+                            ...clientConfig.permissions,
+                            fallbackToDataOnly: Boolean(val),
+                          },
+                        })
+                      }
+                    />
+                    Fallback to DataChannel if mic/cam denied
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* RTP / Media Transmission */}
+          <div className="rounded-lg border border-border/60 bg-muted/20">
+            <button
+              type="button"
+              onClick={() => toggleSection("rtp")}
+              className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold cursor-pointer hover:bg-muted/40 rounded-lg"
+            >
+              <span>RTP / Media Transmission</span>
+              {openSections.rtp ? (
+                <ChevronUp className="w-3.5 h-3.5 text-muted-foreground" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+              )}
+            </button>
+            {openSections.rtp && (
+              <div className="px-3 pb-3 pt-1 space-y-2.5 border-t border-border/50">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">Transceiver Direction</Label>
+                    <Select
+                      value={clientConfig.rtpConfig?.transceiverDirection || "sendrecv"}
+                      onValueChange={(
+                        val: "sendrecv" | "sendonly" | "recvonly" | "inactive",
+                      ) =>
+                        updateClientConfig({
+                          rtpConfig: {
+                            ...clientConfig.rtpConfig,
+                            transceiverDirection: val,
+                          },
+                        })
+                      }
+                    >
+                      <SelectTrigger className="h-7 text-[11px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="sendrecv" className="text-xs">
+                          sendrecv
+                        </SelectItem>
+                        <SelectItem value="sendonly" className="text-xs">
+                          sendonly
+                        </SelectItem>
+                        <SelectItem value="recvonly" className="text-xs">
+                          recvonly
+                        </SelectItem>
+                        <SelectItem value="inactive" className="text-xs">
+                          inactive
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10.5px]">Degradation</Label>
+                    <Select
+                      value={clientConfig.rtpConfig?.degradationPreference || "balanced"}
+                      onValueChange={(
+                        val: "maintain-framerate" | "maintain-resolution" | "balanced",
+                      ) =>
+                        updateClientConfig({
+                          rtpConfig: {
+                            ...clientConfig.rtpConfig,
+                            degradationPreference: val,
+                          },
+                        })
+                      }
+                    >
+                      <SelectTrigger className="h-7 text-[11px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="balanced" className="text-xs">
+                          balanced
+                        </SelectItem>
+                        <SelectItem value="maintain-framerate" className="text-xs">
+                          maintain-framerate
+                        </SelectItem>
+                        <SelectItem value="maintain-resolution" className="text-xs">
+                          maintain-resolution
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div className="space-y-1">
+                    <Label className="text-[10px]">Max Bitrate (kbps)</Label>
+                    <Input
+                      type="number"
+                      min={32}
+                      value={clientConfig.rtpConfig?.maxBitrateKbps ?? ""}
+                      onChange={(e) =>
+                        updateClientConfig({
+                          rtpConfig: {
+                            ...clientConfig.rtpConfig,
+                            maxBitrateKbps: e.target.value
+                              ? Number(e.target.value)
+                              : undefined,
+                          },
+                        })
+                      }
+                      placeholder="1500"
+                      className="h-7 text-[11px] font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10px]">Max FPS</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      value={clientConfig.rtpConfig?.maxFramerate ?? ""}
+                      onChange={(e) =>
+                        updateClientConfig({
+                          rtpConfig: {
+                            ...clientConfig.rtpConfig,
+                            maxFramerate: e.target.value
+                              ? Number(e.target.value)
+                              : undefined,
+                          },
+                        })
+                      }
+                      placeholder="30"
+                      className="h-7 text-[11px] font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10px]">Scale Down</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      step="0.5"
+                      value={clientConfig.rtpConfig?.scaleResolutionDownBy ?? ""}
+                      onChange={(e) =>
+                        updateClientConfig({
+                          rtpConfig: {
+                            ...clientConfig.rtpConfig,
+                            scaleResolutionDownBy: e.target.value
+                              ? Number(e.target.value)
+                              : undefined,
+                          },
+                        })
+                      }
+                      placeholder="1"
+                      className="h-7 text-[11px] font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div className="space-y-1">
+                    <Label className="text-[10px]">Audio Codecs</Label>
+                    <Input
+                      value={(clientConfig.rtpConfig?.preferredAudioCodecs || []).join(", ")}
+                      onChange={(e) =>
+                        updateClientConfig({
+                          rtpConfig: {
+                            ...clientConfig.rtpConfig,
+                            preferredAudioCodecs: e.target.value
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          },
+                        })
+                      }
+                      placeholder="opus, G722"
+                      className="h-7 text-[11px] font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10px]">Video Codecs</Label>
+                    <Input
+                      value={(clientConfig.rtpConfig?.preferredVideoCodecs || []).join(", ")}
+                      onChange={(e) =>
+                        updateClientConfig({
+                          rtpConfig: {
+                            ...clientConfig.rtpConfig,
+                            preferredVideoCodecs: e.target.value
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          },
+                        })
+                      }
+                      placeholder="VP9, H264, AV1"
+                      className="h-7 text-[11px] font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <Label className="text-xs">Enable Simulcast</Label>
+                  <Switch
+                    checked={Boolean(clientConfig.rtpConfig?.simulcast?.enabled)}
+                    onCheckedChange={(checked) =>
+                      updateClientConfig({
+                        rtpConfig: {
+                          ...clientConfig.rtpConfig,
+                          simulcast: {
+                            ...clientConfig.rtpConfig?.simulcast,
+                            enabled: checked,
+                          },
+                        },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Diagnostics & Recovery */}
+          <div className="rounded-lg border border-border/60 bg-muted/20">
+            <button
+              type="button"
+              onClick={() => toggleSection("diagnostics")}
+              className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold cursor-pointer hover:bg-muted/40 rounded-lg"
+            >
+              <span>Diagnostics & Connection Recovery</span>
+              {openSections.diagnostics ? (
+                <ChevronUp className="w-3.5 h-3.5 text-muted-foreground" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+              )}
+            </button>
+            {openSections.diagnostics && (
+              <div className="px-3 pb-3 pt-1 space-y-2.5 border-t border-border/50">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <Label className="text-xs">Stats Collection (getStats)</Label>
+                    <p className="text-[10px] text-muted-foreground">
+                      Collect RTT, packet loss, jitter & bitrate
+                    </p>
+                  </div>
+                  <Switch
+                    checked={Boolean(clientConfig.diagnostics?.statsEnabled)}
+                    onCheckedChange={(checked) =>
+                      updateClientConfig({
+                        diagnostics: {
+                          ...clientConfig.diagnostics,
+                          statsEnabled: checked,
+                        },
+                      })
+                    }
+                  />
+                </div>
+                {clientConfig.diagnostics?.statsEnabled && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-[10px]">Interval (ms)</Label>
+                        <Input
+                          type="number"
+                          min={250}
+                          value={clientConfig.diagnostics?.statsIntervalMs ?? ""}
+                          onChange={(e) =>
+                            updateClientConfig({
+                              diagnostics: {
+                                ...clientConfig.diagnostics,
+                                statsIntervalMs: e.target.value
+                                  ? Number(e.target.value)
+                                  : undefined,
+                              },
+                            })
+                          }
+                          placeholder="2000"
+                          className="h-7 text-[11px] font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[10px]">Log Level</Label>
+                        <Select
+                          value={clientConfig.diagnostics?.logLevel || "info"}
+                          onValueChange={(val: "debug" | "info" | "warn" | "error") =>
+                            updateClientConfig({
+                              diagnostics: {
+                                ...clientConfig.diagnostics,
+                                logLevel: val,
+                              },
+                            })
+                          }
+                        >
+                          <SelectTrigger className="h-7 text-[11px]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="debug" className="text-xs">
+                              debug
+                            </SelectItem>
+                            <SelectItem value="info" className="text-xs">
+                              info
+                            </SelectItem>
+                            <SelectItem value="warn" className="text-xs">
+                              warn
+                            </SelectItem>
+                            <SelectItem value="error" className="text-xs">
+                              error
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(["rtt", "packetLoss", "jitter", "bitrate"] as const).map(
+                        (metric) => {
+                          const list = clientConfig.diagnostics?.metrics || [
+                            "rtt",
+                            "packetLoss",
+                            "jitter",
+                            "bitrate",
+                          ];
+                          const checked = list.includes(metric);
+                          return (
+                            <label
+                              key={metric}
+                              className="flex items-center gap-1.5 text-[11px] font-mono cursor-pointer"
+                            >
+                              <Checkbox
+                                checked={checked}
+                                onCheckedChange={(val) => {
+                                  const next = val
+                                    ? Array.from(new Set([...list, metric]))
+                                    : list.filter((m) => m !== metric);
+                                  updateClientConfig({
+                                    diagnostics: {
+                                      ...clientConfig.diagnostics,
+                                      metrics: next,
+                                    },
+                                  });
+                                }}
+                              />
+                              {metric}
+                            </label>
+                          );
+                        },
+                      )}
+                    </div>
+                  </div>
+                )}
+                <div className="flex items-center justify-between pt-1 border-t border-border/40">
+                  <Label className="text-xs">ICE Restart on Failure</Label>
+                  <Switch
+                    checked={clientConfig.recovery?.iceRestartOnFail !== false}
+                    onCheckedChange={(checked) =>
+                      updateClientConfig({
+                        recovery: {
+                          ...clientConfig.recovery,
+                          iceRestartOnFail: checked,
+                        },
+                      })
+                    }
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs">Auto-Reconnect on Disconnect</Label>
+                  <Switch
+                    checked={clientConfig.recovery?.reconnectOnDisconnect !== false}
+                    onCheckedChange={(checked) =>
+                      updateClientConfig({
+                        recovery: {
+                          ...clientConfig.recovery,
+                          reconnectOnDisconnect: checked,
+                        },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {/* PeerConnection Built-in Events */}

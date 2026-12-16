@@ -130,5 +130,18 @@ export function getWebRtcEmitterValidationIssues(
     );
   }
 
+  if (
+    emitter.negotiated &&
+    (emitter.channelId === undefined ||
+      emitter.channelId < 0 ||
+      emitter.channelId > 65534)
+  ) {
+    pushUnique(
+      issues,
+      seen,
+      "Negotiated RTCDataChannel requires a channelId between 0 and 65534.",
+    );
+  }
+
   return issues;
 }

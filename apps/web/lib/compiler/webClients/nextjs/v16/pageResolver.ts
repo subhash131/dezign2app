@@ -735,8 +735,43 @@ export function resolvePagesInfo(
         enableCamera,
         enableScreenShare,
         enableRemoteVideo,
-        peerRole: isRtc ? (conn.peerRole || "peer") : undefined,
+        peerRole: isRtc ? (conn.peerRole || linkedRtcNode?.data?.rtcClientConfig?.peerRole || "peer") : undefined,
         iceServerUrl: isRtc ? (conn.iceServerUrl || linkedRtcNode?.data?.rtcServerConfig?.iceServers?.[0]?.urls) : undefined,
+        rtcServerConfig: isRtc ? linkedRtcNode?.data?.rtcServerConfig : undefined,
+        rtcClientConfig: isRtc ? linkedRtcNode?.data?.rtcClientConfig : undefined,
+        dataChannelConfig: isRtc
+          ? {
+              label:
+                linkedRtcListener?.dataChannelLabel ||
+                linkedRtcEmitter?.dataChannelLabel ||
+                linkedRtcNode?.data?.rtcClientConfig?.dataChannelLabel,
+              ordered:
+                linkedRtcListener?.ordered ??
+                linkedRtcEmitter?.ordered,
+              maxRetransmits:
+                linkedRtcListener?.maxRetransmits ??
+                linkedRtcEmitter?.maxRetransmits,
+              maxPacketLifeTime:
+                linkedRtcListener?.maxPacketLifeTime ??
+                linkedRtcEmitter?.maxPacketLifeTime,
+              protocol:
+                linkedRtcListener?.protocol ??
+                linkedRtcEmitter?.protocol ??
+                linkedRtcNode?.data?.rtcClientConfig?.dataChannelDefaults?.protocol,
+              negotiated:
+                linkedRtcListener?.negotiated ??
+                linkedRtcEmitter?.negotiated ??
+                linkedRtcNode?.data?.rtcClientConfig?.dataChannelDefaults?.negotiated,
+              id:
+                linkedRtcListener?.channelId ??
+                linkedRtcEmitter?.channelId ??
+                linkedRtcNode?.data?.rtcClientConfig?.dataChannelDefaults?.id,
+              binaryType:
+                linkedRtcListener?.binaryType ??
+                linkedRtcEmitter?.binaryType ??
+                linkedRtcNode?.data?.rtcClientConfig?.dataChannelDefaults?.binaryType,
+            }
+          : undefined,
         sourceServiceNodeId: serviceNode?.id || conn.sourceServiceNodeId,
         sourceServiceName: serviceNode?.data?.label || conn.sourceServiceLabel || "Service",
         sourceEventId: conn.sourceEventId,
