@@ -475,7 +475,7 @@ export function StudioCanvasBoard({
                         {Array.from({ length: cfg.columns * rowCount }).map((_, idx) => (
                           <div
                             key={idx}
-                            className="rounded border border-dashed border-border/35 bg-muted/10"
+                            className="rounded border border-dashed border-border/25 bg-muted/10"
                           />
                         ))}
                       </div>

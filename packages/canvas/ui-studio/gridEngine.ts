@@ -16,11 +16,11 @@ export const DEFAULT_SECTION_GRID_CONFIG: Required<
 > = {
   columns: 12,
   rowUnitPx: 48,
-  gapPx: 12,
+  gapPx: 10,
   minRows: 6,
   maxWidth: "full",
-  paddingX: 16,
-  paddingY: 16,
+  paddingX: 10,
+  paddingY: 10,
   allowOverlap: false,
 };
 
