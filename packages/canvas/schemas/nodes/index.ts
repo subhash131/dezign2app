@@ -3,6 +3,7 @@ export * from "./entity";
 export * from "./database";
 export * from "./messaging";
 export * from "./websocket";
+export * from "./webrtc";
 export * from "./storage";
 export * from "./services";
 export * from "./gateway";

@@ -47,6 +47,7 @@ import {
   BACKEND_NODE_VECTOR_DB_REF,
   BACKEND_NODE_WEB_PAGE,
   BACKEND_NODE_WEBHOOK,
+  BACKEND_NODE_WEBRTC,
   BACKEND_NODE_WEBSOCKET,
   BACKEND_NODE_WORKER,
   SOCKET_IO_ACTIONS,
@@ -96,6 +97,7 @@ import {
   upsertServiceEndpointTool,
   upsertServiceTool,
   upsertServiceWebSocketListenerTool,
+  upsertServiceWebRtcListenerTool,
   upsertStateStoreTool,
   upsertStorageAndOpRefTool,
   upsertTransformerTool,
@@ -104,6 +106,7 @@ import {
   upsertWebAppTool,
   upsertWebPageSectionTool,
   upsertWebPageTool,
+  upsertWebRtcTool,
   upsertWebSocketTool,
 } from "../../tools";
 import {
@@ -222,25 +225,27 @@ RULES:
   },
   websocket: {
     nodeName: "websocketAgent",
-    architectSummary: `${BACKEND_NODE_WEBSOCKET} (4 sections: emitters, listeners, clientEmitters, clientListeners, serverConfig/clientConfig, rooms) + ServiceNode.webSocketListeners[].`,
-    fallbackPattern: /\b(websocket|socket\.io|ws|realtime|room|client\s*emit|server\s*emit|client\s*listen|server\s*listen)\b/i,
+    architectSummary: `${BACKEND_NODE_WEBSOCKET} (Socket.IO/WS rooms, namespaces, 4 sections) + ${BACKEND_NODE_WEBRTC} (mesh/sfu, ICE, data/media channels, 4 sections) + ServiceNode listeners.`,
+    fallbackPattern: /\b(websocket|socket\.io|ws|webrtc|stun|turn|ice|peer|datachannel|realtime|room|client\s*emit|server\s*emit|client\s*listen|server\s*listen)\b/i,
     tools: [
       inspectCanvasGraphTool,
       upsertWebSocketTool,
       upsertServiceWebSocketListenerTool,
+      upsertWebRtcTool,
+      upsertServiceWebRtcListenerTool,
     ],
-    systemPrompt: `You are the **WebSocket Specialist Agent**.
-You own ONLY \`${BACKEND_NODE_WEBSOCKET}\` and \`${BACKEND_NODE_SERVICE}.webSocketListeners[]\`.
+    systemPrompt: `You are the **Realtime (WebSocket & WebRTC) Specialist Agent**.
+You own \`${BACKEND_NODE_WEBSOCKET}\`, \`${BACKEND_NODE_WEBRTC}\`, \`${BACKEND_NODE_SERVICE}.webSocketListeners[]\`, and \`${BACKEND_NODE_SERVICE}.webRtcListeners[]\`.
 STRICT RULES:
-1. Use \`upsert_websocket\` (reusing existing \`nodeId\` if present) and \`upsert_service_websocket_listener\`.
-2. \`attachMode: "attach"\` sets \`hostServiceNodeId\`; \`"standalone"\` uses \`standalonePort\`. Put \`path\` on \`serverConfig.path\` (NEVER invent \`clientConfig.path\`). Use \`engine: "socket.io"\` (rooms/namespaces/acks; \`adapter: "redis"\` for multi-instance scaling) or \`"ws"\` (raw frames, no rooms).
+1. Use \`upsert_websocket\` / \`upsert_service_websocket_listener\` for WebSockets and \`upsert_webrtc\` / \`upsert_service_webrtc_listener\` for WebRTC (reusing existing \`nodeId\` if present).
+2. \`attachMode: "attach"\` sets \`hostServiceNodeId\`; \`"standalone"\` uses \`standalonePort\`. Put \`path\` on \`serverConfig.path\` (or \`rtcServerConfig.path\`, NEVER invent \`clientConfig.path\`). Use \`engine: "socket.io"\` (rooms/namespaces/acks; \`adapter: "redis"\` for multi-instance scaling) or \`"ws"\` (raw frames, no rooms).
 3. **Events vs Rooms**: Use **events** (\`name\`, e.g. \`chat.send\`, \`message.new\`) for *what* happened; use **rooms** (\`rooms[]\`, \`exceptRooms[]\`, \`socketIo.roomsSource\`, e.g. \`room:\${roomId}\`, \`user:\${userId}\`) for *who* receives it.
 4. **\`io\` vs \`socket\` vs \`client\` scopes**:
    - Server \`emitters[]\`: use \`scope: "io"\` for global/room-targeted pushes (\`emit\`, \`emitWithAck\`, \`send\`, \`socketsJoin\`, \`socketsLeave\`, \`fetchSockets\`, \`disconnectSockets\`, \`serverSideEmit\`) and \`scope: "socket"\` for current-connection actions (\`join\`, \`leave\`, \`broadcast\` to exclude sender, \`disconnect\`).
    - \`clientEmitters[]\`: use \`scope: "client"\` only (\`io\`, \`connect\`, \`disconnect\`, \`close\`, \`emit\`, \`emitWithAck\`, \`send\`) — NEVER put \`rooms\` or \`exceptRooms\` on client emitters (clients emit events to server; server handles \`join\`/\`leave\`/room broadcast).
    - Valid emitter \`action\` values: ${SOCKET_IO_ACTIONS.join(", ")} — NEVER use \`action: "io"\`, \`"socket"\`, or \`"client"\`.
 5. Valid listener modes: ${WEBSOCKET_LISTENER_MODES.join(", ")}.
-6. Enforce connection-first (\`serverConfig.enabled: true\`, \`clientConfig.enabled: true\`) and bidirectional flow: \`clientEmitters[]\` -> server \`listeners[]\` -> server \`emitters[]\` -> \`clientListeners[]\`.
+6. Enforce connection-first (\`serverConfig.enabled: true\`, \`clientConfig.enabled: true\`) and bidirectional flow: \`clientEmitters[]\` -> server \`listeners[]\` -> server \`emitters[]\` -> \`clientListeners[]\`. For WebRTC, configure \`topology\` (\`mesh\`/\`sfu\`), \`signalingTransport\`, \`rtcServerConfig.iceServers\`, \`rtcClientConfig\` media capabilities, and \`rtcEmitters\`/\`rtcListeners\`/\`rtcClientEmitters\`/\`rtcClientListeners\`.
 7. For any room action (${SOCKET_IO_ROOM_ACTIONS.join(", ")}) or room broadcast, ALWAYS maintain a room ID via \`rooms[]\`, \`socketIo.roomsSource\`, or a \`roomId\` field in \`payloadFields\`.
 8. Server/client listener \`pipelineSteps[]\` follow PipelineStepEditor schemas (support \`ws_event_meta\` bindings).`,
   },
@@ -296,7 +301,7 @@ RULES:
 You own ONLY \`${BACKEND_NODE_SERVICE}\` (REST endpoints & \`pipelineSteps[]\`), \`${BACKEND_NODE_WORKER}\`, and \`${BACKEND_NODE_SERVERLESS}\` nodes.
 STRICT RULES:
 1. Reuse existing \`serviceNodeId\` and \`endpointId\` from Live Canvas State whenever possible.
-2. Never emit \`custom_code\` in \`pipelineSteps[]\` — use declarative steps (\`auth_verify\`, \`db_operation\`, \`redis_operation\`, \`storage_operation\`, \`transform\`, \`kafka_publish\`, \`websocket_emit\`, \`langgraph_invoke\`, \`return_response\`) with \`inputBindings[]\` and \`outputVariable\`.
+2. Never emit \`custom_code\` in \`pipelineSteps[]\` — use declarative steps (\`auth_verify\`, \`db_operation\`, \`redis_operation\`, \`storage_operation\`, \`transform\`, \`kafka_publish\`, \`sse\`, \`websocket_emit\`, \`webrtc_emit\`, \`webhook_push\`, \`langgraph_invoke\`, \`return_response\`) with \`inputBindings[]\` and \`outputVariable\`.
 3. Never use \`upsert_service\` to represent a Next.js \`webApp\`. Only delete leaf sub-items, never parent nodes unless instructed.`,
   },
   auth: {
@@ -390,10 +395,10 @@ STRICT RULES:
       patchNodeDataTool,
     ],
     systemPrompt: `You are the **WebPageNode Specialist Agent**.
-You own ONLY \`${BACKEND_NODE_WEB_PAGE}\`, \`${BACKEND_NODE_PAGE_REF}\`, page \`sections[]\`, \`actions[]\`, and WebPage \`websocketEnabled\` / \`websocketListeners[]\`.
+You own ONLY \`${BACKEND_NODE_WEB_PAGE}\`, \`${BACKEND_NODE_PAGE_REF}\`, page \`sections[]\`, \`actions[]\`, and WebPage \`websocketEnabled\` / \`websocketListeners[]\` / \`webrtcEnabled\` / \`webrtcListeners[]\`.
 STRICT RULES:
 1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`.
-2. For single button/action additions on an existing section, prefer \`add_web_page_action\`. For WebSocket emit actions, pass \`websocketNodeId\`, \`websocketEmitterId\`, \`websocketEmitterName\` (or \`type: "websocket_emit"\` in \`upsert_web_page_section\`).
+2. For single button/action additions on an existing section, prefer \`add_web_page_action\`. For WebSocket or WebRTC emit actions, pass \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` (\`type: "websocket_emit"\`) or \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\` (\`type: "webrtc_emit"\`).
 3. To remove a UI component from a WebPage or layout section (e.g. \`AppTopbar\`, \`topbar\`, \`sidebar\`, \`card\`, \`button\`), ALWAYS call \`remove_web_page_component\` — NEVER use \`upsert_web_page_section\` (which only merges/adds components and does not delete them) or \`remove_graph_element\`.
 4. To **move** a UI component or action from one section to another on a WebPage or layout, ALWAYS perform BOTH steps: remove it from the source section (\`remove_web_page_component\` / \`remove_web_page_action\`) AND add it (preserving its \`componentBindings[]\`, \`actions[]\`, and \`actionSteps[]\`) to the destination section via \`upsert_web_page_section\` (or \`add_web_page_action\`).
 5. For WebPage inbound WebSocket subscriptions, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.

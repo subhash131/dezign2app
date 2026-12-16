@@ -14,6 +14,7 @@ import { connectStateStoreEdgeTool, stateStoreEdgeEntry } from "./stateStore";
 import { connectStorageEdgeTool, storageEdgeEntry } from "./storage";
 import { connectTypeReferenceEdgeTool, typeReferenceEdgeEntry } from "./typeReference";
 import { connectWebPageToZoneTool, webAppZoneEdgeEntry } from "./webAppZone";
+import { connectWebRtcEdgeTool, webrtcEdgeEntry } from "./webrtc";
 import { connectWebSocketEdgeTool, websocketEdgeEntry } from "./websocket";
 
 export * from "./registry";
@@ -25,6 +26,7 @@ export {
   connectMessagingEdgeTool,
   connectLangGraphEdgeTool,
   connectWebSocketEdgeTool,
+  connectWebRtcEdgeTool,
   connectStateStoreEdgeTool,
   connectTypeReferenceEdgeTool,
   connectStorageEdgeTool,
@@ -49,6 +51,7 @@ export const EDGE_TOOL_ENTRIES: readonly RegisteredEdgeTool[] = [
   messagingEdgeEntry,
   langGraphEdgeEntry,
   websocketEdgeEntry,
+  webrtcEdgeEntry,
   stateStoreEdgeEntry,
   typeReferenceEdgeEntry,
   storageEdgeEntry,

@@ -1362,6 +1362,15 @@ export function formatCanvasState(
                             : "";
                       return targetEm ? `${stType} ${targetEm}` : stType;
                     }
+                    if (stType === "webrtc_emit") {
+                      const targetEm =
+                        typeof st.webrtcEmitterName === "string" && st.webrtcEmitterName
+                          ? st.webrtcEmitterName
+                          : typeof st.webrtcEmitterId === "string"
+                            ? st.webrtcEmitterId
+                            : "";
+                      return targetEm ? `${stType} ${targetEm}` : stType;
+                    }
                     return stType;
                   })
                   .join(" -> ");

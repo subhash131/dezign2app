@@ -5,6 +5,7 @@ import {
   SourceResolutionContext,
 } from "./transformerStepResolver";
 import { renderWebSocketEmitInvocation } from "./webSocketEmitStepResolver";
+import { renderWebRtcEmitInvocation } from "./webRtcEmitStepResolver";
 
 export interface PartitionedAuthSteps {
   preAuthSteps: FrontendActionStepDraft[];
@@ -260,6 +261,10 @@ export function renderChildActionStep(
 
     case "websocket_emit": {
       return renderWebSocketEmitInvocation(child, stepOutputMap, ctx, indent);
+    }
+
+    case "webrtc_emit": {
+      return renderWebRtcEmitInvocation(child, stepOutputMap, ctx, indent);
     }
 
     default:

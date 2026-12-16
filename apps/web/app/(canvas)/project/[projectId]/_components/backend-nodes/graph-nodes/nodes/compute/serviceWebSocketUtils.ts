@@ -16,7 +16,7 @@ import {
 
 export interface MergedServerWsListener extends ServiceWebSocketListener {
   isDerived?: boolean;
-  derivedSource?: "push_to_client" | "websocket_node";
+  derivedSource?: "realtime_step" | "websocket_node";
 }
 
 function mergeWithWsNodeListener(
@@ -70,7 +70,7 @@ function mergeWithWsNodeListener(
 
 /**
  * Resolves all WebSocket listeners for a ServiceNode by merging:
- * 1. Upstream `push_to_client` / `langgraph_invoke` WebSocket streams targeting this service.
+ * 1. Upstream `websocket_emit` / `langgraph_invoke` WebSocket streams targeting this service.
  * 2. Server listeners (`data.listeners`) from attached WebSocketNodes (`hostServiceNodeId === nodeId`).
  * 3. Manually stored `serviceNode.data.webSocketListeners` (enriching any linked to a WebSocketNode).
  */
@@ -131,7 +131,7 @@ export function resolveServiceWebSocketListeners({
       rooms: stored?.rooms?.length ? stored.rooms : d.room ? [d.room] : undefined,
       description: stored?.description || d.description,
       isDerived: true,
-      derivedSource: "push_to_client",
+      derivedSource: "realtime_step",
     };
   });
 

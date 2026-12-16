@@ -68,7 +68,7 @@ export interface PresetTriggerOption {
 
 /**
  * A real-time connection that a WebPageNode listens on.
- * Connections can be manually declared OR derived from a `push_to_client` pipeline step.
+ * Connections can be manually declared OR derived from an `sse` / `websocket_emit` / `webrtc_emit` / `webhook_push` pipeline step.
  */
 export interface RealtimeConnection {
   id: string;
@@ -99,7 +99,7 @@ export interface RealtimeConnection {
   /** Human-readable description */
   description?: string;
   /**
-   * Derived fields — set automatically by the `push_to_client` pipeline step.
+   * Derived fields — set automatically by realtime delivery pipeline steps.
    * These are read-only in the UI; deleting the step clears them.
    */
   sourceServiceNodeId?: string;
@@ -135,12 +135,16 @@ export interface RealtimeConnection {
   langGraphStreamIncludeReasoning?: boolean;
   /** Linked LangGraph agent node ID */
   langGraphTargetNodeId?: string;
-  /** Socket.IO v4 configuration derived from a WEBSOCKET push_to_client or websocket step */
+  /** Socket.IO v4 configuration derived from a websocket_emit step */
   socketIo?: SocketIoStepConfig;
   /** Linked WebSocketNode ID */
   websocketNodeId?: string;
   /** Linked emitter ID on the WebSocketNode */
   websocketEmitterId?: string;
+  /** Linked WebRtcNode ID */
+  webrtcNodeId?: string;
+  /** Linked emitter/channel ID on the WebRtcNode */
+  webrtcEmitterId?: string;
 }
 
 /**
@@ -152,6 +156,21 @@ export interface WebPageWebSocketListener {
   websocketNodeId?: string;
   /** Linked client listener ID on that WebSocketNode (data.clientListeners[]) */
   websocketListenerId?: string;
+  /** Cached listener event name for display & compiler fallback */
+  eventName?: string;
+  /** Optional human-readable description */
+  description?: string;
+}
+
+/**
+ * A mapped WebRtcNode client listener on a WebPageNode.
+ */
+export interface WebPageWebRtcListener {
+  id: string;
+  /** Linked decoupled WebRtcNode ID */
+  webrtcNodeId?: string;
+  /** Linked client listener ID on that WebRtcNode (data.rtcClientListeners[]) */
+  webrtcListenerId?: string;
   /** Cached listener event name for display & compiler fallback */
   eventName?: string;
   /** Optional human-readable description */
@@ -322,6 +341,10 @@ export interface CanvasWebPageNodeData {
   websocketEnabled?: boolean;
   /** Mapped WebSocketNode client listeners for this page */
   websocketListeners?: WebPageWebSocketListener[];
+  /** Whether WebRTC client listeners are enabled on this page */
+  webrtcEnabled?: boolean;
+  /** Mapped WebRtcNode client listeners for this page */
+  webrtcListeners?: WebPageWebRtcListener[];
   customDependencies?: NodeDependencyItem[];
   pageStores?: GlobalStoreDefinition[];
   stackOrder?: number;

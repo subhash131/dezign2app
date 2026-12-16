@@ -172,6 +172,8 @@ const CREATE_UPDATE_TOOLS = new Set([
   "upsert_endpoint_pipeline_steps",
   "upsert_websocket",
   "upsert_service_websocket_listener",
+  "upsert_webrtc",
+  "upsert_service_webrtc_listener",
   "upsert_transformer",
   "update_transformer_function",
   "configure_transformer_packages",

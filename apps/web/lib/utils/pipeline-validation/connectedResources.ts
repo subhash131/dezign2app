@@ -668,3 +668,73 @@ export function getConnectedWebSocketsForEndpoint(
 
   return results;
 }
+
+export interface ConnectedWebRtcTarget {
+  id: string;
+  rtcNodeId: string;
+  rtcNode: BackendNode;
+  emitterId?: string;
+  emitter?: NonNullable<BackendNode["data"]["rtcEmitters"]>[number];
+}
+
+/**
+ * Returns all dedicated WebRtcNode instances/channels connected to an endpoint or consumer.
+ */
+export function getConnectedWebRtcsForEndpoint(
+  endpointOrConsumerId: string,
+  serviceNodeId: string,
+  allNodes: BackendNode[] = [],
+  allEdges: BackendEdge[] = [],
+): ConnectedWebRtcTarget[] {
+  const rtcNodes = allNodes.filter((n) => n.type === "webrtc");
+  if (rtcNodes.length === 0) return [];
+  const rtcNodeById = new Map(rtcNodes.map((n) => [n.id, n]));
+
+  const results: ConnectedWebRtcTarget[] = [];
+  const seen = new Set<string>();
+
+  for (const edge of allEdges) {
+    if (!edge) continue;
+
+    let rtcNode: BackendNode | undefined;
+    let rtcHandle = "";
+    if (
+      edge.source === serviceNodeId &&
+      rtcNodeById.has(edge.target) &&
+      matchesConsumerOrEndpointHandle(edge.sourceHandle, endpointOrConsumerId)
+    ) {
+      rtcNode = rtcNodeById.get(edge.target);
+      rtcHandle = edge.targetHandle || "";
+    } else if (
+      edge.target === serviceNodeId &&
+      rtcNodeById.has(edge.source) &&
+      matchesConsumerOrEndpointHandle(edge.targetHandle, endpointOrConsumerId)
+    ) {
+      rtcNode = rtcNodeById.get(edge.source);
+      rtcHandle = edge.sourceHandle || "";
+    }
+
+    if (!rtcNode) continue;
+
+    const emitterMatch = rtcHandle.match(/^webrtc-emit-(?:in|out)-(.+)$/);
+    const emitterId = emitterMatch?.[1];
+    const emitters = rtcNode.data?.rtcEmitters || [];
+    const emitter = emitterId
+      ? emitters.find((e) => e.id === emitterId)
+      : undefined;
+
+    const key = `${rtcNode.id}:${emitter?.id || "node"}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    results.push({
+      id: key,
+      rtcNodeId: rtcNode.id,
+      rtcNode,
+      emitterId: emitter?.id,
+      emitter,
+    });
+  }
+
+  return results;
+}

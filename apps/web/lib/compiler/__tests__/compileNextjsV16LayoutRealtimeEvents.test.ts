@@ -127,7 +127,7 @@ describe("compileNextjsV16 Layout Realtime Events and Output Log Drawer", () => 
     expect(drawerCode).toContain('window.addEventListener("dezign:layout-log"');
   });
 
-  it("discovers pipeline push_to_client steps targeting the layout and generates the drawer", () => {
+  it("discovers pipeline sse steps targeting the layout and generates the drawer", () => {
     const webAppNode: BackendNode = {
       id: "node-webapp-2",
       type: "webApp",
@@ -175,8 +175,7 @@ describe("compileNextjsV16 Layout Realtime Events and Output Log Drawer", () => 
           {
             id: "step-push-layout",
             name: "Push to Layout",
-            type: "push_to_client",
-            clientDeliveryProtocol: "SSE",
+            type: "sse",
             clientDeliveryEventName: "order_update",
             clientDeliveryTargetPageId: "node-layout-stream",
           },

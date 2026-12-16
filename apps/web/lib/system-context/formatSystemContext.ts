@@ -614,9 +614,10 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
                   : "";
                 lines.push(`      ${stepIdx}. \`langgraph_invoke\`: Invokes "${targetName}"${targetIdStr} (${threadSrc}, stateMapping: ${mapping}${streamInfo})`);
               } else if (
-                step.type === "push_to_client" ||
-                (step as any).pageRefNodeId ||
-                (step as any).targetPageId
+                step.type === "sse" ||
+                step.type === "websocket_emit" ||
+                step.type === "webrtc_emit" ||
+                step.type === "webhook_push"
               ) {
                 const targetClient = step.clientDeliveryTargetServerId
                   ? lookup.getLabel(step.clientDeliveryTargetServerId)
@@ -624,18 +625,23 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
                   ? lookup.getLabel(step.clientDeliveryTargetPageId)
                   : step.clientDeliveryPageRefNodeId
                   ? lookup.getLabel(step.clientDeliveryPageRefNodeId)
-                  : (step as any).pageRefNodeId
-                  ? lookup.getLabel((step as any).pageRefNodeId)
-                  : (step as any).targetPageId
-                  ? lookup.getLabel((step as any).targetPageId)
+                  : step.websocketNodeId
+                  ? lookup.getLabel(step.websocketNodeId)
+                  : step.webrtcNodeId
+                  ? lookup.getLabel(step.webrtcNodeId)
                   : step.clientDeliveryWebhookUrl || "Client Target";
-                const proto = String(
-                  step.clientDeliveryProtocol || (step as any).pushProtocol || "SSE",
-                ).toUpperCase();
+                const proto =
+                  step.type === "sse"
+                    ? "SSE"
+                    : step.type === "websocket_emit"
+                    ? "WEBSOCKET"
+                    : step.type === "webrtc_emit"
+                    ? "WEBRTC"
+                    : "WEBHOOK";
                 const evt =
-                  step.clientDeliveryEventName || (step as any).eventName || "message";
+                  step.clientDeliveryEventName || step.name || "message";
                 lines.push(
-                  `      ${stepIdx}. \`push_to_client\`: Delivers to "${targetClient}" (Protocol: \`${proto}\`, Event: \`${evt}\`)`,
+                  `      ${stepIdx}. \`${step.type}\`: Delivers to "${targetClient}" (Protocol: \`${proto}\`, Event: \`${evt}\`)`,
                 );
               } else if (step.type === "db_operation") {
                 const tblName = step.tableNodeId ? lookup.getLabel(step.tableNodeId) : "Database Table";

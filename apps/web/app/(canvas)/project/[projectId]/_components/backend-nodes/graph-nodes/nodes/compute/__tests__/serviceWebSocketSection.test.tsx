@@ -89,10 +89,9 @@ describe("ServiceNode dedicated WebSocket Listeners section and config", () => {
             {
               id: "step-ws-push",
               name: "notifyBilling",
-              type: "push_to_client",
+              type: "websocket_emit",
               enabled: true,
-              clientDeliveryProtocol: "WEBSOCKET",
-              clientDeliveryTargetType: "server",
+                            clientDeliveryTargetType: "server",
               clientDeliveryTargetServerId: "svc-billing",
               clientDeliveryEventName: "order.created",
               clientDeliveryRoom: "orders-stream",

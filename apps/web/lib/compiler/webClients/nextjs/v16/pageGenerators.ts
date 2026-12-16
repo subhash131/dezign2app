@@ -148,7 +148,8 @@ export function generatePageCode(
     (a) =>
       a.eventType === "WebSocket" ||
       a.method === "WS" ||
-      hasActionStepType(a.eventItem?.actionSteps, "websocket_emit"),
+      hasActionStepType(a.eventItem?.actionSteps, "websocket_emit") ||
+      hasActionStepType(a.eventItem?.actionSteps, "webrtc_emit"),
   );
   // Only generate streaming plumbing when at least one action uses SSE / WebSocket / WebRTC.
   // Plain REST actions do not need it.

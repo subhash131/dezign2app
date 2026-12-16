@@ -87,6 +87,9 @@ export type BackendEdge = {
     emailWebhookHandlerId?: string;
     emailWebhookEvent?: string;
     emailWebhookEvents?: string[];
+    // --- WebRTC Connection Fields ---
+    webrtcNodeId?: string;
+    webrtcEmitterId?: string;
     // --- LangGraph Route Invocation ---
     // Maps HTTP body / event payload fields → LangGraph state channel keys.
     // Lives on the edge so the graph itself stays immutable and reusable.

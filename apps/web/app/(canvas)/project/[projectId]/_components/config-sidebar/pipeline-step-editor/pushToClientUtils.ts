@@ -112,7 +112,9 @@ function buildDerivedConnection(
     : undefined;
 
   const isLangGraph = step.type === "langgraph_invoke";
-  const isRtc = !isLangGraph && step.clientDeliveryProtocol === "WEBRTC";
+  const isRtc =
+    !isLangGraph &&
+    (step.type === "webrtc_emit" || step.clientDeliveryProtocol === "WEBRTC");
   const caps = isRtc ? resolveWebRtcCapabilitiesFromStep(step) : undefined;
   const derivedMediaMode = isRtc
     ? caps
@@ -128,7 +130,15 @@ function buildDerivedConnection(
       : step.clientDeliveryProtocol === "WEBSOCKET"
         ? "WEBSOCKET"
         : "SSE"
-    : (step.clientDeliveryProtocol ?? "SSE");
+    : step.type === "sse"
+      ? "SSE"
+      : step.type === "websocket_emit"
+        ? "WEBSOCKET"
+        : step.type === "webhook_push"
+          ? "API_PUSH"
+          : step.type === "webrtc_emit"
+            ? "WEBRTC"
+            : (step.clientDeliveryProtocol ?? "SSE");
 
   const wsCfg = protocol === "WEBSOCKET" ? step.clientDeliverySocketIo : undefined;
 
@@ -191,11 +201,13 @@ function buildDerivedConnection(
     socketIo: wsCfg,
     websocketNodeId: step.websocketNodeId,
     websocketEmitterId: step.websocketResourceId,
+    webrtcNodeId: step.webrtcNodeId,
+    webrtcEmitterId: step.webrtcResourceId,
   };
 }
 
 /**
- * Syncs all derived RealtimeConnections for a `push_to_client` step across target WebPage and Service nodes.
+ * Syncs all derived RealtimeConnections for an `sse` / `webhook_push` step across target WebPage and Service nodes.
  * Supports both single-target steps and per-event/per-room `clientDeliveryTargetMappings`.
  */
 export function syncDerivedConnectionsForStep(
@@ -206,7 +218,8 @@ export function syncDerivedConnectionsForStep(
   sourceItemId?: string,
   sourceItemType?: "endpoint" | "event",
 ) {
-  const isApiPush = step.clientDeliveryProtocol === "API_PUSH";
+  const isApiPush =
+    step.type === "webhook_push" || step.clientDeliveryProtocol === "API_PUSH";
   const mappings = step.clientDeliveryTargetMappings ?? [];
   const desiredByTargetId = new Map<
     string,

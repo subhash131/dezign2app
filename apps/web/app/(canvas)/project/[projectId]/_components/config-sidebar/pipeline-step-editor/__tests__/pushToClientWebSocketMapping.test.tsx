@@ -1,8 +1,86 @@
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { PushToClientStepSection } from "../PushToClientStepSection";
+import { PushToClientWebSocketSection } from "../websocket/PushToClientWebSocketSection";
 import { AvailableSource, PipelineStepDraft } from "../types";
+
+vi.mock("@workspace/ui/components/popover", () => {
+  const Ctx = React.createContext<{ open: boolean; setOpen: (v: boolean) => void }>({
+    open: false,
+    setOpen: () => {},
+  });
+  return {
+    Popover: ({ children }: { children?: React.ReactNode }) => {
+      const [open, setOpen] = React.useState(false);
+      return <Ctx.Provider value={{ open, setOpen }}>{children}</Ctx.Provider>;
+    },
+    PopoverTrigger: ({ children }: { children?: React.ReactNode }) => {
+      const { open, setOpen } = React.useContext(Ctx);
+      if (React.isValidElement(children)) {
+        return React.cloneElement(children as React.ReactElement<any>, {
+          onClick: () => setOpen(!open),
+        });
+      }
+      return <>{children}</>;
+    },
+    PopoverContent: ({ children }: { children?: React.ReactNode }) => {
+      const { open } = React.useContext(Ctx);
+      return open ? <div>{children}</div> : null;
+    },
+  };
+});
+
+vi.mock("@workspace/ui/components/combobox", () => {
+  const Ctx = React.createContext<any>(null);
+  return {
+    Combobox: ({ items = [], value, onValueChange, children }: any) => (
+      <Ctx.Provider value={{ items, value, onValueChange }}>
+        <div>{children}</div>
+      </Ctx.Provider>
+    ),
+    ComboboxInput: ({ placeholder, disabled }: any) => {
+      const ctx = React.useContext(Ctx);
+      return (
+        <input
+          disabled={disabled}
+          placeholder={placeholder}
+          value={ctx.value?.label || ""}
+          readOnly
+        />
+      );
+    },
+    ComboboxContent: ({ children }: any) => <div>{children}</div>,
+    ComboboxEmpty: () => null,
+    ComboboxList: ({ children }: any) => {
+      const ctx = React.useContext(Ctx);
+      const items = ctx.items || [];
+      if (typeof children !== "function") return <div>{children}</div>;
+      if (items.length > 0 && Array.isArray(items[0]?.items)) {
+        return <div>{items.map((g: any) => <React.Fragment key={g.value || "u"}>{children(g)}</React.Fragment>)}</div>;
+      }
+      return <div>{items.map((it: any) => children(it))}</div>;
+    },
+    ComboboxGroup: ({ items = [], children }: any) => (
+      <div>
+        {React.Children.map(children, (child: any) =>
+          child?.type?.name === "ComboboxCollection" ? React.cloneElement(child, { items }) : child,
+        )}
+      </div>
+    ),
+    ComboboxLabel: ({ children }: any) => <div>{children}</div>,
+    ComboboxCollection: function ComboboxCollection({ items = [], children }: any) {
+      return <>{items.map((it: any) => children(it))}</>;
+    },
+    ComboboxItem: ({ value, children }: any) => {
+      const ctx = React.useContext(Ctx);
+      return (
+        <button type="button" onClick={() => ctx.onValueChange?.(value)}>
+          {children}
+        </button>
+      );
+    },
+  };
+});
 
 vi.mock("@/lib/stores/backendCanvasStore", () => ({
   useBackendCanvasStore: Object.assign(
@@ -115,86 +193,98 @@ const availableSources: AvailableSource[] = [
   },
 ];
 
-describe("PushToClientStepSection WebSocket event & room mapping", () => {
+describe("PushToClientWebSocketSection WebSocket event & room mapping", () => {
   it("renders BindingSourceEditor with all availableSources for WebSocket event and room", () => {
     const step: PipelineStepDraft = {
       id: "step-ws",
       name: "pushWs",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
       clientDeliveryProtocol: "WEBSOCKET",
       clientDeliveryEventName: "body.eventName",
       clientDeliveryRoom: "dbResult1.channel",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventName: "body.eventName",
+        rooms: ["dbResult1.channel"],
+      },
     };
 
     render(
-      <PushToClientStepSection
+      <PushToClientWebSocketSection
         step={step}
-        allNodes={[]}
-        allEdges={[]}
+        nodes={[]}
+        edges={[]}
         availableSources={availableSources}
-        onChange={vi.fn()}
+        onUpdate={vi.fn()}
       />,
     );
 
-    const eventEditor = screen.getByTestId("binding-editor-event");
+    const eventEditor = screen.getByTestId("binding-editor-event_0");
     expect(eventEditor.getAttribute("data-sources-count")).toBe("3");
     expect(eventEditor.getAttribute("data-source-kind")).toBe("req_body");
     expect(eventEditor.getAttribute("data-source-field")).toBe("eventName");
 
-    const roomEditor = screen.getByTestId("binding-editor-room");
+    const roomEditor = screen.getByTestId("binding-editor-room_0");
     expect(roomEditor.getAttribute("data-sources-count")).toBe("3");
     expect(roomEditor.getAttribute("data-source-kind")).toBe("step_output");
     expect(roomEditor.getAttribute("data-source-field")).toBe("channel");
   });
 
   it("treats static event names and template rooms as inline sources and updates step on change", () => {
-    const onChange = vi.fn();
+    const onUpdate = vi.fn();
     const step: PipelineStepDraft = {
       id: "step-ws",
       name: "pushWs",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
       clientDeliveryProtocol: "WEBSOCKET",
       clientDeliveryEventName: "chat.message",
       clientDeliveryRoom: "room:lobby",
+      clientDeliverySocketIo: {
+        scope: "io",
+        action: "emit",
+        eventName: "chat.message",
+        rooms: ["room:lobby"],
+      },
     };
 
     render(
-      <PushToClientStepSection
+      <PushToClientWebSocketSection
         step={step}
-        allNodes={[]}
-        allEdges={[]}
+        nodes={[]}
+        edges={[]}
         availableSources={availableSources}
-        onChange={onChange}
+        onUpdate={onUpdate}
       />,
     );
 
-    const eventEditor = screen.getByTestId("binding-editor-event");
+    const eventEditor = screen.getByTestId("binding-editor-event_0");
     expect(eventEditor.getAttribute("data-source-kind")).toBe("inline");
     expect(eventEditor.getAttribute("data-source-value")).toBe("chat.message");
 
-    const roomEditor = screen.getByTestId("binding-editor-room");
+    const roomEditor = screen.getByTestId("binding-editor-room_0");
     expect(roomEditor.getAttribute("data-source-kind")).toBe("inline");
     expect(roomEditor.getAttribute("data-source-value")).toBe("room:lobby");
 
-    fireEvent.click(screen.getByTestId("select-body-event"));
-    expect(onChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ clientDeliveryEventName: "body.eventField" }),
+    fireEvent.click(screen.getByTestId("select-body-event_0"));
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ clientDeliveryEventName: "body.event_0Field" }),
     );
 
-    fireEvent.click(screen.getByTestId("select-inline-event"));
-    expect(onChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ clientDeliveryEventName: "chat.message" }),
+    fireEvent.click(screen.getByTestId("select-inline-event_0"));
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ clientDeliveryEventName: "Chat.Message" }),
     );
 
-    fireEvent.click(screen.getByTestId("select-step-room"));
-    expect(onChange).toHaveBeenLastCalledWith(
+    fireEvent.click(screen.getByTestId("select-step-room_0"));
+    expect(onUpdate).toHaveBeenLastCalledWith(
       expect.objectContaining({ clientDeliveryRoom: "dbResult1.channel" }),
     );
 
-    fireEvent.click(screen.getByTestId("select-template-room"));
-    expect(onChange).toHaveBeenLastCalledWith(
+    fireEvent.click(screen.getByTestId("select-template-room_0"));
+    expect(onUpdate).toHaveBeenLastCalledWith(
       expect.objectContaining({ clientDeliveryRoom: "room:${body.userId}" }),
     );
   });

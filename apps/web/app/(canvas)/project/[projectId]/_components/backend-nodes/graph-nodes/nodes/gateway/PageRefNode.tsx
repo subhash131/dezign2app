@@ -145,7 +145,7 @@ export const PageRefNode = ({
           (step.langGraphStreamingProtocol === "sse" ||
             step.langGraphStreamingProtocol === "websocket" ||
             !step.langGraphStreamingProtocol);
-        const isPush = step.type === "push_to_client";
+        const isPush = step.type === "sse";
 
         if ((isLg || isPush) && (isExplicitLink || isFallbackLink)) {
           list.push({
@@ -206,14 +206,17 @@ export const PageRefNode = ({
           hasEdge &&
           (matchesTarget || (!step.clientDeliveryTargetPageId && isSolePageRefForEv));
 
-        if (step.type === "push_to_client" && (isExplicitLink || isFallbackLink)) {
+        if (
+          step.type === "sse" &&
+          (isExplicitLink || isFallbackLink)
+        ) {
           list.push({
             stepId: step.id,
-            stepName: step.name || "Push to Client",
+            stepName: step.name || "SSE Stream",
             stepType: step.type,
             stepIndex: idx + 1,
             eventName: step.clientDeliveryEventName,
-            protocol: step.clientDeliveryProtocol || "SSE",
+            protocol: "SSE",
             sourceId: ev.id,
             sourceNodeId: ev.nodeId,
             sourceName: ev.name || "Consumer",
@@ -317,7 +320,7 @@ export const PageRefNode = ({
       },
     });
 
-    // Synchronize connected push_to_client steps on Service endpoints or consumers
+    // Synchronize connected SSE steps on Service endpoints or consumers
     const incomingEdges = edges.filter((e) => e.target === id);
     incomingEdges.forEach((edge) => {
       if (edge.sourceHandle?.startsWith("endpoint-out-")) {
@@ -325,12 +328,12 @@ export const PageRefNode = ({
         const ep = store.endpoints.find((e) => e.id === epId);
         if (ep && ep.pipelineSteps) {
           const hasPushStep = ep.pipelineSteps.some(
-            (s) => s.type === "push_to_client" || (s.type === "langgraph_invoke" && s.langGraphStreamingEnabled),
+            (s) => s.type === "sse" || (s.type === "langgraph_invoke" && s.langGraphStreamingEnabled),
           );
           if (hasPushStep) {
             const updatedSteps = ep.pipelineSteps.map((s) => {
               if (
-                (s.type === "push_to_client" || (s.type === "langgraph_invoke" && s.langGraphStreamingEnabled)) &&
+                (s.type === "sse" || (s.type === "langgraph_invoke" && s.langGraphStreamingEnabled)) &&
                 s.clientDeliveryPageRefNodeId === id
               ) {
                 const prevTargetPageId = s.clientDeliveryTargetPageId;
@@ -362,10 +365,10 @@ export const PageRefNode = ({
         const evId = edge.sourceHandle.replace("consumedEvents-out-", "");
         const ev = store.events.find((e) => e.id === evId);
         if (ev && ev.pipelineSteps) {
-          const hasPushStep = ev.pipelineSteps.some((s) => s.type === "push_to_client");
+          const hasPushStep = ev.pipelineSteps.some((s) => s.type === "sse");
           if (hasPushStep) {
             const updatedSteps = ev.pipelineSteps.map((s) => {
-              if (s.type === "push_to_client" && s.clientDeliveryPageRefNodeId === id) {
+              if (s.type === "sse" && s.clientDeliveryPageRefNodeId === id) {
                 const prevTargetPageId = s.clientDeliveryTargetPageId;
                 if (prevTargetPageId && prevTargetPageId !== resolvedPageId) {
                   removeDerivedConnection(store, prevTargetPageId, s.id);

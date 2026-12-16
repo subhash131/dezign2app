@@ -10,6 +10,7 @@ import {
   pipelineStepSchema,
   pipelineStepInputSchema,
   webSocketListenerModeEnum,
+  webRtcListenerModeEnum,
 } from "../shared";
 import { endpointSchema, endpointInputSchema } from "../endpoints";
 import {
@@ -525,9 +526,11 @@ export const realtimeConnectionSchema = z.object({
   langGraphStreamingFields: z.array(z.string()).optional().describe("Streamed state channels"),
   langGraphStreamIncludeReasoning: z.boolean().optional().describe("Whether reasoning tokens are included in the stream"),
   langGraphTargetNodeId: z.string().optional().describe("Linked LangGraph agent node ID"),
-  socketIo: socketIoStepConfigSchema.optional().describe("Socket.IO v4 configuration derived from WEBSOCKET push_to_client or websocket step"),
+  socketIo: socketIoStepConfigSchema.optional().describe("Socket.IO v4 configuration derived from websocket_emit"),
   websocketNodeId: z.string().optional().describe("Linked WebSocketNode ID"),
   websocketEmitterId: z.string().optional().describe("Linked emitter ID on the WebSocketNode"),
+  webrtcNodeId: z.string().optional().describe("Linked WebRtcNode ID"),
+  webrtcEmitterId: z.string().optional().describe("Linked emitter/channel ID on the WebRtcNode"),
 });
 
 export const pageUnmountCleanupSchema = z.object({
@@ -600,6 +603,19 @@ export const webPageDataSchema = simpleDataSchema.extend({
     )
     .optional()
     .describe("Mapped WebSocketNode client listeners on this WebPage"),
+  webrtcEnabled: z.boolean().optional().describe("Whether WebRTC client listeners/emitters are enabled on this WebPage"),
+  webrtcListeners: z
+    .array(
+      z.object({
+        id: z.string(),
+        webrtcNodeId: z.string().optional(),
+        webrtcListenerId: z.string().optional(),
+        eventName: z.string().optional(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional()
+    .describe("Mapped WebRtcNode client listeners on this WebPage"),
   uiPrompt: z.string().optional().describe("Page-level AI prompt"),
   renderMode: z.enum(["server", "client"]).optional().describe("Page-level render mode"),
   customDependencies: z.array(nodeDependencyItemSchema).optional(),
@@ -652,6 +668,18 @@ export const webPageDataInputSchema = baseNodeDataSchema.extend({
         id: z.string(),
         websocketNodeId: z.string().optional(),
         websocketListenerId: z.string().optional(),
+        eventName: z.string().optional(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
+  webrtcEnabled: z.boolean().optional(),
+  webrtcListeners: z
+    .array(
+      z.object({
+        id: z.string(),
+        webrtcNodeId: z.string().optional(),
+        webrtcListenerId: z.string().optional(),
         eventName: z.string().optional(),
         description: z.string().optional(),
       }),
@@ -856,7 +884,7 @@ export const serviceWebSocketListenerSchema = z.object({
   payloadSchema: schemaModelSchema.optional(),
   ackSchema: schemaModelSchema.optional(),
   pipelineSteps: z.array(pipelineStepSchema).optional(),
-  /** Metadata cached for derived upstream push_to_client connections */
+  /** Metadata cached for derived upstream WebSocket / realtime connections */
   sourceStepId: z.string().optional(),
   sourceItemId: z.string().optional(),
   sourceItemName: z.string().optional(),
@@ -867,6 +895,40 @@ export const serviceWebSocketListenerSchema = z.object({
 });
 
 export const serviceWebSocketListenerInputSchema = serviceWebSocketListenerSchema
+  .omit({ pipelineSteps: true, payloadSchema: true, ackSchema: true })
+  .extend({
+    id: z.string().optional(),
+    name: z.string().optional(),
+    payloadSchema: schemaModelInputSchema.optional(),
+    ackSchema: schemaModelInputSchema.optional(),
+    pipelineSteps: z.array(pipelineStepInputSchema).optional(),
+  })
+  .passthrough();
+
+export const serviceWebRtcListenerSchema = z.object({
+  id: z.string(),
+  name: z.string().default(""),
+  description: z.string().optional(),
+  signalingTransport: z.enum(["websocket", "http-sse"]).optional(),
+  listenerMode: webRtcListenerModeEnum.optional(),
+  sourceServiceNodeId: z.string().optional(),
+  sourceUrl: z.string().optional(),
+  path: z.string().optional(),
+  rooms: z.array(z.string()).optional(),
+  dataChannelLabel: z.string().optional(),
+  payloadSchema: schemaModelSchema.optional(),
+  ackSchema: schemaModelSchema.optional(),
+  pipelineSteps: z.array(pipelineStepSchema).optional(),
+  sourceStepId: z.string().optional(),
+  sourceItemId: z.string().optional(),
+  sourceItemName: z.string().optional(),
+  sourceItemType: z.enum(["endpoint", "event"]).optional(),
+  sourceServiceLabel: z.string().optional(),
+  webrtcNodeId: z.string().optional(),
+  webrtcListenerId: z.string().optional(),
+});
+
+export const serviceWebRtcListenerInputSchema = serviceWebRtcListenerSchema
   .omit({ pipelineSteps: true, payloadSchema: true, ackSchema: true })
   .extend({
     id: z.string().optional(),
@@ -892,6 +954,7 @@ export const serviceDataSchema = baseNodeDataSchema
     enableSse: z.boolean().optional(),
     enableRealtime: z.boolean().optional(),
     webSocketListeners: z.array(serviceWebSocketListenerSchema).optional(),
+    webRtcListeners: z.array(serviceWebRtcListenerSchema).optional(),
     realtimeConnections: z.array(realtimeConnectionSchema).optional(),
   websocketEnabled: z.boolean().optional(),
   websocketListeners: z
@@ -900,6 +963,18 @@ export const serviceDataSchema = baseNodeDataSchema
         id: z.string(),
         websocketNodeId: z.string().optional(),
         websocketListenerId: z.string().optional(),
+        eventName: z.string().optional(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
+  webrtcEnabled: z.boolean().optional(),
+  webrtcListeners: z
+    .array(
+      z.object({
+        id: z.string(),
+        webrtcNodeId: z.string().optional(),
+        webrtcListenerId: z.string().optional(),
         eventName: z.string().optional(),
         description: z.string().optional(),
       }),
@@ -956,6 +1031,7 @@ export const serviceDataInputSchema = baseNodeDataSchema
     enableSse: z.boolean().optional(),
     enableRealtime: z.boolean().optional(),
     webSocketListeners: z.array(serviceWebSocketListenerInputSchema).optional(),
+    webRtcListeners: z.array(serviceWebRtcListenerInputSchema).optional(),
     realtimeConnections: z.array(realtimeConnectionSchema).optional(),
   websocketEnabled: z.boolean().optional(),
   websocketListeners: z
@@ -964,6 +1040,18 @@ export const serviceDataInputSchema = baseNodeDataSchema
         id: z.string(),
         websocketNodeId: z.string().optional(),
         websocketListenerId: z.string().optional(),
+        eventName: z.string().optional(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
+  webrtcEnabled: z.boolean().optional(),
+  webrtcListeners: z
+    .array(
+      z.object({
+        id: z.string(),
+        webrtcNodeId: z.string().optional(),
+        webrtcListenerId: z.string().optional(),
         eventName: z.string().optional(),
         description: z.string().optional(),
       }),

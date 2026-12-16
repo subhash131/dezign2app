@@ -324,10 +324,31 @@ export function AgentStepCard({
           </span>
         );
       }
-      case "push_to_client": {
+      case "sse": {
+        return (
+          <span className="text-emerald-300/90 font-mono truncate">
+            sse({step.clientDeliveryEventName || "message"})
+          </span>
+        );
+      }
+      case "websocket_emit": {
         return (
           <span className="text-cyan-300/90 font-mono truncate">
-            push({step.pushProtocol || "sse"})
+            ws.emit({step.name || "event"})
+          </span>
+        );
+      }
+      case "webrtc_emit": {
+        return (
+          <span className="text-teal-300/90 font-mono truncate">
+            rtc.emit({step.name || "channel"})
+          </span>
+        );
+      }
+      case "webhook_push": {
+        return (
+          <span className="text-amber-300/90 font-mono truncate">
+            webhook({step.clientDeliveryWebhookMethod || "POST"})
           </span>
         );
       }

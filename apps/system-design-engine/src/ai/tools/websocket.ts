@@ -229,7 +229,7 @@ const clientConfigInputSchema = z
   })
   .passthrough();
 
-function buildPayloadModel(
+export function buildPayloadModel(
   fieldsInput?: Array<z.infer<typeof payloadFieldSchema>>,
   schemaInput?: z.infer<typeof schemaModelInput>,
   existing?: Record<string, unknown>,
@@ -259,7 +259,7 @@ function buildPayloadModel(
   return existing;
 }
 
-function normalizeAndEnrichListenerSteps(
+export function normalizeAndEnrichListenerSteps(
   rawSteps: unknown[] | undefined,
   nodes: readonly NodeLike[],
   payloadFields: readonly ParamFieldLike[] | undefined,
@@ -284,7 +284,7 @@ function normalizeAndEnrichListenerSteps(
   });
 }
 
-async function wireListenerPipelineStepEdges(params: {
+export async function wireListenerPipelineStepEdges(params: {
   convex: Parameters<typeof applyConnectionWithEffects>[0]["convex"];
   projectId: string;
   sourceNodeId: string;

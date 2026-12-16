@@ -38,7 +38,7 @@ export const RealtimeConnectionList: React.FC<RealtimeConnectionListProps> = ({
   const events = useBackendCanvasStore((s) => s.events);
   const endpoints = useBackendCanvasStore((s) => s.endpoints);
 
-  // Derive any connections targeted at this page via push_to_client or langgraph_invoke streaming pipeline steps
+  // Derive any connections targeted at this page via sse, websocket_emit, webrtc_emit, or langgraph_invoke steps
   const derivedConnections = useMemo(
     () =>
       derivePageRealtimeConnections({

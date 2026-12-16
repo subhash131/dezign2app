@@ -1,6 +1,11 @@
 import type { ReusableFunction, BackendNode } from "./nodes";
 import type { BackendEdge } from "./edges";
-import type { Endpoint, SocketIoStepConfig } from "../schemas";
+import type {
+  Endpoint,
+  SocketIoStepConfig,
+  WebRtcNodeClientConfig,
+  WebRtcNodeServerConfig,
+} from "../schemas";
 import type { RealtimeProtocol } from "./realtime";
 import type { StoreActionType, StoreActionBinding } from "./web-app";
 import type { FrontendActionStepDraft } from "./simulation";
@@ -186,6 +191,18 @@ export interface LinkedRealtimeConnectionInfo {
   enableRemoteVideo?: boolean;
   peerRole?: "peer" | "initiator" | "responder";
   iceServerUrl?: string;
+  rtcServerConfig?: WebRtcNodeServerConfig;
+  rtcClientConfig?: WebRtcNodeClientConfig;
+  dataChannelConfig?: {
+    label?: string;
+    ordered?: boolean;
+    maxRetransmits?: number;
+    maxPacketLifeTime?: number;
+    protocol?: string;
+    negotiated?: boolean;
+    id?: number;
+    binaryType?: "blob" | "arraybuffer";
+  };
   sourceServiceNodeId?: string;
   sourceServiceName?: string;
   sourceEventId?: string;

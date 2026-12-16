@@ -12,6 +12,7 @@ import {
 } from "../../../generators/configGenerator";
 import { generateWsEmittersFile } from "../../../generators/wsEmittersGenerator";
 import { generateWsListenersFile } from "../../../generators/wsListenerGenerator";
+import { generateRtcEmittersFile } from "../../../generators/rtcEmittersGenerator";
 import { generateServiceUnitTests } from "../../../generators/testGenerator";
 import { generateVerifyTokenHelper } from "../../../generators/auth-providers/better-auth/v1.6/generateRequireAuthMiddleware";
 import { resolveServiceAuthContext } from "../../../generators/routeGenerator/handlers/authResolver";
@@ -195,6 +196,12 @@ export function compileExpressV4Service(
           nodeConsumedEvents,
           allNodes,
           precompiledInfra?.webSocketPackages,
+        ),
+        rtcEmittersFile: generateRtcEmittersFile(
+          node,
+          nodeEndpoints,
+          nodeConsumedEvents,
+          allNodes,
         ),
       },
     ),

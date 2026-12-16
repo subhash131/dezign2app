@@ -38,6 +38,7 @@ import {
   BACKEND_NODE_VECTOR_DB_REF,
   BACKEND_NODE_WEB_PAGE,
   BACKEND_NODE_WEBHOOK,
+  BACKEND_NODE_WEBRTC,
   BACKEND_NODE_WEBSOCKET,
   BACKEND_NODE_WORKER,
   isBackendNode,
@@ -69,7 +70,7 @@ export const SPECIALIST_OWNED_NODE_TYPES: Record<
     BACKEND_NODE_REDIS_PUBSUB,
     BACKEND_NODE_REDIS_STREAMS,
   ],
-  websocket: [BACKEND_NODE_WEBSOCKET],
+  websocket: [BACKEND_NODE_WEBSOCKET, BACKEND_NODE_WEBRTC],
   transformer: [BACKEND_NODE_TRANSFORMER, BACKEND_NODE_TRANSFORMER_REF],
   langgraph: [
     BACKEND_NODE_LANGGRAPH,
@@ -331,7 +332,7 @@ function formatZodType(
           stripInheritedBaseKeys,
           sharedFieldAliases,
         );
-        return `{ id: string; name: string; type: ${stepTypeFormatted}; outputVariable?: string; inputBindings?: { source: object; paramName?: string }[]; functionRef?: { name: string; importPath?: string; inputSchema?: { id?: string; name: string; type: string }[] }; websocketNodeId?: string; websocketResourceId?: string }`;
+        return `{ id: string; name: string; type: ${stepTypeFormatted}; outputVariable?: string; inputBindings?: { source: object; paramName?: string }[]; functionRef?: { name: string; importPath?: string; inputSchema?: { id?: string; name: string; type: string }[] }; websocketNodeId?: string; websocketResourceId?: string; webrtcNodeId?: string; webrtcResourceId?: string }`;
       }
       if (depth >= maxDepth) return "recursiveObject";
       const nextSeen = new Set(seen);

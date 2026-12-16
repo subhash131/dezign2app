@@ -15,10 +15,13 @@ import {
   serverlessDataSchema,
   serviceDataSchema,
   serviceWebSocketListenerSchema,
+  serviceWebRtcListenerSchema,
   socketIoStepConfigSchema,
   stepSchemaFieldSchema,
   webSocketListenerItemSchema,
   webSocketNodeDataSchema,
+  webRtcListenerItemSchema,
+  webRtcNodeDataSchema,
 } from "@workspace/canvas/schemas";
 import { z } from "zod";
 
@@ -170,7 +173,7 @@ export const safePipelineStepSchema = z.object({
   loopMaxIterations: z.number().optional(),
   loopBody: z.array(z.any()).optional(),
 
-  // push_to_client fields
+  // realtime delivery fields (sse / websocket_emit / webrtc_emit / webhook_push)
   clientDeliveryProtocol: z
     .enum(["SSE", "WEBSOCKET", "WEBRTC", "API_PUSH"])
     .optional(),
@@ -206,6 +209,10 @@ export const safePipelineStepSchema = z.object({
   // websocket fields
   websocketNodeId: z.string().optional(),
   websocketResourceId: z.string().optional(),
+
+  // webrtc_emit fields
+  webrtcNodeId: z.string().optional(),
+  webrtcResourceId: z.string().optional(),
 
   // langgraph_invoke fields
   langGraphTargetNodeId: z.string().optional(),
@@ -351,7 +358,23 @@ const safeServiceWebSocketListenerSchema = serviceWebSocketListenerSchema
     pipelineSteps: z.array(safePipelineStepSchema).optional(),
   });
 
+const safeServiceWebRtcListenerSchema = serviceWebRtcListenerSchema
+  .omit({
+    pipelineSteps: true,
+  })
+  .extend({
+    pipelineSteps: z.array(safePipelineStepSchema).optional(),
+  });
+
 const safeWebSocketListenerItemSchema = webSocketListenerItemSchema
+  .omit({
+    pipelineSteps: true,
+  })
+  .extend({
+    pipelineSteps: z.array(safePipelineStepSchema).optional(),
+  });
+
+const safeWebRtcListenerItemSchema = webRtcListenerItemSchema
   .omit({
     pipelineSteps: true,
   })
@@ -369,6 +392,16 @@ export const safeWebSocketNodeDataSchema = webSocketNodeDataSchema
     clientListeners: z.array(safeWebSocketListenerItemSchema).optional(),
   });
 
+export const safeWebRtcNodeDataSchema = webRtcNodeDataSchema
+  .omit({
+    rtcListeners: true,
+    rtcClientListeners: true,
+  })
+  .extend({
+    rtcListeners: z.array(safeWebRtcListenerItemSchema).optional(),
+    rtcClientListeners: z.array(safeWebRtcListenerItemSchema).optional(),
+  });
+
 export const safeServiceDataSchema = serviceDataSchema
   .omit({
     endpoints: true,
@@ -376,6 +409,7 @@ export const safeServiceDataSchema = serviceDataSchema
     publishedEvents: true,
     routeGroups: true,
     webSocketListeners: true,
+    webRtcListeners: true,
   })
   .extend({
     endpoints: z.array(safeEndpointSchema).optional(),
@@ -383,6 +417,7 @@ export const safeServiceDataSchema = serviceDataSchema
     publishedEvents: z.array(safePublishedEventSchema).optional(),
     routeGroups: z.array(safeRouteGroupSchema).optional(),
     webSocketListeners: z.array(safeServiceWebSocketListenerSchema).optional(),
+    webRtcListeners: z.array(safeServiceWebRtcListenerSchema).optional(),
   });
 
 export const safeServerlessDataSchema = serverlessDataSchema

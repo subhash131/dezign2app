@@ -39,6 +39,46 @@ export interface WebSocketSectionDescriptor<
   _itemType?: TItem;
 }
 
+export type WebRtcSectionId =
+  | "emitter"
+  | "listener"
+  | "clientEmitter"
+  | "clientListener";
+
+export type WebRtcSectionDataKey =
+  | "rtcEmitters"
+  | "rtcListeners"
+  | "rtcClientEmitters"
+  | "rtcClientListeners";
+
+export interface WebRtcSectionItemLike<TStep = PipelineStepLike> {
+  id: string;
+  name?: string;
+  channelKind?: string;
+  listenerMode?: string;
+  rooms?: string[];
+  dataChannelLabel?: string;
+  pipelineSteps?: TStep[];
+}
+
+export interface WebRtcSectionDescriptor<
+  TItem extends WebRtcSectionItemLike<unknown> = WebRtcSectionItemLike,
+> {
+  sectionId: WebRtcSectionId;
+  dataKey: WebRtcSectionDataKey;
+  title: string;
+  idPrefix: string;
+  inHandlePrefix: string;
+  outHandlePrefix: string;
+  placeholder: string;
+  emptyText: string;
+  addTitle: string;
+  rowKindLabel: "emitter" | "consumer";
+  inHandleTitle: (name: string) => string;
+  outHandleTitle: (name: string) => string;
+  _itemType?: TItem;
+}
+
 export interface NodeLike {
   id: string;
   type?: string;

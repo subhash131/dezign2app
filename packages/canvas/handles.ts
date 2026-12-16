@@ -315,3 +315,45 @@ export function getWebPageWsListenerInHandle(listenerMappingId: string): string 
 export function getWebPageWsListenerOutHandle(listenerMappingId: string): string {
   return `ws-client-listen-out-${listenerMappingId}`;
 }
+
+export const WEBRTC_NODE_IN_HANDLE = "webrtc-node-in" as const;
+
+export function getWebRtcEmitInHandle(emitterId: string): string {
+  return `webrtc-emit-in-${emitterId}`;
+}
+
+export function getWebRtcEmitOutHandle(emitterId: string): string {
+  return `webrtc-emit-out-${emitterId}`;
+}
+
+export function getWebRtcClientEmitInHandle(emitterId: string): string {
+  return `webrtc-client-emit-in-${emitterId}`;
+}
+
+export function getWebRtcClientEmitOutHandle(emitterId: string): string {
+  return `webrtc-client-emit-out-${emitterId}`;
+}
+
+export function getWebRtcListenInHandle(listenerId: string): string {
+  return `webrtc-listen-in-${listenerId}`;
+}
+
+export function getWebRtcListenOutHandle(listenerId: string): string {
+  return `webrtc-listen-out-${listenerId}`;
+}
+
+export function getWebRtcClientListenInHandle(listenerId: string): string {
+  return `webrtc-client-listen-in-${listenerId}`;
+}
+
+export function getWebRtcClientListenOutHandle(listenerId: string): string {
+  return `webrtc-client-listen-out-${listenerId}`;
+}
+
+export function getWebPageWebRtcListenerInHandle(listenerMappingId: string): string {
+  return `webrtc-client-listen-in-${listenerMappingId}`;
+}
+
+export function getWebPageWebRtcListenerOutHandle(listenerMappingId: string): string {
+  return `webrtc-client-listen-out-${listenerMappingId}`;
+}

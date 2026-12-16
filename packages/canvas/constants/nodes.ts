@@ -28,6 +28,7 @@ export const BACKEND_NODE_API_GATEWAY = "api_gateway" as const;
 export const BACKEND_NODE_LOAD_BALANCER = "load_balancer" as const;
 export const BACKEND_NODE_WEBHOOK = "webhook" as const;
 export const BACKEND_NODE_WEBSOCKET = "websocket" as const;
+export const BACKEND_NODE_WEBRTC = "webrtc" as const;
 export const BACKEND_NODE_LLM = "llm" as const;
 export const BACKEND_NODE_MCP_SERVER = "mcp_server" as const;
 export const BACKEND_NODE_VECTOR_DB_REF = "vector_db_ref" as const;
@@ -108,6 +109,7 @@ export const BACKEND_NODE_TYPES = {
   LOAD_BALANCER: BACKEND_NODE_LOAD_BALANCER,
   WEBHOOK: BACKEND_NODE_WEBHOOK,
   WEBSOCKET: BACKEND_NODE_WEBSOCKET,
+  WEBRTC: BACKEND_NODE_WEBRTC,
   LLM: BACKEND_NODE_LLM,
   MCP_SERVER: BACKEND_NODE_MCP_SERVER,
   VECTOR_DB_REF: BACKEND_NODE_VECTOR_DB_REF,

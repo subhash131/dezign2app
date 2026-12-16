@@ -14,7 +14,7 @@ import {
 } from "@workspace/ui/components/select";
 import { Radio, Mic, Volume2, Video, Monitor, Tv } from "lucide-react";
 import { WEBRTC_CAPABILITIES_DEBOUNCE_MS, isWebRtcPeerRole } from "@workspace/canvas/constants";
-import { computeMediaMode } from "../pipeline-step-editor/PushToClientStepSection";
+import { computeMediaMode } from "../pipeline-step-editor/pushToClientUtils";
 
 export interface WebRtcCapabilitiesSectionProps {
   id: string;

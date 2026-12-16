@@ -101,7 +101,7 @@ export const ServiceWebSocketConfig: React.FC<ServiceWebSocketConfigProps> = ({
     );
   }
 
-  const isPushDerived = listener.derivedSource === "push_to_client";
+  const isPushDerived = listener.derivedSource === "realtime_step";
   const effectiveWsNodeId =
     listener.websocketNodeId ||
     pendingWsNodeId ||

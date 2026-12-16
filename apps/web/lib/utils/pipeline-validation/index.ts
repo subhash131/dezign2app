@@ -15,3 +15,4 @@ export * from "./stepValidation";
 export * from "./endpointValidation";
 export * from "./nodeValidation";
 export * from "./webSocketValidation";
+export * from "./webRtcValidation";

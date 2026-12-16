@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { WEBSOCKET_LISTENER_MODES } from "../constants/realtime";
+import {
+  WEBRTC_LISTENER_MODES,
+  WEBSOCKET_LISTENER_MODES,
+} from "../constants/realtime";
 import { processingOperationEnum } from "./primitives";
 
 export const parameterSchema = z.object({
@@ -208,8 +211,10 @@ export const pipelineStepTypeEnum = z.enum([
   "parallel",         // concurrent fan-out (Promise.all / allSettled)
   "loop",             // collection iteration (forEach / map)
   "early_return",     // mid-pipeline short circuit response
-  "push_to_client",   // deliver processed result to a web-page client via SSE / WebRTC / Webhook
+  "sse",              // deliver real-time server-sent events stream to web-page client
   "websocket_emit",   // invoke a configured emitter function on a WebSocketNode
+  "webrtc_emit",      // invoke a configured data channel / signaling emitter on a WebRtcNode
+  "webhook_push",     // outbound HTTP webhook push to external/server endpoint
   "langgraph_invoke", // invoke a LangGraph agent (streaming or sync)
   "auth_verify",      // verify an incoming Bearer/JWT/session token in HTTP endpoints or Kafka consumers
 ]);
@@ -474,7 +479,7 @@ export interface PipelineStep {
   loopMaxIterations?: number;
   loopBody?: PipelineStep[];
 
-  // ─── push_to_client step ───
+  // ─── realtime delivery step fields (sse / websocket_emit / webrtc_emit / webhook_push) ───
   /** Delivery protocol used to push data to the connected client (web app or server) */
   clientDeliveryProtocol?: "SSE" | "WEBSOCKET" | "WEBRTC" | "API_PUSH";
   /** Target kind: frontend web application or backend/external server */
@@ -527,6 +532,12 @@ export interface PipelineStep {
   websocketNodeId?: string;
   /** ID of the defined emitter or listener resource on the target WebSocketNode */
   websocketResourceId?: string;
+
+  // ─── webrtc_emit step (dedicated WebRtcNode operations) ───
+  /** ID of the target WebRtcNode on the canvas */
+  webrtcNodeId?: string;
+  /** ID of the defined channel/emitter resource on the target WebRtcNode */
+  webrtcResourceId?: string;
 
   // ─── langgraph_invoke step ───
   /** ID of the LangGraph canvas node to invoke */
@@ -653,7 +664,7 @@ export const langGraphMessagesConfigSchema = z.object({
 });
 
 // ---------------------------------------------------------------------------
-// Socket.IO v4 Step Configuration (for push_to_client WEBSOCKET protocol)
+// Socket.IO v4 Step Configuration (for websocket_emit / WebSocket delivery)
 // ---------------------------------------------------------------------------
 export const socketIoScopeEnum = z.enum(["io", "socket", "client"]);
 export type SocketIoScope = z.infer<typeof socketIoScopeEnum>;
@@ -683,6 +694,9 @@ export type SocketIoAction = z.infer<typeof socketIoActionEnum>;
 
 export const webSocketListenerModeEnum = z.enum(WEBSOCKET_LISTENER_MODES);
 export type WebSocketListenerMode = z.infer<typeof webSocketListenerModeEnum>;
+
+export const webRtcListenerModeEnum = z.enum(WEBRTC_LISTENER_MODES);
+export type WebRtcListenerMode = z.infer<typeof webRtcListenerModeEnum>;
 
 export const socketIoMiddlewareSchema = z.object({
   scope: z.enum(["io", "socket"]),
@@ -948,7 +962,7 @@ export const pipelineStepSchema: z.ZodType<PipelineStep> = z.lazy(() =>
     loopMaxIterations: z.number().optional(),
     loopBody: z.array(pipelineStepSchema).optional(),
 
-    // push_to_client fields
+    // realtime delivery fields (sse / websocket_emit / webrtc_emit / webhook_push)
     clientDeliveryProtocol: z.enum(["SSE", "WEBSOCKET", "WEBRTC", "API_PUSH"]).optional(),
     clientDeliveryTargetType: z.enum(["web_app", "server"]).optional(),
     clientDeliveryTargetWebAppId: z.string().optional(),
@@ -980,6 +994,10 @@ export const pipelineStepSchema: z.ZodType<PipelineStep> = z.lazy(() =>
     // websocket fields
     websocketNodeId: z.string().optional(),
     websocketResourceId: z.string().optional(),
+
+    // webrtc_emit fields
+    webrtcNodeId: z.string().optional(),
+    webrtcResourceId: z.string().optional(),
 
     // langgraph_invoke fields
     langGraphTargetNodeId: z.string().optional(),

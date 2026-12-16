@@ -23,7 +23,10 @@ import {
   SwitchStepSection,
   ParallelStepSection,
   LoopStepSection,
-  PushToClientStepSection,
+  SseStepSection,
+  WebSocketEmitStepSection,
+  WebRtcEmitStepSection,
+  WebhookPushStepSection,
   GenericFunctionRefSection,
 } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor";
 import { BufferedInput } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor";
@@ -386,9 +389,9 @@ export function AgentGenericPipelineStepContent({
           );
         }
 
-        if (step.type === "push_to_client") {
+        if (step.type === "sse") {
           return (
-            <PushToClientStepSection
+            <SseStepSection
               step={step}
               allNodes={allNodes}
               allEdges={allEdges}
@@ -398,7 +401,47 @@ export function AgentGenericPipelineStepContent({
               onAutoMapArguments={handleAutoMapArguments}
             >
               {argumentBindingsSection}
-            </PushToClientStepSection>
+            </SseStepSection>
+          );
+        }
+
+        if (step.type === "webhook_push") {
+          return (
+            <WebhookPushStepSection
+              step={step}
+              allNodes={allNodes}
+              allEdges={allEdges}
+              expectedArgs={expectedArgs}
+              availableSources={availableSources}
+              onChange={onUpdateStep}
+              onAutoMapArguments={handleAutoMapArguments}
+            >
+              {argumentBindingsSection}
+            </WebhookPushStepSection>
+          );
+        }
+
+        if (step.type === "webrtc_emit") {
+          return (
+            <WebRtcEmitStepSection
+              step={step}
+              allNodes={allNodes}
+              onChange={onUpdateStep}
+            >
+              {argumentBindingsSection}
+            </WebRtcEmitStepSection>
+          );
+        }
+
+        if (step.type === "websocket_emit") {
+          return (
+            <WebSocketEmitStepSection
+              step={step}
+              allNodes={allNodes}
+              onChange={onUpdateStep}
+            >
+              {argumentBindingsSection}
+            </WebSocketEmitStepSection>
           );
         }
 

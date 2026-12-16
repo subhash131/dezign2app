@@ -54,6 +54,10 @@ const STEP_TYPE_ALIAS_MAP: Record<string, string> = {
   socket_emit: "websocket_emit",
   socketio: "websocket_emit",
   socket_io: "websocket_emit",
+  webrtc: "webrtc_emit",
+  rtc: "webrtc_emit",
+  rtc_emit: "webrtc_emit",
+  webrtc_emit: "webrtc_emit",
   toast: "notification",
   alert: "notification",
   notify: "notification",
@@ -106,6 +110,14 @@ function normalizeActionStepType(rawStep: Record<string, unknown>): string | und
     rawStep.websocketBindings !== undefined
   ) {
     return "websocket_emit";
+  }
+  if (
+    rawStep.webrtcNodeId !== undefined ||
+    rawStep.webrtcEmitterId !== undefined ||
+    rawStep.webrtcEmitterName !== undefined ||
+    rawStep.webrtcBindings !== undefined
+  ) {
+    return "webrtc_emit";
   }
   if (
     rawStep.method !== undefined ||
@@ -515,6 +527,7 @@ export const upsertWebPageSectionBaseSchema = z.object({
                     "browser_storage",
                     "storage_put",
                     "websocket_emit",
+                    "webrtc_emit",
                     "condition",
                   ])
                   .describe("Declarative WebPageNode action step type (no custom_code)"),
@@ -565,6 +578,19 @@ export const upsertWebPageSectionBaseSchema = z.object({
                 websocketEmitterId: z.string().optional(),
                 websocketEmitterName: z.string().optional(),
                 websocketBindings: z
+                  .array(
+                    z.object({
+                      id: z.string().optional(),
+                      argName: z.string(),
+                      targetField: z.string().optional(),
+                      source: z.object({ kind: z.string() }).passthrough(),
+                    }),
+                  )
+                  .optional(),
+                webrtcNodeId: z.string().optional(),
+                webrtcEmitterId: z.string().optional(),
+                webrtcEmitterName: z.string().optional(),
+                webrtcBindings: z
                   .array(
                     z.object({
                       id: z.string().optional(),
