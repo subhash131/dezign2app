@@ -171,6 +171,17 @@ export function createDefaultFrontendStep(
         ...defaults,
       };
 
+    case "webrtc_emit":
+      return {
+        id,
+        order,
+        type: "webrtc_emit",
+        name: "WebRTC Emit",
+        outputVariable: "rtcEmitResult",
+        webrtcBindings: [],
+        ...defaults,
+      };
+
     case "variable":
       return {
         id,

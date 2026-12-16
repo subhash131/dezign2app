@@ -45,9 +45,8 @@ describe("handleWsSubHandleConnect", () => {
             {
               id: stepId,
               name: "Broadcast WS",
-              type: "push_to_client",
+              type: "websocket_emit",
               enabled: true,
-              clientDeliveryProtocol: "WEBSOCKET",
               clientDeliveryEventName: "body.eventName",
               clientDeliveryRoom: "room:${params.roomId}",
             },

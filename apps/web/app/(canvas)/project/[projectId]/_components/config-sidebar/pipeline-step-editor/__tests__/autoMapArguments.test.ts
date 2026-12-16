@@ -284,7 +284,7 @@ describe("pipeline-step-editor: useStepRowState handleAutoMapArguments", () => {
     expect(mappedArgNames).not.toContain("payload");
   });
 
-  it("unpacks consumedEvent schema fields into expectedArgs and auto-maps them for push_to_client", () => {
+  it("unpacks consumedEvent schema fields into expectedArgs and auto-maps them for sse", () => {
     const mockConsumedEvent: any = {
       id: "ev-kafka-message-sent",
       name: "message.sent",
@@ -301,11 +301,10 @@ describe("pipeline-step-editor: useStepRowState handleAutoMapArguments", () => {
     const pushStep: PipelineStepDraft = {
       id: "step-push-1",
       name: "pushToClientResult",
-      type: "push_to_client",
+      type: "sse",
       enabled: true,
       clientDeliveryTargetPageId: "webpage-root",
-      clientDeliveryProtocol: "SSE",
-      clientDeliveryEventName: "message.sent.notification",
+            clientDeliveryEventName: "message.sent.notification",
       inputBindings: [],
     };
 

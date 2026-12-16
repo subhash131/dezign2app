@@ -116,6 +116,36 @@ export function formatWebSocketEventName(raw: string): string {
 }
 
 /**
+ * Generates a deterministic TypeScript helper function name for a WebRtcNode emitter/channel.
+ * E.g. "stream.frame" -> "emitRtcStreamFrame", "sendMessage" -> "emitRtcSendMessage".
+ */
+export function getWebRtcEmitterFunctionName(
+  emitterName?: string,
+  kind: "server" | "client" = "server",
+): string {
+  const clean = (emitterName || "").trim();
+  if (!clean) {
+    return kind === "client" ? "emitRtcClientMessage" : "emitRtcMessage";
+  }
+  const pascal = toPascalCase(clean);
+  if (pascal.toLowerCase().startsWith("emitrtc")) {
+    return pascal.charAt(0).toLowerCase() + pascal.slice(1);
+  }
+  return `emitRtc${pascal}`;
+}
+
+/**
+ * Normalizes a WebRTC channel/event name to dot notation (e.g. "room join" -> "room.join").
+ */
+export function formatWebRtcEventName(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\s+/g, ".")
+    .replace(/\.{2,}/g, ".")
+    .replace(/^\.+|\.+$/g, "");
+}
+
+/**
  * Computes the canonical `functionRef.importPath` for a `transform` pipeline step,
  * matching the codegen output for global (`@workspace/transformers`) and local
  * (`../transformers/<fnName>`) transformers.

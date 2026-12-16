@@ -78,7 +78,7 @@ export function deleteRealtimeConnection({
     });
   }
 
-  // 2. If it's a derived connection from an event's push_to_client or langgraph_invoke step
+  // 2. If it's a derived connection from an event's realtime delivery or langgraph_invoke step
   events.forEach((ev) => {
     if (ev.pipelineSteps) {
       const { cleaned, changed } = cleanPipelineSteps(ev.pipelineSteps, connId, nodeId);
@@ -88,7 +88,7 @@ export function deleteRealtimeConnection({
     }
   });
 
-  // 3. If it's a derived connection from an endpoint's push_to_client or langgraph_invoke step
+  // 3. If it's a derived connection from an endpoint's realtime delivery or langgraph_invoke step
   endpoints.forEach((ep) => {
     if (ep.pipelineSteps) {
       const { cleaned, changed } = cleanPipelineSteps(ep.pipelineSteps, connId, nodeId);

@@ -78,12 +78,12 @@ import {
   resolveServerProtocolUrl,
 } from "@workspace/canvas";
 import { BackendNode } from "@workspace/canvas/types";
-import { PushToClientTargetSelector } from "../push-to-client/PushToClientTargetSelector";
-import { PushToClientApiPushSection } from "../push-to-client/PushToClientApiPushSection";
+import { PushToClientTargetSelector } from "../realtime/PushToClientTargetSelector";
+import { PushToClientApiPushSection } from "../realtime/PushToClientApiPushSection";
 import { derivePageRealtimeConnections } from "../../web-page-realtime-config";
 import { PipelineStepDraft } from "../types";
 
-describe("push_to_client server target support", () => {
+describe("realtime delivery server target support", () => {
   const nodes: BackendNode[] = [
     {
       id: "svc-origin",
@@ -150,9 +150,8 @@ describe("push_to_client server target support", () => {
     const step: PipelineStepDraft = {
       id: "step-push-srv",
       name: "pushToBilling",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
       clientDeliveryTargetType: "server",
       clientDeliveryTargetServerId: "svc-billing",
       inputBindings: [],
@@ -176,7 +175,7 @@ describe("push_to_client server target support", () => {
     expect(screen.queryByText("Connect PageRef")).not.toBeInTheDocument();
   });
 
-  it("derives incoming WebSocket connections on target ServiceNode from push_to_client steps", () => {
+  it("derives incoming WebSocket connections on target ServiceNode from websocket_emit steps", () => {
     const derived = derivePageRealtimeConnections({
       nodeId: "svc-billing",
       nodes,
@@ -192,9 +191,8 @@ describe("push_to_client server target support", () => {
             {
               id: "step-ws-to-billing",
               name: "emitOrderCreated",
-              type: "push_to_client",
+              type: "websocket_emit",
               enabled: true,
-              clientDeliveryProtocol: "WEBSOCKET",
               clientDeliveryTargetType: "server",
               clientDeliveryTargetServerId: "svc-billing",
               clientDeliveryEventName: "order.created",
@@ -218,13 +216,12 @@ describe("push_to_client server target support", () => {
     });
   });
 
-  it("renders optional target server picker in API_PUSH webhook section", () => {
+  it("renders optional target server picker in webhook_push webhook section", () => {
     const step: PipelineStepDraft = {
       id: "step-webhook-srv",
       name: "webhookToBilling",
-      type: "push_to_client",
+      type: "webhook_push",
       enabled: true,
-      clientDeliveryProtocol: "API_PUSH",
       clientDeliveryTargetType: "server",
       clientDeliveryTargetServerId: "svc-billing",
       clientDeliveryTargetEndpointId: "ep-billing-hook",
@@ -250,9 +247,8 @@ describe("push_to_client server target support", () => {
     const step: PipelineStepDraft = {
       id: "step-search-target",
       name: "pushSearch",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
       inputBindings: [],
     };
 

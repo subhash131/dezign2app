@@ -32,6 +32,7 @@ import {
 import { NodeEnvVarsSection } from "../ai-security/ExternalEnvVarsDrawer";
 import { createDefaultHealthEndpoint } from "@/lib/utils/healthCheckEndpoint";
 import { ServiceWebSocketList } from "./ServiceWebSocketList";
+import { ServiceWebRtcList } from "./ServiceWebRtcList";
 
 
 
@@ -440,6 +441,14 @@ export const ServiceNode = React.memo(({ id, data, selected }: NodeProps<Backend
           updateNode={updateNode}
         />
       )}
+
+      {/* WebRTC Listeners Section (shown when WebRTC listeners or attached WebRtcNodes exist) */}
+      <ServiceWebRtcList
+        nodeId={id}
+        listeners={data.webRtcListeners}
+        data={data}
+        updateNode={updateNode}
+      />
 
       {/* Environment Variables (.env) Section */}
       <NodeEnvVarsSection nodeId={id} />

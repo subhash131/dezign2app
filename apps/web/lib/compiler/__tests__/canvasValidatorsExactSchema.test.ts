@@ -180,14 +180,13 @@ describe("Convex canvasValidators exact schema", () => {
     }
   });
 
-  it("successfully parses push_to_client and langgraph_invoke steps with clientDeliveryPathParamBindings and clientDeliveryQueryParamBindings", async () => {
+  it("successfully parses sse and langgraph_invoke steps with clientDeliveryPathParamBindings and clientDeliveryQueryParamBindings", async () => {
     const { pipelineStepSchema } = await import("@workspace/canvas/schemas");
 
-    const pushStep = {
+    const sseStep = {
       id: "push-step-1",
       name: "pushToChat",
-      type: "push_to_client",
-      clientDeliveryProtocol: "SSE" as const,
+      type: "sse",
       clientDeliveryTargetPageId: "page-chat-1",
       clientDeliveryPathParamBindings: {
         id: "params.chatId",
@@ -197,29 +196,32 @@ describe("Convex canvasValidators exact schema", () => {
       },
     };
 
-    const parsedSafe = safePipelineStepSchema.safeParse(pushStep);
+    const parsedSafe = safePipelineStepSchema.safeParse(sseStep);
     expect(parsedSafe.success).toBe(true);
     if (parsedSafe.success) {
       expect((parsedSafe.data as any).clientDeliveryPathParamBindings).toEqual({ id: "params.chatId" });
       expect((parsedSafe.data as any).clientDeliveryQueryParamBindings).toEqual({ tab: "query.tab" });
     }
 
-    const parsedCanvas = pipelineStepSchema.safeParse(pushStep);
+    const parsedCanvas = pipelineStepSchema.safeParse(sseStep);
     expect(parsedCanvas.success).toBe(true);
     if (parsedCanvas.success) {
       expect((parsedCanvas.data as any).clientDeliveryPathParamBindings).toEqual({ id: "params.chatId" });
       expect((parsedCanvas.data as any).clientDeliveryQueryParamBindings).toEqual({ tab: "query.tab" });
     }
+
+    // Legacy catch-all push_to_client step type must be rejected by both Convex & Canvas schemas
+    expect(safePipelineStepSchema.safeParse({ id: "legacy", name: "legacy", type: "push_to_client" }).success).toBe(false);
+    expect(pipelineStepSchema.safeParse({ id: "legacy", name: "legacy", type: "push_to_client" }).success).toBe(false);
   });
 
-  it("successfully parses push_to_client step targeting a server node and endpoint", async () => {
+  it("successfully parses websocket_emit step targeting a server node and endpoint", async () => {
     const { pipelineStepSchema } = await import("@workspace/canvas/schemas");
 
     const pushToServerStep = {
       id: "push-server-1",
       name: "pushToServer",
-      type: "push_to_client",
-      clientDeliveryProtocol: "WEBSOCKET" as const,
+      type: "websocket_emit",
       clientDeliveryTargetType: "server" as const,
       clientDeliveryTargetServerId: "svc-worker-1",
       clientDeliveryTargetEndpointId: "ep-hook-1",
@@ -240,14 +242,13 @@ describe("Convex canvasValidators exact schema", () => {
     expect(parsedCanvas.success).toBe(true);
   });
 
-  it("successfully parses push_to_client step with full clientDeliverySocketIo config", async () => {
+  it("successfully parses websocket_emit step with full clientDeliverySocketIo config", async () => {
     const { pipelineStepSchema } = await import("@workspace/canvas/schemas");
 
     const wsStep = {
       id: "push-ws-sio-1",
       name: "pushSocketIo",
-      type: "push_to_client",
-      clientDeliveryProtocol: "WEBSOCKET" as const,
+      type: "websocket_emit",
       clientDeliverySocketIo: {
         scope: "io" as const,
         action: "emitWithAck" as const,

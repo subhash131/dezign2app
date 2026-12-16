@@ -246,7 +246,10 @@ describe("WebSocketNode listeners: PipelineStepEditor operations and hanging nod
         "langgraph_invoke",
         "email_send",
         "payments_operation",
-        "push_to_client",
+        "sse",
+        "websocket_emit",
+        "webrtc_emit",
+        "webhook_push",
       ] as const;
 
       const createdSteps: PipelineStepDraft[] = [];

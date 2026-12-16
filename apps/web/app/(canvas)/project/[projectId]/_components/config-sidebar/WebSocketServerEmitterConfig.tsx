@@ -8,11 +8,11 @@ import { Label } from "@workspace/ui/components/label";
 import { Textarea } from "@workspace/ui/components/textarea";
 import { SchemaEditor } from "../backend-nodes/graph-nodes/Editors";
 import { PipelineStepDraft } from "./pipeline-step-editor/types";
+import { PushToClientEventRoomMappings } from "./pipeline-step-editor/realtime";
 import {
-  PushToClientEventRoomMappings,
   PushToClientWebSocketSection,
-} from "./pipeline-step-editor/push-to-client";
-import { getActionMeta } from "./pipeline-step-editor/push-to-client/websocket";
+  getActionMeta,
+} from "./pipeline-step-editor/websocket";
 import {
   DedicatedWebSocketEventConfigProps,
   EmitterLinkedListenersSection,

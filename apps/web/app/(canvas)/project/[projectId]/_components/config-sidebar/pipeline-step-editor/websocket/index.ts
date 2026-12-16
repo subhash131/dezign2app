@@ -6,3 +6,4 @@ export * from "./SocketIoClientSection";
 export * from "./SocketIoConnectInitSection";
 export * from "./SocketIoEventPayloadEditor";
 export * from "./SocketIoExceptRoomsEditor";
+export * from "./PushToClientWebSocketSection";

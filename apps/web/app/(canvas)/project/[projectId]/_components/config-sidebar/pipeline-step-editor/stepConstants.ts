@@ -21,6 +21,8 @@ import {
   ShieldCheck,
   Mail,
   CreditCard,
+  Video,
+  Webhook,
 } from "lucide-react";
 import {
   StepType,
@@ -129,15 +131,25 @@ export const STEP_TYPE_META: Record<StepType, StepTypeMeta> = {
     icon: React.createElement(LogOut, { size: 13 }),
     color: "text-foreground/80 bg-secondary/40 border-border/60",
   },
-  push_to_client: {
-    label: "Push to Client",
-    icon: React.createElement(MonitorSmartphone, { size: 13 }),
-    color: "text-foreground/80 bg-secondary/40 border-border/60",
+  sse: {
+    label: "SSE Stream",
+    icon: React.createElement(Radio, { size: 13 }),
+    color: "text-emerald-500 bg-emerald-500/10 border-emerald-500/30",
   },
   websocket_emit: {
     label: "WebSocket Emit",
     icon: React.createElement(Radio, { size: 13 }),
     color: "text-cyan-500 bg-cyan-500/10 border-cyan-500/30",
+  },
+  webrtc_emit: {
+    label: "WebRTC Emit",
+    icon: React.createElement(Video, { size: 13 }),
+    color: "text-teal-500 bg-teal-500/10 border-teal-500/30",
+  },
+  webhook_push: {
+    label: "Webhook Push",
+    icon: React.createElement(Webhook, { size: 13 }),
+    color: "text-amber-500 bg-amber-500/10 border-amber-500/30",
   },
   langgraph_invoke: {
     label: "LangGraph Agent",
@@ -169,8 +181,10 @@ export const ADDABLE_STEP_TYPES: readonly StepType[] = [
   "parallel",
   "loop",
   "early_return",
-  "push_to_client",
+  "sse",
   "websocket_emit",
+  "webrtc_emit",
+  "webhook_push",
   "langgraph_invoke",
 ];
 

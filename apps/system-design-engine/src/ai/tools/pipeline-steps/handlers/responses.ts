@@ -78,16 +78,38 @@ export function configureWebSocketStep(
   };
 }
 
-export function configurePushToClientStep(
+export function configureWebRtcStep(
   step: PipelineStepLike,
   priorSteps: readonly PipelineStepLike[],
+  nodes: readonly NodeLike[],
   serviceNode?: NodeLike,
 ): PipelineStepLike {
-  const defaultProtocol = serviceNode?.data?.enableWebSocket
-    ? "WEBSOCKET"
-    : serviceNode?.data?.enableSse
-      ? "SSE"
-      : "WEBSOCKET";
+  const rtcNodes = nodes.filter((n) => n.type === "webrtc");
+  const rtcNode =
+    (step.webrtcNodeId
+      ? rtcNodes.find((n) => n.id === step.webrtcNodeId)
+      : undefined) ||
+    (serviceNode
+      ? rtcNodes.find((n) => n.data?.hostServiceNodeId === serviceNode.id)
+      : undefined) ||
+    rtcNodes[0];
+
+  const serverEmitters =
+    (rtcNode?.data?.rtcEmitters as Array<Record<string, unknown>> | undefined) || [];
+  const clientEmitters =
+    (rtcNode?.data?.rtcClientEmitters as Array<Record<string, unknown>> | undefined) || [];
+  const allEmitters = [...serverEmitters, ...clientEmitters];
+
+  const requestedEvent =
+    (step.clientDeliveryEventName as string | undefined) || step.name;
+  const emitter =
+    (step.webrtcResourceId
+      ? allEmitters.find((em) => em.id === step.webrtcResourceId)
+      : undefined) ||
+    (requestedEvent
+      ? allEmitters.find((em) => em.name === requestedEvent)
+      : undefined) ||
+    allEmitters[0];
 
   const bindings = [...(step.inputBindings || [])];
   if (!bindings.some((b) => isBindingConfigured(b))) {
@@ -102,8 +124,57 @@ export function configurePushToClientStep(
 
   return {
     ...step,
-    clientDeliveryProtocol:
-      (step.clientDeliveryProtocol as string | undefined) || defaultProtocol,
+    webrtcNodeId: (step.webrtcNodeId as string | undefined) || rtcNode?.id,
+    webrtcResourceId:
+      (step.webrtcResourceId as string | undefined) ||
+      (emitter?.id as string | undefined),
+    clientDeliveryProtocol: "WEBRTC",
+    clientDeliveryEventName:
+      requestedEvent ||
+      (emitter?.name as string | undefined) ||
+      "signal",
+    inputBindings: bindings,
+  };
+}
+
+export function configureSseStep(
+  step: PipelineStepLike,
+  priorSteps: readonly PipelineStepLike[],
+): PipelineStepLike {
+  const bindings = [...(step.inputBindings || [])];
+  if (!bindings.some((b) => isBindingConfigured(b))) {
+    const lastData = findLastDataStep(priorSteps);
+    if (lastData?.id) {
+      bindings.push({
+        argName: "payload",
+        source: { kind: "step_output", stepId: lastData.id },
+      });
+    }
+  }
+  return {
+    ...step,
+    clientDeliveryProtocol: "SSE",
+    inputBindings: bindings,
+  };
+}
+
+export function configureWebhookPushStep(
+  step: PipelineStepLike,
+  priorSteps: readonly PipelineStepLike[],
+): PipelineStepLike {
+  const bindings = [...(step.inputBindings || [])];
+  if (!bindings.some((b) => isBindingConfigured(b))) {
+    const lastData = findLastDataStep(priorSteps);
+    if (lastData?.id) {
+      bindings.push({
+        argName: "payload",
+        source: { kind: "step_output", stepId: lastData.id },
+      });
+    }
+  }
+  return {
+    ...step,
+    clientDeliveryProtocol: "API_PUSH",
     inputBindings: bindings,
   };
 }

@@ -31,7 +31,9 @@ function parseJsonIfString(val: unknown): unknown {
  * Declarative pipeline step types supported by AI tools (excludes `custom_code`).
  * Aligned with `pipelineStepTypeEnum` in `@workspace/canvas/schemas/shared.ts`.
  */
-export const declarativePipelineStepTypeEnum = pipelineStepTypeEnum.exclude(["custom_code"]);
+export const declarativePipelineStepTypeEnum = pipelineStepTypeEnum.exclude([
+  "custom_code",
+]);
 
 const PIPELINE_STEP_TYPE_ALIASES: Record<string, string> = {
   verify_auth: "auth_verify",
@@ -105,8 +107,17 @@ const PIPELINE_STEP_TYPE_ALIASES: Record<string, string> = {
   invoke_langgraph: "langgraph_invoke",
   invoke_agent: "langgraph_invoke",
   ai_agent: "langgraph_invoke",
-  push: "push_to_client",
-  sse_push: "push_to_client",
+  sse: "sse",
+  sse_emit: "sse",
+  sse_push: "sse",
+  server_sent_events: "sse",
+  webhook_push: "webhook_push",
+  api_push: "webhook_push",
+  webhook_emit: "webhook_push",
+  webrtc: "webrtc_emit",
+  webrtc_emit: "webrtc_emit",
+  webrtc_push: "webrtc_emit",
+  rtc_emit: "webrtc_emit",
   websocket: "websocket_emit",
   ws: "websocket_emit",
   ws_emit: "websocket_emit",
@@ -247,6 +258,12 @@ function inferPipelineStepType(rawStep: Record<string, unknown>): string | undef
   if (hasAnyNonEmptyStr(rawStep.websocketNodeId, rawStep.websocketResourceId)) {
     return "websocket_emit";
   }
+  if (hasAnyNonEmptyStr(rawStep.webrtcNodeId, rawStep.webrtcResourceId)) {
+    return "webrtc_emit";
+  }
+  if (hasAnyNonEmptyStr(rawStep.clientDeliveryWebhookUrl)) {
+    return "webhook_push";
+  }
   if (
     hasAnyNonEmptyStr(
       rawStep.clientDeliveryProtocol,
@@ -254,9 +271,11 @@ function inferPipelineStepType(rawStep: Record<string, unknown>): string | undef
       rawStep.clientDeliveryTargetPageId,
     )
   ) {
-    return String(rawStep.clientDeliveryProtocol || "").toUpperCase() === "WEBSOCKET"
-      ? "websocket_emit"
-      : "push_to_client";
+    const proto = String(rawStep.clientDeliveryProtocol || "SSE").toUpperCase();
+    if (proto === "WEBSOCKET" || proto === "WS") return "websocket_emit";
+    if (proto === "WEBRTC") return "webrtc_emit";
+    if (proto === "API_PUSH") return "webhook_push";
+    return "sse";
   }
   if (hasNonEmptyObj(rawStep.cacheMiss) || hasNonEmptyArray(rawStep.cacheMissSteps)) {
     return "redis_operation";

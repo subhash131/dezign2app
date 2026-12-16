@@ -368,8 +368,10 @@ export function resolveStepInputBindings(
     if (
       (step.type === "return_response" ||
         step.type === "early_return" ||
-        step.type === "push_to_client" ||
-        step.type === "websocket_emit") &&
+        step.type === "sse" ||
+        step.type === "webhook_push" ||
+        step.type === "websocket_emit" ||
+        step.type === "webrtc_emit") &&
       isWholeObjectArgName(b.argName) &&
       lastDataStep?.id
     ) {

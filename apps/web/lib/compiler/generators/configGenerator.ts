@@ -86,6 +86,7 @@ export interface GenerateLibFilesOptions {
   wsServerPackageName?: string;
   wsListenersFile?: CompiledFile | null;
   wsEmittersFile?: CompiledFile | null;
+  rtcEmittersFile?: CompiledFile | null;
   allNodes?: BackendNode[];
 }
 
@@ -382,7 +383,13 @@ export function generateLibFiles(
 
   const wsListenersFile = options?.wsListenersFile ?? null;
   const wsEmittersFile = options?.wsEmittersFile ?? null;
-  const hasRealtime = hasSse || hasWs || Boolean(wsListenersFile) || Boolean(wsEmittersFile);
+  const rtcEmittersFile = options?.rtcEmittersFile ?? null;
+  const hasRealtime =
+    hasSse ||
+    hasWs ||
+    Boolean(wsListenersFile) ||
+    Boolean(wsEmittersFile) ||
+    Boolean(rtcEmittersFile);
   const dbExport = hasDb ? `export * from "@workspace/db/helpers";\n\n` : "";
   const realtimeExport = hasRealtime ? `export * from "./realtime";\n\n` : "";
   const libIndexCode = `/**
@@ -779,6 +786,11 @@ export function webrtcBroadcast(eventName: string, data: Record<string, JsonValu
     files.push(wsEmittersFile);
   }
 
+  if (rtcEmittersFile) {
+    realtimeReExports.push('export * from "./rtcEmitters";');
+    files.push(rtcEmittersFile);
+  }
+
   const realtimeBarrelCode = `/**
  * Realtime communication exports.
  */
@@ -839,9 +851,10 @@ export function resolveServiceRealtimeCapabilities(
       if (s.enabled === false) continue;
       if (s.type === "websocket_emit") {
         protocols.add("WEBSOCKET");
-      } else if (s.type === "push_to_client") {
-        const proto = String(s.clientDeliveryProtocol || "SSE").toUpperCase();
-        protocols.add(proto);
+      } else if (s.type === "webrtc_emit") {
+        protocols.add("WEBRTC");
+      } else if (s.type === "sse") {
+        protocols.add("SSE");
       }
       // langgraph_invoke streaming requires SSE / WS infrastructure
       if (s.type === "langgraph_invoke") {
@@ -952,9 +965,13 @@ export function resolveServiceRealtimeCapabilities(
     node &&
     allNodes.some(
       (n) =>
-        n.type === "websocket" &&
-        n.data?.attachMode !== "standalone" &&
-        n.data?.hostServiceNodeId === node.id,
+        (n.type === "websocket" &&
+          n.data?.attachMode !== "standalone" &&
+          n.data?.hostServiceNodeId === node.id) ||
+        (n.type === "webrtc" &&
+          n.data?.attachMode !== "standalone" &&
+          n.data?.rtcServerConfig?.attachMode !== "standalone" &&
+          n.data?.hostServiceNodeId === node.id),
     )
   ) {
     hasWs = true;

@@ -23,7 +23,7 @@ import { SchemaEditor } from "../backend-nodes/graph-nodes/Editors";
 import { LocalInput } from "../backend-nodes/graph-nodes/common/LocalInput";
 import { cleanupWebSocketListenerCanvasEffects } from "./pipeline-step-editor/pipelineStepCanvasCleanup";
 import { StepCombobox } from "./pipeline-step-editor/StepCombobox";
-import { buildNamespaceComboboxOptions } from "./pipeline-step-editor/push-to-client/websocket";
+import { buildNamespaceComboboxOptions } from "./pipeline-step-editor/websocket";
 import {
   DedicatedWebSocketEventConfigProps,
   ListenerDefaultRoomsSection,

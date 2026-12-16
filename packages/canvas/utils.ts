@@ -46,6 +46,7 @@ const ALL_BACKEND_NODE_TYPES = [
   "load_balancer",
   "webhook",
   "websocket",
+  "webrtc",
   "llm",
   "mcp_server",
   "vector_db_ref",
@@ -147,6 +148,19 @@ export function classifyHandle(
   if (id.startsWith("ws-listen-out-")) return "ws-listen-out";
   if (nodeType === "websocket") {
     return handleDirection === "target" ? "ws-node-in" : "ws-emit-out";
+  }
+
+  if (id === "webrtc-node-in" || id.startsWith("webrtc-node-in")) return "webrtc-node-in";
+  if (id.startsWith("webrtc-client-emit-in-")) return "webrtc-client-emit-in";
+  if (id.startsWith("webrtc-client-emit-out-")) return "webrtc-client-emit-out";
+  if (id.startsWith("webrtc-client-listen-in-")) return "webrtc-client-listen-in";
+  if (id.startsWith("webrtc-client-listen-out-")) return "webrtc-client-listen-out";
+  if (id.startsWith("webrtc-emit-in-")) return "webrtc-emit-in";
+  if (id.startsWith("webrtc-emit-out-")) return "webrtc-emit-out";
+  if (id.startsWith("webrtc-listen-in-")) return "webrtc-listen-in";
+  if (id.startsWith("webrtc-listen-out-")) return "webrtc-listen-out";
+  if (nodeType === "webrtc") {
+    return handleDirection === "target" ? "webrtc-node-in" : "webrtc-emit-out";
   }
 
   if (id === "llm_out" || id.startsWith("llm_out")) return "llm-out";
@@ -1843,18 +1857,29 @@ export function hasAnySocketIoEventDeliveryFlags(
 }
 
 /**
- * Returns true if a pipeline step is a WebSocket step (`type: "websocket_emit"`
- * or `type: "push_to_client"` with `clientDeliveryProtocol === "WEBSOCKET"`).
+ * Returns true if a pipeline step is a WebSocket step (`type: "websocket_emit"`).
  */
 export function isWebSocketPipelineStep(step: {
   type?: string;
-  clientDeliveryProtocol?: string;
 }): boolean {
-  if (step.type === "websocket_emit") return true;
-  if (step.type === "push_to_client") {
-    const proto = String(step.clientDeliveryProtocol || "").toUpperCase();
-    return proto === "WEBSOCKET" || proto === "WS";
-  }
-  return false;
+  return step.type === "websocket_emit";
+}
+
+export function isWebRtcPipelineStep(step: {
+  type?: string;
+}): boolean {
+  return step.type === "webrtc_emit";
+}
+
+export function isSsePipelineStep(step: {
+  type?: string;
+}): boolean {
+  return step.type === "sse";
+}
+
+export function isWebhookPushPipelineStep(step: {
+  type?: string;
+}): boolean {
+  return step.type === "webhook_push";
 }
 

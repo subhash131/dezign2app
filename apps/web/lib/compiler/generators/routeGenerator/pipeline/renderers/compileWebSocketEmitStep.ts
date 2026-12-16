@@ -8,6 +8,7 @@ import { getWebSocketEmitterFunctionName } from "@workspace/canvas";
 import { PipelineStep } from "@workspace/canvas/types";
 import { PipelineRenderContext } from "../types";
 import { resolveBinding } from "../sourceResolver";
+import { renderInlineWebSocketStep } from "./realtimeStepHelpers";
 
 /**
  * Renders a `websocket_emit` pipeline step using the typed emitter function
@@ -32,6 +33,10 @@ export function renderWebSocketEmitStep(
         (em) => em.id === step.websocketResourceId,
       )
     : undefined;
+
+  if (!step.websocketNodeId && !matchedEmitter && !step.functionRef?.name) {
+    return renderInlineWebSocketStep(step, ctx);
+  }
 
   const rawName =
     matchedEmitter?.name ||

@@ -25,6 +25,7 @@ import {
   CreditCard,
   Mail,
   Radio,
+  Video,
 } from "lucide-react";
 
 import {
@@ -333,6 +334,15 @@ export function NodePaletteSidebar({
             >
               <Radio className="w-3.5 h-3.5 mr-2 text-cyan-500 shrink-0" />
               WebSocket
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
+              onClick={() => handleAddGraphNode("webrtc", "")}
+            >
+              <Video className="w-3.5 h-3.5 mr-2 text-teal-500 shrink-0" />
+              WebRTC
             </Button>
             {/* Temporarily hidden: Redis Streams
               <Button

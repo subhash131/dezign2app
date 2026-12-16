@@ -62,7 +62,7 @@ describe("compileWebPageNodes Realtime SSE generation", () => {
     expect(code).toContain("Listening for real-time events...");
   });
 
-  it("discovers pipeline-derived push_to_client SSE steps and generates EventSource hook", () => {
+  it("discovers pipeline-derived sse steps and generates EventSource hook", () => {
     const webPageNode: BackendNode = {
       id: "node-page-feed",
       type: "webPage",
@@ -99,9 +99,8 @@ describe("compileWebPageNodes Realtime SSE generation", () => {
           {
             id: "step-push-feed",
             name: "pushNotification",
-            type: "push_to_client",
+            type: "sse",
             enabled: true,
-            clientDeliveryProtocol: "SSE",
             clientDeliveryEventName: "message.notification",
             clientDeliveryTargetPageId: "node-page-feed",
           },

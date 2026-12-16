@@ -83,7 +83,7 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
     expect(code).toContain("Listening for real-time events...");
   });
 
-  it("discovers pipeline-derived push_to_client WebRTC steps and generates WebRTC client hook", () => {
+  it("discovers pipeline-derived webrtc_emit steps and generates WebRTC client hook", () => {
     const webPageNode: BackendNode = {
       id: "node-page-feed",
       type: "webPage",
@@ -119,9 +119,8 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
           {
             id: "step-rtc-feed",
             name: "pushFeedViaWebRTC",
-            type: "push_to_client",
+            type: "webrtc_emit",
             enabled: true,
-            clientDeliveryProtocol: "WEBRTC",
             clientDeliveryTargetPageId: "node-page-feed",
             clientDeliveryEventName: "feed.post.created",
             clientDeliveryRoom: "room:livefeed",
@@ -309,7 +308,7 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
     expect(code).toContain("Stop Remote Video");
   });
 
-  it("handles pipeline-derived push_to_client steps with clientDeliveryMediaMode video", () => {
+  it("handles pipeline-derived webrtc_emit steps with clientDeliveryMediaMode video", () => {
     const webPageNode: BackendNode = {
       id: "node-page-monitor",
       type: "webPage",
@@ -345,9 +344,8 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
           {
             id: "step-rtc-cam",
             name: "pushCameraStream",
-            type: "push_to_client",
+            type: "webrtc_emit",
             enabled: true,
-            clientDeliveryProtocol: "WEBRTC",
             clientDeliveryMediaMode: "video",
             clientDeliveryTargetPageId: "node-page-monitor",
             clientDeliveryEventName: "cam.feed",
@@ -654,9 +652,8 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
             pipelineSteps: [
               {
                 id: "step-push-data-rtc",
-                type: "push_to_client",
+                type: "webrtc_emit",
                 name: "Push Realtime Data",
-                clientDeliveryProtocol: "WEBRTC",
                 clientDeliveryTargetPageId: "node-page-data-only",
                 clientDeliveryEventName: "data.event",
                 clientDeliveryEnableDataChannel: true,
@@ -746,9 +743,8 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
             pipelineSteps: [
               {
                 id: "step-push-voice-rtc",
-                type: "push_to_client",
+                type: "webrtc_emit",
                 name: "Push Voice",
-                clientDeliveryProtocol: "WEBRTC",
                 clientDeliveryTargetPageId: "node-page-mic-only",
                 clientDeliveryEventName: "voice.stream",
                 clientDeliveryEnableDataChannel: true,
@@ -824,9 +820,8 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
             pipelineSteps: [
               {
                 id: "step-push-speaker-rtc",
-                type: "push_to_client",
+                type: "webrtc_emit",
                 name: "Push Radio Stream",
-                clientDeliveryProtocol: "WEBRTC",
                 clientDeliveryTargetPageId: "node-page-speaker-only",
                 clientDeliveryEventName: "radio.broadcast",
                 clientDeliveryEnableDataChannel: true,
@@ -864,6 +859,112 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
     // Microphone controls and getUserMedia should NOT be present
     expect(code).not.toContain("Mute Mic");
     expect(code).not.toContain("navigator.mediaDevices.getUserMedia");
+  });
+
+  it("emits full RTCConfiguration, Media constraints, DataChannel options, heartbeat, and getStats from WebRtcNode config", () => {
+    const webPageNode: BackendNode = {
+      id: "node-page-full-rtc",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/call",
+        appSlug: "call-app",
+        realtimeConnections: [
+          {
+            id: "rtc-full-conn",
+            protocol: "WEBRTC",
+            eventName: "chat.message",
+            enableMic: true,
+            enableCamera: true,
+            enableScreenShare: true,
+            enableDataChannel: true,
+            webrtcNodeId: "node-webrtc-1",
+            webrtcEmitterId: "rtccl-1",
+            sourceServiceNodeId: "node-service-rtc",
+            sourceServiceLabel: "CallService",
+          },
+        ],
+      },
+    };
+
+    const webrtcNode: BackendNode = {
+      id: "node-webrtc-1",
+      type: "webrtc",
+      position: { x: 200, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "CallRTC",
+        hostServiceNodeId: "node-service-rtc",
+        rtcServerConfig: {
+          iceServers: [{ urls: "turn:turn.example.com:3478", username: "u", credential: "p" }],
+          iceTransportPolicy: "relay",
+          bundlePolicy: "max-bundle",
+          rtcpMuxPolicy: "require",
+          heartbeat: { enabled: true, intervalMs: 15000 },
+          reconnection: { enabled: true, maxAttempts: 4, backoffMs: 1200 },
+        },
+        rtcClientConfig: {
+          iceCandidatePoolSize: 4,
+          peerIdentity: "peer-ident-1",
+          audioConstraints: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
+          videoConstraints: { width: 1280, height: 720, frameRate: 30, facingMode: "user" },
+          screenShareConstraints: { audio: true, cursor: "motion", frameRate: 15 },
+          diagnostics: { statsEnabled: true, statsIntervalMs: 3000 },
+          recovery: { iceRestartOnFail: true },
+        },
+        rtcClientListeners: [
+          {
+            id: "rtccl-1",
+            name: "chat.message",
+            channelKind: "data_channel",
+            dataChannelLabel: "chat",
+            ordered: false,
+            maxRetransmits: 2,
+            protocol: "json",
+            binaryType: "arraybuffer",
+          },
+        ],
+      },
+    };
+
+    const serviceNode: BackendNode = {
+      id: "node-service-rtc",
+      type: "service",
+      position: { x: 400, y: 0 },
+      fractionalIndex: "a2",
+      data: {
+        label: "CallService",
+        port: "8105",
+      },
+    };
+
+    const result = compileWebPageNodes(
+      [webPageNode],
+      [],
+      [],
+      [webPageNode, webrtcNode, serviceNode],
+      [],
+      "Call App",
+    );
+
+    const pageFile = result.files.find((f) => f.filename.includes("page.tsx"));
+    expect(pageFile).toBeDefined();
+
+    const code = pageFile!.content;
+    expect(code).toContain('"iceTransportPolicy": "relay"');
+    expect(code).toContain('"bundlePolicy": "max-bundle"');
+    expect(code).toContain('"rtcpMuxPolicy": "require"');
+    expect(code).toContain('"iceCandidatePoolSize": 4');
+    expect(code).toContain('"peerIdentity": "peer-ident-1"');
+    expect(code).toContain('"echoCancellation":true');
+    expect(code).toContain('"width":1280');
+    expect(code).toContain('pc.createDataChannel("chat", {"ordered":false,"maxRetransmits":2,"protocol":"json"})');
+    expect(code).toContain('dc.binaryType = "arraybuffer";');
+    expect(code).toContain('pc.restartIce()');
+    expect(code).toContain('pc.getStats()');
+    expect(code).toContain('action: "ping"');
+    expect(code).toContain('getDisplayMedia({"video":{"frameRate":15,"cursor":"motion"},"audio":true})');
   });
 });
 

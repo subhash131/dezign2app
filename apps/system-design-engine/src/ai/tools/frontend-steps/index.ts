@@ -8,6 +8,7 @@ import {
   configureNotificationStep,
   configureStateMutationStep,
   configureStoragePutStep,
+  configureWebRtcEmitActionStep,
   configureWebSocketEmitActionStep,
 } from "./handlers";
 import type {
@@ -30,6 +31,7 @@ const FRONTEND_STEP_CONFIGURATORS: Record<string, FrontendStepConfigurator> = {
   transform: configureFrontendTransformStep,
   notification: (step) => configureNotificationStep(step),
   websocket_emit: configureWebSocketEmitActionStep,
+  webrtc_emit: configureWebRtcEmitActionStep,
 };
 
 /**

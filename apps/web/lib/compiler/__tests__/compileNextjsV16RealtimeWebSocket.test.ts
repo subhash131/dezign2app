@@ -72,7 +72,7 @@ describe("compileWebPageNodes Realtime WebSocket generation", () => {
     expect(code).toContain("Listening for real-time events...");
   });
 
-  it("discovers pipeline-derived push_to_client WebSocket steps and generates WebSocket client hook", () => {
+  it("discovers pipeline-derived websocket_emit steps and generates WebSocket client hook", () => {
     const webPageNode: BackendNode = {
       id: "node-page-orders",
       type: "webPage",
@@ -108,9 +108,8 @@ describe("compileWebPageNodes Realtime WebSocket generation", () => {
           {
             id: "step-push-orders",
             name: "pushOrderStatus",
-            type: "push_to_client",
+            type: "websocket_emit",
             enabled: true,
-            clientDeliveryProtocol: "WEBSOCKET",
             clientDeliveryEventName: "order.updated",
             clientDeliveryRoom: "orders:live",
             clientDeliveryTargetPageId: "node-page-orders",
@@ -258,9 +257,8 @@ describe("compileWebPageNodes Realtime WebSocket generation", () => {
           {
             id: "step-push-chat",
             name: "pushChatMessage",
-            type: "push_to_client",
+            type: "websocket_emit",
             enabled: true,
-            clientDeliveryProtocol: "WEBSOCKET",
             clientDeliveryEventName: "chat.message",
             clientDeliveryRoom: "room:lobby",
             clientDeliveryTargetPageId: "node-page-chat",

@@ -33,8 +33,10 @@ import {
 } from "./handlers/controlFlow";
 import {
   configureEarlyReturnStep,
-  configurePushToClientStep,
   configureReturnResponseStep,
+  configureSseStep,
+  configureWebhookPushStep,
+  configureWebRtcStep,
   configureWebSocketStep,
 } from "./handlers/responses";
 
@@ -73,12 +75,18 @@ const STEP_CONFIGURATORS: Record<string, StepConfigurator> = {
   loop: (step, ctx) =>
     configureLoopStep(step, ctx.priorSteps, ctx.legacyIdMap),
   try_catch: (step) => configureTryCatchStep(step),
-  push_to_client: (step, ctx) =>
-    configurePushToClientStep(step, ctx.priorSteps, ctx.serviceNode),
+  sse: (step, ctx) =>
+    configureSseStep(step, ctx.priorSteps),
+  webhook_push: (step, ctx) =>
+    configureWebhookPushStep(step, ctx.priorSteps),
   websocket: (step, ctx) =>
     configureWebSocketStep(step, ctx.priorSteps, ctx.nodes, ctx.serviceNode),
   websocket_emit: (step, ctx) =>
     configureWebSocketStep(step, ctx.priorSteps, ctx.nodes, ctx.serviceNode),
+  webrtc: (step, ctx) =>
+    configureWebRtcStep(step, ctx.priorSteps, ctx.nodes, ctx.serviceNode),
+  webrtc_emit: (step, ctx) =>
+    configureWebRtcStep(step, ctx.priorSteps, ctx.nodes, ctx.serviceNode),
   return_response: (step, ctx) =>
     configureReturnResponseStep(step, ctx.priorSteps, ctx.endpointData, ctx.nodes),
   early_return: (step, ctx) =>

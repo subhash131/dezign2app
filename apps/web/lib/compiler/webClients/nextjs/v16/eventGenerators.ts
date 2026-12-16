@@ -89,6 +89,7 @@ export function generateEventComponent(
         s.type === "state_mutation" ||
         s.type === "browser_storage" ||
         s.type === "websocket_emit" ||
+        s.type === "webrtc_emit" ||
         s.type === "auth",
     );
 

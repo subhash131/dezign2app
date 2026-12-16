@@ -36,7 +36,7 @@ function cleanRouteName(route?: string): string {
 /**
  * Extracts comprehensive, typed available paths for an incoming real-time payload.
  * Inspects:
- * 1. Linked push_to_client step inputBindings and target entities
+ * 1. Linked realtime delivery step (`sse` / `websocket_emit` / `webrtc_emit`) inputBindings and target entities
  * 2. Prior db_operation steps in the source endpoint pipeline
  * 3. Endpoint responseBody and requestBody schemas
  * 4. Connected Database Entity nodes on the canvas
@@ -239,10 +239,14 @@ export function resolveRealtimePayloadPaths({
     return paths;
   }
 
-  // 5. Inspect push_to_client step in endpoint pipeline
+  // 5. Inspect sse / webrtc_emit step in endpoint pipeline
   const pushStep: PipelineStep | undefined =
     derivedInfo?.step ||
-    ep?.pipelineSteps?.find((s) => s.type === "push_to_client");
+    ep?.pipelineSteps?.find(
+      (s) =>
+        s.type === "sse" ||
+        s.type === "webrtc_emit",
+    );
 
   if (pushStep && pushStep.inputBindings && pushStep.inputBindings.length > 0) {
     pushStep.inputBindings.forEach((b) => {
@@ -291,7 +295,7 @@ export function resolveRealtimePayloadPaths({
     });
   }
 
-  // 6. Inspect prior db_operation in endpoint pipeline if push_to_client didn't provide full fields
+  // 6. Inspect prior db_operation in endpoint pipeline if the realtime step didn't provide full fields
   if (paths.length === 0 && ep?.pipelineSteps) {
     const dbSteps = ep.pipelineSteps.filter((s) => s.type === "db_operation");
     const lastDbStep = dbSteps[dbSteps.length - 1];

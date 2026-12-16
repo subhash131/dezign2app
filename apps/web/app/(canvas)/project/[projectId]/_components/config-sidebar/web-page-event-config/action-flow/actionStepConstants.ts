@@ -109,6 +109,12 @@ export const FRONTEND_STEP_TYPE_META: Record<
     color: "text-sky-500 bg-sky-500/10 border-sky-500/30",
     description: "Invoke a predefined client emitter configured on a WebSocketNode",
   },
+  webrtc_emit: {
+    label: "WebRTC Emit",
+    icon: React.createElement(Radio, { size: 12 }),
+    color: "text-teal-500 bg-teal-500/10 border-teal-500/30",
+    description: "Invoke a predefined peer emitter configured on a WebRtcNode",
+  },
   variable: {
     label: "Variable",
     icon: React.createElement(Variable, { size: 12 }),
@@ -146,6 +152,7 @@ export const FRONTEND_ADDABLE_STEP_TYPES: readonly FrontendActionStepType[] = [
   "api_call",
   "auth",
   "websocket_emit",
+  "webrtc_emit",
   "storage_put",
   "state_mutation",
   "browser_storage",

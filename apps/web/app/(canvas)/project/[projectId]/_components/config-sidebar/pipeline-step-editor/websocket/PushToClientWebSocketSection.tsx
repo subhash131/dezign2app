@@ -37,8 +37,8 @@ import { stepSourceToAccessor } from "../langgraph-invoke/utils";
 import { ensureLayoutNodeForTarget, resolvePageRefTargets } from "../reference-connections/pageRefLayoutUtils";
 import { StepCombobox } from "../StepCombobox";
 import { parseInlineEventInput } from "../pushToClientUtils";
-import { buildTargetClientComboboxOptions } from "./targetComboboxOptions";
-import { ProtocolBindingRow, accessorOrInlineToStepSource } from "./ProtocolBindingField";
+import { buildTargetClientComboboxOptions } from "../realtime/targetComboboxOptions";
+import { ProtocolBindingRow, accessorOrInlineToStepSource } from "../realtime/ProtocolBindingField";
 import {
   DEFAULT_SOCKET_IO_CONFIG,
   SOCKET_IO_PRESETS,
@@ -51,7 +51,7 @@ import {
   formatSocketIoPreview,
   getActionMeta,
   getGroupedSocketIoFunctions,
-} from "./websocket";
+} from "./index";
 
 export interface PushToClientWebSocketSectionProps {
   step: PipelineStepDraft;

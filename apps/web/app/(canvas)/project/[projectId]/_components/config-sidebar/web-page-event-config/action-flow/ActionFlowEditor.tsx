@@ -25,10 +25,15 @@ import {
   ensureActionStateStoreConnection,
   ensureActionWebSocketConnection,
   ensureWebPageWebSocketEnabled,
+  ensureActionWebRtcConnection,
+  ensureWebPageWebRtcEnabled,
   cleanupActionStepEdge,
   reorderActionStepEdges,
 } from "./actionStepCanvasSync";
-import { getWebSocketEmitterFunctionName } from "@workspace/canvas";
+import {
+  getWebRtcEmitterFunctionName,
+  getWebSocketEmitterFunctionName,
+} from "@workspace/canvas";
 import { toVarName } from "@/lib/compiler/utils";
 
 export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
@@ -319,6 +324,66 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
               }
             : undefined,
           websocketBindings: fields.map((f) => ({
+            argName: f.name.trim(),
+            source: { kind: "literal", value: "" },
+          })),
+        };
+      }
+    }
+
+    if (type === "webrtc_emit") {
+      const rtcNodes = allNodes.filter((n) => n.type === "webrtc");
+      const pageNode = webPageNodeId
+        ? allNodes.find((n) => n.id === webPageNodeId)
+        : undefined;
+      const linkedRtcIds = new Set(
+        (pageNode?.data?.webrtcListeners || [])
+          .map((l) => l.webrtcNodeId)
+          .filter(Boolean),
+      );
+      const firstRtc =
+        rtcNodes.find((n) => linkedRtcIds.has(n.id)) || rtcNodes[0];
+      if (firstRtc) {
+        if (webPageNodeId) {
+          ensureWebPageWebRtcEnabled(webPageNodeId);
+        }
+        const firstEmitter = firstRtc.data?.rtcClientEmitters?.[0];
+        let edgeId: string | undefined;
+        if (webPageNodeId && actionId) {
+          edgeId = ensureActionWebRtcConnection({
+            webPageNodeId,
+            actionId,
+            webrtcNodeId: firstRtc.id,
+            emitterId: firstEmitter?.id,
+            stepOrder: newOrder,
+          });
+        }
+        const fnName = firstEmitter
+          ? getWebRtcEmitterFunctionName(firstEmitter.name, "client")
+          : "emitRtcMessage";
+        const fields = (firstEmitter?.payloadSchema?.fields || []).filter((f) =>
+          Boolean(f?.name?.trim()),
+        );
+        initialDefaults = {
+          name: firstEmitter?.name ? `RTC Emit ${firstEmitter.name}` : "WebRTC Emit",
+          outputVariable: `${fnName}Result`,
+          webrtcNodeId: firstRtc.id,
+          webrtcEmitterId: firstEmitter?.id,
+          webrtcEmitterName: firstEmitter?.name,
+          edgeId,
+          functionRef: firstEmitter
+            ? {
+                name: fnName,
+                importPath: "@/lib/rtc-emitters",
+                isGlobal: false,
+                inputSchema: fields.map((f) => ({
+                  name: f.name.trim(),
+                  type: f.type || "string",
+                  required: f.required !== false,
+                })),
+              }
+            : undefined,
+          webrtcBindings: fields.map((f) => ({
             argName: f.name.trim(),
             source: { kind: "literal", value: "" },
           })),

@@ -145,6 +145,29 @@ export interface ServiceWebSocketListener {
   websocketListenerId?: string;
 }
 
+export interface ServiceWebRtcListener {
+  id: string;
+  name: string;
+  description?: string;
+  signalingTransport?: "websocket" | "http-sse";
+  listenerMode?: import("../schemas/shared").WebRtcListenerMode;
+  sourceServiceNodeId?: string;
+  sourceUrl?: string;
+  path?: string;
+  rooms?: string[];
+  dataChannelLabel?: string;
+  payloadSchema?: Schema;
+  ackSchema?: Schema;
+  pipelineSteps?: PipelineStepDraft[];
+  sourceStepId?: string;
+  sourceItemId?: string;
+  sourceItemName?: string;
+  sourceItemType?: "endpoint" | "event";
+  sourceServiceLabel?: string;
+  webrtcNodeId?: string;
+  webrtcListenerId?: string;
+}
+
 export interface CanvasServiceNodeData {
   serviceFolder?: string;
   baseUrl?: string;
@@ -162,6 +185,7 @@ export interface CanvasServiceNodeData {
   enableSse?: boolean;
   enableRealtime?: boolean;
   webSocketListeners?: ServiceWebSocketListener[];
+  webRtcListeners?: ServiceWebRtcListener[];
   realtimeConnections?: RealtimeConnection[];
 
   isRoot?: boolean;

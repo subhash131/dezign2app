@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { BackendNode } from "@workspace/canvas/types";
 import { AvailableSource, PipelineStepDraft } from "../types";
+import { SocketIoServerSection } from "../websocket/SocketIoServerSection";
 
 vi.mock("@workspace/ui/components/popover", () => {
   const Ctx = React.createContext<{ open: boolean; setOpen: (v: boolean) => void }>({
@@ -130,8 +131,8 @@ vi.mock("../BindingSourceEditor", () => ({
   ),
 }));
 
-import { PushToClientWebSocketSection } from "../push-to-client/PushToClientWebSocketSection";
-import { formatSocketIoPreview } from "../push-to-client/websocket/socketIoPresets";
+import { PushToClientWebSocketSection } from "../websocket/PushToClientWebSocketSection";
+import { formatSocketIoPreview } from "../websocket/socketIoPresets";
 
 const availableSources: AvailableSource[] = [
   { id: "inline", kind: "inline", label: "Inline Value", paths: [] },
@@ -168,10 +169,9 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
     const step: PipelineStepDraft = {
       id: "step-ws-1",
       name: "pushWs",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNames: ["order.created", "audit.logged"],
@@ -217,10 +217,9 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
     const step: PipelineStepDraft = {
       id: "step-ws-2",
       name: "pushWs",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNames: ["order.created"],
@@ -312,10 +311,9 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
     const step: PipelineStepDraft = {
       id: "step-ws-rooms",
       name: "pushWsRooms",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNames: ["order.updated"],
@@ -382,10 +380,9 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
     const step: PipelineStepDraft = {
       id: "step-ws-per-event-flags",
       name: "pushWsFlags",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNames: ["order.created", "audit.logged"],
@@ -491,10 +488,9 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
     const step: PipelineStepDraft = {
       id: "step-ws-per-room-flags",
       name: "pushWsRoomFlags",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNames: ["order.updated"],
@@ -595,27 +591,12 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
   });
 
   it("supports enabling/disabling Server (io) & Socket Hooks and showing its info popover", () => {
-    const onUpdate = vi.fn();
-    const step: PipelineStepDraft = {
-      id: "step-ws-server-toggle",
-      name: "pushWsServerToggle",
-      type: "push_to_client",
-      enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
-        scope: "io",
-        action: "emit",
-      },
-      inputBindings: [],
-    };
+    const onUpdateConfig = vi.fn();
 
     const { rerender } = render(
-      <PushToClientWebSocketSection
-        step={step}
-        nodes={targetNodes}
-        edges={[]}
-        availableSources={availableSources}
-        onUpdate={onUpdate}
+      <SocketIoServerSection
+        config={{ scope: "io", action: "emit" }}
+        onUpdateConfig={onUpdateConfig}
       />,
     );
 
@@ -632,28 +613,18 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
 
     // Enabling turns on server.enabled and opens section
     fireEvent.click(serverSwitch);
-    expect(onUpdate).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        clientDeliverySocketIo: expect.objectContaining({
-          server: { enabled: true },
-        }),
-      }),
-    );
+    expect(onUpdateConfig).toHaveBeenLastCalledWith({
+      server: { enabled: true },
+    });
 
     rerender(
-      <PushToClientWebSocketSection
-        step={{
-          ...step,
-          clientDeliverySocketIo: {
-            scope: "io",
-            action: "emit",
-            server: { enabled: true, adapter: "redis" },
-          },
+      <SocketIoServerSection
+        config={{
+          scope: "io",
+          action: "emit",
+          server: { enabled: true, adapter: "redis" },
         }}
-        nodes={targetNodes}
-        edges={[]}
-        availableSources={availableSources}
-        onUpdate={onUpdate}
+        onUpdateConfig={onUpdateConfig}
       />,
     );
 
@@ -663,23 +634,18 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
     fireEvent.click(
       screen.getByRole("switch", { name: /Enable Server \(io\) & Socket Hooks/i }),
     );
-    expect(onUpdate).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        clientDeliverySocketIo: expect.objectContaining({
-          server: { enabled: false, adapter: "redis" },
-        }),
-      }),
-    );
+    expect(onUpdateConfig).toHaveBeenLastCalledWith({
+      server: { enabled: false, adapter: "redis" },
+    });
   });
 
   it("does not expose consumer socket (Client) scope or Client Manager config in the emitter section", () => {
     const step: PipelineStepDraft = {
       id: "step-ws-emitter-only",
       name: "pushWsEmitterOnly",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
       },
@@ -701,8 +667,8 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
       screen.queryByRole("switch", { name: /Enable Client \(socket & socket\.io Manager\)/i }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("switch", { name: /Enable Server \(io\) & Socket Hooks/i }),
-    ).toBeInTheDocument();
+      screen.queryByRole("switch", { name: /Enable Server \(io\) & Socket Hooks/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("supports per-event and per-room exceptRooms in UI and Socket.IO preview", () => {
@@ -710,10 +676,9 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
     const step: PipelineStepDraft = {
       id: "step-ws-per-row-except",
       name: "pushWsPerRowExcept",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNames: ["order.created", "audit.logged"],
@@ -799,9 +764,8 @@ describe("PushToClientWebSocketSection per-event payload & target", () => {
     const step: PipelineStepDraft = {
       id: "step-ws-ns",
       name: "Emit",
-      type: "push_to_client",
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+      type: "websocket_emit",
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         namespace: "/default",

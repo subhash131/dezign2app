@@ -1028,3 +1028,148 @@ export function syncWebPageWebSocketListenerEdge({
     });
   }
 }
+
+export interface EnsureActionWebRtcConnectionParams {
+  webPageNodeId: string;
+  actionId: string;
+  webrtcNodeId: string;
+  emitterId?: string;
+  stepOrder: number;
+  previousEdgeId?: string;
+}
+
+/**
+ * Ensures an action-to-WebRtcNode edge connects `events-<actionId>` on the WebPage
+ * to `webrtc-client-emit-in-<emitterId>` (or `webrtc-node-in`) on the WebRtcNode.
+ */
+export function ensureActionWebRtcConnection({
+  webPageNodeId,
+  actionId,
+  webrtcNodeId,
+  emitterId,
+  stepOrder,
+  previousEdgeId,
+}: EnsureActionWebRtcConnectionParams): string | undefined {
+  if (!webPageNodeId || !actionId || !webrtcNodeId) return undefined;
+  const store = useBackendCanvasStore.getState();
+  const sourceHandle = `events-${actionId}`;
+  const targetHandle = emitterId
+    ? `webrtc-client-emit-in-${emitterId}`
+    : "webrtc-node-in";
+
+  if (previousEdgeId) {
+    const prev = store.edges.find((e) => e.id === previousEdgeId);
+    if (
+      prev &&
+      prev.source === webPageNodeId &&
+      prev.target === webrtcNodeId &&
+      prev.sourceHandle === sourceHandle &&
+      prev.targetHandle === targetHandle
+    ) {
+      return prev.id;
+    }
+    if (prev && prev.source === webPageNodeId && prev.sourceHandle === sourceHandle) {
+      store.deleteEdge(prev.id);
+    }
+  }
+
+  const existing = store.edges.find(
+    (e) =>
+      e.source === webPageNodeId &&
+      e.target === webrtcNodeId &&
+      e.sourceHandle === sourceHandle &&
+      e.targetHandle === targetHandle,
+  );
+  if (existing) return existing.id;
+
+  const newEdgeId = `edge-action-rtc-${actionId}-${webrtcNodeId}-${emitterId || "node"}-${Date.now()}`;
+  store.addEdge({
+    id: newEdgeId,
+    source: webPageNodeId,
+    target: webrtcNodeId,
+    sourceHandle,
+    targetHandle,
+    type: "connection",
+    data: {
+      sequenceOrder: stepOrder,
+      label: String(stepOrder),
+    },
+  });
+
+  return newEdgeId;
+}
+
+export function ensureWebPageWebRtcEnabled(webPageNodeId?: string): void {
+  if (!webPageNodeId) return;
+  const store = useBackendCanvasStore.getState();
+  const wpNode = store.nodes.find((n) => n.id === webPageNodeId);
+  if (!wpNode || wpNode.data?.webrtcEnabled) return;
+  store.updateNode(webPageNodeId, {
+    data: {
+      ...wpNode.data,
+      webrtcEnabled: true,
+    },
+  });
+}
+
+export interface SyncWebPageWebRtcListenerEdgeParams {
+  webPageNodeId: string;
+  listenerMappingId: string;
+  webrtcNodeId?: string;
+  webrtcListenerId?: string;
+  eventName?: string;
+}
+
+export function syncWebPageWebRtcListenerEdge({
+  webPageNodeId,
+  listenerMappingId,
+  webrtcNodeId,
+  webrtcListenerId,
+  eventName,
+}: SyncWebPageWebRtcListenerEdgeParams): void {
+  if (!webPageNodeId || !listenerMappingId) return;
+
+  const store = useBackendCanvasStore.getState();
+  const sourceHandle = `webrtc-client-listen-out-${listenerMappingId}`;
+  const targetHandle = webrtcListenerId
+    ? `webrtc-client-listen-in-${webrtcListenerId}`
+    : undefined;
+
+  const matchingEdges = store.edges.filter(
+    (e) => e.source === webPageNodeId && e.sourceHandle === sourceHandle,
+  );
+
+  if (!webrtcNodeId || !webrtcListenerId || !targetHandle) {
+    matchingEdges.forEach((e) => store.deleteEdge(e.id));
+    return;
+  }
+
+  const alreadySynced = matchingEdges.find(
+    (e) => e.target === webrtcNodeId && e.targetHandle === targetHandle,
+  );
+
+  matchingEdges.forEach((e) => {
+    if (e.id !== alreadySynced?.id) {
+      store.deleteEdge(e.id);
+    }
+  });
+
+  if (!alreadySynced) {
+    store.addEdge({
+      id: `edge-rtc-listener-${webPageNodeId}-${listenerMappingId}-${webrtcNodeId}-${webrtcListenerId}`,
+      source: webPageNodeId,
+      target: webrtcNodeId,
+      sourceHandle,
+      targetHandle,
+      type: "connection",
+      data: eventName ? { label: eventName } : undefined,
+    });
+  } else if (eventName && alreadySynced.data?.label !== eventName) {
+    store.updateEdge(alreadySynced.id, {
+      data: {
+        ...alreadySynced.data,
+        label: eventName,
+      },
+    });
+  }
+}

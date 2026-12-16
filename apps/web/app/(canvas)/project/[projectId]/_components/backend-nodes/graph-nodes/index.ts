@@ -23,6 +23,7 @@ export { RedisStreamsNode } from "./nodes/messaging/RedisStreamsNode";
 export { SQSNode } from "./nodes/messaging/SQSNode";
 export { RedisPubSubNode } from "./nodes/messaging/RedisPubSubNode";
 export { WebSocketNode } from "./nodes/messaging/WebSocketNode";
+export { WebRtcNode } from "./nodes/messaging/WebRtcNode";
 
 // Database & Storage nodes
 export { DatabaseTableRefNode } from "./nodes/database/DatabaseTableRefNode";

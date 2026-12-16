@@ -163,6 +163,16 @@ export function filterPipelineStepsOnNodeDeletion(
       return true;
     }
 
+    if (step.type === "webrtc_emit" && meta.allIdsSet.size > 0) {
+      if (
+        (step.webrtcNodeId && meta.allIdsSet.has(step.webrtcNodeId)) ||
+        (step.databaseId && meta.allIdsSet.has(step.databaseId))
+      ) {
+        return false;
+      }
+      return true;
+    }
+
     if (step.type === "service_call" && meta.allIdsSet.size > 0) {
       const s = step as any;
       if (step.databaseId && meta.allIdsSet.has(step.databaseId)) {

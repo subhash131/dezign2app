@@ -228,14 +228,14 @@ export function isNodePipelineUnconfigured(
     }
   }
 
-  // E) Page Ref Node (for push_to_client and websocket steps)
+  // E) Page Ref Node (for sse steps)
   if (targetNode.type === "page_ref") {
     const targetPageId = targetNode.data?.targetPageId;
 
     const relevantPushSteps = allSteps.filter(
       (s) =>
         s.enabled !== false &&
-        s.type === "push_to_client" &&
+        s.type === "sse" &&
         (s.clientDeliveryPageRefNodeId === nodeId ||
           s.clientDeliveryTargetPageId === nodeId ||
           (targetPageId && s.clientDeliveryTargetPageId === targetPageId)),
@@ -259,6 +259,22 @@ export function isNodePipelineUnconfigured(
 
     if (
       relevantWsSteps.some((step) => isStepInputUnconfigured(step, allNodes))
+    ) {
+      return true;
+    }
+  }
+
+  // I) WebRTC Node (for webrtc_emit steps referencing this WebRTC node)
+  if (targetNode.type === "webrtc") {
+    const relevantRtcSteps = allSteps.filter(
+      (s) =>
+        s.enabled !== false &&
+        s.type === "webrtc_emit" &&
+        s.webrtcNodeId === nodeId,
+    );
+
+    if (
+      relevantRtcSteps.some((step) => isStepInputUnconfigured(step, allNodes))
     ) {
       return true;
     }

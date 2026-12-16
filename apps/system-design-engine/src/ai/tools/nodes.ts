@@ -290,6 +290,29 @@ export const patchNodeDataTool = tool(
       }
     }
 
+    if (targetNode.type === "webrtc") {
+      const structuralRtcKeys = new Set([
+        "rtcEmitters",
+        "rtcListeners",
+        "rtcClientEmitters",
+        "rtcClientListeners",
+        "rtcServerConfig",
+        "rtcClientConfig",
+        "topology",
+        "signalingTransport",
+        "attachMode",
+        "hostServiceNodeId",
+      ]);
+      if (Object.keys(effectivePatch).some((k) => structuralRtcKeys.has(k))) {
+        return JSON.stringify({
+          ok: false,
+          error: "use_upsert_webrtc",
+          message:
+            "Do NOT use `patch_node_data` to modify `rtcEmitters`, `rtcListeners`, `rtcClientEmitters`, `rtcClientListeners`, `rtcServerConfig`, `rtcClientConfig`, `topology`, `signalingTransport`, or `attachMode` on a `webrtc` node. Call `upsert_webrtc` instead so IDs, `pipelineSteps[]`, and graph edges are properly normalized and wired.",
+        });
+      }
+    }
+
     if (targetNode.type === "webPage") {
       const normalized = normalizeWebPagePatch(
         (targetNode.data || {}) as Record<string, unknown>,
@@ -411,7 +434,7 @@ export const patchNodeDataTool = tool(
   {
     name: "patch_node_data",
     description:
-      "Granularly merge partial updates into an existing node's `data` object without removing unrelated fields. NEVER use for `websocket` emitters/listeners/configs (use `upsert_websocket`), `transformer` code/packages (use `update_transformer_function` / `configure_transformer_packages`), or adding/renaming/removing `webPage` actions (use `add_web_page_action` / `rename_web_page_action` / `remove_web_page_action`). For `webPage` scalar fields, prefer `upsert_web_page` or valid schema fields (`accessType`, `zoneId`, `requireAuth`, `label`, `route`, `pathParams`, `queryParams`).",
+      "Granularly merge partial updates into an existing node's `data` object without removing unrelated fields. NEVER use for `websocket` emitters/listeners/configs (use `upsert_websocket`), `webrtc` channels/listeners/configs (use `upsert_webrtc`), `transformer` code/packages (use `update_transformer_function` / `configure_transformer_packages`), or adding/renaming/removing `webPage` actions (use `add_web_page_action` / `rename_web_page_action` / `remove_web_page_action`). For `webPage` scalar fields, prefer `upsert_web_page` or valid schema fields (`accessType`, `zoneId`, `requireAuth`, `label`, `route`, `pathParams`, `queryParams`).",
     schema: z.object({
       nodeId: z.string(),
       dataPatch: z.record(z.any()),

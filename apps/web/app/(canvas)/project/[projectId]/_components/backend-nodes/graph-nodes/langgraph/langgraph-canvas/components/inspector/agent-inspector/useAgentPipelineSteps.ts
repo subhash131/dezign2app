@@ -154,7 +154,10 @@ export function useAgentPipelineSteps({
       else if (type === "switch") prefix = "switch";
       else if (type === "parallel") prefix = "parallel";
       else if (type === "loop") prefix = "loop";
-      else if (type === "push_to_client") prefix = "push";
+      else if (type === "sse") prefix = "sse";
+      else if (type === "websocket_emit") prefix = "ws";
+      else if (type === "webrtc_emit") prefix = "rtc";
+      else if (type === "webhook_push") prefix = "webhook";
 
       const newStepId = `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const typeCount = activePipelineSteps.filter((s) => s.type === type).length + 1;
@@ -204,8 +207,14 @@ export function useAgentPipelineSteps({
         defaultLabel = `ifElse${typeCount}`;
       } else if (type === "try_catch") {
         defaultLabel = `tryCatch${typeCount}`;
-      } else if (type === "push_to_client") {
-        defaultLabel = `pushToClient${typeCount}`;
+      } else if (type === "sse") {
+        defaultLabel = `sse${typeCount}`;
+      } else if (type === "websocket_emit") {
+        defaultLabel = `wsEmit${typeCount}`;
+      } else if (type === "webrtc_emit") {
+        defaultLabel = `rtcEmit${typeCount}`;
+      } else if (type === "webhook_push") {
+        defaultLabel = `webhookPush${typeCount}`;
       }
 
       let stepSpecificProps: Partial<LangGraphNodePipelineStep> = {};
@@ -277,9 +286,18 @@ export function useAgentPipelineSteps({
           trySteps: [],
           catchSteps: [],
         };
-      } else if (type === "push_to_client") {
+      } else if (type === "sse") {
         stepSpecificProps = {
-          pushProtocol: "sse",
+          clientDeliveryProtocol: "SSE",
+          inputBindings: [],
+        };
+      } else if (type === "webhook_push") {
+        stepSpecificProps = {
+          clientDeliveryProtocol: "API_PUSH",
+          inputBindings: [],
+        };
+      } else if (type === "websocket_emit" || type === "webrtc_emit") {
+        stepSpecificProps = {
           inputBindings: [],
         };
       }

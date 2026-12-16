@@ -246,7 +246,7 @@ export function ensurePageRefConnection({
 
 /**
  * Cleans up edge(s) connecting the service endpoint to a PageRefNode when
- * the push_to_client step is deleted or changes type.
+ * the `sse` or `webhook_push` step is deleted or changes type.
  * Also cascades deletion of the PageRefNode if it has no remaining incoming edges.
  */
 export function cleanupPageRefConnection({
@@ -260,13 +260,16 @@ export function cleanupPageRefConnection({
   if (!serviceNodeId) return;
   const store = useBackendCanvasStore.getState();
 
-  // Check if any other push_to_client in remainingSteps still uses this pageRefNodeId or endpoint
+  // Check if any other SSE/LangGraph step in remainingSteps still uses this pageRefNodeId or endpoint
   const allRemainingSteps = flattenAllPipelineSteps(remainingSteps);
   const isStillUsed = allRemainingSteps.some(
     (s) =>
-      (s.type === "push_to_client" || (s.type === "langgraph_invoke" && s.langGraphStreamingEnabled)) &&
+      (s.type === "sse" ||
+        (s.type === "langgraph_invoke" && s.langGraphStreamingEnabled)) &&
       ((pageRefNodeId && s.clientDeliveryPageRefNodeId === pageRefNodeId) ||
-        (!pageRefNodeId && (s.type === "push_to_client" || s.type === "langgraph_invoke"))),
+        (!pageRefNodeId &&
+          (s.type === "sse" ||
+            s.type === "langgraph_invoke"))),
   );
   if (isStillUsed) return;
 
@@ -412,7 +415,7 @@ export function ensureServerPushConnection({
 }
 
 /**
- * Cleans up push_to_client server edges when no remaining push_to_client steps target that server.
+ * Cleans up server webhook push edges when no remaining SSE/Webhook steps target that server.
  */
 export function cleanupServerPushConnection({
   targetServerId,
@@ -427,7 +430,8 @@ export function cleanupServerPushConnection({
   const allRemainingSteps = flattenAllPipelineSteps(remainingSteps);
   const isStillUsed = allRemainingSteps.some(
     (s) =>
-      s.type === "push_to_client" &&
+      (s.type === "sse" ||
+        s.type === "webhook_push") &&
       (s.clientDeliveryTargetServerId === targetServerId ||
         s.clientDeliveryTargetMappings?.some((m) => m.targetServerId === targetServerId)),
   );

@@ -9,7 +9,7 @@ import {
   getClientListenerModeMeta,
   getServerListenerModeMeta,
 } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/webSocketListenerModes";
-import { getActionMeta } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/push-to-client/websocket/socketIoPresets";
+import { getActionMeta } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/websocket/socketIoPresets";
 import { parseInlineEventInput } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/pushToClientUtils";
 import { isBindingSourceConfigured } from "./stepValidation";
 import {

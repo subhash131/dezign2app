@@ -435,17 +435,26 @@ export function extractStepFieldOptions(
     }
 
     // 6.5 WebSocket Emit Step
-  if (step.type === "websocket_emit") {
+  if (step.type === "websocket_emit" || step.type === "webrtc_emit") {
     const nodesPool: BackendNode[] =
       options?.allNodes && options.allNodes.length > 0
         ? options.allNodes
         : useBackendCanvasStore.getState().nodes || [];
-    const wsNode = step.websocketNodeId
-      ? nodesPool.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
-      : undefined;
-    const emitter = step.websocketEmitterId
-      ? wsNode?.data?.clientEmitters?.find((e) => e.id === step.websocketEmitterId)
-      : undefined;
+    const isRtc = step.type === "webrtc_emit";
+    const rtNode = isRtc
+      ? step.webrtcNodeId
+        ? nodesPool.find((n) => n.id === step.webrtcNodeId && n.type === "webrtc")
+        : undefined
+      : step.websocketNodeId
+        ? nodesPool.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
+        : undefined;
+    const emitter = isRtc
+      ? step.webrtcEmitterId
+        ? rtNode?.data?.rtcClientEmitters?.find((e) => e.id === step.webrtcEmitterId)
+        : undefined
+      : step.websocketEmitterId
+        ? rtNode?.data?.clientEmitters?.find((e) => e.id === step.websocketEmitterId)
+        : undefined;
     if (Array.isArray(emitter?.ackSchema?.fields) && emitter.ackSchema.fields.length > 0) {
       emitter.ackSchema.fields.forEach((f) => {
         if (f?.name?.trim()) addOption(f.name.trim(), f.type || "string");
@@ -496,17 +505,26 @@ export function extractStepFieldOptions(
       }
     }
     // 6.5 WebSocket Emit Step
-  if (step.type === "websocket_emit") {
+  if (step.type === "websocket_emit" || step.type === "webrtc_emit") {
     const nodesPool: BackendNode[] =
       options?.allNodes && options.allNodes.length > 0
         ? options.allNodes
         : useBackendCanvasStore.getState().nodes || [];
-    const wsNode = step.websocketNodeId
-      ? nodesPool.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
-      : undefined;
-    const emitter = step.websocketEmitterId
-      ? wsNode?.data?.clientEmitters?.find((e) => e.id === step.websocketEmitterId)
-      : undefined;
+    const isRtc = step.type === "webrtc_emit";
+    const rtNode = isRtc
+      ? step.webrtcNodeId
+        ? nodesPool.find((n) => n.id === step.webrtcNodeId && n.type === "webrtc")
+        : undefined
+      : step.websocketNodeId
+        ? nodesPool.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
+        : undefined;
+    const emitter = isRtc
+      ? step.webrtcEmitterId
+        ? rtNode?.data?.rtcClientEmitters?.find((e) => e.id === step.webrtcEmitterId)
+        : undefined
+      : step.websocketEmitterId
+        ? rtNode?.data?.clientEmitters?.find((e) => e.id === step.websocketEmitterId)
+        : undefined;
     if (Array.isArray(emitter?.ackSchema?.fields) && emitter.ackSchema.fields.length > 0) {
       emitter.ackSchema.fields.forEach((f) => {
         if (f?.name?.trim()) addOption(f.name.trim(), f.type || "string");
@@ -567,17 +585,26 @@ export function extractStepFieldOptions(
   }
 
   // 6.5 WebSocket Emit Step
-  if (step.type === "websocket_emit") {
+  if (step.type === "websocket_emit" || step.type === "webrtc_emit") {
     const nodesPool: BackendNode[] =
       options?.allNodes && options.allNodes.length > 0
         ? options.allNodes
         : useBackendCanvasStore.getState().nodes || [];
-    const wsNode = step.websocketNodeId
-      ? nodesPool.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
-      : undefined;
-    const emitter = step.websocketEmitterId
-      ? wsNode?.data?.clientEmitters?.find((e) => e.id === step.websocketEmitterId)
-      : undefined;
+    const isRtc = step.type === "webrtc_emit";
+    const rtNode = isRtc
+      ? step.webrtcNodeId
+        ? nodesPool.find((n) => n.id === step.webrtcNodeId && n.type === "webrtc")
+        : undefined
+      : step.websocketNodeId
+        ? nodesPool.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
+        : undefined;
+    const emitter = isRtc
+      ? step.webrtcEmitterId
+        ? rtNode?.data?.rtcClientEmitters?.find((e) => e.id === step.webrtcEmitterId)
+        : undefined
+      : step.websocketEmitterId
+        ? rtNode?.data?.clientEmitters?.find((e) => e.id === step.websocketEmitterId)
+        : undefined;
     if (Array.isArray(emitter?.ackSchema?.fields) && emitter.ackSchema.fields.length > 0) {
       emitter.ackSchema.fields.forEach((f) => {
         if (f?.name?.trim()) addOption(f.name.trim(), f.type || "string");
@@ -1183,6 +1210,12 @@ function formatDraftStep(
       const varName = draft.outputVariable || "wsEmitResult";
       const fnName = draft.functionRef?.name || "emitMessage";
       lines.push(`// Step ${stepNum}: [WEBSOCKET EMIT] const ${varName} = await ${fnName}(...)`);
+      break;
+    }
+    case "webrtc_emit": {
+      const varName = draft.outputVariable || "rtcEmitResult";
+      const fnName = draft.functionRef?.name || "emitRtcMessage";
+      lines.push(`// Step ${stepNum}: [WEBRTC EMIT] const ${varName} = await ${fnName}(...)`);
       break;
     }
     case "variable": {

@@ -14,6 +14,7 @@ export type FrontendActionStepType =
   | "browser_storage"
   | "auth"
   | "websocket_emit"
+  | "webrtc_emit"
   | "variable"
   | "loop"
   | "try_catch"
@@ -217,6 +218,12 @@ export type FrontendActionStepDraft = {
   websocketEmitterId?: string;
   websocketEmitterName?: string;
   websocketBindings?: FrontendTransformBinding[];
+
+  // --- For type === "webrtc_emit" ---
+  webrtcNodeId?: string;
+  webrtcEmitterId?: string;
+  webrtcEmitterName?: string;
+  webrtcBindings?: FrontendTransformBinding[];
 
   // --- For type === "variable" ---
   variableOperation?: "declare" | "mutate";

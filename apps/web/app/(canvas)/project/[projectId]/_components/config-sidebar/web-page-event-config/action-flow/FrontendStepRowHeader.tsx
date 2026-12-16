@@ -230,6 +230,12 @@ export function formatStepCodePreview(
       return `const ${varName} = await ${fnName}(...)`;
     }
 
+    case "webrtc_emit": {
+      const varName = step.outputVariable || "rtcEmitResult";
+      const fnName = step.functionRef?.name || "emitRtcMessage";
+      return `const ${varName} = await ${fnName}(...)`;
+    }
+
     case "variable": {
       const op = step.variableOperation || "declare";
       const varName = step.outputVariable || "myVar";

@@ -17,3 +17,4 @@ export * from "./handlers/webPageActionConnect";
 export * from "./handlers/healOrphanedWebPageEdges";
 export * from "./handlers/wsSubHandleConnect";
 export * from "./handlers/webSocketNodeConnect";
+export * from "./handlers/webRtcNodeConnect";

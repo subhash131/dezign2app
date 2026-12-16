@@ -84,6 +84,90 @@ export const WEBRTC_MEDIA_CAPABILITIES = [
   { id: "enableRemoteVideo", label: "Remote Video (Receive Video)", desc: "Display inbound peer video stream", default: false },
 ] as const;
 
+export const WEBRTC_TOPOLOGIES = ["mesh", "sfu"] as const;
+export const WEBRTC_ATTACH_MODES = ["attach", "standalone"] as const;
+export const WEBRTC_SIGNALING_TRANSPORTS = ["websocket", "http-sse"] as const;
+export const WEBRTC_DEFAULT_PATHS = {
+  websocket: "/webrtc-signal",
+  "http-sse": "/webrtc-events",
+} as const;
+
+export const WEBRTC_CHANNEL_KINDS = [
+  "data_channel",
+  "media_track",
+  "signaling",
+] as const;
+
+export const WEBRTC_LISTENER_MODES = [
+  "datachannel",
+  "message",
+  "open",
+  "close",
+  "error",
+  "track",
+  "icecandidate",
+  "connectionstatechange",
+  "iceconnectionstatechange",
+  "signalingstatechange",
+  "negotiationneeded",
+  "peer_joined",
+  "peer_left",
+  "offer",
+  "answer",
+  "room_join",
+  "room_leave",
+] as const;
+
+export const WEBRTC_HANDLE_PREFIXES = {
+  NODE_IN: "webrtc-node-in",
+  EMIT_IN: "webrtc-emit-in-",
+  EMIT_OUT: "webrtc-emit-out-",
+  LISTEN_IN: "webrtc-listen-in-",
+  LISTEN_OUT: "webrtc-listen-out-",
+  CLIENT_EMIT_IN: "webrtc-client-emit-in-",
+  CLIENT_EMIT_OUT: "webrtc-client-emit-out-",
+  CLIENT_LISTEN_IN: "webrtc-client-listen-in-",
+  CLIENT_LISTEN_OUT: "webrtc-client-listen-out-",
+  SERVICE_WEBRTC_LISTENER_IN: "webrtc-listen-in-rtcl-",
+  PAGE_WEBRTC_LISTENER_IN: "webrtc-client-listen-in-",
+  PAGE_WEBRTC_LISTENER_OUT: "webrtc-client-listen-out-",
+} as const;
+
+export const WEBRTC_SECTION_METADATA = {
+  emitter: {
+    sectionId: "emitter",
+    dataKey: "rtcEmitters",
+    idPrefix: "rtce-",
+    inHandlePrefix: WEBRTC_HANDLE_PREFIXES.EMIT_IN,
+    outHandlePrefix: WEBRTC_HANDLE_PREFIXES.EMIT_OUT,
+    rowKindLabel: "emitter",
+  },
+  listener: {
+    sectionId: "listener",
+    dataKey: "rtcListeners",
+    idPrefix: "rtcl-",
+    inHandlePrefix: WEBRTC_HANDLE_PREFIXES.LISTEN_IN,
+    outHandlePrefix: WEBRTC_HANDLE_PREFIXES.LISTEN_OUT,
+    rowKindLabel: "consumer",
+  },
+  clientEmitter: {
+    sectionId: "clientEmitter",
+    dataKey: "rtcClientEmitters",
+    idPrefix: "rtcce-",
+    inHandlePrefix: WEBRTC_HANDLE_PREFIXES.CLIENT_EMIT_IN,
+    outHandlePrefix: WEBRTC_HANDLE_PREFIXES.CLIENT_EMIT_OUT,
+    rowKindLabel: "emitter",
+  },
+  clientListener: {
+    sectionId: "clientListener",
+    dataKey: "rtcClientListeners",
+    idPrefix: "rtccl-",
+    inHandlePrefix: WEBRTC_HANDLE_PREFIXES.CLIENT_LISTEN_IN,
+    outHandlePrefix: WEBRTC_HANDLE_PREFIXES.CLIENT_LISTEN_OUT,
+    rowKindLabel: "consumer",
+  },
+} as const;
+
 export const PUSH_TO_CLIENT_PROTOCOL_OPTIONS = [
   { value: "SSE", label: "Server-Sent Events (SSE)" },
   { value: "WEBRTC", label: "WebRTC Data Channel" },

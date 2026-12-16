@@ -25,7 +25,7 @@ import {
 import {
   ProtocolBindingRow,
   accessorOrInlineToStepSource,
-} from "./pipeline-step-editor/push-to-client/ProtocolBindingField";
+} from "./pipeline-step-editor/realtime/ProtocolBindingField";
 import { stepSourceToAccessor } from "./pipeline-step-editor/langgraph-invoke/utils";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
 import {

@@ -25,6 +25,11 @@ import {
   upsertServiceWebSocketListenerBaseSchema,
   upsertServiceWebSocketListenerSchema,
 } from "../websocket";
+import {
+  WEBRTC_ATTACH_MODES,
+  WEBRTC_SIGNALING_TRANSPORTS,
+  WEBRTC_TOPOLOGIES,
+} from "@workspace/canvas";
 import { sliceBackendContext, sliceGraphTopologyContext } from "./canvasSlice";
 import {
   extractAnchorDetails,
@@ -1090,6 +1095,136 @@ export const upsertServiceWebSocketListenerGenerator = defineActionGenerator({
   },
 });
 
+const upsertWebRtcOutputSchema = z
+  .object({
+    nodeId: z.string().optional(),
+    label: z.string(),
+    description: z.string().optional(),
+    hostServiceNodeId: z.string().optional(),
+    topology: z.enum(WEBRTC_TOPOLOGIES).optional(),
+    signalingTransport: z.enum(WEBRTC_SIGNALING_TRANSPORTS).optional(),
+    attachMode: z.enum(WEBRTC_ATTACH_MODES).optional(),
+    standalonePort: z.union([z.number(), z.string()]).optional(),
+    path: z.string().optional(),
+    rtcServerConfig: z.record(z.unknown()).optional(),
+    rtcClientConfig: z.record(z.unknown()).optional(),
+    rtcEmitters: z.array(z.record(z.unknown())).optional(),
+    rtcListeners: z.array(z.record(z.unknown())).optional(),
+    rtcClientEmitters: z.array(z.record(z.unknown())).optional(),
+    rtcClientListeners: z.array(z.record(z.unknown())).optional(),
+  })
+  .passthrough();
+
+export const upsertWebRtcGenerator = defineActionGenerator({
+  toolName: "upsert_webrtc",
+  intentSchema: z
+    .object({
+      nodeId: z.string().optional(),
+      label: z.string().optional(),
+      hostServiceNodeId: z.string().optional(),
+      topology: z.enum(WEBRTC_TOPOLOGIES).optional(),
+      signalingTransport: z.enum(WEBRTC_SIGNALING_TRANSPORTS).optional(),
+      attachMode: z.enum(WEBRTC_ATTACH_MODES).optional(),
+      intent: z.string().optional(),
+    })
+    .passthrough(),
+  outputSchema: upsertWebRtcOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "label") &&
+    (hasNonEmptyArrayProp(raw, "rtcEmitters") ||
+      hasNonEmptyArrayProp(raw, "rtcListeners") ||
+      hasNonEmptyArrayProp(raw, "rtcClientEmitters") ||
+      hasNonEmptyArrayProp(raw, "rtcClientListeners") ||
+      hasObjectProp(raw, "rtcServerConfig") ||
+      hasObjectProp(raw, "rtcClientConfig")),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const existing = findNodeByIdOrName(nodes, "webrtc", intentArgs.nodeId, intentArgs.label);
+    const hostService =
+      findNodeByIdOrName(nodes, "service", intentArgs.hostServiceNodeId) ??
+      nodes.find((n) => n.type === "service");
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_webrtc",
+      semanticSchema: upsertWebRtcOutputSchema.omit({ nodeId: true }),
+      systemPrompt:
+        "Configure or update a WebRtcNode (`label`, `topology`: 'mesh'|'sfu', `signalingTransport`: 'websocket'|'http-sse', `attachMode`: 'attach'|'standalone', `hostServiceNodeId`, `rtcServerConfig`, `rtcClientConfig`, plus `rtcEmitters[]`, `rtcListeners[]` with `pipelineSteps[]`, `rtcClientEmitters[]`, and `rtcClientListeners[]`). Preserve existing IDs when renaming items.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints, hostService?.id)}`,
+      config,
+    });
+
+    return {
+      ...(existing ? { nodeId: existing.id } : {}),
+      ...(hostService ? { hostServiceNodeId: hostService.id } : {}),
+      ...semantic,
+      label:
+        semantic?.label ??
+        intentArgs.label ??
+        (typeof existing?.data?.label === "string" ? existing.data.label : "Realtime WebRTC"),
+    };
+  },
+});
+
+const upsertServiceWebRtcListenerBaseOutputSchema = z
+  .object({
+    serviceNodeId: z.string(),
+    listenerId: z.string().optional(),
+    name: z.string(),
+    signalingTransport: z.enum(WEBRTC_SIGNALING_TRANSPORTS).optional(),
+    webrtcNodeId: z.string().optional(),
+    webrtcListenerId: z.string().optional(),
+    rooms: z.array(z.string()).optional(),
+    dataChannelLabel: z.string().optional(),
+    payloadFields: z.array(z.record(z.unknown())).optional(),
+    pipelineSteps: z.array(z.record(z.unknown())).optional(),
+  })
+  .passthrough();
+
+export const upsertServiceWebRtcListenerGenerator = defineActionGenerator({
+  toolName: "upsert_service_webrtc_listener",
+  intentSchema: z
+    .object({
+      serviceNodeId: z.string().optional(),
+      listenerId: z.string().optional(),
+      name: z.string().optional(),
+      webrtcNodeId: z.string().optional(),
+      webrtcListenerId: z.string().optional(),
+      intent: z.string().optional(),
+    })
+    .passthrough(),
+  outputSchema: upsertServiceWebRtcListenerBaseOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "serviceNodeId") &&
+    hasNonEmptyStringProp(raw, "name"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const matchedService =
+      findNodeByIdOrName(nodes, "service", intentArgs.serviceNodeId) ??
+      nodes.find((n) => n.type === "service");
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_service_webrtc_listener",
+      semanticSchema: upsertServiceWebRtcListenerBaseOutputSchema.omit({
+        serviceNodeId: true,
+        listenerId: true,
+      }),
+      systemPrompt:
+        "Configure a ServiceNode WebRTC signaling listener (`name`, `signalingTransport`, `webrtcNodeId`, `webrtcListenerId`, `rooms`, `dataChannelLabel`, `payloadFields[]`, and ordered declarative `pipelineSteps[]`).",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceBackendContext(nodes, endpoints, matchedService?.id)}`,
+      config,
+    });
+
+    return {
+      serviceNodeId: matchedService?.id ?? intentArgs.serviceNodeId ?? "",
+      ...(intentArgs.listenerId ? { listenerId: intentArgs.listenerId } : {}),
+      ...semantic,
+      name: semantic?.name ?? intentArgs.name ?? "offer",
+    };
+  },
+});
+
 export const BACKEND_LANGGRAPH_EDIT_GENERATORS: ActionBodyGenerator[] = [
   upsertServiceGenerator,
   upsertServiceEndpointGenerator,
@@ -1102,6 +1237,8 @@ export const BACKEND_LANGGRAPH_EDIT_GENERATORS: ActionBodyGenerator[] = [
   runTransformerTestsGenerator,
   upsertWebSocketGenerator,
   upsertServiceWebSocketListenerGenerator,
+  upsertWebRtcGenerator,
+  upsertServiceWebRtcListenerGenerator,
   upsertLangGraphAgentGenerator,
   upsertLangGraphStudioGraphGenerator,
   connectGraphNodesGenerator,

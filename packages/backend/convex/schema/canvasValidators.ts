@@ -44,6 +44,7 @@ import {
   safeServerlessDataSchema,
   safeServiceDataSchema,
   safeWebSocketNodeDataSchema,
+  safeWebRtcNodeDataSchema,
 } from "./validators/pipelineAndServices";
 import {
   browserStorageConvexDataValidator,
@@ -101,6 +102,7 @@ export const backendNodeDataValidator = v.union(
   zodToConvex(paymentsDataSchema),
   zodToConvex(emailDataSchema),
   zodToConvex(safeWebSocketNodeDataSchema),
+  zodToConvex(safeWebRtcNodeDataSchema),
   langgraphConvexDataValidator,
   zodToConvex(langgraphStepDataSchema),
   zodToConvex(transformerNodeDataSchema),

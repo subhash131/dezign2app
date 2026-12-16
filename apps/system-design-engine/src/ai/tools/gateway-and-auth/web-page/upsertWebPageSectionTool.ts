@@ -44,6 +44,7 @@ import {
   buildWiredEdgeKeySet,
   resolveTargetWebPage,
   wireActionApiCallEndpoints,
+  wireActionWebRtcEmits,
   wireActionWebSocketEmits,
 } from "./sectionHelpers";
 import {
@@ -754,6 +755,15 @@ async function wireSectionEdges(params: {
     actions: builtActions,
   });
 
+  await wireActionWebRtcEmits({
+    convex,
+    projectId,
+    pageId,
+    nodes,
+    wiredKeys,
+    actions: builtActions,
+  });
+
   for (const st of builtStates) {
     if (!st.storeId || !st.fieldId) continue;
     const sourceHandle = getStateStoreFieldOutHandle(st.fieldId);
@@ -972,11 +982,15 @@ export const upsertWebPageSectionTool = tool(
     const hasWebSocketEmitStep = builtActions.some((a) =>
       a.actionSteps.some((s) => s.type === "websocket_emit"),
     );
+    const hasWebRtcEmitStep = builtActions.some((a) =>
+      a.actionSteps.some((s) => s.type === "webrtc_emit"),
+    );
 
     try {
       await convexPatchNodeData(convex, projectId, page.id, {
         sections: nextSections,
         ...(hasWebSocketEmitStep ? { websocketEnabled: true } : {}),
+        ...(hasWebRtcEmitStep ? { webrtcEnabled: true } : {}),
       });
     } catch (err) {
       logger.error(

@@ -3,9 +3,9 @@
 import React, { useState } from "react";
 import { ChevronDown, ChevronRight, Plus, RotateCcw, ShieldBan } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
-import { AvailableSource, StepBinding } from "../../types";
-import { stepSourceToAccessor } from "../../langgraph-invoke/utils";
-import { ProtocolBindingRow, accessorOrInlineToStepSource } from "../ProtocolBindingField";
+import { AvailableSource, StepBinding } from "../types";
+import { stepSourceToAccessor } from "../langgraph-invoke/utils";
+import { ProtocolBindingRow, accessorOrInlineToStepSource } from "../realtime/ProtocolBindingField";
 
 export interface SocketIoExceptRoomsEditorProps {
   /** Explicitly configured excluded rooms on this row (undefined = inheriting from parent) */
