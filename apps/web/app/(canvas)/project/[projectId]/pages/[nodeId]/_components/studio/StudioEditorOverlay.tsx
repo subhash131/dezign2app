@@ -32,7 +32,7 @@ export function StudioEditorOverlay({
 }: StudioEditorOverlayProps) {
   if (!visible) return null;
 
-  const containerStyle: React.CSSProperties = viewportBounds
+  const containerStyle: React.CSSProperties | undefined = viewportBounds
     ? {
         width: `${viewportBounds.width}px`,
         height: `${viewportBounds.height}px`,

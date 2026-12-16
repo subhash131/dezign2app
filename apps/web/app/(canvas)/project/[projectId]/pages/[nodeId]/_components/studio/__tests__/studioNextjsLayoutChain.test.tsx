@@ -200,4 +200,55 @@ describe("Next.js App Router segment chain & StudioDesignStage", () => {
     expect(Number(selectedEl.style.zIndex || 0)).toBeGreaterThanOrEqual(9999);
     expect(slotEl.className).not.toContain("opacity-90");
   });
+
+  it("does not switch to an ancestor layout when double-clicking components inside the active page", () => {
+    const onSelectTargetNode = vi.fn();
+    const pageWithCardBase = buildDefaultPageStudioRoot("Admin", false);
+    const cardNode = buildDefaultStudioNode({
+      id: "admin-card",
+      name: "AdminCard",
+      componentType: "card",
+    });
+    const pageWithCardRoot = insertStudioNode(pageWithCardBase, pageWithCardBase.id, cardNode, 0);
+    const pageWithCard: BackendNode = {
+      ...adminPage,
+      data: {
+        ...adminPage.data,
+        studioRoot: pageWithCardRoot,
+      },
+    };
+    const nodes = [webAppNode, rootLayout, privateLayout, pageWithCard];
+    const chain = resolveNextjsSegmentChain(pageWithCard, webAppNode, nodes, allEdges);
+
+    const { container } = render(
+      <StudioDesignStage
+        activeTargetNode={pageWithCard}
+        segmentChain={chain}
+        studioRoot={pageWithCardRoot}
+        childPagesForLayout={[]}
+        selectedNodeId="admin-card"
+        activeOverlayNodeId={null}
+        viewport="desktop"
+        darkPreview={false}
+        motionReplayKey={0}
+        customComponents={[]}
+        onSelectTargetNode={onSelectTargetNode}
+        onSelectNode={vi.fn()}
+        onUpdateNode={vi.fn()}
+        onInsertIntoFrame={vi.fn()}
+        onMoveNode={vi.fn()}
+        onOpenOverlay={vi.fn()}
+        onCloseOverlay={vi.fn()}
+      />,
+    );
+
+    const cardEl = container.querySelector('[data-brick-id="admin-card"]') as HTMLElement;
+    expect(cardEl).not.toBeNull();
+    fireEvent.doubleClick(cardEl);
+    expect(onSelectTargetNode).not.toHaveBeenCalled();
+
+    // Double-clicking the ancestor layout's own element still switches to that layout
+    fireEvent.doubleClick(screen.getByText("Private Shell Header"));
+    expect(onSelectTargetNode).toHaveBeenCalledWith("layout-private");
+  });
 });

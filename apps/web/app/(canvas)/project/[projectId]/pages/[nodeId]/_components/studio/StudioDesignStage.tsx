@@ -371,6 +371,9 @@ export function StudioDesignStage({
                   e.stopPropagation();
                   setHoveredAncestorLayoutId(null);
                 }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                }}
               >
                 {renderChainAt(idx + 1)}
               </div>

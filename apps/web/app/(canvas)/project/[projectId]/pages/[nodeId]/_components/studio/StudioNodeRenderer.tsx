@@ -645,20 +645,18 @@ export function StudioNodeRenderer({
         onSelectNode(node.id);
       }}
       onDoubleClick={(e) => {
+        e.stopPropagation();
         if (readOnly) {
-          e.stopPropagation();
           onDoubleClickReadOnlyNode?.();
           return;
         }
         if (isInlineEditable) {
-          e.stopPropagation();
           setDraftText(node.label || node.name || "");
           setEditingText(true);
         } else if (
           node.nodeType === "component" &&
           node.interactionKind === "overlay"
         ) {
-          e.stopPropagation();
           onOpenOverlay?.(node.id);
         }
       }}
