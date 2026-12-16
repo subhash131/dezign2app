@@ -50,7 +50,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { Layers, MessageSquare, Sparkles } from "lucide-react";
+import { Layers, MessageSquare, PanelLeft, PanelTop, Sparkles } from "lucide-react";
+import {
+  resolveSidebarDisplayGroups,
+  resolveTopbarDisplayItems,
+} from "./studioLayoutUtils";
 
 const RADIUS_PX: Record<string, string> = {
   none: "0px",
@@ -492,6 +496,109 @@ export function StudioBrickRenderer({
             </Button>
           </div>
         );
+      case "topbar": {
+        const pm = binding.propMappings || {};
+        const title = pm.topbarTitle || labelText || "App Header";
+        const navItems = resolveTopbarDisplayItems(binding);
+        const showAuth = pm.showAuthButtons ?? true;
+        const signInText = pm.signInText || "Sign In";
+        const registerText = pm.registerText || "Register";
+        return (
+          <div className="w-full h-full rounded-md border bg-card px-3 py-2 flex items-center justify-between gap-3 overflow-hidden">
+            <div className="flex items-center gap-2 text-xs font-semibold shrink-0">
+              <PanelTop className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+              <span className="truncate">{title}</span>
+              {pm.topbarNavMode === "dynamic" && (
+                <Badge variant="outline" className="text-[9px] px-1 py-0">
+                  Dynamic
+                </Badge>
+              )}
+            </div>
+            <div className="flex items-center gap-3 overflow-x-auto min-w-0">
+              {navItems.map((item, idx) => (
+                <span
+                  key={item.id || idx}
+                  className="text-[11px] text-muted-foreground font-medium whitespace-nowrap"
+                >
+                  {item.name}
+                </span>
+              ))}
+            </div>
+            {showAuth && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="px-2 py-0.5 rounded border text-[10px] text-muted-foreground">
+                  {signInText}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-primary text-primary-foreground text-[10px] font-medium">
+                  {registerText}
+                </span>
+              </div>
+            )}
+          </div>
+        );
+      }
+      case "sidebar": {
+        const pm = binding.propMappings || {};
+        const title = pm.sidebarTitle || labelText || "Navigation";
+        const groups = resolveSidebarDisplayGroups(binding);
+        return (
+          <div className="w-full h-full rounded-md border bg-card p-2.5 flex flex-col gap-2 overflow-auto">
+            <div className="flex items-center justify-between gap-1.5 pb-1.5 border-b border-border/50 shrink-0">
+              <div className="flex items-center gap-1.5 text-xs font-semibold min-w-0">
+                <PanelLeft className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                <span className="truncate">{title}</span>
+              </div>
+              <Badge variant="outline" className="text-[9px] px-1 py-0 shrink-0">
+                {pm.sidebarSide || "left"}
+              </Badge>
+            </div>
+            <div className="space-y-2.5 flex-1 min-h-0">
+              {groups.map((grp) => (
+                <div key={grp.id} className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-muted-foreground px-1">
+                    <span className="truncate">{grp.label}</span>
+                    {grp.mode === "dynamic" && (
+                      <span className="text-[9px] font-mono text-sky-400">
+                        {grp.bindingName ? `{${grp.bindingName}}` : "dynamic"}
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-1">
+                    {grp.items.length > 0 ? (
+                      grp.items.map((item, idx) => {
+                        const isAction =
+                          item.itemType === "action" ||
+                          Boolean(item.actionId || item.actionName);
+                        return (
+                          <div
+                            key={item.id || idx}
+                            className="px-2 py-1 rounded text-[11px] text-foreground/85 bg-muted/40 flex items-center justify-between gap-1.5 truncate"
+                          >
+                            <span className="truncate">{item.name}</span>
+                            {isAction && (
+                              <span className="text-[9px] font-mono text-amber-400 shrink-0">
+                                action
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })
+                    ) : grp.mode === "dynamic" ? (
+                      <div className="px-2 py-1 rounded border border-dashed text-[10px] text-muted-foreground">
+                        Dynamic items ({grp.bindingName || "store"})
+                      </div>
+                    ) : (
+                      <div className="px-2 py-1 rounded text-[10px] text-muted-foreground">
+                        No items
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      }
       case "chat":
         return (
           <div className="w-full h-full rounded-lg border bg-card p-3 flex flex-col justify-between overflow-hidden">

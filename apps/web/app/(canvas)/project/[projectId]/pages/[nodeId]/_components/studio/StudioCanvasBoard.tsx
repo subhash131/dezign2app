@@ -25,6 +25,12 @@ import {
   computeResizePreview,
 } from "./studioResize";
 import {
+  extractLayoutShell,
+  isLayoutPageNode,
+  resolveSidebarDisplayGroups,
+  resolveTopbarDisplayItems,
+} from "./studioLayoutUtils";
+import {
   DevicePreviewFrame,
   DeviceScrollMode,
   DeviceZoomMode,
@@ -183,7 +189,7 @@ export function StudioCanvasBoard({
   onCloseOverlay,
   onJumpToLayout,
 }: StudioCanvasBoardProps) {
-  const isLayoutPage = Boolean(pageNode.data?.isLayout);
+  const isLayoutPage = isLayoutPageNode(pageNode);
   const [dragGhost, setDragGhost] = useState<{
     sectionId: string;
     grid: GridPlacement;
@@ -239,14 +245,15 @@ export function StudioCanvasBoard({
         : 1280;
   const isCompactMobile = devicePreview ? activeViewportWidth < 640 : viewport === "mobile";
 
-  // Resolve layout shell topbar / sidebar from connected layoutNode
-  const layoutSections: PageSection[] = layoutNode?.data?.sections || [];
-  const layoutTopbar = layoutSections
-    .flatMap((s) => s.componentBindings || [])
-    .find((cb) => cb.componentType === "topbar");
-  const layoutSidebar = layoutSections
-    .flatMap((s) => s.componentBindings || [])
-    .find((cb) => cb.componentType === "sidebar");
+  // Resolve layout shell topbar, sidebar, and extra layout bricks from connected layoutNode
+  const {
+    topbar: layoutTopbar,
+    sidebar: layoutSidebar,
+    extraSections: extraLayoutSections,
+  } = extractLayoutShell(layoutNode);
+  const layoutTopbarItems = layoutTopbar ? resolveTopbarDisplayItems(layoutTopbar) : [];
+  const layoutSidebarGroups = layoutSidebar ? resolveSidebarDisplayGroups(layoutSidebar) : [];
+  const layoutSidebarSide = layoutSidebar?.propMappings?.sidebarSide === "right" ? "right" : "left";
 
   const computeGridCoordsFromPointer = (
     sectionId: string,
@@ -420,48 +427,124 @@ export function StudioCanvasBoard({
     <>
       {/* Connected Zone Layout Shell Topbar (Locked Chrome) */}
       {!isLayoutPage && layoutNode && layoutTopbar && (
-        <div className="px-4 py-2.5 border-b border-border/60 bg-muted/30 flex items-center justify-between opacity-85 select-none shrink-0">
-          <div className="flex items-center gap-2 text-xs font-semibold">
+        <div
+          data-testid="layout-shell-topbar"
+          className="px-4 py-2.5 border-b border-border/60 bg-muted/30 flex items-center justify-between gap-3 opacity-90 select-none shrink-0"
+        >
+          <div className="flex items-center gap-2 text-xs font-semibold shrink-0">
             <PanelTop className="w-4 h-4 text-indigo-400" />
             <span>{layoutTopbar.propMappings?.topbarTitle || "App Header"}</span>
+            {layoutTopbar.propMappings?.topbarNavMode === "dynamic" && (
+              <Badge variant="outline" className="text-[9px] px-1.5 py-0 text-sky-400 border-sky-500/30">
+                Dynamic
+              </Badge>
+            )}
             {!devicePreview && (
               <Badge variant="outline" className="text-[9px] px-1.5 py-0">
                 Layout Shell
               </Badge>
             )}
           </div>
-          {!devicePreview && onJumpToLayout && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-6 text-[10px]"
-              onClick={onJumpToLayout}
-            >
-              Edit Layout
-            </Button>
+
+          {/* Configured Topbar Navigation Links */}
+          {!isCompactMobile && layoutTopbarItems.length > 0 && (
+            <nav className="flex items-center gap-3 overflow-x-auto min-w-0">
+              {layoutTopbarItems.map((item, idx) => (
+                <span
+                  key={item.id || idx}
+                  className="text-[11px] font-medium text-muted-foreground whitespace-nowrap"
+                >
+                  {item.name}
+                </span>
+              ))}
+            </nav>
           )}
+
+          <div className="flex items-center gap-2 shrink-0">
+            {(layoutTopbar.propMappings?.showAuthButtons ?? true) && !isCompactMobile && (
+              <div className="flex items-center gap-1.5">
+                <span className="px-2 py-0.5 rounded border border-border/60 text-[10px] text-muted-foreground">
+                  {layoutTopbar.propMappings?.signInText || "Sign In"}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-primary/90 text-primary-foreground text-[10px] font-medium">
+                  {layoutTopbar.propMappings?.registerText || "Register"}
+                </span>
+              </div>
+            )}
+            {!devicePreview && onJumpToLayout && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 text-[10px]"
+                onClick={onJumpToLayout}
+              >
+                Edit Layout
+              </Button>
+            )}
+          </div>
         </div>
       )}
 
-      <div className="flex flex-1 min-h-0">
+      <div
+        className={cn(
+          "flex flex-1 min-h-0",
+          layoutSidebarSide === "right" && "flex-row-reverse",
+        )}
+      >
         {/* Connected Zone Layout Shell Sidebar (Locked Chrome) */}
         {!isLayoutPage && layoutNode && layoutSidebar && !isCompactMobile && (
-          <div className="w-48 shrink-0 border-r border-border/60 bg-muted/20 p-3 flex flex-col justify-between opacity-85 select-none">
-            <div className="space-y-2">
+          <div
+            data-testid="layout-shell-sidebar"
+            className={cn(
+              "w-52 shrink-0 border-border/60 bg-muted/20 p-3 flex flex-col justify-between gap-3 opacity-90 select-none",
+              layoutSidebarSide === "right" ? "border-l" : "border-r",
+            )}
+          >
+            <div className="space-y-3 min-h-0 overflow-auto">
               <div className="flex items-center gap-1.5 text-xs font-semibold">
-                <PanelLeft className="w-3.5 h-3.5 text-indigo-400" />
+                <PanelLeft className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                 <span className="truncate">
                   {layoutSidebar.propMappings?.sidebarTitle || "Navigation"}
                 </span>
               </div>
-              <div className="space-y-1 pt-2">
-                {(layoutSidebar.propMappings?.sidebarStaticItems || []).slice(0, 5).map((item) => (
-                  <div
-                    key={item.id}
-                    className="px-2 py-1 rounded text-[11px] text-muted-foreground bg-background/40 truncate"
-                  >
-                    {item.name}
+              <div className="space-y-2.5">
+                {layoutSidebarGroups.map((grp) => (
+                  <div key={grp.id} className="space-y-1">
+                    <div className="flex items-center justify-between px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      <span className="truncate">{grp.label}</span>
+                      {grp.mode === "dynamic" && (
+                        <span className="text-[9px] font-mono text-sky-400">
+                          {grp.bindingName ? `{${grp.bindingName}}` : "dynamic"}
+                        </span>
+                      )}
+                    </div>
+                    <div className="space-y-1">
+                      {grp.items.length > 0 ? (
+                        grp.items.map((item, idx) => {
+                          const isAction =
+                            item.itemType === "action" ||
+                            Boolean(item.actionId || item.actionName);
+                          return (
+                            <div
+                              key={item.id || idx}
+                              className="px-2 py-1 rounded text-[11px] text-muted-foreground bg-background/40 flex items-center justify-between gap-1.5"
+                            >
+                              <span className="truncate">{item.name}</span>
+                              {isAction && (
+                                <span className="text-[9px] font-mono text-amber-400 shrink-0">
+                                  action
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })
+                      ) : grp.mode === "dynamic" ? (
+                        <div className="px-2 py-1 rounded border border-dashed border-border/60 text-[10px] text-muted-foreground">
+                          Dynamic ({grp.bindingName || "store"})
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -471,7 +554,7 @@ export function StudioCanvasBoard({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-6 text-[10px] w-full"
+                className="h-6 text-[10px] w-full shrink-0"
                 onClick={onJumpToLayout}
               >
                 Edit Layout
@@ -487,6 +570,79 @@ export function StudioCanvasBoard({
             !devicePreview && "divide-y divide-border/50",
           )}
         >
+          {/* Additional Components Configured on Layout (Locked Chrome) */}
+          {!isLayoutPage &&
+            layoutNode &&
+            extraLayoutSections.map((lSec) => {
+              const lCfg = resolveSectionGridConfig(lSec.gridConfig);
+              const lBindings = lSec.componentBindings || [];
+              const lRows = Math.max(1, computeBoardRowCount(lBindings, 1));
+              return (
+                <div
+                  key={`layout-sec-${lSec.id}`}
+                  data-testid={`layout-extra-section-${lSec.id}`}
+                  className="relative bg-muted/15 opacity-90 select-none"
+                >
+                  {!devicePreview && (
+                    <div className="px-3 py-1 bg-muted/30 border-b border-border/40 flex items-center justify-between text-[10px]">
+                      <div className="flex items-center gap-1.5">
+                        <Badge variant="outline" className="text-[9px] px-1.5 py-0 text-indigo-400 border-indigo-500/30">
+                          Layout
+                        </Badge>
+                        <span className="font-semibold text-muted-foreground uppercase tracking-wider">
+                          {lSec.name}
+                        </span>
+                      </div>
+                      {onJumpToLayout && (
+                        <button
+                          type="button"
+                          onClick={onJumpToLayout}
+                          className="text-[10px] text-primary hover:underline cursor-pointer"
+                        >
+                          Edit Layout
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <div
+                    className="grid pointer-events-none"
+                    style={{
+                      gridTemplateColumns: isCompactMobile
+                        ? "repeat(1, minmax(0, 1fr))"
+                        : `repeat(${lCfg.columns}, minmax(0, 1fr))`,
+                      gridAutoRows: isCompactMobile ? "auto" : `${lCfg.rowUnitPx}px`,
+                      gap: `${lCfg.gapPx}px`,
+                      padding: `${lCfg.paddingY}px ${lCfg.paddingX}px`,
+                      minHeight: isCompactMobile
+                        ? undefined
+                        : `${lRows * (lCfg.rowUnitPx + lCfg.gapPx)}px`,
+                    }}
+                  >
+                    {lBindings.map((lb) => {
+                      const lg = lb.grid || { colStart: 1, colSpan: 4, rowStart: 1, rowSpan: 2 };
+                      return (
+                        <div
+                          key={lb.id}
+                          className="min-w-0 min-h-0 rounded-md"
+                          style={{
+                            gridColumn: isCompactMobile
+                              ? "1 / -1"
+                              : `${lg.colStart} / span ${lg.colSpan}`,
+                            gridRow: isCompactMobile ? "auto" : `${lg.rowStart} / span ${lg.rowSpan}`,
+                          }}
+                        >
+                          <StudioBrickRenderer
+                            binding={lb}
+                            customComponents={customComponents}
+                            motionReplayKey={motionReplayKey}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
           {sections.map((sec) => {
             const isChildrenPlaceholder =
               isLayoutPage && sec.name.toLowerCase().includes("children");

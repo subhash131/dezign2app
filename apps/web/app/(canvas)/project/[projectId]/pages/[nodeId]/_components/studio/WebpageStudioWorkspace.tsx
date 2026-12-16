@@ -69,6 +69,7 @@ import {
 } from "./DevicePreviewFrame";
 import { StudioRightInspector } from "./StudioRightInspector";
 import { CustomComponentDialog } from "./CustomComponentDialog";
+import { resolveLayoutNodeForPage } from "./studioLayoutUtils";
 
 interface WebpageStudioWorkspaceProps {
   projectId: string;
@@ -155,31 +156,11 @@ export function WebpageStudioWorkspace({
     webAppNode?.data?.customComponents || [];
   const themeTokens: ThemeDesignTokens = webAppNode?.data?.themeTokens || {};
 
-  // Find connected Layout node in the same WebApp zone
-  const layoutNode = useMemo(() => {
-    if (!webAppNode || pageNode.data?.isLayout) return null;
-    const pageEdge = allEdges.find(
-      (e) =>
-        (e.source === webAppNode.id && e.target === pageNode.id) ||
-        (e.target === webAppNode.id && e.source === pageNode.id),
-    );
-    if (!pageEdge) return null;
-    const handleId =
-      pageEdge.source === webAppNode.id ? pageEdge.sourceHandle : pageEdge.targetHandle;
-    const siblingEdges = allEdges.filter(
-      (e) =>
-        (e.source === webAppNode.id && e.sourceHandle === handleId) ||
-        (e.target === webAppNode.id && e.targetHandle === handleId),
-    );
-    for (const e of siblingEdges) {
-      const otherId = e.source === webAppNode.id ? e.target : e.source;
-      const candidate = allNodes.find((n) => n.id === otherId);
-      if (candidate && candidate.type === "webPage" && candidate.data?.isLayout) {
-        return candidate;
-      }
-    }
-    return null;
-  }, [webAppNode, pageNode, allEdges, allNodes]);
+  // Find connected Layout node in the same WebApp zone (including label="layout" & zone hierarchy)
+  const layoutNode = useMemo(
+    () => resolveLayoutNodeForPage(pageNode, webAppNode, allNodes, allEdges),
+    [pageNode, webAppNode, allNodes, allEdges],
+  );
 
   const persistSections = useCallback(
     (nextSections: PageSection[]) => {
@@ -199,7 +180,7 @@ export function WebpageStudioWorkspace({
           separateUiAndCode: true,
           sections: nextSections,
         },
-      }).catch(() => {});
+      }).catch(() => { });
     },
     [pageNode.id, pageNode.data, projectId, updateNode, patchNodeData],
   );
@@ -253,10 +234,10 @@ export function WebpageStudioWorkspace({
         columns: cfg.columns,
         preferredPlacement: customComponent
           ? {
-              ...preferredPlacement,
-              colSpan: customComponent.defaultGrid.colSpan,
-              rowSpan: customComponent.defaultGrid.rowSpan,
-            }
+            ...preferredPlacement,
+            colSpan: customComponent.defaultGrid.colSpan,
+            rowSpan: customComponent.defaultGrid.rowSpan,
+          }
           : preferredPlacement,
       });
 
@@ -268,10 +249,10 @@ export function WebpageStudioWorkspace({
       const next = sections.map((s) =>
         s.id === targetSec.id
           ? {
-              ...s,
-              separateUiAndCode: true,
-              componentBindings: [...existing, newBinding],
-            }
+            ...s,
+            separateUiAndCode: true,
+            componentBindings: [...existing, newBinding],
+          }
           : s,
       );
       persistSections(next);
@@ -331,7 +312,7 @@ export function WebpageStudioWorkspace({
         projectId: projectId as Id<"projects">,
         nodeId: webAppNode.id,
         patch: { customComponents: nextCustom },
-      }).catch(() => {});
+      }).catch(() => { });
       toast.success(`Saved custom Lego brick "${component.name}"`);
     },
     [webAppNode, customComponents, updateNode, patchNodeData, projectId],
@@ -351,7 +332,7 @@ export function WebpageStudioWorkspace({
         projectId: projectId as Id<"projects">,
         nodeId: webAppNode.id,
         patch: { themeTokens: nextTokens },
-      }).catch(() => {});
+      }).catch(() => { });
     },
     [webAppNode, themeTokens, updateNode, patchNodeData, projectId],
   );
@@ -405,16 +386,13 @@ export function WebpageStudioWorkspace({
         const electronApi = getElectronAPI();
         if (electronApi?.fs?.writeProject) {
           await electronApi.fs.writeProject(outputDir, filesToWrite, { cleanStale: false });
-          toast.success(
-            `Compiled & synced ${filesToWrite.length} separated Code/TSX/CSS files to disk`,
-          );
           onFilesSynced?.();
           return;
         }
       }
 
       toast.success(
-        `Compiled ${compiled.files.length} separated files in memory (select a local folder to write to disk)`,
+        `Compiled ${compiled.files.length}`,
       );
     } catch (err) {
       console.error("[WebpageStudio] Compile sync failed:", err);
@@ -488,11 +466,10 @@ export function WebpageStudioWorkspace({
                   key={vp.id}
                   type="button"
                   onClick={() => setViewport(vp.id)}
-                  className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors ${
-                    viewport === vp.id
-                      ? "bg-primary text-primary-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
+                  className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors ${viewport === vp.id
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                    }`}
                 >
                   <Icon className="w-3 h-3" />
                   <span className="hidden sm:inline">{vp.label}</span>
@@ -662,11 +639,10 @@ export function WebpageStudioWorkspace({
               <button
                 type="button"
                 onClick={() => setScrollMode("scrollable")}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors ${
-                  scrollMode === "scrollable"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors ${scrollMode === "scrollable"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+                  }`}
                 title="Allow scrolling inside the browser viewport"
               >
                 <ArrowUpDown className="w-3 h-3" />
@@ -675,11 +651,10 @@ export function WebpageStudioWorkspace({
               <button
                 type="button"
                 onClick={() => setScrollMode("fixed")}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors ${
-                  scrollMode === "fixed"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors ${scrollMode === "fixed"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+                  }`}
                 title="Clip strictly to the visible viewport (no scroll)"
               >
                 <Lock className="w-3 h-3" />
@@ -720,11 +695,10 @@ export function WebpageStudioWorkspace({
                 key={String(z.value)}
                 type="button"
                 onClick={() => setDeviceZoom(z.value)}
-                className={`px-2 py-0.5 rounded text-[11px] font-mono cursor-pointer transition-colors ${
-                  deviceZoom === z.value
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
+                className={`px-2 py-0.5 rounded text-[11px] font-mono cursor-pointer transition-colors ${deviceZoom === z.value
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+                  }`}
               >
                 {z.label}
               </button>
