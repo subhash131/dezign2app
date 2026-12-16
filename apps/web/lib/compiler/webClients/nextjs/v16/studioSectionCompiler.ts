@@ -314,6 +314,7 @@ export function compileStudioFilesForSection(params: {
   const declaredVars = new Set<string>();
   const declaredSetters = new Set<string>();
   const declaredLocalVars = new Set<string>();
+  const declaredPrimitiveLocalVars = new Set<string>();
   const storeNames = new Set<string>();
   const stateLines: string[] = [];
   const usedActionHandlers = new Set<string>();
@@ -336,6 +337,9 @@ export function compileStudioFilesForSection(params: {
       declaredLocalVars.add(varName);
       const tsType = mapStateTypeToTs(st.type || "string");
       const defVal = formatStateDefaultValue(st.type || "string", st.defaultValue);
+      if (tsType === "string" || tsType === "number" || tsType === "boolean") {
+        declaredPrimitiveLocalVars.add(varName);
+      }
       stateLines.push(`  const [${varName}, ${setterName}] = useState<${tsType}>(${defVal});`);
     }
   });
@@ -362,6 +366,9 @@ export function compileStudioFilesForSection(params: {
       declaredLocalVars.add(varName);
       const tsType = mapStateTypeToTs(st.type || "string");
       const defVal = formatStateDefaultValue(st.type || "string", st.defaultValue);
+      if (tsType === "string" || tsType === "number" || tsType === "boolean") {
+        declaredPrimitiveLocalVars.add(varName);
+      }
       stateLines.push(`  const [${varName}, ${setterName}] = useState<${tsType}>(${defVal});`);
     }
   });
@@ -397,6 +404,9 @@ export function compileStudioFilesForSection(params: {
       const isArr = typeHint === "table" || typeHint === "chat";
       const tsType = isBool ? "boolean" : isArr ? "unknown[]" : "string";
       const defVal = isBool ? "false" : isArr ? "[]" : '""';
+      if (tsType === "string" || tsType === "number" || tsType === "boolean") {
+        declaredPrimitiveLocalVars.add(varName);
+      }
       stateLines.push(`  const [${varName}, ${setterName}] = useState<${tsType}>(${defVal});`);
     }
   };
@@ -438,18 +448,18 @@ export function compileStudioFilesForSection(params: {
     const matchedAct = findMatchingEventComponent(item.actionId, item.actionName || item.name);
 
     const payloadExpr =
-      declaredLocalVars.size > 0
-        ? `{ ${Array.from(declaredLocalVars).join(", ")}, ...(extraPayload || {}) }`
+      declaredPrimitiveLocalVars.size > 0
+        ? `{ ${Array.from(declaredPrimitiveLocalVars).join(", ")}, ...(extraPayload || {}) }`
         : `extraPayload`;
 
     if (matchedAct) {
       usedActionHandlers.add(matchedAct.componentName);
       actionEntries.push(
-        `      on_${safeKey}: async (extraPayload?: Record<string, unknown>) => {\n        await handle${matchedAct.componentName}({ onTrigger, payload: ${payloadExpr} });\n      },`,
+        `      on_${safeKey}: async (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        await handle${matchedAct.componentName}({ onTrigger, payload: ${payloadExpr} });\n      },`,
       );
     } else {
       actionEntries.push(
-        `      on_${safeKey}: async (extraPayload?: Record<string, unknown>) => {\n        await onTrigger?.(${JSON.stringify(actName)}, ${JSON.stringify(actEvent)}, ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, ${JSON.stringify(actMethod)}, false, undefined, undefined, extraPayload as Record<string, string | number | boolean | null | undefined>);\n      },`,
+        `      on_${safeKey}: async (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        await onTrigger?.(${JSON.stringify(actName)}, ${JSON.stringify(actEvent)}, ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, ${JSON.stringify(actMethod)}, false, undefined, undefined, extraPayload);\n      },`,
       );
     }
   });

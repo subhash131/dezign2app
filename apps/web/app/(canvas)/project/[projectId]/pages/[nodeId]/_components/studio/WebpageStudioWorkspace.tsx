@@ -57,6 +57,7 @@ import {
   Smartphone,
   Sun,
   Tablet,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { StudioLeftPanel } from "./StudioLeftPanel";
@@ -71,6 +72,8 @@ import {
 import { StudioRightInspector } from "./StudioRightInspector";
 import { CustomComponentDialog } from "./CustomComponentDialog";
 import { resolveLayoutNodeForPage } from "./studioLayoutUtils";
+
+export const STUDIO_GENERATED_DIR = ".studio-generated";
 
 interface WebpageStudioWorkspaceProps {
   projectId: string;
@@ -137,6 +140,7 @@ export function WebpageStudioWorkspace({
   const [darkPreview, setDarkPreview] = useState(true);
   const [motionReplayKey, setMotionReplayKey] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isRemoving, setIsRemoving] = useState(false);
 
   const activeDevicePreset = useMemo(
     () => getDevicePresetById(devicePresetByViewport[viewport]),
@@ -370,15 +374,17 @@ export function WebpageStudioWorkspace({
       );
 
       const uiPkg = compileUiPackage(themeTokens);
+      const normalizeRelPath = (relPath: string) =>
+        relPath.replace(/\\/g, "/").replace(/^\/+/, "");
       const filesToWrite = [
         ...compiled.files.map((f) => ({
-          filename: `apps/${appSlug}/${f.filename}`,
+          filename: `${STUDIO_GENERATED_DIR}/apps/${appSlug}/${normalizeRelPath(f.filename)}`,
           content: f.content,
         })),
         ...uiPkg.files
           .filter((f) => f.filename.endsWith("globals.css"))
           .map((f) => ({
-            filename: `packages/ui/${f.filename}`,
+            filename: `${STUDIO_GENERATED_DIR}/packages/ui/${normalizeRelPath(f.filename)}`,
             content: f.content,
           })),
       ];
@@ -388,12 +394,15 @@ export function WebpageStudioWorkspace({
         if (electronApi?.fs?.writeProject) {
           await electronApi.fs.writeProject(outputDir, filesToWrite, { cleanStale: false });
           onFilesSynced?.();
+          toast.success(
+            `Generated ${filesToWrite.length} files in ${STUDIO_GENERATED_DIR}/`,
+          );
           return;
         }
       }
 
       toast.success(
-        `Compiled ${compiled.files.length}`,
+        `Compiled ${filesToWrite.length} files (target: ${STUDIO_GENERATED_DIR}/)`,
       );
     } catch (err) {
       console.error("[WebpageStudio] Compile sync failed:", err);
@@ -402,6 +411,48 @@ export function WebpageStudioWorkspace({
       setIsSyncing(false);
     }
   }, [pageNode, sections, webAppNode, allNodes, allEdges, projectName, themeTokens, outputDir, onFilesSynced]);
+
+  const handleRemoveGeneratedFiles = useCallback(async () => {
+    setIsRemoving(true);
+    try {
+      if (isElectron() && outputDir) {
+        const electronApi = getElectronAPI();
+        if (electronApi?.fs?.deleteFiles) {
+          const result = await electronApi.fs.deleteFiles(outputDir, [
+            STUDIO_GENERATED_DIR,
+          ]);
+          if (!result.success) {
+            toast.error(
+              result.errors?.[0] || "Failed to remove generated Studio files",
+            );
+            return;
+          }
+          onFilesSynced?.();
+          if (result.deletedCount > 0) {
+            toast.success(
+              `Removed generated Studio files from ${STUDIO_GENERATED_DIR}/`,
+            );
+          } else {
+            toast.info(
+              `No generated Studio files found in ${STUDIO_GENERATED_DIR}/`,
+            );
+          }
+          return;
+        }
+        toast.error("File deletion is unavailable in this desktop build.");
+        return;
+      }
+
+      toast.info(
+        `Generated files are written to ${STUDIO_GENERATED_DIR}/ when synced to a local workspace.`,
+      );
+    } catch (err) {
+      console.error("[WebpageStudio] Remove generated files failed:", err);
+      toast.error("Failed to remove generated Studio files");
+    } finally {
+      setIsRemoving(false);
+    }
+  }, [outputDir, onFilesSynced]);
 
   const activeSection = sections.find((s) => s.id === selectedSectionId) || sections[0] || null;
   const activeBinding =
@@ -460,7 +511,8 @@ export function WebpageStudioWorkspace({
           Work in Progress
         </span>
         <span className="truncate">
-          Webpage Studio is actively under development — some features and generated output may change.
+          Webpage Studio is actively under development — generated files are isolated in{" "}
+          <code className="font-mono font-semibold">{STUDIO_GENERATED_DIR}/</code> and will not affect your app build.
         </span>
       </div>
 
@@ -583,16 +635,31 @@ export function WebpageStudioWorkspace({
           )}
         </div>
 
-        <Button
-          type="button"
-          size="sm"
-          disabled={isSyncing}
-          onClick={handleCompileAndSyncToDisk}
-          className="h-7 px-3 text-[11px] gap-1.5"
-        >
-          <Save className="w-3.5 h-3.5" />
-          <span>{isSyncing ? "Compiling..." : "Generate Code & UI Files"}</span>
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isSyncing || isRemoving}
+            onClick={handleRemoveGeneratedFiles}
+            title={`Remove generated Studio files from ${STUDIO_GENERATED_DIR}/`}
+            className="h-7 px-2.5 text-[11px] gap-1.5 text-destructive hover:text-destructive hover:bg-destructive/10 border-destructive/30"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>{isRemoving ? "Removing..." : "Remove Generated Files"}</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={isSyncing || isRemoving}
+            onClick={handleCompileAndSyncToDisk}
+            title={`Generate Studio code & UI files into ${STUDIO_GENERATED_DIR}/ (isolated from app build)`}
+            className="h-7 px-3 text-[11px] gap-1.5"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{isSyncing ? "Compiling..." : "Generate Code & UI Files"}</span>
+          </Button>
+        </div>
       </div>
 
       {/* Contextual Device & Scrollable Preview Options Bar */}
