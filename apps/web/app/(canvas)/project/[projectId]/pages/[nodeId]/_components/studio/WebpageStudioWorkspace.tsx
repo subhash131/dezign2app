@@ -1,0 +1,631 @@
+"use client";
+
+import React, { useCallback, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useMutation } from "convex/react";
+import { api } from "@workspace/backend/_generated/api";
+import { Id } from "@workspace/backend/_generated/dataModel";
+import {
+  ComponentBindingType,
+  CustomStudioComponent,
+  GridPlacement,
+  PageSection,
+  SectionComponentBinding,
+  ThemeDesignTokens,
+  buildDefaultStudioBinding,
+  ensureSectionHasGrid,
+  resolveSectionGridConfig,
+} from "@workspace/canvas";
+import { BackendEdge, BackendNode } from "@/types/canvas";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { compileWebPageNode } from "@/lib/compiler/compileWebPageNode";
+import { compileUiPackage } from "@/lib/compiler/compileUiPackage";
+import { isElectron, getElectronAPI } from "@/lib/electron";
+import { Button } from "@workspace/ui/components/button";
+import { Input } from "@workspace/ui/components/input";
+import { Label } from "@workspace/ui/components/label";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@workspace/ui/components/popover";
+import {
+  Grid3x3,
+  Laptop,
+  Moon,
+  Palette,
+  Play,
+  Save,
+  Smartphone,
+  Sun,
+  Tablet,
+} from "lucide-react";
+import { toast } from "sonner";
+import { StudioLeftPanel } from "./StudioLeftPanel";
+import { StudioCanvasBoard, StudioViewport } from "./StudioCanvasBoard";
+import { StudioRightInspector } from "./StudioRightInspector";
+import { CustomComponentDialog } from "./CustomComponentDialog";
+
+interface WebpageStudioWorkspaceProps {
+  projectId: string;
+  projectName: string;
+  pageNode: BackendNode;
+  webAppNode: BackendNode | null;
+  allNodes: BackendNode[];
+  allEdges: BackendEdge[];
+  outputDir: string;
+  onFilesSynced?: () => void;
+}
+
+export function WebpageStudioWorkspace({
+  projectId,
+  projectName,
+  pageNode,
+  webAppNode,
+  allNodes,
+  allEdges,
+  outputDir,
+  onFilesSynced,
+}: WebpageStudioWorkspaceProps) {
+  const router = useRouter();
+  const updateNode = useBackendCanvasStore((s) => s.updateNode);
+  const patchNodeData = useMutation(api.canvas.patchNodeData);
+
+  // Normalize sections with Lego grid metadata
+  const rawSections: PageSection[] = pageNode.data?.sections || [];
+  const sections: PageSection[] = useMemo(() => {
+    if (rawSections.length === 0) {
+      return [
+        ensureSectionHasGrid({
+          id: `sec-main-${pageNode.id}`,
+          name: "Main Board",
+          renderMode: "client",
+          loadStrategy: "eager",
+          actions: [],
+          componentBindings: [],
+          separateUiAndCode: true,
+        }),
+      ];
+    }
+    return rawSections.map((sec) => ensureSectionHasGrid(sec));
+  }, [rawSections, pageNode.id]);
+
+  const [selectedSectionId, setSelectedSectionId] = useState<string | null>(
+    sections[0]?.id || null,
+  );
+  const [selectedBindingId, setSelectedBindingId] = useState<string | null>(null);
+  const [activeOverlay, setActiveOverlay] = useState<{
+    sectionId: string;
+    bindingId: string;
+  } | null>(null);
+  const [viewport, setViewport] = useState<StudioViewport>("desktop");
+  const [showGrid, setShowGrid] = useState(true);
+  const [darkPreview, setDarkPreview] = useState(true);
+  const [motionReplayKey, setMotionReplayKey] = useState(0);
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  const [customModalOpen, setCustomModalOpen] = useState(false);
+  const [customSourceBinding, setCustomSourceBinding] =
+    useState<SectionComponentBinding | null>(null);
+
+  const customComponents: CustomStudioComponent[] =
+    webAppNode?.data?.customComponents || [];
+  const themeTokens: ThemeDesignTokens = webAppNode?.data?.themeTokens || {};
+
+  // Find connected Layout node in the same WebApp zone
+  const layoutNode = useMemo(() => {
+    if (!webAppNode || pageNode.data?.isLayout) return null;
+    const pageEdge = allEdges.find(
+      (e) =>
+        (e.source === webAppNode.id && e.target === pageNode.id) ||
+        (e.target === webAppNode.id && e.source === pageNode.id),
+    );
+    if (!pageEdge) return null;
+    const handleId =
+      pageEdge.source === webAppNode.id ? pageEdge.sourceHandle : pageEdge.targetHandle;
+    const siblingEdges = allEdges.filter(
+      (e) =>
+        (e.source === webAppNode.id && e.sourceHandle === handleId) ||
+        (e.target === webAppNode.id && e.targetHandle === handleId),
+    );
+    for (const e of siblingEdges) {
+      const otherId = e.source === webAppNode.id ? e.target : e.source;
+      const candidate = allNodes.find((n) => n.id === otherId);
+      if (candidate && candidate.type === "webPage" && candidate.data?.isLayout) {
+        return candidate;
+      }
+    }
+    return null;
+  }, [webAppNode, pageNode, allEdges, allNodes]);
+
+  const persistSections = useCallback(
+    (nextSections: PageSection[]) => {
+      updateNode(pageNode.id, {
+        data: {
+          ...pageNode.data,
+          studioEnabled: true,
+          separateUiAndCode: true,
+          sections: nextSections,
+        },
+      });
+      void patchNodeData({
+        projectId: projectId as Id<"projects">,
+        nodeId: pageNode.id,
+        patch: {
+          studioEnabled: true,
+          separateUiAndCode: true,
+          sections: nextSections,
+        },
+      }).catch(() => {});
+    },
+    [pageNode.id, pageNode.data, projectId, updateNode, patchNodeData],
+  );
+
+  const handleUpdateSection = useCallback(
+    (sectionId: string, patch: Partial<PageSection>) => {
+      const next = sections.map((sec) =>
+        sec.id === sectionId ? { ...sec, ...patch, separateUiAndCode: true } : sec,
+      );
+      persistSections(next);
+    },
+    [sections, persistSections],
+  );
+
+  const handleAddSection = useCallback(() => {
+    const newSec = ensureSectionHasGrid({
+      id: `sec-${Date.now()}`,
+      name: `Section ${sections.length + 1}`,
+      renderMode: "client",
+      loadStrategy: "eager",
+      actions: [],
+      componentBindings: [],
+      separateUiAndCode: true,
+    });
+    persistSections([...sections, newSec]);
+    setSelectedSectionId(newSec.id);
+    setSelectedBindingId(null);
+  }, [sections, persistSections]);
+
+  const handleInsertBrick = useCallback(
+    (
+      sectionId: string,
+      componentType: ComponentBindingType,
+      customComponent?: CustomStudioComponent,
+      preferredPlacement?: Partial<GridPlacement>,
+    ) => {
+      const targetSec = sections.find((s) => s.id === sectionId) || sections[0];
+      if (!targetSec) return;
+      const cfg = resolveSectionGridConfig(targetSec.gridConfig);
+      const existing = targetSec.componentBindings || [];
+      const count = existing.length + 1;
+      const baseName = customComponent
+        ? customComponent.name
+        : `${componentType.charAt(0).toUpperCase() + componentType.slice(1)}${count}`;
+
+      const newBinding = buildDefaultStudioBinding({
+        id: `comp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: baseName,
+        componentType,
+        existingBindings: existing,
+        columns: cfg.columns,
+        preferredPlacement: customComponent
+          ? {
+              ...preferredPlacement,
+              colSpan: customComponent.defaultGrid.colSpan,
+              rowSpan: customComponent.defaultGrid.rowSpan,
+            }
+          : preferredPlacement,
+      });
+
+      if (customComponent) {
+        newBinding.customComponentId = customComponent.id;
+        newBinding.label = customComponent.name;
+      }
+
+      const next = sections.map((s) =>
+        s.id === targetSec.id
+          ? {
+              ...s,
+              separateUiAndCode: true,
+              componentBindings: [...existing, newBinding],
+            }
+          : s,
+      );
+      persistSections(next);
+      setSelectedSectionId(targetSec.id);
+      setSelectedBindingId(newBinding.id);
+    },
+    [sections, persistSections],
+  );
+
+  const handleUpdateBinding = useCallback(
+    (sectionId: string, bindingId: string, patch: Partial<SectionComponentBinding>) => {
+      const next = sections.map((sec) => {
+        if (sec.id !== sectionId) return sec;
+        return {
+          ...sec,
+          separateUiAndCode: true,
+          componentBindings: (sec.componentBindings || []).map((b) =>
+            b.id === bindingId ? { ...b, ...patch } : b,
+          ),
+        };
+      });
+      persistSections(next);
+    },
+    [sections, persistSections],
+  );
+
+  const handleDeleteBinding = useCallback(
+    (sectionId: string, bindingId: string) => {
+      const next = sections.map((sec) => {
+        if (sec.id !== sectionId) return sec;
+        return {
+          ...sec,
+          componentBindings: (sec.componentBindings || []).filter((b) => b.id !== bindingId),
+        };
+      });
+      persistSections(next);
+      if (selectedBindingId === bindingId) setSelectedBindingId(null);
+      if (activeOverlay?.bindingId === bindingId) setActiveOverlay(null);
+    },
+    [sections, persistSections, selectedBindingId, activeOverlay],
+  );
+
+  const handleSaveCustomComponent = useCallback(
+    (component: CustomStudioComponent) => {
+      if (!webAppNode) {
+        toast.error("Connect this page to a WebApp node to save reusable custom components.");
+        return;
+      }
+      const nextCustom = [...customComponents, component];
+      updateNode(webAppNode.id, {
+        data: {
+          ...webAppNode.data,
+          customComponents: nextCustom,
+        },
+      });
+      void patchNodeData({
+        projectId: projectId as Id<"projects">,
+        nodeId: webAppNode.id,
+        patch: { customComponents: nextCustom },
+      }).catch(() => {});
+      toast.success(`Saved custom Lego brick "${component.name}"`);
+    },
+    [webAppNode, customComponents, updateNode, patchNodeData, projectId],
+  );
+
+  const handleUpdateThemeTokens = useCallback(
+    (patch: Partial<ThemeDesignTokens>) => {
+      if (!webAppNode) return;
+      const nextTokens = { ...themeTokens, ...patch };
+      updateNode(webAppNode.id, {
+        data: {
+          ...webAppNode.data,
+          themeTokens: nextTokens,
+        },
+      });
+      void patchNodeData({
+        projectId: projectId as Id<"projects">,
+        nodeId: webAppNode.id,
+        patch: { themeTokens: nextTokens },
+      }).catch(() => {});
+    },
+    [webAppNode, themeTokens, updateNode, patchNodeData, projectId],
+  );
+
+  // Compile separated Code + UI TSX + CSS Modules and write to local disk
+  const handleCompileAndSyncToDisk = useCallback(async () => {
+    setIsSyncing(true);
+    try {
+      const updatedPageNode: BackendNode = {
+        ...pageNode,
+        data: {
+          ...pageNode.data,
+          studioEnabled: true,
+          separateUiAndCode: true,
+          sections,
+        },
+      };
+      const appSlug =
+        webAppNode?.data?.appSlug ||
+        (webAppNode?.data?.label
+          ? webAppNode.data.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+          : "web-app");
+
+      const compiled = compileWebPageNode(
+        updatedPageNode,
+        [],
+        [],
+        allNodes.map((n) => (n.id === pageNode.id ? updatedPageNode : n)),
+        allEdges,
+        projectName,
+        [],
+        appSlug,
+        webAppNode ?? undefined,
+      );
+
+      const uiPkg = compileUiPackage(themeTokens);
+      const filesToWrite = [
+        ...compiled.files.map((f) => ({
+          filename: `apps/${appSlug}/${f.filename}`,
+          content: f.content,
+        })),
+        ...uiPkg.files
+          .filter((f) => f.filename.endsWith("globals.css"))
+          .map((f) => ({
+            filename: `packages/ui/${f.filename}`,
+            content: f.content,
+          })),
+      ];
+
+      if (isElectron() && outputDir) {
+        const electronApi = getElectronAPI();
+        if (electronApi?.fs?.writeProject) {
+          await electronApi.fs.writeProject(outputDir, filesToWrite, { cleanStale: false });
+          toast.success(
+            `Compiled & synced ${filesToWrite.length} separated Code/TSX/CSS files to disk`,
+          );
+          onFilesSynced?.();
+          return;
+        }
+      }
+
+      toast.success(
+        `Compiled ${compiled.files.length} separated files in memory (select a local folder to write to disk)`,
+      );
+    } catch (err) {
+      console.error("[WebpageStudio] Compile sync failed:", err);
+      toast.error("Failed to compile Studio design");
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [pageNode, sections, webAppNode, allNodes, allEdges, projectName, themeTokens, outputDir, onFilesSynced]);
+
+  const activeSection = sections.find((s) => s.id === selectedSectionId) || sections[0] || null;
+  const activeBinding =
+    activeSection && selectedBindingId
+      ? (activeSection.componentBindings || []).find((b) => b.id === selectedBindingId) || null
+      : null;
+
+  return (
+    <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden bg-background">
+      {/* Studio Sub-Toolbar */}
+      <div className="h-10 px-3 border-b border-sidebar-border bg-sidebar/70 flex items-center justify-between gap-2 shrink-0 select-none">
+        <div className="flex items-center gap-1.5">
+          {/* Viewport Switcher */}
+          <div className="flex items-center bg-background/70 border border-border rounded-md p-0.5">
+            {(
+              [
+                { id: "desktop", icon: Laptop, label: "Desktop" },
+                { id: "tablet", icon: Tablet, label: "Tablet" },
+                { id: "mobile", icon: Smartphone, label: "Mobile" },
+              ] as const
+            ).map((vp) => {
+              const Icon = vp.icon;
+              return (
+                <button
+                  key={vp.id}
+                  type="button"
+                  onClick={() => setViewport(vp.id)}
+                  className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors ${
+                    viewport === vp.id
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span className="hidden sm:inline">{vp.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <Button
+            type="button"
+            variant={showGrid ? "secondary" : "ghost"}
+            size="sm"
+            className="h-7 px-2 text-[11px] gap-1"
+            onClick={() => setShowGrid((g) => !g)}
+          >
+            <Grid3x3 className="w-3.5 h-3.5" />
+            <span>Grid</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-[11px] gap-1"
+            onClick={() => setDarkPreview((d) => !d)}
+          >
+            {darkPreview ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+            <span>{darkPreview ? "Dark" : "Light"}</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-[11px] gap-1"
+            onClick={() => setMotionReplayKey((k) => k + 1)}
+            title="Replay Framer Motion entrance animations"
+          >
+            <Play className="w-3 h-3" />
+            <span>Motion</span>
+          </Button>
+
+          {webAppNode && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-[11px] gap-1">
+                  <Palette className="w-3.5 h-3.5" />
+                  <span>Theme</span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-64 space-y-3" align="start">
+                <div className="text-xs font-semibold">Project Shadcn Tokens</div>
+                <div className="space-y-1">
+                  <Label className="text-[11px]">Primary Color (CSS / OKLCH / Hex)</Label>
+                  <Input
+                    value={themeTokens.primaryColor || ""}
+                    onChange={(e) =>
+                      handleUpdateThemeTokens({ primaryColor: e.target.value || undefined })
+                    }
+                    placeholder="oklch(0.21 0.006 285.885)"
+                    className="h-7 text-xs font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[11px]">Radius (rem)</Label>
+                  <Input
+                    type="number"
+                    step={0.125}
+                    min={0}
+                    max={1.5}
+                    value={themeTokens.radiusRem ?? 0.625}
+                    onChange={(e) =>
+                      handleUpdateThemeTokens({ radiusRem: Number(e.target.value) })
+                    }
+                    className="h-7 text-xs font-mono"
+                  />
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+        </div>
+
+        <Button
+          type="button"
+          size="sm"
+          disabled={isSyncing}
+          onClick={handleCompileAndSyncToDisk}
+          className="h-7 px-3 text-[11px] gap-1.5"
+        >
+          <Save className="w-3.5 h-3.5" />
+          <span>{isSyncing ? "Compiling..." : "Generate Code & UI Files"}</span>
+        </Button>
+      </div>
+
+      {/* 3-Pane Studio Workspace */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        <StudioLeftPanel
+          sections={sections}
+          selectedSectionId={selectedSectionId}
+          selectedBindingId={selectedBindingId}
+          customComponents={customComponents}
+          layoutNodeLabel={layoutNode ? `Layout: ${layoutNode.data?.label || "layout"}` : null}
+          onJumpToLayout={
+            layoutNode
+              ? () => router.push(`/project/${projectId}/pages/${layoutNode.id}?mode=design`)
+              : undefined
+          }
+          onSelectSection={(secId) => {
+            setSelectedSectionId(secId);
+            setSelectedBindingId(null);
+          }}
+          onSelectBinding={(secId, bId) => {
+            setSelectedSectionId(secId);
+            setSelectedBindingId(bId);
+          }}
+          onAddSection={handleAddSection}
+          onInsertBrick={(secId, type, customComp) =>
+            handleInsertBrick(secId, type, customComp)
+          }
+          onToggleStudioHidden={(secId, bId) => {
+            const sec = sections.find((s) => s.id === secId);
+            const b = sec?.componentBindings?.find((item) => item.id === bId);
+            if (!b) return;
+            handleUpdateBinding(secId, bId, {
+              visibilityRule: {
+                mode: b.visibilityRule?.mode || "always",
+                ...b.visibilityRule,
+                studioHidden: !b.visibilityRule?.studioHidden,
+              },
+            });
+          }}
+          onToggleLocked={(secId, bId) => {
+            const sec = sections.find((s) => s.id === secId);
+            const b = sec?.componentBindings?.find((item) => item.id === bId);
+            if (!b) return;
+            handleUpdateBinding(secId, bId, { locked: !b.locked });
+          }}
+          onAdjustZOrder={(secId, bId, delta) => {
+            const sec = sections.find((s) => s.id === secId);
+            const b = sec?.componentBindings?.find((item) => item.id === bId);
+            if (!b) return;
+            const nextOrder = Math.max(0, Math.min(19, (b.zOrder ?? 0) + delta));
+            handleUpdateBinding(secId, bId, {
+              stackTier: b.stackTier === "flow" && delta > 0 ? "elevated" : b.stackTier || "elevated",
+              zOrder: nextOrder,
+            });
+          }}
+          onDeleteBinding={handleDeleteBinding}
+          onOpenOverlayArtboard={(secId, bId) => setActiveOverlay({ sectionId: secId, bindingId: bId })}
+          onOpenCreateCustomComponent={() => {
+            setCustomSourceBinding(null);
+            setCustomModalOpen(true);
+          }}
+        />
+
+        <StudioCanvasBoard
+          pageNode={pageNode}
+          layoutNode={layoutNode}
+          sections={sections}
+          selectedSectionId={selectedSectionId}
+          selectedBindingId={selectedBindingId}
+          activeOverlay={activeOverlay}
+          viewport={viewport}
+          showGrid={showGrid}
+          darkPreview={darkPreview}
+          motionReplayKey={motionReplayKey}
+          customComponents={customComponents}
+          onSelectSection={(secId) => {
+            setSelectedSectionId(secId);
+            setSelectedBindingId(null);
+          }}
+          onSelectBinding={(secId, bId) => {
+            setSelectedSectionId(secId);
+            setSelectedBindingId(bId);
+          }}
+          onDropNewBrick={(secId, type, placement, customId) => {
+            const customComp = customId
+              ? customComponents.find((c) => c.id === customId)
+              : undefined;
+            handleInsertBrick(secId, type, customComp, placement);
+          }}
+          onMoveResizeBrick={(secId, bId, nextGrid) => {
+            handleUpdateBinding(secId, bId, { grid: nextGrid });
+          }}
+          onUpdateBinding={handleUpdateBinding}
+          onOpenOverlay={(secId, bId) => setActiveOverlay({ sectionId: secId, bindingId: bId })}
+          onCloseOverlay={() => setActiveOverlay(null)}
+          onJumpToLayout={
+            layoutNode
+              ? () => router.push(`/project/${projectId}/pages/${layoutNode.id}?mode=design`)
+              : undefined
+          }
+        />
+
+        <StudioRightInspector
+          section={activeSection}
+          binding={activeBinding}
+          onUpdateSection={handleUpdateSection}
+          onUpdateBinding={handleUpdateBinding}
+          onDeleteBinding={handleDeleteBinding}
+          onOpenOverlayArtboard={(secId, bId) => setActiveOverlay({ sectionId: secId, bindingId: bId })}
+          onSaveAsCustomComponent={(b) => {
+            setCustomSourceBinding(b);
+            setCustomModalOpen(true);
+          }}
+        />
+      </div>
+
+      <CustomComponentDialog
+        open={customModalOpen}
+        onOpenChange={setCustomModalOpen}
+        sourceBinding={customSourceBinding}
+        onSave={handleSaveCustomComponent}
+      />
+    </div>
+  );
+}

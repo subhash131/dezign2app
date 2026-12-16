@@ -13,6 +13,16 @@ import type {
   ComponentBindingType,
   FrontendActionStepDraft,
   FrontendRequestFieldBinding,
+  GridPlacement,
+  DesignStyleConfig,
+  StackTier,
+  InteractionKind,
+  VisibilityRule,
+  MotionPreset,
+  OverlayComponentConfig,
+  ExpandableComponentConfig,
+  SectionGridConfig,
+  ContainerLayoutConfig,
 } from "./simulation";
 import type { WebAppZone, ProtectionRule, PaymentsPlanConfig } from "./auth";
 import type { ClientDeliveryProtocol } from "./messaging";
@@ -22,7 +32,59 @@ import type { CustomTypeItem } from "./custom-types";
 import type { PipelineStep } from "./pipeline";
 import type { SocketIoStepConfig } from "../schemas";
 
-export type { StoreActionType, StoreActionBinding, SectionComponentBinding, ComponentElementBinding, ComponentBindingType };
+export type {
+  StoreActionType,
+  StoreActionBinding,
+  SectionComponentBinding,
+  ComponentElementBinding,
+  ComponentBindingType,
+  GridPlacement,
+  DesignStyleConfig,
+  StackTier,
+  InteractionKind,
+  VisibilityRule,
+  MotionPreset,
+  OverlayComponentConfig,
+  ExpandableComponentConfig,
+  SectionGridConfig,
+  ContainerLayoutConfig,
+};
+
+export interface ThemeDesignTokens {
+  primaryColor?: string;
+  primaryForeground?: string;
+  backgroundColor?: string;
+  cardColor?: string;
+  borderColor?: string;
+  radiusRem?: number;
+  fontSans?: string;
+  darkModeDefault?: boolean;
+}
+
+export interface CustomStudioComponentProp {
+  name: string;
+  type: "string" | "number" | "boolean" | "action";
+  defaultValue?: string;
+}
+
+export interface CustomStudioComponent {
+  id: string;
+  name: string;
+  description?: string;
+  mode: "prefab" | "code";
+  defaultGrid: Pick<GridPlacement, "colSpan" | "rowSpan">;
+  minCols?: number;
+  minRows?: number;
+  /** When mode === "prefab", reusable child bindings inside this custom Lego block */
+  elements?: ComponentElementBinding[];
+  style?: DesignStyleConfig;
+  /** When mode === "code", custom TSX + optional CSS module */
+  tsxCode?: string;
+  cssCode?: string;
+  propsSchema?: CustomStudioComponentProp[];
+  createdAt?: number;
+  updatedAt?: number;
+}
 
 export type SectionIconName =
   | "layout-grid"
@@ -281,6 +343,8 @@ export interface CanvasWebAppNodeData {
   globalStores?: GlobalStoreDefinition[];
   expandedZones?: string[];
   expandedStoreZones?: string[];
+  themeTokens?: ThemeDesignTokens;
+  customComponents?: CustomStudioComponent[];
 }
 
 export type { PageStateObject };
@@ -358,6 +422,10 @@ export interface CanvasWebPageNodeData {
   autoGeneratePresignEndpoint?: boolean;
   presignEndpointId?: string;
   unmountCleanup?: PageUnmountCleanupConfig;
+  /** Whether the Webpage Editing Studio has been configured on this page */
+  studioEnabled?: boolean;
+  /** When true, compiler separates Controller (.ts), UI (.tsx), and CSS (.module.css) files */
+  separateUiAndCode?: boolean;
 }
 
 export interface PaymentsCapabilitiesConfig {

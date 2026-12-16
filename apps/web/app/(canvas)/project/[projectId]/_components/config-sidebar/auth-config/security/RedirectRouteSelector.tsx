@@ -86,7 +86,7 @@ return (
             {projectId && (
               <button
                 type="button"
-                onClick={() => router.push(`/project/${projectId}/pages/${matchedPage.id}`)}
+                onClick={() => router.push(`/project/${projectId}/pages/${matchedPage.id}?mode=design`)}
                 className="text-[10px] text-indigo-500 hover:text-indigo-400 hover:underline flex items-center gap-0.5 font-medium cursor-pointer"
                 title="Open page in visual editor"
               >

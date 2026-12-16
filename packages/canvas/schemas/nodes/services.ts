@@ -423,6 +423,15 @@ export const componentElementBindingSchema = z.object({
   actionName: z.string().optional(),
   description: z.string().optional(),
   propMappings: z.any().optional(),
+  grid: z.any().optional(),
+  style: z.any().optional(),
+  stackTier: z.enum(["flow", "elevated", "sticky", "overlay", "toast"]).optional(),
+  zOrder: z.number().optional(),
+  interactionKind: z.enum(["flow", "expandable", "overlay", "conditional"]).optional(),
+  visibilityRule: z.any().optional(),
+  motionPreset: z.any().optional(),
+  locked: z.boolean().optional(),
+  customComponentId: z.string().optional(),
 });
 
 export const sectionComponentBindingSchema = z.object({
@@ -445,6 +454,17 @@ export const sectionComponentBindingSchema = z.object({
   description: z.string().optional(),
   propMappings: z.any().optional(),
   elements: z.array(componentElementBindingSchema).optional(),
+  grid: z.any().optional(),
+  style: z.any().optional(),
+  stackTier: z.enum(["flow", "elevated", "sticky", "overlay", "toast"]).optional(),
+  zOrder: z.number().optional(),
+  interactionKind: z.enum(["flow", "expandable", "overlay", "conditional"]).optional(),
+  visibilityRule: z.any().optional(),
+  motionPreset: z.any().optional(),
+  overlayConfig: z.any().optional(),
+  expandableConfig: z.any().optional(),
+  locked: z.boolean().optional(),
+  customComponentId: z.string().optional(),
 });
 
 export const pageSectionSchema = z.object({
@@ -480,6 +500,8 @@ export const pageSectionSchema = z.object({
   libraries: z.array(z.string()).optional().describe("Third-party libraries used in this section"),
   images: z.array(z.string()).optional(),
   primaryImageUrl: z.string().optional(),
+  gridConfig: z.any().optional(),
+  separateUiAndCode: z.boolean().optional(),
 });
 
 export const realtimeConnectionSchema = z.object({
@@ -629,6 +651,8 @@ export const webPageDataSchema = simpleDataSchema.extend({
   autoGeneratePresignEndpoint: z.boolean().optional(),
   presignEndpointId: z.string().optional(),
   unmountCleanup: pageUnmountCleanupSchema.optional(),
+  studioEnabled: z.boolean().optional(),
+  separateUiAndCode: z.boolean().optional(),
 });
 
 export const webPageDataInputSchema = baseNodeDataSchema.extend({
@@ -698,6 +722,8 @@ export const webPageDataInputSchema = baseNodeDataSchema.extend({
   autoGeneratePresignEndpoint: z.boolean().optional(),
   presignEndpointId: z.string().optional(),
   unmountCleanup: pageUnmountCleanupSchema.optional(),
+  studioEnabled: z.boolean().optional(),
+  separateUiAndCode: z.boolean().optional(),
 });
 
 // --- WebApp Node ---
@@ -860,6 +886,8 @@ export const webAppDataSchema = baseNodeDataSchema
       .optional(),
     expandedZones: z.array(z.string()).optional(),
     expandedStoreZones: z.array(z.string()).optional(),
+    themeTokens: z.any().optional(),
+    customComponents: z.array(z.any()).optional(),
   })
   .passthrough();
 export type WebAppNodeData = z.infer<typeof webAppDataSchema>;

@@ -358,18 +358,145 @@ export interface PageStateObject {
 export type ComponentBindingType =
   | "button"
   | "input"
+  | "textarea"
   | "card"
   | "badge"
   | "switch"
+  | "checkbox"
+  | "select"
+  | "slider"
   | "progress"
   | "alert"
+  | "avatar"
+  | "skeleton"
+  | "separator"
   | "table"
   | "form"
-  | "select"
+  | "tabs"
+  | "accordion"
+  | "dialog"
+  | "sheet"
+  | "popover"
+  | "dropdown-menu"
   | "sidebar"
   | "topbar"
   | "chat"
+  | "text"
+  | "container"
+  | "custom"
   | (string & {});
+
+export type StackTier = "flow" | "elevated" | "sticky" | "overlay" | "toast";
+
+export type InteractionKind = "flow" | "expandable" | "overlay" | "conditional";
+
+export interface GridPlacement {
+  colStart: number;
+  colSpan: number;
+  rowStart: number;
+  rowSpan: number;
+  mobile?: {
+    mode: "auto-stack" | "custom";
+    colStart?: number;
+    colSpan?: number;
+    rowStart?: number;
+    rowSpan?: number;
+  };
+  tablet?: {
+    mode: "inherit" | "custom";
+    colStart?: number;
+    colSpan?: number;
+    rowStart?: number;
+    rowSpan?: number;
+  };
+  alignSelf?: "start" | "center" | "end" | "stretch";
+  justifySelf?: "start" | "center" | "end" | "stretch";
+}
+
+export interface ContainerLayoutConfig {
+  mode: "stack" | "row" | "grid";
+  gap?: number;
+  columns?: number;
+  align?: "start" | "center" | "end" | "stretch";
+  justify?: "start" | "center" | "end" | "between";
+}
+
+export interface DesignStyleConfig {
+  background?: string;
+  textColor?: string;
+  borderColor?: string;
+  borderWidth?: "0" | "1" | "2" | "4";
+  borderRadius?: "none" | "sm" | "md" | "lg" | "xl" | "full";
+  shadow?: "none" | "sm" | "md" | "lg";
+  padding?: string;
+  fontSize?: "xs" | "sm" | "base" | "lg" | "xl" | "2xl" | "3xl";
+  fontWeight?: "normal" | "medium" | "semibold" | "bold";
+  textAlign?: "left" | "center" | "right";
+  opacity?: number;
+  customClassName?: string;
+  containerLayout?: ContainerLayoutConfig;
+}
+
+export interface VisibilityRule {
+  mode: "always" | "state_truthy" | "state_falsy" | "equals" | "not_equals" | "expression";
+  stateName?: string;
+  storeName?: string;
+  compareValue?: string;
+  expression?: string;
+  /** Studio-only preview visibility toggle; does not affect compiled runtime code */
+  studioHidden?: boolean;
+}
+
+export interface MotionPreset {
+  preset:
+    | "none"
+    | "fade"
+    | "slide-up"
+    | "slide-down"
+    | "slide-left"
+    | "slide-right"
+    | "scale"
+    | "hover-lift"
+    | "spring";
+  durationMs?: number;
+  delayMs?: number;
+  hoverScale?: number;
+  tapScale?: number;
+  animatePresence?: boolean;
+}
+
+export interface OverlayComponentConfig {
+  triggerLabel?: string;
+  title?: string;
+  description?: string;
+  side?: "top" | "right" | "bottom" | "left";
+  size?: "sm" | "md" | "lg" | "xl";
+}
+
+export interface ExpandableItemConfig {
+  id: string;
+  label: string;
+  content?: string;
+  elements?: ComponentElementBinding[];
+}
+
+export interface ExpandableComponentConfig {
+  defaultExpanded?: boolean;
+  defaultActiveTabId?: string;
+  items?: ExpandableItemConfig[];
+}
+
+export interface SectionGridConfig {
+  columns?: 12 | 24;
+  rowUnitPx?: number;
+  gapPx?: number;
+  minRows?: number;
+  maxWidth?: "full" | "7xl" | "5xl" | "3xl" | "md";
+  paddingX?: number;
+  paddingY?: number;
+  background?: string;
+  allowOverlap?: boolean;
+}
 
 export interface ComponentElementBinding {
   id: string;
@@ -398,6 +525,17 @@ export interface ComponentElementBinding {
 
   description?: string;
   propMappings?: ComponentPropMappings;
+
+  // Webpage Studio design metadata
+  grid?: GridPlacement;
+  style?: DesignStyleConfig;
+  stackTier?: StackTier;
+  zOrder?: number;
+  interactionKind?: InteractionKind;
+  visibilityRule?: VisibilityRule;
+  motionPreset?: MotionPreset;
+  locked?: boolean;
+  customComponentId?: string;
 }
 
 export interface SectionComponentBinding {
@@ -429,6 +567,19 @@ export interface SectionComponentBinding {
 
   description?: string;
   propMappings?: ComponentPropMappings;
+
+  // Webpage Studio Lego grid, style, layer & interaction metadata
+  grid?: GridPlacement;
+  style?: DesignStyleConfig;
+  stackTier?: StackTier;
+  zOrder?: number;
+  interactionKind?: InteractionKind;
+  visibilityRule?: VisibilityRule;
+  motionPreset?: MotionPreset;
+  overlayConfig?: OverlayComponentConfig;
+  expandableConfig?: ExpandableComponentConfig;
+  locked?: boolean;
+  customComponentId?: string;
 }
 
 export type PageSection = {
@@ -445,6 +596,10 @@ export type PageSection = {
   libraries?: string[];
   images?: string[];
   primaryImageUrl?: string;
+  /** Lego grid configuration for this section in the Webpage Editing Studio */
+  gridConfig?: SectionGridConfig;
+  /** When true, compiler generates separate Controller (.ts), UI (.tsx), and CSS (.module.css) files */
+  separateUiAndCode?: boolean;
 };
 
 export type StoreActionType =

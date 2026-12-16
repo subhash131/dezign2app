@@ -1570,9 +1570,10 @@ export const WebPageNode = React.memo(({
           <button
             type="button"
             disabled={isLocked}
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              if (projectId) router.push(`/project/${projectId}/pages/${id}`);
+              if (projectId) router.push(`/project/${projectId}/pages/${id}?mode=design`);
             }}
             className={cn(
               "flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium transition-all",

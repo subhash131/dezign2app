@@ -30,6 +30,8 @@ import {
   SectionComponentBinding,
   ComponentBindingType,
   type SectionTypeMismatch,
+  findNextOpenSlot,
+  getLegoComponentSpec,
 } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -128,6 +130,14 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
     const defaultStoreName = firstStateObj?.storeName;
     const isStore = typeof defaultStoreName === "string" && defaultStoreName.length > 0;
 
+    const defaultSpec = getLegoComponentSpec("button");
+    const defaultGrid = findNextOpenSlot(
+      componentBindings,
+      defaultSpec.defaultGrid.colSpan,
+      defaultSpec.defaultGrid.rowSpan,
+      section.gridConfig?.columns ?? 12,
+    );
+
     const newBinding: SectionComponentBinding = {
       id: newId,
       name: "",
@@ -140,6 +150,9 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
       valueStateName: defaultStateName,
       valueSourceType: isStore ? "store" : "local",
       valueStoreName: defaultStoreName,
+      grid: defaultGrid,
+      interactionKind: defaultSpec.defaultInteractionKind,
+      stackTier: defaultSpec.defaultStackTier,
     };
 
     const nextBindings = [...componentBindings, newBinding];
@@ -489,6 +502,15 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                         className="text-[8px] px-1 py-0 h-3.5 uppercase font-mono font-normal text-muted-foreground shrink-0"
                       >
                         {comp.componentType}
+                      </Badge>
+                    )}
+                    {comp.grid && (
+                      <Badge
+                        variant="outline"
+                        className="text-[8px] px-1 py-0 h-3.5 font-mono text-indigo-500 border-indigo-500/30 shrink-0"
+                        title={`Lego Grid: col ${comp.grid.colStart} (span ${comp.grid.colSpan}), row ${comp.grid.rowStart} (span ${comp.grid.rowSpan})`}
+                      >
+                        {comp.grid.colSpan}x{comp.grid.rowSpan}@{comp.grid.colStart},{comp.grid.rowStart}
                       </Badge>
                     )}
                   </div>

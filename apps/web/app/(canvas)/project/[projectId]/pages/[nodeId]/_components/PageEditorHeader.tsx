@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   XCircle,
   Folder,
+  LayoutGrid,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
@@ -27,7 +28,7 @@ import {
   TooltipTrigger,
 } from "@workspace/ui/components/tooltip";
 
-export type PageViewMode = "code" | "preview" | "split";
+export type PageViewMode = "design" | "code" | "preview" | "split";
 
 export interface PageEditorHeaderProps {
   projectId: string;
@@ -142,8 +143,21 @@ export function PageEditorHeader({
 
       {/* Center: View Mode Segmented Controls + Dev Server Status */}
       <div className="flex items-center gap-2">
-        {/* View Mode Toggle: Code | Preview | Split */}
+        {/* View Mode Toggle: Design | Code | Split | Preview */}
         <div className="flex items-center bg-sidebar-accent/80 border border-sidebar-border rounded-lg p-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => onChangeViewMode("design")}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
+              viewMode === "design"
+                ? "bg-sidebar text-foreground shadow-sm font-semibold"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Design</span>
+          </button>
+
           <button
             type="button"
             onClick={() => onChangeViewMode("code")}

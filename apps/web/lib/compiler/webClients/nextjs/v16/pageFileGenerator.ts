@@ -55,6 +55,10 @@ import { typeStrToTsAndZod } from "../../../generators/schemaToTypeScript";
 import { generateApiClientFile } from "./apiClientTemplate";
 import { toPascalCase as toStorePascalCase } from "./storeGenerators";
 import { deriveRouteFileName, toPascalCase, toPascalServiceName } from "../../../utils";
+import {
+  compileStudioFilesForSection,
+  shouldUseSeparatedStudioCompiler,
+} from "./studioSectionCompiler";
 
 export interface GeneratePageAndComponentFilesParams {
   webClientNodes: BackendNode[];
@@ -1541,15 +1545,34 @@ export function generatePageAndComponentFiles({
 
 
       // Section component file INSIDE section folder under _components
-      const sectionFilePath = `${sectionDir}/${secCompName}.tsx`;
-      pageFiles.push({
-        filename: sectionFilePath,
-        language: "typescript",
-        content: generateSectionComponent(sec, secCompName, secActionMetas, {
-          unmountHooks: sectionUnmountHooks,
-          unmountInlineStatements: sectionUnmountInlineStatements,
-        }),
-      });
+      const webAppCustomComponents = allNodes.find(
+        (n) => n.type === "webApp" && Array.isArray(n.data?.customComponents) && n.data.customComponents.length > 0,
+      )?.data?.customComponents;
+
+      if (shouldUseSeparatedStudioCompiler(sec, node.data?.studioEnabled || node.data?.separateUiAndCode)) {
+        const studioFiles = compileStudioFilesForSection({
+          section: sec,
+          sectionDir,
+          secCompName,
+          eventComponents: secActionMetas,
+          sectionUnmountOptions: {
+            unmountHooks: sectionUnmountHooks,
+            unmountInlineStatements: sectionUnmountInlineStatements,
+          },
+          customComponents: webAppCustomComponents || [],
+        });
+        pageFiles.push(...studioFiles);
+      } else {
+        const sectionFilePath = `${sectionDir}/${secCompName}.tsx`;
+        pageFiles.push({
+          filename: sectionFilePath,
+          language: "typescript",
+          content: generateSectionComponent(sec, secCompName, secActionMetas, {
+            unmountHooks: sectionUnmountHooks,
+            unmountInlineStatements: sectionUnmountInlineStatements,
+          }),
+        });
+      }
 
       // Section index file re-exporting the section component
       pageFiles.push({

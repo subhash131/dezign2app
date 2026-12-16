@@ -18,6 +18,7 @@ import { PageFileExplorer } from "./_components/PageFileExplorer";
 import { PageCodeEditor } from "./_components/PageCodeEditor";
 import { PagePreviewViewport } from "./_components/PagePreviewViewport";
 import { PageAiPanel } from "./_components/PageAiPanel";
+import { WebpageStudioWorkspace } from "./_components/studio/WebpageStudioWorkspace";
 
 import { useTerminalWorkspace } from "../../_components/terminal/hooks/useTerminalWorkspace";
 import { useLocalDirectoryFiles } from "./_hooks/useLocalDirectoryFiles";
@@ -66,18 +67,31 @@ export default function PageEditorPage({
   // Local Page Explorer open state
   const [explorerOpen, setExplorerOpen] = useState(true);
 
-  // View Mode: "code" | "preview" | "split" (Default to split)
+  // View Mode: "design" | "code" | "preview" | "split" (Default to design studio when opened from Edit UI)
   const [viewMode, setViewMode] = useState<PageViewMode>(() => {
     if (typeof window !== "undefined") {
       try {
+        const modeParam = new URLSearchParams(window.location.search).get("mode");
+        if (modeParam === "design" || modeParam === "code" || modeParam === "preview" || modeParam === "split") {
+          return modeParam;
+        }
         const saved = localStorage.getItem(`page_editor_view_mode_${projectId}`);
-        if (saved === "code" || saved === "preview" || saved === "split") {
+        if (saved === "design" || saved === "code" || saved === "preview" || saved === "split") {
           return saved;
         }
       } catch (e) {}
     }
-    return "split";
+    return "design";
   });
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const modeParam = new URLSearchParams(window.location.search).get("mode");
+      if (modeParam === "design" || modeParam === "code" || modeParam === "preview" || modeParam === "split") {
+        setViewMode(modeParam);
+      }
+    }
+  }, [nodeId]);
 
   const handleChangeViewMode = (mode: PageViewMode) => {
     setViewMode(mode);
@@ -443,30 +457,54 @@ export default function PageEditorPage({
         onReset={currentCustomCode ? handleReset : undefined}
       />
 
-      {/* Main Studio Workspace: Left Local File Explorer + Center Viewport (Code/Preview/Split + Terminal) + Right AI Panel */}
+      {/* Main Studio Workspace: Left Local File Explorer + Center Viewport (Design/Code/Preview/Split + Terminal) + Right AI Panel */}
       <div className="flex-1 min-h-0 w-full flex overflow-hidden relative">
-        {/* Left: Real Local Files Explorer Sidebar */}
-        <PageFileExplorer
-          isOpen={explorerOpen}
-          onToggle={() => setExplorerOpen(false)}
-          outputDir={outputDir}
-          onPickDirectory={handlePickDirectory}
-          fileTree={fileTree}
-          activePath={activeFilePath}
-          pageDefaultPath={defaultFilePath}
-          pageName={pageName}
-          expandedPaths={expandedPaths}
-          onToggleExpand={handleToggleExpand}
-          onSelectFile={handleSelectFile}
-          totalFiles={totalFiles}
-          onRefreshFiles={refreshFiles}
-          isLoading={isLoadingLocalFiles}
-        />
+        {/* Left: Real Local Files Explorer Sidebar (hidden in Design mode unless opened) */}
+        {viewMode !== "design" && (
+          <PageFileExplorer
+            isOpen={explorerOpen}
+            onToggle={() => setExplorerOpen(false)}
+            outputDir={outputDir}
+            onPickDirectory={handlePickDirectory}
+            fileTree={fileTree}
+            activePath={activeFilePath}
+            pageDefaultPath={defaultFilePath}
+            pageName={pageName}
+            expandedPaths={expandedPaths}
+            onToggleExpand={handleToggleExpand}
+            onSelectFile={handleSelectFile}
+            totalFiles={totalFiles}
+            onRefreshFiles={refreshFiles}
+            isLoading={isLoadingLocalFiles}
+          />
+        )}
 
-        {/* Center: Main Viewport (Split, Code, or Preview) + Docked Bottom Terminal */}
+        {/* Center: Main Viewport (Design, Split, Code, or Preview) + Docked Bottom Terminal */}
         <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden relative">
           {/* Active Viewport Area */}
           <div className="flex-1 min-h-0 w-full flex overflow-hidden relative">
+            {/* View Mode: Design (Figma-like Lego Studio) */}
+            {viewMode === "design" && (
+              node ? (
+                <WebpageStudioWorkspace
+                  projectId={projectId}
+                  projectName={projectName}
+                  pageNode={node}
+                  webAppNode={connectedWebAppNode}
+                  allNodes={nodes}
+                  allEdges={edges}
+                  outputDir={outputDir}
+                  onFilesSynced={() => {
+                    refreshFiles();
+                    reloadPreview();
+                  }}
+                />
+              ) : (
+                <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground">
+                  Loading WebPage node...
+                </div>
+              )
+            )}
             {/* View Mode: Split (Code on left + Preview on right) */}
             {viewMode === "split" && (
               <>

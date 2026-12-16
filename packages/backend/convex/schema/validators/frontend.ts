@@ -297,6 +297,30 @@ export const componentElementBindingConvexValidator = v.object({
   actionName: v.optional(v.string()),
   description: v.optional(v.string()),
   propMappings: v.optional(v.any()),
+  grid: v.optional(v.any()),
+  style: v.optional(v.any()),
+  stackTier: v.optional(
+    v.union(
+      v.literal("flow"),
+      v.literal("elevated"),
+      v.literal("sticky"),
+      v.literal("overlay"),
+      v.literal("toast"),
+    ),
+  ),
+  zOrder: v.optional(v.number()),
+  interactionKind: v.optional(
+    v.union(
+      v.literal("flow"),
+      v.literal("expandable"),
+      v.literal("overlay"),
+      v.literal("conditional"),
+    ),
+  ),
+  visibilityRule: v.optional(v.any()),
+  motionPreset: v.optional(v.any()),
+  locked: v.optional(v.boolean()),
+  customComponentId: v.optional(v.string()),
 });
 
 // Section Component Binding Validator
@@ -320,6 +344,32 @@ export const sectionComponentBindingConvexValidator = v.object({
   description: v.optional(v.string()),
   propMappings: v.optional(v.any()),
   elements: v.optional(v.array(componentElementBindingConvexValidator)),
+  grid: v.optional(v.any()),
+  style: v.optional(v.any()),
+  stackTier: v.optional(
+    v.union(
+      v.literal("flow"),
+      v.literal("elevated"),
+      v.literal("sticky"),
+      v.literal("overlay"),
+      v.literal("toast"),
+    ),
+  ),
+  zOrder: v.optional(v.number()),
+  interactionKind: v.optional(
+    v.union(
+      v.literal("flow"),
+      v.literal("expandable"),
+      v.literal("overlay"),
+      v.literal("conditional"),
+    ),
+  ),
+  visibilityRule: v.optional(v.any()),
+  motionPreset: v.optional(v.any()),
+  overlayConfig: v.optional(v.any()),
+  expandableConfig: v.optional(v.any()),
+  locked: v.optional(v.boolean()),
+  customComponentId: v.optional(v.string()),
 });
 
 // Page Section Validator
@@ -358,6 +408,8 @@ export const pageSectionConvexValidator = v.object({
   componentType: v.optional(v.string()),
   components: v.optional(v.any()),
   subSections: v.optional(v.any()),
+  gridConfig: v.optional(v.any()),
+  separateUiAndCode: v.optional(v.boolean()),
 });
 
 // Protection Rule Validator
@@ -567,6 +619,8 @@ export const webPageConvexDataValidator = v.object({
   ),
   autoGeneratePresignEndpoint: v.optional(v.boolean()),
   presignEndpointId: v.optional(v.string()),
+  studioEnabled: v.optional(v.boolean()),
+  separateUiAndCode: v.optional(v.boolean()),
   unmountCleanup: v.optional(
     v.object({
       enabled: v.optional(v.boolean()),
