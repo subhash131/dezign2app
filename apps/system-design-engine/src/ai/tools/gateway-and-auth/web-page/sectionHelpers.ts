@@ -1,6 +1,7 @@
 import {
   getEndpointInHandle,
   getWebPageActionOutHandle,
+  getWebRtcClientEmitInHandle,
   getWsClientEmitInHandle,
   type EdgeLike,
   type EndpointLikeRecord,
@@ -228,6 +229,82 @@ export async function wireActionWebSocketEmits(params: {
   }
 
   return { wiredWebSocketEmits };
+}
+
+/**
+ * Auto-wires `webrtc_emit` actionSteps from `webPage` (`events-<actionId>`)
+ * to `WebRtcNode` client emitters (`webrtc-client-emit-in-<emitterId>`).
+ */
+export async function wireActionWebRtcEmits(params: {
+  convex: Parameters<typeof applyConnectionWithEffects>[0]["convex"];
+  projectId: string;
+  pageId: string;
+  nodes: readonly NodeLike[];
+  wiredKeys: Set<string>;
+  actions: ReadonlyArray<{
+    id: string;
+    name: string;
+    actionSteps: readonly FrontendActionStepLike[];
+  }>;
+}): Promise<{
+  wiredWebRtcEmits: Array<{
+    actionId: string;
+    actionName: string;
+    webrtcNodeId: string;
+    webrtcEmitterId: string;
+    edgeId?: string;
+  }>;
+}> {
+  const { convex, projectId, pageId, nodes, wiredKeys, actions } = params;
+  const wiredWebRtcEmits: Array<{
+    actionId: string;
+    actionName: string;
+    webrtcNodeId: string;
+    webrtcEmitterId: string;
+    edgeId?: string;
+  }> = [];
+
+  for (const act of actions) {
+    for (const st of act.actionSteps) {
+      if (st.type !== "webrtc_emit") continue;
+      const rtcNodeId = typeof st.webrtcNodeId === "string" ? st.webrtcNodeId : undefined;
+      const emitterId =
+        typeof st.webrtcEmitterId === "string" ? st.webrtcEmitterId : undefined;
+      if (!rtcNodeId || !emitterId) continue;
+      const rtcNode = nodes.find((n) => n.id === rtcNodeId && n.type === "webrtc");
+      if (!rtcNode) continue;
+
+      const sourceHandle = getWebPageActionOutHandle(act.id);
+      const targetHandle = getWebRtcClientEmitInHandle(emitterId);
+      const key = `${pageId}::${sourceHandle}->${rtcNodeId}::${targetHandle}`;
+      if (wiredKeys.has(key)) continue;
+
+      const wireRes = await applyConnectionWithEffects({
+        convex,
+        projectId,
+        sourceNodeId: pageId,
+        targetNodeId: rtcNodeId,
+        sourceHandle,
+        targetHandle,
+        extraEdgeData:
+          typeof st.order === "number"
+            ? { sequenceOrder: st.order, label: String(st.order) }
+            : undefined,
+      });
+      if (wireRes.ok) {
+        wiredKeys.add(key);
+        wiredWebRtcEmits.push({
+          actionId: act.id,
+          actionName: act.name,
+          webrtcNodeId: rtcNodeId,
+          webrtcEmitterId: emitterId,
+          edgeId: wireRes.edgeId,
+        });
+      }
+    }
+  }
+
+  return { wiredWebRtcEmits };
 }
 
 export function buildWiredEdgeKeySet(edges: readonly EdgeLike[]): Set<string> {

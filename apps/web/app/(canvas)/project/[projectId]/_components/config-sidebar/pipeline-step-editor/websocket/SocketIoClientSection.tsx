@@ -14,7 +14,7 @@ import {
 } from "@workspace/ui/components/select";
 import { cn } from "@workspace/ui/lib/utils";
 import { SocketIoStepConfig } from "@workspace/canvas/types";
-import { LocalInput } from "../../../../backend-nodes/graph-nodes/common/LocalInput";
+import { LocalInput } from "../../../backend-nodes/graph-nodes/common/LocalInput";
 import { SocketIoCollapsibleGroup } from "./SocketIoCollapsibleGroup";
 import { countClientActive } from "./socketIoPresets";
 

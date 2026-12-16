@@ -42,9 +42,9 @@ import {
   syncHostServiceWsEdges,
   syncServiceWsListenerEdge,
 } from "../backend-nodes/graph-nodes/nodes/compute/serviceWebSocketUtils";
-import { SocketIoServerSection } from "./pipeline-step-editor/push-to-client/websocket/SocketIoServerSection";
+import { SocketIoServerSection } from "./pipeline-step-editor/websocket/SocketIoServerSection";
 import { cleanupWebSocketListenerCanvasEffects } from "./pipeline-step-editor/pipelineStepCanvasCleanup";
-import { SocketIoClientSection } from "./pipeline-step-editor/push-to-client/websocket/SocketIoClientSection";
+import { SocketIoClientSection } from "./pipeline-step-editor/websocket/SocketIoClientSection";
 
 export interface WebSocketNodeConfigProps {
   id: string;

@@ -15,6 +15,7 @@ import {
   connectStorageEdgeTool,
   connectTypeReferenceEdgeTool,
   connectWebPageToZoneTool,
+  connectWebRtcEdgeTool,
   connectWebSocketEdgeTool,
   deleteEdgeTool,
 } from "./edges";
@@ -63,6 +64,7 @@ import {
 } from "./databases";
 import { upsertExternalApiTool, upsertKafkaAndEventsTool } from "./brokers";
 import { upsertServiceWebSocketListenerTool, upsertWebSocketTool } from "./websocket";
+import { upsertServiceWebRtcListenerTool, upsertWebRtcTool } from "./webrtc";
 import { upsertLangGraphAgentTool, upsertLangGraphStudioGraphTool } from "./langgraph";
 import { upsertLangGraphInvokeStepTool } from "./langgraphInvokeStep";
 
@@ -77,6 +79,7 @@ export * from "./transformer";
 export * from "./databases";
 export * from "./brokers";
 export * from "./websocket";
+export * from "./webrtc";
 export * from "./langgraph";
 export * from "./langgraphInvokeStep";
 export * from "./action-generators";
@@ -148,6 +151,8 @@ export const BACKEND_AND_INFRA_TOOLS = [
   upsertKafkaAndEventsTool,
   upsertWebSocketTool,
   upsertServiceWebSocketListenerTool,
+  upsertWebRtcTool,
+  upsertServiceWebRtcListenerTool,
   upsertExternalApiTool,
   upsertLangGraphAgentTool,
   upsertLangGraphStudioGraphTool,
@@ -185,13 +190,14 @@ export const allTools = [
   searchNpmPackagesTool,
   runTransformerTestsTool,
   upsertDbRefTool,
-  upsertEntityDbOperationTool,
   upsertRedisCacheRefTool,
   upsertVectorDbRefTool,
   upsertStorageAndOpRefTool,
   upsertKafkaAndEventsTool,
   upsertWebSocketTool,
   upsertServiceWebSocketListenerTool,
+  upsertWebRtcTool,
+  upsertServiceWebRtcListenerTool,
   upsertExternalApiTool,
   upsertLangGraphAgentTool,
   upsertLangGraphStudioGraphTool,

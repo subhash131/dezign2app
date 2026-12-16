@@ -26,6 +26,7 @@ import {
 import { getServicePort, resolveLinkedEndpoint, resolvePageRefLink } from "./endpointResolver";
 import { generateProjectConfigFiles } from "./configTemplates";
 import { generateWebAppWsEmittersFile } from "./wsEmittersGenerator";
+import { generateWebAppRtcEmittersFile } from "./rtcEmittersGenerator";
 import type { WebSocketPackageMeta } from "../../../compileWebSocketNodes";
 import { generateEnvFilesForNode } from "@/lib/compiler/generators/generateEnvFile";
 import { generateRootLayout, generateRouteGroupLayouts } from "./layoutGenerators";
@@ -913,6 +914,11 @@ export function compileNextjsV16WebClient(
   const wsEmittersFile = generateWebAppWsEmittersFile(enrichedAllNodes, webSocketPackages);
   if (wsEmittersFile) {
     files.push(wsEmittersFile);
+  }
+
+  const rtcEmittersFile = generateWebAppRtcEmittersFile(enrichedAllNodes);
+  if (rtcEmittersFile) {
+    files.push(rtcEmittersFile);
   }
 
   if (

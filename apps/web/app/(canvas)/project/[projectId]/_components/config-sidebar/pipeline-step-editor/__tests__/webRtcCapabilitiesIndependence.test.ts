@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   resolveCapabilitiesFromStep,
   computeMediaMode,
-} from "../PushToClientStepSection";
+} from "../pushToClientUtils";
 import { PipelineStepDraft } from "../types";
 
 describe("WebRTC Capability Independence & Decoupling", () => {
@@ -10,9 +10,8 @@ describe("WebRTC Capability Independence & Decoupling", () => {
     it("preserves Microphone disabled when Speaker is enabled (Fixes coupling bug)", () => {
       const step: PipelineStepDraft = {
         id: "step-1",
-        type: "push_to_client",
+        type: "webrtc_emit",
         name: "Push WebRTC",
-        clientDeliveryProtocol: "WEBRTC",
         clientDeliveryMediaMode: "audio", // legacy or computed mode
         clientDeliveryEnableMic: false, // User explicitly unchecked Mic
         clientDeliveryEnableSpeaker: true, // User enabled Speaker
@@ -26,9 +25,8 @@ describe("WebRTC Capability Independence & Decoupling", () => {
     it("preserves Speaker disabled when Microphone is enabled", () => {
       const step: PipelineStepDraft = {
         id: "step-2",
-        type: "push_to_client",
+        type: "webrtc_emit",
         name: "Push WebRTC",
-        clientDeliveryProtocol: "WEBRTC",
         clientDeliveryMediaMode: "audio",
         clientDeliveryEnableMic: true,
         clientDeliveryEnableSpeaker: false, // User explicitly unchecked Speaker
@@ -42,9 +40,8 @@ describe("WebRTC Capability Independence & Decoupling", () => {
     it("preserves Camera disabled when Remote Video is enabled (Fixes coupling bug)", () => {
       const step: PipelineStepDraft = {
         id: "step-3",
-        type: "push_to_client",
+        type: "webrtc_emit",
         name: "Push WebRTC",
-        clientDeliveryProtocol: "WEBRTC",
         clientDeliveryMediaMode: "video", // legacy or computed mode
         clientDeliveryEnableCamera: false, // User explicitly unchecked Camera
         clientDeliveryEnableRemoteVideo: true, // User enabled Remote Video (watch only)
@@ -58,9 +55,8 @@ describe("WebRTC Capability Independence & Decoupling", () => {
     it("preserves Remote Video disabled when Camera is enabled (broadcast only)", () => {
       const step: PipelineStepDraft = {
         id: "step-4",
-        type: "push_to_client",
+        type: "webrtc_emit",
         name: "Push WebRTC",
-        clientDeliveryProtocol: "WEBRTC",
         clientDeliveryMediaMode: "video",
         clientDeliveryEnableCamera: true,
         clientDeliveryEnableRemoteVideo: false,
@@ -74,9 +70,8 @@ describe("WebRTC Capability Independence & Decoupling", () => {
     it("allows Screen Share to be enabled independently of Camera and Remote Video", () => {
       const step: PipelineStepDraft = {
         id: "step-5",
-        type: "push_to_client",
+        type: "webrtc_emit",
         name: "Push WebRTC",
-        clientDeliveryProtocol: "WEBRTC",
         clientDeliveryEnableCamera: false,
         clientDeliveryEnableRemoteVideo: false,
         clientDeliveryEnableScreenShare: true,
@@ -91,9 +86,8 @@ describe("WebRTC Capability Independence & Decoupling", () => {
     it("allows pure data-only connection with all audio and video disabled", () => {
       const step: PipelineStepDraft = {
         id: "step-6",
-        type: "push_to_client",
+        type: "webrtc_emit",
         name: "Push WebRTC",
-        clientDeliveryProtocol: "WEBRTC",
         clientDeliveryEnableDataChannel: true,
         clientDeliveryEnableMic: false,
         clientDeliveryEnableSpeaker: false,
@@ -114,9 +108,8 @@ describe("WebRTC Capability Independence & Decoupling", () => {
     it("supports legacy steps where granular flags are undefined (backward compatibility)", () => {
       const legacyAudioStep: PipelineStepDraft = {
         id: "step-legacy-audio",
-        type: "push_to_client",
+        type: "webrtc_emit",
         name: "Legacy Audio WebRTC",
-        clientDeliveryProtocol: "WEBRTC",
         clientDeliveryMediaMode: "audio",
       };
 
@@ -128,9 +121,8 @@ describe("WebRTC Capability Independence & Decoupling", () => {
 
       const legacyVideoStep: PipelineStepDraft = {
         id: "step-legacy-video",
-        type: "push_to_client",
+        type: "webrtc_emit",
         name: "Legacy Video WebRTC",
-        clientDeliveryProtocol: "WEBRTC",
         clientDeliveryMediaMode: "video",
       };
 

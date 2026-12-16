@@ -3,6 +3,7 @@ export * from "./SectionBlock";
 export * from "./SectionList";
 export * from "./RealtimeConnectionList";
 export * from "./WebSocketSection";
+export * from "./WebRtcSection";
 export * from "./useZoneHandLayout";
 export * from "./SectionStateObjectsList";
 export * from "./SectionComponentBindingsList";

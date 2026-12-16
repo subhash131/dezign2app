@@ -28,8 +28,10 @@ import { EarlyReturnStepSection } from "./EarlyReturnStepSection";
 import { ConditionExprEditor } from "./ConditionExprEditor";
 import { useStepRowState } from "./useStepRowState";
 import { StepType, PipelineStepDraft, AvailableSource } from "./types";
-import { PushToClientStepSection } from "./PushToClientStepSection";
+import { SseStepSection } from "./SseStepSection";
 import { WebSocketEmitStepSection } from "./WebSocketEmitStepSection";
+import { WebRtcEmitStepSection } from "./WebRtcEmitStepSection";
+import { WebhookPushStepSection } from "./WebhookPushStepSection";
 import { StepOnErrorSection } from "./StepOnErrorSection";
 import { LangGraphInvokeStepSection } from "./LangGraphInvokeStepSection";
 import { TargetVariableCombobox } from "./TargetVariableCombobox";
@@ -49,7 +51,10 @@ const HAS_OUTPUT_VAR_TYPES = new Set<StepType>([
   "external_call",
   "email_send",
   "payments_operation",
+  "sse",
   "websocket_emit",
+  "webrtc_emit",
+  "webhook_push",
   "langgraph_invoke",
 ]);
 
@@ -257,8 +262,14 @@ const StepRowComponent = ({
                           ? `earlyReturn${index + 1}`
                           : v === "langgraph_invoke"
                           ? `agentResult${index + 1}`
+                          : v === "sse"
+                          ? `sseResult${index + 1}`
                           : v === "websocket_emit"
                           ? `wsEmitResult${index + 1}`
+                          : v === "webrtc_emit"
+                          ? `rtcEmitResult${index + 1}`
+                          : v === "webhook_push"
+                          ? `webhookResult${index + 1}`
                           : `step${index + 1}Result`;
                       onChange({
                         ...step,
@@ -664,9 +675,9 @@ const StepRowComponent = ({
                   );
                 }
 
-                if (step.type === "push_to_client") {
+                if (step.type === "sse") {
                   return (
-                    <PushToClientStepSection
+                    <SseStepSection
                       step={step}
                       allNodes={allNodes}
                       allEdges={allEdges}
@@ -682,7 +693,48 @@ const StepRowComponent = ({
                       onAutoMapArguments={handleAutoMapArguments}
                     >
                       {argumentBindingsSection}
-                    </PushToClientStepSection>
+                    </SseStepSection>
+                  );
+                }
+
+                if (step.type === "webhook_push") {
+                  return (
+                    <WebhookPushStepSection
+                      step={step}
+                      allNodes={allNodes}
+                      allEdges={allEdges}
+                      serviceNodeId={serviceNodeId}
+                      canvasTargetNodeId={canvasTargetNodeId}
+                      canvasSourceHandle={canvasSourceHandle}
+                      endpoint={endpoint}
+                      consumedEvent={consumedEvent}
+                      webSocketListener={webSocketListener}
+                      expectedArgs={expectedArgs}
+                      availableSources={availableSources}
+                      onChange={onChange}
+                      onAutoMapArguments={handleAutoMapArguments}
+                    >
+                      {argumentBindingsSection}
+                    </WebhookPushStepSection>
+                  );
+                }
+
+                if (step.type === "webrtc_emit") {
+                  return (
+                    <WebRtcEmitStepSection
+                      step={step}
+                      allNodes={allNodes}
+                      allSteps={allSteps || endpoint?.pipelineSteps}
+                      serviceNodeId={serviceNodeId}
+                      canvasTargetNodeId={canvasTargetNodeId}
+                      canvasSourceHandle={canvasSourceHandle}
+                      endpoint={endpoint}
+                      consumedEvent={consumedEvent}
+                      webSocketListener={webSocketListener}
+                      onChange={onChange}
+                    >
+                      {argumentBindingsSection}
+                    </WebRtcEmitStepSection>
                   );
                 }
 

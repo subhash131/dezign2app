@@ -12,7 +12,7 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import { SocketIoEventDeliveryOptions, SocketIoStepConfig } from "@workspace/canvas/types";
-import { LocalInput } from "../../../../backend-nodes/graph-nodes/common/LocalInput";
+import { LocalInput } from "../../../backend-nodes/graph-nodes/common/LocalInput";
 import { SocketIoCollapsibleGroup } from "./SocketIoCollapsibleGroup";
 import { countFlagsAndAckActive, getActionMeta } from "./socketIoPresets";
 

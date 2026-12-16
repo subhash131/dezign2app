@@ -52,7 +52,7 @@ export const upsertPageRefTool = tool(
   {
     name: "upsert_page_ref",
     description:
-      "Create or update a PageRef proxy node pointing to an existing WebPage (used as a clean navigation target or server `push_to_client` / realtime stream receiver via `ref-out` -> `rtc-right-in-<rtcId>`).",
+      "Create or update a PageRef proxy node pointing to an existing WebPage (used as a clean navigation target or server `sse` / `websocket_emit` / `webrtc_emit` realtime stream receiver via `ref-out` -> `rtc-right-in-<rtcId>`).",
     schema: z.object({
       nodeId: z.string().optional(),
       targetPageId: z.string(),

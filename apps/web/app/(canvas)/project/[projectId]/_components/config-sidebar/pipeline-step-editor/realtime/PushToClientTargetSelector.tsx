@@ -356,12 +356,23 @@ export const PushToClientTargetSelector: React.FC<PushToClientTargetSelectorProp
       ? `webapp:${matchedWebApp.id}`
       : "__all__";
 
+  const effectiveProtocol =
+    step.type === "websocket_emit"
+      ? "WEBSOCKET"
+      : step.type === "webrtc_emit"
+        ? "WEBRTC"
+        : step.type === "webhook_push"
+          ? "API_PUSH"
+          : step.type === "sse"
+            ? "SSE"
+            : step.clientDeliveryProtocol || "SSE";
+
   const resolvedServerUrlPreview = useMemo(
     () =>
       selectedServerNode
         ? resolveServerProtocolUrl(
             selectedServerNode,
-            step.clientDeliveryProtocol || "SSE",
+            effectiveProtocol,
             {
               endpointId: selectedServerEndpointId || undefined,
               namespace: step.clientDeliverySocketIo?.namespace,
@@ -370,7 +381,7 @@ export const PushToClientTargetSelector: React.FC<PushToClientTargetSelectorProp
         : undefined,
     [
       selectedServerNode,
-      step.clientDeliveryProtocol,
+      effectiveProtocol,
       selectedServerEndpointId,
       step.clientDeliverySocketIo?.namespace,
     ],

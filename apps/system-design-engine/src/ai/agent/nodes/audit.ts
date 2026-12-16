@@ -846,35 +846,65 @@ export function auditCanvasInvariants(
 
     const sections = Array.isArray(pageData?.sections) ? pageData.sections : [];
     for (const sec of sections) {
+      const rtcNodes = nodes.filter((n) => n.type === "webrtc");
+      const rtcEnabled = Boolean(pageData?.webrtcEnabled);
       for (const act of sec.actions || []) {
         const actId = String(act.id || "");
         const steps = Array.isArray(act.actionSteps) ? act.actionSteps : [];
         for (const st of steps) {
-          if (st.type !== "websocket_emit") continue;
-          if (!wsEnabled) {
-            warnings.push(
-              `WebPage "${page.id}" action "${String(act.name || actId)}" emits over WebSocket without \`websocketEnabled: true\` (connection must be established first).`,
-            );
-          }
-          const wsId = typeof st.websocketNodeId === "string" ? st.websocketNodeId : "";
-          const emId = typeof st.websocketEmitterId === "string" ? st.websocketEmitterId : "";
-          const wsNode = wsId ? wsNodes.find((n) => n.id === wsId) : undefined;
-          if (!wsNode || !emId) {
-            warnings.push(
-              `WebPage "${page.id}" action "${String(act.name || actId)}" has \`websocket_emit\` missing a valid \`websocketNodeId\` or \`websocketEmitterId\`.`,
-            );
-          } else {
-            const hasEdge = edges.some(
-              (e) =>
-                e.source === page.id &&
-                e.sourceHandle === getWebPageActionOutHandle(actId) &&
-                e.target === wsId &&
-                e.targetHandle === `ws-client-emit-in-${emId}`,
-            );
-            if (!hasEdge) {
+          if (st.type === "websocket_emit") {
+            if (!wsEnabled) {
               warnings.push(
-                `WebPage "${page.id}" action "${String(act.name || actId)}" is missing edge \`events-${actId}\` -> WebSocketNode "${wsId}" (\`ws-client-emit-in-${emId}\`).`,
+                `WebPage "${page.id}" action "${String(act.name || actId)}" emits over WebSocket without \`websocketEnabled: true\` (connection must be established first).`,
               );
+            }
+            const wsId = typeof st.websocketNodeId === "string" ? st.websocketNodeId : "";
+            const emId = typeof st.websocketEmitterId === "string" ? st.websocketEmitterId : "";
+            const wsNode = wsId ? wsNodes.find((n) => n.id === wsId) : undefined;
+            if (!wsNode || !emId) {
+              warnings.push(
+                `WebPage "${page.id}" action "${String(act.name || actId)}" has \`websocket_emit\` missing a valid \`websocketNodeId\` or \`websocketEmitterId\`.`,
+              );
+            } else {
+              const hasEdge = edges.some(
+                (e) =>
+                  e.source === page.id &&
+                  e.sourceHandle === getWebPageActionOutHandle(actId) &&
+                  e.target === wsId &&
+                  e.targetHandle === `ws-client-emit-in-${emId}`,
+              );
+              if (!hasEdge) {
+                warnings.push(
+                  `WebPage "${page.id}" action "${String(act.name || actId)}" is missing edge \`events-${actId}\` -> WebSocketNode "${wsId}" (\`ws-client-emit-in-${emId}\`).`,
+                );
+              }
+            }
+          } else if (st.type === "webrtc_emit") {
+            if (!rtcEnabled) {
+              warnings.push(
+                `WebPage "${page.id}" action "${String(act.name || actId)}" emits over WebRTC without \`webrtcEnabled: true\` (peer connection must be established first).`,
+              );
+            }
+            const rtcId = typeof st.webrtcNodeId === "string" ? st.webrtcNodeId : "";
+            const emId = typeof st.webrtcEmitterId === "string" ? st.webrtcEmitterId : "";
+            const rtcNode = rtcId ? rtcNodes.find((n) => n.id === rtcId) : undefined;
+            if (!rtcNode || !emId) {
+              warnings.push(
+                `WebPage "${page.id}" action "${String(act.name || actId)}" has \`webrtc_emit\` missing a valid \`webrtcNodeId\` or \`webrtcEmitterId\`.`,
+              );
+            } else {
+              const hasEdge = edges.some(
+                (e) =>
+                  e.source === page.id &&
+                  e.sourceHandle === getWebPageActionOutHandle(actId) &&
+                  e.target === rtcId &&
+                  e.targetHandle === `webrtc-client-emit-in-${emId}`,
+              );
+              if (!hasEdge) {
+                warnings.push(
+                  `WebPage "${page.id}" action "${String(act.name || actId)}" is missing edge \`events-${actId}\` -> WebRtcNode "${rtcId}" (\`webrtc-client-emit-in-${emId}\`).`,
+                );
+              }
             }
           }
         }
@@ -905,7 +935,11 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("WebSocketNode") ||
       w.includes("websocketEnabled") ||
       w.includes("websocket_emit") ||
-      w.includes("WebSocket listener")
+      w.includes("WebSocket listener") ||
+      w.includes("WebRtcNode") ||
+      w.includes("webrtcEnabled") ||
+      w.includes("webrtc_emit") ||
+      w.includes("WebRTC listener")
     ) {
       return true;
     }

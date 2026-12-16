@@ -265,8 +265,14 @@ export function resolvePagesInfo(
         } else {
           const edgeToPageRef = allEdges.find(
             (e) =>
-              (e.source === srcNodeId || (step.websocketNodeId && e.source === step.websocketNodeId)) &&
-              (!sourceItemId || !e.sourceHandle || e.sourceHandle.includes(sourceItemId) || (step.websocketResourceId && e.sourceHandle.includes(step.websocketResourceId))) &&
+              (e.source === srcNodeId ||
+                (step.websocketNodeId && e.source === step.websocketNodeId) ||
+                (step.webrtcNodeId && e.source === step.webrtcNodeId)) &&
+              (!sourceItemId ||
+                !e.sourceHandle ||
+                e.sourceHandle.includes(sourceItemId) ||
+                (step.websocketResourceId && e.sourceHandle.includes(step.websocketResourceId)) ||
+                (step.webrtcResourceId && e.sourceHandle.includes(step.webrtcResourceId))) &&
               allNodes.some(
                 (n) =>
                   n.id === e.target &&
@@ -286,8 +292,14 @@ export function resolvePagesInfo(
             !step.langGraphStreamingProtocol) &&
           isTargetPage;
 
+        const isRealtimeStep =
+          step.type === "sse" ||
+          step.type === "websocket_emit" ||
+          step.type === "webrtc_emit" ||
+          step.type === "webhook_push";
+
         if (
-          (step.type === "push_to_client" && isTargetPage) ||
+          (isRealtimeStep && isTargetPage) ||
           isLangGraphStreaming
         ) {
           const srcNode = allNodes.find((n) => n.id === srcNodeId);
@@ -298,9 +310,24 @@ export function resolvePagesInfo(
             step.websocketResourceId && wsNode?.data?.emitters
               ? wsNode.data.emitters.find((em) => em.id === step.websocketResourceId)
               : undefined;
+          const rtcNode = step.webrtcNodeId
+            ? allNodes.find((n) => n.id === step.webrtcNodeId && n.type === "webrtc")
+            : undefined;
+          const rtcEmitter =
+            step.webrtcResourceId && rtcNode?.data?.rtcEmitters
+              ? rtcNode.data.rtcEmitters.find((em) => em.id === step.webrtcResourceId)
+              : undefined;
           const stepProtocol = isLangGraphStreaming
             ? (step.langGraphStreamingProtocol === "websocket" ? "WEBSOCKET" : "SSE")
-            : step.clientDeliveryProtocol;
+            : step.type === "sse"
+              ? "SSE"
+              : step.type === "websocket_emit"
+                ? "WEBSOCKET"
+                : step.type === "webrtc_emit"
+                  ? "WEBRTC"
+                  : step.type === "webhook_push"
+                    ? "API_PUSH"
+                    : step.clientDeliveryProtocol;
           const deliveryProto: RealtimeProtocol =
             stepProtocol === "WEBSOCKET"
               ? "WEBSOCKET"
@@ -334,6 +361,7 @@ export function resolvePagesInfo(
             protocol: deliveryProto,
             eventName:
               wsSio?.eventName ||
+              rtcEmitter?.name ||
               step.clientDeliveryEventName ||
               wsEmitter?.name ||
               (isLangGraphStreaming
@@ -344,18 +372,30 @@ export function resolvePagesInfo(
             room:
               wsSio?.rooms?.[0] ||
               wsEmitter?.rooms?.[0] ||
+              rtcEmitter?.rooms?.[0] ||
               step.clientDeliveryRoom ||
               step.langGraphStreamingRoom,
             mediaMode: isStepRtc
-              ? (stepCaps ? computeMediaMode(stepCaps) : (step.clientDeliveryMediaMode || "data"))
+              ? (stepCaps
+                  ? computeMediaMode(stepCaps)
+                  : (step.clientDeliveryMediaMode ||
+                      (rtcEmitter?.mediaCapabilities?.enableCamera || rtcEmitter?.mediaCapabilities?.enableRemoteVideo
+                        ? rtcEmitter?.mediaCapabilities?.enableMic || rtcEmitter?.mediaCapabilities?.enableSpeaker
+                          ? "audio-video"
+                          : "video"
+                        : rtcEmitter?.mediaCapabilities?.enableMic || rtcEmitter?.mediaCapabilities?.enableSpeaker
+                          ? "audio"
+                          : "data")))
               : undefined,
-            enableDataChannel: stepCaps ? stepCaps.enableDataChannel : (step.clientDeliveryEnableDataChannel !== false),
-            enableMic: stepCaps ? stepCaps.enableMic : false,
-            enableSpeaker: stepCaps ? stepCaps.enableSpeaker : false,
-            enableCamera: stepCaps ? stepCaps.enableCamera : false,
-            enableScreenShare: stepCaps ? stepCaps.enableScreenShare : false,
-            enableRemoteVideo: stepCaps ? stepCaps.enableRemoteVideo : false,
-            iceServerUrl: step.clientDeliveryIceServer,
+            enableDataChannel: stepCaps
+              ? stepCaps.enableDataChannel
+              : (rtcEmitter?.mediaCapabilities?.enableDataChannel ?? step.clientDeliveryEnableDataChannel !== false),
+            enableMic: stepCaps ? stepCaps.enableMic : Boolean(rtcEmitter?.mediaCapabilities?.enableMic),
+            enableSpeaker: stepCaps ? stepCaps.enableSpeaker : Boolean(rtcEmitter?.mediaCapabilities?.enableSpeaker),
+            enableCamera: stepCaps ? stepCaps.enableCamera : Boolean(rtcEmitter?.mediaCapabilities?.enableCamera),
+            enableScreenShare: stepCaps ? stepCaps.enableScreenShare : Boolean(rtcEmitter?.mediaCapabilities?.enableScreenShare),
+            enableRemoteVideo: stepCaps ? stepCaps.enableRemoteVideo : Boolean(rtcEmitter?.mediaCapabilities?.enableRemoteVideo),
+            iceServerUrl: step.clientDeliveryIceServer || rtcNode?.data?.rtcServerConfig?.iceServers?.[0]?.urls,
             description: sourceItemName || step.name,
             sourceServiceNodeId: srcNodeId,
             sourceServiceLabel: srcNode?.data?.label || srcNode?.type || "Service",
@@ -364,6 +404,8 @@ export function resolvePagesInfo(
             sourceItemType,
             websocketNodeId: step.websocketNodeId,
             websocketEmitterId: step.websocketResourceId,
+            webrtcNodeId: step.webrtcNodeId,
+            webrtcEmitterId: step.webrtcResourceId,
             isLangGraph: isLangGraphStreaming,
             langGraphStreamModes: isLangGraphStreaming ? step.langGraphStreamModes : undefined,
             langGraphStreamingFields: isLangGraphStreaming ? step.langGraphStreamingFields : undefined,
@@ -530,9 +572,29 @@ export function resolvePagesInfo(
                 n.data?.hostServiceNodeId === currentServiceId,
             )
           : undefined;
+      const linkedRtcNode = conn.webrtcNodeId
+        ? allNodes.find((n) => n.id === conn.webrtcNodeId && n.type === "webrtc")
+        : currentServiceId
+          ? allNodes.find(
+              (n) =>
+                n.type === "webrtc" &&
+                n.data?.attachMode !== "standalone" &&
+                n.data?.rtcServerConfig?.attachMode !== "standalone" &&
+                n.data?.hostServiceNodeId === currentServiceId,
+            )
+          : undefined;
       if (!serviceNode && linkedWsNode?.data?.attachMode !== "standalone" && linkedWsNode?.data?.hostServiceNodeId) {
         serviceNode = allNodes.find(
           (n) => n.id === linkedWsNode.data?.hostServiceNodeId && n.type === "service",
+        );
+      } else if (
+        !serviceNode &&
+        linkedRtcNode?.data?.attachMode !== "standalone" &&
+        linkedRtcNode?.data?.rtcServerConfig?.attachMode !== "standalone" &&
+        linkedRtcNode?.data?.hostServiceNodeId
+      ) {
+        serviceNode = allNodes.find(
+          (n) => n.id === linkedRtcNode.data?.hostServiceNodeId && n.type === "service",
         );
       }
 
@@ -546,6 +608,18 @@ export function resolvePagesInfo(
         conn.websocketEmitterId && linkedWsNode?.data?.emitters
           ? linkedWsNode.data.emitters.find(
               (e) => e.id === conn.websocketEmitterId,
+            )
+          : undefined;
+      const linkedRtcListener =
+        conn.webrtcEmitterId && linkedRtcNode?.data?.rtcClientListeners
+          ? linkedRtcNode.data.rtcClientListeners.find(
+              (l) => l.id === conn.webrtcEmitterId,
+            )
+          : undefined;
+      const linkedRtcEmitter =
+        conn.webrtcEmitterId && linkedRtcNode?.data?.rtcEmitters
+          ? linkedRtcNode.data.rtcEmitters.find(
+              (e) => e.id === conn.webrtcEmitterId,
             )
           : undefined;
 
@@ -580,13 +654,21 @@ export function resolvePagesInfo(
       const standalonePort =
         linkedWsNode?.data?.attachMode === "standalone" && linkedWsNode.data?.port
           ? String(linkedWsNode.data.port)
-          : undefined;
+          : (linkedRtcNode?.data?.attachMode === "standalone" ||
+              linkedRtcNode?.data?.rtcServerConfig?.attachMode === "standalone") &&
+              linkedRtcNode?.data?.port
+            ? String(linkedRtcNode.data.port)
+            : undefined;
       const port = serviceNode ? getServicePort(serviceNode) : standalonePort;
       let streamUrl: string | undefined = conn.streamUrl;
       if (port && !streamUrl) {
         if (protocol === "WEBSOCKET" || protocol === "WEBRTC") {
+          const isHttpSseSignaling =
+            protocol === "WEBRTC" &&
+            (linkedRtcNode?.data?.signalingTransport === "http-sse" ||
+              linkedRtcNode?.data?.rtcServerConfig?.signalingTransport === "http-sse");
           streamUrl =
-            wsEngine === "socket.io"
+            wsEngine === "socket.io" || isHttpSseSignaling
               ? `http://localhost:${port}`
               : `ws://localhost:${port}${wsPath}`;
         } else {
@@ -644,8 +726,8 @@ export function resolvePagesInfo(
         id: conn.id,
         connectionId: conn.id,
         protocol,
-        eventName: linkedWsListener?.name || linkedWsEmitter?.name || conn.eventName,
-        room: linkedWsListener?.rooms?.[0] || linkedWsEmitter?.rooms?.[0] || conn.room,
+        eventName: linkedWsListener?.name || linkedWsEmitter?.name || linkedRtcListener?.name || linkedRtcEmitter?.name || conn.eventName,
+        room: linkedWsListener?.rooms?.[0] || linkedWsEmitter?.rooms?.[0] || linkedRtcListener?.rooms?.[0] || linkedRtcEmitter?.rooms?.[0] || conn.room,
         mediaMode: computedMediaMode,
         enableDataChannel,
         enableMic,
@@ -654,7 +736,7 @@ export function resolvePagesInfo(
         enableScreenShare,
         enableRemoteVideo,
         peerRole: isRtc ? (conn.peerRole || "peer") : undefined,
-        iceServerUrl: isRtc ? conn.iceServerUrl : undefined,
+        iceServerUrl: isRtc ? (conn.iceServerUrl || linkedRtcNode?.data?.rtcServerConfig?.iceServers?.[0]?.urls) : undefined,
         sourceServiceNodeId: serviceNode?.id || conn.sourceServiceNodeId,
         sourceServiceName: serviceNode?.data?.label || conn.sourceServiceLabel || "Service",
         sourceEventId: conn.sourceEventId,

@@ -1,13 +1,13 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { AvailableSource, StepBinding } from "../../../types";
+import { AvailableSource, StepBinding } from "../../types";
 import {
   SocketIoEventPayloadEditor,
   inferPayloadTypeLabel,
 } from "../SocketIoEventPayloadEditor";
 
-vi.mock("../../../BindingSourceEditor", () => ({
+vi.mock("../../BindingSourceEditor", () => ({
   BindingSourceEditor: ({ binding }: { binding: StepBinding }) => (
     <div data-testid="binding-source-editor" data-kind={binding.source.kind} />
   ),

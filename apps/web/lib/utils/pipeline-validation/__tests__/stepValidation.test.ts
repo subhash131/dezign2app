@@ -74,15 +74,14 @@ describe("pipeline-validation: isBindingSourceConfigured", () => {
   });
 });
 
-describe("pipeline-validation: isStepInputUnconfigured for push_to_client", () => {
+describe("pipeline-validation: isStepInputUnconfigured for realtime steps (sse / webhook_push)", () => {
   it("returns false (configured) when bound to whole event payload", () => {
     const step: PipelineStepDraft = {
       id: "step-push-1",
       name: "pushDelivery",
-      type: "push_to_client",
+      type: "sse",
       enabled: true,
       clientDeliveryTargetPageId: "webpage-root",
-      clientDeliveryProtocol: "SSE",
       clientDeliveryEventName: "message.sent.notification",
       inputBindings: [
         {
@@ -99,10 +98,9 @@ describe("pipeline-validation: isStepInputUnconfigured for push_to_client", () =
     const step: PipelineStepDraft = {
       id: "step-push-1",
       name: "pushDelivery",
-      type: "push_to_client",
+      type: "sse",
       enabled: true,
       clientDeliveryTargetPageId: "webpage-root",
-      clientDeliveryProtocol: "SSE",
       clientDeliveryEventName: "message.sent.notification",
       inputBindings: [
         {
@@ -127,10 +125,9 @@ describe("pipeline-validation: isStepInputUnconfigured for push_to_client", () =
     const step: PipelineStepDraft = {
       id: "step-push-1",
       name: "pushDelivery",
-      type: "push_to_client",
+      type: "sse",
       enabled: true,
       clientDeliveryTargetPageId: "webpage-root",
-      clientDeliveryProtocol: "SSE",
       inputBindings: [],
     };
 
@@ -141,9 +138,8 @@ describe("pipeline-validation: isStepInputUnconfigured for push_to_client", () =
     const step: PipelineStepDraft = {
       id: "step-push-1",
       name: "pushDelivery",
-      type: "push_to_client",
+      type: "sse",
       enabled: true,
-      clientDeliveryProtocol: "SSE",
       inputBindings: [
         {
           argName: "payload",
@@ -155,13 +151,12 @@ describe("pipeline-validation: isStepInputUnconfigured for push_to_client", () =
     expect(isStepInputUnconfigured(step, [])).toBe(true);
   });
 
-  it("returns false (configured) when targeting a server node via SSE or API_PUSH", () => {
+  it("returns false (configured) when targeting a server node via sse or webhook_push", () => {
     const sseToServer: PipelineStepDraft = {
       id: "step-push-srv-1",
       name: "pushToWorker",
-      type: "push_to_client",
+      type: "sse",
       enabled: true,
-      clientDeliveryProtocol: "SSE",
       clientDeliveryTargetType: "server",
       clientDeliveryTargetServerId: "worker-1",
       inputBindings: [
@@ -175,9 +170,8 @@ describe("pipeline-validation: isStepInputUnconfigured for push_to_client", () =
     const webhookToServer: PipelineStepDraft = {
       id: "step-push-srv-2",
       name: "pushWebhookToService",
-      type: "push_to_client",
+      type: "webhook_push",
       enabled: true,
-      clientDeliveryProtocol: "API_PUSH",
       clientDeliveryTargetType: "server",
       clientDeliveryTargetServerId: "service-2",
       inputBindings: [

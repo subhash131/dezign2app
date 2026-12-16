@@ -34,6 +34,7 @@ import {
   handleWebPageActionConnect,
   handleWsSubHandleConnect,
   handleWebSocketNodeConnect,
+  handleWebRtcNodeConnect,
   syncServiceBaseUrlToWebApp,
 } from "../edge";
 
@@ -294,6 +295,11 @@ export const createEdgeSlice = (
 
     // 3.8. Handle dedicated WebSocketNode connections (auto-adds websocket step / listener / subscription)
     if (handleWebSocketNodeConnect(context)) {
+      return;
+    }
+
+    // 3.9. Handle dedicated WebRtcNode connections (auto-adds webrtc_emit step / listener / subscription)
+    if (handleWebRtcNodeConnect(context)) {
       return;
     }
 

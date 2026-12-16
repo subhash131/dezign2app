@@ -776,10 +776,9 @@ describe("formatSystemContext", () => {
         {
           id: "step-push",
           name: "Push SSE",
-          type: "push_to_client",
-          eventName: "chat_chunk",
-          pushProtocol: "sse",
-          ...({ pageRefNodeId: "node-chat-page" } as any),
+          type: "sse",
+          clientDeliveryPageRefNodeId: "node-chat-page",
+          clientDeliveryEventName: "chat_chunk",
         },
       ],
     } as any;
@@ -813,6 +812,6 @@ describe("formatSystemContext", () => {
 
     // Endpoint streaming config & push step
     expect(result).toContain("Streaming Config: Protocol: `SSE`, Stream Mode: `messages`, Subgraphs: `on`, Output Mode: `full_state`");
-    expect(result).toContain("`push_to_client`: Delivers to \"/chat/[id]\" (Protocol: `SSE`, Event: `chat_chunk`)");
+    expect(result).toContain("`sse`: Delivers to \"/chat/[id]\" (Protocol: `SSE`, Event: `chat_chunk`)");
   });
 });

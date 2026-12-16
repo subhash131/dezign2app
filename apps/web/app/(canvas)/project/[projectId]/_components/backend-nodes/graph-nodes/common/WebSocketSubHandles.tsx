@@ -12,7 +12,7 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 export interface WebSocketSubHandlesProps {
   pipelineSteps?: PipelineStep[];
   nodeId: string;
-  itemType: "endpoint" | "event" | "webSocketEvent";
+  itemType: "endpoint" | "event" | "webSocketEvent" | "webRtcEvent";
   itemId: string;
   sectionId?: string;
   indentClass?: string;
@@ -25,7 +25,6 @@ export function getWebSocketEmittingSteps(
   return pipelineSteps.filter(
     (s) =>
       s.type === "websocket_emit" ||
-      (s.type === "push_to_client" && s.clientDeliveryProtocol === "WEBSOCKET") ||
       (s.type === "langgraph_invoke" &&
         Boolean(s.langGraphStreamingEnabled) &&
         s.langGraphStreamingProtocol === "websocket"),

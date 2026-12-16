@@ -1,5 +1,8 @@
 import { useMemo, useEffect } from "react";
-import { getWebSocketEmitterFunctionName } from "@workspace/canvas";
+import {
+  getWebRtcEmitterFunctionName,
+  getWebSocketEmitterFunctionName,
+} from "@workspace/canvas";
 import {
   Endpoint,
   BackendNode,
@@ -41,6 +44,7 @@ import {
   getConnectedDbRefsForEndpoint,
   getConnectedServiceCallsForEndpoint,
   getConnectedWebSocketsForEndpoint,
+  getConnectedWebRtcsForEndpoint,
 } from "@/lib/utils/pipelineValidation";
 import {
   getEntityDbOperations,
@@ -489,6 +493,107 @@ export function useCanvasStepSync({
   }, [
     isNested,
     connectedWebSockets,
+    allFlatSteps,
+    executableSteps,
+    isConsumer,
+    onChange,
+    endpoint?.type,
+    steps,
+  ]);
+
+  const connectedWebRtcs = useMemo(() => {
+    if (!targetId || !attachNodeId) return [];
+    return getConnectedWebRtcsForEndpoint(
+      targetId,
+      attachNodeId,
+      allNodes,
+      allEdges,
+    );
+  }, [targetId, attachNodeId, allNodes, allEdges]);
+
+  // Auto-synchronize connected WebRtcNode channels into dedicated "webrtc_emit" pipeline steps
+  useEffect(() => {
+    if (isNested || connectedWebRtcs.length === 0) return;
+
+    const missingRtc = connectedWebRtcs.filter(
+      (crtc) =>
+        !allFlatSteps.some(
+          (s) =>
+            s.type === "webrtc_emit" &&
+            s.webrtcNodeId === crtc.rtcNodeId &&
+            (!crtc.emitterId || s.webrtcResourceId === crtc.emitterId),
+        ),
+    );
+
+    if (missingRtc.length > 0) {
+      const newRtcSteps: PipelineStepDraft[] = missingRtc.map((crtc, idx) => {
+        const stepNum = executableSteps.length + idx + 1;
+        const em = crtc.emitter;
+        const evName = em?.name?.trim() || undefined;
+        const fnName = em
+          ? getWebRtcEmitterFunctionName(em.name, "server")
+          : undefined;
+        const fields = em?.payloadSchema?.fields || [];
+
+        return {
+          id: generateId(),
+          name: evName
+            ? `RTC Emit ${evName}`
+            : `WebRTC Emit (${crtc.rtcNode.data?.label || "WebRTC"})`,
+          type: "webrtc_emit",
+          enabled: true,
+          outputVariable: `rtcEmitResult${stepNum > 1 ? stepNum : ""}`,
+          webrtcNodeId: crtc.rtcNodeId,
+          webrtcResourceId: em?.id,
+          functionRef: fnName
+            ? {
+                name: fnName,
+                importPath: "../lib/rtcEmitters",
+                inputSchema: fields
+                  .filter((f) => Boolean(f.name?.trim()))
+                  .map((f) => ({
+                    name: f.name.trim(),
+                    type: f.type || "string",
+                    required: f.required !== false,
+                  })),
+                returnSchema: em?.ackSchema?.fields?.map((f) => ({
+                  name: f.name,
+                  type: f.type || "string",
+                  required: f.required !== false,
+                })),
+              }
+            : undefined,
+          inputBindings: fields
+            .filter((f) => Boolean(f.name?.trim()))
+            .map((f) => ({
+              argName: f.name.trim(),
+              source: { kind: "req_body", field: f.name.trim() },
+            })),
+        };
+      });
+
+      if (isConsumer) {
+        onChange([...executableSteps, ...newRtcSteps]);
+      } else {
+        const foundReturn = steps.find((s) => s.type === "return_response");
+        onChange([
+          ...executableSteps,
+          ...newRtcSteps,
+          foundReturn || {
+            id: "return-response-step",
+            name: "Return Response",
+            type: "return_response",
+            enabled: true,
+            statusCode: endpoint?.type === "POST" ? 201 : 200,
+            inputBindings: [],
+            outputVariable: "",
+          },
+        ]);
+      }
+    }
+  }, [
+    isNested,
+    connectedWebRtcs,
     allFlatSteps,
     executableSteps,
     isConsumer,
@@ -1004,7 +1109,8 @@ export function useCanvasStepSync({
       allFlatSteps
         .filter(
           (s) =>
-            s.type === "push_to_client" ||
+            s.type === "sse" ||
+            s.type === "webhook_push" ||
             (s.type === "langgraph_invoke" &&
               Boolean(s.langGraphStreamingEnabled) &&
               (s.langGraphStreamingProtocol === "sse" ||
@@ -1100,12 +1206,13 @@ export function useCanvasStepSync({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dbStepsKey, attachNodeId, endpoint?.id, effectiveConsumedEventId, canvasTargetHandle, isNested]);
 
-  // Auto-synchronize connected PageRef / Server Push edges for configured push_to_client steps
+  // Auto-synchronize connected PageRef / Server Push edges for configured SSE / Webhook steps
   useEffect(() => {
     if (isNested || !attachNodeId) return;
     const pushSteps = allFlatSteps.filter(
       (s) =>
-        s.type === "push_to_client" ||
+        s.type === "sse" ||
+        s.type === "webhook_push" ||
         (s.type === "langgraph_invoke" &&
           Boolean(s.langGraphStreamingEnabled) &&
           (s.langGraphStreamingProtocol === "sse" ||
@@ -1115,7 +1222,10 @@ export function useCanvasStepSync({
     if (pushSteps.length === 0) return;
 
     pushSteps.forEach((s) => {
-      if (s.type === "push_to_client" && s.clientDeliveryTargetServerId) {
+      const isPushOrSseOrWebhook =
+        s.type === "sse" ||
+        s.type === "webhook_push";
+      if (isPushOrSseOrWebhook && s.clientDeliveryTargetServerId) {
         ensureServerPushConnection({
           targetServerId: s.clientDeliveryTargetServerId,
           targetEndpointId: s.clientDeliveryTargetEndpointId,
@@ -1128,8 +1238,9 @@ export function useCanvasStepSync({
         return;
       }
       if (
-        s.type === "push_to_client" &&
-        (s.clientDeliveryProtocol === "API_PUSH" ||
+        isPushOrSseOrWebhook &&
+        (s.type === "webhook_push" ||
+          s.clientDeliveryProtocol === "API_PUSH" ||
           (!s.clientDeliveryTargetPageId && !s.clientDeliveryPageRefNodeId))
       ) {
         return;

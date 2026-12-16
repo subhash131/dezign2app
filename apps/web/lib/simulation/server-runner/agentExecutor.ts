@@ -734,8 +734,13 @@ export async function executeAgentNode(
         stepOutputs.set(outVar, val);
         outputDelta[outVar] = val;
         addLog("info", `[Simulation] Set variable "${outVar}"`, { value: val });
-      } else if (step.type === "push_to_client") {
-        addLog("info", `[Simulation] Push to client event "${step.label || "client"}"`);
+      } else if (
+        step.type === "sse" ||
+        step.type === "websocket_emit" ||
+        step.type === "webrtc_emit" ||
+        step.type === "webhook_push"
+      ) {
+        addLog("info", `[Simulation] Realtime client step (${step.type}) "${step.label || step.name || "client"}"`);
       }
     }
   } else {

@@ -18,6 +18,7 @@ import { ResetFormStep } from "./ResetFormStep";
 import { BrowserStorageStep } from "./BrowserStorageStep";
 import { AuthStep } from "./AuthStep";
 import { WebSocketEmitStep } from "./WebSocketEmitStep";
+import { WebRtcEmitStep } from "./WebRtcEmitStep";
 import { VariableStep } from "./VariableStep";
 import { LoopStep } from "./LoopStep";
 import { TryCatchStep } from "./TryCatchStep";
@@ -303,6 +304,25 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
 
               {step.type === "websocket_emit" && (
                 <WebSocketEmitStep
+                  draft={step}
+                  allSteps={allSteps}
+                  stepIndex={index}
+                  allNodes={allNodes}
+                  endpoints={endpoints}
+                  webPageNodeId={webPageNodeId}
+                  actionId={actionId}
+                  actionItem={actionItem}
+                  incomingPaths={incomingPaths}
+                  isItemScoped={isItemScoped}
+                  itemKeyField={itemKeyField}
+                  itemSourceStateName={itemSourceStateName}
+                  itemPropSuggestions={itemPropSuggestions}
+                  onChange={onChange}
+                />
+              )}
+
+              {step.type === "webrtc_emit" && (
+                <WebRtcEmitStep
                   draft={step}
                   allSteps={allSteps}
                   stepIndex={index}

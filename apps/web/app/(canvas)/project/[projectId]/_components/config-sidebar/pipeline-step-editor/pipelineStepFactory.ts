@@ -7,6 +7,7 @@ import {
 import {
   buildEmailTemplateSendStep,
   getPaymentsActionDefinition,
+  getWebRtcEmitterFunctionName,
   getWebSocketEmitterFunctionName,
   resolveServerTargets,
 } from "@workspace/canvas";
@@ -27,8 +28,9 @@ import {
   ensureTransformerConnection,
   ensureServiceCallConnection,
   ensureWebSocketEmitConnection,
+  ensureWebRtcEmitConnection,
 } from "./utils";
-import { upsertDerivedConnection } from "./PushToClientStepSection";
+import { upsertDerivedConnection } from "./pushToClientUtils";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { ensureWsPackageInService } from "@/lib/stores/backendCanvas/packageTypesSync";
 import {
@@ -93,8 +95,12 @@ export function getDefaultVariableName(type: StepType, stepNumber: number): stri
       return `agentResult${stepNumber}`;
     case "return_response":
       return "";
-    case "push_to_client":
-      return `pushToClient${stepNumber}`;
+    case "sse":
+      return `sseResult${stepNumber}`;
+    case "webhook_push":
+      return `webhookResult${stepNumber}`;
+    case "webrtc_emit":
+      return `rtcEmitResult${stepNumber}`;
     case "websocket_emit":
       return `wsEmitResult${stepNumber}`;
     case "auth_verify":
@@ -668,13 +674,18 @@ export function createDefaultStepDraft({
         : {}),
       inputBindings: [],
     };
-  } else if (type === "push_to_client") {
+  } else if (type === "sse" || type === "webhook_push") {
+    const isWebhook = type === "webhook_push";
     const allWebPageNodes = allNodes.filter((n) => n.type === "webPage");
-    const firstPage = allWebPageNodes[0];
+    const firstPage = isWebhook ? undefined : allWebPageNodes[0];
     const serverTargets = resolveServerTargets(allNodes, serviceNodeId);
     const firstServer = serverTargets[0];
 
-    const varName = `pushToClient${stepNumber}`;
+    const varName =
+      type === "sse"
+        ? `sseResult${stepNumber}`
+        : `webhookResult${stepNumber}`;
+    const deliveryProto = isWebhook ? "API_PUSH" : "SSE";
     if (firstPage) {
       const connectionResult = ensurePageRefConnection({
         targetPageId: firstPage.id,
@@ -688,7 +699,7 @@ export function createDefaultStepDraft({
       initialFields = {
         name: varName,
         outputVariable: varName,
-        clientDeliveryProtocol: "SSE",
+        clientDeliveryProtocol: deliveryProto,
         clientDeliveryTargetType: "web_app",
         clientDeliveryTargetPageId: connectionResult?.targetPageId || firstPage.id,
         clientDeliveryPageRefNodeId: connectionResult?.pageRefNodeId,
@@ -715,7 +726,7 @@ export function createDefaultStepDraft({
       const pushStepToRegister: PipelineStepDraft = {
         id,
         name: varName,
-        type: "push_to_client",
+        type,
         enabled: true,
         inputBindings: [],
         outputVariable: varName,
@@ -743,7 +754,7 @@ export function createDefaultStepDraft({
       initialFields = {
         name: varName,
         outputVariable: varName,
-        clientDeliveryProtocol: "SSE",
+        clientDeliveryProtocol: deliveryProto,
         clientDeliveryTargetType: "server",
         clientDeliveryTargetServerId: firstServer.id,
         inputBindings: [],
@@ -752,10 +763,70 @@ export function createDefaultStepDraft({
       initialFields = {
         name: varName,
         outputVariable: varName,
-        clientDeliveryProtocol: "SSE",
+        clientDeliveryProtocol: deliveryProto,
         inputBindings: [],
       };
     }
+  } else if (type === "webrtc_emit") {
+    const rtcNodes = allNodes.filter((n) => n.type === "webrtc");
+    const targetRtcNode =
+      rtcNodes.find(
+        (n) => serviceNodeId && n.data?.hostServiceNodeId === serviceNodeId,
+      ) || rtcNodes[0];
+    const firstEmitter = targetRtcNode?.data?.rtcEmitters?.[0];
+    const evName = firstEmitter?.name?.trim() || undefined;
+    const fnName = firstEmitter
+      ? getWebRtcEmitterFunctionName(firstEmitter.name, "server")
+      : undefined;
+    const fields = firstEmitter?.payloadSchema?.fields || [];
+
+    if (targetRtcNode) {
+      if (
+        serviceNodeId &&
+        targetRtcNode.data?.signalingTransport !== "http-sse"
+      ) {
+        ensureWsPackageInService({
+          serviceNodeId,
+          engine: "ws",
+        });
+      }
+      if (attachNodeId) {
+        ensureWebRtcEmitConnection({
+          webrtcNodeId: targetRtcNode.id,
+          emitterId: firstEmitter?.id,
+          serviceNodeId: attachNodeId,
+          endpointId: endpoint?.id,
+          consumedEventId: effectiveConsumedEventId,
+          sourceHandle: canvasSourceHandle,
+        });
+      }
+    }
+
+    initialFields = {
+      name: evName ? `RTC Emit ${evName}` : `WebRTC Emit ${stepNumber}`,
+      outputVariable: defaultVar,
+      webrtcNodeId: targetRtcNode?.id,
+      webrtcResourceId: firstEmitter?.id,
+      functionRef: fnName
+        ? {
+            name: fnName,
+            importPath: "../lib/rtcEmitters",
+            inputSchema: fields
+              .filter((f) => Boolean(f.name?.trim()))
+              .map((f) => ({
+                name: f.name.trim(),
+                type: f.type || "string",
+                required: f.required !== false,
+              })),
+          }
+        : undefined,
+      inputBindings: fields
+        .filter((f) => Boolean(f.name?.trim()))
+        .map((f) => ({
+          argName: f.name.trim(),
+          source: { kind: "req_body" as const, field: f.name.trim() },
+        })),
+    };
   } else if (type === "websocket_emit") {
     const wsNodes = allNodes.filter((n) => n.type === "websocket");
     const targetWsNode =

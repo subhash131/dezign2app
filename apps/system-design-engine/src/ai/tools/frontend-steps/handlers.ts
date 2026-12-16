@@ -231,3 +231,42 @@ export function configureWebSocketEmitActionStep(
       : {}),
   };
 }
+
+export function configureWebRtcEmitActionStep(
+  step: FrontendActionStepLike,
+  ctx: FrontendStepContext,
+): FrontendActionStepLike {
+  const rtcNodes = ctx.nodes.filter((n) => n.type === "webrtc");
+  const rtcNode =
+    (step.webrtcNodeId
+      ? rtcNodes.find((n) => n.id === step.webrtcNodeId)
+      : undefined) || rtcNodes[0];
+
+  const clientEmitters =
+    (rtcNode?.data?.rtcClientEmitters as Array<{ id?: string; name?: string }> | undefined) || [];
+  const serverEmitters =
+    (rtcNode?.data?.rtcEmitters as Array<{ id?: string; name?: string }> | undefined) || [];
+  const allEmitters = [...clientEmitters, ...serverEmitters];
+  const requestedName =
+    typeof step.webrtcEmitterName === "string"
+      ? step.webrtcEmitterName.trim().toLowerCase()
+      : "";
+  const matchedEmitter =
+    (step.webrtcEmitterId
+      ? allEmitters.find((em) => em.id === step.webrtcEmitterId)
+      : undefined) ||
+    (requestedName
+      ? allEmitters.find((em) => String(em.name || "").trim().toLowerCase() === requestedName)
+      : undefined) ||
+    clientEmitters[0] ||
+    serverEmitters[0];
+
+  return {
+    ...step,
+    ...(rtcNode ? { webrtcNodeId: rtcNode.id } : {}),
+    ...(matchedEmitter?.id ? { webrtcEmitterId: matchedEmitter.id } : {}),
+    ...(matchedEmitter?.name && !step.webrtcEmitterName
+      ? { webrtcEmitterName: matchedEmitter.name }
+      : {}),
+  };
+}

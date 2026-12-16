@@ -97,6 +97,17 @@ export type HandleKind =
   | "ws-client-listen-in"
   | "ws-client-listen-out"
 
+  // --- WebRTC Node handles ---
+  | "webrtc-node-in"
+  | "webrtc-emit-in"
+  | "webrtc-emit-out"
+  | "webrtc-listen-in"
+  | "webrtc-listen-out"
+  | "webrtc-client-emit-in"
+  | "webrtc-client-emit-out"
+  | "webrtc-client-listen-in"
+  | "webrtc-client-listen-out"
+
   // --- Fallback ---
   | "unknown";
 
@@ -181,9 +192,13 @@ export type ConfigItemType =
   | "vector_db_ref"
   | "realtimeConnection"
   | "webPageWebSocketListener"
+  | "webPageWebRtcListener"
   | "serviceWebSocket"
+  | "serviceWebRtc"
   | "websocket"
   | "webSocketEvent"
+  | "webrtc"
+  | "webRtcEvent"
   | "state_store"
   | "browser_storage"
   | "storage"

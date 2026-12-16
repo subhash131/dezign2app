@@ -1,6 +1,10 @@
 import { PipelineStep, BackendNode } from "@workspace/canvas/types";
 import { toVarName } from "../../../utils";
-import { getPaymentsActionDefinition, getWebSocketEmitterFunctionName } from "@workspace/canvas";
+import {
+  getPaymentsActionDefinition,
+  getWebRtcEmitterFunctionName,
+  getWebSocketEmitterFunctionName,
+} from "@workspace/canvas";
 import { toCamelCase } from "../../../langgraph/typescript/v1/utils";
 
 /**
@@ -251,29 +255,36 @@ export function collectPipelineImports(
         }
       }
     } else if (s.type === "websocket_emit" && s.enabled !== false) {
-      const fnName =
-        s.functionRef?.name ||
-        getWebSocketEmitterFunctionName(s.name || "message", "server");
-      addImport("../lib", fnName);
-    } else if (s.type === "push_to_client" && s.enabled !== false) {
-      const protocol = s.clientDeliveryProtocol || "SSE";
-      let fnName: string | null = null;
-      if (protocol === "SSE") {
-        fnName = "sseBroadcast";
-      } else if (protocol === "WEBSOCKET") {
-        fnName = "wsBroadcast";
-      } else if (protocol === "WEBRTC") {
-        fnName = "webrtcBroadcast";
-      }
-      if (fnName) {
-        const importPath = "../lib";
-        const existing = imports.get(importPath);
-        if (existing) {
-          existing.add(fnName);
+      if (s.websocketNodeId || s.functionRef?.name) {
+        const fnName =
+          s.functionRef?.name ||
+          getWebSocketEmitterFunctionName(s.name || "message", "server");
+        addImport("../lib", fnName);
+      } else {
+        const sio = s.clientDeliverySocketIo;
+        const effectiveAction = sio?.action || "emit";
+        if (effectiveAction === "fetchSockets") {
+          addImport("../lib", "wsFetchSockets");
+        } else if (
+          effectiveAction === "emitWithAck" ||
+          Boolean(sio?.ack?.enabled && sio?.ack?.mode === "emitWithAck")
+        ) {
+          addImport("../lib", "wsEmitWithAck");
         } else {
-          imports.set(importPath, new Set([fnName]));
+          addImport("../lib", "wsBroadcast");
         }
       }
+    } else if (s.type === "webrtc_emit" && s.enabled !== false) {
+      if (s.functionRef?.name || s.webrtcNodeId) {
+        const fnName =
+          s.functionRef?.name ||
+          getWebRtcEmitterFunctionName(s.name || "signal", "server");
+        addImport("../lib", fnName);
+      } else {
+        addImport("../lib", "webrtcBroadcast");
+      }
+    } else if (s.type === "sse" && s.enabled !== false) {
+      addImport("../lib", "sseBroadcast");
     } else if (s.type === "auth_verify" && s.enabled !== false) {
       // Shared verification helper generated per service in src/middleware/verifyToken.ts
       addImport("../middleware/verifyToken", "verifyAuthToken");

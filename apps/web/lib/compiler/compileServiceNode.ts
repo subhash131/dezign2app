@@ -26,14 +26,8 @@ function hasWebSocketStep(steps: PipelineStep[] | undefined): boolean {
   if (!steps || !Array.isArray(steps)) return false;
   for (const step of steps) {
     if (step.enabled === false) continue;
-    if (step.type === "websocket_emit") {
+    if (step.type === "websocket_emit" || step.type === "webrtc_emit") {
       return true;
-    }
-    if (step.type === "push_to_client") {
-      const proto = String(step.clientDeliveryProtocol || "SSE").toUpperCase();
-      if (proto === "WEBSOCKET" || proto === "WS" || proto === "WEBRTC") {
-        return true;
-      }
     }
     if (step.type === "langgraph_invoke") {
       const streamProto = String(step.langGraphStreamingProtocol || "").toLowerCase();

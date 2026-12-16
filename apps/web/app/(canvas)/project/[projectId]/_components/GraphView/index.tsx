@@ -273,6 +273,9 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
         (n.data?.websocketListeners || []).forEach((wl: { id?: string }) => {
           if (wl?.id) keys.add(`${n.id}::${wl.id}`);
         });
+        (n.data?.webrtcListeners || []).forEach((rl: { id?: string }) => {
+          if (rl?.id) keys.add(`${n.id}::${rl.id}`);
+        });
       }
     });
     return keys;
@@ -369,12 +372,12 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
 
       if (
         e.targetHandle &&
-        /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|ws-client-listen-in-|webrtc-in-)/.test(
+        /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|ws-client-listen-in-|webrtc-in-|webrtc-client-listen-in-)/.test(
           e.targetHandle,
         )
       ) {
         const actId = e.targetHandle.replace(
-          /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|ws-client-listen-in-|webrtc-in-)/,
+          /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|ws-client-listen-in-|webrtc-in-|webrtc-client-listen-in-)/,
           "",
         );
         if (webPageNodeIdsSet.has(e.target) && !validWebPageActionKeys.has(`${e.target}::${actId}`)) {

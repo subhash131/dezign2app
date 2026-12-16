@@ -8,3 +8,4 @@ export * from "./serviceCallConnection";
 export * from "./emailConnection";
 export * from "./paymentsConnection";
 export * from "./webSocketEmitConnection";
+export * from "./webRtcEmitConnection";

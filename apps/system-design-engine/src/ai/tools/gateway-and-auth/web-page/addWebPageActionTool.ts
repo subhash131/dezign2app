@@ -19,6 +19,7 @@ import {
   buildWiredEdgeKeySet,
   resolveTargetWebPage,
   wireActionApiCallEndpoints,
+  wireActionWebRtcEmits,
   wireActionWebSocketEmits,
 } from "./sectionHelpers";
 import {
@@ -106,6 +107,15 @@ const addWebPageActionSchema = z.object({
     .string()
     .optional()
     .describe("Client emitter event name (e.g. 'chat.send', 'message.create')"),
+  webrtcNodeId: z.string().optional().describe("Target WebRtcNode ID for webrtc_emit"),
+  webrtcEmitterId: z
+    .string()
+    .optional()
+    .describe("Client emitter ID on WebRtcNode.data.rtcClientEmitters[]"),
+  webrtcEmitterName: z
+    .string()
+    .optional()
+    .describe("Client emitter signal/channel name (e.g. 'offer', 'chat.data')"),
 });
 
 /**
@@ -190,6 +200,14 @@ export const addWebPageActionTool = tool(
         ...(input.websocketNodeId ? { websocketNodeId: input.websocketNodeId } : {}),
         ...(input.websocketEmitterId ? { websocketEmitterId: input.websocketEmitterId } : {}),
         ...(input.websocketEmitterName ? { websocketEmitterName: input.websocketEmitterName } : {}),
+      });
+    }
+    if (input.webrtcNodeId || input.webrtcEmitterId || input.webrtcEmitterName) {
+      rawSteps.push({
+        type: "webrtc_emit",
+        ...(input.webrtcNodeId ? { webrtcNodeId: input.webrtcNodeId } : {}),
+        ...(input.webrtcEmitterId ? { webrtcEmitterId: input.webrtcEmitterId } : {}),
+        ...(input.webrtcEmitterName ? { webrtcEmitterName: input.webrtcEmitterName } : {}),
       });
     }
     if (input.notifyMessage) {
@@ -280,10 +298,12 @@ export const addWebPageActionTool = tool(
         : [...prevSections, updatedSection];
 
     const hasWsEmitStep = builtSteps.some((s) => s.type === "websocket_emit");
+    const hasRtcEmitStep = builtSteps.some((s) => s.type === "webrtc_emit");
     try {
       await convexPatchNodeData(convex, projectId, page.id, {
         sections: nextSections,
         ...(hasWsEmitStep ? { websocketEnabled: true } : {}),
+        ...(hasRtcEmitStep ? { webrtcEnabled: true } : {}),
       });
     } catch (err) {
       logger.error(
@@ -309,6 +329,14 @@ export const addWebPageActionTool = tool(
         actions: [builtAction],
       }));
       await wireActionWebSocketEmits({
+        convex,
+        projectId,
+        pageId: page.id,
+        nodes,
+        wiredKeys,
+        actions: [builtAction],
+      });
+      await wireActionWebRtcEmits({
         convex,
         projectId,
         pageId: page.id,

@@ -45,9 +45,13 @@ import { HookConfig } from "./config-sidebar/HookConfig";
 import { TypesConfig } from "./config-sidebar/TypesConfig";
 import { WebPageRealtimeConnectionConfig } from "./config-sidebar/WebPageRealtimeConnectionConfig";
 import { WebPageWebSocketListenerConfig } from "./config-sidebar/WebPageWebSocketListenerConfig";
+import { WebPageWebRtcListenerConfig } from "./config-sidebar/WebPageWebRtcListenerConfig";
 import { ServiceWebSocketConfig } from "./config-sidebar/ServiceWebSocketConfig";
+import { ServiceWebRtcConfig } from "./config-sidebar/ServiceWebRtcConfig";
 import { WebSocketNodeConfig } from "./config-sidebar/WebSocketNodeConfig";
 import { WebSocketEventConfig } from "./config-sidebar/WebSocketEventConfig";
+import { WebRtcNodeConfig } from "./config-sidebar/WebRtcNodeConfig";
+import { WebRtcEventConfig } from "./config-sidebar/WebRtcEventConfig";
 import { WebPageStateConfig } from "./config-sidebar/WebPageStateConfig";
 import { WebPageComponentConfig } from "./config-sidebar/WebPageComponentConfig";
 import { StateStoreConfig } from "./config-sidebar/StateStoreConfig";
@@ -244,7 +248,15 @@ export const ConfigSidebar = () => {
                                 ? "Configure WebSocket server instance, emitters, and listeners."
                                 : type === "webSocketEvent"
                                   ? "Configure reusable WebSocket event contract and schema."
-                                  : type === "storage"
+                                  : type === "webrtc"
+                                    ? "Configure WebRTC signaling, ICE servers, media, and channels."
+                                    : type === "webRtcEvent"
+                                      ? "Configure reusable WebRTC channel, listener, and schema."
+                                      : type === "serviceWebRtc"
+                                        ? "Configure server WebRTC listener and pipeline."
+                                        : type === "webPageWebRtcListener"
+                                          ? "Configure WebPage WebRTC peer consumer subscription."
+                                          : type === "storage"
                                 ? "Configure storage provider connection and buckets."
                                 : "Configure event and messaging properties."}
             </SheetDescription>
@@ -370,8 +382,12 @@ export const ConfigSidebar = () => {
             <WebPageRealtimeConnectionConfig id={id} nodeId={nodeId} />
           ) : type === "webPageWebSocketListener" ? (
             <WebPageWebSocketListenerConfig id={id} nodeId={nodeId} />
+          ) : type === "webPageWebRtcListener" ? (
+            <WebPageWebRtcListenerConfig id={id} nodeId={nodeId} />
           ) : type === "serviceWebSocket" ? (
             <ServiceWebSocketConfig id={id} nodeId={nodeId} />
+          ) : type === "serviceWebRtc" ? (
+            <ServiceWebRtcConfig id={id} nodeId={nodeId} />
           ) : type === "websocket" ? (
             <WebSocketNodeConfig
               id={id}
@@ -380,6 +396,18 @@ export const ConfigSidebar = () => {
             />
           ) : type === "webSocketEvent" ? (
             <WebSocketEventConfig
+              id={id}
+              nodeId={nodeId}
+              sectionId={activeConfigItem.sectionId}
+            />
+          ) : type === "webrtc" ? (
+            <WebRtcNodeConfig
+              id={id}
+              nodeId={nodeId}
+              initialTab={activeConfigItem.sectionId}
+            />
+          ) : type === "webRtcEvent" ? (
+            <WebRtcEventConfig
               id={id}
               nodeId={nodeId}
               sectionId={activeConfigItem.sectionId}

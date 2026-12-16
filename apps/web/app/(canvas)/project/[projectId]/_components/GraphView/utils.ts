@@ -252,6 +252,35 @@ function getRawGraphNodeData(
     };
   }
 
+  if (type === "webrtc") {
+    return {
+      ...baseData,
+      label: label || "WebRTC",
+      topology: "mesh",
+      signalingTransport: "websocket",
+      attachMode: "attach",
+      rtcServerConfig: {
+        enabled: true,
+        signalingTransport: "websocket",
+        path: "/webrtc-signal",
+        trickleIce: true,
+        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+      },
+      rtcClientConfig: {
+        enabled: true,
+        autoConnect: true,
+        peerRole: "peer",
+        mediaMode: "data",
+        enableDataChannel: true,
+        dataChannelLabel: "data-channel",
+      },
+      rtcEmitters: [],
+      rtcListeners: [],
+      rtcClientEmitters: [],
+      rtcClientListeners: [],
+    };
+  }
+
   if (type === "storage") {
     return {
       ...baseData,

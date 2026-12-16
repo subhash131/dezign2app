@@ -538,7 +538,50 @@ export function useStepRowState({
         return args;
       }
 
-      if (step.type === "push_to_client") {
+      if (step.type === "webrtc_emit") {
+        const rtcNode = step.webrtcNodeId
+          ? allNodes.find((n) => n.id === step.webrtcNodeId && n.type === "webrtc")
+          : allNodes.find((n) => n.type === "webrtc");
+        const emitter = step.webrtcResourceId
+          ? rtcNode?.data?.rtcEmitters?.find((e) => e.id === step.webrtcResourceId)
+          : undefined;
+
+        const args: ExpectedArg[] = [];
+        if (emitter?.payloadSchema) {
+          if (
+            Array.isArray(emitter.payloadSchema.fields) &&
+            emitter.payloadSchema.fields.length > 0
+          ) {
+            emitter.payloadSchema.fields.forEach((f) => {
+              if (f.name && f.name.trim()) {
+                args.push({
+                  name: f.name.trim(),
+                  type: f.type || "string",
+                  required: f.required !== false,
+                });
+              }
+            });
+          } else if (emitter.payloadSchema.rawJson) {
+            const parsed = parseSchemaJson(emitter.payloadSchema.rawJson);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              Object.entries(parsed).forEach(([k, v]) => {
+                const valType = typeof v === "object" && v !== null ? "object" : typeof v;
+                args.push({
+                  name: k,
+                  type: valType === "undefined" ? "string" : valType,
+                  required: true,
+                });
+              });
+            }
+          }
+        }
+        return args;
+      }
+
+      if (
+        step.type === "sse" ||
+        step.type === "webhook_push"
+      ) {
         const args: ExpectedArg[] = [
           {
             name: "payload",
@@ -961,7 +1004,12 @@ export function useStepRowState({
 
       // 7b. If payload argument and has prior step outputs, auto-bind to the immediate last prior step output
       if (arg.name === "payload") {
-        if ((step.type === "push_to_client" || step.type === "kafka_publish") && newBindings.length > 0) {
+        if (
+          (step.type === "sse" ||
+            step.type === "webhook_push" ||
+            step.type === "kafka_publish") &&
+          newBindings.length > 0
+        ) {
           continue;
         }
         const stepSources = availableSources.filter((s) => s.kind === "step_output");

@@ -13,8 +13,10 @@ import {
   renderControlFlowStep,
   renderResponseStep,
   renderLangGraphInvokeStep,
-  renderPushToClientStep,
+  renderSseStep,
+  renderWebhookPushStep,
   renderWebSocketEmitStep,
+  renderWebRtcEmitStep,
   renderVariableStep,
   renderAuthVerifyStep,
 } from "./compilePipelineSteps";
@@ -106,12 +108,20 @@ export function renderPipelineStep(
       rawLines = renderLangGraphInvokeStep(step, ctx);
       break;
 
-    case "push_to_client":
-      rawLines = renderPushToClientStep(step, ctx);
+    case "sse":
+      rawLines = renderSseStep(step, ctx);
+      break;
+
+    case "webhook_push":
+      rawLines = renderWebhookPushStep(step, ctx);
       break;
 
     case "websocket_emit":
       rawLines = renderWebSocketEmitStep(step, ctx);
+      break;
+
+    case "webrtc_emit":
+      rawLines = renderWebRtcEmitStep(step, ctx);
       break;
 
     case "auth_verify":

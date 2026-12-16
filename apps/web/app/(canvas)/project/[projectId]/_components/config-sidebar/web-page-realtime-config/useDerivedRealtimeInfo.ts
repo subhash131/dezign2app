@@ -13,7 +13,14 @@ export function useDerivedRealtimeInfo(
   return useMemo(() => {
     const isStepMatch = (step: PipelineStep): boolean => {
       if (step.id !== id) return false;
-      if (step.type === "push_to_client") return true;
+      if (
+        step.type === "sse" ||
+        step.type === "websocket_emit" ||
+        step.type === "webrtc_emit" ||
+        step.type === "webhook_push"
+      ) {
+        return true;
+      }
       if (
         step.type === "langgraph_invoke" &&
         step.langGraphStreamingEnabled &&

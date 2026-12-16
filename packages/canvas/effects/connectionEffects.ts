@@ -5,6 +5,7 @@ import {
 } from "../validators";
 import {
   generateCanvasId,
+  getWebRtcEmitterFunctionName,
   getWebSocketEmitterFunctionName,
   toServiceBaseUrlEnvName,
 } from "../naming";
@@ -72,10 +73,14 @@ import type {
   StoreActionBinding,
   UIEventItem,
   webPageEventSchema,
+  WebRtcNodeData,
   WebSocketNodeData,
 } from "../types";
 import { buildEmailTemplateSendStep } from "../constants/email";
-import { WEBSOCKET_HANDLE_PREFIXES } from "../constants/realtime";
+import {
+  WEBRTC_HANDLE_PREFIXES,
+  WEBSOCKET_HANDLE_PREFIXES,
+} from "../constants/realtime";
 
 export interface DerivedNodePatch {
   nodeId: string;
@@ -1061,6 +1066,105 @@ export function resolveConnectionSideEffects({
           websocketEnabled: true,
         },
       });
+    } else if (tType === "webrtc") {
+      const emMatch = effTargetHandle?.match(/^webrtc-(?:client-)?emit-(?:in|out)-(.+)$/);
+      const rtcData = readNodeData<WebRtcNodeData>(targetNode);
+      const clientEmitters = rtcData.rtcClientEmitters || [];
+      const serverEmitters = rtcData.rtcEmitters || [];
+      const matchedEmitter = emMatch?.[1]
+        ? clientEmitters.find((em) => em.id === emMatch[1]) ||
+          serverEmitters.find((em) => em.id === emMatch[1])
+        : clientEmitters[0];
+      const emitterName = matchedEmitter?.name?.trim() || "";
+      const fnName = getWebRtcEmitterFunctionName(
+        emitterName || "message",
+        "client",
+      );
+      const inputFields = (matchedEmitter?.payloadSchema?.fields || [])
+        .filter((f) => Boolean(f?.name?.trim()))
+        .map((f) => ({
+          name: f.name.trim(),
+          type: f.type || "string",
+          required: f.required !== false,
+        }));
+      const returnFields = matchedEmitter?.ackSchema?.fields
+        ?.filter((f) => Boolean(f?.name?.trim()))
+        .map((f) => ({
+          name: f.name.trim(),
+          type: f.type || "string",
+          required: f.required !== false,
+        }));
+
+      const rtcEmitStep: FrontendActionStepDraft = {
+        id: generateCanvasId("astep"),
+        order: 1,
+        type: "webrtc_emit",
+        name: emitterName ? `Emit ${emitterName}` : "WebRTC Emit",
+        outputVariable: `${fnName}Result`,
+        webrtcNodeId: targetNode.id,
+        ...(matchedEmitter?.id ? { webrtcEmitterId: matchedEmitter.id } : {}),
+        ...(emitterName ? { webrtcEmitterName: emitterName } : {}),
+        functionRef: {
+          name: fnName,
+          importPath: "@/lib/rtc-emitters",
+          isGlobal: false,
+          inputSchema: inputFields,
+          ...(returnFields ? { returnSchema: returnFields } : {}),
+        },
+        webrtcBindings: inputFields.map((field) => ({
+          argName: field.name,
+          source: { kind: "literal", value: "" },
+        })),
+      };
+
+      const updatedSections: PageSection[] = sections.map((sec) => ({
+        ...sec,
+        actions: (sec.actions || []).map((act) => {
+          if (act.id !== actionId) return act;
+          const prevSteps = act.actionSteps || [];
+          const matchIdx = prevSteps.findIndex(
+            (s) =>
+              s.type === "webrtc_emit" &&
+              s.webrtcNodeId === targetNode.id &&
+              (!matchedEmitter?.id || s.webrtcEmitterId === matchedEmitter.id),
+          );
+          const nextSteps: FrontendActionStepDraft[] =
+            matchIdx >= 0
+              ? prevSteps.map((s, idx) =>
+                  idx === matchIdx
+                    ? {
+                        ...s,
+                        ...rtcEmitStep,
+                        id: s.id || rtcEmitStep.id,
+                        order: typeof s.order === "number" ? s.order : idx + 1,
+                        webrtcBindings:
+                          Array.isArray(s.webrtcBindings) && s.webrtcBindings.length > 0
+                            ? s.webrtcBindings
+                            : rtcEmitStep.webrtcBindings,
+                      }
+                    : s,
+                )
+              : [
+                  ...prevSteps,
+                  {
+                    ...rtcEmitStep,
+                    order: prevSteps.length + 1,
+                  },
+                ];
+          return {
+            ...act,
+            actionSteps: nextSteps,
+          };
+        }),
+      }));
+
+      nodePatches.push({
+        nodeId: sourceNode.id,
+        dataPatch: {
+          sections: updatedSections,
+          webrtcEnabled: true,
+        },
+      });
     }
   }
 
@@ -1075,6 +1179,21 @@ export function resolveConnectionSideEffects({
       nodeId: sourceNode.id,
       dataPatch: {
         websocketEnabled: true,
+      },
+    });
+  }
+
+  // 5c. WebPage subscription (`webrtc-client-listen-out-*`) -> WebRtcNode client listener (`webrtc-client-listen-in-*`)
+  if (
+    sType === "webPage" &&
+    tType === "webrtc" &&
+    effSourceHandle?.startsWith(WEBRTC_HANDLE_PREFIXES.PAGE_WEBRTC_LISTENER_OUT) &&
+    sourceNode.data?.webrtcEnabled !== true
+  ) {
+    nodePatches.push({
+      nodeId: sourceNode.id,
+      dataPatch: {
+        webrtcEnabled: true,
       },
     });
   }

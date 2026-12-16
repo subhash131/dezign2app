@@ -158,7 +158,7 @@ describe("pipeline-step-editor: PageRefNode and Edge Synchronization", () => {
       pageRefNodeId: pageRefId,
       serviceNodeId,
       endpointId,
-      remainingSteps: [], // No remaining push_to_client steps
+      remainingSteps: [], // No remaining realtime delivery steps
     });
 
     const state = useBackendCanvasStore.getState();
@@ -313,7 +313,7 @@ describe("pipeline-step-editor: PageRefNode and Edge Synchronization", () => {
     expect(step1Result?.pageRefNodeId).toBe(step2Result?.pageRefNodeId);
   });
 
-  it("creates and cleans up push_to_client server edges without creating page_ref nodes", () => {
+  it("creates and cleans up realtime server edges without creating page_ref nodes", () => {
     const targetServerId = "service-downstream-1";
     const targetEndpointId = "ep-ingest";
     useBackendCanvasStore.getState().addNode({

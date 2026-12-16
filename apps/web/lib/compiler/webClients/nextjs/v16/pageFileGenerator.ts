@@ -28,6 +28,9 @@ import {
   partitionWebSocketEmitSteps,
   resolveWebSocketEmitImports,
   renderWebSocketEmitInvocationList,
+  partitionWebRtcEmitSteps,
+  resolveWebRtcEmitImports,
+  renderWebRtcEmitInvocationList,
   partitionTransformerSteps,
   resolveTransformerImports,
   renderTransformerInvocationList,
@@ -322,6 +325,7 @@ export function generatePageAndComponentFiles({
     if (pageLoadEvents.length > 0) {
       const allPageLoadSteps = pageLoadEvents.flatMap((e) => e.actionSteps || []);
       const pageLoadWsImports = resolveWebSocketEmitImports(allPageLoadSteps);
+      const pageLoadRtcImports = resolveWebRtcEmitImports(allPageLoadSteps);
       const pageLoadTransSteps = allPageLoadSteps.filter((s) => s.type === "transform");
       const pageLoadTransImports = resolveTransformerImports(pageLoadTransSteps);
       const pageLoadAuthImports = resolveAuthImports(allPageLoadSteps);
@@ -329,6 +333,7 @@ export function generatePageAndComponentFiles({
 
       pageLoadImportStatements.push(
         ...pageLoadWsImports.importStatements,
+        ...pageLoadRtcImports.importStatements,
         ...pageLoadTransImports.importStatements,
       );
       if (pageLoadAuthImports.importStatement) {
@@ -340,11 +345,13 @@ export function generatePageAndComponentFiles({
       }
       pageLoadExtraStoreNames.push(
         ...pageLoadWsImports.uniqueStoreNames,
+        ...pageLoadRtcImports.uniqueStoreNames,
         ...pageLoadTransImports.uniqueStoreNames,
         ...pageLoadAuthReqs.storeNames,
       );
       if (
         pageLoadWsImports.needsUseParams ||
+        pageLoadRtcImports.needsUseParams ||
         pageLoadTransImports.needsUseParams ||
         pageLoadAuthReqs.needsUseParams
       ) {
@@ -352,6 +359,7 @@ export function generatePageAndComponentFiles({
       }
       if (
         pageLoadWsImports.needsUseSearchParams ||
+        pageLoadRtcImports.needsUseSearchParams ||
         pageLoadTransImports.needsUseSearchParams ||
         pageLoadAuthReqs.needsUseSearchParams
       ) {
@@ -468,6 +476,7 @@ export function generatePageAndComponentFiles({
         const hasEndpoint = Boolean(link);
         const { preSteps, postSteps } = partitionTransformerSteps(actionSteps, hasEndpoint);
         const { preWsSteps, postWsSteps } = partitionWebSocketEmitSteps(actionSteps, hasEndpoint);
+        const { preRtcSteps, postRtcSteps } = partitionWebRtcEmitSteps(actionSteps, hasEndpoint);
         const { preAuthSteps, postAuthSteps } = partitionAuthSteps(actionSteps, hasEndpoint);
         const stepOutputMap = new Map<string, string>();
 
@@ -488,7 +497,16 @@ export function generatePageAndComponentFiles({
           },
           "        ",
         );
-        const preStepCode = `${preAuthCode}${preStepsCode}${preWsEmitCode}`.trimEnd();
+        const preRtcEmitCode = renderWebRtcEmitInvocationList(
+          preRtcSteps,
+          stepOutputMap,
+          {
+            stepOutputMap,
+            hasTriggerResult: false,
+          },
+          "        ",
+        );
+        const preStepCode = `${preAuthCode}${preStepsCode}${preWsEmitCode}${preRtcEmitCode}`.trimEnd();
 
         // Derive meaningful variable suffix from TargetServiceName + EndpointName (e.g. UserServiceGetData)
         let suffix = "";
@@ -560,7 +578,17 @@ export function generatePageAndComponentFiles({
             },
             "        ",
           );
-          const postStepCode = `${postAuthCode}${postStepsCode}${postWsEmitCode}`.trimEnd();
+          const postRtcEmitCode = renderWebRtcEmitInvocationList(
+            postRtcSteps,
+            stepOutputMap,
+            {
+              stepOutputMap,
+              hasTriggerResult: true,
+              resDataVar: responseTargetVar,
+            },
+            "        ",
+          );
+          const postStepCode = `${postAuthCode}${postStepsCode}${postWsEmitCode}${postRtcEmitCode}`.trimEnd();
 
           if (
             !declaredBodyFields &&
@@ -779,6 +807,7 @@ export function generatePageAndComponentFiles({
       "state_mutation",
       "browser_storage",
       "websocket_emit",
+      "webrtc_emit",
       "custom_code",
       "notification",
       "navigation",

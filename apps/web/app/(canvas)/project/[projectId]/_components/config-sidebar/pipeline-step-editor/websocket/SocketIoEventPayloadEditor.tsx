@@ -4,10 +4,10 @@ import React from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
 import { Button } from "@workspace/ui/components/button";
-import { BufferedInput } from "../../BufferedInput";
-import { BindingSourceEditor } from "../../BindingSourceEditor";
-import { AvailableSource, StepBinding, StepSource } from "../../types";
-import { ProtocolBindingRow } from "../ProtocolBindingField";
+import { BufferedInput } from "../BufferedInput";
+import { BindingSourceEditor } from "../BindingSourceEditor";
+import { AvailableSource, StepBinding, StepSource } from "../types";
+import { ProtocolBindingRow } from "../realtime/ProtocolBindingField";
 
 function inferInlineType(value: unknown): string {
   if (value === null) return "null";

@@ -37,6 +37,7 @@ import { NotificationStep } from "./NotificationStep";
 import { ResetFormStep } from "./ResetFormStep";
 import { BrowserStorageStep } from "./BrowserStorageStep";
 import { WebSocketEmitStep } from "./WebSocketEmitStep";
+import { WebRtcEmitStep } from "./WebRtcEmitStep";
 import { VariableStep } from "./VariableStep";
 import { LoopStep } from "./LoopStep";
 import { TryCatchStep } from "./TryCatchStep";
@@ -360,6 +361,25 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
 
                     {childStep.type === "websocket_emit" && (
                       <WebSocketEmitStep
+                        draft={childStep}
+                        allSteps={steps}
+                        stepIndex={i}
+                        allNodes={allNodes}
+                        endpoints={endpoints}
+                        webPageNodeId={webPageNodeId}
+                        actionId={actionId}
+                        actionItem={actionItem}
+                        incomingPaths={incomingPaths}
+                        isItemScoped={isItemScoped}
+                        itemKeyField={itemKeyField}
+                        itemSourceStateName={itemSourceStateName}
+                        itemPropSuggestions={itemPropSuggestions}
+                        onChange={(updated) => handleUpdateStep(i, updated)}
+                      />
+                    )}
+
+                    {childStep.type === "webrtc_emit" && (
+                      <WebRtcEmitStep
                         draft={childStep}
                         allSteps={steps}
                         stepIndex={i}

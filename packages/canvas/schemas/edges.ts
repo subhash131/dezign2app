@@ -132,6 +132,13 @@ export const websocketEdgeDataSchema = z.object({
   isPushToClient: z.boolean().optional(),
 });
 
+export const webrtcEdgeDataSchema = z.object({
+  label: z.string().optional(),
+  sequenceOrder: z.number().optional(),
+  webrtcNodeId: z.string().optional(),
+  webrtcEmitterId: z.string().optional(),
+});
+
 export const actionFlowEdgeDataSchema = z.object({
   label: z.string().optional(),
   sequenceOrder: z.number().optional(),
@@ -151,6 +158,7 @@ export const EDGE_DATA_SCHEMAS = {
   langGraph: langGraphEdgeDataSchema,
   messaging: messagingEdgeDataSchema,
   websocket: websocketEdgeDataSchema,
+  webrtc: webrtcEdgeDataSchema,
   actionFlow: actionFlowEdgeDataSchema,
 } as const;
 
@@ -168,5 +176,6 @@ export const edgeDataSchema = z.object({
   ...langGraphEdgeDataSchema.shape,
   ...messagingEdgeDataSchema.shape,
   ...websocketEdgeDataSchema.shape,
+  ...webrtcEdgeDataSchema.shape,
   ...actionFlowEdgeDataSchema.shape,
 });

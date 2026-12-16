@@ -105,8 +105,11 @@ export function derivePageRealtimeConnections({
   ) => {
     if (!steps) return;
     steps.forEach((step, idx) => {
-      const isPushToClient =
-        step.type === "push_to_client" &&
+      const isRealtimeStep =
+        (step.type === "sse" ||
+          step.type === "websocket_emit" ||
+          step.type === "webrtc_emit" ||
+          step.type === "webhook_push") &&
         isStepTargetingNode(step, sourceItemId, sourceNodeId);
 
       const isLangGraphStreaming =
@@ -117,11 +120,21 @@ export function derivePageRealtimeConnections({
           !step.langGraphStreamingProtocol) &&
         isStepTargetingNode(step, sourceItemId, sourceNodeId);
 
-      if (isPushToClient || isLangGraphStreaming) {
+      if (isRealtimeStep || isLangGraphStreaming) {
         const sourceNode = nodeById.get(sourceNodeId);
         const proto: ClientDeliveryProtocol = isLangGraphStreaming
-          ? (step.langGraphStreamingProtocol === "websocket" ? "WEBSOCKET" : "SSE")
-          : (step.clientDeliveryProtocol ?? "SSE");
+          ? step.langGraphStreamingProtocol === "websocket"
+            ? "WEBSOCKET"
+            : "SSE"
+          : step.type === "sse"
+            ? "SSE"
+            : step.type === "websocket_emit"
+              ? "WEBSOCKET"
+              : step.type === "webrtc_emit"
+                ? "WEBRTC"
+                : step.type === "webhook_push"
+                  ? "API_PUSH"
+                  : (step.clientDeliveryProtocol ?? "SSE");
 
         const wsCfg = proto === "WEBSOCKET" ? step.clientDeliverySocketIo : undefined;
         const eventName =

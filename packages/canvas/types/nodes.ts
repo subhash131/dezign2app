@@ -21,6 +21,7 @@ import type {
   CanvasTransformerRefNodeData,
 } from "./services";
 import type { WebSocketNodeData } from "../schemas/nodes/websocket";
+import type { WebRtcNodeData } from "../schemas/nodes/webrtc";
 import type {
   CanvasWebAppNodeData,
   CanvasWebPageNodeData,
@@ -76,6 +77,7 @@ export type BackendNodeType =
   | "load_balancer"
   | "webhook"
   | "websocket"
+  | "webrtc"
   | "llm"
   | "mcp_server"
   | "vector_db_ref"
@@ -318,7 +320,8 @@ export type BackendNodeData = BaseNodeData &
       CanvasTypesNodeData &
       CanvasStateStoreNodeData &
       CanvasBrowserStorageNodeData &
-      WebSocketNodeData
+      WebSocketNodeData &
+      WebRtcNodeData
   >;
 
 export type BackendNode = {

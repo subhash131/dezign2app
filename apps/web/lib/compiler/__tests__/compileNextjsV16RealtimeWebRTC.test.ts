@@ -83,7 +83,7 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
     expect(code).toContain("Listening for real-time events...");
   });
 
-  it("discovers pipeline-derived push_to_client WebRTC steps and generates WebRTC client hook", () => {
+  it("discovers pipeline-derived webrtc_emit steps and generates WebRTC client hook", () => {
     const webPageNode: BackendNode = {
       id: "node-page-feed",
       type: "webPage",
@@ -119,9 +119,8 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
           {
             id: "step-rtc-feed",
             name: "pushFeedViaWebRTC",
-            type: "push_to_client",
+            type: "webrtc_emit",
             enabled: true,
-            clientDeliveryProtocol: "WEBRTC",
             clientDeliveryTargetPageId: "node-page-feed",
             clientDeliveryEventName: "feed.post.created",
             clientDeliveryRoom: "room:livefeed",
@@ -309,7 +308,7 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
     expect(code).toContain("Stop Remote Video");
   });
 
-  it("handles pipeline-derived push_to_client steps with clientDeliveryMediaMode video", () => {
+  it("handles pipeline-derived webrtc_emit steps with clientDeliveryMediaMode video", () => {
     const webPageNode: BackendNode = {
       id: "node-page-monitor",
       type: "webPage",
@@ -345,9 +344,8 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
           {
             id: "step-rtc-cam",
             name: "pushCameraStream",
-            type: "push_to_client",
+            type: "webrtc_emit",
             enabled: true,
-            clientDeliveryProtocol: "WEBRTC",
             clientDeliveryMediaMode: "video",
             clientDeliveryTargetPageId: "node-page-monitor",
             clientDeliveryEventName: "cam.feed",
@@ -654,9 +652,8 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
             pipelineSteps: [
               {
                 id: "step-push-data-rtc",
-                type: "push_to_client",
+                type: "webrtc_emit",
                 name: "Push Realtime Data",
-                clientDeliveryProtocol: "WEBRTC",
                 clientDeliveryTargetPageId: "node-page-data-only",
                 clientDeliveryEventName: "data.event",
                 clientDeliveryEnableDataChannel: true,
@@ -746,9 +743,8 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
             pipelineSteps: [
               {
                 id: "step-push-voice-rtc",
-                type: "push_to_client",
+                type: "webrtc_emit",
                 name: "Push Voice",
-                clientDeliveryProtocol: "WEBRTC",
                 clientDeliveryTargetPageId: "node-page-mic-only",
                 clientDeliveryEventName: "voice.stream",
                 clientDeliveryEnableDataChannel: true,
@@ -824,9 +820,8 @@ describe("compileWebPageNodes Realtime WebRTC generation", () => {
             pipelineSteps: [
               {
                 id: "step-push-speaker-rtc",
-                type: "push_to_client",
+                type: "webrtc_emit",
                 name: "Push Radio Stream",
-                clientDeliveryProtocol: "WEBRTC",
                 clientDeliveryTargetPageId: "node-page-speaker-only",
                 clientDeliveryEventName: "radio.broadcast",
                 clientDeliveryEnableDataChannel: true,

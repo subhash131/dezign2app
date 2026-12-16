@@ -30,8 +30,10 @@ import {
   resolvePaymentsStepSourceHandle,
   cleanupWebSocketEmitConnection,
   ensureWebSocketEmitConnection,
+  cleanupWebRtcEmitConnection,
+  ensureWebRtcEmitConnection,
 } from "./utils";
-import { removeDerivedConnection } from "./PushToClientStepSection";
+import { removeDerivedConnection } from "./pushToClientUtils";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 
 export interface HandleStepUpdateCanvasEffectsParams {
@@ -148,9 +150,12 @@ export function handleStepUpdateCanvasEffects({
     }
   }
 
+  const isRealtimeDeliveryStep = (t?: string) =>
+    t === "sse" || t === "webhook_push";
+
   if (
-    prevStep.type === "push_to_client" &&
-    updatedStep.type !== "push_to_client"
+    isRealtimeDeliveryStep(prevStep.type) &&
+    !isRealtimeDeliveryStep(updatedStep.type)
   ) {
     if (!isNested) {
       cleanupPageRefConnection({
@@ -176,7 +181,7 @@ export function handleStepUpdateCanvasEffects({
         });
       }
     }
-  } else if (prevStep.type !== "push_to_client" && updatedStep.type === "push_to_client") {
+  } else if (!isRealtimeDeliveryStep(prevStep.type) && isRealtimeDeliveryStep(updatedStep.type)) {
     const allWebPageNodes = allNodes.filter((n) => n.type === "webPage");
     const targetPageId = updatedStep.clientDeliveryTargetPageId || allWebPageNodes[0]?.id;
     if (updatedStep.clientDeliveryTargetServerId) {
@@ -189,7 +194,11 @@ export function handleStepUpdateCanvasEffects({
         sourceHandle: canvasSourceHandle,
         stepId: updatedStep.id,
       });
-    } else if (targetPageId && updatedStep.clientDeliveryProtocol !== "API_PUSH") {
+    } else if (
+      targetPageId &&
+      updatedStep.type !== "webhook_push" &&
+      updatedStep.clientDeliveryProtocol !== "API_PUSH"
+    ) {
       const connectionResult = ensurePageRefConnection({
         targetPageId,
         serviceNodeId: attachNodeId,
@@ -553,6 +562,50 @@ export function handleStepUpdateCanvasEffects({
       });
     }
   }
+
+  if (prevStep.type === "webrtc_emit" && updatedStep.type !== "webrtc_emit") {
+    if (!isNested) {
+      cleanupWebRtcEmitConnection({
+        webrtcNodeId: prevStep.webrtcNodeId,
+        emitterId: prevStep.webrtcResourceId,
+        serviceNodeId: attachNodeId,
+        endpointId,
+        consumedEventId,
+        sourceHandle: canvasSourceHandle,
+        remainingSteps,
+      });
+    }
+  } else if (
+    (prevStep.type === "webrtc_emit" && updatedStep.type === "webrtc_emit") ||
+    (prevStep.type !== "webrtc_emit" && updatedStep.type === "webrtc_emit")
+  ) {
+    if (
+      !isNested &&
+      prevStep.type === "webrtc_emit" &&
+      (prevStep.webrtcNodeId !== updatedStep.webrtcNodeId ||
+        prevStep.webrtcResourceId !== updatedStep.webrtcResourceId)
+    ) {
+      cleanupWebRtcEmitConnection({
+        webrtcNodeId: prevStep.webrtcNodeId,
+        emitterId: prevStep.webrtcResourceId,
+        serviceNodeId: attachNodeId,
+        endpointId,
+        consumedEventId,
+        sourceHandle: canvasSourceHandle,
+        remainingSteps,
+      });
+    }
+    if (updatedStep.type === "webrtc_emit" && updatedStep.webrtcNodeId && !isNested) {
+      ensureWebRtcEmitConnection({
+        webrtcNodeId: updatedStep.webrtcNodeId,
+        emitterId: updatedStep.webrtcResourceId,
+        serviceNodeId: attachNodeId,
+        endpointId,
+        consumedEventId,
+        sourceHandle: canvasSourceHandle,
+      });
+    }
+  }
 }
 
 export interface HandleStepDeleteCanvasEffectsParams {
@@ -610,7 +663,10 @@ export function handleStepDeleteCanvasEffects({
     }
   }
 
-  if (stepToDelete.type === "push_to_client") {
+  if (
+    stepToDelete.type === "sse" ||
+    stepToDelete.type === "webhook_push"
+  ) {
     cleanupPageRefConnection({
       pageRefNodeId: stepToDelete.clientDeliveryPageRefNodeId,
       serviceNodeId: attachNodeId,
@@ -786,6 +842,18 @@ export function handleStepDeleteCanvasEffects({
     cleanupWebSocketEmitConnection({
       websocketNodeId: stepToDelete.websocketNodeId,
       emitterId: stepToDelete.websocketResourceId,
+      serviceNodeId: attachNodeId,
+      endpointId: endpoint?.id,
+      consumedEventId,
+      sourceHandle: canvasSourceHandle,
+      remainingSteps,
+    });
+  }
+
+  if (stepToDelete.type === "webrtc_emit") {
+    cleanupWebRtcEmitConnection({
+      webrtcNodeId: stepToDelete.webrtcNodeId,
+      emitterId: stepToDelete.webrtcResourceId,
       serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId,

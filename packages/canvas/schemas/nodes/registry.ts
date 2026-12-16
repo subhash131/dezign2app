@@ -20,6 +20,7 @@ import {
 } from "./services";
 import { typesNodeDataSchema } from "./typesNode/index";
 import { webSocketNodeDataSchema } from "./websocket";
+import { webRtcNodeDataSchema } from "./webrtc";
 import {
   identityProviderDataSchema,
   apiGatewayDataSchema,
@@ -84,6 +85,7 @@ export const nodeDataSchemas: Record<string, z.ZodSchema> = {
   load_balancer: loadBalancerDataSchema,
   webhook: webhookDataSchema,
   websocket: webSocketNodeDataSchema,
+  webrtc: webRtcNodeDataSchema,
   llm: llmDataSchema,
   mcp_server: mcpServerDataSchema,
   vector_db_ref: vectorDbRefDataSchema,

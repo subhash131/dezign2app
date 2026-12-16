@@ -5,15 +5,14 @@ import { generateConsumers } from "../generators/consumerGenerator";
 import { generateLibFiles } from "../generators/configGenerator";
 import { PipelineStep } from "@workspace/canvas/types";
 
-describe("compilePushToClientStep", () => {
+describe("compileRealtimeSteps", () => {
   it("renders SSE delivery with whole payload binding", () => {
     const step: PipelineStep = {
       id: "step-push-1",
       name: "pushNotification",
-      type: "push_to_client",
+      type: "sse",
       enabled: true,
-      clientDeliveryProtocol: "SSE",
-      clientDeliveryEventName: "message.sent.notification",
+            clientDeliveryEventName: "message.sent.notification",
       inputBindings: [
         {
           argName: "payload",
@@ -35,10 +34,9 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-1",
       name: "pushNotification",
-      type: "push_to_client",
+      type: "sse",
       enabled: true,
-      clientDeliveryProtocol: "SSE",
-      clientDeliveryEventName: "message.sent.notification",
+            clientDeliveryEventName: "message.sent.notification",
       inputBindings: [
         {
           argName: "message",
@@ -71,9 +69,8 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-ws",
       name: "wsBroadcast",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
       clientDeliveryEventName: "chat.message",
       clientDeliveryRoom: "room:123",
       inputBindings: [
@@ -97,27 +94,24 @@ describe("compilePushToClientStep", () => {
     const sseStep: PipelineStep = {
       id: "step-sse",
       name: "sseDelivery",
-      type: "push_to_client",
+      type: "sse",
       enabled: true,
-      clientDeliveryProtocol: "SSE",
       clientDeliveryEventName: "notification",
     };
 
     const wsStep: PipelineStep = {
       id: "step-ws",
       name: "wsDelivery",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
       clientDeliveryEventName: "chat",
     };
 
     const webrtcStep: PipelineStep = {
       id: "step-webrtc",
       name: "webrtcDelivery",
-      type: "push_to_client",
+      type: "webrtc_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBRTC",
       clientDeliveryEventName: "video.stream",
     };
 
@@ -134,10 +128,9 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-webrtc",
       name: "webrtcDelivery",
-      type: "push_to_client",
+      type: "webrtc_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBRTC",
-      clientDeliveryEventName: "stream.frame",
+            clientDeliveryEventName: "stream.frame",
       clientDeliveryRoom: "room:webrtc",
       inputBindings: [
         {
@@ -156,7 +149,7 @@ describe("compilePushToClientStep", () => {
     expect(code).toContain('webrtcBroadcast("stream.frame", payload, "room:webrtc");');
   });
 
-  it("generates consumer with sseBroadcast import from ../lib when push_to_client step is configured", () => {
+  it("generates consumer with sseBroadcast import from ../lib when sse step is configured", () => {
     const consumerEvent = {
       id: "ev-message-sent",
       name: "messageSent",
@@ -166,9 +159,8 @@ describe("compilePushToClientStep", () => {
         {
           id: "step-push-notif",
           name: "pushNotification",
-          type: "push_to_client" as const,
+          type: "sse" as const,
           enabled: true,
-          clientDeliveryProtocol: "SSE" as const,
           clientDeliveryEventName: "message.sent.notification",
           inputBindings: [
             {
@@ -215,9 +207,8 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-ws-dynamic",
       name: "wsBroadcastDynamic",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
       clientDeliveryEventName: "body.eventType",
       clientDeliveryRoom: "room:${params.roomId}",
       inputBindings: [
@@ -242,10 +233,9 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-socketio",
       name: "wsSocketIo",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emitWithAck",
         eventName: "order.updated",
@@ -290,10 +280,9 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-multi-events",
       name: "wsMultiEvents",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNames: ["order.created", "audit.logged"],
@@ -321,10 +310,9 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-per-event-payload",
       name: "wsPerEventPayloads",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNames: ["order.created", "audit.logged", "fallback.event"],
@@ -370,10 +358,9 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-per-room-payload",
       name: "wsPerRoomPayloads",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNames: ["order.updated"],
@@ -411,10 +398,9 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-bulk-sio",
       name: "wsBulk",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNamesSource: "body.events",
@@ -443,10 +429,9 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-input-room",
       name: "wsInputRoom",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventName: "chat.message",
@@ -479,10 +464,9 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-input-event",
       name: "wsInputEvent",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNames: ["input.event_name", "input.events"],
@@ -519,10 +503,9 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-mixed-arrays",
       name: "wsMixedArrays",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNames: ["order.created", "body.events"],
@@ -553,10 +536,9 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-per-event-flags",
       name: "wsPerEventFlags",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNames: ["cursor.move", "order.created"],
@@ -602,10 +584,9 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-per-room-flags",
       name: "wsPerRoomFlags",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNames: ["order.updated"],
@@ -656,9 +637,8 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-server-webhook",
       name: "pushToBillingServer",
-      type: "push_to_client",
+      type: "webhook_push",
       enabled: true,
-      clientDeliveryProtocol: "API_PUSH",
       clientDeliveryTargetType: "server",
       clientDeliveryTargetServerId: "svc-billing",
       clientDeliveryTargetEndpointId: "ep-webhook",
@@ -705,9 +685,8 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-push-worker-sse",
       name: "pushToWorker",
-      type: "push_to_client",
+      type: "sse",
       enabled: true,
-      clientDeliveryProtocol: "SSE",
       clientDeliveryTargetType: "server",
       clientDeliveryTargetServerId: "worker-indexer",
       clientDeliveryEventName: "index.requested",
@@ -741,9 +720,8 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-ws-per-event-except",
       name: "pushWsPerEventExcept",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
       clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
@@ -778,10 +756,9 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-ws-per-room-except",
       name: "pushWsPerRoomExcept",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         eventNames: ["order.updated"],
@@ -817,10 +794,9 @@ describe("compilePushToClientStep", () => {
     const step: PipelineStep = {
       id: "step-ws-per-ns",
       name: "pushWsPerNamespace",
-      type: "push_to_client",
+      type: "websocket_emit",
       enabled: true,
-      clientDeliveryProtocol: "WEBSOCKET",
-      clientDeliverySocketIo: {
+            clientDeliverySocketIo: {
         scope: "io",
         action: "emit",
         namespace: "/default",
