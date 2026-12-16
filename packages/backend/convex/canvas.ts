@@ -6,3 +6,4 @@ export * from "./canvas/entities";
 export * from "./canvas/testCases";
 export * from "./canvas/transformerTestCases";
 export * from "./canvas/versions";
+export * from "./canvas/studio";

@@ -273,4 +273,21 @@ export const featureTables = {
   })
     .index("by_project", ["projectId", "createdAt"])
     .index("by_project_version", ["projectId", "versionNumber"]),
+
+  // Dedicated Webpage Studio Framer-style UI documents (isolated from canvas_backend_nodes)
+  webpage_studio_documents: defineTable({
+    projectId: v.id("projects"),
+    nodeId: v.string(),
+    docType: v.optional(v.union(v.literal("page"), v.literal("webapp"))),
+    studioSchemaVersion: v.number(),
+    studioRoot: v.optional(v.any()),
+    layoutScope: v.optional(
+      v.union(v.literal("root"), v.literal("route-group"), v.literal("segment")),
+    ),
+    customComponents: v.optional(v.array(v.any())),
+    themeTokens: v.optional(v.any()),
+    updatedAt: v.number(),
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_node", ["projectId", "nodeId"]),
 };

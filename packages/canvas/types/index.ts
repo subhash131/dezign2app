@@ -24,3 +24,4 @@ export * from "./terminal";
 export * from "./custom-types";
 export * from "./realtime";
 export * from "./storage";
+export * from "./studio";

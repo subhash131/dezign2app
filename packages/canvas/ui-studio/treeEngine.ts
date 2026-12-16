@@ -1,0 +1,997 @@
+import type {
+  ComponentBindingType,
+  ComponentElementBinding,
+  PageSection,
+  SectionComponentBinding,
+} from "../types/simulation";
+import type {
+  StudioBoxLayout,
+  StudioBreakpoint,
+  StudioChildrenSlotNode,
+  StudioComponentNode,
+  StudioFrameDisplay,
+  StudioFrameLayout,
+  StudioFrameNode,
+  StudioNode,
+  StudioNodeLayoutPatch,
+} from "../types/studio";
+import { getLegoComponentSpec } from "./registry";
+
+export const DEFAULT_BOX_LAYOUT: StudioBoxLayout = {
+  position: "relative",
+  widthMode: "fill",
+  heightMode: "hug",
+  overflow: "visible",
+};
+
+export const DEFAULT_FRAME_LAYOUT: StudioFrameLayout = {
+  display: "stack-v",
+  gap: 12,
+  wrap: false,
+  padding: { top: 16, right: 16, bottom: 16, left: 16 },
+  alignItems: "stretch",
+  justifyContent: "start",
+};
+
+export interface EffectiveNodeLayout {
+  box: StudioBoxLayout;
+  frameLayout?: StudioFrameLayout;
+  hidden: boolean;
+  fontSize?: string;
+  textAlign?: string;
+}
+
+/**
+ * Resolves effective layout properties for a node at a given breakpoint.
+ * Cascades Desktop -> Tablet -> Mobile so canvas rendering matches compiled CSS media queries.
+ */
+export function resolveNodeEffectiveLayout(
+  node: StudioNode,
+  breakpoint: StudioBreakpoint = "desktop",
+): EffectiveNodeLayout {
+  let patch: StudioNodeLayoutPatch = {};
+  if (breakpoint === "tablet") {
+    patch = { ...(node.responsive?.tablet || {}) };
+  } else if (breakpoint === "mobile") {
+    patch = {
+      ...(node.responsive?.tablet || {}),
+      ...(node.responsive?.mobile || {}),
+    };
+  }
+
+  const box: StudioBoxLayout = {
+    ...node.layout,
+    ...(patch.position !== undefined ? { position: patch.position } : {}),
+    ...(patch.pins !== undefined ? { pins: patch.pins } : {}),
+    ...(patch.widthMode !== undefined ? { widthMode: patch.widthMode } : {}),
+    ...(patch.widthValue !== undefined ? { widthValue: patch.widthValue } : {}),
+    ...(patch.heightMode !== undefined ? { heightMode: patch.heightMode } : {}),
+    ...(patch.heightValue !== undefined ? { heightValue: patch.heightValue } : {}),
+    ...(patch.minWidth !== undefined ? { minWidth: patch.minWidth } : {}),
+    ...(patch.maxWidth !== undefined ? { maxWidth: patch.maxWidth } : {}),
+    ...(patch.minHeight !== undefined ? { minHeight: patch.minHeight } : {}),
+    ...(patch.maxHeight !== undefined ? { maxHeight: patch.maxHeight } : {}),
+    ...(patch.overflow !== undefined ? { overflow: patch.overflow } : {}),
+  };
+
+  let frameLayout: StudioFrameLayout | undefined =
+    node.nodeType === "frame" ? { ...node.frameLayout } : undefined;
+  if (frameLayout) {
+    if (patch.display !== undefined) frameLayout.display = patch.display;
+    if (patch.gap !== undefined) frameLayout.gap = patch.gap;
+    if (patch.wrap !== undefined) frameLayout.wrap = patch.wrap;
+    if (patch.padding !== undefined) frameLayout.padding = patch.padding;
+    if (patch.alignItems !== undefined) frameLayout.alignItems = patch.alignItems;
+    if (patch.justifyContent !== undefined) frameLayout.justifyContent = patch.justifyContent;
+    if (patch.gridColumns !== undefined) frameLayout.gridColumns = patch.gridColumns;
+  }
+
+  const hidden = patch.hidden !== undefined ? patch.hidden : Boolean(node.hidden);
+
+  return {
+    box,
+    frameLayout,
+    hidden,
+    fontSize: patch.fontSize ?? node.style?.fontSize,
+    textAlign: patch.textAlign ?? node.style?.textAlign,
+  };
+}
+
+export function findStudioNodeById(
+  root: StudioNode,
+  nodeId: string,
+): StudioNode | null {
+  if (root.id === nodeId) return root;
+  if (root.nodeType === "frame") {
+    for (const child of root.children) {
+      const found = findStudioNodeById(child, nodeId);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+export function findParentFrame(
+  root: StudioFrameNode,
+  nodeId: string,
+): { parent: StudioFrameNode; index: number } | null {
+  for (let i = 0; i < root.children.length; i++) {
+    const child = root.children[i]!;
+    if (child.id === nodeId) {
+      return { parent: root, index: i };
+    }
+    if (child.nodeType === "frame") {
+      const nested = findParentFrame(child, nodeId);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+export function isDescendantOf(
+  potentialAncestor: StudioNode,
+  targetId: string,
+): boolean {
+  if (potentialAncestor.id === targetId) return true;
+  if (potentialAncestor.nodeType !== "frame") return false;
+  return potentialAncestor.children.some((c) => isDescendantOf(c, targetId));
+}
+
+export function countChildrenSlots(root: StudioNode): number {
+  if (root.nodeType === "children-slot") return 1;
+  if (root.nodeType !== "frame") return 0;
+  return root.children.reduce((acc, c) => acc + countChildrenSlots(c), 0);
+}
+
+export function updateStudioNodeById(
+  root: StudioFrameNode,
+  nodeId: string,
+  updater: (node: StudioNode) => StudioNode,
+): StudioFrameNode {
+  if (root.id === nodeId) {
+    const updated = updater(root);
+    return updated.nodeType === "frame" ? updated : root;
+  }
+
+  let changed = false;
+  const nextChildren = root.children.map((child) => {
+    if (child.id === nodeId) {
+      changed = true;
+      return updater(child);
+    }
+    if (child.nodeType === "frame") {
+      const updatedChild = updateStudioNodeById(child, nodeId, updater);
+      if (updatedChild !== child) {
+        changed = true;
+        return updatedChild;
+      }
+    }
+    return child;
+  });
+
+  if (!changed) return root;
+  return { ...root, children: nextChildren };
+}
+
+export function insertStudioNode(
+  root: StudioFrameNode,
+  parentFrameId: string,
+  newNode: StudioNode,
+  index?: number,
+): StudioFrameNode {
+  return updateStudioNodeById(root, parentFrameId, (target) => {
+    if (target.nodeType !== "frame") return target;
+    const next = [...target.children];
+    const clampedIdx =
+      index === undefined
+        ? next.length
+        : Math.max(0, Math.min(next.length, index));
+    next.splice(clampedIdx, 0, newNode);
+    return { ...target, children: next };
+  });
+}
+
+export function deleteStudioNode(
+  root: StudioFrameNode,
+  nodeId: string,
+  options?: { protectChildrenSlot?: boolean },
+): StudioFrameNode {
+  if (root.id === nodeId) return root;
+
+  if (options?.protectChildrenSlot) {
+    const target = findStudioNodeById(root, nodeId);
+    if (target?.nodeType === "children-slot" && countChildrenSlots(root) <= 1) {
+      return root;
+    }
+    if (target?.nodeType === "frame" && countChildrenSlots(target) >= countChildrenSlots(root) && countChildrenSlots(target) > 0) {
+      return root;
+    }
+  }
+
+  const removeRecursive = (frame: StudioFrameNode): StudioFrameNode => {
+    let changed = false;
+    const filtered: StudioNode[] = [];
+    for (const child of frame.children) {
+      if (child.id === nodeId) {
+        changed = true;
+        continue;
+      }
+      if (child.nodeType === "frame") {
+        const nextChild = removeRecursive(child);
+        if (nextChild !== child) changed = true;
+        filtered.push(nextChild);
+      } else {
+        filtered.push(child);
+      }
+    }
+    return changed ? { ...frame, children: filtered } : frame;
+  };
+
+  return removeRecursive(root);
+}
+
+export function moveStudioNode(
+  root: StudioFrameNode,
+  nodeId: string,
+  targetFrameId: string,
+  targetIndex?: number,
+): StudioFrameNode {
+  if (root.id === nodeId) return root;
+  const movingNode = findStudioNodeById(root, nodeId);
+  if (!movingNode) return root;
+  if (isDescendantOf(movingNode, targetFrameId)) return root;
+
+  const currentParentInfo = findParentFrame(root, nodeId);
+  if (!currentParentInfo) return root;
+
+  let effectiveIndex = targetIndex;
+  if (
+    currentParentInfo.parent.id === targetFrameId &&
+    effectiveIndex !== undefined &&
+    currentParentInfo.index < effectiveIndex
+  ) {
+    effectiveIndex = Math.max(0, effectiveIndex - 1);
+  }
+
+  const withoutNode = deleteStudioNode(root, nodeId);
+  return insertStudioNode(withoutNode, targetFrameId, movingNode, effectiveIndex);
+}
+
+export function cloneStudioNodeWithFreshIds(node: StudioNode, suffix?: string): StudioNode {
+  const newId = `node-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const nextLabel = suffix ? `${node.label || node.name} ${suffix}` : node.label || node.name;
+  if (node.nodeType === "frame") {
+    return {
+      ...node,
+      id: newId,
+      name: nextLabel,
+      label: nextLabel,
+      children: node.children.map((c) => cloneStudioNodeWithFreshIds(c)),
+    };
+  }
+  return {
+    ...node,
+    id: newId,
+    name: nextLabel,
+    label: nextLabel,
+  };
+}
+
+export function duplicateStudioNode(
+  root: StudioFrameNode,
+  nodeId: string,
+): { root: StudioFrameNode; duplicatedId: string | null } {
+  if (root.id === nodeId) return { root, duplicatedId: null };
+  const target = findStudioNodeById(root, nodeId);
+  if (!target || target.nodeType === "children-slot") {
+    return { root, duplicatedId: null };
+  }
+  const parentInfo = findParentFrame(root, nodeId);
+  if (!parentInfo) return { root, duplicatedId: null };
+
+  const copy = cloneStudioNodeWithFreshIds(target, "Copy");
+  const nextRoot = insertStudioNode(
+    root,
+    parentInfo.parent.id,
+    copy,
+    parentInfo.index + 1,
+  );
+  return { root: nextRoot, duplicatedId: copy.id };
+}
+
+export function wrapStudioNodeInFrame(
+  root: StudioFrameNode,
+  nodeId: string,
+  display: StudioFrameDisplay = "stack-v",
+): { root: StudioFrameNode; frameId: string | null } {
+  if (root.id === nodeId) return { root, frameId: null };
+  const parentInfo = findParentFrame(root, nodeId);
+  if (!parentInfo) return { root, frameId: null };
+  const target = parentInfo.parent.children[parentInfo.index];
+  if (!target) return { root, frameId: null };
+
+  const wrapperId = `frame-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const wrapper: StudioFrameNode = {
+    id: wrapperId,
+    nodeType: "frame",
+    name: display === "stack-h" ? "Row Stack" : "Stack",
+    label: display === "stack-h" ? "Row Stack" : "Stack",
+    layout: {
+      position: "relative",
+      widthMode: target.layout.widthMode,
+      widthValue: target.layout.widthValue,
+      heightMode: "hug",
+      overflow: "visible",
+    },
+    frameLayout: {
+      display,
+      gap: 12,
+      wrap: false,
+      padding: { top: 12, right: 12, bottom: 12, left: 12 },
+      alignItems: display === "stack-h" ? "center" : "stretch",
+      justifyContent: "start",
+    },
+    children: [target],
+  };
+
+  const nextRoot = updateStudioNodeById(root, parentInfo.parent.id, (p) => {
+    if (p.nodeType !== "frame") return p;
+    const nextChildren = [...p.children];
+    nextChildren.splice(parentInfo.index, 1, wrapper);
+    return { ...p, children: nextChildren };
+  });
+
+  return { root: nextRoot, frameId: wrapperId };
+}
+
+export function unwrapStudioFrame(
+  root: StudioFrameNode,
+  frameId: string,
+): StudioFrameNode {
+  if (root.id === frameId) return root;
+  const parentInfo = findParentFrame(root, frameId);
+  if (!parentInfo) return root;
+  const target = parentInfo.parent.children[parentInfo.index];
+  if (!target || target.nodeType !== "frame") return root;
+
+  return updateStudioNodeById(root, parentInfo.parent.id, (p) => {
+    if (p.nodeType !== "frame") return p;
+    const nextChildren = [...p.children];
+    nextChildren.splice(parentInfo.index, 1, ...target.children);
+    return { ...p, children: nextChildren };
+  });
+}
+
+export function ensureLayoutHasChildrenSlot(root: StudioFrameNode): StudioFrameNode {
+  if (countChildrenSlots(root) > 0) return root;
+  const slotNode: StudioChildrenSlotNode = {
+    id: `children-slot-${root.id}`,
+    nodeType: "children-slot",
+    name: "{children}",
+    label: "Page Content ({children})",
+    layout: {
+      position: "relative",
+      widthMode: "fill",
+      heightMode: "fill",
+      minHeight: "320px",
+      overflow: "visible",
+    },
+  };
+  return {
+    ...root,
+    children: [...root.children, slotNode],
+  };
+}
+
+export function getDefaultBoxForComponentType(
+  componentType: ComponentBindingType,
+): StudioBoxLayout {
+  switch (componentType) {
+    case "topbar":
+      return { position: "sticky", pins: { top: "0px" }, widthMode: "fill", heightMode: "hug", zIndex: 30 };
+    case "sidebar":
+      return { position: "sticky", pins: { top: "0px" }, widthMode: "fixed", widthValue: "240px", heightMode: "fill", zIndex: 20 };
+    case "button":
+    case "badge":
+    case "avatar":
+    case "switch":
+    case "checkbox":
+    case "link":
+    case "dialog":
+    case "sheet":
+    case "popover":
+    case "dropdown-menu":
+      return { position: "relative", widthMode: "hug", heightMode: "hug" };
+    case "card":
+    case "form":
+    case "container":
+    case "frame":
+    case "stack-v":
+    case "stack-h":
+    case "table":
+    case "tabs":
+    case "accordion":
+    case "alert":
+    case "separator":
+    case "input":
+    case "textarea":
+    case "select":
+    case "slider":
+    case "progress":
+    case "text":
+      return { position: "relative", widthMode: "fill", heightMode: "hug" };
+    case "chat":
+      return { position: "relative", widthMode: "fill", heightMode: "fixed", heightValue: "420px" };
+    case "image":
+      return { position: "relative", widthMode: "fill", heightMode: "fixed", heightValue: "220px" };
+    default:
+      return { position: "relative", widthMode: "fill", heightMode: "hug" };
+  }
+}
+
+export function buildDefaultStudioNode(params: {
+  id: string;
+  name: string;
+  componentType: ComponentBindingType;
+  customComponentId?: string;
+}): StudioNode {
+  const { id, name, componentType, customComponentId } = params;
+
+  if (componentType === "children-slot") {
+    return {
+      id,
+      nodeType: "children-slot",
+      name: "{children}",
+      label: "Page Content ({children})",
+      layout: {
+        position: "relative",
+        widthMode: "fill",
+        heightMode: "fill",
+        minHeight: "320px",
+        overflow: "visible",
+      },
+    };
+  }
+
+  if (
+    componentType === "frame" ||
+    componentType === "stack-v" ||
+    componentType === "stack-h" ||
+    componentType === "container"
+  ) {
+    const display: StudioFrameDisplay =
+      componentType === "stack-h" ? "stack-h" : "stack-v";
+    return {
+      id,
+      nodeType: "frame",
+      name,
+      label: name,
+      layout: {
+        position: "relative",
+        widthMode: "fill",
+        heightMode: "hug",
+        minHeight: "80px",
+        overflow: "visible",
+      },
+      frameLayout: {
+        display,
+        gap: 12,
+        wrap: false,
+        padding: { top: 16, right: 16, bottom: 16, left: 16 },
+        alignItems: display === "stack-h" ? "center" : "stretch",
+        justifyContent: "start",
+      },
+      children: [],
+    };
+  }
+
+  const spec = getLegoComponentSpec(componentType);
+  const comp: StudioComponentNode = {
+    id,
+    nodeType: "component",
+    name,
+    label: name,
+    componentType,
+    variant: spec.supportedVariants[0] || "default",
+    layout: getDefaultBoxForComponentType(componentType),
+    interactionKind: spec.defaultInteractionKind,
+    stackTier: spec.defaultStackTier,
+    customComponentId,
+  };
+
+  if (componentType === "link") {
+    comp.href = "/";
+  }
+  if (componentType === "image") {
+    comp.alt = name;
+  }
+
+  if (spec.defaultInteractionKind === "overlay") {
+    comp.overlayConfig = {
+      triggerLabel: `Open ${name}`,
+      title: name,
+      description: "Configure this overlay in the Studio sub-artboard.",
+      side: componentType === "sheet" ? "right" : undefined,
+      size: "md",
+    };
+  }
+
+  if (spec.defaultInteractionKind === "expandable") {
+    comp.expandableConfig = {
+      defaultExpanded: true,
+      items:
+        componentType === "tabs"
+          ? [
+              { id: "tab-1", label: "Overview", content: "Overview content", elements: [] },
+              { id: "tab-2", label: "Details", content: "Details content", elements: [] },
+            ]
+          : [
+              { id: "acc-1", label: "Section 1", content: "Expandable body 1", elements: [] },
+              { id: "acc-2", label: "Section 2", content: "Expandable body 2", elements: [] },
+            ],
+    };
+    if (componentType === "tabs") {
+      comp.expandableConfig.defaultActiveTabId = "tab-1";
+    }
+  }
+
+  return comp;
+}
+
+function convertElementBindingToStudioNode(
+  el: ComponentElementBinding,
+): StudioComponentNode {
+  return {
+    id: el.id,
+    nodeType: "component",
+    name: el.name,
+    label: el.label || el.name,
+    componentType: el.elementType,
+    variant: el.variant,
+    placeholder: el.placeholder,
+    valueStateName: el.valueStateName,
+    valueStateId: el.valueStateId,
+    valueSourceType: el.valueSourceType,
+    valueStoreName: el.valueStoreName,
+    disabledStateName: el.disabledStateName,
+    disabledStoreName: el.disabledStoreName,
+    loadingStateName: el.loadingStateName,
+    loadingStoreName: el.loadingStoreName,
+    triggerEvent: el.triggerEvent,
+    actionId: el.actionId,
+    actionName: el.actionName,
+    propMappings: el.propMappings,
+    interactionKind: el.interactionKind,
+    visibilityRule: el.visibilityRule,
+    motionPreset: el.motionPreset,
+    style: el.style,
+    locked: el.locked,
+    hidden: el.visibilityRule?.studioHidden,
+    stackTier: el.stackTier,
+    zOrder: el.zOrder,
+    customComponentId: el.customComponentId,
+    layout: getDefaultBoxForComponentType(el.elementType),
+  };
+}
+
+function convertSectionBindingToStudioNode(
+  b: SectionComponentBinding,
+): StudioNode {
+  // Container bindings with nested elements become real Framer Stack Frames
+  if (
+    (b.componentType === "container" ||
+      b.componentType === "frame" ||
+      b.componentType === "stack-v" ||
+      b.componentType === "stack-h") &&
+    (!b.customComponentId)
+  ) {
+    const cl = b.style?.containerLayout;
+    const display: StudioFrameDisplay =
+      b.componentType === "stack-h" || cl?.mode === "row"
+        ? "stack-h"
+        : cl?.mode === "grid"
+          ? "grid"
+          : "stack-v";
+    return {
+      id: b.id,
+      nodeType: "frame",
+      name: b.name,
+      label: b.label || b.name,
+      locked: b.locked,
+      hidden: b.visibilityRule?.studioHidden,
+      style: b.style,
+      motionPreset: b.motionPreset,
+      visibilityRule: b.visibilityRule,
+      stackTier: b.stackTier,
+      zOrder: b.zOrder,
+      layout: {
+        position: "relative",
+        widthMode: b.grid && b.grid.colSpan < 12 ? "relative" : "fill",
+        widthValue:
+          b.grid && b.grid.colSpan < 12
+            ? `${Math.round((b.grid.colSpan / 12) * 100)}%`
+            : undefined,
+        heightMode: "hug",
+        overflow: "visible",
+      },
+      frameLayout: {
+        display,
+        gap: cl?.gap ?? 12,
+        wrap: display === "stack-h",
+        padding: { top: 12, right: 12, bottom: 12, left: 12 },
+        alignItems: cl?.align ?? "stretch",
+        justifyContent: cl?.justify ?? "start",
+        gridColumns: cl?.columns,
+      },
+      children: (b.elements || []).map(convertElementBindingToStudioNode),
+    };
+  }
+
+  const baseBox = getDefaultBoxForComponentType(b.componentType);
+  const widthRatio =
+    b.grid && b.grid.colSpan > 0 && b.grid.colSpan < 12 && baseBox.widthMode === "fill"
+      ? `${Math.round((b.grid.colSpan / 12) * 100)}%`
+      : undefined;
+
+  return {
+    id: b.id,
+    nodeType: "component",
+    name: b.name,
+    label: b.label || b.name,
+    componentType: b.componentType,
+    variant: b.variant,
+    description: b.description,
+    valueStateName: b.valueStateName,
+    valueStateId: b.valueStateId,
+    valueSourceType: b.valueSourceType,
+    valueStoreName: b.valueStoreName,
+    disabledStateName: b.disabledStateName,
+    disabledStoreName: b.disabledStoreName,
+    loadingStateName: b.loadingStateName,
+    loadingStoreName: b.loadingStoreName,
+    triggerEvent: b.triggerEvent,
+    actionId: b.actionId,
+    actionName: b.actionName,
+    propMappings: b.propMappings,
+    interactionKind: b.interactionKind,
+    overlayConfig: b.overlayConfig,
+    expandableConfig: b.expandableConfig,
+    visibilityRule: b.visibilityRule,
+    motionPreset: b.motionPreset,
+    style: b.style,
+    locked: b.locked,
+    hidden: b.visibilityRule?.studioHidden,
+    stackTier: b.stackTier,
+    zOrder: b.zOrder,
+    customComponentId: b.customComponentId,
+    layout: {
+      ...baseBox,
+      ...(widthRatio ? { widthMode: "relative", widthValue: widthRatio } : {}),
+    },
+    ...(b.grid?.mobile?.mode === "custom"
+      ? {}
+      : {
+          responsive: {
+            mobile: {
+              widthMode: "fill",
+            },
+          },
+        }),
+  };
+}
+
+export function buildDefaultPageStudioRoot(
+  pageName: string,
+  isLayout: boolean = false,
+): StudioFrameNode {
+  const rootId = `root-${isLayout ? "layout" : "page"}-${pageName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "main"}`;
+  const children: StudioNode[] = isLayout
+    ? [
+        {
+          id: `children-slot-${rootId}`,
+          nodeType: "children-slot",
+          name: "{children}",
+          label: "Page Content ({children})",
+          layout: {
+            position: "relative",
+            widthMode: "fill",
+            heightMode: "fill",
+            minHeight: "360px",
+          },
+        },
+      ]
+    : [];
+
+  return {
+    id: rootId,
+    nodeType: "frame",
+    name: isLayout ? "Layout Shell" : "Page Root",
+    label: isLayout ? "Layout Shell" : "Page Root",
+    renderMode: isLayout ? "server" : "client",
+    htmlTag: isLayout ? "div" : "main",
+    layout: {
+      position: "relative",
+      widthMode: "fill",
+      heightMode: "hug",
+      minHeight: "640px",
+      overflow: "visible",
+    },
+    frameLayout: {
+      display: "stack-v",
+      gap: 0,
+      wrap: false,
+      padding: isLayout
+        ? { top: 0, right: 0, bottom: 0, left: 0 }
+        : { top: 24, right: 24, bottom: 24, left: 24 },
+      alignItems: "stretch",
+      justifyContent: "start",
+    },
+    children,
+  };
+}
+
+/**
+ * Converts legacy Lego Grid sections into a clean recursive Framer-style StudioFrameNode tree.
+ */
+export function migrateSectionsGridToStudioTree(
+  sections: PageSection[],
+  options?: { isLayout?: boolean; pageName?: string; rootId?: string },
+): StudioFrameNode {
+  const isLayout = Boolean(options?.isLayout);
+  const pageName = options?.pageName || (isLayout ? "Layout" : "Page");
+
+  if (isLayout) {
+    const nonChildrenSections = sections.filter(
+      (s) => !s.name?.toLowerCase().includes("children"),
+    );
+    const allBindings = nonChildrenSections.flatMap((s) => s.componentBindings || []);
+    const topbar = allBindings.find(
+      (cb) =>
+        cb.componentType === "topbar" ||
+        cb.name?.toLowerCase().includes("topbar") ||
+        cb.label?.toLowerCase().includes("topbar"),
+    );
+    const sidebar = allBindings.find(
+      (cb) =>
+        cb.componentType === "sidebar" ||
+        cb.name?.toLowerCase().includes("sidebar") ||
+        cb.label?.toLowerCase().includes("sidebar"),
+    );
+    const remainingBindings = allBindings.filter(
+      (cb) => cb.id !== topbar?.id && cb.id !== sidebar?.id,
+    );
+
+    const childrenSlot: StudioChildrenSlotNode = {
+      id: "layout-children-slot",
+      nodeType: "children-slot",
+      name: "{children}",
+      label: "Page Content ({children})",
+      layout: {
+        position: "relative",
+        widthMode: "fill",
+        heightMode: "fill",
+        minHeight: "360px",
+      },
+    };
+
+    const contentAreaChildren: StudioNode[] = [
+      ...remainingBindings.map(convertSectionBindingToStudioNode),
+      childrenSlot,
+    ];
+
+    const mainContentFrame: StudioFrameNode = {
+      id: "layout-main-content",
+      nodeType: "frame",
+      name: "Main Area",
+      label: "Main Area",
+      htmlTag: "main",
+      layout: {
+        position: "relative",
+        widthMode: "fill",
+        heightMode: "fill",
+      },
+      frameLayout: {
+        display: "stack-v",
+        gap: 16,
+        wrap: false,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        alignItems: "stretch",
+        justifyContent: "start",
+      },
+      children: contentAreaChildren,
+    };
+
+    const rootChildren: StudioNode[] = [];
+    if (topbar) {
+      rootChildren.push(convertSectionBindingToStudioNode(topbar));
+    }
+
+    if (sidebar) {
+      const sidebarNode = convertSectionBindingToStudioNode(sidebar);
+      const sidebarOnRight = sidebar.propMappings?.sidebarSide === "right";
+      const shellRow: StudioFrameNode = {
+        id: "layout-body-row",
+        nodeType: "frame",
+        name: "Body Row",
+        label: "Body Row",
+        layout: {
+          position: "relative",
+          widthMode: "fill",
+          heightMode: "fill",
+        },
+        frameLayout: {
+          display: "stack-h",
+          gap: 0,
+          wrap: false,
+          padding: { top: 0, right: 0, bottom: 0, left: 0 },
+          alignItems: "stretch",
+          justifyContent: "start",
+        },
+        responsive: {
+          mobile: { display: "stack-v" },
+        },
+        children: sidebarOnRight
+          ? [mainContentFrame, sidebarNode]
+          : [sidebarNode, mainContentFrame],
+      };
+      rootChildren.push(shellRow);
+    } else {
+      rootChildren.push(...contentAreaChildren);
+    }
+
+    return {
+      id: options?.rootId || "studio-layout-root",
+      nodeType: "frame",
+      name: `${pageName} Layout`,
+      label: `${pageName} Layout`,
+      renderMode: "server",
+      layout: {
+        position: "relative",
+        widthMode: "fill",
+        heightMode: "hug",
+        minHeight: "640px",
+      },
+      frameLayout: {
+        display: "stack-v",
+        gap: 0,
+        wrap: false,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        alignItems: "stretch",
+        justifyContent: "start",
+      },
+      children: rootChildren,
+    };
+  }
+
+  // Regular Page migration: each section becomes a Stack frame
+  const sectionFrames: StudioFrameNode[] = sections.map((sec) => {
+    if (sec.rootFrame && sec.studioSchemaVersion === 2) {
+      return sec.rootFrame;
+    }
+    const bindings = [...(sec.componentBindings || [])].sort((a, b) => {
+      const aRow = a.grid?.rowStart ?? 1;
+      const bRow = b.grid?.rowStart ?? 1;
+      if (aRow !== bRow) return aRow - bRow;
+      return (a.grid?.colStart ?? 1) - (b.grid?.colStart ?? 1);
+    });
+
+    // Group bindings that share the same rowStart into a horizontal stack row
+    const rowGroups = new Map<number, SectionComponentBinding[]>();
+    for (const b of bindings) {
+      const r = b.grid?.rowStart ?? 1;
+      const list = rowGroups.get(r) || [];
+      list.push(b);
+      rowGroups.set(r, list);
+    }
+
+    const secChildren: StudioNode[] = [];
+    for (const [, rowItems] of Array.from(rowGroups.entries()).sort((a, b) => a[0] - b[0])) {
+      if (rowItems.length === 1) {
+        secChildren.push(convertSectionBindingToStudioNode(rowItems[0]!));
+      } else {
+        const rowId = `row-${sec.id}-${rowItems[0]!.id}`;
+        secChildren.push({
+          id: rowId,
+          nodeType: "frame",
+          name: "Row",
+          label: "Row",
+          layout: {
+            position: "relative",
+            widthMode: "fill",
+            heightMode: "hug",
+          },
+          frameLayout: {
+            display: "stack-h",
+            gap: sec.gridConfig?.gapPx ?? 12,
+            wrap: true,
+            padding: { top: 0, right: 0, bottom: 0, left: 0 },
+            alignItems: "stretch",
+            justifyContent: "start",
+          },
+          responsive: {
+            mobile: { display: "stack-v" },
+          },
+          children: rowItems.map(convertSectionBindingToStudioNode),
+        });
+      }
+    }
+
+    const maxWidthPx =
+      sec.gridConfig?.maxWidth === "7xl"
+        ? "1280px"
+        : sec.gridConfig?.maxWidth === "5xl"
+          ? "1024px"
+          : sec.gridConfig?.maxWidth === "3xl"
+            ? "768px"
+            : sec.gridConfig?.maxWidth === "md"
+              ? "448px"
+              : undefined;
+
+    return {
+      id: `sec-frame-${sec.id}`,
+      nodeType: "frame",
+      name: sec.name || "Section",
+      label: sec.name || "Section",
+      sectionId: sec.id,
+      renderMode: sec.renderMode || "client",
+      htmlTag: "section",
+      style: sec.gridConfig?.background
+        ? { background: sec.gridConfig.background }
+        : undefined,
+      layout: {
+        position: "relative",
+        widthMode: "fill",
+        heightMode: "hug",
+        maxWidth: maxWidthPx,
+      },
+      frameLayout: {
+        display: "stack-v",
+        gap: sec.gridConfig?.gapPx ?? 16,
+        wrap: false,
+        padding: {
+          top: sec.gridConfig?.paddingY ?? 20,
+          right: sec.gridConfig?.paddingX ?? 20,
+          bottom: sec.gridConfig?.paddingY ?? 20,
+          left: sec.gridConfig?.paddingX ?? 20,
+        },
+        alignItems: "stretch",
+        justifyContent: "start",
+      },
+      children: secChildren,
+    };
+  });
+
+  // If there's only 1 section, we can still keep a single Page Root wrapping sections cleanly
+  return {
+    id: options?.rootId || `studio-page-root`,
+    nodeType: "frame",
+    name: pageName,
+    label: pageName,
+    htmlTag: "main",
+    renderMode: "client",
+    layout: {
+      position: "relative",
+      widthMode: "fill",
+      heightMode: "hug",
+      minHeight: "640px",
+    },
+    frameLayout: {
+      display: "stack-v",
+      gap: 16,
+      wrap: false,
+      padding: { top: 0, right: 0, bottom: 0, left: 0 },
+      alignItems: "stretch",
+      justifyContent: "start",
+    },
+    children: sectionFrames,
+  };
+}
+
+/**
+ * Flattens all StudioComponentNode descendants in a tree (for data/action controller extraction).
+ */
+export function collectStudioComponentNodes(root: StudioNode): StudioComponentNode[] {
+  if (root.nodeType === "component") return [root];
+  if (root.nodeType !== "frame") return [];
+  return root.children.flatMap(collectStudioComponentNodes);
+}

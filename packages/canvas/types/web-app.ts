@@ -424,6 +424,12 @@ export interface CanvasWebPageNodeData {
   unmountCleanup?: PageUnmountCleanupConfig;
   /** Whether the Webpage Editing Studio has been configured on this page */
   studioEnabled?: boolean;
+  /** Studio schema version (2 = recursive Framer-style Frame/Auto-Layout tree) */
+  studioSchemaVersion?: 1 | 2;
+  /** Unified recursive Studio tree for the page or layout node */
+  studioRoot?: import("./studio").StudioFrameNode;
+  /** Explicit Next.js App Router layout scope when isLayout is true */
+  layoutScope?: "root" | "route-group" | "segment";
   /** When true, compiler separates Controller (.ts), UI (.tsx), and CSS (.module.css) files */
   separateUiAndCode?: boolean;
 }

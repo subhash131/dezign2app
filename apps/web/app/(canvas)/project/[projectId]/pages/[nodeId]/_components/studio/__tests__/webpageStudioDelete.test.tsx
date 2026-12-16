@@ -5,7 +5,7 @@ import type { BackendNode } from "@/types/canvas";
 import { WebpageStudioWorkspace } from "../WebpageStudioWorkspace";
 
 const mockUpdateNode = vi.fn();
-const mockPatchNodeData = vi.fn().mockResolvedValue(undefined);
+const mockUpsertStudioDocument = vi.fn().mockResolvedValue(undefined);
 const mockToastInfo = vi.fn();
 
 vi.mock("next/navigation", () => ({
@@ -13,7 +13,8 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("convex/react", () => ({
-  useMutation: () => mockPatchNodeData,
+  useQuery: () => [],
+  useMutation: () => mockUpsertStudioDocument,
 }));
 
 vi.mock("@/lib/stores/backendCanvasStore", () => ({
@@ -32,7 +33,7 @@ vi.mock("sonner", () => ({
 describe("WebpageStudioWorkspace Delete key handling", () => {
   beforeEach(() => {
     mockUpdateNode.mockClear();
-    mockPatchNodeData.mockClear();
+    mockUpsertStudioDocument.mockClear();
     mockToastInfo.mockClear();
   });
 
@@ -91,10 +92,13 @@ describe("WebpageStudioWorkspace Delete key handling", () => {
 
     fireEvent.keyDown(window, { key: "Delete" });
 
-    expect(mockUpdateNode).toHaveBeenCalledTimes(1);
-    const [, updatePayload] = mockUpdateNode.mock.calls[0]!;
-    expect(updatePayload.data.sections[0].componentBindings).toEqual([]);
-    expect(mockPatchNodeData).toHaveBeenCalledTimes(1);
+    // Studio UI edits persist strictly to webpage_studio_documents, never canvas_backend_nodes
+    expect(mockUpdateNode).not.toHaveBeenCalled();
+    expect(mockUpsertStudioDocument).toHaveBeenCalledTimes(1);
+    const payload = mockUpsertStudioDocument.mock.calls[0]![0];
+    expect(payload.nodeId).toBe("page-1");
+    expect(payload.studioSchemaVersion).toBe(2);
+    expect(JSON.stringify(payload.studioRoot)).not.toContain("brick-1");
   });
 
   it("does not delete when pressing Delete inside an input field", () => {
@@ -119,7 +123,7 @@ describe("WebpageStudioWorkspace Delete key handling", () => {
     fireEvent.keyDown(input, { key: "Delete" });
 
     expect(mockUpdateNode).not.toHaveBeenCalled();
-    expect(mockPatchNodeData).not.toHaveBeenCalled();
+    expect(mockUpsertStudioDocument).not.toHaveBeenCalled();
   });
 
   it("does not delete a locked component on Delete key", () => {

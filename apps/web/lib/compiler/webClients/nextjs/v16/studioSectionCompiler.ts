@@ -14,6 +14,7 @@ import {
 import { toEnvVarName, toServiceBaseUrlEnvName } from "@/lib/compiler/utils";
 import { EventComponentMeta } from "./eventGenerators";
 import { SectionUnmountOptions } from "./sectionGenerators";
+import { compileStudioTreeToFiles } from "./studioTreeCompiler";
 
 function toCamelCase(str: string): string {
   const clean = str.trim();
@@ -259,6 +260,8 @@ function buildVisibilityExpr(rule?: VisibilityRule): string | null {
 export function shouldUseSeparatedStudioCompiler(section: PageSection, pageStudioEnabled?: boolean): boolean {
   return Boolean(
     pageStudioEnabled ||
+      section.studioSchemaVersion === 2 ||
+      section.rootFrame ||
       section.separateUiAndCode ||
       section.gridConfig ||
       (section.componentBindings || []).some((cb) => Boolean(cb.grid || cb.style || cb.motionPreset || cb.visibilityRule || cb.overlayConfig || cb.expandableConfig)),
@@ -285,6 +288,19 @@ export function compileStudioFilesForSection(params: {
     sectionUnmountOptions,
     customComponents = [],
   } = params;
+
+  if (section.studioSchemaVersion === 2 && section.rootFrame) {
+    return compileStudioTreeToFiles({
+      rootFrame: section.rootFrame,
+      outputDir: sectionDir,
+      compName: secCompName,
+      isLayout: false,
+      sections: [section],
+      eventComponents,
+      sectionUnmountOptions,
+      customComponents,
+    });
+  }
 
   const files: CompiledFile[] = [];
   const gridCfg = resolveSectionGridConfig(section.gridConfig);
@@ -402,7 +418,7 @@ export function compileStudioFilesForSection(params: {
       declaredLocalVars.add(varName);
       const isBool = typeHint === "switch" || typeHint === "checkbox";
       const isArr = typeHint === "table" || typeHint === "chat";
-      const tsType = isBool ? "boolean" : isArr ? "unknown[]" : "string";
+      const tsType: string = isBool ? "boolean" : isArr ? "unknown[]" : "string";
       const defVal = isBool ? "false" : isArr ? "[]" : '""';
       if (tsType === "string" || tsType === "number" || tsType === "boolean") {
         declaredPrimitiveLocalVars.add(varName);

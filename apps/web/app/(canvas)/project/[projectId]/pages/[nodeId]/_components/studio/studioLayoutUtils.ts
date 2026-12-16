@@ -1,8 +1,17 @@
+import {
+  migrateSectionsGridToStudioTree,
+  buildDefaultPageStudioRoot,
+  pageRouteToFolderPath,
+  pageRouteToUrl,
+} from "@workspace/canvas";
 import type {
+  CustomStudioComponent,
   PageSection,
   SectionComponentBinding,
   SidebarGroupConfig,
   SidebarStaticItem,
+  StudioFrameNode,
+  ThemeDesignTokens,
   WebAppZone,
 } from "@workspace/canvas";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
@@ -231,4 +240,400 @@ export function extractLayoutShell(layoutNode: BackendNode | null): ExtractedLay
     .filter((sec) => (sec.componentBindings || []).length > 0);
 
   return { topbar, sidebar, extraSections };
+}
+
+export interface NextjsSegmentItem {
+  id: string;
+  node: BackendNode | null;
+  kind: "root-layout" | "layout" | "page";
+  label: string;
+  appFilePath: string;
+  routeGroupPath: string;
+  zone?: WebAppZone;
+}
+
+export interface AppRouterTreeEntry {
+  node: BackendNode;
+  kind: "root-layout" | "layout" | "page";
+  label: string;
+  routeUrl: string;
+  appFilePath: string;
+  routeGroupHierarchy: string[];
+  zoneId?: string;
+}
+
+function zoneToGroupSlug(z: WebAppZone): string {
+  if (z.id === "zone-public" || z.accessType === "public") return "public";
+  if (z.id === "zone-private") return "private";
+  return (
+    z.name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || z.id
+  );
+}
+
+function findConnectedWebAppZone(
+  node: BackendNode,
+  webAppNode: BackendNode | null,
+  allEdges: BackendEdge[],
+): WebAppZone | undefined {
+  if (!webAppNode) return undefined;
+  const zones: WebAppZone[] = Array.isArray(webAppNode.data?.zones)
+    ? webAppNode.data.zones
+    : [];
+  if (zones.length === 0) return undefined;
+
+  const edge = allEdges.find(
+    (e) =>
+      (e.source === webAppNode.id && e.target === node.id) ||
+      (e.target === webAppNode.id && e.source === node.id),
+  );
+  const handleId = edge ? getConnectedWebAppHandle(edge, webAppNode.id) : undefined;
+
+  return (
+    (handleId ? zones.find((z) => z.handleId === handleId) : undefined) ||
+    (typeof node.data?.zoneId === "string"
+      ? zones.find((z) => z.id === node.data?.zoneId)
+      : undefined)
+  );
+}
+
+function getZoneAncestors(
+  matchedZone: WebAppZone | undefined,
+  zones: WebAppZone[],
+): WebAppZone[] {
+  const ancestors: WebAppZone[] = [];
+  let curr = matchedZone;
+  const seen = new Set<string>();
+  while (curr && !seen.has(curr.id)) {
+    seen.add(curr.id);
+    ancestors.unshift(curr);
+    curr = curr.parentId ? zones.find((z) => z.id === curr!.parentId) : undefined;
+  }
+  return ancestors;
+}
+
+function findLayoutForZone(
+  zone: WebAppZone,
+  webAppNode: BackendNode | null,
+  layoutNodes: BackendNode[],
+  allEdges: BackendEdge[],
+): BackendNode | null {
+  const byZoneId = layoutNodes.find(
+    (n) =>
+      n.data?.layoutScope !== "root" &&
+      !n.data?.isRoot &&
+      n.data?.zoneId === zone.id,
+  );
+  if (byZoneId) return byZoneId;
+
+  if (webAppNode && zone.handleId) {
+    const byHandle = layoutNodes.find(
+      (n) =>
+        n.data?.layoutScope !== "root" &&
+        !n.data?.isRoot &&
+        allEdges.some(
+          (e) =>
+            (e.source === webAppNode.id &&
+              e.target === n.id &&
+              e.sourceHandle === zone.handleId) ||
+            (e.target === webAppNode.id &&
+              e.source === n.id &&
+              e.targetHandle === zone.handleId),
+        ),
+    );
+    if (byHandle) return byHandle;
+  }
+
+  return null;
+}
+
+export function isRootLayoutNode(node: BackendNode | null | undefined): boolean {
+  if (!isLayoutPageNode(node)) return false;
+  return Boolean(
+    node?.data?.layoutScope === "root" ||
+      node?.data?.isRoot ||
+      (typeof node?.data?.label === "string" &&
+        node.data.label.trim().toLowerCase() === "root layout"),
+  );
+}
+
+/**
+ * Resolves the full Next.js App Router layout chain from outermost (app/layout.tsx)
+ * through nested route-group/segment layouts down to the target page or layout node.
+ */
+export function resolveNextjsSegmentChain(
+  targetNode: BackendNode,
+  webAppNode: BackendNode | null,
+  allNodes: BackendNode[],
+  allEdges: BackendEdge[],
+): NextjsSegmentItem[] {
+  const chain: NextjsSegmentItem[] = [];
+  const allLayouts = allNodes.filter((n) => isLayoutPageNode(n));
+  const explicitRootLayout = allLayouts.find((n) => isRootLayoutNode(n)) ?? null;
+
+  // 1. Root Layout (app/layout.tsx)
+  chain.push({
+    id: explicitRootLayout ? explicitRootLayout.id : "__synthetic_root_layout__",
+    node: explicitRootLayout,
+    kind: "root-layout",
+    label: "app/layout.tsx",
+    appFilePath: "app/layout.tsx",
+    routeGroupPath: "",
+  });
+
+  if (isRootLayoutNode(targetNode)) {
+    return chain;
+  }
+
+  const zones: WebAppZone[] = Array.isArray(webAppNode?.data?.zones)
+    ? webAppNode.data.zones
+    : [];
+  const matchedZone = findConnectedWebAppZone(targetNode, webAppNode, allEdges);
+  const zoneAncestors = getZoneAncestors(matchedZone, zones);
+
+  // 2. Nested Route Group / Zone Layouts
+  const builtHierarchy: string[] = [];
+  for (const z of zoneAncestors) {
+    builtHierarchy.push(zoneToGroupSlug(z));
+    const groupPath = builtHierarchy.map((g) => `(${g})`).join("/");
+    if (z.hasLayout === false) continue;
+
+    const layoutForZone = findLayoutForZone(z, webAppNode, allLayouts, allEdges);
+    const isTargetItself = layoutForZone?.id === targetNode.id;
+    if (layoutForZone || isTargetItself) {
+      const nodeRef = isTargetItself ? targetNode : layoutForZone;
+      chain.push({
+        id: nodeRef!.id,
+        node: nodeRef,
+        kind: "layout",
+        label: `${groupPath}/layout.tsx`,
+        appFilePath: `app/${groupPath}/layout.tsx`,
+        routeGroupPath: groupPath,
+        zone: z,
+      });
+    }
+  }
+
+  // Fallback if targetNode is a layout or page connected directly without zoneAncestors
+  const targetIsLayout = isLayoutPageNode(targetNode);
+  if (zoneAncestors.length === 0) {
+    const fallbackLayout = !targetIsLayout
+      ? resolveLayoutNodeForPage(targetNode, webAppNode, allNodes, allEdges)
+      : targetNode;
+    if (fallbackLayout && !chain.some((item) => item.node?.id === fallbackLayout.id)) {
+      const accessGroup =
+        fallbackLayout.data?.accessType === "private" ? "(private)" : "(public)";
+      chain.push({
+        id: fallbackLayout.id,
+        node: fallbackLayout,
+        kind: "layout",
+        label: `${accessGroup}/layout.tsx`,
+        appFilePath: `app/${accessGroup}/layout.tsx`,
+        routeGroupPath: accessGroup,
+      });
+    }
+  }
+
+  // 3. Target Page (unless targetNode is already a layout in the chain)
+  if (!targetIsLayout) {
+    const rawLabel =
+      typeof targetNode.data?.label === "string" ? targetNode.data.label : "page";
+    const routeUrl = pageRouteToUrl(rawLabel);
+    const folderSlug = pageRouteToFolderPath(rawLabel);
+    const groupPrefix =
+      builtHierarchy.length > 0
+        ? builtHierarchy.map((g) => `(${g})`).join("/")
+        : targetNode.data?.accessType === "private"
+          ? "(private)"
+          : "(public)";
+    const appFilePath =
+      targetNode.data?.isRoot || routeUrl === "/"
+        ? `app/${groupPrefix}/page.tsx`
+        : `app/${groupPrefix}/${folderSlug}/page.tsx`;
+
+    chain.push({
+      id: targetNode.id,
+      node: targetNode,
+      kind: "page",
+      label: routeUrl === "/" ? "/ (page.tsx)" : `${routeUrl}/page.tsx`,
+      appFilePath,
+      routeGroupPath: groupPrefix,
+      zone: matchedZone,
+    });
+  } else if (!chain.some((item) => item.node?.id === targetNode.id)) {
+    const groupPrefix =
+      builtHierarchy.length > 0
+        ? builtHierarchy.map((g) => `(${g})`).join("/")
+        : "(public)";
+    chain.push({
+      id: targetNode.id,
+      node: targetNode,
+      kind: "layout",
+      label: `${groupPrefix}/layout.tsx`,
+      appFilePath: `app/${groupPrefix}/layout.tsx`,
+      routeGroupPath: groupPrefix,
+      zone: matchedZone,
+    });
+  }
+
+  return chain;
+}
+
+/**
+ * Lists all pages and layouts associated with a WebApp node as Next.js App Router entries.
+ */
+export function listWebAppRouterEntries(
+  webAppNode: BackendNode | null,
+  allNodes: BackendNode[],
+  allEdges: BackendEdge[],
+): AppRouterTreeEntry[] {
+  const webPages = allNodes.filter((n) => n.type === "webPage");
+  const zones: WebAppZone[] = Array.isArray(webAppNode?.data?.zones)
+    ? webAppNode.data.zones
+    : [];
+
+  return webPages
+    .filter((n) => {
+      if (!webAppNode) return true;
+      const connectedToThisApp = allEdges.some(
+        (e) =>
+          (e.source === webAppNode.id && e.target === n.id) ||
+          (e.target === webAppNode.id && e.source === n.id),
+      );
+      const connectedToAnyOtherApp = allEdges.some(
+        (e) =>
+          ((e.target === n.id &&
+            allNodes.some((a) => a.type === "webApp" && a.id === e.source && a.id !== webAppNode.id)) ||
+            (e.source === n.id &&
+              allNodes.some((a) => a.type === "webApp" && a.id === e.target && a.id !== webAppNode.id))),
+      );
+      if (connectedToThisApp) return true;
+      if (connectedToAnyOtherApp) return false;
+      if (typeof n.data?.zoneId === "string" && zones.some((z) => z.id === n.data?.zoneId)) {
+        return true;
+      }
+      return webPages.length <= 10;
+    })
+    .map((node) => {
+      const isLayout = isLayoutPageNode(node);
+      const isRootL = isRootLayoutNode(node);
+      const matchedZone = findConnectedWebAppZone(node, webAppNode, allEdges);
+      const ancestors = getZoneAncestors(matchedZone, zones);
+      const hierarchy = ancestors.map(zoneToGroupSlug);
+      const groupPrefix =
+        hierarchy.length > 0
+          ? hierarchy.map((g) => `(${g})`).join("/")
+          : node.data?.accessType === "private"
+            ? "(private)"
+            : "(public)";
+
+      if (isRootL) {
+        return {
+          node,
+          kind: "root-layout" as const,
+          label: "app/layout.tsx",
+          routeUrl: "/",
+          appFilePath: "app/layout.tsx",
+          routeGroupHierarchy: [],
+          zoneId: matchedZone?.id,
+        };
+      }
+      if (isLayout) {
+        return {
+          node,
+          kind: "layout" as const,
+          label: `${groupPrefix}/layout.tsx`,
+          routeUrl: "/",
+          appFilePath: `app/${groupPrefix}/layout.tsx`,
+          routeGroupHierarchy: hierarchy,
+          zoneId: matchedZone?.id,
+        };
+      }
+
+      const rawLabel = typeof node.data?.label === "string" ? node.data.label : "page";
+      const routeUrl = pageRouteToUrl(rawLabel);
+      const folderSlug = pageRouteToFolderPath(rawLabel);
+      const appFilePath =
+        node.data?.isRoot || routeUrl === "/"
+          ? `app/${groupPrefix}/page.tsx`
+          : `app/${groupPrefix}/${folderSlug}/page.tsx`;
+
+      return {
+        node,
+        kind: "page" as const,
+        label: routeUrl === "/" ? "/ (Home)" : routeUrl,
+        routeUrl,
+        appFilePath,
+        routeGroupHierarchy: hierarchy,
+        zoneId: matchedZone?.id,
+      };
+    });
+}
+
+/**
+ * Resolves the recursive StudioFrameNode tree for any WebPage/Layout node,
+ * auto-migrating legacy Lego Grid sections when studioRoot is not yet present.
+ */
+export function resolveNodeStudioRoot(node: BackendNode): StudioFrameNode {
+  const isLayout = isLayoutPageNode(node);
+  const rawLabel = typeof node.data?.label === "string" ? node.data.label : "Page";
+  if (node.data?.studioSchemaVersion === 2 && node.data?.studioRoot) {
+    return node.data.studioRoot;
+  }
+  const sections: PageSection[] = Array.isArray(node.data?.sections)
+    ? node.data.sections
+    : [];
+  if (sections.length === 0) {
+    return buildDefaultPageStudioRoot(rawLabel, isLayout);
+  }
+  return migrateSectionsGridToStudioTree(sections, {
+    isLayout,
+    pageName: rawLabel,
+    rootId: `root-${node.id}`,
+  });
+}
+
+export interface StudioDocumentRecord {
+  nodeId: string;
+  docType?: "page" | "webapp";
+  studioSchemaVersion: number;
+  studioRoot?: StudioFrameNode;
+  layoutScope?: "root" | "route-group" | "segment";
+  customComponents?: CustomStudioComponent[];
+  themeTokens?: ThemeDesignTokens;
+  updatedAt?: number;
+}
+
+/**
+ * Overlays dedicated webpage_studio_documents onto in-memory BackendNode projections
+ * without mutating canvas_backend_nodes.
+ */
+export function mergeStudioDocumentsIntoNodes(
+  nodes: BackendNode[],
+  studioDocsByNodeId: Record<string, StudioDocumentRecord>,
+): BackendNode[] {
+  return nodes.map((n) => {
+    const doc = studioDocsByNodeId[n.id];
+    if (!doc) return n;
+    return {
+      ...n,
+      data: {
+        ...n.data,
+        ...(doc.studioSchemaVersion !== undefined
+          ? { studioSchemaVersion: doc.studioSchemaVersion === 2 ? 2 : 1 }
+          : {}),
+        ...(doc.studioRoot !== undefined
+          ? { studioRoot: doc.studioRoot, studioEnabled: true, separateUiAndCode: true }
+          : {}),
+        ...(doc.layoutScope !== undefined ? { layoutScope: doc.layoutScope } : {}),
+        ...(doc.customComponents !== undefined
+          ? { customComponents: doc.customComponents }
+          : {}),
+        ...(doc.themeTokens !== undefined ? { themeTokens: doc.themeTokens } : {}),
+      },
+    };
+  });
 }

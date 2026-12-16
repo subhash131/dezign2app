@@ -1,26 +1,36 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@workspace/backend/_generated/api";
 import { Id } from "@workspace/backend/_generated/dataModel";
 import {
   ComponentBindingType,
   CustomStudioComponent,
-  GridPlacement,
   PageSection,
   SectionComponentBinding,
+  StudioBreakpoint,
+  StudioFrameDisplay,
+  StudioFrameNode,
+  StudioNode,
   ThemeDesignTokens,
-  buildDefaultStudioBinding,
-  ensureSectionHasGrid,
+  buildDefaultStudioNode,
+  countChildrenSlots,
+  deleteStudioNode,
+  duplicateStudioNode,
+  ensureLayoutHasChildrenSlot,
+  findParentFrame,
+  findStudioNodeById,
+  insertStudioNode,
+  moveStudioNode,
   pageRouteToUrl,
   parsePageRoute,
-  resolveSectionGridConfig,
+  unwrapStudioFrame,
+  updateStudioNodeById,
+  wrapStudioNodeInFrame,
 } from "@workspace/canvas";
 import { BackendEdge, BackendNode } from "@/types/canvas";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { compileWebPageNode } from "@/lib/compiler/compileWebPageNode";
+import { compileWebPageNode, compileWebPageNodes } from "@/lib/compiler/compileWebPageNode";
 import { compileUiPackage } from "@/lib/compiler/compileUiPackage";
 import { isElectron, getElectronAPI } from "@/lib/electron";
 import { Button } from "@workspace/ui/components/button";
@@ -42,10 +52,11 @@ import {
 } from "@workspace/ui/components/select";
 import {
   ArrowUpDown,
+  Box,
+  Columns,
   Construction,
   Eye,
   EyeOff,
-  Grid3x3,
   Laptop,
   Lock,
   MonitorSmartphone,
@@ -53,15 +64,17 @@ import {
   Palette,
   Play,
   RotateCw,
+  Rows,
   Save,
   Smartphone,
   Sun,
   Tablet,
   Trash2,
+  Type,
 } from "lucide-react";
 import { toast } from "sonner";
 import { StudioLeftPanel } from "./StudioLeftPanel";
-import { StudioCanvasBoard, StudioViewport } from "./StudioCanvasBoard";
+import { StudioDesignStage } from "./StudioDesignStage";
 import {
   DEFAULT_DEVICE_PRESET_BY_VIEWPORT,
   DeviceScrollMode,
@@ -71,7 +84,15 @@ import {
 } from "./DevicePreviewFrame";
 import { StudioRightInspector } from "./StudioRightInspector";
 import { CustomComponentDialog } from "./CustomComponentDialog";
-import { resolveLayoutNodeForPage } from "./studioLayoutUtils";
+import {
+  StudioDocumentRecord,
+  isLayoutPageNode,
+  listWebAppRouterEntries,
+  mergeStudioDocumentsIntoNodes,
+  resolveLayoutNodeForPage,
+  resolveNextjsSegmentChain,
+  resolveNodeStudioRoot,
+} from "./studioLayoutUtils";
 
 export const STUDIO_GENERATED_DIR = ".studio-generated";
 
@@ -96,58 +117,105 @@ export function WebpageStudioWorkspace({
   outputDir,
   onFilesSynced,
 }: WebpageStudioWorkspaceProps) {
-  const router = useRouter();
-  const updateNode = useBackendCanvasStore((s) => s.updateNode);
-  const patchNodeData = useMutation(api.canvas.patchNodeData);
+  // Dedicated webpage_studio_documents table (never mutates canvas_backend_nodes)
+  const dbStudioDocs = useQuery(api.canvas.getStudioDocumentsByProject, {
+    projectId: projectId as Id<"projects">,
+  });
+  const upsertStudioDocument = useMutation(api.canvas.upsertStudioDocument);
 
-  // Normalize sections with Lego grid metadata
-  const rawSections: PageSection[] = pageNode.data?.sections || [];
-  const sections: PageSection[] = useMemo(() => {
-    if (rawSections.length === 0) {
-      return [
-        ensureSectionHasGrid({
-          id: `sec-main-${pageNode.id}`,
-          name: "Main Board",
-          renderMode: "client",
-          loadStrategy: "eager",
-          actions: [],
-          componentBindings: [],
-          separateUiAndCode: true,
-        }),
-      ];
+  const [localStudioDocs, setLocalStudioDocs] = useState<
+    Record<string, StudioDocumentRecord>
+  >({});
+
+  const studioDocsMap = useMemo(() => {
+    const merged: Record<string, StudioDocumentRecord> = {};
+    if (Array.isArray(dbStudioDocs)) {
+      for (const doc of dbStudioDocs) {
+        merged[doc.nodeId] = {
+          nodeId: doc.nodeId,
+          docType: doc.docType,
+          studioSchemaVersion: doc.studioSchemaVersion,
+          studioRoot: doc.studioRoot as StudioFrameNode | undefined,
+          layoutScope: doc.layoutScope,
+          customComponents: doc.customComponents as CustomStudioComponent[] | undefined,
+          themeTokens: doc.themeTokens as ThemeDesignTokens | undefined,
+          updatedAt: doc.updatedAt,
+        };
+      }
     }
-    return rawSections.map((sec) => ensureSectionHasGrid(sec));
-  }, [rawSections, pageNode.id]);
+    for (const [nodeId, localDoc] of Object.entries(localStudioDocs)) {
+      const dbDoc = merged[nodeId];
+      if (!dbDoc || (localDoc.updatedAt ?? 0) >= (dbDoc.updatedAt ?? 0)) {
+        merged[nodeId] = localDoc;
+      }
+    }
+    return merged;
+  }, [dbStudioDocs, localStudioDocs]);
 
-  const [selectedSectionId, setSelectedSectionId] = useState<string | null>(
-    sections[0]?.id || null,
+  const effectiveAllNodes = useMemo(
+    () => mergeStudioDocumentsIntoNodes(allNodes, studioDocsMap),
+    [allNodes, studioDocsMap],
   );
-  const [selectedBindingId, setSelectedBindingId] = useState<string | null>(null);
-  const [activeOverlay, setActiveOverlay] = useState<{
-    sectionId: string;
-    bindingId: string;
-  } | null>(null);
-  const [viewport, setViewport] = useState<StudioViewport>("desktop");
+  const effectiveWebAppNode = useMemo(
+    () =>
+      webAppNode
+        ? effectiveAllNodes.find((n) => n.id === webAppNode.id) || webAppNode
+        : null,
+    [webAppNode, effectiveAllNodes],
+  );
+  const effectiveEntryPageNode = useMemo(
+    () => effectiveAllNodes.find((n) => n.id === pageNode.id) || pageNode,
+    [effectiveAllNodes, pageNode],
+  );
+
+  // Active Next.js App Router target node (can switch in-place between Layouts and Pages)
+  const [activeTargetNodeId, setActiveTargetNodeId] = useState<string>(pageNode.id);
+  useEffect(() => {
+    setActiveTargetNodeId(pageNode.id);
+  }, [pageNode.id]);
+
+  const activeTargetNode = useMemo(
+    () =>
+      effectiveAllNodes.find((n) => n.id === activeTargetNodeId) ||
+      effectiveEntryPageNode,
+    [effectiveAllNodes, activeTargetNodeId, effectiveEntryPageNode],
+  );
+  const isLayoutTarget = isLayoutPageNode(activeTargetNode);
+
+  const studioRoot: StudioFrameNode = useMemo(
+    () => resolveNodeStudioRoot(activeTargetNode),
+    [activeTargetNode],
+  );
+
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(studioRoot.id);
+  const [activeOverlayNodeId, setActiveOverlayNodeId] = useState<string | null>(null);
+  const [viewport, setViewport] = useState<StudioBreakpoint>("desktop");
   const [devicePreview, setDevicePreview] = useState(false);
   const [devicePresetByViewport, setDevicePresetByViewport] = useState<
-    Record<StudioViewport, string>
+    Record<StudioBreakpoint, string>
   >(DEFAULT_DEVICE_PRESET_BY_VIEWPORT);
   const [deviceLandscape, setDeviceLandscape] = useState(false);
   const [scrollMode, setScrollMode] = useState<DeviceScrollMode>("scrollable");
   const [showScrollbar, setShowScrollbar] = useState(true);
   const [deviceZoom, setDeviceZoom] = useState<DeviceZoomMode>("fit");
-  const [showGrid, setShowGrid] = useState(true);
   const [darkPreview, setDarkPreview] = useState(true);
   const [motionReplayKey, setMotionReplayKey] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
+
+  // Keep selection valid when switching between Layouts and Pages
+  useEffect(() => {
+    setSelectedNodeId(studioRoot.id);
+    setActiveOverlayNodeId(null);
+  }, [activeTargetNode.id, studioRoot.id]);
 
   const activeDevicePreset = useMemo(
     () => getDevicePresetById(devicePresetByViewport[viewport]),
     [devicePresetByViewport, viewport],
   );
 
-  const rawPageLabel = typeof pageNode.data?.label === "string" ? pageNode.data.label : "";
+  const rawPageLabel =
+    typeof activeTargetNode.data?.label === "string" ? activeTargetNode.data.label : "";
   const pageRoute = pageRouteToUrl(rawPageLabel);
   const pageTitle = parsePageRoute(rawPageLabel) || rawPageLabel || "Page";
   const appPort = webAppNode?.data?.port || "3000";
@@ -158,220 +226,384 @@ export function WebpageStudioWorkspace({
     useState<SectionComponentBinding | null>(null);
 
   const customComponents: CustomStudioComponent[] =
-    webAppNode?.data?.customComponents || [];
-  const themeTokens: ThemeDesignTokens = webAppNode?.data?.themeTokens || {};
+    effectiveWebAppNode?.data?.customComponents || [];
+  const themeTokens: ThemeDesignTokens =
+    effectiveWebAppNode?.data?.themeTokens || {};
 
-  // Find connected Layout node in the same WebApp zone (including label="layout" & zone hierarchy)
-  const layoutNode = useMemo(
-    () => resolveLayoutNodeForPage(pageNode, webAppNode, allNodes, allEdges),
-    [pageNode, webAppNode, allNodes, allEdges],
+  const appRouterEntries = useMemo(
+    () => listWebAppRouterEntries(effectiveWebAppNode, effectiveAllNodes, allEdges),
+    [effectiveWebAppNode, effectiveAllNodes, allEdges],
   );
 
-  const persistSections = useCallback(
-    (nextSections: PageSection[]) => {
-      updateNode(pageNode.id, {
-        data: {
-          ...pageNode.data,
-          studioEnabled: true,
-          separateUiAndCode: true,
-          sections: nextSections,
-        },
+  const segmentChain = useMemo(
+    () =>
+      resolveNextjsSegmentChain(
+        activeTargetNode,
+        effectiveWebAppNode,
+        effectiveAllNodes,
+        allEdges,
+      ),
+    [activeTargetNode, effectiveWebAppNode, effectiveAllNodes, allEdges],
+  );
+
+  const directLayoutNode = useMemo(
+    () =>
+      resolveLayoutNodeForPage(
+        activeTargetNode,
+        effectiveWebAppNode,
+        effectiveAllNodes,
+        allEdges,
+      ),
+    [activeTargetNode, effectiveWebAppNode, effectiveAllNodes, allEdges],
+  );
+
+  const childPagesForLayout = useMemo(() => {
+    if (!isLayoutTarget) return [];
+    return appRouterEntries
+      .filter((entry) => entry.kind === "page")
+      .map((entry) => entry.node)
+      .filter((candidate) => {
+        const chain = resolveNextjsSegmentChain(
+          candidate,
+          effectiveWebAppNode,
+          effectiveAllNodes,
+          allEdges,
+        );
+        return chain.some((seg) => seg.node?.id === activeTargetNode.id);
       });
-      void patchNodeData({
-        projectId: projectId as Id<"projects">,
-        nodeId: pageNode.id,
-        patch: {
-          studioEnabled: true,
-          separateUiAndCode: true,
-          sections: nextSections,
+  }, [
+    isLayoutTarget,
+    appRouterEntries,
+    effectiveWebAppNode,
+    effectiveAllNodes,
+    allEdges,
+    activeTargetNode.id,
+  ]);
+
+  const activeSections: PageSection[] = useMemo(
+    () => (Array.isArray(activeTargetNode.data?.sections) ? activeTargetNode.data.sections : []),
+    [activeTargetNode.data?.sections],
+  );
+
+  const persistStudioRoot = useCallback(
+    (nextRoot: StudioFrameNode) => {
+      const normalizedRoot = isLayoutTarget
+        ? ensureLayoutHasChildrenSlot(nextRoot)
+        : nextRoot;
+      const now = Date.now();
+      const layoutScope = activeTargetNode.data?.layoutScope;
+
+      setLocalStudioDocs((prev) => ({
+        ...prev,
+        [activeTargetNode.id]: {
+          ...(prev[activeTargetNode.id] || {}),
+          nodeId: activeTargetNode.id,
+          docType: "page",
+          studioSchemaVersion: 2,
+          studioRoot: normalizedRoot,
+          ...(layoutScope ? { layoutScope } : {}),
+          updatedAt: now,
         },
-      }).catch(() => { });
+      }));
+
+      void upsertStudioDocument({
+        projectId: projectId as Id<"projects">,
+        nodeId: activeTargetNode.id,
+        docType: "page",
+        studioSchemaVersion: 2,
+        studioRoot: normalizedRoot,
+        ...(layoutScope ? { layoutScope } : {}),
+      }).catch(() => {});
     },
-    [pageNode.id, pageNode.data, projectId, updateNode, patchNodeData],
+    [
+      isLayoutTarget,
+      activeTargetNode.id,
+      activeTargetNode.data?.layoutScope,
+      projectId,
+      upsertStudioDocument,
+    ],
   );
 
-  const handleUpdateSection = useCallback(
-    (sectionId: string, patch: Partial<PageSection>) => {
-      const next = sections.map((sec) =>
-        sec.id === sectionId ? { ...sec, ...patch, separateUiAndCode: true } : sec,
-      );
-      persistSections(next);
+  const handleUpdateNode = useCallback(
+    (nodeId: string, patch: Partial<StudioNode>) => {
+      const next = updateStudioNodeById(studioRoot, nodeId, (node) => ({
+        ...node,
+        ...patch,
+      }) as StudioNode);
+      persistStudioRoot(next);
     },
-    [sections, persistSections],
+    [studioRoot, persistStudioRoot],
   );
 
-  const handleAddSection = useCallback(() => {
-    const newSec = ensureSectionHasGrid({
-      id: `sec-${Date.now()}`,
-      name: `Section ${sections.length + 1}`,
-      renderMode: "client",
-      loadStrategy: "eager",
-      actions: [],
-      componentBindings: [],
-      separateUiAndCode: true,
-    });
-    persistSections([...sections, newSec]);
-    setSelectedSectionId(newSec.id);
-    setSelectedBindingId(null);
-  }, [sections, persistSections]);
-
-  const handleInsertBrick = useCallback(
+  const handleInsertIntoFrame = useCallback(
     (
-      sectionId: string,
+      frameId: string,
       componentType: ComponentBindingType,
-      customComponent?: CustomStudioComponent,
-      preferredPlacement?: Partial<GridPlacement>,
+      index?: number,
+      customComponentId?: string,
     ) => {
-      const targetSec = sections.find((s) => s.id === sectionId) || sections[0];
-      if (!targetSec) return;
-      const cfg = resolveSectionGridConfig(targetSec.gridConfig);
-      const existing = targetSec.componentBindings || [];
-      const count = existing.length + 1;
-      const baseName = customComponent
-        ? customComponent.name
-        : `${componentType.charAt(0).toUpperCase() + componentType.slice(1)}${count}`;
-
-      const newBinding = buildDefaultStudioBinding({
-        id: `comp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      const customComp = customComponentId
+        ? customComponents.find((c) => c.id === customComponentId)
+        : undefined;
+      const baseName = customComp
+        ? customComp.name
+        : componentType === "stack-v"
+          ? "Stack"
+          : componentType === "stack-h"
+            ? "Row Stack"
+            : componentType === "children-slot"
+              ? "{children}"
+              : `${componentType.charAt(0).toUpperCase() + componentType.slice(1)}`;
+      const newNode = buildDefaultStudioNode({
+        id: `node-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         name: baseName,
         componentType,
-        existingBindings: existing,
-        columns: cfg.columns,
-        preferredPlacement: customComponent
-          ? {
-            ...preferredPlacement,
-            colSpan: customComponent.defaultGrid.colSpan,
-            rowSpan: customComponent.defaultGrid.rowSpan,
-          }
-          : preferredPlacement,
+        customComponentId,
       });
 
-      if (customComponent) {
-        newBinding.customComponentId = customComponent.id;
-        newBinding.label = customComponent.name;
+      const next = insertStudioNode(studioRoot, frameId, newNode, index);
+      persistStudioRoot(next);
+      setSelectedNodeId(newNode.id);
+    },
+    [studioRoot, customComponents, persistStudioRoot],
+  );
+
+  const handleInsertFromPalette = useCallback(
+    (componentType: ComponentBindingType, customComp?: CustomStudioComponent) => {
+      let targetFrameId = studioRoot.id;
+      let targetIndex: number | undefined;
+
+      if (selectedNodeId) {
+        const selected = findStudioNodeById(studioRoot, selectedNodeId);
+        if (selected?.nodeType === "frame") {
+          targetFrameId = selected.id;
+        } else if (selected) {
+          const parentInfo = findParentFrame(studioRoot, selected.id);
+          if (parentInfo) {
+            targetFrameId = parentInfo.parent.id;
+            targetIndex = parentInfo.index + 1;
+          }
+        }
       }
 
-      const next = sections.map((s) =>
-        s.id === targetSec.id
-          ? {
-            ...s,
-            separateUiAndCode: true,
-            componentBindings: [...existing, newBinding],
-          }
-          : s,
+      handleInsertIntoFrame(
+        targetFrameId,
+        componentType,
+        targetIndex,
+        customComp?.id,
       );
-      persistSections(next);
-      setSelectedSectionId(targetSec.id);
-      setSelectedBindingId(newBinding.id);
     },
-    [sections, persistSections],
+    [studioRoot, selectedNodeId, handleInsertIntoFrame],
   );
 
-  const handleUpdateBinding = useCallback(
-    (sectionId: string, bindingId: string, patch: Partial<SectionComponentBinding>) => {
-      const next = sections.map((sec) => {
-        if (sec.id !== sectionId) return sec;
-        return {
-          ...sec,
-          separateUiAndCode: true,
-          componentBindings: (sec.componentBindings || []).map((b) =>
-            b.id === bindingId ? { ...b, ...patch } : b,
-          ),
-        };
-      });
-      persistSections(next);
+  const handleMoveNode = useCallback(
+    (nodeId: string, targetFrameId: string, targetIndex?: number) => {
+      const next = moveStudioNode(studioRoot, nodeId, targetFrameId, targetIndex);
+      if (next !== studioRoot) {
+        persistStudioRoot(next);
+        setSelectedNodeId(nodeId);
+      }
     },
-    [sections, persistSections],
+    [studioRoot, persistStudioRoot],
   );
 
-  const handleDeleteBinding = useCallback(
-    (sectionId: string, bindingId: string) => {
-      const next = sections.map((sec) => {
-        if (sec.id !== sectionId) return sec;
-        return {
-          ...sec,
-          componentBindings: (sec.componentBindings || []).filter((b) => b.id !== bindingId),
-        };
+  const handleDeleteNode = useCallback(
+    (nodeId: string) => {
+      if (nodeId === studioRoot.id) return;
+      const target = findStudioNodeById(studioRoot, nodeId);
+      if (!target) return;
+      if (target.locked) {
+        toast.info("Component is locked. Unlock it to delete.");
+        return;
+      }
+      if (isLayoutTarget) {
+        const totalSlots = countChildrenSlots(studioRoot);
+        const targetSlots = countChildrenSlots(target);
+        if (totalSlots > 0 && targetSlots >= totalSlots) {
+          toast.info("A Next.js Layout must keep its {children} slot.");
+          return;
+        }
+      }
+
+      const next = deleteStudioNode(studioRoot, nodeId, {
+        protectChildrenSlot: isLayoutTarget,
       });
-      persistSections(next);
-      if (selectedBindingId === bindingId) setSelectedBindingId(null);
-      if (activeOverlay?.bindingId === bindingId) setActiveOverlay(null);
+      if (next !== studioRoot) {
+        persistStudioRoot(next);
+        if (selectedNodeId === nodeId) setSelectedNodeId(studioRoot.id);
+        if (activeOverlayNodeId === nodeId) setActiveOverlayNodeId(null);
+      }
     },
-    [sections, persistSections, selectedBindingId, activeOverlay],
+    [
+      studioRoot,
+      isLayoutTarget,
+      selectedNodeId,
+      activeOverlayNodeId,
+      persistStudioRoot,
+    ],
+  );
+
+  const handleDuplicateNode = useCallback(
+    (nodeId: string) => {
+      const { root: next, duplicatedId } = duplicateStudioNode(studioRoot, nodeId);
+      if (duplicatedId) {
+        persistStudioRoot(next);
+        setSelectedNodeId(duplicatedId);
+      }
+    },
+    [studioRoot, persistStudioRoot],
+  );
+
+  const handleWrapInFrame = useCallback(
+    (nodeId: string, display: StudioFrameDisplay = "stack-v") => {
+      const { root: next, frameId } = wrapStudioNodeInFrame(studioRoot, nodeId, display);
+      if (frameId) {
+        persistStudioRoot(next);
+        setSelectedNodeId(frameId);
+      }
+    },
+    [studioRoot, persistStudioRoot],
+  );
+
+  const handleUnwrapFrame = useCallback(
+    (frameId: string) => {
+      const next = unwrapStudioFrame(studioRoot, frameId);
+      if (next !== studioRoot) {
+        persistStudioRoot(next);
+        setSelectedNodeId(studioRoot.id);
+      }
+    },
+    [studioRoot, persistStudioRoot],
+  );
+
+  const handleToggleNodeHidden = useCallback(
+    (nodeId: string) => {
+      const target = findStudioNodeById(studioRoot, nodeId);
+      if (!target) return;
+      handleUpdateNode(nodeId, { hidden: !target.hidden });
+    },
+    [studioRoot, handleUpdateNode],
+  );
+
+  const handleToggleNodeLocked = useCallback(
+    (nodeId: string) => {
+      const target = findStudioNodeById(studioRoot, nodeId);
+      if (!target) return;
+      handleUpdateNode(nodeId, { locked: !target.locked });
+    },
+    [studioRoot, handleUpdateNode],
   );
 
   const handleSaveCustomComponent = useCallback(
     (component: CustomStudioComponent) => {
-      if (!webAppNode) {
+      if (!effectiveWebAppNode) {
         toast.error("Connect this page to a WebApp node to save reusable custom components.");
         return;
       }
       const nextCustom = [...customComponents, component];
-      updateNode(webAppNode.id, {
-        data: {
-          ...webAppNode.data,
+      const now = Date.now();
+      setLocalStudioDocs((prev) => ({
+        ...prev,
+        [effectiveWebAppNode.id]: {
+          ...(prev[effectiveWebAppNode.id] || studioDocsMap[effectiveWebAppNode.id]),
+          nodeId: effectiveWebAppNode.id,
+          docType: "webapp",
+          studioSchemaVersion: 2,
           customComponents: nextCustom,
+          updatedAt: now,
         },
-      });
-      void patchNodeData({
+      }));
+      void upsertStudioDocument({
         projectId: projectId as Id<"projects">,
-        nodeId: webAppNode.id,
-        patch: { customComponents: nextCustom },
-      }).catch(() => { });
-      toast.success(`Saved custom Lego brick "${component.name}"`);
+        nodeId: effectiveWebAppNode.id,
+        docType: "webapp",
+        studioSchemaVersion: 2,
+        customComponents: nextCustom,
+      }).catch(() => {});
+      toast.success(`Saved custom component "${component.name}"`);
     },
-    [webAppNode, customComponents, updateNode, patchNodeData, projectId],
+    [effectiveWebAppNode, customComponents, studioDocsMap, upsertStudioDocument, projectId],
   );
 
   const handleUpdateThemeTokens = useCallback(
     (patch: Partial<ThemeDesignTokens>) => {
-      if (!webAppNode) return;
+      if (!effectiveWebAppNode) return;
       const nextTokens = { ...themeTokens, ...patch };
-      updateNode(webAppNode.id, {
-        data: {
-          ...webAppNode.data,
+      const now = Date.now();
+      setLocalStudioDocs((prev) => ({
+        ...prev,
+        [effectiveWebAppNode.id]: {
+          ...(prev[effectiveWebAppNode.id] || studioDocsMap[effectiveWebAppNode.id]),
+          nodeId: effectiveWebAppNode.id,
+          docType: "webapp",
+          studioSchemaVersion: 2,
           themeTokens: nextTokens,
+          updatedAt: now,
         },
-      });
-      void patchNodeData({
+      }));
+      void upsertStudioDocument({
         projectId: projectId as Id<"projects">,
-        nodeId: webAppNode.id,
-        patch: { themeTokens: nextTokens },
-      }).catch(() => { });
+        nodeId: effectiveWebAppNode.id,
+        docType: "webapp",
+        studioSchemaVersion: 2,
+        themeTokens: nextTokens,
+      }).catch(() => {});
     },
-    [webAppNode, themeTokens, updateNode, patchNodeData, projectId],
+    [effectiveWebAppNode, themeTokens, studioDocsMap, upsertStudioDocument, projectId],
   );
 
-  // Compile separated Code + UI TSX + CSS Modules and write to local disk
+  // Compile Next.js App Router layouts + page into isolated .studio-generated/
   const handleCompileAndSyncToDisk = useCallback(async () => {
     setIsSyncing(true);
     try {
-      const updatedPageNode: BackendNode = {
-        ...pageNode,
+      const updatedActiveNode: BackendNode = {
+        ...activeTargetNode,
         data: {
-          ...pageNode.data,
+          ...activeTargetNode.data,
           studioEnabled: true,
+          studioSchemaVersion: 2,
           separateUiAndCode: true,
-          sections,
+          studioRoot,
         },
       };
+
       const appSlug =
-        webAppNode?.data?.appSlug ||
-        (webAppNode?.data?.label
-          ? webAppNode.data.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+        effectiveWebAppNode?.data?.appSlug ||
+        (effectiveWebAppNode?.data?.label
+          ? effectiveWebAppNode.data.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")
           : "web-app");
 
-      const compiled = compileWebPageNode(
-        updatedPageNode,
-        [],
-        [],
-        allNodes.map((n) => (n.id === pageNode.id ? updatedPageNode : n)),
-        allEdges,
-        projectName,
-        [],
-        appSlug,
-        webAppNode ?? undefined,
+      const updatedAllNodes = effectiveAllNodes.map((n) =>
+        n.id === activeTargetNode.id ? updatedActiveNode : n,
       );
+      const routerWebPages = appRouterEntries.map((e) =>
+        e.node.id === activeTargetNode.id ? updatedActiveNode : e.node,
+      );
+
+      const compiled =
+        routerWebPages.length > 0
+          ? compileWebPageNodes(
+              routerWebPages,
+              [],
+              [],
+              updatedAllNodes,
+              allEdges,
+              projectName,
+              [],
+              appSlug,
+              effectiveWebAppNode ?? undefined,
+            )
+          : compileWebPageNode(
+              updatedActiveNode,
+              [],
+              [],
+              updatedAllNodes,
+              allEdges,
+              projectName,
+              [],
+              appSlug,
+              effectiveWebAppNode ?? undefined,
+            );
 
       const uiPkg = compileUiPackage(themeTokens);
       const normalizeRelPath = (relPath: string) =>
@@ -395,7 +627,7 @@ export function WebpageStudioWorkspace({
           await electronApi.fs.writeProject(outputDir, filesToWrite, { cleanStale: false });
           onFilesSynced?.();
           toast.success(
-            `Generated ${filesToWrite.length} files in ${STUDIO_GENERATED_DIR}/`,
+            `Generated ${filesToWrite.length} Next.js App Router files in ${STUDIO_GENERATED_DIR}/`,
           );
           return;
         }
@@ -410,7 +642,18 @@ export function WebpageStudioWorkspace({
     } finally {
       setIsSyncing(false);
     }
-  }, [pageNode, sections, webAppNode, allNodes, allEdges, projectName, themeTokens, outputDir, onFilesSynced]);
+  }, [
+    activeTargetNode,
+    studioRoot,
+    effectiveWebAppNode,
+    effectiveAllNodes,
+    allEdges,
+    appRouterEntries,
+    projectName,
+    themeTokens,
+    outputDir,
+    onFilesSynced,
+  ]);
 
   const handleRemoveGeneratedFiles = useCallback(async () => {
     setIsRemoving(true);
@@ -454,18 +697,15 @@ export function WebpageStudioWorkspace({
     }
   }, [outputDir, onFilesSynced]);
 
-  const activeSection = sections.find((s) => s.id === selectedSectionId) || sections[0] || null;
-  const activeBinding =
-    activeSection && selectedBindingId
-      ? (activeSection.componentBindings || []).find((b) => b.id === selectedBindingId) || null
-      : null;
+  const selectedNode = useMemo(
+    () => (selectedNodeId ? findStudioNodeById(studioRoot, selectedNodeId) : studioRoot),
+    [studioRoot, selectedNodeId],
+  );
 
+  // Keyboard shortcuts: Delete, Wrap (Ctrl/Cmd+G), Ungroup (Ctrl/Cmd+Shift+G), Duplicate (Ctrl/Cmd+D)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Delete" && e.key !== "Backspace") return;
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (customModalOpen || activeOverlay) return;
-      if (!activeSection || !activeBinding) return;
+      if (e.defaultPrevented || customModalOpen || activeOverlayNodeId) return;
 
       const target = e.target;
       if (target instanceof HTMLElement) {
@@ -484,19 +724,52 @@ export function WebpageStudioWorkspace({
         }
       }
 
-      if (activeBinding.locked) {
+      const mod = e.metaKey || e.ctrlKey;
+
+      if (mod && e.key.toLowerCase() === "g") {
+        if (!selectedNode || selectedNode.id === studioRoot.id) return;
+        e.preventDefault();
+        if (e.shiftKey && selectedNode.nodeType === "frame") {
+          handleUnwrapFrame(selectedNode.id);
+        } else {
+          handleWrapInFrame(selectedNode.id, "stack-v");
+        }
+        return;
+      }
+
+      if (mod && e.key.toLowerCase() === "d") {
+        if (!selectedNode || selectedNode.id === studioRoot.id) return;
+        e.preventDefault();
+        handleDuplicateNode(selectedNode.id);
+        return;
+      }
+
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      if (mod || e.altKey) return;
+      if (!selectedNode || selectedNode.id === studioRoot.id) return;
+
+      if (selectedNode.locked) {
         e.preventDefault();
         toast.info("Component is locked. Unlock it to delete.");
         return;
       }
 
       e.preventDefault();
-      handleDeleteBinding(activeSection.id, activeBinding.id);
+      handleDeleteNode(selectedNode.id);
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeSection, activeBinding, customModalOpen, activeOverlay, handleDeleteBinding]);
+  }, [
+    selectedNode,
+    studioRoot.id,
+    customModalOpen,
+    activeOverlayNodeId,
+    handleDeleteNode,
+    handleDuplicateNode,
+    handleWrapInFrame,
+    handleUnwrapFrame,
+  ]);
 
   return (
     <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden bg-background">
@@ -511,7 +784,7 @@ export function WebpageStudioWorkspace({
           Work in Progress
         </span>
         <span className="truncate">
-          Webpage Studio is actively under development — generated files are isolated in{" "}
+          Webpage Studio (Next.js App Router + Auto-Layout) — generated files are isolated in{" "}
           <code className="font-mono font-semibold">{STUDIO_GENERATED_DIR}/</code> and will not affect your app build.
         </span>
       </div>
@@ -546,6 +819,31 @@ export function WebpageStudioWorkspace({
             })}
           </div>
 
+          {/* Framer Quick-Insert Tools (Frame, Stack H, Stack V, Text) */}
+          <div className="hidden md:flex items-center bg-background/70 border border-border rounded-md p-0.5 gap-0.5">
+            {(
+              [
+                { type: "frame" as ComponentBindingType, icon: Box, title: "Insert Frame" },
+                { type: "stack-h" as ComponentBindingType, icon: Columns, title: "Insert Horizontal Stack" },
+                { type: "stack-v" as ComponentBindingType, icon: Rows, title: "Insert Vertical Stack" },
+                { type: "text" as ComponentBindingType, icon: Type, title: "Insert Text" },
+              ] as const
+            ).map((tool) => {
+              const Icon = tool.icon;
+              return (
+                <button
+                  key={tool.type}
+                  type="button"
+                  onClick={() => handleInsertFromPalette(tool.type)}
+                  title={tool.title}
+                  className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer transition-colors"
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                </button>
+              );
+            })}
+          </div>
+
           {/* Device Preview Mode Toggle */}
           <Button
             type="button"
@@ -557,19 +855,6 @@ export function WebpageStudioWorkspace({
           >
             <MonitorSmartphone className="w-3.5 h-3.5" />
             <span>Device Preview</span>
-          </Button>
-
-          <Button
-            type="button"
-            variant={showGrid && !devicePreview ? "secondary" : "ghost"}
-            size="sm"
-            disabled={devicePreview}
-            className="h-7 px-2 text-[11px] gap-1"
-            onClick={() => setShowGrid((g) => !g)}
-            title={devicePreview ? "Grid guides are hidden in Device Preview" : "Toggle grid guides"}
-          >
-            <Grid3x3 className="w-3.5 h-3.5" />
-            <span>Grid</span>
           </Button>
 
           <Button
@@ -666,7 +951,6 @@ export function WebpageStudioWorkspace({
       {devicePreview && (
         <div className="px-3 py-1.5 border-b border-sidebar-border bg-muted/35 flex flex-wrap items-center justify-between gap-2 shrink-0 select-none">
           <div className="flex flex-wrap items-center gap-2">
-            {/* Device Preset Selector */}
             <Select
               value={activeDevicePreset.id}
               onValueChange={(nextId) => {
@@ -700,7 +984,6 @@ export function WebpageStudioWorkspace({
               </SelectContent>
             </Select>
 
-            {/* Orientation Toggle (Tablet / Mobile) */}
             {activeDevicePreset.rotatable && (
               <Button
                 type="button"
@@ -717,7 +1000,6 @@ export function WebpageStudioWorkspace({
 
             <div className="h-4 w-px bg-border" />
 
-            {/* Scrollable Options */}
             <div className="flex items-center bg-background/70 border border-border rounded-md p-0.5">
               <button
                 type="button"
@@ -726,7 +1008,6 @@ export function WebpageStudioWorkspace({
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground"
                   }`}
-                title="Allow scrolling inside the browser viewport"
               >
                 <ArrowUpDown className="w-3 h-3" />
                 <span>Scrollable</span>
@@ -738,7 +1019,6 @@ export function WebpageStudioWorkspace({
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground"
                   }`}
-                title="Clip strictly to the visible viewport (no scroll)"
               >
                 <Lock className="w-3 h-3" />
                 <span>Fold Only</span>
@@ -752,19 +1032,13 @@ export function WebpageStudioWorkspace({
                 size="sm"
                 className="h-7 px-2 text-[11px] gap-1"
                 onClick={() => setShowScrollbar((s) => !s)}
-                title="Toggle scrollbar visibility inside the device browser"
               >
-                {showScrollbar ? (
-                  <Eye className="w-3 h-3" />
-                ) : (
-                  <EyeOff className="w-3 h-3" />
-                )}
+                {showScrollbar ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
                 <span>Scrollbar</span>
               </Button>
             )}
           </div>
 
-          {/* Zoom Controls */}
           <div className="flex items-center gap-1 bg-background/70 border border-border rounded-md p-0.5">
             {(
               [
@@ -790,76 +1064,41 @@ export function WebpageStudioWorkspace({
         </div>
       )}
 
-      {/* 3-Pane Studio Workspace */}
+      {/* 3-Pane Framer-Style Studio Workspace */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <StudioLeftPanel
-          sections={sections}
-          selectedSectionId={selectedSectionId}
-          selectedBindingId={selectedBindingId}
+          studioRoot={studioRoot}
+          selectedNodeId={selectedNodeId}
+          activeTargetNodeId={activeTargetNode.id}
+          isLayoutTarget={isLayoutTarget}
+          appRouterEntries={appRouterEntries}
           customComponents={customComponents}
-          layoutNodeLabel={layoutNode ? `Layout: ${layoutNode.data?.label || "layout"}` : null}
-          onJumpToLayout={
-            layoutNode
-              ? () => router.push(`/project/${projectId}/pages/${layoutNode.id}?mode=design`)
-              : undefined
+          layoutNodeLabel={
+            directLayoutNode ? `Layout: ${directLayoutNode.data?.label || "layout"}` : null
           }
-          onSelectSection={(secId) => {
-            setSelectedSectionId(secId);
-            setSelectedBindingId(null);
-          }}
-          onSelectBinding={(secId, bId) => {
-            setSelectedSectionId(secId);
-            setSelectedBindingId(bId);
-          }}
-          onAddSection={handleAddSection}
-          onInsertBrick={(secId, type, customComp) =>
-            handleInsertBrick(secId, type, customComp)
-          }
-          onToggleStudioHidden={(secId, bId) => {
-            const sec = sections.find((s) => s.id === secId);
-            const b = sec?.componentBindings?.find((item) => item.id === bId);
-            if (!b) return;
-            handleUpdateBinding(secId, bId, {
-              visibilityRule: {
-                mode: b.visibilityRule?.mode || "always",
-                ...b.visibilityRule,
-                studioHidden: !b.visibilityRule?.studioHidden,
-              },
-            });
-          }}
-          onToggleLocked={(secId, bId) => {
-            const sec = sections.find((s) => s.id === secId);
-            const b = sec?.componentBindings?.find((item) => item.id === bId);
-            if (!b) return;
-            handleUpdateBinding(secId, bId, { locked: !b.locked });
-          }}
-          onAdjustZOrder={(secId, bId, delta) => {
-            const sec = sections.find((s) => s.id === secId);
-            const b = sec?.componentBindings?.find((item) => item.id === bId);
-            if (!b) return;
-            const nextOrder = Math.max(0, Math.min(19, (b.zOrder ?? 0) + delta));
-            handleUpdateBinding(secId, bId, {
-              stackTier: b.stackTier === "flow" && delta > 0 ? "elevated" : b.stackTier || "elevated",
-              zOrder: nextOrder,
-            });
-          }}
-          onDeleteBinding={handleDeleteBinding}
-          onOpenOverlayArtboard={(secId, bId) => setActiveOverlay({ sectionId: secId, bindingId: bId })}
+          onSelectTargetNode={(targetId) => setActiveTargetNodeId(targetId)}
+          onSelectNode={(nId) => setSelectedNodeId(nId)}
+          onInsertComponent={handleInsertFromPalette}
+          onMoveNode={handleMoveNode}
+          onToggleNodeHidden={handleToggleNodeHidden}
+          onToggleNodeLocked={handleToggleNodeLocked}
+          onDeleteNode={handleDeleteNode}
+          onOpenOverlayArtboard={(nId) => setActiveOverlayNodeId(nId)}
           onOpenCreateCustomComponent={() => {
             setCustomSourceBinding(null);
             setCustomModalOpen(true);
           }}
+          onAddStackSection={() => handleInsertIntoFrame(studioRoot.id, "stack-v")}
         />
 
-        <StudioCanvasBoard
-          pageNode={pageNode}
-          layoutNode={layoutNode}
-          sections={sections}
-          selectedSectionId={selectedSectionId}
-          selectedBindingId={selectedBindingId}
-          activeOverlay={activeOverlay}
+        <StudioDesignStage
+          activeTargetNode={activeTargetNode}
+          segmentChain={segmentChain}
+          studioRoot={studioRoot}
+          childPagesForLayout={childPagesForLayout}
+          selectedNodeId={selectedNodeId}
+          activeOverlayNodeId={activeOverlayNodeId}
           viewport={viewport}
-          showGrid={showGrid}
           darkPreview={darkPreview}
           motionReplayKey={motionReplayKey}
           customComponents={customComponents}
@@ -872,40 +1111,27 @@ export function WebpageStudioWorkspace({
           pageTitle={pageTitle}
           pageUrl={pageUrl}
           onReplayMotion={() => setMotionReplayKey((k) => k + 1)}
-          onSelectSection={(secId) => {
-            setSelectedSectionId(secId);
-            setSelectedBindingId(null);
-          }}
-          onSelectBinding={(secId, bId) => {
-            setSelectedSectionId(secId);
-            setSelectedBindingId(bId);
-          }}
-          onDropNewBrick={(secId, type, placement, customId) => {
-            const customComp = customId
-              ? customComponents.find((c) => c.id === customId)
-              : undefined;
-            handleInsertBrick(secId, type, customComp, placement);
-          }}
-          onMoveResizeBrick={(secId, bId, nextGrid) => {
-            handleUpdateBinding(secId, bId, { grid: nextGrid });
-          }}
-          onUpdateBinding={handleUpdateBinding}
-          onOpenOverlay={(secId, bId) => setActiveOverlay({ sectionId: secId, bindingId: bId })}
-          onCloseOverlay={() => setActiveOverlay(null)}
-          onJumpToLayout={
-            layoutNode
-              ? () => router.push(`/project/${projectId}/pages/${layoutNode.id}?mode=design`)
-              : undefined
-          }
+          onSelectTargetNode={(targetId) => setActiveTargetNodeId(targetId)}
+          onSelectNode={(nId) => setSelectedNodeId(nId)}
+          onUpdateNode={handleUpdateNode}
+          onInsertIntoFrame={handleInsertIntoFrame}
+          onMoveNode={handleMoveNode}
+          onOpenOverlay={(nId) => setActiveOverlayNodeId(nId)}
+          onCloseOverlay={() => setActiveOverlayNodeId(null)}
         />
 
         <StudioRightInspector
-          section={activeSection}
-          binding={activeBinding}
-          onUpdateSection={handleUpdateSection}
-          onUpdateBinding={handleUpdateBinding}
-          onDeleteBinding={handleDeleteBinding}
-          onOpenOverlayArtboard={(secId, bId) => setActiveOverlay({ sectionId: secId, bindingId: bId })}
+          selectedNode={selectedNode}
+          isRootNode={selectedNode?.id === studioRoot.id}
+          viewport={viewport}
+          sections={activeSections}
+          appRouterEntries={appRouterEntries}
+          onUpdateNode={handleUpdateNode}
+          onDeleteNode={handleDeleteNode}
+          onDuplicateNode={handleDuplicateNode}
+          onWrapInFrame={handleWrapInFrame}
+          onUnwrapFrame={handleUnwrapFrame}
+          onOpenOverlayArtboard={(nId) => setActiveOverlayNodeId(nId)}
           onSaveAsCustomComponent={(b) => {
             setCustomSourceBinding(b);
             setCustomModalOpen(true);

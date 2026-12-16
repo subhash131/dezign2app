@@ -18,6 +18,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("convex/react", () => ({
+  useQuery: () => [],
   useMutation: () => mockPatchNodeData,
 }));
 

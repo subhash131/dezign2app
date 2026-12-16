@@ -114,7 +114,7 @@ export function styleConfigToReactStyle(style?: DesignStyleConfig): React.CSSPro
   return css;
 }
 
-function resolveMotionAnimation(motionPreset?: MotionPreset) {
+export function resolveMotionAnimation(motionPreset?: MotionPreset) {
   if (!motionPreset || motionPreset.preset === "none") return {};
   const duration = (motionPreset.durationMs ?? 250) / 1000;
   const delay = (motionPreset.delayMs ?? 0) / 1000;

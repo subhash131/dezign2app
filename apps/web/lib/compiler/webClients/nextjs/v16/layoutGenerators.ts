@@ -19,6 +19,7 @@ import { labelToSlug, slugToComponentName } from "./slugUtils";
 import { generateLayoutEventsDrawer } from "./page-generators";
 import { generateEventComponent } from "./eventGenerators";
 import { resolveLinkedEndpoint, resolveActionStepEndpointLink } from "./endpointResolver";
+import { compileStudioTreeToFiles } from "./studioTreeCompiler";
 
 export function generateRootLayout(
   projectName: string,
@@ -26,8 +27,9 @@ export function generateRootLayout(
   showNav: boolean = false,
   hasProviders: boolean = false,
   hasEventsDrawer: boolean = false,
+  studioShellName?: string,
 ): string {
-  const navBar = showNav && pagesNavLinks && pagesNavLinks.trim().length > 0
+  const navBar = !studioShellName && showNav && pagesNavLinks && pagesNavLinks.trim().length > 0
     ? `\n        <nav className="border-b border-border bg-background/80 backdrop-blur sticky top-0 z-50 px-6 py-3">
           <div className="max-w-5xl mx-auto flex items-center justify-between">
             <Link href="/" className="font-bold text-foreground flex items-center gap-2 text-sm hover:opacity-90 transition-opacity">
@@ -42,11 +44,15 @@ export function generateRootLayout(
 
   const providersImport = hasProviders ? `\nimport { AppProviders } from "./providers";` : "";
   const drawerImport = hasEventsDrawer ? `\nimport { LayoutEventsDrawer } from "./_components/LayoutEventsDrawer";` : "";
-  const childrenJsx = hasProviders
-    ? `<AppProviders>{children}</AppProviders>`
+  const studioShellImport = studioShellName ? `\nimport { ${studioShellName} } from "./_components/${studioShellName}";` : "";
+  const innerChildren = studioShellName
+    ? `<${studioShellName}>{children}</${studioShellName}>`
     : `{children}`;
+  const childrenJsx = hasProviders
+    ? `<AppProviders>${innerChildren}</AppProviders>`
+    : innerChildren;
 
-  return `import type { Metadata } from "next";${showNav && pagesNavLinks ? `\nimport Link from "next/link";` : ""}${providersImport}${drawerImport}
+  return `import type { Metadata } from "next";${!studioShellName && showNav && pagesNavLinks ? `\nimport Link from "next/link";` : ""}${providersImport}${drawerImport}${studioShellImport}
 import "@workspace/ui/globals.css";
 
 export const metadata: Metadata = {
@@ -230,6 +236,7 @@ export function generateSectionLayout(
   authNode?: BackendNode,
   hasEventsDrawer: boolean = false,
   allNodes: BackendNode[] = [],
+  studioShellName?: string,
 ): string {
   const isPublic = groupName === "public";
   const componentName = slugToComponentName(groupName).replace(/Page$/, "") + "Layout";
@@ -486,24 +493,28 @@ import {
 import { PanelLeft, LayoutDashboard, BarChart2, Folder, Settings } from "lucide-react";`;
 
   let headerImports = "";
-  if (sidebarComp && topbarComp) {
-    headerImports = `${sidebarImports}\nimport { Button } from "@workspace/ui/components/button";\nimport { Layers } from "lucide-react";\n`;
-  } else if (sidebarComp) {
-    headerImports = `${sidebarImports}\n`;
-  } else if (topbarComp) {
-    headerImports = `${topbarImports}\n`;
-  }
+  if (studioShellName) {
+    headerImports = `import { ${studioShellName} } from "./_components/${studioShellName}";\n${hasEventsDrawer ? `import { LayoutEventsDrawer } from "./_components/LayoutEventsDrawer";\n` : ""}`;
+  } else {
+    if (sidebarComp && topbarComp) {
+      headerImports = `${sidebarImports}\nimport { Button } from "@workspace/ui/components/button";\nimport { Layers } from "lucide-react";\n`;
+    } else if (sidebarComp) {
+      headerImports = `${sidebarImports}\n`;
+    } else if (topbarComp) {
+      headerImports = `${topbarImports}\n`;
+    }
 
-  if (hasSidebarActions) {
-    headerImports = `${headerImports}import { SidebarActionButton } from "./_components/SidebarActionButton";\n`;
-  }
+    if (hasSidebarActions) {
+      headerImports = `${headerImports}import { SidebarActionButton } from "./_components/SidebarActionButton";\n`;
+    }
 
-  if (hasDynamicSidebarGroups) {
-    headerImports = `${headerImports}import { SidebarDynamicGroup } from "./_components/SidebarDynamicGroup";\n`;
-  }
+    if (hasDynamicSidebarGroups) {
+      headerImports = `${headerImports}import { SidebarDynamicGroup } from "./_components/SidebarDynamicGroup";\n`;
+    }
 
-  if (hasEventsDrawer) {
-    headerImports = `${headerImports}import { LayoutEventsDrawer } from "./_components/LayoutEventsDrawer";\n`;
+    if (hasEventsDrawer) {
+      headerImports = `${headerImports}import { LayoutEventsDrawer } from "./_components/LayoutEventsDrawer";\n`;
+    }
   }
 
   const sidebarTopBarJsx = topbarComp
@@ -536,7 +547,11 @@ ${authButtonsJsx}
         .join("\n")
     : "";
 
-  const layoutBodyJsx = sidebarComp
+  const layoutBodyJsx = studioShellName
+    ? `    <div className="min-h-screen flex flex-col bg-background text-foreground">
+      <${studioShellName}>{children}</${studioShellName}>${hasEventsDrawer ? `\n      <LayoutEventsDrawer />` : ""}
+    </div>`
+    : sidebarComp
     ? `    <SidebarProvider className="min-h-screen">
       <div className="flex min-h-screen w-full bg-background text-foreground">
         <Sidebar collapsible="${sidebarCollapsible}" variant="${sidebarVariant}">
@@ -1020,6 +1035,35 @@ export function generateRouteGroupLayouts(
       return;
     }
 
+    // If layout node uses the recursive Studio v2 tree, compile its Shell component + CSS Module
+    let studioShellName: string | undefined;
+    if (
+      connectedLayoutNode?.data?.studioSchemaVersion === 2 &&
+      connectedLayoutNode?.data?.studioRoot
+    ) {
+      const baseShellName =
+        slugToComponentName(leafGroup).replace(/Page$/, "") + "LayoutShell";
+      const webAppCustomComponents =
+        webAppNode?.data?.customComponents ||
+        allNodes.find(
+          (n) =>
+            n.type === "webApp" &&
+            Array.isArray(n.data?.customComponents) &&
+            n.data.customComponents.length > 0,
+        )?.data?.customComponents ||
+        [];
+      const compiledShellFiles = compileStudioTreeToFiles({
+        rootFrame: connectedLayoutNode.data.studioRoot,
+        outputDir: `app/${folderPath}/_components`,
+        compName: baseShellName,
+        isLayout: true,
+        sections: layoutSections,
+        customComponents: webAppCustomComponents,
+      });
+      files.push(...compiledShellFiles);
+      studioShellName = baseShellName;
+    }
+
     // Server-guard zones get a DB-check layout instead of the JWT requireSession() layout
     if (
       matchedZone?.protectionMode === "server-guard" &&
@@ -1051,6 +1095,7 @@ export function generateRouteGroupLayouts(
         authNode,
         hasEventsDrawer,
         allNodes,
+        studioShellName,
       ),
     });
   });

@@ -1,6 +1,7 @@
 import type { JSONValue } from "./canvas-core";
 import type { BackendNodeType, BackendNode } from "./nodes";
 import type { BackendEdgeType, BackendEdge } from "./edges";
+import type { StudioFrameNode } from "./studio";
 import type {
   BindingSlot,
   FrontendActionStepDraft,
@@ -383,6 +384,12 @@ export type ComponentBindingType =
   | "chat"
   | "text"
   | "container"
+  | "frame"
+  | "stack-v"
+  | "stack-h"
+  | "children-slot"
+  | "link"
+  | "image"
   | "custom"
   | (string & {});
 
@@ -598,6 +605,10 @@ export type PageSection = {
   primaryImageUrl?: string;
   /** Lego grid configuration for this section in the Webpage Editing Studio */
   gridConfig?: SectionGridConfig;
+  /** Recursive Framer-style Frame/Auto-Layout tree for this section */
+  rootFrame?: StudioFrameNode;
+  /** Studio schema version (2 = recursive Frame/Auto-Layout tree) */
+  studioSchemaVersion?: 1 | 2;
   /** When true, compiler generates separate Controller (.ts), UI (.tsx), and CSS (.module.css) files */
   separateUiAndCode?: boolean;
 };

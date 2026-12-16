@@ -6,113 +6,333 @@ import {
   CustomStudioComponent,
   LEGO_COMPONENT_REGISTRY,
   LEGO_PALETTE_CATEGORIES,
-  PageSection,
-  SectionComponentBinding,
-  resolveStackTierZIndex,
+  StudioFrameNode,
+  StudioNode,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Badge } from "@workspace/ui/components/badge";
 import { ScrollArea } from "@workspace/ui/components/scroll-area";
 import {
-  ArrowDown,
-  ArrowUp,
   Blocks,
+  Box,
+  ChevronDown,
+  ChevronRight,
+  Columns,
   Eye,
   EyeOff,
+  FileCode2,
+  FolderTree,
   Layers,
   LayoutTemplate,
   Lock,
   Plus,
+  Rows,
   Search,
+  Type,
   Sparkles,
   Trash2,
   Unlock,
 } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
+import type { AppRouterTreeEntry } from "./studioLayoutUtils";
 
 interface StudioLeftPanelProps {
-  sections: PageSection[];
-  selectedSectionId: string | null;
-  selectedBindingId: string | null;
+  studioRoot: StudioFrameNode;
+  selectedNodeId: string | null;
+  activeTargetNodeId: string;
+  isLayoutTarget: boolean;
+  appRouterEntries: AppRouterTreeEntry[];
   customComponents: CustomStudioComponent[];
   layoutNodeLabel?: string | null;
-  onJumpToLayout?: () => void;
-  onSelectSection: (sectionId: string) => void;
-  onSelectBinding: (sectionId: string, bindingId: string) => void;
-  onAddSection: () => void;
-  onInsertBrick: (
-    sectionId: string,
+  onSelectTargetNode: (nodeId: string) => void;
+  onSelectNode: (nodeId: string) => void;
+  onInsertComponent: (
     componentType: ComponentBindingType,
     customComponent?: CustomStudioComponent,
   ) => void;
-  onToggleStudioHidden: (sectionId: string, bindingId: string) => void;
-  onToggleLocked: (sectionId: string, bindingId: string) => void;
-  onAdjustZOrder: (sectionId: string, bindingId: string, delta: number) => void;
-  onDeleteBinding: (sectionId: string, bindingId: string) => void;
-  onOpenOverlayArtboard: (sectionId: string, bindingId: string) => void;
+  onMoveNode: (nodeId: string, targetFrameId: string, targetIndex?: number) => void;
+  onToggleNodeHidden: (nodeId: string) => void;
+  onToggleNodeLocked: (nodeId: string) => void;
+  onDeleteNode: (nodeId: string) => void;
+  onOpenOverlayArtboard: (nodeId: string) => void;
   onOpenCreateCustomComponent: () => void;
+  onAddStackSection: () => void;
 }
 
 export function StudioLeftPanel({
-  sections,
-  selectedSectionId,
-  selectedBindingId,
+  studioRoot,
+  selectedNodeId,
+  activeTargetNodeId,
+  isLayoutTarget,
+  appRouterEntries,
   customComponents,
   layoutNodeLabel,
-  onJumpToLayout,
-  onSelectSection,
-  onSelectBinding,
-  onAddSection,
-  onInsertBrick,
-  onToggleStudioHidden,
-  onToggleLocked,
-  onAdjustZOrder,
-  onDeleteBinding,
+  onSelectTargetNode,
+  onSelectNode,
+  onInsertComponent,
+  onMoveNode,
+  onToggleNodeHidden,
+  onToggleNodeLocked,
+  onDeleteNode,
   onOpenOverlayArtboard,
   onOpenCreateCustomComponent,
+  onAddStackSection,
 }: StudioLeftPanelProps) {
-  const [activeTab, setActiveTab] = useState<"palette" | "layers">("palette");
+  const [activeTab, setActiveTab] = useState<"router" | "layers" | "insert">("layers");
   const [search, setSearch] = useState("");
+  const [layerSearch, setLayerSearch] = useState("");
+  const [collapsedFrames, setCollapsedFrames] = useState<Set<string>>(new Set());
 
-  const targetSectionId = selectedSectionId || sections[0]?.id || "";
   const query = search.trim().toLowerCase();
+  const allSpecs = Object.values(LEGO_COMPONENT_REGISTRY).filter(
+    (s) =>
+      s.type !== "custom" &&
+      s.type !== "frame" &&
+      s.type !== "stack-v" &&
+      s.type !== "stack-h" &&
+      s.type !== "children-slot",
+  );
 
-  const allSpecs = Object.values(LEGO_COMPONENT_REGISTRY).filter((s) => s.type !== "custom");
+  const toggleCollapse = (frameId: string) => {
+    setCollapsedFrames((prev) => {
+      const next = new Set(prev);
+      if (next.has(frameId)) next.delete(frameId);
+      else next.add(frameId);
+      return next;
+    });
+  };
+
+  const renderLayerNode = (node: StudioNode, depth: number, isRoot: boolean) => {
+    const isFrame = node.nodeType === "frame";
+    const isChildrenSlot = node.nodeType === "children-slot";
+    const isSelected = selectedNodeId === node.id;
+    const isCollapsed = collapsedFrames.has(node.id);
+    const isHidden = Boolean(node.hidden || node.visibilityRule?.studioHidden);
+    const isOverlay =
+      node.nodeType === "component" && node.interactionKind === "overlay";
+
+    const layerQuery = layerSearch.trim().toLowerCase();
+    const matchesSelf =
+      !layerQuery ||
+      (node.label || node.name).toLowerCase().includes(layerQuery) ||
+      (node.nodeType === "component" && node.componentType.toLowerCase().includes(layerQuery));
+
+    const NodeIcon =
+      node.nodeType === "frame"
+        ? node.frameLayout.display === "stack-h"
+          ? Columns
+          : Rows
+        : node.nodeType === "children-slot"
+          ? LayoutTemplate
+          : node.componentType === "text"
+            ? Type
+            : Box;
+
+    return (
+      <div key={node.id}>
+        {matchesSelf && (
+          <div
+            draggable={!isRoot && !node.locked}
+            onDragStart={(e) => {
+              if (isRoot || node.locked) {
+                e.preventDefault();
+                return;
+              }
+              e.stopPropagation();
+              e.dataTransfer.setData("application/x-studio-node", node.id);
+            }}
+            onDragOver={(e) => {
+              if (!isFrame) return;
+              if (!e.dataTransfer.types.includes("application/x-studio-node")) return;
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onDrop={(e) => {
+              if (!isFrame) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const movedId = e.dataTransfer.getData("application/x-studio-node");
+              if (movedId && movedId !== node.id) {
+                onMoveNode(movedId, node.id);
+              }
+            }}
+            onClick={() => onSelectNode(node.id)}
+            style={{ paddingLeft: `${8 + depth * 12}px` }}
+            className={cn(
+              "group pr-1.5 py-1 rounded-md text-[11px] flex items-center justify-between gap-1 cursor-pointer transition-colors border",
+              isSelected
+                ? "bg-violet-600 border-violet-500 text-white"
+                : isChildrenSlot
+                  ? "bg-indigo-500/10 text-indigo-300 border-indigo-500/30 hover:bg-indigo-500/20"
+                  : "border-transparent hover:bg-accent/50 text-foreground/90",
+              isHidden && "opacity-55",
+            )}
+          >
+            <div className="min-w-0 flex items-center gap-1.5">
+              {isFrame ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleCollapse(node.id);
+                  }}
+                  className={cn(
+                    "p-0.5 rounded shrink-0 cursor-pointer",
+                    isSelected ? "hover:bg-white/20 text-white" : "hover:bg-muted text-muted-foreground",
+                  )}
+                >
+                  {isCollapsed ? (
+                    <ChevronRight className="w-3 h-3" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3" />
+                  )}
+                </button>
+              ) : (
+                <span className="w-4 shrink-0" />
+              )}
+
+              <NodeIcon
+                className={cn(
+                  "w-3 h-3 shrink-0",
+                  isSelected
+                    ? "text-white"
+                    : isChildrenSlot
+                      ? "text-indigo-400"
+                      : isFrame
+                        ? "text-violet-400"
+                        : "text-muted-foreground",
+                )}
+              />
+
+              <span className="truncate font-medium">
+                {node.label || node.name}
+              </span>
+              {isRoot && (
+                <span
+                  className={cn(
+                    "text-[9px] font-mono px-1 rounded shrink-0",
+                    isSelected ? "bg-white/20 text-white" : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  Primary
+                </span>
+              )}
+              {!isRoot && node.repeat?.enabled && (
+                <span className="text-[9px] font-mono px-1 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
+                  map
+                </span>
+              )}
+            </div>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            {isOverlay && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenOverlayArtboard(node.id);
+                }}
+                className="p-0.5 rounded hover:bg-primary/20 text-primary cursor-pointer"
+                title="Edit Overlay Sub-Artboard"
+              >
+                <Layers className="w-3 h-3" />
+              </button>
+            )}
+            {!isRoot && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleNodeHidden(node.id);
+                  }}
+                  className="p-0.5 rounded hover:bg-muted text-muted-foreground cursor-pointer"
+                  title={isHidden ? "Show" : "Hide"}
+                >
+                  {isHidden ? (
+                    <EyeOff className="w-3 h-3 text-amber-500" />
+                  ) : (
+                    <Eye className="w-3 h-3 opacity-0 group-hover:opacity-100" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleNodeLocked(node.id);
+                  }}
+                  className="p-0.5 rounded hover:bg-muted text-muted-foreground cursor-pointer"
+                  title={node.locked ? "Unlock" : "Lock"}
+                >
+                  {node.locked ? (
+                    <Lock className="w-3 h-3 text-amber-500" />
+                  ) : (
+                    <Unlock className="w-3 h-3 opacity-0 group-hover:opacity-100" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteNode(node.id);
+                  }}
+                  className="p-0.5 rounded hover:bg-destructive/15 text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 cursor-pointer"
+                  title="Delete"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </>
+            )}
+          </div>
+          </div>
+        )}
+
+        {isFrame && !isCollapsed && (
+          <div className="space-y-0.5 mt-0.5">
+            {node.children.map((child) => renderLayerNode(child, depth + 1, false))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const rootLayouts = appRouterEntries.filter((e) => e.kind === "root-layout");
+  const segmentLayouts = appRouterEntries.filter((e) => e.kind === "layout");
+  const routePages = appRouterEntries.filter((e) => e.kind === "page");
 
   return (
     <aside className="w-64 shrink-0 border-r border-sidebar-border bg-sidebar/90 flex flex-col min-h-0 select-none">
-      {/* Switcher Tabs */}
-      <div className="p-2 border-b border-sidebar-border flex gap-1">
-        <button
-          type="button"
-          onClick={() => setActiveTab("palette")}
-          className={cn(
-            "flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer",
-            activeTab === "palette"
-              ? "bg-background text-foreground shadow-xs border border-border/60"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <Blocks className="w-3.5 h-3.5" />
-          <span>Lego Bricks</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("layers")}
-          className={cn(
-            "flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer",
-            activeTab === "layers"
-              ? "bg-background text-foreground shadow-xs border border-border/60"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <Layers className="w-3.5 h-3.5" />
-          <span>Layers</span>
-        </button>
+      {/* Framer-style 3-Tab Switcher: Pages | Layers | Assets */}
+      <div className="p-2 border-b border-sidebar-border grid grid-cols-3 gap-1">
+        {(
+          [
+            { id: "router", label: "Pages", icon: FolderTree },
+            { id: "layers", label: "Layers", icon: Layers },
+            { id: "insert", label: "Assets", icon: Blocks },
+          ] as const
+        ).map((t) => {
+          const Icon = t.icon;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id)}
+              className={cn(
+                "flex items-center justify-center gap-1 py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer",
+                activeTab === t.id
+                  ? "bg-background text-foreground shadow-xs border border-border/60"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {activeTab === "palette" ? (
+      {activeTab === "insert" && (
         <div className="flex-1 flex flex-col min-h-0">
           <div className="p-2 border-b border-sidebar-border/60">
             <div className="relative">
@@ -120,7 +340,7 @@ export function StudioLeftPanel({
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search shadcn bricks..."
+                placeholder="Search frames & components..."
                 className="h-7 pl-7 text-xs bg-background/70"
               />
             </div>
@@ -128,7 +348,81 @@ export function StudioLeftPanel({
 
           <ScrollArea className="flex-1">
             <div className="p-2 space-y-4">
-              {/* Custom Components Section */}
+              {/* Framer Auto-Layout & Next.js Primitives */}
+              <div className="space-y-1.5">
+                <div className="px-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Frames &amp; Next.js
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    {
+                      type: "stack-v" as ComponentBindingType,
+                      label: "Stack (V)",
+                      icon: Rows,
+                      desc: "Vertical flex stack",
+                    },
+                    {
+                      type: "stack-h" as ComponentBindingType,
+                      label: "Stack (H)",
+                      icon: Columns,
+                      desc: "Horizontal flex row",
+                    },
+                    {
+                      type: "frame" as ComponentBindingType,
+                      label: "Frame",
+                      icon: Box,
+                      desc: "Nestable container frame",
+                    },
+                    {
+                      type: "link" as ComponentBindingType,
+                      label: "Next Link",
+                      icon: FileCode2,
+                      desc: "Next.js <Link> navigation",
+                    },
+                    ...(isLayoutTarget
+                      ? [
+                          {
+                            type: "children-slot" as ComponentBindingType,
+                            label: "{children}",
+                            icon: LayoutTemplate,
+                            desc: "Next.js App Router outlet",
+                          },
+                        ]
+                      : []),
+                  ]
+                    .filter(
+                      (item) =>
+                        !query ||
+                        item.label.toLowerCase().includes(query) ||
+                        item.type.toLowerCase().includes(query),
+                    )
+                    .map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <div
+                          key={item.type}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData(
+                              "application/x-lego-brick",
+                              JSON.stringify({ componentType: item.type }),
+                            );
+                          }}
+                          onClick={() => onInsertComponent(item.type)}
+                          title={item.desc}
+                          className="p-2 rounded-md border border-primary/25 bg-primary/5 hover:bg-primary/10 transition-colors cursor-grab active:cursor-grabbing flex items-center gap-1.5"
+                        >
+                          <Icon className="w-3.5 h-3.5 text-primary shrink-0" />
+                          <span className="text-[11px] font-medium truncate">
+                            {item.label}
+                          </span>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+
+              {/* Custom Components */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between px-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -151,7 +445,7 @@ export function StudioLeftPanel({
                     className="w-full px-2.5 py-2 rounded-md border border-dashed border-border text-[11px] text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors text-left flex items-center gap-2 cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-primary shrink-0" />
-                    <span>Create reusable TSX / prefab brick</span>
+                    <span>Create reusable TSX / prefab</span>
                   </button>
                 ) : (
                   <div className="grid grid-cols-1 gap-1.5">
@@ -175,18 +469,15 @@ export function StudioLeftPanel({
                               }),
                             );
                           }}
-                          onClick={() => targetSectionId && onInsertBrick(targetSectionId, "custom", comp)}
+                          onClick={() => onInsertComponent("custom", comp)}
                           className="px-2.5 py-1.5 rounded-md border border-primary/25 bg-primary/5 hover:bg-primary/10 transition-colors cursor-grab active:cursor-grabbing flex items-center justify-between"
-                          title="Click or drag onto grid"
                         >
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium truncate flex items-center gap-1">
-                              <Sparkles className="w-3 h-3 text-primary shrink-0" />
-                              {comp.name}
-                            </div>
+                          <div className="text-xs font-medium truncate flex items-center gap-1">
+                            <Sparkles className="w-3 h-3 text-primary shrink-0" />
+                            {comp.name}
                           </div>
-                          <Badge variant="outline" className="text-[9px] px-1 py-0 font-mono shrink-0">
-                            {comp.defaultGrid.colSpan}x{comp.defaultGrid.rowSpan}
+                          <Badge variant="outline" className="text-[9px] px-1 py-0 font-mono">
+                            {comp.mode}
                           </Badge>
                         </div>
                       ))}
@@ -194,7 +485,7 @@ export function StudioLeftPanel({
                 )}
               </div>
 
-              {/* Shadcn Lego Categories */}
+              {/* Shadcn UI Categories */}
               {LEGO_PALETTE_CATEGORIES.map((cat) => {
                 const items = allSpecs.filter(
                   (spec) =>
@@ -221,25 +512,13 @@ export function StudioLeftPanel({
                               JSON.stringify({ componentType: spec.type }),
                             );
                           }}
-                          onClick={() => targetSectionId && onInsertBrick(targetSectionId, spec.type)}
+                          onClick={() => onInsertComponent(spec.type)}
                           className="p-2 rounded-md border border-border/70 bg-background/70 hover:bg-accent/60 hover:border-primary/40 transition-all cursor-grab active:cursor-grabbing flex flex-col gap-1"
-                          title={`${spec.description} — Drag to grid or click to place`}
+                          title={spec.description}
                         >
-                          <span className="text-[11px] font-medium truncate">{spec.label}</span>
-                          <div className="flex items-center justify-between">
-                            <span className="text-[9px] font-mono text-muted-foreground">
-                              {spec.defaultGrid.colSpan}x{spec.defaultGrid.rowSpan}
-                            </span>
-                            {spec.defaultInteractionKind !== "flow" && (
-                              <span className="text-[8px] px-1 rounded bg-primary/10 text-primary uppercase">
-                                {spec.defaultInteractionKind === "overlay"
-                                  ? "modal"
-                                  : spec.defaultInteractionKind === "expandable"
-                                    ? "exp"
-                                    : "if"}
-                              </span>
-                            )}
-                          </div>
+                          <span className="text-[11px] font-medium truncate">
+                            {spec.label}
+                          </span>
                         </div>
                       ))}
                     </div>
@@ -249,208 +528,152 @@ export function StudioLeftPanel({
             </div>
           </ScrollArea>
         </div>
-      ) : (
-        /* Layers & Z-Index Tree */
+      )}
+
+      {activeTab === "layers" && (
         <div className="flex-1 flex flex-col min-h-0">
-          <div className="px-2.5 py-2 border-b border-sidebar-border/60 flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-              Z-Layers &amp; Sections
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 px-2 text-[11px]"
-              onClick={onAddSection}
-            >
-              <Plus className="w-3 h-3 mr-1" />
-              Section
-            </Button>
+          <div className="p-2 border-b border-sidebar-border/60 space-y-1.5">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-2" />
+              <Input
+                value={layerSearch}
+                onChange={(e) => setLayerSearch(e.target.value)}
+                placeholder="Search layers..."
+                className="h-7 pl-7 text-xs bg-background/70"
+              />
+            </div>
+            <div className="flex items-center justify-between px-0.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                Layer Tree
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-[11px]"
+                onClick={onAddStackSection}
+              >
+                <Plus className="w-3 h-3 mr-1" />
+                Stack
+              </Button>
+            </div>
+          </div>
+
+          <ScrollArea className="flex-1">
+            <div className="p-2 space-y-2">
+              {layoutNodeLabel && !isLayoutTarget && (
+                <div className="px-2 py-1.5 rounded-md border border-indigo-500/30 bg-indigo-500/5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <LayoutTemplate className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                    <span className="text-[11px] font-medium truncate">
+                      {layoutNodeLabel}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("router")}
+                    className="text-[10px] text-indigo-400 hover:underline shrink-0 cursor-pointer"
+                  >
+                    Switch
+                  </button>
+                </div>
+              )}
+
+              {renderLayerNode(studioRoot, 0, true)}
+            </div>
+          </ScrollArea>
+        </div>
+      )}
+
+      {activeTab === "router" && (
+        <div className="flex-1 flex flex-col min-h-0">
+          <div className="px-2.5 py-2 border-b border-sidebar-border/60">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              Next.js App Router (app/)
+            </div>
+            <div className="text-[10px] text-muted-foreground mt-0.5">
+              Click any Layout or Page to edit in-place
+            </div>
           </div>
 
           <ScrollArea className="flex-1">
             <div className="p-2 space-y-3">
-              {/* Connected Layout Shell Layer */}
-              {layoutNodeLabel && (
-                <div className="p-2 rounded-md border border-indigo-500/30 bg-indigo-500/5 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <LayoutTemplate className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                    <span className="text-[11px] font-medium truncate">{layoutNodeLabel}</span>
+              {rootLayouts.length > 0 && (
+                <div className="space-y-1">
+                  <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Root Layout
                   </div>
-                  {onJumpToLayout && (
+                  {rootLayouts.map((entry) => (
                     <button
+                      key={entry.node.id}
                       type="button"
-                      onClick={onJumpToLayout}
-                      className="text-[10px] text-indigo-400 hover:underline shrink-0 cursor-pointer"
+                      onClick={() => onSelectTargetNode(entry.node.id)}
+                      className={cn(
+                        "w-full px-2 py-1.5 rounded-md border text-left text-[11px] flex items-center justify-between gap-1.5 cursor-pointer transition-colors",
+                        activeTargetNodeId === entry.node.id
+                          ? "bg-indigo-500/15 border-indigo-500/50 text-foreground"
+                          : "border-border/50 bg-background/50 hover:bg-accent/50",
+                      )}
                     >
-                      Edit
+                      <span className="flex items-center gap-1.5 truncate font-mono">
+                        <LayoutTemplate className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                        {entry.appFilePath}
+                      </span>
                     </button>
-                  )}
+                  ))}
                 </div>
               )}
 
-              {sections.map((sec) => {
-                const isSecSelected = selectedSectionId === sec.id && !selectedBindingId;
-                // Sort layers highest visual Z-index first (Figma convention: top of list = front)
-                const sortedLayers: SectionComponentBinding[] = [
-                  ...(sec.componentBindings || []),
-                ].sort((a, b) => {
-                  const za = resolveStackTierZIndex(a.stackTier, a.zOrder);
-                  const zb = resolveStackTierZIndex(b.stackTier, b.zOrder);
-                  if (zb !== za) return zb - za;
-                  return (a.grid?.rowStart ?? 1) - (b.grid?.rowStart ?? 1);
-                });
-
-                return (
-                  <div key={sec.id} className="space-y-1">
-                    <div
-                      onClick={() => onSelectSection(sec.id)}
+              {segmentLayouts.length > 0 && (
+                <div className="space-y-1">
+                  <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Route Group Layouts
+                  </div>
+                  {segmentLayouts.map((entry) => (
+                    <button
+                      key={entry.node.id}
+                      type="button"
+                      onClick={() => onSelectTargetNode(entry.node.id)}
                       className={cn(
-                        "px-2 py-1.5 rounded-md text-xs font-semibold flex items-center justify-between cursor-pointer border transition-colors",
-                        isSecSelected
-                          ? "bg-primary/10 border-primary/40 text-foreground"
-                          : "bg-muted/40 border-transparent hover:bg-muted text-foreground/90",
+                        "w-full px-2 py-1.5 rounded-md border text-left text-[11px] flex items-center justify-between gap-1.5 cursor-pointer transition-colors",
+                        activeTargetNodeId === entry.node.id
+                          ? "bg-indigo-500/15 border-indigo-500/50 text-foreground"
+                          : "border-border/50 bg-background/50 hover:bg-accent/50",
                       )}
                     >
-                      <span className="truncate">{sec.name}</span>
-                      <Badge variant="outline" className="text-[9px] px-1 py-0 font-mono">
-                        {sec.renderMode || "server"}
-                      </Badge>
+                      <span className="flex items-center gap-1.5 truncate font-mono">
+                        <LayoutTemplate className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                        {entry.label}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Route Pages
+                </div>
+                {routePages.map((entry) => (
+                  <button
+                    key={entry.node.id}
+                    type="button"
+                    onClick={() => onSelectTargetNode(entry.node.id)}
+                    className={cn(
+                      "w-full px-2 py-1.5 rounded-md border text-left text-[11px] flex items-center justify-between gap-1.5 cursor-pointer transition-colors",
+                      activeTargetNodeId === entry.node.id
+                        ? "bg-primary/15 border-primary/50 text-foreground"
+                        : "border-border/50 bg-background/50 hover:bg-accent/50",
+                    )}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium truncate">{entry.label}</div>
+                      <div className="text-[9px] font-mono text-muted-foreground truncate">
+                        {entry.appFilePath}
+                      </div>
                     </div>
-
-                    <div className="pl-2 space-y-1">
-                      {sortedLayers.length === 0 ? (
-                        <div className="text-[10px] text-muted-foreground/70 italic px-2 py-1">
-                          Empty Lego board
-                        </div>
-                      ) : (
-                        sortedLayers.map((b) => {
-                          const zIdx = resolveStackTierZIndex(b.stackTier, b.zOrder);
-                          const isSelected = selectedBindingId === b.id;
-                          const isStudioHidden = Boolean(b.visibilityRule?.studioHidden);
-                          const isConditional =
-                            Boolean(b.visibilityRule && b.visibilityRule.mode !== "always");
-                          const hasMotion = Boolean(b.motionPreset && b.motionPreset.preset !== "none");
-                          const isOverlay = b.interactionKind === "overlay";
-
-                          return (
-                            <div
-                              key={b.id}
-                              onClick={() => onSelectBinding(sec.id, b.id)}
-                              className={cn(
-                                "group px-2 py-1.5 rounded-md border text-[11px] flex items-center justify-between gap-1 cursor-pointer transition-colors",
-                                isSelected
-                                  ? "bg-primary/15 border-primary/50 text-foreground"
-                                  : "bg-background/50 border-border/50 hover:bg-accent/50",
-                                isStudioHidden && "opacity-55",
-                              )}
-                            >
-                              <div className="min-w-0 flex items-center gap-1.5">
-                                <span className="truncate font-medium">
-                                  {b.label || b.name || b.componentType}
-                                </span>
-                                {zIdx > 0 && (
-                                  <span className="text-[9px] font-mono px-1 rounded bg-amber-500/15 text-amber-500 shrink-0">
-                                    z{zIdx}
-                                  </span>
-                                )}
-                                {isConditional && (
-                                  <span className="text-[9px] font-mono px-1 rounded bg-purple-500/15 text-purple-400 shrink-0">
-                                    if
-                                  </span>
-                                )}
-                                {hasMotion && (
-                                  <span className="text-[9px] font-mono px-1 rounded bg-cyan-500/15 text-cyan-400 shrink-0">
-                                    fx
-                                  </span>
-                                )}
-                              </div>
-
-                              <div className="flex items-center gap-0.5 shrink-0">
-                                {isOverlay && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onOpenOverlayArtboard(sec.id, b.id);
-                                    }}
-                                    className="p-0.5 rounded hover:bg-primary/20 text-primary cursor-pointer"
-                                    title="Edit Overlay Sub-Artboard"
-                                  >
-                                    <Layers className="w-3 h-3" />
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onAdjustZOrder(sec.id, b.id, 1);
-                                  }}
-                                  className="p-0.5 rounded hover:bg-muted text-muted-foreground opacity-0 group-hover:opacity-100 cursor-pointer"
-                                  title="Bring Forward"
-                                >
-                                  <ArrowUp className="w-3 h-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onAdjustZOrder(sec.id, b.id, -1);
-                                  }}
-                                  className="p-0.5 rounded hover:bg-muted text-muted-foreground opacity-0 group-hover:opacity-100 cursor-pointer"
-                                  title="Send Backward"
-                                >
-                                  <ArrowDown className="w-3 h-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onToggleStudioHidden(sec.id, b.id);
-                                  }}
-                                  className="p-0.5 rounded hover:bg-muted text-muted-foreground cursor-pointer"
-                                  title={isStudioHidden ? "Show in Studio" : "Hide in Studio preview"}
-                                >
-                                  {isStudioHidden ? (
-                                    <EyeOff className="w-3 h-3 text-amber-500" />
-                                  ) : (
-                                    <Eye className="w-3 h-3" />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onToggleLocked(sec.id, b.id);
-                                  }}
-                                  className="p-0.5 rounded hover:bg-muted text-muted-foreground cursor-pointer"
-                                  title={b.locked ? "Unlock" : "Lock"}
-                                >
-                                  {b.locked ? (
-                                    <Lock className="w-3 h-3 text-amber-500" />
-                                  ) : (
-                                    <Unlock className="w-3 h-3 opacity-0 group-hover:opacity-100" />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onDeleteBinding(sec.id, b.id);
-                                  }}
-                                  className="p-0.5 rounded hover:bg-destructive/15 text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 cursor-pointer"
-                                  title="Delete Brick"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+                  </button>
+                ))}
+              </div>
             </div>
           </ScrollArea>
         </div>

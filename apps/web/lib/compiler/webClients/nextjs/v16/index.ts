@@ -49,6 +49,7 @@ import {
   ensureTransformerDependencies,
 } from "./pageFileGenerator";
 import { generateCustomStudioComponentFiles } from "./studioSectionCompiler";
+import { compileStudioTreeToFiles } from "./studioTreeCompiler";
 import { generateZustandStores, toPascalCase } from "./storeGenerators";
 import { resolveStoresEntityTypeRefs } from "./resolveStoreTypeRefs";
 import { generateBrowserStorageHelper } from "./browserStorageGenerator";
@@ -882,6 +883,32 @@ export function compileNextjsV16WebClient(
     });
   }
 
+  let rootStudioShellName: string | undefined;
+  if (
+    rootLayoutNode?.data?.studioSchemaVersion === 2 &&
+    rootLayoutNode?.data?.studioRoot
+  ) {
+    const webAppCustomComponents =
+      webAppNode?.data?.customComponents ||
+      allNodes.find(
+        (n) =>
+          n.type === "webApp" &&
+          Array.isArray(n.data?.customComponents) &&
+          n.data.customComponents.length > 0,
+      )?.data?.customComponents ||
+      [];
+    const rootShellFiles = compileStudioTreeToFiles({
+      rootFrame: rootLayoutNode.data.studioRoot,
+      outputDir: "app/_components",
+      compName: "RootLayoutShell",
+      isLayout: true,
+      sections: rootSections,
+      customComponents: webAppCustomComponents,
+    });
+    files.push(...rootShellFiles);
+    rootStudioShellName = "RootLayoutShell";
+  }
+
   files.push({
     filename: "app/layout.tsx",
     language: "typescript",
@@ -891,6 +918,7 @@ export function compileNextjsV16WebClient(
       showNav,
       resolvedProviders.hasProviders,
       hasRootEventsDrawer,
+      rootStudioShellName,
     ),
   });
 
