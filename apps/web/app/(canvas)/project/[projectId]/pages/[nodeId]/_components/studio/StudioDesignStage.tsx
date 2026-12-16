@@ -9,6 +9,7 @@ import {
   StudioFrameNode,
   StudioNode,
   findStudioNodeById,
+  resolveNodeEffectiveLayout,
 } from "@workspace/canvas";
 import { BackendNode } from "@/types/canvas";
 import { Badge } from "@workspace/ui/components/badge";
@@ -35,6 +36,11 @@ import {
   getDevicePresetById,
 } from "./DevicePreviewFrame";
 import { StudioNodeRenderer } from "./StudioNodeRenderer";
+import { StudioEditorOverlay } from "./StudioEditorOverlay";
+import {
+  HoveredOverlayTarget,
+  useStudioOverlayMeasurements,
+} from "./useStudioOverlayMeasurements";
 import {
   NextjsSegmentItem,
   resolveNodeStudioRoot,
@@ -59,6 +65,7 @@ export interface StudioDesignStageProps {
   deviceZoom?: DeviceZoomMode;
   pageTitle?: string;
   pageUrl?: string;
+  showInlineSelection?: boolean;
   onReplayMotion?: () => void;
   onSelectTargetNode: (nodeId: string) => void;
   onSelectNode: (nodeId: string) => void;
@@ -99,6 +106,7 @@ export function StudioDesignStage({
   deviceZoom = "fit",
   pageTitle = "Page",
   pageUrl = "http://localhost:3000/",
+  showInlineSelection: showInlineSelectionProp,
   onReplayMotion,
   onSelectTargetNode,
   onSelectNode,
@@ -108,11 +116,16 @@ export function StudioDesignStage({
   onOpenOverlay,
   onCloseOverlay,
 }: StudioDesignStageProps) {
-  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [hoveredTarget, setHoveredTarget] = useState<HoveredOverlayTarget | null>(null);
+  const [hoveredAncestorLayoutId, setHoveredAncestorLayoutId] = useState<string | null>(null);
   const [isolateActive, setIsolateActive] = useState(false);
   const [multiBreakpoint, setMultiBreakpoint] = useState(false);
   const [stageZoom, setStageZoom] = useState(1);
   const [previewChildPageId, setPreviewChildPageId] = useState<string>("");
+  const [inlineSelectionToggle, setInlineSelectionToggle] = useState(false);
+
+  const showInlineSelection = showInlineSelectionProp ?? inlineSelectionToggle;
+  const hoveredNodeId = hoveredTarget?.nodeId ?? null;
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
@@ -145,7 +158,66 @@ export function StudioDesignStage({
     return idx >= 0 ? idx : segmentChain.length - 1;
   }, [segmentChain, activeTargetNode.id]);
 
-  const renderComposedBreakpoint = (bp: StudioBreakpoint, keyPrefix: string) => {
+  const activeArtboardIds = useMemo(() => {
+    if (devicePreview) return ["device"];
+    if (multiBreakpoint) return ["multi-desktop", "multi-tablet", "multi-mobile"];
+    return [`single-${viewport}`];
+  }, [devicePreview, multiBreakpoint, viewport]);
+
+  const { selectedRects, hoveredRects, viewportBounds } =
+    useStudioOverlayMeasurements({
+      stageViewportRef: stageRef,
+      artboardIds: activeArtboardIds,
+      selectedNodeId,
+      hoveredTarget,
+      enabled: true,
+      layoutDeps: [
+        studioRoot,
+        viewport,
+        stageZoom,
+        devicePreview,
+        devicePreset?.id,
+        deviceLandscape,
+        scrollMode,
+        multiBreakpoint,
+        isolateActive,
+        previewChildPageId,
+        activeTargetNode.id,
+      ],
+    });
+
+  const selectedStudioNode = useMemo(
+    () => (selectedNodeId ? findStudioNodeById(studioRoot, selectedNodeId) : null),
+    [studioRoot, selectedNodeId],
+  );
+  const hoveredStudioNode = useMemo(
+    () => (hoveredNodeId ? findStudioNodeById(studioRoot, hoveredNodeId) : null),
+    [studioRoot, hoveredNodeId],
+  );
+
+  const selectedOverlayInfo = useMemo(() => {
+    if (!selectedStudioNode) return null;
+    const effective = resolveNodeEffectiveLayout(selectedStudioNode, viewport);
+    const kindLabel =
+      selectedStudioNode.nodeType === "frame"
+        ? effective.frameLayout?.display === "stack-h"
+          ? "Stack H"
+          : effective.frameLayout?.display === "grid"
+            ? "Grid"
+            : "Stack V"
+        : selectedStudioNode.nodeType === "children-slot"
+          ? "{children}"
+          : selectedStudioNode.componentType;
+    const wMode = effective.box.widthMode === "hug" ? "Fit" : effective.box.widthMode;
+    const hMode = effective.box.heightMode === "hug" ? "Fit" : effective.box.heightMode;
+    return {
+      label: selectedStudioNode.label || selectedStudioNode.name,
+      meta: `${kindLabel} (${wMode}×${hMode})`,
+      locked: Boolean(selectedStudioNode.locked),
+    };
+  }, [selectedStudioNode, viewport]);
+
+  const renderComposedBreakpoint = (bp: StudioBreakpoint, artboardId: string) => {
     const renderChainAt = (idx: number): React.ReactNode => {
       const seg = segmentChain[idx];
       if (!seg) return null;
@@ -154,12 +226,14 @@ export function StudioDesignStage({
       if (seg.node?.id === activeTargetNode.id || idx === activeTargetIndexInChain) {
         return (
           <StudioNodeRenderer
-            key={`${keyPrefix}-active-${studioRoot.id}`}
+            key={`${artboardId}-active-${studioRoot.id}`}
             node={studioRoot}
             viewport={bp}
+            artboardId={artboardId}
             isRoot
             readOnly={false}
             devicePreview={devicePreview}
+            showInlineSelection={showInlineSelection}
             selectedNodeId={selectedNodeId}
             hoveredNodeId={hoveredNodeId}
             customComponents={customComponents}
@@ -190,9 +264,11 @@ export function StudioDesignStage({
                       <StudioNodeRenderer
                         node={previewChildRoot}
                         viewport={bp}
+                        artboardId={`${artboardId}-child`}
                         isRoot
                         readOnly
                         devicePreview={devicePreview}
+                        showInlineSelection={false}
                         selectedNodeId={null}
                         hoveredNodeId={null}
                         customComponents={customComponents}
@@ -213,7 +289,12 @@ export function StudioDesignStage({
                 : undefined
             }
             onSelectNode={onSelectNode}
-            onHoverNode={setHoveredNodeId}
+            onHoverNode={(nodeId, abId) => {
+              setHoveredTarget(nodeId ? { nodeId, artboardId: abId } : null);
+              if (nodeId) {
+                setHoveredAncestorLayoutId(null);
+              }
+            }}
             onUpdateNode={onUpdateNode}
             onInsertIntoFrame={onInsertIntoFrame}
             onMoveNode={onMoveNode}
@@ -229,37 +310,71 @@ export function StudioDesignStage({
 
       const ancestorNode = seg.node;
       const ancestorRoot = resolveNodeStudioRoot(ancestorNode);
+      const isAncestorHovered = hoveredAncestorLayoutId === ancestorNode.id;
       return (
-        <div key={`${keyPrefix}-ancestor-${ancestorNode.id}`} className="relative w-full">
-          {!devicePreview && (
-            <div className="px-2.5 py-0.5 bg-indigo-500/10 border-b border-indigo-500/20 flex items-center justify-between text-[10px] text-indigo-300">
-              <span className="font-mono flex items-center gap-1">
-                <LayoutTemplate className="w-3 h-3" />
-                {seg.label}
-              </span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectTargetNode(ancestorNode.id);
-                }}
-                className="hover:underline cursor-pointer"
-              >
-                Edit Layout
-              </button>
+        <div
+          key={`${artboardId}-ancestor-${ancestorNode.id}`}
+          data-testid={`ancestor-layout-${ancestorNode.id}`}
+          onMouseOver={(e) => {
+            e.stopPropagation();
+            setHoveredAncestorLayoutId(ancestorNode.id);
+          }}
+          onMouseLeave={() =>
+            setHoveredAncestorLayoutId((prev) =>
+              prev === ancestorNode.id ? null : prev,
+            )
+          }
+          className={cn(
+            "relative w-full transition-shadow",
+            !devicePreview && isAncestorHovered && "ring-1 ring-inset ring-indigo-500/60",
+          )}
+        >
+          {!devicePreview && isAncestorHovered && (
+            <div
+              data-testid={`ancestor-layout-header-${ancestorNode.id}`}
+              className="absolute -top-7 left-0 z-[10010] pb-1.5 pointer-events-auto"
+            >
+              <div className="px-2 py-0.5 rounded bg-indigo-600/95 border border-indigo-400/50 shadow-md flex items-center gap-2.5 text-[10px] text-white whitespace-nowrap">
+                <span className="font-mono flex items-center gap-1">
+                  <LayoutTemplate className="w-3 h-3 text-indigo-100" />
+                  {seg.label}
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectTargetNode(ancestorNode.id);
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-white/15 hover:bg-white/25 font-medium text-white cursor-pointer transition-colors"
+                >
+                  Edit Layout
+                </button>
+              </div>
             </div>
           )}
           <StudioNodeRenderer
             node={ancestorRoot}
             viewport={bp}
+            artboardId={`${artboardId}-ancestor-${ancestorNode.id}`}
             isRoot
             readOnly
             devicePreview={devicePreview}
+            showInlineSelection={false}
             selectedNodeId={null}
             hoveredNodeId={null}
             customComponents={customComponents}
             motionReplayKey={motionReplayKey}
-            renderChildrenSlot={() => renderChainAt(idx + 1)}
+            renderChildrenSlot={() => (
+              <div
+                className="contents"
+                onMouseOver={(e) => {
+                  e.stopPropagation();
+                  setHoveredAncestorLayoutId(null);
+                }}
+              >
+                {renderChainAt(idx + 1)}
+              </div>
+            )}
             onSelectNode={() => {}}
             onHoverNode={() => {}}
             onDoubleClickReadOnlyNode={() => onSelectTargetNode(ancestorNode.id)}
@@ -338,6 +453,19 @@ export function StudioDesignStage({
             </div>
           )}
 
+          {showInlineSelectionProp === undefined && (
+            <Button
+              type="button"
+              variant={inlineSelectionToggle ? "secondary" : "ghost"}
+              size="sm"
+              className="h-6 px-2 text-[10px]"
+              onClick={() => setInlineSelectionToggle((v) => !v)}
+              title="Toggle legacy inline selection outlines for overlay comparison"
+            >
+              Inline Rings
+            </Button>
+          )}
+
           <Button
             type="button"
             variant={isolateActive ? "secondary" : "ghost"}
@@ -395,83 +523,96 @@ export function StudioDesignStage({
         </div>
       </div>
 
-      {/* Stage Viewport */}
-      <div
-        ref={stageRef}
-        onClick={() => onSelectNode(studioRoot.id)}
-        className="flex-1 min-h-0 overflow-auto relative p-6 flex flex-col items-center"
-      >
-        {devicePreview ? (
-          <DevicePreviewFrame
-            viewport={viewport}
-            preset={resolvedPreset}
-            landscape={deviceLandscape}
-            scrollMode={scrollMode}
-            showScrollbar={showScrollbar}
-            zoom={deviceZoom}
-            stageSize={stageSize}
-            darkPreview={darkPreview}
-            pageTitle={pageTitle}
-            pageUrl={pageUrl}
-            onReplayMotion={onReplayMotion}
-          >
-            <div className="flex-1 flex flex-col min-h-full">
-              {renderComposedBreakpoint(viewport, "device")}
-            </div>
-          </DevicePreviewFrame>
-        ) : multiBreakpoint ? (
-          <div
-            className="flex items-start gap-8 origin-top-left transition-transform"
-            style={{ transform: `scale(${stageZoom})` }}
-          >
-            {(["desktop", "tablet", "mobile"] as const).map((bp) => (
-              <div key={bp} className="flex flex-col gap-1.5 shrink-0">
-                <div className="flex items-center justify-between px-0.5 text-[11px] font-mono">
-                  <span className="text-violet-400 font-semibold">
-                    {studioRoot.label || studioRoot.name} · {bp}
-                  </span>
-                  <span className="text-zinc-500">{BREAKPOINT_WIDTH_PX[bp]}px</span>
+      {/* Stage Viewport + Viewport-Aligned Read-Only Editor Overlay */}
+      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div
+          ref={stageRef}
+          data-testid="studio-stage-viewport"
+          onClick={() => onSelectNode(studioRoot.id)}
+          className="flex-1 min-h-0 overflow-auto relative p-6 flex flex-col items-center"
+        >
+          {devicePreview ? (
+            <div data-studio-artboard="device" className="shrink-0">
+              <DevicePreviewFrame
+                viewport={viewport}
+                preset={resolvedPreset}
+                landscape={deviceLandscape}
+                scrollMode={scrollMode}
+                showScrollbar={showScrollbar}
+                zoom={deviceZoom}
+                stageSize={stageSize}
+                darkPreview={darkPreview}
+                pageTitle={pageTitle}
+                pageUrl={pageUrl}
+                onReplayMotion={onReplayMotion}
+              >
+                <div className="flex-1 flex flex-col min-h-full">
+                  {renderComposedBreakpoint(viewport, "device")}
                 </div>
-                <div
-                  className={cn(
-                    "rounded-xl border border-white/10 shadow-2xl overflow-visible flex flex-col min-h-[680px]",
-                    darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
-                  )}
-                  style={{ width: `${BREAKPOINT_WIDTH_PX[bp]}px` }}
-                >
-                  {renderComposedBreakpoint(bp, `multi-${bp}`)}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div
-            className="origin-top transition-transform flex flex-col gap-1.5"
-            style={{
-              transform: `scale(${stageZoom})`,
-              width: viewport === "desktop" ? "100%" : `${BREAKPOINT_WIDTH_PX[viewport]}px`,
-              maxWidth:
-                viewport === "desktop" ? "1280px" : `${BREAKPOINT_WIDTH_PX[viewport]}px`,
-            }}
-          >
-            <div className="flex items-center justify-between px-0.5 text-[11px] font-mono">
-              <span className="text-violet-400 font-semibold">
-                {studioRoot.label || studioRoot.name} · {viewport === "desktop" ? "Primary" : viewport}
-              </span>
-              <span className="text-zinc-500">
-                {viewport === "desktop" ? "1280px" : `${BREAKPOINT_WIDTH_PX[viewport]}px`}
-              </span>
+              </DevicePreviewFrame>
             </div>
+          ) : multiBreakpoint ? (
             <div
-              className={cn(
-                "w-full rounded-xl border border-white/10 shadow-2xl overflow-visible flex flex-col min-h-[680px] relative",
-                darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
-              )}
+              className="flex items-start gap-8 origin-top-left transition-transform"
+              style={{ transform: `scale(${stageZoom})` }}
             >
-              {renderComposedBreakpoint(viewport, `single-${viewport}`)}
+              {(["desktop", "tablet", "mobile"] as const).map((bp) => {
+                const abId = `multi-${bp}`;
+                return (
+                  <div key={bp} data-studio-artboard={abId} className="flex flex-col gap-1.5 shrink-0">
+                    <div className="flex items-center justify-between px-0.5 text-[11px] font-mono">
+                      <span className="text-violet-400 font-semibold capitalize">
+                        {bp}
+                      </span>
+                      <span className="text-zinc-500">{BREAKPOINT_WIDTH_PX[bp]}px</span>
+                    </div>
+                    <div
+                      className={cn(
+                        "rounded-xl border border-white/10 shadow-2xl overflow-visible flex flex-col min-h-[680px]",
+                        darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
+                      )}
+                      style={{ width: `${BREAKPOINT_WIDTH_PX[bp]}px` }}
+                    >
+                      {renderComposedBreakpoint(bp, abId)}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          </div>
-        )}
+          ) : (
+            <div
+              data-studio-artboard={`single-${viewport}`}
+              className="origin-top transition-transform flex flex-col gap-1.5"
+              style={{
+                transform: `scale(${stageZoom})`,
+                width: viewport === "desktop" ? "100%" : `${BREAKPOINT_WIDTH_PX[viewport]}px`,
+                maxWidth:
+                  viewport === "desktop" ? "1280px" : `${BREAKPOINT_WIDTH_PX[viewport]}px`,
+              }}
+            >
+              <div
+                className={cn(
+                  "w-full rounded-xl border border-white/10 shadow-2xl overflow-visible flex flex-col min-h-[680px] relative",
+                  darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
+                )}
+              >
+                {renderComposedBreakpoint(viewport, `single-${viewport}`)}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Viewport-Aligned Read-Only Editor Overlay */}
+        <StudioEditorOverlay
+          selectedRects={selectedRects}
+          hoveredRects={hoveredRects}
+          viewportBounds={viewportBounds}
+          selectedLabel={selectedOverlayInfo?.label}
+          selectedMeta={selectedOverlayInfo?.meta}
+          selectedLocked={selectedOverlayInfo?.locked}
+          hoveredLabel={hoveredStudioNode ? hoveredStudioNode.label || hoveredStudioNode.name : null}
+          visible={!overlayNode}
+        />
 
         {/* Overlay Sub-Artboard Modal */}
         {overlayNode && (

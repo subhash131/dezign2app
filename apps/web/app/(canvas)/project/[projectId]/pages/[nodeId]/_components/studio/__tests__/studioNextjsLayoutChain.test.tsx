@@ -124,6 +124,18 @@ describe("Next.js App Router segment chain & StudioDesignStage", () => {
     expect(screen.getByText("Private Shell Header")).toBeInTheDocument();
     expect(screen.getByText("Admin Users Dashboard")).toBeInTheDocument();
 
+    // Page name header above the artboard is removed, and ancestor layout header is hidden until hovered
+    expect(screen.queryByText(/\/admin\/users · Primary/i)).toBeNull();
+    expect(screen.queryByTestId("ancestor-layout-header-layout-private")).toBeNull();
+
+    // Hovering over a layout component reveals the floating layout header
+    fireEvent.mouseOver(screen.getByText("Private Shell Header"));
+    expect(screen.getByTestId("ancestor-layout-header-layout-private")).toBeInTheDocument();
+
+    // Hovering into the active page ({children}) hides the ancestor layout header again
+    fireEvent.mouseOver(screen.getByText("Admin Users Dashboard"));
+    expect(screen.queryByTestId("ancestor-layout-header-layout-private")).toBeNull();
+
     // Breadcrumb allows switching directly to the ancestor layout
     fireEvent.click(screen.getByRole("button", { name: "(private)/layout.tsx" }));
     expect(onSelectTargetNode).toHaveBeenCalledWith("layout-private");

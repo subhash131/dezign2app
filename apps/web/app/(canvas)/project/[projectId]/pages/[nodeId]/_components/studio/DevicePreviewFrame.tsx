@@ -397,6 +397,7 @@ export function DevicePreviewFrame({
             <div className="relative" style={{ width: viewWidth, height: viewHeight }}>
               <div
                 ref={viewportScrollRef}
+                data-device-viewport-clip="true"
                 onScroll={syncScrollMetrics}
                 className={cn(
                   "w-full h-full relative",

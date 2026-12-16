@@ -22,17 +22,19 @@ import { StudioBrickRenderer, resolveMotionAnimation, styleConfigToReactStyle } 
 export interface StudioNodeRendererProps {
   node: StudioNode;
   viewport: StudioBreakpoint;
+  artboardId?: string;
   parentDisplay?: StudioFrameDisplay;
   isRoot?: boolean;
   readOnly?: boolean;
   devicePreview?: boolean;
+  showInlineSelection?: boolean;
   selectedNodeId: string | null;
   hoveredNodeId: string | null;
   customComponents: CustomStudioComponent[];
   motionReplayKey: number;
   renderChildrenSlot?: (slotNode: StudioNode) => React.ReactNode;
   onSelectNode: (nodeId: string) => void;
-  onHoverNode: (nodeId: string | null) => void;
+  onHoverNode: (nodeId: string | null, artboardId?: string) => void;
   onDoubleClickReadOnlyNode?: () => void;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
   onInsertIntoFrame: (
@@ -180,10 +182,12 @@ function containsChildrenSlot(n: StudioNode): boolean {
 export function StudioNodeRenderer({
   node,
   viewport,
+  artboardId = "default",
   parentDisplay,
   isRoot = false,
   readOnly = false,
   devicePreview = false,
+  showInlineSelection = true,
   selectedNodeId,
   hoveredNodeId,
   customComponents,
@@ -500,9 +504,11 @@ export function StudioNodeRenderer({
             <StudioNodeRenderer
               node={child}
               viewport={viewport}
+              artboardId={artboardId}
               parentDisplay={effective.frameLayout?.display}
               readOnly={readOnly}
               devicePreview={devicePreview}
+              showInlineSelection={showInlineSelection}
               selectedNodeId={selectedNodeId}
               hoveredNodeId={hoveredNodeId}
               customComponents={customComponents}
@@ -589,6 +595,8 @@ export function StudioNodeRenderer({
   return (
     <div
       ref={elRef}
+      data-artboard-id={artboardId}
+      data-node-id={node.id}
       data-brick-id={node.id}
       data-studio-node-type={node.nodeType}
       draggable={!readOnly && !devicePreview && !isRoot && !node.locked && !editingText}
@@ -620,14 +628,14 @@ export function StudioNodeRenderer({
       }}
       onDrop={(e) => handleFrameDrop(e)}
       onMouseOver={(e) => {
-        if (readOnly || devicePreview) return;
+        if (readOnly) return;
         e.stopPropagation();
-        onHoverNode(node.id);
+        onHoverNode(node.id, artboardId);
       }}
       onMouseOut={(e) => {
-        if (readOnly || devicePreview) return;
+        if (readOnly) return;
         e.stopPropagation();
-        if (hoveredNodeId === node.id) onHoverNode(null);
+        if (hoveredNodeId === node.id) onHoverNode(null, artboardId);
       }}
       onClick={(e) => {
         if (readOnly) {
@@ -659,21 +667,24 @@ export function StudioNodeRenderer({
         "group relative transition-shadow",
         readOnly && node.nodeType === "component" && "opacity-90",
         isDropInside && "ring-2 ring-emerald-500/80 bg-emerald-500/5",
-        isParentOfSelected && !isSelected && "outline outline-1 outline-dashed outline-violet-400/60",
-        isHovered && "ring-1 ring-violet-400/60",
+        showInlineSelection &&
+          isParentOfSelected &&
+          !isSelected &&
+          "outline outline-1 outline-dashed outline-violet-400/60",
+        showInlineSelection && isHovered && "ring-1 ring-violet-400/60",
         !isRoot && !readOnly && !devicePreview && !node.locked && "cursor-pointer",
       )}
     >
-      {/* Highest-z-index purple selection outline */}
-      {isSelected && (
+      {/* Highest-z-index purple selection outline (legacy inline mode for comparison) */}
+      {showInlineSelection && isSelected && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 rounded-[inherit] ring-2 ring-violet-500 z-[9999]"
         />
       )}
 
-      {/* Selection Pill */}
-      {isSelected && (
+      {/* Selection Pill (legacy inline mode for comparison) */}
+      {showInlineSelection && isSelected && (
         <div className="absolute -top-5 left-0 z-[10000] flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-600 text-white text-[9px] font-mono shadow-sm pointer-events-none whitespace-nowrap">
           <span>
             {node.label || node.name} · {sizePill} ({effective.box.widthMode === "hug" ? "Fit" : effective.box.widthMode}×{effective.box.heightMode === "hug" ? "Fit" : effective.box.heightMode})
