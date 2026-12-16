@@ -14,7 +14,7 @@ import {
   resolveNodeEffectiveLayout,
   resolveStackTierZIndex,
 } from "@workspace/canvas";
-import { LayoutTemplate, Lock, Plus, Zap } from "lucide-react";
+import { LayoutTemplate, Lock, Zap } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   StudioBrickRenderer,
@@ -349,10 +349,10 @@ export function StudioNodeRenderer({
     ...(isSelected
       ? { zIndex: 9999 }
       : hostsActiveChildrenSlot ||
-          (containsSelectedDescendant &&
-            (boxStyle.zIndex !== undefined ||
-              boxStyle.position === "sticky" ||
-              boxStyle.position === "fixed"))
+        (containsSelectedDescendant &&
+          (boxStyle.zIndex !== undefined ||
+            boxStyle.position === "sticky" ||
+            boxStyle.position === "fixed"))
         ? { zIndex: 9998 }
         : {}),
     ...liveOverrideStyle,
@@ -421,15 +421,12 @@ export function StudioNodeRenderer({
         return (
           <div
             className={cn(
-              "w-full min-h-[72px] rounded-lg border border-dashed flex items-center justify-center text-[11px] text-muted-foreground gap-1.5 transition-colors pointer-events-none",
+              "w-full min-h-[72px] h-full rounded-lg border border-dashed flex items-center justify-center text-[11px] text-muted-foreground gap-1.5 transition-colors pointer-events-none",
               isDropHighlightFrame
                 ? "border-emerald-500 bg-emerald-500/10 text-emerald-400"
                 : "border-border/50 bg-muted/10",
             )}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Drop component or Stack into {node.label || node.name}</span>
-          </div>
+          />
         );
       }
 
@@ -603,15 +600,15 @@ export function StudioNodeRenderer({
         readOnly && node.nodeType === "component" && "opacity-90",
         isDropHighlightFrame && "ring-2 ring-emerald-500/80 bg-emerald-500/5",
         showInlineSelection &&
-          isParentOfSelected &&
-          !isSelected &&
-          "outline outline-1 outline-dashed outline-violet-400/60",
+        isParentOfSelected &&
+        !isSelected &&
+        "outline outline-1 outline-dashed outline-violet-400/60",
         showInlineSelection && isHovered && "ring-1 ring-violet-400/60",
         !isRoot &&
-          !readOnly &&
-          !devicePreview &&
-          !node.locked &&
-          (isFreeformPositioned ? "cursor-move" : "cursor-grab active:cursor-grabbing"),
+        !readOnly &&
+        !devicePreview &&
+        !node.locked &&
+        (isFreeformPositioned ? "cursor-move" : "cursor-grab active:cursor-grabbing"),
       )}
     >
       {/* Highest-z-index purple selection outline (legacy inline mode for comparison) */}
