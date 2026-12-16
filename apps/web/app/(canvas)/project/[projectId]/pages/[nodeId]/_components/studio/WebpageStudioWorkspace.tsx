@@ -437,10 +437,10 @@ export function WebpageStudioWorkspace({
       if (customModalOpen || activeOverlay) return;
       if (!activeSection || !activeBinding) return;
 
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
+      const target = e.target;
+      if (target instanceof HTMLElement) {
+        if (
+          target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
           target.isContentEditable ||
@@ -448,9 +448,10 @@ export function WebpageStudioWorkspace({
             target.closest(
               '[contenteditable="true"], .monaco-editor, [role="textbox"]',
             ),
-          ))
-      ) {
-        return;
+          )
+        ) {
+          return;
+        }
       }
 
       if (activeBinding.locked) {
