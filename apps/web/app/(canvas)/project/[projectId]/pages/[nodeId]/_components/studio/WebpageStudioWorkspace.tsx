@@ -716,7 +716,7 @@ export function WebpageStudioWorkspace({
           target.isContentEditable ||
           Boolean(
             target.closest(
-              '[contenteditable="true"], .monaco-editor, [role="textbox"]',
+              '[contenteditable="true"], .monaco-editor, [role="textbox"], [role="listbox"], [role="option"]',
             ),
           )
         ) {

@@ -25,6 +25,13 @@ import {
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select";
 import { Switch } from "@workspace/ui/components/switch";
 import { ScrollArea } from "@workspace/ui/components/scroll-area";
 import { Badge } from "@workspace/ui/components/badge";
@@ -58,6 +65,47 @@ import {
 } from "lucide-react";
 import type { AppRouterTreeEntry } from "./studioLayoutUtils";
 import { cn } from "@workspace/ui/lib/utils";
+
+const NONE_SELECT_VALUE = "__none__";
+
+interface InspectorSelectOption {
+  value: string;
+  label: string;
+}
+
+function InspectorSelect({
+  value,
+  onValueChange,
+  options,
+  placeholder,
+  className,
+  title,
+}: {
+  value: string;
+  onValueChange: (value: string) => void;
+  options: readonly InspectorSelectOption[];
+  placeholder?: string;
+  className?: string;
+  title?: string;
+}) {
+  return (
+    <Select value={value} onValueChange={onValueChange}>
+      <SelectTrigger
+        className={cn("w-full bg-background px-2 text-xs", className)}
+        title={title}
+      >
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((opt) => (
+          <SelectItem key={opt.value} value={opt.value} className="text-xs">
+            {opt.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
 
 interface StudioRightInspectorProps {
   selectedNode: StudioNode | null;
@@ -397,20 +445,20 @@ export function StudioRightInspector({
             <div className="space-y-2 pt-2 border-t border-border/50">
               <Label className="text-[11px] font-semibold">Position</Label>
               <div className="grid grid-cols-2 gap-2">
-                <select
+                <InspectorSelect
                   value={effective.box.position}
-                  onChange={(e) =>
+                  onValueChange={(val) =>
                     patchLayoutForViewport({
-                      position: e.target.value as StudioPositionMode,
+                      position: val as StudioPositionMode,
                     })
                   }
-                  className="h-7 rounded-md border bg-background px-2 text-xs"
-                >
-                  <option value="relative">Relative (Flow)</option>
-                  <option value="absolute">Absolute</option>
-                  <option value="sticky">Sticky</option>
-                  <option value="fixed">Fixed</option>
-                </select>
+                  options={[
+                    { value: "relative", label: "Relative (Flow)" },
+                    { value: "absolute", label: "Absolute" },
+                    { value: "sticky", label: "Sticky" },
+                    { value: "fixed", label: "Fixed" },
+                  ]}
+                />
                 <Input
                   type="number"
                   value={effective.box.zIndex ?? 0}
@@ -476,10 +524,10 @@ export function StudioRightInspector({
                     }
                     className="h-7 text-xs font-mono"
                   />
-                  <select
+                  <InspectorSelect
                     value={effective.box.widthMode}
-                    onChange={(e) => {
-                      const mode = e.target.value as StudioSizingMode;
+                    onValueChange={(val) => {
+                      const mode = val as StudioSizingMode;
                       patchLayoutForViewport({
                         widthMode: mode,
                         widthValue:
@@ -490,13 +538,14 @@ export function StudioRightInspector({
                               : undefined,
                       });
                     }}
-                    className="h-7 rounded-md border bg-background px-1.5 text-[11px]"
-                  >
-                    <option value="fill">Fill</option>
-                    <option value="hug">Fit</option>
-                    <option value="fixed">Fixed</option>
-                    <option value="relative">Rel %</option>
-                  </select>
+                    className="px-1.5 text-[11px]"
+                    options={[
+                      { value: "fill", label: "Fill" },
+                      { value: "hug", label: "Fit" },
+                      { value: "fixed", label: "Fixed" },
+                      { value: "relative", label: "Rel %" },
+                    ]}
+                  />
                 </div>
 
                 <div className="grid grid-cols-[54px_1fr_78px] items-center gap-1.5">
@@ -519,10 +568,10 @@ export function StudioRightInspector({
                     }
                     className="h-7 text-xs font-mono"
                   />
-                  <select
+                  <InspectorSelect
                     value={effective.box.heightMode}
-                    onChange={(e) => {
-                      const mode = e.target.value as StudioSizingMode;
+                    onValueChange={(val) => {
+                      const mode = val as StudioSizingMode;
                       patchLayoutForViewport({
                         heightMode: mode,
                         heightValue:
@@ -533,13 +582,14 @@ export function StudioRightInspector({
                               : undefined,
                       });
                     }}
-                    className="h-7 rounded-md border bg-background px-1.5 text-[11px]"
-                  >
-                    <option value="hug">Fit</option>
-                    <option value="fill">Fill</option>
-                    <option value="fixed">Fixed</option>
-                    <option value="relative">Rel %</option>
-                  </select>
+                    className="px-1.5 text-[11px]"
+                    options={[
+                      { value: "hug", label: "Fit" },
+                      { value: "fill", label: "Fill" },
+                      { value: "fixed", label: "Fixed" },
+                      { value: "relative", label: "Rel %" },
+                    ]}
+                  />
                 </div>
 
                 <div className="grid grid-cols-[54px_1fr_78px] items-center gap-1.5">
@@ -552,20 +602,21 @@ export function StudioRightInspector({
                     placeholder="None"
                     className="h-7 text-xs font-mono"
                   />
-                  <select
+                  <InspectorSelect
                     value={effective.box.overflow || "visible"}
-                    onChange={(e) =>
+                    onValueChange={(val) =>
                       patchLayoutForViewport({
-                        overflow: e.target.value as StudioBoxLayout["overflow"],
+                        overflow: val as StudioBoxLayout["overflow"],
                       })
                     }
-                    className="h-7 rounded-md border bg-background px-1 text-[10px]"
+                    className="px-1 text-[10px]"
                     title="Overflow"
-                  >
-                    <option value="visible">Visible</option>
-                    <option value="hidden">Hidden</option>
-                    <option value="auto">Scroll</option>
-                  </select>
+                    options={[
+                      { value: "visible", label: "Visible" },
+                      { value: "hidden", label: "Hidden" },
+                      { value: "auto", label: "Scroll" },
+                    ]}
+                  />
                 </div>
               </div>
             </div>
@@ -766,38 +817,40 @@ export function StudioRightInspector({
                     <div className="grid grid-cols-2 gap-2">
                       <div className="space-y-1">
                         <Label className="text-[10px] text-muted-foreground">Align</Label>
-                        <select
+                        <InspectorSelect
                           value={effective.frameLayout.alignItems || "stretch"}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             patchLayoutForViewport({
-                              alignItems: e.target.value as StudioAlignItems,
+                              alignItems: val as StudioAlignItems,
                             })
                           }
-                          className="w-full h-7 rounded-md border bg-background px-1.5 text-xs"
-                        >
-                          <option value="stretch">Stretch</option>
-                          <option value="start">Start</option>
-                          <option value="center">Center</option>
-                          <option value="end">End</option>
-                        </select>
+                          className="px-1.5"
+                          options={[
+                            { value: "stretch", label: "Stretch" },
+                            { value: "start", label: "Start" },
+                            { value: "center", label: "Center" },
+                            { value: "end", label: "End" },
+                          ]}
+                        />
                       </div>
                       <div className="space-y-1">
                         <Label className="text-[10px] text-muted-foreground">Distribute</Label>
-                        <select
+                        <InspectorSelect
                           value={effective.frameLayout.justifyContent || "start"}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             patchLayoutForViewport({
-                              justifyContent: e.target.value as StudioJustifyContent,
+                              justifyContent: val as StudioJustifyContent,
                             })
                           }
-                          className="w-full h-7 rounded-md border bg-background px-1.5 text-xs"
-                        >
-                          <option value="start">Start</option>
-                          <option value="center">Center</option>
-                          <option value="end">End</option>
-                          <option value="between">Space Between</option>
-                          <option value="around">Space Around</option>
-                        </select>
+                          className="px-1.5"
+                          options={[
+                            { value: "start", label: "Start" },
+                            { value: "center", label: "Center" },
+                            { value: "end", label: "End" },
+                            { value: "between", label: "Space Between" },
+                            { value: "around", label: "Space Around" },
+                          ]}
+                        />
                       </div>
                     </div>
                   </>
@@ -833,23 +886,24 @@ export function StudioRightInspector({
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <div className="space-y-1">
                     <Label className="text-[10px] text-muted-foreground">HTML Tag</Label>
-                    <select
+                    <InspectorSelect
                       value={selectedNode.htmlTag || "div"}
-                      onChange={(e) =>
+                      onValueChange={(val) =>
                         onUpdateNode(selectedNode.id, {
-                          htmlTag: e.target.value as StudioFrameNode["htmlTag"],
+                          htmlTag: val as StudioFrameNode["htmlTag"],
                         })
                       }
-                      className="w-full h-7 rounded-md border bg-background px-1.5 text-xs"
-                    >
-                      <option value="div">div</option>
-                      <option value="section">section</option>
-                      <option value="header">header</option>
-                      <option value="main">main</option>
-                      <option value="aside">aside</option>
-                      <option value="nav">nav</option>
-                      <option value="footer">footer</option>
-                    </select>
+                      className="px-1.5"
+                      options={[
+                        { value: "div", label: "div" },
+                        { value: "section", label: "section" },
+                        { value: "header", label: "header" },
+                        { value: "main", label: "main" },
+                        { value: "aside", label: "aside" },
+                        { value: "nav", label: "nav" },
+                        { value: "footer", label: "footer" },
+                      ]}
+                    />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-[10px] text-muted-foreground">Next.js Boundary</Label>
@@ -947,19 +1001,16 @@ export function StudioRightInspector({
             {spec && spec.supportedVariants.length > 1 && selectedNode.nodeType === "component" && (
               <div className="space-y-1">
                 <Label className="text-[11px]">Variant</Label>
-                <select
+                <InspectorSelect
                   value={selectedNode.variant || "default"}
-                  onChange={(e) =>
-                    onUpdateNode(selectedNode.id, { variant: e.target.value })
+                  onValueChange={(val) =>
+                    onUpdateNode(selectedNode.id, { variant: val })
                   }
-                  className="w-full h-8 rounded-md border bg-background px-2 text-xs"
-                >
-                  {spec.supportedVariants.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
+                  options={spec.supportedVariants.map((v) => ({
+                    value: v,
+                    label: v,
+                  }))}
+                />
               </div>
             )}
 
@@ -987,57 +1038,57 @@ export function StudioRightInspector({
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label className="text-[10px] text-muted-foreground">Radius</Label>
-                <select
+                <InspectorSelect
                   value={style.borderRadius || "md"}
-                  onChange={(e) =>
+                  onValueChange={(val) =>
                     patchStyle({
-                      borderRadius: e.target.value as DesignStyleConfig["borderRadius"],
+                      borderRadius: val as DesignStyleConfig["borderRadius"],
                     })
                   }
-                  className="w-full h-7 rounded-md border bg-background px-2 text-xs"
-                >
-                  <option value="none">None</option>
-                  <option value="sm">SM</option>
-                  <option value="md">MD</option>
-                  <option value="lg">LG</option>
-                  <option value="xl">XL</option>
-                  <option value="full">Full</option>
-                </select>
+                  options={[
+                    { value: "none", label: "None" },
+                    { value: "sm", label: "SM" },
+                    { value: "md", label: "MD" },
+                    { value: "lg", label: "LG" },
+                    { value: "xl", label: "XL" },
+                    { value: "full", label: "Full" },
+                  ]}
+                />
               </div>
               <div className="space-y-1">
                 <Label className="text-[10px] text-muted-foreground">Shadow</Label>
-                <select
+                <InspectorSelect
                   value={style.shadow || "none"}
-                  onChange={(e) =>
-                    patchStyle({ shadow: e.target.value as DesignStyleConfig["shadow"] })
+                  onValueChange={(val) =>
+                    patchStyle({ shadow: val as DesignStyleConfig["shadow"] })
                   }
-                  className="w-full h-7 rounded-md border bg-background px-2 text-xs"
-                >
-                  <option value="none">None</option>
-                  <option value="sm">SM</option>
-                  <option value="md">MD</option>
-                  <option value="lg">LG</option>
-                </select>
+                  options={[
+                    { value: "none", label: "None" },
+                    { value: "sm", label: "SM" },
+                    { value: "md", label: "MD" },
+                    { value: "lg", label: "LG" },
+                  ]}
+                />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label className="text-[10px] text-muted-foreground">Border Width</Label>
-                <select
+                <InspectorSelect
                   value={style.borderWidth || "0"}
-                  onChange={(e) =>
+                  onValueChange={(val) =>
                     patchStyle({
-                      borderWidth: e.target.value as DesignStyleConfig["borderWidth"],
+                      borderWidth: val as DesignStyleConfig["borderWidth"],
                     })
                   }
-                  className="w-full h-7 rounded-md border bg-background px-2 text-xs"
-                >
-                  <option value="0">0px</option>
-                  <option value="1">1px</option>
-                  <option value="2">2px</option>
-                  <option value="4">4px</option>
-                </select>
+                  options={[
+                    { value: "0", label: "0px" },
+                    { value: "1", label: "1px" },
+                    { value: "2", label: "2px" },
+                    { value: "4", label: "4px" },
+                  ]}
+                />
               </div>
               <div className="space-y-1">
                 <Label className="text-[10px] text-muted-foreground">Border Color</Label>
@@ -1053,21 +1104,21 @@ export function StudioRightInspector({
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label className="text-[10px] text-muted-foreground">Font Size</Label>
-                <select
+                <InspectorSelect
                   value={style.fontSize || "sm"}
-                  onChange={(e) =>
-                    patchStyle({ fontSize: e.target.value as DesignStyleConfig["fontSize"] })
+                  onValueChange={(val) =>
+                    patchStyle({ fontSize: val as DesignStyleConfig["fontSize"] })
                   }
-                  className="w-full h-7 rounded-md border bg-background px-2 text-xs"
-                >
-                  <option value="xs">XS</option>
-                  <option value="sm">SM</option>
-                  <option value="base">Base</option>
-                  <option value="lg">LG</option>
-                  <option value="xl">XL</option>
-                  <option value="2xl">2XL</option>
-                  <option value="3xl">3XL</option>
-                </select>
+                  options={[
+                    { value: "xs", label: "XS" },
+                    { value: "sm", label: "SM" },
+                    { value: "base", label: "Base" },
+                    { value: "lg", label: "LG" },
+                    { value: "xl", label: "XL" },
+                    { value: "2xl", label: "2XL" },
+                    { value: "3xl", label: "3XL" },
+                  ]}
+                />
               </div>
               <div className="space-y-1">
                 <Label className="text-[10px] text-muted-foreground">Opacity</Label>
@@ -1154,10 +1205,10 @@ export function StudioRightInspector({
 
                 <div className="space-y-1">
                   <Label className="text-[11px]">Bound State Variable</Label>
-                  <select
-                    value={selectedNode.valueStateName || ""}
-                    onChange={(e) => {
-                      const val = e.target.value;
+                  <InspectorSelect
+                    value={selectedNode.valueStateName || NONE_SELECT_VALUE}
+                    onValueChange={(nextVal) => {
+                      const val = nextVal === NONE_SELECT_VALUE ? "" : nextVal;
                       const matchedObj = allStateObjects.find((s) => s.name === val);
                       onUpdateNode(selectedNode.id, {
                         valueStateName: val || undefined,
@@ -1166,42 +1217,57 @@ export function StudioRightInspector({
                         valueSourceType: matchedObj?.storeName ? "store" : "local",
                       });
                     }}
-                    className="w-full h-8 rounded-md border bg-background px-2 text-xs"
-                  >
-                    <option value="">None</option>
-                    {allStates.map((st) => (
-                      <option key={st.id} value={st.name}>
-                        {st.name} (local)
-                      </option>
-                    ))}
-                    {allStateObjects.map((st) => (
-                      <option key={st.id} value={st.name}>
-                        {st.name} ({st.storeName || "store"})
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="None"
+                    options={[
+                      { value: NONE_SELECT_VALUE, label: "None" },
+                      ...Array.from(
+                        new Map(
+                          [
+                            ...allStates
+                              .filter((st) => st.name.trim() !== "")
+                              .map((st) => [
+                                st.name,
+                                { value: st.name, label: `${st.name} (local)` },
+                              ] as const),
+                            ...allStateObjects
+                              .filter((st) => st.name.trim() !== "")
+                              .map((st) => [
+                                st.name,
+                                {
+                                  value: st.name,
+                                  label: `${st.name} (${st.storeName || "store"})`,
+                                },
+                              ] as const),
+                          ],
+                        ).values(),
+                      ),
+                    ]}
+                  />
                 </div>
 
                 <div className="space-y-1">
                   <Label className="text-[11px]">Trigger Action</Label>
-                  <select
-                    value={selectedNode.actionId || ""}
-                    onChange={(e) => {
-                      const act = allActions.find((a) => a.id === e.target.value);
+                  <InspectorSelect
+                    value={selectedNode.actionId || NONE_SELECT_VALUE}
+                    onValueChange={(nextVal) => {
+                      const nextId = nextVal === NONE_SELECT_VALUE ? "" : nextVal;
+                      const act = allActions.find((a) => a.id === nextId);
                       onUpdateNode(selectedNode.id, {
                         actionId: act?.id,
                         actionName: act?.name,
                       });
                     }}
-                    className="w-full h-8 rounded-md border bg-background px-2 text-xs"
-                  >
-                    <option value="">None</option>
-                    {allActions.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name || a.event}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="None"
+                    options={[
+                      { value: NONE_SELECT_VALUE, label: "None" },
+                      ...allActions
+                        .filter((a) => a.id.trim() !== "")
+                        .map((a) => ({
+                          value: a.id,
+                          label: a.name || a.event,
+                        })),
+                    ]}
+                  />
                 </div>
               </>
             )}
@@ -1209,24 +1275,24 @@ export function StudioRightInspector({
             {/* Conditional Visibility */}
             <div className="space-y-2 pt-2 border-t border-border/50">
               <Label className="text-[11px] font-semibold">Conditional Visibility</Label>
-              <select
+              <InspectorSelect
                 value={vis.mode}
-                onChange={(e) =>
+                onValueChange={(val) =>
                   onUpdateNode(selectedNode.id, {
                     visibilityRule: {
                       ...vis,
-                      mode: e.target.value as VisibilityRule["mode"],
+                      mode: val as VisibilityRule["mode"],
                     },
                   })
                 }
-                className="w-full h-8 rounded-md border bg-background px-2 text-xs"
-              >
-                <option value="always">Always Visible</option>
-                <option value="state_truthy">When State is Truthy</option>
-                <option value="state_falsy">When State is Falsy</option>
-                <option value="equals">When State Equals</option>
-                <option value="expression">Custom Expression</option>
-              </select>
+                options={[
+                  { value: "always", label: "Always Visible" },
+                  { value: "state_truthy", label: "When State is Truthy" },
+                  { value: "state_falsy", label: "When State is Falsy" },
+                  { value: "equals", label: "When State Equals" },
+                  { value: "expression", label: "Custom Expression" },
+                ]}
+              />
 
               {(vis.mode === "state_truthy" ||
                 vis.mode === "state_falsy" ||
@@ -1273,20 +1339,20 @@ export function StudioRightInspector({
             {/* Z-Tier */}
             <div className="space-y-1 pt-2 border-t border-border/50">
               <Label className="text-[11px]">Stack Tier</Label>
-              <select
+              <InspectorSelect
                 value={selectedNode.stackTier || "flow"}
-                onChange={(e) =>
+                onValueChange={(val) =>
                   onUpdateNode(selectedNode.id, {
-                    stackTier: e.target.value as StackTier,
+                    stackTier: val as StackTier,
                   })
                 }
-                className="w-full h-7 rounded-md border bg-background px-2 text-xs"
-              >
-                <option value="flow">Flow (z-0)</option>
-                <option value="elevated">Elevated (z-10)</option>
-                <option value="sticky">Sticky (z-30)</option>
-                <option value="overlay">Overlay (z-50)</option>
-              </select>
+                options={[
+                  { value: "flow", label: "Flow (z-0)" },
+                  { value: "elevated", label: "Elevated (z-10)" },
+                  { value: "sticky", label: "Sticky (z-30)" },
+                  { value: "overlay", label: "Overlay (z-50)" },
+                ]}
+              />
             </div>
           </div>
         )}
@@ -1295,28 +1361,28 @@ export function StudioRightInspector({
           <div className="space-y-3">
             <div className="space-y-1">
               <Label className="text-[11px]">Framer Motion Preset</Label>
-              <select
+              <InspectorSelect
                 value={motion.preset}
-                onChange={(e) =>
+                onValueChange={(val) =>
                   onUpdateNode(selectedNode.id, {
                     motionPreset: {
                       ...motion,
-                      preset: e.target.value as MotionPreset["preset"],
+                      preset: val as MotionPreset["preset"],
                     },
                   })
                 }
-                className="w-full h-8 rounded-md border bg-background px-2 text-xs"
-              >
-                <option value="none">None (Static)</option>
-                <option value="fade">Fade In</option>
-                <option value="slide-up">Slide Up</option>
-                <option value="slide-down">Slide Down</option>
-                <option value="slide-left">Slide Left</option>
-                <option value="slide-right">Slide Right</option>
-                <option value="scale">Scale Pop</option>
-                <option value="hover-lift">Hover Lift</option>
-                <option value="spring">Spring</option>
-              </select>
+                options={[
+                  { value: "none", label: "None (Static)" },
+                  { value: "fade", label: "Fade In" },
+                  { value: "slide-up", label: "Slide Up" },
+                  { value: "slide-down", label: "Slide Down" },
+                  { value: "slide-left", label: "Slide Left" },
+                  { value: "slide-right", label: "Slide Right" },
+                  { value: "scale", label: "Scale Pop" },
+                  { value: "hover-lift", label: "Hover Lift" },
+                  { value: "spring", label: "Spring" },
+                ]}
+              />
             </div>
 
             {motion.preset !== "none" && (

@@ -17,6 +17,13 @@ import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select";
+import {
   ChevronRight,
   Columns3,
   Eye,
@@ -80,6 +87,8 @@ export interface StudioDesignStageProps {
   onOpenOverlay: (nodeId: string) => void;
   onCloseOverlay: () => void;
 }
+
+const CHILDREN_SLOT_NONE_VALUE = "__children_slot__";
 
 const BREAKPOINT_WIDTH_PX: Record<StudioBreakpoint, number> = {
   desktop: 1280,
@@ -440,19 +449,30 @@ export function StudioDesignStage({
           {childPagesForLayout.length > 0 && (
             <div className="flex items-center gap-1">
               <Eye className="w-3 h-3 text-indigo-400" />
-              <select
-                value={previewChildPageId}
-                onChange={(e) => setPreviewChildPageId(e.target.value)}
-                className="h-6 rounded border bg-background px-1.5 text-[10px] max-w-[140px]"
-                title="Preview a child page inside this layout's {children} slot"
+              <Select
+                value={previewChildPageId || CHILDREN_SLOT_NONE_VALUE}
+                onValueChange={(val) =>
+                  setPreviewChildPageId(val === CHILDREN_SLOT_NONE_VALUE ? "" : val)
+                }
               >
-                <option value="">{"{children}"} slot</option>
-                {childPagesForLayout.map((cp) => (
-                  <option key={cp.id} value={cp.id}>
-                    {String(cp.data?.label || cp.id)}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  size="sm"
+                  className="max-w-[140px] bg-background px-1.5 text-[10px]"
+                  title="Preview a child page inside this layout's {children} slot"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={CHILDREN_SLOT_NONE_VALUE} className="text-xs">
+                    {"{children}"} slot
+                  </SelectItem>
+                  {childPagesForLayout.map((cp) => (
+                    <SelectItem key={cp.id} value={cp.id} className="text-xs">
+                      {String(cp.data?.label || cp.id)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           )}
 

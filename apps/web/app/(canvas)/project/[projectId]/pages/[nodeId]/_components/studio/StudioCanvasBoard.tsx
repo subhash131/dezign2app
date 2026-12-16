@@ -43,6 +43,13 @@ import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select";
+import {
   LayoutTemplate,
   Lock,
   PanelLeft,
@@ -1152,25 +1159,29 @@ export function StudioCanvasBoard({
                         key={el.id}
                         className="flex items-center gap-2 p-2 rounded border bg-muted/20"
                       >
-                        <select
+                        <Select
                           value={el.elementType}
-                          onChange={(e) => {
+                          onValueChange={(value) => {
                             const updated = (overlayBinding.elements || []).map((item) =>
                               item.id === el.id
-                                ? { ...item, elementType: e.target.value }
+                                ? { ...item, elementType: value }
                                 : item,
                             );
                             onUpdateBinding(overlaySection.id, overlayBinding.id, {
                               elements: updated,
                             });
                           }}
-                          className="h-7 rounded border bg-background px-1.5 text-xs"
                         >
-                          <option value="input">Input</option>
-                          <option value="button">Button</option>
-                          <option value="text">Text</option>
-                          <option value="switch">Switch</option>
-                        </select>
+                          <SelectTrigger className="bg-background px-2 text-xs min-w-[84px]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="input">Input</SelectItem>
+                            <SelectItem value="button">Button</SelectItem>
+                            <SelectItem value="text">Text</SelectItem>
+                            <SelectItem value="switch">Switch</SelectItem>
+                          </SelectContent>
+                        </Select>
                         <Input
                           value={el.label || el.name}
                           onChange={(e) => {
