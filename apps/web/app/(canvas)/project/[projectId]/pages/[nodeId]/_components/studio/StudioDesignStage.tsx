@@ -434,7 +434,7 @@ export function StudioDesignStage({
                 </div>
                 <div
                   className={cn(
-                    "rounded-xl border border-white/10 shadow-2xl overflow-hidden flex flex-col min-h-[680px]",
+                    "rounded-xl border border-white/10 shadow-2xl overflow-visible flex flex-col min-h-[680px]",
                     darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
                   )}
                   style={{ width: `${BREAKPOINT_WIDTH_PX[bp]}px` }}
@@ -464,7 +464,7 @@ export function StudioDesignStage({
             </div>
             <div
               className={cn(
-                "w-full rounded-xl border border-white/10 shadow-2xl overflow-hidden flex flex-col min-h-[680px] relative",
+                "w-full rounded-xl border border-white/10 shadow-2xl overflow-visible flex flex-col min-h-[680px] relative",
                 darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
               )}
             >
@@ -476,7 +476,7 @@ export function StudioDesignStage({
         {/* Overlay Sub-Artboard Modal */}
         {overlayNode && (
           <div
-            className="absolute inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-6"
+            className="absolute inset-0 z-[10050] bg-black/60 backdrop-blur-xs flex items-center justify-center p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-full max-w-lg rounded-xl border border-border bg-background text-foreground shadow-2xl overflow-hidden flex flex-col">

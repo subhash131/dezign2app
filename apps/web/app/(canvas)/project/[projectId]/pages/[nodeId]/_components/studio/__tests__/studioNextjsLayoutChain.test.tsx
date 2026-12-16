@@ -128,4 +128,64 @@ describe("Next.js App Router segment chain & StudioDesignStage", () => {
     fireEvent.click(screen.getByRole("button", { name: "(private)/layout.tsx" }));
     expect(onSelectTargetNode).toHaveBeenCalledWith("layout-private");
   });
+
+  it("renders selected page element and {children} slot at a higher z-index than ancestor layout sticky chrome", () => {
+    const layoutWithStickyTopbar = buildDefaultPageStudioRoot("StickyLayout", true);
+    const stickyTopbar = buildDefaultStudioNode({
+      id: "sticky-tb",
+      name: "Topbar",
+      componentType: "topbar",
+    });
+    const stickyLayoutNode: BackendNode = {
+      id: "layout-sticky",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a2",
+      data: {
+        label: "layout",
+        isLayout: true,
+        zoneId: "zone-private",
+        studioSchemaVersion: 2,
+        studioRoot: insertStudioNode(
+          layoutWithStickyTopbar,
+          layoutWithStickyTopbar.id,
+          stickyTopbar,
+          0,
+        ),
+      },
+    };
+    const nodes = [webAppNode, rootLayout, stickyLayoutNode, adminPage];
+    const chain = resolveNextjsSegmentChain(adminPage, webAppNode, nodes, allEdges);
+
+    const { container } = render(
+      <StudioDesignStage
+        activeTargetNode={adminPage}
+        segmentChain={chain}
+        studioRoot={adminPage.data!.studioRoot!}
+        childPagesForLayout={[]}
+        selectedNodeId="admin-title"
+        activeOverlayNodeId={null}
+        viewport="desktop"
+        darkPreview={false}
+        motionReplayKey={0}
+        customComponents={[]}
+        onSelectTargetNode={vi.fn()}
+        onSelectNode={vi.fn()}
+        onUpdateNode={vi.fn()}
+        onInsertIntoFrame={vi.fn()}
+        onMoveNode={vi.fn()}
+        onOpenOverlay={vi.fn()}
+        onCloseOverlay={vi.fn()}
+      />,
+    );
+
+    const topbarEl = container.querySelector('[data-brick-id="sticky-tb"]') as HTMLElement;
+    const slotEl = container.querySelector('[data-studio-node-type="children-slot"]') as HTMLElement;
+    const selectedEl = container.querySelector('[data-brick-id="admin-title"]') as HTMLElement;
+
+    expect(Number(topbarEl.style.zIndex || 0)).toBe(30);
+    expect(Number(slotEl.style.zIndex || 0)).toBeGreaterThan(Number(topbarEl.style.zIndex || 0));
+    expect(Number(selectedEl.style.zIndex || 0)).toBeGreaterThanOrEqual(9999);
+    expect(slotEl.className).not.toContain("opacity-90");
+  });
 });

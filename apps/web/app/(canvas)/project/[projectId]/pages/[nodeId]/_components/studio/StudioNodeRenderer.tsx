@@ -11,6 +11,7 @@ import {
   StudioComponentNode,
   StudioFrameDisplay,
   StudioNode,
+  isDescendantOf,
   resolveNodeEffectiveLayout,
   resolveStackTierZIndex,
 } from "@workspace/canvas";
@@ -170,6 +171,12 @@ function buildBoxReactStyle(
   return s;
 }
 
+function containsChildrenSlot(n: StudioNode): boolean {
+  if (n.nodeType === "children-slot") return true;
+  if (n.nodeType !== "frame") return false;
+  return n.children.some(containsChildrenSlot);
+}
+
 export function StudioNodeRenderer({
   node,
   viewport,
@@ -206,6 +213,11 @@ export function StudioNodeRenderer({
   }
 
   const isSelected = !readOnly && !devicePreview && selectedNodeId === node.id;
+  const containsSelectedDescendant =
+    !readOnly &&
+    !devicePreview &&
+    !isSelected &&
+    Boolean(selectedNodeId && isDescendantOf(node, selectedNodeId));
   const isParentOfSelected =
     !readOnly &&
     !devicePreview &&
@@ -258,10 +270,22 @@ export function StudioNodeRenderer({
     }
   }
 
+  const hostsActiveChildrenSlot =
+    readOnly && Boolean(renderChildrenSlot) && containsChildrenSlot(node);
+
   const combinedStyle: React.CSSProperties = {
     ...tokenStyle,
     ...boxStyle,
     ...frameStyle,
+    ...(isSelected
+      ? { zIndex: 9999 }
+      : hostsActiveChildrenSlot ||
+          (containsSelectedDescendant &&
+            (boxStyle.zIndex !== undefined ||
+              boxStyle.position === "sticky" ||
+              boxStyle.position === "fixed"))
+        ? { zIndex: 9998 }
+        : {}),
     ...(liveResizeBox?.width !== undefined ? { width: `${liveResizeBox.width}px`, flex: "none" } : {}),
     ...(liveResizeBox?.height !== undefined ? { height: `${liveResizeBox.height}px`, flex: "none" } : {}),
   };
@@ -633,17 +657,24 @@ export function StudioNodeRenderer({
       style={combinedStyle}
       className={cn(
         "group relative transition-shadow",
-        readOnly && "opacity-90",
+        readOnly && node.nodeType === "component" && "opacity-90",
         isDropInside && "ring-2 ring-emerald-500/80 bg-emerald-500/5",
-        isSelected && "ring-[1.5px] ring-violet-500",
         isParentOfSelected && !isSelected && "outline outline-1 outline-dashed outline-violet-400/60",
         isHovered && "ring-1 ring-violet-400/60",
         !isRoot && !readOnly && !devicePreview && !node.locked && "cursor-pointer",
       )}
     >
-      {/* Framer-style Selection Pill */}
+      {/* Highest-z-index purple selection outline */}
       {isSelected && (
-        <div className="absolute -top-5 left-0 z-50 flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-600 text-white text-[9px] font-mono shadow-sm pointer-events-none whitespace-nowrap">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-[inherit] ring-2 ring-violet-500 z-[9999]"
+        />
+      )}
+
+      {/* Selection Pill */}
+      {isSelected && (
+        <div className="absolute -top-5 left-0 z-[10000] flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-600 text-white text-[9px] font-mono shadow-sm pointer-events-none whitespace-nowrap">
           <span>
             {node.label || node.name} · {sizePill} ({effective.box.widthMode === "hug" ? "Fit" : effective.box.widthMode}×{effective.box.heightMode === "hug" ? "Fit" : effective.box.heightMode})
           </span>
@@ -651,7 +682,7 @@ export function StudioNodeRenderer({
         </div>
       )}
 
-      {/* Framer-style Interaction Lightning Pill */}
+      {/* Interaction Lightning Pill */}
       {isSelected &&
         !isRoot &&
         (node.nodeType === "component" || Boolean(node.linkTo)) && (
@@ -664,7 +695,7 @@ export function StudioNodeRenderer({
               }
             }}
             title="Interaction / Link / Motion"
-            className="absolute top-1/2 -right-3 -translate-y-1/2 z-50 w-5 h-5 rounded-full bg-background border border-violet-500 text-violet-400 shadow flex items-center justify-center hover:bg-violet-600 hover:text-white transition-colors cursor-pointer"
+            className="absolute top-1/2 -right-3 -translate-y-1/2 z-[10000] w-5 h-5 rounded-full bg-background border border-violet-500 text-violet-400 shadow flex items-center justify-center hover:bg-violet-600 hover:text-white transition-colors cursor-pointer"
           >
             <Zap className="w-2.5 h-2.5" />
           </button>
@@ -711,7 +742,7 @@ export function StudioNodeRenderer({
               });
             }}
             title="Drag to resize width · Double-click to Fill"
-            className="absolute top-1/2 -left-1 -translate-y-1/2 w-1 h-4 rounded-full bg-violet-500 shadow cursor-ew-resize z-50"
+            className="absolute top-1/2 -left-1 -translate-y-1/2 w-1 h-4 rounded-full bg-violet-500 shadow cursor-ew-resize z-[10000]"
           />
           <div
             data-resize-handle="s"
@@ -723,13 +754,13 @@ export function StudioNodeRenderer({
               });
             }}
             title="Drag to resize height · Double-click to Fit"
-            className="absolute -bottom-1 left-1/2 -translate-x-1/2 h-1 w-4 rounded-full bg-violet-500 shadow cursor-ns-resize z-50"
+            className="absolute -bottom-1 left-1/2 -translate-x-1/2 h-1 w-4 rounded-full bg-violet-500 shadow cursor-ns-resize z-[10000]"
           />
           <div
             data-resize-handle="se"
             onMouseDown={(e) => handleStartDirectResize(e, "xy")}
             title="Drag corner to set Fixed W×H"
-            className="absolute -bottom-1.5 -right-1.5 w-2.5 h-2.5 rounded-full bg-white border-2 border-violet-500 shadow cursor-nwse-resize z-50"
+            className="absolute -bottom-1.5 -right-1.5 w-2.5 h-2.5 rounded-full bg-white border-2 border-violet-500 shadow cursor-nwse-resize z-[10000]"
           />
         </>
       )}
