@@ -475,29 +475,29 @@ export function StudioRightInspector({
               {(effective.box.position === "absolute" ||
                 effective.box.position === "sticky" ||
                 effective.box.position === "fixed") && (
-                <div className="grid grid-cols-4 gap-1">
-                  {(["top", "right", "bottom", "left"] as const).map((pinKey) => (
-                    <div key={pinKey} className="space-y-0.5">
-                      <Label className="text-[9px] text-muted-foreground uppercase">
-                        {pinKey[0]}
-                      </Label>
-                      <Input
-                        value={effective.box.pins?.[pinKey] || ""}
-                        onChange={(e) =>
-                          patchLayoutForViewport({
-                            pins: {
-                              ...(effective.box.pins || {}),
-                              [pinKey]: e.target.value || undefined,
-                            },
-                          })
-                        }
-                        placeholder="0px"
-                        className="h-6 text-[10px] font-mono px-1.5"
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
+                  <div className="grid grid-cols-4 gap-1">
+                    {(["top", "right", "bottom", "left"] as const).map((pinKey) => (
+                      <div key={pinKey} className="space-y-0.5">
+                        <Label className="text-[9px] text-muted-foreground uppercase">
+                          {pinKey[0]}
+                        </Label>
+                        <Input
+                          value={effective.box.pins?.[pinKey] || ""}
+                          onChange={(e) =>
+                            patchLayoutForViewport({
+                              pins: {
+                                ...(effective.box.pins || {}),
+                                [pinKey]: e.target.value || undefined,
+                              },
+                            })
+                          }
+                          placeholder="0px"
+                          className="h-6 text-[10px] font-mono px-1.5"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
             </div>
 
             {/* Size (Width / Height Modes: Fill / Fit / Fixed / Relative) */}
@@ -513,7 +513,7 @@ export function StudioRightInspector({
                     }
                     value={
                       effective.box.widthMode === "fixed" ||
-                      effective.box.widthMode === "relative"
+                        effective.box.widthMode === "relative"
                         ? effective.box.widthValue || ""
                         : effective.box.widthMode === "fill"
                           ? "1fr"
@@ -557,7 +557,7 @@ export function StudioRightInspector({
                     }
                     value={
                       effective.box.heightMode === "fixed" ||
-                      effective.box.heightMode === "relative"
+                        effective.box.heightMode === "relative"
                         ? effective.box.heightValue || ""
                         : effective.box.heightMode === "fill"
                           ? "1fr"
@@ -734,38 +734,38 @@ export function StudioRightInspector({
                 {/* Framer Direction: ↔ | ↕ */}
                 {(effective.frameLayout.display === "stack-h" ||
                   effective.frameLayout.display === "stack-v") && (
-                  <div className="grid grid-cols-[54px_1fr] items-center gap-1.5">
-                    <span className="text-[11px] text-muted-foreground">Direction</span>
-                    <div className="grid grid-cols-2 bg-background/70 border border-border rounded-md p-0.5 gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => patchLayoutForViewport({ display: "stack-h" })}
-                        title="Horizontal Row"
-                        className={cn(
-                          "py-1 rounded flex items-center justify-center cursor-pointer transition-colors",
-                          effective.frameLayout.display === "stack-h"
-                            ? "bg-muted text-foreground shadow-xs"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        <ArrowLeftRight className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => patchLayoutForViewport({ display: "stack-v" })}
-                        title="Vertical Column"
-                        className={cn(
-                          "py-1 rounded flex items-center justify-center cursor-pointer transition-colors",
-                          effective.frameLayout.display === "stack-v"
-                            ? "bg-muted text-foreground shadow-xs"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        <ArrowUpDown className="w-3.5 h-3.5" />
-                      </button>
+                    <div className="grid grid-cols-[54px_1fr] items-center gap-1.5">
+                      <span className="text-[11px] text-muted-foreground">Direction</span>
+                      <div className="grid grid-cols-2 bg-background/70 border border-border rounded-md p-0.5 gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => patchLayoutForViewport({ display: "stack-h" })}
+                          title="Horizontal Row"
+                          className={cn(
+                            "py-1 rounded flex items-center justify-center cursor-pointer transition-colors",
+                            effective.frameLayout.display === "stack-h"
+                              ? "bg-muted text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          <ArrowLeftRight className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => patchLayoutForViewport({ display: "stack-v" })}
+                          title="Vertical Column"
+                          className={cn(
+                            "py-1 rounded flex items-center justify-center cursor-pointer transition-colors",
+                            effective.frameLayout.display === "stack-v"
+                              ? "bg-muted text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          <ArrowUpDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
                 {effective.frameLayout.display !== "free" && (
                   <>
@@ -1264,7 +1264,7 @@ export function StudioRightInspector({
                         .filter((a) => a.id.trim() !== "")
                         .map((a) => ({
                           value: a.id,
-                          label: a.name || a.event,
+                          label: a.name || a.event || a.id,
                         })),
                     ]}
                   />
@@ -1297,17 +1297,17 @@ export function StudioRightInspector({
               {(vis.mode === "state_truthy" ||
                 vis.mode === "state_falsy" ||
                 vis.mode === "equals") && (
-                <Input
-                  value={vis.stateName || ""}
-                  onChange={(e) =>
-                    onUpdateNode(selectedNode.id, {
-                      visibilityRule: { ...vis, stateName: e.target.value },
-                    })
-                  }
-                  placeholder="State variable name"
-                  className="h-7 text-xs font-mono"
-                />
-              )}
+                  <Input
+                    value={vis.stateName || ""}
+                    onChange={(e) =>
+                      onUpdateNode(selectedNode.id, {
+                        visibilityRule: { ...vis, stateName: e.target.value },
+                      })
+                    }
+                    placeholder="State variable name"
+                    className="h-7 text-xs font-mono"
+                  />
+                )}
 
               {vis.mode === "equals" && (
                 <Input

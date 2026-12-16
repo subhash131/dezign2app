@@ -3,7 +3,6 @@
 import React, { useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
-  ComponentBindingType,
   CustomStudioComponent,
   SectionComponentBinding,
   StudioBoxLayout,
@@ -17,7 +16,15 @@ import {
 } from "@workspace/canvas";
 import { LayoutTemplate, Lock, Plus, Zap } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
-import { StudioBrickRenderer, resolveMotionAnimation, styleConfigToReactStyle } from "./StudioBrickRenderer";
+import {
+  StudioBrickRenderer,
+  resolveMotionAnimation,
+  styleConfigToReactStyle,
+} from "./StudioBrickRenderer";
+import type {
+  ActiveLiveBoxOverride,
+  StudioDropTarget,
+} from "./studioInteractions";
 
 export interface StudioNodeRendererProps {
   node: StudioNode;
@@ -32,19 +39,34 @@ export interface StudioNodeRendererProps {
   hoveredNodeId: string | null;
   customComponents: CustomStudioComponent[];
   motionReplayKey: number;
+  activeLiveBox?: ActiveLiveBoxOverride | null;
+  dropTarget?: StudioDropTarget | null;
   renderChildrenSlot?: (slotNode: StudioNode) => React.ReactNode;
   onSelectNode: (nodeId: string) => void;
   onHoverNode: (nodeId: string | null, artboardId?: string) => void;
   onDoubleClickReadOnlyNode?: () => void;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
-  onInsertIntoFrame: (
-    frameId: string,
-    componentType: ComponentBindingType,
-    index?: number,
-    customComponentId?: string,
-  ) => void;
-  onMoveNode: (nodeId: string, targetFrameId: string, targetIndex?: number) => void;
   onOpenOverlay?: (nodeId: string) => void;
+  onDragStartNode?: (nodeId: string) => void;
+  onDragEndAny?: () => void;
+  onDragOverNode?: (
+    e: React.DragEvent,
+    targetNode: StudioNode,
+    artboardId: string,
+    nodeEl: HTMLElement | null,
+  ) => void;
+  onDropNode?: (
+    e: React.DragEvent,
+    targetNode: StudioNode,
+    artboardId: string,
+    nodeEl: HTMLElement | null,
+  ) => void;
+  onStartFreeDrag?: (
+    e: React.MouseEvent,
+    node: StudioNode,
+    artboardId: string,
+    nodeEl: HTMLElement,
+  ) => void;
 }
 
 function mapJustifyCss(j?: string): React.CSSProperties["justifyContent"] {
@@ -192,23 +214,22 @@ export function StudioNodeRenderer({
   hoveredNodeId,
   customComponents,
   motionReplayKey,
+  activeLiveBox = null,
+  dropTarget = null,
   renderChildrenSlot,
   onSelectNode,
   onHoverNode,
   onDoubleClickReadOnlyNode,
   onUpdateNode,
-  onInsertIntoFrame,
-  onMoveNode,
   onOpenOverlay,
+  onDragStartNode,
+  onDragEndAny,
+  onDragOverNode,
+  onDropNode,
+  onStartFreeDrag,
 }: StudioNodeRendererProps) {
-  const [dropBeforeIndex, setDropBeforeIndex] = useState<number | null>(null);
-  const [isDropInside, setIsDropInside] = useState(false);
   const [editingText, setEditingText] = useState(false);
   const [draftText, setDraftText] = useState(node.label || node.name || "");
-  const [liveResizeBox, setLiveResizeBox] = useState<{
-    width?: number;
-    height?: number;
-  } | null>(null);
   const elRef = useRef<HTMLDivElement | null>(null);
 
   const effective = resolveNodeEffectiveLayout(node, viewport);
@@ -228,6 +249,14 @@ export function StudioNodeRenderer({
     node.nodeType === "frame" &&
     Boolean(selectedNodeId && node.children.some((c) => c.id === selectedNodeId));
   const isHovered = !readOnly && !devicePreview && hoveredNodeId === node.id && !isSelected;
+  const isDropHighlightFrame =
+    !readOnly &&
+    !devicePreview &&
+    node.nodeType === "frame" &&
+    dropTarget?.frameId === node.id &&
+    dropTarget?.artboardId === artboardId &&
+    dropTarget?.highlightFrame;
+
   const stackZ = resolveStackTierZIndex(node.stackTier, node.zOrder);
   const boxStyle = buildBoxReactStyle(effective.box, parentDisplay, stackZ);
   const tokenStyle = styleConfigToReactStyle(node.style);
@@ -277,6 +306,42 @@ export function StudioNodeRenderer({
   const hostsActiveChildrenSlot =
     readOnly && Boolean(renderChildrenSlot) && containsChildrenSlot(node);
 
+  const isLiveTarget =
+    !readOnly &&
+    !devicePreview &&
+    activeLiveBox?.nodeId === node.id &&
+    activeLiveBox?.artboardId === artboardId;
+
+  const liveOverrideStyle: React.CSSProperties = {};
+  if (isLiveTarget && activeLiveBox) {
+    if (activeLiveBox.width !== undefined) {
+      liveOverrideStyle.width = `${activeLiveBox.width}px`;
+      liveOverrideStyle.minWidth = 0;
+      liveOverrideStyle.maxWidth = "none";
+      if (parentDisplay === "stack-h") {
+        liveOverrideStyle.flex = "0 0 auto";
+      }
+    }
+    if (activeLiveBox.height !== undefined) {
+      liveOverrideStyle.height = `${activeLiveBox.height}px`;
+      liveOverrideStyle.minHeight = 0;
+      liveOverrideStyle.maxHeight = "none";
+      if (parentDisplay === "stack-v") {
+        liveOverrideStyle.flex = "0 0 auto";
+      }
+    }
+    if (activeLiveBox.left !== undefined) {
+      liveOverrideStyle.position = "absolute";
+      liveOverrideStyle.left = `${activeLiveBox.left}px`;
+      liveOverrideStyle.right = "auto";
+    }
+    if (activeLiveBox.top !== undefined) {
+      liveOverrideStyle.position = "absolute";
+      liveOverrideStyle.top = `${activeLiveBox.top}px`;
+      liveOverrideStyle.bottom = "auto";
+    }
+  }
+
   const combinedStyle: React.CSSProperties = {
     ...tokenStyle,
     ...boxStyle,
@@ -290,126 +355,28 @@ export function StudioNodeRenderer({
               boxStyle.position === "fixed"))
         ? { zIndex: 9998 }
         : {}),
-    ...(liveResizeBox?.width !== undefined ? { width: `${liveResizeBox.width}px`, flex: "none" } : {}),
-    ...(liveResizeBox?.height !== undefined ? { height: `${liveResizeBox.height}px`, flex: "none" } : {}),
+    ...liveOverrideStyle,
   };
 
-  const handleStartDirectResize = (
-    e: React.MouseEvent,
-    axis: "x" | "y" | "xy",
-  ) => {
-    if (readOnly || devicePreview || node.locked || !elRef.current) return;
-    e.stopPropagation();
-    e.preventDefault();
-    const rect = elRef.current.getBoundingClientRect();
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const startW = rect.width;
-    const startH = rect.height;
-    let nextW: number | undefined;
-    let nextH: number | undefined;
+  const isFreeformPositioned =
+    !readOnly &&
+    !devicePreview &&
+    !isRoot &&
+    !node.locked &&
+    !editingText &&
+    (effective.box.position === "absolute" || parentDisplay === "free");
 
-    const prevCursor = document.body.style.cursor;
-    document.body.style.cursor =
-      axis === "x" ? "ew-resize" : axis === "y" ? "ns-resize" : "nwse-resize";
-
-    const onMove = (mv: MouseEvent) => {
-      if (axis === "x" || axis === "xy") {
-        nextW = Math.max(32, Math.round(startW + (mv.clientX - startX)));
-      }
-      if (axis === "y" || axis === "xy") {
-        nextH = Math.max(24, Math.round(startH + (mv.clientY - startY)));
-      }
-      setLiveResizeBox({ width: nextW, height: nextH });
-    };
-
-    const cleanup = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      window.removeEventListener("keydown", onKey, true);
-      document.body.style.cursor = prevCursor;
-      setLiveResizeBox(null);
-    };
-
-    const onUp = () => {
-      const committedW = nextW;
-      const committedH = nextH;
-      cleanup();
-      const layoutPatch: Partial<StudioBoxLayout> = {};
-      if (committedW !== undefined) {
-        layoutPatch.widthMode = "fixed";
-        layoutPatch.widthValue = `${committedW}px`;
-      }
-      if (committedH !== undefined) {
-        layoutPatch.heightMode = "fixed";
-        layoutPatch.heightValue = `${committedH}px`;
-      }
-      if (Object.keys(layoutPatch).length > 0) {
-        if (viewport === "desktop") {
-          onUpdateNode(node.id, {
-            layout: { ...node.layout, ...layoutPatch },
-          });
-        } else {
-          onUpdateNode(node.id, {
-            responsive: {
-              ...node.responsive,
-              [viewport]: {
-                ...(node.responsive?.[viewport] || {}),
-                ...layoutPatch,
-              },
-            },
-          });
-        }
-      }
-    };
-
-    const onKey = (ke: KeyboardEvent) => {
-      if (ke.key === "Escape") {
-        ke.preventDefault();
-        cleanup();
-      }
-    };
-
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    window.addEventListener("keydown", onKey, true);
-  };
-
-  const handleFrameDrop = (e: React.DragEvent, explicitIdx?: number) => {
-    if (readOnly || devicePreview || node.nodeType !== "frame") return;
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDropInside(false);
-    setDropBeforeIndex(null);
-
-    const insertStr = e.dataTransfer.getData("application/x-lego-brick");
-    if (insertStr) {
-      try {
-        const parsed = JSON.parse(insertStr) as {
-          componentType: ComponentBindingType;
-          customComponentId?: string;
-        };
-        onInsertIntoFrame(
-          node.id,
-          parsed.componentType,
-          explicitIdx,
-          parsed.customComponentId,
-        );
-        return;
-      } catch {
-        // ignore invalid payload
-      }
-    }
-
-    const moveNodeId = e.dataTransfer.getData("application/x-studio-node");
-    if (moveNodeId && moveNodeId !== node.id) {
-      onMoveNode(moveNodeId, node.id, explicitIdx);
-    }
-  };
+  const isHtml5Draggable =
+    !readOnly &&
+    !devicePreview &&
+    !isRoot &&
+    !node.locked &&
+    !editingText &&
+    !isFreeformPositioned;
 
   const sizePill =
     node.nodeType === "frame"
-      ? `${effective.frameLayout?.display === "stack-h" ? "Stack H" : effective.frameLayout?.display === "grid" ? "Grid" : "Stack V"}`
+      ? `${effective.frameLayout?.display === "stack-h" ? "Stack H" : effective.frameLayout?.display === "grid" ? "Grid" : effective.frameLayout?.display === "free" ? "Free" : "Stack V"}`
       : node.nodeType === "children-slot"
         ? "{children}"
         : node.componentType;
@@ -450,14 +417,13 @@ export function StudioNodeRenderer({
     }
 
     if (node.nodeType === "frame") {
-      const isHorizontal = effective.frameLayout?.display === "stack-h";
       if (node.children.length === 0) {
         return (
           <div
             className={cn(
-              "w-full min-h-[72px] rounded-lg border border-dashed flex items-center justify-center text-[11px] text-muted-foreground gap-1.5 transition-colors",
-              isDropInside
-                ? "border-primary bg-primary/10 text-primary"
+              "w-full min-h-[72px] rounded-lg border border-dashed flex items-center justify-center text-[11px] text-muted-foreground gap-1.5 transition-colors pointer-events-none",
+              isDropHighlightFrame
+                ? "border-emerald-500 bg-emerald-500/10 text-emerald-400"
                 : "border-border/50 bg-muted/10",
             )}
           >
@@ -467,63 +433,34 @@ export function StudioNodeRenderer({
         );
       }
 
-      return node.children.map((child, idx) => (
-        <React.Fragment key={child.id}>
-          {!readOnly && !devicePreview && dropBeforeIndex === idx && (
-            <div
-              className={cn(
-                "bg-primary rounded-full shrink-0 pointer-events-none",
-                isHorizontal ? "w-0.5 self-stretch min-h-[24px]" : "h-0.5 w-full",
-              )}
-            />
-          )}
-          <div
-            className="contents"
-            onDragOver={(e) => {
-              if (readOnly || devicePreview) return;
-              if (
-                !e.dataTransfer.types.includes("application/x-lego-brick") &&
-                !e.dataTransfer.types.includes("application/x-studio-node")
-              ) {
-                return;
-              }
-              e.preventDefault();
-              e.stopPropagation();
-              const rect = e.currentTarget.firstElementChild?.getBoundingClientRect();
-              if (rect) {
-                const after = isHorizontal
-                  ? e.clientX > rect.left + rect.width / 2
-                  : e.clientY > rect.top + rect.height / 2;
-                setDropBeforeIndex(after ? idx + 1 : idx);
-              } else {
-                setDropBeforeIndex(idx);
-              }
-            }}
-            onDrop={(e) => handleFrameDrop(e, dropBeforeIndex ?? idx)}
-          >
-            <StudioNodeRenderer
-              node={child}
-              viewport={viewport}
-              artboardId={artboardId}
-              parentDisplay={effective.frameLayout?.display}
-              readOnly={readOnly}
-              devicePreview={devicePreview}
-              showInlineSelection={showInlineSelection}
-              selectedNodeId={selectedNodeId}
-              hoveredNodeId={hoveredNodeId}
-              customComponents={customComponents}
-              motionReplayKey={motionReplayKey}
-              renderChildrenSlot={renderChildrenSlot}
-              onSelectNode={onSelectNode}
-              onHoverNode={onHoverNode}
-              onDoubleClickReadOnlyNode={onDoubleClickReadOnlyNode}
-              onUpdateNode={onUpdateNode}
-              onInsertIntoFrame={onInsertIntoFrame}
-              onMoveNode={onMoveNode}
-              onOpenOverlay={onOpenOverlay}
-            />
-          </div>
-        </React.Fragment>
+      return node.children.map((child) => (
+        <StudioNodeRenderer
+          key={child.id}
+          node={child}
+          viewport={viewport}
+          artboardId={artboardId}
+          parentDisplay={effective.frameLayout?.display}
+          readOnly={readOnly}
+          devicePreview={devicePreview}
+          showInlineSelection={showInlineSelection}
+          selectedNodeId={selectedNodeId}
+          hoveredNodeId={hoveredNodeId}
+          customComponents={customComponents}
+          motionReplayKey={motionReplayKey}
+          activeLiveBox={activeLiveBox}
+          dropTarget={dropTarget}
+          renderChildrenSlot={renderChildrenSlot}
+          onSelectNode={onSelectNode}
+          onHoverNode={onHoverNode}
+          onDoubleClickReadOnlyNode={onDoubleClickReadOnlyNode}
+          onUpdateNode={onUpdateNode}
+          onOpenOverlay={onOpenOverlay}
+          onDragStartNode={onDragStartNode}
+          onDragEndAny={onDragEndAny}
+          onDragOverNode={onDragOverNode}
+          onDropNode={onDropNode}
+          onStartFreeDrag={onStartFreeDrag}
+        />
       ));
     }
 
@@ -566,7 +503,8 @@ export function StudioNodeRenderer({
         <img
           src={node.src}
           alt={node.alt || node.label || "Image"}
-          className="w-full h-full object-cover rounded-md"
+          draggable={false}
+          className="w-full h-full object-cover rounded-md pointer-events-none select-none"
         />
       ) : (
         <div className="w-full h-full min-h-[120px] rounded-md border border-dashed border-border bg-muted/30 flex items-center justify-center text-xs text-muted-foreground">
@@ -599,34 +537,33 @@ export function StudioNodeRenderer({
       data-node-id={node.id}
       data-brick-id={node.id}
       data-studio-node-type={node.nodeType}
-      draggable={!readOnly && !devicePreview && !isRoot && !node.locked && !editingText}
+      data-drop-target={isDropHighlightFrame ? "true" : undefined}
+      draggable={isHtml5Draggable}
       onDragStart={(e) => {
-        if (readOnly || devicePreview || isRoot || node.locked) {
+        if (!isHtml5Draggable) {
           e.preventDefault();
           return;
         }
         e.stopPropagation();
+        e.dataTransfer.effectAllowed = "move";
         e.dataTransfer.setData("application/x-studio-node", node.id);
+        onDragStartNode?.(node.id);
+      }}
+      onDragEnd={() => {
+        onDragEndAny?.();
       }}
       onDragOver={(e) => {
-        if (readOnly || devicePreview || node.nodeType !== "frame") return;
-        if (
-          !e.dataTransfer.types.includes("application/x-lego-brick") &&
-          !e.dataTransfer.types.includes("application/x-studio-node")
-        ) {
-          return;
-        }
-        e.preventDefault();
-        e.stopPropagation();
-        setIsDropInside(true);
+        if (readOnly || devicePreview) return;
+        onDragOverNode?.(e, node, artboardId, elRef.current);
       }}
-      onDragLeave={(e) => {
-        if (node.nodeType === "frame" && !e.currentTarget.contains(e.relatedTarget as Node)) {
-          setIsDropInside(false);
-          setDropBeforeIndex(null);
-        }
+      onDrop={(e) => {
+        if (readOnly || devicePreview) return;
+        onDropNode?.(e, node, artboardId, elRef.current);
       }}
-      onDrop={(e) => handleFrameDrop(e)}
+      onMouseDown={(e) => {
+        if (!isFreeformPositioned || e.button !== 0 || !elRef.current) return;
+        onStartFreeDrag?.(e, node, artboardId, elRef.current);
+      }}
       onMouseOver={(e) => {
         if (readOnly) return;
         e.stopPropagation();
@@ -664,13 +601,17 @@ export function StudioNodeRenderer({
       className={cn(
         "group relative transition-shadow",
         readOnly && node.nodeType === "component" && "opacity-90",
-        isDropInside && "ring-2 ring-emerald-500/80 bg-emerald-500/5",
+        isDropHighlightFrame && "ring-2 ring-emerald-500/80 bg-emerald-500/5",
         showInlineSelection &&
           isParentOfSelected &&
           !isSelected &&
           "outline outline-1 outline-dashed outline-violet-400/60",
         showInlineSelection && isHovered && "ring-1 ring-violet-400/60",
-        !isRoot && !readOnly && !devicePreview && !node.locked && "cursor-pointer",
+        !isRoot &&
+          !readOnly &&
+          !devicePreview &&
+          !node.locked &&
+          (isFreeformPositioned ? "cursor-move" : "cursor-grab active:cursor-grabbing"),
       )}
     >
       {/* Highest-z-index purple selection outline (legacy inline mode for comparison) */}
@@ -691,7 +632,7 @@ export function StudioNodeRenderer({
         </div>
       )}
 
-      {/* Interaction Lightning Pill */}
+      {/* Interaction Lightning Pill (positioned away from East resize handle) */}
       {isSelected &&
         !isRoot &&
         (node.nodeType === "component" || Boolean(node.linkTo)) && (
@@ -704,7 +645,7 @@ export function StudioNodeRenderer({
               }
             }}
             title="Interaction / Link / Motion"
-            className="absolute top-1/2 -right-3 -translate-y-1/2 z-[10000] w-5 h-5 rounded-full bg-background border border-violet-500 text-violet-400 shadow flex items-center justify-center hover:bg-violet-600 hover:text-white transition-colors cursor-pointer"
+            className="absolute -top-2.5 right-2 z-[10000] w-5 h-5 rounded-full bg-background border border-violet-500 text-violet-400 shadow flex items-center justify-center hover:bg-violet-600 hover:text-white transition-colors cursor-pointer"
           >
             <Zap className="w-2.5 h-2.5" />
           </button>
@@ -720,58 +661,6 @@ export function StudioNodeRenderer({
         </motion.div>
       ) : (
         renderNodeBody()
-      )}
-
-      {/* Trailing insertion line inside Frame */}
-      {!readOnly &&
-        !devicePreview &&
-        node.nodeType === "frame" &&
-        dropBeforeIndex !== null &&
-        dropBeforeIndex >= node.children.length && (
-          <div
-            className={cn(
-              "bg-primary rounded-full shrink-0 pointer-events-none",
-              effective.frameLayout?.display === "stack-h"
-                ? "w-0.5 self-stretch min-h-[24px]"
-                : "h-0.5 w-full",
-            )}
-          />
-        )}
-
-      {/* Direct Width/Height/Corner Resize Handles on Selected Non-Root Node */}
-      {isSelected && !isRoot && !node.locked && (
-        <>
-          <div
-            data-resize-handle="e"
-            onMouseDown={(e) => handleStartDirectResize(e, "x")}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              onUpdateNode(node.id, {
-                layout: { ...node.layout, widthMode: "fill", widthValue: undefined },
-              });
-            }}
-            title="Drag to resize width · Double-click to Fill"
-            className="absolute top-1/2 -left-1 -translate-y-1/2 w-1 h-4 rounded-full bg-violet-500 shadow cursor-ew-resize z-[10000]"
-          />
-          <div
-            data-resize-handle="s"
-            onMouseDown={(e) => handleStartDirectResize(e, "y")}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              onUpdateNode(node.id, {
-                layout: { ...node.layout, heightMode: "hug", heightValue: undefined },
-              });
-            }}
-            title="Drag to resize height · Double-click to Fit"
-            className="absolute -bottom-1 left-1/2 -translate-x-1/2 h-1 w-4 rounded-full bg-violet-500 shadow cursor-ns-resize z-[10000]"
-          />
-          <div
-            data-resize-handle="se"
-            onMouseDown={(e) => handleStartDirectResize(e, "xy")}
-            title="Drag corner to set Fixed W×H"
-            className="absolute -bottom-1.5 -right-1.5 w-2.5 h-2.5 rounded-full bg-white border-2 border-violet-500 shadow cursor-nwse-resize z-[10000]"
-          />
-        </>
       )}
     </div>
   );

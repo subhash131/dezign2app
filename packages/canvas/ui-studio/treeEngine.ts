@@ -239,6 +239,8 @@ export function moveStudioNode(
   if (root.id === nodeId) return root;
   const movingNode = findStudioNodeById(root, nodeId);
   if (!movingNode) return root;
+  const targetFrame = findStudioNodeById(root, targetFrameId);
+  if (!targetFrame || targetFrame.nodeType !== "frame") return root;
   if (isDescendantOf(movingNode, targetFrameId)) return root;
 
   const currentParentInfo = findParentFrame(root, nodeId);

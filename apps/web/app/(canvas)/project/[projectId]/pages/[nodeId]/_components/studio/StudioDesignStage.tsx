@@ -1,14 +1,18 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ComponentBindingType,
   CustomStudioComponent,
+  StudioBoxLayout,
   StudioBreakpoint,
   StudioComponentNode,
   StudioFrameNode,
   StudioNode,
+  StudioNodeLayoutPatch,
+  findParentFrame,
   findStudioNodeById,
+  isDescendantOf,
   resolveNodeEffectiveLayout,
 } from "@workspace/canvas";
 import { BackendNode } from "@/types/canvas";
@@ -46,12 +50,28 @@ import { StudioNodeRenderer } from "./StudioNodeRenderer";
 import { StudioEditorOverlay } from "./StudioEditorOverlay";
 import {
   HoveredOverlayTarget,
+  MeasuredOverlayRect,
   useStudioOverlayMeasurements,
 } from "./useStudioOverlayMeasurements";
 import {
   NextjsSegmentItem,
   resolveNodeStudioRoot,
 } from "./studioLayoutUtils";
+import {
+  ActiveLiveBoxOverride,
+  ActiveStudioDrag,
+  RectBox,
+  STUDIO_RESIZE_CURSOR_MAP,
+  StudioDropTarget,
+  StudioResizeDirection,
+  buildViewportLayoutPatch,
+  computeDropIndicatorLine,
+  computeInsertionIndexInFrame,
+  measureElementUnscaledMetrics,
+  parsePixelNumber,
+  resolveBreakpointFromArtboardId,
+  resolveEdgeEscapeSide,
+} from "./studioInteractions";
 
 export interface StudioDesignStageProps {
   activeTargetNode: BackendNode;
@@ -73,6 +93,8 @@ export interface StudioDesignStageProps {
   pageTitle?: string;
   pageUrl?: string;
   showInlineSelection?: boolean;
+  activeDrag?: ActiveStudioDrag | null;
+  onActiveDragChange?: (drag: ActiveStudioDrag | null) => void;
   onReplayMotion?: () => void;
   onSelectTargetNode: (nodeId: string) => void;
   onSelectNode: (nodeId: string) => void;
@@ -82,6 +104,7 @@ export interface StudioDesignStageProps {
     componentType: ComponentBindingType,
     index?: number,
     customComponentId?: string,
+    initialLayoutPatch?: Partial<StudioBoxLayout>,
   ) => void;
   onMoveNode: (nodeId: string, targetFrameId: string, targetIndex?: number) => void;
   onOpenOverlay: (nodeId: string) => void;
@@ -95,6 +118,24 @@ const BREAKPOINT_WIDTH_PX: Record<StudioBreakpoint, number> = {
   tablet: 768,
   mobile: 390,
 };
+
+function escapeAttr(value: string): string {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    return CSS.escape(value);
+  }
+  return value.replace(/["\\]/g, "\\$&");
+}
+
+function toRectBox(domRect: DOMRect): RectBox {
+  return {
+    left: domRect.left,
+    top: domRect.top,
+    right: domRect.right,
+    bottom: domRect.bottom,
+    width: domRect.width,
+    height: domRect.height,
+  };
+}
 
 export function StudioDesignStage({
   activeTargetNode,
@@ -116,6 +157,8 @@ export function StudioDesignStage({
   pageTitle = "Page",
   pageUrl = "http://localhost:3000/",
   showInlineSelection: showInlineSelectionProp,
+  activeDrag: activeDragProp,
+  onActiveDragChange,
   onReplayMotion,
   onSelectTargetNode,
   onSelectNode,
@@ -133,6 +176,54 @@ export function StudioDesignStage({
   const [previewChildPageId, setPreviewChildPageId] = useState<string>("");
   const [inlineSelectionToggle, setInlineSelectionToggle] = useState(false);
 
+  const [localActiveDrag, setLocalActiveDrag] = useState<ActiveStudioDrag | null>(null);
+  const activeDrag = activeDragProp !== undefined ? activeDragProp : localActiveDrag;
+  const setActiveDrag = useCallback(
+    (next: ActiveStudioDrag | null) => {
+      if (onActiveDragChange) {
+        onActiveDragChange(next);
+      } else {
+        setLocalActiveDrag(next);
+      }
+    },
+    [onActiveDragChange],
+  );
+  const activeDragRef = useRef<ActiveStudioDrag | null>(activeDrag);
+  activeDragRef.current = activeDrag;
+
+  const [dropTarget, setDropTarget] = useState<StudioDropTarget | null>(null);
+  const dropTargetRef = useRef<StudioDropTarget | null>(null);
+  const updateDropTarget = useCallback((next: StudioDropTarget | null) => {
+    dropTargetRef.current = next;
+    setDropTarget((prev) => {
+      if (
+        prev === null &&
+        next === null
+      ) {
+        return prev;
+      }
+      if (
+        prev &&
+        next &&
+        prev.frameId === next.frameId &&
+        prev.index === next.index &&
+        prev.artboardId === next.artboardId &&
+        prev.highlightFrame === next.highlightFrame &&
+        prev.indicatorLine?.x === next.indicatorLine?.x &&
+        prev.indicatorLine?.y === next.indicatorLine?.y &&
+        prev.indicatorLine?.width === next.indicatorLine?.width &&
+        prev.indicatorLine?.height === next.indicatorLine?.height
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
+
+  const [activeLiveBox, setActiveLiveBox] = useState<ActiveLiveBoxOverride | null>(null);
+  const suppressNextClickRef = useRef(false);
+  const interactionCleanupRef = useRef<(() => void) | null>(null);
+
   const showInlineSelection = showInlineSelectionProp ?? inlineSelectionToggle;
   const hoveredNodeId = hoveredTarget?.nodeId ?? null;
 
@@ -149,6 +240,29 @@ export function StudioDesignStage({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    return () => {
+      interactionCleanupRef.current?.();
+    };
+  }, []);
+
+  const clearDragAndDrop = useCallback(() => {
+    updateDropTarget(null);
+    setActiveDrag(null);
+  }, [updateDropTarget, setActiveDrag]);
+
+  useEffect(() => {
+    const handleGlobalDragEnd = () => {
+      clearDragAndDrop();
+    };
+    window.addEventListener("dragend", handleGlobalDragEnd);
+    window.addEventListener("drop", handleGlobalDragEnd);
+    return () => {
+      window.removeEventListener("dragend", handleGlobalDragEnd);
+      window.removeEventListener("drop", handleGlobalDragEnd);
+    };
+  }, [clearDragAndDrop]);
 
   const resolvedPreset =
     devicePreset ?? getDevicePresetById(DEFAULT_DEVICE_PRESET_BY_VIEWPORT[viewport]);
@@ -173,7 +287,7 @@ export function StudioDesignStage({
     return [`single-${viewport}`];
   }, [devicePreview, multiBreakpoint, viewport]);
 
-  const { selectedRects, hoveredRects, viewportBounds } =
+  const { selectedRects, hoveredRects, viewportBounds, recompute } =
     useStudioOverlayMeasurements({
       stageViewportRef: stageRef,
       artboardIds: activeArtboardIds,
@@ -192,8 +306,15 @@ export function StudioDesignStage({
         isolateActive,
         previewChildPageId,
         activeTargetNode.id,
+        activeLiveBox,
       ],
     });
+
+  useEffect(() => {
+    if (activeLiveBox) {
+      recompute();
+    }
+  }, [activeLiveBox, recompute]);
 
   const selectedStudioNode = useMemo(
     () => (selectedNodeId ? findStudioNodeById(studioRoot, selectedNodeId) : null),
@@ -213,7 +334,9 @@ export function StudioDesignStage({
           ? "Stack H"
           : effective.frameLayout?.display === "grid"
             ? "Grid"
-            : "Stack V"
+            : effective.frameLayout?.display === "free"
+              ? "Free"
+              : "Stack V"
         : selectedStudioNode.nodeType === "children-slot"
           ? "{children}"
           : selectedStudioNode.componentType;
@@ -225,6 +348,658 @@ export function StudioDesignStage({
       locked: Boolean(selectedStudioNode.locked),
     };
   }, [selectedStudioNode, viewport]);
+
+  const queryArtboardNodeElement = useCallback(
+    (artboardId: string, nodeId: string): HTMLElement | null => {
+      const stageEl = stageRef.current;
+      if (!stageEl) return null;
+      return stageEl.querySelector(
+        `[data-artboard-id="${escapeAttr(artboardId)}"][data-node-id="${escapeAttr(nodeId)}"]`,
+      ) as HTMLElement | null;
+    },
+    [],
+  );
+
+  const scheduleSuppressClickReset = useCallback(() => {
+    suppressNextClickRef.current = true;
+    window.setTimeout(() => {
+      suppressNextClickRef.current = false;
+    }, 0);
+  }, []);
+
+  const handleStartResize = useCallback(
+    (
+      e: React.MouseEvent,
+      rect: MeasuredOverlayRect,
+      direction: StudioResizeDirection,
+    ) => {
+      if (devicePreview) return;
+      const targetNode = findStudioNodeById(studioRoot, rect.nodeId);
+      if (!targetNode || targetNode.id === studioRoot.id || targetNode.locked) return;
+
+      const el = queryArtboardNodeElement(rect.artboardId, rect.nodeId);
+      if (!el) return;
+
+      e.stopPropagation();
+      e.preventDefault();
+      interactionCleanupRef.current?.();
+
+      const bp = resolveBreakpointFromArtboardId(rect.artboardId, viewport);
+      const effective = resolveNodeEffectiveLayout(targetNode, bp);
+      const metrics = measureElementUnscaledMetrics(el, stageZoom);
+      const isPinned =
+        effective.box.position === "absolute" ||
+        effective.box.position === "fixed" ||
+        effective.box.position === "sticky";
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const startW = metrics.width;
+      const startH = metrics.height;
+      const startLeft = isPinned
+        ? (parsePixelNumber(effective.box.pins?.left) ?? el.offsetLeft ?? 0)
+        : 0;
+      const startTop = isPinned
+        ? (parsePixelNumber(effective.box.pins?.top) ?? el.offsetTop ?? 0)
+        : 0;
+
+      let nextW: number | undefined;
+      let nextH: number | undefined;
+      let nextLeft: number | undefined;
+      let nextTop: number | undefined;
+
+      const prevCursor = document.body.style.cursor;
+      const prevUserSelect = document.body.style.userSelect;
+      document.body.style.cursor = STUDIO_RESIZE_CURSOR_MAP[direction];
+      document.body.style.userSelect = "none";
+
+      const onMove = (mv: MouseEvent) => {
+        const dx = (mv.clientX - startX) / metrics.scaleX;
+        const dy = (mv.clientY - startY) / metrics.scaleY;
+
+        if (direction.includes("e")) {
+          nextW = Math.max(24, Math.round(startW + dx));
+        } else if (direction.includes("w")) {
+          nextW = Math.max(24, Math.round(startW - dx));
+          if (isPinned) {
+            nextLeft = Math.round(startLeft + (startW - nextW));
+          }
+        }
+
+        if (direction.includes("s")) {
+          nextH = Math.max(24, Math.round(startH + dy));
+        } else if (direction.includes("n")) {
+          nextH = Math.max(24, Math.round(startH - dy));
+          if (isPinned) {
+            nextTop = Math.round(startTop + (startH - nextH));
+          }
+        }
+
+        setActiveLiveBox({
+          nodeId: rect.nodeId,
+          artboardId: rect.artboardId,
+          mode: "resize",
+          width: nextW,
+          height: nextH,
+          left: nextLeft,
+          top: nextTop,
+        });
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("keydown", onKey, true);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevUserSelect;
+        setActiveLiveBox(null);
+        interactionCleanupRef.current = null;
+      };
+
+      const onUp = () => {
+        const committedW = nextW;
+        const committedH = nextH;
+        const committedLeft = nextLeft;
+        const committedTop = nextTop;
+        cleanup();
+        scheduleSuppressClickReset();
+
+        const patch: StudioNodeLayoutPatch = {};
+        if (committedW !== undefined) {
+          patch.widthMode = "fixed";
+          patch.widthValue = `${committedW}px`;
+          const minW = parsePixelNumber(effective.box.minWidth);
+          if (minW !== null && committedW < minW) patch.minWidth = undefined;
+          const maxW = parsePixelNumber(effective.box.maxWidth);
+          if (maxW !== null && committedW > maxW) patch.maxWidth = undefined;
+        }
+        if (committedH !== undefined) {
+          patch.heightMode = "fixed";
+          patch.heightValue = `${committedH}px`;
+          const minH = parsePixelNumber(effective.box.minHeight);
+          if (minH !== null && committedH < minH) patch.minHeight = undefined;
+          const maxH = parsePixelNumber(effective.box.maxHeight);
+          if (maxH !== null && committedH > maxH) patch.maxHeight = undefined;
+        }
+        if (isPinned && (committedLeft !== undefined || committedTop !== undefined)) {
+          patch.pins = {
+            ...(effective.box.pins || {}),
+            ...(committedLeft !== undefined
+              ? { left: `${committedLeft}px`, right: undefined }
+              : {}),
+            ...(committedTop !== undefined
+              ? { top: `${committedTop}px`, bottom: undefined }
+              : {}),
+          };
+        }
+
+        if (Object.keys(patch).length > 0) {
+          onUpdateNode(rect.nodeId, buildViewportLayoutPatch(targetNode, bp, patch));
+        }
+      };
+
+      const onKey = (ke: KeyboardEvent) => {
+        if (ke.key === "Escape") {
+          ke.preventDefault();
+          ke.stopPropagation();
+          cleanup();
+        }
+      };
+
+      interactionCleanupRef.current = cleanup;
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      window.addEventListener("keydown", onKey, true);
+    },
+    [
+      devicePreview,
+      studioRoot,
+      queryArtboardNodeElement,
+      viewport,
+      stageZoom,
+      scheduleSuppressClickReset,
+      onUpdateNode,
+    ],
+  );
+
+  const handleResetSizeAxis = useCallback(
+    (e: React.MouseEvent, rect: MeasuredOverlayRect, axis: "x" | "y") => {
+      if (devicePreview) return;
+      const targetNode = findStudioNodeById(studioRoot, rect.nodeId);
+      if (!targetNode || targetNode.id === studioRoot.id || targetNode.locked) return;
+      e.stopPropagation();
+      e.preventDefault();
+      const bp = resolveBreakpointFromArtboardId(rect.artboardId, viewport);
+      const patch: StudioNodeLayoutPatch =
+        axis === "x"
+          ? { widthMode: "fill", widthValue: undefined }
+          : { heightMode: "hug", heightValue: undefined };
+      onUpdateNode(rect.nodeId, buildViewportLayoutPatch(targetNode, bp, patch));
+    },
+    [devicePreview, studioRoot, viewport, onUpdateNode],
+  );
+
+  const handleStartFreeDrag = useCallback(
+    (
+      e: React.MouseEvent,
+      node: StudioNode,
+      artboardId: string,
+      nodeEl: HTMLElement,
+    ) => {
+      if (devicePreview || node.id === studioRoot.id || node.locked) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        targetEl?.closest(
+          'button, input, textarea, select, [data-resize-handle], [contenteditable="true"]',
+        )
+      ) {
+        return;
+      }
+
+      e.stopPropagation();
+      interactionCleanupRef.current?.();
+
+      const bp = resolveBreakpointFromArtboardId(artboardId, viewport);
+      const effective = resolveNodeEffectiveLayout(node, bp);
+      const metrics = measureElementUnscaledMetrics(nodeEl, stageZoom);
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const startLeft =
+        parsePixelNumber(effective.box.pins?.left) ?? nodeEl.offsetLeft ?? 0;
+      const startTop =
+        parsePixelNumber(effective.box.pins?.top) ?? nodeEl.offsetTop ?? 0;
+
+      let dragging = false;
+      let nextLeft = startLeft;
+      let nextTop = startTop;
+
+      const prevCursor = document.body.style.cursor;
+      const prevUserSelect = document.body.style.userSelect;
+
+      const onMove = (mv: MouseEvent) => {
+        const rawDist = Math.hypot(mv.clientX - startX, mv.clientY - startY);
+        if (!dragging && rawDist <= 3) return;
+        if (!dragging) {
+          dragging = true;
+          document.body.style.cursor = "move";
+          document.body.style.userSelect = "none";
+          onSelectNode(node.id);
+        }
+        const dx = (mv.clientX - startX) / metrics.scaleX;
+        const dy = (mv.clientY - startY) / metrics.scaleY;
+        nextLeft = Math.round(startLeft + dx);
+        nextTop = Math.round(startTop + dy);
+        setActiveLiveBox({
+          nodeId: node.id,
+          artboardId,
+          mode: "move",
+          left: nextLeft,
+          top: nextTop,
+        });
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("keydown", onKey, true);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevUserSelect;
+        setActiveLiveBox(null);
+        interactionCleanupRef.current = null;
+      };
+
+      const onUp = () => {
+        const didDrag = dragging;
+        const committedLeft = nextLeft;
+        const committedTop = nextTop;
+        cleanup();
+        if (!didDrag) return;
+        scheduleSuppressClickReset();
+
+        const patch: StudioNodeLayoutPatch = {
+          position: effective.box.position === "relative" ? "absolute" : effective.box.position,
+          pins: {
+            ...(effective.box.pins || {}),
+            left: `${committedLeft}px`,
+            top: `${committedTop}px`,
+            right: undefined,
+            bottom: undefined,
+          },
+        };
+        onUpdateNode(node.id, buildViewportLayoutPatch(node, bp, patch));
+      };
+
+      const onKey = (ke: KeyboardEvent) => {
+        if (ke.key === "Escape") {
+          ke.preventDefault();
+          ke.stopPropagation();
+          cleanup();
+        }
+      };
+
+      interactionCleanupRef.current = cleanup;
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      window.addEventListener("keydown", onKey, true);
+    },
+    [
+      devicePreview,
+      studioRoot.id,
+      viewport,
+      stageZoom,
+      onSelectNode,
+      scheduleSuppressClickReset,
+      onUpdateNode,
+    ],
+  );
+
+  const measureFrameChildRects = useCallback(
+    (frameNode: StudioFrameNode, artboardId: string, bp: StudioBreakpoint): RectBox[] => {
+      const rects: RectBox[] = [];
+      for (const child of frameNode.children) {
+        const childEff = resolveNodeEffectiveLayout(child, bp);
+        if (childEff.hidden || child.visibilityRule?.studioHidden) continue;
+        const childEl = queryArtboardNodeElement(artboardId, child.id);
+        if (childEl) {
+          rects.push(toRectBox(childEl.getBoundingClientRect()));
+        }
+      }
+      return rects;
+    },
+    [queryArtboardNodeElement],
+  );
+
+  const buildDropTargetInFrame = useCallback(
+    (
+      frameNode: StudioFrameNode,
+      frameEl: HTMLElement | null,
+      artboardId: string,
+      bp: StudioBreakpoint,
+      clientX: number,
+      clientY: number,
+      explicitIndex?: number,
+    ): StudioDropTarget | null => {
+      const currentDrag = activeDragRef.current;
+      const draggedNode =
+        currentDrag?.kind === "existing-node"
+          ? findStudioNodeById(studioRoot, currentDrag.nodeId)
+          : null;
+
+      if (draggedNode && isDescendantOf(draggedNode, frameNode.id)) {
+        return null;
+      }
+
+      const effective = resolveNodeEffectiveLayout(frameNode, bp);
+      const display = effective.frameLayout?.display || "stack-v";
+      const wrap = Boolean(effective.frameLayout?.wrap);
+      const stageRect = stageRef.current?.getBoundingClientRect() ?? null;
+      const frameDomRect = frameEl?.getBoundingClientRect() ?? null;
+      const frameRectBox =
+        frameDomRect && stageRect && frameDomRect.width > 0 && frameDomRect.height > 0
+          ? {
+              x: frameDomRect.left - stageRect.left,
+              y: frameDomRect.top - stageRect.top,
+              width: frameDomRect.width,
+              height: frameDomRect.height,
+            }
+          : null;
+
+      if (display === "free") {
+        let freePosition: { left: number; top: number } | undefined;
+        if (frameEl && frameDomRect && frameDomRect.width > 0) {
+          const metrics = measureElementUnscaledMetrics(frameEl, stageZoom);
+          freePosition = {
+            left: Math.max(0, Math.round((clientX - frameDomRect.left) / metrics.scaleX)),
+            top: Math.max(0, Math.round((clientY - frameDomRect.top) / metrics.scaleY)),
+          };
+        }
+        return {
+          frameId: frameNode.id,
+          index: frameNode.children.length,
+          artboardId,
+          highlightFrame: true,
+          frameRect: frameRectBox,
+          indicatorLine: null,
+          freePosition,
+        };
+      }
+
+      if (frameNode.children.length === 0) {
+        return {
+          frameId: frameNode.id,
+          index: 0,
+          artboardId,
+          highlightFrame: true,
+          frameRect: frameRectBox,
+          indicatorLine: null,
+        };
+      }
+
+      const childRects = measureFrameChildRects(frameNode, artboardId, bp);
+      const index =
+        explicitIndex !== undefined
+          ? explicitIndex
+          : computeInsertionIndexInFrame({
+              clientX,
+              clientY,
+              display,
+              wrap,
+              childRects,
+            });
+
+      if (draggedNode) {
+        const parentInfo = findParentFrame(studioRoot, draggedNode.id);
+        if (
+          parentInfo &&
+          parentInfo.parent.id === frameNode.id &&
+          (index === parentInfo.index || index === parentInfo.index + 1)
+        ) {
+          return null;
+        }
+      }
+
+      const indicatorLine =
+        frameDomRect && stageRect && frameDomRect.width > 0 && childRects.length > 0
+          ? computeDropIndicatorLine({
+              frameRect: toRectBox(frameDomRect),
+              viewportRect: stageRect,
+              childRects,
+              index,
+              display,
+            })
+          : null;
+
+      return {
+        frameId: frameNode.id,
+        index,
+        artboardId,
+        highlightFrame: false,
+        frameRect: null,
+        indicatorLine,
+      };
+    },
+    [studioRoot, stageZoom, measureFrameChildRects],
+  );
+
+  const resolveDropTargetFromEvent = useCallback(
+    (
+      e: React.DragEvent,
+      targetNode: StudioNode,
+      artboardId: string,
+      nodeEl: HTMLElement | null,
+    ): StudioDropTarget | null => {
+      const bp = resolveBreakpointFromArtboardId(artboardId, viewport);
+      const currentDrag = activeDragRef.current;
+      const draggedNode =
+        currentDrag?.kind === "existing-node"
+          ? findStudioNodeById(studioRoot, currentDrag.nodeId)
+          : null;
+
+      if (targetNode.nodeType === "frame") {
+        // Allow edge-escaping nested frames so users can drop before/after a child Stack
+        if (targetNode.id !== studioRoot.id && nodeEl) {
+          const parentInfo = findParentFrame(studioRoot, targetNode.id);
+          if (parentInfo) {
+            const parentEff = resolveNodeEffectiveLayout(parentInfo.parent, bp);
+            const parentDisplay = parentEff.frameLayout?.display || "stack-v";
+            const domRect = nodeEl.getBoundingClientRect();
+            if (domRect.width > 0 && domRect.height > 0) {
+              const edgeSide = resolveEdgeEscapeSide({
+                clientX: e.clientX,
+                clientY: e.clientY,
+                frameRect: toRectBox(domRect),
+                parentDisplay,
+              });
+              if (edgeSide) {
+                const parentEl = queryArtboardNodeElement(artboardId, parentInfo.parent.id);
+                const explicitIdx =
+                  edgeSide === "before" ? parentInfo.index : parentInfo.index + 1;
+                const parentTarget = buildDropTargetInFrame(
+                  parentInfo.parent,
+                  parentEl,
+                  artboardId,
+                  bp,
+                  e.clientX,
+                  e.clientY,
+                  explicitIdx,
+                );
+                if (parentTarget) return parentTarget;
+              }
+            }
+          }
+        }
+
+        return buildDropTargetInFrame(
+          targetNode,
+          nodeEl,
+          artboardId,
+          bp,
+          e.clientX,
+          e.clientY,
+        );
+      }
+
+      // Leaf component or children-slot: drop before/after in parent frame
+      if (draggedNode && draggedNode.id === targetNode.id) {
+        return null;
+      }
+
+      const parentInfo = findParentFrame(studioRoot, targetNode.id);
+      if (!parentInfo) return null;
+
+      const parentEl = queryArtboardNodeElement(artboardId, parentInfo.parent.id);
+      const parentEff = resolveNodeEffectiveLayout(parentInfo.parent, bp);
+      const parentDisplay = parentEff.frameLayout?.display || "stack-v";
+
+      if (parentDisplay === "free") {
+        return buildDropTargetInFrame(
+          parentInfo.parent,
+          parentEl,
+          artboardId,
+          bp,
+          e.clientX,
+          e.clientY,
+        );
+      }
+
+      let explicitIdx = parentInfo.index;
+      if (nodeEl) {
+        const rect = nodeEl.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const isHorizontal = parentDisplay === "stack-h" || parentDisplay === "grid";
+          const after = isHorizontal
+            ? e.clientX > rect.left + rect.width / 2
+            : e.clientY > rect.top + rect.height / 2;
+          explicitIdx = after ? parentInfo.index + 1 : parentInfo.index;
+        }
+      }
+
+      return buildDropTargetInFrame(
+        parentInfo.parent,
+        parentEl,
+        artboardId,
+        bp,
+        e.clientX,
+        e.clientY,
+        explicitIdx,
+      );
+    },
+    [
+      viewport,
+      studioRoot,
+      queryArtboardNodeElement,
+      buildDropTargetInFrame,
+    ],
+  );
+
+  const handleDragOverNode = useCallback(
+    (
+      e: React.DragEvent,
+      targetNode: StudioNode,
+      artboardId: string,
+      nodeEl: HTMLElement | null,
+    ) => {
+      const types = Array.from(e.dataTransfer?.types || []);
+      const hasBrick = types.includes("application/x-lego-brick");
+      const hasNode = types.includes("application/x-studio-node");
+      if (!activeDragRef.current && !hasBrick && !hasNode) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect =
+          activeDragRef.current?.kind === "new-brick" || hasBrick ? "copy" : "move";
+      }
+
+      const resolved = resolveDropTargetFromEvent(e, targetNode, artboardId, nodeEl);
+      updateDropTarget(resolved);
+    },
+    [resolveDropTargetFromEvent, updateDropTarget],
+  );
+
+  const handleDropNode = useCallback(
+    (
+      e: React.DragEvent,
+      targetNode: StudioNode,
+      artboardId: string,
+      nodeEl: HTMLElement | null,
+    ) => {
+      const insertStr = e.dataTransfer?.getData("application/x-lego-brick") || "";
+      const moveStr = e.dataTransfer?.getData("application/x-studio-node") || "";
+      const currentDrag = activeDragRef.current;
+
+      if (!insertStr && !moveStr && !currentDrag) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const resolved =
+        resolveDropTargetFromEvent(e, targetNode, artboardId, nodeEl) ??
+        dropTargetRef.current;
+
+      clearDragAndDrop();
+
+      let targetFrameId: string | null = resolved?.frameId ?? null;
+      let targetIndex: number | undefined = resolved?.index;
+
+      if (!targetFrameId) {
+        if (targetNode.nodeType === "frame") {
+          targetFrameId = targetNode.id;
+        } else {
+          const parentInfo = findParentFrame(studioRoot, targetNode.id);
+          if (parentInfo) {
+            targetFrameId = parentInfo.parent.id;
+            targetIndex = parentInfo.index;
+          }
+        }
+      }
+
+      if (!targetFrameId) return;
+
+      if (insertStr) {
+        try {
+          const parsed = JSON.parse(insertStr) as {
+            componentType: ComponentBindingType;
+            customComponentId?: string;
+          };
+          const initialLayout: Partial<StudioBoxLayout> | undefined =
+            resolved?.freePosition
+              ? {
+                  position: "absolute",
+                  pins: {
+                    left: `${resolved.freePosition.left}px`,
+                    top: `${resolved.freePosition.top}px`,
+                  },
+                }
+              : undefined;
+          onInsertIntoFrame(
+            targetFrameId,
+            parsed.componentType,
+            targetIndex,
+            parsed.customComponentId,
+            initialLayout,
+          );
+          return;
+        } catch {
+          // ignore invalid payload
+        }
+      }
+
+      const moveNodeId =
+        moveStr || (currentDrag?.kind === "existing-node" ? currentDrag.nodeId : "");
+      if (moveNodeId && moveNodeId !== targetFrameId) {
+        onMoveNode(moveNodeId, targetFrameId, targetIndex);
+      }
+    },
+    [
+      resolveDropTargetFromEvent,
+      clearDragAndDrop,
+      studioRoot,
+      onInsertIntoFrame,
+      onMoveNode,
+    ],
+  );
 
   const renderComposedBreakpoint = (bp: StudioBreakpoint, artboardId: string) => {
     const renderChainAt = (idx: number): React.ReactNode => {
@@ -247,6 +1022,8 @@ export function StudioDesignStage({
             hoveredNodeId={hoveredNodeId}
             customComponents={customComponents}
             motionReplayKey={motionReplayKey}
+            activeLiveBox={activeLiveBox}
+            dropTarget={dropTarget}
             renderChildrenSlot={
               previewChildRoot
                 ? () => (
@@ -290,8 +1067,6 @@ export function StudioDesignStage({
                           }
                         }}
                         onUpdateNode={() => {}}
-                        onInsertIntoFrame={() => {}}
-                        onMoveNode={() => {}}
                       />
                     </div>
                   )
@@ -305,9 +1080,14 @@ export function StudioDesignStage({
               }
             }}
             onUpdateNode={onUpdateNode}
-            onInsertIntoFrame={onInsertIntoFrame}
-            onMoveNode={onMoveNode}
             onOpenOverlay={onOpenOverlay}
+            onDragStartNode={(nodeId) =>
+              setActiveDrag({ kind: "existing-node", nodeId })
+            }
+            onDragEndAny={clearDragAndDrop}
+            onDragOverNode={handleDragOverNode}
+            onDropNode={handleDropNode}
+            onStartFreeDrag={handleStartFreeDrag}
           />
         );
       }
@@ -391,8 +1171,6 @@ export function StudioDesignStage({
             onHoverNode={() => {}}
             onDoubleClickReadOnlyNode={() => onSelectTargetNode(ancestorNode.id)}
             onUpdateNode={() => {}}
-            onInsertIntoFrame={() => {}}
-            onMoveNode={() => {}}
           />
         </div>
       );
@@ -407,6 +1185,12 @@ export function StudioDesignStage({
     : null;
   const overlayNode: StudioComponentNode | null =
     overlayNodeRaw?.nodeType === "component" ? overlayNodeRaw : null;
+
+  const canResizeSelected =
+    !devicePreview &&
+    Boolean(selectedStudioNode) &&
+    selectedStudioNode?.id !== studioRoot.id &&
+    !selectedStudioNode?.locked;
 
   return (
     <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#111113]">
@@ -546,12 +1330,23 @@ export function StudioDesignStage({
         </div>
       </div>
 
-      {/* Stage Viewport + Viewport-Aligned Read-Only Editor Overlay */}
+      {/* Stage Viewport + Viewport-Aligned Editor Overlay */}
       <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
         <div
           ref={stageRef}
           data-testid="studio-stage-viewport"
+          onClickCapture={(e) => {
+            if (suppressNextClickRef.current) {
+              suppressNextClickRef.current = false;
+              e.stopPropagation();
+            }
+          }}
           onClick={() => onSelectNode(studioRoot.id)}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+              updateDropTarget(null);
+            }
+          }}
           className="flex-1 min-h-0 overflow-auto relative p-6 flex flex-col items-center"
         >
           {devicePreview ? (
@@ -625,7 +1420,7 @@ export function StudioDesignStage({
           )}
         </div>
 
-        {/* Viewport-Aligned Read-Only Editor Overlay */}
+        {/* Viewport-Aligned Editor Overlay with Resize Handles & Drop Indicators */}
         <StudioEditorOverlay
           selectedRects={selectedRects}
           hoveredRects={hoveredRects}
@@ -633,8 +1428,13 @@ export function StudioDesignStage({
           selectedLabel={selectedOverlayInfo?.label}
           selectedMeta={selectedOverlayInfo?.meta}
           selectedLocked={selectedOverlayInfo?.locked}
+          canResize={canResizeSelected}
+          activeLiveBox={activeLiveBox}
+          dropTarget={dropTarget}
           hoveredLabel={hoveredStudioNode ? hoveredStudioNode.label || hoveredStudioNode.name : null}
           visible={!overlayNode}
+          onStartResize={handleStartResize}
+          onResetSizeAxis={handleResetSizeAxis}
         />
 
         {/* Overlay Sub-Artboard Modal */}

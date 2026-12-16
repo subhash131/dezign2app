@@ -9,6 +9,7 @@ import {
   CustomStudioComponent,
   PageSection,
   SectionComponentBinding,
+  StudioBoxLayout,
   StudioBreakpoint,
   StudioFrameDisplay,
   StudioFrameNode,
@@ -93,6 +94,7 @@ import {
   resolveNextjsSegmentChain,
   resolveNodeStudioRoot,
 } from "./studioLayoutUtils";
+import type { ActiveStudioDrag } from "./studioInteractions";
 
 export const STUDIO_GENERATED_DIR = ".studio-generated";
 
@@ -202,6 +204,7 @@ export function WebpageStudioWorkspace({
   const [motionReplayKey, setMotionReplayKey] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
+  const [activeDrag, setActiveDrag] = useState<ActiveStudioDrag | null>(null);
 
   // Keep selection valid when switching between Layouts and Pages
   useEffect(() => {
@@ -341,6 +344,7 @@ export function WebpageStudioWorkspace({
       componentType: ComponentBindingType,
       index?: number,
       customComponentId?: string,
+      initialLayoutPatch?: Partial<StudioBoxLayout>,
     ) => {
       const customComp = customComponentId
         ? customComponents.find((c) => c.id === customComponentId)
@@ -354,12 +358,21 @@ export function WebpageStudioWorkspace({
             : componentType === "children-slot"
               ? "{children}"
               : `${componentType.charAt(0).toUpperCase() + componentType.slice(1)}`;
-      const newNode = buildDefaultStudioNode({
+      const baseNode = buildDefaultStudioNode({
         id: `node-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         name: baseName,
         componentType,
         customComponentId,
       });
+      const newNode: StudioNode = initialLayoutPatch
+        ? {
+            ...baseNode,
+            layout: {
+              ...baseNode.layout,
+              ...initialLayoutPatch,
+            },
+          }
+        : baseNode;
 
       const next = insertStudioNode(studioRoot, frameId, newNode, index);
       persistStudioRoot(next);
@@ -1076,9 +1089,12 @@ export function WebpageStudioWorkspace({
           layoutNodeLabel={
             directLayoutNode ? `Layout: ${directLayoutNode.data?.label || "layout"}` : null
           }
+          activeDrag={activeDrag}
+          onActiveDragChange={setActiveDrag}
           onSelectTargetNode={(targetId) => setActiveTargetNodeId(targetId)}
           onSelectNode={(nId) => setSelectedNodeId(nId)}
           onInsertComponent={handleInsertFromPalette}
+          onInsertIntoFrame={handleInsertIntoFrame}
           onMoveNode={handleMoveNode}
           onToggleNodeHidden={handleToggleNodeHidden}
           onToggleNodeLocked={handleToggleNodeLocked}
@@ -1110,6 +1126,8 @@ export function WebpageStudioWorkspace({
           deviceZoom={deviceZoom}
           pageTitle={pageTitle}
           pageUrl={pageUrl}
+          activeDrag={activeDrag}
+          onActiveDragChange={setActiveDrag}
           onReplayMotion={() => setMotionReplayKey((k) => k + 1)}
           onSelectTargetNode={(targetId) => setActiveTargetNodeId(targetId)}
           onSelectNode={(nId) => setSelectedNodeId(nId)}

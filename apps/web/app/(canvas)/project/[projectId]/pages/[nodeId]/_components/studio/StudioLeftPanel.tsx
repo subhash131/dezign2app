@@ -8,6 +8,8 @@ import {
   LEGO_PALETTE_CATEGORIES,
   StudioFrameNode,
   StudioNode,
+  findStudioNodeById,
+  isDescendantOf,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
@@ -36,6 +38,7 @@ import {
 } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
 import type { AppRouterTreeEntry } from "./studioLayoutUtils";
+import type { ActiveStudioDrag } from "./studioInteractions";
 
 interface StudioLeftPanelProps {
   studioRoot: StudioFrameNode;
@@ -45,11 +48,19 @@ interface StudioLeftPanelProps {
   appRouterEntries: AppRouterTreeEntry[];
   customComponents: CustomStudioComponent[];
   layoutNodeLabel?: string | null;
+  activeDrag?: ActiveStudioDrag | null;
+  onActiveDragChange?: (drag: ActiveStudioDrag | null) => void;
   onSelectTargetNode: (nodeId: string) => void;
   onSelectNode: (nodeId: string) => void;
   onInsertComponent: (
     componentType: ComponentBindingType,
     customComponent?: CustomStudioComponent,
+  ) => void;
+  onInsertIntoFrame?: (
+    frameId: string,
+    componentType: ComponentBindingType,
+    index?: number,
+    customComponentId?: string,
   ) => void;
   onMoveNode: (nodeId: string, targetFrameId: string, targetIndex?: number) => void;
   onToggleNodeHidden: (nodeId: string) => void;
@@ -68,9 +79,12 @@ export function StudioLeftPanel({
   appRouterEntries,
   customComponents,
   layoutNodeLabel,
+  activeDrag,
+  onActiveDragChange,
   onSelectTargetNode,
   onSelectNode,
   onInsertComponent,
+  onInsertIntoFrame,
   onMoveNode,
   onToggleNodeHidden,
   onToggleNodeLocked,
@@ -83,6 +97,10 @@ export function StudioLeftPanel({
   const [search, setSearch] = useState("");
   const [layerSearch, setLayerSearch] = useState("");
   const [collapsedFrames, setCollapsedFrames] = useState<Set<string>>(new Set());
+  const [layerDropTarget, setLayerDropTarget] = useState<{
+    nodeId: string;
+    position: "before" | "inside" | "after";
+  } | null>(null);
 
   const query = search.trim().toLowerCase();
   const allSpecs = Object.values(LEGO_COMPONENT_REGISTRY).filter(
@@ -103,7 +121,32 @@ export function StudioLeftPanel({
     });
   };
 
-  const renderLayerNode = (node: StudioNode, depth: number, isRoot: boolean) => {
+  const resolveLayerDropPosition = (
+    e: React.DragEvent<HTMLDivElement>,
+    isFrame: boolean,
+    isRoot: boolean,
+  ): "before" | "inside" | "after" => {
+    if (isRoot) return "inside";
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relY =
+      rect.height > 0 && Number.isFinite(e.clientY)
+        ? (e.clientY - rect.top) / rect.height
+        : 0.5;
+    if (isFrame) {
+      if (relY < 0.25) return "before";
+      if (relY > 0.75) return "after";
+      return "inside";
+    }
+    return relY < 0.5 ? "before" : "after";
+  };
+
+  const renderLayerNode = (
+    node: StudioNode,
+    depth: number,
+    isRoot: boolean,
+    parentFrameId?: string,
+    indexInParent?: number,
+  ) => {
     const isFrame = node.nodeType === "frame";
     const isChildrenSlot = node.nodeType === "children-slot";
     const isSelected = selectedNodeId === node.id;
@@ -111,6 +154,8 @@ export function StudioLeftPanel({
     const isHidden = Boolean(node.hidden || node.visibilityRule?.studioHidden);
     const isOverlay =
       node.nodeType === "component" && node.interactionKind === "overlay";
+    const dropPos =
+      layerDropTarget?.nodeId === node.id ? layerDropTarget.position : null;
 
     const layerQuery = layerSearch.trim().toLowerCase();
     const matchesSelf =
@@ -133,6 +178,7 @@ export function StudioLeftPanel({
       <div key={node.id}>
         {matchesSelf && (
           <div
+            data-layer-node-id={node.id}
             draggable={!isRoot && !node.locked}
             onDragStart={(e) => {
               if (isRoot || node.locked) {
@@ -140,21 +186,92 @@ export function StudioLeftPanel({
                 return;
               }
               e.stopPropagation();
+              e.dataTransfer.effectAllowed = "move";
               e.dataTransfer.setData("application/x-studio-node", node.id);
+              onActiveDragChange?.({ kind: "existing-node", nodeId: node.id });
+            }}
+            onDragEnd={() => {
+              setLayerDropTarget(null);
+              onActiveDragChange?.(null);
             }}
             onDragOver={(e) => {
-              if (!isFrame) return;
-              if (!e.dataTransfer.types.includes("application/x-studio-node")) return;
+              const types = Array.from(e.dataTransfer?.types || []);
+              const hasNode = types.includes("application/x-studio-node");
+              const hasBrick = types.includes("application/x-lego-brick");
+              if (!activeDrag && !hasNode && !hasBrick) return;
+              if (!isFrame && !parentFrameId) return;
+
+              if (activeDrag?.kind === "existing-node") {
+                const dragged = findStudioNodeById(studioRoot, activeDrag.nodeId);
+                if (dragged && (dragged.id === node.id || isDescendantOf(dragged, node.id))) {
+                  return;
+                }
+              }
+
+              const pos = resolveLayerDropPosition(e, isFrame, isRoot);
+              if (pos !== "inside" && !parentFrameId) return;
+
               e.preventDefault();
               e.stopPropagation();
+              if (e.dataTransfer) {
+                e.dataTransfer.dropEffect = hasBrick || activeDrag?.kind === "new-brick" ? "copy" : "move";
+              }
+              setLayerDropTarget({ nodeId: node.id, position: pos });
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                setLayerDropTarget((prev) => (prev?.nodeId === node.id ? null : prev));
+              }
             }}
             onDrop={(e) => {
-              if (!isFrame) return;
-              e.preventDefault();
-              e.stopPropagation();
-              const movedId = e.dataTransfer.getData("application/x-studio-node");
-              if (movedId && movedId !== node.id) {
-                onMoveNode(movedId, node.id);
+              const pos =
+                layerDropTarget?.nodeId === node.id
+                  ? layerDropTarget.position
+                  : resolveLayerDropPosition(e, isFrame, isRoot);
+              setLayerDropTarget(null);
+              onActiveDragChange?.(null);
+
+              const targetFrameId =
+                pos === "inside" ? (isFrame ? node.id : parentFrameId) : parentFrameId;
+              if (!targetFrameId) return;
+
+              const targetIndex =
+                pos === "inside"
+                  ? undefined
+                  : pos === "before"
+                    ? indexInParent
+                    : indexInParent !== undefined
+                      ? indexInParent + 1
+                      : undefined;
+
+              const insertStr = e.dataTransfer?.getData("application/x-lego-brick");
+              if (insertStr && onInsertIntoFrame) {
+                e.preventDefault();
+                e.stopPropagation();
+                try {
+                  const parsed = JSON.parse(insertStr) as {
+                    componentType: ComponentBindingType;
+                    customComponentId?: string;
+                  };
+                  onInsertIntoFrame(
+                    targetFrameId,
+                    parsed.componentType,
+                    targetIndex,
+                    parsed.customComponentId,
+                  );
+                } catch {
+                  // ignore invalid payload
+                }
+                return;
+              }
+
+              const movedId =
+                e.dataTransfer?.getData("application/x-studio-node") ||
+                (activeDrag?.kind === "existing-node" ? activeDrag.nodeId : "");
+              if (movedId && movedId !== targetFrameId) {
+                e.preventDefault();
+                e.stopPropagation();
+                onMoveNode(movedId, targetFrameId, targetIndex);
               }
             }}
             onClick={() => onSelectNode(node.id)}
@@ -167,6 +284,9 @@ export function StudioLeftPanel({
                   ? "bg-indigo-500/10 text-indigo-300 border-indigo-500/30 hover:bg-indigo-500/20"
                   : "border-transparent hover:bg-accent/50 text-foreground/90",
               isHidden && "opacity-55",
+              dropPos === "inside" && "ring-1 ring-emerald-500 bg-emerald-500/15",
+              dropPos === "before" && "border-t-2 border-t-violet-500 rounded-t-none",
+              dropPos === "after" && "border-b-2 border-b-violet-500 rounded-b-none",
             )}
           >
             <div className="min-w-0 flex items-center gap-1.5">
@@ -290,7 +410,9 @@ export function StudioLeftPanel({
 
         {isFrame && !isCollapsed && (
           <div className="space-y-0.5 mt-0.5">
-            {node.children.map((child) => renderLayerNode(child, depth + 1, false))}
+            {node.children.map((child, idx) =>
+              renderLayerNode(child, depth + 1, false, node.id, idx),
+            )}
           </div>
         )}
       </div>
@@ -403,11 +525,17 @@ export function StudioLeftPanel({
                           key={item.type}
                           draggable
                           onDragStart={(e) => {
+                            e.dataTransfer.effectAllowed = "copy";
                             e.dataTransfer.setData(
                               "application/x-lego-brick",
                               JSON.stringify({ componentType: item.type }),
                             );
+                            onActiveDragChange?.({
+                              kind: "new-brick",
+                              componentType: item.type,
+                            });
                           }}
+                          onDragEnd={() => onActiveDragChange?.(null)}
                           onClick={() => onInsertComponent(item.type)}
                           title={item.desc}
                           className="p-2 rounded-md border border-primary/25 bg-primary/5 hover:bg-primary/10 transition-colors cursor-grab active:cursor-grabbing flex items-center gap-1.5"
@@ -461,6 +589,7 @@ export function StudioLeftPanel({
                           key={comp.id}
                           draggable
                           onDragStart={(e) => {
+                            e.dataTransfer.effectAllowed = "copy";
                             e.dataTransfer.setData(
                               "application/x-lego-brick",
                               JSON.stringify({
@@ -468,7 +597,13 @@ export function StudioLeftPanel({
                                 customComponentId: comp.id,
                               }),
                             );
+                            onActiveDragChange?.({
+                              kind: "new-brick",
+                              componentType: "custom",
+                              customComponentId: comp.id,
+                            });
                           }}
+                          onDragEnd={() => onActiveDragChange?.(null)}
                           onClick={() => onInsertComponent("custom", comp)}
                           className="px-2.5 py-1.5 rounded-md border border-primary/25 bg-primary/5 hover:bg-primary/10 transition-colors cursor-grab active:cursor-grabbing flex items-center justify-between"
                         >
@@ -507,11 +642,17 @@ export function StudioLeftPanel({
                           key={spec.type}
                           draggable
                           onDragStart={(e) => {
+                            e.dataTransfer.effectAllowed = "copy";
                             e.dataTransfer.setData(
                               "application/x-lego-brick",
                               JSON.stringify({ componentType: spec.type }),
                             );
+                            onActiveDragChange?.({
+                              kind: "new-brick",
+                              componentType: spec.type,
+                            });
                           }}
+                          onDragEnd={() => onActiveDragChange?.(null)}
                           onClick={() => onInsertComponent(spec.type)}
                           className="p-2 rounded-md border border-border/70 bg-background/70 hover:bg-accent/60 hover:border-primary/40 transition-all cursor-grab active:cursor-grabbing flex flex-col gap-1"
                           title={spec.description}
