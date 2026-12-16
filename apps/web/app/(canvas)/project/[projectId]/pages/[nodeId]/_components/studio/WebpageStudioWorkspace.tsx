@@ -42,6 +42,7 @@ import {
 } from "@workspace/ui/components/select";
 import {
   ArrowUpDown,
+  Construction,
   Eye,
   EyeOff,
   Grid3x3,
@@ -448,6 +449,21 @@ export function WebpageStudioWorkspace({
 
   return (
     <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden bg-background">
+      {/* Work in Progress Banner */}
+      <div
+        role="status"
+        aria-label="Work in progress"
+        className="px-3 py-1.5 border-b border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300 flex items-center justify-center gap-2 text-[11px] shrink-0 select-none"
+      >
+        <Construction className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+        <span className="font-semibold uppercase tracking-wide text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 shrink-0">
+          Work in Progress
+        </span>
+        <span className="truncate">
+          Webpage Studio is actively under development — some features and generated output may change.
+        </span>
+      </div>
+
       {/* Studio Sub-Toolbar */}
       <div className="h-10 px-3 border-b border-sidebar-border bg-sidebar/70 flex items-center justify-between gap-2 shrink-0 select-none">
         <div className="flex items-center gap-1.5">
