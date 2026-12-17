@@ -484,7 +484,7 @@ export function StudioLeftPanel({
           </div>
 
           <ScrollArea className="flex-1 min-h-0">
-            <div className="p-2 space-y-4">
+            <div className="p-2 pb-10 space-y-4">
               {/* Framer Auto-Layout & Next.js Primitives */}
               <div className="space-y-1.5">
                 <div className="px-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -721,7 +721,7 @@ export function StudioLeftPanel({
           </div>
 
           <ScrollArea className="flex-1 min-h-0">
-            <div className="p-2 space-y-2">
+            <div className="p-2 pb-10 space-y-2">
               {layoutNodeLabel && !isLayoutTarget && (
                 <div className="px-2 py-1.5 rounded-md border border-indigo-500/30 bg-indigo-500/5 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -758,7 +758,7 @@ export function StudioLeftPanel({
           </div>
 
           <ScrollArea className="flex-1 min-h-0">
-            <div className="p-2 space-y-3">
+            <div className="p-2 pb-10 space-y-3">
               {rootLayouts.length > 0 && (
                 <div className="space-y-1">
                   <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">

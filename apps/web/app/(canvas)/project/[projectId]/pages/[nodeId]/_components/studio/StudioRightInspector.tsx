@@ -390,7 +390,7 @@ export function StudioRightInspector({
       )}
 
       <ScrollArea className="flex-1 min-h-0">
-        <div className="p-3">
+        <div className="p-3 pb-10">
         {tab === "layout" && (
           <div className="space-y-4">
             <div className="space-y-1">
