@@ -99,8 +99,20 @@ describe("Device Preview pure functional app mode", () => {
     };
 
     const allEdges: BackendEdge[] = [
-      { id: "e1", source: "webapp-1", target: "page-home" },
-      { id: "e2", source: "webapp-1", target: "page-settings" },
+      {
+        id: "e1",
+        source: "webapp-1",
+        target: "page-home",
+        type: "connection",
+        fractionalIndex: "a0",
+      },
+      {
+        id: "e2",
+        source: "webapp-1",
+        target: "page-settings",
+        type: "connection",
+        fractionalIndex: "a1",
+      },
     ];
 
     render(

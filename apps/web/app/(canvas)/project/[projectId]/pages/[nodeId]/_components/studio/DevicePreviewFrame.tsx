@@ -409,7 +409,11 @@ export function DevicePreviewFrame({
                     : "overflow-hidden",
                 )}
               >
-                <div ref={contentMeasureRef} className="flex-1 flex flex-col shrink-0 min-h-full">
+                <div
+                  ref={contentMeasureRef}
+                  className="w-full grow flex flex-col shrink-0"
+                  style={{ minHeight: `${viewHeight}px` }}
+                >
                   {children}
                 </div>
               </div>

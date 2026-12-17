@@ -8,6 +8,9 @@ import {
 } from "@workspace/canvas";
 import { resolveStudioViewportCssLength } from "../studioInteractions";
 import { StudioNodeRenderer } from "../StudioNodeRenderer";
+import { StudioDesignStage } from "../StudioDesignStage";
+import { resolveNextjsSegmentChain } from "../studioLayoutUtils";
+import type { BackendEdge, BackendNode } from "@/types/canvas";
 
 describe("Studio virtual viewport sizing & locked scroll chain", () => {
   it("resolves vh, dvh, vw, and calc() against the active artboard virtual viewport", () => {
@@ -77,5 +80,75 @@ describe("Studio virtual viewport sizing & locked scroll chain", () => {
     expect(messagesEl.style.flexBasis).toBe("0%");
     expect(messagesEl.style.minHeight).toBe("0");
     expect(messagesEl.style.overflow).toBe("auto");
+  });
+
+  it("matches outer artboard minHeight between Editor and Device Preview for hug and fill roots", () => {
+    const webAppNode: BackendNode = {
+      id: "webapp-1",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "App" },
+    };
+    const root = buildDefaultPageStudioRoot("Home", false);
+    const pageNode: BackendNode = {
+      id: "page-home",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "/",
+        studioSchemaVersion: 2,
+        studioRoot: root,
+      },
+    };
+    const allNodes = [webAppNode, pageNode];
+    const allEdges: BackendEdge[] = [];
+    const chain = resolveNextjsSegmentChain(pageNode, webAppNode, allNodes, allEdges);
+
+    const commonProps = {
+      activeTargetNode: pageNode,
+      segmentChain: chain,
+      studioRoot: root,
+      childPagesForLayout: [],
+      selectedNodeId: null,
+      activeOverlayNodeId: null,
+      darkPreview: false,
+      motionReplayKey: 0,
+      customComponents: [],
+      onSelectTargetNode: () => {},
+      onSelectNode: () => {},
+      onUpdateNode: () => {},
+      onInsertIntoFrame: () => {},
+      onMoveNode: () => {},
+      onOpenOverlay: () => {},
+      onCloseOverlay: () => {},
+    };
+
+    const { container: editorDesktop } = render(
+      <StudioDesignStage {...commonProps} viewport="desktop" devicePreview={false} />,
+    );
+    const editorDesktopSurface = editorDesktop.querySelector(
+      '[data-studio-artboard="single-desktop"] > div',
+    ) as HTMLElement;
+    expect(editorDesktopSurface.style.minHeight).toBe("720px");
+
+    const { container: previewDesktop } = render(
+      <StudioDesignStage {...commonProps} viewport="desktop" devicePreview />,
+    );
+    const previewDesktopClip = previewDesktop.querySelector(
+      '[data-device-viewport-clip="true"]',
+    ) as HTMLElement;
+    const previewDesktopSurface = previewDesktopClip.firstElementChild?.firstElementChild as HTMLElement;
+    expect(previewDesktopSurface.style.minHeight).toBe("720px");
+    expect(previewDesktopSurface.className).not.toContain("min-h-0");
+
+    const { container: editorMobile } = render(
+      <StudioDesignStage {...commonProps} viewport="mobile" devicePreview={false} />,
+    );
+    const editorMobileSurface = editorMobile.querySelector(
+      '[data-studio-artboard="single-mobile"] > div',
+    ) as HTMLElement;
+    expect(editorMobileSurface.style.minHeight).toBe("844px");
   });
 });

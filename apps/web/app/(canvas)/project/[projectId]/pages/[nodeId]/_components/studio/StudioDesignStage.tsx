@@ -1125,7 +1125,10 @@ export function StudioDesignStage({
           ? resolveNodeStudioRoot(segmentChain[startIdx]!.node!)
           : studioRoot;
       const outerEff = resolveNodeEffectiveLayout(outerNode, bp);
-      if (outerEff.box.heightMode === "fill") {
+      if (
+        outerEff.box.heightMode === "fill" ||
+        outerEff.box.heightMode === "hug"
+      ) {
         return `${resolveArtboardViewport(bp).height}px`;
       }
       return undefined;
@@ -1521,7 +1524,14 @@ export function StudioDesignStage({
                 pageUrl={pageUrl}
                 onReplayMotion={onReplayMotion}
               >
-                <div className="flex-1 flex flex-col min-h-0">
+                <div
+                  className="w-full grow flex flex-col relative"
+                  style={
+                    resolveOuterArtboardMinHeight(viewport)
+                      ? { minHeight: resolveOuterArtboardMinHeight(viewport) }
+                      : undefined
+                  }
+                >
                   {renderComposedBreakpoint(viewport, "device")}
                 </div>
               </DevicePreviewFrame>
